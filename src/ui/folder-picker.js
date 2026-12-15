@@ -1,11 +1,21 @@
 // Modal folder browser using platform.fs.list/home with breadcrumbs, recent folders, and hidden toggle.
 
 import { createIcon } from './icons.js';
+import { bindLightDismiss } from './dialog-lifecycle.js';
 import { buildFolderPicker } from './folder-picker-view.js';
 import { createSpinner, setButtonBusy } from './spinner.js';
 
 export const RECENT_FOLDERS_KEY = 'stasiunai:recent-folders';
 const MAX_RECENT_FOLDERS = 5;
+const RENDER_CHUNK_SIZE = 80;
+
+async function yieldToMain() {
+  if (typeof window !== 'undefined' && window.scheduler && typeof window.scheduler.yield === 'function') {
+    await window.scheduler.yield();
+    return;
+  }
+  await new Promise(resolve => setTimeout(resolve, 0));
+}
 
 /**
  * Read recently selected folder paths from localStorage safely.
@@ -84,9 +94,14 @@ export function createFolderPicker(mountPoint, deps) {
   /** @type {((path: string) => void | Promise<void>) | null} */
   let onSelectCb = null;
   let homeDir = '/';
+  /** @type {import('../platform/contract.js').Platform | null} */
+  let cachedHomePlatform = null;
+  /** @type {string | null} */
+  let cachedHomeDir = null;
   let currentPath = '/';
   let showHidden = false;
   let loadSeq = 0;
+  let renderSeq = 0;
   let selectedIndex = -1;
   /** @type {import('../platform/contract.js').DirEntry[] | null} */
   let entries = null;
@@ -165,8 +180,39 @@ export function createFolderPicker(mountPoint, deps) {
     }
   }
 
+  function buildEntryNode(entry, idx) {
+    const li = document.createElement('li');
+    li.className = 'folder-entry-wrap';
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = idx === selectedIndex ? 'folder-entry is-selected' : 'folder-entry';
+    btn.setAttribute('role', 'option');
+    btn.setAttribute('aria-selected', String(idx === selectedIndex));
+    btn.dataset.name = entry.name;
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'folder-entry-name';
+    nameSpan.textContent = entry.name;
+
+    btn.append(
+      createIcon('folder', { size: 15, className: 'folder-entry-icon' }),
+      nameSpan,
+      createIcon('chevron-right', { size: 14, className: 'folder-entry-arrow' }),
+    );
+
+    btn.addEventListener('click', () => {
+      const next = currentPath === '/' ? `/${entry.name}` : `${currentPath}/${entry.name}`;
+      void navigate(next, { focusList: true });
+    });
+
+    li.appendChild(btn);
+    return li;
+  }
+
   function renderEntries() {
     if (!entries) return;
+    const seq = ++renderSeq;
     const visible = showHidden ? entries : entries.filter((e) => !e.name.startsWith('.'));
 
     if (!visible.length) {
@@ -178,38 +224,26 @@ export function createFolderPicker(mountPoint, deps) {
     statusEl.hidden = true;
     statusEl.replaceChildren();
 
-    const frag = document.createDocumentFragment();
-    visible.forEach((entry, idx) => {
-      const li = document.createElement('li');
-      li.className = 'folder-entry-wrap';
+    const firstLimit = Math.min(visible.length, RENDER_CHUNK_SIZE);
+    const firstFrag = document.createDocumentFragment();
+    for (let idx = 0; idx < firstLimit; idx += 1) {
+      firstFrag.appendChild(buildEntryNode(visible[idx], idx));
+    }
+    listEl.replaceChildren(firstFrag);
 
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = idx === selectedIndex ? 'folder-entry is-selected' : 'folder-entry';
-      btn.setAttribute('role', 'option');
-      btn.setAttribute('aria-selected', String(idx === selectedIndex));
-      btn.dataset.name = entry.name;
-
-      const nameSpan = document.createElement('span');
-      nameSpan.className = 'folder-entry-name';
-      nameSpan.textContent = entry.name;
-
-      btn.append(
-        createIcon('folder', { size: 15, className: 'folder-entry-icon' }),
-        nameSpan,
-        createIcon('chevron-right', { size: 14, className: 'folder-entry-arrow' }),
-      );
-
-      btn.addEventListener('click', () => {
-        const next = currentPath === '/' ? `/${entry.name}` : `${currentPath}/${entry.name}`;
-        void navigate(next, { focusList: true });
-      });
-
-      li.appendChild(btn);
-      frag.appendChild(li);
-    });
-
-    listEl.replaceChildren(frag);
+    if (firstLimit >= visible.length) return;
+    void (async () => {
+      for (let start = firstLimit; start < visible.length; start += RENDER_CHUNK_SIZE) {
+        await yieldToMain();
+        if (seq !== renderSeq || !dialog.open) return;
+        const end = Math.min(visible.length, start + RENDER_CHUNK_SIZE);
+        const frag = document.createDocumentFragment();
+        for (let idx = start; idx < end; idx += 1) {
+          frag.appendChild(buildEntryNode(visible[idx], idx));
+        }
+        listEl.appendChild(frag);
+      }
+    })();
   }
 
   function selectEntry(index) {
@@ -312,8 +346,8 @@ export function createFolderPicker(mountPoint, deps) {
     }
   });
 
-  dialog.addEventListener('click', (event) => {
-    if (event.target === dialog && !busy) close(true);
+  bindLightDismiss(dialog, () => {
+    if (!busy) close(true);
   });
 
   dialog.addEventListener('close', () => {
@@ -346,13 +380,20 @@ export function createFolderPicker(mountPoint, deps) {
     closeBtn.focus();
 
     const platform = deps.getPlatform?.();
-    let resolvedHome = '/';
-    try {
-      if (platform?.fs?.home) resolvedHome = (await platform.fs.home()) || '/';
-    } catch {
-      // Keep the root fallback when the platform cannot resolve home.
+    let resolvedHome = cachedHomePlatform === platform && cachedHomeDir ? cachedHomeDir : null;
+    if (!resolvedHome) {
+      resolvedHome = '/';
+      try {
+        if (platform?.fs?.home) resolvedHome = (await platform.fs.home()) || '/';
+      } catch {
+        // Keep the root fallback when the platform cannot resolve home.
+      }
+      if (seq !== loadSeq || !dialog.open) return;
+      if (platform) {
+        cachedHomePlatform = platform;
+        cachedHomeDir = resolvedHome;
+      }
     }
-    if (seq !== loadSeq || !dialog.open) return;
     homeDir = resolvedHome;
     initializing = false;
     homeBtn.disabled = hiddenCheck.disabled = manualInput.disabled = selectBtn.disabled = false;
@@ -363,6 +404,7 @@ export function createFolderPicker(mountPoint, deps) {
   function close(restoreFocus = true) {
     if (!dialog.open || busy) return;
     loadSeq++;
+    renderSeq++;
     if (!restoreFocus) triggerEl = null;
     dialog.close();
   }

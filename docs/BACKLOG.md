@@ -3,9 +3,9 @@
 Masukan pengguna yang dicatat 15 Desember 2026. **Belum dikerjakan.** Agen yang mengerjakan salah satu poin: baca `AGENTS.md` dulu, kerjakan hanya poin yang ditugaskan, lalu tandai `[x]` setelah diverifikasi.
 
 ## Kinerja
-- [ ] **6. Modal lambat dan app ikut lambat.** Modal lambat terbuka, dan seluruh app tetap lambat selama modal terbuka. Kemungkinan penyebabnya sama di semua modal: alur membuka dialog, animasi pop-in, `backdrop-filter: blur`, atau render ulang/polling selama modal terbuka. Pakai pola state management yang rapi: satu sumber data, dan yang digambar ulang hanya bagian yang berubah.
-- [ ] **2. Pilih folder / pilih proyek sangat lambat** (folder picker dan dialog proyek). Kemungkinan terkait poin 6.
-- [ ] **14. Maksimalkan performa UI.** Serahkan ke Antigravity dan minta ia memakai plugin **Modern Web Guidance** yang sudah terpasang.
+- [x] **6. Modal lambat dan app ikut lambat.** Modal lambat terbuka, dan seluruh app tetap lambat selama modal terbuka. Kemungkinan penyebabnya sama di semua modal: alur membuka dialog, animasi pop-in, `backdrop-filter: blur`, atau render ulang/polling selama modal terbuka. Pakai pola state management yang rapi: satu sumber data, dan yang digambar ulang hanya bagian yang berubah.
+- [x] **2. Pilih folder / pilih proyek sangat lambat** (folder picker dan dialog proyek). Kemungkinan terkait poin 6.
+- [x] **14. Maksimalkan performa UI.** Serahkan ke Antigravity dan minta ia memakai plugin **Modern Web Guidance** yang sudah terpasang.
 
 ## Sidebar
 - [ ] **1. Tombol buka/tutup sidebar hanya bekerja saat layar penuh** (di jendela app terpasang). Dugaan: strip seret jendela (`window.setOptions` dengan `dragHeight: 36`) menutupi baris atas setinggi 36px, tempat semua tombol toggle berada. Perbaikan drawer untuk layar sempit sudah terbit di `src/ui/drawers.js`.

@@ -34,7 +34,7 @@ export function createMessagesView(container, handlers) {
   container.addEventListener('scroll', () => {
     const distance = container.scrollHeight - container.scrollTop - container.clientHeight;
     userNearBottom = distance < 96;
-  });
+  }, { passive: true });
 
   function scrollToBottom(force = false) {
     const readingSteps = document.activeElement?.closest?.('.step-group[open]');

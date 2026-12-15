@@ -1,6 +1,7 @@
 // Command-palette search modal (Cmd+K / Cari): recent conversations and debounced FTS/in-memory search.
 
 import { createDebouncer } from './debounce.js';
+import { bindLightDismiss } from './dialog-lifecycle.js';
 import { createIcon } from './icons.js';
 import { createSpinner } from './spinner.js';
 import { formatRelativeTime } from './time.js';
@@ -58,6 +59,8 @@ export function createSearchModal(mountPoint, handlers) {
   let triggerEl = null;
   let searchSeq = 0;
   let selectedIndex = 0;
+  /** @type {HTMLButtonElement | null} */
+  let selectedBtn = null;
   /** @type {Array<{ id: string, title: string, projectId?: string | null, updatedAt: number }>} */
   let currentResults = [];
 
@@ -167,15 +170,19 @@ export function createSearchModal(mountPoint, handlers) {
     });
 
     listEl.replaceChildren(frag);
+    selectedBtn = /** @type {HTMLButtonElement | null} */ (listEl.children[selectedIndex]?.children[0] ?? null);
   }
 
   function syncSelection() {
-    const buttons = listEl.querySelectorAll('.search-modal-item');
-    buttons.forEach((btn, idx) => {
-      const active = idx === selectedIndex;
-      btn.classList.toggle('is-selected', active);
-      btn.setAttribute('aria-selected', String(active));
-    });
+    if (selectedBtn) {
+      selectedBtn.classList.remove('is-selected');
+      selectedBtn.setAttribute('aria-selected', 'false');
+    }
+    selectedBtn = /** @type {HTMLButtonElement | null} */ (listEl.children[selectedIndex]?.children[0] ?? null);
+    if (selectedBtn) {
+      selectedBtn.classList.add('is-selected');
+      selectedBtn.setAttribute('aria-selected', 'true');
+    }
   }
 
   function selectItem(item) {
@@ -255,9 +262,7 @@ export function createSearchModal(mountPoint, handlers) {
     }
   });
 
-  dialog.addEventListener('click', (event) => {
-    if (event.target === dialog) close(true);
-  });
+  bindLightDismiss(dialog, () => close(true));
 
   dialog.addEventListener('close', () => {
     debouncedSearch.cancel();

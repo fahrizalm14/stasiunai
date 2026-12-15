@@ -144,6 +144,7 @@ export function createMessageNode(msg, handlers) {
 
   /** @type {ReturnType<typeof setInterval> | null} */
   let timerId = null;
+  let lastSnap = null;
 
   function stopTimer() {
     if (timerId !== null) {
@@ -154,6 +155,45 @@ export function createMessageNode(msg, handlers) {
 
   /** @param {import('./state.js').ChatMessage} nextMsg */
   function update(nextMsg) {
+    const steps = nextMsg.steps || [];
+    const lastStep = steps.at(-1);
+    const notesLen = nextMsg.notes?.length ?? 0;
+    const limit = nextMsg.limit;
+    const limitKey = limit ? `${limit.status ?? ''}|${limit.utilization ?? ''}|${limit.resetsAt ?? ''}` : '';
+    if (
+      lastSnap &&
+      nextMsg.status !== 'streaming' &&
+      lastSnap.status === nextMsg.status &&
+      lastSnap.text === nextMsg.text &&
+      lastSnap.stepsLen === steps.length &&
+      lastSnap.lastStep === lastStep &&
+      lastSnap.durationMs === nextMsg.durationMs &&
+      lastSnap.error === nextMsg.error &&
+      lastSnap.usage === nextMsg.usage &&
+      lastSnap.limitKey === limitKey &&
+      lastSnap.notesLen === notesLen &&
+      lastSnap.agent === nextMsg.agent &&
+      lastSnap.model === nextMsg.model &&
+      lastSnap.effort === nextMsg.effort &&
+      lastSnap.retryContext === nextMsg.retryContext
+    ) {
+      return;
+    }
+    lastSnap = {
+      status: nextMsg.status,
+      text: nextMsg.text,
+      stepsLen: steps.length,
+      lastStep,
+      durationMs: nextMsg.durationMs,
+      error: nextMsg.error,
+      usage: nextMsg.usage,
+      limitKey,
+      notesLen,
+      agent: nextMsg.agent,
+      model: nextMsg.model,
+      effort: nextMsg.effort,
+      retryContext: nextMsg.retryContext,
+    };
     const agentName = getAgentLabel(nextMsg.agent || '');
     label.textContent = `${agentName} · ${nextMsg.model || 'Model bawaan CLI'} · ${nextMsg.effort || 'bawaan'}`;
 
@@ -196,7 +236,6 @@ export function createMessageNode(msg, handlers) {
     if (notesEl.textContent !== notes) notesEl.textContent = notes;
 
     // Limit
-    const limit = nextMsg.limit;
     if (limit && ((limit.status && limit.status !== 'allowed') || limit.utilization >= 0.8)) {
       limitBox.hidden = false;
       const resetInfo = nextMsg.limit.resetsAt

@@ -64,10 +64,24 @@ export function createComposer(container, handlers) {
   textarea.placeholder = 'Jelaskan tugas atau ajukan pertanyaan';
   textarea.setAttribute('aria-label', 'Pesan untuk agen');
 
+  let resizeFrame = false;
   function autoResize() {
+    if (!textarea.value) {
+      textarea.style.height = '24px';
+      return;
+    }
     textarea.style.height = 'auto';
     const nextHeight = Math.min(textarea.scrollHeight, 200);
     textarea.style.height = `${Math.max(nextHeight, 24)}px`;
+  }
+
+  function scheduleAutoResize() {
+    if (resizeFrame) return;
+    resizeFrame = true;
+    requestAnimationFrame(() => {
+      resizeFrame = false;
+      autoResize();
+    });
   }
 
   let isRunning = false;
@@ -112,7 +126,7 @@ export function createComposer(container, handlers) {
     });
   }
 
-  textarea.addEventListener('input', autoResize);
+  textarea.addEventListener('input', scheduleAutoResize);
   textarea.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();

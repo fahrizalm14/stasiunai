@@ -191,7 +191,7 @@ function mountChatShell() {
   }
   quota.onChange(() => {
     activeQuotaPopover?.refresh();
-    store.notify();
+    store.notify({ scope: 'quota' });
   });
   const folderPicker = createFolderPicker(shell, {
     getPlatform: () => activePlatform,
@@ -334,6 +334,11 @@ function mountChatShell() {
   store.subscribe(update => {
     const { state } = store;
     const conv = store.getActiveConversation();
+    if (update?.scope === 'quota') {
+      sidebar.render(state);
+      composer.render(state, conv);
+      return;
+    }
     if (update && update.conversation !== conv) return;
     const sid = conv.sessions[conv.activeAgent];
     const sessionLabel = sid ? `Sesi: ${sid.slice(0, 14)}` : '';

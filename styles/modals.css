@@ -71,8 +71,11 @@ button.is-busy {
   animation: stasiun-pop-in 120ms ease-out;
 }
 
-.stasiun-dialog::backdrop {
-  background: var(--modal-backdrop);
+/* Pause decorative background animations while a modal dialog is open to avoid idle compositor repaints. */
+body:has(dialog:modal) .conv-running-dot,
+body:has(dialog:modal) .thinking-dot,
+body:has(dialog:modal) .skeleton-line {
+  animation-play-state: paused;
 }
 
 /* Loading status rows with spinner */
@@ -300,7 +303,7 @@ button.is-busy {
   border-radius: 16px;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  box-shadow: var(--shadow-dialog);
   overflow: hidden;
 }
 
@@ -377,6 +380,11 @@ button.is-busy {
   gap: 2px;
 }
 
+.search-modal-item-wrap {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 44px;
+}
+
 .search-modal-item {
   width: 100%;
   display: flex;
@@ -432,16 +440,12 @@ button.is-busy {
 }
 
 /* Folder picker modal & project dialog browse row */
-.folder-picker-dialog {
+.folder-picker-dialog[open] {
   width: min(560px, calc(100vw - 32px));
   max-width: 560px;
   display: flex;
   flex-direction: column;
   gap: 10px;
-}
-
-.folder-picker-dialog:not([open]) {
-  display: none;
 }
 
 .folder-picker-dialog .btn-primary,
@@ -607,6 +611,18 @@ button.is-busy {
   display: flex;
   flex-direction: column;
   gap: 1px;
+}
+
+.folder-entry-wrap {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 32px;
+}
+
+@supports not (content-visibility: auto) {
+  .search-modal-item-wrap,
+  .folder-entry-wrap {
+    contain: layout style paint;
+  }
 }
 
 .folder-entry {

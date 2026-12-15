@@ -1,3 +1,40 @@
+/**
+ * Enable native `closedby="any"` light-dismiss with a bounding-rect fallback for browsers without it.
+ * @param {HTMLDialogElement} dialog
+ * @param {() => void} onDismiss
+ */
+export function bindLightDismiss(dialog, onDismiss) {
+  dialog.setAttribute('closedby', 'any');
+  const hasNativeClosedBy = typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype;
+  if (hasNativeClosedBy) return;
+
+  const isOutside = (event) => {
+    if (typeof event.clientX !== 'number' || typeof event.clientY !== 'number') {
+      return event.target === dialog;
+    }
+    const rect = dialog.getBoundingClientRect();
+    return (
+      event.clientX < rect.left ||
+      event.clientX > rect.right ||
+      event.clientY < rect.top ||
+      event.clientY > rect.bottom
+    );
+  };
+
+  let pressedOutside = false;
+  dialog.addEventListener('pointerdown', event => {
+    pressedOutside = isOutside(event);
+  });
+  dialog.addEventListener('pointerup', event => {
+    if (pressedOutside && isOutside(event)) onDismiss();
+    pressedOutside = false;
+  });
+  // Keep click fallback for synthetic test events or environments without pointer events.
+  dialog.addEventListener('click', event => {
+    if (event.target === dialog && typeof event.clientX !== 'number') onDismiss();
+  });
+}
+
 /** Give both settings forms the same dismissal and focus behavior. */
 export function manageDialog(dialog, title, submit, titleId) {
   title.id = titleId;
@@ -15,9 +52,7 @@ export function manageDialog(dialog, title, submit, titleId) {
   function close() {
     if (dialog.open && !submit.disabled) dialog.close();
   }
-  dialog.addEventListener('click', event => {
-    if (event.target === dialog) close();
-  });
+  bindLightDismiss(dialog, close);
 
   function open(focus) {
     if (dialog.open) return;

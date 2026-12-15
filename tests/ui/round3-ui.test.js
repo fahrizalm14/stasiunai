@@ -150,6 +150,31 @@ test('folder picker opens during home lookup and ignores a lookup after dismissa
   homeLookups[0]('/first');
   await first;
   expect(listed).toEqual(['/second']);
+
+  // Reopening on the same platform reuses cached homeDir without calling fs.home again
+  picker.close();
+  await picker.open({ onSelect });
+  expect(homeLookups).toHaveLength(2);
+  expect(root.querySelector('.folder-picker-dialog').getAttribute('closedby')).toBe('any');
+}));
+
+test('folder picker chunks large directory listings without blocking the main thread', () => withDOM(async root => {
+  const manyDirs = Array.from({ length: 130 }, (_, i) => ({
+    name: `dir-${String(i).padStart(3, '0')}`,
+    isDirectory: true,
+    isFile: false,
+    isSymbolicLink: false,
+  }));
+  const platform = {
+    fs: {
+      home: async () => '/big',
+      list: async () => manyDirs,
+    },
+  };
+  const picker = createFolderPicker(root, { getPlatform: () => platform });
+  await picker.open({ onSelect: () => {} });
+  expect(root.querySelectorAll('.folder-entry').length).toBe(80);
+  await waitFor(() => root.querySelectorAll('.folder-entry').length, 130);
 }));
 
 test('attachment sanitization strips traversal/special chars, enforces 512 KB limit, and writes under ~/.stasiunai/uploads', async () => {

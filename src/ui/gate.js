@@ -330,9 +330,15 @@ export function createSettingsDialog(mountPoint, handlers = {}) {
     formFooter,
   );
 
+  const noModels = [];
+  /** @type {{id: string, label?: string}[] | undefined} */
+  let renderedModels;
+
   function syncModelsDatalist() {
     const byAgent = handlers.getModelsByAgent?.() || {};
-    const list = byAgent[agentSelect.value] || [];
+    const list = byAgent[agentSelect.value] || noModels;
+    if (list === renderedModels) return;
+    renderedModels = list;
     const frag = document.createDocumentFragment();
     for (const model of list) {
       const opt = document.createElement('option');
