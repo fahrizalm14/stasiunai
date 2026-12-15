@@ -1,4 +1,5 @@
 import { finalizeAgentSteps, recordAgentStep } from '../core/agent-steps.js';
+import { trackGeneratedImages } from '../core/generated-images.js';
 import { startAgentTurn } from './agents.js';
 import { nextId, canSend, canSendTurn, selectedModel } from './state.js';
 
@@ -20,14 +21,13 @@ const genericError = () => ({ message: 'Agen gagal menyelesaikan permintaan.' })
 
 export function createChatTurns({
   store, getPlatform, getChats = () => null, onRunningChange = () => {},
-  onTurnSettled = () => {}, onLimit = () => {}, scheduleFrame = requestAnimationFrame,
-  startTurn = startAgentTurn,
+  onTurnSettled = () => {}, onLimit = () => {}, prepareContext = null, scheduleFrame = requestAnimationFrame,
+  startTurn = startAgentTurn, ensureModelsLoaded = async () => {}, alignModel = () => {},
 }) {
   /** @type {Map<import('./state.js').Conversation, AbortController>} */
   const controllers = new Map();
 
-  function send(prompt, retryContext, titleText = prompt) {
-    const conv = store.getActiveConversation();
+  function send(prompt, retryContext, titleText = prompt, conv = store.getActiveConversation()) {
     const platform = getPlatform();
     if (!platform || !canSend(store.state) || !conv.loaded || conv.archived || controllers.has(conv) || !prompt.trim()) return false;
     if (!retryContext && !canSendTurn(store.state, conv)) return false;
@@ -48,13 +48,37 @@ export function createChatTurns({
     return true;
   }
 
+  async function continueWith(agent, messageId) {
+    const conv = store.getActiveConversation();
+    const prompt = conv.messages.find(message => message.id === messageId)?.retryContext?.prompt;
+    if (!prompt || conv.running) return false;
+    const lastMessage = conv.messages.at(-1);
+    const originalAgent = conv.activeAgent;
+    const { cwd, projectId } = conv;
+    await ensureModelsLoaded(agent);
+    if (conv !== store.getActiveConversation() || conv.running || conv.archived
+      || conv.messages.at(-1) !== lastMessage || conv.activeAgent !== originalAgent
+      || conv.cwd !== cwd || conv.projectId !== projectId) return false;
+    conv.activeAgent = agent;
+    conv.activeModel = '';
+    conv.configuredModel = false;
+    alignModel(conv);
+    if (send(prompt, undefined, prompt, conv)) return true;
+    store.notify();
+    return false;
+  }
+
   async function run(conv, platform, context, controller, isRetry, titleText) {
     const { agent, prompt, model, effort, ...options } = context;
+    const fromAgent = conv.lastMessageAgent;
+    /** @type {import('./state.js').ChatMessage | null} */
+    let divider = null;
     if (conv.lastMessageAgent && conv.lastMessageAgent !== agent) {
-      conv.messages.push({
+      divider = {
         id: nextId('div'), role: 'divider', createdAt: Date.now(),
         fromAgent: conv.lastMessageAgent, toAgent: agent, toModel: model,
-      });
+      };
+      conv.messages.push(divider);
     }
     const chats = getChats();
     // The store records a user row for each attempt. Keep the visible history in sync.
@@ -97,6 +121,8 @@ export function createChatTurns({
     /** @type {any} */
     let persistedTurn = null;
     let sawDone = false;
+    // What the agent actually receives; the visible/persisted prompt stays what the user typed.
+    let agentPrompt = prompt;
 
     /** @param {any} event */
     function persistEvent(event) {
@@ -132,6 +158,19 @@ export function createChatTurns({
               conv.creating = undefined;
             }
           }
+          if (prepareContext) {
+            try {
+              const prepared = await prepareContext({
+                conversationId: conv.id, toAgent: agent, toModel: model, fromAgent,
+                prompt, projectId: conv.projectId ?? null, cwd: options.cwd,
+              });
+              agentPrompt = prepared?.prompt || prompt;
+              if (divider && prepared?.handoff) {
+                divider.summary = prepared.handoff.summary;
+                scheduleNotify();
+              }
+            } catch { agentPrompt = prompt; }
+          }
           persistedTurn = await chats.beginTurn({
             conversationId: conv.id,
             agent,
@@ -151,8 +190,20 @@ export function createChatTurns({
         message.status = 'stopped';
         message.error = null;
       } else {
+        const generatedImages = platform.fs?.home && (agent === 'codex' || agent === 'agy')
+          ? await trackGeneratedImages(platform, { agent, conversationId: conv.id, sessionId: options.sessionId })
+          : null;
+        const attachGeneratedImages = async () => {
+          if (!generatedImages) return;
+          for await (const path of generatedImages(conv.sessions[agent])) {
+            const stepEvent = { type: 'step', kind: 'file', title: 'Gambar dihasilkan', detail: path, state: 'done' };
+            recordAgentStep(message.steps, stepEvent, message.text.length, () => nextId('step'));
+            stepsChanged = true;
+            await persistEvent(stepEvent);
+          }
+        };
         const stream = await startTurn(platform, agent, {
-          ...options, prompt, model, effort, signal: controller.signal,
+          ...options, prompt: agentPrompt, model, effort, signal: controller.signal,
         }, store.state.platformMode === 'demo');
         for await (const event of stream) {
           switch (event?.type) {
@@ -193,6 +244,7 @@ export function createChatTurns({
               }
               break;
           }
+          if (event?.type === 'done') await attachGeneratedImages();
           const write = persistEvent(event);
           scheduleNotify();
           if (event?.type === 'done') {
@@ -232,6 +284,7 @@ export function createChatTurns({
 
   return {
     send: (prompt, titleText) => send(prompt, undefined, titleText),
+    continueWith,
     stop() { controllers.get(store.getActiveConversation())?.abort(); },
     retry(messageId) {
       const message = store.getActiveConversation().messages.find(message => message.id === messageId);

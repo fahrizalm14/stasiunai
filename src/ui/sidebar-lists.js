@@ -113,6 +113,11 @@ function createConversationRow(handlers, drag) {
 
     const rel = formatRelativeTime(item.updatedAt);
     if (time.textContent !== rel) time.textContent = rel;
+    // The time column is hidden for width; keep it reachable as tooltip text.
+    const words = { mnt: 'menit', j: 'jam', h: 'hari', bln: 'bulan', thn: 'tahun' };
+    const ago = rel === 'Baru saja' ? 'baru saja' : rel.replace(/(\S+)$/, unit => words[unit] ?? unit) + ' lalu';
+    const tip = rel ? `${item.title}\nDiperbarui ${ago}` : item.title;
+    if (select.title !== tip) select.title = tip;
   }
 
   function editTitle() {

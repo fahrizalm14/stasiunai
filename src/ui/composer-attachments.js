@@ -1,4 +1,4 @@
-import { readTextAttachment } from './attachments.js';
+import { readAttachment } from './attachments.js';
 import { createIcon } from './icons.js';
 
 export function createComposerAttachments(card, frame, isReady) {
@@ -50,7 +50,14 @@ export function createComposerAttachments(card, frame, isReady) {
         renderAttachments();
       });
 
-      chip.append(createIcon('file', { size: 13, className: 'attachment-chip-icon' }), nameEl, removeBtn);
+      let lead = createIcon('file', { size: 13, className: 'attachment-chip-icon' });
+      if (att.kind === 'image' && att.base64) {
+        lead = document.createElement('img');
+        lead.className = 'attachment-chip-thumb';
+        lead.alt = '';
+        lead.src = `data:${att.mime};base64,${att.base64}`;
+      }
+      chip.append(lead, nameEl, removeBtn);
       frag.appendChild(chip);
     }
     attachBar.replaceChildren(frag);
@@ -67,7 +74,7 @@ export function createComposerAttachments(card, frame, isReady) {
     showAttachError('');
     const errors = [];
     for (const file of Array.from(files)) {
-      const result = await readTextAttachment(file);
+      const result = await readAttachment(file);
       if (result.ok) {
         attachments.push(result.attachment);
       } else {

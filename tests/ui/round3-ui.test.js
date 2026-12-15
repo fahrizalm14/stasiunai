@@ -235,8 +235,8 @@ test('attachment sanitization strips traversal/special chars, enforces 512 KB li
 test('sidebar groups project conversations under projects without filter mode and persists collapse state', () => withDOM(root => {
   const store = createStore();
   store.state.projects = [{ id: 'p1', name: 'StasiunAI', path: '/work/stasiunai' }];
-  const projConv = createConversation({ id: 'cp1', title: 'Chat proyek', projectId: 'p1', updatedAt: 2000 });
-  const looseConv = createConversation({ id: 'cl1', title: 'Chat umum', projectId: null, updatedAt: 1000 });
+  const projConv = createConversation({ id: 'cp1', title: 'Chat proyek', projectId: 'p1', updatedAt: 2000, persisted: true });
+  const looseConv = createConversation({ id: 'cl1', title: 'Chat umum', projectId: null, updatedAt: 1000, persisted: true });
   store.state.conversations = [projConv, looseConv];
   store.state.activeConversationId = looseConv.id;
 

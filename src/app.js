@@ -8,6 +8,12 @@ import { loadAgentModels } from './ui/agents.js';
 import { buildPromptWithAttachments } from './ui/attachments.js';
 import { createPersistence } from './ui/persist.js';
 import { createChatTurns } from './ui/turns.js';
+import { createMemoryServices } from './ui/memory-services.js';
+import { createMemoryDialog } from './ui/memory-dialog.js';
+import { createToaster } from './ui/toast.js';
+import { suggestAgent } from './core/limit-switch.js';
+import { artifactPathForStep, readImageDataUrl } from './core/artifacts.js';
+import { openArtifact } from './ui/artifact-preview.js';
 import { createPopoverMenu } from './ui/conv-menu.js';
 import { createFolderPicker } from './ui/folder-picker.js';
 import { createProjectDialog } from './ui/projects.js';
@@ -32,16 +38,26 @@ let activePlatform = null;
 let platformError = '';
 /** @type {ReturnType<typeof createRightPanel> | null} */
 let rightPanel = null;
+/** Home folder, resolved once the platform is active; needed to resolve artifact paths in steps. */
+let homeDir = '';
 const quota = createQuotaStore(() => (canSend(store.state) ? activePlatform : null));
 const persistence = createPersistence({
   store,
   onAlignModel: alignModel,
   ensureModelsLoaded,
 });
+const memory = createMemoryServices({
+  getPlatform: () => (canSend(store.state) ? activePlatform : null),
+  getRepo: () => persistence.getRepo(),
+  isDemo: () => store.state.platformMode === 'demo',
+});
 const turns = createChatTurns({
   store,
+  prepareContext: input => memory.prepareContext(input),
   getPlatform: () => activePlatform,
   getChats: persistence.getChatsService,
+  ensureModelsLoaded,
+  alignModel,
   onRunningChange: syncDockBadge,
   onLimit: (event) => quota.recordLimit(event),
   onTurnSettled: (conv, agent) => {
@@ -50,6 +66,14 @@ const turns = createChatTurns({
     rightPanel?.onTurnDone(conv);
   },
 });
+
+/** Resolve the home folder once file access exists (desktop must not touch fs before permission is granted). */
+function loadHomeDir() {
+  if (homeDir || !activePlatform) return;
+  void Promise.resolve(activePlatform.fs?.home?.())
+    .then(home => { if (home) { homeDir = home; store.notify(); } })
+    .catch(() => {});
+}
 
 /**
  * Apply theme attribute to document root.
@@ -71,17 +95,30 @@ function syncDockBadge() {
   activePlatform?.app?.setBadge?.(count > 0 ? String(count) : '').catch(() => {});
 }
 
+const pendingModels = new Map();
+
 /**
  * Ensure models are loaded for an agent and pick a valid default model & effort.
  * In desktop mode prior to permission grant, avoid invoking CLI-backed model discovery.
  * @param {import('./ui/state.js').AgentId} agent
  */
-async function ensureModelsLoaded(agent) {
+function ensureModelsLoaded(agent) {
   const { state } = store;
-  if (!activePlatform || !canSend(state) || state.loadingModels[agent] || state.modelsByAgent[agent].length) return;
+  if (!activePlatform || !canSend(state) || state.modelsByAgent[agent].length) return Promise.resolve();
+  if (pendingModels.has(agent)) return pendingModels.get(agent);
   state.loadingModels[agent] = true;
+  const loading = Promise.resolve().then(() => loadModels(agent)).finally(() => {
+    pendingModels.delete(agent);
+    state.loadingModels[agent] = false;
+    store.notify();
+  });
+  pendingModels.set(agent, loading);
   store.notify();
+  return loading;
+}
 
+async function loadModels(agent) {
+  const { state } = store;
   try {
     const { models, defaultModel } = await loadAgentModels(activePlatform, agent, state.platformMode === 'demo');
     state.modelsByAgent[agent] = models;
@@ -92,9 +129,6 @@ async function ensureModelsLoaded(agent) {
     }
   } catch {
     state.modelErrors[agent] = true;
-  } finally {
-    state.loadingModels[agent] = false;
-    store.notify();
   }
 }
 
@@ -116,7 +150,7 @@ async function handleRequestAccess() {
   store.state.accessState = next;
   if (next === 'granted') {
     await persistence.init(activePlatform);
-    if (!store.state.storageError) quota.start();
+    if (!store.state.storageError) { quota.start(); loadHomeDir(); }
   } else store.notify();
 }
 
@@ -222,6 +256,35 @@ function mountChatShell() {
     onSaveDefaults: persistence.saveGlobalDefaults,
   });
 
+  const toaster = createToaster(shell);
+  const activeProject = () => {
+    const conv = store.getActiveConversation();
+    const project = conv?.projectId ? store.state.projects.find(item => item.id === conv.projectId) : null;
+    return project ? { id: project.id, name: project.name } : null;
+  };
+  const memoryDialog = createMemoryDialog(shell, {
+    getScopes: () => memory.services()?.scopes ?? null,
+    getProject: activeProject,
+    onChanged: scope => { if (scope === 'global') memory.markGlobalChanged(); },
+    onToast: (message, options) => toaster.show(message, options),
+  });
+
+  // Extract memories when the user leaves a conversation (one cheap call, only on new content).
+  let lastActiveId = store.state.activeConversationId;
+  store.subscribe(() => {
+    const currentId = store.state.activeConversationId;
+    if (currentId === lastActiveId) return;
+    const left = store.state.conversations.find(conv => conv.id === lastActiveId);
+    lastActiveId = currentId;
+    if (!left?.persisted || left.running || store.state.platformMode === 'demo') return;
+    memory.extractFrom(left).then(({ saved }) => {
+      if (!saved?.length) return;
+      toaster.show(`${saved.length} memori baru tersimpan.`, {
+        actionLabel: 'Urungkan', onAction: () => void memory.undoSaved(saved, left.projectId),
+      });
+    }).catch(() => {});
+  });
+
   async function newChat(projectId = null) {
     if (await persistence.createNewChat(projectId)) composer.focusInput();
   }
@@ -261,17 +324,46 @@ function mountChatShell() {
       });
     },
     onOpenQuota: showQuotaPopover,
+    onOpenMemory: () => memoryDialog.open(),
   });
 
   const permBanner = createPermissionBanner(permBannerEl, {
     onRequestAccess: handleRequestAccess,
   });
 
+  async function imageScope() {
+    if (!activePlatform) throw new Error('Platform belum siap.');
+    return { cwd: store.getActiveConversation().cwd || '~', home: await activePlatform.fs.home() };
+  }
+
   const messagesView = createMessagesView(messagesEl, {
     onQuickPrompt(text) {
       composer.setDraftAndFocus(text);
     },
     onRetry: turns.retry,
+    async loadImage(path) {
+      const scope = await imageScope();
+      return readImageDataUrl(activePlatform, path, scope);
+    },
+    // Chat links show the artifact in the right panel; only fall back to the system viewer when it cannot.
+    async onOpenImage(path) {
+      if (await rightPanel?.openArtifact(path).catch(() => false)) return;
+      await openArtifact(activePlatform, path, await imageScope(), false).catch(() => {});
+    },
+    onOpenArtifact: path => void rightPanel?.openArtifact(path).catch(() => {}),
+    artifactForStep: step => artifactPathForStep(step, {
+      cwd: store.getActiveConversation().cwd || '~', home: homeDir,
+    }),
+    suggestAgent: current => suggestAgent({ snapshot: quota.getSnapshot(), current })?.agent ?? null,
+    onContinueWith: (agent, messageId) => void turns.continueWith(agent, messageId),
+    async onRemember(text) {
+      const conv = store.getActiveConversation();
+      const saved = await memory.remember(text, { projectId: conv.projectId }).catch(() => null);
+      if (!saved || saved.action === 'unchanged') { toaster.show('Sudah diingat.'); return; }
+      toaster.show('Diingat.', {
+        actionLabel: 'Urungkan', onAction: () => void memory.undoSaved([saved], conv.projectId),
+      });
+    },
   });
 
   const composer = createComposer(composerEl, {
@@ -400,7 +492,7 @@ async function activate(mode, platform) {
     store.notify();
     await ensureModelsLoaded(store.getActiveConversation().activeAgent);
   }
-  if (canSend(store.state) && !store.state.storageError) quota.start();
+  if (canSend(store.state) && !store.state.storageError) { quota.start(); loadHomeDir(); }
 }
 
 // Render immediately before awaiting desktop capability (per desktop-api.md).

@@ -261,3 +261,78 @@ test('running steps finalize when a turn ends and pathological auto-titles are c
   await ok.idle();
   expect(ok.conv.messages.at(-1).steps[0].state).toBe('done');
 });
+
+test('agent receives the prepared prompt while history keeps what the user typed, and the divider gets the summary', async () => {
+  const received = [];
+  const store = createStore();
+  store.state.platformMode = 'bridge';
+  store.state.modelsByAgent.claude = [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }];
+  const begun = [];
+  const chats = {
+    create: async () => ({ id: 'c1' }),
+    beginTurn: async input => { begun.push(input.prompt); return {}; },
+    recordEvent: async () => {},
+  };
+  const prepared = [];
+  const turns = createChatTurns({
+    store, getChats: () => chats, getPlatform: () => ({ kind: 'bridge' }), scheduleFrame: queueMicrotask,
+    startTurn: async function* (_platform, _agent, params) {
+      received.push(params.prompt);
+      yield { type: 'done', status: 'success' };
+    },
+    prepareContext: async input => {
+      prepared.push(input);
+      return { prompt: `KONTEKS\n${input.prompt}`, resume: false, handoff: { summary: 'Ringkas.' } };
+    },
+  });
+  const conv = store.getActiveConversation();
+  conv.activeModel = 'sonnet';
+  conv.lastMessageAgent = 'codex';
+  expect(turns.send('halo')).toBe(true);
+  await new Promise(resolve => {
+    const off = store.subscribe(() => { if (!conv.running) { off(); resolve(); } });
+  });
+  expect(received).toEqual(['KONTEKS\nhalo']);
+  expect(begun).toEqual(['halo']);
+  expect(prepared[0]).toMatchObject({ conversationId: 'c1', toAgent: 'claude', fromAgent: 'codex', prompt: 'halo' });
+  expect(conv.messages.find(m => m.role === 'user').text).toBe('halo');
+  expect(conv.messages.find(m => m.role === 'divider').summary).toBe('Ringkas.');
+});
+
+test('quota continuation stays with the originating chat while models are loading', async () => {
+  const store = createStore();
+  store.state.platformMode = 'bridge';
+  store.state.modelsByAgent.codex = [{ id: 'sol', efforts: ['medium'] }];
+  const models = Promise.withResolvers();
+  const received = [];
+  const turns = createChatTurns({
+    store, getPlatform: () => ({ kind: 'bridge' }), scheduleFrame: queueMicrotask,
+    ensureModelsLoaded: () => models.promise,
+    alignModel: conv => { conv.activeModel = 'sol'; },
+    startTurn: (_platform, agent, options) => {
+      received.push({ agent, ...options });
+      return [{ type: 'done', status: 'success' }];
+    },
+  });
+  const source = store.getActiveConversation();
+  source.cwd = '/first-project';
+  source.messages.push({ id: 'limited', role: 'assistant', retryContext: { prompt: 'prompt pertama' } });
+
+  const continuation = turns.continueWith('codex', 'limited');
+  const other = store.addConversation({ cwd: '/second-project' });
+  models.resolve();
+  expect(await continuation).toBe(false);
+  expect(source.activeAgent).toBe('claude');
+  expect(other.messages).toEqual([]);
+  expect(received).toEqual([]);
+
+  store.selectConversation(source.id);
+  const moved = turns.continueWith('codex', 'limited');
+  source.cwd = '/moved-project';
+  expect(await moved).toBe(false);
+  expect(received).toEqual([]);
+
+  source.cwd = '/first-project';
+  expect(await turns.continueWith('codex', 'limited')).toBe(true);
+  expect(received[0]).toMatchObject({ agent: 'codex', cwd: '/first-project', prompt: 'prompt pertama' });
+});

@@ -219,7 +219,7 @@ export function createArtifactsTab(container, opts) {
 
       const tagEl = document.createElement('span');
       tagEl.className = 'artifact-row-tag';
-      tagEl.textContent = item.source === 'antigravity' ? 'Antigravity' : item.kind.toUpperCase();
+      tagEl.textContent = item.source === 'antigravity' ? 'Antigravity' : item.source === 'codex' ? 'Codex' : item.kind.toUpperCase();
 
       btn.append(nameEl, tagEl);
       btn.addEventListener('click', () => selectArtifact(item.path));
@@ -290,6 +290,8 @@ export function createArtifactsTab(container, opts) {
       }
     }
 
+    // The turn can settle a tick after the page is torn down (tests, window closing).
+    if (typeof document === 'undefined') return;
     if (conv.id === activeConv?.id) {
       await refresh(activeConv);
       if (conv.id !== activeConv?.id) return;
@@ -324,6 +326,13 @@ export function createArtifactsTab(container, opts) {
 
   return {
     selectArtifact,
+    /** Refresh the list (the file may be new), then show it. Resolves false when it is not an allowed artifact. */
+    async openPath(path) {
+      if (activeConv) await refresh(activeConv);
+      if (!items.some(item => item.path === path)) return false;
+      selectArtifact(path);
+      return true;
+    },
     focusWebPreview: () => urlInput.focus(),
     setConversation(conv, { refreshNow = true } = {}) {
       const switched = conv?.id !== activeConv?.id;

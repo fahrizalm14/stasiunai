@@ -1,4 +1,4 @@
-import { createConversation, nextId } from './state.js';
+import { createConversation, isEmptyDraft, nextId } from './state.js';
 
 /** @typedef {import('./state.js').AgentId} AgentId */
 /** @typedef {import('./state.js').EffortLevel} EffortLevel */
@@ -102,6 +102,6 @@ export function getVisibleConversations(state) {
     ];
 
   return candidates
-    .filter(conv => !conv.archived)
+    .filter(conv => !conv.archived && !isEmptyDraft(conv))
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt);
 }

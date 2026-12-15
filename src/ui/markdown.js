@@ -24,14 +24,20 @@ h1, h2, h3, h4, h5, h6 {
   scroll-margin-block-start: var(--markdown-heading-offset, 0);
 }
 :is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 0; }
-h1 { font-size: 1.25rem; }
-h2 { font-size: 1.12rem; }
-h3 { font-size: 1.02rem; }
+h1 { font-size: var(--markdown-h1, 1.25rem); }
+h2 { font-size: var(--markdown-h2, 1.12rem); }
+h3 { font-size: var(--markdown-h3, 1.02rem); }
+h1 { padding-bottom: var(--markdown-h1-rule, 0); border-bottom: var(--markdown-h1-border, 0); }
 h4, h5, h6 { font-size: 14px; }
 strong { font-weight: var(--weight-strong, 600); }
 ul, ol { margin: 0 0 0.75em; padding-left: 1.4em; }
 li { margin: 0.25em 0; }
-li > input[type="checkbox"] { margin-inline-end: 0.4em; accent-color: var(--accent); }
+li:has(> .md-check) { list-style: none; margin-left: -1.2em; }
+.md-check { margin-inline-end: 0.45em; color: var(--accent); }
+.md-image { color: var(--text-secondary); font-style: italic; }
+.md-image::before { content: "🖼 "; font-style: normal; }
+.md-link-local { border-bottom: 1px dotted var(--text-muted, #6b6f76); cursor: help; }
+img.md-img { display: block; max-width: 100%; height: auto; margin: 0.8em 0; border-radius: 8px; border: 1px solid var(--border-subtle, rgba(0,0,0,0.08)); }
 blockquote {
   margin: 0.75em 0;
   padding: 0.35em 0.9em;
@@ -110,6 +116,8 @@ table {
   font-size: 14px;
 }
 th, td {
+  overflow-wrap: normal;
+  word-break: normal;
   text-align: left;
   padding: 0.45rem 0.65rem;
   border-bottom: 1px solid var(--border-divider, #e6e8eb);
@@ -142,9 +150,11 @@ const ALLOWED_ATTR = ['href', 'target', 'rel', 'title', 'class', 'type', 'align'
 
 /**
  * Create a Shadow DOM host element for safely rendering agent Markdown output.
+ * @param {{ resolveImage?: (src: string, alt: string) => Promise<string|null> }} [options]
+ *   Optional loader that turns a local image path into a validated data URL.
  * @returns {{ host: HTMLDivElement, update: (markdown: string) => void }}
  */
-export function createMarkdownView() {
+export function createMarkdownView({ resolveImage } = {}) {
   const host = document.createElement('div');
   host.className = 'markdown-host';
   const shadow = host.attachShadow({ mode: 'open' });
@@ -156,6 +166,23 @@ export function createMarkdownView() {
   shadow.append(styleEl, contentEl);
 
   let lastRendered = '';
+
+  /** Replace placeholder spans with images the caller validated; remote and data URLs are never loaded. */
+  async function hydrateImages(version) {
+    for (const span of contentEl.querySelectorAll('.md-image')) {
+      const src = span.getAttribute('title') || '';
+      if (!src || /^[a-z][a-z0-9+.-]*:/i.test(src)) continue;
+      const alt = span.textContent || '';
+      let dataUrl = null;
+      try { dataUrl = await resolveImage(src, alt); } catch { dataUrl = null; }
+      if (!dataUrl || version !== lastRendered || !span.isConnected) continue;
+      const img = document.createElement('img');
+      img.className = 'md-img';
+      img.alt = alt;
+      img.src = dataUrl;
+      span.replaceWith(img);
+    }
+  }
 
   /**
    * Update rendered Markdown content safely.
@@ -180,6 +207,7 @@ export function createMarkdownView() {
           enableCopy(button, () => code?.textContent || '');
         }
         lastRendered = next;
+        if (resolveImage) void hydrateImages(next);
         return;
       }
     } catch {

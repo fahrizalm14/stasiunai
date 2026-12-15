@@ -2,7 +2,7 @@
 /** @typedef {ReturnType<typeof import('./sqlite.js').createSqlite>} Sqlite */
 
 // Explicit manifest so the same migration assets load in Node and the browser.
-const migrations = ['001_init.sql', '002_sidebar.sql'];
+const migrations = ['001_init.sql', '002_sidebar.sql', '003_handoff.sql'];
 
 /** @param {Platform} platform @param {string} filename */
 async function readMigration(platform, filename) {

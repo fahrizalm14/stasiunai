@@ -266,6 +266,11 @@
   --markdown-font-size: 15px;
   --markdown-line-height: 1.75;
   --markdown-heading-offset: 52px;
+  --markdown-h1: 1.75rem;
+  --markdown-h2: 1.38rem;
+  --markdown-h3: 1.15rem;
+  --markdown-h1-rule: 0.3em;
+  --markdown-h1-border: 1px solid var(--border-divider);
   width: 100%;
   max-width: 78ch;
   margin-inline: auto;

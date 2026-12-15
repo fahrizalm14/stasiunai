@@ -54,6 +54,7 @@
  * @property {AgentId} [fromAgent]
  * @property {AgentId} [toAgent]
  * @property {string} [toModel]
+ * @property {string} [summary] Handoff summary shown inside an agent-switch divider.
  *
  * @typedef {Object} Conversation
  * @property {string} id
@@ -142,6 +143,14 @@ export function createConversation(defaults = {}) {
 /**
  * Create the in-memory store with simple listener subscriptions.
  */
+/**
+ * An unsent new chat: never saved, no messages, nothing running.
+ * @param {Conversation} conv
+ */
+export function isEmptyDraft(conv) {
+  return !conv.persisted && !conv.messages.length && !conv.running && !conv.localHistory && !conv.creating;
+}
+
 export function createStore() {
   const initialConv = createConversation();
 
@@ -243,6 +252,8 @@ export function createStore() {
     });
     state.conversations.unshift(conv);
     state.activeConversationId = conv.id;
+    // A new chat that never got a message is not a conversation yet: do not let drafts pile up.
+    state.conversations = state.conversations.filter(item => item === conv || !isEmptyDraft(item));
     pruneArchived();
     notify();
     return conv;

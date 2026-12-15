@@ -14,6 +14,7 @@ function key(key, target = document) {
 test('project actions stay distinct and only an internal chat drag can move a conversation', () => withDOM(root => {
   const store = createStore();
   const conv = store.getActiveConversation();
+  conv.persisted = true;
   store.state.projects = [{ id: 'pa', name: 'A' }, { id: 'pb', name: 'B' }];
   const calls = [];
   const sidebar = createSidebar(root, {
@@ -56,6 +57,7 @@ test('project actions stay distinct and only an internal chat drag can move a co
 test('sidebar menu and inline rename retain keyboard focus during a background render', () => withDOM(root => {
   const store = createStore();
   const conv = store.getActiveConversation();
+  conv.persisted = true;
   conv.title = '<img src=x>';
   const actions = [];
   const popover = createPopoverMenu(root);

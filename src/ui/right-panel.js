@@ -344,7 +344,15 @@ export function createRightPanel(opts) {
     void artifactsTab.onTurnDone(conv || currentConv);
   }
 
+  /** Open the panel on the Artefak tab and preview one artifact (used by links in the chat). */
+  async function openArtifactPreview(path) {
+    if (!open) setOpen(true, true);
+    navigation.select('artifacts');
+    return artifactsTab.openPath(path);
+  }
+
   return {
+    openArtifact: openArtifactPreview,
     el: panelEl,
     resizer,
     toggleBtn,

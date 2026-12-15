@@ -1,4 +1,5 @@
-import { checkedArtifactPath, getArtifactKind, readArtifactText, readImageDataUrl } from '../core/artifacts.js';
+import { checkedArtifactPath, getArtifactKind, normalizePath, readArtifactText, readImageDataUrl, resolveArtifactPath } from '../core/artifacts.js';
+import { wrapHtmlDocument, wrapSvgDocument } from './artifact-doc.js';
 import { createMarkdownView } from './markdown.js';
 
 export function createArtifactFrame(title, { url, content }) {
@@ -21,8 +22,8 @@ export async function openArtifact(platform, path, scope, reveal) {
   if (result.code !== 0) throw new Error((result.stderr || '').trim() || 'Gagal menampilkan artifact di Finder.');
 }
 
-function renderMarkdownArtifact(content) {
-  const md = createMarkdownView();
+function renderMarkdownArtifact(content, resolveImage) {
+  const md = createMarkdownView({ resolveImage });
   md.update(content);
   const wrap = document.createElement('div');
   wrap.className = 'artifact-md-wrap';
@@ -108,6 +109,12 @@ export async function renderFilePreview(platform, item, snapshotPath, scope, onO
   }
 
   const content = await readArtifactText(platform, snapshotPath || item.path, scope);
-  if (item.kind === 'markdown') return renderMarkdownArtifact(content);
-  return createArtifactFrame(`Pratinjau ${item.name}`, { content });
+  if (item.kind === 'markdown') {
+    // Relative image paths resolve next to the document and go through the same path checks as image artifacts.
+    const folder = normalizePath(item.path).replace(/\/[^/]*$/, '') || '/';
+    const resolveImage = (src) => readImageDataUrl(platform, resolveArtifactPath(src, folder, scope.home), scope);
+    return renderMarkdownArtifact(content, resolveImage);
+  }
+  const doc = item.kind === 'svg' ? wrapSvgDocument(content) : wrapHtmlDocument(content);
+  return createArtifactFrame(`Pratinjau ${item.name}`, { content: doc });
 }

@@ -22,6 +22,7 @@ import { createSidebarLists } from './sidebar-lists.js';
  *   onOpenMenu: (opts: { anchor?: HTMLElement, x?: number, y?: number, items: import('./conv-menu.js').MenuItem[] }) => void,
  *   getQuotaLevel?: (state: any) => ({ remaining: number|null, tone?: string, title?: string } | null),
  *   onOpenSettings: () => void,
+ *   onOpenMemory?: () => void,
  *   onOpenQuota?: (anchor: HTMLElement) => void,
  *   toggleButton?: HTMLElement,
  * }} handlers
@@ -197,7 +198,14 @@ export function createSidebar(container, handlers) {
   quotaBtn.append(quotaMeter);
   quotaBtn.addEventListener('click', () => handlers.onOpenQuota?.(quotaBtn));
 
-  footer.append(settingsBtn, quotaBtn);
+  const memoryBtn = document.createElement('button');
+  memoryBtn.type = 'button';
+  memoryBtn.className = 'sidebar-footer-icon-btn btn-memory';
+  memoryBtn.title = 'Memori';
+  memoryBtn.setAttribute('aria-label', 'Memori');
+  memoryBtn.append(createIcon('sparkle', { size: 16 }));
+  memoryBtn.addEventListener('click', () => handlers.onOpenMemory?.());
+  footer.append(settingsBtn, memoryBtn, quotaBtn);
 
   container.replaceChildren(brandRow, actions, scrollBody, footer);
 

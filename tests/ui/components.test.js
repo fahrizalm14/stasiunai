@@ -374,3 +374,58 @@ test('Markdown consumes fences with extra info and keeps the surrounding paragra
   expect(stdout).toContain('let start = &quot;&lt;tag&gt;&quot;;\n```');
   expect(stdout).toContain('<p>Sesudah</p>');
 });
+
+test('agent-switch divider reveals its handoff summary, and a blocking limit offers the suggested agent', () => withDOM(() => {
+  const divider = createMessageNode({ id: 'd', role: 'divider', createdAt: 1, toAgent: 'codex', toModel: 'sol' }, {});
+  expect(divider.el.querySelector('.msg-divider-details').className).not.toContain('has-summary');
+  divider.update({ id: 'd', role: 'divider', summary: 'Tujuan: tombol simpan' });
+  expect(divider.el.querySelector('.msg-divider-details').className).toContain('has-summary');
+  expect(divider.el.querySelector('.msg-divider-summary').textContent).toBe('Tujuan: tombol simpan');
+
+  const picked = [];
+  const message = {
+    id: 'a', role: 'assistant', createdAt: 1, agent: 'claude', text: '', steps: [], status: 'error',
+    limit: { agent: 'claude', status: 'blocked', utilization: 1 }, error: { message: 'habis' },
+  };
+  const handlers = { suggestAgent: () => 'codex', onContinueWith: (agent, id) => picked.push([agent, id]), onRetry() {} };
+  const record = createMessageNode(message, handlers);
+  record.update(message);
+  const button = record.el.querySelector('.msg-limit-continue');
+  expect(button.hidden).toBe(false);
+  expect(button.textContent).toContain('Codex');
+  button.dispatchEvent(new Event('click'));
+  expect(picked).toEqual([['codex', 'a']]);
+
+  const warning = createMessageNode({ ...message, limit: { agent: 'claude', status: 'allowed', utilization: 0.85 } }, handlers);
+  warning.update({ ...message, limit: { agent: 'claude', status: 'allowed', utilization: 0.85 } });
+  expect(warning.el.querySelector('.msg-limit-continue').hidden).toBe(true);
+}));
+
+test('file steps that produced an artifact link to the right-panel preview without toggling the step', () => withDOM(root => {
+  const opened = [];
+  const handlers = {
+    artifactForStep: step => (step.detail.endsWith('.png') ? step.detail : ''),
+    onOpenArtifact: path => opened.push(path),
+  };
+  const message = {
+    id: 'a', role: 'assistant', createdAt: 1, agent: 'codex', text: '', status: 'done',
+    steps: [
+      { id: 's1', kind: 'file', title: 'Gambar dihasilkan', detail: '/h/.stasiunai/artifacts/c/images/codex-a.png', state: 'done' },
+      { id: 's2', kind: 'file', title: 'Perubahan file', detail: 'src/a.js', state: 'done' },
+    ],
+  };
+  const record = createMessageNode(message, handlers);
+  root.append(record.el);
+  record.update(message);
+  const group = record.el.querySelector('.step-group');
+  group.open = true;
+  group.dispatchEvent(new Event('toggle'));
+  const [withLink, without] = record.el.querySelectorAll('.step-item');
+  const link = withLink.querySelector('.step-open');
+  expect(link.hidden).toBe(false);
+  expect(without.querySelector('.step-open').hidden).toBe(true);
+  let prevented = false;
+  link.dispatchEvent(Object.assign(new Event('click', { cancelable: true }), { preventDefault() { prevented = true; } }));
+  expect(prevented).toBe(true);
+  expect(opened).toEqual(['/h/.stasiunai/artifacts/c/images/codex-a.png']);
+}));

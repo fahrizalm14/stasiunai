@@ -207,3 +207,63 @@ describe('core/artifacts discovery, snapshotting, and image loading', () => {
     })).rejects.toThrow('Folder versi artifact tidak aman');
   }));
 });
+
+test('agent output folders are discovered at their real locations and checked against allowed roots', async () => {
+  const { createFakePlatform } = await import('../../src/platform/fake.js');
+  const { listSessionImages, collectConversationArtifacts, listAntigravityArtifacts } = await import('../../src/core/artifacts.js');
+  const png = 'x';
+  const platform = createFakePlatform({ home: '/home/u', files: {
+    '/home/u/.codex/generated_images/thr1/exec-1.png': png,
+    '/home/u/.codex/generated_images/thr1/notes.md': 'x',
+    '/home/u/.gemini/antigravity-cli/brain/s1/kiosk.jpg': png,
+    '/home/u/.gemini/antigravity-cli/brain/s1/plan.md': 'x',
+    '/home/u/.gemini/antigravity-cli/brain/s1/.tempmediaStorage/media.png': png,
+    '/home/u/.gemini/antigravity/brain/old/legacy.png': png,
+  } });
+  const home = '/home/u';
+  expect((await listSessionImages(platform, { agent: 'codex', sessionId: 'thr1', home })).map(i => i.name)).toEqual(['exec-1.png']);
+  expect((await listSessionImages(platform, { agent: 'agy', sessionId: 's1', home })).map(i => i.name)).toEqual(['kiosk.jpg']);
+  expect((await listAntigravityArtifacts(platform, { sessionId: 's1', home })).map(i => i.name).sort()).toEqual(['kiosk.jpg', 'plan.md']);
+  expect((await listAntigravityArtifacts(platform, { sessionId: 'old', home })).map(i => i.name)).toEqual(['legacy.png']);
+  expect(await listSessionImages(platform, { agent: 'claude', sessionId: 'x', home })).toEqual([]);
+  expect(await listSessionImages(platform, { agent: 'codex', sessionId: '../etc', home })).toEqual([]);
+  const collected = await collectConversationArtifacts(platform, { cwd: '/home/u/p', messages: [], sessions: { codex: 'thr1', agy: 's1' } });
+  expect(collected.items.map(i => `${i.source}:${i.name}`).sort()).toEqual(['antigravity:kiosk.jpg', 'antigravity:plan.md', 'codex:exec-1.png']);
+});
+
+test('generated images preserve earlier bytes when the same source is overwritten', async () => {
+  const { trackGeneratedImages } = await import('../../src/core/generated-images.js');
+  const { createNodePlatform } = await import('../../src/platform/node.js');
+  const { withStoreDir } = await import('../store/fixture.js');
+  const { mkdir, readFile, writeFile, symlink } = await import('node:fs/promises');
+  await withStoreDir(async dir => {
+    const home = `${dir}/home`;
+    const platform = createNodePlatform();
+    platform.fs.home = async () => home;
+    const folder = `${home}/.codex/generated_images/thr1`;
+    await mkdir(folder, { recursive: true });
+    const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8z8BQz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC'), c => c.charCodeAt(0));
+    const source = `${folder}/exec-1.png`;
+    const opts = { conversationId: 'conv-1', agent: 'codex', sessionId: 'thr1' };
+    const first = await trackGeneratedImages(platform, opts);
+    await writeFile(source, png);
+    const [original] = await Array.fromAsync(first('thr1'));
+    expect(original).toStartWith(`${home}/.stasiunai/artifacts/conv-1/images/codex-`);
+    expect(new Uint8Array(await readFile(original))).toEqual(png);
+
+    const next = await trackGeneratedImages(platform, opts);
+    const updated = png.slice();
+    updated[updated.length - 1] ^= 1;
+    await writeFile(source, updated);
+    await writeFile(`${folder}/oversized.png`, Buffer.alloc(10 * 1024 * 1024 + 1));
+    await writeFile(`${dir}/outside.png`, png);
+    await symlink(`${dir}/outside.png`, `${folder}/link.png`);
+    const copies = await Array.fromAsync(next('thr1'));
+    expect(copies).toHaveLength(1);
+    expect(copies[0]).not.toBe(original);
+    expect(new Uint8Array(await readFile(copies[0]))).toEqual(updated);
+    expect(new Uint8Array(await readFile(original))).toEqual(png);
+    const unchanged = await trackGeneratedImages(platform, opts);
+    expect(await Array.fromAsync(unchanged('thr1'))).toEqual([]);
+  });
+});

@@ -9,7 +9,7 @@ const kindLabels = {
 };
 const stateLabels = { running: 'Berjalan', error: 'Gagal', done: 'Selesai' };
 
-function createStepRow(onOpen) {
+function createStepRow(onOpen, handlers = {}) {
   const el = document.createElement('details');
   el.className = 'step-item';
 
@@ -20,10 +20,22 @@ function createStepRow(onOpen) {
   title.className = 'step-title';
   const status = document.createElement('span');
   status.className = 'step-status';
-  summary.append(kind, title, status);
+  const openLink = document.createElement('button');
+  openLink.type = 'button';
+  openLink.className = 'step-open';
+  openLink.textContent = 'Buka di panel';
+  openLink.hidden = true;
+  summary.append(kind, title, openLink, status);
   el.append(summary);
 
   let step;
+  let artifactPath = '';
+  openLink.addEventListener('click', event => {
+    // Inside <summary>: keep the click from toggling the step row.
+    event.preventDefault();
+    event.stopPropagation();
+    if (artifactPath) handlers.onOpenArtifact?.(artifactPath);
+  });
   let detail;
   function syncDetail() {
     if (!el.open || !step?.detail) {
@@ -60,6 +72,9 @@ function createStepRow(onOpen) {
       kind.textContent = Object.hasOwn(kindLabels, step.kind) ? kindLabels[step.kind] : 'Langkah';
       title.textContent = step.title;
       status.textContent = stateLabels[state];
+      artifactPath = step.kind === 'file' ? handlers.artifactForStep?.(step) ?? '' : '';
+      openLink.hidden = !artifactPath || !handlers.onOpenArtifact;
+      openLink.setAttribute('aria-label', `Buka ${artifactPath.split('/').pop() || 'artefak'} di panel`);
       summary.setAttribute('aria-disabled', String(!step.detail));
       summary.tabIndex = step.detail ? 0 : -1;
       if (!step.detail && el.open) el.open = false;
@@ -68,7 +83,7 @@ function createStepRow(onOpen) {
   };
 }
 
-function createStepGroup() {
+function createStepGroup(handlers) {
   const el = document.createElement('details');
   el.className = 'step-group';
 
@@ -101,7 +116,7 @@ function createStepGroup() {
     steps.forEach((step, index) => {
       let row = rows.get(step.id);
       if (!row) {
-        row = createStepRow(selectRow);
+        row = createStepRow(selectRow, handlers);
         rows.set(step.id, row);
       }
       row.update(step);
@@ -150,7 +165,8 @@ function createStepGroup() {
   };
 }
 
-export function createMessageTimeline() {
+/** @param {{ artifactForStep?: (step: object) => string, onOpenArtifact?: (path: string) => void }} [handlers] */
+export function createMessageTimeline(handlers = {}) {
   const el = document.createElement('div');
   el.className = 'message-timeline';
   const textViews = new Map();
@@ -169,7 +185,7 @@ export function createMessageTimeline() {
       const id = groupSteps[0].id;
       let group = stepGroups.get(id);
       if (!group) {
-        group = createStepGroup();
+        group = createStepGroup(handlers);
         stepGroups.set(id, group);
       }
       group.update(groupSteps);

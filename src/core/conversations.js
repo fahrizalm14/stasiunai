@@ -117,10 +117,13 @@ export function createConversationService(platform, store) {
     async open(id) {
       const conversation = await store.getConversation(id);
       if (!conversation) return null;
-      const [messages, latest] = await Promise.all([
-        store.listMessages(id), store.listLatestAgentSessions(id),
+      const [messages, latest, handoffs] = await Promise.all([
+        store.listMessages(id), store.listLatestAgentSessions(id), store.listHandoffs(id),
       ]);
-      return { conversation, messages, sessions: Object.fromEntries(latest.map(row => [row.agent, row.sessionId])) };
+      return {
+        conversation, messages, handoffs,
+        sessions: Object.fromEntries(latest.map(row => [row.agent, row.sessionId])),
+      };
     },
     /** @param {TurnInput} input */
     async beginTurn(input) {

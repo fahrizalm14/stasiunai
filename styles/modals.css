@@ -708,3 +708,19 @@ body:has(dialog:modal) .skeleton-line {
     pointer-events: auto;
   }
 }
+
+/* Memory page */
+.memory-dialog { width: min(640px, calc(100vw - 32px)); max-height: min(720px, calc(100vh - 48px)); padding: 16px; }
+.memory-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.memory-head h2 { margin: 0; font-size: 1.05rem; font-weight: var(--weight-medium, 500); }
+.memory-search { width: 100%; box-sizing: border-box; padding: 8px 10px; margin-bottom: 8px; }
+.memory-note { margin: 0 0 8px; font-size: 0.8rem; color: var(--text-secondary); }
+.memory-list { list-style: none; margin: 0; padding: 0; overflow: auto; max-height: 52vh; }
+.memory-item { border-top: 1px solid var(--border-divider); padding: 6px 0; }
+.memory-item summary { cursor: pointer; display: grid; gap: 2px; }
+.memory-badge { font-size: 0.74rem; color: var(--text-secondary); }
+.memory-desc { font-size: 0.84rem; color: var(--text-secondary); }
+.memory-form { display: grid; gap: 6px; margin-top: 8px; }
+.memory-form input, .memory-form select, .memory-form textarea { width: 100%; box-sizing: border-box; padding: 6px 8px; font: inherit; }
+.memory-actions { display: flex; gap: 8px; }
+.memory-empty { padding: 16px 0; font-size: 0.86rem; color: var(--text-secondary); }

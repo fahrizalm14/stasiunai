@@ -59,11 +59,17 @@ export function isAllowedArtifactPath(filePath, { cwd = '', home = '' } = {}) {
   return Boolean(artifactRoot(target, normCwd, normHome));
 }
 
-const BRAIN_DIR = '.gemini/antigravity/brain';
+// Antigravity CLI keeps per-conversation output in brain/<conversation-id>; older builds used the legacy folder.
+export const BRAIN_DIR = '.gemini/antigravity-cli/brain';
+export const LEGACY_BRAIN_DIR = '.gemini/antigravity/brain';
+// Codex saves built-in image generations in generated_images/<thread-id>.
+export const CODEX_IMAGES_DIR = '.codex/generated_images';
+export const UPLOADS_DIR = '.stasiunai/uploads';
 const SNAPSHOT_DIR = '.stasiunai/artifacts';
+const MANAGED_DIRS = [BRAIN_DIR, LEGACY_BRAIN_DIR, CODEX_IMAGES_DIR, UPLOADS_DIR, SNAPSHOT_DIR];
 
 function artifactRoot(path, cwd, home) {
-  const roots = home.startsWith('/') && home !== '/' ? [`${home}/${BRAIN_DIR}`, `${home}/${SNAPSHOT_DIR}`] : [];
+  const roots = home.startsWith('/') && home !== '/' ? MANAGED_DIRS.map(dir => `${home}/${dir}`) : [];
   if (cwd.startsWith('/') && cwd !== '/') roots.push(cwd);
   return roots.find(root => isInsidePath(root, path));
 }
@@ -76,9 +82,9 @@ export async function checkedArtifactPath(platform, filePath, { cwd = '', home =
   const root = artifactRoot(path, cwd, home);
   if (!root) throw new Error('Path artifact berada di luar folder yang diizinkan.');
 
-  // A project may itself be a symlink. The two app-managed roots must stay at
+  // A project may itself be a symlink. The app-managed roots must stay at
   // their designated locations under the user's canonical home directory.
-  const managed = [`${home}/${BRAIN_DIR}`, `${home}/${SNAPSHOT_DIR}`].includes(root);
+  const managed = MANAGED_DIRS.some(dir => `${home}/${dir}` === root);
   const canonicalRoot = managed
     ? `${await realPath(platform, home)}/${root.slice(home.length + 1)}`
     : await realPath(platform, root);

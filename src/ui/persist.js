@@ -8,6 +8,25 @@ import { getVisibleConversations, mapStoredConversation, mapStoredMessage } from
 /** @typedef {import('./state.js').AgentId} AgentId */
 /** @typedef {import('../platform/contract.js').Platform} Platform */
 
+/**
+ * Re-create agent-switch dividers (with their summaries) right after the message each handoff followed.
+ * @param {import('./state.js').ChatMessage[]} messages
+ * @param {Array<{id: string, fromAgent: string|null, toAgent: string, toModel: string|null, summary: string, uptoMessageId: string, createdAt: number}>} handoffs
+ */
+function withHandoffDividers(messages, handoffs) {
+  if (!handoffs.length) return messages;
+  const after = new Map();
+  for (const handoff of [...handoffs].reverse()) {
+    const list = after.get(handoff.uptoMessageId) ?? [];
+    list.push({
+      id: `div-${handoff.id}`, role: 'divider', createdAt: handoff.createdAt,
+      fromAgent: handoff.fromAgent, toAgent: handoff.toAgent, toModel: handoff.toModel ?? undefined, summary: handoff.summary,
+    });
+    after.set(handoff.uptoMessageId, list);
+  }
+  return messages.flatMap(message => [message, ...(after.get(message.id) ?? [])]);
+}
+
 /** @param {GlobalDefaults} [defaults] */
 function conversationDefaults(defaults = {}) {
   return {
@@ -162,7 +181,7 @@ export function createPersistence({
         chats.open(conv.id), resolveDefaults(conv.projectId),
       ]);
       if (!opened) throw new Error('Missing conversation');
-      const messages = opened.messages.map(mapStoredMessage);
+      const messages = withHandoffDividers(opened.messages.map(mapStoredMessage), opened.handoffs ?? []);
       const last = messages.findLast(message => message.role === 'assistant');
       Object.assign(conv, conversationDefaults(defaults), {
         messages, sessions: { ...opened.sessions }, lastMessageAgent: last?.agent ?? null, loaded: true,
@@ -363,5 +382,6 @@ export function createPersistence({
     applyProjectToActive, renameConversation, moveConversation, togglePinConversation, archiveConversation,
     createProject, updateProject, archiveProject, saveGlobalDefaults,
     getChatsService: () => state.storageReady ? chats : null,
+    getRepo: () => state.storageReady ? repo : null,
   };
 }

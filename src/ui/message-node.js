@@ -2,6 +2,8 @@ import { createMessageTimeline } from './message-timeline.js';
 import { enableCopy } from './clipboard.js';
 import { getAgentLabel } from './agents.js';
 import { createIcon } from './icons.js';
+import { isLimitBlocking } from '../core/limit-switch.js';
+import { createImageStrip, imagePathsFromSteps, splitUploadedImages } from './message-images.js';
 
 const statusLabels = {
   streaming: 'Sedang bekerja',
@@ -61,21 +63,37 @@ export function createMessageNode(msg, handlers) {
     row.className = 'msg-row msg-row-user';
     const bubble = document.createElement('div');
     bubble.className = 'msg-bubble-user';
-    bubble.textContent = msg.text || '';
-    row.append(bubble, createMessageCopy(() => bubble.textContent));
+    const { text: plainText, paths: uploaded } = splitUploadedImages(msg.text || '');
+    bubble.textContent = plainText;
+    bubble.hidden = !plainText && uploaded.length > 0;
+    const uploads = createImageStrip(handlers);
+    uploads.update(uploaded);
+    row.append(uploads.el, bubble, createMessageCopy(() => plainText));
     return { el: row, update: () => {} };
   }
 
   if (msg.role === 'divider') {
     const divider = document.createElement('div');
     divider.className = 'msg-divider';
-    const pill = document.createElement('span');
+    const details = document.createElement('details');
+    details.className = 'msg-divider-details';
+    const pill = document.createElement('summary');
     pill.className = 'msg-divider-pill';
     const targetName = getAgentLabel(msg.toAgent || '');
     const modelPart = msg.toModel ? ` · ${msg.toModel}` : '';
     pill.textContent = `Pindah ke ${targetName}${modelPart}`;
-    divider.appendChild(pill);
-    return { el: divider, update: () => {} };
+    const body = document.createElement('pre');
+    body.className = 'msg-divider-summary';
+    details.append(pill, body);
+    divider.appendChild(details);
+    // Summary text only arrives after the handoff is built; reveal the toggle then.
+    const apply = next => {
+      body.textContent = next.summary || '';
+      details.classList.toggle('has-summary', Boolean(next.summary));
+      if (!next.summary) details.open = false;
+    };
+    apply(msg);
+    return { el: divider, update: apply };
   }
 
   // Assistant message
@@ -109,9 +127,17 @@ export function createMessageNode(msg, handlers) {
 
   let copyText = '';
   const copy = createMessageCopy(() => copyText);
-  header.append(label, statusBadge, thinkingDots, workLabel, copy);
+  const remember = document.createElement('button');
+  remember.type = 'button';
+  remember.className = 'msg-remember';
+  remember.title = 'Ingat ini';
+  remember.setAttribute('aria-label', 'Ingat ini');
+  remember.append(createIcon('sparkle', { size: 16 }));
+  remember.addEventListener('click', () => handlers.onRemember?.(copyText, msg.id));
+  remember.hidden = !handlers.onRemember;
+  header.append(label, statusBadge, thinkingDots, workLabel, remember, copy);
 
-  const timeline = createMessageTimeline();
+  const timeline = createMessageTimeline(handlers);
 
   const notesEl = document.createElement('p');
   notesEl.className = 'msg-notes';
@@ -143,7 +169,16 @@ export function createMessageNode(msg, handlers) {
   usageEl.className = 'msg-usage';
   usageEl.hidden = true;
 
-  article.append(header, timeline.el, notesEl, limitBox, errorBox, usageEl);
+  const limitText = document.createElement('span');
+  const limitBtn = document.createElement('button');
+  limitBtn.type = 'button';
+  limitBtn.className = 'btn-retry msg-limit-continue';
+  limitBtn.hidden = true;
+  limitBtn.addEventListener('click', () => handlers.onContinueWith?.(limitBtn.dataset.agent, msg.id));
+  limitBox.append(limitText, limitBtn);
+
+  const imageStrip = createImageStrip(handlers);
+  article.append(header, timeline.el, imageStrip.el, notesEl, limitBox, errorBox, usageEl);
 
   /** @type {ReturnType<typeof setInterval> | null} */
   let timerId = null;
@@ -207,6 +242,7 @@ export function createMessageNode(msg, handlers) {
 
     copyText = nextMsg.text || '';
     copy.hidden = !copyText;
+    remember.hidden = !copyText || !handlers.onRemember;
 
     const status = Object.hasOwn(statusLabels, nextMsg.status) ? nextMsg.status : '';
     const statusText = statusLabels[status] ?? '';
@@ -233,6 +269,7 @@ export function createMessageNode(msg, handlers) {
     }
 
     timeline.update(copyText, nextMsg.steps || []);
+    imageStrip.update(imagePathsFromSteps(nextMsg.steps));
 
     const notes = nextMsg.notes?.join('\n') ?? '';
     notesEl.hidden = !notes;
@@ -244,7 +281,16 @@ export function createMessageNode(msg, handlers) {
       const resetInfo = nextMsg.limit.resetsAt
         ? ` Reset sekitar ${new Date(nextMsg.limit.resetsAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}.`
         : '';
-      limitBox.textContent = `Kuota ${agentName} mendekati atau mencapai batas.${resetInfo} Anda dapat mengganti agen di kotak pesan untuk melanjutkan.`;
+      const blocked = isLimitBlocking(limit);
+      const suggestion = blocked ? handlers.suggestAgent?.(nextMsg.agent) : null;
+      limitText.textContent = blocked
+        ? `Kuota ${agentName} habis.${resetInfo}${suggestion ? '' : ' Ganti agen di kotak pesan untuk melanjutkan.'} `
+        : `Kuota ${agentName} mendekati batas.${resetInfo} `;
+      limitBtn.hidden = !suggestion;
+      if (suggestion) {
+        limitBtn.dataset.agent = suggestion;
+        limitBtn.textContent = `Lanjutkan dengan ${getAgentLabel(suggestion)}`;
+      }
     } else {
       limitBox.hidden = true;
     }

@@ -203,14 +203,19 @@ export function markdownToHtml(markdown) {
     breaks: true,
     renderer: {
       html: ({ text }) => escapeHtml(text),
-      image: ({ text }) => escapeHtml(text),
+      // Images never load from Markdown itself. The span carries the source so a caller that can
+      // validate local paths (artifact preview) may upgrade it to a real <img> afterwards.
+      image: ({ href, text }) => `<span class="md-image" title="${escapeHtml(href)}">${escapeHtml(text)}</span>`,
+      checkbox: ({ checked }) => `<span class="md-check">${checked ? '☑' : '☐'}</span>`,
       code: ({ text, lang }) => renderCode(text, lang),
       table(token) {
         return `<div class="table-scroll">${Renderer.prototype.table.call(this, token)}</div>`;
       },
       link({ href, title, tokens }) {
         const label = this.parser.parseInline(tokens);
-        if (!/^https:\/\//i.test(href)) return label;
+        if (!/^https:\/\//i.test(href)) {
+          return href ? `<span class="md-link-local" title="${escapeHtml(href)}">${label}</span>` : label;
+        }
         const titleAttr = title ? ` title="${escapeHtml(title)}"` : '';
         return `<a href="${escapeHtml(href)}"${titleAttr} target="_blank" rel="noopener noreferrer">${label}</a>`;
       },

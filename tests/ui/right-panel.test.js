@@ -51,6 +51,24 @@ function makeFakePanelPlatform({ files = {}, gitStatus = '', gitDiff = '', hasHe
 }
 
 describe('ui/right-panel', () => {
+  test('clicking an uploaded image can open its preview in the Artifacts tab', () => withDOM(async root => {
+    const shell = document.createElement('div');
+    root.appendChild(shell);
+    const path = '/Users/dev/.stasiunai/uploads/batch/example.gif';
+    const outside = '/Users/dev/p/example.gif';
+    const platform = makeFakePanelPlatform({ files: { [path]: 'GIF89a', [outside]: 'GIF89a' } });
+    const panel = createRightPanel({ shell, getPlatform: () => platform });
+    shell.append(panel.el);
+    panel.setConversation({
+      id: 'chat', cwd: '/Users/dev/p', messages: [{ role: 'user', text: `Lampiran: ${path}\n\nLampiran: ${outside}` }],
+    });
+
+    expect(await panel.openArtifact(path)).toBe(true);
+    expect(panel.getTab()).toBe('artifacts');
+    await waitFor(() => panel.el.querySelector('.artifact-image')?.src, 'data:image/gif;base64,R0lGODlh');
+    expect(await panel.openArtifact(outside)).toBe(false);
+  }));
+
   test('opens/closes panel, toggles sidebar rail class, persists state, and switches tabs', async () => {
     const storage = makeLocalStorage();
     await withDOM(async (root) => {

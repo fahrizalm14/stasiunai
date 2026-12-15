@@ -210,7 +210,10 @@ test('stale list refresh cannot override newer refresh; pin then recency wins', 
   const local = await persistence.createNewChat('p1');
   old.resolve([row('stale hit')]);
   await stale;
-  expect(getVisibleConversations(store.state).map(conv => conv.id)).toEqual(['pinned', 'recent', local.id, initial.id, 'global']);
+  expect(getVisibleConversations(store.state).map(conv => conv.id)).toEqual(['pinned', 'recent', 'global']);
+  // Unsent new chats are not conversations yet: hidden from the list, and only one draft is kept.
+  expect(store.state.conversations.filter(conv => !conv.persisted).map(conv => conv.id)).toEqual([local.id]);
+  expect(initial.id).not.toBe(local.id);
   const hits = await persistence.searchConversations('match');
   expect(hits.map(r => r.id)).toEqual(['recent']);
 });
