@@ -74,10 +74,10 @@ export function totals(files) {
 /**
  * One-line Indonesian summary of a run of steps.
  * @param {AgentStep[]} steps
+ * @param {FileChange[]} [files]
  * @returns {string}
  */
-export function summarizeSteps(steps) {
-  const files = changedFiles(steps);
+export function summarizeSteps(steps, files = changedFiles(steps)) {
   const edited = files.filter(file => file.op === 'edit').length;
   const created = files.filter(file => file.op === 'create').length;
   const deleted = files.filter(file => file.op === 'delete').length;

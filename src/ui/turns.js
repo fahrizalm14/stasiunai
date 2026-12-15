@@ -95,7 +95,7 @@ export function createChatTurns({
     /** @type {import('./state.js').ChatMessage} */
     const message = {
       id: nextId('ast'), role: 'assistant', createdAt: startedAt, startedAt,
-      agent, model, effort, text: '', steps: [], status: 'streaming', retryContext: context,
+      agent, model, effort, text: '', steps: [], status: 'streaming', activity: 'preparing', retryContext: context,
     };
     conv.messages.push(message);
     conv.lastMessageAgent = agent;
@@ -257,6 +257,8 @@ export function createChatTurns({
         const previousPlan = agent === 'claude' && options.sessionId
           ? conv.messages.flatMap(item => item.steps || []).findLast(item =>
             item.info?.op === 'todo' && item.info.planSessionId === options.sessionId && !item.info.fallback) : null;
+        message.activity = 'waiting';
+        scheduleNotify();
         const stream = await startTurn(platform, agent, {
           ...options, prompt: agentPrompt, model, effort, signal: controller.signal, planTasks: previousPlan?.info.todos,
         }, store.state.platformMode === 'demo');
@@ -268,6 +270,7 @@ export function createChatTurns({
               break;
             case 'text':
               if (typeof event.delta === 'string') {
+                if (event.delta) message.activity = 'working';
                 if (Number.isSafeInteger(event.answerOffset)) message.answerOffset ??= event.answerOffset;
                 message.text += event.delta;
                 if (!nativePlan && /[\r\n`]/.test(event.delta)) {
@@ -281,6 +284,7 @@ export function createChatTurns({
               }
               break;
             case 'step':
+              message.activity = 'working';
               nativePlan ||= event.kind === 'plan';
               void recordStep(event);
               break;

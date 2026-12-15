@@ -7,13 +7,17 @@ import { isLimitBlocking } from '../core/limit-switch.js';
 import { createImageStrip, imagePathsFromSteps, splitUploadedImages } from './message-images.js';
 
 const statusLabels = {
-  streaming: 'Sedang bekerja',
+  streaming: 'Menjalankan',
   done: 'Selesai',
   stopped: 'Dihentikan',
   error: 'Gagal',
 };
 
-const workMinutes = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 });
+const activityLabels = {
+  preparing: 'Menyiapkan permintaan',
+  waiting: 'Menunggu respons agen',
+  working: statusLabels.streaming,
+};
 
 function createMessageCopy(getText) {
   const control = document.createElement('span');
@@ -43,14 +47,16 @@ function createMessageCopy(getText) {
 }
 
 /**
- * Format elapsed time in seconds up to 30 seconds and in minutes above that.
+ * Format elapsed time in whole seconds, with minutes for longer turns.
  * @param {number} ms
  * @returns {string}
  */
 function formatWorkDuration(ms) {
-  if (ms > 30_000) return `${workMinutes.format(ms / 60_000)} mnt`;
-  const secs = Math.max(1, Math.round(ms / 1000));
-  return `${secs} dtk`;
+  const seconds = Math.max(1, Math.floor(ms / 1000));
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+  if (!minutes) return `${seconds} dtk`;
+  return remainder ? `${minutes} mnt ${remainder} dtk` : `${minutes} mnt`;
 }
 
 /**
@@ -111,19 +117,19 @@ export function createMessageNode(msg, handlers) {
 
   const header = document.createElement('div');
   header.className = 'msg-header';
+  const metadata = document.createElement('div');
+  metadata.className = 'msg-metadata';
 
-  const label = document.createElement('span');
+  const identity = document.createElement('span');
+  identity.className = 'msg-agent-identity';
+  const label = document.createElement('strong');
   label.className = 'msg-agent-label';
+  const model = document.createElement('span');
+  model.className = 'msg-agent-model';
+  identity.append(label, model);
 
-  const thinkingDots = document.createElement('span');
-  thinkingDots.className = 'msg-thinking-dots';
-  thinkingDots.setAttribute('aria-hidden', 'true');
-  thinkingDots.hidden = true;
-  for (let i = 0; i < 3; i += 1) {
-    const dot = document.createElement('span');
-    dot.className = 'thinking-dot';
-    thinkingDots.appendChild(dot);
-  }
+  const activity = document.createElement('span');
+  activity.className = 'msg-activity';
 
   const workLabel = document.createElement('span');
   workLabel.className = 'msg-work-time';
@@ -133,10 +139,20 @@ export function createMessageNode(msg, handlers) {
   statusBadge.className = 'msg-status-badge';
   statusBadge.setAttribute('role', 'status');
   statusBadge.hidden = true;
+  const statusLabel = document.createElement('span');
+  const statusLoader = document.createElement('span');
+  statusLoader.className = 'msg-status-loader';
+  statusLoader.setAttribute('aria-hidden', 'true');
+  for (let index = 0; index < 3; index += 1) {
+    statusLoader.append(document.createElement('span'));
+  }
+  statusBadge.append(statusLabel, statusLoader);
 
   let copyText = '';
   const copy = createMessageCopy(() => copyText);
-  header.append(label, statusBadge, thinkingDots, workLabel, copy);
+  activity.append(statusBadge, workLabel);
+  metadata.append(identity, activity);
+  header.append(metadata, copy);
 
   const timeline = createMessageTimeline(handlers);
 
@@ -205,6 +221,7 @@ export function createMessageNode(msg, handlers) {
       nextMsg.status !== 'streaming' &&
       lastSnap.status === nextMsg.status &&
       lastSnap.text === nextMsg.text &&
+      lastSnap.answerOffset === nextMsg.answerOffset &&
       lastSnap.stepsLen === steps.length &&
       lastSnap.lastStep === lastStep &&
       lastSnap.durationMs === nextMsg.durationMs &&
@@ -222,6 +239,7 @@ export function createMessageNode(msg, handlers) {
     lastSnap = {
       status: nextMsg.status,
       text: nextMsg.text,
+      answerOffset: nextMsg.answerOffset,
       stepsLen: steps.length,
       lastStep,
       durationMs: nextMsg.durationMs,
@@ -235,22 +253,25 @@ export function createMessageNode(msg, handlers) {
       retryContext: nextMsg.retryContext,
     };
     const agentName = getAgentLabel(nextMsg.agent || '');
-    label.textContent = `${agentName} · ${nextMsg.model || 'Model bawaan CLI'} · ${nextMsg.effort || 'bawaan'}`;
+    const modelLabel = `${nextMsg.model || 'Model bawaan CLI'} · ${nextMsg.effort || 'bawaan'}`;
+    if (label.textContent !== agentName) label.textContent = agentName;
+    if (model.textContent !== modelLabel) {
+      model.textContent = modelLabel;
+      model.title = modelLabel;
+    }
 
     const isStreaming = nextMsg.status === 'streaming';
-    const isThinking = isStreaming && !nextMsg.text;
-    label.classList.toggle('is-thinking', isThinking);
-    thinkingDots.hidden = !isThinking;
 
     copyText = nextMsg.text || '';
     copy.hidden = !copyText;
 
     const status = Object.hasOwn(statusLabels, nextMsg.status) ? nextMsg.status : '';
-    const statusText = statusLabels[status] ?? '';
-    if (statusBadge.textContent !== statusText) {
-      statusBadge.textContent = statusText;
+    const statusText = (isStreaming && activityLabels[nextMsg.activity]) || statusLabels[status] || '';
+    if (statusLabel.textContent !== statusText) statusLabel.textContent = statusText;
+    if (statusBadge.dataset.state !== status) {
       statusBadge.dataset.state = status;
       statusBadge.hidden = !statusText;
+      statusLoader.hidden = !isStreaming;
     }
 
     if (isStreaming) {
@@ -323,6 +344,6 @@ export function createMessageNode(msg, handlers) {
   }
 
   update(msg);
-  return { el: article, update, cleanup: stopTimer };
+  return { el: article, update, cleanup() { stopTimer(); timeline.cleanup(); } };
 }
 

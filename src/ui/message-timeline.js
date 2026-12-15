@@ -1,7 +1,6 @@
 import { createMarkdownView } from './markdown.js';
 import { displayPath, summarizeSteps, changedFiles, testResultForStep, totals } from './step-summary.js';
 import { createCommandView, createDiffView, createStats, createTodoCard, updateStats } from './step-views.js';
-import { createSpinner } from './spinner.js';
 import { createWorkBlock, oneLine } from './work-block.js';
 import { readPlanBlocks } from '../core/plans.js';
 
@@ -167,9 +166,7 @@ function createStepGroup(handlers) {
   const stats = createStats(0, 0);
   const preview = document.createElement('span');
   preview.className = 'step-group-preview';
-  const spinner = createSpinner({ size: 12, className: 'step-group-spinner' });
-  spinner.hidden = true;
-  summary.append(spinner, label, stats, preview);
+  summary.append(label, stats, preview);
   el.append(summary);
 
   const list = document.createElement('div');
@@ -237,12 +234,11 @@ function createStepGroup(handlers) {
     update(next) {
       if (next.length === steps.length && next.every((step, i) => step === steps[i])) return;
       steps = next;
-      const running = steps.filter(step => step.state === 'running');
-      label.textContent = summarizeSteps(steps);
-      const sum = totals(changedFiles(steps));
+      const files = changedFiles(steps);
+      label.textContent = summarizeSteps(steps, files);
+      const sum = totals(files);
       updateStats(stats, sum.added, sum.removed);
-      const current = running.at(-1);
-      spinner.hidden = !current;
+      const current = steps.findLast(step => step.state === 'running');
       el.dataset.state = current ? 'running' : steps.some(step => step.state === 'error') ? 'error' : 'done';
       preview.textContent = current ? stepTitle(current, handlers) : '';
       preview.hidden = !current;
@@ -317,7 +313,7 @@ export function createMessageTimeline(handlers = {}) {
         view = createMarkdownView();
         textViews.set(precedingStep, view);
       }
-      view.update(segment);
+      view.update(segment, live && precedingStep === answerKey);
       activeText.add(view.host);
       latestNarration = segment;
       nodes.push(view.host);
@@ -376,10 +372,11 @@ export function createMessageTimeline(handlers = {}) {
     }
     for (const [id, view] of textViews) {
       if (activeText.has(view.host)) continue;
+      view.cleanup();
       view.host.remove();
       textViews.delete(id);
     }
   }
 
-  return { el, update };
+  return { el, update, cleanup() { for (const view of textViews.values()) view.cleanup(); } };
 }

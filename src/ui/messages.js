@@ -38,14 +38,15 @@ export function createMessagesView(container, handlers) {
   }, { passive: true });
 
   function scrollToBottom(force = false) {
-    const readingSteps = document.activeElement?.closest?.('.step-group[open]');
+    const readingSteps = document.activeElement?.closest?.('.work-block[open]');
     if (force || (userNearBottom && !(readingSteps && container.contains(readingSteps)))) {
       container.scrollTop = container.scrollHeight;
     }
   }
 
   // Content can grow after rendering, for example when an image finishes loading.
-  if (typeof ResizeObserver === 'function') {
+  const observesLayout = typeof ResizeObserver === 'function';
+  if (observesLayout) {
     const layout = new ResizeObserver(() => scrollToBottom());
     layout.observe(inner);
   }
@@ -182,7 +183,7 @@ export function createMessagesView(container, handlers) {
     const record = renderedNodes.get(message.id);
     if (!record) return;
     record.update(message);
-    scrollToBottom();
+    if (!observesLayout) scrollToBottom();
   }
 
   return { render, updateMessage, scrollToBottom };

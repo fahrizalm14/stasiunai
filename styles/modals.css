@@ -1,4 +1,4 @@
-/* Keyframes, spinner, skeleton, thinking indicator, suggestions, sidebar row actions and composer attachments. */
+/* Keyframes, spinner, skeleton, suggestions, sidebar row actions and composer attachments. */
 
 @keyframes stasiun-spin {
   to { transform: rotate(360deg); }
@@ -20,11 +20,6 @@
   100% { background-position: -200% 0; }
 }
 
-@keyframes stasiun-dot-bounce {
-  0%, 80%, 100% { opacity: 0.35; transform: scale(0.85); }
-  40% { opacity: 1; transform: scale(1.1); }
-}
-
 /* Spinner */
 .ui-spinner {
   display: inline-block;
@@ -43,7 +38,8 @@
 
 /* Pause decorative background animations while a modal dialog is open to avoid idle compositor repaints. */
 body:has(dialog:modal) .conv-running-dot,
-body:has(dialog:modal) .thinking-dot,
+body:has(dialog:modal) .msg-status-loader > span,
+body:has(dialog:modal) .todo-mark::before,
 body:has(dialog:modal) .skeleton-line {
   animation-play-state: paused;
 }
@@ -69,37 +65,6 @@ body:has(dialog:modal) .skeleton-line {
   background: linear-gradient(90deg, var(--surface-subtle) 25%, var(--surface-hover) 50%, var(--surface-subtle) 75%);
   background-size: 200% 100%;
   animation: stasiun-shimmer 1.4s ease-in-out infinite;
-}
-
-/* Thinking indicator & work duration header control */
-.msg-agent-label.is-thinking {
-  color: var(--text-primary);
-}
-
-.msg-thinking-dots {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-}
-
-.msg-thinking-dots[hidden] {
-  display: none;
-}
-
-.thinking-dot {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: var(--accent);
-  animation: stasiun-dot-bounce 1.2s infinite ease-in-out;
-}
-
-.thinking-dot:nth-child(2) { animation-delay: 160ms; }
-.thinking-dot:nth-child(3) { animation-delay: 320ms; }
-
-.msg-work-time {
-  font-size: var(--text-2xs);
-  color: var(--text-muted);
 }
 
 /* Empty state suggestion rows (Claude-like left-aligned muted icon rows) */

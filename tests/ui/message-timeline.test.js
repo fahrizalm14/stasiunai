@@ -3,8 +3,9 @@ import { createFakePlatform } from '../../src/platform/fake.js';
 import { createMessageNode } from '../../src/ui/message-node.js';
 import { createMessageTimeline } from '../../src/ui/message-timeline.js';
 import { createStore } from '../../src/ui/state.js';
+import { mapStoredMessage } from '../../src/ui/stored-chat.js';
 import { createChatTurns } from '../../src/ui/turns.js';
-import { withDOM } from './dom-fixture.js';
+import { waitFor, withDOM } from './dom-fixture.js';
 
 const steps = [
   { id: 'a', kind: 'command', title: 'Perintah', detail: 'ok', state: 'done', textOffset: 6,
@@ -39,7 +40,7 @@ test('empty reasoning and unnamed tool rows are not rendered; long commands get 
   expect(titles[0]).not.toContain('echo two');
 }));
 
-test('while live the work block shows a spinner and the running step', () => withDOM(() => {
+test('while live the work block shows the running step', () => withDOM(() => {
   const timeline = createMessageTimeline();
   const running = [...steps, { id: 'c', kind: 'command', title: 'Build', detail: '', state: 'running', textOffset: 20,
     info: { op: 'command', command: 'bun run build' } }];
@@ -47,6 +48,40 @@ test('while live the work block shows a spinner and the running step', () => wit
   const work = timeline.el.querySelector('.work-block');
   expect(work.dataset.state).toBe('running');
   expect(work.querySelector('.work-block-preview').textContent).toBe('bun run build');
+}));
+
+test('updating a checklist keeps the current row and its status in place', () => withDOM(() => {
+  const timeline = createMessageTimeline();
+  const todos = [{ text: 'Tinjau', status: 'pending' }, { text: 'Uji', status: 'in_progress' }];
+  const plan = { id: 'plan', kind: 'plan', title: 'Rencana', state: 'done', info: { op: 'todo', todos } };
+  const currentRow = () => timeline.el.querySelectorAll('.todo-item')[1];
+  timeline.update('', [plan], true);
+  const row = currentRow();
+  const mark = row.querySelector('.todo-mark');
+  expect(row.dataset.status).toBe('in_progress');
+  expect(timeline.el.querySelector('.todo-card').dataset.live).toBe('true');
+  timeline.update('', [{ ...plan, info: { ...plan.info, todos: [{ ...todos[0], status: 'completed' }, todos[1]] } }], true);
+  expect(currentRow()).toBe(row);
+  expect(row.querySelector('.todo-mark')).toBe(mark);
+  expect(timeline.el.querySelector('.todo-card-title').textContent).toBe('Rencana · 1/2 selesai');
+  timeline.update('Hasil uji.', [plan], false);
+  expect(currentRow()).toBe(row);
+  expect(timeline.el.querySelector('.todo-card').dataset.live).toBe('false');
+}));
+
+test('rapid answer chunks coalesce and the final Markdown is rendered immediately', () => withDOM(async () => {
+  const timeline = createMessageTimeline();
+  timeline.update('Awal', [], true);
+  const answer = timeline.el.querySelector('.markdown-host');
+  expect(renderedMarkdown(answer)).toBe('Awal');
+  timeline.update('Awal balasan', [], true);
+  timeline.update('Awal balasan berikutnya', [], true);
+  expect(renderedMarkdown(answer)).toBe('Awal');
+  await waitFor(() => renderedMarkdown(answer), 'Awal balasan berikutnya');
+  timeline.update('Awal balasan berikutnya dan', [], true);
+  timeline.update('Awal balasan berikutnya dan akhir', [], false);
+  expect(renderedMarkdown(answer)).toBe('Awal balasan berikutnya dan akhir');
+  timeline.cleanup();
 }));
 
 test('a single step group opens directly inside the work block', () => withDOM(() => {
@@ -99,7 +134,7 @@ for (const [agent, model, rowKind] of [
   ['codex', 'gpt-6.2-sol', 'command'],
   ['agy', 'gemini-4-neon-medium', 'file'],
 ]) {
-  test(`${agent} renders a replayed CLI edit in one work block with the answer visible`, () => withDOM(async root => {
+  test(`${agent} updates one work block during streaming and opens history with the answer visible`, () => withDOM(async root => {
     const platform = createFakePlatform({
       scenario: 'edit',
       loadSample: async name => ({
@@ -115,13 +150,30 @@ for (const [agent, model, rowKind] of [
     const turns = createChatTurns({
       store, getPlatform: () => platform, onTurnSettled: () => idle.resolve(),
     });
+    let liveView;
+    const liveBlocks = new Set();
+    const previews = new Set();
+    const stopWatching = store.subscribe(update => {
+      if (update?.message.status !== 'streaming') return;
+      liveView ??= createMessageNode(update.message, {});
+      liveView.update(update.message);
+      const block = liveView.el.querySelector('.work-block');
+      if (block?.dataset.state === 'running') {
+        liveBlocks.add(block);
+        previews.add(block.querySelector('.work-block-preview').textContent);
+      }
+    });
     expect(turns.send('Edit file uji')).toBe(true);
     await idle.promise;
+    stopWatching();
+    liveView?.cleanup();
+    expect(liveBlocks.size).toBe(1);
+    expect([...previews].some(Boolean)).toBe(true);
     const message = conv.messages.at(-1);
     expect(message.status).toBe('done');
     expect(message.steps.some(step => step.kind === rowKind)).toBe(true);
 
-    const view = createMessageNode(message, {});
+    const view = createMessageNode(mapStoredMessage(JSON.parse(JSON.stringify(message))), {});
     root.append(view.el);
     const timeline = view.el.querySelector('.message-timeline');
     expect(timeline.querySelectorAll('.work-block')).toHaveLength(1);

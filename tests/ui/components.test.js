@@ -143,7 +143,8 @@ test('an uploaded image stays in the user bubble above AI thinking and the strea
     expect(list.children).toEqual([sent, assistant]);
     expect(bubble.querySelector('.msg-images').querySelectorAll('.msg-image-card')).toHaveLength(3);
     expect(bubble.querySelector('.msg-user-text').textContent).toBe('Cek gambar ini.');
-    expect(assistant.querySelector('.msg-thinking-dots').hidden).toBe(false);
+    const badge = assistant.querySelector('.msg-status-badge');
+    expect(badge.textContent).toBe('Menjalankan');
     image.resolve('data:image/png;base64,iVBORw0KGgo=');
     await image.promise;
     expect(button.querySelector('img').src).toStartWith('data:image/png;base64,');
@@ -152,7 +153,7 @@ test('an uploaded image stays in the user bubble above AI thinking and the strea
 
     reply.text = 'Gambarnya sudah saya lihat.';
     view.updateMessage(reply);
-    expect(assistant.querySelector('.msg-thinking-dots').hidden).toBe(true);
+    expect(badge.textContent).toBe('Menjalankan');
     expect(assistant.querySelector('.markdown-host').shadowRoot.querySelector('.plain-fallback').textContent).toBe(reply.text);
     expect(list.children).toEqual([sent, assistant]);
 
@@ -320,7 +321,8 @@ test('bridge Codex keeps both replies, sends composer choices and resumes with a
       expect(calls[0].at(-1).endsWith(firstPrompt)).toBe(true);
       expect(calls[0]).toContain('read-only');
       const first = root.querySelector('.msg-row-assistant');
-      expect(first.querySelector('.msg-agent-label').textContent).toBe('Codex · gpt-6.2-sol · low');
+      expect(first.querySelector('.msg-agent-label').textContent).toBe('Codex');
+      expect(first.querySelector('.msg-agent-model').textContent).toBe('gpt-6.2-sol · low');
       const timeline = first.querySelector('.message-timeline');
       expect(timeline.children.map(node => node.className))
         .toEqual(['work-block', 'markdown-host']);
@@ -348,7 +350,8 @@ test('bridge Codex keeps both replies, sends composer choices and resumes with a
       const second = root.querySelector('.messages-inner').children.at(-1);
       expect(text(first)).toBe(`${comment}\n${answer}`);
       expect(text(second)).toBe('4721');
-      expect(second.querySelector('.msg-agent-label').textContent).toBe('Codex · gpt-6.1-terra · low');
+      expect(second.querySelector('.msg-agent-label').textContent).toBe('Codex');
+      expect(second.querySelector('.msg-agent-model').textContent).toBe('gpt-6.1-terra · low');
       expect(second.querySelector('.msg-error-box').hidden).toBe(true);
       expect(second.querySelector('.msg-notes').hidden).toBe(false);
       expect(second.querySelector('.msg-notes').textContent).toBe(warning);
@@ -432,23 +435,32 @@ test('the assistant header distinguishes working, completed, stopped, and failed
   root.append(record.el);
   const badge = root.querySelector('.msg-status-badge');
   const timer = root.querySelector('.msg-work-time');
+  const loader = badge.querySelector('.msg-status-loader');
   try {
-    expect(badge.textContent).toBe('Sedang bekerja');
+    expect(badge.textContent).toBe('Menjalankan');
     expect(timer.hidden).toBe(false);
-    record.update({ ...message, text: 'Balasan mulai tampil' });
-    expect(badge.textContent).toBe('Sedang bekerja');
+    expect(loader.hidden).toBe(false);
+    expect(loader.children).toHaveLength(3);
+    expect(loader.getAttribute('aria-hidden')).toBe('true');
+    record.update({ ...message, activity: 'preparing' });
+    expect(badge.textContent).toBe('Menyiapkan permintaan');
+    record.update({ ...message, activity: 'waiting' });
+    expect(badge.textContent).toBe('Menunggu respons agen');
+    record.update({ ...message, activity: 'working', text: 'Balasan mulai tampil' });
+    expect(badge.textContent).toBe('Menjalankan');
+    expect(badge.querySelector('.msg-status-loader')).toBe(loader);
 
     for (const [status, label] of [['done', 'Selesai'], ['stopped', 'Dihentikan'], ['error', 'Gagal']]) {
       record.update({ ...message, status, durationMs: 3000 });
       expect(badge.textContent).toBe(label);
+      expect(loader.hidden).toBe(true);
       expect(timer.textContent).toBe('3 dtk');
     }
 
     for (const [durationMs, expected] of [
-      [30_000, '30 dtk'],
-      [30_001, '0,5 mnt'],
-      [45_000, '0,75 mnt'],
-      [90_000, '1,5 mnt'],
+      [59_999, '59 dtk'],
+      [60_000, '1 mnt'],
+      [90_000, '1 mnt 30 dtk'],
       [180_000, '3 mnt'],
     ]) {
       record.update({ ...message, status: 'done', durationMs });

@@ -2,7 +2,7 @@
 // so the chat shows the final answer and the process stays one click away.
 import { changedFiles, summarizeSteps, totals } from './step-summary.js';
 import { createStats, updateStats } from './step-views.js';
-import { createSpinner } from './spinner.js';
+import { createIcon } from './icons.js';
 
 /** @param {string} text */
 function oneLine(text, max = 80) {
@@ -15,18 +15,28 @@ export function createWorkBlock() {
   el.className = 'work-block';
 
   const summary = document.createElement('summary');
-  const spinner = createSpinner({ size: 12, className: 'work-block-spinner' });
-  spinner.hidden = true;
+  const indicator = document.createElement('span');
+  indicator.className = 'work-block-indicator';
+  indicator.append(createIcon('list', { size: 15 }));
+  const content = document.createElement('span');
+  content.className = 'work-block-content';
+  const headline = document.createElement('span');
+  headline.className = 'work-block-headline';
   const label = document.createElement('span');
   label.className = 'work-block-label';
   const stats = createStats(0, 0);
   const preview = document.createElement('span');
   preview.className = 'work-block-preview';
-  summary.append(spinner, label, stats, preview);
+  preview.hidden = true;
+  headline.append(label, stats);
+  content.append(headline, preview);
+  summary.append(indicator, content, createIcon('chevron-right', { size: 14, className: 'work-block-chevron' }));
 
   const body = document.createElement('div');
   body.className = 'work-block-body';
   el.append(summary, body);
+  let lastSteps = [];
+  let failed = false;
 
   return {
     el,
@@ -37,13 +47,25 @@ export function createWorkBlock() {
      * @param {boolean} live
      */
     update(steps, current, live) {
-      label.textContent = steps.length ? summarizeSteps(steps) : 'Proses kerja';
-      const sum = totals(changedFiles(steps));
-      updateStats(stats, sum.added, sum.removed);
-      spinner.hidden = !live;
-      preview.textContent = live && current ? oneLine(current) : '';
-      preview.hidden = !preview.textContent;
-      el.dataset.state = live ? 'running' : steps.some(step => step.state === 'error') ? 'error' : 'done';
+      if (!label.textContent || steps.length !== lastSteps.length || steps.some((step, index) => step !== lastSteps[index])) {
+        lastSteps = steps;
+        const files = changedFiles(steps);
+        const summaryText = steps.length ? summarizeSteps(steps, files) : 'Proses kerja';
+        if (label.textContent !== summaryText) {
+          label.textContent = summaryText;
+          label.title = summaryText;
+        }
+        const sum = totals(files);
+        updateStats(stats, sum.added, sum.removed);
+        failed = steps.some(step => step.state === 'error');
+      }
+      const latest = live && current ? oneLine(current) : '';
+      if (preview.textContent !== latest) {
+        preview.textContent = latest;
+        preview.hidden = !latest;
+      }
+      const state = live ? 'running' : failed ? 'error' : 'done';
+      if (el.dataset.state !== state) el.dataset.state = state;
     },
   };
 }

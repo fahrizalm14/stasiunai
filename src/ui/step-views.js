@@ -1,7 +1,5 @@
 // DOM pieces for rich agent steps: +/− stats, inline diffs, command blocks and the todo checklist.
 // All agent data goes in through textContent only.
-import { createSpinner } from './spinner.js';
-
 const COMMAND_PREVIEW_LINES = 12;
 
 const LANGUAGES = {
@@ -182,46 +180,65 @@ export function createCommandView(command, output, state) {
 
 const todoLabels = { pending: 'Belum', in_progress: 'Sedang dikerjakan', completed: 'Selesai' };
 
-/** Checklist card for the agent's todo list. */
+/** Inline checklist for the agent's todo list. */
 export function createTodoCard() {
   const el = document.createElement('section');
   el.className = 'todo-card';
   el.setAttribute('aria-label', 'Rencana agen');
+  const header = document.createElement('div');
+  header.className = 'todo-card-header';
   const title = document.createElement('p');
   title.className = 'todo-card-title';
+  const progress = document.createElement('span');
+  progress.className = 'todo-progress';
+  progress.setAttribute('aria-hidden', 'true');
+  const fill = document.createElement('span');
+  fill.className = 'todo-progress-fill';
+  progress.append(fill);
+  header.append(title, progress);
   const list = document.createElement('ul');
   list.className = 'todo-list';
-  el.append(title, list);
-  let key = '';
+  el.append(header, list);
+  const rows = [];
 
   return {
     el,
     /**
      * @param {{text: string, status: 'pending'|'in_progress'|'completed'}[]} todos
-     * @param {boolean} live Whether the turn is still running (shows a spinner on the current item).
+     * @param {boolean} live Whether the current item's marker can animate.
      */
     update(todos, live) {
-      const nextKey = JSON.stringify([todos, live]);
-      if (nextKey === key) return;
-      key = nextKey;
+      const nextLive = String(live);
+      if (el.dataset.live !== nextLive) el.dataset.live = nextLive;
       const done = todos.filter(todo => todo.status === 'completed').length;
-      title.textContent = `Rencana · ${done}/${todos.length} selesai`;
-      list.replaceChildren(...todos.map(todo => {
-        const item = document.createElement('li');
-        item.className = 'todo-item';
-        item.dataset.status = todo.status;
-        const mark = document.createElement('span');
-        mark.className = 'todo-mark';
-        if (todo.status === 'in_progress' && live) mark.append(createSpinner({ size: 14 }));
-        const text = document.createElement('span');
-        text.className = 'todo-text';
-        text.textContent = todo.text;
-        const status = document.createElement('span');
-        status.className = 'sr-only';
-        status.textContent = ` (${todoLabels[todo.status]})`;
-        item.append(mark, text, status);
-        return item;
-      }));
+      const titleText = `Rencana · ${done}/${todos.length} selesai`;
+      if (title.textContent !== titleText) {
+        title.textContent = titleText;
+        fill.style.transform = `scaleX(${todos.length ? done / todos.length : 0})`;
+      }
+      todos.forEach((todo, index) => {
+        if (!rows[index]) {
+          const item = document.createElement('li');
+          item.className = 'todo-item';
+          const mark = document.createElement('span');
+          mark.className = 'todo-mark';
+          mark.setAttribute('aria-hidden', 'true');
+          const text = document.createElement('span');
+          text.className = 'todo-text';
+          const status = document.createElement('span');
+          status.className = 'sr-only';
+          item.append(mark, text, status);
+          list.append(item);
+          rows.push({ item, text, status });
+        }
+        const row = rows[index];
+        if (row.text.textContent !== todo.text) row.text.textContent = todo.text;
+        if (row.item.dataset.status !== todo.status) {
+          row.item.dataset.status = todo.status;
+          row.status.textContent = ` (${todoLabels[todo.status]})`;
+        }
+      });
+      while (rows.length > todos.length) rows.pop().item.remove();
     },
   };
 }

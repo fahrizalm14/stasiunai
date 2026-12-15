@@ -51,6 +51,7 @@
  * @property {{ code?: string, message: string } | null} [error]
  * @property {string[]} [notes]
  * @property {'streaming'|'done'|'stopped'|'error'} [status]
+ * @property {'preparing'|'waiting'|'working'} [activity] Transient UI phase while a turn is streaming.
  * @property {number} [startedAt]
  * @property {number} [durationMs]
  * @property {(import('../core/agents/common.js').AgentOptions & {agent: AgentId})} [retryContext]

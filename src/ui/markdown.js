@@ -147,12 +147,13 @@ const ALLOWED_TAGS = [
 ];
 
 const ALLOWED_ATTR = ['href', 'target', 'rel', 'title', 'class', 'type', 'align', 'start', 'checked', 'disabled'];
+const STREAM_RENDER_INTERVAL = 50;
 
 /**
  * Create a Shadow DOM host element for safely rendering agent Markdown output.
  * @param {{ resolveImage?: (src: string, alt: string) => Promise<string|null> }} [options]
  *   Optional loader that turns a local image path into a validated data URL.
- * @returns {{ host: HTMLDivElement, update: (markdown: string) => void }}
+ * @returns {{ host: HTMLDivElement, update: (markdown: string, streaming?: boolean) => void, cleanup: () => void }}
  */
 export function createMarkdownView({ resolveImage } = {}) {
   const host = document.createElement('div');
@@ -166,6 +167,9 @@ export function createMarkdownView({ resolveImage } = {}) {
   shadow.append(styleEl, contentEl);
 
   let lastRendered = '';
+  let lastPaint = -Infinity;
+  let pending = '';
+  let timer = null;
 
   /** Replace placeholder spans with images the caller validated; remote and data URLs are never loaded. */
   async function hydrateImages(version) {
@@ -185,12 +189,12 @@ export function createMarkdownView({ resolveImage } = {}) {
   }
 
   /**
-   * Update rendered Markdown content safely.
+   * Render Markdown content safely.
    * @param {string} markdown
    */
-  function update(markdown) {
-    const next = typeof markdown === 'string' ? markdown : '';
+  function render(next) {
     if (next === lastRendered) return;
+    lastPaint = performance.now();
 
     try {
       const cleanFragment = window.DOMPurify?.sanitize(markdownToHtml(next), {
@@ -221,5 +225,26 @@ export function createMarkdownView({ resolveImage } = {}) {
     lastRendered = next;
   }
 
-  return { host, update };
+  function cleanup() {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  }
+
+  // Paint the first chunk immediately and coalesce later chunks into one render.
+  // Settled messages and all other Markdown consumers still render synchronously.
+  function update(markdown, streaming = false) {
+    pending = typeof markdown === 'string' ? markdown : '';
+    const remaining = STREAM_RENDER_INTERVAL - (performance.now() - lastPaint);
+    if (!streaming || remaining <= 0) {
+      cleanup();
+      render(pending);
+    } else if (timer === null && pending !== lastRendered) {
+      timer = setTimeout(() => {
+        timer = null;
+        render(pending);
+      }, remaining);
+    }
+  }
+
+  return { host, update, cleanup };
 }
