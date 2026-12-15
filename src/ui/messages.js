@@ -29,6 +29,7 @@ export function createMessagesView(container, handlers) {
   const renderedNodes = new Map();
   let lastConversation;
   let lastDemoMode;
+  let lastLoaded = false;
   let userNearBottom = true;
 
   container.addEventListener('scroll', () => {
@@ -41,6 +42,12 @@ export function createMessagesView(container, handlers) {
     if (force || (userNearBottom && !(readingSteps && container.contains(readingSteps)))) {
       container.scrollTop = container.scrollHeight;
     }
+  }
+
+  // Content can grow after rendering, for example when an image finishes loading.
+  if (typeof ResizeObserver === 'function') {
+    const layout = new ResizeObserver(() => scrollToBottom());
+    layout.observe(inner);
   }
 
   function clearRenderedNodes() {
@@ -108,8 +115,11 @@ export function createMessagesView(container, handlers) {
    */
   function render(conv, isDemo) {
     const switchedConv = conv !== lastConversation;
+    const historyBecameReady = conv.loaded && !lastLoaded;
+    lastLoaded = conv.loaded;
     if (switchedConv) {
       lastConversation = conv;
+      userNearBottom = true;
       clearRenderedNodes();
       inner.replaceChildren();
     }
@@ -143,20 +153,7 @@ export function createMessagesView(container, handlers) {
     // Remove empty state if messages arrived
     inner.querySelector('.empty-state')?.remove();
 
-    const activeIds = new Set();
-    for (const msg of conv.messages) {
-      activeIds.add(msg.id);
-      const existing = renderedNodes.get(msg.id);
-      if (existing) {
-        existing.update(msg);
-      } else {
-        const created = createMessageNode(msg, handlers);
-        renderedNodes.set(msg.id, created);
-        inner.appendChild(created.el);
-      }
-    }
-
-    // Remove stale nodes if any
+    const activeIds = new Set(conv.messages.map(message => message.id));
     for (const [id, record] of renderedNodes.entries()) {
       if (!activeIds.has(id)) {
         record.cleanup?.();
@@ -165,7 +162,19 @@ export function createMessagesView(container, handlers) {
       }
     }
 
-    scrollToBottom(switchedConv);
+    conv.messages.forEach((message, index) => {
+      let record = renderedNodes.get(message.id);
+      if (record) {
+        record.update(message);
+      } else {
+        record = createMessageNode(message, handlers);
+        renderedNodes.set(message.id, record);
+      }
+      const current = inner.children[index] ?? null;
+      if (current !== record.el) inner.insertBefore(record.el, current);
+    });
+
+    scrollToBottom(switchedConv || historyBecameReady);
   }
 
   /** @param {import('./state.js').ChatMessage} message */

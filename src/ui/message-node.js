@@ -1,4 +1,5 @@
 import { createMessageTimeline } from './message-timeline.js';
+import { createTurnChanges } from './turn-changes.js';
 import { enableCopy } from './clipboard.js';
 import { getAgentLabel } from './agents.js';
 import { createIcon } from './icons.js';
@@ -64,11 +65,19 @@ export function createMessageNode(msg, handlers) {
     const bubble = document.createElement('div');
     bubble.className = 'msg-bubble-user';
     const { text: plainText, paths: uploaded } = splitUploadedImages(msg.text || '');
-    bubble.textContent = plainText;
-    bubble.hidden = !plainText && uploaded.length > 0;
-    const uploads = createImageStrip(handlers);
-    uploads.update(uploaded);
-    row.append(uploads.el, bubble, createMessageCopy(() => plainText));
+    if (uploaded.length) {
+      const uploads = createImageStrip(handlers);
+      uploads.update(uploaded);
+      bubble.append(uploads.el);
+    }
+    if (plainText) {
+      const text = document.createElement('div');
+      text.className = 'msg-user-text';
+      text.textContent = plainText;
+      bubble.append(text);
+    }
+    row.append(bubble);
+    if (plainText) row.append(createMessageCopy(() => plainText));
     return { el: row, update: () => {} };
   }
 
@@ -178,7 +187,8 @@ export function createMessageNode(msg, handlers) {
   limitBox.append(limitText, limitBtn);
 
   const imageStrip = createImageStrip(handlers);
-  article.append(header, timeline.el, imageStrip.el, notesEl, limitBox, errorBox, usageEl);
+  const turnChanges = createTurnChanges(handlers);
+  article.append(header, timeline.el, imageStrip.el, turnChanges.el, notesEl, limitBox, errorBox, usageEl);
 
   /** @type {ReturnType<typeof setInterval> | null} */
   let timerId = null;
@@ -268,7 +278,8 @@ export function createMessageNode(msg, handlers) {
       if (!workLabel.hidden) workLabel.textContent = formatWorkDuration(nextMsg.durationMs);
     }
 
-    timeline.update(copyText, nextMsg.steps || []);
+    timeline.update(copyText, nextMsg.steps || [], isStreaming);
+    turnChanges.update(nextMsg.steps || [], nextMsg.status);
     imageStrip.update(imagePathsFromSteps(nextMsg.steps));
 
     const notes = nextMsg.notes?.join('\n') ?? '';

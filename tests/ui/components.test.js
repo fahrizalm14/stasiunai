@@ -114,6 +114,95 @@ test('metadata-only updates leave the rendered text of an earlier reply in place
   expect(root.querySelector('.msg-usage').hidden).toBe(false);
 }));
 
+test('an uploaded image stays in the user bubble above AI thinking and the streamed reply', () => withDOM(async root => {
+  const conv = createStore().getActiveConversation();
+  const path = '/home/dev/.stasiunai/uploads/batch/example.png';
+  const second = '/home/dev/.stasiunai/uploads/batch/detail.png';
+  const third = '/home/dev/.stasiunai/uploads/batch/result.png';
+  const image = Promise.withResolvers();
+  const opened = [];
+  const view = createMessagesView(root, {
+    loadImage: () => image.promise,
+    onOpenImage: value => opened.push(value),
+  });
+  const reply = { id: 'reply', role: 'assistant', agent: 'claude', status: 'streaming', text: '' };
+  conv.messages.push(reply);
+  view.render(conv, false);
+  const assistant = root.querySelector('.msg-row-assistant');
+
+  conv.messages.unshift({
+    id: 'upload', role: 'user',
+    text: `Cek gambar ini.\n\nLampiran: ${path}\nLampiran: ${second}\nLampiran: ${third}`,
+  });
+  view.render(conv, false);
+  const list = root.querySelector('.messages-inner');
+  const sent = root.querySelector('.msg-row-user');
+  const bubble = sent.querySelector('.msg-bubble-user');
+  const button = bubble.querySelector('.msg-image-card');
+  try {
+    expect(list.children).toEqual([sent, assistant]);
+    expect(bubble.querySelector('.msg-images').querySelectorAll('.msg-image-card')).toHaveLength(3);
+    expect(bubble.querySelector('.msg-user-text').textContent).toBe('Cek gambar ini.');
+    expect(assistant.querySelector('.msg-thinking-dots').hidden).toBe(false);
+    image.resolve('data:image/png;base64,iVBORw0KGgo=');
+    await image.promise;
+    expect(button.querySelector('img').src).toStartWith('data:image/png;base64,');
+    button.dispatchEvent(new Event('click'));
+    expect(opened).toEqual([path]);
+
+    reply.text = 'Gambarnya sudah saya lihat.';
+    view.updateMessage(reply);
+    expect(assistant.querySelector('.msg-thinking-dots').hidden).toBe(true);
+    expect(assistant.querySelector('.markdown-host').shadowRoot.querySelector('.plain-fallback').textContent).toBe(reply.text);
+    expect(list.children).toEqual([sent, assistant]);
+
+    conv.messages.push({ id: 'newest-upload', role: 'user', text: `Lampiran: ${path}` });
+    view.render(conv, false);
+    const latest = list.children.at(-1);
+    expect(latest.querySelector('.msg-bubble-user').querySelector('.msg-image-card')).toBeTruthy();
+    expect(latest.querySelector('.msg-user-text')).toBeNull();
+  } finally {
+    view.updateMessage({ ...reply, status: 'done' });
+  }
+}));
+
+test('chat follows growing content from the bottom and preserves the position when reading earlier messages', () => {
+  let onResize;
+  let observed;
+  class MockResizeObserver {
+    constructor(callback) { onResize = callback; }
+    observe(element) { observed = element; }
+  }
+
+  return withDOM(root => {
+    const store = createStore();
+    const conv = store.getActiveConversation();
+    conv.loaded = false;
+    const view = createMessagesView(root, {});
+    view.render(conv, false);
+    expect(observed).toBe(root.querySelector('.messages-inner'));
+
+    Object.assign(root, { clientHeight: 250, scrollHeight: 900, scrollTop: 0 });
+    root.dispatchEvent(new Event('scroll'));
+    conv.loaded = true;
+    conv.messages.push({ id: 'reply', role: 'assistant', agent: 'claude', text: 'Halo', status: 'done' });
+    view.render(conv, false);
+    expect(root.scrollTop).toBe(900);
+
+    root.scrollTop = 650;
+    root.dispatchEvent(new Event('scroll'));
+    root.scrollHeight = 1050;
+    onResize();
+    expect(root.scrollTop).toBe(1050);
+
+    root.scrollTop = 100;
+    root.dispatchEvent(new Event('scroll'));
+    root.scrollHeight = 1300;
+    onResize();
+    expect(root.scrollTop).toBe(100);
+  }, { ResizeObserver: MockResizeObserver });
+});
+
 test('failed bridge startup keeps the app disabled and shows an error instead of starting a demo', () => {
   const connecting = Promise.withResolvers();
   class RejectedSocket extends EventTarget {
@@ -280,7 +369,8 @@ test('step groups are lazy, retain their position and focus, and allow one open 
     const timeline = record.el.querySelector('.message-timeline');
     expect(timeline.children.map(el => el.className)).toEqual(['markdown-host', 'step-group', 'markdown-host']);
     const group = timeline.querySelector('.step-group');
-    expect(group.querySelector('.step-group-label').textContent).toBe('2 langkah · 1 berjalan');
+    expect(group.querySelector('.step-group-label').textContent).toBe('Menjalankan 1 perintah, 1 langkah lain');
+    expect(group.querySelector('.step-group-preview').textContent).toBe('Daftar file');
     expect(group.querySelector('.step-item')).toBeNull();
     group.open = true;
     group.dispatchEvent(new Event('toggle'));
@@ -306,7 +396,7 @@ test('step groups are lazy, retain their position and focus, and allow one open 
       .toEqual(['markdown-host', 'step-group', 'markdown-host', 'step-group', 'markdown-host']);
     expect(timeline.querySelector('.step-group')).toBe(group);
     expect(group.querySelector('.step-item')).toBe(step);
-    expect(group.querySelector('.step-group-label').textContent).toBe('3 langkah · 1 berjalan');
+    expect(group.querySelector('.step-group-label').textContent).toBe('Menjalankan 1 perintah, 2 langkah lain');
     expect(list.scrollTop).toBe(20);
     expect(document.activeElement).toBe(summary);
     expect(step.open).toBe(true);

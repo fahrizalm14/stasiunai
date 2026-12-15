@@ -43,6 +43,10 @@
 
   --danger: #c5221f;
   --danger-soft: rgba(197, 34, 31, 0.1);
+  --diff-add: #1a7f37;
+  --diff-del: #c5221f;
+  --diff-add-bg: rgba(26, 127, 55, 0.12);
+  --diff-del-bg: rgba(197, 34, 31, 0.1);
   --warning: #b06000;
   --warning-soft: rgba(176, 96, 0, 0.1);
   --scrollbar-thumb: rgba(17, 18, 20, 0.16);
@@ -112,6 +116,10 @@
 
     --danger: #f28b82;
     --danger-soft: rgba(242, 139, 130, 0.14);
+    --diff-add: #4ade80;
+    --diff-del: #f28b82;
+    --diff-add-bg: rgba(74, 222, 128, 0.14);
+    --diff-del-bg: rgba(242, 139, 130, 0.14);
     --warning: #fdd663;
   --scrollbar-thumb: rgba(255, 255, 255, 0.12);
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.24);
@@ -178,6 +186,10 @@
 
   --danger: #f28b82;
   --danger-soft: rgba(242, 139, 130, 0.14);
+  --diff-add: #4ade80;
+  --diff-del: #f28b82;
+  --diff-add-bg: rgba(74, 222, 128, 0.14);
+  --diff-del-bg: rgba(242, 139, 130, 0.14);
   --warning: #fdd663;
   --warning-soft: rgba(253, 214, 99, 0.14);
 

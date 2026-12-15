@@ -2,6 +2,7 @@ import {
   absoluteCommand, failureEvents, limitEvent, parseRecord, permissionPreset, runAgent, sessionEvent,
   snapshotDelta, step, stepState, terminalStatus, unknownStep, usageEvent,
 } from './common.js';
+import { agyStepInfo } from '../step-info.js';
 import { agyModel, listModels as catalog, mapEffort } from './models.js';
 
 // Headless agy auto-denies shell commands that no rule allows, and `--mode plan`
@@ -67,8 +68,9 @@ function stepUpdate(update, state) {
     ?? params.AbsolutePath ?? params.Path ?? update.content ?? params;
   if (/think|reasoning/.test(category)) return [step('thinking', 'Penalaran', detail, status)];
   if (/plan|todo/.test(category)) return [step('plan', 'Rencana', detail, status)];
-  if (/command|terminal|shell/.test(category)) return [step('command', name || 'Perintah', detail, status)];
-  if (/file|patch|directory|grep/.test(category)) return [step('file', name || 'File', detail, status)];
+  const info = agyStepInfo(name, params);
+  if (/command|terminal|shell/.test(category)) return [step('command', name || 'Perintah', detail, status, info)];
+  if (/file|patch|directory|grep/.test(category)) return [step('file', name || 'File', detail, status, info)];
   if (/tool|search|browser/.test(category)) return [step('tool', name || 'Alat', detail, status)];
   return [unknownStep(update)];
 }

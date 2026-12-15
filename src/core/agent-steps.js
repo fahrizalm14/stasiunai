@@ -15,11 +15,13 @@ export function recordAgentStep(steps, event, textOffset, createId) {
   const state = event.state || 'done';
   const index = steps.findLastIndex(step =>
     step.state === 'running' && step.kind === kind && step.title === title);
+  const info = event.info;
   if (index === -1) {
-    steps.push({ id: createId(), kind, title, detail, state, textOffset });
+    steps.push({ id: createId(), kind, title, detail, state, textOffset, ...(info ? { info } : {}) });
   } else {
     const previous = steps[index];
-    steps[index] = { ...previous, detail: detail || previous.detail, state };
+    const nextInfo = info ?? previous.info;
+    steps[index] = { ...previous, detail: detail || previous.detail, state, ...(nextInfo ? { info: nextInfo } : {}) };
   }
 }
 

@@ -2,6 +2,7 @@ import {
   absoluteCommand, failureEvents, limitEvent, parseRecord, permissionPreset, runAgent, sessionEvent,
   snapshotDelta, step, stepState, terminalStatus, unknownStep, usageEvent,
 } from './common.js';
+import { codexStepInfo } from '../step-info.js';
 import { listModels as catalog, mapEffort } from './models.js';
 
 const modes = { read: 'read-only', edit: 'workspace-write', full: 'danger-full-access' };
@@ -51,13 +52,13 @@ function itemEvents(record, state) {
     case 'command_execution':
     case 'local_shell_call':
       return [step('command', item.command ?? 'Perintah', item.aggregated_output ?? item.output,
-        item.exit_code != null && item.exit_code !== 0 ? 'error' : status)];
+        item.exit_code != null && item.exit_code !== 0 ? 'error' : status, codexStepInfo(item))];
     case 'file_change':
     case 'patch_apply':
-      return [step('file', 'Perubahan file', item.changes ?? item.path, status)];
+      return [step('file', 'Perubahan file', item.changes ?? item.path, status, codexStepInfo(item))];
     case 'todo_list':
     case 'plan':
-      return [step('plan', 'Rencana', item.items ?? item.text, status)];
+      return [step('plan', 'Rencana', item.items ?? item.text, status, codexStepInfo(item))];
     case 'mcp_tool_call':
     case 'web_search':
     case 'agent_tool_call':

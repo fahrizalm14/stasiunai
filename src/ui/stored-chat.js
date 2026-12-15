@@ -1,4 +1,5 @@
 import { createConversation, isEmptyDraft, nextId } from './state.js';
+import { sanitizeStepInfo } from '../core/step-info.js';
 
 /** @typedef {import('./state.js').AgentId} AgentId */
 /** @typedef {import('./state.js').EffortLevel} EffortLevel */
@@ -23,14 +24,18 @@ export function mapStoredMessage(row) {
 
   const status = row.status === 'streaming' ? 'stopped' : row.status ?? 'done';
   const rawSteps = Array.isArray(row.steps) ? row.steps : [];
-  const steps = rawSteps.map((step) => ({
-    id: String(step?.id || nextId('step')),
-    kind: step?.kind || 'tool',
-    title: String(step?.title || 'Langkah'),
-    detail: String(step?.detail || ''),
-    state: String(step?.state === 'running' && ['stopped', 'error'].includes(status) ? 'error' : step?.state || 'done'),
-    textOffset: Number.isSafeInteger(step?.textOffset) ? step.textOffset : undefined,
-  }));
+  const steps = rawSteps.map((step) => {
+    const info = sanitizeStepInfo(step?.info);
+    return {
+      id: String(step?.id || nextId('step')),
+      kind: step?.kind || 'tool',
+      title: String(step?.title || 'Langkah'),
+      detail: String(step?.detail || ''),
+      state: String(step?.state === 'running' && ['stopped', 'error'].includes(status) ? 'error' : step?.state || 'done'),
+      textOffset: Number.isSafeInteger(step?.textOffset) ? step.textOffset : undefined,
+      ...(info ? { info } : {}),
+    };
+  });
 
   const usage = row.usage && typeof row.usage === 'object'
     ? {

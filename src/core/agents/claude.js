@@ -2,6 +2,7 @@ import {
   failureEvents, limitEvent, parseRecord, permissionPreset, runAgent, sessionEvent,
   step, terminalStatus, unknownStep, usageEvent,
 } from './common.js';
+import { claudeStepInfo } from '../step-info.js';
 import { listModels as catalog, mapEffort } from './models.js';
 
 const modes = { read: 'plan', edit: 'acceptEdits', full: 'bypassPermissions' };
@@ -25,7 +26,7 @@ function claudeTool(block, state) {
   if (block.id && state.tools.has(block.id)) return [];
   const detail = block.input?.command ?? block.input?.file_path ?? block.input;
   if (block.id) state.tools.set(block.id, { kind, name });
-  return [step(kind, name, detail, 'running')];
+  return [step(kind, name, detail, 'running', claudeStepInfo(name, block.input))];
 }
 
 function textMessage(state, id) {

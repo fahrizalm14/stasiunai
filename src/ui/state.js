@@ -33,6 +33,7 @@
  * @property {string} detail
  * @property {string} state
  * @property {number} [textOffset] Character offset in the assistant text when the step started.
+ * @property {import('../core/step-info.js').StepInfo} [info] Structured metadata for summaries, diffs and todos.
  *
  * @typedef {Object} ChatMessage
  * @property {string} id

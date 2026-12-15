@@ -6,7 +6,7 @@
  *   {type: 'session', sessionId: string} |
  *   {type: 'text', delta: string} |
  *   {type: 'step', kind: 'tool'|'command'|'file'|'plan'|'thinking', title: string,
- *     detail: string, state: 'running'|'done'|'error'} |
+ *     detail: string, state: 'running'|'done'|'error', info?: import('../step-info.js').StepInfo} |
  *   {type: 'usage', inputTokens: number, outputTokens: number} |
  *   {type: 'limit', agent: 'claude'|'codex'|'agy', resetsAt: string|null, utilization: number|null,
  *     status: string|null} |
@@ -85,8 +85,10 @@ export function asText(value) {
   return typeof value === 'string' ? value : JSON.stringify(value);
 }
 
-export function step(kind, title, detail = '', state = 'done') {
-  return { type: 'step', kind, title: asText(title), detail: asText(detail), state };
+/** @param {import('../step-info.js').StepInfo} [info] Structured metadata (path, diff, command, todos). */
+export function step(kind, title, detail = '', state = 'done', info = undefined) {
+  const event = { type: 'step', kind, title: asText(title), detail: asText(detail), state };
+  return info ? { ...event, info } : event;
 }
 
 export function unknownStep(record) {

@@ -24,6 +24,7 @@ import { createMessagesView } from './ui/messages.js';
 import { createComposer } from './ui/composer.js';
 import { openQuotaPopover } from './ui/quota-popover.js';
 import { createRightPanel } from './ui/right-panel.js';
+import { displayPath } from './ui/step-summary.js';
 import { wireNarrowDrawers } from './ui/drawers.js';
 import {
   createPermissionBanner,
@@ -351,6 +352,11 @@ function mountChatShell() {
       await openArtifact(activePlatform, path, await imageScope(), false).catch(() => {});
     },
     onOpenArtifact: path => void rightPanel?.openArtifact(path).catch(() => {}),
+    onOpenChanges() {
+      rightPanel?.setOpen(true, true);
+      rightPanel?.setTab('changes');
+    },
+    displayPath: path => displayPath(path, store.getActiveConversation().cwd || ''),
     artifactForStep: step => artifactPathForStep(step, {
       cwd: store.getActiveConversation().cwd || '~', home: homeDir,
     }),

@@ -1,4 +1,7 @@
 import { createMarkdownView } from './markdown.js';
+import { displayPath, summarizeSteps, changedFiles, testResultForStep, totals } from './step-summary.js';
+import { createCommandView, createDiffView, createStats, createTodoCard, updateStats } from './step-views.js';
+import { createSpinner } from './spinner.js';
 
 const kindLabels = {
   tool: 'Alat',
@@ -7,7 +10,50 @@ const kindLabels = {
   plan: 'Rencana',
   thinking: 'Berpikir',
 };
+const opLabels = {
+  read: 'Baca',
+  edit: 'Edit',
+  create: 'Buat',
+  delete: 'Hapus',
+  search: 'Cari',
+  command: 'Perintah',
+  todo: 'Rencana',
+};
 const stateLabels = { running: 'Berjalan', error: 'Gagal', done: 'Selesai' };
+
+/** @param {import('./state.js').AgentStep} step */
+function hasDetail(step) {
+  return Boolean(step.detail || step.info?.diff?.length || step.info?.command);
+}
+
+/** Row title: relative file path or the command itself when the step carries them. */
+function stepTitle(step, handlers) {
+  const info = step.info;
+  const show = handlers.displayPath ?? displayPath;
+  if (info?.command) return info.command;
+  if (info?.files?.length > 1) return `${info.files.length} file`;
+  if (info?.path && info.op !== 'search') return show(info.path);
+  if (info?.op === 'search' && info.path) return `${step.title} ${info.path}`;
+  return step.title;
+}
+
+/** Rich detail for a step (diff, command block, or raw text). */
+function createDetail(step, handlers) {
+  const info = step.info;
+  if (info?.command) return createCommandView(info.command, step.detail, step.state);
+  if (info?.diff?.length) return createDiffView(info.diff, info.path);
+  if (info?.files?.length > 1) {
+    const show = handlers.displayPath ?? displayPath;
+    const pre = document.createElement('pre');
+    pre.className = 'step-detail';
+    pre.textContent = info.files.map(file => `${file.op === 'create' ? 'A' : file.op === 'delete' ? 'D' : 'M'}  ${show(file.path)}`).join('\n');
+    return pre;
+  }
+  const pre = document.createElement('pre');
+  pre.className = 'step-detail';
+  pre.textContent = step.detail;
+  return pre;
+}
 
 function createStepRow(onOpen, handlers = {}) {
   const el = document.createElement('details');
@@ -18,6 +64,7 @@ function createStepRow(onOpen, handlers = {}) {
   kind.className = 'step-kind';
   const title = document.createElement('span');
   title.className = 'step-title';
+  const stats = createStats(0, 0);
   const status = document.createElement('span');
   status.className = 'step-status';
   const openLink = document.createElement('button');
@@ -25,7 +72,7 @@ function createStepRow(onOpen, handlers = {}) {
   openLink.className = 'step-open';
   openLink.textContent = 'Buka di panel';
   openLink.hidden = true;
-  summary.append(kind, title, openLink, status);
+  summary.append(kind, title, stats, openLink, status);
   el.append(summary);
 
   let step;
@@ -37,24 +84,28 @@ function createStepRow(onOpen, handlers = {}) {
     if (artifactPath) handlers.onOpenArtifact?.(artifactPath);
   });
   let detail;
+  let detailStep;
   function syncDetail() {
-    if (!el.open || !step?.detail) {
+    if (!el.open || !step || !hasDetail(step)) {
       detail?.remove();
       detail = undefined;
+      detailStep = undefined;
       return;
     }
-    if (!detail) {
-      detail = document.createElement('pre');
-      detail.className = 'step-detail';
+    if (detail && detailStep === step) return;
+    // The detail is the last child of the row, so a rebuild can simply replace it there.
+    detail?.remove();
+    detail = createDetail(step, handlers);
+    if (detail.className === 'step-detail') {
       detail.tabIndex = 0;
       detail.setAttribute('aria-label', 'Keluaran langkah');
-      el.append(detail);
     }
-    if (detail.textContent !== step.detail) detail.textContent = step.detail;
+    el.append(detail);
+    detailStep = step;
   }
 
   summary.addEventListener('click', event => {
-    if (!step?.detail) event.preventDefault();
+    if (!step || !hasDetail(step)) event.preventDefault();
   });
   el.addEventListener('toggle', () => {
     if (el.open) onOpen(el);
@@ -69,15 +120,26 @@ function createStepRow(onOpen, handlers = {}) {
       step = next;
       const state = Object.hasOwn(stateLabels, step.state) ? step.state : 'done';
       el.dataset.state = state;
-      kind.textContent = Object.hasOwn(kindLabels, step.kind) ? kindLabels[step.kind] : 'Langkah';
-      title.textContent = step.title;
-      status.textContent = stateLabels[state];
+      const op = step.info?.op;
+      kind.textContent = op && Object.hasOwn(opLabels, op) ? opLabels[op]
+        : Object.hasOwn(kindLabels, step.kind) ? kindLabels[step.kind] : 'Langkah';
+      title.textContent = stepTitle(step, handlers);
+      title.title = step.info?.path ?? step.info?.command ?? step.title;
+      const files = changedFiles([step]);
+      const sum = totals(files);
+      const tests = testResultForStep(step);
+      updateStats(stats, sum.added, sum.removed, files.length === 1 && files[0].op === 'create' ? 'A' : '');
+      status.textContent = tests && state === 'done'
+        ? `${tests.passed} lulus${tests.skipped ? ` · ${tests.skipped} dilewati` : ''}${tests.failed ? ` · ${tests.failed} gagal` : ''}`
+        : state === 'done' ? '' : stateLabels[state];
+      status.hidden = !status.textContent;
       artifactPath = step.kind === 'file' ? handlers.artifactForStep?.(step) ?? '' : '';
       openLink.hidden = !artifactPath || !handlers.onOpenArtifact;
       openLink.setAttribute('aria-label', `Buka ${artifactPath.split('/').pop() || 'artefak'} di panel`);
-      summary.setAttribute('aria-disabled', String(!step.detail));
-      summary.tabIndex = step.detail ? 0 : -1;
-      if (!step.detail && el.open) el.open = false;
+      const expandable = hasDetail(step);
+      summary.setAttribute('aria-disabled', String(!expandable));
+      summary.tabIndex = expandable ? 0 : -1;
+      if (!expandable && el.open) el.open = false;
       syncDetail();
     },
   };
@@ -90,9 +152,12 @@ function createStepGroup(handlers) {
   const summary = document.createElement('summary');
   const label = document.createElement('span');
   label.className = 'step-group-label';
+  const stats = createStats(0, 0);
   const preview = document.createElement('span');
   preview.className = 'step-group-preview';
-  summary.append(label, preview);
+  const spinner = createSpinner({ size: 12, className: 'step-group-spinner' });
+  spinner.hidden = true;
+  summary.append(spinner, label, stats, preview);
   el.append(summary);
 
   const list = document.createElement('div');
@@ -154,12 +219,14 @@ function createStepGroup(handlers) {
       if (next.length === steps.length && next.every((step, i) => step === steps[i])) return;
       steps = next;
       const running = steps.filter(step => step.state === 'running');
-      const failed = steps.filter(step => step.state === 'error').length;
-      const status = [`${steps.length} langkah`];
-      if (running.length) status.push(`${running.length} berjalan`);
-      if (failed) status.push(`${failed} gagal`);
-      label.textContent = status.join(' · ');
-      preview.textContent = (running.at(-1) ?? steps.at(-1)).title;
+      label.textContent = summarizeSteps(steps);
+      const sum = totals(changedFiles(steps));
+      updateStats(stats, sum.added, sum.removed);
+      const current = running.at(-1);
+      spinner.hidden = !current;
+      el.dataset.state = current ? 'running' : steps.some(step => step.state === 'error') ? 'error' : 'done';
+      preview.textContent = current ? stepTitle(current, handlers) : '';
+      preview.hidden = !current;
       if (el.open) syncRows();
     },
   };
@@ -171,9 +238,17 @@ export function createMessageTimeline(handlers = {}) {
   el.className = 'message-timeline';
   const textViews = new Map();
   const stepGroups = new Map();
+  /** @type {ReturnType<typeof createTodoCard> | undefined} */
+  let todoCard;
 
-  /** @param {string} text @param {import('./state.js').AgentStep[]} steps */
-  function update(text, steps) {
+  /**
+   * @param {string} text
+   * @param {import('./state.js').AgentStep[]} steps
+   * @param {boolean} [live] Turn still running.
+   */
+  function update(text, steps, live = false) {
+    // Only the latest todo list is shown, as a checklist card at the point it was last written.
+    const lastTodo = steps.findLast(step => step.info?.op === 'todo' && step.info.todos?.length);
     const keys = new Set();
     const nodes = [];
     let offset = 0;
@@ -213,8 +288,16 @@ export function createMessageTimeline(handlers = {}) {
         ? Math.max(offset, Math.min(text.length, step.textOffset))
         : offset;
       addText(end);
-      groupSteps.push(step);
       precedingStep = step.id;
+      if (step.info?.op === 'todo' && step.info.todos?.length) {
+        if (step !== lastTodo) continue;
+        flushGroup();
+        todoCard ??= createTodoCard();
+        todoCard.update(step.info.todos, live);
+        nodes.push(todoCard.el);
+        continue;
+      }
+      groupSteps.push(step);
     }
     addText(text.length);
     flushGroup();
@@ -224,6 +307,10 @@ export function createMessageTimeline(handlers = {}) {
       if (current !== node) el.insertBefore(node, current ?? null);
     });
     const active = new Set(nodes);
+    if (todoCard && !active.has(todoCard.el)) {
+      todoCard.el.remove();
+      todoCard = undefined;
+    }
     for (const [id, group] of stepGroups) {
       if (keys.has(id)) continue;
       group.el.remove();
