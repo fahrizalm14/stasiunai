@@ -113,6 +113,8 @@ export function createConversationService(platform, store) {
     archive(id, archived = true) { return store.updateConversation(id, { archived }); },
     /** @param {string} id */
     remove(id) { return store.updateConversation(id, { archived: true }); },
+    /** Permanently deletes the chat with its messages and agent sessions. @param {string} id */
+    delete(id) { return store.deleteConversation(id); },
     /** @param {string} id */
     async open(id) {
       const conversation = await store.getConversation(id);

@@ -1,0 +1,83 @@
+import { expect, test } from 'bun:test';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { createWorkspaceFiles } from '../../src/core/workspace-files.js';
+import { createNodePlatform } from '../../src/platform/node.js';
+import { openStore } from '../../src/core/store/repo.js';
+import { withStoreDir } from '../store/fixture.js';
+
+test('reported artifacts get distinct snapshots, restore after restart and follow their project', () => withStoreDir(async home => {
+  const platform = createNodePlatform();
+  platform.fs.home = async () => home;
+  const dir = `${home}/.stasiunai`;
+  const repo = await openStore(platform, { dir });
+  const cwd = `${home}/project`;
+  const project = await repo.createProject({ name: 'Demo', path: cwd });
+  const chat = await repo.createConversation({ projectId: project.id });
+  await mkdir(`${cwd}/a`, { recursive: true });
+  await mkdir(`${cwd}/b`);
+  const first = `${cwd}/a/hasil.md`;
+  const second = `${cwd}/b/hasil.md`;
+  await writeFile(first, 'A');
+  await writeFile(second, 'B');
+  const conv = { ...chat, cwd, messages: [{ role: 'assistant', text: `Artefak: ${first}\nArtefak: ${second}` }] };
+  const service = createWorkspaceFiles(platform, repo);
+  await service.capture(conv);
+  await service.capture(conv);
+  await writeFile(first, 'A2');
+  await service.capture(conv);
+
+  const relocated = `${home}/relocated`;
+  await rename(cwd, relocated);
+  await repo.updateProject(project.id, { path: relocated });
+  const reopened = await openStore(platform, { dir });
+  const rows = await createWorkspaceFiles(platform, reopened).list(chat.id, home);
+  expect(rows).toHaveLength(3);
+  expect(new Set(rows.map(row => row.snapshotPath)).size).toBe(3);
+  expect(rows.map(row => row.path).sort()).toEqual([
+    `${relocated}/a/hasil.md`, `${relocated}/a/hasil.md`, `${relocated}/b/hasil.md`,
+  ]);
+  const contents = await Promise.all(rows.map(row => readFile(row.snapshotPath, 'utf8')));
+  expect(contents.sort()).toEqual(['A', 'A2', 'B']);
+
+  await reopened.deleteConversation(chat.id);
+  expect(await createWorkspaceFiles(platform, reopened).retryCleanup()).toBe(0);
+  expect(await readFile(`${relocated}/a/hasil.md`, 'utf8')).toBe('A2');
+  expect(await Promise.all(rows.map(row => platform.fs.exists(row.snapshotPath)))).toEqual([false, false, false]);
+}));
+
+test('chat deletion keeps shared uploads, clears chat metadata, and retries failed cleanup', () => withStoreDir(async home => {
+  const platform = createNodePlatform();
+  platform.fs.home = async () => home;
+  const dir = `${home}/.stasiunai`;
+  const repo = await openStore(platform, { dir });
+  const first = await repo.createConversation({});
+  const second = await repo.createConversation({});
+  const folder = `${dir}/uploads/${crypto.randomUUID()}`;
+  const path = `${folder}/lampiran.md`;
+  await mkdir(folder, { recursive: true });
+  await writeFile(path, 'Lampiran uji');
+  await repo.insertTurn({ conversationId: first.id, prompt: `Lampiran: ${path}`, agent: 'claude', files: [path] });
+  await repo.addMessage({ conversationId: second.id, role: 'user', text: `Lampiran: ${path}` });
+  await repo.setSetting(`memorySnapshot:${first.id}`, 'Memori lama');
+  await repo.setSetting('theme', 'dark');
+  const workspace = createWorkspaceFiles(platform, repo);
+  await workspace.beforeDelete(first.id);
+  await repo.deleteConversation(first.id);
+  expect(await workspace.retryCleanup()).toBe(0);
+  expect(await platform.fs.exists(path)).toBe(true);
+  expect(await repo.getSetting(`memorySnapshot:${first.id}`)).toBeNull();
+  expect(await repo.getSetting('theme')).toBe('dark');
+
+  await workspace.beforeDelete(second.id);
+  await repo.deleteConversation(second.id);
+  const run = platform.proc.run;
+  platform.proc.run = (command, ...args) => command === '/bin/rm'
+    ? Promise.resolve({ code: 1 }) : run(command, ...args);
+  expect(await workspace.retryCleanup()).toBe(1);
+  expect(await repo.listWorkspaceCleanup()).toEqual([{ path }]);
+  platform.proc.run = run;
+  const reopened = await openStore(platform, { dir });
+  expect(await createWorkspaceFiles(platform, reopened).retryCleanup()).toBe(0);
+  expect(await platform.fs.exists(path)).toBe(false);
+  expect(await repo.listWorkspaceCleanup()).toEqual([]);
+}));

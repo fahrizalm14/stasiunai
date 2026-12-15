@@ -1,3 +1,4 @@
+import { normalizeTodos, planStep } from '../plans.js';
 import {
   absoluteCommand, failureEvents, limitEvent, parseRecord, permissionPreset, runAgent, sessionEvent,
   snapshotDelta, step, stepState, terminalStatus, unknownStep, usageEvent,
@@ -57,8 +58,10 @@ function itemEvents(record, state) {
     case 'patch_apply':
       return [step('file', 'Perubahan file', item.changes ?? item.path, status, codexStepInfo(item))];
     case 'todo_list':
-    case 'plan':
-      return [step('plan', 'Rencana', item.items ?? item.text, status, codexStepInfo(item))];
+    case 'plan': {
+      const todos = normalizeTodos(item.items, { inferCurrent: item.type === 'todo_list' });
+      return todos ? [planStep(todos, state.sessionId)] : [step('plan', 'Rencana', item.text, status)];
+    }
     case 'mcp_tool_call':
     case 'web_search':
     case 'agent_tool_call':

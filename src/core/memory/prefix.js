@@ -7,9 +7,15 @@ import { buildIndex, GLOBAL_HEADER } from './index.js';
 import { estimateTokens, FULL_CONTENT_TOKEN_THRESHOLD } from './limits.js';
 
 // Stable on purpose: identical bytes on every session keep provider prompt caches valid.
-export const APP_NOTE = 'StasiunAI menampilkan hasil kerja di panel Artefak dan di chat. Simpan file yang layak dibuka '
-  + '(gambar, HTML, Markdown, SVG, PDF) di folder proyek, bukan di folder sementara, lalu sebut path absolutnya di jawaban. '
-  + 'Gambar hasil generate yang dipakai proyek: salin ke folder proyek.';
+export const APP_INSTRUCTION_VERSION = 1;
+export const APP_NOTE = 'StasiunAI menampilkan hasil di panel Artefak dan di chat. Simpan file hasil yang dipakai proyek '
+  + '(gambar, HTML, Markdown, SVG, PDF) di folder proyek dan sebutkan setiap path absolut pada baris tersendiri dengan format `Artefak: /path/file.ext`. '
+  + 'Salin gambar hasil generate yang dipakai proyek ke folder proyek. '
+  + 'Jika folder keluaran percakapan diberikan, gunakan folder itu untuk hasil percakapan tanpa proyek. '
+  + 'Untuk tugas bertahap, tampilkan rencana sebelum bekerja dan perbarui statusnya. Gunakan alat todo bawaan. '
+  + 'Jika alat tidak tersedia, gagal, atau tidak kamu gunakan, selalu kirim checklist lengkap pada giliran itu; tanpa checklist tab Rencana kosong. '
+  + 'Gunakan blok Markdown yang dibuka dengan tiga backtick diikuti stasiunai-plan, lalu satu item per baris '
+  + '(`- [ ] Belum`, `- [~] Berjalan`, `- [x] Selesai`), dan tutup dengan tiga backtick pada baris sendiri.';
 export const GLOBAL_TITLE = 'Memori global:';
 export const PROJECT_TITLE = 'Memori proyek:';
 export const SESSION_TITLE = 'Catatan memori sesi ini:';
@@ -53,15 +59,15 @@ export function serializeScope(memories, title) {
  * @param {{ global: PrefixMemory[], project?: PrefixMemory[], projectId?: string|null, threshold?: number }} input
  * @returns {{ text: string, mode: 'full'|'index' }}
  */
-export function buildStablePrefix({ global, project = [], projectId = null, threshold = FULL_CONTENT_TOKEN_THRESHOLD }) {
+export function buildStablePrefix({ global, project = [], projectId = null, threshold = FULL_CONTENT_TOKEN_THRESHOLD, includeAppNote = true }) {
   const fullGlobal = serializeScope(global, GLOBAL_TITLE);
   const fullProject = serializeScope(project, PROJECT_TITLE);
   if (estimateTokens(fullGlobal + fullProject) <= threshold) {
-    return { text: [APP_NOTE, fullGlobal, fullProject].filter(Boolean).map(clean).join('\n\n'), mode: 'full' };
+    return { text: [includeAppNote ? APP_NOTE : '', fullGlobal, fullProject].filter(Boolean).map(clean).join('\n\n'), mode: 'full' };
   }
   const active = list => list.filter(m => m.status !== 'pending');
   const projectHeader = `Memori proyek (baca file di ~/.stasiunai/memory/projects/${projectId}/<nama>.md bila relevan):`;
-  const parts = [APP_NOTE, buildIndex(active(global), undefined, GLOBAL_HEADER), buildIndex(active(project), undefined, projectHeader)];
+  const parts = [includeAppNote ? APP_NOTE : '', buildIndex(active(global), undefined, GLOBAL_HEADER), buildIndex(active(project), undefined, projectHeader)];
   return { text: parts.filter(Boolean).map(clean).join('\n\n'), mode: 'index' };
 }
 

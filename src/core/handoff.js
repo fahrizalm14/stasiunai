@@ -94,7 +94,7 @@ export function createHandoffService({ store, memoryContext, runTask }) {
      */
     // Memory is only sent when a session starts (new chat or agent switch); a resumed session
     // already holds it in its own history, so resending would only break provider caches.
-    async prepare({ conversationId, toAgent, toModel = null, fromAgent = null, prompt, projectId = null }) {
+    async prepare({ conversationId, toAgent, toModel = null, fromAgent = null, prompt, projectId = null, contextForTurn = memoryContext }) {
       const messages = (await store.listMessages(conversationId)).filter(m => m.text?.trim() || m.steps?.length);
       const lastId = messages.at(-1)?.id;
       const existing = await store.getLastAgentSession(conversationId, toAgent);
@@ -108,7 +108,7 @@ export function createHandoffService({ store, memoryContext, runTask }) {
         return { prompt: `${RETURN_PREAMBLE}\n${summary}${SEPARATOR}${prompt}`, resume: true, handoff };
       }
 
-      const memory = memoryContext ? await memoryContext(conversationId, projectId) : '';
+      const memory = contextForTurn ? await contextForTurn(conversationId, projectId) : '';
       if (!lastId) return { prompt: memory ? `${memory}${SEPARATOR}${prompt}` : prompt, resume: false, handoff: null };
 
       const base = await store.getLatestHandoff(conversationId, 'switch');

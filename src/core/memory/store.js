@@ -84,6 +84,43 @@ export function createMemoryStore(platform, options = {}) {
     return memories.find(m => m.name !== next.name && key(m.description) === key(next.description));
   }
 
+  async function putMemory(input, { keepExisting = false } = {}) {
+    const memory = normalizeMemory(input);
+    const all = await readAll();
+    const duplicate = findDuplicate(all, memory);
+    const previous = all.find(m => m.name === (duplicate?.name ?? memory.name)) ?? null;
+    if (keepExisting && previous) return { action: 'unchanged', memory: previous, previous };
+    // Keep provenance of the existing fact when an update does not carry its own.
+    const target = normalizeMemory({
+      origin: previous?.origin, source: previous?.source, created: previous?.created,
+      ...memory, name: duplicate?.name ?? memory.name,
+    });
+    const text = serializeMemory(target);
+    if (previous && serializeMemory(previous) === text) return { action: 'unchanged', memory: target, previous };
+
+    const others = all.filter(m => m.name !== target.name);
+    const total = others.reduce((sum, m) => sum + serializeMemory(m).length, 0) + text.length;
+    if (!previous && all.length >= maxEntries) throw new Error('Memori penuh: hapus beberapa memori dulu.');
+    if (total > MAX_TOTAL_BYTES) throw new Error('Ukuran total memori melewati batas: hapus beberapa memori dulu.');
+
+    await fs.mkdirp(await dir());
+    await writeIfChanged(await fileOf(target.name), text);
+    await refreshIndex([...others, target]);
+    return { action: previous ? 'updated' : 'created', memory: target, previous };
+  }
+
+  async function removeMemory(name) {
+    const key = String(name).toLowerCase();
+    const all = await readAll();
+    const previous = all.find(m => m.name === key);
+    if (!previous) return { removed: false, previous: null };
+    const root = await dir();
+    await fs.mkdirp(`${root}/${TRASH}`);
+    await fs.rename(`${root}/${key}.md`, `${root}/${TRASH}/${key}-${Date.now()}.md`);
+    await refreshIndex(all.filter(m => m.name !== key));
+    return { removed: true, previous };
+  }
+
   return {
     dir,
     list: readAll,
@@ -99,67 +136,25 @@ export function createMemoryStore(platform, options = {}) {
       return await fs.exists(path) ? parseMemory(await fs.readText(path)) : null;
     },
 
-    /**
-     * Create or update (deduplicated) a memory. Returns what is needed to undo it.
-     * @param {Partial<Memory>} input
-     * @returns {Promise<PutResult>}
-     */
-    put(input) {
+    /** Store a fact; serialization keeps edits and undo checks in the same queue. */
+    put(input, options) { return exclusive(() => putMemory(input, options)); },
+
+    remove(name) { return exclusive(() => removeMemory(name)); },
+
+    undo(result) {
       return exclusive(async () => {
-        const memory = normalizeMemory(input);
-        const all = await readAll();
-        const duplicate = findDuplicate(all, memory);
-        const previous = all.find(m => m.name === (duplicate?.name ?? memory.name)) ?? null;
-        // Keep provenance of the existing fact when an update does not carry its own.
-        const target = normalizeMemory({
-          origin: previous?.origin, source: previous?.source, created: previous?.created,
-          ...memory, name: duplicate?.name ?? memory.name,
-        });
-        const text = serializeMemory(target);
-        if (previous && serializeMemory(previous) === text) return { action: 'unchanged', memory: target, previous };
-
-        const others = all.filter(m => m.name !== target.name);
-        const total = others.reduce((sum, m) => sum + serializeMemory(m).length, 0) + text.length;
-        if (!previous && all.length >= maxEntries) throw new Error('Memori penuh: hapus beberapa memori dulu.');
-        if (total > MAX_TOTAL_BYTES) throw new Error('Ukuran total memori melewati batas: hapus beberapa memori dulu.');
-
-        await fs.mkdirp(await dir());
-        await writeIfChanged(await fileOf(target.name), text);
-        await refreshIndex([...others, target]);
-        return { action: previous ? 'updated' : 'created', memory: target, previous };
+        if ('action' in result) {
+          if (result.action === 'unchanged') return false;
+          const current = await this.get(result.memory.name);
+          if (!current || serializeMemory(current) !== serializeMemory(result.memory)) return false;
+          if (result.previous) await putMemory(result.previous);
+          else await removeMemory(result.memory.name);
+          return true;
+        }
+        if (!result.removed || !result.previous || await this.get(result.previous.name)) return false;
+        await putMemory(result.previous);
+        return true;
       });
-    },
-
-    /**
-     * Remove a memory by moving it into .trash inside the memory folder (recoverable, never leaves ~/.stasiunai).
-     * @param {string} name
-     */
-    remove(name) {
-      return exclusive(async () => {
-        const key = String(name).toLowerCase();
-        const all = await readAll();
-        const previous = all.find(m => m.name === key);
-        if (!previous) return { removed: false, previous: null };
-        const root = await dir();
-        await fs.mkdirp(`${root}/${TRASH}`);
-        await fs.rename(`${root}/${key}.md`, `${root}/${TRASH}/${key}-${Date.now()}.md`);
-        await refreshIndex(all.filter(m => m.name !== key));
-        return { removed: true, previous };
-      });
-    },
-
-    /**
-     * Revert a put() or remove() result.
-     * @param {PutResult|{ removed: boolean, previous: Memory|null }} result
-     */
-    async undo(result) {
-      if ('action' in result) {
-        if (result.action === 'unchanged') return;
-        if (result.previous) { await this.put(result.previous); return; }
-        await this.remove(result.memory.name);
-        return;
-      }
-      if (result.removed && result.previous) await this.put(result.previous);
     },
 
     /** @param {string} query */

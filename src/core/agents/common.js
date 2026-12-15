@@ -25,6 +25,7 @@
  * @property {'low'|'medium'|'high'|'max'} [effort]
  * @property {'read-only'|'workspace-write'|'full'|'read'|'edit'} [permission]
  * @property {string} [sessionId]
+ * @property {import('../step-info.js').StepInfo['todos']} [planTasks]
  * @property {boolean} [remote]
  * @property {string} [project]
  * @property {AbortSignal} [signal]
@@ -193,9 +194,8 @@ export function stopProcess(handle, signal, graceMs = STOP_GRACE_MS, onTimeout) 
   return { stop, finish };
 }
 
-function processEvents(handle, agent, parseLine, signal, release) {
+function processEvents(handle, agent, parseLine, signal, release, state) {
   const lines = lineBuffer();
-  const state = {};
   const pending = [];
   const stopper = stopProcess(handle, signal, STOP_GRACE_MS, () => finish(null, null, null, true));
   let stderr = '';
@@ -318,7 +318,13 @@ export async function* runAgent(platform, opts, agent, buildCommand, parseLine, 
     yield { type: 'done', status: opts.signal?.aborted ? 'stopped' : 'error' };
     return;
   }
-  const events = processEvents(handle, agent, parseLine, opts.signal, release);
+  const state = {};
+  if (agent === 'claude' && opts.sessionId) {
+    state.resumedSessionId = opts.sessionId;
+    state.planTasks = new Map((opts.planTasks ?? []).filter(task => task.taskId)
+      .map(task => [task.taskId, { ...task }]));
+  }
+  const events = processEvents(handle, agent, parseLine, opts.signal, release, state);
   void (async () => {
     try {
       if (stdin !== undefined) await handle.write(stdin);

@@ -168,6 +168,12 @@ function createConversationRow(handlers, drag) {
         danger: true,
         onSelect: () => void runAsyncAction(() => handlers.onArchiveConversation(item.id)),
       },
+      {
+        label: 'Hapus',
+        icon: /** @type {const} */ ('trash'),
+        danger: true,
+        onSelect: () => handlers.onDeleteConversation?.(item.id, item.title),
+      },
     ];
     const position = event.type === 'contextmenu' && (event.clientX || event.clientY)
       ? { x: event.clientX, y: event.clientY } : {};

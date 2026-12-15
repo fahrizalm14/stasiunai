@@ -20,26 +20,27 @@ import { createArtifactViewer } from './artifact-viewer.js';
  * }} opts
  */
 export function createArtifactsTab(container, opts) {
+  const doc = container.ownerDocument ?? document;
   container.className = 'panel-tab-view panel-artifacts';
 
   // Local web preview bar
-  const previewBar = document.createElement('form');
+  const previewBar = doc.createElement('form');
   previewBar.className = 'artifact-url-bar';
 
   const urlIcon = createIcon('globe', { size: 14, className: 'artifact-url-icon' });
 
-  const urlInput = document.createElement('input');
+  const urlInput = doc.createElement('input');
   urlInput.type = 'text';
   urlInput.className = 'panel-input artifact-url-input';
   urlInput.placeholder = 'http://localhost:3000';
   urlInput.setAttribute('aria-label', 'URL pratinjau web lokal');
 
-  const urlGoBtn = document.createElement('button');
+  const urlGoBtn = doc.createElement('button');
   urlGoBtn.type = 'submit';
   urlGoBtn.className = 'panel-btn-ghost';
   urlGoBtn.textContent = 'Buka';
 
-  const urlReloadBtn = document.createElement('button');
+  const urlReloadBtn = doc.createElement('button');
   urlReloadBtn.type = 'button';
   urlReloadBtn.className = 'panel-icon-btn';
   urlReloadBtn.setAttribute('aria-label', 'Muat ulang pratinjau');
@@ -49,19 +50,19 @@ export function createArtifactsTab(container, opts) {
 
   previewBar.append(urlIcon, urlInput, urlGoBtn);
 
-  const urlError = document.createElement('p');
+  const urlError = doc.createElement('p');
   urlError.className = 'panel-status-msg is-error';
   urlError.hidden = true;
 
   // Artifact list
-  const listWrap = document.createElement('div');
+  const listWrap = doc.createElement('div');
   listWrap.className = 'artifact-list-wrap';
 
-  const listEl = document.createElement('ul');
+  const listEl = doc.createElement('ul');
   listEl.className = 'artifact-list';
   listEl.setAttribute('role', 'list');
 
-  const emptyEl = document.createElement('div');
+  const emptyEl = doc.createElement('div');
   emptyEl.className = 'panel-empty';
   emptyEl.textContent = 'Belum ada artifact di percakapan ini.';
 
@@ -124,21 +125,29 @@ export function createArtifactsTab(container, opts) {
       return;
     }
     versionSelect.hidden = false;
-    const frag = document.createDocumentFragment();
-    const latestOpt = document.createElement('option');
+    const frag = doc.createDocumentFragment();
+    const latestOpt = doc.createElement('option');
     latestOpt.value = 'latest';
-    latestOpt.textContent = `v${versions.length} (Terbaru)`;
+    latestOpt.textContent = 'Terbaru';
     frag.appendChild(latestOpt);
 
     for (let i = versions.length - 1; i >= 0; i -= 1) {
       const v = versions[i];
-      const opt = document.createElement('option');
+      const opt = doc.createElement('option');
       opt.value = String(v.version);
       opt.textContent = `v${v.version}`;
       frag.appendChild(opt);
     }
     versionSelect.replaceChildren(frag);
     versionSelect.value = versions.some(v => String(v.version) === selectedVersion) ? selectedVersion : 'latest';
+  }
+
+  async function selectedSnapshot(platform, path, versionKey) {
+    const versions = getHistory(activeConv?.id, path);
+    if (versionKey === 'latest') {
+      return versions.length && !(await platform.fs.exists(path)) ? versions.at(-1)?.snapshotPath : null;
+    }
+    return versions.find(version => String(version.version) === versionKey)?.snapshotPath;
   }
 
   async function renderArtifactPreview(item, versionKey = 'latest') {
@@ -154,14 +163,15 @@ export function createArtifactsTab(container, opts) {
     finderBtn.hidden = false;
 
     const seq = ++previewSeq;
-    const loading = document.createElement('div');
+    const loading = doc.createElement('div');
     loading.className = 'panel-loading-row';
-    loading.append(createSpinner({ size: 13 }), Object.assign(document.createElement('span'), { textContent: 'Memuat pratinjau…' }));
+    loading.append(createSpinner({ size: 13 }), Object.assign(doc.createElement('span'), { textContent: 'Memuat pratinjau…' }));
     previewBody.replaceChildren(loading);
 
     try {
-      const version = getHistory(activeConv?.id, item.path).find(v => String(v.version) === versionKey);
-      const preview = await renderFilePreview(platform, item, version?.snapshotPath, scope, () => openSelected(false));
+      const snapshotPath = await selectedSnapshot(platform, item.path, versionKey);
+      if (seq !== previewSeq || typeof document === 'undefined') return;
+      const preview = await renderFilePreview(platform, item, snapshotPath, { ...scope, projectRoot: item.projectRoot }, () => openSelected(false));
       if (seq === previewSeq) previewBody.replaceChildren(preview);
     } catch (err) {
       if (seq === previewSeq) showPreviewError(err);
@@ -169,7 +179,7 @@ export function createArtifactsTab(container, opts) {
   }
 
   function showPreviewError(err) {
-    const message = document.createElement('div');
+    const message = doc.createElement('div');
     message.className = 'panel-empty is-error';
     message.textContent = err?.message || 'Gagal memuat pratinjau artifact.';
     previewBody.replaceChildren(message);
@@ -180,7 +190,12 @@ export function createArtifactsTab(container, opts) {
     if (!platform || !selectedPath) return;
     const seq = previewSeq;
     try {
-      await openArtifact(platform, selectedPath, scope, reveal);
+      const item = items.find(candidate => candidate.path === selectedPath);
+      if (!item) return;
+      const snapshotPath = await selectedSnapshot(platform, item.path, versionSelect.value || 'latest');
+      if (seq === previewSeq) {
+        await openArtifact(platform, snapshotPath || item.path, { ...scope, projectRoot: item.projectRoot }, reveal);
+      }
     } catch (err) {
       if (seq === previewSeq) showPreviewError(err);
     }
@@ -198,12 +213,12 @@ export function createArtifactsTab(container, opts) {
   function renderList() {
     listWrap.hidden = items.length === 0;
     emptyEl.hidden = items.length > 0 || Boolean(activeLocalUrl);
-    const frag = document.createDocumentFragment();
+    const frag = doc.createDocumentFragment();
     for (const item of items) {
-      const li = document.createElement('li');
+      const li = doc.createElement('li');
       li.className = item.path === selectedPath ? 'artifact-row is-selected' : 'artifact-row';
 
-      const btn = document.createElement('button');
+      const btn = doc.createElement('button');
       btn.type = 'button';
       btn.className = 'artifact-row-btn';
       btn.title = item.path;
@@ -213,11 +228,11 @@ export function createArtifactsTab(container, opts) {
         : 'layers';
       btn.appendChild(createIcon(iconName, { size: 14, className: 'artifact-row-icon' }));
 
-      const nameEl = document.createElement('span');
+      const nameEl = doc.createElement('span');
       nameEl.className = 'artifact-row-name';
       nameEl.textContent = item.name;
 
-      const tagEl = document.createElement('span');
+      const tagEl = doc.createElement('span');
       tagEl.className = 'artifact-row-tag';
       tagEl.textContent = item.source === 'antigravity' ? 'Antigravity' : item.source === 'codex' ? 'Codex' : item.kind.toUpperCase();
 
@@ -244,9 +259,23 @@ export function createArtifactsTab(container, opts) {
 
     try {
       const collected = await collectConversationArtifacts(platform, conv);
-      if (seq !== refreshSeq || conv !== activeConv) return;
+      const workspace = conv.persisted && opts.getWorkspace?.();
+      const saved = workspace ? await workspace.list(conv.id, collected.home).catch(() => null) : null;
+      if (typeof document === 'undefined' || seq !== refreshSeq || conv !== activeConv) return;
       scope = { cwd: collected.cwd, home: collected.home };
-      items = collected.items;
+      if (saved) {
+        historyByConv.delete(conv.id);
+        const combined = new Map(collected.items.map(item => [item.path, item]));
+        for (const row of saved) {
+          recordVersion(conv.id, row.path, row);
+          const existing = combined.get(row.path);
+          combined.set(row.path, {
+            ...existing, path: row.path, projectRoot: row.projectRoot, kind: row.kind,
+            name: row.path.split('/').at(-1),
+          });
+        }
+        items = [...combined.values()];
+      } else items = collected.items;
       opts.onItemsChange?.(items);
       renderList();
 
@@ -262,7 +291,7 @@ export function createArtifactsTab(container, opts) {
         }
       }
     } catch {
-      if (seq !== refreshSeq || conv !== activeConv) return;
+      if (typeof document === 'undefined' || seq !== refreshSeq || conv !== activeConv) return;
       items = [];
       opts.onItemsChange?.(items);
       renderList();
@@ -272,6 +301,12 @@ export function createArtifactsTab(container, opts) {
   async function onTurnDone(conv) {
     const platform = opts.getPlatform();
     if (!platform || !conv) return;
+    const workspace = conv.persisted && opts.getWorkspace?.();
+    if (workspace) {
+      await workspace.capture(conv);
+      if (conv === activeConv && typeof document !== 'undefined') await refreshFinishedConversation(conv);
+      return;
+    }
     const collected = await collectConversationArtifacts(platform, conv).catch(() => null);
     if (!collected) return;
     const { items: candidates, cwd, home } = collected;
@@ -290,14 +325,14 @@ export function createArtifactsTab(container, opts) {
       }
     }
 
-    // The turn can settle a tick after the page is torn down (tests, window closing).
-    if (typeof document === 'undefined') return;
-    if (conv.id === activeConv?.id) {
-      await refresh(activeConv);
-      if (conv.id !== activeConv?.id) return;
-      const current = items.find(i => i.path === selectedPath);
-      if (current && (versionSelect.hidden || versionSelect.value === 'latest')) void renderArtifactPreview(current);
-    }
+    if (typeof document !== 'undefined' && conv === activeConv) await refreshFinishedConversation(conv);
+  }
+
+  async function refreshFinishedConversation(conv) {
+    await refresh(conv);
+    if (conv !== activeConv || typeof document === 'undefined') return;
+    const current = items.find(i => i.path === selectedPath);
+    if (current && (versionSelect.hidden || versionSelect.value === 'latest')) void renderArtifactPreview(current);
   }
 
   previewBar.addEventListener('submit', (event) => {

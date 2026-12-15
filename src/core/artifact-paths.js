@@ -65,7 +65,7 @@ export const LEGACY_BRAIN_DIR = '.gemini/antigravity/brain';
 // Codex saves built-in image generations in generated_images/<thread-id>.
 export const CODEX_IMAGES_DIR = '.codex/generated_images';
 export const UPLOADS_DIR = '.stasiunai/uploads';
-const SNAPSHOT_DIR = '.stasiunai/artifacts';
+export const SNAPSHOT_DIR = '.stasiunai/artifacts';
 const MANAGED_DIRS = [BRAIN_DIR, LEGACY_BRAIN_DIR, CODEX_IMAGES_DIR, UPLOADS_DIR, SNAPSHOT_DIR];
 
 function artifactRoot(path, cwd, home) {
@@ -75,11 +75,11 @@ function artifactRoot(path, cwd, home) {
 }
 
 /** Return the checked canonical path for the filesystem or an external app. */
-export async function checkedArtifactPath(platform, filePath, { cwd = '', home = '' } = {}, { file = false } = {}) {
+export async function checkedArtifactPath(platform, filePath, { cwd = '', home = '', projectRoot = '' } = {}, { file = false } = {}) {
   home = normalizePath(home);
   cwd = normalizePath(cwd, home);
   const path = resolveArtifactPath(filePath, cwd, home);
-  const root = artifactRoot(path, cwd, home);
+  const root = artifactRoot(path, cwd, home) || artifactRoot(path, normalizePath(projectRoot, home), home);
   if (!root) throw new Error('Path artifact berada di luar folder yang diizinkan.');
 
   // A project may itself be a symlink. The app-managed roots must stay at
@@ -96,11 +96,11 @@ export async function checkedArtifactPath(platform, filePath, { cwd = '', home =
 }
 
 /** Create snapshot parent directories and reject redirected storage paths. */
-export async function snapshotDirectory(platform, home, name) {
+export async function snapshotDirectory(platform, home, name, subfolder) {
   const root = await realPath(platform, normalizePath(home));
   if (root === '/') throw new Error('Folder rumah tidak valid.');
   let dir = root;
-  for (const component of [...SNAPSHOT_DIR.split('/'), name]) {
+  for (const component of [...SNAPSHOT_DIR.split('/'), name, ...(subfolder ? [subfolder] : [])]) {
     dir += `/${component}`;
     if (!await platform.fs.exists(dir)) await platform.fs.mkdirp(dir);
     if (await realPath(platform, dir) !== dir) throw new Error('Folder versi artifact tidak aman.');

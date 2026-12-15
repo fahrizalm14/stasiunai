@@ -17,6 +17,7 @@ import { openArtifact } from './ui/artifact-preview.js';
 import { createPopoverMenu } from './ui/conv-menu.js';
 import { createFolderPicker } from './ui/folder-picker.js';
 import { createProjectDialog } from './ui/projects.js';
+import { createDeleteChatDialog } from './ui/delete-chat-dialog.js';
 import { createSearchModal } from './ui/search-modal.js';
 import { createSidebar } from './ui/sidebar.js';
 import { createSidebarResize } from './ui/sidebar-resize.js';
@@ -193,6 +194,7 @@ function mountChatShell() {
   rightPanel = createRightPanel({
     shell,
     getPlatform: () => (canSend(store.state) ? activePlatform : null),
+    getWorkspace: persistence.getWorkspace,
     createMemoryTab: (view, deps) => createMemoryTab(view, {
       ...deps, memory, getHome: () => homeDir || '~', toast: (message, options) => toaster.show(message, options),
     }),
@@ -244,6 +246,16 @@ function mountChatShell() {
       void persistence.openConversation(id);
     },
   });
+  const deleteChatDialog = createDeleteChatDialog(shell, {
+    async onConfirm(id) {
+      const pending = await persistence.deleteConversation(id, conversationId => memory.cancelExtraction(conversationId));
+      toaster.show('Percakapan dihapus dari StasiunAI.', {
+        actionLabel: 'Tinjau memori terkait', onAction: () => rightPanel?.reviewMemory(id),
+      });
+      return pending;
+    },
+    onRetryCleanup: persistence.retryCleanup,
+  });
   const projectDialog = createProjectDialog(shell, {
     getModelsByAgent: () => store.state.modelsByAgent,
     onBrowseFolder(currentPath, onPicked) {
@@ -261,8 +273,8 @@ function mountChatShell() {
     },
     getModelsByAgent: () => store.state.modelsByAgent,
     onSaveDefaults: persistence.saveGlobalDefaults,
-    getAutoExtract: () => memory.isAutoExtractOn(),
-    onSetAutoExtract: on => memory.setAutoExtract(on),
+    getExtractMode: () => memory.getExtractMode(),
+    onSetExtractMode: mode => memory.setExtractMode(mode),
   });
 
   const toaster = createToaster(shell);
@@ -278,7 +290,22 @@ function mountChatShell() {
     if (!left?.persisted || left.running || store.state.platformMode === 'demo') return;
     memory.extractFrom(left).then(({ saved }) => {
       if (!saved?.length) return;
-      toaster.show(`${saved.length} memori dari "${left.title || 'percakapan sebelumnya'}" menunggu persetujuanmu di tab Memori percakapan itu.`);
+      const pending = saved.every(item => item.row?.status === 'pending');
+      if (pending) {
+        toaster.show(`${saved.length} memori dari "${left.title || 'percakapan sebelumnya'}" menunggu persetujuanmu di tab Memori percakapan itu.`);
+        return;
+      }
+      const label = { session: 'sesi', project: 'proyek', global: 'global' };
+      const where = [...new Set(saved.map(item => label[item.scope]))].join(', ');
+      toaster.show(`${saved.length} memori disimpan otomatis (${where}).`, {
+        tone: 'success',
+        actionLabel: 'Urungkan',
+        onAction: () => {
+          void memory.undoSaved(saved).then(() => rightPanel?.refreshMemory())
+            .catch(() => toaster.show('Gagal mengurungkan memori.', { tone: 'error' }));
+        },
+      });
+      rightPanel?.refreshMemory();
     }).catch(() => {});
   });
 
@@ -302,6 +329,7 @@ function mountChatShell() {
     onMoveConversation: (id, projectId) => persistence.moveConversation(id, projectId),
     onTogglePin: (id) => persistence.togglePinConversation(id),
     onArchiveConversation: (id) => persistence.archiveConversation(id),
+    onDeleteConversation: (id, title) => deleteChatDialog.open(id, title),
     onNewProject() {
       projectDialog.open({ project: null, storageReady: store.state.storageReady, globalAgent: store.state.globalDefaults?.agent });
     },
@@ -367,8 +395,10 @@ function mountChatShell() {
     onSend(text, attachments) {
       if (!attachments?.length) return turns.send(text);
       const isDemoOrFake = store.state.platformMode === 'demo' || store.state.platformMode === 'fake';
-      return buildPromptWithAttachments(activePlatform, text, attachments, isDemoOrFake)
-        .then((fullPrompt) => turns.send(fullPrompt, text));
+      const conv = store.getActiveConversation();
+      const files = [];
+      return buildPromptWithAttachments(activePlatform, text, attachments, isDemoOrFake, path => files.push(path))
+        .then(fullPrompt => turns.send(fullPrompt, text, files, conv));
     },
     onStop: turns.stop,
     onAgentChange(agent) {
@@ -430,7 +460,7 @@ function mountChatShell() {
     if (topbarSession.textContent !== sessionLabel) topbarSession.textContent = sessionLabel;
     if (update) {
       messagesView.updateMessage(update.message);
-      if (update.stepsChanged) rightPanel?.setConversation(conv);
+      if (update.stepsChanged) rightPanel?.updateTurn(update);
       return;
     }
 

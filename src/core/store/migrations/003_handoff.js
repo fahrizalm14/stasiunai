@@ -1,3 +1,5 @@
+// Schema migration 003, inlined as a module so the published desktop app needs no fetch of .sql files.
+export default `
 CREATE TABLE handoffs (
   id TEXT PRIMARY KEY NOT NULL,
   conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
@@ -11,3 +13,4 @@ CREATE TABLE handoffs (
 );
 
 CREATE INDEX handoffs_by_conversation ON handoffs(conversation_id, created_at DESC);
+`;

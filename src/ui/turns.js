@@ -1,5 +1,9 @@
 import { finalizeAgentSteps, recordAgentStep } from '../core/agent-steps.js';
 import { trackGeneratedImages } from '../core/generated-images.js';
+import { collectReportedArtifacts, safeArtifactName } from '../core/artifacts.js';
+import { normalizePath, snapshotDirectory } from '../core/artifact-paths.js';
+import { APP_INSTRUCTION_VERSION, APP_NOTE } from '../core/memory/prefix.js';
+import { planStep, readPlanBlocks } from '../core/plans.js';
 import { startAgentTurn } from './agents.js';
 import { nextId, canSend, canSendTurn, selectedModel } from './state.js';
 
@@ -26,16 +30,17 @@ export function createChatTurns({
 }) {
   /** @type {Map<import('./state.js').Conversation, AbortController>} */
   const controllers = new Map();
+  const fallbackContexts = new WeakMap();
 
-  function send(prompt, retryContext, titleText = prompt, conv = store.getActiveConversation()) {
+  function send(prompt, retryContext, titleText = prompt, conv = store.getActiveConversation(), files = []) {
     const platform = getPlatform();
-    if (!platform || !canSend(store.state) || !conv.loaded || conv.archived || controllers.has(conv) || !prompt.trim()) return false;
+    if (!platform || !canSend(store.state) || !conv.loaded || conv.archived || conv.deleting || controllers.has(conv) || !prompt.trim()) return false;
     if (!retryContext && !canSendTurn(store.state, conv)) return false;
 
     const agent = conv.activeAgent;
     const selected = selectedModel(store.state, conv);
     const context = retryContext ?? {
-      agent, prompt, cwd: conv.cwd || '~', model: selected?.variants?.[conv.activeEffort] ?? selected?.id,
+      agent, prompt, files, cwd: conv.cwd || '~', model: selected?.variants?.[conv.activeEffort] ?? selected?.id,
       modelVariants: selected?.variants,
       effort: selected?.efforts.length ? conv.activeEffort : undefined,
       permission: conv.activePermission, sessionId: conv.sessions[agent],
@@ -69,7 +74,7 @@ export function createChatTurns({
   }
 
   async function run(conv, platform, context, controller, isRetry, titleText) {
-    const { agent, prompt, model, effort, ...options } = context;
+    const { agent, prompt, model, effort, files, ...options } = context;
     const fromAgent = conv.lastMessageAgent;
     /** @type {import('./state.js').ChatMessage | null} */
     let divider = null;
@@ -98,13 +103,17 @@ export function createChatTurns({
 
     let framePending = false;
     let stepsChanged = false;
+    let planChanged = false;
+    let artifactsChanged = false;
     function scheduleNotify() {
       if (framePending) return;
       framePending = true;
       scheduleFrame(() => {
         framePending = false;
-        const update = { conversation: conv, message, stepsChanged };
+        const update = { conversation: conv, message, stepsChanged, planChanged, artifactsChanged };
         stepsChanged = false;
+        planChanged = false;
+        artifactsChanged = false;
         store.notify(update);
       });
     }
@@ -123,6 +132,29 @@ export function createChatTurns({
     let sawDone = false;
     // What the agent actually receives; the visible/persisted prompt stays what the user typed.
     let agentPrompt = prompt;
+    let acknowledgeContext;
+    function useFallbackInstructions() {
+      const sent = fallbackContexts.get(conv);
+      const key = sessionId => `${agent}:${sessionId}`;
+      if (!options.sessionId || sent?.get(key(options.sessionId)) !== APP_INSTRUCTION_VERSION) {
+        agentPrompt = `${APP_NOTE}\n\n---\n${prompt}`;
+      }
+      acknowledgeContext = (sessionId) => {
+        if (!sessionId) return;
+        const sessions = sent ?? new Map();
+        sessions.set(key(sessionId), APP_INSTRUCTION_VERSION);
+        fallbackContexts.set(conv, sessions);
+      };
+    }
+    let planOffset = 0;
+    let nativePlan = false;
+    const recordStep = event => {
+      recordAgentStep(message.steps, event, message.text.length, () => nextId('step'));
+      stepsChanged = true;
+      planChanged ||= event.kind === 'plan';
+      artifactsChanged ||= event.kind === 'file';
+      return persistEvent(event);
+    };
 
     /** @param {any} event */
     function persistEvent(event) {
@@ -138,6 +170,7 @@ export function createChatTurns({
       onRunningChange();
       store.notify();
 
+      if (prepareContext && !chats && store.state.platformMode !== 'demo') useFallbackInstructions();
       if (chats) {
         try {
           if (!conv.persisted) {
@@ -162,14 +195,15 @@ export function createChatTurns({
             try {
               const prepared = await prepareContext({
                 conversationId: conv.id, toAgent: agent, toModel: model, fromAgent,
-                prompt, projectId: conv.projectId ?? null, cwd: options.cwd,
+                prompt, projectId: conv.projectId ?? null, cwd: options.cwd, sessionId: options.sessionId,
               });
               agentPrompt = prepared?.prompt || prompt;
+              acknowledgeContext = prepared?.acknowledge;
               if (divider && prepared?.handoff) {
                 divider.summary = prepared.handoff.summary;
                 scheduleNotify();
               }
-            } catch { agentPrompt = prompt; }
+            } catch { useFallbackInstructions(); }
           }
           persistedTurn = await chats.beginTurn({
             conversationId: conv.id,
@@ -179,10 +213,11 @@ export function createChatTurns({
             permission: options.permission,
             cwd: options.cwd,
             remote: Boolean(options.remote),
-            prompt,
+            prompt, ...(files?.length ? { files } : {}),
           });
         } catch {
           markSaveError();
+          if (prepareContext && !acknowledgeContext && agentPrompt === prompt) useFallbackInstructions();
         }
       }
 
@@ -190,32 +225,63 @@ export function createChatTurns({
         message.status = 'stopped';
         message.error = null;
       } else {
+        if (persistedTurn && !conv.projectId && !['read-only', 'read'].includes(options.permission)) {
+          try {
+            const home = normalizePath(await platform.fs.home());
+            if (normalizePath(options.cwd || home, home) === home) {
+              const dir = await snapshotDirectory(platform, home, safeArtifactName(conv.id), 'output');
+              agentPrompt = `${agentPrompt}\n\nFolder keluaran percakapan: ${dir}`;
+            }
+          } catch { /* Chat remains available if the optional output folder cannot be made. */ }
+        }
         const generatedImages = platform.fs?.home && (agent === 'codex' || agent === 'agy')
           ? await trackGeneratedImages(platform, { agent, conversationId: conv.id, sessionId: options.sessionId })
           : null;
-        const attachGeneratedImages = async () => {
-          if (!generatedImages) return;
-          for await (const path of generatedImages(conv.sessions[agent])) {
+        const attachOutputs = async () => {
+          if (generatedImages) for await (const path of generatedImages(conv.sessions[agent])) {
             const stepEvent = { type: 'step', kind: 'file', title: 'Gambar dihasilkan', detail: path, state: 'done' };
-            recordAgentStep(message.steps, stepEvent, message.text.length, () => nextId('step'));
-            stepsChanged = true;
-            await persistEvent(stepEvent);
+            await recordStep(stepEvent);
           }
+          if (!/^Artefak:[ \t]+/im.test(message.text)) return;
+          try {
+            const home = normalizePath(await platform.fs.home());
+            const cwd = normalizePath(options.cwd || home, home);
+            for (const item of await collectReportedArtifacts(platform, message.text, { home, cwd })) {
+              if (message.steps.some(step => step.kind === 'file'
+                && [step.detail, step.info?.path, ...(step.info?.files ?? []).map(file => file.path)].includes(item.path))) continue;
+              await recordStep({ type: 'step', kind: 'file', title: 'Artefak dihasilkan',
+                detail: item.path, state: 'done', info: { op: 'create', path: item.path } });
+            }
+          } catch { /* A missing output cannot change the conversation result. */ }
         };
+        const previousPlan = agent === 'claude' && options.sessionId
+          ? conv.messages.flatMap(item => item.steps || []).findLast(item =>
+            item.info?.op === 'todo' && item.info.planSessionId === options.sessionId && !item.info.fallback) : null;
         const stream = await startTurn(platform, agent, {
-          ...options, prompt: agentPrompt, model, effort, signal: controller.signal,
+          ...options, prompt: agentPrompt, model, effort, signal: controller.signal, planTasks: previousPlan?.info.todos,
         }, store.state.platformMode === 'demo');
         for await (const event of stream) {
+          let fallbackPlan;
           switch (event?.type) {
             case 'session':
               if (event.sessionId) conv.sessions[agent] = String(event.sessionId);
               break;
             case 'text':
-              if (typeof event.delta === 'string') message.text += event.delta;
+              if (typeof event.delta === 'string') {
+                message.text += event.delta;
+                if (!nativePlan && /[\r\n`]/.test(event.delta)) {
+                  const plan = readPlanBlocks(message.text, planOffset);
+                  planOffset = plan.position;
+                  if (plan.todos) {
+                    fallbackPlan = planStep(plan.todos, conv.sessions[agent]);
+                    fallbackPlan.info.fallback = true;
+                  }
+                }
+              }
               break;
             case 'step':
-              recordAgentStep(message.steps, event, message.text.length, () => nextId('step'));
-              stepsChanged = true;
+              nativePlan ||= event.kind === 'plan';
+              void recordStep(event);
               break;
             case 'usage':
               message.usage = { inputTokens: event.inputTokens, outputTokens: event.outputTokens };
@@ -244,11 +310,15 @@ export function createChatTurns({
               }
               break;
           }
-          if (event?.type === 'done') await attachGeneratedImages();
-          const write = persistEvent(event);
+          if (event?.type === 'done') await attachOutputs();
+          const write = event?.type === 'step' ? undefined : persistEvent(event);
+          if (fallbackPlan) void recordStep(fallbackPlan);
           scheduleNotify();
           if (event?.type === 'done') {
             await write;
+            if (message.status === 'done') {
+              try { await acknowledgeContext?.(conv.sessions[agent] ?? options.sessionId); } catch { markSaveError(); }
+            }
             break;
           }
         }
@@ -283,7 +353,7 @@ export function createChatTurns({
   }
 
   return {
-    send: (prompt, titleText) => send(prompt, undefined, titleText),
+    send: (prompt, titleText, files, conv) => send(prompt, undefined, titleText, conv, files),
     continueWith,
     stop() { controllers.get(store.getActiveConversation())?.abort(); },
     retry(messageId) {

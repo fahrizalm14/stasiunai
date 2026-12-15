@@ -175,9 +175,9 @@ export function createMemoryScopes(platform, options = {}) {
      * Stable prefix (app note, Global, Project) from active memories only.
      * @param {string|null|undefined} projectId
      */
-    async stablePrefix(projectId) {
+    async stablePrefix(projectId, { includeAppNote = true } = {}) {
       const projectMemories = projectId ? await project(projectId).listActive() : [];
-      return buildStablePrefix({ global: await global.listActive(), project: projectMemories, projectId });
+      return buildStablePrefix({ global: await global.listActive(), project: projectMemories, projectId, includeAppNote });
     },
   };
 }

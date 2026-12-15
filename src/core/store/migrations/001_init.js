@@ -1,3 +1,5 @@
+// Schema migration 001, inlined as a module so the published desktop app needs no fetch of .sql files.
+export default `
 CREATE TABLE projects (
   id TEXT PRIMARY KEY NOT NULL,
   name TEXT NOT NULL,
@@ -114,3 +116,4 @@ END;
 CREATE TRIGGER messages_fts_delete AFTER DELETE ON messages BEGIN
   DELETE FROM messages_fts WHERE message_id = OLD.id;
 END;
+`;

@@ -203,7 +203,7 @@ function createUploadId() {
  * @param {boolean} isDemoOrFake
  * @returns {Promise<string>}
  */
-export async function buildPromptWithAttachments(platform, prompt, attachments, isDemoOrFake) {
+export async function buildPromptWithAttachments(platform, prompt, attachments, isDemoOrFake, onWritten = () => {}) {
   if (!attachments?.length) return prompt;
 
   const lines = [];
@@ -242,6 +242,7 @@ export async function buildPromptWithAttachments(platform, prompt, attachments, 
     } else {
       await platform.fs.writeText(destPath, att.content);
     }
+    onWritten(destPath);
     lines.push(`Lampiran: ${destPath}`);
   }
 

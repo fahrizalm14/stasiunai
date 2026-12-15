@@ -25,28 +25,39 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
   let conv = null;
   let visible = false;
   let seq = 0;
+  let relatedId = '';
 
-  const fail = error => toast(error?.message || 'Memori gagal diproses.');
+  const fail = error => toast(error?.message || 'Memori gagal diproses.', { tone: 'error' });
 
   /** Load everything the tab shows; null when storage is not ready. */
   async function load() {
     const parts = memory.services();
     if (!parts) return null;
-    const { scopes } = parts;
+    const { scopes, repo } = parts;
+    const current = conv;
+    const related = relatedId;
     const session = conv?.persisted
       ? (await scopes.session(conv.id).list()).map(row => ({
         key: `session:${row.id}`, scope: 'session', id: row.id, text: row.text, origin: row.origin,
-        source: conv.title || '', createdAt: row.createdAt, pending: row.status === 'pending',
+        conversationId: current.id, source: current.title || '', createdAt: row.createdAt, pending: row.status === 'pending',
         suggestedScope: row.suggestedScope,
       }))
       : [];
-    const fromFiles = (scope, list) => list.map(m => ({
-      key: `${scope}:${m.name}`, scope, name: m.name, text: m.description, origin: m.origin,
-      source: m.source, createdAt: m.created, pending: m.status === 'pending',
+    const fromFiles = (scope, list, projectId) => list.map(m => ({
+      key: `${scope}:${projectId || ''}:${m.name}`, scope, projectId, name: m.name, text: m.description, origin: m.origin,
+      source: /^[0-9a-f-]{36}$/i.test(m.source ?? '') ? 'Dari percakapan' : m.source,
+      createdAt: m.created, pending: m.status === 'pending',
     }));
-    const project = conv?.projectId ? fromFiles('project', await scopes.project(conv.projectId).list()) : null;
+    if (related) {
+      const matches = files => files.filter(item => item.source === related);
+      const global = fromFiles('global', matches(await scopes.global.list()));
+      const project = await Promise.all((await repo.listProjects({ archived: null })).map(async row =>
+        fromFiles('project', matches(await scopes.project(row.id).list()), row.id)));
+      return { related: [...global, ...project.flat()] };
+    }
+    const project = current?.projectId ? fromFiles('project', await scopes.project(current.projectId).list(), current.projectId) : null;
     const global = fromFiles('global', await scopes.global.list());
-    const tokens = await memory.estimate(conv);
+    const tokens = await memory.estimate(current);
     return { session, project, global, tokens };
   }
 
@@ -147,7 +158,7 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
         const removed = results.filter(r => r.status === 'removed').length;
         const corrupt = results.filter(r => r.status === 'corrupt').length;
         toast(removed ? `Blok lama dihapus dari ${removed} file.` : 'Tidak ada blok lama yang perlu dihapus.');
-        if (corrupt) toast(`${corrupt} file punya penanda rusak dan tidak diubah.`);
+        if (corrupt) toast(`${corrupt} file punya penanda rusak dan tidak diubah.`, { tone: 'warning' });
       } catch (error) { fail(error); }
       box.hidden = true;
       open.hidden = false;
@@ -168,6 +179,13 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
       empty.textContent = data?.error ? 'Memori gagal dimuat.' : 'Memori tersedia setelah penyimpanan siap.';
       body.replaceChildren(empty);
       onCountChange(0);
+      return;
+    }
+    if (data.related) {
+      const el = section('Memori terkait', data.related.length);
+      el.append(list(data.related, 'Tidak ada memori bersama dari percakapan ini.'));
+      el.append(smallButton('Semua memori', 'Kembali ke semua memori', () => { relatedId = ''; void render(); }));
+      body.replaceChildren(el);
       return;
     }
     const all = [...data.session, ...(data.project ?? []), ...data.global];
@@ -212,15 +230,15 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
     else {
       try {
         const data = await load();
-        if (data) onCountChange(data.session.length + (data.project?.length ?? 0) + data.global.length);
+        if (data && !data.related) onCountChange(data.session.length + (data.project?.length ?? 0) + data.global.length);
       } catch { /* count stays as it was */ }
     }
   }
 
   const storeFor = item => {
     const { scopes } = memory.services();
-    if (item.scope === 'session') return scopes.session(conv.id);
-    return item.scope === 'project' ? scopes.project(conv.projectId) : scopes.global;
+    if (item.scope === 'session') return scopes.session(item.conversationId);
+    return item.scope === 'project' ? scopes.project(item.projectId) : scopes.global;
   };
 
   async function onApprove(item) {
@@ -231,7 +249,7 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
         const current = await store.get(item.name);
         if (current) await store.put({ ...current, status: undefined });
       }
-      toast('Memori disetujui.');
+      toast('Memori disetujui.', { tone: 'success' });
     } catch (error) { fail(error); }
     await refresh();
   }
@@ -254,7 +272,7 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
         if (!current) throw new Error('Memori tidak ditemukan.');
         await store.put({ ...current, description: text.slice(0, 140), body: text });
       }
-      toast('Memori disimpan. Berlaku di sesi berikutnya.');
+      toast('Memori disimpan. Berlaku di sesi berikutnya.', { tone: 'success' });
       await refresh();
       return true;
     } catch (error) { fail(error); return false; }
@@ -281,8 +299,8 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
   async function onPromote(item, target) {
     try {
       const ref = item.scope === 'session'
-        ? { scope: 'session', id: item.id, conversationId: conv.id, source: conv.title || '' }
-        : { scope: 'project', name: item.name, projectId: conv.projectId };
+        ? { scope: 'session', id: item.id, conversationId: item.conversationId, source: item.conversationId }
+        : { scope: 'project', name: item.name, projectId: item.projectId };
       const result = await memory.services().scopes.promote(ref, target, { projectId: conv?.projectId });
       const where = target === 'global' ? 'global' : 'proyek';
       toast(result.action === 'unchanged' || result.action === 'updated'
@@ -305,10 +323,11 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
     setConversation(next) {
       const changed = next?.id !== conv?.id || next?.projectId !== conv?.projectId || next?.persisted !== conv?.persisted;
       conv = next;
-      if (changed) void refresh();
+      if (changed) { relatedId = ''; void refresh(); }
     },
     onShow() { visible = true; void render(); },
     onHide() { visible = false; },
+    review(conversationId) { relatedId = conversationId; if (visible) void render(); },
     refresh,
   };
 }

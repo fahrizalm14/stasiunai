@@ -1,3 +1,5 @@
+// Schema migration 002, inlined as a module so the published desktop app needs no fetch of .sql files.
+export default `
 DROP TRIGGER conversations_fts_insert;
 DROP TRIGGER conversations_fts_update;
 DROP TRIGGER conversations_fts_delete;
@@ -22,3 +24,4 @@ UPDATE conversations
 SET auto_title = 1
 WHERE title = 'Percakapan baru'
   AND NOT EXISTS (SELECT 1 FROM messages WHERE conversation_id = conversations.id AND role = 'user');
+`;

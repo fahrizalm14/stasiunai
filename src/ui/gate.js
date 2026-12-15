@@ -1,6 +1,6 @@
 // Install/Open desktop app gate, desktop permission banner, and Settings dialog.
 
-import { createAutoExtractField } from './memory-setting.js';
+import { createExtractModeField } from './memory-setting.js';
 import { createBrandMarkSvg } from './icon.js';
 import { AGENTS, EFFORTS, PERMISSIONS } from './agents.js';
 import { manageDialog } from './dialog-lifecycle.js';
@@ -170,8 +170,8 @@ export function createPermissionBanner(container, handlers) {
  *   onSaveDefaults?: (defaults: import('./state.js').GlobalDefaults) => Promise<void>,
  *   getTheme?: () => string,
  *   onSetTheme?: (theme: string) => void,
- *   getAutoExtract?: () => Promise<boolean>,
- *   onSetAutoExtract?: (on: boolean) => Promise<void>,
+ *   getExtractMode?: () => Promise<string>,
+ *   onSetExtractMode?: (mode: string) => Promise<void>,
  * }} [handlers]
  */
 export function createSettingsDialog(mountPoint, handlers = {}) {
@@ -387,7 +387,7 @@ export function createSettingsDialog(mountPoint, handlers = {}) {
 
   const lifecycle = manageDialog(dialog, title, saveBtn, 'stasiun-gate-title');
   const { close } = lifecycle;
-  const autoExtract = createAutoExtractField(handlers);
+  const autoExtract = createExtractModeField(handlers);
   dialog.append(header, themeField, autoExtract.el, unavailableBox, form);
 
   mountPoint.appendChild(dialog);

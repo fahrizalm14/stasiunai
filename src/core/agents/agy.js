@@ -1,3 +1,4 @@
+import { normalizeTodos, planStep } from '../plans.js';
 import {
   absoluteCommand, failureEvents, limitEvent, parseRecord, permissionPreset, runAgent, sessionEvent,
   snapshotDelta, step, stepState, terminalStatus, unknownStep, usageEvent,
@@ -67,7 +68,13 @@ function stepUpdate(update, state) {
     ?? update.text ?? update.command ?? update.path ?? params.CommandLine ?? params.TargetFile
     ?? params.AbsolutePath ?? params.Path ?? update.content ?? params;
   if (/think|reasoning/.test(category)) return [step('thinking', 'Penalaran', detail, status)];
-  if (/plan|todo/.test(category)) return [step('plan', 'Rencana', detail, status)];
+  if (/plan|todo/.test(category)) {
+    if (status === 'error') return [step('tool', name || 'Rencana', detail, status)];
+    const items = Array.isArray(detail) ? detail : detail?.items ?? detail?.todos ?? detail?.steps
+      ?? params.items ?? params.todos ?? params.Todos;
+    const todos = normalizeTodos(items);
+    return todos ? [planStep(todos, state.sessionId)] : [step('plan', 'Rencana', detail, status)];
+  }
   const info = agyStepInfo(name, params);
   if (/command|terminal|shell/.test(category)) return [step('command', name || 'Perintah', detail, status, info)];
   if (/file|patch|directory|grep/.test(category)) return [step('file', name || 'File', detail, status, info)];

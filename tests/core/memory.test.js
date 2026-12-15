@@ -166,7 +166,7 @@ test('extraction is off by default; when on, results are pending session memorie
   const conversation = { id: chat.id, persisted: true };
   expect((await services.extractFrom(conversation)).skipped).toBe('disabled');
 
-  await services.setAutoExtract(true);
+  await services.setExtractMode('suggest');
   const scopes = services.services().scopes;
   const extractor = createExtractor({
     scopes,
@@ -206,6 +206,7 @@ test('resume sends no memory; a new session and an agent switch do; nothing is w
   const session = await repo.saveAgentSession({ conversationId: chat.id, agent: 'claude', sessionId: 's1' });
   await repo.addMessage({ conversationId: chat.id, role: 'user', text: 'Mulai' });
   await repo.addMessage({ conversationId: chat.id, role: 'assistant', agent: 'claude', agentSessionId: session.id, text: 'Oke.' });
+  await fresh.acknowledge('s1');
   const resumed = await services.prepareContext({ conversationId: chat.id, toAgent: 'claude', prompt: 'lagi' });
   expect(resumed).toMatchObject({ prompt: 'lagi', resume: true });
 
@@ -224,21 +225,83 @@ test('snapshot is frozen mid-session; "Terapkan sekarang" appends one note sent 
   const services = createMemoryServices({ getPlatform: () => rec, getRepo: () => repo, root: `${dir}/.stasiunai` });
   const scopes = services.services().scopes;
   await scopes.global.put(fact('lama', { description: 'Fakta lama' }));
-  await services.prepareContext({ conversationId: chat.id, toAgent: 'claude', prompt: 'Mulai' });
-  const snapshot = await repo.getSetting(`memorySnapshot:${chat.id}`);
+  const fresh = await services.prepareContext({ conversationId: chat.id, toAgent: 'claude', prompt: 'Mulai' });
+  await fresh.acknowledge('s1');
+  const snapshot = await repo.getAgentContext(chat.id, 'claude', 's1');
   const session = await repo.saveAgentSession({ conversationId: chat.id, agent: 'claude', sessionId: 's1' });
   await repo.addMessage({ conversationId: chat.id, role: 'assistant', agent: 'claude', agentSessionId: session.id, text: 'Oke.' });
 
   await scopes.global.put(fact('baru', { description: 'Fakta baru' }));
   const plain = await services.prepareContext({ conversationId: chat.id, toAgent: 'claude', prompt: 'lagi' });
   expect(plain.prompt).toBe('lagi');
-  expect(await repo.getSetting(`memorySnapshot:${chat.id}`)).toBe(snapshot);
+  expect(await repo.getAgentContext(chat.id, 'claude', 's1')).toEqual(snapshot);
 
-  expect((await services.applyNow({ id: chat.id })).applied).toBe(true);
+  expect((await services.applyNow({ id: chat.id, activeAgent: 'claude', sessions: { claude: 's1' } })).applied).toBe(true);
   const updated = await services.prepareContext({ conversationId: chat.id, toAgent: 'claude', prompt: 'lanjut' });
   expect(updated.prompt).toContain('Pembaruan memori');
   expect(updated.prompt).toContain('Fakta baru');
   expect(updated.prompt.endsWith('lanjut')).toBe(true);
-  expect((await services.prepareContext({ conversationId: chat.id, toAgent: 'claude', prompt: 'x' })).prompt).toBe('x');
-  expect((await services.applyNow({ id: chat.id })).applied).toBe(false);
+  expect((await services.prepareContext({ conversationId: chat.id, toAgent: 'claude', prompt: 'x' })).prompt).toContain('Fakta baru');
+  await updated.acknowledge('s1');
+  expect((await services.prepareContext({ conversationId: chat.id, toAgent: 'claude', prompt: 'y' })).prompt).toBe('y');
+  expect((await services.applyNow({ id: chat.id, activeAgent: 'claude', sessions: { claude: 's1' } })).applied).toBe(false);
+}));
+
+test('auto mode stores in the scope the model chose, falls back when full, and can be undone', () => withStoreDir(async dir => {
+  const repo = await openStore(platform, { dir });
+  const project = await repo.createProject({ name: 'P', path: dir });
+  const chat = await repo.createConversation({ projectId: project.id });
+  const services = createMemoryServices({ getPlatform: () => platform, getRepo: () => repo, root: `${dir}/.stasiunai` });
+  const scopes = services.services().scopes;
+  const run = output => createExtractor({
+    scopes, runTask: async () => JSON.stringify(output), getMark: async () => null, setMark: async () => {},
+  }).run(chat.id, [{ id: '1', role: 'user', text: 'kalimat panjang '.repeat(60) }], { projectId: project.id, mode: 'auto' });
+
+  const result = await run([
+    { text: 'Pengguna ingin jawaban dalam Bahasa Indonesia', scope: 'global' },
+    { text: 'Proyek ini memakai Bun tanpa TypeScript', scope: 'project' },
+    { text: 'Fokus chat ini pada modul memori', scope: 'session' },
+    { text: 'token: abcdef123456', scope: 'global' },
+  ]);
+  expect(result.saved.map(r => r.scope)).toEqual(['global', 'project', 'session']);
+  expect((await scopes.global.list())[0]).toMatchObject({ origin: 'auto', source: chat.id });
+  expect((await scopes.project(project.id).list()).length).toBe(1);
+  expect((await scopes.session(chat.id).list())[0]).toMatchObject({ status: 'active', origin: 'auto' });
+
+  await services.undoSaved(result.saved);
+  expect(await scopes.global.list()).toEqual([]);
+  expect(await scopes.project(project.id).list()).toEqual([]);
+  expect(await scopes.session(chat.id).list()).toEqual([]);
+
+  for (let i = 0; i < 10; i += 1) await scopes.global.put(fact(`isi-${i}`));
+  const full = await run([{ text: 'Pengguna suka penjelasan singkat', scope: 'global' }]);
+  expect(full.saved.map(r => r.scope)).toEqual(['project']);
+}));
+
+test('undoing an automatic extraction preserves later edits in session and global memory', () => withStoreDir(async dir => {
+  const repo = await openStore(platform, { dir });
+  const chat = await repo.createConversation({});
+  const services = createMemoryServices({ getPlatform: () => platform, getRepo: () => repo, root: dir });
+  const scopes = services.services().scopes;
+  const globalSave = await scopes.global.put(fact('bahasa'));
+  const localSave = await scopes.session(chat.id).add('Gunakan bahasa Indonesia', { origin: 'auto' });
+  await scopes.global.put({ ...globalSave.memory, body: 'Hasil suntingan pengguna.' });
+  await scopes.session(chat.id).edit(localSave.row.id, 'Gunakan bahasa Inggris');
+  await services.undoSaved([
+    { scope: 'global', ...globalSave },
+    { scope: 'session', conversationId: chat.id, ...localSave },
+  ]);
+  expect((await scopes.global.get('bahasa')).body).toBe('Hasil suntingan pengguna.');
+  expect((await scopes.session(chat.id).list())[0].text).toBe('Gunakan bahasa Inggris');
+}));
+
+test('extraction mode defaults to off, reads the old switch as suggest, and rejects unknown modes', () => withStoreDir(async dir => {
+  const repo = await openStore(platform, { dir });
+  const services = createMemoryServices({ getPlatform: () => platform, getRepo: () => repo, root: `${dir}/.stasiunai` });
+  expect(await services.getExtractMode()).toBe('off');
+  await repo.setSetting('memory.autoExtract', true);
+  expect(await services.getExtractMode()).toBe('suggest');
+  await services.setExtractMode('auto');
+  expect(await services.getExtractMode()).toBe('auto');
+  await expect(services.setExtractMode('x')).rejects.toThrow('Mode memori');
 }));

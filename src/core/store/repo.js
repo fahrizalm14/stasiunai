@@ -4,6 +4,7 @@ import { conversationOrder, filterConversations, matchConversations, searchTerms
 import { createHandoffStore } from './handoffs.js';
 import { createSessionMemoryStore } from './session-memories.js';
 import { createTurnStore } from './turns.js';
+import { createWorkspaceStore } from './workspace.js';
 
 /** @typedef {import('../../platform/contract.js').Platform} Platform */
 /** @typedef {import('./sqlite.js').SqlParameters} SqlParameters */
@@ -78,19 +79,20 @@ function asMessage(row) {
  * Open or create the persistent store. Times are Unix milliseconds, flags are
  * booleans, and records use camelCase keys. Missing records return null.
  * @param {Platform} platform
- * @param {{dir?: string}} [options]
+ * @param {{dir?: string, migrations?: import('./migrate.js').Migration[]}} [options] `migrations` is for tests.
  */
-export async function openStore(platform, { dir = '~/.stasiunai' } = {}) {
+export async function openStore(platform, { dir = '~/.stasiunai', migrations } = {}) {
   if (dir === '~' || dir.startsWith('~/')) dir = (await platform.fs.home()) + dir.slice(1);
   if (!dir.startsWith('/')) dir = `./${dir || '.'}`;
   await platform.fs.mkdirp(dir);
   const db = createSqlite(platform, `${dir.replace(/\/+$/, '')}/stasiunai.db`);
-  await migrate(platform, db);
+  await migrate(db, migrations);
 
   const repo = {
     ...createTurnStore(db),
     ...createHandoffStore(db),
     ...createSessionMemoryStore(db),
+    ...createWorkspaceStore(db),
     /** @param {ProjectFields & {id?: string, createdAt?: number, updatedAt?: number}} input */
     async createProject({
       name, path, remote = false, archived = false, defaultAgent = null, defaultModel = null,
@@ -180,6 +182,21 @@ export async function openStore(platform, { dir = '~/.stasiunai' } = {}) {
     /** @param {string} id */
     async deleteConversation(id) {
       const rows = await db.transaction(`
+        INSERT OR IGNORE INTO workspace_cleanup (path)
+        SELECT path FROM conversation_files WHERE conversation_id = :id
+          AND NOT EXISTS (SELECT 1 FROM conversation_files AS other
+            WHERE other.path = conversation_files.path AND other.conversation_id != :id)
+          AND NOT EXISTS (SELECT 1 FROM messages AS other
+            WHERE other.conversation_id != :id AND other.role = 'user'
+              AND instr(char(10) || replace(other.text, char(13), '') || char(10),
+                char(10) || 'Lampiran: ' || conversation_files.path || char(10)) > 0)
+        UNION
+        SELECT snapshot_path FROM artifacts WHERE conversation_id = :id AND snapshot_path IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM artifacts AS other
+            WHERE other.snapshot_path = artifacts.snapshot_path AND other.conversation_id != :id)
+          AND NOT EXISTS (SELECT 1 FROM conversation_files AS other
+            WHERE other.path = artifacts.snapshot_path AND other.conversation_id != :id);
+        DELETE FROM settings WHERE key IN ('memoryMark:' || :id, 'memorySnapshot:' || :id, 'memoryDelivered:' || :id);
         DELETE FROM messages_fts WHERE rowid IN (SELECT rowid FROM messages WHERE conversation_id = :id);
         DELETE FROM conversations_fts WHERE rowid = (SELECT rowid FROM conversations WHERE id = :id);
         DELETE FROM conversations WHERE id = :id RETURNING id;`, { id });

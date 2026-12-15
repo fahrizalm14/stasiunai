@@ -16,6 +16,7 @@ import { createSidebarLists } from './sidebar-lists.js';
  *   onMoveConversation?: (id: string, projectId: string) => void | Promise<void>,
  *   onTogglePin: (id: string) => void | Promise<void>,
  *   onArchiveConversation: (id: string) => void | Promise<void>,
+ *   onDeleteConversation?: (id: string, title: string) => void,
  *   onNewProject: () => void,
  *   onEditProject: (project: import('./state.js').Project) => void,
  *   onArchiveProject: (id: string) => void | Promise<void>,

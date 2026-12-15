@@ -51,6 +51,30 @@ function makeFakePanelPlatform({ files = {}, gitStatus = '', gitDiff = '', hasHe
 }
 
 describe('ui/right-panel', () => {
+  test('a live plan updates a closed panel and a background turn cannot replace it', () => withDOM(async root => {
+    const shell = document.createElement('div');
+    root.appendChild(shell);
+    const panel = createRightPanel({ shell, getPlatform: () => makeFakePanelPlatform() });
+    shell.append(panel.el);
+    const active = { id: 'active', cwd: '/Users/dev/project', messages: [{ steps: [] }] };
+    const background = { id: 'background', cwd: '/Users/dev/project', messages: [{ steps: [{
+      id: 'bg', kind: 'plan', state: 'done', title: 'Rencana chat lama', detail: 'Tidak ditampilkan',
+    }] }] };
+    panel.setOpen(false);
+    panel.setConversation(active);
+    active.messages[0].steps.push({
+      id: 'a', kind: 'plan', state: 'running', title: 'Rencana chat aktif',
+      info: { op: 'todo', todos: [{ text: 'Periksa file', status: 'in_progress' }] },
+    });
+    panel.updateTurn({ conversation: active, planChanged: true, artifactsChanged: false });
+    expect(panel.isOpen()).toBe(false);
+    panel.onTurnDone(background);
+    panel.setOpen(true);
+    panel.setTab('plan');
+    expect(panel.el.querySelector('.plan-title').textContent).toBe('Rencana chat aktif');
+    expect(panel.el.querySelector('.plan-item').className).toContain('is-running');
+  }, { localStorage: makeLocalStorage() }));
+
   test('clicking an uploaded image can open its preview in the Artifacts tab', () => withDOM(async root => {
     const shell = document.createElement('div');
     root.appendChild(shell);

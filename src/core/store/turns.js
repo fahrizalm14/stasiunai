@@ -1,6 +1,6 @@
 /** @typedef {ReturnType<typeof import('./sqlite.js').createSqlite>} Sqlite */
 /** @typedef {{conversationId: string, agent: string, model?: string, effort?: string,
- *   remote?: boolean, prompt: string}} TurnInput */
+ *   remote?: boolean, prompt: string, files?: string[]}} TurnInput */
 /** @typedef {{text: string, steps: object[], usage: object | null, status: string}} TurnOutput */
 
 const needsTitle = `id = :conversationId AND auto_title = 1 AND NOT EXISTS (
@@ -11,7 +11,7 @@ const needsTitle = `id = :conversationId AND auto_title = 1 AND NOT EXISTS (
 export function createTurnStore(db) {
   return {
     /** @param {TurnInput} input */
-    async insertTurn({ conversationId, agent, model = null, effort = null, prompt }) {
+    async insertTurn({ conversationId, agent, model = null, effort = null, prompt, files = [] }) {
       const userMessageId = crypto.randomUUID();
       const assistantMessageId = crypto.randomUUID();
       const createdAt = Date.now();
@@ -32,12 +32,15 @@ export function createTurnStore(db) {
         ), 'assistant', :agent, :model, :effort, 'streaming', :createdAt);
         INSERT INTO messages_fts (rowid, text)
         SELECT rowid, text FROM messages WHERE id IN (:userMessageId, :assistantMessageId);
+        INSERT OR IGNORE INTO conversation_files (conversation_id, path)
+        SELECT :conversationId, value FROM json_each(:files);
+        DELETE FROM workspace_cleanup WHERE path IN (SELECT value FROM json_each(:files));
 
         SELECT c.title, c.updated_at AS updatedAt, s.session_id AS sessionId
         FROM messages m JOIN conversations c ON c.id = m.conversation_id
         LEFT JOIN agent_sessions s ON s.id = m.agent_session_id
         WHERE m.id = :assistantMessageId;`,
-      { conversationId, agent, model, effort, prompt, title, userMessageId, assistantMessageId, createdAt });
+      { conversationId, agent, model, effort, prompt, title, userMessageId, assistantMessageId, createdAt, files: JSON.stringify(files) });
       return { ...row, sessionId: row.sessionId ?? undefined, userMessageId, assistantMessageId, createdAt };
     },
 

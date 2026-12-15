@@ -1,3 +1,5 @@
+// Schema migration 004, inlined as a module so the published desktop app needs no fetch of .sql files.
+export default `
 -- Session memory: append-only log per conversation. Edits and deletes are new
 -- 'correction' rows; only pending rows (never sent to an agent) are removed in place.
 CREATE TABLE session_memories (
@@ -13,3 +15,4 @@ CREATE TABLE session_memories (
 );
 
 CREATE INDEX session_memories_by_conversation ON session_memories(conversation_id);
+`;

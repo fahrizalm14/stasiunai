@@ -53,7 +53,7 @@ test('streaming batches message updates and flags changed steps for the panel', 
   expect(updates).toEqual([undefined]);
   expect(frames).toHaveLength(1);
   frames.shift()();
-  expect(updates[1]).toEqual({ conversation: conv, message: conv.messages.at(-1), stepsChanged: false });
+  expect(updates[1]).toMatchObject({ conversation: conv, message: conv.messages.at(-1), stepsChanged: false });
   expect(updates[1].message.text).toBe('one two');
 
   nextBatch.resolve();
@@ -61,11 +61,35 @@ test('streaming batches message updates and flags changed steps for the panel', 
   expect(frames).toHaveLength(1);
   frames.shift()();
   expect(updates[2].stepsChanged).toBe(true);
+  expect(updates[2].planChanged).toBe(true);
+  expect(updates[2].artifactsChanged).toBe(false);
   expect(updates[2].message.text).toBe('one two three');
 
   finish.resolve();
   await idle();
   expect(updates.at(-1)).toBeUndefined();
+  unsubscribe();
+});
+
+test('publishes a streamed fallback checklist while the turn is still running', async () => {
+  const finish = Promise.withResolvers();
+  const seen = Promise.withResolvers();
+  const { turns, conv, store, idle } = setup(async function* () {
+    yield { type: 'text', delta: '`'.repeat(3) + 'stasiunai-plan\n- [~] Periksa\n' };
+    yield { type: 'text', delta: '`'.repeat(3) + 'Mulai memeriksa.' };
+    await finish.promise;
+    yield { type: 'done', status: 'success' };
+  });
+  const unsubscribe = store.subscribe(update => {
+    if (update?.planChanged) seen.resolve(update);
+  });
+  expect(turns.send('Buat rencana')).toBe(true);
+  const update = await seen.promise;
+  expect(conv.running).toBe(true);
+  expect(update.message.steps[0].info).toMatchObject({ todos: [{ text: 'Periksa', status: 'in_progress' }] });
+  expect(update.artifactsChanged).toBe(false);
+  finish.resolve();
+  await idle();
   unsubscribe();
 });
 

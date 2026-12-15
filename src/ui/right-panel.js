@@ -148,6 +148,7 @@ export function createRightPanel(opts) {
   });
   const artifactsTab = createArtifactsTab(navigation.getView('artifacts'), {
     getPlatform,
+    getWorkspace: opts.getWorkspace,
     onItemsChange: items => navigation.setArtifacts(items),
   });
   const memoryTab = opts.createMemoryTab?.(navigation.getView('memory'), {
@@ -339,17 +340,24 @@ export function createRightPanel(opts) {
       if (open && (activeTab === 'changes' || activeTab === '')) {
         void changesTab.refresh({ loadSelected: activeTab === 'changes' });
       }
-    } else {
-      // Keep artifacts synced when new file steps arrive during a conversation
-      artifactsTab.setConversation(conv, { refreshNow: open });
     }
   }
 
+  function updateTurn({ conversation, planChanged, artifactsChanged }) {
+    if (conversation !== currentConv) return;
+    if (planChanged) planTab.render(conversation);
+    if (artifactsChanged) artifactsTab.setConversation(conversation, {
+      refreshNow: open && ['', 'artifacts'].includes(navigation.getActive()),
+    });
+  }
+
   function onTurnDone(conv) {
-    if (conv) currentConv = conv;
-    planTab.render(currentConv);
-    changesTab.onTurnDone({ loadSelected: open && navigation.getActive() === 'changes' });
-    void artifactsTab.onTurnDone(conv || currentConv);
+    const completed = conv || currentConv;
+    if (completed === currentConv) {
+      planTab.render(currentConv);
+      changesTab.onTurnDone({ loadSelected: open && navigation.getActive() === 'changes' });
+    }
+    void artifactsTab.onTurnDone(completed).catch(() => {});
   }
 
   /** Open the panel on the Artefak tab and preview one artifact (used by links in the chat). */
@@ -372,9 +380,15 @@ export function createRightPanel(opts) {
     getWidth: () => width,
     setWidth: (next) => applyWidth(next, true),
     setConversation,
+    updateTurn,
     onTurnDone,
     refreshTheme: () => terminalTab.refreshTheme(),
     refreshChanges: () => changesTab.refresh(),
     refreshMemory: () => memoryTab?.refresh(),
+    reviewMemory(conversationId) {
+      setOpen(true);
+      navigation.select('memory');
+      memoryTab?.review(conversationId);
+    },
   };
 }

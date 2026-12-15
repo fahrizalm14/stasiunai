@@ -16,7 +16,7 @@ const TIMEOUT_MS = 90_000;
  * @returns {(prompt: string) => Promise<string>}
  */
 export function createInternalTask({ getPlatform, getConfig = async () => DEFAULT_INTERNAL_TASK, isDemo = () => false, start = startAgentTurn }) {
-  return async prompt => {
+  return async (prompt, signal) => {
     const platform = getPlatform();
     if (!platform) throw new Error('Platform belum siap.');
     const { agent, model, effort } = { ...DEFAULT_INTERNAL_TASK, ...await getConfig() };
@@ -24,7 +24,8 @@ export function createInternalTask({ getPlatform, getConfig = async () => DEFAUL
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     try {
       const stream = start(platform, agent, {
-        prompt, model, effort, permission: 'read-only', cwd: '~', signal: controller.signal,
+        prompt, model, effort, permission: 'read-only', cwd: '~',
+        signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
       }, isDemo());
       let text = '';
       for await (const event of stream) {

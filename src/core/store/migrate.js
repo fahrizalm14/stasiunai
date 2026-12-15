@@ -1,31 +1,31 @@
-/** @typedef {import('../../platform/contract.js').Platform} Platform */
+import init001 from './migrations/001_init.js';
+import init002 from './migrations/002_sidebar.js';
+import init003 from './migrations/003_handoff.js';
+import init004 from './migrations/004_session_memory.js';
+import init005 from './migrations/005_workspace.js';
+
 /** @typedef {ReturnType<typeof import('./sqlite.js').createSqlite>} Sqlite */
+/** @typedef {{version: number, sql: string}} Migration */
 
-// Explicit manifest so the same migration assets load in Node and the browser.
-const migrations = ['001_init.sql', '002_sidebar.sql', '003_handoff.sql', '004_session_memory.sql'];
+// Migrations are bundled as modules: the published desktop app cannot fetch .sql files at runtime.
+/** @type {Migration[]} */
+export const migrations = [
+  { version: 1, sql: init001 },
+  { version: 2, sql: init002 },
+  { version: 3, sql: init003 },
+  { version: 4, sql: init004 },
+  { version: 5, sql: init005 },
+];
 
-/** @param {Platform} platform @param {string} filename */
-async function readMigration(platform, filename) {
-  const url = new URL(`./migrations/${filename}`, import.meta.url);
-  if (url.protocol === 'file:' && platform.kind === 'node') {
-    return platform.fs.readText(decodeURIComponent(url.pathname));
-  }
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`Migrasi SQLite gagal dimuat: ${filename} (${response.status}).`);
-  return response.text();
-}
-
-/** @param {Platform} platform @param {Sqlite} db */
-export async function migrate(platform, db) {
+/** @param {Sqlite} db @param {Migration[]} [list] */
+export async function migrate(db, list = migrations) {
   const [journal] = await db.write('PRAGMA journal_mode=WAL;');
   if (journal?.journal_mode !== 'wal') throw new Error('Mode WAL SQLite gagal diaktifkan.');
   await db.write('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY);');
   const applied = new Set((await db.query('SELECT version FROM schema_version;')).map(row => row.version));
 
-  for (const filename of migrations) {
-    const version = Number(filename.split('_', 1)[0]);
+  for (const { version, sql } of list) {
     if (applied.has(version)) continue;
-    const sql = await readMigration(platform, filename);
     try {
       // Claim the version inside the same transaction, before running the DDL.
       await db.transaction(`INSERT INTO schema_version (version) VALUES (:version);\n${sql}`, { version });

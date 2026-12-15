@@ -126,7 +126,7 @@ test('Codex item snapshots, reasoning, commands, files and plan', () => {
   ]);
   expect(events.filter(event => event.type === 'text').map(event => event.delta)).toEqual(['po', 'ng']);
   expect(events.filter(event => event.type === 'step').map(event => [event.kind, event.state]))
-    .toEqual([['command', 'running'], ['file', 'done'], ['thinking', 'done'], ['plan', 'done']]);
+    .toEqual([['command', 'running'], ['file', 'done'], ['thinking', 'done'], ['plan', 'running']]);
 });
 
 test('Codex quota errors are classified and duplicate failures are suppressed', () => {

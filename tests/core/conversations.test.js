@@ -138,3 +138,17 @@ test('sorts pinned chats by their original activity and removes by archiving', (
   expect((await chats.rename(older.id, 'Pencatatan')).title).toBe('Pencatatan');
   expect((await chats.list({ query: 'pencatatan' })).map(row => row.id)).toEqual([older.id]);
 }));
+
+test('delete permanently removes a chat with its messages from storage and search', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const chats = createConversationService(platform, store);
+  const chat = await store.createConversation({ title: 'Hapus saya', createdAt: 1 });
+  const keep = await store.createConversation({ title: 'Tetap ada', createdAt: 2 });
+  await store.addMessage({ conversationId: chat.id, role: 'user', text: 'pesan rahasia', createdAt: 3 });
+  expect((await chats.list({ query: 'rahasia' })).map(row => row.id)).toEqual([chat.id]);
+  expect(await chats.delete(chat.id)).toBe(true);
+  expect(await chats.delete(chat.id)).toBe(false);
+  expect(await chats.open(chat.id)).toBeNull();
+  expect(await chats.list({ query: 'rahasia' })).toEqual([]);
+  expect((await chats.list({ archived: null })).map(row => row.id)).toEqual([keep.id]);
+}));

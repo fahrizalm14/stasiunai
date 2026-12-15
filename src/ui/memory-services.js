@@ -1,11 +1,11 @@
 // Wires the three memory scopes, handoff and extraction to the live platform and store.
-// Memory reaches agents only through the first message of a new session (never through
-// agent rules files), as a byte-stable prefix: Global, then Project, then Session notes.
+// New sessions receive a stable memory prefix. Explicit updates and new app
+// instruction versions are delivered through later messages when needed.
 
 import { createHandoffService } from '../core/handoff.js';
 import { createExtractor } from '../core/memory/extract.js';
 import { estimateTokens } from '../core/memory/limits.js';
-import { composeContext, sessionLines, UPDATE_TITLE } from '../core/memory/prefix.js';
+import { APP_INSTRUCTION_VERSION, APP_NOTE, composeContext, sessionLines, UPDATE_TITLE } from '../core/memory/prefix.js';
 import { createMemoryScopes } from '../core/memory/scopes.js';
 import { cleanLegacyBlocks, ensureProjectLink } from '../core/memory/sync.js';
 import { createInternalTask, INTERNAL_TASK_SETTING } from './internal-task.js';
@@ -13,7 +13,9 @@ import { createInternalTask, INTERNAL_TASK_SETTING } from './internal-task.js';
 const MARK_PREFIX = 'memoryMark:';
 const SNAPSHOT_PREFIX = 'memorySnapshot:';
 const DELIVERED_PREFIX = 'memoryDelivered:';
-export const AUTO_EXTRACT_SETTING = 'memory.autoExtract';
+export const EXTRACT_MODE_SETTING = 'memory.extractMode';
+const LEGACY_AUTO_EXTRACT_SETTING = 'memory.autoExtract';
+export const EXTRACT_MODES = ['off', 'suggest', 'auto'];
 
 /**
  * @param {{
@@ -35,15 +37,7 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
       getPlatform, isDemo,
       getConfig: async () => (await repo.getSetting(INTERNAL_TASK_SETTING, null)) ?? undefined,
     });
-    /** Frozen at session start: later edits apply to the next session (or via applyNow). */
-    async function memoryContext(conversationId, projectId) {
-      const stable = await scopes.stablePrefix(projectId);
-      const rows = await repo.listSessionMemories(conversationId);
-      await repo.setSetting(`${SNAPSHOT_PREFIX}${conversationId}`, stable.text);
-      await repo.setSetting(`${DELIVERED_PREFIX}${conversationId}`, rows.at(-1)?.seq ?? 0);
-      return composeContext(stable.text, rows);
-    }
-    const handoff = createHandoffService({ store: repo, memoryContext, runTask });
+    const handoff = createHandoffService({ store: repo, runTask });
     const extractor = createExtractor({
       scopes, runTask,
       getMark: async id => repo.getSetting(`${MARK_PREFIX}${id}`, null),
@@ -64,54 +58,83 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
     return built;
   }
 
-  /** Updates the user pushed with applyNow() that the running session has not seen yet. */
-  async function pendingUpdates(parts, conversationId) {
-    const delivered = Number(await parts.repo.getSetting(`${DELIVERED_PREFIX}${conversationId}`, 0)) || 0;
-    const rows = await parts.repo.listSessionMemories(conversationId);
-    const fresh = rows.filter(row => row.kind === 'apply' && row.seq > delivered);
-    if (!fresh.length) return '';
-    await parts.repo.setSetting(`${DELIVERED_PREFIX}${conversationId}`, rows.at(-1).seq);
-    return fresh.map(row => row.text).join('\n\n');
-  }
-
   return {
     services,
 
-    /** Used by chat turns: memory + summary for the first message of a new session. */
+    /** An acknowledgement is written only after the provider completes the turn. */
     async prepareContext(input) {
       const parts = services();
-      if (!parts) return { prompt: input.prompt, resume: true, handoff: null };
-      const prepared = await parts.handoff.prepare(input);
+      if (!parts) return { prompt: `${APP_NOTE}\n\n---\n${input.prompt}`, resume: false, handoff: null };
+      const { repo, scopes } = parts;
+      const { conversationId, toAgent, projectId } = input;
+      const rows = await repo.listSessionMemories(conversationId);
+      let snapshot = '';
+      let delivered = 0;
+      const prepared = await parts.handoff.prepare({
+        ...input,
+        async contextForTurn() {
+          snapshot = (await scopes.stablePrefix(projectId, { includeAppNote: false })).text;
+          delivered = rows.at(-1)?.seq ?? 0;
+          return composeContext(snapshot, rows);
+        },
+      });
+
+      let update = '';
       if (prepared.resume) {
-        const update = await pendingUpdates(parts, input.conversationId).catch(() => '');
-        if (update) prepared.prompt = `${update}\n\n---\n${prepared.prompt}`;
-      } else if (!isDemo() && input.projectId && input.toAgent === 'claude') {
-        await ensureProjectLink(parts.platform, input.cwd).catch(() => {});
+        const previousSession = input.sessionId ?? (await repo.getLastAgentSession(conversationId, toAgent))?.sessionId;
+        const context = previousSession ? await repo.getAgentContext(conversationId, toAgent, previousSession) : null;
+        snapshot = context?.snapshot ?? await repo.getSetting(`${SNAPSHOT_PREFIX}${conversationId}`, '');
+        delivered = context?.delivered ?? Number(await repo.getSetting(`${DELIVERED_PREFIX}${conversationId}`, 0));
+        const fresh = rows.filter(row => row.kind === 'apply' && row.seq > delivered);
+        if (fresh.length) {
+          update = fresh.map(row => row.text).join('\n\n');
+          delivered = fresh.at(-1).seq;
+          snapshot = fresh.at(-1).memorySnapshot ?? snapshot;
+        }
+        if (context?.instructionVersion !== APP_INSTRUCTION_VERSION) {
+          update = [APP_NOTE, update].filter(Boolean).join('\n\n');
+        }
+      } else {
+        if (!isDemo() && projectId && toAgent === 'claude') {
+          await ensureProjectLink(parts.platform, input.cwd).catch(() => {});
+        }
+        update = APP_NOTE;
       }
-      return prepared;
+
+      if (update) prepared.prompt = `${update}\n\n---\n${prepared.prompt}`;
+      return {
+        ...prepared,
+        async acknowledge(sessionId) {
+          if (!sessionId) return;
+          await repo.saveAgentContext({
+            conversationId, agent: toAgent, sessionId, instructionVersion: APP_INSTRUCTION_VERSION, snapshot, delivered,
+          });
+        },
+      };
     },
 
-    /**
-     * "Terapkan sekarang": append one note with what changed since the session's snapshot.
-     * Nothing earlier in the session is rewritten; the note rides on the next user message.
-     * @param {{ id: string, projectId?: string|null }} conversation
-     */
+    /** Queue memory edits for existing CLI sessions. Each session has its own delivery cursor. */
     async applyNow(conversation) {
       const parts = services();
       if (!parts) return { applied: false, reason: 'unavailable' };
-      const snapshot = await parts.repo.getSetting(`${SNAPSHOT_PREFIX}${conversation.id}`, null);
-      if (snapshot === null) return { applied: false, reason: 'no-session' };
-      const stable = (await parts.scopes.stablePrefix(conversation.projectId)).text;
-      const rows = await parts.repo.listSessionMemories(conversation.id);
-      const delivered = Number(await parts.repo.getSetting(`${DELIVERED_PREFIX}${conversation.id}`, 0)) || 0;
+      const { id, projectId, activeAgent, sessions } = conversation;
+      const sessionId = sessions?.[activeAgent];
+      const context = sessionId ? await parts.repo.getAgentContext(id, activeAgent, sessionId) : null;
+      const snapshot = context?.snapshot ?? await parts.repo.getSetting(`${SNAPSHOT_PREFIX}${id}`, null);
+      if (snapshot === null && !sessionId) return { applied: false, reason: 'no-session' };
+      const stable = (await parts.scopes.stablePrefix(projectId, { includeAppNote: false })).text;
+      const rows = await parts.repo.listSessionMemories(id);
+      const lastApply = rows.findLast(row => row.kind === 'apply');
+      const delivered = Math.max(lastApply?.seq ?? 0, context?.delivered
+        ?? Number(await parts.repo.getSetting(`${DELIVERED_PREFIX}${id}`, 0)));
       const before = sessionLines(rows.filter(row => row.seq <= delivered)).length;
       const notes = sessionLines(rows).slice(before);
-      const pieces = [stable !== snapshot ? stable : '', notes.join('\n')].filter(Boolean);
+      const changed = stable !== (lastApply?.memorySnapshot ?? snapshot);
+      const pieces = [changed ? stable || 'Memori global dan proyek saat ini kosong.' : '', notes.join('\n')].filter(Boolean);
       if (!pieces.length) return { applied: false, reason: 'unchanged' };
       await parts.repo.addSessionMemory({
-        conversationId: conversation.id, kind: 'apply', text: `${UPDATE_TITLE}\n${pieces.join('\n\n')}`,
+        conversationId: id, kind: 'apply', memorySnapshot: stable, text: `${UPDATE_TITLE}\n${pieces.join('\n\n')}`,
       });
-      await parts.repo.setSetting(`${SNAPSHOT_PREFIX}${conversation.id}`, stable);
       return { applied: true };
     },
 
@@ -124,13 +147,19 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
       return estimateTokens(composeContext(stable, rows));
     },
 
-    async isAutoExtractOn() {
-      return (await services()?.repo.getSetting(AUTO_EXTRACT_SETTING, false)) === true;
+    /** @returns {Promise<'off'|'suggest'|'auto'>} The old on/off switch reads as 'suggest'. */
+    async getExtractMode() {
+      const repo = services()?.repo;
+      if (!repo) return 'off';
+      const mode = await repo.getSetting(EXTRACT_MODE_SETTING, null);
+      if (EXTRACT_MODES.includes(mode)) return mode;
+      return (await repo.getSetting(LEGACY_AUTO_EXTRACT_SETTING, false)) === true ? 'suggest' : 'off';
     },
 
-    /** @param {boolean} on */
-    async setAutoExtract(on) {
-      await services()?.repo.setSetting(AUTO_EXTRACT_SETTING, Boolean(on));
+    /** @param {string} mode */
+    async setExtractMode(mode) {
+      if (!EXTRACT_MODES.includes(mode)) throw new Error('Mode memori tidak dikenal.');
+      await services()?.repo.setSetting(EXTRACT_MODE_SETTING, mode);
     },
 
     /** User-confirmed removal of blocks older versions wrote into agent rules files. */
@@ -139,20 +168,46 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
       return parts ? cleanLegacyBlocks(parts.platform) : [];
     },
 
-    /** Extract pending session memories from a finished conversation (only when switched on). */
+    /**
+     * Undo memories saved by an automatic extraction.
+     * @param {{ scope: 'session'|'project'|'global', row?: any, projectId?: string|null, conversationId?: string }[]} saved
+     */
+    async undoSaved(saved) {
+      const parts = services();
+      if (!parts) return;
+      for (const result of [...saved].reverse()) {
+        if (result.scope === 'session') {
+          await parts.repo.removeSessionFactIfUnchanged(result.conversationId, result.row.id, result.row.text);
+        }
+        else if (result.scope === 'project') await parts.scopes.project(result.projectId).undo(result);
+        else await parts.scopes.global.undo(result);
+      }
+    },
+
+    /** Wait for an in-flight save before removing a conversation and its metadata. */
+    async cancelExtraction(id) {
+      const pending = extractions.get(id);
+      pending?.controller.abort();
+      await pending?.work.catch(() => {});
+    },
+
+    /** Extract memories only while the conversation remains available. */
     async extractFrom(conversation) {
       const parts = services();
-      if (!parts || !conversation.persisted) return { saved: [], skipped: 'unavailable' };
-      if (!(await this.isAutoExtractOn())) return { saved: [], skipped: 'disabled' };
+      if (!parts || !conversation.persisted || conversation.deleting) return { saved: [], skipped: 'unavailable' };
       const { id, projectId } = conversation;
       if (extractions.has(id)) return { saved: [], skipped: 'running' };
-      const extraction = (async () => {
+      const controller = new AbortController();
+      const work = (async () => {
+        const mode = await this.getExtractMode();
+        if (mode === 'off' || controller.signal.aborted) return { saved: [], skipped: 'disabled' };
         const messages = await parts.repo.listMessages(id);
+        if (controller.signal.aborted) return { saved: [], skipped: 'cancelled' };
         const settled = messages.at(-1)?.status === 'streaming' ? messages.slice(0, -2) : messages;
-        return parts.extractor.run(id, settled, { projectId });
+        return parts.extractor.run(id, settled, { projectId, mode, signal: controller.signal });
       })();
-      extractions.set(id, extraction);
-      try { return await extraction; } finally { extractions.delete(id); }
+      extractions.set(id, { controller, work });
+      try { return await work; } finally { extractions.delete(id); }
     },
   };
 }

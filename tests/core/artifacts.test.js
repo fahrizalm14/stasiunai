@@ -129,7 +129,8 @@ describe('core/artifacts discovery, snapshotting, and image loading', () => {
     const text = { ...scope, conversationId: 'conv-1', filePath: `${cwd}/demo.html`, version: 2 };
     const textSnap = await snapshotArtifactVersion(platform, text);
     expect(textSnap.binary).toBe(false);
-    expect(textSnap.snapshotPath).toBe(`${home}/.stasiunai/artifacts/conv-1/2-demo.html`);
+    expect(textSnap.snapshotPath.startsWith(`${home}/.stasiunai/artifacts/conv-1/`)).toBe(true);
+    expect(textSnap.snapshotPath.endsWith('-2-demo.html')).toBe(true);
     expect(await readFile(textSnap.snapshotPath, 'utf8')).toBe('<h1>Halo</h1>');
     expect(await snapshotArtifactVersion(platform, { ...text, previousContent: '<h1>Halo</h1>' })).toBeNull();
 

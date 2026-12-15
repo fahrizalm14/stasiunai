@@ -11,7 +11,9 @@
  * @property {string[]} [diff] Lines prefixed with '+', '-', ' ' or '@'.
  * @property {string} [command]
  * @property {{path: string, op: 'edit'|'create'|'delete'}[]} [files]
- * @property {{text: string, status: TodoStatus}[]} [todos]
+ * @property {{text: string, status: TodoStatus, taskId?: string}[]} [todos]
+ * @property {string} [planSessionId]
+ * @property {boolean} [fallback]
  */
 
 const MAX_DIFF_LINES = 160;
@@ -84,13 +86,21 @@ function editInfo(path, pairs, op = 'edit') {
   return { op, path, added, removed, diff: capDiff(diff) };
 }
 
-function todoList(items, textKey, statusOf) {
+export function normalizeTodos(items, { inferCurrent = false } = {}) {
   if (!Array.isArray(items)) return undefined;
-  const todos = items
-    .filter(item => item && typeof item === 'object')
-    .map(item => ({ text: clip(str(item[textKey]) || str(item.text) || str(item.content)), status: statusOf(item) }))
-    .filter(item => item.text);
-  return todos.length ? todos : undefined;
+  const todos = items.flatMap(item => {
+    const value = typeof item === 'string' ? { text: item } : item;
+    const text = value?.text ?? value?.content ?? value?.subject ?? value?.step ?? value?.title ?? value?.description;
+    if (typeof text !== 'string' || !text.trim()) return [];
+    const status = String(value.status ?? value.state ?? '').toLowerCase();
+    const normalized = value.completed === true || /^(done|completed|complete|checked)$/.test(status)
+      ? 'completed' : /^(in[_ -]?progress|running|active)$/.test(status) ? 'in_progress' : 'pending';
+    return [{ text: text.trim(), status: normalized, ...(value.taskId ? { taskId: String(value.taskId) } : {}) }];
+  });
+  const first = inferCurrent && !todos.some(todo => todo.status === 'in_progress')
+    ? todos.find(todo => todo.status === 'pending') : null;
+  if (first) first.status = 'in_progress';
+  return todos;
 }
 
 /**
@@ -120,9 +130,8 @@ export function claudeStepInfo(name, input) {
     case 'bash':
       return input.command ? { op: 'command', command: clip(str(input.command)) } : undefined;
     case 'todowrite': {
-      const todos = todoList(input.todos, 'content',
-        item => (TODO_STATUS.has(item.status) ? item.status : 'pending'));
-      return todos ? { op: 'todo', todos } : undefined;
+      const todos = normalizeTodos(input.todos);
+      return todos ? sanitizeStepInfo({ op: 'todo', todos }) : undefined;
     }
     default:
       return undefined;
@@ -151,12 +160,9 @@ export function codexStepInfo(item) {
     }
     case 'todo_list':
     case 'plan': {
-      const todos = todoList(item.items, 'text', entry => (entry.completed ? 'completed' : 'pending'));
-      if (!todos) return undefined;
-      // Codex has no "in progress" flag: the first unfinished item is the current one.
-      const current = todos.find(todo => todo.status === 'pending');
-      if (current && item.type === 'todo_list') current.status = 'in_progress';
-      return { op: 'todo', todos };
+      // Codex todo_list may use a completion flag without an explicit in-progress item.
+      const todos = normalizeTodos(item.items, { inferCurrent: item.type === 'todo_list' });
+      return todos ? sanitizeStepInfo({ op: 'todo', todos }) : undefined;
     }
     default:
       return undefined;
@@ -207,8 +213,10 @@ export function sanitizeStepInfo(value) {
       .map(file => ({ path: file.path, op: file.op }));
   }
   if (Array.isArray(raw.todos)) {
-    info.todos = raw.todos.filter(todo => str(todo?.text) && TODO_STATUS.has(todo.status))
-      .map(todo => ({ text: clip(todo.text), status: todo.status }));
+    info.todos = raw.todos.filter(todo => str(todo?.text) && TODO_STATUS.has(todo.status)).slice(0, 100)
+      .map(todo => ({ text: clip(todo.text), status: todo.status, ...(str(todo.taskId) ? { taskId: clip(todo.taskId) } : {}) }));
   }
+  if (str(raw.planSessionId)) info.planSessionId = clip(raw.planSessionId);
+  if (raw.fallback === true) info.fallback = true;
   return info;
 }

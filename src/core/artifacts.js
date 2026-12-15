@@ -183,6 +183,8 @@ export function extractStepArtifacts(messages, { cwd = '', home = '' } = {}) {
     for (const step of msg.steps || []) {
       if (step?.kind !== 'file') continue;
       const candidates = [
+        step.info?.path,
+        ...(step.info?.files ?? []).map(file => file.path),
         ...extractPathsFromDetail(step.detail),
         ...extractPathsFromDetail(step.title),
       ];
@@ -202,6 +204,12 @@ export function extractStepArtifacts(messages, { cwd = '', home = '' } = {}) {
     }
   }
   return items;
+}
+
+/** Only an explicit delivery line can register a file mentioned in assistant text. */
+function reportedArtifactPaths(text) {
+  return [...String(text ?? '').matchAll(/^Artefak:[ \t]+(`?)(\/[^\r\n\0`]+)\1[ \t]*$/gim)]
+    .map(match => match[2].trim());
 }
 
 /**
@@ -275,6 +283,21 @@ export async function listSessionImages(platform, { agent, sessionId, home }) {
   return items.filter(item => item.kind === 'image');
 }
 
+export async function collectReportedArtifacts(platform, text, { cwd, home }) {
+  const reported = [];
+  for (const path of new Set(reportedArtifactPaths(text).slice(-100))) {
+    if (!getArtifactKind(path) || !isAllowedArtifactPath(path, { cwd, home })) continue;
+    try {
+      if (!await platform.fs.exists(path)) continue;
+      const canonical = await checkedArtifactPath(platform, path, { cwd, home }, { file: true });
+      if (getArtifactKind(canonical) === getArtifactKind(path)) {
+        reported.push({ path: normalizePath(path), name: path.split('/').at(-1), kind: getArtifactKind(path), source: 'step' });
+      }
+    } catch { /* A report is a hint until the filesystem confirms it. */ }
+  }
+  return reported;
+}
+
 /**
  * Collect artifacts from file steps, attachments, and agent output folders.
  * @param {import('../platform/contract.js').Platform} platform
@@ -286,6 +309,8 @@ export async function collectConversationArtifacts(platform, conv) {
   const cwd = normalizePath(conv?.cwd || home, home);
   const messages = conv?.messages || [];
   const stepItems = extractStepArtifacts(messages, { cwd, home });
+  const reported = await collectReportedArtifacts(platform,
+    messages.filter(message => message.role === 'assistant').map(message => message.text).join('\n'), { cwd, home });
   const uploadsRoot = `${home}/${UPLOADS_DIR}`;
   const uploads = messages.filter(message => message.role === 'user')
     .flatMap(message => splitUploadedImages(message.text).paths)
@@ -301,7 +326,7 @@ export async function collectConversationArtifacts(platform, conv) {
   const seen = new Set();
   /** @type {ArtifactItem[]} */
   const items = [];
-  for (const item of [...stepItems, ...uploads, ...agyItems, ...codexItems]) {
+  for (const item of [...stepItems, ...reported, ...uploads, ...agyItems, ...codexItems]) {
     if (seen.has(item.path)) continue;
     seen.add(item.path);
     items.push(item);
@@ -316,7 +341,7 @@ export async function collectConversationArtifacts(platform, conv) {
  * @param {{ conversationId: string, filePath: string, version: number, cwd: string, home: string, previousContent?: string }} opts
  * @returns {Promise<{ version: number, snapshotPath: string | null, binary: boolean, content?: string } | null>}
  */
-export async function snapshotArtifactVersion(platform, { conversationId, filePath, version, cwd, home, previousContent }) {
+export async function snapshotArtifactVersion(platform, { conversationId, filePath, version, cwd, home, previousContent, previousDigest }) {
   const scope = { cwd, home };
   if (!isTextArtifactKind(getArtifactKind(filePath))) {
     await checkedArtifactPath(platform, filePath, scope, { file: true });
@@ -325,13 +350,16 @@ export async function snapshotArtifactVersion(platform, { conversationId, filePa
   const filename = versionedFilename(version, filePath);
   const content = decodeFileText(await readArtifactData(platform, filePath, scope));
   if (content === previousContent) return null;
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(content));
+  const digest = Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
+  if (digest === previousDigest) return null;
   const dir = await snapshotDirectory(platform, home, safeArtifactName(conversationId));
-  const snapshotPath = `${dir}/${filename}`;
+  const snapshotPath = `${dir}/${crypto.randomUUID()}-${filename}`;
   // Rename replaces the directory entry even if an old snapshot is a link.
   const tmp = `${dir}/.${crypto.randomUUID()}.tmp`;
   await platform.fs.writeText(tmp, content);
   await platform.fs.rename(tmp, snapshotPath);
-  return { version, snapshotPath, binary: false, content };
+  return { version, snapshotPath, binary: false, content, digest };
 }
 
 async function readArtifactData(platform, filePath, scope) {

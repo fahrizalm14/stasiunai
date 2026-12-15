@@ -102,7 +102,14 @@ function renderChecklist(items) {
  * @param {import('./state.js').AgentStep} step
  */
 function renderPlanBody(step) {
-  const items = parsePlanItems(step.detail);
+  const todos = step.info?.op === 'todo' ? step.info.todos : null;
+  if (todos?.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'panel-empty';
+    empty.textContent = 'Daftar tugas kosong.';
+    return empty;
+  }
+  const items = parsePlanItems(todos) ?? parsePlanItems(step.detail);
   if (items) return renderChecklist(items);
 
   const md = createMarkdownView();
@@ -144,14 +151,14 @@ export function createPlanTab(container) {
   /** @param {import('./state.js').Conversation | null} conv */
   function render(conv) {
     const plans = collectPlanSteps(conv);
-    const sig = `${conv?.id || ''}|${plans.map((p) => `${p.id}:${p.state}:${p.title}:${typeof p.detail === 'string' ? p.detail : JSON.stringify(p.detail)}`).join('||')}`;
+    const sig = `${conv?.id || ''}|${plans.map((p) => `${p.id}:${p.state}:${p.title}:${typeof p.detail === 'string' ? p.detail : JSON.stringify(p.detail)}:${JSON.stringify(p.info?.todos ?? '')}`).join('||')}`;
     if (sig === lastSignature) return;
     lastSignature = sig;
 
     if (!plans.length) {
       const empty = document.createElement('div');
       empty.className = 'panel-empty';
-      empty.textContent = 'Belum ada rencana. Rencana muncul saat agen menyusunnya.';
+      empty.textContent = 'Belum ada rencana. Agen menyusun rencana untuk tugas bertahap, atau pakai mode Hanya baca.';
       body.replaceChildren(empty);
       return;
     }

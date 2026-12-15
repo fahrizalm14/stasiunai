@@ -58,6 +58,7 @@
  * @property {string} [summary] Handoff summary shown inside an agent-switch divider.
  *
  * @typedef {Object} Conversation
+ * @property {boolean} [deleting]
  * @property {string} id
  * @property {string | null} projectId
  * @property {string} title
@@ -193,7 +194,8 @@ export function createStore() {
     modelErrors: { claude: false, codex: false, agy: false },
   };
 
-  /** @typedef {{ conversation: Conversation, message: ChatMessage, stepsChanged: boolean }} TurnUpdate */
+  /** @typedef {{ conversation: Conversation, message: ChatMessage, stepsChanged: boolean,
+   *   planChanged?: boolean, artifactsChanged?: boolean }} TurnUpdate */
   /** @type {Set<(update?: TurnUpdate) => void>} */
   const listeners = new Set();
 
@@ -308,6 +310,6 @@ export function selectedModel(state, conv) {
  * @param {Conversation} conv */
 export function canSendTurn(state, conv) {
   const model = selectedModel(state, conv);
-  return conv.loaded && !conv.archived && canSend(state) && !state.loadingModels[conv.activeAgent] && Boolean(model &&
+  return conv.loaded && !conv.archived && !conv.deleting && canSend(state) && !state.loadingModels[conv.activeAgent] && Boolean(model &&
     (!model.efforts.length || model.efforts.includes(conv.activeEffort)));
 }

@@ -1,6 +1,7 @@
 import { openStore } from '../core/store/repo.js';
 import { createConversationService } from '../core/conversations.js';
 import { createProjectService, DEFAULTS_SETTING } from '../core/projects.js';
+import { createWorkspaceFiles } from '../core/workspace-files.js';
 import { getVisibleConversations, mapStoredConversation, mapStoredMessage } from './stored-chat.js';
 
 /** @typedef {import('./state.js').Conversation} Conversation */
@@ -62,6 +63,7 @@ export function createPersistence({
   let repo = null;
   let chats = null;
   let projects = null;
+  let workspace = null;
   let initialization = null;
   let listSeq = 0;
   let navigationSeq = 0;
@@ -108,12 +110,14 @@ export function createPersistence({
       state.projects = projRows;
       state.globalDefaults = globalDefaults;
       repo = db;
+      workspace = typeof db.listWorkspaceCleanup === 'function' ? createWorkspaceFiles(platform, db) : null;
       chats = chatService;
       projects = projectService;
       await refreshConversations({ initializing: true });
       state.storageReady = true;
+      void retryCleanup();
     } catch {
-      repo = chats = projects = null;
+      repo = chats = projects = workspace = null;
       state.projects = [];
       state.globalDefaults = null;
       state.visibleConversationIds = null;
@@ -234,11 +238,14 @@ export function createPersistence({
     return conv;
   }
 
-  function mutateConversation(id, save, apply) {
+  function mutateConversation(id, save, apply, { propagate = false } = {}) {
     const conv = state.conversations.find(item => item.id === id && !item.archived);
     if (!conv) return;
     const change = (mutations.get(conv) ?? Promise.resolve()).then(async () => {
-      if (conv.archived) return;
+      if (conv.archived) {
+        if (propagate) throw new Error('Percakapan sudah diarsipkan.');
+        return;
+      }
       try {
         await conv.creating?.catch(() => {});
         const next = await save(conv);
@@ -246,7 +253,8 @@ export function createPersistence({
         state.historyError = '';
         apply(conv, next);
         if (state.storageReady) await refreshConversations();
-      } catch {
+      } catch (error) {
+        if (propagate) throw error;
         state.historyError = 'Gagal mengubah percakapan. Coba lagi.';
       }
       store.notify();
@@ -297,18 +305,53 @@ export function createPersistence({
     });
   }
 
+  /** Open the next visible chat (or a new one) when the active chat leaves the sidebar. */
+  function openNextAfterRemoval() {
+    const next = getVisibleConversations(state)[0];
+    if (next) void openConversation(next.id);
+    else void createNewChat();
+  }
+
   function archiveConversation(id) {
     return mutateConversation(id, conv => conv.persisted && chats.archive(conv.id, true), conv => {
       conv.archived = true;
       if (!conv.running && state.activeConversationId !== conv.id) {
         state.conversations = state.conversations.filter(item => item !== conv);
       }
-      if (state.activeConversationId === conv.id) {
-        const next = getVisibleConversations(state)[0];
-        if (next) void openConversation(next.id);
-        else void createNewChat();
-      }
+      if (state.activeConversationId === conv.id) openNextAfterRemoval();
     });
+  }
+
+  /** Delete only the chat and StasiunAI-owned copies. Failed cleanup stays queued in SQLite. */
+  async function deleteConversation(id, beforeDelete = async () => {}) {
+    const conv = state.conversations.find(item => item.id === id && !item.archived);
+    if (!conv || conv.deleting) throw new Error('Percakapan sudah tidak tersedia.');
+    if (conv.running) {
+      throw new Error('Hentikan agen sebelum menghapus percakapan.');
+    }
+    conv.deleting = true;
+    store.notify();
+    try {
+      await mutateConversation(id, async conv => {
+        if (!conv.persisted) return;
+        await beforeDelete(conv.id);
+        await workspace?.beforeDelete(conv.id);
+        if (!await chats.delete(conv.id)) throw new Error('Percakapan sudah tidak tersedia.');
+      }, conv => {
+        conv.archived = true;
+        state.conversations = state.conversations.filter(item => item !== conv);
+        if (state.activeConversationId === conv.id) openNextAfterRemoval();
+      }, { propagate: true });
+    } finally {
+      conv.deleting = false;
+      store.notify();
+    }
+    return retryCleanup();
+  }
+
+  async function retryCleanup() {
+    try { return await workspace?.retryCleanup() ?? 0; }
+    catch { return 1; }
   }
 
   /**
@@ -379,9 +422,11 @@ export function createPersistence({
 
   return {
     init, refreshConversations, searchConversations, openConversation, createNewChat,
-    applyProjectToActive, renameConversation, moveConversation, togglePinConversation, archiveConversation,
+    applyProjectToActive, renameConversation, moveConversation, togglePinConversation, archiveConversation, deleteConversation,
     createProject, updateProject, archiveProject, saveGlobalDefaults,
     getChatsService: () => state.storageReady ? chats : null,
     getRepo: () => state.storageReady ? repo : null,
+    getWorkspace: () => state.storageReady ? workspace : null,
+    retryCleanup,
   };
 }

@@ -1,4 +1,6 @@
 import { expect, test } from 'bun:test';
+import { migrations } from '../../src/core/store/migrate.js';
+import init001 from '../../src/core/store/migrations/001_init.js';
 import { openStore } from '../../src/core/store/repo.js';
 import { createSqlite } from '../../src/core/store/sqlite.js';
 import { createNodePlatform } from '../../src/platform/node.js';
@@ -21,7 +23,7 @@ test('migrates a new directory once, enables WAL and foreign keys, and reopens h
   expect((await reopened.searchConversations('riwayat')).map(row => row.id)).toEqual([chat.id]);
 
   const db = createSqlite(platform, `${dir}/stasiunai.db`);
-  expect(await db.query('SELECT version FROM schema_version ORDER BY version;')).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }]);
+  expect(await db.query('SELECT version FROM schema_version ORDER BY version;')).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }]);
   expect(await db.query('PRAGMA journal_mode;')).toEqual([{ journal_mode: 'wal' }]);
   expect(await db.query('PRAGMA foreign_keys;')).toEqual([{ foreign_keys: 1 }]);
   expect(await db.query('PRAGMA trusted_schema;')).toEqual([{ trusted_schema: 0 }]);
@@ -33,30 +35,25 @@ test('migrates a new directory once, enables WAL and foreign keys, and reopens h
 }));
 
 test('rolls back schema changes and the version record when a migration fails', () => withStoreDir(async dir => {
-  const broken = {
-    ...platform,
-    fs: {
-      ...platform.fs,
-      readText: async path => `${await platform.fs.readText(path)}\nINSERT INTO missing_table VALUES (1);`,
-    },
-  };
-  await expect(openStore(broken, { dir })).rejects.toThrow('no such table: missing_table');
+  const broken = migrations.map(item => item.version === 1
+    ? { ...item, sql: `${item.sql}\nINSERT INTO missing_table VALUES (1);` }
+    : item);
+  await expect(openStore(platform, { dir, migrations: broken })).rejects.toThrow('no such table: missing_table');
   const db = createSqlite(platform, `${dir}/stasiunai.db`);
   expect(await db.query('SELECT version FROM schema_version;')).toEqual([]);
   expect(await db.query("SELECT name FROM sqlite_schema WHERE name = 'projects';")).toEqual([]);
   const store = await openStore(platform, { dir });
   expect(await store.listProjects()).toEqual([]);
-  expect(await db.query('SELECT version FROM schema_version ORDER BY version;')).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }]);
+  expect(await db.query('SELECT version FROM schema_version ORDER BY version;')).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }]);
 }));
 
 test('upgrades a version 1 database and rebuilds its search index', () => withStoreDir(async dir => {
   const db = createSqlite(platform, `${dir}/stasiunai.db`);
-  const migration = await Bun.file(new URL('../../src/core/store/migrations/001_init.sql', import.meta.url)).text();
   await db.write(`
     PRAGMA trusted_schema=ON;
     CREATE TABLE schema_version (version INTEGER PRIMARY KEY);
     INSERT INTO schema_version VALUES (1);
-    ${migration}
+    ${init001}
     INSERT INTO conversations (id, title, created_at, updated_at) VALUES ('legacy', 'Perjalanan', 1, 1);
     INSERT INTO messages (id, conversation_id, role, text, created_at)
     VALUES ('old', 'legacy', 'user', 'Berkemah', 1);`);

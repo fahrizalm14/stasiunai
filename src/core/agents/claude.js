@@ -2,6 +2,7 @@ import {
   failureEvents, limitEvent, parseRecord, permissionPreset, runAgent, sessionEvent,
   step, terminalStatus, unknownStep, usageEvent,
 } from './common.js';
+import { normalizeTodos, planStep } from '../plans.js';
 import { claudeStepInfo } from '../step-info.js';
 import { listModels as catalog, mapEffort } from './models.js';
 
@@ -17,15 +18,64 @@ export function buildArgs(opts) {
   return [...args, '--', opts.prompt];
 }
 
+const PLAN_TOOLS = /^(todowrite|taskcreate|taskupdate)$/i;
+const TODO_STATES = new Set(['pending', 'in_progress', 'completed']);
+
+function taskIdFromResult(block, toolUseResult) {
+  const content = Array.isArray(block.content)
+    ? block.content.map(item => item?.text ?? '').join(' ') : block.content;
+  let data = toolUseResult;
+  if (!data && typeof content === 'string') {
+    try { data = JSON.parse(content); } catch { /* Some CLI builds return a sentence. */ }
+  }
+  const id = data?.task?.id ?? data?.taskId ?? data?.id
+    ?? (typeof content === 'string' ? /^Task #([^\s:]+) created\b/i.exec(content.trim())?.[1] : null);
+  return typeof id === 'string' || Number.isSafeInteger(id) ? String(id) : '';
+}
+
+function applyPlanResult({ name, input }, block, state, toolUseResult) {
+  const tasks = state.planTasks ??= new Map();
+  switch (name.toLowerCase()) {
+    case 'todowrite': {
+      const todos = normalizeTodos(input?.todos);
+      return todos ? [planStep(todos, state.sessionId ?? state.resumedSessionId)] : [];
+    }
+    case 'taskcreate': {
+      const id = taskIdFromResult(block, toolUseResult);
+      const subject = input?.subject ?? input?.description;
+      if (!id || typeof subject !== 'string' || !subject.trim()) return [];
+      tasks.set(id, { taskId: id, text: subject.trim(), status: 'pending' });
+      break;
+    }
+    case 'taskupdate': {
+      const id = String(input?.taskId ?? input?.id ?? '');
+      const task = tasks.get(id);
+      if (!task) return [];
+      if (input?.status === 'deleted') tasks.delete(id);
+      else {
+        if (TODO_STATES.has(input?.status)) task.status = input.status;
+        if (typeof input?.subject === 'string' && input.subject.trim()) task.text = input.subject.trim();
+      }
+      break;
+    }
+  }
+  return [planStep([...tasks.values()], state.sessionId ?? state.resumedSessionId)];
+}
+
 function claudeTool(block, state) {
   const name = typeof block.name === 'string' ? block.name : 'Aktivitas agen';
+  const planTodo = PLAN_TOOLS.test(name);
   const kind = /^(bash|shell|terminal)$/.test(name.toLowerCase()) ? 'command'
     : /^(read|write|edit|multiedit|notebookedit|glob|grep)$/i.test(name) ? 'file'
-      : /plan|todo/i.test(name) ? 'plan' : 'tool';
+      : planTodo || /plan|todo/i.test(name) ? 'plan' : 'tool';
   state.tools ??= new Map();
   if (block.id && state.tools.has(block.id)) return [];
+  if (block.id) state.tools.set(block.id, { kind, name, input: block.input, planTodo, silent: kind === 'plan' });
+  if (planTodo) return [];
+  if (name === 'ExitPlanMode' && typeof block.input?.plan === 'string') {
+    return [step('plan', 'Rencana mode baca', block.input.plan, 'done')];
+  }
   const detail = block.input?.command ?? block.input?.file_path ?? block.input;
-  if (block.id) state.tools.set(block.id, { kind, name });
   return [step(kind, name, detail, 'running', claudeStepInfo(name, block.input))];
 }
 
@@ -63,6 +113,15 @@ function messageBlocks(record, state, role) {
     }
     if (block.type === 'tool_result') {
       const tool = state.tools?.get(block.tool_use_id);
+      // Plan results ("Todos have been modified…") would overwrite the checklist.
+      if (tool?.planTodo) {
+        const completed = state.completedPlanTools ??= new Set();
+        if (completed.has(block.tool_use_id)) return [];
+        completed.add(block.tool_use_id);
+        if (block.is_error) return [step('tool', tool.name, block.content, 'error')];
+        return applyPlanResult(tool, block, state, blocks.length === 1 ? record.tool_use_result : null);
+      }
+      if (tool?.silent && !block.is_error) return [];
       return [step(tool?.kind ?? 'tool', tool?.name ?? 'Hasil alat', block.content,
         block.is_error ? 'error' : 'done')];
     }
