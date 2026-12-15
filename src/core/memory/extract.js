@@ -54,7 +54,7 @@ function parseOutput(output) {
 /**
  * @param {{
  *   scopes: ReturnType<import('./scopes.js').createMemoryScopes>,
- *   runTask: (prompt: string) => Promise<string>,
+ *   runTask: (prompt: string, signal?: AbortSignal, meta?: {kind: string, conversationId: string|null}) => Promise<string>,
  *   getMark: (conversationId: string) => Promise<string|null>,
  *   setMark: (conversationId: string, mark: string) => Promise<void>,
  * }} deps
@@ -75,7 +75,7 @@ export function createExtractor({ scopes, runTask, getMark, setMark }) {
       for (const batch of transcriptBatches(fresh)) {
         if (signal?.aborted) return { saved, skipped: 'cancelled' };
         try {
-          const items = parseOutput(await runTask(`${RULES}\n\n${batch}`, signal));
+          const items = parseOutput(await runTask(`${RULES}\n\n${batch}`, signal, { kind: 'extract', conversationId }));
           for (const item of items) {
             if (signal?.aborted) return { saved, skipped: 'cancelled' };
             if (containsSecret(item.text)) continue;

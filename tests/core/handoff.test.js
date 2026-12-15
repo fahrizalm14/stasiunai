@@ -391,3 +391,23 @@ test('stage B: secrets in early and late chunks never reach the summarizer or th
   expect(prompts.length).toBeGreaterThan(1);
   for (const value of [...prompts, result.handoff.summary, result.prompt]) expect(value).not.toContain('SYNTHETIC_SECRET');
 }));
+
+test('stage D: handoff and compaction pass their kind and conversation to runTask without changing the prompt', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const chat = await store.createConversation({});
+  await seedStageB(store, chat.id, stageBMessages(24));
+  const metas = [];
+  const prompts = [];
+  const service = createHandoffService({
+    store,
+    runTask: async (prompt, _signal, meta) => { prompts.push(prompt); metas.push(meta); return 'Ringkasan.'; },
+  });
+  await service.prepare({ conversationId: chat.id, toAgent: 'codex', prompt: 'lanjut' });
+  const afterSwitch = metas.length;
+  await service.compact({ conversationId: chat.id, tailCount: 1 });
+  expect(afterSwitch).toBeGreaterThan(0);
+  expect(metas.slice(0, afterSwitch).every(meta => meta.kind === 'handoff' && meta.conversationId === chat.id)).toBe(true);
+  expect(metas.length).toBeGreaterThan(afterSwitch);
+  expect(metas.slice(afterSwitch).every(meta => meta.kind === 'compact' && meta.conversationId === chat.id)).toBe(true);
+  expect(prompts.every(prompt => prompt.startsWith('Summarize a coding chat'))).toBe(true);
+}));

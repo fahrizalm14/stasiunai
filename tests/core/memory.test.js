@@ -458,3 +458,38 @@ test('stage A: two compactions through the UI service keep the first rule after 
   expect(second.prompt.endsWith('Lanjut lagi')).toBe(true);
   await repo.deleteConversation(chat.id);
 }));
+
+test('stage E: two projects keep their own facts in new and resumed sessions, and pending candidates stay out', () => withStoreDir(async dir => {
+  const { platform: rec } = recordingPlatform(dir);
+  const repo = await openStore(platform, { dir });
+  const projA = await repo.createProject({ name: 'A', path: `${dir}/a` });
+  const projB = await repo.createProject({ name: 'B', path: `${dir}/b` });
+  const chatA = await repo.createConversation({ projectId: projA.id });
+  const services = createMemoryServices({ getPlatform: () => rec, getRepo: () => repo, root: `${dir}/.stasiunai` });
+  const scopes = services.services().scopes;
+  await scopes.global.put(fact('bahasa', { description: 'Jawab dalam Bahasa Indonesia' }));
+  await scopes.project(projA.id).put(fact('stack-a', { type: 'project', description: 'Proyek A memakai Bun', body: 'FAKTA_PROYEK_A' }));
+  await scopes.project(projB.id).put(fact('stack-b', { type: 'project', description: 'Proyek B memakai Node', body: 'FAKTA_PROYEK_B' }));
+  await scopes.session(chatA.id).add('KANDIDAT_PENDING_A', { status: 'pending' });
+
+  const fresh = await services.prepareContext({ conversationId: chatA.id, toAgent: 'claude', projectId: projA.id, prompt: 'Mulai' });
+  expect(fresh.resume).toBe(false);
+  expect(fresh.prompt).toContain('Jawab dalam Bahasa Indonesia');
+  expect(fresh.prompt).toContain('FAKTA_PROYEK_A');
+  expect(fresh.prompt).not.toContain('FAKTA_PROYEK_B');
+  expect(fresh.prompt).not.toContain('KANDIDAT_PENDING_A');
+
+  const session = await repo.saveAgentSession({ conversationId: chatA.id, agent: 'claude', sessionId: 's-a' });
+  await repo.addMessage({ conversationId: chatA.id, role: 'user', text: 'Mulai' });
+  await repo.addMessage({ conversationId: chatA.id, role: 'assistant', agent: 'claude', agentSessionId: session.id, text: 'Oke.' });
+  await fresh.acknowledge('s-a');
+  const resumed = await services.prepareContext({ conversationId: chatA.id, toAgent: 'claude', projectId: projA.id, prompt: 'lagi' });
+  expect(resumed).toMatchObject({ prompt: 'lagi', resume: true });
+
+  const chatB = await repo.createConversation({ projectId: projB.id });
+  const other = await services.prepareContext({ conversationId: chatB.id, toAgent: 'claude', projectId: projB.id, prompt: 'Mulai' });
+  expect(other.prompt).toContain('Jawab dalam Bahasa Indonesia');
+  expect(other.prompt).toContain('FAKTA_PROYEK_B');
+  expect(other.prompt).not.toContain('FAKTA_PROYEK_A');
+  expect(other.prompt).not.toContain('KANDIDAT_PENDING_A');
+}));

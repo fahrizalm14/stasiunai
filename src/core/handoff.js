@@ -177,7 +177,7 @@ export function tailTranscript(messages, limit = COMPACT_TAIL_MESSAGES) {
  *   store: { listMessages(id: string): Promise<Msg[]>, getLastAgentSession(id: string, agent: string): Promise<object|null>,
  *            getLatestHandoff(id: string, kind: Handoff['kind']): Promise<Handoff|null>, addHandoff(input: object): Promise<Handoff> },
  *   memoryContext?: (conversationId: string, projectId: string|null) => Promise<string>,
- *   runTask: (prompt: string) => Promise<string>,
+ *   runTask: (prompt: string, signal?: AbortSignal, meta?: {kind: string, conversationId: string|null}) => Promise<string>,
  * }} deps
  */
 export function createHandoffService({ store, memoryContext, runTask }) {
@@ -186,11 +186,11 @@ export function createHandoffService({ store, memoryContext, runTask }) {
    * an extractive summary of that chunk only, so the chunk is still represented and nothing else is skipped.
    * @param {{ line: string, message: Msg }[]} chunk @param {string} base
    */
-  async function summarizeChunk(chunk, base) {
+  async function summarizeChunk(chunk, base, meta) {
     const transcript = chunk.map(item => item.line).join('\n');
     try {
       const prompt = `${RULES}\n\n${base ? `Previous summary:\n${contextData('ringkasan sebelumnya', base)}\n\n` : ''}New messages:\n${transcript}`;
-      const body = safeContextText(await runTask(prompt)).trim().slice(0, MAX_SUMMARY_CHARS);
+      const body = safeContextText(await runTask(prompt, undefined, meta)).trim().slice(0, MAX_SUMMARY_CHARS);
       if (body) return body;
     } catch { /* fall through to the extractive summary */ }
     const recent = extractiveSummary(chunk.map(item => item.message));
@@ -200,7 +200,7 @@ export function createHandoffService({ store, memoryContext, runTask }) {
   }
 
   /** @param {Msg[]} fresh @param {string} base */
-  async function summarize(fresh, base) {
+  async function summarize(fresh, base, meta) {
     base = safeContextText(base);
     const items = transcriptItems(fresh);
     if (!items.length) return base;
@@ -208,7 +208,7 @@ export function createHandoffService({ store, memoryContext, runTask }) {
     const totalLength = items.reduce((sum, item) => sum + item.line.length, 0);
     if (!base && totalLength < MIN_SUMMARY_CHARS) return extractiveSummary(fresh);
     let summary = base;
-    for (const chunk of chunks) summary = await summarizeChunk(chunk, summary);
+    for (const chunk of chunks) summary = await summarizeChunk(chunk, summary, meta);
     return summary;
   }
 
@@ -229,7 +229,7 @@ export function createHandoffService({ store, memoryContext, runTask }) {
         const lastOwn = messages.findLastIndex(m => m.role === 'assistant' && m.agent === toAgent);
         const missed = messages.slice(lastOwn + 1);
         if (!missed.length || !lastId) return { prompt, resume: true, handoff: null };
-        const summary = [await summarize(missed, ''), workState(missed)].filter(Boolean).join('\n\n');
+        const summary = [await summarize(missed, '', { kind: 'handoff', conversationId }), workState(missed)].filter(Boolean).join('\n\n');
         const handoff = await store.addHandoff({ conversationId, kind: 'return', fromAgent, toAgent, toModel, summary, uptoMessageId: lastId });
         return { prompt: `${RETURN_PREAMBLE}\n${contextData('handoff kembali', summary)}${SEPARATOR}${prompt}`, resume: true, handoff };
       }
@@ -241,7 +241,7 @@ export function createHandoffService({ store, memoryContext, runTask }) {
       const at = base ? messages.findIndex(m => m.id === base.uptoMessageId) : -1;
       const fresh = at >= 0 ? messages.slice(at + 1) : messages;
       const priorBody = at >= 0 ? base.summary.split('\n\nStatus kerja:')[0].split(FILES_LINE)[0] : '';
-      const summary = [await summarize(fresh, priorBody), workState(messages)].filter(Boolean).join('\n\n');
+      const summary = [await summarize(fresh, priorBody, { kind: 'handoff', conversationId }), workState(messages)].filter(Boolean).join('\n\n');
       const handoff = await store.addHandoff({ conversationId, kind: 'switch', fromAgent, toAgent, toModel, summary, uptoMessageId: lastId });
       const parts = [memory, `${SWITCH_PREAMBLE}\n${contextData('handoff pindah agen', summary)}`, prompt].filter(Boolean);
       return { prompt: parts.join(SEPARATOR), resume: false, handoff };
@@ -271,7 +271,7 @@ export function createHandoffService({ store, memoryContext, runTask }) {
       let body = '';
       let coveredTo = previousUptoId;
       if (fresh.length) {
-        body = (await summarize(fresh, base)).split(FILES_LINE)[0].trim();
+        body = (await summarize(fresh, base, { kind: 'compact', conversationId })).split(FILES_LINE)[0].trim();
         coveredTo = fresh.at(-1).id;
       } else if (base.trim()) {
         body = safeContextText(base).trim();

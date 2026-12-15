@@ -13,6 +13,7 @@ import {
 import { createMemoryScopes } from '../core/memory/scopes.js';
 import { cleanLegacyBlocks, ensureProjectLink } from '../core/memory/sync.js';
 import { createInternalTask, INTERNAL_TASK_SETTING } from './internal-task.js';
+import { createUsageLedger, summarizeUsage } from '../core/usage-ledger.js';
 
 const MARK_PREFIX = 'memoryMark:';
 const SNAPSHOT_PREFIX = 'memorySnapshot:';
@@ -35,12 +36,14 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
   let built = null;
   let builtFor = null;
   const extractions = new Map();
+  const usage = createUsageLedger();
 
   function build(platform, repo) {
     const scopes = createMemoryScopes(platform, { root, repo });
     const runTask = createInternalTask({
       getPlatform, isDemo,
       getConfig: async () => (await repo.getSetting(INTERNAL_TASK_SETTING, null)) ?? undefined,
+      onRecord: record => usage.add(record),
     });
     const handoff = createHandoffService({ store: repo, runTask });
     const extractor = createExtractor({
@@ -65,6 +68,11 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
 
   return {
     services,
+
+    /** Totals for internal tasks (handoff, compaction, extraction) in this conversation, this app run. */
+    internalUsage(conversationId) {
+      return summarizeUsage(usage.list(conversationId));
+    },
 
     /** An acknowledgement is written only after the provider completes the turn. */
     async prepareContext(input) {

@@ -67,10 +67,20 @@ export function buildStablePrefix({ global, project = [], projectId = null, thre
   if (estimateTokens(fullGlobal + fullProject) <= threshold) {
     return { text: [includeAppNote ? APP_NOTE : '', fullGlobal, fullProject].filter(Boolean).map(clean).join('\n\n'), mode: 'full' };
   }
-  const active = list => list.filter(m => m.status !== 'pending').map(m => m.origin === 'auto'
+  // User rules and feedback stay in full: the model must follow them without opening a file.
+  // Project facts and references are indexed; their detail is read from the memory folder when relevant.
+  const isRule = memory => memory.type === 'user' || memory.type === 'feedback';
+  const active = list => list.filter(m => m.status !== 'pending');
+  const indexed = list => active(list).filter(m => !isRule(m)).map(m => m.origin === 'auto'
     ? { ...m, description: `[Ekstraksi chat disetujui] ${m.description}` } : m);
   const projectHeader = `Memori proyek (baca file di ~/.stasiunai/memory/projects/${projectId}/<nama>.md bila relevan):`;
-  const parts = [includeAppNote ? APP_NOTE : '', buildIndex(active(global), undefined, GLOBAL_HEADER), buildIndex(active(project), undefined, projectHeader)];
+  const parts = [
+    includeAppNote ? APP_NOTE : '',
+    serializeScope(active(global).filter(isRule), GLOBAL_TITLE),
+    buildIndex(indexed(global), undefined, GLOBAL_HEADER),
+    serializeScope(active(project).filter(isRule), PROJECT_TITLE),
+    buildIndex(indexed(project), undefined, projectHeader),
+  ];
   return { text: parts.filter(Boolean).map(clean).join('\n\n'), mode: 'index' };
 }
 

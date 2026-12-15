@@ -63,8 +63,8 @@ test('full content under the threshold, one-line index above it', () => {
   const small = buildStablePrefix({ global: [mem('a', { body: 'Isi panjang.' })] });
   expect(small.mode).toBe('full');
   expect(small.text).toContain('Isi panjang.');
-  const big = Array.from({ length: 10 }, (_, i) => mem(`m${i}`, { body: 'x'.repeat(800) }));
-  const index = buildStablePrefix({ global: big, project: [mem('p', { body: 'y'.repeat(500) })], projectId: 'p1', threshold: 1500 });
+  const big = Array.from({ length: 10 }, (_, i) => mem(`m${i}`, { type: 'reference', body: 'x'.repeat(800) }));
+  const index = buildStablePrefix({ global: big, project: [mem('p', { type: 'project', body: 'y'.repeat(500) })], projectId: 'p1', threshold: 1500 });
   expect(index.mode).toBe('index');
   expect(index.text).not.toContain('xxxx');
   expect(index.text).toContain('- m0: Fakta m0');
@@ -104,4 +104,59 @@ test('diffStablePrefix returns only added, changed, and removed entries', () => 
   const rmDelta = diffStablePrefix(prev, removed);
   expect(rmDelta).not.toContain('- a:');
   expect(rmDelta).toContain('- Abaikan: b');
+});
+
+// Stage E: index mode keeps user rules in full, indexes project detail, and stays isolated per project.
+const STAGE_E_BIG = 'y'.repeat(1200);
+
+test('stage E: the full/index boundary sits exactly at 1500 estimated tokens', () => {
+  const size = length => estimateTokens(serializeScope([mem('a', { body: 'x'.repeat(length) })], 'Memori global:'));
+  let fit = 0;
+  for (let length = 1; length <= 8000 && size(length) <= 1500; length += 1) fit = length;
+  expect(size(fit)).toBe(1500);
+  expect(size(fit + 1)).toBe(1501);
+  expect(buildStablePrefix({ global: [mem('a', { body: 'x'.repeat(fit) })] }).mode).toBe('full');
+  expect(buildStablePrefix({ global: [mem('a', { body: 'x'.repeat(fit + 1) })] }).mode).toBe('index');
+});
+
+test('stage E: index mode keeps user and feedback rules in full and indexes only reference detail', () => {
+  const global = [
+    mem('aturan-bahasa', { type: 'user', description: 'Bahasa Indonesia', body: 'ATURAN_PENGGUNA_TETAP' }),
+    mem('aturan-tes', { type: 'feedback', description: 'Jalankan tes', body: 'ATURAN_UMPAN_BALIK_TETAP' }),
+    ...Array.from({ length: 6 }, (_, i) => mem(`ref-${i}`, { type: 'reference', description: `Referensi ${i}`, body: `DETAIL_REF_${i} ${STAGE_E_BIG}` })),
+  ];
+  const prefix = buildStablePrefix({ global, project: [], projectId: 'p1' });
+  expect(prefix.mode).toBe('index');
+  expect(prefix.text).toContain('ATURAN_PENGGUNA_TETAP');
+  expect(prefix.text).toContain('ATURAN_UMPAN_BALIK_TETAP');
+  expect(prefix.text).toContain('- ref-0: Referensi 0');
+  expect(prefix.text).not.toContain('DETAIL_REF_0');
+});
+
+test('stage E: two projects with different facts never leak into each other, and global rules reach both', () => {
+  const global = [mem('bersama', { type: 'user', description: 'Aturan bersama', body: 'GLOBAL_BERSAMA' })];
+  const projectA = Array.from({ length: 6 }, (_, i) => mem(`a-${i}`, { type: 'project', description: `Fakta A ${i}`, body: `FAKTA_A_${i} ${STAGE_E_BIG}` }));
+  const projectB = [mem('b-0', { type: 'project', description: 'Fakta B', body: 'FAKTA_B_SAJA' })];
+  const a = buildStablePrefix({ global, project: projectA, projectId: 'A' });
+  const b = buildStablePrefix({ global, project: projectB, projectId: 'B' });
+  expect(a.mode).toBe('index');
+  expect(b.mode).toBe('full');
+  expect(a.text).toContain('projects/A/');
+  expect(a.text).toContain('GLOBAL_BERSAMA');
+  expect(a.text).not.toContain('FAKTA_B_SAJA');
+  expect(b.text).toContain('FAKTA_B_SAJA');
+  expect(b.text).toContain('GLOBAL_BERSAMA');
+  expect(b.text).not.toContain('FAKTA_A_');
+});
+
+test('stage E: pending memories stay out of both modes and index bytes do not depend on input order', () => {
+  const pending = mem('calon', { type: 'user', status: 'pending', body: 'RAHASIA_CALON' });
+  const memories = [
+    pending,
+    ...Array.from({ length: 6 }, (_, i) => mem(`r-${i}`, { type: 'reference', description: `Ref ${i}`, body: STAGE_E_BIG })),
+  ];
+  const first = buildStablePrefix({ global: memories, projectId: 'p1' });
+  expect(first.mode).toBe('index');
+  expect(first.text).not.toContain('RAHASIA_CALON');
+  expect(buildStablePrefix({ global: shuffle(memories, 7), projectId: 'p1' }).text).toBe(first.text);
 });
