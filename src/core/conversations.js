@@ -1,5 +1,5 @@
 import { searchTerms } from './store/search.js';
-import { recordAgentStep } from './agent-steps.js';
+import { finalizeAgentSteps, recordAgentStep } from './agent-steps.js';
 
 /** @typedef {import('../platform/contract.js').Platform} Platform */
 /** @typedef {Awaited<ReturnType<typeof import('./store/repo.js').openStore>>} Store */
@@ -57,6 +57,7 @@ export function createConversationService(platform, store) {
       if (state.finalWrite) return state.finalWrite;
       output.status = event.status === 'stopped' ? 'stopped'
         : event.status === 'success' && !state.failed ? 'done' : 'error';
+      finalizeAgentSteps(output.steps, output.status);
       clearTimeout(state.timer);
       state.timer = null;
       state.finalWrite = (async () => {

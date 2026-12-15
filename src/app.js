@@ -345,6 +345,7 @@ function mountChatShell() {
     }
 
     topbarTitle.textContent = conv.title;
+    topbarTitle.title = conv.title;
     sidebar.render(state);
     permBanner.render(state.platformMode, state.accessState);
     platformStatus.hidden = !platformError && state.platformMode !== 'loading';

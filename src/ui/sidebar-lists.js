@@ -224,6 +224,7 @@ function createProjectGroup(handlers, collapsedSet, onToggleCollapse, drag) {
   function setBusy(nextBusy) {
     busy = nextBusy;
     row.classList.toggle('is-busy', busy);
+    addChatBtn.disabled = busy;
     menu.disabled = busy;
     if (busy) menu.replaceChildren(createSpinner({ size: 13 }));
     else menu.replaceChildren(createIcon('more-horizontal', { size: 15 }));
@@ -288,7 +289,7 @@ function createProjectGroup(handlers, collapsedSet, onToggleCollapse, drag) {
 
   addChatBtn.addEventListener('click', (event) => {
     event.stopPropagation();
-    if (!item) return;
+    if (!item || busy) return;
     expandProject();
     handlers.onNewChatInProject?.(item.id);
   });

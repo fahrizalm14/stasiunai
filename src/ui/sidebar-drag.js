@@ -56,7 +56,7 @@ export function createSidebarDrag(move) {
         clearTarget();
         if (!canDrop(project, event.dataTransfer)) return;
         event.preventDefault();
-        expand();
+        if (!source.pinned) expand();
         void move(source.id, project.id);
         source = null;
       });

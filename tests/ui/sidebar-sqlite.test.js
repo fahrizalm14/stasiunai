@@ -63,7 +63,7 @@ test('project and history actions use SQLite, with the final reply available to 
 
   const draft = await persistence.createNewChat();
   await persistence.moveConversation(draft.id, destinationId);
-  expect(draft).toMatchObject({ projectId: destinationId, persisted: false });
+  expect(draft).toMatchObject({ projectId: destinationId, persisted: false, cwd: dir });
   const fullTitle = 'Ini adalah judul percakapan panjang yang tetap tersimpan utuh setelah dikirim.';
   const draftSettled = Promise.withResolvers();
   const draftTurns = createChatTurns({

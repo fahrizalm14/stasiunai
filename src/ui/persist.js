@@ -257,13 +257,24 @@ export function createPersistence({
     return mutateConversation(id, async conv => {
       if (conv.projectId === projectId) return;
       if (!state.projects.some(project => project.id === projectId)) throw new Error('Missing project');
-      if (!conv.persisted) return;
+      if (!conv.persisted) {
+        const defaults = !conv.messages.length && !conv.running && projects
+          ? conversationDefaults(await resolveDefaults(projectId))
+          : null;
+        return { defaults };
+      }
       const row = await chats.move(conv.id, projectId);
       if (!row) throw new Error('Missing conversation');
-      return row;
-    }, (conv, row) => {
+      return { row };
+    }, (conv, result) => {
+      if (!result) return;
       conv.projectId = projectId;
-      if (row) conv.updatedAt = Math.max(conv.updatedAt, row.updatedAt);
+      if (result.defaults && !conv.messages.length && !conv.running) {
+        Object.assign(conv, result.defaults);
+        onAlignModel(conv);
+        void ensureModelsLoaded(conv.activeAgent);
+      }
+      if (result.row) conv.updatedAt = Math.max(conv.updatedAt, result.row.updatedAt);
     });
   }
 

@@ -1,14 +1,19 @@
-import { recordAgentStep } from '../core/agent-steps.js';
+import { finalizeAgentSteps, recordAgentStep } from '../core/agent-steps.js';
 import { startAgentTurn } from './agents.js';
 import { nextId, canSend, canSendTurn, selectedModel } from './state.js';
 
+const MAX_AUTO_TITLE_LENGTH = 240;
+
 /**
  * Derive a single-line title from the first user message.
+ * Kept long enough for CSS ellipsis across wide sidebars while capping pathological prompts.
  * @param {string} text
  * @returns {string}
  */
 function titleFromPrompt(text) {
-  return text.replace(/\s+/g, ' ').trim() || 'Percakapan baru';
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) return 'Percakapan baru';
+  return Array.from(clean).slice(0, MAX_AUTO_TITLE_LENGTH).join('');
 }
 
 const genericError = () => ({ message: 'Agen gagal menyelesaikan permintaan.' });
@@ -212,6 +217,7 @@ export function createChatTurns({
       if (controllers.get(conv) === controller) {
         controllers.delete(conv);
         conv.running = false;
+        finalizeAgentSteps(message.steps, message.status);
         message.durationMs = Math.max(0, Date.now() - startedAt);
         conv.updatedAt = Date.now();
         if (conv.archived && conv !== store.getActiveConversation()) {

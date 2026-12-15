@@ -241,3 +241,23 @@ test('demo emits the same terminal statuses as CLI adapters', async () => {
   expect(await done('/error')).toEqual({ type: 'done', status: 'error' });
   expect(await done('hi', AbortSignal.abort())).toEqual({ type: 'done', status: 'stopped' });
 });
+
+test('running steps finalize when a turn ends and pathological auto-titles are capped', async () => {
+  const { turns, conv, idle } = setup(() => [
+    { type: 'step', kind: 'command', title: 'bun test', state: 'running' },
+    { type: 'done', status: 'stopped' },
+  ]);
+  const hugePrompt = 'a'.repeat(500);
+  expect(turns.send(hugePrompt)).toBe(true);
+  await idle();
+  expect(conv.title.length).toBe(240);
+  expect(conv.messages.at(-1).steps[0].state).toBe('error');
+
+  const ok = setup(() => [
+    { type: 'step', kind: 'tool', title: 'Read', state: 'running' },
+    { type: 'done', status: 'success' },
+  ]);
+  expect(ok.turns.send('ok')).toBe(true);
+  await ok.idle();
+  expect(ok.conv.messages.at(-1).steps[0].state).toBe('done');
+});

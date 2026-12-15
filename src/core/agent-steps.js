@@ -22,3 +22,21 @@ export function recordAgentStep(steps, event, textOffset, createId) {
     steps[index] = { ...previous, detail: detail || previous.detail, state };
   }
 }
+
+/**
+ * Resolve any still-running steps when a turn ends so the UI and store stay consistent.
+ * @param {RecordedStep[]} steps
+ * @param {'done' | 'error' | 'stopped' | string} turnStatus
+ * @returns {boolean} True if any step changed.
+ */
+export function finalizeAgentSteps(steps, turnStatus) {
+  const terminalState = turnStatus === 'done' ? 'done' : 'error';
+  let changed = false;
+  for (let i = 0; i < steps.length; i += 1) {
+    if (steps[i]?.state === 'running') {
+      steps[i] = { ...steps[i], state: terminalState };
+      changed = true;
+    }
+  }
+  return changed;
+}
