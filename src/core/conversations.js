@@ -1,12 +1,12 @@
 import { searchTerms } from './store/search.js';
+import { recordAgentStep } from './agent-steps.js';
 
 /** @typedef {import('../platform/contract.js').Platform} Platform */
 /** @typedef {Awaited<ReturnType<typeof import('./store/repo.js').openStore>>} Store */
 /** @typedef {import('./store/turns.js').TurnInput & {permission?: string, cwd: string}} TurnInput */
 /** @typedef {import('./agents/common.js').AgentEvent} AgentEvent */
 /** @typedef {TurnInput & Awaited<ReturnType<Store['insertTurn']>>} Turn */
-/** @typedef {Extract<AgentEvent, {type: 'step'}>} StepEvent */
-/** @typedef {{text: string, steps: Array<Omit<StepEvent, 'type'> & {id: string}>,
+/** @typedef {{text: string, steps: import('./agent-steps.js').RecordedStep[],
  *   usage: {inputTokens: number, outputTokens: number} | null,
  *   status: 'streaming' | 'done' | 'error' | 'stopped'}} Output */
 /** @typedef {{output: Output, sessionId: string | null, dirty: boolean, failed: boolean,
@@ -79,16 +79,9 @@ export function createConversationService(platform, store) {
       case 'text':
         output.text += event.delta;
         break;
-      case 'step': {
-        const { kind, title, detail, state: status } = event;
-        const index = output.steps.findLastIndex(step =>
-          step.state === 'running' && step.kind === kind && step.title === title);
-        if (index < 0) output.steps.push({ id: crypto.randomUUID(), kind, title, detail, state: status });
-        else output.steps[index] = {
-          ...output.steps[index], detail: detail || output.steps[index].detail, state: status,
-        };
+      case 'step':
+        recordAgentStep(output.steps, event, output.text.length, () => crypto.randomUUID());
         break;
-      }
       case 'usage':
         output.usage = { inputTokens: event.inputTokens, outputTokens: event.outputTokens };
         break;
@@ -111,6 +104,8 @@ export function createConversationService(platform, store) {
     create(input = {}) { return store.createConversation(input); },
     /** @param {string} id @param {string} title */
     rename(id, title) { return store.updateConversation(id, { title }); },
+    /** @param {string} id @param {string} projectId */
+    move(id, projectId) { return store.updateConversation(id, { projectId }); },
     /** @param {string} id @param {boolean} [pinned] */
     pin(id, pinned = true) { return store.updateConversation(id, { pinned }); },
     /** @param {string} id @param {boolean} [archived] */

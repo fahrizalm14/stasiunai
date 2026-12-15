@@ -252,6 +252,21 @@ export function createPersistence({
     });
   }
 
+  /** @param {string} id @param {string} projectId */
+  function moveConversation(id, projectId) {
+    return mutateConversation(id, async conv => {
+      if (conv.projectId === projectId) return;
+      if (!state.projects.some(project => project.id === projectId)) throw new Error('Missing project');
+      if (!conv.persisted) return;
+      const row = await chats.move(conv.id, projectId);
+      if (!row) throw new Error('Missing conversation');
+      return row;
+    }, (conv, row) => {
+      conv.projectId = projectId;
+      if (row) conv.updatedAt = Math.max(conv.updatedAt, row.updatedAt);
+    });
+  }
+
   function archiveConversation(id) {
     return mutateConversation(id, conv => conv.persisted && chats.archive(conv.id, true), conv => {
       conv.archived = true;
@@ -334,7 +349,7 @@ export function createPersistence({
 
   return {
     init, refreshConversations, searchConversations, openConversation, createNewChat,
-    applyProjectToActive, renameConversation, togglePinConversation, archiveConversation,
+    applyProjectToActive, renameConversation, moveConversation, togglePinConversation, archiveConversation,
     createProject, updateProject, archiveProject, saveGlobalDefaults,
     getChatsService: () => state.storageReady ? chats : null,
   };

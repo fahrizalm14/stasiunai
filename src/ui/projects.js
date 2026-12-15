@@ -195,6 +195,9 @@ export function createProjectDialog(mountPoint, handlers) {
   let editingProject = null;
 
   let inheritedAgent = 'claude';
+  const noModels = [];
+  /** @type {{id: string, label?: string}[] | undefined} */
+  let renderedModels;
 
   function syncAgentDependentControls() {
     const agent = agentSelect.value || inheritedAgent;
@@ -204,7 +207,9 @@ export function createProjectDialog(mountPoint, handlers) {
     remoteRow.classList.toggle('is-disabled', !isAgy);
 
     const byAgent = handlers.getModelsByAgent?.() || {};
-    const list = agent ? (byAgent[agent] || []) : Object.values(byAgent).flat();
+    const list = agent ? (byAgent[agent] || noModels) : Object.values(byAgent).flat();
+    if (list === renderedModels) return;
+    renderedModels = list;
     const seen = new Set();
     const frag = document.createDocumentFragment();
     for (const model of list) {

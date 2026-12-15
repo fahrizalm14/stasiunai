@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test';
 import { createComposer } from '../../src/ui/composer.js';
+import { createMessageNode } from '../../src/ui/message-node.js';
 import { createMessagesView } from '../../src/ui/messages.js';
 import { createStore } from '../../src/ui/state.js';
+import { mapStoredMessage } from '../../src/ui/stored-chat.js';
 import { createNodePlatform } from '../../src/platform/node.js';
 import { createFakePlatform } from '../../src/platform/fake.js';
 import { startBridge } from '../../dev/bridge.js';
@@ -185,7 +187,8 @@ test('bridge Codex keeps both replies, sends composer choices and resumes with a
       const permPill = root.querySelector('.pill-permission');
       const textarea = root.querySelector('.composer-textarea');
       const send = root.querySelector('.btn-send');
-      const text = row => row.querySelector('.markdown-host').shadowRoot.querySelector('.plain-fallback')?.textContent;
+      const text = row => row.querySelectorAll('.markdown-host').map(host =>
+        host.shadowRoot.querySelector('.plain-fallback')?.textContent).join('');
       await waitFor(() => modelPill.textContent, 'SonnetSedang');
 
       // Update working folder via folder picker modal
@@ -193,6 +196,7 @@ test('bridge Codex keeps both replies, sends composer choices and resumes with a
       const folderDialog = root.querySelector('.folder-picker-dialog');
       await waitFor(() => folderDialog.open, true);
       const manualInput = folderDialog.querySelector('.folder-manual-input');
+      await waitFor(() => manualInput.disabled, false);
       manualInput.value = '~/Developer/stasiunai';
       folderDialog.querySelector('.btn-primary').dispatchEvent(new Event('click'));
       await waitFor(() => folderPill.textContent, 'stasiunai');
@@ -226,7 +230,15 @@ test('bridge Codex keeps both replies, sends composer choices and resumes with a
       expect(calls[0]).toContain('read-only');
       const first = root.querySelector('.msg-row-assistant');
       expect(first.querySelector('.msg-agent-label').textContent).toBe('Codex · gpt-6.2-sol · low');
-      expect(first.querySelector('.steps-summary').textContent).toBe('1 langkah');
+      const timeline = first.querySelector('.message-timeline');
+      expect(timeline.children.map(node => node.className))
+        .toEqual(['markdown-host', 'step-group', 'markdown-host']);
+      const group = timeline.querySelector('.step-group');
+      expect(group.querySelector('.step-item')).toBeNull();
+      group.open = true;
+      group.dispatchEvent(new Event('toggle'));
+      const step = group.querySelector('.step-item');
+      expect(step.querySelector('.step-title').textContent).toContain('ls docs');
       expect(first.querySelector('.msg-usage').hidden).toBe(false);
       expect(text(first)).toBe(`${comment}\n${answer}`);
 
@@ -252,6 +264,91 @@ test('bridge Codex keeps both replies, sends composer choices and resumes with a
     server.stop();
   }
 });
+
+test('step groups are lazy, retain their position and focus, and allow one open detail', () => {
+  const copied = [];
+  return withDOM(async root => {
+    const message = mapStoredMessage({
+      id: 'assistant', role: 'assistant', text: 'Awal. Akhir.',
+      steps: [
+        { id: 'read', kind: 'file', title: 'Baca file', detail: 'README.md', textOffset: 6 },
+        { id: 'list', kind: 'command', title: 'Daftar file', detail: 'index.html', state: 'running', textOffset: 6 },
+      ],
+    });
+    const record = createMessageNode(message, {});
+    root.append(record.el);
+    const timeline = record.el.querySelector('.message-timeline');
+    expect(timeline.children.map(el => el.className)).toEqual(['markdown-host', 'step-group', 'markdown-host']);
+    const group = timeline.querySelector('.step-group');
+    expect(group.querySelector('.step-group-label').textContent).toBe('2 langkah · 1 berjalan');
+    expect(group.querySelector('.step-item')).toBeNull();
+    group.open = true;
+    group.dispatchEvent(new Event('toggle'));
+
+    const [step, second] = group.querySelectorAll('.step-item');
+    expect(step.querySelector('.step-detail')).toBeNull();
+    step.open = true;
+    step.dispatchEvent(new Event('toggle'));
+    expect(step.querySelector('.step-detail').textContent).toBe('README.md');
+
+    const summary = step.querySelector('summary');
+    summary.focus();
+    const list = group.querySelector('.step-group-list');
+    list.scrollTop = 20;
+    record.update({
+      ...message, text: 'Awal. Akhir. Lanjutan.',
+      steps: [...message.steps,
+        { id: 'edit', kind: 'file', title: 'Edit file', detail: 'Edit', textOffset: 6 },
+        { id: 'test', kind: 'command', title: 'Tes', detail: 'bun test', textOffset: 13 },
+      ],
+    });
+    expect(timeline.children.map(el => el.className))
+      .toEqual(['markdown-host', 'step-group', 'markdown-host', 'step-group', 'markdown-host']);
+    expect(timeline.querySelector('.step-group')).toBe(group);
+    expect(group.querySelector('.step-item')).toBe(step);
+    expect(group.querySelector('.step-group-label').textContent).toBe('3 langkah · 1 berjalan');
+    expect(list.scrollTop).toBe(20);
+    expect(document.activeElement).toBe(summary);
+    expect(step.open).toBe(true);
+
+    second.open = true;
+    second.dispatchEvent(new Event('toggle'));
+    expect(step.open).toBe(false);
+    step.dispatchEvent(new Event('toggle'));
+    expect(step.querySelector('.step-detail')).toBeNull();
+    expect(second.querySelector('.step-detail').textContent).toBe('index.html');
+
+    const copy = record.el.querySelector('.msg-copy');
+    expect(copy.getAttribute('aria-label')).toBe('Salin pesan');
+    expect(copy.textContent).toBe('');
+    copy.dispatchEvent(new Event('click'));
+    await waitFor(() => record.el.querySelector('.msg-copy-feedback').textContent, 'Pesan tersalin');
+    expect(copy.dataset.result).toBe('success');
+    expect(copied).toEqual(['Awal. Akhir. Lanjutan.']);
+  }, { navigator: { clipboard: { writeText: async text => copied.push(text) } } });
+});
+
+test('the assistant header distinguishes working, completed, stopped, and failed turns', () => withDOM(root => {
+  const message = { id: 'reply', role: 'assistant', status: 'streaming', text: '' };
+  const record = createMessageNode(message, {});
+  root.append(record.el);
+  const badge = root.querySelector('.msg-status-badge');
+  const timer = root.querySelector('.msg-work-time');
+  try {
+    expect(badge.textContent).toBe('Sedang bekerja');
+    expect(timer.hidden).toBe(false);
+    record.update({ ...message, text: 'Balasan mulai tampil' });
+    expect(badge.textContent).toBe('Sedang bekerja');
+
+    for (const [status, label] of [['done', 'Selesai'], ['stopped', 'Dihentikan'], ['error', 'Gagal']]) {
+      record.update({ ...message, status, durationMs: 3000 });
+      expect(badge.textContent).toBe(label);
+      expect(timer.textContent).toBe('3 dtk');
+    }
+  } finally {
+    record.cleanup();
+  }
+}));
 
 test('Markdown consumes fences with extra info and keeps the surrounding paragraphs', async () => {
   const cwd = new URL('../../', import.meta.url).pathname;

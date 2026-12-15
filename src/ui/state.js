@@ -32,6 +32,7 @@
  * @property {string} title
  * @property {string} detail
  * @property {string} state
+ * @property {number} [textOffset] Character offset in the assistant text when the step started.
  *
  * @typedef {Object} ChatMessage
  * @property {string} id
@@ -182,14 +183,16 @@ export function createStore() {
     modelErrors: { claude: false, codex: false, agy: false },
   };
 
-  /** @type {Set<() => void>} */
+  /** @typedef {{ conversation: Conversation, message: ChatMessage, stepsChanged: boolean }} TurnUpdate */
+  /** @type {Set<(update?: TurnUpdate) => void>} */
   const listeners = new Set();
 
-  function notify() {
-    for (const fn of listeners) fn();
+  /** @param {TurnUpdate} [update] */
+  function notify(update) {
+    for (const fn of listeners) fn(update);
   }
 
-  /** @param {() => void} fn */
+  /** @param {(update?: TurnUpdate) => void} fn */
   function subscribe(fn) {
     listeners.add(fn);
     return () => listeners.delete(fn);

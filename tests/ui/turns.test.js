@@ -5,13 +5,13 @@ import { loadAgentModels } from '../../src/ui/agents.js';
 import { runDemoAgent } from '../../src/ui/demo.js';
 import { createFakePlatform } from '../../src/platform/fake.js';
 
-function setup(startTurn) {
+function setup(startTurn, scheduleFrame = queueMicrotask) {
   const store = createStore();
   store.state.platformMode = 'bridge';
   store.state.modelsByAgent.claude = [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }];
   const platform = { kind: 'bridge' };
   const turns = createChatTurns({
-    store, startTurn, getPlatform: () => platform, scheduleFrame: queueMicrotask,
+    store, startTurn, getPlatform: () => platform, scheduleFrame,
   });
   const conv = store.getActiveConversation();
   conv.activeModel = 'sonnet';
@@ -27,6 +27,47 @@ function setup(startTurn) {
   }
   return { turns, store, conv, idle };
 }
+
+test('streaming batches message updates and flags changed steps for the panel', async () => {
+  const frames = [];
+  const textReady = Promise.withResolvers();
+  const stepsReady = Promise.withResolvers();
+  const nextBatch = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const { turns, store, conv, idle } = setup(async function* () {
+    yield { type: 'session', sessionId: 'stream-session' };
+    yield { type: 'text', delta: 'one' };
+    yield { type: 'text', delta: ' two' };
+    textReady.resolve();
+    await nextBatch.promise;
+    yield { type: 'step', kind: 'plan', title: 'Plan' };
+    yield { type: 'text', delta: ' three' };
+    stepsReady.resolve();
+    await finish.promise;
+    yield { type: 'done', status: 'success' };
+  }, frame => frames.push(frame));
+  const updates = [];
+  const unsubscribe = store.subscribe(update => updates.push(update));
+  expect(turns.send('stream')).toBe(true);
+  await textReady.promise;
+  expect(updates).toEqual([undefined]);
+  expect(frames).toHaveLength(1);
+  frames.shift()();
+  expect(updates[1]).toEqual({ conversation: conv, message: conv.messages.at(-1), stepsChanged: false });
+  expect(updates[1].message.text).toBe('one two');
+
+  nextBatch.resolve();
+  await stepsReady.promise;
+  expect(frames).toHaveLength(1);
+  frames.shift()();
+  expect(updates[2].stepsChanged).toBe(true);
+  expect(updates[2].message.text).toBe('one two three');
+
+  finish.resolve();
+  await idle();
+  expect(updates.at(-1)).toBeUndefined();
+  unsubscribe();
+});
 
 test('a second send during pending startup cannot replace the running controller', async () => {
   const startup = Promise.withResolvers();

@@ -5,6 +5,7 @@ import { createIcon } from './icons.js';
 import { createSpinner } from './spinner.js';
 import { getVisibleConversations } from './stored-chat.js';
 import { formatRelativeTime } from './time.js';
+import { createSidebarDrag } from './sidebar-drag.js';
 
 export const COLLAPSED_PROJECTS_KEY = 'stasiunai:project-collapsed';
 
@@ -44,7 +45,7 @@ function button(className, text = '') {
   return el;
 }
 
-function createConversationRow(handlers) {
+function createConversationRow(handlers, drag) {
   const li = document.createElement('li');
   const row = document.createElement('div');
   row.className = 'sidebar-item-row conv-row';
@@ -73,6 +74,7 @@ function createConversationRow(handlers) {
 
   let item;
   let busy = false;
+  drag.bindSource(select, () => busy ? null : item);
 
   function setBusy(nextBusy) {
     busy = nextBusy;
@@ -102,7 +104,10 @@ function createConversationRow(handlers) {
     if (isActive) select.setAttribute('aria-current', 'page');
     else select.removeAttribute('aria-current');
 
-    if (title.textContent !== item.title) title.textContent = item.title;
+    if (title.textContent !== item.title) {
+      title.textContent = item.title;
+      title.title = item.title;
+    }
     menu.setAttribute('aria-label', `Menu percakapan ${item.title}`);
     running.hidden = !item.running;
 
@@ -175,7 +180,7 @@ function createConversationRow(handlers) {
   return { li, update };
 }
 
-function createProjectGroup(handlers, collapsedSet, onToggleCollapse) {
+function createProjectGroup(handlers, collapsedSet, onToggleCollapse, drag) {
   const li = document.createElement('li');
   li.className = 'project-group-item';
 
@@ -197,7 +202,7 @@ function createProjectGroup(handlers, collapsedSet, onToggleCollapse) {
   addChatBtn.title = 'Chat baru di proyek ini';
   addChatBtn.appendChild(createIcon('plus', { size: 14 }));
 
-  const menu = button('item-action-btn item-menu-btn project-menu-btn');
+  const menu = button('item-action-btn project-menu-btn');
   menu.setAttribute('aria-haspopup', 'menu');
   menu.setAttribute('aria-expanded', 'false');
   menu.appendChild(createIcon('more-horizontal', { size: 15 }));
@@ -214,6 +219,7 @@ function createProjectGroup(handlers, collapsedSet, onToggleCollapse) {
   let item;
   let lastCollapsed = null;
   let busy = false;
+  drag.bindTarget(row, () => busy ? null : item, expandProject);
 
   function setBusy(nextBusy) {
     busy = nextBusy;
@@ -274,13 +280,16 @@ function createProjectGroup(handlers, collapsedSet, onToggleCollapse) {
 
   select.addEventListener('click', toggleCollapse);
 
+  function expandProject() {
+    if (!collapsedSet.delete(item.id)) return;
+    saveCollapsedProjects(collapsedSet);
+    onToggleCollapse();
+  }
+
   addChatBtn.addEventListener('click', (event) => {
     event.stopPropagation();
     if (!item) return;
-    if (collapsedSet.has(item.id)) {
-      collapsedSet.delete(item.id);
-      saveCollapsedProjects(collapsedSet);
-    }
+    expandProject();
     handlers.onNewChatInProject?.(item.id);
   });
 
@@ -317,6 +326,7 @@ export function createSidebarLists({ projectListEl, pinnedSection, pinnedListEl,
   const projectRows = new Map();
   const conversationRows = new WeakMap();
   const collapsedProjects = readCollapsedProjects();
+  const drag = createSidebarDrag(handlers.onMoveConversation);
 
   const noProjects = emptyItem('Belum ada proyek.');
   const noConversations = emptyItem('Belum ada percakapan.');
@@ -344,7 +354,7 @@ export function createSidebarLists({ projectListEl, pinnedSection, pinnedListEl,
     const byProject = new Map();
 
     for (const conv of getVisibleConversations(state)) {
-      if (!conversationRows.has(conv)) conversationRows.set(conv, createConversationRow(handlers));
+      if (!conversationRows.has(conv)) conversationRows.set(conv, createConversationRow(handlers, drag));
       const row = conversationRows.get(conv);
       row.update(conv, conv.id === state.activeConversationId);
 
@@ -363,7 +373,7 @@ export function createSidebarLists({ projectListEl, pinnedSection, pinnedListEl,
       if (!projectRows.has(project.id)) {
         projectRows.set(project.id, createProjectGroup(handlers, collapsedProjects, () => {
           if (lastState) render(lastState);
-        }));
+        }, drag));
       }
       const group = projectRows.get(project.id);
       const children = byProject.get(project.id) || [];

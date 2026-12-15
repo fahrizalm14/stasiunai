@@ -11,6 +11,48 @@ function key(key, target = document) {
   return target.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key }));
 }
 
+test('project actions stay distinct and only an internal chat drag can move a conversation', () => withDOM(root => {
+  const store = createStore();
+  const conv = store.getActiveConversation();
+  store.state.projects = [{ id: 'pa', name: 'A' }, { id: 'pb', name: 'B' }];
+  const calls = [];
+  const sidebar = createSidebar(root, {
+    onNewChatInProject: id => calls.push(['new', id]),
+    onOpenMenu: () => calls.push(['menu']),
+    onMoveConversation: (id, projectId) => {
+      calls.push(['move', id, projectId]);
+      conv.projectId = projectId;
+      sidebar.render(store.state);
+    },
+  });
+  sidebar.render(store.state);
+  const [first, second] = root.querySelectorAll('.project-row');
+  first.querySelector('.project-new-chat-btn').dispatchEvent(new Event('click'));
+  first.querySelector('.project-menu-btn').dispatchEvent(new Event('click'));
+  expect(first.querySelector('.item-menu-btn')).toBeNull();
+  expect(calls).toEqual([['new', 'pa'], ['menu']]);
+
+  const select = root.querySelector('.conv-item');
+  const dataTransfer = { types: [], setData(type) { this.types.push(type); } };
+  const drag = (target, type) => target.dispatchEvent(
+    Object.assign(new Event(type, { cancelable: true }), { dataTransfer }),
+  );
+  expect(drag(second, 'drop')).toBe(true);
+  expect(select.draggable).toBe(true);
+  drag(select, 'dragstart');
+  expect(drag(first, 'dragover')).toBe(false);
+  expect(first.className).toContain('is-drop-target');
+  drag(first, 'dragleave');
+  expect(first.className).not.toContain('is-drop-target');
+  expect(drag(second, 'dragover')).toBe(false);
+  expect(drag(second, 'drop')).toBe(false);
+  expect(second.className).not.toContain('is-drop-target');
+  expect(root.querySelectorAll('.project-conv-list')[1].contains(select)).toBe(true);
+  drag(select, 'dragstart');
+  expect(drag(second, 'drop')).toBe(true);
+  expect(calls).toEqual([['new', 'pa'], ['menu'], ['move', conv.id, 'pb']]);
+}));
+
 test('sidebar menu and inline rename retain keyboard focus during a background render', () => withDOM(root => {
   const store = createStore();
   const conv = store.getActiveConversation();

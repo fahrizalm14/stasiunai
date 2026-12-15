@@ -78,6 +78,10 @@ const ICON_SHAPES = {
   message: [
     ['path', { d: 'M21 12a8 8 0 0 1-8 8H5l-2 2V12a9 9 0 1 1 18 0Z' }],
   ],
+  copy: [
+    ['rect', { x: '8', y: '8', width: '12', height: '12', rx: '2' }],
+    ['path', { d: 'M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2' }],
+  ],
   check: [
     ['path', { d: 'm5 12.5 4.5 4.5L19 7.5' }],
   ],

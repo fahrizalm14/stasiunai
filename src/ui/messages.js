@@ -37,7 +37,8 @@ export function createMessagesView(container, handlers) {
   });
 
   function scrollToBottom(force = false) {
-    if (force || userNearBottom) {
+    const readingSteps = document.activeElement?.closest?.('.step-group[open]');
+    if (force || (userNearBottom && !(readingSteps && container.contains(readingSteps)))) {
       container.scrollTop = container.scrollHeight;
     }
   }
@@ -167,5 +168,13 @@ export function createMessagesView(container, handlers) {
     scrollToBottom(switchedConv);
   }
 
-  return { render, scrollToBottom };
+  /** @param {import('./state.js').ChatMessage} message */
+  function updateMessage(message) {
+    const record = renderedNodes.get(message.id);
+    if (!record) return;
+    record.update(message);
+    scrollToBottom();
+  }
+
+  return { render, updateMessage, scrollToBottom };
 }

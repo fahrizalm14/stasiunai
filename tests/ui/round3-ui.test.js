@@ -99,6 +99,10 @@ test('folder picker lists only directories, hides dotfiles by default, navigates
   // Only non-hidden directories appear initially
   let entries = root.querySelectorAll('.folder-entry');
   expect(entries.map((e) => e.dataset.name)).toEqual(['Developer', 'Documents']);
+  const dialog = root.querySelector('.folder-picker-dialog');
+  dispatchKey('ArrowDown', dialog);
+  dispatchKey('ArrowDown', dialog);
+  expect(entries.map(entry => entry.getAttribute('aria-selected'))).toEqual(['false', 'true']);
 
   // Toggle "Tampilkan tersembunyi" reveals .hidden-dir
   const hiddenCheck = root.querySelector('.folder-hidden-check');
@@ -120,6 +124,33 @@ test('folder picker lists only directories, hides dotfiles by default, navigates
   expect(picked).toEqual(['/Users/demo/Developer']);
   expect(JSON.parse(localStorage.getItem(RECENT_FOLDERS_KEY))).toContain('/Users/demo/Developer');
 }, { localStorage: memoryStorage() }));
+
+test('folder picker opens during home lookup and ignores a lookup after dismissal', () => withDOM(async root => {
+  const homeLookups = [];
+  const listed = [];
+  const platform = {
+    fs: {
+      home: () => new Promise(resolve => homeLookups.push(resolve)),
+      list: async path => {
+        listed.push(path);
+        return [];
+      },
+    },
+  };
+  const picker = createFolderPicker(root, { getPlatform: () => platform });
+  const onSelect = () => {};
+  const first = picker.open({ onSelect });
+  expect(picker.isOpen()).toBe(true);
+  expect(root.querySelector('.folder-list-status').textContent).toBe('Memuat…');
+  picker.close();
+
+  const second = picker.open({ onSelect });
+  homeLookups[1]('/second');
+  await second;
+  homeLookups[0]('/first');
+  await first;
+  expect(listed).toEqual(['/second']);
+}));
 
 test('attachment sanitization strips traversal/special chars, enforces 512 KB limit, and writes under ~/.stasiunai/uploads', async () => {
   expect(sanitizeAttachmentName('../../etc/passwd')).toBe('passwd');

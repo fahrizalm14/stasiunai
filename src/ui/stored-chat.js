@@ -29,6 +29,7 @@ export function mapStoredMessage(row) {
     title: String(step?.title || 'Langkah'),
     detail: String(step?.detail || ''),
     state: String(step?.state === 'running' && ['stopped', 'error'].includes(status) ? 'error' : step?.state || 'done'),
+    textOffset: Number.isSafeInteger(step?.textOffset) ? step.textOffset : undefined,
   }));
 
   const usage = row.usage && typeof row.usage === 'object'

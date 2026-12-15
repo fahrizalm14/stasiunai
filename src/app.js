@@ -239,6 +239,7 @@ function mountChatShell() {
       void persistence.openConversation(id);
     },
     onRenameConversation: (id, title) => persistence.renameConversation(id, title),
+    onMoveConversation: (id, projectId) => persistence.moveConversation(id, projectId),
     onTogglePin: (id) => persistence.togglePinConversation(id),
     onArchiveConversation: (id) => persistence.archiveConversation(id),
     onNewProject() {
@@ -282,7 +283,7 @@ function mountChatShell() {
       if (!attachments?.length) return turns.send(text);
       const isDemoOrFake = store.state.platformMode === 'demo' || store.state.platformMode === 'fake';
       return buildPromptWithAttachments(activePlatform, text, attachments, isDemoOrFake)
-        .then((fullPrompt) => turns.send(fullPrompt));
+        .then((fullPrompt) => turns.send(fullPrompt, text));
     },
     onStop: turns.stop,
     onAgentChange(agent) {
@@ -330,12 +331,20 @@ function mountChatShell() {
     },
   });
 
-  const renderAll = () => {
+  store.subscribe(update => {
     const { state } = store;
     const conv = store.getActiveConversation();
-    topbarTitle.textContent = conv.title;
+    if (update && update.conversation !== conv) return;
     const sid = conv.sessions[conv.activeAgent];
-    topbarSession.textContent = sid ? `Sesi: ${sid.slice(0, 14)}` : '';
+    const sessionLabel = sid ? `Sesi: ${sid.slice(0, 14)}` : '';
+    if (topbarSession.textContent !== sessionLabel) topbarSession.textContent = sessionLabel;
+    if (update) {
+      messagesView.updateMessage(update.message);
+      if (update.stepsChanged) rightPanel?.setConversation(conv);
+      return;
+    }
+
+    topbarTitle.textContent = conv.title;
     sidebar.render(state);
     permBanner.render(state.platformMode, state.accessState);
     platformStatus.hidden = !platformError && state.platformMode !== 'loading';
@@ -346,10 +355,8 @@ function mountChatShell() {
     messagesView.render(conv, state.platformMode === 'demo' || state.platformMode === 'fake');
     composer.render(state, conv);
     rightPanel?.setConversation(conv);
-  };
-
-  store.subscribe(renderAll);
-  renderAll();
+  });
+  store.notify();
 
   // Keyboard shortcuts
   window.addEventListener('keydown', (event) => {
@@ -374,8 +381,6 @@ function mountChatShell() {
       event.returnValue = '';
     }
   });
-
-  return { renderAll };
 }
 
 async function activate(mode, platform) {

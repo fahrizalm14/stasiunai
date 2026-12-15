@@ -88,9 +88,10 @@ export function createFolderPicker(mountPoint, deps) {
   let showHidden = false;
   let loadSeq = 0;
   let selectedIndex = -1;
-  /** @type {import('../platform/contract.js').DirEntry[]} */
-  let entries = [];
+  /** @type {import('../platform/contract.js').DirEntry[] | null} */
+  let entries = null;
   let busy = false;
+  let initializing = false;
 
   function renderBreadcrumbs() {
     const frag = document.createDocumentFragment();
@@ -165,9 +166,8 @@ export function createFolderPicker(mountPoint, deps) {
   }
 
   function renderEntries() {
-    const visible = entries
-      .filter((e) => e.isDirectory && (showHidden || !e.name.startsWith('.')))
-      .sort((a, b) => a.name.localeCompare(b.name, 'id'));
+    if (!entries) return;
+    const visible = showHidden ? entries : entries.filter((e) => !e.name.startsWith('.'));
 
     if (!visible.length) {
       listEl.replaceChildren();
@@ -212,13 +212,15 @@ export function createFolderPicker(mountPoint, deps) {
     listEl.replaceChildren(frag);
   }
 
-  function syncSelection() {
-    const items = listEl.querySelectorAll('.folder-entry');
-    items.forEach((btn, idx) => {
-      const active = idx === selectedIndex;
-      btn.classList.toggle('is-selected', active);
-      btn.setAttribute('aria-selected', String(active));
-    });
+  function selectEntry(index) {
+    const previous = listEl.children[selectedIndex]?.children[0];
+    previous?.classList.remove('is-selected');
+    previous?.setAttribute('aria-selected', 'false');
+    selectedIndex = index;
+    const next = /** @type {HTMLButtonElement} */ (listEl.children[index].children[0]);
+    next.classList.add('is-selected');
+    next.setAttribute('aria-selected', 'true');
+    next.focus();
   }
 
   /** @param {string} targetPath */
@@ -227,10 +229,10 @@ export function createFolderPicker(mountPoint, deps) {
     const platform = deps.getPlatform?.();
     currentPath = normalizePath(targetPath, homeDir);
     selectedIndex = -1;
+    entries = null;
     renderBreadcrumbs();
 
     if (!platform?.fs?.list) {
-      entries = [];
       listEl.replaceChildren();
       showStatus('Penjelajah folder tidak tersedia di mode ini. Gunakan input path manual.', { error: true });
       return;
@@ -241,13 +243,14 @@ export function createFolderPicker(mountPoint, deps) {
 
     try {
       const result = await platform.fs.list(currentPath);
-      if (seq !== loadSeq) return;
-      entries = Array.isArray(result) ? result : [];
+      if (seq !== loadSeq || !dialog.open) return;
+      entries = Array.isArray(result)
+        ? result.filter((entry) => entry.isDirectory).sort((a, b) => a.name.localeCompare(b.name, 'id'))
+        : [];
       renderEntries();
       if (focusList) (listEl.querySelector('.folder-entry') || selectBtn).focus();
     } catch (err) {
-      if (seq !== loadSeq) return;
-      entries = [];
+      if (seq !== loadSeq || !dialog.open) return;
       listEl.replaceChildren();
       const msg = err instanceof Error && err.message ? err.message : 'Gagal membaca isi folder.';
       showStatus(msg, { error: true });
@@ -264,12 +267,13 @@ export function createFolderPicker(mountPoint, deps) {
 
   manualForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (initializing) return;
     const typed = manualInput.value.trim();
     if (typed) void navigate(typed);
   });
 
   selectBtn.addEventListener('click', async () => {
-    if (busy) return;
+    if (busy || initializing) return;
     const chosen = normalizePath(manualInput.value.trim() || currentPath, homeDir);
     busy = true;
     setButtonBusy(selectBtn, true, 'Memilih…');
@@ -297,18 +301,14 @@ export function createFolderPicker(mountPoint, deps) {
       return;
     }
     if (document.activeElement === manualInput) return;
-    const buttons = listEl.querySelectorAll('.folder-entry');
-    if (!buttons.length) return;
+    const count = listEl.children.length;
+    if (!count) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
-      selectedIndex = (selectedIndex + 1) % buttons.length;
-      syncSelection();
-      buttons[selectedIndex].focus();
+      selectEntry((selectedIndex + 1) % count);
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
-      selectedIndex = selectedIndex <= 0 ? buttons.length - 1 : selectedIndex - 1;
-      syncSelection();
-      buttons[selectedIndex].focus();
+      selectEntry(selectedIndex <= 0 ? count - 1 : selectedIndex - 1);
     }
   });
 
@@ -317,7 +317,7 @@ export function createFolderPicker(mountPoint, deps) {
   });
 
   dialog.addEventListener('close', () => {
-    loadSeq++;
+    if (dialog.open) return;
     const target = triggerEl;
     triggerEl = null;
     if (target?.isConnected) target.focus();
@@ -333,22 +333,36 @@ export function createFolderPicker(mountPoint, deps) {
     onSelectCb = opts.onSelect;
     showHidden = false;
     hiddenCheck.checked = false;
-    renderRecent();
+    initializing = true;
+    entries = null;
+    homeBtn.disabled = upBtn.disabled = hiddenCheck.disabled = manualInput.disabled = selectBtn.disabled = true;
+    recentSection.hidden = true;
+    breadcrumbs.replaceChildren();
+    listEl.replaceChildren();
+    manualInput.value = '';
+    showStatus('Memuat…', { loading: true });
+    const seq = ++loadSeq;
+    dialog.showModal();
+    closeBtn.focus();
 
     const platform = deps.getPlatform?.();
+    let resolvedHome = '/';
     try {
-      homeDir = platform?.fs?.home ? (await platform.fs.home()) || '/' : '/';
+      if (platform?.fs?.home) resolvedHome = (await platform.fs.home()) || '/';
     } catch {
-      homeDir = '/';
+      // Keep the root fallback when the platform cannot resolve home.
     }
-
-    dialog.showModal();
-    selectBtn.focus();
+    if (seq !== loadSeq || !dialog.open) return;
+    homeDir = resolvedHome;
+    initializing = false;
+    homeBtn.disabled = hiddenCheck.disabled = manualInput.disabled = selectBtn.disabled = false;
+    renderRecent();
     await navigate(opts.initialPath || homeDir);
   }
 
   function close(restoreFocus = true) {
     if (!dialog.open || busy) return;
+    loadSeq++;
     if (!restoreFocus) triggerEl = null;
     dialog.close();
   }

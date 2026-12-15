@@ -53,12 +53,35 @@ test('project and history actions use SQLite, with the final reply available to 
 
   await persistence.renameConversation(conv.id, 'New title');
   await persistence.togglePinConversation(conv.id);
+  await persistence.createProject({ name: 'Destination', path: dir });
+  const destinationId = store.state.projects.find(project => project.name === 'Destination').id;
+  await persistence.moveConversation(conv.id, destinationId);
+  expect(conv.projectId).toBe(destinationId);
+  opened = await chats.open(conv.id);
+  expect(opened.conversation.projectId).toBe(destinationId);
+  expect(opened.sessions).toEqual({ claude: 'saved-session' });
+
+  const draft = await persistence.createNewChat();
+  await persistence.moveConversation(draft.id, destinationId);
+  expect(draft).toMatchObject({ projectId: destinationId, persisted: false });
+  const fullTitle = 'Ini adalah judul percakapan panjang yang tetap tersimpan utuh setelah dikirim.';
+  const draftSettled = Promise.withResolvers();
+  const draftTurns = createChatTurns({
+    store, getPlatform: () => platform, getChats: persistence.getChatsService, scheduleFrame: queueMicrotask,
+    startTurn: () => [{ type: 'done', status: 'success' }],
+    onTurnSettled: draftSettled.resolve,
+  });
+  expect(draftTurns.send(`${fullTitle}\n\nLampiran: /example/file.txt`, fullTitle)).toBe(true);
+  await draftSettled.promise;
+  expect((await chats.open(draft.id)).conversation).toMatchObject({ projectId: destinationId, title: fullTitle });
+
   await persistence.archiveConversation(conv.id);
   opened = await chats.open(conv.id);
   expect(opened.conversation).toMatchObject({ title: 'New title', pinned: false, archived: true });
   expect(opened.messages).toHaveLength(2);
   expect(getVisibleConversations(store.state).some(c => c.id === conv.id)).toBe(false);
   await persistence.archiveProject(projectId);
+  await persistence.archiveProject(destinationId);
   expect(store.state.projects).toEqual([]);
-  expect((await chats.open(conv.id)).conversation.projectId).toBe(projectId);
+  expect((await chats.open(conv.id)).conversation.projectId).toBe(destinationId);
 }));

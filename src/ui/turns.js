@@ -1,36 +1,14 @@
+import { recordAgentStep } from '../core/agent-steps.js';
 import { startAgentTurn } from './agents.js';
 import { nextId, canSend, canSendTurn, selectedModel } from './state.js';
 
 /**
- * Derive a short conversation title from the first user message.
+ * Derive a single-line title from the first user message.
  * @param {string} text
  * @returns {string}
  */
-function summarizeTitle(text) {
-  const singleLine = text.replace(/\s+/g, ' ').trim();
-  if (!singleLine) return 'Percakapan baru';
-  return singleLine.length > 44 ? `${singleLine.slice(0, 44)}…` : singleLine;
-}
-
-/**
- * Upsert an agent step event into the assistant message's steps array.
- * @param {import('./state.js').AgentStep[]} steps
- * @param {any} event
- */
-function applyStepEvent(steps, event) {
-  const title = String(event.title || 'Langkah');
-  const detail = String(event.detail || '');
-  const kind = event.kind || 'tool';
-  const state = String(event.state || 'done');
-
-  // Update the latest running step with the same kind+title, otherwise append
-  for (let i = steps.length - 1; i >= 0; i -= 1) {
-    if (steps[i].state === 'running' && steps[i].title === title && steps[i].kind === kind) {
-      steps[i] = { ...steps[i], detail: detail || steps[i].detail, state };
-      return;
-    }
-  }
-  steps.push({ id: nextId('step'), kind, title, detail, state });
+function titleFromPrompt(text) {
+  return text.replace(/\s+/g, ' ').trim() || 'Percakapan baru';
 }
 
 const genericError = () => ({ message: 'Agen gagal menyelesaikan permintaan.' });
@@ -43,7 +21,7 @@ export function createChatTurns({
   /** @type {Map<import('./state.js').Conversation, AbortController>} */
   const controllers = new Map();
 
-  function send(prompt, retryContext) {
+  function send(prompt, retryContext, titleText = prompt) {
     const conv = store.getActiveConversation();
     const platform = getPlatform();
     if (!platform || !canSend(store.state) || !conv.loaded || conv.archived || controllers.has(conv) || !prompt.trim()) return false;
@@ -61,11 +39,11 @@ export function createChatTurns({
     const controller = new AbortController();
     controllers.set(conv, controller);
     conv.running = true;
-    void run(conv, platform, context, controller, Boolean(retryContext));
+    void run(conv, platform, context, controller, Boolean(retryContext), titleText);
     return true;
   }
 
-  async function run(conv, platform, context, controller, isRetry) {
+  async function run(conv, platform, context, controller, isRetry, titleText) {
     const { agent, prompt, model, effort, ...options } = context;
     if (conv.lastMessageAgent && conv.lastMessageAgent !== agent) {
       conv.messages.push({
@@ -76,7 +54,7 @@ export function createChatTurns({
     const chats = getChats();
     // The store records a user row for each attempt. Keep the visible history in sync.
     if (!isRetry || chats) {
-      if (!conv.messages.length && !conv.customTitle) conv.title = summarizeTitle(prompt);
+      if (!conv.messages.length && !conv.customTitle) conv.title = titleFromPrompt(titleText);
       conv.messages.push({ id: nextId('usr'), role: 'user', createdAt: Date.now(), text: prompt });
     }
     const startedAt = Date.now();
@@ -90,12 +68,15 @@ export function createChatTurns({
     conv.updatedAt = Date.now();
 
     let framePending = false;
+    let stepsChanged = false;
     function scheduleNotify() {
       if (framePending) return;
       framePending = true;
       scheduleFrame(() => {
         framePending = false;
-        store.notify();
+        const update = { conversation: conv, message, stepsChanged };
+        stepsChanged = false;
+        store.notify(update);
       });
     }
 
@@ -138,6 +119,7 @@ export function createChatTurns({
               conv.persisted = true;
               store.state.conversations = store.state.conversations.filter(item => item === conv || item.id !== created.id);
               if (store.state.activeConversationId === oldId) store.state.activeConversationId = conv.id;
+              store.notify();
             })();
             try {
               await conv.creating;
@@ -176,7 +158,8 @@ export function createChatTurns({
               if (typeof event.delta === 'string') message.text += event.delta;
               break;
             case 'step':
-              applyStepEvent(message.steps, event);
+              recordAgentStep(message.steps, event, message.text.length, () => nextId('step'));
+              stepsChanged = true;
               break;
             case 'usage':
               message.usage = { inputTokens: event.inputTokens, outputTokens: event.outputTokens };
@@ -242,7 +225,7 @@ export function createChatTurns({
   }
 
   return {
-    send,
+    send: (prompt, titleText) => send(prompt, undefined, titleText),
     stop() { controllers.get(store.getActiveConversation())?.abort(); },
     retry(messageId) {
       const message = store.getActiveConversation().messages.find(message => message.id === messageId);

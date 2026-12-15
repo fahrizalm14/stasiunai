@@ -13,6 +13,7 @@ import { createSidebarLists } from './sidebar-lists.js';
  *   onOpenSearch?: () => void,
  *   onSelectConversation: (id: string) => void,
  *   onRenameConversation: (id: string, title: string) => void | Promise<void>,
+ *   onMoveConversation?: (id: string, projectId: string) => void | Promise<void>,
  *   onTogglePin: (id: string) => void | Promise<void>,
  *   onArchiveConversation: (id: string) => void | Promise<void>,
  *   onNewProject: () => void,

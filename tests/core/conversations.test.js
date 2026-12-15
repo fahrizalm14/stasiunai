@@ -44,7 +44,7 @@ test('persists fake agent turns, then resumes A after switching A → B → A', 
 
   const reopened = createConversationService(platform, await openStore(platform, { dir }));
   const { conversation, messages, sessions } = await reopened.open(chat.id);
-  expect(conversation.title).toBe('😺'.repeat(59) + 'A');
+  expect(conversation.title).toBe('😺'.repeat(59) + 'AB');
   expect(third.sessionId).toBe(sessions.claude);
   expect(sessions.codex).toBeTruthy();
   expect(sessions.claude).not.toBe(sessions.codex);
@@ -94,7 +94,7 @@ test('writes batches during streaming and flushes the final snapshot after a pen
     expect(writes).toBe(2);
     expect(await store.getMessage(turn.assistantMessageId)).toMatchObject({
       text: 'a'.repeat(60) + 'b', status: 'done', usage: { inputTokens: 9, outputTokens: 2 },
-      steps: [{ kind: 'tool', title: 'Baca', detail: 'File', state: 'done' }],
+      steps: [{ kind: 'tool', title: 'Baca', detail: 'File', state: 'done', textOffset: 60 }],
     });
     await chats.recordEvent(turn, { type: 'done', status: 'error' });
     expect(writes).toBe(2);

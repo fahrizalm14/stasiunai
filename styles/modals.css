@@ -61,25 +61,18 @@ button.is-busy {
 .btn-browse-folder:active:not(:disabled),
 .folder-tool-btn:active:not(:disabled),
 .folder-recent-chip:active:not(:disabled),
-.suggestion-row:active:not(:disabled),
-.msg-work-btn.is-clickable:active:not(:disabled) {
+.suggestion-row:active:not(:disabled) {
   transform: scale(0.98);
   transition-duration: 80ms;
 }
 
-/* Popover & Dialog entrance animation */
+/* Popover entrance animation */
 .popover-menu:not([hidden]) {
-  animation: stasiun-pop-in 120ms ease-out;
-}
-
-.stasiun-dialog[open] {
   animation: stasiun-pop-in 120ms ease-out;
 }
 
 .stasiun-dialog::backdrop {
   background: var(--modal-backdrop);
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
 }
 
 /* Loading status rows with spinner */
@@ -131,33 +124,9 @@ button.is-busy {
 .thinking-dot:nth-child(2) { animation-delay: 160ms; }
 .thinking-dot:nth-child(3) { animation-delay: 320ms; }
 
-.msg-work-btn {
-  border: 0;
-  background: transparent;
-  padding: 2px 6px;
-  border-radius: 6px;
-  font-size: 0.78rem;
-  font-weight: 500;
+.msg-work-time {
+  font-size: 0.76rem;
   color: var(--text-muted);
-  cursor: default;
-  transition: background 100ms ease, color 100ms ease, transform 80ms ease;
-}
-
-.msg-work-btn[hidden] {
-  display: none;
-}
-
-.msg-work-btn.is-clickable {
-  cursor: pointer;
-}
-
-.msg-work-btn.is-clickable:hover {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
-
-.msg-work-btn.is-live {
-  color: var(--accent);
 }
 
 /* Empty state suggestion rows (Claude-like left-aligned muted icon rows) */
@@ -211,16 +180,20 @@ button.is-busy {
 }
 
 .project-row-actions {
-  position: absolute;
-  right: 4px;
-  top: 50%;
-  transform: translateY(-50%);
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 2px;
+  margin-right: 4px;
   opacity: 0;
   pointer-events: none;
   transition: opacity 100ms ease;
+}
+
+.project-row.is-drop-target {
+  background: var(--surface-active);
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 
 .project-row:hover .project-row-actions,
@@ -248,13 +221,6 @@ button.is-busy {
 .item-action-btn:hover:not(:disabled) {
   background: var(--surface-pill);
   color: var(--text-primary);
-}
-
-.project-menu-btn {
-  position: static;
-  transform: none;
-  opacity: 1;
-  pointer-events: auto;
 }
 
 /* Composer attachments & inner bar */

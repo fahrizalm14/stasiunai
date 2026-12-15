@@ -15,7 +15,7 @@ export function createTurnStore(db) {
       const userMessageId = crypto.randomUUID();
       const assistantMessageId = crypto.randomUUID();
       const createdAt = Date.now();
-      const title = Array.from(prompt).slice(0, 60).join('');
+      const title = prompt.replace(/\s+/g, ' ').trim() || 'Percakapan baru';
       const [row] = await db.transaction(`
         UPDATE conversations_fts SET title = :title
         WHERE rowid = (SELECT rowid FROM conversations WHERE ${needsTitle});

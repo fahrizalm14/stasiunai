@@ -1,5 +1,8 @@
 // Safe Markdown renderer using DOMPurify 3.5.0 inside an isolated Shadow DOM.
-// All raw text is escaped before Markdown conversion; links restricted to https://.
+import { enableCopy } from './clipboard.js';
+import { markdownToHtml } from './markdown-renderer.js';
+
+export { markdownToHtml } from './markdown-renderer.js';
 
 const SHADOW_STYLES = `
 :host {
@@ -7,24 +10,27 @@ const SHADOW_STYLES = `
   color: var(--text-primary, #111214);
   font-family: var(--font-sans, "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
   font-size: 14px;
-  line-height: 1.55;
-  word-break: break-word;
+  font-weight: 400;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
 }
 p { margin: 0 0 0.75em; }
 p:last-child { margin-bottom: 0; }
-h1, h2, h3, h4 {
+h1, h2, h3, h4, h5, h6 {
   margin: 1.1em 0 0.45em;
   line-height: 1.3;
-  font-weight: 600;
+  font-weight: 550;
   letter-spacing: -0.01em;
 }
-h1:first-child, h2:first-child, h3:first-child, h4:first-child { margin-top: 0; }
+:is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 0; }
 h1 { font-size: 1.25rem; }
 h2 { font-size: 1.12rem; }
 h3 { font-size: 1.02rem; }
-h4 { font-size: 14px; }
+h4, h5, h6 { font-size: 14px; }
+strong { font-weight: 600; }
 ul, ol { margin: 0 0 0.75em; padding-left: 1.4em; }
 li { margin: 0.25em 0; }
+li > input[type="checkbox"] { margin-inline-end: 0.4em; accent-color: var(--accent); }
 blockquote {
   margin: 0.75em 0;
   padding: 0.35em 0.9em;
@@ -75,7 +81,8 @@ code {
   font-family: inherit;
   font-size: 12px;
   font-weight: 500;
-  padding: 0.15rem 0.5rem;
+  min-height: 32px;
+  padding: 0 0.5rem;
   border-radius: 6px;
   cursor: pointer;
 }
@@ -87,6 +94,7 @@ pre {
   margin: 0;
   padding: 0.85rem 1rem;
   overflow-x: auto;
+  overflow-wrap: normal;
 }
 pre code {
   background: transparent;
@@ -94,10 +102,10 @@ pre code {
   font-size: 0.85rem;
   line-height: 1.55;
 }
+.table-scroll { margin: 0.8em 0; overflow-x: auto; }
 table {
   width: 100%;
   border-collapse: collapse;
-  margin: 0.8em 0;
   font-size: 14px;
 }
 th, td {
@@ -105,7 +113,16 @@ th, td {
   padding: 0.45rem 0.65rem;
   border-bottom: 1px solid var(--border-divider, #e6e8eb);
 }
-th { font-weight: 600; color: var(--text-secondary, #3c3f44); }
+th { font-weight: 550; color: var(--text-primary, #111214); background: var(--surface-subtle); }
+[align="center"] { text-align: center; }
+[align="right"] { text-align: right; }
+tbody tr:nth-child(even) { background: var(--surface-subtle); }
+.hljs-keyword, .hljs-selector-tag, .hljs-meta { color: var(--accent); }
+.hljs-string, .hljs-regexp, .hljs-addition { color: var(--syntax-string); }
+.hljs-number, .hljs-literal, .hljs-attr, .hljs-built_in { color: var(--syntax-value); }
+.hljs-title, .hljs-function > .hljs-title { color: var(--syntax-title); }
+.hljs-comment { color: var(--text-muted); font-style: italic; }
+.hljs-deletion { color: var(--danger); }
 .plain-fallback {
   white-space: pre-wrap;
   margin: 0;
@@ -115,197 +132,12 @@ th { font-weight: 600; color: var(--text-secondary, #3c3f44); }
 
 const ALLOWED_TAGS = [
   'p', 'br', 'strong', 'em', 'del', 'code', 'pre',
-  'h1', 'h2', 'h3', 'h4', 'ul', 'ol', 'li',
+  'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li',
   'blockquote', 'hr', 'a', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
-  'div', 'span', 'button',
+  'div', 'span', 'button', 'input',
 ];
 
-const ALLOWED_ATTR = ['href', 'target', 'rel', 'class', 'type', 'data-copy'];
-
-/**
- * Escape HTML special characters so untrusted text can never inject markup.
- * @param {string} text
- * @returns {string}
- */
-function escapeHtml(text) {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-/**
- * Format inline Markdown elements on already-escaped text.
- * @param {string} text
- * @returns {string}
- */
-function parseInline(text) {
-  /** @type {string[]} */
-  const codeSpans = [];
-  let out = escapeHtml(text);
-
-  // Preserve inline code spans first
-  out = out.replace(/`([^`\n]+)`/g, (_, code) => {
-    const idx = codeSpans.length;
-    codeSpans.push(`<code>${code}</code>`);
-    return `\u0000CODE${idx}\u0000`;
-  });
-
-  // Links: allow strictly https:// URLs per artifact-rules.md
-  out = out.replace(/\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g, (_, label, url) => {
-    return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
-  });
-
-  // Bold, italic, strikethrough
-  out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  out = out.replace(/__([^_]+)__/g, '<strong>$1</strong>');
-  out = out.replace(/~~([^~]+)~~/g, '<del>$1</del>');
-  out = out.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
-
-  // Restore inline code spans
-  out = out.replace(/\u0000CODE(\d+)\u0000/g, (_, idx) => codeSpans[Number(idx)] || '');
-  return out;
-}
-
-const FENCE_START = /^ {0,3}(`{3,})([^`]*)$/;
-const FENCE_END = /^ {0,3}(`{3,})[ \t]*$/;
-
-/**
- * Convert Markdown string to HTML string (always sanitized via DOMPurify before DOM insertion).
- * @param {string} markdown
- * @returns {string}
- */
-export function markdownToHtml(markdown) {
-  const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
-  /** @type {string[]} */
-  const html = [];
-  let i = 0;
-
-  while (i < lines.length) {
-    const line = lines[i];
-
-    // Blank line
-    if (!line.trim()) {
-      i += 1;
-      continue;
-    }
-
-    // Fenced code block
-    const fence = line.match(FENCE_START);
-    if (fence) {
-      const lang = escapeHtml(fence[2].trim().split(/\s+/, 1)[0] || 'teks');
-      /** @type {string[]} */
-      const codeLines = [];
-      i += 1;
-      while (i < lines.length) {
-        const closing = lines[i].match(FENCE_END);
-        if (closing && closing[1].length >= fence[1].length) break;
-        codeLines.push(lines[i]);
-        i += 1;
-      }
-      if (i < lines.length) i += 1;
-      const escapedCode = escapeHtml(codeLines.join('\n'));
-      html.push(
-        `<div class="code-block">` +
-        `<div class="code-header"><span>${lang}</span><button type="button" class="copy-btn" data-copy="1">Salin</button></div>` +
-        `<pre><code>${escapedCode}</code></pre></div>`
-      );
-      continue;
-    }
-
-    // Heading
-    const heading = line.match(/^(#{1,4})\s+(.+)$/);
-    if (heading) {
-      const level = heading[1].length;
-      html.push(`<h${level}>${parseInline(heading[2].trim())}</h${level}>`);
-      i += 1;
-      continue;
-    }
-
-    // Horizontal rule
-    if (/^(-{3,}|\*{3,}|_{3,})\s*$/.test(line.trim())) {
-      html.push('<hr>');
-      i += 1;
-      continue;
-    }
-
-    // Blockquote
-    if (line.startsWith('>')) {
-      /** @type {string[]} */
-      const quoteLines = [];
-      while (i < lines.length && lines[i].startsWith('>')) {
-        quoteLines.push(lines[i].replace(/^>\s?/, ''));
-        i += 1;
-      }
-      html.push(`<blockquote><p>${quoteLines.map(parseInline).join('<br>')}</p></blockquote>`);
-      continue;
-    }
-
-    // Markdown table
-    if (line.includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) {
-      const splitRow = (row) => row.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
-      const headers = splitRow(line);
-      i += 2;
-      /** @type {string[][]} */
-      const rows = [];
-      while (i < lines.length && lines[i].includes('|') && lines[i].trim()) {
-        rows.push(splitRow(lines[i]));
-        i += 1;
-      }
-      const thead = `<thead><tr>${headers.map((h) => `<th>${parseInline(h)}</th>`).join('')}</tr></thead>`;
-      const tbody = rows.length
-        ? `<tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${parseInline(c)}</td>`).join('')}</tr>`).join('')}</tbody>`
-        : '';
-      html.push(`<table>${thead}${tbody}</table>`);
-      continue;
-    }
-
-    // Unordered list
-    if (/^\s*[-*+]\s+/.test(line)) {
-      /** @type {string[]} */
-      const items = [];
-      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
-        items.push(`<li>${parseInline(lines[i].replace(/^\s*[-*+]\s+/, ''))}</li>`);
-        i += 1;
-      }
-      html.push(`<ul>${items.join('')}</ul>`);
-      continue;
-    }
-
-    // Ordered list
-    if (/^\s*\d+\.\s+/.test(line)) {
-      /** @type {string[]} */
-      const items = [];
-      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
-        items.push(`<li>${parseInline(lines[i].replace(/^\s*\d+\.\s+/, ''))}</li>`);
-        i += 1;
-      }
-      html.push(`<ol>${items.join('')}</ol>`);
-      continue;
-    }
-
-    // Paragraph
-    /** @type {string[]} */
-    const para = [lines[i++]];
-    while (
-      i < lines.length &&
-      lines[i].trim() &&
-      !FENCE_START.test(lines[i]) &&
-      !/^(#{1,4})\s+(.+)$/.test(lines[i]) &&
-      !lines[i].startsWith('>') &&
-      !/^\s*[-*+]\s+/.test(lines[i]) &&
-      !/^\s*\d+\.\s+/.test(lines[i])
-    ) {
-      para.push(lines[i]);
-      i += 1;
-    }
-    html.push(`<p>${para.map(parseInline).join('<br>')}</p>`);
-  }
-
-  return html.join('\n');
-}
+const ALLOWED_ATTR = ['href', 'target', 'rel', 'title', 'class', 'type', 'align', 'start', 'checked', 'disabled'];
 
 /**
  * Create a Shadow DOM host element for safely rendering agent Markdown output.
@@ -322,24 +154,6 @@ export function createMarkdownView() {
   contentEl.className = 'markdown-content';
   shadow.append(styleEl, contentEl);
 
-  // Delegate copy button clicks inside shadow root
-  contentEl.addEventListener('click', async (event) => {
-    const target = event.target;
-    if (!(target instanceof HTMLButtonElement) || target.dataset.copy !== '1') return;
-    const block = target.closest('.code-block');
-    const codeText = block?.querySelector('pre code')?.textContent ?? '';
-    if (!codeText) return;
-    try {
-      await navigator.clipboard?.writeText?.(codeText);
-      const prev = target.textContent;
-      target.textContent = 'Tersalin';
-      setTimeout(() => { target.textContent = prev || 'Salin'; }, 1400);
-    } catch {
-      target.textContent = 'Gagal';
-      setTimeout(() => { target.textContent = 'Salin'; }, 1400);
-    }
-  });
-
   let lastRendered = '';
 
   /**
@@ -354,11 +168,16 @@ export function createMarkdownView() {
       const cleanFragment = window.DOMPurify?.sanitize(markdownToHtml(next), {
         ALLOWED_TAGS,
         ALLOWED_ATTR,
+        ALLOW_DATA_ATTR: false,
         ALLOWED_URI_REGEXP: /^https:\/\//i,
         RETURN_DOM_FRAGMENT: true,
       });
       if (cleanFragment?.nodeType === 11 && (cleanFragment.childNodes.length || !next.trim())) {
         contentEl.replaceChildren(cleanFragment);
+        for (const button of contentEl.querySelectorAll('.copy-btn')) {
+          const code = button.closest('.code-block')?.querySelector('code');
+          enableCopy(button, () => code?.textContent || '');
+        }
         lastRendered = next;
         return;
       }

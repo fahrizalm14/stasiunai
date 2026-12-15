@@ -9,13 +9,13 @@ Masukan pengguna yang dicatat 15 Desember 2026. **Belum dikerjakan.** Agen yang 
 
 ## Sidebar
 - [ ] **1. Tombol buka/tutup sidebar hanya bekerja saat layar penuh** (di jendela app terpasang). Dugaan: strip seret jendela (`window.setOptions` dengan `dragHeight: 36`) menutupi baris atas setinggi 36px, tempat semua tombol toggle berada. Perbaikan drawer untuk layar sempit sudah terbit di `src/ui/drawers.js`.
-- [ ] **5. Tombol "Chat baru" (+) di baris proyek tertutup ikon tiga titik (…).** Periksa tata letak tombol yang muncul saat hover (`.project-row-actions`, posisi absolut `.item-menu-btn`).
-- [ ] **7. Seret dan lepas chat ke proyek** untuk memindahkannya.
-- [ ] **9. Judul chat dipotong di jumlah karakter tetap** (misalnya "Jelaskan struktur folder proyek ini secara r…"). Seharusnya judul mengisi lebar sidebar dan dipotong lewat CSS (`text-overflow: ellipsis`), bukan dengan memotong string.
+- [x] **5. Tombol "Chat baru" (+) di baris proyek tertutup ikon tiga titik (…).** Periksa tata letak tombol yang muncul saat hover (`.project-row-actions`, posisi absolut `.item-menu-btn`).
+- [x] **7. Seret dan lepas chat ke proyek** untuk memindahkannya.
+- [x] **9. Judul chat dipotong di jumlah karakter tetap** (misalnya "Jelaskan struktur folder proyek ini secara r…"). Seharusnya judul mengisi lebar sidebar dan dipotong lewat CSS (`text-overflow: ellipsis`), bukan dengan memotong string.
 
 ## Ruang chat
 - [ ] **8. Tampilan lebih ramah dan lebih bagus, fitur dimaksimalkan:** warna sintaks di blok kode, tombol salin per pesan dan per blok kode, teks berwarna/berformat dari Markdown, dan sentuhan lain setara Claude Desktop.
-- [ ] **10. Langkah agen dipecah menjadi urutan langkah.** Saat ini accordion "Bekerja N dtk ›" menumpuk semua langkah sekaligus. Yang diinginkan: urutan langkah (timeline) dengan satu baris per langkah (baca file, tulis file, perintah, berpikir, …) berjudul singkat. Detailnya (keluaran, diff, path) dibuka per baris. Teks agen di antara langkah tampil sesuai urutan kejadian. Detail baru digambar saat dibuka (membantu poin 6).
+- [x] **10. Langkah agen dipecah menjadi urutan langkah.** Saat ini accordion "Bekerja N dtk ›" menumpuk semua langkah sekaligus. Yang diinginkan: urutan langkah (timeline) dengan satu baris per langkah (baca file, tulis file, perintah, berpikir, …) berjudul singkat. Detailnya (keluaran, diff, path) dibuka per baris. Teks agen di antara langkah tampil sesuai urutan kejadian. Detail baru digambar saat dibuka (membantu poin 6).
 - [ ] **3. Font terlalu tebal.** Cocokkan dengan panduan UI, lalu kurangi ketebalannya.
 
 ## Panel kanan

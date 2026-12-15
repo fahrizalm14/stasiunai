@@ -1,23 +1,48 @@
-import { createIcon } from './icons.js';
-import { createMarkdownView } from './markdown.js';
+import { createMessageTimeline } from './message-timeline.js';
+import { enableCopy } from './clipboard.js';
 import { getAgentLabel } from './agents.js';
+import { createIcon } from './icons.js';
 
-const STEP_KIND_LABELS = {
-  tool: 'Alat',
-  command: 'Perintah',
-  file: 'File',
-  plan: 'Rencana',
-  thinking: 'Berpikir',
+const statusLabels = {
+  streaming: 'Sedang bekerja',
+  done: 'Selesai',
+  stopped: 'Dihentikan',
+  error: 'Gagal',
 };
 
+function createMessageCopy(getText) {
+  const control = document.createElement('span');
+  control.className = 'msg-copy-control';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'msg-copy';
+  button.setAttribute('aria-label', 'Salin pesan');
+  button.title = 'Salin pesan';
+  button.append(createIcon('copy', { size: 16 }));
+
+  const status = document.createElement('span');
+  status.className = 'msg-copy-feedback';
+  status.setAttribute('role', 'status');
+  control.append(button, status);
+
+  enableCopy(button, getText, result => {
+    status.textContent = result === null ? '' : result === 'success' ? 'Pesan tersalin' : 'Gagal menyalin pesan';
+    const icon = result === null ? 'copy' : result === 'success' ? 'check' : 'x';
+    button.replaceChildren(createIcon(icon, { size: 16 }));
+    button.title = status.textContent || 'Salin pesan';
+    button.dataset.result = result ?? '';
+  });
+  return control;
+}
+
 /**
- * Format duration in milliseconds as Indonesian seconds string ("Bekerja 12 dtk").
+ * Format elapsed time in Indonesian seconds ("12 dtk").
  * @param {number} ms
  * @returns {string}
  */
 function formatWorkSeconds(ms) {
   const secs = Math.max(1, Math.round(ms / 1000));
-  return `Bekerja ${secs} dtk`;
+  return `${secs} dtk`;
 }
 
 /**
@@ -32,7 +57,7 @@ export function createMessageNode(msg, handlers) {
     const bubble = document.createElement('div');
     bubble.className = 'msg-bubble-user';
     bubble.textContent = msg.text || '';
-    row.appendChild(bubble);
+    row.append(bubble, createMessageCopy(() => bubble.textContent));
     return { el: row, update: () => {} };
   }
 
@@ -60,7 +85,7 @@ export function createMessageNode(msg, handlers) {
 
   const thinkingDots = document.createElement('span');
   thinkingDots.className = 'msg-thinking-dots';
-  thinkingDots.setAttribute('aria-label', 'Sedang berpikir');
+  thinkingDots.setAttribute('aria-hidden', 'true');
   thinkingDots.hidden = true;
   for (let i = 0; i < 3; i += 1) {
     const dot = document.createElement('span');
@@ -68,38 +93,20 @@ export function createMessageNode(msg, handlers) {
     thinkingDots.appendChild(dot);
   }
 
-  const workBtn = document.createElement('button');
-  workBtn.type = 'button';
-  workBtn.className = 'msg-work-btn';
-  workBtn.hidden = true;
+  const workLabel = document.createElement('span');
+  workLabel.className = 'msg-work-time';
+  workLabel.hidden = true;
 
   const statusBadge = document.createElement('span');
   statusBadge.className = 'msg-status-badge';
+  statusBadge.setAttribute('role', 'status');
   statusBadge.hidden = true;
 
-  header.append(label, thinkingDots, workBtn, statusBadge);
+  let copyText = '';
+  const copy = createMessageCopy(() => copyText);
+  header.append(label, statusBadge, thinkingDots, workLabel, copy);
 
-  // Collapsible steps box
-  const stepsDetails = document.createElement('details');
-  stepsDetails.className = 'steps-box';
-  stepsDetails.hidden = true;
-
-  const stepsSummary = document.createElement('summary');
-  stepsSummary.className = 'steps-summary';
-
-  const stepsList = document.createElement('ul');
-  stepsList.className = 'steps-list';
-
-  stepsDetails.append(stepsSummary, stepsList);
-
-  workBtn.addEventListener('click', () => {
-    if (!stepsDetails.hidden) {
-      stepsDetails.open = !stepsDetails.open;
-    }
-  });
-
-  // Markdown shadow host
-  const mdView = createMarkdownView();
+  const timeline = createMessageTimeline();
 
   const notesEl = document.createElement('p');
   notesEl.className = 'msg-notes';
@@ -131,9 +138,8 @@ export function createMessageNode(msg, handlers) {
   usageEl.className = 'msg-usage';
   usageEl.hidden = true;
 
-  article.append(header, stepsDetails, mdView.host, notesEl, limitBox, errorBox, usageEl);
+  article.append(header, timeline.el, notesEl, limitBox, errorBox, usageEl);
 
-  let lastStepSignature = '';
   /** @type {ReturnType<typeof setInterval> | null} */
   let timerId = null;
 
@@ -154,89 +160,34 @@ export function createMessageNode(msg, handlers) {
     label.classList.toggle('is-thinking', isThinking);
     thinkingDots.hidden = !isThinking;
 
-    const steps = nextMsg.steps || [];
+    copyText = nextMsg.text || '';
+    copy.hidden = !copyText;
+
+    const status = Object.hasOwn(statusLabels, nextMsg.status) ? nextMsg.status : '';
+    const statusText = statusLabels[status] ?? '';
+    if (statusBadge.textContent !== statusText) {
+      statusBadge.textContent = statusText;
+      statusBadge.dataset.state = status;
+      statusBadge.hidden = !statusText;
+    }
 
     if (isStreaming) {
       const startTs = nextMsg.startedAt || nextMsg.createdAt || Date.now();
       const refreshElapsed = () => {
-        workBtn.textContent = formatWorkSeconds(Date.now() - startTs);
+        workLabel.textContent = formatWorkSeconds(Date.now() - startTs);
       };
-      workBtn.hidden = false;
-      workBtn.className = 'msg-work-btn is-live';
-      workBtn.disabled = !steps.length;
-      refreshElapsed();
+      workLabel.hidden = false;
       if (timerId === null) {
+        refreshElapsed();
         timerId = setInterval(refreshElapsed, 1000);
       }
-      statusBadge.hidden = true;
     } else {
       stopTimer();
-      if (typeof nextMsg.durationMs === 'number') {
-        workBtn.hidden = false;
-        workBtn.className = steps.length ? 'msg-work-btn is-clickable' : 'msg-work-btn';
-        workBtn.disabled = !steps.length;
-        workBtn.textContent = steps.length
-          ? `${formatWorkSeconds(nextMsg.durationMs)} ›`
-          : formatWorkSeconds(nextMsg.durationMs);
-      } else {
-        workBtn.hidden = true;
-      }
-
-      if (nextMsg.status === 'stopped') {
-        statusBadge.textContent = 'Dihentikan';
-        statusBadge.className = 'msg-status-badge is-stopped';
-        statusBadge.hidden = false;
-      } else {
-        statusBadge.hidden = true;
-      }
+      workLabel.hidden = typeof nextMsg.durationMs !== 'number';
+      if (!workLabel.hidden) workLabel.textContent = formatWorkSeconds(nextMsg.durationMs);
     }
 
-    // Steps
-    if (steps.length > 0) {
-      stepsDetails.hidden = false;
-      const runningCount = steps.filter((s) => s.state === 'running').length;
-      stepsSummary.textContent = runningCount > 0
-        ? `${steps.length} langkah (sedang berjalan…)`
-        : `${steps.length} langkah`;
-
-      const sig = steps.map((s) => `${s.id}:${s.state}:${s.title}:${s.detail}`).join('|');
-      if (sig !== lastStepSignature) {
-        lastStepSignature = sig;
-        const frag = document.createDocumentFragment();
-        for (const step of steps) {
-          const li = document.createElement('li');
-          li.className = `step-item step-state-${step.state || 'done'}`;
-
-          const top = document.createElement('div');
-          top.className = 'step-top';
-
-          const kind = document.createElement('span');
-          kind.className = 'step-kind';
-          kind.textContent = STEP_KIND_LABELS[step.kind] || 'Langkah';
-
-          const titleSpan = document.createElement('span');
-          titleSpan.className = 'step-title';
-          titleSpan.textContent = step.title || '';
-
-          top.append(kind, titleSpan);
-          li.appendChild(top);
-
-          if (step.detail) {
-            const detail = document.createElement('div');
-            detail.className = 'step-detail';
-            detail.textContent = step.detail;
-            li.appendChild(detail);
-          }
-          frag.appendChild(li);
-        }
-        stepsList.replaceChildren(frag);
-      }
-    } else {
-      stepsDetails.hidden = true;
-    }
-
-    // Metadata-only updates must leave streamed text attached to the message.
-    if (nextMsg.text) mdView.update(nextMsg.text);
+    timeline.update(copyText, nextMsg.steps || []);
 
     const notes = nextMsg.notes?.join('\n') ?? '';
     notesEl.hidden = !notes;
