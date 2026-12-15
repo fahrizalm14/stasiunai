@@ -73,6 +73,8 @@ export function clampPanelWidth(width, viewportWidth = window.innerWidth || 1280
  *   shell: HTMLElement,
  *   getPlatform: () => import('../platform/contract.js').Platform | null,
  *   loadXtermImpl?: any,
+ *   createMemoryTab?: (view: HTMLElement, deps: { onCountChange: (count: number) => void }) =>
+ *     { setConversation(conv: any): void, onShow(): void, onHide(): void, refresh(): Promise<void> },
  * }} opts
  */
 export function createRightPanel(opts) {
@@ -148,6 +150,9 @@ export function createRightPanel(opts) {
     getPlatform,
     onItemsChange: items => navigation.setArtifacts(items),
   });
+  const memoryTab = opts.createMemoryTab?.(navigation.getView('memory'), {
+    onCountChange: count => navigation.setCount('memory', count),
+  }) ?? null;
 
   // Restore saved state
   const savedWidth = Number(readStorage(WIDTH_KEY));
@@ -178,10 +183,12 @@ export function createRightPanel(opts) {
     const activeTab = open ? navigation.getActive() : null;
     if (activeTab !== 'terminal') terminalTab.onHide();
     if (activeTab !== 'artifacts') artifactsTab.onHide();
+    if (activeTab !== 'memory') memoryTab?.onHide();
     if (activeTab === 'changes') changesTab.onShow();
     else if (activeTab === 'plan') planTab.render(currentConv);
     else if (activeTab === 'terminal') terminalTab.onShow();
     else if (activeTab === 'artifacts') artifactsTab.onShow();
+    else if (activeTab === 'memory') memoryTab?.onShow();
     else if (activeTab === '') {
       void changesTab.refresh({ loadSelected: false });
       artifactsTab.onShow();
@@ -318,6 +325,7 @@ export function createRightPanel(opts) {
   function setConversation(conv) {
     currentConv = conv;
     planTab.render(conv);
+    memoryTab?.setConversation(conv);
 
     const cwd = conv?.cwd || '~';
     const convKey = `${conv?.id || ''}|${cwd}`;
@@ -367,5 +375,6 @@ export function createRightPanel(opts) {
     onTurnDone,
     refreshTheme: () => terminalTab.refreshTheme(),
     refreshChanges: () => changesTab.refresh(),
+    refreshMemory: () => memoryTab?.refresh(),
   };
 }

@@ -9,7 +9,7 @@ import { buildPromptWithAttachments } from './ui/attachments.js';
 import { createPersistence } from './ui/persist.js';
 import { createChatTurns } from './ui/turns.js';
 import { createMemoryServices } from './ui/memory-services.js';
-import { createMemoryDialog } from './ui/memory-dialog.js';
+import { createMemoryTab } from './ui/panel-memory.js';
 import { createToaster } from './ui/toast.js';
 import { suggestAgent } from './core/limit-switch.js';
 import { artifactPathForStep, readImageDataUrl } from './core/artifacts.js';
@@ -190,7 +190,13 @@ function mountChatShell() {
   topbarRight.className = 'chat-topbar-right';
   const topbarSession = document.createElement('div');
   topbarSession.className = 'chat-topbar-session';
-  rightPanel = createRightPanel({ shell, getPlatform: () => (canSend(store.state) ? activePlatform : null) });
+  rightPanel = createRightPanel({
+    shell,
+    getPlatform: () => (canSend(store.state) ? activePlatform : null),
+    createMemoryTab: (view, deps) => createMemoryTab(view, {
+      ...deps, memory, getHome: () => homeDir || '~', toast: (message, options) => toaster.show(message, options),
+    }),
+  });
   topbarRight.append(topbarSession, rightPanel.toggleBtn);
   topbar.append(topbarLeft, topbarRight);
 
@@ -255,22 +261,14 @@ function mountChatShell() {
     },
     getModelsByAgent: () => store.state.modelsByAgent,
     onSaveDefaults: persistence.saveGlobalDefaults,
+    getAutoExtract: () => memory.isAutoExtractOn(),
+    onSetAutoExtract: on => memory.setAutoExtract(on),
   });
 
   const toaster = createToaster(shell);
-  const activeProject = () => {
-    const conv = store.getActiveConversation();
-    const project = conv?.projectId ? store.state.projects.find(item => item.id === conv.projectId) : null;
-    return project ? { id: project.id, name: project.name } : null;
-  };
-  const memoryDialog = createMemoryDialog(shell, {
-    getScopes: () => memory.services()?.scopes ?? null,
-    getProject: activeProject,
-    onChanged: scope => { if (scope === 'global') memory.markGlobalChanged(); },
-    onToast: (message, options) => toaster.show(message, options),
-  });
 
-  // Extract memories when the user leaves a conversation (one cheap call, only on new content).
+  // Optional (off by default): extract pending session memories when the user leaves a conversation.
+  // Results wait for approval in the Memori tab and are never sent before that.
   let lastActiveId = store.state.activeConversationId;
   store.subscribe(() => {
     const currentId = store.state.activeConversationId;
@@ -280,9 +278,7 @@ function mountChatShell() {
     if (!left?.persisted || left.running || store.state.platformMode === 'demo') return;
     memory.extractFrom(left).then(({ saved }) => {
       if (!saved?.length) return;
-      toaster.show(`${saved.length} memori baru tersimpan.`, {
-        actionLabel: 'Urungkan', onAction: () => void memory.undoSaved(saved, left.projectId),
-      });
+      toaster.show(`${saved.length} memori dari "${left.title || 'percakapan sebelumnya'}" menunggu persetujuanmu di tab Memori percakapan itu.`);
     }).catch(() => {});
   });
 
@@ -325,7 +321,6 @@ function mountChatShell() {
       });
     },
     onOpenQuota: showQuotaPopover,
-    onOpenMemory: () => memoryDialog.open(),
   });
 
   const permBanner = createPermissionBanner(permBannerEl, {
@@ -362,14 +357,6 @@ function mountChatShell() {
     }),
     suggestAgent: current => suggestAgent({ snapshot: quota.getSnapshot(), current })?.agent ?? null,
     onContinueWith: (agent, messageId) => void turns.continueWith(agent, messageId),
-    async onRemember(text) {
-      const conv = store.getActiveConversation();
-      const saved = await memory.remember(text, { projectId: conv.projectId }).catch(() => null);
-      if (!saved || saved.action === 'unchanged') { toaster.show('Sudah diingat.'); return; }
-      toaster.show('Diingat.', {
-        actionLabel: 'Urungkan', onAction: () => void memory.undoSaved([saved], conv.projectId),
-      });
-    },
   });
 
   const composer = createComposer(composerEl, {

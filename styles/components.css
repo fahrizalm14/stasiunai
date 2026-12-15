@@ -1787,6 +1787,8 @@ dialog::backdrop {
 .quota-ring[data-tone="warning"] .quota-ring-fill { stroke: var(--warning); }
 .quota-ring[data-tone="danger"] .quota-ring-fill { stroke: var(--danger); }
 .quota-ring[data-tone="unknown"] .quota-ring-track { stroke-dasharray: 2 3; }
+.sidebar-footer-icon-btn.has-text { width: auto; gap: 5px; padding: 0 7px; }
+.quota-text { font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
 
 /* Settings: theme segmented control */
 .theme-field {
@@ -1842,11 +1844,6 @@ dialog::backdrop {
 }
 .msg-divider-details[open] .msg-divider-summary { display: block; }
 .msg-limit-continue { margin-left: 4px; }
-.msg-remember {
-  background: none; border: 0; padding: 4px; cursor: pointer; color: var(--text-secondary);
-  border-radius: var(--radius-sm);
-}
-.msg-remember:hover { color: var(--text-primary); background: var(--surface-subtle); }
 
 /* Toast */
 .toast {

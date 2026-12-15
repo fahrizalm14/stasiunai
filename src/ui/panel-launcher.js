@@ -65,7 +65,9 @@ export function createPanelLauncher({ tools, openTool, openWeb, openFile, openAr
       if (!status) return;
       status.textContent = id === 'changes'
         ? (count ? count + ' file berubah' : 'Tidak ada perubahan')
-        : (count ? count + ' artefak' : 'Belum ada artefak');
+        : id === 'memory'
+          ? (count ? count + ' memori' : 'Belum ada memori')
+          : (count ? count + ' artefak' : 'Belum ada artefak');
     },
     setFolder(cwd) {
       file.status.textContent = cwd === '~' ? 'Folder utama' : cwd.replace(/\/+$/, '').split('/').pop() || cwd;

@@ -222,6 +222,8 @@ test('sidebar footer includes Kuota button next to Pengaturan and invokes onOpen
   expect(quotaBtn).not.toBeNull();
   expect(quotaBtn.getAttribute('aria-label')).toBe('Kuota: Kuota belum diketahui');
   expect(sidebarEl.querySelector('.btn-theme')).toBeNull();
+  expect(sidebarEl.querySelector('.btn-memory')).toBeNull();
+  expect(quotaBtn.querySelector('.quota-text').textContent).toBe('–');
   quotaBtn.dispatchEvent(new Event('click'));
   expect(openedAnchor).toBe(quotaBtn);
 }));

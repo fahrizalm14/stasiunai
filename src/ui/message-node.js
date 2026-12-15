@@ -136,15 +136,7 @@ export function createMessageNode(msg, handlers) {
 
   let copyText = '';
   const copy = createMessageCopy(() => copyText);
-  const remember = document.createElement('button');
-  remember.type = 'button';
-  remember.className = 'msg-remember';
-  remember.title = 'Ingat ini';
-  remember.setAttribute('aria-label', 'Ingat ini');
-  remember.append(createIcon('sparkle', { size: 16 }));
-  remember.addEventListener('click', () => handlers.onRemember?.(copyText, msg.id));
-  remember.hidden = !handlers.onRemember;
-  header.append(label, statusBadge, thinkingDots, workLabel, remember, copy);
+  header.append(label, statusBadge, thinkingDots, workLabel, copy);
 
   const timeline = createMessageTimeline(handlers);
 
@@ -252,7 +244,6 @@ export function createMessageNode(msg, handlers) {
 
     copyText = nextMsg.text || '';
     copy.hidden = !copyText;
-    remember.hidden = !copyText || !handlers.onRemember;
 
     const status = Object.hasOwn(statusLabels, nextMsg.status) ? nextMsg.status : '';
     const statusText = statusLabels[status] ?? '';

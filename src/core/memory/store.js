@@ -20,13 +20,15 @@ const TRASH = '.trash';
 
 /**
  * @param {Platform} platform
- * @param {{ dir?: string|(() => Promise<string>|string), header?: string, maxIndexBytes?: number }} [options] Absolute memory folder (default ~/.stasiunai/memory) and index shape.
+ * @param {{ dir?: string|(() => Promise<string>|string), header?: string, maxIndexBytes?: number, maxEntries?: number }} [options]
+ *   Absolute memory folder (default ~/.stasiunai/memory), index shape and entry limit.
  */
 export function createMemoryStore(platform, options = {}) {
   const fs = platform.fs;
   const header = options.header ?? GLOBAL_HEADER;
   const maxIndexBytes = options.maxIndexBytes ?? INDEX_MAX_BYTES;
-  const makeIndex = list => buildIndex(list, maxIndexBytes, header);
+  const maxEntries = options.maxEntries ?? MAX_ENTRIES;
+  const makeIndex = list => buildIndex(list.filter(m => m.status !== 'pending'), maxIndexBytes, header);
   let queue = Promise.resolve();
 
   /** Serialize all mutations so concurrent callers never interleave file writes. */
@@ -86,6 +88,11 @@ export function createMemoryStore(platform, options = {}) {
     dir,
     list: readAll,
 
+    /** Memories that may be sent to agents (pending ones wait for approval). */
+    async listActive() {
+      return (await readAll()).filter(m => m.status !== 'pending');
+    },
+
     /** @param {string} name */
     async get(name) {
       const path = await fileOf(String(name).toLowerCase());
@@ -102,14 +109,18 @@ export function createMemoryStore(platform, options = {}) {
         const memory = normalizeMemory(input);
         const all = await readAll();
         const duplicate = findDuplicate(all, memory);
-        const target = duplicate ? { ...memory, name: duplicate.name } : memory;
-        const previous = all.find(m => m.name === target.name) ?? null;
+        const previous = all.find(m => m.name === (duplicate?.name ?? memory.name)) ?? null;
+        // Keep provenance of the existing fact when an update does not carry its own.
+        const target = normalizeMemory({
+          origin: previous?.origin, source: previous?.source, created: previous?.created,
+          ...memory, name: duplicate?.name ?? memory.name,
+        });
         const text = serializeMemory(target);
         if (previous && serializeMemory(previous) === text) return { action: 'unchanged', memory: target, previous };
 
         const others = all.filter(m => m.name !== target.name);
         const total = others.reduce((sum, m) => sum + serializeMemory(m).length, 0) + text.length;
-        if (!previous && all.length >= MAX_ENTRIES) throw new Error('Memori penuh: hapus beberapa memori dulu.');
+        if (!previous && all.length >= maxEntries) throw new Error('Memori penuh: hapus beberapa memori dulu.');
         if (total > MAX_TOTAL_BYTES) throw new Error('Ukuran total memori melewati batas: hapus beberapa memori dulu.');
 
         await fs.mkdirp(await dir());

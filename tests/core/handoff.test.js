@@ -26,10 +26,12 @@ test('switch builds a first message with summary, files and project memory; reus
   await seed(store, chat.id);
 
   const prompts = [];
-  const service = createHandoffService({ store, scopes, runTask: async p => { prompts.push(p); return 'Tujuan:\n- tombol simpan'; } });
+  const memoryContext = async (_id, projectId) => (await scopes.stablePrefix(projectId)).text;
+  const service = createHandoffService({ store, memoryContext, runTask: async p => { prompts.push(p); return 'Tujuan:\n- tombol simpan'; } });
   const first = await service.prepare({ conversationId: chat.id, toAgent: 'codex', fromAgent: 'claude', prompt: 'lanjut', projectId: project.id });
   expect(first.resume).toBe(false);
-  expect(first.prompt).toContain('- pakai-bun:');
+  expect(first.prompt).toContain('- pakai-bun: Pakai Bun');
+  expect(first.prompt.indexOf('Memori proyek:')).toBeLessThan(first.prompt.indexOf('Tujuan:'));
   expect(first.prompt).toContain('Tujuan:\n- tombol simpan');
   expect(first.prompt).toContain('File diubah: src/ui/save.js');
   expect(first.prompt.endsWith('lanjut')).toBe(true);

@@ -6,7 +6,9 @@ export const MAX_DESCRIPTION = 140;
 export const MAX_BODY = 2000;
 
 /**
- * @typedef {{ name: string, description: string, type: string, body: string }} Memory
+ * @typedef {{ name: string, description: string, type: string, body: string,
+ *   status?: 'pending', origin?: 'auto'|'manual', source?: string, created?: number }} Memory
+ * Optional fields are UI metadata only; they are never part of what is sent to an agent.
  */
 
 /** @param {string} value */
@@ -27,7 +29,15 @@ export function normalizeMemory(input) {
   const description = oneLine(input?.description).slice(0, MAX_DESCRIPTION);
   if (!description) throw new Error('Deskripsi memori wajib diisi.');
   const body = String(input?.body ?? '').replace(/\r\n/g, '\n').trim().slice(0, MAX_BODY);
-  return { name, description, type, body };
+  /** @type {Memory} */
+  const memory = { name, description, type, body };
+  if (input?.status === 'pending') memory.status = 'pending';
+  if (input?.origin === 'auto' || input?.origin === 'manual') memory.origin = input.origin;
+  const source = oneLine(input?.source).slice(0, 80);
+  if (source) memory.source = source;
+  const created = Number(input?.created);
+  if (Number.isFinite(created) && created > 0) memory.created = Math.floor(created);
+  return memory;
 }
 
 /**
@@ -36,7 +46,13 @@ export function normalizeMemory(input) {
  * @returns {string}
  */
 export function serializeMemory(memory) {
-  const head = `---\nname: ${memory.name}\ndescription: ${memory.description}\ntype: ${memory.type}\n---\n`;
+  const extra = [
+    memory.status === 'pending' ? 'status: pending' : '',
+    memory.origin ? `origin: ${memory.origin}` : '',
+    memory.source ? `source: ${memory.source}` : '',
+    memory.created ? `created: ${memory.created}` : '',
+  ].filter(Boolean).map(line => `${line}\n`).join('');
+  const head = `---\nname: ${memory.name}\ndescription: ${memory.description}\ntype: ${memory.type}\n${extra}---\n`;
   return memory.body ? `${head}\n${memory.body}\n` : head;
 }
 

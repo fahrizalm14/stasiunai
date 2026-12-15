@@ -61,11 +61,11 @@ function extractiveSummary(messages) {
  * @param {{
  *   store: { listMessages(id: string): Promise<Msg[]>, getLastAgentSession(id: string, agent: string): Promise<object|null>,
  *            getLatestHandoff(id: string, kind: Handoff['kind']): Promise<Handoff|null>, addHandoff(input: object): Promise<Handoff> },
- *   scopes?: { firstMessageContext(projectId: string|null|undefined): Promise<string> },
+ *   memoryContext?: (conversationId: string, projectId: string|null) => Promise<string>,
  *   runTask: (prompt: string) => Promise<string>,
  * }} deps
  */
-export function createHandoffService({ store, scopes, runTask }) {
+export function createHandoffService({ store, memoryContext, runTask }) {
   /** @param {Msg[]} fresh @param {string} base @param {Msg[]} [fileHistory] */
   async function summarize(fresh, base, fileHistory = fresh) {
     const transcript = transcriptOf(fresh);
@@ -92,6 +92,8 @@ export function createHandoffService({ store, scopes, runTask }) {
      *           prompt: string, projectId?: string|null }} input
      * @returns {Promise<{ prompt: string, resume: boolean, handoff: Handoff|null }>}
      */
+    // Memory is only sent when a session starts (new chat or agent switch); a resumed session
+    // already holds it in its own history, so resending would only break provider caches.
     async prepare({ conversationId, toAgent, toModel = null, fromAgent = null, prompt, projectId = null }) {
       const messages = (await store.listMessages(conversationId)).filter(m => m.text?.trim() || m.steps?.length);
       const lastId = messages.at(-1)?.id;
@@ -106,8 +108,8 @@ export function createHandoffService({ store, scopes, runTask }) {
         return { prompt: `${RETURN_PREAMBLE}\n${summary}${SEPARATOR}${prompt}`, resume: true, handoff };
       }
 
-      const project = scopes ? await scopes.firstMessageContext(projectId) : '';
-      if (!lastId) return { prompt: project ? `${project}${SEPARATOR}${prompt}` : prompt, resume: false, handoff: null };
+      const memory = memoryContext ? await memoryContext(conversationId, projectId) : '';
+      if (!lastId) return { prompt: memory ? `${memory}${SEPARATOR}${prompt}` : prompt, resume: false, handoff: null };
 
       const base = await store.getLatestHandoff(conversationId, 'switch');
       const at = base ? messages.findIndex(m => m.id === base.uptoMessageId) : -1;
@@ -117,7 +119,7 @@ export function createHandoffService({ store, scopes, runTask }) {
         ? base.summary
         : await summarize(fresh, at >= 0 ? base.summary.split(FILES_LINE)[0] : '', messages);
       const handoff = await store.addHandoff({ conversationId, kind: 'switch', fromAgent, toAgent, toModel, summary, uptoMessageId: lastId });
-      const parts = [project, `${SWITCH_PREAMBLE}\n${summary}`, prompt].filter(Boolean);
+      const parts = [memory, `${SWITCH_PREAMBLE}\n${summary}`, prompt].filter(Boolean);
       return { prompt: parts.join(SEPARATOR), resume: false, handoff };
     },
   };

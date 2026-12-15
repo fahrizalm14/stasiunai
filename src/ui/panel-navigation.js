@@ -6,6 +6,7 @@ const TOOLS = [
   { id: 'plan', label: 'Rencana', icon: 'list-checks', detail: 'Langkah agen' },
   { id: 'terminal', label: 'Terminal', icon: 'terminal', detail: 'Shell proyek' },
   { id: 'artifacts', label: 'Artefak', icon: 'layers', detail: 'Hasil percakapan' },
+  { id: 'memory', label: 'Memori', icon: 'sparkle', detail: 'Sesi, proyek, global' },
 ];
 
 function iconButton(label, icon, className) {

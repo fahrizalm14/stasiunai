@@ -22,7 +22,6 @@ import { createSidebarLists } from './sidebar-lists.js';
  *   onOpenMenu: (opts: { anchor?: HTMLElement, x?: number, y?: number, items: import('./conv-menu.js').MenuItem[] }) => void,
  *   getQuotaLevel?: (state: any) => ({ remaining: number|null, tone?: string, title?: string } | null),
  *   onOpenSettings: () => void,
- *   onOpenMemory?: () => void,
  *   onOpenQuota?: (anchor: HTMLElement) => void,
  *   toggleButton?: HTMLElement,
  * }} handlers
@@ -168,7 +167,7 @@ export function createSidebar(container, handlers) {
 
   const quotaBtn = document.createElement('button');
   quotaBtn.type = 'button';
-  quotaBtn.className = 'sidebar-footer-icon-btn btn-quota';
+  quotaBtn.className = 'sidebar-footer-icon-btn btn-quota has-text';
   quotaBtn.title = 'Kuota';
   quotaBtn.setAttribute('aria-label', 'Kuota');
   quotaBtn.setAttribute('aria-haspopup', 'dialog');
@@ -195,17 +194,15 @@ export function createSidebar(container, handlers) {
   quotaFill.setAttribute('stroke-dasharray', String(RING_LEN));
   quotaFill.setAttribute('transform', 'rotate(-90 10 10)');
   quotaMeter.append(ringTrack, quotaFill);
-  quotaBtn.append(quotaMeter);
+  // Always show a number or a dash next to the ring, never an empty circle on its own.
+  const quotaText = document.createElement('span');
+  quotaText.className = 'quota-text';
+  quotaText.setAttribute('aria-hidden', 'true');
+  quotaText.textContent = '–';
+  quotaBtn.append(quotaMeter, quotaText);
   quotaBtn.addEventListener('click', () => handlers.onOpenQuota?.(quotaBtn));
 
-  const memoryBtn = document.createElement('button');
-  memoryBtn.type = 'button';
-  memoryBtn.className = 'sidebar-footer-icon-btn btn-memory';
-  memoryBtn.title = 'Memori';
-  memoryBtn.setAttribute('aria-label', 'Memori');
-  memoryBtn.append(createIcon('sparkle', { size: 16 }));
-  memoryBtn.addEventListener('click', () => handlers.onOpenMemory?.());
-  footer.append(settingsBtn, memoryBtn, quotaBtn);
+  footer.append(settingsBtn, quotaBtn);
 
   container.replaceChildren(brandRow, actions, scrollBody, footer);
 
@@ -241,6 +238,7 @@ export function createSidebar(container, handlers) {
     const shown = remaining === null ? 0 : level.tone === 'danger' ? 1 : remaining;
     quotaFill.setAttribute('stroke-dashoffset', String(RING_LEN * (1 - shown)));
     quotaMeter.dataset.tone = remaining === null ? 'unknown' : level.tone || 'normal';
+    quotaText.textContent = remaining === null ? '–' : `${Math.round(Math.max(0, Math.min(1, remaining)) * 100)}%`;
     const quotaTitle = level?.title || 'Kuota belum diketahui';
     quotaBtn.title = quotaTitle;
     quotaBtn.setAttribute('aria-label', `Kuota: ${quotaTitle}`);

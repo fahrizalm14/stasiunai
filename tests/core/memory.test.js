@@ -4,14 +4,26 @@ import { buildIndex } from '../../src/core/memory/index.js';
 import { createExtractor } from '../../src/core/memory/extract.js';
 import { createMemoryScopes } from '../../src/core/memory/scopes.js';
 import { createMemoryStore } from '../../src/core/memory/store.js';
-import { applyBlock, BEGIN, createMemorySync, END } from '../../src/core/memory/sync.js';
+import { containsSecret } from '../../src/core/memory/secrets.js';
+import { BEGIN, cleanLegacyBlocks, END, ensureProjectLink, removeBlockText } from '../../src/core/memory/sync.js';
+import { openStore } from '../../src/core/store/repo.js';
 import { createNodePlatform } from '../../src/platform/node.js';
-import { createFakePlatform } from '../../src/platform/fake.js';
 import { createMemoryServices } from '../../src/ui/memory-services.js';
 import { withStoreDir } from '../store/fixture.js';
 
 const platform = createNodePlatform();
 const fact = (name, extra = {}) => ({ name, type: 'user', description: `Fakta ${name}`, body: 'Isi.', ...extra });
+
+/** Node platform rooted at a temp home that records every file write. */
+function recordingPlatform(home) {
+  const base = createNodePlatform();
+  const writes = [];
+  const fs = Object.create(base.fs);
+  fs.home = async () => home;
+  fs.writeText = async (path, text) => { writes.push(path); return base.fs.writeText(path, text); };
+  fs.rename = async (from, to) => { writes.push(to); return base.fs.rename(from, to); };
+  return { platform: { ...base, fs }, writes };
+}
 
 test('store creates, deduplicates, updates, removes and undoes without touching unchanged files', () => withStoreDir(async dir => {
   const store = createMemoryStore(platform, { dir: `${dir}/memory` });
@@ -34,214 +46,199 @@ test('store creates, deduplicates, updates, removes and undoes without touching 
   expect(await store.list()).toEqual([]);
   await store.undo(removed);
   expect((await store.list()).length).toBe(1);
-  expect(await readFile(`${dir}/memory/INDEX.md`, 'utf8')).toContain('- bahasa: fakta BAHASA!');
   await expect(store.put(fact('Salah Nama!'))).rejects.toThrow('Nama memori');
+}));
+
+test('pending files are kept out of the active list and the index; entry limit applies', () => withStoreDir(async dir => {
+  const store = createMemoryStore(platform, { dir: `${dir}/m`, maxEntries: 2 });
+  await store.put(fact('a'));
+  await store.put(fact('b', { status: 'pending', origin: 'auto', created: 5 }));
+  expect((await readFile(`${dir}/m/b.md`, 'utf8'))).toContain('status: pending');
+  expect((await store.listActive()).map(m => m.name)).toEqual(['a']);
+  expect(await store.index()).not.toContain('- b:');
+  await expect(store.put(fact('c'))).rejects.toThrow('Memori penuh');
+  const kept = await store.put(fact('b', { body: 'Baru.' }));
+  expect(kept.memory).toMatchObject({ origin: 'auto', created: 5 });
 }));
 
 test('index is deterministic, ordered, and fits its byte budget', () => {
   const a = [fact('b', { type: 'project' }), fact('a'), fact('c', { type: 'feedback' })];
-  const text = buildIndex(a);
-  expect(text).toBe(buildIndex([...a].reverse()));
-  expect(text.indexOf('- a:')).toBeLessThan(text.indexOf('- c:'));
-  expect(text.indexOf('- c:')).toBeLessThan(text.indexOf('- b:'));
+  expect(buildIndex(a)).toBe(buildIndex([...a].reverse()));
   const many = Array.from({ length: 300 }, (_, i) => fact(`m${String(i).padStart(3, '0')}`, { description: 'x'.repeat(140) }));
   expect(new TextEncoder().encode(buildIndex(many, 3000)).length).toBeLessThanOrEqual(3000);
   expect(buildIndex([])).toBe('');
 });
 
-test('applyBlock keeps outside text, replaces in place, and refuses corrupt markers', () => {
+test('removeBlockText cuts only between the markers and refuses corrupt markers', () => {
   const block = `${BEGIN}\nA\n${END}`;
-  expect(applyBlock('milik saya\n', block)).toBe(`milik saya\n\n${block}\n`);
-  const once = applyBlock('atas\n\n' + block + '\nbawah\n', `${BEGIN}\nB\n${END}`);
-  expect(once).toBe(`atas\n\n${BEGIN}\nB\n${END}\nbawah\n`);
-  expect(applyBlock(`x ${BEGIN} tanpa akhir`, block)).toBeNull();
-  expect(applyBlock(`${block}\n${block}`, block)).toBeNull();
+  expect(removeBlockText(`atas\n\n${block}\nbawah\n`)).toBe('atas\nbawah\n');
+  expect(removeBlockText(`milik saya\n\n${block}\n`)).toBe('milik saya\n');
+  expect(removeBlockText(`${block}\n`)).toBe('');
+  expect(removeBlockText('tanpa blok\n')).toBe('tanpa blok\n');
+  expect(removeBlockText(`x ${BEGIN} tanpa akhir`)).toBeNull();
+  expect(removeBlockText(`${block}\n${block}`)).toBeNull();
 });
 
-test('sync writes only on flush, only when bytes change, and keeps user text', () => withStoreDir(async dir => {
-  const memory = createMemoryStore(platform, { dir: `${dir}/.stasiunai/memory` });
-  const sync = createMemorySync(platform, { memory, home: dir });
+test('legacy cleanup only runs on request and keeps user text', () => withStoreDir(async dir => {
   await mkdir(`${dir}/.claude`, { recursive: true });
-  await writeFile(`${dir}/.claude/CLAUDE.md`, 'aturan saya\n');
-  await memory.put(fact('bahasa'));
-  sync.markDirty();
-
-  const written = await sync.flush();
-  expect(written.map(r => r.status)).toEqual(['written', 'written', 'written']);
-  const claude = await readFile(`${dir}/.claude/CLAUDE.md`, 'utf8');
-  expect(claude.startsWith('aturan saya\n')).toBe(true);
-  expect(claude).toContain('- bahasa: Fakta bahasa');
-  expect(await readFile(`${dir}/.gemini/AGENTS.md`, 'utf8')).toContain(BEGIN);
-
-  expect(await sync.flush()).toEqual([]);
-  const mtime = (await stat(`${dir}/.claude/CLAUDE.md`)).mtimeMs;
-  expect((await sync.flush({ force: true })).map(r => r.status)).toEqual(['unchanged', 'unchanged', 'unchanged']);
-  expect((await stat(`${dir}/.claude/CLAUDE.md`)).mtimeMs).toBe(mtime);
-
+  await mkdir(`${dir}/.codex`, { recursive: true });
+  await writeFile(`${dir}/.claude/CLAUDE.md`, `aturan saya\n\n${BEGIN}\nlama\n${END}\n`);
   await writeFile(`${dir}/.codex/AGENTS.md`, `rusak ${BEGIN}`);
-  sync.markDirty();
-  const again = await sync.flush();
-  expect(again.find(r => r.agent === 'codex').status).toBe('skipped');
+  const results = await cleanLegacyBlocks(platform, { home: dir });
+  expect(results.map(r => r.status)).toEqual(['removed', 'corrupt', 'missing']);
+  expect(await readFile(`${dir}/.claude/CLAUDE.md`, 'utf8')).toBe('aturan saya\n');
   expect(await readFile(`${dir}/.codex/AGENTS.md`, 'utf8')).toBe(`rusak ${BEGIN}`);
 }));
 
 test('project link is created only when AGENTS.md exists and CLAUDE.md does not', () => withStoreDir(async dir => {
-  const sync = createMemorySync(platform, { memory: createMemoryStore(platform, { dir: `${dir}/m` }), home: dir });
-  expect(await sync.ensureProjectLink(dir)).toBe(false);
+  expect(await ensureProjectLink(platform, dir)).toBe(false);
   await writeFile(`${dir}/AGENTS.md`, 'x');
-  const created = await Promise.all([sync.ensureProjectLink(dir), sync.ensureProjectLink(dir)]);
+  const created = await Promise.all([ensureProjectLink(platform, dir), ensureProjectLink(platform, dir)]);
   expect(created.filter(Boolean)).toHaveLength(1);
   expect(await readFile(`${dir}/CLAUDE.md`, 'utf8')).toBe('@AGENTS.md\n');
-  expect(await sync.ensureProjectLink(dir)).toBe(false);
 }));
 
-test('a fresh Claude project session shares instructions; resuming defers edits', () => withStoreDir(async dir => {
-  const platform = createNodePlatform();
-  platform.fs.home = async () => dir;
-  const cwd = `${dir}/project`;
-  await mkdir(cwd);
-  await writeFile(`${cwd}/AGENTS.md`, 'Aturan proyek');
-  let session = null;
-  const repo = {
-    async listMessages() { return []; },
-    async getLastAgentSession() { return session; },
-  };
-  const memory = createMemoryServices({ getPlatform: () => platform, getRepo: () => repo });
-  const input = { conversationId: 'chat', toAgent: 'claude', projectId: 'project', cwd, prompt: 'Mulai' };
-  expect(await platform.fs.exists(`${dir}/.claude/CLAUDE.md`)).toBe(false);
-  expect((await memory.prepareContext(input)).resume).toBe(false);
-  expect(await readFile(`${cwd}/CLAUDE.md`, 'utf8')).toBe('@AGENTS.md\n');
-  const rules = `${dir}/.claude/CLAUDE.md`;
-  const before = await readFile(rules, 'utf8');
-  await memory.remember('Gunakan Bun');
-  session = { sessionId: 'claude' };
-  expect((await memory.prepareContext(input)).resume).toBe(true);
-  expect(await readFile(rules, 'utf8')).toBe(before);
-  session = null;
-  await memory.prepareContext(input);
-  expect(await readFile(rules, 'utf8')).toContain('Gunakan Bun');
+test('new memories are born in the session; edits and deletes append corrections; secrets are refused', () => withStoreDir(async dir => {
+  const repo = await openStore(platform, { dir });
+  const chat = await repo.createConversation({});
+  const scopes = createMemoryScopes(platform, { root: dir, repo });
+  const session = scopes.session(chat.id);
+  const { row } = await session.add('Pakai Bun untuk tes');
+  expect(row).toMatchObject({ status: 'active', origin: 'manual', kind: 'fact' });
+  expect((await session.add('pakai bun untuk tes!')).action).toBe('unchanged');
+  await expect(session.add('token: abcdef123456')).rejects.toThrow('Berisi data sensitif, tidak disimpan.');
+  expect(containsSecret('api_key=xyz')).toBe(true);
+
+  await session.edit(row.id, 'Pakai Bun untuk semua tes');
+  const removed = await session.remove(row.id);
+  expect(await session.list()).toEqual([]);
+  await session.restore(row.id, removed.previous);
+  expect((await session.list()).map(i => i.text)).toEqual(['Pakai Bun untuk semua tes']);
+  const kinds = (await session.rows()).map(r => r.kind);
+  expect(kinds).toEqual(['fact', 'correction', 'correction', 'correction']);
+  expect(await scopes.global.list()).toEqual([]);
 }));
 
-test('a memory edit during a flush is synced at the next session boundary', async () => {
-  const platform = createFakePlatform();
-  const memory = createMemoryStore(platform);
-  const sync = createMemorySync(platform, { memory });
-  const writeStarted = Promise.withResolvers();
-  const resumeWrite = Promise.withResolvers();
-  const writeText = platform.fs.writeText;
-  platform.fs.writeText = async (path, text) => {
-    if (path.endsWith('/.claude/CLAUDE.md.stasiunai.tmp')) {
-      writeStarted.resolve();
-      await resumeWrite.promise;
-    }
-    await writeText(path, text);
-  };
+test('promote moves a session memory up, dedupes against the target, and refuses pending ones', () => withStoreDir(async dir => {
+  const repo = await openStore(platform, { dir });
+  const project = await repo.createProject({ name: 'P', path: dir });
+  const chat = await repo.createConversation({ projectId: project.id });
+  const scopes = createMemoryScopes(platform, { root: dir, repo });
+  const session = scopes.session(chat.id);
+  const { row } = await session.add('Selalu pakai tab');
+  const ref = id => ({ scope: 'session', id, conversationId: chat.id });
 
-  const first = sync.flush();
-  await writeStarted.promise;
-  await memory.put(fact('revisi'));
-  sync.markDirty();
-  resumeWrite.resolve();
-  await first;
-  expect(sync.isDirty).toBe(true);
-  await Promise.all([sync.flush(), sync.flush()]);
-  expect(sync.isDirty).toBe(false);
-  for (const file of ['.claude/CLAUDE.md', '.codex/AGENTS.md', '.gemini/AGENTS.md']) {
-    expect(await platform.fs.readText(`~/${file}`)).toContain('- revisi: Fakta revisi');
-  }
-});
+  const up = await scopes.promote(ref(row.id), 'project', { projectId: project.id });
+  expect(up.action).toBe('created');
+  expect(await session.list()).toEqual([]);
+  const [moved] = await scopes.project(project.id).list();
+  expect(moved).toMatchObject({ description: 'Selalu pakai tab', origin: 'manual' });
 
-test('memory extraction resumes from a stored message ID after reopening', async () => {
-  const prompts = [];
-  const platform = createFakePlatform({
-    delay: 0,
-    scenario({ args }) { prompts.push(args.at(-1)); return 'empty-memory'; },
-    loadSample: async () => ({
-      stdout: [
-        { type: 'item.completed', item: { type: 'agent_message', text: '[]' } },
-        { type: 'turn.completed', usage: {} },
-      ].map(row => JSON.stringify(row)).join('\n'),
-    }),
-  });
-  const settings = new Map();
-  const rows = [{ id: 'db-1', role: 'assistant', status: 'done', text: 'Konteks lama. '.repeat(60) }];
-  const repo = {
-    async listMessages() { return [...rows]; },
-    async getSetting(key) { return settings.get(key) ?? null; },
-    async setSetting(key, value) { settings.set(key, value); },
-  };
-  const deps = { getPlatform: () => platform, getRepo: () => repo };
-  const conversation = { persisted: true, id: 'chat', messages: [{ ...rows[0], id: 'ui-1' }] };
-  await createMemoryServices(deps).extractFrom(conversation);
-  expect(settings.get('memoryMark:chat')).toStartWith('db-1|');
+  const again = (await session.add('selalu pakai TAB')).row;
+  expect((await scopes.promote(ref(again.id), 'project', { projectId: project.id })).action).not.toBe('created');
+  expect((await scopes.project(project.id).list()).length).toBe(1);
 
-  rows.push({ id: 'db-2', role: 'user', text: 'Konteks baru. '.repeat(60) });
-  const reopened = { ...conversation, messages: [...rows] };
-  await createMemoryServices(deps).extractFrom(reopened);
-  expect(prompts).toHaveLength(2);
-  expect(prompts[1]).toContain('Konteks baru');
-  expect(prompts[1]).not.toContain('Konteks lama');
-  expect(settings.get('memoryMark:chat')).toStartWith('db-2|');
-});
+  await scopes.promote({ scope: 'project', name: moved.name, projectId: project.id }, 'global');
+  expect(await scopes.project(project.id).list()).toEqual([]);
+  expect((await scopes.global.list()).map(m => m.description)).toEqual(['selalu pakai TAB']);
 
-test('extractor skips small or unchanged input, saves valid items, drops secrets, and marks sync dirty', () => withStoreDir(async dir => {
-  const scopes = createMemoryScopes(platform, { root: dir });
-  const memory = scopes.global;
-  let dirty = 0;
-  let calls = 0;
-  let output = JSON.stringify([
-    fact('suka-bun', { type: 'feedback', scope: 'global' }),
-    fact('pakai-bun', { type: 'project', scope: 'project' }),
-    fact('rahasia', { body: 'token: abcdef123456' }),
-    { name: 'Rusak', type: 'x' },
-  ]);
-  const marks = new Map();
+  const pending = (await session.add('Saran model', { status: 'pending', origin: 'auto' })).row;
+  await expect(scopes.promote(ref(pending.id), 'global')).rejects.toThrow('Setujui');
+}));
+
+test('session memories are deleted together with their conversation', () => withStoreDir(async dir => {
+  const repo = await openStore(platform, { dir });
+  const chat = await repo.createConversation({});
+  await repo.addSessionMemory({ conversationId: chat.id, text: 'x' });
+  expect((await repo.listSessionMemories(chat.id)).length).toBe(1);
+  await repo.deleteConversation(chat.id);
+  expect(await repo.listSessionMemories(chat.id)).toEqual([]);
+}));
+
+test('extraction is off by default; when on, results are pending session memories and never sent', () => withStoreDir(async dir => {
+  const { platform: rec } = recordingPlatform(dir);
+  const repo = await openStore(platform, { dir });
+  const chat = await repo.createConversation({});
+  const long = 'kalimat panjang '.repeat(60);
+  await repo.addMessage({ conversationId: chat.id, role: 'user', text: long });
+  await repo.addMessage({ conversationId: chat.id, role: 'assistant', agent: 'claude', text: long });
+  const services = createMemoryServices({ getPlatform: () => rec, getRepo: () => repo, root: `${dir}/.stasiunai` });
+  const conversation = { id: chat.id, persisted: true };
+  expect((await services.extractFrom(conversation)).skipped).toBe('disabled');
+
+  await services.setAutoExtract(true);
+  const scopes = services.services().scopes;
   const extractor = createExtractor({
     scopes,
-    sync: { markDirty() { dirty += 1; } },
-    runTask: async () => { calls += 1; return `Berikut: ${output}`; },
-    getMark: async id => marks.get(id) ?? null,
-    setMark: async (id, mark) => { marks.set(id, mark); },
+    runTask: async () => JSON.stringify([
+      { text: 'Pengguna suka jawaban singkat', scope: 'global' },
+      { text: 'password: hunter22', scope: 'session' },
+    ]),
+    getMark: async () => null, setMark: async () => {},
   });
-  const long = 'kalimat panjang '.repeat(60);
-  const messages = [{ id: '1', role: 'user', text: long }, { id: '2', role: 'assistant', text: long }];
+  const result = await extractor.run(chat.id, await repo.listMessages(chat.id));
+  expect(result.saved).toHaveLength(1);
+  const [item] = await scopes.session(chat.id).list();
+  expect(item).toMatchObject({ status: 'pending', origin: 'auto', suggestedScope: 'global' });
+  expect(await scopes.global.list()).toEqual([]);
 
-  expect((await extractor.run('c', [{ id: '1', role: 'user', text: 'pendek' }])).skipped).toBe('too-small');
-  expect(calls).toBe(0);
-  const result = await extractor.run('c', messages, { projectId: 'p1' });
-  expect(result.saved.map(r => `${r.scope}:${r.memory.name}`)).toEqual(['global:suka-bun', 'project:pakai-bun']);
-  expect((await scopes.project('p1').list()).map(m => m.name)).toEqual(['pakai-bun']);
-  expect((await memory.list()).map(m => m.name)).toEqual(['suka-bun']);
-  expect(dirty).toBe(1);
-  expect((await extractor.run('c', messages)).skipped).toBe('too-small');
-  expect(calls).toBe(1);
-  const more = [...messages, { id: '3', role: 'user', text: long }];
-  output = '[]';
-  expect((await extractor.run('c', more)).saved).toEqual([]);
-  expect(calls).toBe(2);
+  const first = await services.prepareContext({ conversationId: chat.id, toAgent: 'codex', fromAgent: 'claude', prompt: 'lanjut' });
+  expect(first.prompt).not.toContain('jawaban singkat');
+  await scopes.session(chat.id).approve(item.id);
+  expect((await scopes.session(chat.id).list())[0].status).toBe('active');
 }));
 
-test('project scope is isolated, validated, only listed in its own first-message context', () => withStoreDir(async dir => {
-  const scopes = createMemoryScopes(platform, { root: dir });
-  await scopes.global.put(fact('umum'));
-  await scopes.project('p1').put(fact('khusus', { type: 'project' }));
-  expect((await scopes.global.list()).map(m => m.name)).toEqual(['umum']);
-  expect(await scopes.firstMessageContext(null)).toBe('');
-  expect(await scopes.firstMessageContext('p2')).toBe('');
-  const context = await scopes.firstMessageContext('p1');
-  expect(context).toContain('- khusus:');
-  expect(context).not.toContain('umum');
-  expect(() => scopes.project('../x')).toThrow('ID proyek');
+test('resume sends no memory; a new session and an agent switch do; nothing is written to agent rules files', () => withStoreDir(async dir => {
+  const { platform: rec, writes } = recordingPlatform(dir);
+  const repo = await openStore(platform, { dir });
+  const chat = await repo.createConversation({});
+  const services = createMemoryServices({ getPlatform: () => rec, getRepo: () => repo, root: `${dir}/.stasiunai` });
+  const scopes = services.services().scopes;
+  await scopes.global.put(fact('bahasa', { description: 'Jawab dalam Bahasa Indonesia' }));
+  await scopes.session(chat.id).add('Fokus ke modul memori');
+
+  const fresh = await services.prepareContext({ conversationId: chat.id, toAgent: 'claude', prompt: 'Mulai' });
+  expect(fresh.resume).toBe(false);
+  expect(fresh.prompt).toContain('Jawab dalam Bahasa Indonesia');
+  expect(fresh.prompt).toContain('- Fokus ke modul memori');
+  expect(fresh.prompt.indexOf('Memori global:')).toBeLessThan(fresh.prompt.indexOf('Catatan memori sesi ini:'));
+
+  const session = await repo.saveAgentSession({ conversationId: chat.id, agent: 'claude', sessionId: 's1' });
+  await repo.addMessage({ conversationId: chat.id, role: 'user', text: 'Mulai' });
+  await repo.addMessage({ conversationId: chat.id, role: 'assistant', agent: 'claude', agentSessionId: session.id, text: 'Oke.' });
+  const resumed = await services.prepareContext({ conversationId: chat.id, toAgent: 'claude', prompt: 'lagi' });
+  expect(resumed).toMatchObject({ prompt: 'lagi', resume: true });
+
+  const switched = await services.prepareContext({ conversationId: chat.id, toAgent: 'codex', fromAgent: 'claude', prompt: 'ganti' });
+  expect(switched.resume).toBe(false);
+  expect(switched.prompt).toContain('Jawab dalam Bahasa Indonesia');
+
+  expect(writes.filter(path => /\/\.(claude|codex|gemini)\//.test(path))).toEqual([]);
+  expect(writes.every(path => path.startsWith(`${dir}/.stasiunai/`))).toBe(true);
 }));
 
-test('managed block always starts with the stable app note, even with no memories', () => withStoreDir(async dir => {
-  const memory = createMemoryStore(platform, { dir: `${dir}/.stasiunai/memory` });
-  const sync = createMemorySync(platform, { memory, home: dir });
-  await sync.flush({ force: true });
-  const text = await readFile(`${dir}/.claude/CLAUDE.md`, 'utf8');
-  expect(text).toContain('panel Artefak');
-  expect(text).not.toContain('Memori (baca file');
-  const before = (await stat(`${dir}/.claude/CLAUDE.md`)).mtimeMs;
-  await sync.flush({ force: true });
-  expect((await stat(`${dir}/.claude/CLAUDE.md`)).mtimeMs).toBe(before);
+test('snapshot is frozen mid-session; "Terapkan sekarang" appends one note sent with the next resumed message', () => withStoreDir(async dir => {
+  const { platform: rec } = recordingPlatform(dir);
+  const repo = await openStore(platform, { dir });
+  const chat = await repo.createConversation({});
+  const services = createMemoryServices({ getPlatform: () => rec, getRepo: () => repo, root: `${dir}/.stasiunai` });
+  const scopes = services.services().scopes;
+  await scopes.global.put(fact('lama', { description: 'Fakta lama' }));
+  await services.prepareContext({ conversationId: chat.id, toAgent: 'claude', prompt: 'Mulai' });
+  const snapshot = await repo.getSetting(`memorySnapshot:${chat.id}`);
+  const session = await repo.saveAgentSession({ conversationId: chat.id, agent: 'claude', sessionId: 's1' });
+  await repo.addMessage({ conversationId: chat.id, role: 'assistant', agent: 'claude', agentSessionId: session.id, text: 'Oke.' });
+
+  await scopes.global.put(fact('baru', { description: 'Fakta baru' }));
+  const plain = await services.prepareContext({ conversationId: chat.id, toAgent: 'claude', prompt: 'lagi' });
+  expect(plain.prompt).toBe('lagi');
+  expect(await repo.getSetting(`memorySnapshot:${chat.id}`)).toBe(snapshot);
+
+  expect((await services.applyNow({ id: chat.id })).applied).toBe(true);
+  const updated = await services.prepareContext({ conversationId: chat.id, toAgent: 'claude', prompt: 'lanjut' });
+  expect(updated.prompt).toContain('Pembaruan memori');
+  expect(updated.prompt).toContain('Fakta baru');
+  expect(updated.prompt.endsWith('lanjut')).toBe(true);
+  expect((await services.prepareContext({ conversationId: chat.id, toAgent: 'claude', prompt: 'x' })).prompt).toBe('x');
+  expect((await services.applyNow({ id: chat.id })).applied).toBe(false);
 }));

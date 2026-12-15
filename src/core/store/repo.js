@@ -2,6 +2,7 @@ import { migrate } from './migrate.js';
 import { createSqlite } from './sqlite.js';
 import { conversationOrder, filterConversations, matchConversations, searchTerms } from './search.js';
 import { createHandoffStore } from './handoffs.js';
+import { createSessionMemoryStore } from './session-memories.js';
 import { createTurnStore } from './turns.js';
 
 /** @typedef {import('../../platform/contract.js').Platform} Platform */
@@ -89,6 +90,7 @@ export async function openStore(platform, { dir = '~/.stasiunai' } = {}) {
   const repo = {
     ...createTurnStore(db),
     ...createHandoffStore(db),
+    ...createSessionMemoryStore(db),
     /** @param {ProjectFields & {id?: string, createdAt?: number, updatedAt?: number}} input */
     async createProject({
       name, path, remote = false, archived = false, defaultAgent = null, defaultModel = null,
