@@ -251,7 +251,8 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
      */
     async compactConversation(conversation, { tailCount = COMPACT_TAIL_MESSAGES } = {}) {
       const parts = services();
-      if (!parts || !conversation?.persisted) return null;
+      // Check before summarizing: a busy or deleted chat must not pay for a summary it cannot keep.
+      if (!parts || !conversation?.persisted || conversation.running || conversation.deleting) return null;
       const agent = conversation.activeAgent;
       const compactKey = `${COMPACT_PREFIX}${conversation.id}:${agent}`;
       const previous = await parts.repo.getSetting(compactKey, null);

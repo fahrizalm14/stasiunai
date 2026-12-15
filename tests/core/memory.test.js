@@ -493,3 +493,43 @@ test('stage E: two projects keep their own facts in new and resumed sessions, an
   expect(other.prompt).not.toContain('FAKTA_PROYEK_A');
   expect(other.prompt).not.toContain('KANDIDAT_PENDING_A');
 }));
+
+test('stage G: a running or deleted chat is not summarized, so no summary cost is spent', () => withStoreDir(async dir => {
+  const { platform: rec } = recordingPlatform(dir);
+  const repo = await openStore(platform, { dir });
+  const chat = await repo.createConversation({});
+  await repo.addMessage({ conversationId: chat.id, role: 'user', text: 'Pesan pertama' });
+  const services = createMemoryServices({ getPlatform: () => rec, getRepo: () => repo, root: `${dir}/.stasiunai` });
+  const parts = services.services();
+  let summarized = 0;
+  const realCompact = parts.handoff.compact;
+  parts.handoff.compact = async input => { summarized += 1; return realCompact(input); };
+
+  expect(await services.compactConversation({ id: chat.id, persisted: true, activeAgent: 'claude', running: true })).toBeNull();
+  expect(await services.compactConversation({ id: chat.id, persisted: true, activeAgent: 'claude', deleting: true })).toBeNull();
+  expect(summarized).toBe(0);
+  expect(await repo.getSetting(`compactContext:${chat.id}:claude`, null)).toBeNull();
+  parts.handoff.compact = realCompact;
+}));
+
+test('stage G: compacting again while the packet is still pending keeps the first rule', () => withStoreDir(async dir => {
+  const { platform: rec } = recordingPlatform(dir);
+  const repo = await openStore(platform, { dir });
+  const chat = await repo.createConversation({});
+  const services = createMemoryServices({ getPlatform: () => rec, getRepo: () => repo, root: `${dir}/.stasiunai` });
+  const session = await repo.saveAgentSession({ conversationId: chat.id, agent: 'claude', sessionId: 's-1' });
+  const add = (i, text) => repo.addMessage({
+    conversationId: chat.id, role: i % 2 ? 'user' : 'assistant', agent: i % 2 ? null : 'claude',
+    agentSessionId: i % 2 ? null : session.id, text,
+  });
+  for (let i = 1; i <= 4; i += 1) await add(i, i === 1 ? 'Wajib kompatibel dengan v1.' : `Pesan awal ${i}.`);
+  const conv = { id: chat.id, persisted: true, activeAgent: 'claude', cwd: dir, sessions: { claude: 's-1' } };
+  await services.compactConversation(conv);
+  for (let i = 5; i <= 10; i += 1) await add(i, `Lanjutan ${i}.`);
+  await services.compactConversation(conv);
+  const packet = await repo.getSetting(`compactContext:${chat.id}:claude`, null);
+  expect(packet.pending).toBe(true);
+  expect(packet.body).toContain('Wajib kompatibel dengan v1.');
+  const next = await services.prepareContext({ conversationId: chat.id, toAgent: 'claude', prompt: 'Lanjut' });
+  expect(next.prompt).toContain('Wajib kompatibel dengan v1.');
+}));

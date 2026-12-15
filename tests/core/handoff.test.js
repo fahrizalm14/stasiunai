@@ -411,3 +411,36 @@ test('stage D: handoff and compaction pass their kind and conversation to runTas
   expect(metas.slice(afterSwitch).every(meta => meta.kind === 'compact' && meta.conversationId === chat.id)).toBe(true);
   expect(prompts.every(prompt => prompt.startsWith('Summarize a coding chat'))).toBe(true);
 }));
+
+// Stage F: repeated tool output stays out of app prompts; status, the failure and file paths remain,
+// and the full detail stays in history.
+test('stage F: repeated command output never changes the handoff prompt, while status, failure and file paths remain', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const noisy = `${Array.from({ length: 400 }, (_, i) => `LOG ulang ${i}: menunggu modul`).join('\n')}\nFAIL_DI_TENGAH: assertion gagal pada modul utama`;
+  const build = async detail => {
+    const chat = await store.createConversation({});
+    await store.addMessage({ conversationId: chat.id, role: 'user', text: 'Perbaiki tes' });
+    await store.addMessage({
+      conversationId: chat.id, role: 'assistant', agent: 'claude', text: 'Sudah dicoba.',
+      steps: [
+        { kind: 'command', state: 'error', title: 'Perintah', detail, info: { op: 'command', command: 'bun test' } },
+        { kind: 'file', state: 'done', title: 'Edit', detail: 'src/ui/save.js', info: { op: 'edit', path: 'src/ui/save.js' } },
+      ],
+    });
+    return chat;
+  };
+  const noisyChat = await build(noisy);
+  const quietChat = await build('ok');
+  const prompts = [];
+  const service = createHandoffService({ store, runTask: async prompt => { prompts.push(prompt); return 'Ringkasan.'; } });
+  const withLog = await service.prepare({ conversationId: noisyChat.id, toAgent: 'codex', prompt: 'lanjut' });
+  const withoutLog = await service.prepare({ conversationId: quietChat.id, toAgent: 'codex', prompt: 'lanjut' });
+
+  for (const prompt of prompts) expect(prompt).not.toContain('LOG ulang');
+  expect(withLog.prompt).toBe(withoutLog.prompt);
+  expect(withLog.handoff.summary).not.toContain('FAIL_DI_TENGAH');
+  expect(withLog.handoff.summary).toContain('[gagal] bun test');
+  expect(withLog.handoff.summary).toContain('File diubah: src/ui/save.js');
+  const [assistant] = (await store.listMessages(noisyChat.id)).filter(m => m.role === 'assistant');
+  expect(assistant.steps[0].detail).toContain('FAIL_DI_TENGAH');
+}));

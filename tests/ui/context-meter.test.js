@@ -136,3 +136,24 @@ test('turnBreakdown treats a missing cache split as zero new input when totals a
     totalIn: 500, fresh: 500, cacheRead: 0, cacheWrite: 0, output: 20, thinking: 0,
   });
 });
+
+test('stage G: a double click on compact runs one compaction, and unknown context still offers it', async () => {
+  await withDOM(async root => {
+    let compacted = 0;
+    const host = document.createElement('div');
+    root.append(host);
+    let opened = null;
+    const meter = createContextMeter(host, {
+      popover: { openCustom(opts) { opened = opts; return true; }, close() {} },
+      async onCompact() { compacted += 1; await new Promise(resolve => setTimeout(resolve, 5)); },
+    });
+    meter.render(conversation('codex', { inputTokens: 67_216, outputTokens: 196 }));
+    host.querySelector('.context-meter-btn').dispatchEvent(new Event('click'));
+    const action = opened.content.querySelector('.context-compact-btn');
+    expect(action).not.toBeNull();
+    action.dispatchEvent(new Event('click'));
+    action.dispatchEvent(new Event('click'));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(compacted).toBe(1);
+  });
+});
