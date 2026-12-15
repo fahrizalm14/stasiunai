@@ -33,6 +33,7 @@ export function mapStoredMessage(row) {
       detail: String(step?.detail || ''),
       state: String(step?.state === 'running' && ['stopped', 'error'].includes(status) ? 'error' : step?.state || 'done'),
       textOffset: Number.isSafeInteger(step?.textOffset) ? step.textOffset : undefined,
+      ...(step?.output === true ? { output: true } : {}),
       ...(info ? { info } : {}),
     };
   });
@@ -49,6 +50,7 @@ export function mapStoredMessage(row) {
     role: 'assistant',
     createdAt: Number(row.createdAt ?? Date.now()),
     text: typeof row.text === 'string' ? row.text : '',
+    ...(Number.isSafeInteger(row.answerOffset) ? { answerOffset: row.answerOffset } : {}),
     agent: /** @type {AgentId} */ (row.agent || 'claude'),
     model: row.model || '',
     effort: /** @type {EffortLevel | undefined} */ (row.effort || undefined),

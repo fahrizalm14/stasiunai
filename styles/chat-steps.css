@@ -21,6 +21,7 @@
 }
 .step-group > summary::before { order: 10; content: '›' / ''; transition: transform var(--dur-fast) ease; }
 .step-group[open] > summary { border-bottom: 0; }
+.step-group > summary[hidden] { display: none; }
 .step-group > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .step-group-label { font-size: var(--text-base); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .step-group[data-state="running"] .step-group-label { color: var(--text-secondary); }

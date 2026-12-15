@@ -33,6 +33,7 @@
  * @property {string} detail
  * @property {string} state
  * @property {number} [textOffset] Character offset in the assistant text when the step started.
+ * @property {boolean} [output] File registered after the assistant finished its reply.
  * @property {import('../core/step-info.js').StepInfo} [info] Structured metadata for summaries, diffs and todos.
  *
  * @typedef {Object} ChatMessage
@@ -40,6 +41,7 @@
  * @property {'user'|'assistant'|'divider'} role
  * @property {number} createdAt
  * @property {string} [text]
+ * @property {number} [answerOffset]
  * @property {AgentId} [agent]
  * @property {string} [model]
  * @property {EffortLevel} [effort]

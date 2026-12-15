@@ -323,11 +323,12 @@ test('bridge Codex keeps both replies, sends composer choices and resumes with a
       expect(first.querySelector('.msg-agent-label').textContent).toBe('Codex · gpt-6.2-sol · low');
       const timeline = first.querySelector('.message-timeline');
       expect(timeline.children.map(node => node.className))
-        .toEqual(['markdown-host', 'step-group', 'markdown-host']);
+        .toEqual(['work-block', 'markdown-host']);
       const group = timeline.querySelector('.step-group');
       expect(group.querySelector('.step-item')).toBeNull();
-      group.open = true;
-      group.dispatchEvent(new Event('toggle'));
+      const work = timeline.querySelector('.work-block');
+      work.open = true;
+      work.dispatchEvent(new Event('toggle'));
       const step = group.querySelector('.step-item');
       expect(step.querySelector('.step-title').textContent).toContain('ls docs');
       expect(first.querySelector('.msg-usage').hidden).toBe(false);
@@ -370,13 +371,14 @@ test('step groups are lazy, retain their position and focus, and allow one open 
     const record = createMessageNode(message, {});
     root.append(record.el);
     const timeline = record.el.querySelector('.message-timeline');
-    expect(timeline.children.map(el => el.className)).toEqual(['markdown-host', 'step-group', 'markdown-host']);
+    expect(timeline.children.map(el => el.className)).toEqual(['work-block', 'markdown-host']);
     const group = timeline.querySelector('.step-group');
     expect(group.querySelector('.step-group-label').textContent).toBe('Menjalankan 1 perintah, 1 langkah lain');
     expect(group.querySelector('.step-group-preview').textContent).toBe('Daftar file');
     expect(group.querySelector('.step-item')).toBeNull();
-    group.open = true;
-    group.dispatchEvent(new Event('toggle'));
+    const work = timeline.querySelector('.work-block');
+    work.open = true;
+    work.dispatchEvent(new Event('toggle'));
 
     const [step, second] = group.querySelectorAll('.step-item');
     expect(step.querySelector('.step-detail')).toBeNull();
@@ -397,15 +399,14 @@ test('step groups are lazy, retain their position and focus, and allow one open 
     });
     // Narration splitting the steps: the process folds into one work block, the answer stays outside.
     expect(timeline.children.map(el => el.className)).toEqual(['work-block', 'markdown-host']);
-    const work = timeline.querySelector('.work-block');
-    expect(work.open).toBeFalsy();
+    expect(timeline.querySelector('.work-block')).toBe(work);
+    expect(work.open).toBe(true);
     expect(work.querySelector('.work-block-body').children.map(el => el.className))
       .toEqual(['markdown-host', 'step-group', 'markdown-host', 'step-group']);
     expect(timeline.querySelector('.step-group')).toBe(group);
     expect(group.querySelector('.step-item')).toBe(step);
     expect(group.querySelector('.step-group-label').textContent).toBe('Menjalankan 1 perintah, 2 langkah lain');
     expect(list.scrollTop).toBe(20);
-    // The group moved into the (closed) work block, so focus is not kept; its open row is.
     expect(step.open).toBe(true);
 
     second.open = true;

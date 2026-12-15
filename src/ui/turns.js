@@ -239,7 +239,7 @@ export function createChatTurns({
           : null;
         const attachOutputs = async () => {
           if (generatedImages) for await (const path of generatedImages(conv.sessions[agent])) {
-            const stepEvent = { type: 'step', kind: 'file', title: 'Gambar dihasilkan', detail: path, state: 'done' };
+            const stepEvent = { type: 'step', kind: 'file', title: 'Gambar dihasilkan', detail: path, state: 'done', output: true };
             await recordStep(stepEvent);
           }
           if (!/^Artefak:[ \t]+/im.test(message.text)) return;
@@ -250,7 +250,7 @@ export function createChatTurns({
               if (message.steps.some(step => step.kind === 'file'
                 && [step.detail, step.info?.path, ...(step.info?.files ?? []).map(file => file.path)].includes(item.path))) continue;
               await recordStep({ type: 'step', kind: 'file', title: 'Artefak dihasilkan',
-                detail: item.path, state: 'done', info: { op: 'create', path: item.path } });
+                detail: item.path, state: 'done', output: true, info: { op: 'create', path: item.path } });
             }
           } catch { /* A missing output cannot change the conversation result. */ }
         };
@@ -268,6 +268,7 @@ export function createChatTurns({
               break;
             case 'text':
               if (typeof event.delta === 'string') {
+                if (Number.isSafeInteger(event.answerOffset)) message.answerOffset ??= event.answerOffset;
                 message.text += event.delta;
                 if (!nativePlan && /[\r\n`]/.test(event.delta)) {
                   const plan = readPlanBlocks(message.text, planOffset);

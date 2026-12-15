@@ -4,9 +4,10 @@
 /**
  * @typedef (
  *   {type: 'session', sessionId: string} |
- *   {type: 'text', delta: string} |
+ *   {type: 'text', delta: string, answerOffset?: number} |
  *   {type: 'step', kind: 'tool'|'command'|'file'|'plan'|'thinking', title: string,
- *     detail: string, state: 'running'|'done'|'error', info?: import('../step-info.js').StepInfo} |
+ *     detail: string, state: 'running'|'done'|'error', key?: string, output?: boolean,
+ *     info?: import('../step-info.js').StepInfo} |
  *   {type: 'usage', inputTokens: number, outputTokens: number} |
  *   {type: 'limit', agent: 'claude'|'codex'|'agy', resetsAt: string|null, utilization: number|null,
  *     status: string|null} |

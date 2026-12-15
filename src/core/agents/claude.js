@@ -76,7 +76,8 @@ function claudeTool(block, state) {
     return [step('plan', 'Rencana mode baca', block.input.plan, 'done')];
   }
   const detail = block.input?.command ?? block.input?.file_path ?? block.input;
-  return [step(kind, name, detail, 'running', claudeStepInfo(name, block.input))];
+  const event = step(kind, name, detail, 'running', claudeStepInfo(name, block.input));
+  return [block.id ? { ...event, key: block.id } : event];
 }
 
 function textMessage(state, id) {
@@ -122,8 +123,9 @@ function messageBlocks(record, state, role) {
         return applyPlanResult(tool, block, state, blocks.length === 1 ? record.tool_use_result : null);
       }
       if (tool?.silent && !block.is_error) return [];
-      return [step(tool?.kind ?? 'tool', tool?.name ?? 'Hasil alat', block.content,
-        block.is_error ? 'error' : 'done')];
+      const event = step(tool?.kind ?? 'tool', tool?.name ?? 'Hasil alat', block.content,
+        block.is_error ? 'error' : 'done');
+      return [tool && block.tool_use_id ? { ...event, key: block.tool_use_id } : event];
     }
     return [];
   });

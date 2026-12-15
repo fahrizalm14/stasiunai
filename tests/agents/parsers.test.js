@@ -148,6 +148,17 @@ test('Codex separates messages without separating chunks of the same message', (
   ]))).toBe('4721.\nSaya ingat.\nSelesai.');
 });
 
+test('Codex marks an answer even when the phase only arrives on the completed snapshot', () => {
+  const records = [
+    { type: 'item.completed', item: { type: 'agent_message', id: 'comment', phase: 'commentary', text: 'Memeriksa.' } },
+    { type: 'item.updated', item: { type: 'agent_message', id: 'answer', text: 'Selesai.' } },
+    { type: 'item.completed', item: { type: 'agent_message', id: 'answer', phase: 'final_answer', text: 'Selesai.' } },
+  ];
+  const events = parse(codex, records);
+  expect(answer(events)).toBe('Memeriksa.\nSelesai.');
+  expect(events.at(-1)).toEqual({ type: 'text', delta: '', answerOffset: 'Memeriksa.'.length });
+});
+
 test('Antigravity uses turn usage and handles tool steps and quota failures', () => {
   const events = parse(agy, [
     { event: 'step_update', step_update: { step_type: 'tool_call', tool_name: 'run_command', state: 'ACTIVE',

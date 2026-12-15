@@ -23,7 +23,7 @@ const sessionColumns = `id, conversation_id AS conversationId, agent, session_id
   model, effort, remote, started_at AS startedAt, ended_at AS endedAt`;
 const messageColumns = `id, conversation_id AS conversationId, agent_session_id AS agentSessionId,
   role, agent, model, effort, json_quote(text) AS textJson, steps_json AS stepsJson,
-  usage_json AS usageJson, status, created_at AS createdAt`;
+  usage_json AS usageJson, status, created_at AS createdAt, answer_offset AS answerOffset`;
 
 const projectFields = {
   name: 'name', path: 'path', remote: 'remote', archived: 'archived', defaultAgent: 'default_agent',
@@ -65,10 +65,11 @@ function asConversation(row) {
 
 function asMessage(row) {
   if (!row) return null;
-  const { textJson, stepsJson, usageJson, ...message } = row;
+  const { textJson, stepsJson, usageJson, answerOffset, ...message } = row;
   // json_quote preserves embedded NULs that the shell's -json text formatter truncates.
   return {
     ...message,
+    ...(Number.isSafeInteger(answerOffset) ? { answerOffset } : {}),
     text: JSON.parse(textJson),
     steps: (stepsJson === null ? null : JSON.parse(stepsJson)) ?? [],
     usage: usageJson === null ? null : JSON.parse(usageJson),

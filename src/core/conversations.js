@@ -6,7 +6,7 @@ import { finalizeAgentSteps, recordAgentStep } from './agent-steps.js';
 /** @typedef {import('./store/turns.js').TurnInput & {permission?: string, cwd: string}} TurnInput */
 /** @typedef {import('./agents/common.js').AgentEvent} AgentEvent */
 /** @typedef {TurnInput & Awaited<ReturnType<Store['insertTurn']>>} Turn */
-/** @typedef {{text: string, steps: import('./agent-steps.js').RecordedStep[],
+/** @typedef {{text: string, answerOffset?: number, steps: import('./agent-steps.js').RecordedStep[],
  *   usage: {inputTokens: number, outputTokens: number} | null,
  *   status: 'streaming' | 'done' | 'error' | 'stopped'}} Output */
 /** @typedef {{output: Output, sessionId: string | null, dirty: boolean, failed: boolean,
@@ -78,6 +78,7 @@ export function createConversationService(platform, store) {
         state.sessionId = event.sessionId;
         break;
       case 'text':
+        if (Number.isSafeInteger(event.answerOffset)) output.answerOffset ??= event.answerOffset;
         output.text += event.delta;
         break;
       case 'step':

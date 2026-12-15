@@ -269,7 +269,7 @@ export function createMessageNode(msg, handlers) {
       if (!workLabel.hidden) workLabel.textContent = formatWorkDuration(nextMsg.durationMs);
     }
 
-    timeline.update(copyText, nextMsg.steps || [], isStreaming);
+    timeline.update(copyText, nextMsg.steps || [], isStreaming, nextMsg.answerOffset);
     turnChanges.update(nextMsg.steps || [], nextMsg.status);
     imageStrip.update(imagePathsFromSteps(nextMsg.steps));
 

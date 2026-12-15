@@ -1,22 +1,22 @@
 # Aturan untuk agen yang mengerjakan StasiunAI
 
-Kamu (Codex, Antigravity, atau Claude Code) sedang membangun StasiunAI. Baca dulu:
-1. `docs/SPEC.md` — apa yang dibangun dan keputusan yang sudah final.
-2. `docs/STAGES.md` — tahap yang sedang dikerjakan dan kriteria selesainya.
-3. `docs/reference/` — API app desktop, protokol CLI, aturan halaman artifact.
+Baca [README.md](README.md), [spesifikasi](docs/SPEC.md), dan [tahap pembangunan](docs/STAGES.md). Gunakan [backlog](docs/BACKLOG.md) untuk status pekerjaan. Rujuk [kontrak desktop](docs/reference/desktop-api.md), [protokol CLI](docs/reference/cli-protocols.md), atau [aturan halaman artefak](docs/reference/artifact-rules.md) sesuai tugas.
 
-## Aturan kerja
-- Kerjakan **hanya** tugas dan file yang disebut di instruksi tugasmu. Jangan mengubah `docs/SPEC.md`, `docs/STAGES.md`, `src/platform/contract.js`, atau file tahap lain kecuali diminta; kalau menurutmu perlu, tulis usulannya di laporan akhir.
-- Jangan commit, push, membuat branch, atau memasang dependensi global. Dependensi dev lokal hanya lewat `bun add -d` dan sebutkan di laporan.
-- JavaScript biasa (ES modules), tanpa build, tanpa TypeScript. Tipe lewat JSDoc. File < ~400 baris, satu tanggung jawab per file. Nama dan komentar kode dalam bahasa Inggris; teks UI dalam Bahasa Indonesia.
-- Kode app tidak boleh memanggil `claude.use(...)` di luar `src/platform/desktop.js`.
-- Data dari agen, file, atau DB tidak pernah menjadi markup: pakai `textContent`, atau DOMPurify untuk Markdown/HTML. Tidak ada `innerHTML` dengan data mentah, `eval`, atau `new Function`.
-- Proses: selalu `spawn` dengan array argumen dan path absolut, tanpa shell. SQL: nilai selalu lewat `.parameter set`, tidak pernah disambung ke string SQL.
-- Jangan pernah menulis di luar folder proyek dan `~/.stasiunai/` (tes memakai folder sementara). Jangan membaca atau mencetak isi file kredensial (`auth.json`, `oauth_creds.json`, `.env`).
-- Tes: `bun test`. Tes yang memanggil CLI asli hanya berjalan dengan `STASIUN_LIVE=1`.
+## Batas pekerjaan
 
-## Laporan akhir (wajib, ringkas)
-1. Apa yang dikerjakan (≤ 5 butir).
-2. Daftar file dibuat/diubah.
-3. Hasil `bun test` (jumlah lulus/gagal) dan cara mengujinya manual.
-4. Hal yang belum selesai, asumsi, atau usulan perubahan spesifikasi.
+- Kerjakan tugas yang diminta beserta file yang langsung diperlukan. Perubahan spesifikasi, tahapan, atau `src/platform/contract.js` memerlukan permintaan eksplisit. Catat usulan di laporan akhir.
+- Commit, push, dan pembuatan branch memerlukan permintaan eksplisit. Pertahankan perubahan lokal pengguna. Instalasi dependensi global dilarang. Tambahkan dependensi dev lokal lewat `bun add -d` dan catat di laporan.
+- Gunakan JavaScript ES modules tanpa build atau TypeScript. Gunakan JSDoc untuk tipe. Usahakan satu tanggung jawab dan kurang dari sekitar 400 baris per file. Gunakan nama dan komentar kode dalam bahasa Inggris serta teks UI dalam Bahasa Indonesia.
+
+## Kontrak implementasi
+
+- Panggilan `claude.use(...)` hanya ada di `src/platform/desktop.js`. Jalankan proses melalui platform dengan path absolut, array argumen, dan shell dimatikan. Ikat nilai SQL lewat `.parameter set`.
+- Perlakukan keluaran CLI, file, dan SQLite sebagai data. Gunakan `textContent` atau Markdown/HTML yang disanitasi DOMPurify. Hindari `innerHTML` untuk data mentah, `eval`, dan `new Function`.
+- Normalisasikan event Claude Code, Codex, dan Antigravity di adapter. Pertahankan identitas dan urutan langkah saat status berubah. Work Block membaca langkah yang sama dengan riwayat chat. Jaga agar jawaban akhir dan checklist tetap terlihat.
+- Batasi penulisan ke folder proyek dan `~/.stasiunai/`, dengan pengecualian folder temporer untuk tes. Simpan file hasil yang dipakai proyek di folder proyek serta salinan dan data aplikasi di `~/.stasiunai/`. Jangan baca atau cetak file kredensial seperti `auth.json`, `oauth_creds.json`, atau `.env`.
+
+## Verifikasi dan laporan
+
+Jalankan `bun test`. Tes yang memanggil CLI asli hanya berjalan dengan `STASIUN_LIVE=1`. Untuk Work Block, uji keluaran ketiga adapter, termasuk pembaruan saat streaming dan pembukaan riwayat. Jika ada beberapa langkah kerja, buat daftar rencana singkat dan perbarui progresnya.
+
+Laporan akhir memuat maksimal lima butir ringkasan pekerjaan, daftar file yang dibuat atau diubah, jumlah tes lulus/gagal, cara uji manual, dan batas verifikasi yang masih berlaku.

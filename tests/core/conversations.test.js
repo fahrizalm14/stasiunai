@@ -51,6 +51,8 @@ test('persists fake agent turns, then resumes A after switching A → B → A', 
   expect(messages.map(message => message.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'user', 'assistant']);
   expect(messages[1]).toMatchObject({ status: 'done', text: 'pong' });
   expect(messages[3]).toMatchObject({ status: 'done', usage: { inputTokens: expect.any(Number) } });
+  expect(messages[3].answerOffset).toBeGreaterThan(0);
+  expect(messages[3].text.slice(messages[3].answerOffset).trim()).not.toBe(messages[3].text.trim());
   expect(messages[3].steps.length).toBeGreaterThan(0);
   expect(messages[5].agentSessionId).toBe(messages[1].agentSessionId);
   expect(messages[5].agentSessionId).not.toBe(messages[3].agentSessionId);

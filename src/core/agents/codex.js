@@ -16,13 +16,21 @@ function resumeWarning(error) {
 
 function messageEvents(item, state) {
   const messages = state.messages ??= new Map();
+  const offsets = state.messageOffsets ??= new Map();
   const key = item.id ?? item.phase ?? 'message';
   const startsMessage = messages.size > 0 && !messages.has(key);
   const events = snapshotDelta(messages, key, item.text);
   if (events.length) {
     const [event] = events;
+    if (!offsets.has(key)) offsets.set(key, state.textLength ?? 0);
     if (startsMessage && !state.endsWithNewline && !/^\r?\n/.test(event.delta)) event.delta = '\n' + event.delta;
     state.endsWithNewline = /\n[ \t]*$/.test(event.delta);
+    state.textLength = (state.textLength ?? 0) + event.delta.length;
+  }
+  if (item.phase === 'final_answer' && !state.hasAnswerOffset && offsets.has(key)) {
+    state.hasAnswerOffset = true;
+    if (!events.length) events.push({ type: 'text', delta: '' });
+    events[0].answerOffset = offsets.get(key);
   }
   return events;
 }
@@ -90,8 +98,13 @@ export function parseLine(line, state = {}) {
       return [];
     case 'item.started':
     case 'item.updated':
-    case 'item.completed':
-      return itemEvents(record, state);
+    case 'item.completed': {
+      const events = itemEvents(record, state);
+      for (const event of events) {
+        if (event.type === 'step' && event.kind !== 'plan' && typeof record.item?.id === 'string') event.key = record.item.id;
+      }
+      return events;
+    }
     case 'turn.completed':
       return [...usageEvent(record.usage), { type: 'done', status: 'success' }];
     case 'turn.failed':

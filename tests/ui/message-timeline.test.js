@@ -1,5 +1,9 @@
 import { expect, test } from 'bun:test';
+import { createFakePlatform } from '../../src/platform/fake.js';
+import { createMessageNode } from '../../src/ui/message-node.js';
 import { createMessageTimeline } from '../../src/ui/message-timeline.js';
+import { createStore } from '../../src/ui/state.js';
+import { createChatTurns } from '../../src/ui/turns.js';
 import { withDOM } from './dom-fixture.js';
 
 const steps = [
@@ -45,8 +49,86 @@ test('while live the work block shows a spinner and the running step', () => wit
   expect(work.querySelector('.work-block-preview').textContent).toBe('bun run build');
 }));
 
-test('a single step group stays as is, without a work block', () => withDOM(() => {
+test('a single step group opens directly inside the work block', () => withDOM(() => {
   const timeline = createMessageTimeline();
   timeline.update('Awal. Akhir.', steps.slice(0, 1), false);
-  expect(timeline.el.children.map(el => el.className)).toEqual(['markdown-host', 'step-group', 'markdown-host']);
+  expect(timeline.el.children.map(el => el.className)).toEqual(['work-block', 'markdown-host']);
+  const work = timeline.el.querySelector('.work-block');
+  const group = work.querySelector('.step-group');
+  expect(group.querySelector('summary').hidden).toBe(true);
+  expect(group.querySelector('.step-item')).toBeNull();
+  work.open = true;
+  work.dispatchEvent(new Event('toggle'));
+  expect(group.querySelectorAll('.step-item')).toHaveLength(1);
 }));
+
+const renderedMarkdown = host => host.shadowRoot.querySelector('.plain-fallback').textContent;
+
+test('a late artifact and a fallback plan leave the final answer outside the work block', () => withDOM(() => {
+  const narration = 'Saya baca file.\n';
+  const answer = 'Jawaban akhir.';
+  const plan = '\n\n```stasiunai-plan\n- [x] Baca file\n```';
+  const text = narration + answer + plan;
+  const timeline = createMessageTimeline();
+  timeline.update(text, [
+    { id: 'read', kind: 'file', title: 'Baca', detail: 'file.md', state: 'done', textOffset: narration.length },
+    { id: 'plan', kind: 'plan', title: 'Rencana', state: 'done', textOffset: text.length,
+      info: { op: 'todo', fallback: true, todos: [{ text: 'Baca file', status: 'completed' }] } },
+    { id: 'output', kind: 'file', title: 'Artefak dihasilkan', detail: '/repo/hasil.md', state: 'done',
+      output: true, textOffset: text.length },
+  ]);
+  expect(timeline.el.children.map(el => el.className)).toEqual(['work-block', 'todo-card', 'markdown-host']);
+  expect(renderedMarkdown(timeline.el.children[2]).trim()).toBe(answer);
+  expect(renderedMarkdown(timeline.el.children[0].querySelector('.markdown-host')).trim()).toBe(narration.trim());
+}));
+
+test('the explicit final boundary separates trailing narration from the answer', () => withDOM(() => {
+  const timeline = createMessageTimeline();
+  const intro = 'Saya baca file.\n';
+  const progress = 'Saya sudah memeriksanya.\n';
+  timeline.update(intro + progress + 'Jawabannya.', [
+    { id: 'read', kind: 'command', title: 'Baca', detail: 'isi file', state: 'done', textOffset: intro.length },
+  ], false, intro.length + progress.length);
+  const [work, answer] = timeline.el.children;
+  expect(work.querySelectorAll('.markdown-host').map(renderedMarkdown).join('')).toContain(progress);
+  expect(renderedMarkdown(answer)).toBe('Jawabannya.');
+}));
+
+for (const [agent, model, rowKind] of [
+  ['claude', 'sonnet', 'file'],
+  ['codex', 'gpt-6.2-sol', 'command'],
+  ['agy', 'gemini-4-neon-medium', 'file'],
+]) {
+  test(`${agent} renders a replayed CLI edit in one work block with the answer visible`, () => withDOM(async root => {
+    const platform = createFakePlatform({
+      scenario: 'edit',
+      loadSample: async name => ({
+        stdout: await Bun.file(new URL(`../../docs/reference/cli-samples/${name}.jsonl`, import.meta.url)).text(),
+      }),
+    });
+    const store = createStore();
+    store.state.platformMode = 'fake';
+    store.state.modelsByAgent[agent] = [{ id: model, label: model, efforts: ['medium'] }];
+    const conv = store.getActiveConversation();
+    Object.assign(conv, { activeAgent: agent, activeModel: model });
+    const idle = Promise.withResolvers();
+    const turns = createChatTurns({
+      store, getPlatform: () => platform, onTurnSettled: () => idle.resolve(),
+    });
+    expect(turns.send('Edit file uji')).toBe(true);
+    await idle.promise;
+    const message = conv.messages.at(-1);
+    expect(message.status).toBe('done');
+    expect(message.steps.some(step => step.kind === rowKind)).toBe(true);
+
+    const view = createMessageNode(message, {});
+    root.append(view.el);
+    const timeline = view.el.querySelector('.message-timeline');
+    expect(timeline.querySelectorAll('.work-block')).toHaveLength(1);
+    expect(timeline.children[0].open).toBeFalsy();
+    const lastWorkOffset = message.steps.filter(step => step.kind === rowKind).at(-1).textOffset;
+    const expectedAnswer = message.text.slice(message.answerOffset ?? lastWorkOffset).trim();
+    expect(expectedAnswer.length).toBeGreaterThan(5);
+    expect(renderedMarkdown(timeline.children.at(-1)).trim()).toBe(expectedAnswer);
+  }));
+}

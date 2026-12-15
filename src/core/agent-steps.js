@@ -13,13 +13,19 @@ export function recordAgentStep(steps, event, textOffset, createId) {
   const title = String(event.title || 'Langkah');
   const detail = String(event.detail || '');
   const state = event.state || 'done';
+  const { key, output, info } = event;
   const index = steps.findLastIndex(step =>
-    step.state === 'running' && step.kind === kind && step.title === title);
-  const info = event.info;
+    step.kind === kind && (key === undefined
+      ? step.key === undefined && step.state === 'running' && step.title === title
+      : step.key === key));
   if (index === -1) {
-    steps.push({ id: createId(), kind, title, detail, state, textOffset, ...(info ? { info } : {}) });
+    steps.push({
+      id: createId(), kind, title, detail, state, textOffset,
+      ...(key === undefined ? {} : { key }), ...(output ? { output } : {}), ...(info ? { info } : {}),
+    });
   } else {
     const previous = steps[index];
+    if (previous.state !== 'running' && state === 'running') return;
     const nextInfo = info ?? previous.info;
     steps[index] = { ...previous, detail: detail || previous.detail, state, ...(nextInfo ? { info: nextInfo } : {}) };
   }

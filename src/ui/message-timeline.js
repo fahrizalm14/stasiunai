@@ -3,6 +3,7 @@ import { displayPath, summarizeSteps, changedFiles, testResultForStep, totals } 
 import { createCommandView, createDiffView, createStats, createTodoCard, updateStats } from './step-views.js';
 import { createSpinner } from './spinner.js';
 import { createWorkBlock, oneLine } from './work-block.js';
+import { readPlanBlocks } from '../core/plans.js';
 
 const kindLabels = {
   tool: 'Alat',
@@ -31,6 +32,10 @@ function hasDetail(step) {
 function isNoise(step) {
   if (step.state === 'running' || step.state === 'error' || hasDetail(step)) return false;
   return step.kind === 'thinking' || (step.kind === 'tool' && step.title === 'Aktivitas agen');
+}
+
+function isDeliveredFile(step) {
+  return step.kind === 'file' && (step.output || ['Gambar dihasilkan', 'Artefak dihasilkan'].includes(step.title));
 }
 
 /** Row title: relative file path or the command itself when the step carries them. */
@@ -221,6 +226,13 @@ function createStepGroup(handlers) {
 
   return {
     el,
+    inline(enabled, expanded) {
+      summary.hidden = enabled;
+      if (enabled && expanded && !el.open) {
+        el.open = true;
+        syncRows();
+      }
+    },
     /** @param {import('./state.js').AgentStep[]} next */
     update(next) {
       if (next.length === steps.length && next.every((step, i) => step === steps[i])) return;
@@ -245,23 +257,41 @@ export function createMessageTimeline(handlers = {}) {
   el.className = 'message-timeline';
   const textViews = new Map();
   const stepGroups = new Map();
+  const answerKey = Symbol('answer');
   /** @type {ReturnType<typeof createTodoCard> | undefined} */
   let todoCard;
   const work = createWorkBlock();
+  let inlineGroup;
+  work.el.addEventListener('toggle', () => inlineGroup?.inline(true, work.el.open));
 
   /**
    * @param {string} text
    * @param {import('./state.js').AgentStep[]} steps
    * @param {boolean} [live] Turn still running.
+   * @param {number} [answerOffset] Explicit final-answer boundary when the CLI provides one.
    */
-  function update(text, steps, live = false) {
-    // Only the latest todo list is shown, as a checklist card at the point it was last written.
-    const lastTodo = steps.findLast(step => step.info?.op === 'todo' && step.info.todos?.length);
+  function update(text, steps, live = false, answerOffset) {
+    const lastTodo = steps.findLast(step => step.info?.op === 'todo' && Array.isArray(step.info.todos));
+    const ranges = lastTodo ? readPlanBlocks(text).ranges : [];
+    const finalStart = Number.isSafeInteger(answerOffset) ? Math.max(0, Math.min(text.length, answerOffset)) : null;
     const keys = new Set();
     const nodes = [];
+    const activeText = new Set();
     let offset = 0;
     let precedingStep = null;
     let groupSteps = [];
+    let latestNarration = '';
+
+    function visibleText(start, end) {
+      let visible = '';
+      for (const [first, last] of ranges) {
+        if (last <= start) continue;
+        if (first >= end) break;
+        visible += text.slice(start, Math.max(start, first));
+        start = Math.min(end, last);
+      }
+      return visible + text.slice(start, end);
+    }
 
     function flushGroup() {
       if (!groupSteps.length) return;
@@ -278,7 +308,7 @@ export function createMessageTimeline(handlers = {}) {
     }
 
     function addText(end) {
-      const segment = text.slice(offset, end);
+      const segment = visibleText(offset, end);
       offset = end;
       if (!segment.trim()) return;
       flushGroup();
@@ -288,66 +318,64 @@ export function createMessageTimeline(handlers = {}) {
         textViews.set(precedingStep, view);
       }
       view.update(segment);
+      activeText.add(view.host);
+      latestNarration = segment;
       nodes.push(view.host);
     }
 
-    for (const step of steps) {
+    const workSteps = steps.filter(step => step.info?.op !== 'todo' && !isNoise(step));
+    for (const step of workSteps) {
       const end = Number.isSafeInteger(step.textOffset)
-        ? Math.max(offset, Math.min(text.length, step.textOffset))
+        ? Math.max(offset, Math.min(finalStart ?? text.length, step.textOffset))
         : offset;
-      addText(end);
+      if (!isDeliveredFile(step)) addText(end);
       precedingStep = step.id;
-      if (step.info?.op === 'todo' && step.info.todos?.length) {
-        if (step !== lastTodo) continue;
-        flushGroup();
-        todoCard ??= createTodoCard();
-        todoCard.update(step.info.todos, live);
-        nodes.push(todoCard.el);
-        continue;
-      }
-      if (!isNoise(step)) groupSteps.push(step);
+      groupSteps.push(step);
     }
-    const processEnd = nodes.length;
+    if (finalStart !== null) addText(finalStart);
     flushGroup();
-    const processNodes = nodes.slice(0, processEnd);
-    const trailingGroup = nodes.slice(processEnd);
+    const process = nodes.splice(0);
+    const narration = latestNarration;
+    // Keep the answer in its own view even when it starts at the last step's offset.
+    precedingStep = answerKey;
     addText(text.length);
 
-    // Everything before the final answer collapses into one work block once there is more than one piece.
-    const process = [...processNodes, ...trailingGroup].filter(node => node !== todoCard?.el);
-    const workSteps = steps.filter(step => step.info?.op !== 'todo' && !isNoise(step));
-    let top = nodes;
-    // A single step group (with or without one intro line) is already compact; narration splitting it is not.
-    if (process.filter(node => node.className === 'step-group').length > 1) {
-      const answer = nodes.slice(processNodes.length + trailingGroup.length);
-      const lastText = text.slice(0, Math.min(text.length, workSteps.at(-1)?.textOffset ?? text.length)).trim();
+    const top = [];
+    const groups = [...keys].map(id => stepGroups.get(id));
+    inlineGroup = groups.length === 1 ? groups[0] : undefined;
+    for (const group of groups) group.inline(group === inlineGroup, work.el.open);
+    if (process.length) {
       const running = workSteps.findLast(step => step.state === 'running');
-      work.update(workSteps, running ? stepTitle(running, handlers) : lastText.split('\n').at(-1) ?? '', live);
+      work.update(workSteps, running ? stepTitle(running, handlers) : narration.trim().split('\n').at(-1) ?? '', live);
       process.forEach((node, index) => {
         const current = work.body.children[index];
         if (current !== node) work.body.insertBefore(node, current ?? null);
       });
-      top = [work.el, ...(todoCard && nodes.includes(todoCard.el) ? [todoCard.el] : []), ...answer];
+      top.push(work.el);
     } else if (work.el.isConnected) {
       work.el.remove();
     }
 
+    if (lastTodo?.info.todos.length) {
+      todoCard ??= createTodoCard();
+      todoCard.update(lastTodo.info.todos, live);
+      top.push(todoCard.el);
+    } else if (todoCard) {
+      todoCard.el.remove();
+      todoCard = undefined;
+    }
+    top.push(...nodes);
     top.forEach((node, index) => {
       const current = el.children[index];
       if (current !== node) el.insertBefore(node, current ?? null);
     });
-    const active = new Set(nodes);
-    if (todoCard && !active.has(todoCard.el)) {
-      todoCard.el.remove();
-      todoCard = undefined;
-    }
     for (const [id, group] of stepGroups) {
       if (keys.has(id)) continue;
       group.el.remove();
       stepGroups.delete(id);
     }
     for (const [id, view] of textViews) {
-      if (active.has(view.host)) continue;
+      if (activeText.has(view.host)) continue;
       view.host.remove();
       textViews.delete(id);
     }

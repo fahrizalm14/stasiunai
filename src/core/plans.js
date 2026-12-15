@@ -14,14 +14,16 @@ export function readPlanBlocks(text, offset = 0) {
   blocks.lastIndex = offset;
   let position = offset;
   let todos;
+  const ranges = [];
   for (const match of text.matchAll(blocks)) {
     position = match.index + match[0].length;
     const lines = match[1].split(/\r?\n/).map(line => line.trim()).filter(Boolean);
     const parsed = lines.map(line => /^- \[([ xX~])\]\s+(.+)$/.exec(line));
     if (parsed.some(item => !item)) continue;
+    ranges.push([match.index, position]);
     todos = normalizeTodos(parsed.map(([, status, content]) => ({
       text: content, status: status.toLowerCase() === 'x' ? 'completed' : status === '~' ? 'in_progress' : 'pending',
     })));
   }
-  return { position, todos };
+  return { position, todos, ranges };
 }

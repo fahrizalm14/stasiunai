@@ -127,7 +127,13 @@ export function parseLine(line, state = {}) {
       const update = record.step_update ?? record;
       const [usage] = usageEvent(update.usage);
       if (usage) (state.usageByStep ??= new Map()).set(update.step_index ?? 'latest', usage);
-      return stepUpdate(update, state);
+      const events = stepUpdate(update, state);
+      for (const event of events) {
+        if (event.type === 'step' && event.kind !== 'plan' && Number.isInteger(update.step_index)) {
+          event.key = String(update.step_index);
+        }
+      }
+      return events;
     }
     case 'result':
       return resultEvents(record, state);

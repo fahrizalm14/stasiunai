@@ -1,7 +1,7 @@
 /** @typedef {ReturnType<typeof import('./sqlite.js').createSqlite>} Sqlite */
 /** @typedef {{conversationId: string, agent: string, model?: string, effort?: string,
  *   remote?: boolean, prompt: string, files?: string[]}} TurnInput */
-/** @typedef {{text: string, steps: object[], usage: object | null, status: string}} TurnOutput */
+/** @typedef {{text: string, answerOffset?: number, steps: object[], usage: object | null, status: string}} TurnOutput */
 
 const needsTitle = `id = :conversationId AND auto_title = 1 AND NOT EXISTS (
   SELECT 1 FROM messages WHERE conversation_id = :conversationId AND role = 'user'
@@ -50,7 +50,7 @@ export function createTurnStore(db) {
      * @param {string | null} newSessionId
      */
     async saveTurn({ conversationId, assistantMessageId, agent, model = null, effort = null, remote },
-      { text, steps, usage, status }, newSessionId) {
+      { text, answerOffset = null, steps, usage, status }, newSessionId) {
       const now = Date.now();
       await db.transaction(`
         ${newSessionId === null ? '' : `
@@ -68,10 +68,10 @@ export function createTurnStore(db) {
         UPDATE messages_fts SET text = :text WHERE rowid = (
           SELECT rowid FROM messages WHERE id = :assistantMessageId AND text IS NOT :text
         );
-        UPDATE messages SET text = :text, steps_json = :steps, usage_json = :usage, status = :status
+        UPDATE messages SET text = :text, answer_offset = :answerOffset, steps_json = :steps, usage_json = :usage, status = :status
         WHERE id = :assistantMessageId;
         UPDATE conversations SET updated_at = MAX(updated_at, :now) WHERE id = :conversationId;`,
-      { assistantMessageId, conversationId, text, steps: JSON.stringify(steps),
+      { assistantMessageId, conversationId, text, answerOffset, steps: JSON.stringify(steps),
         usage: usage === null ? null : JSON.stringify(usage), status, now,
         ...(newSessionId === null ? {} : {
           id: crypto.randomUUID(), agent, sessionId: newSessionId, model, effort, remote: remote ?? null,

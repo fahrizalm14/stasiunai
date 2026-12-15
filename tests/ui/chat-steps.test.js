@@ -40,6 +40,21 @@ test('Claude tool input becomes structured step info that survives the tool resu
   expect(steps[0]).toMatchObject({ state: 'done', detail: 'updated', info: { op: 'edit', added: 1, removed: 1 } });
 });
 
+test('overlapping tool calls with the same label retain their own outcomes and positions', () => {
+  const steps = [];
+  const append = (key, state, detail, offset) => recordAgentStep(steps,
+    { type: 'step', key, state, detail, kind: 'file', title: 'Baca' }, offset, () => String(steps.length));
+  append('a', 'running', 'a.md', 0);
+  append('b', 'running', 'b.md', 5);
+  append('a', 'done', 'isi A', 10);
+  append('a', 'done', 'isi A', 11);
+  append('b', 'error', 'gagal membaca B', 12);
+  expect(steps.map(({ key, state, detail, textOffset }) => [key, state, detail, textOffset])).toEqual([
+    ['a', 'done', 'isi A', 0],
+    ['b', 'error', 'gagal membaca B', 5],
+  ]);
+});
+
 test('Codex items map to file lists, commands and an in-progress todo', () => {
   expect(codexStepInfo({ type: 'file_change', changes: [{ path: '/p/a', kind: 'add' }, { path: '/p/b', kind: 'update' }] }))
     .toEqual({ op: 'edit', path: '/p/a', files: [{ path: '/p/a', op: 'create' }, { path: '/p/b', op: 'edit' }] });
@@ -92,7 +107,7 @@ test('assistant messages render diffs, command blocks, a todo card and the chang
   root.append(record.el);
 
   const timeline = record.el.querySelector('.message-timeline');
-  expect(timeline.children.map(el => el.className)).toEqual(['todo-card', 'step-group', 'markdown-host']);
+  expect(timeline.children.map(el => el.className)).toEqual(['work-block', 'todo-card', 'markdown-host']);
   expect(record.el.querySelector('.todo-card-title').textContent).toBe('Rencana · 1/2 selesai');
   expect(record.el.querySelectorAll('.todo-item').map(item => item.dataset.status)).toEqual(['completed', 'in_progress']);
 
