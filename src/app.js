@@ -440,8 +440,8 @@ function mountChatShell() {
     permBanner.render(state.platformMode, state.accessState);
     platformStatus.hidden = !platformError && state.platformMode !== 'loading';
     platformStatus.textContent = platformError || 'Menyiapkan StasiunAI…';
-    storageStatus.textContent = state.storageError || state.historyError ||
-      (state.storageOpening ? 'Membuka penyimpanan riwayat…' : '');
+    // Warning banner is for failures only; loading states stay silent.
+    storageStatus.textContent = state.storageError || state.historyError || '';
     storageStatus.hidden = !storageStatus.textContent;
     messagesView.render(conv, state.platformMode === 'demo' || state.platformMode === 'fake');
     composer.render(state, conv);
