@@ -188,6 +188,7 @@
 
 .panel-diff-content {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   overflow: auto;
   font-family: var(--font-mono);
@@ -207,9 +208,14 @@
   color: var(--danger);
 }
 
+.diff-rows {
+  width: max-content;
+  min-width: 100%;
+}
+
 .diff-line {
   display: grid;
-  grid-template-columns: 34px 34px 14px minmax(0, 1fr);
+  grid-template-columns: 34px 34px 14px minmax(max-content, 1fr);
   padding: 0 8px 0 4px;
   white-space: pre;
 }

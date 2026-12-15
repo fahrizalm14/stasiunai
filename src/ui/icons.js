@@ -58,6 +58,12 @@ const ICON_SHAPES = {
     ['rect', { x: '3', y: '4', width: '18', height: '12', rx: '2' }],
     ['path', { d: 'M8 20h8M12 16v4' }],
   ],
+  maximize: [
+    ['path', { d: 'M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6' }],
+  ],
+  minimize: [
+    ['path', { d: 'M3 9h6V3m12 6h-6V3M3 15h6v6m12-6h-6v6' }],
+  ],
   'more-horizontal': [
     ['circle', { cx: '6', cy: '12', r: '1.25', fill: 'currentColor', stroke: 'none' }],
     ['circle', { cx: '12', cy: '12', r: '1.25', fill: 'currentColor', stroke: 'none' }],

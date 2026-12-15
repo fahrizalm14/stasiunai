@@ -1,10 +1,11 @@
-// Right workspace panel shell: resizable drawer, 4 tabs with badges, persistence, and sidebar rail mode.
+// Resizable workspace drawer, visibility and conversation integration.
 
 import { createIcon } from './icons.js';
 import { createChangesTab } from './panel-changes.js';
 import { createPlanTab } from './panel-plan.js';
 import { createTerminalTab } from './panel-terminal.js';
 import { createArtifactsTab } from './panel-artifacts.js';
+import { createPanelNavigation } from './panel-navigation.js';
 
 export const DEFAULT_PANEL_WIDTH = 420;
 export const MIN_PANEL_WIDTH = 320;
@@ -13,15 +14,31 @@ export const KEYBOARD_STEP = 16;
 const WIDTH_KEY = 'stasiunai:panel-width';
 const OPEN_KEY = 'stasiunai:panel-open';
 const TAB_KEY = 'stasiunai:panel-tab';
+const TABS_KEY = 'stasiunai:panel-tabs';
 
-const TABS = [
-  { id: 'changes', label: 'Perubahan', icon: /** @type {const} */ ('git-diff'), hasBadge: true },
-  { id: 'plan', label: 'Rencana', icon: /** @type {const} */ ('list-checks'), hasBadge: false },
-  { id: 'terminal', label: 'Terminal', icon: /** @type {const} */ ('terminal'), hasBadge: false },
-  { id: 'artifacts', label: 'Artifact', icon: /** @type {const} */ ('layers'), hasBadge: true },
-];
+/**
+ * True when the event target sits inside a modal dialog. The artifact viewer is a
+ * non-modal `<dialog open>` while docked, so `dialog[open]` alone is too broad.
+ * @param {EventTarget | null} target
+ */
+export function isInModalDialog(target) {
+  const dialog = /** @type {Element | null} */ (target)?.closest?.('dialog[open]');
+  if (!dialog) return false;
+  try {
+    return dialog.matches(':modal');
+  } catch {
+    return dialog.getAttribute('role') !== 'region';
+  }
+}
 
-const VALID_TABS = new Set(TABS.map((t) => t.id));
+function readOpenTabs() {
+  try {
+    const tabs = JSON.parse(readStorage(TABS_KEY));
+    return Array.isArray(tabs) ? tabs : [];
+  } catch {
+    return [];
+  }
+}
 
 function readStorage(key) {
   try {
@@ -51,7 +68,7 @@ export function clampPanelWidth(width, viewportWidth = window.innerWidth || 1280
 }
 
 /**
- * Create the collapsible, resizable right panel with 4 tabs.
+ * Create the collapsible, resizable right workspace panel.
  * @param {{
  *   shell: HTMLElement,
  *   getPlatform: () => import('../platform/contract.js').Platform | null,
@@ -81,89 +98,55 @@ export function createRightPanel(opts) {
   panelEl.className = 'right-panel';
   panelEl.setAttribute('aria-label', 'Panel ruang kerja');
 
-  // Top tab bar
-  const tabBar = document.createElement('div');
-  tabBar.className = 'right-panel-tabs';
-  tabBar.setAttribute('role', 'tablist');
+  /** @type {import('./state.js').Conversation | null} */
+  let currentConv = null;
+  const navigation = createPanelNavigation({
+    active: readStorage(TAB_KEY),
+    opened: readOpenTabs(),
+    onSelect(active, opened, persist) {
+      if (persist) {
+        writeStorage(TAB_KEY, active);
+        writeStorage(TABS_KEY, JSON.stringify(opened));
+      }
+      notifyActiveTabVisibility();
+    },
+    onClosePanel() {
+      setOpen(false);
+      toggleBtn.focus();
+    },
+    async openFile() {
+      const cwd = currentConv?.cwd || '~';
+      const platform = getPlatform();
+      if (!platform || platform.kind === 'fake') {
+        navigation.showFileError('Folder lokal tersedia di app desktop atau mode bridge.');
+        return;
+      }
+      navigation.showFileError('');
+      try {
+        const path = cwd === '~' || cwd.startsWith('~/') ? (await platform.fs.home()) + cwd.slice(1) : cwd;
+        await platform.app.openPath(path);
+      } catch {
+        if (cwd === (currentConv?.cwd || '~')) navigation.showFileError('Folder proyek gagal dibuka.');
+      }
+    },
+    openWeb: () => artifactsTab.focusWebPreview(),
+    openArtifact: path => artifactsTab.selectArtifact(path),
+  });
+  panelEl.append(navigation.head, navigation.body);
 
-  /** @type {Map<string, { btn: HTMLButtonElement, badge: HTMLSpanElement | null, pane: HTMLDivElement }>} */
-  const tabRefs = new Map();
-
-  const bodyEl = document.createElement('div');
-  bodyEl.className = 'right-panel-body';
-
-  for (const tab of TABS) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'panel-tab-btn';
-    btn.setAttribute('role', 'tab');
-    btn.dataset.tab = tab.id;
-    btn.title = tab.label;
-    btn.setAttribute('aria-label', tab.label);
-    btn.append(
-      createIcon(tab.icon, { size: 14, className: 'panel-tab-icon' }),
-      Object.assign(document.createElement('span'), { className: 'panel-tab-label', textContent: tab.label }),
-    );
-
-    let badge = null;
-    if (tab.hasBadge) {
-      badge = document.createElement('span');
-      badge.className = 'panel-tab-badge';
-      badge.hidden = true;
-      btn.appendChild(badge);
-    }
-
-    btn.addEventListener('click', () => setTab(tab.id, true));
-    tabBar.appendChild(btn);
-
-    const pane = document.createElement('div');
-    pane.className = 'panel-tab-pane';
-    pane.setAttribute('role', 'tabpanel');
-    pane.hidden = true;
-    bodyEl.appendChild(pane);
-
-    tabRefs.set(tab.id, { btn, badge, pane });
-  }
-
-  // Close button for the narrow-screen drawer (hidden on wide screens via CSS; kept outside the tablist).
-  const headEl = document.createElement('div');
-  headEl.className = 'right-panel-head';
-  const closeBtn = document.createElement('button');
-  closeBtn.type = 'button';
-  closeBtn.className = 'right-panel-close';
-  closeBtn.title = 'Tutup panel';
-  closeBtn.setAttribute('aria-label', 'Tutup panel');
-  closeBtn.appendChild(createIcon('x', { size: 16 }));
-  closeBtn.addEventListener('click', () => setOpen(false, true));
-  headEl.append(tabBar, closeBtn);
-  panelEl.append(headEl, bodyEl);
-
-  function setBadge(tabId, count) {
-    const ref = tabRefs.get(tabId);
-    if (!ref?.badge) return;
-    if (count > 0) {
-      ref.badge.textContent = String(count);
-      ref.badge.hidden = false;
-    } else {
-      ref.badge.textContent = '';
-      ref.badge.hidden = true;
-    }
-  }
-
-  // Instantiate tab modules
-  const changesTab = createChangesTab(tabRefs.get('changes').pane, {
+  const changesTab = createChangesTab(navigation.getView('changes'), {
     getPlatform,
     dialogHost: shell,
-    onCountChange: (count) => setBadge('changes', count),
+    onCountChange: count => navigation.setCount('changes', count),
   });
-  const planTab = createPlanTab(tabRefs.get('plan').pane);
-  const terminalTab = createTerminalTab(tabRefs.get('terminal').pane, {
+  const planTab = createPlanTab(navigation.getView('plan'));
+  const terminalTab = createTerminalTab(navigation.getView('terminal'), {
     getPlatform,
     loadXtermImpl: opts.loadXtermImpl,
   });
-  const artifactsTab = createArtifactsTab(tabRefs.get('artifacts').pane, {
+  const artifactsTab = createArtifactsTab(navigation.getView('artifacts'), {
     getPlatform,
-    onCountChange: (count) => setBadge('artifacts', count),
+    onItemsChange: items => navigation.setArtifacts(items),
   });
 
   // Restore saved state
@@ -173,10 +156,6 @@ export function createRightPanel(opts) {
     : clampPanelWidth(DEFAULT_PANEL_WIDTH);
   const narrow = typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 760px)').matches;
   let open = !narrow && readStorage(OPEN_KEY) === '1';
-  const savedTab = readStorage(TAB_KEY);
-  let activeTab = savedTab && VALID_TABS.has(savedTab) ? savedTab : 'changes';
-  /** @type {import('./state.js').Conversation | null} */
-  let currentConv = null;
 
   function setShellClass(name, active) {
     const parts = shell.className.split(/\s+/).filter((c) => c && c !== name);
@@ -196,28 +175,17 @@ export function createRightPanel(opts) {
   }
 
   function notifyActiveTabVisibility() {
-    if (!open) {
-      terminalTab.onHide();
-      return;
-    }
+    const activeTab = open ? navigation.getActive() : null;
+    if (activeTab !== 'terminal') terminalTab.onHide();
+    if (activeTab !== 'artifacts') artifactsTab.onHide();
     if (activeTab === 'changes') changesTab.onShow();
     else if (activeTab === 'plan') planTab.render(currentConv);
     else if (activeTab === 'terminal') terminalTab.onShow();
     else if (activeTab === 'artifacts') artifactsTab.onShow();
-    if (activeTab !== 'terminal') terminalTab.onHide();
-  }
-
-  function setTab(nextTab, persist = true) {
-    if (!VALID_TABS.has(nextTab)) return;
-    activeTab = nextTab;
-    for (const [id, ref] of tabRefs.entries()) {
-      const selected = id === activeTab;
-      ref.btn.setAttribute('aria-selected', String(selected));
-      ref.btn.classList.toggle('is-active', selected);
-      ref.pane.hidden = !selected;
+    else if (activeTab === '') {
+      void changesTab.refresh({ loadSelected: false });
+      artifactsTab.onShow();
     }
-    if (persist) writeStorage(TAB_KEY, activeTab);
-    notifyActiveTabVisibility();
   }
 
   function setOpen(next, persist = true) {
@@ -238,7 +206,7 @@ export function createRightPanel(opts) {
 
   toggleBtn.addEventListener('click', () => setOpen(!open, true));
   window.addEventListener('keydown', event => {
-    if (event.defaultPrevented || event.target?.closest?.('dialog[open]')) return;
+    if (event.defaultPrevented || isInModalDialog(event.target)) return;
     if (event.key !== '.' || !(event.metaKey || event.ctrlKey)) return;
     event.preventDefault();
     if (!event.repeat) setOpen(!open, true);
@@ -342,7 +310,7 @@ export function createRightPanel(opts) {
   });
 
   applyWidth(width, false);
-  setTab(activeTab, false);
+  navigation.setFolder('~');
   setOpen(open, false);
 
   let lastConvKey = '';
@@ -358,8 +326,10 @@ export function createRightPanel(opts) {
       changesTab.setCwd(cwd);
       terminalTab.setCwd(cwd);
       artifactsTab.setConversation(conv, { refreshNow: open });
-      if (open && activeTab === 'changes') {
-        void changesTab.refresh();
+      navigation.setFolder(cwd);
+      const activeTab = navigation.getActive();
+      if (open && (activeTab === 'changes' || activeTab === '')) {
+        void changesTab.refresh({ loadSelected: activeTab === 'changes' });
       }
     } else {
       // Keep artifacts synced when new file steps arrive during a conversation
@@ -370,7 +340,7 @@ export function createRightPanel(opts) {
   function onTurnDone(conv) {
     if (conv) currentConv = conv;
     planTab.render(currentConv);
-    changesTab.onTurnDone();
+    changesTab.onTurnDone({ loadSelected: open && navigation.getActive() === 'changes' });
     void artifactsTab.onTurnDone(conv || currentConv);
   }
 
@@ -381,8 +351,8 @@ export function createRightPanel(opts) {
     isOpen: () => open,
     setOpen,
     toggle: () => setOpen(!open, true),
-    getTab: () => activeTab,
-    setTab,
+    getTab: navigation.getActive,
+    setTab: (id, persist = true) => navigation.select(id, { persist }),
     getWidth: () => width,
     setWidth: (next) => applyWidth(next, true),
     setConversation,

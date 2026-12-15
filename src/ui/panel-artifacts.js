@@ -9,13 +9,14 @@ import {
 import { createIcon } from './icons.js';
 import { createArtifactFrame, openArtifact, renderFilePreview } from './artifact-preview.js';
 import { createSpinner } from './spinner.js';
+import { createArtifactViewer } from './artifact-viewer.js';
 
 /**
  * Create the Artifact tab view.
  * @param {HTMLElement} container
  * @param {{
  *   getPlatform: () => import('../platform/contract.js').Platform | null,
- *   onCountChange?: (count: number) => void,
+ *   onItemsChange?: (items: import('../core/artifacts.js').ArtifactItem[]) => void,
  * }} opts
  */
 export function createArtifactsTab(container, opts) {
@@ -46,7 +47,7 @@ export function createArtifactsTab(container, opts) {
   urlReloadBtn.hidden = true;
   urlReloadBtn.appendChild(createIcon('refresh', { size: 14 }));
 
-  previewBar.append(urlIcon, urlInput, urlGoBtn, urlReloadBtn);
+  previewBar.append(urlIcon, urlInput, urlGoBtn);
 
   const urlError = document.createElement('p');
   urlError.className = 'panel-status-msg is-error';
@@ -66,45 +67,8 @@ export function createArtifactsTab(container, opts) {
 
   listWrap.appendChild(listEl);
 
-  // Preview pane
-  const previewPane = document.createElement('div');
-  previewPane.className = 'artifact-preview-pane';
-  previewPane.hidden = true;
-
-  const previewHeader = document.createElement('div');
-  previewHeader.className = 'artifact-preview-header';
-
-  const previewTitle = document.createElement('span');
-  previewTitle.className = 'artifact-preview-title';
-
-  const previewControls = document.createElement('div');
-  previewControls.className = 'artifact-preview-controls';
-
-  const versionSelect = document.createElement('select');
-  versionSelect.className = 'artifact-version-select';
-  versionSelect.setAttribute('aria-label', 'Pilih versi artifact');
-  versionSelect.hidden = true;
-
-  const openAppBtn = document.createElement('button');
-  openAppBtn.type = 'button';
-  openAppBtn.className = 'panel-btn-ghost';
-  openAppBtn.title = 'Buka di aplikasi bawaan';
-  openAppBtn.append(createIcon('external-link', { size: 13 }), Object.assign(document.createElement('span'), { textContent: 'Buka di aplikasi' }));
-
-  const finderBtn = document.createElement('button');
-  finderBtn.type = 'button';
-  finderBtn.className = 'panel-btn-ghost';
-  finderBtn.title = 'Tampilkan di Finder';
-  finderBtn.textContent = 'Finder';
-
-  previewControls.append(versionSelect, openAppBtn, finderBtn);
-  previewHeader.append(previewTitle, previewControls);
-
-  const previewBody = document.createElement('div');
-  previewBody.className = 'artifact-preview-body';
-
-  previewPane.append(previewHeader, previewBody);
-
+  const viewer = createArtifactViewer(urlReloadBtn);
+  const { pane: previewPane, title: previewTitle, versionSelect, openAppBtn, finderBtn, body: previewBody } = viewer;
   container.replaceChildren(previewBar, urlError, listWrap, emptyEl, previewPane);
 
   /** @type {import('./state.js').Conversation | null} */
@@ -140,7 +104,7 @@ export function createArtifactsTab(container, opts) {
     selectedPath = '';
     urlReloadBtn.hidden = false;
     urlError.hidden = true;
-    previewPane.hidden = false;
+    viewer.show();
     previewTitle.textContent = url;
     versionSelect.hidden = true;
     openAppBtn.hidden = true;
@@ -152,7 +116,7 @@ export function createArtifactsTab(container, opts) {
     renderList();
   }
 
-  function populateVersions(filePath) {
+  function populateVersions(filePath, selectedVersion = 'latest') {
     const versions = getHistory(activeConv?.id, filePath);
     if (!versions.length) {
       versionSelect.hidden = true;
@@ -174,7 +138,7 @@ export function createArtifactsTab(container, opts) {
       frag.appendChild(opt);
     }
     versionSelect.replaceChildren(frag);
-    versionSelect.value = 'latest';
+    versionSelect.value = versions.some(v => String(v.version) === selectedVersion) ? selectedVersion : 'latest';
   }
 
   async function renderArtifactPreview(item, versionKey = 'latest') {
@@ -183,7 +147,7 @@ export function createArtifactsTab(container, opts) {
 
     activeLocalUrl = '';
     urlReloadBtn.hidden = true;
-    previewPane.hidden = false;
+    viewer.show();
     previewTitle.textContent = item.name;
     previewTitle.title = item.path;
     openAppBtn.hidden = false;
@@ -222,6 +186,15 @@ export function createArtifactsTab(container, opts) {
     }
   }
 
+  function selectArtifact(path) {
+    const item = items.find(candidate => candidate.path === path);
+    if (!item) return;
+    selectedPath = path;
+    populateVersions(path);
+    renderList();
+    void renderArtifactPreview(item, 'latest');
+  }
+
   function renderList() {
     listWrap.hidden = items.length === 0;
     emptyEl.hidden = items.length > 0 || Boolean(activeLocalUrl);
@@ -249,12 +222,7 @@ export function createArtifactsTab(container, opts) {
       tagEl.textContent = item.source === 'antigravity' ? 'Antigravity' : item.kind.toUpperCase();
 
       btn.append(nameEl, tagEl);
-      btn.addEventListener('click', () => {
-        selectedPath = item.path;
-        populateVersions(item.path);
-        renderList();
-        void renderArtifactPreview(item, 'latest');
-      });
+      btn.addEventListener('click', () => selectArtifact(item.path));
 
       li.appendChild(btn);
       frag.appendChild(li);
@@ -268,9 +236,9 @@ export function createArtifactsTab(container, opts) {
     const platform = opts.getPlatform();
     if (!platform || !conv) {
       items = [];
-      opts.onCountChange?.(0);
+      opts.onItemsChange?.(items);
       renderList();
-      if (!activeLocalUrl) previewPane.hidden = true;
+      if (!activeLocalUrl) viewer.hide();
       return;
     }
 
@@ -279,24 +247,24 @@ export function createArtifactsTab(container, opts) {
       if (seq !== refreshSeq || conv !== activeConv) return;
       scope = { cwd: collected.cwd, home: collected.home };
       items = collected.items;
-      opts.onCountChange?.(items.length);
+      opts.onItemsChange?.(items);
       renderList();
 
       if (selectedPath) {
         const current = items.find((i) => i.path === selectedPath);
         if (current) {
-          populateVersions(current.path);
+          populateVersions(current.path, versionSelect.value);
         } else {
           selectedPath = '';
           previewSeq++;
           previewBody.replaceChildren();
-          if (!activeLocalUrl) previewPane.hidden = true;
+          if (!activeLocalUrl) viewer.hide();
         }
       }
     } catch {
       if (seq !== refreshSeq || conv !== activeConv) return;
       items = [];
-      opts.onCountChange?.(0);
+      opts.onItemsChange?.(items);
       renderList();
     }
   }
@@ -326,7 +294,7 @@ export function createArtifactsTab(container, opts) {
       await refresh(activeConv);
       if (conv.id !== activeConv?.id) return;
       const current = items.find(i => i.path === selectedPath);
-      if (current) void renderArtifactPreview(current, versionSelect.value || 'latest');
+      if (current && (versionSelect.hidden || versionSelect.value === 'latest')) void renderArtifactPreview(current);
     }
   }
 
@@ -355,6 +323,8 @@ export function createArtifactsTab(container, opts) {
   finderBtn.addEventListener('click', () => void openSelected(true));
 
   return {
+    selectArtifact,
+    focusWebPreview: () => urlInput.focus(),
     setConversation(conv, { refreshNow = true } = {}) {
       const switched = conv?.id !== activeConv?.id;
       activeConv = conv;
@@ -362,10 +332,11 @@ export function createArtifactsTab(container, opts) {
         previewSeq++;
         refreshSeq++;
         items = [];
+        opts.onItemsChange?.(items);
         selectedPath = '';
         activeLocalUrl = '';
         urlReloadBtn.hidden = true;
-        previewPane.hidden = true;
+        viewer.hide();
         previewBody.replaceChildren();
         renderList();
       }
@@ -374,6 +345,7 @@ export function createArtifactsTab(container, opts) {
     onShow() {
       void refresh(activeConv);
     },
+    onHide: viewer.restore,
     onTurnDone,
     refresh,
   };

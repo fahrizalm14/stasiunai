@@ -9,9 +9,9 @@ const SHADOW_STYLES = `
   display: block;
   color: var(--text-primary, #111214);
   font-family: var(--font-sans, "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
-  font-size: 14px;
+  font-size: var(--markdown-font-size, 14px);
   font-weight: var(--weight-regular, 400);
-  line-height: 1.65;
+  line-height: var(--markdown-line-height, 1.65);
   overflow-wrap: anywhere;
 }
 p { margin: 0 0 0.75em; }
@@ -21,6 +21,7 @@ h1, h2, h3, h4, h5, h6 {
   line-height: 1.3;
   font-weight: var(--weight-medium, 500);
   letter-spacing: -0.01em;
+  scroll-margin-block-start: var(--markdown-heading-offset, 0);
 }
 :is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 0; }
 h1 { font-size: 1.25rem; }

@@ -345,6 +345,17 @@ test('the assistant header distinguishes working, completed, stopped, and failed
       expect(badge.textContent).toBe(label);
       expect(timer.textContent).toBe('3 dtk');
     }
+
+    for (const [durationMs, expected] of [
+      [30_000, '30 dtk'],
+      [30_001, '0,5 mnt'],
+      [45_000, '0,75 mnt'],
+      [90_000, '1,5 mnt'],
+      [180_000, '3 mnt'],
+    ]) {
+      record.update({ ...message, status: 'done', durationMs });
+      expect(timer.textContent).toBe(expected);
+    }
   } finally {
     record.cleanup();
   }

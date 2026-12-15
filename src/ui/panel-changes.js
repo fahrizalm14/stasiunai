@@ -209,7 +209,7 @@ export function createChangesTab(container, opts) {
     updateCommitButton();
   }
 
-  async function refresh() {
+  async function refresh({ loadSelected = true } = {}) {
     const platform = opts.getPlatform();
     if (!platform) return;
     const seq = ++refreshSeq;
@@ -229,7 +229,7 @@ export function createChangesTab(container, opts) {
         selectedPath = files[0]?.path || '';
       }
       renderFileList();
-      if (selectedPath) {
+      if (loadSelected && selectedPath) {
         const entry = files.find((f) => f.path === selectedPath);
         if (entry) void loadDiff(entry);
       }
@@ -282,6 +282,7 @@ export function createChangesTab(container, opts) {
         refreshSeq++;
         diffSeq++;
         files = [];
+        opts.onCountChange?.(0);
         hasHead = false;
         dlgCtrl.close();
         renderFileList();
@@ -291,8 +292,8 @@ export function createChangesTab(container, opts) {
     onShow() {
       void refresh();
     },
-    onTurnDone() {
-      void refresh();
+    onTurnDone(options) {
+      void refresh(options);
     },
   };
 }

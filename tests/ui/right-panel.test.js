@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { waitFor, withDOM } from './dom-fixture.js';
-import { createRightPanel } from '../../src/ui/right-panel.js';
+import { createRightPanel, isInModalDialog } from '../../src/ui/right-panel.js';
 import { renderDiffLines } from '../../src/ui/panel-changes.js';
+import { createTerminalTab } from '../../src/ui/panel-terminal.js';
 
 function makeLocalStorage() {
   const data = new Map();
@@ -73,17 +74,35 @@ describe('ui/right-panel', () => {
       expect(shell.className).toContain('is-panel-open');
       expect(storage.getItem('stasiunai:panel-open')).toBe('1');
 
-      // Switch tab to Rencana
-      const planTabBtn = panel.el.querySelectorAll('.panel-tab-btn').find((b) => b.dataset.tab === 'plan');
-      planTabBtn.dispatchEvent(new Event('click'));
+      expect(panel.el.querySelector('.panel-launcher').hidden).toBe(false);
+      expect(panel.el.querySelectorAll('.panel-tab-btn')).toHaveLength(0);
+      panel.el.querySelectorAll('.panel-launch-row').find((b) => b.dataset.tool === 'plan')
+        .dispatchEvent(new Event('click'));
       expect(panel.getTab()).toBe('plan');
       expect(storage.getItem('stasiunai:panel-tab')).toBe('plan');
+
+      const launcher = panel.el.querySelector('.panel-launcher');
+      panel.el.querySelector('.panel-launch-btn').dispatchEvent(new Event('click'));
+      expect(launcher.hidden).toBe(false);
+      launcher.querySelectorAll('.panel-launch-row').find((b) => b.dataset.tool === 'changes')
+        .dispatchEvent(new Event('click'));
+      expect(panel.el.querySelectorAll('.panel-tab-btn').map(btn => btn.dataset.tab)).toEqual(['plan', 'changes']);
+      expect(JSON.parse(storage.getItem('stasiunai:panel-tabs'))).toEqual(['plan', 'changes']);
+
+      document.activeElement.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'ArrowLeft' }));
+      expect(panel.getTab()).toBe('plan');
+      document.activeElement.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Delete' }));
+      expect(panel.getTab()).toBe('changes');
+      panel.el.querySelector('.panel-tab-close').dispatchEvent(new Event('click'));
+      expect(launcher.hidden).toBe(false);
+      expect(JSON.parse(storage.getItem('stasiunai:panel-tabs'))).toEqual([]);
 
       // Close panel -> sidebar rail class removed
       panel.toggle();
       expect(panel.isOpen()).toBe(false);
       expect(shell.className).not.toContain('is-panel-open');
       expect(storage.getItem('stasiunai:panel-open')).toBe('0');
+      await panel.refreshChanges();
     }, { localStorage: storage });
   });
 
@@ -120,7 +139,6 @@ describe('ui/right-panel', () => {
       shell.append(panel.resizer, panel.el);
 
       panel.setOpen(true);
-      panel.setTab('artifacts');
       panel.setConversation({
         id: 'conv-1',
         cwd: '/Users/dev/proj',
@@ -134,21 +152,40 @@ describe('ui/right-panel', () => {
         }],
       });
 
-      await Bun.sleep(20);
+      const artifactLauncher = panel.el.querySelector('.panel-launch-artifacts');
+      await waitFor(() => artifactLauncher.querySelectorAll('.panel-launch-row').length, 2);
       const artifactBtns = panel.el.querySelectorAll('.artifact-row-btn');
       expect(artifactBtns.length).toBe(2);
 
-      // Click HTML artifact
-      artifactBtns[0].dispatchEvent(new Event('click'));
-      await Bun.sleep(20);
+      artifactLauncher.querySelectorAll('.panel-launch-row').find(btn => btn.title.endsWith('/demo.html'))
+        .dispatchEvent(new Event('click'));
+      expect(panel.getTab()).toBe('artifacts');
+      await waitFor(() => Boolean(panel.el.querySelector('.artifact-iframe')), true);
       const htmlIframe = panel.el.querySelector('.artifact-iframe');
       expect(htmlIframe).not.toBeNull();
       expect(htmlIframe.getAttribute('sandbox')).toBe('allow-scripts');
       expect(htmlIframe.srcdoc).toContain('<h1>Halo</h1>');
 
+      const viewer = panel.el.querySelector('.artifact-preview-pane');
+      const resize = viewer.querySelector('.artifact-resize-btn');
+      resize.dispatchEvent(new Event('click'));
+      expect(viewer.getAttribute('role')).toBeNull();
+      expect(viewer.open).toBe(true);
+      expect(resize.title).toBe('Kembali ke panel');
+      expect(viewer.querySelector('.artifact-iframe')).toBe(htmlIframe);
+
+      const escape = new Event('cancel', { cancelable: true });
+      viewer.dispatchEvent(escape);
+      expect(escape.defaultPrevented).toBe(true);
+      expect(viewer.getAttribute('role')).toBe('region');
+      expect(viewer.open).toBe(true);
+      expect(document.activeElement).toBe(resize);
+      expect(viewer.querySelector('.artifact-iframe')).toBe(htmlIframe);
+
       // Click SVG artifact -> also sandboxed iframe, never injected directly into DOM
-      artifactBtns[1].dispatchEvent(new Event('click'));
-      await Bun.sleep(20);
+      panel.el.querySelectorAll('.artifact-row-btn').find(btn => btn.title.endsWith('/icon.svg'))
+        .dispatchEvent(new Event('click'));
+      await waitFor(() => panel.el.querySelector('.artifact-iframe')?.srcdoc.includes('<svg>'), true);
       const svgIframe = panel.el.querySelector('.artifact-iframe');
       expect(svgIframe).not.toBeNull();
       expect(svgIframe.getAttribute('sandbox')).toBe('allow-scripts');
@@ -254,6 +291,7 @@ test('shows additions in an unborn repo and disables both destructive staged-fil
     hasHead: false,
   });
   const panel = setupPanel(root, platform);
+  panel.setTab('changes');
   panel.setOpen(true);
   await waitFor(() => root.querySelector('.diff-code')?.textContent, 'versi kerja');
   root.querySelector('.change-row-btn').dispatchEvent(new Event('click'));
@@ -270,13 +308,16 @@ test('shows additions in an unborn repo and disables both destructive staged-fil
 test('shows Git errors as text in the panel', () => withDOM(async root => {
   const message = 'fatal: <b>dubious ownership</b>';
   const panel = setupPanel(root, makeFakePanelPlatform({ gitError: message }));
+  panel.setTab('changes');
   panel.setOpen(true);
-  await waitFor(() => panel.el.querySelector('.panel-status-msg')?.textContent, message);
-  expect(panel.el.querySelector('.panel-status-msg').children).toHaveLength(0);
+  const status = panel.el.querySelector('.panel-changes').querySelector('.panel-status-msg');
+  await waitFor(() => status.textContent, message);
+  expect(status.children).toHaveLength(0);
 }, { localStorage: makeLocalStorage() }));
 
 test('bulk discard confirmation names the file count and the Trash count', () => withDOM(async root => {
   const panel = setupPanel(root, makeFakePanelPlatform({ gitStatus: ' M a.txt\0?? b.txt\0?? c.txt\0' }));
+  panel.setTab('changes');
   panel.setOpen(true);
   await waitFor(() => panel.el.querySelector('.panel-toolbar-title').textContent, 'Perubahan (3)');
   panel.el.querySelector('.panel-btn-ghost').dispatchEvent(new Event('click'));
@@ -341,3 +382,60 @@ test('reports fast nonzero PTY exit and asynchronous errors, and retries without
   expect(writes).toEqual(['<test>']);
   expect(status.hidden).toBe(true);
 }, { localStorage: makeLocalStorage() }));
+
+test('opens the latest project after terminal loading and keeps the selected session when reopened', () => withDOM(async root => {
+  const platform = makeFakePanelPlatform();
+  const assets = Promise.withResolvers();
+  const started = [];
+  const killed = [];
+  platform.pty.spawn = ({ cwd }) => {
+    started.push(cwd);
+    let onExit;
+    return {
+      onData() {},
+      onExit(listener) { onExit = listener; },
+      async kill() {
+        killed.push(cwd);
+        onExit({ exitCode: 1 });
+      },
+    };
+  };
+
+  const terminal = createTerminalTab(root, {
+    getPlatform: () => platform,
+    loadXtermImpl: () => assets.promise,
+  });
+  const selected = () => root.querySelectorAll('.term-tab-btn')
+    .find(btn => btn.getAttribute('aria-selected') === 'true')?.textContent;
+  terminal.setCwd('/Users/dev/proj');
+  terminal.onShow();
+  terminal.setCwd('/Users/dev/second');
+  assets.resolve({ Terminal: class { open() {} onData() {} }, FitAddon: class { fit() {} } });
+  await waitFor(selected, 'second');
+  expect(started).toEqual(['/Users/dev/proj', '/Users/dev/second']);
+  expect(killed).toEqual(['/Users/dev/proj']);
+
+  root.querySelector('.term-add-btn').dispatchEvent(new Event('click'));
+  expect(selected()).toBe('second (2)');
+  terminal.onHide();
+  terminal.onShow();
+  expect(selected()).toBe('second (2)');
+
+  terminal.setCwd('/Users/dev/proj');
+  expect(selected()).toBe('proj');
+  expect(killed).toEqual(['/Users/dev/proj']);
+}));
+
+test('global shortcuts only stand down inside modal dialogs, not the docked artifact viewer', () => {
+  const dialog = (modal) => ({
+    matches: (selector) => selector === ':modal' && modal,
+    getAttribute: () => (modal ? null : 'region'),
+  });
+  const inside = (found) => ({ closest: (selector) => (selector === 'dialog[open]' ? found : null) });
+  expect(isInModalDialog(inside(dialog(false)))).toBe(false);
+  expect(isInModalDialog(inside(dialog(true)))).toBe(true);
+  expect(isInModalDialog(inside(null))).toBe(false);
+  expect(isInModalDialog(null)).toBe(false);
+  const legacy = { matches() { throw new SyntaxError(':modal'); }, getAttribute: () => null };
+  expect(isInModalDialog(inside(legacy))).toBe(true);
+});

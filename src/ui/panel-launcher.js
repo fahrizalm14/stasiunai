@@ -1,0 +1,100 @@
+import { createIcon } from './icons.js';
+
+function makeRow({ label, icon, detail, action }) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'panel-launch-row';
+  const title = document.createElement('span');
+  title.className = 'panel-launch-label';
+  title.textContent = label;
+  const status = document.createElement('span');
+  status.className = 'panel-launch-status';
+  status.textContent = detail || '';
+  button.append(createIcon(icon, { size: 17 }), title, status, createIcon('chevron-right', { size: 13 }));
+  button.addEventListener('click', action);
+  return { button, status };
+}
+
+export function createPanelLauncher({ tools, openTool, openWeb, openFile, openArtifact }) {
+  const el = document.createElement('section');
+  el.id = 'workspace-launcher';
+  el.className = 'panel-launcher';
+  el.setAttribute('aria-labelledby', 'workspace-launcher-title');
+
+  const heading = document.createElement('h2');
+  heading.id = 'workspace-launcher-title';
+  heading.className = 'panel-launch-heading';
+  heading.textContent = 'Ruang kerja';
+  heading.tabIndex = -1;
+
+  const list = document.createElement('div');
+  list.className = 'panel-launch-tools';
+  const rows = new Map();
+  for (const tool of tools) {
+    const row = makeRow({ ...tool, action: () => openTool(tool.id) });
+    row.button.dataset.tool = tool.id;
+    rows.set(tool.id, row.status);
+    list.appendChild(row.button);
+  }
+  const web = makeRow({ label: 'Pratinjau web', icon: 'globe', detail: 'Localhost', action: openWeb });
+  const file = makeRow({ label: 'File proyek', icon: 'folder', detail: 'Buka folder lokal', action: openFile });
+  file.button.dataset.tool = 'files';
+  list.append(web.button, file.button);
+
+  const error = document.createElement('p');
+  error.className = 'panel-status-msg is-error';
+  error.setAttribute('role', 'status');
+  error.hidden = true;
+
+  const artifacts = document.createElement('section');
+  artifacts.className = 'panel-launch-artifacts';
+  artifacts.hidden = true;
+  const artifactHeading = document.createElement('h3');
+  artifactHeading.textContent = 'Artefak percakapan';
+  const artifactList = document.createElement('div');
+  artifactList.className = 'panel-launch-tools';
+  let listedArtifacts = [];
+  artifacts.append(artifactHeading, artifactList);
+  el.append(heading, list, error, artifacts);
+
+  return {
+    el,
+    focus: () => heading.focus(),
+    setCount(id, count) {
+      const status = rows.get(id);
+      if (!status) return;
+      status.textContent = id === 'changes'
+        ? (count ? count + ' file berubah' : 'Tidak ada perubahan')
+        : (count ? count + ' artefak' : 'Belum ada artefak');
+    },
+    setFolder(cwd) {
+      file.status.textContent = cwd === '~' ? 'Folder utama' : cwd.replace(/\/+$/, '').split('/').pop() || cwd;
+      file.button.title = cwd;
+      error.hidden = true;
+    },
+    setError(message) {
+      error.textContent = message;
+      error.hidden = !message;
+    },
+    setArtifacts(items) {
+      if (items.length === listedArtifacts.length && items.every((item, index) => {
+        const listed = listedArtifacts[index];
+        return item.path === listed.path && item.name === listed.name && item.kind === listed.kind;
+      })) return;
+      listedArtifacts = items;
+      const frag = document.createDocumentFragment();
+      for (const item of items) {
+        const row = makeRow({
+          label: item.name,
+          icon: 'file',
+          detail: item.kind.toUpperCase(),
+          action: () => openArtifact(item.path),
+        });
+        row.button.title = item.path;
+        frag.appendChild(row.button);
+      }
+      artifacts.hidden = !items.length;
+      artifactList.replaceChildren(frag);
+    },
+  };
+}

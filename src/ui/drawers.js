@@ -1,5 +1,7 @@
 // Narrow-screen (≤ 760px) drawer behaviour for the left sidebar and the right panel.
 
+import { isInModalDialog } from './right-panel.js';
+
 const NARROW_QUERY = '(max-width: 760px)';
 
 /**
@@ -46,7 +48,7 @@ export function wireNarrowDrawers({ shell, sidebar, panel }) {
 
   window.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || event.defaultPrevented || !isNarrow()) return;
-    if (event.target?.closest?.('dialog[open], .popover-menu:not([hidden])')) return;
+    if (isInModalDialog(event.target) || event.target?.closest?.('.popover-menu:not([hidden])')) return;
     if (sidebar.isCollapsed() && !panel.isOpen()) return;
     closeAll();
   });

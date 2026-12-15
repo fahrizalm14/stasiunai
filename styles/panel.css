@@ -196,65 +196,7 @@ html[data-platform="desktop"] .app-shell.is-sidebar-rail .brand-identity,
   color: var(--text-primary);
 }
 
-.right-panel-tabs {
-  height: var(--titlebar-height);
-  flex-shrink: 0;
-  display: flex;
-  align-items: stretch;
-  gap: 2px;
-  padding: 0 8px;
-  border-bottom: 1px solid var(--border-divider);
-  background: var(--bg-sidebar);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.right-panel-tabs::-webkit-scrollbar,
 .term-tablist::-webkit-scrollbar {
-  display: none;
-}
-
-.panel-tab-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 0 8px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: var(--weight-regular);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: color 100ms ease, border-color 100ms ease;
-}
-
-.panel-tab-btn:hover {
-  color: var(--text-primary);
-}
-
-.panel-tab-btn.is-active {
-  color: var(--text-primary);
-  border-bottom-color: var(--accent);
-}
-
-.panel-tab-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 16px;
-  height: 15px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: var(--surface-pill);
-  color: var(--text-secondary);
-  font-size: 10.5px;
-  font-weight: var(--weight-regular);
-  font-variant-numeric: tabular-nums;
-}
-
-.panel-tab-badge[hidden] {
   display: none;
 }
 
@@ -448,40 +390,4 @@ html[data-platform="desktop"] .app-shell.is-sidebar-rail .brand-identity,
   padding: 12px;
   font-size: 12px;
   color: var(--text-muted);
-}
-
-/* Narrow panel: tabs collapse to icons (label stays in the button's title/aria-label). */
-@container (max-width: 400px) {
-  .panel-tab-label {
-    display: none;
-  }
-}
-
-.right-panel-head {
-  display: flex;
-  align-items: stretch;
-  flex-shrink: 0;
-  min-width: 0;
-}
-
-.right-panel-head .right-panel-tabs {
-  flex: 1;
-  min-width: 0;
-}
-
-.right-panel-close {
-  display: none;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  flex-shrink: 0;
-  border: 0;
-  border-bottom: 1px solid var(--border-divider);
-  background: var(--bg-sidebar);
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-
-.right-panel-close:hover {
-  color: var(--text-primary);
 }

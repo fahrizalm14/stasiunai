@@ -10,6 +10,8 @@ const statusLabels = {
   error: 'Gagal',
 };
 
+const workMinutes = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 });
+
 function createMessageCopy(getText) {
   const control = document.createElement('span');
   control.className = 'msg-copy-control';
@@ -38,11 +40,12 @@ function createMessageCopy(getText) {
 }
 
 /**
- * Format elapsed time in Indonesian seconds ("12 dtk").
+ * Format elapsed time in seconds up to 30 seconds and in minutes above that.
  * @param {number} ms
  * @returns {string}
  */
-function formatWorkSeconds(ms) {
+function formatWorkDuration(ms) {
+  if (ms > 30_000) return `${workMinutes.format(ms / 60_000)} mnt`;
   const secs = Math.max(1, Math.round(ms / 1000));
   return `${secs} dtk`;
 }
@@ -216,7 +219,7 @@ export function createMessageNode(msg, handlers) {
     if (isStreaming) {
       const startTs = nextMsg.startedAt || nextMsg.createdAt || Date.now();
       const refreshElapsed = () => {
-        workLabel.textContent = formatWorkSeconds(Date.now() - startTs);
+        workLabel.textContent = formatWorkDuration(Date.now() - startTs);
       };
       workLabel.hidden = false;
       if (timerId === null) {
@@ -226,7 +229,7 @@ export function createMessageNode(msg, handlers) {
     } else {
       stopTimer();
       workLabel.hidden = typeof nextMsg.durationMs !== 'number';
-      if (!workLabel.hidden) workLabel.textContent = formatWorkSeconds(nextMsg.durationMs);
+      if (!workLabel.hidden) workLabel.textContent = formatWorkDuration(nextMsg.durationMs);
     }
 
     timeline.update(copyText, nextMsg.steps || []);

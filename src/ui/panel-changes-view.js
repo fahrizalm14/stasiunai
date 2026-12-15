@@ -25,7 +25,8 @@ function splitPath(relPath) {
  * @param {import('../core/git.js').DiffLine[]} lines
  */
 export function renderDiffLines(target, lines) {
-  const frag = document.createDocumentFragment();
+  const rows = document.createElement('div');
+  rows.className = 'diff-rows';
   for (const line of lines) {
     const row = document.createElement('div');
     row.className = `diff-line diff-line-${line.type}`;
@@ -47,9 +48,9 @@ export function renderDiffLines(target, lines) {
     codeEl.textContent = line.text;
 
     row.append(oldEl, newEl, signEl, codeEl);
-    frag.appendChild(row);
+    rows.appendChild(row);
   }
-  target.replaceChildren(frag);
+  target.replaceChildren(rows);
 }
 
 export function fillChangeButton(selectBtn, file) {

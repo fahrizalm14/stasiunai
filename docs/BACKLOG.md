@@ -19,8 +19,8 @@ Masukan pengguna yang dicatat 15 Desember 2026. **Belum dikerjakan.** Agen yang 
 - [x] **3. Font terlalu tebal.** Cocokkan dengan panduan UI, lalu kurangi ketebalannya.
 
 ## Panel kanan
-- [ ] **13. Desain ulang panel kanan.** Referensinya di `docs/reference/ui-refs/`:
+- [x] **13. Desain ulang panel kanan.** Panel kosong menampilkan peluncur Ruang kerja. Alat yang dibuka masuk ke deretan tab yang bisa ditutup. Tombol + membuka peluncur kembali, termasuk daftar artefak percakapan dan akses ke folder proyek serta pratinjau web lokal. Referensinya di `docs/reference/ui-refs/`:
   - `right-panel-claude-code.png`: saat panel kosong, tampil daftar peluncur (Perubahan +N, Browser, File, Terminal, Chat samping, Artefak, Tugas latar belakang, Rencana), masing-masing dengan ikon, teks status, dan shortcut. Ada juga popover lingkungan (Lokal, folder, branch, Instruksi, Memori, konektor, output).
   - `right-panel-antigravity.png`: deretan tab item yang terbuka dengan tombol "+". Tab baru berisi Review / Open File / Terminal / Browser / Side Question dan daftar Artifacts.
-- [ ] **11. Terminal tidak stabil.** Langkah reproduksinya dicatat nanti.
-- [ ] **12. Warna diff tidak selebar baris penuh.** Di tab Perubahan, latar hijau/merah hanya selebar area yang terlihat; saat digeser ke samping, warnanya terputus. Latar baris harus selebar konten (misalnya isi diff memakai `min-width: max-content` agar setiap baris melebar).
+- [x] **11. Terminal tidak stabil.** Saat proyek berganti sewaktu terminal masih dimuat, pembukaan terminal mengikuti folder terbaru. Sesi aktif di folder yang sama tetap terpilih saat panel dibuka kembali. Teruji dengan PTY tiruan.
+- [x] **12. Warna diff tidak selebar baris penuh.** Di tab Perubahan, latar hijau/merah mengikuti lebar baris terpanjang dan memenuhi panel pada diff pendek. Teruji dengan gulir horizontal di Chrome.

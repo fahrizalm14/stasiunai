@@ -168,7 +168,7 @@ export function createTerminalTab(container, opts) {
     if (active) {
       showStatus('');
       fitActive();
-      active.term.focus?.();
+      if (visible) active.term.focus?.();
     }
   }
 
@@ -202,21 +202,22 @@ export function createTerminalTab(container, opts) {
     /** @type {(import('../platform/contract.js').PtyHandle & { onError?: (listener: (error: Error) => void) => void }) | undefined} */
     let pty;
     let sess;
+    let discarded = false;
     let failure = '';
     let exit = null;
     let buffered = '';
     let reportFailure;
     const failed = new Promise(resolve => { reportFailure = resolve; });
     const fail = (message) => {
-      if (failure) return;
+      if (failure || discarded) return;
       failure = message;
       failures.set(cwd, message);
       if (sess && sessions.includes(sess)) closeSession(sess.id);
-      if (currentCwd === cwd) showStatus(message, { retryCwd: cwd });
+      if (visible && currentCwd === cwd) showStatus(message, { retryCwd: cwd });
       reportFailure(null);
     };
     const onExit = ({ exitCode }) => {
-      if (sess?.exited) return;
+      if (discarded || sess?.exited) return;
       if (exitCode != null && exitCode !== 0 && performance.now() - spawnedAt < 1000) {
         if (sess) sess.exited = true;
         fail(UNAVAILABLE);
@@ -240,7 +241,7 @@ export function createTerminalTab(container, opts) {
       pty.onError?.(() => fail(UNAVAILABLE));
       pty.onExit(onExit);
       pty.onData(data => {
-        if (failure || exit || sess?.exited) return;
+        if (discarded || failure || exit || sess?.exited) return;
         if (sess) sess.term.write(data);
         else buffered = (buffered + data).slice(-64 * 1024);
       });
@@ -251,7 +252,7 @@ export function createTerminalTab(container, opts) {
     try {
       if (failure) return;
       xtermMod = xtermMod || await Promise.race([loader(), failed]);
-      if (failure) return;
+      if (failure || cwd !== currentCwd) return;
       const hostEl = document.createElement('div');
       hostEl.className = 'term-instance';
       const term = new xtermMod.Terminal({
@@ -281,9 +282,13 @@ export function createTerminalTab(container, opts) {
     } catch (err) {
       fail(err?.message || 'Gagal memuat pustaka terminal (xterm.js).');
     } finally {
-      if (failure && !sess) void pty?.kill().catch(() => {});
+      if (!sess && !exit) {
+        discarded = true;
+        void pty?.kill().catch(() => {});
+      }
       loading = false;
       renderTabs();
+      if (cwd !== currentCwd) ensureForCurrentCwd();
     }
   }
 
@@ -292,8 +297,10 @@ export function createTerminalTab(container, opts) {
   });
 
   function ensureForCurrentCwd() {
-    if (!visible) return;
-    const existing = sessions.find((s) => s.cwd === currentCwd && !s.exited);
+    if (!visible || loading) return;
+    const matchesCwd = (session) => session.cwd === currentCwd && !session.exited;
+    const existing = sessions.find((session) => session.id === activeId && matchesCwd(session))
+      ?? sessions.find(matchesCwd);
     if (existing) {
       activateSession(existing.id);
       return;
@@ -313,10 +320,7 @@ export function createTerminalTab(container, opts) {
       const next = cwd || '~';
       if (next === currentCwd) return;
       currentCwd = next;
-      if (!visible) return;
-      const existing = sessions.find(s => s.cwd === currentCwd);
-      if (existing) activateSession(existing.id);
-      else if (failures.has(currentCwd)) showStatus(failures.get(currentCwd), { retryCwd: currentCwd });
+      ensureForCurrentCwd();
     },
     onShow() {
       visible = true;
