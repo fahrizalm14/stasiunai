@@ -75,6 +75,39 @@ describe('ui/right-panel', () => {
     expect(panel.el.querySelector('.plan-item').className).toContain('is-running');
   }, { localStorage: makeLocalStorage() }));
 
+  test('plan loader stops spinning when a turn ends with error or limit', () => withDOM(async root => {
+    const shell = document.createElement('div');
+    root.appendChild(shell);
+    const panel = createRightPanel({ shell, getPlatform: () => makeFakePanelPlatform() });
+    shell.append(panel.el);
+    const conv = {
+      id: 'limit-chat',
+      cwd: '/Users/dev/project',
+      running: true,
+      messages: [{
+        id: 'ast-1',
+        role: 'assistant',
+        status: 'streaming',
+        steps: [{
+          id: 'plan-1',
+          kind: 'plan',
+          state: 'done',
+          title: 'Rencana',
+          info: { op: 'todo', todos: [{ text: 'Edit file', status: 'in_progress' }] },
+        }],
+      }],
+    };
+    panel.setOpen(true);
+    panel.setTab('plan');
+    panel.setConversation(conv);
+    expect(panel.el.querySelector('.plan-item').querySelector('.ui-spinner')).not.toBeNull();
+
+    conv.running = false;
+    conv.messages[0].status = 'error';
+    panel.onTurnDone(conv);
+    expect(panel.el.querySelector('.plan-item').querySelector('.ui-spinner')).toBeNull();
+  }, { localStorage: makeLocalStorage() }));
+
   test('clicking an uploaded image can open its preview in the Artifacts tab', () => withDOM(async root => {
     const shell = document.createElement('div');
     root.appendChild(shell);

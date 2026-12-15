@@ -286,6 +286,17 @@ button.turn-changes-name:hover { text-decoration: underline; }
 }
 .work-block[data-state="running"] .work-block-indicator { color: var(--accent); }
 .work-block[data-state="error"] .work-block-indicator { color: var(--danger); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .work-block[data-state="running"] .work-block-indicator {
+    animation: work-indicator-pulse 1.5s ease-in-out infinite;
+  }
+}
+
+@keyframes work-indicator-pulse {
+  0%, 100% { opacity: 0.45; transform: scale(0.92); }
+  50% { opacity: 1; transform: scale(1.06); }
+}
 .work-block-content { display: grid; gap: 2px; min-width: 0; }
 .work-block-headline { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .work-block-label, .work-block-preview { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }

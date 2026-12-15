@@ -229,11 +229,9 @@ button.is-busy {
   width: auto;
 }
 
-/* ---------- Callouts: banners, inline errors and limits share one recipe ---------- */
+/* ---------- Callouts: banners and inline form errors share one recipe ---------- */
 .permission-banner,
 .storage-banner,
-.msg-limit-box,
-.msg-error-box,
 .form-error {
   --callout-tone: var(--info);
   --callout-bg: var(--info-soft);
@@ -246,13 +244,11 @@ button.is-busy {
   line-height: var(--leading-normal);
 }
 
-.storage-banner,
-.msg-limit-box {
+.storage-banner {
   --callout-tone: var(--warning);
   --callout-bg: var(--warning-soft);
 }
 
-.msg-error-box,
 .form-error {
   --callout-tone: var(--danger);
   --callout-bg: var(--danger-soft);
@@ -265,8 +261,7 @@ button.is-busy {
   margin: 8px auto 0;
 }
 
-.permission-banner,
-.msg-error-box {
+.permission-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -276,11 +271,28 @@ button.is-busy {
 
 /* A thin tone stripe on the leading edge makes the callout readable at a glance. */
 .permission-banner,
-.storage-banner,
-.msg-limit-box,
-.msg-error-box {
+.storage-banner {
   box-shadow: inset 3px 0 0 var(--callout-tone);
   padding-left: 14px;
+}
+
+.msg-limit-box,
+.msg-error-box {
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+
+.msg-limit-box {
+  color: var(--warning);
+}
+
+.msg-error-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  color: var(--danger);
 }
 
 .form-error {
@@ -292,14 +304,20 @@ button.is-busy {
 
 .permission-banner[hidden],
 .storage-banner[hidden],
+.msg-limit-box[hidden],
 .msg-error-box[hidden],
 .form-error[hidden] {
   display: none;
 }
 
-.permission-text,
-.msg-error-text {
+.permission-text {
   margin: 0;
   font-size: var(--text-sm);
   color: var(--text-primary);
+}
+
+.msg-error-text {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--danger);
 }

@@ -67,8 +67,9 @@ export function parsePlanItems(detail) {
 /**
  * Build a checklist DOM list for parsed plan items.
  * @param {Array<{ text: string, status: 'done'|'running'|'pending' }>} items
+ * @param {boolean} [isLive]
  */
-function renderChecklist(items) {
+function renderChecklist(items, isLive = false) {
   const ul = document.createElement('ul');
   ul.className = 'plan-checklist';
   ul.setAttribute('role', 'list');
@@ -81,7 +82,7 @@ function renderChecklist(items) {
     iconSlot.className = 'plan-item-icon';
     if (item.status === 'done') {
       iconSlot.appendChild(createIcon('check-circle', { size: 14 }));
-    } else if (item.status === 'running') {
+    } else if (item.status === 'running' && isLive) {
       iconSlot.appendChild(createSpinner({ size: 13 }));
     } else {
       iconSlot.appendChild(createIcon('circle', { size: 14 }));
@@ -100,8 +101,9 @@ function renderChecklist(items) {
 /**
  * Render a single plan step either as a checklist or sanitized Markdown.
  * @param {import('./state.js').AgentStep} step
+ * @param {boolean} [isLive]
  */
-function renderPlanBody(step) {
+function renderPlanBody(step, isLive = false) {
   const todos = step.info?.op === 'todo' ? step.info.todos : null;
   if (todos?.length === 0) {
     const empty = document.createElement('p');
@@ -110,7 +112,7 @@ function renderPlanBody(step) {
     return empty;
   }
   const items = parsePlanItems(todos) ?? parsePlanItems(step.detail);
-  if (items) return renderChecklist(items);
+  if (items) return renderChecklist(items, isLive);
 
   const md = createMarkdownView();
   const text = typeof step.detail === 'string' && step.detail.trim()
@@ -121,18 +123,30 @@ function renderPlanBody(step) {
 }
 
 /**
+ * Collect all `kind: 'plan'` steps from a conversation with their live state.
+ * @param {import('./state.js').Conversation | null} conv
+ */
+function collectPlanEntries(conv) {
+  /** @type {Array<{ step: import('./state.js').AgentStep, live: boolean }>} */
+  const entries = [];
+  for (const msg of conv?.messages || []) {
+    const msgLive = msg.status === 'streaming';
+    const msgTerminal = msg.status === 'done' || msg.status === 'error' || msg.status === 'stopped';
+    for (const step of msg.steps || []) {
+      if (step?.kind !== 'plan') continue;
+      const live = msgLive || (!msgTerminal && conv?.running !== false && step.state === 'running');
+      entries.push({ step, live });
+    }
+  }
+  return entries;
+}
+
+/**
  * Collect all `kind: 'plan'` steps from a conversation in chronological order.
  * @param {import('./state.js').Conversation | null} conv
  */
 export function collectPlanSteps(conv) {
-  /** @type {import('./state.js').AgentStep[]} */
-  const plans = [];
-  for (const msg of conv?.messages || []) {
-    for (const step of msg.steps || []) {
-      if (step?.kind === 'plan') plans.push(step);
-    }
-  }
-  return plans;
+  return collectPlanEntries(conv).map((entry) => entry.step);
 }
 
 /**
@@ -150,12 +164,12 @@ export function createPlanTab(container) {
 
   /** @param {import('./state.js').Conversation | null} conv */
   function render(conv) {
-    const plans = collectPlanSteps(conv);
-    const sig = `${conv?.id || ''}|${plans.map((p) => `${p.id}:${p.state}:${p.title}:${typeof p.detail === 'string' ? p.detail : JSON.stringify(p.detail)}:${JSON.stringify(p.info?.todos ?? '')}`).join('||')}`;
+    const entries = collectPlanEntries(conv);
+    const sig = `${conv?.id || ''}|${entries.map(({ step: p, live }) => `${p.id}:${p.state}:${live}:${p.title}:${typeof p.detail === 'string' ? p.detail : JSON.stringify(p.detail)}:${JSON.stringify(p.info?.todos ?? '')}`).join('||')}`;
     if (sig === lastSignature) return;
     lastSignature = sig;
 
-    if (!plans.length) {
+    if (!entries.length) {
       const empty = document.createElement('div');
       empty.className = 'panel-empty';
       empty.textContent = 'Belum ada rencana. Agen menyusun rencana untuk tugas bertahap, atau pakai mode Hanya baca.';
@@ -163,8 +177,8 @@ export function createPlanTab(container) {
       return;
     }
 
-    const latest = plans[plans.length - 1];
-    const previous = plans.slice(0, -1).reverse();
+    const latest = entries[entries.length - 1];
+    const previous = entries.slice(0, -1).reverse();
 
     const frag = document.createDocumentFragment();
 
@@ -176,17 +190,17 @@ export function createPlanTab(container) {
 
     const titleEl = document.createElement('span');
     titleEl.className = 'plan-title';
-    titleEl.textContent = latest.title || 'Rencana';
+    titleEl.textContent = latest.step.title || 'Rencana';
 
     header.appendChild(titleEl);
-    if (latest.state === 'running') {
+    if (latest.live && latest.step.state === 'running') {
       const live = document.createElement('span');
       live.className = 'plan-live-badge';
       live.append(createSpinner({ size: 11 }), Object.assign(document.createElement('span'), { textContent: 'Berjalan' }));
       header.appendChild(live);
     }
 
-    currentCard.append(header, renderPlanBody(latest));
+    currentCard.append(header, renderPlanBody(latest.step, latest.live));
     frag.appendChild(currentCard);
 
     if (previous.length > 0) {
@@ -200,7 +214,7 @@ export function createPlanTab(container) {
 
       const list = document.createElement('div');
       list.className = 'plan-history-list';
-      for (const oldPlan of previous) {
+      for (const { step: oldPlan } of previous) {
         const card = document.createElement('div');
         card.className = 'plan-history-card';
         if (oldPlan.title && oldPlan.title !== 'Rencana') {
@@ -209,7 +223,7 @@ export function createPlanTab(container) {
           oldTitle.textContent = oldPlan.title;
           card.appendChild(oldTitle);
         }
-        card.appendChild(renderPlanBody(oldPlan));
+        card.appendChild(renderPlanBody(oldPlan, false));
         list.appendChild(card);
       }
       details.appendChild(list);
