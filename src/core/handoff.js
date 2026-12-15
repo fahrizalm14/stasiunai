@@ -29,22 +29,45 @@ const RULES = [
   'Distinguish observed results from claims and pending work. Keep stated test outcomes and uncertainty.',
   'Do not list changed files (added separately). Never include secrets, tokens, or passwords.',
   'If a previous summary is given, update it with the new messages instead of starting over.',
+  'Keep explicit user constraints, corrections and decisions from any message. When a newer message overrides an older rule, keep only the newer rule.',
 ].join('\n');
 
-/** @param {Msg[]} messages */
-function transcriptOf(messages) {
-  const lines = messages
+/**
+ * Every conversational message as a condensed transcript line, oldest first.
+ * @param {Msg[]} messages
+ * @returns {{ line: string, message: Msg }[]}
+ */
+function transcriptItems(messages) {
+  return messages
     .filter(m => (m.role === 'user' || m.role === 'assistant') && m.text?.trim())
-    .map(m => contextData(m.role === 'user' ? 'pengguna' : `agen ${m.agent ?? ''}`,
-      condenseMessage(m.text, MAX_MESSAGE_CHARS)));
-  const recent = [];
+    .map(message => ({
+      message,
+      line: contextData(message.role === 'user' ? 'pengguna' : `agen ${message.agent ?? ''}`,
+        condenseMessage(message.text, MAX_MESSAGE_CHARS)),
+    }));
+}
+
+/**
+ * Consecutive chunks that each fit MAX_TRANSCRIPT_CHARS, so no message is dropped from the summary.
+ * @param {{ line: string, message: Msg }[]} items
+ * @returns {{ line: string, message: Msg }[][]}
+ */
+function chunkTranscript(items) {
+  const chunks = [];
+  let current = [];
   let length = 0;
-  for (const line of lines.reverse()) {
-    if (length + line.length + 1 > MAX_TRANSCRIPT_CHARS) break;
-    recent.push(line);
-    length += line.length + 1;
+  for (const item of items) {
+    const cost = item.line.length + 1;
+    if (current.length && length + cost > MAX_TRANSCRIPT_CHARS) {
+      chunks.push(current);
+      current = [];
+      length = 0;
+    }
+    current.push(item);
+    length += cost;
   }
-  return recent.reverse().join('\n');
+  if (current.length) chunks.push(current);
+  return chunks;
 }
 
 const writeOperations = new Set(['edit', 'create', 'delete']);
@@ -88,7 +111,8 @@ function workState(messages, cwd = '') {
 function extractiveSummary(messages) {
   const users = messages.filter(m => m.role === 'user' && m.text?.trim());
   const lastAnswer = messages.findLast(m => m.role === 'assistant' && m.text?.trim());
-  const lines = ['Tujuan:', ...users.slice(-3).map(m => `- ${condenseMessage(m.text, 200)}`)];
+  const asks = [...new Set([users[0], ...users.slice(-3)].filter(Boolean))];
+  const lines = ['Tujuan:', ...asks.map(m => `- ${condenseMessage(m.text, 200)}`)];
   if (lastAnswer) lines.push('Laporan agen sebelumnya:', `- ${condenseMessage(lastAnswer.text, 300)}`);
   return lines.join('\n');
 }
@@ -157,28 +181,35 @@ export function tailTranscript(messages, limit = COMPACT_TAIL_MESSAGES) {
  * }} deps
  */
 export function createHandoffService({ store, memoryContext, runTask }) {
-  /** @param {Msg[]} fresh @param {string} base @param {Msg[]} [fileHistory] */
+  /**
+   * One rolling step: the previous summary plus one chunk of messages. A failed call falls back to
+   * an extractive summary of that chunk only, so the chunk is still represented and nothing else is skipped.
+   * @param {{ line: string, message: Msg }[]} chunk @param {string} base
+   */
+  async function summarizeChunk(chunk, base) {
+    const transcript = chunk.map(item => item.line).join('\n');
+    try {
+      const prompt = `${RULES}\n\n${base ? `Previous summary:\n${contextData('ringkasan sebelumnya', base)}\n\n` : ''}New messages:\n${transcript}`;
+      const body = safeContextText(await runTask(prompt)).trim().slice(0, MAX_SUMMARY_CHARS);
+      if (body) return body;
+    } catch { /* fall through to the extractive summary */ }
+    const recent = extractiveSummary(chunk.map(item => item.message));
+    if (!base) return recent;
+    const room = Math.max(200, MAX_SUMMARY_CHARS - recent.length - 2);
+    return `${condenseMessage(base, room)}\n\n${recent}`;
+  }
+
+  /** @param {Msg[]} fresh @param {string} base */
   async function summarize(fresh, base) {
     base = safeContextText(base);
-    const transcript = transcriptOf(fresh);
-    let body = '';
-    if (transcript) {
-      if (!base && transcript.length < MIN_SUMMARY_CHARS) {
-        body = extractiveSummary(fresh);
-      } else {
-        try {
-          const prompt = `${RULES}\n\n${base ? `Previous summary:\n${contextData('ringkasan sebelumnya', base)}\n\n` : ''}New messages:\n${transcript}`;
-          body = safeContextText(await runTask(prompt)).trim().slice(0, MAX_SUMMARY_CHARS);
-        } catch { body = ''; }
-        if (!body) {
-          const recent = extractiveSummary(fresh);
-          body = base ? `${base.slice(0, MAX_SUMMARY_CHARS - recent.length - 2)}\n\n${recent}` : recent;
-        }
-      }
-    } else {
-      body = base;
-    }
-    return body;
+    const items = transcriptItems(fresh);
+    if (!items.length) return base;
+    const chunks = chunkTranscript(items);
+    const totalLength = items.reduce((sum, item) => sum + item.line.length, 0);
+    if (!base && totalLength < MIN_SUMMARY_CHARS) return extractiveSummary(fresh);
+    let summary = base;
+    for (const chunk of chunks) summary = await summarizeChunk(chunk, summary);
+    return summary;
   }
 
   return {
@@ -231,16 +262,19 @@ export function createHandoffService({ store, memoryContext, runTask }) {
       const tailIds = new Set(tailSlice.map(m => m.id));
       const older = messages.filter(m => !tailIds.has(m.id));
 
+      // A packet only covers messages when it has a non-empty body; legacy packets with an empty
+      // body cover nothing, so their pointer is ignored and every older message gets summarized.
+      const order = new Map(messages.map((m, index) => [m.id, index]));
+      const coveredAt = previousSummary?.trim() && previousUptoId ? (order.get(previousUptoId) ?? -1) : -1;
+      const base = coveredAt >= 0 ? previousSummary : '';
+      const fresh = older.filter(m => order.get(m.id) > coveredAt);
       let body = '';
-      if (older.length) {
-        const at = previousUptoId ? older.findIndex(m => m.id === previousUptoId) : -1;
-        const fresh = at >= 0 ? older.slice(at + 1) : older;
-        const summarized = fresh.length
-          ? await summarize(fresh, at >= 0 ? previousSummary : '')
-          : previousSummary;
-        body = summarized.split(FILES_LINE)[0].trim();
-      } else if (previousSummary) {
-        body = safeContextText(previousSummary).trim();
+      let coveredTo = previousUptoId;
+      if (fresh.length) {
+        body = (await summarize(fresh, base)).split(FILES_LINE)[0].trim();
+        coveredTo = fresh.at(-1).id;
+      } else if (base.trim()) {
+        body = safeContextText(base).trim();
       }
 
       const tail = tailTranscript(messages, tailLimit);
@@ -253,7 +287,7 @@ export function createHandoffService({ store, memoryContext, runTask }) {
       return {
         summary: sections.join('\n\n'),
         body,
-        uptoMessageId: older.at(-1)?.id ?? lastId,
+        uptoMessageId: body ? coveredTo : null,
         lastMessageId: lastId,
         tailCount: tailSlice.length,
       };

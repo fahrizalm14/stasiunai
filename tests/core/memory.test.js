@@ -425,3 +425,36 @@ test('legacy shared auto memories require approval before appearing in context o
   await store.put({ ...await store.get('legacy'), status: undefined, approved: true });
   expect(await store.listActive()).toHaveLength(1);
 }));
+
+test('stage A: two compactions through the UI service keep the first rule after reopening the chat', () => withStoreDir(async dir => {
+  const { platform: rec } = recordingPlatform(dir);
+  let repo = await openStore(platform, { dir });
+  const chat = await repo.createConversation({});
+  const services = createMemoryServices({ getPlatform: () => rec, getRepo: () => repo, root: `${dir}/.stasiunai` });
+  const session = await repo.saveAgentSession({ conversationId: chat.id, agent: 'claude', sessionId: 's-1' });
+  const add = (i, text) => repo.addMessage({
+    conversationId: chat.id,
+    role: i % 2 === 1 ? 'user' : 'assistant',
+    agent: i % 2 === 1 ? null : 'claude',
+    agentSessionId: i % 2 === 1 ? null : session.id,
+    text,
+  });
+  for (let i = 1; i <= 4; i += 1) await add(i, i === 1 ? 'Wajib kompatibel dengan v1.' : `Pesan awal ${i}.`);
+
+  const conv = { id: chat.id, persisted: true, activeAgent: 'claude', cwd: dir, sessions: { claude: 's-1' } };
+  await services.compactConversation(conv);
+  const first = await services.prepareContext({ conversationId: chat.id, toAgent: 'claude', prompt: 'Lanjut' });
+  expect(first.prompt).toContain('Wajib kompatibel dengan v1.');
+  await repo.saveAgentSession({ conversationId: chat.id, agent: 'claude', sessionId: 's-2' });
+  await first.acknowledge('s-2');
+
+  for (let i = 5; i <= 10; i += 1) await add(i, `Lanjutan ${i}.`);
+  repo = await openStore(platform, { dir });
+  conv.sessions = { claude: 's-2' };
+  await services.compactConversation(conv);
+  const second = await services.prepareContext({ conversationId: chat.id, toAgent: 'claude', prompt: 'Lanjut lagi' });
+  expect(second.resume).toBe(false);
+  expect(second.prompt).toContain('Wajib kompatibel dengan v1.');
+  expect(second.prompt.endsWith('Lanjut lagi')).toBe(true);
+  await repo.deleteConversation(chat.id);
+}));

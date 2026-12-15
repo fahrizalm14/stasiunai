@@ -1,0 +1,138 @@
+import { expect, test } from 'bun:test';
+import { readFile } from 'node:fs/promises';
+import * as agy from '../../src/core/agents/agy.js';
+import * as claude from '../../src/core/agents/claude.js';
+import * as codex from '../../src/core/agents/codex.js';
+import { pickUsage } from '../../src/core/agents/common.js';
+import { activeSessionContext, createContextMeter, turnBreakdown } from '../../src/ui/context-meter.js';
+import { withDOM } from './dom-fixture.js';
+
+const samples = new URL('../../docs/reference/cli-samples/', import.meta.url);
+const fmt = n => n.toLocaleString('id-ID');
+
+/** Usage exactly as the app stores it on an assistant message: the last usage event of one recorded turn. */
+async function recordedUsage(adapter, file) {
+  const source = await readFile(new URL(file, samples), 'utf8');
+  const state = {};
+  const events = source.split(/\r?\n/).flatMap(line => adapter.parseLine(line, state));
+  return pickUsage(events.filter(event => event.type === 'usage').at(-1));
+}
+
+function conversation(agent, usage, extra = []) {
+  return {
+    id: 'c1', persisted: true, running: false, activeAgent: agent, activeModel: null,
+    messages: [
+      { id: 'u1', role: 'user', agent: null, text: 'Tambah fitur' },
+      { id: 'a1', role: 'assistant', agent, status: 'done', usage },
+      ...extra,
+    ],
+  };
+}
+
+function mountMeter(root) {
+  const host = document.createElement('div');
+  root.append(host);
+  let opened = null;
+  const meter = createContextMeter(host, {
+    popover: { openCustom(opts) { opened = opts; return true; }, close() { opened = null; } },
+    async onCompact() {},
+  });
+  return { host, meter, opened: () => opened };
+}
+
+test('Claude edit recording: active context is the last request, not the turn total', async () => {
+  const usage = await recordedUsage(claude, 'claude-edit.jsonl');
+  const stats = activeSessionContext(conversation('claude', usage));
+  expect(stats.known).toBe(true);
+  expect(stats.tokens).toBe(43_040);
+  expect(stats.window).toBe(1_000_000);
+  expect(turnBreakdown(usage)).toEqual({
+    totalIn: 124_803, fresh: 6, cacheRead: 104_450, cacheWrite: 20_347, output: 826, thinking: 249,
+  });
+});
+
+test('Antigravity edit recording: active context comes from the last step', async () => {
+  const usage = await recordedUsage(agy, 'agy-edit.jsonl');
+  const stats = activeSessionContext(conversation('agy', usage));
+  expect(stats.known).toBe(true);
+  expect(stats.tokens).toBe(14_011);
+  expect(turnBreakdown(usage).totalIn).toBe(41_208);
+});
+
+test('Codex edit recording has no active context size, so the meter shows unknown and never a percentage of the total', async () => {
+  const usage = await recordedUsage(codex, 'codex-edit.jsonl');
+  expect(usage.inputTokens).toBe(67_216);
+  const stats = activeSessionContext(conversation('codex', usage));
+  expect(stats.known).toBe(false);
+  expect(stats.tokens).toBeNull();
+  expect(stats.percent).toBe(0);
+  expect(stats.level).toBe('normal');
+
+  await withDOM(async root => {
+    const { host, meter, opened } = mountMeter(root);
+    meter.render(conversation('codex', usage));
+    const btn = host.querySelector('.context-meter-btn');
+    expect(btn.hidden).toBe(false);
+    expect(btn.querySelector('.context-meter-label').textContent).toBe('—');
+    expect(btn.getAttribute('aria-label')).toBe('Konteks sesi belum diketahui');
+    btn.dispatchEvent(new Event('click'));
+    const content = opened().content;
+    expect(content.querySelector('.context-popover-stat').textContent).toContain('Konteks belum diketahui');
+    expect(content.querySelector('.context-popover-pct').textContent).toBe('—');
+    const details = content.querySelector('.context-popover-details').textContent;
+    expect(details).toContain(`Total giliran terakhir (semua permintaan): ${fmt(67_216)} masuk`);
+    expect(details).toContain(`Baca cache: ${fmt(58_368)}`);
+    expect(details).not.toContain('34%');
+    expect(content.querySelector('.context-compact-btn')).not.toBeNull();
+  });
+});
+
+test('Antigravity single-step turn without context size is unknown rather than its input total', async () => {
+  const usage = await recordedUsage(agy, 'agy-turn1.jsonl');
+  expect(usage.contextTokens).toBeUndefined();
+  expect(activeSessionContext(conversation('agy', usage)).known).toBe(false);
+});
+
+test('recorded usage fills the popover with the context figure and separate turn figures for Claude', async () => {
+  const usage = await recordedUsage(claude, 'claude-edit.jsonl');
+  await withDOM(async root => {
+    const { host, meter, opened } = mountMeter(root);
+    meter.render(conversation('claude', usage));
+    expect(host.querySelector('.context-meter-label').textContent).toBe('43K · 4%');
+    host.querySelector('.context-meter-btn').dispatchEvent(new Event('click'));
+    const details = opened().content.querySelector('.context-popover-details').textContent;
+    expect(details).toContain(`Total giliran terakhir (semua permintaan): ${fmt(124_803)} masuk`);
+    expect(details).toContain(`Baru: ${fmt(6)} · Baca cache: ${fmt(104_450)}`);
+    expect(details).toContain(`Keluaran: ${fmt(826)} token`);
+    expect(details).toContain('sudah termasuk keluaran');
+  });
+});
+
+test('usage from before a fresh session never feeds the meter after compaction or a switch into the agent', async () => {
+  const usage = await recordedUsage(claude, 'claude-edit.jsonl');
+  expect(activeSessionContext(conversation('claude', usage, [
+    { id: 'd1', role: 'divider', kind: 'compact', summary: 'Ringkasan' },
+  ]))).toBeNull();
+  expect(activeSessionContext(conversation('claude', usage, [
+    { id: 'd2', role: 'divider', fromAgent: 'codex', toAgent: 'claude', summary: 'Pindah' },
+  ]))).toBeNull();
+  const afterSwitchTurn = conversation('claude', usage, [
+    { id: 'd3', role: 'divider', fromAgent: 'codex', toAgent: 'claude', summary: 'Pindah' },
+    { id: 'a2', role: 'assistant', agent: 'claude', status: 'streaming', usage: { inputTokens: 900, contextTokens: 900 } },
+  ]);
+  expect(activeSessionContext(afterSwitchTurn)).toBeNull();
+});
+
+test('a streaming turn does not replace the last finished usage', async () => {
+  const usage = await recordedUsage(claude, 'claude-edit.jsonl');
+  const conv = conversation('claude', usage, [
+    { id: 'a2', role: 'assistant', agent: 'claude', status: 'streaming', usage: { inputTokens: 900, contextTokens: 900 } },
+  ]);
+  expect(activeSessionContext(conv).tokens).toBe(43_040);
+});
+
+test('turnBreakdown treats a missing cache split as zero new input when totals are reported without cache', () => {
+  expect(turnBreakdown({ inputTokens: 500, outputTokens: 20 })).toEqual({
+    totalIn: 500, fresh: 500, cacheRead: 0, cacheWrite: 0, output: 20, thinking: 0,
+  });
+});

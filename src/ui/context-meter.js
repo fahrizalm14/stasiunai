@@ -38,33 +38,70 @@ export function formatCompactTokens(count) {
   return count.toLocaleString('id-ID');
 }
 
+/** A usage record that carries any token count, so the meter can show something for it. */
+function hasUsage(usage) {
+  return Boolean(usage) && ((usage.inputTokens ?? 0) > 0 || (usage.outputTokens ?? 0) > 0 || (usage.contextTokens ?? 0) > 0);
+}
+
 /**
- * Compute active session context stats from the latest assistant turn of the active agent
- * after any compact divider.
+ * Index of the last divider that starts a fresh session for the active agent: a compaction, or a
+ * switch into this agent. Usage recorded before it belongs to a session that no longer exists.
+ * @param {import('./state.js').Conversation} conv
+ */
+function sessionBoundary(conv) {
+  return conv.messages.findLastIndex(msg => msg.role === 'divider'
+    && (msg.kind === 'compact' || msg.toAgent === conv.activeAgent));
+}
+
+/**
+ * Active session context from the latest finished turn of the active agent after the session boundary.
+ * Only `contextTokens` (the last request's size) counts as active context. Cumulative turn input is
+ * never used as a stand-in: when the CLI does not report context size, `known` is false.
  * @param {import('./state.js').Conversation | null} conv
  */
 export function activeSessionContext(conv) {
   if (!conv?.messages?.length) return null;
-  const lastCompact = conv.messages.findLastIndex(msg => msg.role === 'divider' && msg.kind === 'compact');
-  const slice = lastCompact >= 0 ? conv.messages.slice(lastCompact + 1) : conv.messages;
+  const boundary = sessionBoundary(conv);
+  const slice = conv.messages.slice(boundary + 1);
   const last = slice.findLast(msg =>
     msg.role === 'assistant'
     && msg.agent === conv.activeAgent
     && msg.status !== 'streaming'
-    && msg.usage
-    && ((msg.usage.contextTokens ?? msg.usage.inputTokens ?? 0) > 0));
+    && hasUsage(msg.usage));
   if (!last?.usage) return null;
   const { usage } = last;
-  const tokens = usage.contextTokens ?? usage.inputTokens ?? 0;
   const window = usage.contextWindow > 0 ? usage.contextWindow : defaultContextWindow(conv.activeAgent, last.model || conv.activeModel);
+  if (!(usage.contextTokens > 0)) {
+    return { known: false, tokens: null, window, ratio: 0, percent: 0, level: 'normal', usage };
+  }
+  const tokens = usage.contextTokens;
   const ratio = Math.min(1, Math.max(0, tokens / window));
-  const percent = Math.min(100, Math.max(tokens > 0 ? 1 : 0, Math.round(ratio * 100)));
+  const percent = Math.min(100, Math.max(1, Math.round(ratio * 100)));
   const level = tokens >= CONTEXT_HIGH_TOKENS || percent >= 80
     ? 'high'
     : tokens >= CONTEXT_WARN_TOKENS || percent >= 50
       ? 'warn'
       : 'normal';
-  return { tokens, window, ratio, percent, level, usage };
+  return { known: true, tokens, window, ratio, percent, level, usage };
+}
+
+/**
+ * Turn totals split into new input, cache reads, cache writes and output. Totals cover every request
+ * in the turn, so they are not the size of the active context.
+ * @param {{ inputTokens?: number, outputTokens?: number, cacheWriteTokens?: number, cacheReadTokens?: number, thinkingTokens?: number }} usage
+ */
+export function turnBreakdown(usage) {
+  const totalIn = usage.inputTokens ?? 0;
+  const cacheWrite = usage.cacheWriteTokens ?? 0;
+  const cacheRead = usage.cacheReadTokens ?? 0;
+  return {
+    totalIn,
+    fresh: Math.max(0, totalIn - cacheWrite - cacheRead),
+    cacheWrite,
+    cacheRead,
+    output: usage.outputTokens ?? 0,
+    thinking: usage.thinkingTokens ?? 0,
+  };
 }
 
 function createProgressRing() {
@@ -136,8 +173,8 @@ export function createContextMeter(container, { popover, onCompact }) {
     title.textContent = 'Konteks sesi aktif';
     const pct = document.createElement('span');
     pct.className = 'context-popover-pct';
-    pct.dataset.level = stats.level;
-    pct.textContent = `${stats.percent}%`;
+    pct.dataset.level = stats.known ? stats.level : 'unknown';
+    pct.textContent = stats.known ? `${stats.percent}%` : '—';
     header.append(title, pct);
 
     const bar = document.createElement('div');
@@ -148,37 +185,38 @@ export function createContextMeter(container, { popover, onCompact }) {
     bar.setAttribute('aria-valuenow', String(stats.percent));
     const fill = document.createElement('div');
     fill.className = 'context-progress-fill';
-    fill.dataset.level = stats.level;
-    fill.style.width = `${Math.max(2, stats.percent)}%`;
+    fill.dataset.level = stats.known ? stats.level : 'unknown';
+    fill.style.width = `${stats.known ? Math.max(2, stats.percent) : 0}%`;
     bar.append(fill);
 
     const fmt = n => n.toLocaleString('id-ID');
     const summary = document.createElement('div');
     summary.className = 'context-popover-stat';
-    summary.textContent = `${fmt(stats.tokens)} / ${fmt(stats.window)} token`;
+    summary.textContent = stats.known
+      ? `Konteks aktif: ${fmt(stats.tokens)} / ${fmt(stats.window)} token`
+      : 'Konteks belum diketahui: CLI ini tidak melaporkan ukuran konteks aktif.';
 
     const details = document.createElement('div');
     details.className = 'context-popover-details';
-    const { usage } = stats;
-    const cacheWrite = usage.cacheWriteTokens ?? 0;
-    const cacheRead = usage.cacheReadTokens ?? 0;
-    const thinking = usage.thinkingTokens ?? 0;
+    const b = turnBreakdown(stats.usage);
     const lines = [];
-    if (cacheWrite > 0 || cacheRead > 0) {
-      const totalIn = usage.inputTokens ?? 0;
-      const fresh = Math.max(0, totalIn - cacheWrite - cacheRead);
-      const hitPct = totalIn > 0 ? Math.round((cacheRead / totalIn) * 100) : 0;
-      lines.push(`Baru: ${fmt(fresh)} · Tulis cache: ${fmt(cacheWrite)} · Baca cache: ${fmt(cacheRead)} (${hitPct}% hit)`);
+    if (b.totalIn > 0) {
+      const hitPct = Math.round((b.cacheRead / b.totalIn) * 100);
+      lines.push(`Total giliran terakhir (semua permintaan): ${fmt(b.totalIn)} masuk`);
+      lines.push(`Baru: ${fmt(b.fresh)} · Baca cache: ${fmt(b.cacheRead)} (${hitPct}%) · Tulis cache: ${fmt(b.cacheWrite)}`);
     }
-    if (thinking > 0) lines.push(`Penalaran: ${fmt(thinking)} token`);
+    if (b.output > 0) lines.push(`Keluaran: ${fmt(b.output)} token`);
+    if (b.thinking > 0) lines.push(`Penalaran: ${fmt(b.thinking)} token (sudah termasuk keluaran)`);
     details.textContent = lines.join('\n');
     details.hidden = !lines.length;
 
     const hint = document.createElement('p');
     hint.className = 'context-popover-hint';
-    hint.textContent = stats.level !== 'normal'
-      ? 'Konteks mulai besar. Padatkan agar giliran berikutnya lebih hemat (ringkasan + status kerja + 5 pesan terakhir).'
-      : 'Padatkan untuk memulai sesi baru yang lebih ringkas dengan ringkasan, status kerja, dan 5 pesan terakhir.';
+    hint.textContent = !stats.known
+      ? 'Padatkan manual jika percakapan terasa panjang. Ringkasan, status kerja, dan 5 pesan terakhir tetap dibuat.'
+      : stats.level !== 'normal'
+        ? 'Konteks mulai besar. Padatkan agar giliran berikutnya lebih hemat (ringkasan + status kerja + 5 pesan terakhir).'
+        : 'Padatkan untuk memulai sesi baru yang lebih ringkas dengan ringkasan, status kerja, dan 5 pesan terakhir.';
 
     const action = document.createElement('button');
     action.type = 'button';
@@ -229,10 +267,17 @@ export function createContextMeter(container, { popover, onCompact }) {
       delete button.dataset.level;
       return;
     }
-    const label = `${formatCompactTokens(stats.tokens)} · ${stats.percent}%`;
     button.hidden = false;
-    button.dataset.level = stats.level;
     ring.set(stats.ratio);
+    if (!stats.known) {
+      button.dataset.level = 'unknown';
+      if (labelEl.textContent !== '—') labelEl.textContent = '—';
+      button.title = 'Ukuran konteks aktif belum diketahui dari CLI ini — klik untuk rincian atau padatkan';
+      button.setAttribute('aria-label', 'Konteks sesi belum diketahui');
+      return;
+    }
+    const label = `${formatCompactTokens(stats.tokens)} · ${stats.percent}%`;
+    button.dataset.level = stats.level;
     if (labelEl.textContent !== label) labelEl.textContent = label;
     button.title = `Konteks sesi: ${stats.tokens.toLocaleString('id-ID')} / ${stats.window.toLocaleString('id-ID')} token (${stats.percent}%) — klik untuk rincian atau padatkan`;
     button.setAttribute('aria-label', `Konteks sesi ${label}`);
