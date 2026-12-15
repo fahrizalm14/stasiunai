@@ -215,3 +215,35 @@ test('Codex deduplicates repeated string errors and retains distinct messages', 
     .toEqual(['first message', 'second message']);
   expect(events.at(-1)).toEqual({ type: 'done', status: 'error' });
 });
+
+test('all three adapters report full token usage including cache write, cache read, and thinking', async () => {
+  const readUsage = async (adapter, file) => {
+    const source = await readFile(new URL(file, samples), 'utf8');
+    const state = {};
+    return source.split(/\r?\n/).flatMap(line => adapter.parseLine(line, state)).find(event => event.type === 'usage');
+  };
+  expect(await readUsage(claude, 'claude-turn1.jsonl')).toEqual({
+    type: 'usage',
+    inputTokens: 40085,
+    outputTokens: 4,
+    cacheWriteTokens: 20784,
+    cacheReadTokens: 19299,
+    contextTokens: 40085,
+    contextWindow: 1000000,
+  });
+  const claudeEdit = await readUsage(claude, 'claude-edit.jsonl');
+  expect(claudeEdit.inputTokens).toBeGreaterThan(claudeEdit.contextTokens);
+  expect(claudeEdit.contextWindow).toBe(1000000);
+  expect(await readUsage(codex, 'codex-turn1.jsonl')).toEqual({
+    type: 'usage',
+    inputTokens: 17339,
+    outputTokens: 5,
+    cacheReadTokens: 11520,
+  });
+  expect(await readUsage(agy, 'agy-turn1.jsonl')).toEqual({
+    type: 'usage',
+    inputTokens: 14043,
+    outputTokens: 27,
+    thinkingTokens: 25,
+  });
+});

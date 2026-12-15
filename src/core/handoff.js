@@ -6,12 +6,16 @@
 /** @typedef {{ id: string, role: string, agent?: string|null, text: string, steps?: {kind?: string, title?: string, detail?: string, state?: string}[] }} Msg */
 
 export const MAX_MESSAGE_CHARS = 800;
+export const MAX_TAIL_MESSAGE_CHARS = 600;
 export const MAX_TRANSCRIPT_CHARS = 6000;
+export const MIN_SUMMARY_CHARS = 800;
 export const MAX_SUMMARY_CHARS = 1800;
 export const MAX_FILES = 15;
+export const COMPACT_TAIL_MESSAGES = 5;
 
 const SWITCH_PREAMBLE = '[Konteks percakapan sebelumnya dengan agen lain. Hanya latar belakang; jangan dibalas, lanjutkan pesan pengguna di bawah.]';
 const RETURN_PREAMBLE = '[Yang terjadi selama kamu tidak aktif di percakapan ini, ditangani agen lain. Hanya latar belakang; jangan dibalas.]';
+export const COMPACT_PREAMBLE = '[Konteks percakapan sebelumnya yang dipadatkan. Hanya latar belakang; jangan dibalas, lanjutkan pesan pengguna di bawah.]';
 const SEPARATOR = '\n\n---\n';
 const FILES_LINE = '\nFile diubah: ';
 
@@ -27,7 +31,7 @@ const RULES = [
 function transcriptOf(messages) {
   const lines = messages
     .filter(m => (m.role === 'user' || m.role === 'assistant') && m.text?.trim())
-    .map(m => `${m.role === 'user' ? 'U' : 'A'}: ${m.text.trim().slice(0, MAX_MESSAGE_CHARS)}`);
+    .map(m => `${m.role === 'user' ? 'U' : 'A'}: ${condenseMessage(m.text, MAX_MESSAGE_CHARS)}`);
   const text = lines.join('\n');
   return text.length > MAX_TRANSCRIPT_CHARS ? text.slice(-MAX_TRANSCRIPT_CHARS) : text;
 }
@@ -58,6 +62,61 @@ function extractiveSummary(messages) {
 }
 
 /**
+ * Unfinished checklist items from the latest recorded plan step (zero model tokens).
+ * @param {Msg[]} messages
+ */
+export function openPlanItems(messages) {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const steps = messages[i].steps ?? [];
+    for (let j = steps.length - 1; j >= 0; j -= 1) {
+      const todos = steps[j]?.info?.todos;
+      if (Array.isArray(todos) && todos.length) {
+        return todos
+          .filter(item => item?.status !== 'completed' && item?.text)
+          .slice(0, 8)
+          .map(item => `${item.status === 'in_progress' ? '[~]' : '[ ]'} ${String(item.text).trim().slice(0, 140)}`);
+      }
+    }
+  }
+  return [];
+}
+
+/**
+ * Condense a long message by keeping its start (40%), middle (25%), and end (35%)
+ * so goals, key middle details, and final conclusions survive within a strict budget.
+ * @param {string} text
+ * @param {number} [maxChars]
+ * @returns {string}
+ */
+export function condenseMessage(text, maxChars = MAX_TAIL_MESSAGE_CHARS) {
+  const clean = String(text ?? '').replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxChars) return clean;
+  const sep = ' … ';
+  const budget = Math.max(30, maxChars - sep.length * 2);
+  const headLen = Math.floor(budget * 0.4);
+  const midLen = Math.floor(budget * 0.25);
+  const tailLen = budget - headLen - midLen;
+  const midStart = Math.max(headLen, Math.floor((clean.length - midLen) / 2));
+  const head = clean.slice(0, headLen).trimEnd();
+  const mid = clean.slice(midStart, midStart + midLen).trim();
+  const tail = clean.slice(clean.length - tailLen).trimStart();
+  return `${head}${sep}${mid}${sep}${tail}`;
+}
+
+/**
+ * Last N conversational messages condensed (head + middle + tail) for a compacted session tail.
+ * @param {Msg[]} messages
+ * @param {number} [limit]
+ */
+export function tailTranscript(messages, limit = COMPACT_TAIL_MESSAGES) {
+  const chat = messages.filter(m => (m.role === 'user' || m.role === 'assistant') && m.text?.trim());
+  return chat
+    .slice(-Math.max(1, limit))
+    .map(m => `${m.role === 'user' ? 'U' : 'A'}: ${condenseMessage(m.text, MAX_TAIL_MESSAGE_CHARS)}`)
+    .join('\n');
+}
+
+/**
  * @param {{
  *   store: { listMessages(id: string): Promise<Msg[]>, getLastAgentSession(id: string, agent: string): Promise<object|null>,
  *            getLatestHandoff(id: string, kind: Handoff['kind']): Promise<Handoff|null>, addHandoff(input: object): Promise<Handoff> },
@@ -71,13 +130,17 @@ export function createHandoffService({ store, memoryContext, runTask }) {
     const transcript = transcriptOf(fresh);
     let body = '';
     if (transcript) {
-      try {
-        const prompt = `${RULES}\n\n${base ? `Previous summary:\n${base}\n\n` : ''}New messages:\n${transcript}`;
-        body = String(await runTask(prompt)).trim().slice(0, MAX_SUMMARY_CHARS);
-      } catch { body = ''; }
-      if (!body) {
-        const recent = extractiveSummary(fresh);
-        body = base ? `${base.slice(0, MAX_SUMMARY_CHARS - recent.length - 2)}\n\n${recent}` : recent;
+      if (!base && transcript.length < MIN_SUMMARY_CHARS) {
+        body = extractiveSummary(fresh);
+      } else {
+        try {
+          const prompt = `${RULES}\n\n${base ? `Previous summary:\n${base}\n\n` : ''}New messages:\n${transcript}`;
+          body = String(await runTask(prompt)).trim().slice(0, MAX_SUMMARY_CHARS);
+        } catch { body = ''; }
+        if (!body) {
+          const recent = extractiveSummary(fresh);
+          body = base ? `${base.slice(0, MAX_SUMMARY_CHARS - recent.length - 2)}\n\n${recent}` : recent;
+        }
       }
     } else {
       body = base;
@@ -121,6 +184,56 @@ export function createHandoffService({ store, memoryContext, runTask }) {
       const handoff = await store.addHandoff({ conversationId, kind: 'switch', fromAgent, toAgent, toModel, summary, uptoMessageId: lastId });
       const parts = [memory, `${SWITCH_PREAMBLE}\n${summary}`, prompt].filter(Boolean);
       return { prompt: parts.join(SEPARATOR), resume: false, handoff };
+    },
+
+    /**
+     * Compact an active session into: rolling summary + zero-token structured state + last N messages.
+     * @param {{ conversationId: string, previousSummary?: string, previousUptoId?: string|null,
+     *           cwd?: string, tailCount?: number }} input
+     */
+    async compact({ conversationId, previousSummary = '', previousUptoId = null, cwd = '', tailCount = COMPACT_TAIL_MESSAGES }) {
+      const messages = (await store.listMessages(conversationId)).filter(m => m.text?.trim() || m.steps?.length);
+      if (!messages.length) return null;
+      const lastId = messages.at(-1).id;
+      const conversational = messages.filter(m => (m.role === 'user' || m.role === 'assistant') && m.text?.trim());
+      const tailLimit = Math.max(1, tailCount);
+      const tailSlice = conversational.slice(-tailLimit);
+      const tailIds = new Set(tailSlice.map(m => m.id));
+      const older = messages.filter(m => !tailIds.has(m.id));
+
+      let body = '';
+      if (older.length) {
+        const at = previousUptoId ? older.findIndex(m => m.id === previousUptoId) : -1;
+        const fresh = at >= 0 ? older.slice(at + 1) : older;
+        const summarized = fresh.length
+          ? await summarize(fresh, at >= 0 ? previousSummary : '', [])
+          : previousSummary;
+        body = summarized.split(FILES_LINE)[0].trim();
+      } else if (previousSummary) {
+        body = previousSummary.trim();
+      }
+
+      const stateLines = [];
+      if (cwd) stateLines.push(`Folder kerja: ${cwd}`);
+      const files = changedFiles(messages);
+      if (files.length) stateLines.push(`File diubah: ${files.join(', ')}`);
+      const plans = openPlanItems(messages);
+      if (plans.length) stateLines.push(`Rencana aktif:\n${plans.map(item => `- ${item}`).join('\n')}`);
+
+      const tail = tailTranscript(messages, tailLimit);
+      const sections = [
+        body,
+        stateLines.length ? `Status kerja:\n${stateLines.join('\n')}` : '',
+        tail ? `${tailSlice.length} pesan terakhir:\n${tail}` : '',
+      ].filter(Boolean);
+
+      return {
+        summary: sections.join('\n\n'),
+        body,
+        uptoMessageId: older.at(-1)?.id ?? lastId,
+        lastMessageId: lastId,
+        tailCount: tailSlice.length,
+      };
     },
   };
 }

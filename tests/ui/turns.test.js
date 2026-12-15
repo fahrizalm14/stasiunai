@@ -360,3 +360,60 @@ test('quota continuation stays with the originating chat while models are loadin
   expect(await turns.continueWith('codex', 'limited')).toBe(true);
   expect(received[0]).toMatchObject({ agent: 'codex', cwd: '/first-project', prompt: 'prompt pertama' });
 });
+
+test('retry preserves a newly created sessionId and stop acknowledges an accepted session', async () => {
+  const store = createStore();
+  store.state.platformMode = 'bridge';
+  store.state.modelsByAgent.claude = [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }];
+  const calls = [];
+  const acked = [];
+  const prompts = [];
+  const fake = createFakePlatform({ home: '/h' });
+  const turns = createChatTurns({
+    store,
+    getPlatform: () => fake,
+    getChats: () => ({
+      async create() { return { id: 'c-output' }; },
+      async beginTurn() { return { id: 't1' }; },
+      recordEvent() {},
+    }),
+    prepareContext: async ({ prompt }) => ({
+      prompt,
+      acknowledge: async sid => { acked.push(sid); },
+    }),
+    scheduleFrame: queueMicrotask,
+    startTurn: (_platform, _agent, options) => {
+      calls.push(options.sessionId);
+      prompts.push(options.prompt);
+      if (calls.length === 1) {
+        return [
+          { type: 'session', sessionId: 'created-s1' },
+          { type: 'text', delta: 'sebagian' },
+          { type: 'error', code: 'ECLI', message: 'terputus' },
+          { type: 'done', status: 'error' },
+        ];
+      }
+      return [{ type: 'done', status: 'stopped' }];
+    },
+  });
+  const conv = store.getActiveConversation();
+  conv.activeModel = 'sonnet';
+  conv.cwd = '/h';
+  const waitIdle = () => new Promise(resolve => {
+    if (!conv.running) return resolve();
+    const off = store.subscribe(() => { if (!conv.running) { off(); resolve(); } });
+  });
+
+  expect(turns.send('mulai')).toBe(true);
+  await waitIdle();
+  expect(calls).toEqual([undefined]);
+  expect(prompts[0]).toContain('Folder keluaran percakapan:');
+  expect(acked).toEqual(['created-s1']);
+
+  const failed = conv.messages.at(-1);
+  expect(turns.retry(failed.id)).toBe(true);
+  await waitIdle();
+  expect(calls).toEqual([undefined, 'created-s1']);
+  expect(prompts[1]).not.toContain('Folder keluaran percakapan:');
+  expect(acked).toEqual(['created-s1', 'created-s1']);
+});

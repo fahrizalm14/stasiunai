@@ -1,4 +1,5 @@
 import { createConversation, isEmptyDraft, nextId } from './state.js';
+import { pickUsage } from '../core/agents/common.js';
 import { sanitizeStepInfo } from '../core/step-info.js';
 
 /** @typedef {import('./state.js').AgentId} AgentId */
@@ -38,12 +39,7 @@ export function mapStoredMessage(row) {
     };
   });
 
-  const usage = row.usage && typeof row.usage === 'object'
-    ? {
-      inputTokens: Number(row.usage.inputTokens ?? 0),
-      outputTokens: Number(row.usage.outputTokens ?? 0),
-    }
-    : null;
+  const usage = pickUsage(row.usage);
 
   return {
     id: String(row.id || nextId('ast')),

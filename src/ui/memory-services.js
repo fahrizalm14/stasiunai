@@ -2,10 +2,12 @@
 // New sessions receive a stable memory prefix. Explicit updates and new app
 // instruction versions are delivered through later messages when needed.
 
-import { createHandoffService } from '../core/handoff.js';
+import { COMPACT_PREAMBLE, COMPACT_TAIL_MESSAGES, createHandoffService } from '../core/handoff.js';
 import { createExtractor } from '../core/memory/extract.js';
 import { estimateTokens } from '../core/memory/limits.js';
-import { APP_INSTRUCTION_VERSION, APP_NOTE, composeContext, sessionLines, UPDATE_TITLE } from '../core/memory/prefix.js';
+import {
+  APP_INSTRUCTION_VERSION, APP_NOTE, composeContext, diffStablePrefix, sessionLines, UPDATE_TITLE,
+} from '../core/memory/prefix.js';
 import { createMemoryScopes } from '../core/memory/scopes.js';
 import { cleanLegacyBlocks, ensureProjectLink } from '../core/memory/sync.js';
 import { createInternalTask, INTERNAL_TASK_SETTING } from './internal-task.js';
@@ -13,6 +15,7 @@ import { createInternalTask, INTERNAL_TASK_SETTING } from './internal-task.js';
 const MARK_PREFIX = 'memoryMark:';
 const SNAPSHOT_PREFIX = 'memorySnapshot:';
 const DELIVERED_PREFIX = 'memoryDelivered:';
+const COMPACT_PREFIX = 'compactContext:';
 export const EXTRACT_MODE_SETTING = 'memory.extractMode';
 const LEGACY_AUTO_EXTRACT_SETTING = 'memory.autoExtract';
 export const EXTRACT_MODES = ['off', 'suggest', 'auto'];
@@ -70,6 +73,28 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
       const rows = await repo.listSessionMemories(conversationId);
       let snapshot = '';
       let delivered = 0;
+
+      const compactKey = `${COMPACT_PREFIX}${conversationId}:${toAgent}`;
+      const pendingCompact = !input.sessionId ? await repo.getSetting(compactKey, null) : null;
+      if (pendingCompact?.pending && pendingCompact.summary) {
+        snapshot = (await scopes.stablePrefix(projectId, { includeAppNote: false })).text;
+        delivered = rows.at(-1)?.seq ?? 0;
+        const memory = composeContext(snapshot, rows);
+        const partsList = [APP_NOTE, memory, `${COMPACT_PREAMBLE}\n${pendingCompact.summary}`, input.prompt].filter(Boolean);
+        return {
+          prompt: partsList.join('\n\n---\n'),
+          resume: false,
+          handoff: null,
+          async acknowledge(sessionId) {
+            if (!sessionId) return;
+            await repo.setSetting(compactKey, { ...pendingCompact, pending: false });
+            await repo.saveAgentContext({
+              conversationId, agent: toAgent, sessionId, instructionVersion: APP_INSTRUCTION_VERSION, snapshot, delivered,
+            });
+          },
+        };
+      }
+
       const prepared = await parts.handoff.prepare({
         ...input,
         async contextForTurn() {
@@ -129,8 +154,11 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
         ?? Number(await parts.repo.getSetting(`${DELIVERED_PREFIX}${id}`, 0)));
       const before = sessionLines(rows.filter(row => row.seq <= delivered)).length;
       const notes = sessionLines(rows).slice(before);
-      const changed = stable !== (lastApply?.memorySnapshot ?? snapshot);
-      const pieces = [changed ? stable || 'Memori global dan proyek saat ini kosong.' : '', notes.join('\n')].filter(Boolean);
+      const prevStable = lastApply?.memorySnapshot ?? snapshot ?? '';
+      const stableDelta = stable !== prevStable
+        ? diffStablePrefix(prevStable, stable)
+        : '';
+      const pieces = [stableDelta, notes.join('\n')].filter(Boolean);
       if (!pieces.length) return { applied: false, reason: 'unchanged' };
       await parts.repo.addSessionMemory({
         conversationId: id, kind: 'apply', memorySnapshot: stable, text: `${UPDATE_TITLE}\n${pieces.join('\n\n')}`,
@@ -189,6 +217,37 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
       const pending = extractions.get(id);
       pending?.controller.abort();
       await pending?.work.catch(() => {});
+    },
+
+    /**
+     * Compact the active agent session: rolling summary + structured state + last 5 messages,
+     * then clear the live sessionId so the next turn starts fresh with the compacted packet.
+     */
+    async compactConversation(conversation, { tailCount = COMPACT_TAIL_MESSAGES } = {}) {
+      const parts = services();
+      if (!parts || !conversation?.persisted) return null;
+      const agent = conversation.activeAgent;
+      const compactKey = `${COMPACT_PREFIX}${conversation.id}:${agent}`;
+      const previous = await parts.repo.getSetting(compactKey, null);
+      const result = await parts.handoff.compact({
+        conversationId: conversation.id,
+        previousSummary: previous?.body ?? '',
+        previousUptoId: previous?.uptoMessageId ?? null,
+        cwd: conversation.cwd || '',
+        tailCount,
+      });
+      if (!result) return null;
+      await parts.repo.setSetting(compactKey, {
+        summary: result.summary,
+        body: result.body,
+        uptoMessageId: result.uptoMessageId,
+        lastMessageId: result.lastMessageId,
+        tailCount: result.tailCount,
+        pending: true,
+        createdAt: Date.now(),
+      });
+      if (conversation.sessions) delete conversation.sessions[agent];
+      return result;
     },
 
     /** Extract memories only while the conversation remains available. */

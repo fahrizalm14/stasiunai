@@ -8,14 +8,11 @@ import { estimateTokens, FULL_CONTENT_TOKEN_THRESHOLD } from './limits.js';
 
 // Stable on purpose: identical bytes on every session keep provider prompt caches valid.
 export const APP_INSTRUCTION_VERSION = 1;
-export const APP_NOTE = 'StasiunAI menampilkan hasil di panel Artefak dan di chat. Simpan file hasil yang dipakai proyek '
-  + '(gambar, HTML, Markdown, SVG, PDF) di folder proyek dan sebutkan setiap path absolut pada baris tersendiri dengan format `Artefak: /path/file.ext`. '
-  + 'Salin gambar hasil generate yang dipakai proyek ke folder proyek. '
-  + 'Jika folder keluaran percakapan diberikan, gunakan folder itu untuk hasil percakapan tanpa proyek. '
-  + 'Untuk tugas bertahap, tampilkan rencana sebelum bekerja dan perbarui statusnya. Gunakan alat todo bawaan. '
-  + 'Jika alat tidak tersedia, gagal, atau tidak kamu gunakan, selalu kirim checklist lengkap pada giliran itu; tanpa checklist tab Rencana kosong. '
-  + 'Gunakan blok Markdown yang dibuka dengan tiga backtick diikuti stasiunai-plan, lalu satu item per baris '
-  + '(`- [ ] Belum`, `- [~] Berjalan`, `- [x] Selesai`), dan tutup dengan tiga backtick pada baris sendiri.';
+export const APP_NOTE = 'StasiunAI: simpan file hasil proyek (gambar, HTML, Markdown, SVG, PDF) di folder proyek; salin gambar generate ke sana, '
+  + 'dan tulis path absolut tiap hasil pada baris sendiri: `Artefak: /path/file.ext`. '
+  + 'Jika folder keluaran percakapan diberikan, simpan hasil chat tanpa proyek di sana. '
+  + 'Untuk tugas kompleks (>= 3 langkah), buat dan perbarui rencana lewat alat todo bawaan; '
+  + 'jika tidak dipakai, kirim blok ```stasiunai-plan berisi `- [ ]`, `- [~]`, `- [x]`. Tugas singkat tidak perlu rencana.';
 export const GLOBAL_TITLE = 'Memori global:';
 export const PROJECT_TITLE = 'Memori proyek:';
 export const SESSION_TITLE = 'Catatan memori sesi ini:';
@@ -133,10 +130,94 @@ export function serializeSession(rows) {
 }
 
 /**
- * Full memory context for a new session: stable prefix, then session notes.
+ * Compact active session notes for a new session: replays corrections so removed/edited
+ * history is not resent.
+ * @param {SessionRow[]} rows Oldest first.
+ */
+export function serializeCompactSession(rows) {
+  const active = replaySession(rows.filter(row => row.status === 'active'));
+  const lines = active.map(item => `- ${clean(item.text).replace(/\s+/g, ' ')}`);
+  return lines.length ? `${SESSION_TITLE}\n${lines.join('\n')}\n` : '';
+}
+
+/**
+ * Parse a serialized stable prefix into sections of keyed memory entries.
+ * @param {string} text
+ * @returns {Map<string, Map<string, string>>}
+ */
+function parseStableSections(text) {
+  const sections = new Map();
+  const normalized = clean(text);
+  if (!normalized) return sections;
+  for (const block of normalized.split(/\n{2,}/)) {
+    const lines = block.split('\n');
+    const header = lines[0]?.trim();
+    if (!header) continue;
+    const entries = new Map();
+    let currentKey = '';
+    let currentLines = [];
+    const flush = () => {
+      if (currentKey) entries.set(currentKey, currentLines.join('\n'));
+    };
+    for (const line of lines.slice(1)) {
+      const match = /^- ([^:]+):/.exec(line);
+      if (match) {
+        flush();
+        currentKey = match[1].trim();
+        currentLines = [line];
+      } else if (currentKey) {
+        currentLines.push(line);
+      }
+    }
+    flush();
+    sections.set(header, entries);
+  }
+  return sections;
+}
+
+/**
+ * Compute only added, modified, or removed entries between two stable prefixes.
+ * @param {string} previous
+ * @param {string} current
+ * @returns {string}
+ */
+export function diffStablePrefix(previous, current) {
+  const prevText = clean(previous);
+  const currText = clean(current);
+  if (prevText === currText) return '';
+  if (!currText) return 'Memori global dan proyek saat ini kosong.';
+  if (!prevText) return currText;
+
+  const prevSections = parseStableSections(prevText);
+  const currSections = parseStableSections(currText);
+  const blocks = [];
+
+  for (const [header, currEntries] of currSections) {
+    const prevEntries = prevSections.get(header) ?? new Map();
+    const changed = [];
+    for (const [key, value] of currEntries) {
+      if (prevEntries.get(key) !== value) changed.push(value);
+    }
+    for (const key of prevEntries.keys()) {
+      if (!currEntries.has(key)) changed.push(`- Abaikan: ${key}`);
+    }
+    if (changed.length) blocks.push(`${header}\n${changed.join('\n')}`);
+  }
+
+  for (const [header, prevEntries] of prevSections) {
+    if (currSections.has(header)) continue;
+    const removed = [...prevEntries.keys()].map(key => `- Abaikan: ${key}`);
+    if (removed.length) blocks.push(`${header}\n${removed.join('\n')}`);
+  }
+
+  return blocks.join('\n\n') || currText;
+}
+
+/**
+ * Full memory context for a new session: stable prefix, then compacted session notes.
  * @param {string} stable
  * @param {SessionRow[]} rows
  */
 export function composeContext(stable, rows) {
-  return [stable, serializeSession(rows)].filter(Boolean).map(clean).join('\n\n');
+  return [stable, serializeCompactSession(rows)].filter(Boolean).map(clean).join('\n\n');
 }

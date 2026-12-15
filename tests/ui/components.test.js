@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { createComposer } from '../../src/ui/composer.js';
 import { createMessageNode } from '../../src/ui/message-node.js';
+import { activeSessionContext, createContextMeter, formatCompactTokens } from '../../src/ui/context-meter.js';
 import { createMessagesView } from '../../src/ui/messages.js';
 import { createStore } from '../../src/ui/state.js';
 import { mapStoredMessage } from '../../src/ui/stored-chat.js';
@@ -539,3 +540,72 @@ test('file steps that produced an artifact link to the right-panel preview witho
   expect(prevented).toBe(true);
   expect(opened).toEqual(['/h/.stasiunai/artifacts/c/images/codex-a.png']);
 }));
+
+test('usage footer displays cache write/read and thinking breakdown consistently', () => withDOM(root => {
+  const record = createMessageNode({
+    id: 'u1', role: 'assistant', createdAt: 1, agent: 'claude', text: 'ok', status: 'done',
+    usage: { inputTokens: 40085, outputTokens: 4, cacheWriteTokens: 20784, cacheReadTokens: 19299 },
+  }, {});
+  root.append(record.el);
+  const usageEl = record.el.querySelector('.msg-usage');
+  expect(usageEl.hidden).toBe(false);
+  expect(usageEl.textContent).toContain('2 baru');
+  expect(usageEl.textContent).toContain('tulis cache');
+  expect(usageEl.textContent).toContain('baca cache');
+
+  record.update({
+    id: 'u1', role: 'assistant', createdAt: 1, agent: 'agy', text: 'ok', status: 'done',
+    usage: { inputTokens: 14043, outputTokens: 27, thinkingTokens: 25 },
+  });
+  expect(usageEl.textContent).toContain('25 penalaran');
+  expect(usageEl.textContent).not.toContain('cache');
+}));
+
+test('topbar context meter shows usage levels, resets after compact divider, and triggers compact popover', async () => {
+  await withDOM(async root => {
+    expect(formatCompactTokens(42_500)).toBe('43K');
+    expect(formatCompactTokens(1_000_000)).toBe('1M');
+    const host = document.createElement('div');
+    root.append(host);
+    let opened = null;
+    let compacted = 0;
+    const meter = createContextMeter(host, {
+      popover: {
+        openCustom(opts) { opened = opts; return true; },
+        close() { opened = null; },
+      },
+      async onCompact() { compacted += 1; },
+    });
+
+    const conv = {
+      id: 'c1', persisted: true, running: false, activeAgent: 'claude',
+      messages: [
+        {
+          id: 'a1', role: 'assistant', agent: 'claude', status: 'done',
+          usage: { inputTokens: 124_803, contextTokens: 65_000, contextWindow: 1_000_000, outputTokens: 800, cacheReadTokens: 50_000 },
+        },
+      ],
+    };
+    meter.render(conv);
+    const btn = host.querySelector('.context-meter-btn');
+    expect(btn.hidden).toBe(false);
+    expect(btn.dataset.level).toBe('warn');
+    expect(btn.textContent).toBe('65K / 1M · 7%');
+
+    btn.dispatchEvent(new Event('click'));
+    expect(opened).not.toBeNull();
+    const compactBtn = opened.content.querySelector('.context-compact-btn');
+    compactBtn.dispatchEvent(new Event('click'));
+    await Promise.resolve();
+    expect(compacted).toBe(1);
+
+    conv.messages.push({ id: 'd1', role: 'divider', kind: 'compact', summary: 'Ringkasan padat' });
+    expect(activeSessionContext(conv)).toBeNull();
+    meter.render(conv);
+    expect(btn.hidden).toBe(true);
+
+    const divider = createMessageNode(conv.messages.at(-1), {});
+    expect(divider.el.querySelector('.msg-divider-pill').textContent).toBe('Konteks dipadatkan');
+    expect(divider.el.querySelector('.msg-divider-summary').textContent).toBe('Ringkasan padat');
+  });
+});

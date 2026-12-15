@@ -8,7 +8,8 @@
  *   {type: 'step', kind: 'tool'|'command'|'file'|'plan'|'thinking', title: string,
  *     detail: string, state: 'running'|'done'|'error', key?: string, output?: boolean,
  *     info?: import('../step-info.js').StepInfo} |
- *   {type: 'usage', inputTokens: number, outputTokens: number} |
+ *   {type: 'usage', inputTokens: number, outputTokens: number, cacheWriteTokens?: number,
+ *     cacheReadTokens?: number, thinkingTokens?: number, contextTokens?: number, contextWindow?: number} |
  *   {type: 'limit', agent: 'claude'|'codex'|'agy', resetsAt: string|null, utilization: number|null,
  *     status: string|null} |
  *   {type: 'info', message: string} |
@@ -26,6 +27,7 @@
  * @property {'low'|'medium'|'high'|'max'} [effort]
  * @property {'read-only'|'workspace-write'|'full'|'read'|'edit'} [permission]
  * @property {string} [sessionId]
+ * @property {boolean} [minimal] Disable tools and session persistence for lightweight internal tasks.
  * @property {import('../step-info.js').StepInfo['todos']} [planTasks]
  * @property {boolean} [remote]
  * @property {string} [project]
@@ -119,12 +121,55 @@ export function sessionEvent(state, sessionId) {
   return [{ type: 'session', sessionId }];
 }
 
-export function usageEvent(usage) {
-  const input = usage?.input_tokens ?? usage?.inputTokens ?? usage?.prompt_tokens;
-  const output = usage?.output_tokens ?? usage?.outputTokens ?? usage?.completion_tokens;
-  if (typeof input !== 'number' && typeof output !== 'number') return [];
-  return [{ type: 'usage', inputTokens: Number.isFinite(input) ? input : 0,
-    outputTokens: Number.isFinite(output) ? output : 0 }];
+export function usageEvent(usage, { inputIncludesCache = true, contextTokens, contextWindow } = {}) {
+  const rawInput = usage?.input_tokens ?? usage?.inputTokens ?? usage?.prompt_tokens;
+  const rawOutput = usage?.output_tokens ?? usage?.outputTokens ?? usage?.completion_tokens;
+  const rawCacheWrite = usage?.cache_creation_input_tokens ?? usage?.cache_write_input_tokens
+    ?? usage?.cache_write_tokens ?? usage?.cacheWriteTokens;
+  const rawCacheRead = usage?.cache_read_input_tokens ?? usage?.cached_input_tokens
+    ?? usage?.cache_read_tokens ?? usage?.cacheReadTokens;
+  const rawThinking = usage?.thinking_tokens ?? usage?.reasoning_output_tokens
+    ?? usage?.output_tokens_details?.thinking_tokens ?? usage?.thinkingTokens;
+  if (typeof rawInput !== 'number' && typeof rawOutput !== 'number'
+    && typeof rawCacheWrite !== 'number' && typeof rawCacheRead !== 'number') return [];
+  const cacheWriteTokens = Number.isFinite(rawCacheWrite) && rawCacheWrite > 0 ? rawCacheWrite : 0;
+  const cacheReadTokens = Number.isFinite(rawCacheRead) && rawCacheRead > 0 ? rawCacheRead : 0;
+  const thinkingTokens = Number.isFinite(rawThinking) && rawThinking > 0 ? rawThinking : 0;
+  const baseInput = Number.isFinite(rawInput) ? rawInput : 0;
+  const inputTokens = inputIncludesCache ? baseInput : baseInput + cacheWriteTokens + cacheReadTokens;
+  const outputTokens = Number.isFinite(rawOutput) ? rawOutput : 0;
+  const ctxTok = Number.isFinite(contextTokens) && contextTokens > 0 ? contextTokens : 0;
+  const ctxWin = Number.isFinite(contextWindow) && contextWindow > 0 ? contextWindow : 0;
+  return [{
+    type: 'usage',
+    inputTokens,
+    outputTokens,
+    ...(cacheWriteTokens > 0 ? { cacheWriteTokens } : {}),
+    ...(cacheReadTokens > 0 ? { cacheReadTokens } : {}),
+    ...(thinkingTokens > 0 ? { thinkingTokens } : {}),
+    ...(ctxTok > 0 ? { contextTokens: ctxTok } : {}),
+    ...(ctxWin > 0 ? { contextWindow: ctxWin } : {}),
+  }];
+}
+
+export function pickUsage(usage) {
+  if (!usage || typeof usage !== 'object') return null;
+  const inputTokens = Number(usage.inputTokens ?? 0);
+  const outputTokens = Number(usage.outputTokens ?? 0);
+  const cacheWriteTokens = Number(usage.cacheWriteTokens ?? 0);
+  const cacheReadTokens = Number(usage.cacheReadTokens ?? 0);
+  const thinkingTokens = Number(usage.thinkingTokens ?? 0);
+  const contextTokens = Number(usage.contextTokens ?? 0);
+  const contextWindow = Number(usage.contextWindow ?? 0);
+  return {
+    inputTokens: Number.isFinite(inputTokens) ? inputTokens : 0,
+    outputTokens: Number.isFinite(outputTokens) ? outputTokens : 0,
+    ...(Number.isFinite(cacheWriteTokens) && cacheWriteTokens > 0 ? { cacheWriteTokens } : {}),
+    ...(Number.isFinite(cacheReadTokens) && cacheReadTokens > 0 ? { cacheReadTokens } : {}),
+    ...(Number.isFinite(thinkingTokens) && thinkingTokens > 0 ? { thinkingTokens } : {}),
+    ...(Number.isFinite(contextTokens) && contextTokens > 0 ? { contextTokens } : {}),
+    ...(Number.isFinite(contextWindow) && contextWindow > 0 ? { contextWindow } : {}),
+  };
 }
 
 export function limitEvent(agent, info = {}) {

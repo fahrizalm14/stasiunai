@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { changedFiles, createHandoffService } from '../../src/core/handoff.js';
+import { changedFiles, condenseMessage, createHandoffService } from '../../src/core/handoff.js';
 import { isLimitBlocking, suggestAgent } from '../../src/core/limit-switch.js';
 import { createMemoryScopes } from '../../src/core/memory/scopes.js';
 import { openStore } from '../../src/core/store/repo.js';
@@ -8,12 +8,15 @@ import { withStoreDir } from '../store/fixture.js';
 
 const platform = createNodePlatform();
 
-async function seed(store, conversationId) {
+const longDetail = 'Detail implementasi dan konteks percakapan sebelumnya. '.repeat(18);
+
+async function seed(store, conversationId, detailed = true) {
   const session = await store.saveAgentSession({ conversationId, agent: 'claude', sessionId: 's-claude' });
-  await store.addMessage({ conversationId, role: 'user', text: 'Tambah tombol simpan' });
+  await store.addMessage({ conversationId, role: 'user', text: detailed ? `Tambah tombol simpan. ${longDetail}` : 'Tambah tombol simpan' });
   await store.addMessage({
     conversationId, role: 'assistant', agent: 'claude', agentSessionId: session.id,
-    text: 'Sudah kutambahkan.', steps: [{ kind: 'file', title: 'Edit', detail: 'src/ui/save.js', state: 'done' }],
+    text: detailed ? `Sudah kutambahkan. ${longDetail}` : 'Sudah kutambahkan.',
+    steps: [{ kind: 'file', title: 'Edit', detail: 'src/ui/save.js', state: 'done' }],
   });
 }
 
@@ -53,14 +56,26 @@ test('returning to an agent with a live session sends nothing when nothing was m
   const same = await service.prepare({ conversationId: chat.id, toAgent: 'claude', prompt: 'lagi' });
   expect(same).toEqual({ prompt: 'lagi', resume: true, handoff: null });
 
-  await store.addMessage({ conversationId: chat.id, role: 'user', text: 'Pindah agen' });
-  await store.addMessage({ conversationId: chat.id, role: 'assistant', agent: 'codex', text: 'Dikerjakan Codex.' });
+  await store.addMessage({ conversationId: chat.id, role: 'user', text: `Pindah agen. ${longDetail}` });
+  await store.addMessage({ conversationId: chat.id, role: 'assistant', agent: 'codex', text: `Dikerjakan Codex. ${longDetail}` });
   const back = await service.prepare({ conversationId: chat.id, toAgent: 'claude', fromAgent: 'codex', prompt: 'cek' });
   expect(back.resume).toBe(true);
   expect(back.handoff.kind).toBe('return');
   expect(prompts.length).toBe(1);
   expect(prompts[0]).not.toContain('Tambah tombol simpan');
   expect(back.prompt).toContain('Ringkas.');
+}));
+
+test('short missed transcripts skip the LLM and use extractive handoff directly', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const chat = await store.createConversation({});
+  await seed(store, chat.id, false);
+  let called = 0;
+  const service = createHandoffService({ store, runTask: async () => { called += 1; return 'LLM'; } });
+  const result = await service.prepare({ conversationId: chat.id, toAgent: 'codex', fromAgent: 'claude', prompt: 'lanjut' });
+  expect(called).toBe(0);
+  expect(result.handoff.summary).toContain('Tambah tombol simpan');
+  expect(result.handoff.summary).toContain('File diubah: src/ui/save.js');
 }));
 
 test('model failure falls back to an extractive summary; empty chat adds no context', () => withStoreDir(async dir => {
@@ -89,7 +104,7 @@ test('a fresh agent uses the last cumulative summary after a return handoff', ()
   });
   const input = { conversationId: chat.id, prompt: 'lanjutkan' };
   await service.prepare({ ...input, toAgent: 'codex' });
-  await store.addMessage({ conversationId: chat.id, role: 'assistant', agent: 'codex', text: 'Validasi formulir selesai.' });
+  await store.addMessage({ conversationId: chat.id, role: 'assistant', agent: 'codex', text: `Validasi formulir selesai. ${longDetail}` });
   await service.prepare({ ...input, toAgent: 'claude' });
   const fresh = await service.prepare({ ...input, toAgent: 'agy' });
   expect(prompts[2]).toContain('Previous summary:\nTujuan awal: tombol simpan');
@@ -117,4 +132,59 @@ test('limit switch only offers when blocked and suggests the healthiest other ag
   expect(suggestAgent({ snapshot: { ...snapshot, exhausted: { agy: true } }, current: 'claude' }).agent).toBe('codex');
   expect(suggestAgent({ snapshot: { ...snapshot, exhausted: { agy: true, codex: true } }, current: 'claude' })).toBeNull();
   expect(suggestAgent({ snapshot: null, current: 'codex' }).agent).toBe('claude');
+});
+
+test('compact builds rolling summary, zero-token structured state, and keeps the last 5 messages', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const chat = await store.createConversation({});
+  await store.addMessage({ conversationId: chat.id, role: 'user', text: `Awal proyek. ${longDetail}` });
+  await store.addMessage({
+    conversationId: chat.id, role: 'assistant', agent: 'claude', text: `Rencana awal siap. ${longDetail}`,
+    steps: [
+      { kind: 'file', title: 'Edit', detail: 'src/app.js', state: 'done' },
+      { kind: 'plan', title: 'Rencana', detail: '', state: 'running', info: {
+        op: 'todo',
+        todos: [
+          { text: 'Selesai satu', status: 'completed' },
+          { text: 'Kerjakan dua', status: 'in_progress' },
+          { text: 'Uji tiga', status: 'pending' },
+        ],
+      } },
+    ],
+  });
+  for (let i = 1; i <= 5; i += 1) {
+    await store.addMessage({
+      conversationId: chat.id,
+      role: i % 2 === 1 ? 'user' : 'assistant',
+      agent: i % 2 === 1 ? null : 'claude',
+      text: `Pesan terakhir #${i}`,
+    });
+  }
+  const prompts = [];
+  const service = createHandoffService({
+    store,
+    runTask: async p => { prompts.push(p); return 'Tujuan:\n- Bangun fitur compact'; },
+  });
+  const compacted = await service.compact({ conversationId: chat.id, cwd: '/tmp/projek' });
+  expect(prompts).toHaveLength(1);
+  expect(compacted.tailCount).toBe(5);
+  expect(compacted.summary).toContain('Bangun fitur compact');
+  expect(compacted.summary).toContain('Folder kerja: /tmp/projek');
+  expect(compacted.summary).toContain('File diubah: src/app.js');
+  expect(compacted.summary).toContain('[~] Kerjakan dua');
+  expect(compacted.summary).toContain('[ ] Uji tiga');
+  expect(compacted.summary).not.toContain('Selesai satu');
+  expect(compacted.summary).toContain('5 pesan terakhir:');
+  for (let i = 1; i <= 5; i += 1) expect(compacted.summary).toContain(`Pesan terakhir #${i}`);
+}));
+
+test('condenseMessage keeps start, middle, and end within the character budget', () => {
+  const short = 'Pesan singkat.';
+  expect(condenseMessage(short, 600)).toBe(short);
+  const long = `AWAL_PENTING ${'a'.repeat(400)} TENGAH_KUNCI ${'b'.repeat(400)} AKHIR_KESIMPULAN`;
+  const condensed = condenseMessage(long, 180);
+  expect(condensed.length).toBeLessThanOrEqual(180);
+  expect(condensed).toContain('AWAL_PENTING');
+  expect(condensed).toContain('TENGAH_KUNCI');
+  expect(condensed).toContain('AKHIR_KESIMPULAN');
 });

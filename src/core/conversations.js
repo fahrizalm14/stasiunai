@@ -1,5 +1,6 @@
 import { searchTerms } from './store/search.js';
 import { finalizeAgentSteps, recordAgentStep } from './agent-steps.js';
+import { pickUsage } from './agents/common.js';
 
 /** @typedef {import('../platform/contract.js').Platform} Platform */
 /** @typedef {Awaited<ReturnType<typeof import('./store/repo.js').openStore>>} Store */
@@ -85,7 +86,7 @@ export function createConversationService(platform, store) {
         recordAgentStep(output.steps, event, output.text.length, () => crypto.randomUUID());
         break;
       case 'usage':
-        output.usage = { inputTokens: event.inputTokens, outputTokens: event.outputTokens };
+        output.usage = pickUsage(event);
         break;
       case 'error':
         state.failed = true;

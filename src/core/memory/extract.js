@@ -3,7 +3,7 @@
 import { containsSecret } from './secrets.js';
 import { slugFor } from './scopes.js';
 
-export const MIN_NEW_CHARS = 600;
+export const MIN_NEW_CHARS = 2500;
 export const MAX_MESSAGE_CHARS = 1200;
 export const MAX_TRANSCRIPT_CHARS = 8000;
 export const MAX_PER_RUN = 5;

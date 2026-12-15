@@ -11,6 +11,7 @@ const base = { cwd: '/tmp/stasiun cwd', prompt, sessionId: 'previous-session' };
 test('Claude arguments preserve prompt as one value and configure resume, model and effort', () => {
   expect(claude.buildArgs({ ...base, model: 'haiku', effort: 'max' })).toEqual([
     '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
+    '--strict-mcp-config', '--disable-slash-commands',
     '--permission-mode', 'acceptEdits', '--resume', base.sessionId,
     '--model', 'haiku', '--effort', 'max', '--', prompt,
   ]);
@@ -19,8 +20,8 @@ test('Claude arguments preserve prompt as one value and configure resume, model 
 test('Codex resume puts the ID first and uses its own sandbox option', () => {
   expect(codex.buildArgs({ ...base, model: 'gpt-6.2-sol', effort: 'max' })).toEqual([
     'exec', 'resume', base.sessionId, '--json', '--skip-git-repo-check', '-c', 'sandbox_mode="workspace-write"',
-    '-c', 'approval_policy="never"', '-m', 'gpt-6.2-sol', '-c', 'model_reasoning_effort=xhigh',
-    '--', prompt,
+    '--ignore-user-config', '-c', 'mcp_servers={}', '-c', 'approval_policy="never"', '-m', 'gpt-6.2-sol',
+    '-c', 'model_reasoning_effort=xhigh', '--', prompt,
   ]);
 });
 
@@ -36,7 +37,7 @@ test('every prompt is separated from flags and subcommands', () => {
 test('Antigravity arguments map model variant and include remote project only in remote mode', () => {
   const opts = { ...base, model: 'gemini-4-neon-low', effort: 'max', project: 'my-project' };
   expect(agy.buildArgs({ ...opts, remote: true })).toEqual([
-    `-p=${prompt}`, '--output-format', 'stream-json', `--add-dir=${base.cwd}`, '--mode', 'accept-edits',
+    `-p=${prompt}`, '--output-format', 'stream-json', '--disable-slash-commands', `--add-dir=${base.cwd}`, '--mode', 'accept-edits',
     `--settings=${JSON.stringify({ permissions: { allow: agy.allowRules(['ls', 'cat', 'head', 'tail', 'wc', 'find', 'rg', 'grep', 'pwd', 'git status', 'git diff', 'git log', 'git show', 'bun test', 'node --check', 'npm test']) } })}`,
     `--conversation=${base.sessionId}`, '--model=gemini-4-neon-xhigh', '--remote-agent', '--project=my-project',
   ]);
@@ -150,4 +151,21 @@ test('agy presets never use plan mode and grant commands via settings', () => {
   expect(editRules).toContain('command(bun test *)');
   const full = agy.buildArgs({ ...base, permission: 'full' });
   expect(full.some((a) => a.startsWith('--settings='))).toBe(false);
+});
+
+test('minimal mode disables tools and session persistence across adapters', () => {
+  const claudeArgs = claude.buildArgs({ cwd: base.cwd, prompt: 'ringkas', permission: 'read-only', minimal: true });
+  expect(claudeArgs).toContain('--strict-mcp-config');
+  expect(claudeArgs).toContain('--disable-slash-commands');
+  expect(claudeArgs).toContain('--no-session-persistence');
+  expect(claudeArgs.slice(claudeArgs.indexOf('--tools'), claudeArgs.indexOf('--tools') + 2)).toEqual(['--tools', '']);
+
+  const codexArgs = codex.buildArgs({ cwd: base.cwd, prompt: 'ringkas', permission: 'read-only', minimal: true });
+  expect(codexArgs).toContain('--ignore-user-config');
+  expect(codexArgs).toContain('mcp_servers={}');
+  expect(codexArgs).toContain('--ephemeral');
+
+  const agyArgs = agy.buildArgs({ cwd: base.cwd, prompt: 'ringkas', permission: 'read-only', minimal: true });
+  expect(agyArgs).toContain('--disable-slash-commands');
+  expect(agyArgs).toContain(`--settings=${JSON.stringify({ permissions: { allow: [] } })}`);
 });

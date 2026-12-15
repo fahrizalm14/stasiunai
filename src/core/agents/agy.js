@@ -19,9 +19,11 @@ export function allowRules(commands) {
 }
 
 export function buildArgs(opts) {
-  const args = [`-p=${opts.prompt}`, '--output-format', 'stream-json', `--add-dir=${opts.cwd}`];
+  const args = [`-p=${opts.prompt}`, '--output-format', 'stream-json', '--disable-slash-commands', `--add-dir=${opts.cwd}`];
   const permission = permissionPreset(opts.permission);
-  if (permission === 'full') {
+  if (opts.minimal) {
+    args.push(`--settings=${JSON.stringify({ permissions: { allow: [] } })}`);
+  } else if (permission === 'full') {
     args.push('--dangerously-skip-permissions');
   } else {
     const commands = permission === 'read' ? READ_COMMANDS : [...READ_COMMANDS, ...DEV_COMMANDS];
@@ -88,12 +90,16 @@ function resultEvents(record, state) {
   const turnUsage = stepUsage.reduce((total, event) => ({
     input_tokens: total.input_tokens + event.inputTokens,
     output_tokens: total.output_tokens + event.outputTokens,
-  }), { input_tokens: 0, output_tokens: 0 });
+    cache_write_tokens: total.cache_write_tokens + (event.cacheWriteTokens ?? 0),
+    cache_read_tokens: total.cache_read_tokens + (event.cacheReadTokens ?? 0),
+    thinking_tokens: total.thinking_tokens + (event.thinkingTokens ?? 0),
+  }), { input_tokens: 0, output_tokens: 0, cache_write_tokens: 0, cache_read_tokens: 0, thinking_tokens: 0 });
   const usage = result.num_turns > 1 && stepUsage.length ? turnUsage
     : result.usage ?? (stepUsage.length ? turnUsage : null);
+  const contextTokens = stepUsage.length > 1 ? stepUsage.at(-1)?.inputTokens : undefined;
   const events = [
     ...sessionEvent(state, result.conversation_id ?? record.conversation_id),
-    ...usageEvent(usage),
+    ...usageEvent(usage, { contextTokens }),
   ];
   if (typeof result.status === 'string' && /^(success|completed|ok)$/i.test(result.status)) {
     const response = typeof result.response === 'string' ? result.response : '';

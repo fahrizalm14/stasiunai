@@ -24,7 +24,7 @@ export function createInternalTask({ getPlatform, getConfig = async () => DEFAUL
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     try {
       const stream = start(platform, agent, {
-        prompt, model, effort, permission: 'read-only', cwd: '~',
+        prompt, model, effort, permission: 'read-only', cwd: '~', minimal: true,
         signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
       }, isDemo());
       let text = '';

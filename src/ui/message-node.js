@@ -60,6 +60,34 @@ function formatWorkDuration(ms) {
 }
 
 /**
+ * Format token usage including cache write/read and thinking breakdown when present.
+ * @param {any} usage
+ * @returns {string}
+ */
+function formatUsage(usage) {
+  if (!usage) return '';
+  const inTok = usage.inputTokens ?? 0;
+  const outTok = usage.outputTokens ?? 0;
+  if (inTok <= 0 && outTok <= 0) return '';
+  const cacheWrite = usage.cacheWriteTokens ?? 0;
+  const cacheRead = usage.cacheReadTokens ?? 0;
+  const thinking = usage.thinkingTokens ?? 0;
+  const fmt = n => n.toLocaleString('id-ID');
+  let inPart = `${fmt(inTok)} masuk`;
+  if (cacheWrite > 0 || cacheRead > 0) {
+    const freshIn = Math.max(0, inTok - cacheWrite - cacheRead);
+    const details = [`${fmt(freshIn)} baru`];
+    if (cacheWrite > 0) details.push(`${fmt(cacheWrite)} tulis cache`);
+    if (cacheRead > 0) details.push(`${fmt(cacheRead)} baca cache`);
+    inPart = `${inPart} (${details.join(' · ')})`;
+  }
+  const outPart = thinking > 0
+    ? `${fmt(outTok)} keluar (${fmt(thinking)} penalaran)`
+    : `${fmt(outTok)} keluar`;
+  return `Token: ${inPart} · ${outPart}`;
+}
+
+/**
  * Create a DOM record for a single message.
  * @param {import('./state.js').ChatMessage} msg
  * @param {{ onRetry: (messageId: string) => void }} handlers
@@ -94,9 +122,13 @@ export function createMessageNode(msg, handlers) {
     details.className = 'msg-divider-details';
     const pill = document.createElement('summary');
     pill.className = 'msg-divider-pill';
-    const targetName = getAgentLabel(msg.toAgent || '');
-    const modelPart = msg.toModel ? ` · ${msg.toModel}` : '';
-    pill.textContent = `Pindah ke ${targetName}${modelPart}`;
+    if (msg.kind === 'compact') {
+      pill.textContent = 'Konteks dipadatkan';
+    } else {
+      const targetName = getAgentLabel(msg.toAgent || '');
+      const modelPart = msg.toModel ? ` · ${msg.toModel}` : '';
+      pill.textContent = `Pindah ke ${targetName}${modelPart}`;
+    }
     const body = document.createElement('pre');
     body.className = 'msg-divider-summary';
     details.append(pill, body);
@@ -329,15 +361,10 @@ export function createMessageNode(msg, handlers) {
     }
 
     // Usage
-    if (nextMsg.usage && nextMsg.status !== 'streaming') {
-      const inTok = nextMsg.usage.inputTokens ?? 0;
-      const outTok = nextMsg.usage.outputTokens ?? 0;
-      if (inTok > 0 || outTok > 0) {
-        usageEl.textContent = `Token: ${inTok.toLocaleString('id-ID')} masuk · ${outTok.toLocaleString('id-ID')} keluar`;
-        usageEl.hidden = false;
-      } else {
-        usageEl.hidden = true;
-      }
+    const usageText = nextMsg.status !== 'streaming' ? formatUsage(nextMsg.usage) : '';
+    if (usageText) {
+      usageEl.textContent = usageText;
+      usageEl.hidden = false;
     } else {
       usageEl.hidden = true;
     }

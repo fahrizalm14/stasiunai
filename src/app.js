@@ -2,7 +2,7 @@
 
 import { detectPlatform } from './startup.js';
 import { createQuotaStore, quotaLevel } from './core/quota.js';
-import { canSend, createStore, selectedModel } from './ui/state.js';
+import { canSend, createStore, nextId, selectedModel } from './ui/state.js';
 import { createIcon } from './ui/icons.js';
 import { loadAgentModels } from './ui/agents.js';
 import { buildPromptWithAttachments } from './ui/attachments.js';
@@ -24,6 +24,7 @@ import { createSidebarResize } from './ui/sidebar-resize.js';
 import { createMessagesView } from './ui/messages.js';
 import { createComposer } from './ui/composer.js';
 import { openQuotaPopover } from './ui/quota-popover.js';
+import { createContextMeter } from './ui/context-meter.js';
 import { createRightPanel } from './ui/right-panel.js';
 import { displayPath } from './ui/step-summary.js';
 import { wireNarrowDrawers } from './ui/drawers.js';
@@ -278,16 +279,41 @@ function mountChatShell() {
   });
 
   const toaster = createToaster(shell);
+  const contextMeter = createContextMeter(topbarSession, {
+    popover: popoverMenu,
+    async onCompact(conv) {
+      if (!conv || conv.running || !conv.persisted) return;
+      try {
+        const result = await memory.compactConversation(conv);
+        if (!result) return;
+        conv.messages.push({
+          id: nextId('div'),
+          role: 'divider',
+          kind: 'compact',
+          createdAt: Date.now(),
+          summary: result.summary,
+        });
+        toaster.show('Konteks dipadatkan. Giliran berikutnya dimulai dengan sesi baru yang lebih ringkas.');
+        store.notify();
+      } catch (error) {
+        toaster.show(error?.message || 'Gagal memadatkan konteks.');
+      }
+    },
+  });
 
   // Optional (off by default): extract pending session memories when the user leaves a conversation.
   // Results wait for approval in the Memori tab and are never sent before that.
   let lastActiveId = store.state.activeConversationId;
+  const extractedMessageCounts = new Map();
   store.subscribe(() => {
     const currentId = store.state.activeConversationId;
     if (currentId === lastActiveId) return;
     const left = store.state.conversations.find(conv => conv.id === lastActiveId);
     lastActiveId = currentId;
     if (!left?.persisted || left.running || store.state.platformMode === 'demo') return;
+    const messageCount = left.messages.length;
+    if (!messageCount || extractedMessageCounts.get(left.id) === messageCount) return;
+    extractedMessageCounts.set(left.id, messageCount);
     memory.extractFrom(left).then(({ saved }) => {
       if (!saved?.length) return;
       const pending = saved.every(item => item.row?.status === 'pending');
@@ -466,6 +492,7 @@ function mountChatShell() {
 
     topbarTitle.textContent = conv.title;
     topbarTitle.title = conv.title;
+    contextMeter.render(conv);
     sidebar.render(state);
     permBanner.render(state.platformMode, state.accessState);
     platformStatus.hidden = !platformError && state.platformMode !== 'loading';

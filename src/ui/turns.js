@@ -3,6 +3,7 @@ import { trackGeneratedImages } from '../core/generated-images.js';
 import { collectReportedArtifacts, safeArtifactName } from '../core/artifacts.js';
 import { normalizePath, snapshotDirectory } from '../core/artifact-paths.js';
 import { APP_INSTRUCTION_VERSION, APP_NOTE } from '../core/memory/prefix.js';
+import { pickUsage } from '../core/agents/common.js';
 import { planStep, readPlanBlocks } from '../core/plans.js';
 import { startAgentTurn } from './agents.js';
 import { nextId, canSend, canSendTurn, selectedModel } from './state.js';
@@ -225,7 +226,7 @@ export function createChatTurns({
         message.status = 'stopped';
         message.error = null;
       } else {
-        if (persistedTurn && !conv.projectId && !['read-only', 'read'].includes(options.permission)) {
+        if (persistedTurn && !options.sessionId && !conv.projectId && !['read-only', 'read'].includes(options.permission)) {
           try {
             const home = normalizePath(await platform.fs.home());
             if (normalizePath(options.cwd || home, home) === home) {
@@ -266,7 +267,11 @@ export function createChatTurns({
           let fallbackPlan;
           switch (event?.type) {
             case 'session':
-              if (event.sessionId) conv.sessions[agent] = String(event.sessionId);
+              if (event.sessionId) {
+                const sid = String(event.sessionId);
+                conv.sessions[agent] = sid;
+                if (!context.sessionId) context.sessionId = sid;
+              }
               break;
             case 'text':
               if (typeof event.delta === 'string') {
@@ -289,7 +294,7 @@ export function createChatTurns({
               void recordStep(event);
               break;
             case 'usage':
-              message.usage = { inputTokens: event.inputTokens, outputTokens: event.outputTokens };
+              message.usage = pickUsage(event);
               break;
             case 'limit':
               message.limit = event;
@@ -321,8 +326,11 @@ export function createChatTurns({
           scheduleNotify();
           if (event?.type === 'done') {
             await write;
-            if (message.status === 'done') {
-              try { await acknowledgeContext?.(conv.sessions[agent] ?? options.sessionId); } catch { markSaveError(); }
+            const activeSessionId = conv.sessions[agent] ?? options.sessionId;
+            const sessionAccepted = message.status === 'done'
+              || (Boolean(conv.sessions[agent]) && (message.status === 'stopped' || Boolean(message.text) || message.steps.length > 0));
+            if (sessionAccepted && activeSessionId) {
+              try { await acknowledgeContext?.(activeSessionId); } catch { markSaveError(); }
             }
             break;
           }

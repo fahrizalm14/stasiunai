@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { estimateTokens } from '../../src/core/memory/limits.js';
 import {
-  buildStablePrefix, composeContext, replaySession, serializeScope, serializeSession, sessionLines,
+  buildStablePrefix, composeContext, diffStablePrefix, replaySession, serializeScope, serializeSession, sessionLines,
 } from '../../src/core/memory/prefix.js';
 
 const mem = (name, extra = {}) => ({ name, type: 'user', description: `Fakta ${name}`, body: '', ...extra });
@@ -71,4 +71,37 @@ test('full content under the threshold, one-line index above it', () => {
   expect(index.text).toContain('projects/p1/');
   expect(estimateTokens('abcd')).toBe(1);
   expect(estimateTokens('abcde')).toBe(2);
+});
+
+test('composeContext compacts edited and removed session rows for new sessions', () => {
+  const stable = buildStablePrefix({ global: [mem('g')] }).text;
+  const f1 = row('fact', 'Pakai tab');
+  const f2 = row('fact', 'Sementara saja');
+  const rows = [
+    f1, f2,
+    row('correction', 'Pakai spasi', { targetId: f1.id }),
+    row('correction', '', { targetId: f2.id }),
+  ];
+  const ctx = composeContext(stable, rows);
+  expect(ctx).toContain('- Pakai spasi');
+  expect(ctx).not.toContain('Koreksi:');
+  expect(ctx).not.toContain('Abaikan:');
+  expect(ctx).not.toContain('Sementara saja');
+});
+
+test('diffStablePrefix returns only added, changed, and removed entries', () => {
+  const prev = buildStablePrefix({ global: [mem('a'), mem('b')], includeAppNote: false }).text;
+  const next = buildStablePrefix({
+    global: [mem('a'), mem('b', { description: 'Fakta b baru' }), mem('c')],
+    includeAppNote: false,
+  }).text;
+  const delta = diffStablePrefix(prev, next);
+  expect(delta).not.toContain('- a:');
+  expect(delta).toContain('- b: Fakta b baru');
+  expect(delta).toContain('- c: Fakta c');
+
+  const removed = buildStablePrefix({ global: [mem('a')], includeAppNote: false }).text;
+  const rmDelta = diffStablePrefix(prev, removed);
+  expect(rmDelta).not.toContain('- a:');
+  expect(rmDelta).toContain('- Abaikan: b');
 });

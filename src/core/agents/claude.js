@@ -10,7 +10,9 @@ const modes = { read: 'plan', edit: 'acceptEdits', full: 'bypassPermissions' };
 
 export function buildArgs(opts) {
   const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
+    '--strict-mcp-config', '--disable-slash-commands',
     '--permission-mode', modes[permissionPreset(opts.permission)]];
+  if (opts.minimal) args.push('--tools', '', '--no-session-persistence');
   if (opts.sessionId) args.push('--resume', opts.sessionId);
   if (opts.model) args.push('--model', opts.model);
   const effort = mapEffort('claude', opts.effort);
@@ -200,7 +202,18 @@ export function parseLine(line, state = {}) {
       const failed = record.is_error || record.errors?.length || (typeof record.subtype === 'string' && record.subtype.startsWith('error'));
       const terminal = record.terminal_reason ?? record.stop_reason ?? record.subtype;
       const stopped = terminalStatus(terminal) === 'stopped';
-      const events = [...sessionEvent(state, record.session_id), ...usageEvent(record.usage)];
+      const iterations = Array.isArray(record.usage?.iterations) ? record.usage.iterations : [];
+      const lastIter = iterations.at(-1);
+      const contextTokens = lastIter
+        ? (lastIter.input_tokens ?? 0) + (lastIter.cache_creation_input_tokens ?? 0) + (lastIter.cache_read_input_tokens ?? 0)
+        : undefined;
+      const modelEntry = record.modelUsage && typeof record.modelUsage === 'object'
+        ? Object.values(record.modelUsage).find(entry => Number.isFinite(entry?.contextWindow) && entry.contextWindow > 0)
+        : null;
+      const events = [
+        ...sessionEvent(state, record.session_id),
+        ...usageEvent(record.usage, { inputIncludesCache: false, contextTokens, contextWindow: modelEntry?.contextWindow }),
+      ];
       if (stopped) return [...events, { type: 'done', status: 'stopped' }];
       if (failed) {
         return [...events, ...failureEvents('claude', {

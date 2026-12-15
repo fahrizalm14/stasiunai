@@ -159,9 +159,10 @@ test('extraction is off by default; when on, results are pending session memorie
   const { platform: rec } = recordingPlatform(dir);
   const repo = await openStore(platform, { dir });
   const chat = await repo.createConversation({});
-  const long = 'kalimat panjang '.repeat(60);
+  const long = 'kalimat panjang '.repeat(80);
   await repo.addMessage({ conversationId: chat.id, role: 'user', text: long });
   await repo.addMessage({ conversationId: chat.id, role: 'assistant', agent: 'claude', text: long });
+  await repo.addMessage({ conversationId: chat.id, role: 'user', text: long });
   const services = createMemoryServices({ getPlatform: () => rec, getRepo: () => repo, root: `${dir}/.stasiunai` });
   const conversation = { id: chat.id, persisted: true };
   expect((await services.extractFrom(conversation)).skipped).toBe('disabled');
@@ -178,6 +179,7 @@ test('extraction is off by default; when on, results are pending session memorie
   });
   const result = await extractor.run(chat.id, await repo.listMessages(chat.id));
   expect(result.saved).toHaveLength(1);
+  expect((await extractor.run(chat.id, [{ id: 's1', role: 'user', text: 'singkat' }])).skipped).toBe('too-small');
   const [item] = await scopes.session(chat.id).list();
   expect(item).toMatchObject({ status: 'pending', origin: 'auto', suggestedScope: 'global' });
   expect(await scopes.global.list()).toEqual([]);
@@ -240,6 +242,7 @@ test('snapshot is frozen mid-session; "Terapkan sekarang" appends one note sent 
   const updated = await services.prepareContext({ conversationId: chat.id, toAgent: 'claude', prompt: 'lanjut' });
   expect(updated.prompt).toContain('Pembaruan memori');
   expect(updated.prompt).toContain('Fakta baru');
+  expect(updated.prompt).not.toContain('Fakta lama');
   expect(updated.prompt.endsWith('lanjut')).toBe(true);
   expect((await services.prepareContext({ conversationId: chat.id, toAgent: 'claude', prompt: 'x' })).prompt).toContain('Fakta baru');
   await updated.acknowledge('s1');
@@ -255,7 +258,11 @@ test('auto mode stores in the scope the model chose, falls back when full, and c
   const scopes = services.services().scopes;
   const run = output => createExtractor({
     scopes, runTask: async () => JSON.stringify(output), getMark: async () => null, setMark: async () => {},
-  }).run(chat.id, [{ id: '1', role: 'user', text: 'kalimat panjang '.repeat(60) }], { projectId: project.id, mode: 'auto' });
+  }).run(chat.id, [
+    { id: '1', role: 'user', text: 'kalimat panjang '.repeat(80) },
+    { id: '2', role: 'assistant', text: 'jawaban panjang '.repeat(80) },
+    { id: '3', role: 'user', text: 'lanjutan panjang '.repeat(80) },
+  ], { projectId: project.id, mode: 'auto' });
 
   const result = await run([
     { text: 'Pengguna ingin jawaban dalam Bahasa Indonesia', scope: 'global' },
@@ -304,4 +311,39 @@ test('extraction mode defaults to off, reads the old switch as suggest, and reje
   await services.setExtractMode('auto');
   expect(await services.getExtractMode()).toBe('auto');
   await expect(services.setExtractMode('x')).rejects.toThrow('Mode memori');
+}));
+
+test('compactConversation resets the active session and injects compacted context with last 5 messages on next turn', () => withStoreDir(async dir => {
+  const { platform: rec } = recordingPlatform(dir);
+  const repo = await openStore(platform, { dir });
+  const chat = await repo.createConversation({});
+  const services = createMemoryServices({ getPlatform: () => rec, getRepo: () => repo, root: `${dir}/.stasiunai` });
+  const session = await repo.saveAgentSession({ conversationId: chat.id, agent: 'claude', sessionId: 's-old' });
+  for (let i = 1; i <= 6; i += 1) {
+    await repo.addMessage({
+      conversationId: chat.id,
+      role: i % 2 === 1 ? 'user' : 'assistant',
+      agent: i % 2 === 1 ? null : 'claude',
+      agentSessionId: i % 2 === 1 ? null : session.id,
+      text: `Obrolan ke-${i}`,
+    });
+  }
+
+  const conv = { id: chat.id, persisted: true, activeAgent: 'claude', cwd: dir, sessions: { claude: 's-old' } };
+  const compacted = await services.compactConversation(conv);
+  expect(compacted).not.toBeNull();
+  expect(conv.sessions.claude).toBeUndefined();
+
+  const next = await services.prepareContext({ conversationId: chat.id, toAgent: 'claude', prompt: 'Lanjut kerja', sessionId: undefined });
+  expect(next.resume).toBe(false);
+  expect(next.prompt).toContain('dipadatkan');
+  expect(next.prompt).toContain('5 pesan terakhir:');
+  expect(next.prompt).toContain('Obrolan ke-6');
+  expect(next.prompt).toContain('Obrolan ke-2');
+  expect(next.prompt.endsWith('Lanjut kerja')).toBe(true);
+
+  await next.acknowledge('s-fresh');
+  const after = await services.prepareContext({ conversationId: chat.id, toAgent: 'claude', prompt: 'Pesan berikut', sessionId: 's-fresh' });
+  expect(after.resume).toBe(true);
+  expect(after.prompt).toBe('Pesan berikut');
 }));
