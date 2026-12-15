@@ -392,13 +392,17 @@ test('step groups are lazy, retain their position and focus, and allow one open 
         { id: 'test', kind: 'command', title: 'Tes', detail: 'bun test', textOffset: 13 },
       ],
     });
-    expect(timeline.children.map(el => el.className))
-      .toEqual(['markdown-host', 'step-group', 'markdown-host', 'step-group', 'markdown-host']);
+    // Narration splitting the steps: the process folds into one work block, the answer stays outside.
+    expect(timeline.children.map(el => el.className)).toEqual(['work-block', 'markdown-host']);
+    const work = timeline.querySelector('.work-block');
+    expect(work.open).toBeFalsy();
+    expect(work.querySelector('.work-block-body').children.map(el => el.className))
+      .toEqual(['markdown-host', 'step-group', 'markdown-host', 'step-group']);
     expect(timeline.querySelector('.step-group')).toBe(group);
     expect(group.querySelector('.step-item')).toBe(step);
     expect(group.querySelector('.step-group-label').textContent).toBe('Menjalankan 1 perintah, 2 langkah lain');
     expect(list.scrollTop).toBe(20);
-    expect(document.activeElement).toBe(summary);
+    // The group moved into the (closed) work block, so focus is not kept; its open row is.
     expect(step.open).toBe(true);
 
     second.open = true;

@@ -2,6 +2,7 @@ import { createMarkdownView } from './markdown.js';
 import { displayPath, summarizeSteps, changedFiles, testResultForStep, totals } from './step-summary.js';
 import { createCommandView, createDiffView, createStats, createTodoCard, updateStats } from './step-views.js';
 import { createSpinner } from './spinner.js';
+import { createWorkBlock, oneLine } from './work-block.js';
 
 const kindLabels = {
   tool: 'Alat',
@@ -26,11 +27,17 @@ function hasDetail(step) {
   return Boolean(step.detail || step.info?.diff?.length || step.info?.command);
 }
 
+/** Steps with nothing to show (bare reasoning markers, unnamed tool activity) are not rendered as rows. */
+function isNoise(step) {
+  if (step.state === 'running' || step.state === 'error' || hasDetail(step)) return false;
+  return step.kind === 'thinking' || (step.kind === 'tool' && step.title === 'Aktivitas agen');
+}
+
 /** Row title: relative file path or the command itself when the step carries them. */
 function stepTitle(step, handlers) {
   const info = step.info;
   const show = handlers.displayPath ?? displayPath;
-  if (info?.command) return info.command;
+  if (info?.command) return oneLine(info.command);
   if (info?.files?.length > 1) return `${info.files.length} file`;
   if (info?.path && info.op !== 'search') return show(info.path);
   if (info?.op === 'search' && info.path) return `${step.title} ${info.path}`;
@@ -240,6 +247,7 @@ export function createMessageTimeline(handlers = {}) {
   const stepGroups = new Map();
   /** @type {ReturnType<typeof createTodoCard> | undefined} */
   let todoCard;
+  const work = createWorkBlock();
 
   /**
    * @param {string} text
@@ -297,12 +305,34 @@ export function createMessageTimeline(handlers = {}) {
         nodes.push(todoCard.el);
         continue;
       }
-      groupSteps.push(step);
+      if (!isNoise(step)) groupSteps.push(step);
     }
-    addText(text.length);
+    const processEnd = nodes.length;
     flushGroup();
+    const processNodes = nodes.slice(0, processEnd);
+    const trailingGroup = nodes.slice(processEnd);
+    addText(text.length);
 
-    nodes.forEach((node, index) => {
+    // Everything before the final answer collapses into one work block once there is more than one piece.
+    const process = [...processNodes, ...trailingGroup].filter(node => node !== todoCard?.el);
+    const workSteps = steps.filter(step => step.info?.op !== 'todo' && !isNoise(step));
+    let top = nodes;
+    // A single step group (with or without one intro line) is already compact; narration splitting it is not.
+    if (process.filter(node => node.className === 'step-group').length > 1) {
+      const answer = nodes.slice(processNodes.length + trailingGroup.length);
+      const lastText = text.slice(0, Math.min(text.length, workSteps.at(-1)?.textOffset ?? text.length)).trim();
+      const running = workSteps.findLast(step => step.state === 'running');
+      work.update(workSteps, running ? stepTitle(running, handlers) : lastText.split('\n').at(-1) ?? '', live);
+      process.forEach((node, index) => {
+        const current = work.body.children[index];
+        if (current !== node) work.body.insertBefore(node, current ?? null);
+      });
+      top = [work.el, ...(todoCard && nodes.includes(todoCard.el) ? [todoCard.el] : []), ...answer];
+    } else if (work.el.isConnected) {
+      work.el.remove();
+    }
+
+    top.forEach((node, index) => {
       const current = el.children[index];
       if (current !== node) el.insertBefore(node, current ?? null);
     });

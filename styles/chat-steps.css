@@ -200,3 +200,21 @@ button.turn-changes-name:hover { text-decoration: underline; }
 :is(.step-diff, .step-command) :is(.hljs-title, .hljs-section, .hljs-name) { color: var(--syntax-title); }
 :is(.step-diff, .step-command) .hljs-comment { color: var(--text-muted); font-style: italic; }
 :is(.step-diff, .step-command) .hljs-deletion { color: var(--diff-del); }
+
+/* One collapsible block for the whole agent process; the final answer stays outside it. */
+.work-block { margin: 4px 0 10px; }
+.work-block > summary {
+  display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none;
+  padding: 6px 8px; border-radius: var(--radius-sm, 6px); color: var(--text-muted); font-size: 0.86rem;
+}
+.work-block > summary::-webkit-details-marker { display: none; }
+.work-block > summary::after { content: '›' / ''; margin-inline-start: auto; transition: transform 120ms ease; }
+.work-block[open] > summary::after { transform: rotate(90deg); }
+.work-block > summary:hover { background: var(--surface-hover); }
+.work-block > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.work-block-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.work-block-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40ch; }
+.work-block-preview::before { content: '·'; margin-inline-end: 8px; }
+.work-block-preview[hidden], .work-block-spinner[hidden] { display: none; }
+.work-block-spinner { color: var(--brand); }
+.work-block-body { padding: 4px 0 4px 12px; border-inline-start: 1px solid var(--border-divider); margin-inline-start: 8px; }
