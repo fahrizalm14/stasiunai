@@ -19,8 +19,8 @@
     position: fixed;
     inset: 0 auto 0 0;
     width: min(300px, 86vw);
-    z-index: 50;
-    box-shadow: 10px 0 32px rgba(0, 0, 0, 0.45);
+    z-index: var(--z-drawer);
+    box-shadow: var(--shadow-drawer);
   }
 
   .app-shell.is-sidebar-collapsed .sidebar {
@@ -32,8 +32,8 @@
     position: fixed;
     inset: 0 0 0 auto;
     width: min(440px, 100vw);
-    z-index: 51;
-    box-shadow: -10px 0 32px rgba(0, 0, 0, 0.45);
+    z-index: var(--z-drawer-right);
+    box-shadow: var(--shadow-drawer);
   }
 
   .app-shell:not(.is-panel-open) .right-panel {
@@ -45,7 +45,7 @@
     content: '';
     position: fixed;
     inset: 0;
-    z-index: 45;
+    z-index: var(--z-scrim);
     background: var(--modal-backdrop);
   }
 

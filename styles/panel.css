@@ -133,7 +133,7 @@ html[data-platform="desktop"] .app-shell.is-sidebar-rail .brand-identity,
   color: var(--text-secondary);
   cursor: pointer;
   flex-shrink: 0;
-  transition: background 120ms ease, color 120ms ease;
+  transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 
 .topbar-panel-btn:hover,
@@ -149,7 +149,7 @@ html[data-platform="desktop"] .app-shell.is-sidebar-rail .brand-identity,
   height: 100%;
   background: var(--border-divider);
   cursor: col-resize;
-  z-index: 15;
+  z-index: var(--z-sticky);
   touch-action: none;
 }
 
@@ -175,7 +175,7 @@ html[data-platform="desktop"] .app-shell.is-sidebar-rail .brand-identity,
   left: -1px;
   width: 3px;
   background: transparent;
-  transition: background 120ms ease;
+  transition: background var(--dur-fast) ease;
 }
 
 .panel-resizer:hover::after,
@@ -197,7 +197,7 @@ html[data-platform="desktop"] .app-shell.is-sidebar-rail .brand-identity,
   min-width: 0;
   min-height: 0;
   background: var(--bg-sidebar);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--text-primary);
 }
 
@@ -240,7 +240,7 @@ html[data-platform="desktop"] .app-shell.is-sidebar-rail .brand-identity,
 }
 
 .panel-toolbar-title {
-  font-size: 11.5px;
+  font-size: var(--text-2xs);
   font-weight: var(--weight-medium);
   color: var(--text-secondary);
   text-transform: uppercase;
@@ -261,7 +261,7 @@ html[data-platform="desktop"] .app-shell.is-sidebar-rail .brand-identity,
   height: 24px;
   padding: 0;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
@@ -277,73 +277,16 @@ html[data-platform="desktop"] .app-shell.is-sidebar-rail .brand-identity,
   cursor: default;
 }
 
-.panel-btn-ghost {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 24px;
-  padding: 0 8px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 5px;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 11.5px;
-  font-weight: var(--weight-regular);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.panel-btn-ghost:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.panel-btn-ghost:hover:not(:disabled) {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
-
-.panel-btn-ghost.is-danger {
-  color: var(--danger);
-  border-color: var(--danger-soft);
-}
-
-.panel-btn-ghost.is-danger:hover:not(:disabled) {
-  background: var(--danger-soft);
-}
-
-.panel-btn-primary {
-  height: 28px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 6px;
-  background: var(--accent);
-  color: var(--accent-contrast);
-  font-size: 12px;
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.panel-btn-primary:hover:not(:disabled) {
-  background: var(--accent-hover);
-}
-
-.panel-btn-primary:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
 .panel-input {
   flex: 1;
   min-width: 0;
   height: 28px;
   padding: 0 8px;
   border: 1px solid var(--border-subtle);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--surface-subtle);
   color: var(--text-primary);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .panel-input:focus {
@@ -356,7 +299,7 @@ html[data-platform="desktop"] .app-shell.is-sidebar-rail .brand-identity,
   padding: 28px 16px;
   text-align: center;
   color: var(--text-muted);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   line-height: 1.5;
   display: flex;
   flex-direction: column;
@@ -377,7 +320,7 @@ html[data-platform="desktop"] .app-shell.is-sidebar-rail .brand-identity,
 .panel-status-msg {
   margin: 0;
   padding: 6px 10px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--text-secondary);
   background: var(--surface-subtle);
   border-bottom: 1px solid var(--border-divider);
@@ -393,6 +336,6 @@ html[data-platform="desktop"] .app-shell.is-sidebar-rail .brand-identity,
   align-items: center;
   gap: 8px;
   padding: 12px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--text-muted);
 }

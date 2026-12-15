@@ -1,0 +1,59 @@
+import { expect, test } from 'bun:test';
+import { createToaster } from '../../src/ui/toast.js';
+import { withDOM } from './dom-fixture.js';
+
+const find = (el, cls) => el.children.find(child => child.className.split(/\s+/).includes(cls));
+
+test('toast shows text with an info tone by default and hides via the close button', () => withDOM(async root => {
+  const toaster = createToaster(root);
+  const el = find(root, 'toast');
+  expect(el.hidden).toBe(true);
+
+  toaster.show('Tersimpan');
+  expect(el.hidden).toBe(false);
+  expect(el.dataset.tone).toBe('info');
+  expect(el.getAttribute('role')).toBe('status');
+  expect(find(el, 'toast-text').textContent).toBe('Tersimpan');
+  expect(find(el, 'toast-action').hidden).toBe(true);
+
+  find(el, 'toast-close').dispatchEvent(new Event('click'));
+  expect(el.hidden).toBe(true);
+}));
+
+test('error tone switches to an alert role; unknown tones fall back to info', () => withDOM(async root => {
+  const toaster = createToaster(root);
+  const el = find(root, 'toast');
+  toaster.show('Gagal', { tone: 'error' });
+  expect(el.dataset.tone).toBe('error');
+  expect(el.getAttribute('role')).toBe('alert');
+  toaster.show('Aneh', { tone: 'bogus' });
+  expect(el.dataset.tone).toBe('info');
+  expect(el.getAttribute('role')).toBe('status');
+}));
+
+test('action runs its handler once and closes the toast', () => withDOM(async root => {
+  const toaster = createToaster(root);
+  const el = find(root, 'toast');
+  let calls = 0;
+  toaster.show('Memori dihapus', { tone: 'success', actionLabel: 'Urungkan', onAction: () => { calls++; } });
+  const action = find(el, 'toast-action');
+  expect(action.hidden).toBe(false);
+  expect(action.textContent).toBe('Urungkan');
+  action.dispatchEvent(new Event('click'));
+  action.dispatchEvent(new Event('click'));
+  expect(calls).toBe(1);
+  expect(el.hidden).toBe(true);
+}));
+
+test('the timer hides the toast and pauses while hovered', () => withDOM(async root => {
+  const toaster = createToaster(root);
+  const el = find(root, 'toast');
+  toaster.show('Sebentar', { ms: 30 });
+  el.dispatchEvent(new Event('pointerenter'));
+  await new Promise(resolve => setTimeout(resolve, 60));
+  expect(el.hidden).toBe(false);
+  toaster.hide();
+  toaster.show('Lagi', { ms: 20 });
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(el.hidden).toBe(true);
+}));

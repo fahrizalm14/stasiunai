@@ -1,0 +1,337 @@
+/* Picker dialogs built on the shared shell: search command palette and folder picker. */
+
+/* ---------- Search command palette ---------- */
+.search-modal {
+  width: min(640px, calc(100vw - 32px));
+  max-width: 640px;
+  margin: min(12vh, 96px) auto auto;
+  padding: 0;
+  overflow: hidden;
+}
+
+.search-modal-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border-divider);
+}
+
+.search-modal-icon,
+.search-modal-item-icon {
+  color: var(--text-muted);
+}
+
+.search-modal-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-lg);
+  color: var(--text-primary);
+}
+
+.search-modal-input:focus {
+  outline: none;
+}
+
+.search-modal-input::placeholder {
+  color: var(--text-muted);
+}
+
+.search-modal-esc {
+  font-family: var(--font-sans);
+  font-size: var(--text-2xs);
+  color: var(--text-muted);
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-subtle);
+}
+
+.search-modal-section,
+.folder-section-label {
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+}
+
+.search-modal-section {
+  padding: 12px 16px 4px;
+}
+
+.search-modal-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px 16px;
+  font-size: var(--text-base);
+  color: var(--text-muted);
+}
+
+.search-modal-status[hidden] {
+  display: none;
+}
+
+.search-modal-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px 8px 10px;
+  max-height: min(55vh, 420px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.search-modal-item-wrap {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 44px;
+}
+
+.search-modal-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-base);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
+}
+
+.search-modal-item.is-selected,
+.search-modal-item:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.search-modal-item.is-selected {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.search-modal-item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.search-modal-item-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: var(--weight-regular);
+}
+
+.search-modal-item-project,
+.search-modal-item-time {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* ---------- Folder picker ---------- */
+.folder-picker-dialog[open] {
+  width: min(560px, calc(100vw - 32px));
+  max-width: 560px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.folder-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.folder-tool-btn {
+  min-height: var(--control-sm);
+  padding: 0 10px;
+  font-size: var(--text-xs);
+}
+
+.folder-hidden-toggle {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.folder-breadcrumbs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.folder-crumb {
+  border: 0;
+  background: transparent;
+  padding: 2px 5px;
+  border-radius: var(--radius-xs);
+  color: var(--text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.folder-crumb:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.folder-crumb-sep {
+  color: var(--text-muted);
+}
+
+.folder-recent-section[hidden] {
+  display: none;
+}
+
+.folder-section-label {
+  margin-bottom: 6px;
+}
+
+.folder-recent-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.folder-recent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
+}
+
+.folder-recent-chip:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.folder-list-wrap {
+  min-height: 180px;
+  max-height: 280px;
+  overflow-y: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  padding: 4px;
+}
+
+.folder-list-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 32px 12px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.folder-list-status.is-error {
+  color: var(--danger);
+}
+
+.folder-list-status[hidden] {
+  display: none;
+}
+
+.folder-entry-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.folder-entry-wrap {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 32px;
+}
+
+@supports not (content-visibility: auto) {
+  .search-modal-item-wrap,
+  .folder-entry-wrap {
+    contain: layout style paint;
+  }
+}
+
+.folder-entry {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.folder-entry:hover,
+.folder-entry.is-selected {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.folder-entry.is-selected {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.folder-entry-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.folder-entry-arrow {
+  color: var(--text-muted);
+}
+
+.folder-manual-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}

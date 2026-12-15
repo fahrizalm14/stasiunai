@@ -25,7 +25,7 @@
   gap: 2px;
   height: 24px;
   padding: 0 4px 0 8px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: transparent;
   border: 1px solid transparent;
   max-width: 140px;
@@ -40,7 +40,7 @@
   border: 0;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 11.5px;
+  font-size: var(--text-2xs);
   cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
@@ -60,7 +60,7 @@
   width: 18px;
   height: 18px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
@@ -137,10 +137,10 @@
   height: 26px;
   padding: 0 8px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--text-xs);
   text-align: left;
   cursor: pointer;
 }
@@ -161,11 +161,11 @@
 }
 
 .artifact-row-tag {
-  font-size: 10px;
+  font-size: var(--text-3xs);
   color: var(--text-muted);
   background: var(--surface-pill);
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   flex-shrink: 0;
 }
 
@@ -216,7 +216,7 @@
 }
 
 .artifact-preview-title {
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: var(--weight-medium);
   white-space: nowrap;
   overflow: hidden;
@@ -240,10 +240,10 @@
   height: 24px;
   padding: 0 6px;
   border: 1px solid var(--border-subtle);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--bg-surface);
   color: var(--text-primary);
-  font-size: 11.5px;
+  font-size: var(--text-2xs);
 }
 
 .artifact-preview-body {
@@ -259,11 +259,11 @@
   width: 100%;
   min-height: 0;
   border: 0;
-  background: #ffffff;
+  background: var(--artifact-paper);
 }
 
 .artifact-md-wrap {
-  --markdown-font-size: 15px;
+  --markdown-font-size: var(--text-md);
   --markdown-line-height: 1.75;
   --markdown-heading-offset: 52px;
   --markdown-h1: 1.75rem;
@@ -282,14 +282,14 @@
 }
 
 .artifact-preview-pane:modal .artifact-md-wrap {
-  --markdown-font-size: 16px;
-  font-size: 16px;
+  --markdown-font-size: var(--text-lg);
+  font-size: var(--text-lg);
 }
 
 .artifact-reading-toolbar {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: var(--z-raised);
   display: flex;
   align-items: center;
   gap: 8px;

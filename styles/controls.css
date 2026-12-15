@@ -1,0 +1,305 @@
+/* Shared controls: buttons, form fields, focus ring, tactile feedback and callouts.
+   Class names stay as the UI code uses them; this file only gives them one visual system. */
+
+/* ---------- Buttons: shared base ---------- */
+.btn-primary,
+.btn-secondary,
+.btn-permission,
+.btn-retry,
+.btn-cwd-save,
+.btn-browse-folder,
+.folder-tool-btn,
+.panel-btn-primary,
+.panel-btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--control-md);
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-fast) var(--ease-standard),
+    transform var(--dur-instant) var(--ease-standard);
+}
+
+/* Primary: solid accent */
+.btn-primary,
+.btn-permission,
+.btn-cwd-save,
+.panel-btn-primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: var(--shadow-xs);
+}
+
+.btn-primary:hover:not(:disabled),
+.btn-permission:hover:not(:disabled),
+.btn-cwd-save:hover:not(:disabled),
+.panel-btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+/* Secondary / ghost: quiet outline */
+.btn-secondary,
+.btn-browse-folder,
+.folder-tool-btn,
+.panel-btn-ghost {
+  border-color: var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-weight: var(--weight-regular);
+}
+
+.folder-tool-btn,
+.panel-btn-ghost {
+  border-color: var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.btn-secondary:hover:not(:disabled),
+.btn-browse-folder:hover:not(:disabled),
+.folder-tool-btn:hover:not(:disabled),
+.panel-btn-ghost:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+/* Danger: solid for confirm buttons, outline for ghost and retry */
+.btn-primary.is-danger {
+  background: var(--danger);
+  color: var(--on-danger);
+}
+
+.btn-primary.is-danger:hover:not(:disabled) {
+  background: var(--danger-hover);
+}
+
+.btn-retry,
+.panel-btn-ghost.is-danger {
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+  background: transparent;
+  color: var(--danger);
+}
+
+.btn-retry:hover:not(:disabled),
+.panel-btn-ghost.is-danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* Sizes */
+.btn-permission,
+.btn-retry {
+  min-height: var(--control-sm);
+  padding: 0 12px;
+  font-size: var(--text-xs);
+}
+
+.panel-btn-primary,
+.panel-btn-ghost {
+  min-height: var(--control-sm);
+  padding: 0 10px;
+  font-size: var(--text-xs);
+}
+
+.panel-btn-ghost {
+  gap: 4px;
+}
+
+.gate-actions .btn-primary,
+.gate-actions .btn-secondary {
+  min-height: var(--control-lg);
+  padding: 0 20px;
+  font-size: var(--text-base);
+}
+
+/* States */
+:is(.btn-primary, .btn-secondary, .btn-permission, .btn-retry, .btn-cwd-save,
+  .btn-browse-folder, .folder-tool-btn, .panel-btn-primary, .panel-btn-ghost):disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+button.is-busy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  opacity: 0.78;
+  cursor: wait;
+}
+
+/* Tactile click feedback */
+:is(.btn-primary, .btn-secondary, .btn-permission, .btn-retry, .btn-cwd-save,
+  .btn-browse-folder, .folder-tool-btn, .panel-btn-primary, .panel-btn-ghost,
+  .sidebar-nav-btn, .sidebar-footer-btn, .sidebar-footer-icon-btn, .topbar-sidebar-btn,
+  .btn-section-action, .item-action-btn, .popover-item, .composer-icon-btn,
+  .composer-pill, .btn-send, .folder-recent-chip, .suggestion-row,
+  .prompt-chip, .dialog-close, .toast-action, .toast-close):active:not(:disabled) {
+  transform: scale(0.98);
+  transition-duration: var(--dur-instant);
+}
+
+/* ---------- Focus ring: one look for every interactive element ---------- */
+:is(button, [role="button"], a, summary, select, input[type="checkbox"], input[type="radio"]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---------- Form fields ---------- */
+.form-input,
+.form-select,
+.cwd-input,
+.folder-manual-input {
+  width: 100%;
+  min-height: var(--control-md);
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-sm);
+  transition:
+    border-color var(--dur-fast) var(--ease-standard),
+    background var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-fast) var(--ease-standard);
+}
+
+.form-select {
+  padding-right: 6px;
+}
+
+.form-input::placeholder,
+.cwd-input::placeholder,
+.folder-manual-input::placeholder {
+  color: var(--text-muted);
+}
+
+.form-input:hover:not(:disabled):not(:focus),
+.form-select:hover:not(:disabled):not(:focus),
+.cwd-input:hover:not(:focus),
+.folder-manual-input:hover:not(:focus) {
+  border-color: color-mix(in srgb, var(--text-muted) 55%, transparent);
+}
+
+.form-input:focus,
+.form-select:focus,
+.cwd-input:focus,
+.folder-manual-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--bg-surface);
+  box-shadow: var(--focus-ring);
+}
+
+.form-input:disabled,
+.form-select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.form-input-mono,
+.cwd-input,
+.folder-manual-input {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.cwd-input,
+.folder-manual-input {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+}
+
+/* ---------- Callouts: banners, inline errors and limits share one recipe ---------- */
+.permission-banner,
+.storage-banner,
+.msg-limit-box,
+.msg-error-box,
+.form-error {
+  --callout-tone: var(--info);
+  --callout-bg: var(--info-soft);
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--callout-tone) var(--callout-border-mix), transparent);
+  border-radius: var(--radius-control);
+  background: var(--callout-bg);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+
+.storage-banner,
+.msg-limit-box {
+  --callout-tone: var(--warning);
+  --callout-bg: var(--warning-soft);
+}
+
+.msg-error-box,
+.form-error {
+  --callout-tone: var(--danger);
+  --callout-bg: var(--danger-soft);
+}
+
+.permission-banner,
+.storage-banner {
+  max-width: 720px;
+  width: calc(100% - 48px);
+  margin: 8px auto 0;
+}
+
+.permission-banner,
+.msg-error-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* A thin tone stripe on the leading edge makes the callout readable at a glance. */
+.permission-banner,
+.storage-banner,
+.msg-limit-box,
+.msg-error-box {
+  box-shadow: inset 3px 0 0 var(--callout-tone);
+  padding-left: 14px;
+}
+
+.form-error {
+  margin: 0;
+  padding: 8px 10px;
+  color: var(--danger);
+  font-size: var(--text-xs);
+}
+
+.permission-banner[hidden],
+.storage-banner[hidden],
+.msg-error-box[hidden],
+.form-error[hidden] {
+  display: none;
+}
+
+.permission-text,
+.msg-error-text {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+}

@@ -1,0 +1,167 @@
+/* Dialogs: shared modal shell, header/body/footer and form layout. */
+
+@keyframes stasiun-dialog-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes stasiun-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* ---------- Shell ---------- */
+.stasiun-dialog {
+  max-width: 440px;
+  width: calc(100% - 32px);
+  padding: 20px 22px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-dialog);
+  contain: layout style paint;
+}
+
+.stasiun-dialog[open] {
+  animation: stasiun-dialog-in var(--dur-base) var(--ease-out);
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.stasiun-dialog::backdrop {
+  background: var(--modal-backdrop);
+  backdrop-filter: blur(2px);
+}
+
+.stasiun-dialog[open]::backdrop {
+  animation: stasiun-backdrop-in var(--dur-base) var(--ease-out);
+}
+
+.panel-confirm-dialog {
+  max-width: 400px;
+}
+
+.stasiun-form-dialog {
+  max-width: 480px;
+}
+
+/* ---------- Header / body / footer ---------- */
+.dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.dialog-title {
+  margin: 0 0 8px;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-strong);
+  line-height: var(--leading-tight);
+  letter-spacing: -0.01em;
+}
+
+.dialog-header .dialog-title {
+  margin: 0;
+}
+
+.dialog-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  margin: -4px -6px -4px 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
+}
+
+.dialog-close:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.dialog-body {
+  margin: 0 0 20px;
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  color: var(--text-secondary);
+}
+
+.dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.stasiun-dialog .panel-status-msg {
+  margin: 0 0 12px;
+  border: 0;
+  border-radius: var(--radius-control);
+}
+
+/* ---------- Forms inside dialogs ---------- */
+.dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.dialog-form[hidden] {
+  display: none;
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.form-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+.form-checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: var(--control-md);
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.form-checkbox-row.is-disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.form-checkbox {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+
+.form-path-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}

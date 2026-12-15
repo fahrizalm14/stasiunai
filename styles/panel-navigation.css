@@ -55,7 +55,7 @@
   gap: 5px;
   padding: 0 6px 0 9px;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .panel-tab-item.is-active .panel-tab-btn {
@@ -104,10 +104,10 @@
 .panel-tab-badge {
   min-width: 16px;
   padding: 1px 4px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--surface-pill);
   color: var(--text-secondary);
-  font-size: 10.5px;
+  font-size: var(--text-3xs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -120,7 +120,7 @@
 
 .panel-launch-heading {
   margin: 0 0 8px;
-  font-size: 18px;
+  font-size: var(--text-xl);
   font-weight: var(--weight-strong);
 }
 
@@ -156,7 +156,7 @@
 
 .panel-launch-status {
   max-width: 32cqi;
-  font-size: 11px;
+  font-size: var(--text-2xs);
 }
 
 .panel-launch-status,
@@ -173,7 +173,7 @@
 .panel-launch-artifacts h3 {
   margin: 0 8px 4px;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: var(--weight-medium);
 }
 

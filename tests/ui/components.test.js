@@ -83,8 +83,8 @@ test('successful messages hide the retry box and only show actionable quota warn
   const limit = root.querySelector('.msg-limit-box');
   expect(error.hidden).toBe(true);
   expect(limit.hidden).toBe(true);
-  const css = await Bun.file(new URL('../../styles/components.css', import.meta.url)).text();
-  expect(css).toMatch(/\.msg-error-box\[hidden\]\s*\{\s*display:\s*none\s*;/);
+  const css = await Bun.file(new URL('../../styles/controls.css', import.meta.url)).text();
+  expect(css).toMatch(/\.msg-error-box\[hidden\][^{]*\{\s*display:\s*none\s*;/);
   msg.limit.utilization = 0.8;
   view.render(conv, false);
   expect(limit.hidden).toBe(false);
