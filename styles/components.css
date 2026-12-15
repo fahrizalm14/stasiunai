@@ -289,7 +289,8 @@
   min-width: 0;
   height: 30px;
   text-align: left;
-  padding: 0 10px;
+  /* Reserve room for the absolute ⋯ button so the title ellipsis never collides with it. */
+  padding: 0 32px 0 10px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
