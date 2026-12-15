@@ -283,26 +283,10 @@
   color: var(--text-muted);
 }
 
-.panel-confirm-dialog {
-  max-width: 400px;
-}
-
-.panel-confirm-desc {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--text-primary);
-}
-
 .panel-confirm-note {
   margin: 0;
   font-size: 12px;
   color: var(--text-muted);
-}
-
-.btn-primary.is-danger {
-  background: var(--danger);
-  color: #ffffff;
 }
 
 /* Plan tab */

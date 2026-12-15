@@ -1627,8 +1627,12 @@ dialog::backdrop {
 }
 
 .dialog-close {
-  min-width: 36px;
-  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -1652,6 +1656,36 @@ dialog::backdrop {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 6px;
+}
+
+/* One control scale for every dialog: 36px buttons, same radius as inputs. */
+.stasiun-dialog .btn-primary,
+.stasiun-dialog .btn-secondary {
+  min-height: 36px;
+  padding: 0 16px;
+  border-radius: var(--radius-sm);
+  font-size: 0.9rem;
+}
+
+.stasiun-dialog .btn-primary:disabled,
+.stasiun-dialog .btn-secondary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.stasiun-dialog .btn-primary.is-danger {
+  background: var(--danger);
+  color: #ffffff;
+}
+
+.stasiun-dialog .btn-primary.is-danger:hover:not(:disabled) {
+  background: var(--danger);
+  filter: brightness(0.92);
+}
+
+/* Confirm dialogs: compact width, shared title/body/footer rhythm. */
+.panel-confirm-dialog {
+  max-width: 400px;
 }
 
 .stasiun-form-dialog {

@@ -300,7 +300,7 @@ body:has(dialog:modal) .skeleton-line {
   max-width: 640px;
   margin: min(12vh, 96px) auto auto;
   padding: 0;
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-dialog);
@@ -446,22 +446,6 @@ body:has(dialog:modal) .skeleton-line {
   display: flex;
   flex-direction: column;
   gap: 10px;
-}
-
-.folder-picker-dialog .btn-primary,
-.folder-picker-dialog .btn-secondary,
-.folder-picker-dialog .dialog-close {
-  height: 32px;
-  min-height: 32px;
-}
-
-.folder-picker-dialog .btn-primary {
-  background: var(--send-bg);
-  color: var(--send-fg);
-}
-
-.folder-picker-dialog .btn-primary:hover:not(:disabled) {
-  background: var(--send-hover);
 }
 
 .folder-toolbar {

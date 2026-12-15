@@ -194,14 +194,14 @@ export function createDiscardDialog(host) {
   dlgTitle.textContent = 'Batalkan perubahan?';
 
   const dlgDesc = document.createElement('p');
-  dlgDesc.className = 'panel-confirm-desc';
+  dlgDesc.className = 'dialog-body';
 
   const dlgError = document.createElement('p');
   dlgError.className = 'panel-status-msg is-error';
   dlgError.hidden = true;
 
   const dlgActions = document.createElement('div');
-  dlgActions.className = 'dialog-actions';
+  dlgActions.className = 'dialog-footer';
 
   const dlgCancel = document.createElement('button');
   dlgCancel.type = 'button';

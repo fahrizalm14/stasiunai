@@ -341,7 +341,7 @@ test('bulk discard confirmation names the file count and the Trash count', () =>
   panel.el.querySelector('.panel-btn-ghost').dispatchEvent(new Event('click'));
   const dialog = root.querySelector('.panel-confirm-dialog');
   expect(dialog.open).toBe(true);
-  expect(dialog.querySelector('.panel-confirm-desc').textContent).toBe('Perubahan pada 3 file akan dibatalkan. 2 file akan dipindah ke Sampah.');
+  expect(dialog.querySelector('.dialog-body').textContent).toBe('Perubahan pada 3 file akan dibatalkan. 2 file akan dipindah ke Sampah.');
   expect(dialog.querySelector('.btn-primary').textContent).toBe('Batalkan 3 perubahan');
   expect(document.activeElement.textContent).toBe('Batal');
 }, { localStorage: makeLocalStorage() }));
