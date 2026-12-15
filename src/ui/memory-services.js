@@ -2,6 +2,7 @@
 // New sessions receive a stable memory prefix. Explicit updates and new app
 // instruction versions are delivered through later messages when needed.
 
+import { closeWarmProcesses } from '../core/agents/warm-pool.js';
 import { COMPACT_PREAMBLE, COMPACT_TAIL_MESSAGES, createHandoffService } from '../core/handoff.js';
 import { createExtractor } from '../core/memory/extract.js';
 import { estimateTokens } from '../core/memory/limits.js';
@@ -246,6 +247,8 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
         pending: true,
         createdAt: Date.now(),
       });
+      const oldSessionId = conversation.sessions?.[agent];
+      if (oldSessionId) closeWarmProcesses(parts.platform, entry => entry.sessionId === oldSessionId);
       if (conversation.sessions) delete conversation.sessions[agent];
       return result;
     },

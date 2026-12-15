@@ -306,3 +306,63 @@ test('a message sent just before the result gets its own pass and the turn ends 
   expect(text(events)).toBe('Tokyo.\n\nPISANG');
   expect(events.filter(event => event.type === 'done')).toEqual([{ type: 'done', status: 'success' }]);
 });
+
+test('keepAlive reuses the warm agy process across turns and retires it when settings change or idle expires', async () => {
+  const fake = createFakePlatform({ delay: 0 });
+  const processes = [];
+  fake.proc.spawn = () => {
+    const io = { stdout: [], exit: [], written: [], ended: false };
+    processes.push(io);
+    return {
+      onOutput(type, fn) { if (type === 'stdout') io.stdout.push(fn); },
+      onExit(fn) { io.exit.push(fn); },
+      onError() {},
+      async write(data) {
+        const msg = JSON.parse(data);
+        io.written.push(msg.message.content);
+        const turn = io.written.length;
+        const emit = record => io.stdout.forEach(fn => fn(`${JSON.stringify(record)}\n`));
+        if (turn === 1) emit({ event: 'init', conversation_id: 'agy-warm-1' });
+        emit({ event: 'step_update', step_update: { step_index: turn * 2, step_type: 'user_input', state: 'DONE' } });
+        emit({ event: 'step_update', step_update: { step_index: turn * 2 + 1, step_type: 'agent_response', text_delta: `balas-${turn}` } });
+        emit({ event: 'result', result: { conversation_id: 'agy-warm-1', status: 'SUCCESS', response: `balas-${turn}` } });
+      },
+      async end() {
+        io.ended = true;
+        queueMicrotask(() => io.exit.forEach(fn => fn(0, null)));
+      },
+      async kill() {
+        io.ended = true;
+        io.exit.forEach(fn => fn(null, 'SIGINT'));
+      },
+    };
+  };
+
+  const first = await collect(agy.run(fake, {
+    cwd: '/test', prompt: 'satu', permission: 'edit', keepAlive: true, warmIdleMs: 40,
+  }));
+  expect(text(first)).toBe('balas-1');
+  expect(processes).toHaveLength(1);
+  expect(processes[0].ended).toBe(false);
+
+  // Turn 2 with the same session & settings reuses the warm process (zero respawn).
+  const second = await collect(agy.run(fake, {
+    cwd: '/test', prompt: 'dua', sessionId: 'agy-warm-1', permission: 'edit', keepAlive: true, warmIdleMs: 40,
+  }));
+  expect(text(second)).toBe('balas-2');
+  expect(processes).toHaveLength(1);
+  expect(processes[0].written).toEqual(['satu', 'dua']);
+
+  // Turn 3 with changed permission retires the old warm process and spawns a new one.
+  const third = await collect(agy.run(fake, {
+    cwd: '/test', prompt: 'tiga', sessionId: 'agy-warm-1', permission: 'full', keepAlive: true, warmIdleMs: 30,
+  }));
+  expect(text(third)).toBe('balas-1');
+  expect(processes).toHaveLength(2);
+  expect(processes[0].ended).toBe(true);
+  expect(processes[1].ended).toBe(false);
+
+  // Idle timeout automatically closes the parked process.
+  await Bun.sleep(60);
+  expect(processes[1].ended).toBe(true);
+});

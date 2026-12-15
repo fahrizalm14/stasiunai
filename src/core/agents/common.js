@@ -1,6 +1,8 @@
 /** @typedef {import('../../platform/contract.js').Platform} Platform */
 /** @typedef {import('../../platform/contract.js').ProcessHandle} ProcessHandle */
 
+import { createWarmEntry, runWarmTurn, takeWarmEntry, warmPoolKey } from './warm-pool.js';
+
 /**
  * @typedef (
  *   {type: 'session', sessionId: string} |
@@ -29,6 +31,8 @@
  * @property {'read-only'|'workspace-write'|'full'|'read'|'edit'} [permission]
  * @property {string} [sessionId]
  * @property {boolean} [minimal] Disable tools and session persistence for lightweight internal tasks.
+ * @property {boolean} [keepAlive] Keep stream-json CLI process warm across turns of the same session.
+ * @property {number} [warmIdleMs] Override idle timeout for warm processes (tests).
  * @property {import('../step-info.js').StepInfo['todos']} [planTasks]
  * @property {boolean} [remote]
  * @property {string} [project]
@@ -365,13 +369,18 @@ export async function* runAgent(platform, opts, agent, buildCommand, parseLine, 
     return;
   }
   let handle;
+  let warmEntry = null;
   let release;
+  const isStreamInput = stdin !== null && typeof stdin === 'object';
+  const useWarm = Boolean(opts.keepAlive && isStreamInput && !opts.minimal);
   try {
     if (opts.remote && agent !== 'agy') {
       throw Object.assign(new Error('Mode remote hanya tersedia untuk Antigravity.'), { code: 'ENOSYS' });
     }
     const cwd = await workingDirectory(platform, opts.cwd);
-    const [cmd, args] = await buildCommand(platform, { ...opts, cwd });
+    const poolKey = useWarm ? warmPoolKey(agent, cwd, opts) : '';
+    if (useWarm) warmEntry = takeWarmEntry(platform, poolKey, opts.sessionId);
+    const [cmd, args] = warmEntry ? [null, null] : await buildCommand(platform, { ...opts, cwd });
     if (opts.signal?.aborted) {
       yield { type: 'done', status: 'stopped' };
       return;
@@ -382,7 +391,10 @@ export async function* runAgent(platform, opts, agent, buildCommand, parseLine, 
     }
     activeAgents.set(platform, count + 1);
     release = () => activeAgents.set(platform, activeAgents.get(platform) - 1);
-    handle = platform.proc.spawn(absoluteCommand(cmd), args, { cwd });
+    if (!warmEntry) {
+      handle = platform.proc.spawn(absoluteCommand(cmd), args, { cwd });
+      if (useWarm) warmEntry = createWarmEntry(platform, handle, agent, poolKey, opts.sessionId ?? null);
+    }
   } catch (error) {
     release?.();
     if (!opts.signal?.aborted) yield* failureEvents(agent, error);
@@ -396,7 +408,11 @@ export async function* runAgent(platform, opts, agent, buildCommand, parseLine, 
     state.planTasks = new Map((opts.planTasks ?? []).filter(task => task.taskId)
       .map(task => [task.taskId, { ...task }]));
   }
-  if (stdin !== null && typeof stdin === 'object') {
+  if (warmEntry) {
+    yield* runWarmTurn(platform, warmEntry, parseLine, opts, release, state, stdin);
+    return;
+  }
+  if (isStreamInput) {
     yield* streamingTurn(handle, agent, parseLine, opts, release, state, stdin);
     return;
   }

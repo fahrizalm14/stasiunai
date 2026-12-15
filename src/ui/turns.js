@@ -289,6 +289,7 @@ export function createChatTurns({
         scheduleNotify();
         const stream = await startTurn(platform, agent, {
           ...options, prompt: agentPrompt, model, effort, signal: controller.signal, planTasks: previousPlan?.info.todos,
+          keepAlive: platform.kind !== 'fake' && store.state.platformMode !== 'demo',
           onInput: sendInput => {
             if (sendInput && controllers.get(conv) === controller) inputs.set(conv, { agent, send: sendInput });
             else if (inputs.get(conv)?.send === sendInput || !sendInput) inputs.delete(conv);
