@@ -1,0 +1,158 @@
+import { expect, test } from 'bun:test';
+import { createComposer } from '../../src/ui/composer.js';
+import { createPopoverMenu } from '../../src/ui/conv-menu.js';
+import { createSettingsDialog } from '../../src/ui/gate.js';
+import { createProjectDialog } from '../../src/ui/projects.js';
+import { createSidebar } from '../../src/ui/sidebar.js';
+import { createStore } from '../../src/ui/state.js';
+import { enter, waitFor, withDOM } from './dom-fixture.js';
+
+function key(key, target = document) {
+  return target.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key }));
+}
+
+test('sidebar menu and inline rename retain keyboard focus during a background render', () => withDOM(root => {
+  const store = createStore();
+  const conv = store.getActiveConversation();
+  conv.title = '<img src=x>';
+  const actions = [];
+  const popover = createPopoverMenu(root);
+  const sidebarMount = document.createElement('aside');
+  root.append(sidebarMount);
+  const sidebar = createSidebar(sidebarMount, {
+    onOpenMenu: popover.open,
+    onRenameConversation: (id, title) => actions.push([id, title]),
+  });
+  sidebar.render(store.state);
+  const trigger = root.querySelector('.item-menu-btn');
+  expect(root.querySelector('.conv-title').textContent).toBe('<img src=x>');
+  trigger.focus();
+  trigger.dispatchEvent(new Event('click'));
+  const first = root.querySelector('.popover-item');
+  expect(document.activeElement).toBe(first);
+  expect(trigger.attrs.get('aria-expanded')).toBe('true');
+  conv.running = true;
+  sidebar.render(store.state);
+  expect(root.querySelector('.item-menu-btn')).toBe(trigger);
+  key('ArrowDown');
+  expect(document.activeElement.textContent).toBe('Sematkan');
+  key('Escape');
+  expect(document.activeElement).toBe(trigger);
+  expect(trigger.attrs.get('aria-expanded')).toBe('false');
+
+  trigger.dispatchEvent(new Event('click'));
+  document.dispatchEvent(new Event('pointerdown'));
+  expect(root.querySelector('.popover-menu').hidden).toBe(true);
+
+  trigger.dispatchEvent(new Event('click'));
+  root.querySelector('.popover-item').dispatchEvent(new Event('click'));
+  const input = root.querySelector('.conv-rename-input');
+  expect(document.activeElement).toBe(input);
+  input.value = 'new title';
+  sidebar.render(store.state);
+  expect(input.value).toBe('new title');
+  key('Escape', input);
+  expect(document.activeElement).toBe(trigger);
+  expect(actions).toEqual([]);
+
+  trigger.dispatchEvent(new Event('click'));
+  root.querySelector('.popover-item').dispatchEvent(new Event('click'));
+  const next = root.querySelector('.conv-rename-input');
+  next.value = 'saved title';
+  enter(next);
+  expect(actions).toEqual([[conv.id, 'saved title']]);
+  expect(document.activeElement).toBe(trigger);
+}));
+
+test('project editor preserves inherited Antigravity remote and prevents duplicate saves', () => withDOM(async root => {
+  const response = Promise.withResolvers();
+  const calls = [];
+  const trigger = document.createElement('button');
+  root.append(trigger);
+  trigger.focus();
+  const editor = createProjectDialog(root, {
+    onUpdate(id, payload) { calls.push([id, payload]); return response.promise; },
+  });
+  editor.open({ project: { id: 'p1', name: 'Project', path: '/project', remote: true }, globalAgent: 'agy' });
+  const dialog = root.querySelector('dialog');
+  const form = dialog.querySelector('form');
+  const remote = dialog.querySelector('.form-checkbox');
+  expect(dialog.attrs.get('aria-labelledby')).toBe(dialog.querySelector('h2').id);
+  expect(document.activeElement.id).toBe('proj-name');
+  expect(remote.disabled).toBe(false);
+  form.dispatchEvent(new Event('submit', { cancelable: true }));
+  form.dispatchEvent(new Event('submit', { cancelable: true }));
+  expect(calls).toHaveLength(1);
+  expect(calls[0][1].remote).toBe(true);
+  expect(dialog.dispatchEvent(new Event('cancel', { cancelable: true }))).toBe(false);
+  response.resolve();
+  await waitFor(() => dialog.open, false);
+  expect(document.activeElement).toBe(trigger);
+}));
+
+test('global defaults dialog focuses its form and saves the selected values', () => withDOM(async root => {
+  const calls = [];
+  const trigger = document.createElement('button');
+  root.append(trigger);
+  trigger.focus();
+  const settings = createSettingsDialog(root, { async onSaveDefaults(value) { calls.push(value); } });
+  settings.open({ storageReady: false });
+  expect(document.activeElement.textContent).toBe('Tutup');
+  settings.close();
+  expect(document.activeElement).toBe(trigger);
+  settings.open({ storageReady: true, defaults: { agent: 'codex', permission: 'read-only', cwd: '/work' } });
+  expect(document.activeElement.id).toBe('set-agent');
+  const dialog = root.querySelector('dialog');
+  dialog.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }));
+  await waitFor(() => dialog.open, false);
+  expect(calls).toEqual([{ agent: 'codex', effort: 'medium', permission: 'read-only', cwd: '/work' }]);
+  expect(document.activeElement).toBe(trigger);
+}));
+
+test('composer drafts stay with their conversations across selection and persistent ID changes', () => withDOM(root => {
+  const store = createStore();
+  store.state.platformMode = 'bridge';
+  const first = store.getActiveConversation();
+  const composer = createComposer(root, {});
+  const input = root.querySelector('.composer-textarea');
+  composer.render(store.state, first);
+  input.value = 'first draft';
+  const other = store.addConversation();
+  composer.render(store.state, other);
+  expect(input.value).toBe('');
+  input.value = 'other draft';
+  first.id = 'persisted';
+  composer.render(store.state, first);
+  expect(input.value).toBe('first draft');
+  composer.render(store.state, other);
+  expect(input.value).toBe('other draft');
+}));
+
+test('desktop permission button opens storage after grant and falls back to memory on failure', () => {
+  let granted = false;
+  let storeAttempts = 0;
+  const desktop = {
+    fs: {},
+    os: { homedir() { storeAttempts++; throw new Error('unavailable'); } },
+    permissions: {
+      state: async () => granted ? 'granted' : 'prompt',
+      request: async () => { granted = true; },
+    },
+  };
+  const window = Object.assign(new EventTarget(), { claude: { use: async () => desktop } });
+  return withDOM(async root => {
+    await import('../../src/app.js?permission-storage');
+    const button = root.querySelector('.btn-permission');
+    const send = root.querySelector('.btn-send');
+    const storage = root.querySelector('.storage-banner');
+    await waitFor(() => button.textContent, 'Izinkan StasiunAI menjalankan agen');
+    expect(storeAttempts).toBe(0);
+    expect(storage.hidden).toBe(true);
+    expect(send.disabled).toBe(true);
+    button.dispatchEvent(new Event('click'));
+    await waitFor(() => send.disabled, false);
+    expect(storeAttempts).toBe(1);
+    expect(storage.textContent).toContain('memori sementara');
+    expect(storage.hidden).toBe(false);
+  }, { window, location: new URL('file:///stasiunai/index.html') });
+});

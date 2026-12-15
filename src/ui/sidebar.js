@@ -1,0 +1,243 @@
+// Left sidebar component: brand, icon nav (new chat, search modal trigger), collapsible projects, conversations, footer.
+
+import { createBrandMarkSvg } from './icon.js';
+import { createIcon } from './icons.js';
+import { createSidebarLists } from './sidebar-lists.js';
+
+/**
+ * Create and manage the sidebar UI.
+ * @param {HTMLElement} container
+ * @param {{
+ *   onNewChat: () => void,
+ *   onNewChatInProject?: (projectId: string) => void,
+ *   onOpenSearch?: () => void,
+ *   onSelectConversation: (id: string) => void,
+ *   onRenameConversation: (id: string, title: string) => void | Promise<void>,
+ *   onTogglePin: (id: string) => void | Promise<void>,
+ *   onArchiveConversation: (id: string) => void | Promise<void>,
+ *   onNewProject: () => void,
+ *   onEditProject: (project: import('./state.js').Project) => void,
+ *   onArchiveProject: (id: string) => void | Promise<void>,
+ *   onOpenMenu: (opts: { anchor?: HTMLElement, x?: number, y?: number, items: import('./conv-menu.js').MenuItem[] }) => void,
+ *   getQuotaLevel?: (state: any) => ({ remaining: number|null, tone?: string, title?: string } | null),
+ *   onOpenSettings: () => void,
+ *   onOpenQuota?: (anchor: HTMLElement) => void,
+ *   toggleButton?: HTMLElement,
+ * }} handlers
+ */
+export function createSidebar(container, handlers) {
+  container.className = 'sidebar';
+
+  // Brand row: same height as the chat topbar, doubles as the window drag strip.
+  const brandRow = document.createElement('div');
+  brandRow.className = 'sidebar-brand';
+
+  const brandLeft = document.createElement('div');
+  brandLeft.className = 'brand-identity';
+  brandLeft.appendChild(createBrandMarkSvg(22));
+
+  const brandName = document.createElement('span');
+  brandName.className = 'brand-name';
+  brandName.textContent = 'StasiunAI';
+  brandLeft.appendChild(brandName);
+
+  const modeBadge = document.createElement('span');
+  modeBadge.className = 'mode-badge';
+  modeBadge.hidden = true;
+
+  const brandSpacer = document.createElement('span');
+  brandSpacer.className = 'sidebar-brand-spacer';
+  brandRow.append(brandLeft, modeBadge, brandSpacer);
+  if (handlers.toggleButton) brandRow.appendChild(handlers.toggleButton);
+
+  // Top icon menu: Chat baru + Cari (opens search modal)
+  const actions = document.createElement('div');
+  actions.className = 'sidebar-actions';
+
+  const newChatBtn = document.createElement('button');
+  newChatBtn.type = 'button';
+  newChatBtn.className = 'sidebar-nav-btn btn-new-chat';
+  newChatBtn.title = 'Chat baru (⌘N)';
+  const newChatLead = document.createElement('span');
+  newChatLead.className = 'sidebar-nav-lead';
+  newChatLead.append(createIcon('plus', { size: 16 }));
+  const newChatLabel = document.createElement('span');
+  newChatLabel.textContent = 'Chat baru';
+  newChatLead.appendChild(newChatLabel);
+  const newChatHint = document.createElement('kbd');
+  newChatHint.className = 'sidebar-kbd';
+  newChatHint.textContent = '⌘N';
+  newChatBtn.append(newChatLead, newChatHint);
+  newChatBtn.addEventListener('click', () => handlers.onNewChat());
+
+  const searchToggleBtn = document.createElement('button');
+  searchToggleBtn.type = 'button';
+  searchToggleBtn.className = 'sidebar-nav-btn btn-search-toggle';
+  searchToggleBtn.title = 'Cari (⌘K)';
+  const searchLead = document.createElement('span');
+  searchLead.className = 'sidebar-nav-lead';
+  searchLead.append(createIcon('search', { size: 16 }));
+  const searchBtnLabel = document.createElement('span');
+  searchBtnLabel.textContent = 'Cari';
+  searchLead.appendChild(searchBtnLabel);
+  const searchHint = document.createElement('kbd');
+  searchHint.className = 'sidebar-kbd';
+  searchHint.textContent = '⌘K';
+  searchToggleBtn.append(searchLead, searchHint);
+  searchToggleBtn.addEventListener('click', () => handlers.onOpenSearch?.());
+
+  actions.append(newChatBtn, searchToggleBtn);
+
+  // Scrollable middle body: Projects + Pinned + Conversations (always visible together)
+  const scrollBody = document.createElement('div');
+  scrollBody.className = 'sidebar-scroll';
+
+  // Projects section
+  const projectSection = document.createElement('div');
+  projectSection.className = 'sidebar-group';
+
+  const projectHeader = document.createElement('div');
+  projectHeader.className = 'sidebar-section-header';
+
+  const projectLabel = document.createElement('div');
+  projectLabel.className = 'sidebar-section-label';
+  projectLabel.textContent = 'Proyek';
+
+  const newProjectBtn = document.createElement('button');
+  newProjectBtn.type = 'button';
+  newProjectBtn.className = 'btn-section-action';
+  newProjectBtn.setAttribute('aria-label', 'Proyek baru');
+  newProjectBtn.title = 'Proyek baru';
+  newProjectBtn.appendChild(createIcon('plus', { size: 15 }));
+  newProjectBtn.addEventListener('click', () => handlers.onNewProject());
+
+  projectHeader.append(projectLabel, newProjectBtn);
+
+  const projectListEl = document.createElement('ul');
+  projectListEl.className = 'project-list';
+  projectListEl.setAttribute('role', 'list');
+
+  projectSection.append(projectHeader, projectListEl);
+
+  // Pinned conversations section
+  const pinnedSection = document.createElement('div');
+  pinnedSection.className = 'sidebar-group';
+  pinnedSection.hidden = true;
+
+  const pinnedLabel = document.createElement('div');
+  pinnedLabel.className = 'sidebar-section-label';
+  pinnedLabel.textContent = 'Disematkan';
+
+  const pinnedListEl = document.createElement('ul');
+  pinnedListEl.className = 'conv-list';
+  pinnedListEl.setAttribute('role', 'list');
+
+  pinnedSection.append(pinnedLabel, pinnedListEl);
+
+  // Conversations section (unassigned to any project)
+  const recentSection = document.createElement('div');
+  recentSection.className = 'sidebar-group';
+
+  const recentLabel = document.createElement('div');
+  recentLabel.className = 'sidebar-section-label';
+  recentLabel.textContent = 'Percakapan';
+
+  const recentListEl = document.createElement('ul');
+  recentListEl.className = 'conv-list';
+  recentListEl.setAttribute('role', 'list');
+
+  recentSection.append(recentLabel, recentListEl);
+
+  scrollBody.append(projectSection, pinnedSection, recentSection);
+
+  // Footer: Settings + compact quota meter for the selected agent (theme lives in Settings).
+  const footer = document.createElement('div');
+  footer.className = 'sidebar-footer';
+
+  const settingsBtn = document.createElement('button');
+  settingsBtn.type = 'button';
+  settingsBtn.className = 'sidebar-footer-btn btn-settings';
+  settingsBtn.title = 'Pengaturan';
+  settingsBtn.append(createIcon('settings', { size: 16 }));
+  const settingsLabel = document.createElement('span');
+  settingsLabel.textContent = 'Pengaturan';
+  settingsBtn.appendChild(settingsLabel);
+  settingsBtn.addEventListener('click', () => handlers.onOpenSettings());
+
+  const quotaBtn = document.createElement('button');
+  quotaBtn.type = 'button';
+  quotaBtn.className = 'sidebar-footer-icon-btn btn-quota';
+  quotaBtn.title = 'Kuota';
+  quotaBtn.setAttribute('aria-label', 'Kuota');
+  quotaBtn.setAttribute('aria-haspopup', 'dialog');
+  quotaBtn.setAttribute('aria-expanded', 'false');
+  // Ring meter: remaining 5-hour quota of the selected agent.
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const RING_R = 7;
+  const RING_LEN = 2 * Math.PI * RING_R;
+  const quotaMeter = document.createElementNS(SVG_NS, 'svg');
+  quotaMeter.setAttribute('class', 'quota-ring');
+  quotaMeter.setAttribute('viewBox', '0 0 20 20');
+  quotaMeter.setAttribute('width', '20');
+  quotaMeter.setAttribute('height', '20');
+  quotaMeter.setAttribute('aria-hidden', 'true');
+  const ringTrack = document.createElementNS(SVG_NS, 'circle');
+  ringTrack.setAttribute('class', 'quota-ring-track');
+  const quotaFill = document.createElementNS(SVG_NS, 'circle');
+  quotaFill.setAttribute('class', 'quota-ring-fill');
+  for (const circle of [ringTrack, quotaFill]) {
+    circle.setAttribute('cx', '10');
+    circle.setAttribute('cy', '10');
+    circle.setAttribute('r', String(RING_R));
+  }
+  quotaFill.setAttribute('stroke-dasharray', String(RING_LEN));
+  quotaFill.setAttribute('transform', 'rotate(-90 10 10)');
+  quotaMeter.append(ringTrack, quotaFill);
+  quotaBtn.append(quotaMeter);
+  quotaBtn.addEventListener('click', () => handlers.onOpenQuota?.(quotaBtn));
+
+  footer.append(settingsBtn, quotaBtn);
+
+  container.replaceChildren(brandRow, actions, scrollBody, footer);
+
+  const renderLists = createSidebarLists({
+    projectListEl,
+    pinnedSection,
+    pinnedListEl,
+    recentListEl,
+    focusFallback: () => newChatBtn.focus(),
+  }, handlers);
+
+  /**
+   * Render sidebar from latest state.
+   * @param {ReturnType<import('./state.js').createStore>['state']} state
+   */
+  function render(state) {
+    // Lets CSS reserve room for the macOS traffic lights (hiddenInset window) only in the desktop app.
+    if (document.documentElement.dataset.platform !== state.platformMode) {
+      document.documentElement.dataset.platform = state.platformMode;
+    }
+    if (state.platformMode === 'bridge') {
+      modeBadge.textContent = 'Bridge';
+      modeBadge.hidden = false;
+    } else if (state.platformMode === 'fake' || state.platformMode === 'demo') {
+      modeBadge.textContent = 'Demo';
+      modeBadge.hidden = false;
+    } else {
+      modeBadge.hidden = true;
+    }
+
+    const level = handlers.getQuotaLevel?.(state) ?? null;
+    const remaining = level && typeof level.remaining === 'number' ? level.remaining : null;
+    const shown = remaining === null ? 0 : level.tone === 'danger' ? 1 : remaining;
+    quotaFill.setAttribute('stroke-dashoffset', String(RING_LEN * (1 - shown)));
+    quotaMeter.dataset.tone = remaining === null ? 'unknown' : level.tone || 'normal';
+    const quotaTitle = level?.title || 'Kuota belum diketahui';
+    quotaBtn.title = quotaTitle;
+    quotaBtn.setAttribute('aria-label', `Kuota: ${quotaTitle}`);
+
+    renderLists(state);
+  }
+
+  return { render };
+}

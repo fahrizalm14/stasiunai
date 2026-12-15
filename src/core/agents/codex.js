@@ -1,0 +1,125 @@
+import {
+  absoluteCommand, failureEvents, limitEvent, parseRecord, permissionPreset, runAgent, sessionEvent,
+  snapshotDelta, step, stepState, terminalStatus, unknownStep, usageEvent,
+} from './common.js';
+import { listModels as catalog, mapEffort } from './models.js';
+
+const modes = { read: 'read-only', edit: 'workspace-write', full: 'danger-full-access' };
+
+function resumeWarning(error) {
+  const message = typeof error === 'string' ? error : error?.message;
+  return typeof message === 'string' && /^(?:\[ECLI\]\s*)?This session was recorded with model .+ but is resuming with /i.test(message.trim())
+    ? { type: 'info', message: message.trim() } : null;
+}
+
+function messageEvents(item, state) {
+  const messages = state.messages ??= new Map();
+  const key = item.id ?? item.phase ?? 'message';
+  const startsMessage = messages.size > 0 && !messages.has(key);
+  const events = snapshotDelta(messages, key, item.text);
+  if (events.length) {
+    const [event] = events;
+    if (startsMessage && !state.endsWithNewline && !/^\r?\n/.test(event.delta)) event.delta = '\n' + event.delta;
+    state.endsWithNewline = /\n[ \t]*$/.test(event.delta);
+  }
+  return events;
+}
+
+export function buildArgs(opts) {
+  const sandbox = modes[permissionPreset(opts.permission)];
+  // The resume subcommand uses the process cwd and accepts sandbox_mode via config.
+  const args = opts.sessionId
+    ? ['exec', 'resume', opts.sessionId, '--json', '--skip-git-repo-check', '-c', `sandbox_mode="${sandbox}"`]
+    : ['exec', '--json', '--skip-git-repo-check', '-C', opts.cwd, '-s', sandbox];
+  args.push('-c', 'approval_policy="never"');
+  if (opts.model) args.push('-m', opts.model);
+  const effort = mapEffort('codex', opts.effort);
+  if (effort) args.push('-c', `model_reasoning_effort=${effort}`);
+  return [...args, '--', opts.prompt];
+}
+
+function itemEvents(record, state) {
+  const item = record.item;
+  if (!item || typeof item !== 'object') return [unknownStep(record)];
+  const fallback = record.type === 'item.completed' ? 'done' : 'running';
+  const status = stepState(item.status, fallback);
+  switch (item.type) {
+    case 'agent_message':
+      return messageEvents(item, state);
+    case 'reasoning':
+      return [step('thinking', 'Penalaran', item.text ?? item.summary, status)];
+    case 'command_execution':
+    case 'local_shell_call':
+      return [step('command', item.command ?? 'Perintah', item.aggregated_output ?? item.output,
+        item.exit_code != null && item.exit_code !== 0 ? 'error' : status)];
+    case 'file_change':
+    case 'patch_apply':
+      return [step('file', 'Perubahan file', item.changes ?? item.path, status)];
+    case 'todo_list':
+    case 'plan':
+      return [step('plan', 'Rencana', item.items ?? item.text, status)];
+    case 'mcp_tool_call':
+    case 'web_search':
+    case 'agent_tool_call':
+    case 'collab_tool_call':
+      return [step('tool', item.tool ?? item.type, item.error ?? item.result ?? item.query ?? item.arguments, status)];
+    case 'error': {
+      const warning = resumeWarning(item.error ?? item);
+      if (warning) return [warning];
+      if (/^Model metadata for .* not found\. Defaulting to fallback metadata/.test(item.message ?? '')) {
+        return [step('tool', 'Katalog model', item.message)];
+      }
+      return failureEvents('codex', item.error ?? item);
+    }
+    default:
+      return [unknownStep(item)];
+  }
+}
+
+export function parseLine(line, state = {}) {
+  const record = parseRecord(line);
+  if (!record) return [];
+  switch (record.type) {
+    case 'thread.started':
+      return sessionEvent(state, record.thread_id);
+    case 'turn.started':
+      return [];
+    case 'item.started':
+    case 'item.updated':
+    case 'item.completed':
+      return itemEvents(record, state);
+    case 'turn.completed':
+      return [...usageEvent(record.usage), { type: 'done', status: 'success' }];
+    case 'turn.failed':
+    case 'error': {
+      const error = record.error ?? record;
+      const warning = record.type === 'error' && resumeWarning(error);
+      if (warning) return [warning];
+      const status = terminalStatus(error.status ?? error.code ?? error);
+      if (status === 'stopped') return [{ type: 'done', status }];
+      const signature = JSON.stringify([error.code, error.message ?? (typeof error === 'string' ? error : null)]);
+      const events = signature === state.lastError ? [] : failureEvents('codex', error);
+      state.lastError = signature;
+      if (record.type === 'turn.failed') events.push({ type: 'done', status });
+      return events;
+    }
+    case 'rate_limit':
+    case 'rate_limits.updated':
+      return [limitEvent('codex', record.rate_limits?.primary ?? record.rate_limits ?? record)];
+    default:
+      return [unknownStep(record)];
+  }
+}
+
+export function run(platform, opts) {
+  return runAgent(platform, opts, 'codex', async (host, options) => {
+    const home = await host.fs.home();
+    const cmd = options.command ?? options.bunPath ?? `${home}/.bun/bin/bun`;
+    const launcher = options.codexPath ?? `${home}/.bun/install/global/node_modules/@openai/codex/bin/codex.js`;
+    return [cmd, [absoluteCommand(launcher), ...buildArgs(options)]];
+  }, parseLine, opts.prompt === '-' ? '-' : undefined);
+}
+
+export function listModels(platform, options) {
+  return catalog('codex', platform, options);
+}

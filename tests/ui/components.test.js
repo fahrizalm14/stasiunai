@@ -1,0 +1,268 @@
+import { expect, test } from 'bun:test';
+import { createComposer } from '../../src/ui/composer.js';
+import { createMessagesView } from '../../src/ui/messages.js';
+import { createStore } from '../../src/ui/state.js';
+import { createNodePlatform } from '../../src/platform/node.js';
+import { createFakePlatform } from '../../src/platform/fake.js';
+import { startBridge } from '../../dev/bridge.js';
+import { memoryTransport } from '../agents/bridge-transport.js';
+
+import { enter, waitFor, withDOM } from './dom-fixture.js';
+
+test('composer is disabled while loading and preserves a draft until send is accepted', () => withDOM(root => {
+  const store = createStore();
+  const conv = store.getActiveConversation();
+  const sent = [];
+  let accept = false;
+  const composer = createComposer(root, { onSend(text) { sent.push(text); return accept; } });
+  const send = root.querySelector('.btn-send');
+  const textarea = root.querySelector('.composer-textarea');
+  composer.render(store.state, conv);
+  expect(textarea.disabled).toBe(true);
+  expect(send.disabled).toBe(true);
+
+  store.state.platformMode = 'desktop';
+  store.state.accessState = 'prompt';
+  composer.render(store.state, conv);
+  textarea.value = 'keep the draft';
+  enter(textarea);
+  expect(sent).toEqual([]);
+  expect(textarea.value).toBe('keep the draft');
+
+  store.state.accessState = 'granted';
+  store.state.loadingModels.claude = true;
+  composer.render(store.state, conv);
+  enter(textarea);
+  expect(sent).toEqual([]);
+  expect(send.disabled).toBe(true);
+
+  store.state.loadingModels.claude = false;
+  store.state.modelsByAgent.claude = [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }];
+  conv.activeModel = 'sonnet';
+  composer.render(store.state, conv);
+  enter(textarea);
+  expect(textarea.value).toBe('keep the draft');
+  accept = true;
+  enter(textarea);
+  expect(textarea.value).toBe('');
+  expect(sent).toEqual(['keep the draft', 'keep the draft']);
+
+  conv.activeModel = '';
+  store.state.modelsByAgent.claude = [];
+  store.state.modelErrors.claude = true;
+  composer.render(store.state, conv);
+  const modelPill = root.querySelector('.pill-model');
+  expect(modelPill.textContent).toContain('Gagal memuat model');
+  modelPill.dispatchEvent(new Event('click'));
+  const status = root.querySelector('.popover-status');
+  expect(status.textContent).toContain('Daftar model gagal dimuat');
+  expect(send.disabled).toBe(true);
+}));
+
+test('permission is requested only when the permission button is clicked', () => withDOM(async root => {
+  const { createPermissionBanner } = await import('../../src/ui/gate.js');
+  let requested = 0;
+  const banner = createPermissionBanner(root, { onRequestAccess: async () => { requested++; } });
+  banner.render('desktop', 'prompt');
+  expect(requested).toBe(0);
+  root.querySelector('.btn-permission').dispatchEvent(new Event('click'));
+  expect(requested).toBe(1);
+}));
+
+test('successful messages hide the retry box and only show actionable quota warnings', () => withDOM(async root => {
+  const store = createStore();
+  const conv = store.getActiveConversation();
+  const msg = { id: 'm', role: 'assistant', agent: 'claude', text: 'pong', status: 'done',
+    limit: { status: 'allowed', utilization: 0.15 } };
+  conv.messages.push(msg);
+  const view = createMessagesView(root, {});
+  view.render(conv, false);
+  const error = root.querySelector('.msg-error-box');
+  const limit = root.querySelector('.msg-limit-box');
+  expect(error.hidden).toBe(true);
+  expect(limit.hidden).toBe(true);
+  const css = await Bun.file(new URL('../../styles/components.css', import.meta.url)).text();
+  expect(css).toMatch(/\.msg-error-box\[hidden\]\s*\{\s*display:\s*none\s*;/);
+  msg.limit.utilization = 0.8;
+  view.render(conv, false);
+  expect(limit.hidden).toBe(false);
+  msg.limit = { status: 'rejected', utilization: 0.15 };
+  msg.error = { message: 'Denied' };
+  view.render(conv, false);
+  expect(limit.hidden).toBe(false);
+  expect(error.hidden).toBe(false);
+  msg.error = null;
+  view.render(conv, false);
+  expect(error.hidden).toBe(true);
+}));
+
+test('metadata-only updates leave the rendered text of an earlier reply in place', () => withDOM(root => {
+  const conv = createStore().getActiveConversation();
+  const first = { id: 'first', role: 'assistant', agent: 'codex', text: 'SPEC.md, STAGES.md, cli-protocols.md.' };
+  conv.messages.push(first);
+  const view = createMessagesView(root, {});
+  view.render(conv, false);
+  const host = root.querySelector('.markdown-host');
+
+  conv.messages[0] = { id: first.id, role: first.role, agent: first.agent, status: 'done', usage: { outputTokens: 10 } };
+  conv.messages.push({ id: 'second', role: 'assistant', agent: 'codex', text: '4721' });
+  view.render(conv, false);
+
+  expect(host.shadowRoot.querySelector('.plain-fallback').textContent).toBe(first.text);
+  expect(root.querySelector('.msg-usage').hidden).toBe(false);
+}));
+
+test('failed bridge startup keeps the app disabled and shows an error instead of starting a demo', () => {
+  const connecting = Promise.withResolvers();
+  class RejectedSocket extends EventTarget {
+    constructor(url) { super(); connecting.resolve({ socket: this, url }); }
+    close() { if (!this.closed) this.reject(); }
+    reject() { this.closed = true; this.dispatchEvent(new Event('close')); }
+  }
+  return withDOM(async root => {
+    await import('../../src/app.js');
+    const { socket, url } = await connecting.promise;
+    expect(url.hostname).toBe('127.0.0.1');
+    const status = root.querySelector('.permission-banner');
+    const send = root.querySelector('.btn-send');
+    expect(status.textContent).toContain('Menyiapkan');
+    expect(send.disabled).toBe(true);
+    socket.reject();
+    await Bun.sleep(0);
+    expect(status.textContent).toContain('Gagal terhubung ke bridge');
+    expect(send.disabled).toBe(true);
+    expect(root.querySelector('.mode-badge').hidden).toBe(true);
+  }, { location: new URL('http://127.0.0.1:12345/?token=invalid'), WebSocket: RejectedSocket });
+});
+
+test('bridge Codex keeps both replies, sends composer choices and resumes with a model warning', async () => {
+  const firstPrompt = 'Ingat angka 4721. Sebutkan 3 nama file di folder docs secara singkat.';
+  const secondPrompt = 'Angka berapa yang tadi saya minta diingat? Jawab angkanya saja.';
+  const comment = 'Saya ingat angka 4721.';
+  const answer = 'SPEC.md, STAGES.md, dan reference/cli-protocols.md.';
+  const warning = 'This session was recorded with model `gpt-6.2-sol` but is resuming with `gpt-6.1-terra`.';
+  const records = (items, diagnostic) => [
+    { type: 'thread.started', thread_id: 'codex-history' },
+    { type: 'turn.started' },
+    ...(diagnostic ? [{ type: 'error', message: diagnostic }] : []),
+    ...items.map(item => ({ type: 'item.completed', item })),
+    { type: 'turn.completed', usage: { input_tokens: 5, output_tokens: 4 } },
+  ].map(record => JSON.stringify(record)).join('\n');
+  const configRead = Promise.withResolvers();
+  const calls = [];
+  const models = ['codex-auto-review', 'gpt-6.1-terra', 'gpt-6.2-sol'].map(slug => ({
+    slug, supported_reasoning_levels: ['low', 'medium'],
+  }));
+  const platform = createFakePlatform({
+    delay: 0, chunkSize: 32, files: { '~/.codex/models_cache.json': JSON.stringify({ models }) },
+    scenario({ args, resume }) {
+      calls.push(args);
+      return resume ? 'turn2' : 'turn1';
+    },
+    loadSample: async name => name === 'codex-turn1' ? {
+      stdout: records([
+        { type: 'agent_message', phase: 'commentary', id: 'm0', text: comment },
+        { type: 'command_execution', id: 'cmd', command: 'ls docs' },
+        { type: 'agent_message', phase: 'final_answer', id: 'm1', text: answer },
+      ]),
+    } : {
+      stdout: records([{ type: 'agent_message', phase: 'final_answer', id: 'm0', text: '4721' }], warning),
+      stderr: 'Reading additional input from stdin...\n' + warning + '\n', code: 0,
+    },
+  });
+  const readText = platform.fs.readText;
+  platform.fs.readText = path => path === '~/.codex/config.toml' ? configRead.promise : readText(path);
+  const transport = memoryTransport();
+  const { server, url } = await startBridge({ platform, serve: transport.serve });
+  const window = Object.assign(new EventTarget(), {
+    DOMPurify: { sanitize: () => ({ nodeType: 11, childNodes: [] }) },
+  });
+  try {
+    await withDOM(async root => {
+      await import('../../src/app.js?codex-regression');
+      const folderPill = root.querySelector('.pill-folder');
+      const modelPill = root.querySelector('.pill-model');
+      const permPill = root.querySelector('.pill-permission');
+      const textarea = root.querySelector('.composer-textarea');
+      const send = root.querySelector('.btn-send');
+      const text = row => row.querySelector('.markdown-host').shadowRoot.querySelector('.plain-fallback')?.textContent;
+      await waitFor(() => modelPill.textContent, 'SonnetSedang');
+
+      // Update working folder via folder picker modal
+      folderPill.dispatchEvent(new Event('click'));
+      const folderDialog = root.querySelector('.folder-picker-dialog');
+      await waitFor(() => folderDialog.open, true);
+      const manualInput = folderDialog.querySelector('.folder-manual-input');
+      manualInput.value = '~/Developer/stasiunai';
+      folderDialog.querySelector('.btn-primary').dispatchEvent(new Event('click'));
+      await waitFor(() => folderPill.textContent, 'stasiunai');
+
+      // Update permission via permission pill popover
+      permPill.dispatchEvent(new Event('click'));
+      const readOnlyItem = root.querySelectorAll('.popover-item').find(b => b.textContent.includes('Hanya baca'));
+      readOnlyItem.dispatchEvent(new Event('click'));
+      expect(permPill.textContent).toBe('Hanya baca');
+
+      // Open model popover (triggers lazy loading of Codex models)
+      modelPill.dispatchEvent(new Event('click'));
+      expect(root.querySelector('.popover-status').textContent).toBe('Memuat…');
+
+      configRead.resolve('model = "gpt-6.2-sol"\n[profiles.other]\nmodel = "gpt-6.1-terra"\n');
+      await waitFor(() => root.querySelectorAll('.model-menu-item').some(b => b.dataset.model === 'gpt-6.2-sol'), true);
+      const codexRows = root.querySelectorAll('.model-menu-item').filter(b => b.dataset.agent === 'codex');
+      expect(codexRows.map(b => b.dataset.model)).toEqual(['gpt-6.1-terra', 'gpt-6.2-sol']);
+
+      // Open reasoning submenu on gpt-6.2-sol and select Rendah (low)
+      const solRow = codexRows.find(b => b.dataset.model === 'gpt-6.2-sol');
+      solRow.querySelector('.model-item-chevron').dispatchEvent(new Event('click'));
+      const lowBtn = root.querySelector('.popover-submenu').querySelectorAll('.popover-item').find(b => b.dataset.effort === 'low');
+      lowBtn.dispatchEvent(new Event('click'));
+      expect(modelPill.textContent).toBe('gpt-6.2-solRendah');
+
+      textarea.value = firstPrompt;
+      enter(textarea);
+      await waitFor(() => send.attrs.get('aria-label'), 'Kirim');
+      expect(calls[0].slice(-6)).toEqual(['-m', 'gpt-6.2-sol', '-c', 'model_reasoning_effort=low', '--', firstPrompt]);
+      expect(calls[0]).toContain('read-only');
+      const first = root.querySelector('.msg-row-assistant');
+      expect(first.querySelector('.msg-agent-label').textContent).toBe('Codex · gpt-6.2-sol · low');
+      expect(first.querySelector('.steps-summary').textContent).toBe('1 langkah');
+      expect(first.querySelector('.msg-usage').hidden).toBe(false);
+      expect(text(first)).toBe(`${comment}\n${answer}`);
+
+      // Switch model to gpt-6.1-terra directly from model popover
+      modelPill.dispatchEvent(new Event('click'));
+      const terraRow = root.querySelectorAll('.model-menu-item').find(b => b.dataset.model === 'gpt-6.1-terra');
+      terraRow.dispatchEvent(new Event('click'));
+      textarea.value = secondPrompt;
+      enter(textarea);
+      expect(text(first)).toBe(`${comment}\n${answer}`);
+      await waitFor(() => send.attrs.get('aria-label'), 'Kirim');
+      expect(calls[1].slice(1, 4)).toEqual(['exec', 'resume', 'codex-history']);
+      expect(calls[1].slice(-6)).toEqual(['-m', 'gpt-6.1-terra', '-c', 'model_reasoning_effort=low', '--', secondPrompt]);
+      const second = root.querySelector('.messages-inner').children.at(-1);
+      expect(text(first)).toBe(`${comment}\n${answer}`);
+      expect(text(second)).toBe('4721');
+      expect(second.querySelector('.msg-agent-label').textContent).toBe('Codex · gpt-6.1-terra · low');
+      expect(second.querySelector('.msg-error-box').hidden).toBe(true);
+      expect(second.querySelector('.msg-notes').hidden).toBe(false);
+      expect(second.querySelector('.msg-notes').textContent).toBe(warning);
+    }, { location: new URL(url), WebSocket: transport.WebSocket, window });
+  } finally {
+    server.stop();
+  }
+});
+
+test('Markdown consumes fences with extra info and keeps the surrounding paragraphs', async () => {
+  const cwd = new URL('../../', import.meta.url).pathname;
+  const markdown = ['Sebelum', '````js contoh', 'let start = "<tag>";', '```', '````', 'Sesudah'].join('\n');
+  const { stdout, code, signal } = await createNodePlatform().proc.run(process.execPath, ['-e',
+    'import { markdownToHtml } from "./src/ui/markdown.js"; console.log(markdownToHtml(process.argv[1]));',
+    markdown], { cwd, timeout: 1_500 });
+  expect(signal).toBeNull();
+  expect(code).toBe(0);
+  expect(stdout).toContain('<p>Sebelum</p>');
+  expect(stdout).toContain('<span>js</span>');
+  expect(stdout).toContain('let start = &quot;&lt;tag&gt;&quot;;\n```');
+  expect(stdout).toContain('<p>Sesudah</p>');
+});

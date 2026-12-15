@@ -1,0 +1,296 @@
+import { expect, test } from 'bun:test';
+import { createStore } from '../../src/ui/state.js';
+import { createChatTurns } from '../../src/ui/turns.js';
+import { createDebouncer } from '../../src/ui/debounce.js';
+import { createPersistence } from '../../src/ui/persist.js';
+import { mapStoredConversation, mapStoredMessage } from '../../src/ui/stored-chat.js';
+
+test('mapStoredMessage converts user and assistant DB rows to ChatMessage', () => {
+  const user = mapStoredMessage({
+    id: 'm1', role: 'user', text: 'Halo agen', createdAt: 1000,
+  });
+  expect(user).toEqual({
+    id: 'm1', role: 'user', createdAt: 1000, text: 'Halo agen',
+  });
+
+  const assistant = mapStoredMessage({
+    id: 'm2',
+    role: 'assistant',
+    agent: 'codex',
+    model: 'gpt-6.2-sol',
+    effort: 'high',
+    text: 'Selesai.',
+    steps: [{ id: 's1', kind: 'command', title: 'bun test', detail: 'ok', state: 'done' }],
+    usage: { inputTokens: 120, outputTokens: 45 },
+    status: 'done',
+    createdAt: 2000,
+  });
+  expect(assistant).toEqual({
+    id: 'm2',
+    role: 'assistant',
+    createdAt: 2000,
+    text: 'Selesai.',
+    agent: 'codex',
+    model: 'gpt-6.2-sol',
+    effort: 'high',
+    steps: [{ id: 's1', kind: 'command', title: 'bun test', detail: 'ok', state: 'done' }],
+    usage: { inputTokens: 120, outputTokens: 45 },
+    status: 'done',
+    error: null,
+  });
+
+  const failed = mapStoredMessage({
+    id: 'm3', role: 'assistant', agent: 'claude', status: 'error', createdAt: 3000,
+  });
+  expect(failed.status).toBe('error');
+  expect(failed.error?.message).toBeTruthy();
+});
+
+test('mapStoredConversation preserves running in-memory conversation state', () => {
+  const store = createStore();
+  const existing = store.getActiveConversation();
+  existing.id = 'c-live';
+  existing.running = true;
+  existing.messages.push({ id: 'm1', role: 'user', createdAt: 1, text: 'halo' });
+
+  const updated = mapStoredConversation({
+    id: 'c-live', title: 'Judul baru', pinned: true, archived: false, projectId: 'p1', updatedAt: 5000,
+  }, existing);
+
+  expect(updated).toBe(existing);
+  expect(updated.title).toBe('Judul baru');
+  expect(updated.pinned).toBe(true);
+  expect(updated.projectId).toBe('p1');
+  expect(updated.running).toBe(true);
+  expect(updated.messages).toHaveLength(1);
+});
+
+test('turns with persistent chats service calls create, beginTurn, and recordEvent', async () => {
+  const store = createStore();
+  store.state.platformMode = 'bridge';
+  store.state.modelsByAgent.agy = [{ id: 'gemini-4-neon-medium', label: 'Neon', efforts: ['medium'] }];
+  const conv = store.getActiveConversation();
+  Object.assign(conv, {
+    projectId: 'proj-1',
+    activeAgent: 'agy',
+    activeModel: 'gemini-4-neon-medium',
+    activeEffort: 'medium',
+    activePermission: 'read-only',
+    cwd: '/tmp/proj',
+    remote: true,
+  });
+
+  const calls = { create: [], beginTurn: [], events: [] };
+  const fakeChats = {
+    async create(input) {
+      calls.create.push(input);
+      return { id: 'db-conv-1', ...input };
+    },
+    async beginTurn(input) {
+      calls.beginTurn.push(input);
+      return { ...input, assistantMessageId: 'ast-db-1' };
+    },
+    recordEvent(turn, event) {
+      calls.events.push({ turnId: turn.assistantMessageId, event });
+      return Promise.resolve();
+    },
+  };
+
+  const turns = createChatTurns({
+    store,
+    getPlatform: () => ({ kind: 'bridge' }),
+    getChats: () => fakeChats,
+    scheduleFrame: queueMicrotask,
+    startTurn: async () => [
+      { type: 'session', sessionId: 'agy-sess-1' },
+      { type: 'text', delta: 'Halo ' },
+      { type: 'text', delta: 'dunia' },
+      { type: 'usage', inputTokens: 10, outputTokens: 5 },
+      { type: 'done', status: 'success' },
+    ],
+  });
+
+  expect(turns.send('Tolong cek proyek ini')).toBe(true);
+  await new Promise((resolve) => {
+    const off = store.subscribe(() => {
+      if (!conv.running) {
+        off();
+        resolve();
+      }
+    });
+  });
+
+  expect(conv.id).toBe('db-conv-1');
+  expect(store.state.activeConversationId).toBe('db-conv-1');
+  expect(conv.persisted).toBe(true);
+  expect(calls.create).toEqual([{ projectId: 'proj-1', title: 'Tolong cek proyek ini' }]);
+  expect(calls.beginTurn).toEqual([{
+    conversationId: 'db-conv-1',
+    agent: 'agy',
+    model: 'gemini-4-neon-medium',
+    effort: 'medium',
+    permission: 'read-only',
+    cwd: '/tmp/proj',
+    remote: true,
+    prompt: 'Tolong cek proyek ini',
+  }]);
+  expect(calls.events.map((e) => e.event.type)).toEqual(['session', 'text', 'text', 'usage', 'done']);
+  expect(conv.messages.at(-1).text).toBe('Halo dunia');
+  expect(conv.messages.at(-1).notes).toBeUndefined();
+});
+
+test('turns continue chatting and attach a small note when persistence fails', async () => {
+  const store = createStore();
+  store.state.platformMode = 'bridge';
+  store.state.modelsByAgent.claude = [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }];
+  const conv = store.getActiveConversation();
+  conv.activeModel = 'sonnet';
+
+  const failingChats = {
+    async create() { throw new Error('disk full'); },
+    async beginTurn() { throw new Error('disk full'); },
+    recordEvent() { return Promise.reject(new Error('disk full')); },
+  };
+
+  const turns = createChatTurns({
+    store,
+    getPlatform: () => ({ kind: 'bridge' }),
+    getChats: () => failingChats,
+    scheduleFrame: queueMicrotask,
+    startTurn: async () => [
+      { type: 'text', delta: 'Tetap menjawab' },
+      { type: 'done', status: 'success' },
+    ],
+  });
+
+  expect(turns.send('Tes gagal simpan')).toBe(true);
+  await new Promise((resolve) => {
+    const off = store.subscribe(() => {
+      if (!conv.running) {
+        off();
+        resolve();
+      }
+    });
+  });
+
+  const reply = conv.messages.at(-1);
+  expect(reply.status).toBe('done');
+  expect(reply.text).toBe('Tetap menjawab');
+  expect(reply.notes).toEqual(['Gagal menyimpan']);
+});
+
+test('createDebouncer delays and collapses rapid search queries', async () => {
+  const seen = [];
+  const debouncer = createDebouncer((q) => seen.push(q), 40);
+  debouncer.run('a');
+  debouncer.run('ab');
+  debouncer.run('abc');
+  expect(seen).toEqual([]);
+  await Bun.sleep(70);
+  expect(seen).toEqual(['abc']);
+
+  debouncer.run('cancel-me');
+  debouncer.cancel();
+  await Bun.sleep(60);
+  expect(seen).toEqual(['abc']);
+});
+
+test('persistence resolves project defaults for new chat and restores sessions on open', async () => {
+  const store = createStore();
+  const settings = new Map([['defaults', { agent: 'claude', effort: 'low', permission: 'read-only', cwd: '~/work' }]]);
+  const projectRow = {
+    id: 'p1', name: 'Stasiun', path: '/Users/dev/stasiun', remote: true, archived: false,
+    defaultAgent: 'agy', defaultModel: 'gemini-4-neon-high', defaultEffort: 'high', permission: 'full',
+    createdAt: 1, updatedAt: 1,
+  };
+  const storedConv = {
+    id: 'c1', projectId: 'p1', title: 'Riwayat lama', pinned: true, archived: false, createdAt: 10, updatedAt: 20,
+  };
+
+  const fakeRepo = {
+    async getSetting(key, fallback = null) { return settings.has(key) ? settings.get(key) : fallback; },
+    async setSetting(key, value) { settings.set(key, value); },
+  };
+  const fakeChats = {
+    async list() { return [storedConv]; },
+    async open(id) {
+      if (id !== 'c1') return null;
+      return {
+        conversation: storedConv,
+        messages: [
+          { id: 'u1', role: 'user', text: 'Halo', createdAt: 11 },
+          { id: 'a1', role: 'assistant', agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium', text: 'Hai', steps: [], usage: null, status: 'done', createdAt: 12 },
+        ],
+        sessions: { codex: 'thread-999' },
+      };
+    },
+    async rename() {},
+    async pin() {},
+    async archive() {},
+  };
+  const fakeProjects = {
+    async list() { return [projectRow]; },
+    async resolveDefaults(projectId) {
+      const global = settings.get('defaults');
+      const project = projectId === 'p1' ? projectRow : null;
+      return {
+        agent: project?.defaultAgent ?? global?.agent ?? 'claude',
+        model: project?.defaultModel ?? global?.model,
+        effort: project?.defaultEffort ?? global?.effort ?? 'medium',
+        permission: project?.permission ?? global?.permission ?? 'edit',
+        cwd: project?.path ?? global?.cwd ?? '~',
+        remote: project?.remote ?? global?.remote ?? false,
+      };
+    },
+  };
+
+  const persistence = createPersistence({
+    store,
+    openStoreImpl: async () => fakeRepo,
+    createChats: () => fakeChats,
+    createProjects: () => fakeProjects,
+  });
+
+  await persistence.init({ kind: 'bridge' });
+  expect(store.state.storageReady).toBe(true);
+  expect(store.state.projects).toHaveLength(1);
+  // Untouched initial draft receives global defaults
+  expect(store.getActiveConversation().cwd).toBe('~/work');
+  expect(store.getActiveConversation().activePermission).toBe('read-only');
+
+  // Opening a stored conversation maps messages and restores sessions
+  await persistence.openConversation('c1');
+  const opened = store.getActiveConversation();
+  expect(opened.id).toBe('c1');
+  expect(opened.messages).toHaveLength(2);
+  expect(opened.sessions).toEqual({ codex: 'thread-999' });
+  expect(opened.activeAgent).toBe('codex');
+  expect(opened.cwd).toBe('/Users/dev/stasiun');
+
+  // New chat inside project p1 resolves project defaults
+  const projChat = await persistence.createNewChat('p1');
+  expect(projChat.projectId).toBe('p1');
+  expect(projChat.activeAgent).toBe('agy');
+  expect(projChat.activeModel).toBe('gemini-4-neon-high');
+  expect(projChat.activeEffort).toBe('high');
+  expect(projChat.activePermission).toBe('full');
+  expect(projChat.cwd).toBe('/Users/dev/stasiun');
+  expect(projChat.remote).toBe(true);
+
+  // Saving global defaults updates setting and state
+  await persistence.saveGlobalDefaults({ agent: 'codex', effort: 'high', permission: 'edit', cwd: '~/dev' });
+  expect(settings.get('defaults')).toEqual({ agent: 'codex', effort: 'high', permission: 'edit', cwd: '~/dev' });
+});
+
+test('persistence failure sets storageError banner and keeps in-memory mode', async () => {
+  const store = createStore();
+  const persistence = createPersistence({
+    store,
+    openStoreImpl: async () => { throw new Error('sqlite unavailable'); },
+  });
+
+  await persistence.init({ kind: 'bridge' });
+  expect(store.state.storageReady).toBe(false);
+  expect(store.state.storageError).toContain('Penyimpanan riwayat tidak tersedia');
+  expect(persistence.getChatsService()).toBeNull();
+});

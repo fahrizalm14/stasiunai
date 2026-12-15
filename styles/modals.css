@@ -1,0 +1,728 @@
+/* Modals (search command palette, folder picker), spinner, skeleton, attachments, thinking timer, animations. */
+
+@keyframes stasiun-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes stasiun-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes stasiun-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+@keyframes stasiun-dot-bounce {
+  0%, 80%, 100% { opacity: 0.35; transform: scale(0.85); }
+  40% { opacity: 1; transform: scale(1.1); }
+}
+
+/* Spinner */
+.ui-spinner {
+  display: inline-block;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  opacity: 0.85;
+  animation: stasiun-spin 700ms linear infinite;
+}
+
+button.is-busy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  opacity: 0.78;
+  cursor: wait;
+}
+
+/* Global tactile click feedback */
+.sidebar-nav-btn:active:not(:disabled),
+.sidebar-footer-btn:active:not(:disabled),
+.sidebar-footer-icon-btn:active:not(:disabled),
+.topbar-sidebar-btn:active:not(:disabled),
+.btn-section-action:active:not(:disabled),
+.item-action-btn:active:not(:disabled),
+.popover-item:active:not(:disabled),
+.composer-icon-btn:active:not(:disabled),
+.composer-pill:active:not(:disabled),
+.btn-send:active:not(:disabled),
+.btn-primary:active:not(:disabled),
+.btn-secondary:active:not(:disabled),
+.btn-browse-folder:active:not(:disabled),
+.folder-tool-btn:active:not(:disabled),
+.folder-recent-chip:active:not(:disabled),
+.suggestion-row:active:not(:disabled),
+.msg-work-btn.is-clickable:active:not(:disabled) {
+  transform: scale(0.98);
+  transition-duration: 80ms;
+}
+
+/* Popover & Dialog entrance animation */
+.popover-menu:not([hidden]) {
+  animation: stasiun-pop-in 120ms ease-out;
+}
+
+.stasiun-dialog[open] {
+  animation: stasiun-pop-in 120ms ease-out;
+}
+
+.stasiun-dialog::backdrop {
+  background: var(--modal-backdrop);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+
+/* Loading status rows with spinner */
+.popover-status.is-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* History loading skeleton (3 lines) */
+.history-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 24px 0;
+}
+
+.skeleton-line {
+  height: 14px;
+  border-radius: 7px;
+  background: linear-gradient(90deg, var(--surface-subtle) 25%, var(--surface-hover) 50%, var(--surface-subtle) 75%);
+  background-size: 200% 100%;
+  animation: stasiun-shimmer 1.4s ease-in-out infinite;
+}
+
+/* Thinking indicator & work duration header control */
+.msg-agent-label.is-thinking {
+  color: var(--text-primary);
+}
+
+.msg-thinking-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.msg-thinking-dots[hidden] {
+  display: none;
+}
+
+.thinking-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: stasiun-dot-bounce 1.2s infinite ease-in-out;
+}
+
+.thinking-dot:nth-child(2) { animation-delay: 160ms; }
+.thinking-dot:nth-child(3) { animation-delay: 320ms; }
+
+.msg-work-btn {
+  border: 0;
+  background: transparent;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  cursor: default;
+  transition: background 100ms ease, color 100ms ease, transform 80ms ease;
+}
+
+.msg-work-btn[hidden] {
+  display: none;
+}
+
+.msg-work-btn.is-clickable {
+  cursor: pointer;
+}
+
+.msg-work-btn.is-clickable:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.msg-work-btn.is-live {
+  color: var(--accent);
+}
+
+/* Empty state suggestion rows (Claude-like left-aligned muted icon rows) */
+.suggestion-list {
+  width: 100%;
+  max-width: 560px;
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.suggestion-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 110ms ease, color 110ms ease, transform 80ms ease;
+}
+
+.suggestion-row:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.suggestion-row-icon {
+  color: var(--text-muted);
+  transition: color 110ms ease;
+}
+
+.suggestion-row:hover .suggestion-row-icon {
+  color: var(--text-primary);
+}
+
+/* Sidebar project hover actions (+ and ...) */
+.project-chevron-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.project-row-actions {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 100ms ease;
+}
+
+.project-row:hover .project-row-actions,
+.project-row:focus-within .project-row-actions,
+.project-row.is-busy .project-row-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.item-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 100ms ease, color 100ms ease, transform 80ms ease;
+}
+
+.item-action-btn:hover:not(:disabled) {
+  background: var(--surface-pill);
+  color: var(--text-primary);
+}
+
+.project-menu-btn {
+  position: static;
+  transform: none;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Composer attachments & inner bar */
+.composer-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.composer-attachments[hidden] {
+  display: none;
+}
+
+.attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 220px;
+  height: 26px;
+  padding: 0 6px 0 8px;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.attachment-chip-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.attachment-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.attachment-chip-remove:hover {
+  background: var(--surface-pill);
+  color: var(--text-primary);
+}
+
+.composer-attach-error {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--danger);
+}
+
+.composer-attach-error[hidden] {
+  display: none;
+}
+
+.composer-card-bar-left,
+.composer-card-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* Search command palette modal */
+.search-modal {
+  width: min(640px, calc(100vw - 32px));
+  max-width: 640px;
+  margin: min(12vh, 96px) auto auto;
+  padding: 0;
+  border-radius: 16px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+.search-modal-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border-divider);
+}
+
+.search-modal-icon {
+  color: var(--text-muted);
+}
+
+.search-modal-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  font-size: 16px;
+  color: var(--text-primary);
+}
+
+.search-modal-input:focus {
+  outline: none;
+}
+
+.search-modal-input::placeholder {
+  color: var(--text-muted);
+}
+
+.search-modal-esc {
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-subtle);
+}
+
+.search-modal-section {
+  padding: 10px 16px 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+}
+
+.search-modal-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px 16px;
+  font-size: 14px;
+  color: var(--text-muted);
+}
+
+.search-modal-status[hidden] {
+  display: none;
+}
+
+.search-modal-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px 8px 10px;
+  max-height: min(55vh, 420px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.search-modal-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 90ms ease, color 90ms ease;
+}
+
+.search-modal-item.is-selected,
+.search-modal-item:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.search-modal-item-icon {
+  color: var(--text-muted);
+}
+
+.search-modal-item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.search-modal-item-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+
+.search-modal-item-project {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.search-modal-item-time {
+  font-size: 12px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+/* Folder picker modal & project dialog browse row */
+.folder-picker-dialog {
+  width: min(560px, calc(100vw - 32px));
+  max-width: 560px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.folder-picker-dialog:not([open]) {
+  display: none;
+}
+
+.folder-picker-dialog .btn-primary,
+.folder-picker-dialog .btn-secondary,
+.folder-picker-dialog .dialog-close {
+  height: 32px;
+  min-height: 32px;
+}
+
+.folder-picker-dialog .btn-primary {
+  background: var(--send-bg);
+  color: var(--send-fg);
+}
+
+.folder-picker-dialog .btn-primary:hover:not(:disabled) {
+  background: var(--send-hover);
+}
+
+.folder-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.folder-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 100ms ease, color 100ms ease, transform 80ms ease;
+}
+
+.folder-tool-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.folder-tool-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.folder-hidden-toggle {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.folder-breadcrumbs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.folder-crumb {
+  border: 0;
+  background: transparent;
+  padding: 2px 5px;
+  border-radius: 5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.folder-crumb:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.folder-crumb-sep {
+  color: var(--text-muted);
+}
+
+.folder-recent-section[hidden] {
+  display: none;
+}
+
+.folder-section-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+  margin-bottom: 5px;
+}
+
+.folder-recent-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.folder-recent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.folder-recent-chip:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.folder-list-wrap {
+  min-height: 180px;
+  max-height: 280px;
+  overflow-y: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  padding: 4px;
+}
+
+.folder-list-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 32px 12px;
+  font-size: 13.5px;
+  color: var(--text-muted);
+}
+
+.folder-list-status.is-error {
+  color: var(--danger);
+}
+
+.folder-list-status[hidden] {
+  display: none;
+}
+
+.folder-entry-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.folder-entry {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.folder-entry:hover,
+.folder-entry.is-selected {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.folder-entry-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.folder-entry-arrow {
+  color: var(--text-muted);
+}
+
+.folder-manual-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.folder-manual-input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.form-path-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-browse-folder {
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 100ms ease, transform 80ms ease;
+}
+
+.btn-browse-folder:hover {
+  background: var(--surface-hover);
+}
+
+@media (hover: none) {
+  .project-row-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}

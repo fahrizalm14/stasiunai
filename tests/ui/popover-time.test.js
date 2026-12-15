@@ -1,0 +1,120 @@
+import { expect, test } from 'bun:test';
+import { createPopover } from '../../src/ui/popover.js';
+import { createSidebarResize, clampSidebarWidth, DEFAULT_SIDEBAR_WIDTH } from '../../src/ui/sidebar-resize.js';
+import { formatCwdLabel, formatRelativeTime } from '../../src/ui/time.js';
+import { withDOM } from './dom-fixture.js';
+
+function dispatchKey(key, target = document) {
+  target.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key }));
+}
+
+test('formatRelativeTime formats Indonesian relative durations accurately', () => {
+  const now = 1_700_000_000_000;
+  expect(formatRelativeTime(0, now)).toBe('');
+  expect(formatRelativeTime(now - 10_000, now)).toBe('Baru saja');
+  expect(formatRelativeTime(now - 9 * 60_000, now)).toBe('9 mnt');
+  expect(formatRelativeTime(now - 3 * 3_600_000, now)).toBe('3 j');
+  expect(formatRelativeTime(now - 2 * 86_400_000, now)).toBe('2 h');
+  expect(formatRelativeTime(now - 4 * 30 * 86_400_000, now)).toBe('4 bln');
+  expect(formatRelativeTime(now - 2 * 365 * 86_400_000, now)).toBe('2 thn');
+});
+
+test('formatCwdLabel extracts the last path segment cleanly', () => {
+  expect(formatCwdLabel('')).toBe('~');
+  expect(formatCwdLabel('~')).toBe('~');
+  expect(formatCwdLabel('~/')).toBe('~');
+  expect(formatCwdLabel('/')).toBe('/');
+  expect(formatCwdLabel('~/Developer/stasiunai')).toBe('stasiunai');
+  expect(formatCwdLabel('/Users/demo/project/')).toBe('project');
+});
+
+test('popover opens, handles keyboard navigation, Esc restores focus, and selection calls handler', () => withDOM(root => {
+  const trigger = document.createElement('button');
+  trigger.className = 'pill-trigger';
+  root.append(trigger);
+  trigger.focus();
+
+  const popover = createPopover(root);
+  const picked = [];
+
+  const openSample = () => popover.openMenu({
+    anchor: trigger,
+    title: 'Pilihan',
+    items: [
+      { label: 'Pertama', role: 'menuitemradio', checked: true, onSelect: () => picked.push('first') },
+      { label: 'Nonaktif', role: 'menuitemradio', disabled: true, onSelect: () => picked.push('disabled') },
+      { label: 'Kedua', role: 'menuitemradio', checked: false, onSelect: () => picked.push('second') },
+    ],
+  });
+
+  openSample();
+  expect(popover.isOpen(trigger)).toBe(true);
+  expect(trigger.attrs.get('aria-expanded')).toBe('true');
+
+  const items = root.querySelectorAll('.popover-item');
+  expect(items).toHaveLength(3);
+  expect(items[0].attrs.get('role')).toBe('menuitemradio');
+  expect(items[0].attrs.get('aria-checked')).toBe('true');
+  expect(items[1].disabled).toBe(true);
+  expect(document.activeElement).toBe(items[0]);
+
+  // ArrowDown skips disabled item and moves to 'Kedua'
+  dispatchKey('ArrowDown');
+  expect(document.activeElement).toBe(items[2]);
+
+  // Escape closes and restores focus to trigger
+  dispatchKey('Escape');
+  expect(popover.isOpen()).toBe(false);
+  expect(trigger.attrs.get('aria-expanded')).toBe('false');
+  expect(document.activeElement).toBe(trigger);
+
+  // Clicking outside closes
+  openSample();
+  expect(popover.isOpen()).toBe(true);
+  document.dispatchEvent(new Event('pointerdown'));
+  expect(popover.isOpen()).toBe(false);
+
+  // Selecting an item closes popover and invokes onSelect
+  openSample();
+  root.querySelectorAll('.popover-item')[2].dispatchEvent(new Event('click'));
+  expect(picked).toEqual(['second']);
+  expect(popover.isOpen()).toBe(false);
+  expect(document.activeElement).toBe(trigger);
+}));
+
+test('sidebar resize clamps width, supports keyboard arrows, double-click reset, and collapse toggle', () => withDOM(root => {
+  expect(clampSidebarWidth(100, 1200)).toBe(220);
+  expect(clampSidebarWidth(600, 1200)).toBe(480);
+  expect(clampSidebarWidth(450, 800)).toBe(400);
+
+  const shell = document.createElement('div');
+  shell.className = 'app-shell';
+  const toggleBtn = document.createElement('button');
+  root.append(shell, toggleBtn);
+
+  const ctrl = createSidebarResize({ shell, toggleBtn });
+  expect(ctrl.getWidth()).toBe(DEFAULT_SIDEBAR_WIDTH);
+  expect(ctrl.resizer.attrs.get('role')).toBe('separator');
+  expect(ctrl.resizer.attrs.get('aria-orientation')).toBe('vertical');
+
+  dispatchKey('ArrowRight', ctrl.resizer);
+  expect(ctrl.getWidth()).toBe(DEFAULT_SIDEBAR_WIDTH + 16);
+
+  dispatchKey('ArrowLeft', ctrl.resizer);
+  expect(ctrl.getWidth()).toBe(DEFAULT_SIDEBAR_WIDTH);
+
+  ctrl.setWidth(340);
+  expect(ctrl.getWidth()).toBe(340);
+
+  ctrl.resizer.dispatchEvent(new Event('dblclick'));
+  expect(ctrl.getWidth()).toBe(DEFAULT_SIDEBAR_WIDTH);
+
+  ctrl.toggleCollapsed(true);
+  expect(ctrl.isCollapsed()).toBe(true);
+  expect(shell.className).toContain('is-sidebar-collapsed');
+  expect(toggleBtn.attrs.get('aria-expanded')).toBe('false');
+
+  ctrl.toggleCollapsed(false);
+  expect(ctrl.isCollapsed()).toBe(false);
+  expect(toggleBtn.attrs.get('aria-expanded')).toBe('true');
+}));

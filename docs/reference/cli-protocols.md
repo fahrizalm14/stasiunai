@@ -1,0 +1,53 @@
+# Protokol keluaran CLI (diuji 15-12-2026)
+
+`cli-samples/` memuat keluaran JSONL untuk dua giliran serta empat skenario per agen (`read`, `ls`, `edit`, `invalid-model`). File `.meta.json` menyimpan stderr, kode keluar, sinyal, dan penanda pemotongan. Daftar alat dan katalog panjang dalam JSONL dipadatkan menjadi `"[N items removed]"`.
+
+Adapter mengubah keluaran menjadi event StasiunAI. Status terminal `done.status` memakai `success`, `error`, atau `stopped`.
+
+## Claude Code 2.1.346
+
+```sh
+claude -p --output-format stream-json --verbose --include-partial-messages [--model haiku] [--effort low] [--resume <id>] [--permission-mode acceptEdits] -- "<prompt>"
+```
+
+- `system/init` membawa `session_id`, `cwd`, `tools`, dan `model`. ID yang sama dipakai kembali dengan `--resume <session_id>`.
+- `stream_event` membungkus event API di `event`. `message_start` memberi `message.id`. `content_block_start` dan `content_block_delta` membawa `index` asli blok. Teks mengalir lewat `event.delta.text` saat jenis delta adalah `text_delta`.
+- Dengan `--verbose`, setiap `assistant` dapat membawa satu blok lengkap dalam `message.content[0]`. Di `claude-ls.jsonl`, blok penalaran diikuti blok teks berindeks 1 di stream. Event `assistant` menaruh teks lengkap itu di elemen 0. Cocokkan blok teks berdasarkan ID pesan dan urutan blok teks agar salinan lengkap tidak dikirim ulang.
+- Untuk alat, `assistant.message.content[]` membawa `tool_use` dengan `id`, `name`, dan `input`. Sampel memakai `Read`, `Write`, dan `Edit` dengan `input.file_path`, serta `Bash` dengan `input.command`. Pasangkan dengan `user.message.content[]` yang membawa `tool_result`, `tool_use_id`, `content`, dan `is_error` bila gagal. Fragmen `input_json_delta` dan `thinking_delta` tidak menjadi teks jawaban.
+- `rate_limit_event.rate_limit_info` menyediakan `status`, `rateLimitType`, dan jendela `unifiedWindows`, misalnya `five_hour` dan `seven_day`. Nilai `utilization` adalah pecahan dan `resetsAt` adalah detik epoch.
+- `result` membawa `session_id`, `usage`, dan teks cadangan `result`. Model tidak valid menghasilkan `assistant.error: "model_not_found"`, pesan diagnostik, dan `result` dengan `subtype: "success"` sekaligus `is_error: true`, `terminal_reason: "api_error"`, dan `api_error_status: 404`. Kode keluar pada sampel itu adalah 1.
+
+## Codex 0.177.4
+
+```sh
+bun ~/.bun/install/global/node_modules/@openai/codex/bin/codex.js exec --json --skip-git-repo-check -C <cwd> -s workspace-write -c 'approval_policy="never"' -- "<prompt>"
+bun ~/.bun/install/global/node_modules/@openai/codex/bin/codex.js exec resume <thread_id> --json --skip-git-repo-check -c 'sandbox_mode="workspace-write"' -c 'approval_policy="never"' -- "<prompt>"
+```
+
+- `exec resume` menerima `-m` dan `-c model_reasoning_effort=<level>`. Gunakan direktori kerja proses dan `-c sandbox_mode=...` saat resume. Opsi `-C` dan `-s` tersedia di `exec` awal. Selalu pisahkan prompt dengan `--` agar kata seperti `resume` dan `review` masuk sebagai prompt. Untuk prompt yang persis `-`, kirim karakter itu juga lewat stdin karena Codex memperlakukan argumen tersebut sebagai penanda stdin.
+- `thread.started.thread_id` adalah ID sesi, termasuk saat resume. `turn.started` memulai giliran. `item.completed.item.type: "agent_message"` membawa `text` dan, pada sampel alat, `phase` seperti `commentary` atau `final_answer`.
+- `item.started` dan `item.completed` untuk `command_execution` memakai `item.id` yang sama. Baca `command`, `aggregated_output`, `exit_code`, dan `status`. Sampel baca, `ls`, dan edit semuanya memakai perintah shell. Sampel edit memakai `printf` dan `cmp` dan tidak menghasilkan `file_change`.
+- `turn.completed` membawa `usage` dengan `input_tokens`, `cached_input_tokens`, `output_tokens`, dan `reasoning_output_tokens`.
+- Model tidak valid mencatat peringatan metadata di `item.completed.item` dengan `type: "error"`. Kegagalan muncul di field `message` dari record bertipe `error`, lalu diulang di `turn.failed.error.message`. Kode keluar adalah 1.
+- Jalankan launcher JS melalui path eksplisit. Stderr pada sampel juga memuat diagnostik stdin dan peringatan MCP yang tidak selalu berarti giliran gagal.
+
+## Antigravity CLI (agy) 1.5.30, app 2.40.0
+
+```sh
+agy "-p=<prompt>" --output-format stream-json [--model=<id>] [--add-dir=<cwd>] [--mode accept-edits] [--conversation=<id>] [--remote-agent] [--print-timeout 0s]
+```
+
+- `init` membawa `conversation_id`, `init.model`, `init.cwd`, dan `init.tools`. Gunakan `--conversation=<id>` untuk meneruskan sesi.
+- Record dengan `event: "step_update"` membungkus objek `step_update` yang memuat `step_index`, `state`, dan `step_type`. Untuk `agent_response`, teks muncul di `text_delta`. Objek status akhir langkah dapat membawa `usage` dan `duration_seconds`.
+- Langkah `tool` memakai `tool_name` dan `tool_info.name`. Alat `read_file`, `write_file`, dan `edit_file` pada sampel membawa path di `tool_info.parameters.Path`. Alat `run_command` memakai `tool_info.parameters.CommandLine`. Status yang terlihat meliputi `ACTIVE`, `DONE`, dan `ERROR`. Detail muncul di `tool_info.output` atau `tool_info.error.message`.
+- `event: "result"` membungkus `result.status`, `conversation_id`, `response`, `num_turns`, dan `usage`. `response` dipakai bila delta teks tidak tersedia.
+- Sampel `ls` mencatat langkah `run_command` berstatus `ERROR` karena izin ditolak. CLI tetap mengembalikan `SUCCESS` dengan `response` kosong, `denied_actions`, dan kode keluar 0. Adapter menampilkan kegagalan izin saat seluruh giliran berakhir tanpa jawaban.
+- Model tidak valid langsung menghasilkan `result.status: "ERROR"` dengan teks di `result.error`, tanpa event `init`. Diagnostik juga muncul di stderr dan kode keluar adalah 1.
+- `agy models` menyediakan ID varian model yang dipakai apa adanya, termasuk sufiks `-max` atau `-xhigh`. Untuk ID dasar yang diberikan langsung tanpa katalog, CLI juga menyediakan `--effort`. Gunakan `agy usage` untuk data kuota.
+
+## sqlite3
+
+Pakai `/usr/bin/sqlite3` (3.43.2, FTS5 + JSON ada). **Jangan** `sqlite3` dari PATH (di Mac ini mengarah ke Android SDK).
+```
+printf ".parameter set :n 'nilai'\nselect :n as v;\n" | /usr/bin/sqlite3 -json db.sqlite
+```

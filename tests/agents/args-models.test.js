@@ -1,0 +1,153 @@
+import { expect, test } from 'bun:test';
+import * as agy from '../../src/core/agents/agy.js';
+import * as claude from '../../src/core/agents/claude.js';
+import * as codex from '../../src/core/agents/codex.js';
+import { mapEffort, parseAgyModels, parseCodexModels } from '../../src/core/agents/models.js';
+import { createFakePlatform } from '../../src/platform/fake.js';
+
+const prompt = '-Use cat notes.txt; $(pwd) literally';
+const base = { cwd: '/tmp/stasiun cwd', prompt, sessionId: 'previous-session' };
+
+test('Claude arguments preserve prompt as one value and configure resume, model and effort', () => {
+  expect(claude.buildArgs({ ...base, model: 'haiku', effort: 'max' })).toEqual([
+    '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
+    '--permission-mode', 'acceptEdits', '--resume', base.sessionId,
+    '--model', 'haiku', '--effort', 'max', '--', prompt,
+  ]);
+});
+
+test('Codex resume puts the ID first and uses its own sandbox option', () => {
+  expect(codex.buildArgs({ ...base, model: 'gpt-6.2-sol', effort: 'max' })).toEqual([
+    'exec', 'resume', base.sessionId, '--json', '--skip-git-repo-check', '-c', 'sandbox_mode="workspace-write"',
+    '-c', 'approval_policy="never"', '-m', 'gpt-6.2-sol', '-c', 'model_reasoning_effort=xhigh',
+    '--', prompt,
+  ]);
+});
+
+test('every prompt is separated from flags and subcommands', () => {
+  for (const text of ['hello', 'resume', 'review', '--help', '-', '- list item']) {
+    const opts = { cwd: base.cwd, prompt: text };
+    expect(codex.buildArgs(opts).slice(-2)).toEqual(['--', text]);
+    expect(claude.buildArgs(opts).slice(-2)).toEqual(['--', text]);
+    expect(agy.buildArgs(opts)[0]).toBe(`-p=${text}`);
+  }
+});
+
+test('Antigravity arguments map model variant and include remote project only in remote mode', () => {
+  const opts = { ...base, model: 'gemini-4-neon-low', effort: 'max', project: 'my-project' };
+  expect(agy.buildArgs({ ...opts, remote: true })).toEqual([
+    `-p=${prompt}`, '--output-format', 'stream-json', `--add-dir=${base.cwd}`, '--mode', 'accept-edits',
+    `--settings=${JSON.stringify({ permissions: { allow: agy.allowRules(['ls', 'cat', 'head', 'tail', 'wc', 'find', 'rg', 'grep', 'pwd', 'git status', 'git diff', 'git log', 'git show', 'bun test', 'node --check', 'npm test']) } })}`,
+    `--conversation=${base.sessionId}`, '--model=gemini-4-neon-xhigh', '--remote-agent', '--project=my-project',
+  ]);
+  expect(agy.buildArgs(opts)).not.toContain('--project=my-project');
+  const direct = agy.buildArgs({ ...opts, model: 'unsuffixed-model' });
+  expect(direct).toContain('--model=unsuffixed-model');
+  expect(direct).toContain('--effort=xhigh');
+  expect(agy.buildArgs({ ...opts, project: '--help', remote: true })).toContain('--project=--help');
+});
+
+test('permission presets for all adapters', () => {
+  const matrix = [
+    ['read-only', 'plan', 'read-only', `--settings=${JSON.stringify({ permissions: { allow: agy.allowRules(['ls', 'cat', 'head', 'tail', 'wc', 'find', 'rg', 'grep', 'pwd', 'git status', 'git diff', 'git log', 'git show']) } })}`],
+    ['workspace-write', 'acceptEdits', 'workspace-write', 'accept-edits'],
+    ['full', 'bypassPermissions', 'danger-full-access', '--dangerously-skip-permissions'],
+  ];
+  for (const [permission, claudeMode, codexMode, agyMode] of matrix) {
+    const opts = { ...base, permission };
+    expect(claude.buildArgs(opts)).toContain(claudeMode);
+    expect(codex.buildArgs({ ...opts, sessionId: undefined })).toContain(codexMode);
+    expect(codex.buildArgs(opts)).toContain(`sandbox_mode="${codexMode}"`);
+    expect(agy.buildArgs(opts)).toContain(agyMode);
+  }
+  for (const adapter of [claude, codex, agy]) {
+    expect(() => adapter.buildArgs({ ...base, permission: 'typo' })).toThrow();
+  }
+});
+
+test('all common reasoning values map to the supported CLI spellings', () => {
+  for (const agent of ['claude', 'codex', 'agy']) {
+    expect(['low', 'medium', 'high', 'max'].map(effort => mapEffort(agent, effort)))
+      .toEqual(['low', 'medium', 'high', agent === 'claude' ? 'max' : 'xhigh']);
+  }
+});
+
+test('model parsers expose only listed effort levels', () => {
+  expect(parseCodexModels(JSON.stringify({
+    models: [{ slug: 'gpt-6.2-sol', display_name: 'GPT-6.2 Sol',
+      supported_reasoning_levels: [{ effort: 'low' }, { effort: 'xhigh' }, { effort: 'minimal' }] }, null],
+  }))).toEqual([{ id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', efforts: ['low', 'max'] }]);
+  expect(parseAgyModels(`
+Available models:
+┌───────────────────────┬─────────────────────────┐
+│ ID                    │ Name                    │
+│ gemini-4-neon-high    │ Gemini 4 Neon (High)   │
+│ gemini-4-neon-low     │ Gemini 4 Neon (Low)    │
+│ gemini-4-neon-xhigh   │ Gemini 4 Neon (XHigh)  │
+└───────────────────────┴─────────────────────────┘
+gemini-4-flash - Gemini 4 Flash
+\x1b[32mclaude-opus-medium\x1b[0m  Claude Opus
+`)).toEqual([
+    { id: 'gemini-4-neon-low', label: 'Gemini 4 Neon', efforts: ['low', 'high', 'max'],
+      variants: { low: 'gemini-4-neon-low', high: 'gemini-4-neon-high', max: 'gemini-4-neon-xhigh' } },
+    { id: 'gemini-4-flash', label: 'Gemini 4 Flash', efforts: [] },
+    { id: 'claude-opus-medium', label: 'Claude Opus', efforts: ['medium'],
+      variants: { medium: 'claude-opus-medium' } },
+  ]);
+});
+
+test('Antigravity maps effort to the exact catalog IDs and keeps explicit -max', () => {
+  const [model] = parseAgyModels('example-model-low  Example (Low)\nexample-model-max  Example (Max)');
+  const opts = { ...base, model: 'example-model', modelVariants: model.variants, effort: 'max' };
+  expect(agy.buildArgs(opts)).toContain('--model=example-model-max');
+  expect(agy.buildArgs({ ...opts, modelVariants: undefined, model: 'example-model-max' }))
+    .toContain('--model=example-model-max');
+  expect(agy.buildArgs({ ...opts, modelVariants: { max: 'example-model-xhigh' }, model: 'example-model-max' }))
+    .toContain('--model=example-model-max');
+  expect(agy.buildArgs({ ...opts, model: model.id, effort: 'high' })).toContain('--model=example-model-low');
+});
+
+test('model catalogs requiring a platform reject missing platforms with EINVAL', async () => {
+  await expect(codex.listModels()).rejects.toMatchObject({ code: 'EINVAL' });
+  await expect(agy.listModels()).rejects.toMatchObject({ code: 'EINVAL' });
+});
+
+test('Antigravity quota fractions require an indicator and reject dates', async () => {
+  const platform = createFakePlatform();
+  platform.proc.run = async () => ({ code: 0, stdout: [
+    'Reset 12/15/2026', 'Date remaining 12 / 15 / 2026', 'Status 1/4',
+    'Usage 2/10 used', 'Gemini 3 / 4 remaining', 'Gemini 50% remaining',
+  ].join('\n') });
+  const events = await agy.listUsage(platform);
+  expect(events.map(event => event.utilization)).toEqual([0.2, 0.25, 0.5]);
+  expect(events.every(event => event.status === 'allowed')).toBe(true);
+});
+
+test('model list calls use platform and cache until explicitly refreshed', async () => {
+  const fake = createFakePlatform({ delay: 0 });
+  expect((await claude.listModels()).map(model => model.id)).toEqual(['fable', 'opus', 'sonnet', 'haiku']);
+  const original = await codex.listModels(fake);
+  expect(original[0].id).toBe('gpt-6.2-sol');
+  await fake.fs.writeText('~/.codex/models_cache.json', '{"models":[{"slug":"new"}]}');
+  expect(await codex.listModels(fake)).toEqual(original);
+  expect((await codex.listModels(fake, { refresh: true }))[0].id).toBe('new');
+  expect((await agy.listModels(fake))[0].efforts).toEqual(['low', 'high']);
+  const [usage] = await agy.listUsage(fake);
+  expect(usage).toMatchObject({ type: 'limit', agent: 'agy', resetsAt: null });
+  expect(usage.utilization).toBeCloseTo(0.2);
+});
+
+test('agy presets never use plan mode and grant commands via settings', () => {
+  const read = agy.buildArgs({ ...base, permission: 'read-only' });
+  expect(read).not.toContain('plan');
+  expect(read).not.toContain('accept-edits');
+  const readRules = JSON.parse(read.find((a) => a.startsWith('--settings=')).slice(11)).permissions.allow;
+  expect(readRules).toContain('command(ls *)');
+  expect(readRules).not.toContain('command(bun test)');
+  const edit = agy.buildArgs({ ...base, permission: 'workspace-write' });
+  const editRules = JSON.parse(edit.find((a) => a.startsWith('--settings=')).slice(11)).permissions.allow;
+  expect(edit).toContain('accept-edits');
+  expect(editRules).toContain('command(bun test *)');
+  const full = agy.buildArgs({ ...base, permission: 'full' });
+  expect(full.some((a) => a.startsWith('--settings='))).toBe(false);
+});

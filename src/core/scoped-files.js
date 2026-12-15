@@ -1,0 +1,86 @@
+// Host filesystem helpers for workspace previews and Trash.
+
+const PERL = '/usr/bin/perl';
+const REAL_PATH = `
+  my ($input, $file) = @ARGV;
+  my $path = realpath($input);
+  defined($path) or die "$!\\n";
+  (!$file || -f $path) or die "File biasa diperlukan.\\n";
+  print $path;
+`;
+
+// Open a regular file and check its size before producing any base64 output. The
+// read limit also applies if the file grows after stat. O_NONBLOCK avoids FIFO waits.
+const READ_BOUNDED = `
+  my ($path, $limit, $clip) = @ARGV;
+  sysopen(my $file, $path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) or die "$!\\n";
+  my @info = stat($file);
+  @info && S_ISREG($info[2]) or die "File biasa diperlukan.\\n";
+  if (!$clip && $info[7] > $limit) { print '1'; exit; }
+  my $count = read($file, my $data, $limit + 1);
+  defined($count) or die "$!\\n";
+  my $large = $info[7] > $limit || $count > $limit;
+  print $large ? '1' : '0';
+  print encode_base64(substr($data, 0, $limit), '') if $clip || !$large;
+`;
+
+/** Normalize an absolute POSIX path before passing it to the host. */
+export function normalizeAbsolutePath(path) {
+  if (typeof path !== 'string' || !path.startsWith('/') || /[\0\r\n]/.test(path)) return '';
+  const parts = [];
+  for (const part of path.split('/')) {
+    if (part === '..') parts.pop();
+    else if (part && part !== '.') parts.push(part);
+  }
+  return `/${parts.join('/')}`;
+}
+
+export function isInsidePath(root, path) {
+  return Boolean(root && path !== root && path.startsWith(root === '/' ? '/' : `${root}/`));
+}
+
+/** @param {import('../platform/contract.js').Platform} platform */
+export async function realPath(platform, path, { file = false } = {}) {
+  if (!path || normalizeAbsolutePath(path) !== path) throw new Error('Path absolut tidak valid.');
+  // The in-memory platform has no symlinks or host filesystem access.
+  if (platform.kind === 'fake') return path;
+  const result = await platform.proc.run(PERL, ['-MCwd=realpath', '-e', REAL_PATH, '--', path, file ? '1' : '0'], { timeout: 5000 });
+  if (result.code !== 0 || result.truncated || normalizeAbsolutePath(result.stdout) !== result.stdout || !result.stdout) {
+    throw new Error('Path tidak dapat diperiksa. Pastikan file atau folder masih tersedia.');
+  }
+  return result.stdout;
+}
+
+/** @param {import('../platform/contract.js').Platform} platform */
+export async function readBoundedFile(platform, path, limit, { clip = false } = {}) {
+  if (platform.kind === 'fake') {
+    const bytes = new TextEncoder().encode(await platform.fs.readText(path));
+    const truncated = bytes.length > limit;
+    if (truncated && !clip) return { base64: '', truncated };
+    let binary = '';
+    for (let offset = 0; offset < Math.min(bytes.length, limit); offset += 8192) {
+      binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + 8192, limit)));
+    }
+    return { base64: btoa(binary), truncated };
+  }
+  const result = await platform.proc.run(PERL, [
+    '-MFcntl=:DEFAULT,:mode', '-MMIME::Base64=encode_base64', '-e', READ_BOUNDED,
+    '--', path, String(limit), clip ? '1' : '0',
+  ], { timeout: 5000 });
+  if (result.code !== 0) throw new Error((result.stderr || '').trim() || 'Gagal membaca file.');
+  const raw = result.stdout || '';
+  const maxLength = 4 * Math.ceil(limit / 3);
+  if (result.truncated || raw.length > maxLength + 1) return { base64: '', truncated: true };
+  const flag = raw[0];
+  const base64 = raw.slice(1);
+  if (!['0', '1'].includes(flag) || base64.length % 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) {
+    throw new Error('Data file tidak valid.');
+  }
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+  if (base64.length / 4 * 3 - padding > limit) return { base64: '', truncated: true };
+  return { base64, truncated: flag === '1' };
+}
+
+export function decodeFileText(base64) {
+  return new TextDecoder().decode(Uint8Array.from(atob(base64), char => char.charCodeAt(0)));
+}

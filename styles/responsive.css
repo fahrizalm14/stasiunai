@@ -1,0 +1,77 @@
+/* Narrow screens (≤ 760px): chat takes the full width; the left sidebar and the
+   right panel become drawers over a backdrop instead of grid columns. Loaded last. */
+@media (max-width: 760px) {
+  .app-shell,
+  .app-shell.is-sidebar-collapsed,
+  .app-shell.is-panel-open,
+  .app-shell.is-sidebar-collapsed.is-panel-open,
+  .app-shell.is-panel-open.is-sidebar-rail:not(.is-sidebar-collapsed) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sidebar-resizer,
+  .panel-resizer {
+    display: none !important;
+  }
+
+  .app-shell .sidebar {
+    display: flex;
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(300px, 86vw);
+    z-index: 50;
+    box-shadow: 10px 0 32px rgba(0, 0, 0, 0.45);
+  }
+
+  .app-shell.is-sidebar-collapsed .sidebar {
+    display: none;
+  }
+
+  .app-shell .right-panel {
+    display: flex;
+    position: fixed;
+    inset: 0 0 0 auto;
+    width: min(440px, 100vw);
+    z-index: 51;
+    box-shadow: -10px 0 32px rgba(0, 0, 0, 0.45);
+  }
+
+  .app-shell:not(.is-panel-open) .right-panel {
+    display: none;
+  }
+
+  .app-shell:not(.is-sidebar-collapsed)::before,
+  .app-shell.is-panel-open::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: 45;
+    background: var(--modal-backdrop);
+  }
+
+  .topbar-panel-btn,
+  .right-panel-close,
+  .app-shell.is-sidebar-collapsed .topbar-sidebar-btn {
+    display: inline-flex;
+  }
+
+  /* No traffic-light inset on phones/narrow windows. */
+  html[data-platform="desktop"] .app-shell.is-sidebar-collapsed .chat-topbar {
+    padding-left: 14px;
+  }
+
+  .chat-topbar-session {
+    display: none;
+  }
+
+  .messages-scroll,
+  .composer-shell {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  /* Permission pill shows its lock icon only; the label stays in its title. */
+  .pill-permission .pill-label {
+    display: none;
+  }
+}

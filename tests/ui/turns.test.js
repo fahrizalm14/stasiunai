@@ -1,0 +1,202 @@
+import { expect, test } from 'bun:test';
+import { createStore } from '../../src/ui/state.js';
+import { createChatTurns } from '../../src/ui/turns.js';
+import { loadAgentModels } from '../../src/ui/agents.js';
+import { runDemoAgent } from '../../src/ui/demo.js';
+import { createFakePlatform } from '../../src/platform/fake.js';
+
+function setup(startTurn) {
+  const store = createStore();
+  store.state.platformMode = 'bridge';
+  store.state.modelsByAgent.claude = [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }];
+  const platform = { kind: 'bridge' };
+  const turns = createChatTurns({
+    store, startTurn, getPlatform: () => platform, scheduleFrame: queueMicrotask,
+  });
+  const conv = store.getActiveConversation();
+  conv.activeModel = 'sonnet';
+  function idle() {
+    if (!conv.running) return Promise.resolve();
+    return new Promise(resolve => {
+      const unsubscribe = store.subscribe(() => {
+        if (conv.running) return;
+        unsubscribe();
+        resolve();
+      });
+    });
+  }
+  return { turns, store, conv, idle };
+}
+
+test('a second send during pending startup cannot replace the running controller', async () => {
+  const startup = Promise.withResolvers();
+  const calls = [];
+  const { turns, conv, idle } = setup((_platform, _agent, options) => {
+    calls.push(options);
+    return startup.promise;
+  });
+  expect(turns.send('first')).toBe(true);
+  expect(conv.running).toBe(true);
+  expect(turns.send('duplicate')).toBe(false);
+  expect(calls).toHaveLength(1);
+  turns.stop();
+  expect(calls[0].signal.aborted).toBe(true);
+  startup.resolve([{ type: 'done', status: 'stopped' }]);
+  await idle();
+  expect(conv.messages.map(msg => msg.role)).toEqual(['user', 'assistant']);
+  expect(conv.messages.at(-1).status).toBe('stopped');
+});
+
+test('finishing one conversation leaves another conversation stoppable', async () => {
+  const starts = new Map();
+  const { turns, store, conv } = setup((_platform, _agent, { prompt, signal }) => {
+    const stream = Promise.withResolvers();
+    starts.set(prompt, { ...stream, signal });
+    return stream.promise;
+  });
+  turns.send('first');
+  const other = store.addConversation();
+  turns.send('other');
+  const firstIdle = new Promise(resolve => {
+    const unsubscribe = store.subscribe(() => {
+      if (conv.running) return;
+      unsubscribe();
+      resolve();
+    });
+  });
+  starts.get('first').resolve([{ type: 'done', status: 'success' }]);
+  await firstIdle;
+  expect(other.running).toBe(true);
+  turns.stop();
+  expect(starts.get('other').signal.aborted).toBe(true);
+  const otherIdle = new Promise(resolve => {
+    const unsubscribe = store.subscribe(() => {
+      if (other.running) return;
+      unsubscribe();
+      resolve();
+    });
+  });
+  starts.get('other').resolve([{ type: 'done', status: 'stopped' }]);
+  await otherIdle;
+});
+
+test('sends are locked while loading and until desktop access is granted', async () => {
+  let sent = 0;
+  const { turns, store, conv, idle } = setup(() => {
+    sent++;
+    return [{ type: 'session', sessionId: 'real' }, { type: 'done', status: 'success' }];
+  });
+  store.state.platformMode = 'loading';
+  expect(turns.send('draft')).toBe(false);
+  store.state.platformMode = 'desktop';
+  for (const accessState of ['unknown', 'prompt', 'denied', 'unavailable']) {
+    store.state.accessState = accessState;
+    expect(turns.send('draft')).toBe(false);
+  }
+  expect(sent).toBe(0);
+  expect(conv.sessions).toEqual({});
+  store.state.accessState = 'granted';
+  expect(turns.send('draft')).toBe(true);
+  await idle();
+  expect(conv.sessions).toEqual({ claude: 'real' });
+});
+
+test('switching A to B to A resumes the stored A session', async () => {
+  const calls = [];
+  const { conv, store, turns, idle } = setup((_platform, agent, { sessionId }) => {
+    calls.push([agent, sessionId]);
+    return [{ type: 'session', sessionId: sessionId ?? `${agent}-new` }, { type: 'done', status: 'success' }];
+  });
+  store.state.modelsByAgent.agy = [{ id: 'gemini-4-neon-medium', label: 'Gemini', efforts: ['medium'] }];
+  for (const [agent, model, prompt] of [
+    ['claude', 'sonnet', 'first'], ['agy', 'gemini-4-neon-medium', 'switch'], ['claude', 'sonnet', 'return'],
+  ]) {
+    Object.assign(conv, { activeAgent: agent, activeModel: model });
+    expect(turns.send(prompt)).toBe(true);
+    await idle();
+  }
+  expect(calls).toEqual([['claude', undefined], ['agy', undefined], ['claude', 'claude-new']]);
+  expect(conv.sessions).toEqual({ claude: 'claude-new', agy: 'agy-new' });
+  expect(conv.messages.filter(msg => msg.role === 'divider').map(msg => msg.toAgent)).toEqual(['agy', 'claude']);
+});
+
+test('retry reuses the failed turn context even after selections and session have changed', async () => {
+  const calls = [];
+  const { turns, conv, store, idle } = setup((_platform, agent, { signal, ...options }) => {
+    calls.push({ agent, ...options });
+    return [{ type: 'done', status: calls.length === 1 ? 'error' : 'success' }];
+  });
+  store.state.modelsByAgent.claude = [{ id: 'haiku', label: 'Haiku', efforts: ['low'] }];
+  Object.assign(conv, { activeModel: 'haiku', activePermission: 'read-only', activeEffort: 'low', cwd: '/original' });
+  conv.sessions.claude = 'original-session';
+  turns.send('try this');
+  await idle();
+  const failed = conv.messages.at(-1);
+  expect(failed.status).toBe('error');
+  expect(failed.error.message).toBeTruthy();
+  Object.assign(conv, { activeAgent: 'codex', activePermission: 'full', activeEffort: 'max', cwd: '/different' });
+  conv.sessions.claude = 'different-session';
+  expect(turns.retry(failed.id)).toBe(true);
+  await idle();
+  expect(calls[1]).toEqual(calls[0]);
+  expect(calls[1]).toMatchObject({
+    agent: 'claude', prompt: 'try this', cwd: '/original', permission: 'read-only',
+    effort: 'low', model: 'haiku', sessionId: 'original-session',
+  });
+  expect(conv.messages.filter(msg => msg.role === 'user')).toHaveLength(1);
+});
+
+test('a failed catalog leaves a message unsent if the composer has no model', async () => {
+  const host = {
+    fs: { home: async () => '/test' },
+    proc: { run: async () => ({ code: 1, stderr: 'unavailable' }) },
+  };
+  await expect(loadAgentModels(host, 'agy')).rejects.toThrow('unavailable');
+  const calls = [];
+  const { turns, store, conv } = setup((_platform, _agent, options) => {
+    calls.push(options);
+    return [{ type: 'done', status: 'success' }];
+  });
+  conv.activeAgent = 'agy';
+  conv.activeModel = 'demo-model';
+  store.state.modelErrors.agy = true;
+  expect(turns.send('continue')).toBe(false);
+  expect(calls).toEqual([]);
+  expect(conv.messages).toEqual([]);
+});
+
+test('defaults use the CLI model or the named catalog entry regardless of order', async () => {
+  const host = createFakePlatform({ files: {
+    '~/.codex/config.toml': `# model = "ignored"\nmodel = 'custom-codex' # account default\n[profiles.other]\nmodel = "profile"`,
+  } });
+  const codex = await loadAgentModels(host, 'codex');
+  expect(codex.defaultModel).toBe('custom-codex');
+  expect(codex.models.find(model => model.id === 'custom-codex')?.efforts).toContain('low');
+  const claude = await loadAgentModels(host, 'claude');
+  expect(claude.models[0].id).toBe('fable');
+  expect(claude.defaultModel).toBe('sonnet');
+
+  const models = [
+    'gemini-4-flash-medium  Flash (Medium)',
+    'gemini-4-neon-low  Neon (Low)',
+    'gemini-4-neon-medium  Neon (Medium)',
+  ];
+  host.proc.run = async () => ({ code: 0, stdout: models.join('\n') });
+  const agy = await loadAgentModels(host, 'agy');
+  expect(agy.defaultModel).toBe('gemini-4-neon-medium');
+  expect(agy.models.find(model => model.id === agy.defaultModel)?.variants.medium).toBe('gemini-4-neon-medium');
+  const missingMedium = createFakePlatform({ delay: 0 });
+  expect((await loadAgentModels(missingMedium, 'agy')).defaultModel).toBe('');
+  expect((await loadAgentModels(missingMedium, 'codex')).defaultModel).toBe('');
+});
+
+test('demo emits the same terminal statuses as CLI adapters', async () => {
+  const done = async (prompt, signal) => {
+    let last;
+    for await (const event of runDemoAgent('claude', { prompt, signal })) last = event;
+    return last;
+  };
+  expect(await done('hi')).toEqual({ type: 'done', status: 'success' });
+  expect(await done('/error')).toEqual({ type: 'done', status: 'error' });
+  expect(await done('hi', AbortSignal.abort())).toEqual({ type: 'done', status: 'stopped' });
+});

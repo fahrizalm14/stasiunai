@@ -1,0 +1,487 @@
+/* Right workspace panel: dense Antigravity-inspired styling, thin dividers, compact tabs, diff, plan, terminal, artifacts. */
+
+.app-shell.is-panel-open {
+  grid-template-columns: var(--sidebar-width) 1px minmax(0, 1fr) 1px var(--panel-width, 420px);
+}
+
+.app-shell.is-sidebar-collapsed.is-panel-open {
+  grid-template-columns: minmax(0, 1fr) 1px var(--panel-width, 420px);
+}
+
+/* Both sidebars stay fully open; only when the chat column would get too narrow does
+   the left sidebar fall back to a ~52px icon rail (is-sidebar-rail, set by sidebar-resize.js). */
+.app-shell.is-panel-open.is-sidebar-rail:not(.is-sidebar-collapsed) {
+  grid-template-columns: 52px 1px minmax(0, 1fr) 1px var(--panel-width, 420px);
+}
+
+.app-shell.is-resizing-panel {
+  user-select: none;
+  cursor: col-resize;
+}
+
+/* Iframes (artifact preview, terminal) would swallow pointer events mid-drag. */
+.app-shell.is-resizing-panel iframe,
+.app-shell.is-resizing-sidebar iframe,
+.app-shell.is-resizing-panel .xterm,
+.app-shell.is-resizing-sidebar .xterm {
+  pointer-events: none;
+}
+
+/* Icon rail mode (preserves saved --sidebar-width). */
+.app-shell.is-sidebar-rail .sidebar-resizer {
+  pointer-events: none;
+}
+
+.app-shell.is-sidebar-rail .sidebar {
+  align-items: center;
+  overflow: hidden;
+}
+
+.app-shell.is-sidebar-rail .sidebar-brand,
+html[data-platform="desktop"] .app-shell.is-sidebar-rail .sidebar-brand {
+  justify-content: center;
+  padding: 0;
+  width: 100%;
+}
+
+/* In the desktop window the traffic lights sit over the rail's top strip: keep it empty. */
+html[data-platform="desktop"] .app-shell.is-sidebar-rail .brand-identity,
+.app-shell.is-sidebar-rail .sidebar-brand-spacer,
+.app-shell.is-sidebar-rail .sidebar-toggle-btn,
+.app-shell.is-sidebar-rail .brand-name,
+.app-shell.is-sidebar-rail .mode-badge,
+.app-shell.is-sidebar-rail .sidebar-nav-lead > span,
+.app-shell.is-sidebar-rail .sidebar-kbd,
+.app-shell.is-sidebar-rail .sidebar-footer-btn > span,
+.app-shell.is-sidebar-rail .sidebar-section-label,
+.app-shell.is-sidebar-rail .conv-list,
+.app-shell.is-sidebar-rail .project-list,
+.app-shell.is-sidebar-rail .sidebar-scroll > .sidebar-group:not(:first-child) {
+  display: none;
+}
+
+.app-shell.is-sidebar-rail .sidebar-actions {
+  align-items: center;
+  padding: 0 6px 8px;
+  width: 100%;
+  gap: 4px;
+}
+
+.app-shell.is-sidebar-rail .sidebar-nav-btn {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  justify-content: center;
+}
+
+.app-shell.is-sidebar-rail .sidebar-scroll {
+  padding: 2px 6px;
+  align-items: center;
+  width: 100%;
+}
+
+.app-shell.is-sidebar-rail .sidebar-section-header {
+  justify-content: center;
+  padding: 0;
+}
+
+.app-shell.is-sidebar-rail .btn-section-action {
+  width: 34px;
+  height: 34px;
+}
+
+.app-shell.is-sidebar-rail .sidebar-footer {
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  padding: 8px 6px;
+  gap: 4px;
+}
+
+.app-shell.is-sidebar-rail .sidebar-footer-btn {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  justify-content: center;
+}
+
+/* Topbar right side */
+.chat-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  app-region: no-drag;
+  -webkit-app-region: no-drag;
+}
+
+.topbar-panel-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.topbar-panel-btn:hover,
+.topbar-panel-btn.is-active {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+/* Panel left-edge resizer */
+.panel-resizer {
+  position: relative;
+  width: 1px;
+  height: 100%;
+  background: var(--border-divider);
+  cursor: col-resize;
+  z-index: 15;
+  touch-action: none;
+}
+
+.panel-resizer[hidden],
+.right-panel[hidden] {
+  display: none;
+}
+
+.panel-resizer::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  right: -4px;
+}
+
+.panel-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -1px;
+  width: 3px;
+  background: transparent;
+  transition: background 120ms ease;
+}
+
+.panel-resizer:hover::after,
+.panel-resizer:focus-visible::after,
+.panel-resizer.is-dragging::after {
+  background: var(--accent);
+}
+
+.panel-resizer:focus-visible {
+  outline: none;
+}
+
+/* Right panel shell */
+.right-panel {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-sidebar);
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.right-panel-tabs {
+  height: var(--titlebar-height);
+  flex-shrink: 0;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--border-divider);
+  background: var(--bg-sidebar);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.right-panel-tabs::-webkit-scrollbar,
+.term-tablist::-webkit-scrollbar {
+  display: none;
+}
+
+.panel-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 100ms ease, border-color 100ms ease;
+}
+
+.panel-tab-btn:hover {
+  color: var(--text-primary);
+}
+
+.panel-tab-btn.is-active {
+  color: var(--text-primary);
+  border-bottom-color: var(--accent);
+}
+
+.panel-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--surface-pill);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel-tab-badge[hidden] {
+  display: none;
+}
+
+.right-panel-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-surface);
+}
+
+.panel-tab-pane,
+.panel-tab-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.panel-tab-pane[hidden],
+.panel-tab-view[hidden] {
+  display: none;
+}
+
+/* Shared dense panel controls */
+.panel-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-divider);
+  flex-shrink: 0;
+}
+
+.panel-toolbar-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.panel-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.panel-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.panel-icon-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.panel-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.panel-btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.panel-btn-ghost:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.panel-btn-ghost:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.panel-btn-ghost.is-danger {
+  color: var(--danger);
+  border-color: var(--danger-soft);
+}
+
+.panel-btn-ghost.is-danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+}
+
+.panel-btn-primary {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.panel-btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.panel-btn-primary:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.panel-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.panel-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--bg-surface);
+}
+
+.panel-empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.panel-empty.is-error {
+  color: var(--danger);
+}
+
+.panel-empty[hidden],
+.panel-status-msg[hidden] {
+  display: none;
+}
+
+.panel-status-msg {
+  margin: 0;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border-divider);
+}
+
+.panel-status-msg.is-error {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.panel-loading-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* Narrow panel: tabs collapse to icons (label stays in the button's title/aria-label). */
+@container (max-width: 400px) {
+  .panel-tab-label {
+    display: none;
+  }
+}
+
+.right-panel-head {
+  display: flex;
+  align-items: stretch;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.right-panel-head .right-panel-tabs {
+  flex: 1;
+  min-width: 0;
+}
+
+.right-panel-close {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  flex-shrink: 0;
+  border: 0;
+  border-bottom: 1px solid var(--border-divider);
+  background: var(--bg-sidebar);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.right-panel-close:hover {
+  color: var(--text-primary);
+}

@@ -1,0 +1,221 @@
+// Resizable and collapsible sidebar controller with pointer capture, keyboard support, and localStorage persistence.
+
+export const DEFAULT_SIDEBAR_WIDTH = 260;
+export const MIN_SIDEBAR_WIDTH = 220;
+export const MAX_SIDEBAR_WIDTH = 480;
+export const KEYBOARD_STEP = 16;
+
+const WIDTH_STORAGE_KEY = 'stasiunai:sidebar-width';
+const COLLAPSED_STORAGE_KEY = 'stasiunai:sidebar-collapsed';
+const MIN_CHAT_WIDTH = 480;
+
+function readStorage(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage errors in restricted frames.
+  }
+}
+
+/**
+ * Clamp sidebar width between 220px and min(480px, 50% of viewport).
+ * @param {number} width
+ * @param {number} [viewportWidth]
+ * @returns {number}
+ */
+export function clampSidebarWidth(width, viewportWidth = window.innerWidth || 1280) {
+  const halfViewport = Math.floor(viewportWidth * 0.5);
+  const max = Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, halfViewport));
+  return Math.max(MIN_SIDEBAR_WIDTH, Math.min(Math.round(width), max));
+}
+
+/**
+ * Attach sidebar width resizing and collapse state to the app shell.
+ * @param {{
+ *   shell: HTMLElement,
+ *   toggleBtn?: HTMLButtonElement,
+ * }} opts
+ */
+export function createSidebarResize({ shell, toggleBtn }) {
+  const resizer = document.createElement('div');
+  resizer.className = 'sidebar-resizer';
+  resizer.tabIndex = 0;
+  resizer.setAttribute('role', 'separator');
+  resizer.setAttribute('aria-orientation', 'vertical');
+  resizer.setAttribute('aria-label', 'Ubah lebar sidebar');
+  resizer.setAttribute('aria-valuemin', String(MIN_SIDEBAR_WIDTH));
+  resizer.setAttribute('aria-valuemax', String(MAX_SIDEBAR_WIDTH));
+
+  const savedWidth = Number(readStorage(WIDTH_STORAGE_KEY));
+  let width = Number.isFinite(savedWidth) && savedWidth >= MIN_SIDEBAR_WIDTH
+    ? clampSidebarWidth(savedWidth)
+    : DEFAULT_SIDEBAR_WIDTH;
+  const narrow = typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 760px)').matches;
+  let collapsed = narrow || readStorage(COLLAPSED_STORAGE_KEY) === '1';
+
+  function applyWidth(next, persist = false) {
+    width = clampSidebarWidth(next);
+    if (typeof shell.style.setProperty === 'function') {
+      shell.style.setProperty('--sidebar-width', `${width}px`);
+    } else {
+      shell.style['--sidebar-width'] = `${width}px`;
+    }
+    resizer.setAttribute('aria-valuenow', String(width));
+    if (persist) writeStorage(WIDTH_STORAGE_KEY, String(width));
+  }
+
+  function applyCollapsed(next, persist = false) {
+    collapsed = Boolean(next);
+    const base = shell.className.split(/\s+/).filter((c) => c && c !== 'is-sidebar-collapsed');
+    if (collapsed) base.push('is-sidebar-collapsed');
+    shell.className = base.join(' ');
+
+    if (toggleBtn) {
+      const label = collapsed ? 'Tampilkan sidebar' : 'Sembunyikan sidebar';
+      toggleBtn.setAttribute('aria-label', label);
+      toggleBtn.setAttribute('aria-expanded', String(!collapsed));
+      toggleBtn.title = `${label} (⌘B)`;
+    }
+    // Drawer toggles on narrow screens are temporary; only wide-layout choices are remembered.
+    if (persist && !(window.innerWidth <= 760)) writeStorage(COLLAPSED_STORAGE_KEY, collapsed ? '1' : '0');
+  }
+
+  let dragging = false;
+  let startX = 0;
+  let startWidth = width;
+  let pointerId = null;
+
+  function setDragClasses(active) {
+    const rClasses = resizer.className.split(/\s+/).filter((c) => c && c !== 'is-dragging');
+    if (active) rClasses.push('is-dragging');
+    resizer.className = rClasses.join(' ');
+
+    const sClasses = shell.className.split(/\s+/).filter((c) => c && c !== 'is-resizing-sidebar');
+    if (active) sClasses.push('is-resizing-sidebar');
+    shell.className = sClasses.join(' ');
+  }
+
+  function endDrag() {
+    if (!dragging) return;
+    flushMove();
+    dragging = false;
+    pendingX = null;
+    if (pointerId !== null && typeof resizer.releasePointerCapture === 'function') {
+      try {
+        resizer.releasePointerCapture(pointerId);
+      } catch {
+        // Ignore if capture was already released.
+      }
+    }
+    pointerId = null;
+    setDragClasses(false);
+    writeStorage(WIDTH_STORAGE_KEY, String(width));
+  }
+
+  resizer.addEventListener('pointerdown', (event) => {
+    if (event.button && event.button !== 0) return;
+    event.preventDefault();
+    dragging = true;
+    startX = event.clientX ?? 0;
+    startWidth = width;
+    pointerId = event.pointerId ?? null;
+    if (pointerId !== null && typeof resizer.setPointerCapture === 'function') {
+      try {
+        resizer.setPointerCapture(pointerId);
+      } catch {
+        // Ignore capture errors in synthetic tests.
+      }
+    }
+    setDragClasses(true);
+  });
+
+  // Coalesce moves into one layout per frame; a release missed over an iframe or
+  // outside the window (buttons === 0, lost capture, blur) still ends the drag.
+  let pendingX = null;
+  let frame = 0;
+  function flushMove() {
+    frame = 0;
+    if (!dragging || pendingX === null) return;
+    const delta = (pendingX) - startX;
+    applyWidth(startWidth + delta, false);
+  }
+
+  resizer.addEventListener('pointermove', (event) => {
+    if (!dragging) return;
+    if (event.buttons === 0) {
+      endDrag();
+      return;
+    }
+    pendingX = event.clientX ?? 0;
+    if (typeof requestAnimationFrame !== 'function') flushMove();
+    else if (!frame) frame = requestAnimationFrame(flushMove);
+  });
+
+  resizer.addEventListener('pointerup', endDrag);
+  resizer.addEventListener('pointercancel', endDrag);
+  resizer.addEventListener('lostpointercapture', endDrag);
+  window.addEventListener('pointerup', endDrag);
+  window.addEventListener('blur', endDrag);
+
+  resizer.addEventListener('dblclick', () => {
+    applyWidth(DEFAULT_SIDEBAR_WIDTH, true);
+  });
+
+  resizer.addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      applyWidth(width - KEYBOARD_STEP, true);
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      applyWidth(width + KEYBOARD_STEP, true);
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      applyWidth(MIN_SIDEBAR_WIDTH, true);
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      applyWidth(MAX_SIDEBAR_WIDTH, true);
+    }
+  });
+
+  // Both sidebars may stay open. Only when the chat column would drop below
+  // MIN_CHAT_WIDTH with the right panel open does the left sidebar become an icon rail.
+  function updateRail() {
+    const classes = shell.className.split(/\s+/).filter(Boolean);
+    const panelOpen = classes.includes('is-panel-open');
+    const panelWidth = parseFloat(shell.style?.getPropertyValue?.('--panel-width') || shell.style?.['--panel-width']) || 420;
+    const viewport = typeof window.innerWidth === 'number' ? window.innerWidth : Infinity;
+    const rail = viewport > 760 && panelOpen && !collapsed && viewport - width - panelWidth - 2 < MIN_CHAT_WIDTH;
+    if (rail === classes.includes('is-sidebar-rail')) return;
+    const next = classes.filter((c) => c !== 'is-sidebar-rail');
+    if (rail) next.push('is-sidebar-rail');
+    shell.className = next.join(' ');
+  }
+
+  window.addEventListener('resize', () => {
+    const clamped = clampSidebarWidth(width);
+    if (clamped !== width) applyWidth(clamped, false);
+    updateRail();
+  });
+  if (typeof MutationObserver === 'function') {
+    new MutationObserver(updateRail).observe(shell, { attributes: true, attributeFilter: ['class', 'style'] });
+  }
+
+  applyWidth(width, false);
+  applyCollapsed(collapsed, false);
+
+  return {
+    resizer,
+    getWidth: () => width,
+    setWidth: (next) => applyWidth(next, true),
+    isCollapsed: () => collapsed,
+    toggleCollapsed: (next) => applyCollapsed(next !== undefined ? next : !collapsed, true),
+  };
+}

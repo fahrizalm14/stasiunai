@@ -1,0 +1,273 @@
+import { expect, test } from 'bun:test';
+import {
+  MAX_ATTACHMENT_BYTES,
+  buildPromptWithAttachments,
+  readTextAttachment,
+  sanitizeAttachmentName,
+} from '../../src/ui/attachments.js';
+import { createFolderPicker, RECENT_FOLDERS_KEY } from '../../src/ui/folder-picker.js';
+import { createMessagesView } from '../../src/ui/messages.js';
+import { createProjectDialog } from '../../src/ui/projects.js';
+import { createSearchModal } from '../../src/ui/search-modal.js';
+import { createSidebar } from '../../src/ui/sidebar.js';
+import { COLLAPSED_PROJECTS_KEY } from '../../src/ui/sidebar-lists.js';
+import { setButtonBusy } from '../../src/ui/spinner.js';
+import { createConversation, createStore } from '../../src/ui/state.js';
+import { waitFor, withDOM } from './dom-fixture.js';
+
+function dispatchKey(key, target = document) {
+  return target.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key }));
+}
+
+function memoryStorage() {
+  const data = new Map();
+  return {
+    getItem: (k) => (data.has(k) ? data.get(k) : null),
+    setItem: (k, v) => { data.set(k, String(v)); },
+    removeItem: (k) => { data.delete(k); },
+  };
+}
+
+test('search modal opens, navigates results, Enter opens conversation, and Esc closes + restores focus', () => withDOM(async root => {
+  const store = createStore();
+  store.state.projects = [{ id: 'p1', name: 'Proyek Alpha', path: '/alpha' }];
+  const c1 = createConversation({ id: 'c1', title: 'Rencana rilis', projectId: 'p1', updatedAt: 2000 });
+  const c2 = createConversation({ id: 'c2', title: 'Bug login', projectId: null, updatedAt: 1000 });
+  store.state.conversations = [c1, c2];
+
+  const trigger = document.createElement('button');
+  root.append(trigger);
+  trigger.focus();
+
+  const opened = [];
+  const modal = createSearchModal(root, {
+    getState: () => store.state,
+    onSelectConversation: (id) => opened.push(id),
+  });
+
+  modal.open();
+  expect(modal.isOpen()).toBe(true);
+  const items = root.querySelectorAll('.search-modal-item');
+  expect(items).toHaveLength(2);
+  expect(items[0].textContent).toContain('Rencana rilis');
+  expect(items[0].textContent).toContain('Proyek Alpha');
+
+  // Escape closes and restores focus to trigger
+  const dialog = root.querySelector('.search-modal');
+  dispatchKey('Escape', dialog);
+  expect(modal.isOpen()).toBe(false);
+  expect(document.activeElement).toBe(trigger);
+
+  // Reopen, ArrowDown to second item, Enter opens it
+  modal.open();
+  dispatchKey('ArrowDown', dialog);
+  expect(root.querySelectorAll('.search-modal-item')[1].className).toContain('is-selected');
+  dispatchKey('Enter', dialog);
+  expect(modal.isOpen()).toBe(false);
+  expect(opened).toEqual(['c2']);
+}));
+
+test('folder picker lists only directories, hides dotfiles by default, navigates in/out, and selects folder', () => withDOM(async root => {
+  const fsTree = {
+    '/Users/demo': [
+      { name: '.hidden-dir', isDirectory: true, isFile: false, isSymbolicLink: false },
+      { name: 'notes.txt', isDirectory: false, isFile: true, isSymbolicLink: false },
+      { name: 'Developer', isDirectory: true, isFile: false, isSymbolicLink: false },
+      { name: 'Documents', isDirectory: true, isFile: false, isSymbolicLink: false },
+    ],
+    '/Users/demo/Developer': [
+      { name: 'stasiunai', isDirectory: true, isFile: false, isSymbolicLink: false },
+      { name: 'README.md', isDirectory: false, isFile: true, isSymbolicLink: false },
+    ],
+  };
+
+  const fakePlatform = {
+    kind: 'fake',
+    fs: {
+      home: async () => '/Users/demo',
+      list: async (path) => {
+        if (!fsTree[path]) throw new Error(`Tidak ditemukan: ${path}`);
+        return fsTree[path];
+      },
+    },
+  };
+
+  const picked = [];
+  const picker = createFolderPicker(root, { getPlatform: () => fakePlatform });
+  await picker.open({ initialPath: '/Users/demo', onSelect: (p) => { picked.push(p); } });
+
+  // Only non-hidden directories appear initially
+  let entries = root.querySelectorAll('.folder-entry');
+  expect(entries.map((e) => e.dataset.name)).toEqual(['Developer', 'Documents']);
+
+  // Toggle "Tampilkan tersembunyi" reveals .hidden-dir
+  const hiddenCheck = root.querySelector('.folder-hidden-check');
+  hiddenCheck.checked = true;
+  hiddenCheck.dispatchEvent(new Event('change'));
+  entries = root.querySelectorAll('.folder-entry');
+  expect(entries.map((e) => e.dataset.name)).toEqual(['.hidden-dir', 'Developer', 'Documents']);
+
+  // Click "Developer" navigates into /Users/demo/Developer
+  const devEntry = entries.find((e) => e.dataset.name === 'Developer');
+  devEntry.dispatchEvent(new Event('click'));
+  await waitFor(() => root.querySelectorAll('.folder-entry').map((e) => e.dataset.name).join(','), 'stasiunai');
+
+  // Click "Pilih folder ini" confirms /Users/demo/Developer and stores recent folder
+  const crumbs = root.querySelector('.folder-breadcrumbs');
+  expect(crumbs.children.map(crumb => crumb.textContent)).toEqual(['/', 'Users', '/', 'demo', '/', 'Developer']);
+  root.querySelector('.folder-picker-dialog').querySelector('.btn-primary').dispatchEvent(new Event('click'));
+  await waitFor(() => picker.isOpen(), false);
+  expect(picked).toEqual(['/Users/demo/Developer']);
+  expect(JSON.parse(localStorage.getItem(RECENT_FOLDERS_KEY))).toContain('/Users/demo/Developer');
+}, { localStorage: memoryStorage() }));
+
+test('attachment sanitization strips traversal/special chars, enforces 512 KB limit, and writes under ~/.stasiunai/uploads', async () => {
+  expect(sanitizeAttachmentName('../../etc/passwd')).toBe('passwd');
+  expect(sanitizeAttachmentName('my file (1)..txt')).toBe('my_file__1__txt');
+  expect(sanitizeAttachmentName('...')).toBe('lampiran.txt');
+
+  // Reject > 512 KB
+  const oversized = await readTextAttachment({
+    name: 'huge.txt',
+    size: MAX_ATTACHMENT_BYTES + 1,
+    type: 'text/plain',
+    text: async () => 'x',
+  });
+  expect(oversized.ok).toBe(false);
+  if (!oversized.ok) expect(oversized.error).toContain('512 KB');
+
+  // Reject binary file
+  const binary = await readTextAttachment({
+    name: 'image.png',
+    size: 120,
+    type: 'image/png',
+    text: async () => '\0PNG',
+  });
+  expect(binary.ok).toBe(false);
+
+  // Accept valid text file
+  const valid = await readTextAttachment({
+    name: '../notes final.md',
+    size: 12,
+    type: 'text/markdown',
+    text: async () => '# Halo dunia',
+  });
+  expect(valid.ok).toBe(true);
+  if (!valid.ok) return;
+  expect(valid.attachment.safeName).toBe('notes_final.md');
+
+  // Writes only inside ~/.stasiunai/uploads/<id>/<safeName>
+  const dirs = [];
+  const written = [];
+  const fakePlatform = {
+    kind: 'bridge',
+    fs: {
+      home: async () => '/Users/demo',
+      mkdirp: async (p) => { dirs.push(p); },
+      writeText: async (p, data) => { written.push([p, data]); },
+    },
+  };
+  const prompt = await buildPromptWithAttachments(fakePlatform, 'Tolong baca', [valid.attachment], false);
+  expect(dirs).toHaveLength(1);
+  expect(dirs[0]).toMatch(/^\/Users\/demo\/\.stasiunai\/uploads\/[A-Za-z0-9_-]+$/);
+  expect(written).toHaveLength(1);
+  expect(written[0][0]).toBe(`${dirs[0]}/notes_final.md`);
+  expect(written[0][1]).toBe('# Halo dunia');
+  expect(prompt).toContain(`Lampiran: ${dirs[0]}/notes_final.md`);
+});
+
+test('sidebar groups project conversations under projects without filter mode and persists collapse state', () => withDOM(root => {
+  const store = createStore();
+  store.state.projects = [{ id: 'p1', name: 'StasiunAI', path: '/work/stasiunai' }];
+  const projConv = createConversation({ id: 'cp1', title: 'Chat proyek', projectId: 'p1', updatedAt: 2000 });
+  const looseConv = createConversation({ id: 'cl1', title: 'Chat umum', projectId: null, updatedAt: 1000 });
+  store.state.conversations = [projConv, looseConv];
+  store.state.activeConversationId = looseConv.id;
+
+  const newChatsInProject = [];
+  const sidebar = createSidebar(root, {
+    onNewChat: () => {},
+    onNewChatInProject: (pid) => newChatsInProject.push(pid),
+    onOpenSearch: () => {},
+    onSelectConversation: () => {},
+    onRenameConversation: () => {},
+    onTogglePin: () => {},
+    onArchiveConversation: () => {},
+    onNewProject: () => {},
+    onEditProject: () => {},
+    onArchiveProject: () => {},
+    onOpenMenu: () => {},
+    onCycleTheme: () => {},
+    onOpenSettings: () => {},
+  });
+
+  sidebar.render(store.state);
+
+  // No "← Semua percakapan" button and no inline search input
+  expect(root.querySelector('.project-item-all')).toBeNull();
+  expect(root.querySelector('.search-input')).toBeNull();
+
+  // Project conversation is ONLY under project list, loose conversation is under Percakapan
+  const projectConvList = root.querySelector('.project-conv-list');
+  expect(projectConvList.textContent).toContain('Chat proyek');
+  expect(projectConvList.textContent).not.toContain('Chat umum');
+
+  const recentLists = root.querySelectorAll('.conv-list');
+  const recentList = recentLists.at(-1);
+  expect(recentList.textContent).toContain('Chat umum');
+  expect(recentList.textContent).not.toContain('Chat proyek');
+
+  // Clicking project row collapses it and saves state to localStorage
+  const projBtn = root.querySelector('.project-item');
+  projBtn.dispatchEvent(new Event('click'));
+  expect(projectConvList.hidden).toBe(true);
+  expect(JSON.parse(localStorage.getItem(COLLAPSED_PROJECTS_KEY))).toEqual(['p1']);
+
+  // Clicking hover "+" button creates chat in that project and expands it
+  root.querySelector('.project-new-chat-btn').dispatchEvent(new Event('click'));
+  expect(newChatsInProject).toEqual(['p1']);
+}, { localStorage: memoryStorage() }));
+
+test('spinner renders on async button actions and messages view shows 3-line skeleton while loading', () => withDOM(async root => {
+  const btn = document.createElement('button');
+  btn.textContent = 'Simpan';
+  root.append(btn);
+  setButtonBusy(btn, true, 'Menyimpan…');
+  expect(btn.disabled).toBe(true);
+  expect(btn.querySelector('.ui-spinner')).not.toBeNull();
+  expect(btn.textContent).toBe('Menyimpan…');
+  setButtonBusy(btn, false);
+  expect(btn.disabled).toBe(false);
+  expect(btn.querySelector('.ui-spinner')).toBeNull();
+  expect(btn.textContent).toBe('Simpan');
+
+  // Project dialog shows spinner while saving
+  const pending = Promise.withResolvers();
+  const dialogCtrl = createProjectDialog(root, {
+    getModelsByAgent: () => ({}),
+    onCreate: () => pending.promise,
+    onUpdate: async () => {},
+  });
+  dialogCtrl.open({ project: null, storageReady: true });
+  const dialog = root.querySelector('dialog');
+  dialog.querySelector('#proj-name')?.setAttribute?.('value', 'Demo');
+  const inputs = dialog.querySelectorAll('.form-input');
+  inputs[0].value = 'Demo';
+  inputs[1].value = '/tmp/demo';
+  dialog.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }));
+  const submitBtn = dialog.querySelector('.btn-primary');
+  expect(submitBtn.disabled).toBe(true);
+  expect(submitBtn.querySelector('.ui-spinner')).not.toBeNull();
+  pending.resolve();
+  await waitFor(() => dialog.open, false);
+
+  // Messages view renders 3-line skeleton while conversation is unloaded
+  const msgContainer = document.createElement('section');
+  root.append(msgContainer);
+  const view = createMessagesView(msgContainer, { onQuickPrompt: () => {}, onRetry: () => {} });
+  const unloaded = createConversation({ id: 'u1', loaded: false });
+  view.render(unloaded, false);
+  const skeleton = msgContainer.querySelector('.history-skeleton');
+  expect(skeleton).not.toBeNull();
+  expect(skeleton.querySelectorAll('.skeleton-line')).toHaveLength(3);
+}));

@@ -1,0 +1,224 @@
+import { describe, expect, test } from 'bun:test';
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { createNodePlatform } from '../../src/platform/node.js';
+import { inTemp } from '../temp.js';
+import {
+  commit,
+  diff,
+  discard,
+  MAX_UNTRACKED_BYTES,
+  NO_HEAD_DISCARD,
+  parseDiffLines,
+  parsePorcelainZ,
+  status,
+  validateRelPath,
+} from '../../src/core/git.js';
+
+function makeMockPlatform({ runImpl, files = {}, home = '/Users/tester' } = {}) {
+  const calls = [];
+  const trashed = [];
+  return {
+    calls,
+    trashed,
+    platform: {
+      kind: 'fake',
+      proc: {
+        async run(cmd, args, opts) {
+          calls.push({ cmd, args, opts });
+          if (runImpl) return runImpl(cmd, args, opts);
+          return { stdout: args.includes('ls-files') ? `${args.at(-1)}\0` : '', stderr: '', code: 0, signal: null, truncated: false };
+        },
+      },
+      fs: {
+        async home() { return home; },
+        async readText(path) {
+          if (!(path in files)) throw new Error(`ENOENT: ${path}`);
+          return files[path];
+        },
+        async trash(path) {
+          trashed.push(path);
+        },
+      },
+    },
+  };
+}
+
+describe('core/git parsePorcelainZ', () => {
+  test('parses modified, added, deleted, untracked, renamed, and spaced paths', () => {
+    const raw = [
+      ' M src/app.js',
+      'A  src/new file.js',
+      ' D old.txt',
+      '?? notes/my draft.md',
+      'R  src/renamed file.js',
+      'src/old name.js',
+      '',
+    ].join('\0');
+
+    const entries = parsePorcelainZ(raw);
+    expect(entries).toEqual([
+      { path: 'src/app.js', x: ' ', y: 'M', kind: 'modified' },
+      { path: 'src/new file.js', x: 'A', y: ' ', kind: 'added' },
+      { path: 'old.txt', x: ' ', y: 'D', kind: 'deleted' },
+      { path: 'notes/my draft.md', x: '?', y: '?', kind: 'untracked' },
+      { path: 'src/renamed file.js', x: 'R', y: ' ', kind: 'renamed', origPath: 'src/old name.js' },
+    ]);
+  });
+});
+
+describe('core/git validateRelPath', () => {
+  test('accepts safe relative paths including spaces', () => {
+    expect(validateRelPath('src/ui/right-panel.js')).toBe('src/ui/right-panel.js');
+    expect(validateRelPath('docs/catatan baru.md')).toBe('docs/catatan baru.md');
+  });
+
+  test('rejects traversal, absolute paths, leading dash, NUL, and line breaks', () => {
+    expect(() => validateRelPath('../x')).toThrow();
+    expect(() => validateRelPath('a/../b')).toThrow();
+    expect(() => validateRelPath('/etc/passwd')).toThrow();
+    expect(() => validateRelPath('-rf')).toThrow();
+    expect(() => validateRelPath('--force')).toThrow();
+    expect(() => validateRelPath('~/secret')).toThrow();
+    expect(() => validateRelPath('file\0name')).toThrow();
+    expect(() => validateRelPath('file\nname')).toThrow();
+    expect(() => validateRelPath('file\rname')).toThrow();
+    expect(() => validateRelPath('')).toThrow();
+  });
+});
+
+describe('core/git operations', () => {
+  test('status passes exact args and handles non-git repo', async () => {
+    const { platform, calls } = makeMockPlatform({
+      runImpl: () => ({ stdout: '', stderr: 'fatal: not a git repository', code: 128, signal: null, truncated: false }),
+    });
+    const res = await status(platform, '/tmp/proj');
+    expect(res).toEqual({ repo: false, files: [], hasHead: false });
+    expect(calls).toEqual([{
+      cmd: '/usr/bin/git',
+      args: ['--literal-pathspecs', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null',
+        '--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.'],
+      opts: { cwd: '/tmp/proj' },
+    }]);
+  });
+
+  test('diff handles tracked files via git diff HEAD -- <path> and untracked via fs.readText', async () => {
+    const { platform, calls } = makeMockPlatform({
+      files: { '/tmp/proj/baru.txt': 'baris 1\nbaris 2\n' },
+      runImpl: () => ({
+        stdout: '@@ -1,1 +1,2 @@\n-lama\n+baru\n+tambah\n',
+        stderr: '',
+        code: 0,
+        signal: null,
+        truncated: false,
+      }),
+    });
+
+    const tracked = await diff(platform, '/tmp/proj', 'src/a.js');
+    expect(calls[1].args.slice(5)).toEqual(['diff', '--no-ext-diff', '--no-textconv', 'HEAD', '--', 'src/a.js']);
+    expect(tracked.lines.filter((l) => l.type === 'add').length).toBe(2);
+    expect(tracked.lines.filter((l) => l.type === 'del').length).toBe(1);
+
+    const untracked = await diff(platform, '/tmp/proj', 'baru.txt', { untracked: true });
+    expect(untracked.untracked).toBe(true);
+    expect(untracked.lines).toEqual([
+      { type: 'add', oldLine: null, newLine: 1, text: 'baris 1' },
+      { type: 'add', oldLine: null, newLine: 2, text: 'baris 2' },
+    ]);
+  });
+
+  test('discard restores tracked files and moves untracked files to Trash', async () => {
+    const { platform, calls, trashed } = makeMockPlatform();
+
+    await discard(platform, '/tmp/proj', 'src/a.js', { untracked: false });
+    expect(calls[1].args.slice(5)).toEqual(['restore', '--source=HEAD', '--staged', '--worktree', '--', 'src/a.js']);
+    expect(calls[1].opts.cwd).toBe('/tmp/proj');
+
+    await discard(platform, '/tmp/proj', 'baru.txt', { untracked: true });
+    expect(trashed).toEqual(['/tmp/proj/baru.txt']);
+  });
+
+  test('commit runs git add and git commit locally and never calls push', async () => {
+    const { platform, calls } = makeMockPlatform();
+
+    const message = '--amend\nPerbarui panel';
+    await commit(platform, '/tmp/proj', message, ['src/a.js', ':(glob)*']);
+    expect(calls.length).toBe(2);
+    expect(calls[0].args.slice(5)).toEqual(['add', '--', 'src/a.js', ':(glob)*']);
+    expect(calls[1].args.slice(5)).toEqual(['commit', '--no-gpg-sign', '-m', message, '--', 'src/a.js', ':(glob)*']);
+    for (const call of calls) {
+      expect(call.cmd).toBe('/usr/bin/git');
+      expect(call.args[0]).toBe('--literal-pathspecs');
+      expect(call.args).not.toContain('push');
+      expect(call.args).not.toContain('remote');
+      expect(call.args).not.toContain('fetch');
+      expect(call.args).not.toContain('config');
+    }
+  });
+
+  test('parseDiffLines tracks line numbers accurately', () => {
+    const lines = parseDiffLines('@@ -10,2 +20,2 @@\n konteks\n-hapus\n+tambah\n');
+    expect(lines).toEqual([
+      { type: 'hunk', oldLine: null, newLine: null, text: '@@ -10,2 +20,2 @@' },
+      { type: 'context', oldLine: 10, newLine: 20, text: 'konteks' },
+      { type: 'del', oldLine: 11, newLine: null, text: 'hapus' },
+      { type: 'add', oldLine: null, newLine: 21, text: 'tambah' },
+    ]);
+  });
+});
+
+
+test('uses working tree content in an unborn Git repository, protects staged files, and clips large additions', () => inTemp(async root => {
+  const platform = createNodePlatform();
+  const trashed = [];
+  platform.fs.trash = async path => { trashed.push(path); };
+  expect((await platform.proc.run('/usr/bin/git', ['init', '-q'], { cwd: root })).code).toBe(0);
+  await mkdir(`${root}/src`);
+  await writeFile(`${root}/sibling.txt`, 'outside selected subfolder');
+  const cwd = `${root}/src`;
+  await writeFile(`${cwd}/first.txt`, 'staged');
+  expect((await platform.proc.run('/usr/bin/git', ['add', '--', 'first.txt'], { cwd })).code).toBe(0);
+  await writeFile(`${cwd}/first.txt`, '++extra\n--literal\n');
+
+  const state = await status(platform, cwd);
+  expect(state.repo).toBe(true);
+  expect(state.hasHead).toBe(false);
+  expect(state.files.map(file => [file.path, file.x])).toEqual([['first.txt', 'A']]);
+  const result = await diff(platform, cwd, 'first.txt');
+  expect(result.lines.map(line => [line.type, line.text])).toEqual([['add', '++extra'], ['add', '--literal']]);
+  await expect(discard(platform, cwd, 'first.txt')).rejects.toThrow(NO_HEAD_DISCARD);
+  await expect(discard(platform, cwd, 'first.txt', { untracked: true })).rejects.toThrow('sudah berubah status');
+  expect(trashed).toEqual([]);
+
+  await writeFile(`${cwd}/large.txt`, 'a'.repeat(MAX_UNTRACKED_BYTES + 10));
+  const large = await diff(platform, cwd, 'large.txt', { untracked: true });
+  expect(large.truncated).toBe(true);
+  expect(large.lines[0].text.length).toBe(MAX_UNTRACKED_BYTES);
+  await discard(platform, cwd, 'large.txt', { untracked: true });
+  expect(trashed).toEqual([`${cwd}/large.txt`]);
+}));
+
+test('rejects external file symlinks and symlinked parents with a matching path prefix', () => inTemp(async root => {
+  const platform = createNodePlatform();
+  const trashed = [];
+  platform.fs.trash = async path => { trashed.push(path); };
+  const cwd = `${root}/repo`;
+  const sibling = `${root}/repo-copy`;
+  await mkdir(cwd);
+  await mkdir(sibling);
+  await writeFile(`${sibling}/note.txt`, 'external');
+  await symlink(`${sibling}/note.txt`, `${cwd}/note.txt`);
+  await symlink(sibling, `${cwd}/linked`);
+  for (const path of ['note.txt', 'linked/note.txt']) {
+    await expect(discard(platform, cwd, path, { untracked: true })).rejects.toThrow('tidak aman');
+    await expect(diff(platform, cwd, path, { untracked: true })).rejects.toThrow('tidak aman');
+  }
+  expect(trashed).toEqual([]);
+  expect(await readFile(`${sibling}/note.txt`, 'utf8')).toBe('external');
+}));
+
+test('surfaces fatal Git errors other than non-repositories', async () => {
+  const { platform } = makeMockPlatform({
+    runImpl: () => ({ stdout: '', stderr: 'fatal: detected dubious ownership', code: 128 }),
+  });
+  await expect(status(platform, '/tmp/proj')).rejects.toThrow('dubious ownership');
+});

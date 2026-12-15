@@ -1,0 +1,4 @@
+{"type":"thread.started","thread_id":"01a275a9-a4cf-7aa1-a84a-ba992e655eee"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Anda meminta saya membalas tepat: pong.","phase":"final_answer"}}
+{"type":"turn.completed","usage":{"input_tokens":34699,"cached_input_tokens":28672,"cache_write_input_tokens":0,"output_tokens":18,"reasoning_output_tokens":0}}

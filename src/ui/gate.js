@@ -1,0 +1,408 @@
+// Install/Open desktop app gate, desktop permission banner, and Settings dialog.
+
+import { createBrandMarkSvg } from './icon.js';
+import { AGENTS, EFFORTS, PERMISSIONS } from './agents.js';
+import { manageDialog } from './dialog-lifecycle.js';
+import { setButtonBusy } from './spinner.js';
+
+/**
+ * Render the standalone Install / Open App gate screen (per docs/reference/desktop-api.md).
+ * @param {HTMLElement} root
+ * @param {{
+ *   installState: 'available'|'installed'|'unavailable',
+ *   onInstall: () => Promise<void>,
+ *   onOpen: () => Promise<void>,
+ * }} opts
+ */
+export function renderInstallGate(root, opts) {
+  const screen = document.createElement('main');
+  screen.className = 'gate-screen';
+
+  const card = document.createElement('section');
+  card.className = 'gate-card';
+
+  const logoWrap = document.createElement('div');
+  logoWrap.className = 'gate-logo';
+  logoWrap.appendChild(createBrandMarkSvg(48));
+
+  const heading = document.createElement('h1');
+  heading.className = 'gate-title';
+  heading.textContent = 'StasiunAI';
+
+  const desc = document.createElement('p');
+  desc.className = 'gate-desc';
+
+  card.append(logoWrap, heading, desc);
+
+  const statusNote = document.createElement('p');
+  statusNote.className = 'gate-status';
+  statusNote.hidden = true;
+
+  if (opts.installState === 'available') {
+    desc.textContent = 'Pasang StasiunAI sebagai aplikasi desktop untuk menjalankan agen CLI lokal di Mac Anda.';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn-primary';
+    btn.textContent = 'Pasang sebagai app';
+    btn.addEventListener('click', async () => {
+      setButtonBusy(btn, true, 'Memasang…');
+      statusNote.hidden = true;
+      try {
+        await opts.onInstall();
+      } catch (err) {
+        statusNote.textContent = err instanceof Error ? err.message : 'Gagal memulai pemasangan.';
+        statusNote.hidden = false;
+        setButtonBusy(btn, false);
+      }
+    });
+    card.append(btn, statusNote);
+  } else if (opts.installState === 'installed') {
+    desc.textContent = 'StasiunAI sudah terpasang di Mac Anda. Buka aplikasinya untuk mulai bercakap.';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn-primary';
+    btn.textContent = 'Buka app';
+    btn.addEventListener('click', async () => {
+      setButtonBusy(btn, true, 'Membuka…');
+      statusNote.hidden = true;
+      try {
+        await opts.onOpen();
+      } catch (err) {
+        statusNote.textContent = err instanceof Error ? err.message : 'Gagal membuka aplikasi.';
+        statusNote.hidden = false;
+      } finally {
+        setButtonBusy(btn, false);
+      }
+    });
+    // Claude desktop may still report "installed" after the app was deleted in Finder.
+    const reinstallBtn = document.createElement('button');
+    reinstallBtn.type = 'button';
+    reinstallBtn.className = 'btn-secondary';
+    reinstallBtn.textContent = 'Pasang ulang';
+    reinstallBtn.title = 'Pakai ini bila app sudah dihapus tetapi masih dianggap terpasang';
+    reinstallBtn.addEventListener('click', async () => {
+      setButtonBusy(reinstallBtn, true, 'Memasang…');
+      statusNote.hidden = true;
+      try {
+        await opts.onInstall();
+      } catch (err) {
+        statusNote.textContent = err instanceof Error ? err.message : 'Gagal memasang ulang.';
+        statusNote.hidden = false;
+      } finally {
+        setButtonBusy(reinstallBtn, false);
+      }
+    });
+    const actions = document.createElement('div');
+    actions.className = 'gate-actions';
+    actions.append(btn, reinstallBtn);
+    card.append(actions, statusNote);
+  } else {
+    desc.textContent = 'App ini hanya berjalan sebagai app desktop, pasang dari Claude desktop app.';
+  }
+
+  screen.appendChild(card);
+  root.replaceChildren(screen);
+}
+
+/**
+ * Create the in-app permission banner (only shown in desktop mode when accessState !== 'granted').
+ * Permission requests happen strictly from the user's button click.
+ * @param {HTMLElement} container
+ * @param {{ onRequestAccess: () => Promise<void> }} handlers
+ */
+export function createPermissionBanner(container, handlers) {
+  container.className = 'permission-banner';
+  container.hidden = true;
+
+  const text = document.createElement('span');
+  text.className = 'permission-text';
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn-permission';
+  btn.addEventListener('click', async () => {
+    setButtonBusy(btn, true, 'Meminta izin…');
+    try {
+      await handlers.onRequestAccess();
+    } catch {
+      text.textContent = 'Gagal membuka izin akses penuh. Coba lagi dari tombol izin.';
+    } finally {
+      setButtonBusy(btn, false);
+    }
+  });
+
+  container.append(text, btn);
+
+  /**
+   * @param {'loading'|'desktop'|'bridge'|'fake'|'demo'|'install'|'unavailable'} platformMode
+   * @param {'unknown'|'granted'|'prompt'|'denied'|'unavailable'} accessState
+   */
+  function render(platformMode, accessState) {
+    if (platformMode !== 'desktop' || accessState === 'granted' || accessState === 'unknown') {
+      container.hidden = true;
+      return;
+    }
+
+    container.hidden = false;
+    if (accessState === 'denied') {
+      text.textContent = 'Izin akses penuh ditolak. Buka pengelolaan izin agar StasiunAI dapat menjalankan agen.';
+      btn.textContent = 'Kelola izin';
+      btn.hidden = false;
+    } else if (accessState === 'unavailable') {
+      text.textContent = 'Izin akses penuh tidak tersedia di jendela ini.';
+      btn.hidden = true;
+    } else {
+      text.textContent = 'StasiunAI memerlukan izin untuk menjalankan agen CLI dan membaca folder kerja.';
+      btn.textContent = 'Izinkan StasiunAI menjalankan agen';
+      btn.hidden = false;
+    }
+  }
+
+  return { render };
+}
+
+/**
+ * Create an accessible in-page Settings dialog for global defaults (never uses alert/confirm).
+ * @param {HTMLElement} mountPoint
+ * @param {{
+ *   getModelsByAgent?: () => Record<string, import('./agents.js').ModelInfo[]>,
+ *   onSaveDefaults?: (defaults: import('./state.js').GlobalDefaults) => Promise<void>,
+ *   getTheme?: () => string,
+ *   onSetTheme?: (theme: string) => void,
+ * }} [handlers]
+ */
+export function createSettingsDialog(mountPoint, handlers = {}) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'stasiun-dialog stasiun-form-dialog';
+
+  const header = document.createElement('div');
+  header.className = 'dialog-header';
+
+  const title = document.createElement('h2');
+  title.className = 'dialog-title';
+  title.textContent = 'Pengaturan';
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'dialog-close';
+  closeBtn.setAttribute('aria-label', 'Tutup');
+  closeBtn.textContent = '✕';
+  closeBtn.addEventListener('click', () => close());
+
+  header.append(title, closeBtn);
+
+  // Appearance applies immediately and works without persistent storage.
+  const themeField = document.createElement('div');
+  themeField.className = 'form-field theme-field';
+  const themeLabel = document.createElement('span');
+  themeLabel.className = 'form-label';
+  themeLabel.id = 'stasiun-theme-label';
+  themeLabel.textContent = 'Tema';
+  const themeGroup = document.createElement('div');
+  themeGroup.className = 'theme-segment';
+  themeGroup.setAttribute('role', 'group');
+  themeGroup.setAttribute('aria-labelledby', themeLabel.id);
+  /** @type {HTMLButtonElement[]} */
+  const themeButtons = [['', 'Sistem'], ['light', 'Terang'], ['dark', 'Gelap']].map(([value, text]) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'theme-segment-btn';
+    btn.dataset.theme = value;
+    btn.textContent = text;
+    btn.addEventListener('click', () => {
+      handlers.onSetTheme?.(value);
+      syncTheme();
+    });
+    return btn;
+  });
+  themeGroup.append(...themeButtons);
+  themeField.append(themeLabel, themeGroup);
+  function syncTheme() {
+    const current = handlers.getTheme?.() ?? '';
+    for (const btn of themeButtons) btn.setAttribute('aria-pressed', String(btn.dataset.theme === current));
+  }
+
+  // Fallback view when persistent storage is unavailable (fake/demo or store failed).
+  const unavailableBox = document.createElement('div');
+  const unavailableText = document.createElement('p');
+  unavailableText.className = 'dialog-body';
+  unavailableText.textContent = 'Pengaturan default global membutuhkan app terpasang atau mode bridge. Untuk saat ini Anda dapat memilih agen, model, reasoning, preset izin, dan folder kerja langsung dari kotak pesan.';
+  const unavailableFooter = document.createElement('div');
+  unavailableFooter.className = 'dialog-footer';
+  const okBtn = document.createElement('button');
+  okBtn.type = 'button';
+  okBtn.className = 'btn-primary';
+  okBtn.textContent = 'Tutup';
+  okBtn.addEventListener('click', () => close());
+  unavailableFooter.appendChild(okBtn);
+  unavailableBox.append(unavailableText, unavailableFooter);
+
+  // Global defaults form (when store is ready).
+  const form = document.createElement('form');
+  form.className = 'dialog-form';
+  form.noValidate = true;
+
+  /** @param {string} id @param {string} labelText @param {HTMLElement} control */
+  function makeField(id, labelText, control) {
+    const field = document.createElement('div');
+    field.className = 'form-field';
+    const label = document.createElement('label');
+    label.className = 'form-label';
+    label.htmlFor = id;
+    label.textContent = labelText;
+    control.id = id;
+    field.append(label, control);
+    return field;
+  }
+
+  const agentSelect = document.createElement('select');
+  agentSelect.className = 'form-select';
+  for (const agent of AGENTS) {
+    const opt = document.createElement('option');
+    opt.value = agent.id;
+    opt.textContent = agent.label;
+    agentSelect.appendChild(opt);
+  }
+
+  const modelListId = 'stasiun-settings-model-list';
+  const modelDatalist = document.createElement('datalist');
+  modelDatalist.id = modelListId;
+
+  const modelInput = document.createElement('input');
+  modelInput.type = 'text';
+  modelInput.className = 'form-input';
+  modelInput.placeholder = 'Opsional (kosongkan untuk bawaan CLI)';
+  modelInput.setAttribute('list', modelListId);
+
+  const effortSelect = document.createElement('select');
+  effortSelect.className = 'form-select';
+  for (const effort of EFFORTS) {
+    const opt = document.createElement('option');
+    opt.value = effort.id;
+    opt.textContent = effort.label;
+    effortSelect.appendChild(opt);
+  }
+
+  const permSelect = document.createElement('select');
+  permSelect.className = 'form-select';
+  for (const perm of PERMISSIONS) {
+    const opt = document.createElement('option');
+    opt.value = perm.id;
+    opt.textContent = perm.label;
+    permSelect.appendChild(opt);
+  }
+
+  const cwdInput = document.createElement('input');
+  cwdInput.type = 'text';
+  cwdInput.className = 'form-input form-input-mono';
+  cwdInput.placeholder = '~';
+  cwdInput.spellcheck = false;
+
+  const errorEl = document.createElement('p');
+  errorEl.className = 'form-error';
+  errorEl.setAttribute('role', 'alert');
+  errorEl.hidden = true;
+
+  const formFooter = document.createElement('div');
+  formFooter.className = 'dialog-footer';
+
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.className = 'btn-secondary';
+  cancelBtn.textContent = 'Batal';
+  cancelBtn.addEventListener('click', () => close());
+
+  const saveBtn = document.createElement('button');
+  saveBtn.type = 'submit';
+  saveBtn.className = 'btn-primary';
+  saveBtn.textContent = 'Simpan';
+
+  formFooter.append(cancelBtn, saveBtn);
+
+  form.append(
+    makeField('set-agent', 'Agen default', agentSelect),
+    makeField('set-model', 'Model default (opsional)', modelInput),
+    modelDatalist,
+    makeField('set-effort', 'Reasoning default', effortSelect),
+    makeField('set-perm', 'Preset izin default', permSelect),
+    makeField('set-cwd', 'Folder kerja default', cwdInput),
+    errorEl,
+    formFooter,
+  );
+
+  function syncModelsDatalist() {
+    const byAgent = handlers.getModelsByAgent?.() || {};
+    const list = byAgent[agentSelect.value] || [];
+    const frag = document.createDocumentFragment();
+    for (const model of list) {
+      const opt = document.createElement('option');
+      opt.value = model.id;
+      opt.label = model.label || model.id;
+      frag.appendChild(opt);
+    }
+    modelDatalist.replaceChildren(frag);
+  }
+
+  agentSelect.addEventListener('change', syncModelsDatalist);
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (saveBtn.disabled) return;
+    if (!handlers.onSaveDefaults) {
+      close();
+      return;
+    }
+    errorEl.hidden = true;
+    setButtonBusy(saveBtn, true, 'Menyimpan…');
+    /** @type {import('./state.js').GlobalDefaults} */
+    const next = {
+      agent: /** @type {any} */ (agentSelect.value || 'claude'),
+      effort: /** @type {any} */ (effortSelect.value || 'medium'),
+      permission: /** @type {any} */ (permSelect.value || 'edit'),
+      cwd: cwdInput.value.trim() || '~',
+    };
+    const modelVal = modelInput.value.trim();
+    if (modelVal) next.model = modelVal;
+
+    try {
+      await handlers.onSaveDefaults(next);
+      setButtonBusy(saveBtn, false);
+      close();
+    } catch (error) {
+      errorEl.textContent = error instanceof Error ? error.message : 'Gagal menyimpan pengaturan.';
+      errorEl.hidden = false;
+    } finally {
+      setButtonBusy(saveBtn, false);
+    }
+  });
+
+  const lifecycle = manageDialog(dialog, title, saveBtn, 'stasiun-gate-title');
+  const { close } = lifecycle;
+  dialog.append(header, themeField, unavailableBox, form);
+
+  mountPoint.appendChild(dialog);
+
+  return {
+    /** @param {{ storageReady?: boolean, defaults?: import('./state.js').GlobalDefaults | null }} [opts] */
+    open({ storageReady = false, defaults = null } = {}) {
+      if (dialog.open) return;
+      syncTheme();
+      unavailableBox.hidden = storageReady;
+      form.hidden = !storageReady;
+      errorEl.hidden = true;
+      errorEl.textContent = '';
+
+      if (storageReady) {
+        agentSelect.value = defaults?.agent || 'claude';
+        modelInput.value = defaults?.model || '';
+        effortSelect.value = defaults?.effort || 'medium';
+        permSelect.value = defaults?.permission || 'edit';
+        cwdInput.value = defaults?.cwd || '~';
+        syncModelsDatalist();
+      }
+
+      lifecycle.open(storageReady ? agentSelect : okBtn);
+    },
+    close,
+  };
+}

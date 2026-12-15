@@ -1,0 +1,257 @@
+/* Terminal tab */
+.term-tabbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border-divider);
+  background: var(--bg-sidebar);
+  flex-shrink: 0;
+}
+
+.term-tablist {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.term-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 24px;
+  padding: 0 4px 0 8px;
+  border-radius: 5px;
+  background: transparent;
+  border: 1px solid transparent;
+  max-width: 140px;
+}
+
+.term-tab.is-active {
+  background: var(--bg-surface);
+  border-color: var(--border-subtle);
+}
+
+.term-tab-btn {
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0;
+}
+
+.term-tab.is-active .term-tab-btn {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.term-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.term-tab-close:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.term-stage {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  background: var(--bg-surface);
+}
+
+.term-instance {
+  position: absolute;
+  inset: 0;
+  padding: 4px 6px;
+}
+
+.term-instance[hidden] {
+  display: none;
+}
+
+/* Artifacts tab */
+.artifact-url-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-divider);
+  background: var(--bg-sidebar);
+  flex-shrink: 0;
+}
+
+.artifact-url-icon {
+  color: var(--text-muted);
+}
+
+.artifact-list-wrap {
+  max-height: 36%;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--border-divider);
+  flex-shrink: 0;
+}
+
+.artifact-list-wrap[hidden] {
+  display: none;
+}
+
+.panel-artifacts > .panel-empty {
+  flex-shrink: 0;
+}
+
+.artifact-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.artifact-row-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.artifact-row:hover .artifact-row-btn,
+.artifact-row.is-selected .artifact-row-btn {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.artifact-row-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+
+.artifact-row-tag {
+  font-size: 10px;
+  color: var(--text-muted);
+  background: var(--surface-pill);
+  padding: 1px 5px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.artifact-preview-pane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.artifact-preview-pane[hidden] {
+  display: none;
+}
+
+.artifact-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border-divider);
+  background: var(--surface-subtle);
+  flex-shrink: 0;
+}
+
+.artifact-preview-title {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.artifact-preview-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.artifact-version-select {
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 11.5px;
+}
+
+.artifact-preview-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+
+.artifact-iframe {
+  flex: 1;
+  width: 100%;
+  min-height: 200px;
+  border: 0;
+  background: #ffffff;
+}
+
+.artifact-md-wrap {
+  padding: 10px 12px;
+  overflow-y: auto;
+}
+
+.artifact-image-wrap {
+  padding: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+}
+
+.artifact-image {
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+}
+
+/* Narrow-screen layout lives in responsive.css. */

@@ -1,0 +1,316 @@
+import { migrate } from './migrate.js';
+import { createSqlite } from './sqlite.js';
+import { conversationOrder, filterConversations, matchConversations, searchTerms } from './search.js';
+import { createTurnStore } from './turns.js';
+
+/** @typedef {import('../../platform/contract.js').Platform} Platform */
+/** @typedef {import('./sqlite.js').SqlParameters} SqlParameters */
+/** @typedef {{name: string, path: string, remote?: boolean, archived?: boolean, defaultAgent?: string | null, defaultModel?: string | null, defaultEffort?: string | null, permission?: string | null}} ProjectFields */
+/** @typedef {{projectId?: string | null, title?: string, pinned?: boolean, archived?: boolean}} ConversationFields */
+/** @typedef {import('./search.js').ConversationFilter} ConversationFilter */
+/** @typedef {{conversationId: string, agent: string, sessionId: string, model?: string | null, effort?: string | null, remote?: boolean, startedAt?: number, endedAt?: number | null, id?: string}} SessionInput */
+/** @typedef {{agentSessionId?: string | null, agent?: string | null, model?: string | null, effort?: string | null, text?: string, steps?: unknown[] | null, usage?: object | null, status?: string}} MessageFields */
+
+const projectColumns = `id, name, path, remote, archived, default_agent AS defaultAgent,
+  default_model AS defaultModel, default_effort AS defaultEffort, permission,
+  created_at AS createdAt, updated_at AS updatedAt`;
+const conversationColumns = `id, project_id AS projectId, title, pinned, archived,
+  created_at AS createdAt, updated_at AS updatedAt`;
+const sessionColumns = `id, conversation_id AS conversationId, agent, session_id AS sessionId,
+  model, effort, remote, started_at AS startedAt, ended_at AS endedAt`;
+const messageColumns = `id, conversation_id AS conversationId, agent_session_id AS agentSessionId,
+  role, agent, model, effort, json_quote(text) AS textJson, steps_json AS stepsJson,
+  usage_json AS usageJson, status, created_at AS createdAt`;
+
+const projectFields = {
+  name: 'name', path: 'path', remote: 'remote', archived: 'archived', defaultAgent: 'default_agent',
+  defaultModel: 'default_model', defaultEffort: 'default_effort', permission: 'permission',
+};
+const conversationFields = {
+  projectId: 'project_id', title: 'title', pinned: 'pinned', archived: 'archived',
+};
+const sessionFields = { model: 'model', effort: 'effort', remote: 'remote', endedAt: 'ended_at' };
+const messageFields = {
+  agentSessionId: 'agent_session_id', agent: 'agent', model: 'model', effort: 'effort',
+  text: 'text', stepsJson: 'steps_json', usageJson: 'usage_json', status: 'status',
+};
+
+/** @param {Record<string, string>} fields @param {Partial<SqlParameters>} patch */
+function updateFields(fields, patch) {
+  const assignments = [];
+  /** @type {SqlParameters} */
+  const params = {};
+  for (const [name, column] of Object.entries(fields)) {
+    if (patch[name] === undefined) continue;
+    assignments.push(`${column} = :${name}`);
+    params[name] = patch[name];
+  }
+  return { assignments, params };
+}
+
+function withRemote(row) {
+  return row ? { ...row, remote: Boolean(row.remote) } : null;
+}
+
+function asProject(row) {
+  return row ? { ...withRemote(row), archived: Boolean(row.archived) } : null;
+}
+
+function asConversation(row) {
+  return row ? { ...row, pinned: Boolean(row.pinned), archived: Boolean(row.archived) } : null;
+}
+
+function asMessage(row) {
+  if (!row) return null;
+  const { textJson, stepsJson, usageJson, ...message } = row;
+  // json_quote preserves embedded NULs that the shell's -json text formatter truncates.
+  return {
+    ...message,
+    text: JSON.parse(textJson),
+    steps: (stepsJson === null ? null : JSON.parse(stepsJson)) ?? [],
+    usage: usageJson === null ? null : JSON.parse(usageJson),
+  };
+}
+
+/**
+ * Open or create the persistent store. Times are Unix milliseconds, flags are
+ * booleans, and records use camelCase keys. Missing records return null.
+ * @param {Platform} platform
+ * @param {{dir?: string}} [options]
+ */
+export async function openStore(platform, { dir = '~/.stasiunai' } = {}) {
+  if (dir === '~' || dir.startsWith('~/')) dir = (await platform.fs.home()) + dir.slice(1);
+  if (!dir.startsWith('/')) dir = `./${dir || '.'}`;
+  await platform.fs.mkdirp(dir);
+  const db = createSqlite(platform, `${dir.replace(/\/+$/, '')}/stasiunai.db`);
+  await migrate(platform, db);
+
+  const repo = {
+    ...createTurnStore(db),
+    /** @param {ProjectFields & {id?: string, createdAt?: number, updatedAt?: number}} input */
+    async createProject({
+      name, path, remote = false, archived = false, defaultAgent = null, defaultModel = null,
+      defaultEffort = null, permission = null, id = crypto.randomUUID(),
+      createdAt = Date.now(), updatedAt = createdAt,
+    }) {
+      const [row] = await db.write(`
+        INSERT INTO projects (id, name, path, remote, archived, default_agent, default_model,
+          default_effort, permission, created_at, updated_at)
+        VALUES (:id, :name, :path, :remote, :archived, :defaultAgent, :defaultModel,
+          :defaultEffort, :permission, :createdAt, :updatedAt)
+        RETURNING ${projectColumns};`,
+      { id, name, path, remote, archived, defaultAgent, defaultModel, defaultEffort, permission, createdAt, updatedAt });
+      return asProject(row);
+    },
+
+    /** @param {string} id */
+    async getProject(id) {
+      const [row] = await db.query(`SELECT ${projectColumns} FROM projects WHERE id = :id;`, { id });
+      return asProject(row);
+    },
+
+    /** @param {{archived?: boolean | null}} [options] */
+    async listProjects({ archived = null } = {}) {
+      const rows = await db.query(`SELECT ${projectColumns} FROM projects
+        ${archived === null ? '' : 'WHERE archived = :archived'} ORDER BY name COLLATE NOCASE, id;`,
+      archived === null ? {} : { archived });
+      return rows.map(asProject);
+    },
+
+    /** @param {string} id @param {Partial<ProjectFields>} patch */
+    async updateProject(id, patch) {
+      const { assignments, params } = updateFields(projectFields, patch);
+      if (!assignments.length) return repo.getProject(id);
+      const [row] = await db.write(`
+        UPDATE projects SET ${assignments.join(', ')}, updated_at = MAX(updated_at, :updatedAt)
+        WHERE id = :id RETURNING ${projectColumns};`, { ...params, id, updatedAt: Date.now() });
+      return asProject(row);
+    },
+
+    /** @param {string} id */
+    async deleteProject(id) {
+      const rows = await db.write('DELETE FROM projects WHERE id = :id RETURNING id;', { id });
+      return rows.length > 0;
+    },
+
+    /** @param {ConversationFields & {id?: string, createdAt?: number, updatedAt?: number}} [input] */
+    async createConversation({
+      projectId = null, title, pinned = false, archived = false,
+      id = crypto.randomUUID(), createdAt = Date.now(), updatedAt = createdAt,
+    } = {}) {
+      const [row] = await db.transaction(`
+        INSERT INTO conversations (id, project_id, title, auto_title, pinned, archived, created_at, updated_at)
+        VALUES (:id, :projectId, :title, :autoTitle, :pinned, :archived, :createdAt, :updatedAt)
+        RETURNING ${conversationColumns};
+        INSERT INTO conversations_fts (rowid, title) SELECT rowid, title FROM conversations WHERE id = :id;`,
+      { id, projectId, title: title ?? 'Percakapan baru', autoTitle: title === undefined,
+        pinned, archived, createdAt, updatedAt });
+      return asConversation(row);
+    },
+
+    /** @param {string} id */
+    async getConversation(id) {
+      const [row] = await db.query(`SELECT ${conversationColumns} FROM conversations WHERE id = :id;`, { id });
+      return asConversation(row);
+    },
+
+    /** @param {string} id @param {ConversationFields} patch */
+    async updateConversation(id, patch) {
+      const { assignments, params } = updateFields(conversationFields, patch);
+      if (!assignments.length) return repo.getConversation(id);
+      if (patch.projectId !== undefined || patch.title !== undefined) {
+        assignments.push('updated_at = MAX(updated_at, :updatedAt)');
+        params.updatedAt = Date.now();
+      }
+      if (patch.title !== undefined) assignments.push('auto_title = 0');
+      const [row] = await db.transaction(`
+        UPDATE conversations SET ${assignments.join(', ')}
+        WHERE id = :id RETURNING ${conversationColumns};
+        ${patch.title === undefined ? '' : `
+          UPDATE conversations_fts SET title = :title
+          WHERE rowid = (SELECT rowid FROM conversations WHERE id = :id);`}`,
+      { ...params, id });
+      return asConversation(row);
+    },
+
+    /** @param {string} id */
+    async deleteConversation(id) {
+      const rows = await db.transaction(`
+        DELETE FROM messages_fts WHERE rowid IN (SELECT rowid FROM messages WHERE conversation_id = :id);
+        DELETE FROM conversations_fts WHERE rowid = (SELECT rowid FROM conversations WHERE id = :id);
+        DELETE FROM conversations WHERE id = :id RETURNING id;`, { id });
+      return rows.length > 0;
+    },
+
+    /** @param {ConversationFilter} [options] Pass archived: null to include all conversations. */
+    async listConversations(options = {}) {
+      const { clauses, params } = filterConversations(options);
+      const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+      const rows = await db.query(`SELECT ${conversationColumns} FROM conversations ${where} ${conversationOrder};`, params);
+      return rows.map(asConversation);
+    },
+
+    /** @param {string} query @param {ConversationFilter} [options] */
+    async searchConversations(query, options = {}) {
+      const terms = searchTerms(query);
+      if (!terms.length) return [];
+      const { clauses, params } = filterConversations(options);
+      clauses.push(matchConversations(terms, params));
+      const rows = await db.query(`
+        SELECT ${conversationColumns} FROM conversations
+        WHERE ${clauses.join(' AND ')} ${conversationOrder};`, params);
+      return rows.map(asConversation);
+    },
+
+    /** @param {SessionInput} input */
+    async saveAgentSession(input) {
+      const {
+        conversationId, agent, sessionId, model = null, effort = null, remote = false,
+        id = crypto.randomUUID(), startedAt = Date.now(), endedAt = null,
+      } = input;
+      const { assignments } = updateFields(sessionFields, input);
+      const [row] = await db.write(`
+        INSERT INTO agent_sessions (id, conversation_id, agent, session_id, model, effort, remote, started_at, ended_at)
+        VALUES (:id, :conversationId, :agent, :sessionId, :model, :effort, :remote, :startedAt, :endedAt)
+        ON CONFLICT (conversation_id, agent, session_id) DO UPDATE SET ${assignments.join(', ') || 'id = agent_sessions.id'}
+        RETURNING ${sessionColumns};`, { id, conversationId, agent, sessionId, model, effort, remote, startedAt, endedAt });
+      return withRemote(row);
+    },
+
+    /** @param {string} conversationId @param {string} agent */
+    async getLastAgentSession(conversationId, agent) {
+      const [row] = await db.query(`
+        SELECT ${sessionColumns} FROM agent_sessions WHERE conversation_id = :conversationId AND agent = :agent
+        ORDER BY started_at DESC, rowid DESC LIMIT 1;`, { conversationId, agent });
+      return withRemote(row);
+    },
+
+    /** @param {string} conversationId */
+    async listLatestAgentSessions(conversationId) {
+      const rows = await db.query(`
+        SELECT ${sessionColumns} FROM agent_sessions AS session
+        WHERE conversation_id = :conversationId AND rowid = (
+          SELECT rowid FROM agent_sessions
+          WHERE conversation_id = :conversationId AND agent = session.agent
+          ORDER BY started_at DESC, rowid DESC LIMIT 1
+        );`, { conversationId });
+      return rows.map(withRemote);
+    },
+
+    /** @param {MessageFields & {conversationId: string, role: string, id?: string, createdAt?: number}} input */
+    async addMessage({
+      conversationId, role, agentSessionId = null, agent = null, model = null, effort = null,
+      text = '', steps = [], usage = null, status = 'done', id = crypto.randomUUID(), createdAt = Date.now(),
+    }) {
+      const [row] = await db.transaction(`
+        UPDATE conversations SET updated_at = MAX(updated_at, :createdAt) WHERE id = :conversationId;
+        INSERT INTO messages (id, conversation_id, agent_session_id, role, agent, model, effort,
+          text, steps_json, usage_json, status, created_at)
+        VALUES (:id, :conversationId, :agentSessionId, :role, :agent, :model, :effort,
+          :text, :stepsJson, :usageJson, :status, :createdAt)
+        RETURNING ${messageColumns};
+        INSERT INTO messages_fts (rowid, text) SELECT rowid, text FROM messages WHERE id = :id;`, {
+        id, conversationId, agentSessionId, role, agent, model, effort, text,
+        stepsJson: steps === null ? null : JSON.stringify(steps), usageJson: usage === null ? null : JSON.stringify(usage),
+        status, createdAt,
+      });
+      return asMessage(row);
+    },
+
+    /** @param {string} id */
+    async getMessage(id) {
+      const [row] = await db.query(`SELECT ${messageColumns} FROM messages WHERE id = :id;`, { id });
+      return asMessage(row);
+    },
+
+    /** @param {string} conversationId */
+    async listMessages(conversationId) {
+      const rows = await db.query(`
+        SELECT ${messageColumns} FROM messages WHERE conversation_id = :conversationId
+        ORDER BY created_at, rowid;`, { conversationId });
+      return rows.map(asMessage);
+    },
+
+    /** @param {string} id @param {MessageFields} patch */
+    async updateMessage(id, { steps, usage, ...patch }) {
+      const { assignments, params } = updateFields(messageFields, {
+        ...patch, stepsJson: steps === null ? null : JSON.stringify(steps),
+        usageJson: usage === null ? null : JSON.stringify(usage),
+      });
+      if (!assignments.length) return repo.getMessage(id);
+      const [row] = await db.transaction(`
+        UPDATE conversations SET updated_at = MAX(updated_at, :updatedAt)
+        WHERE id = (SELECT conversation_id FROM messages WHERE id = :id);
+        UPDATE messages SET ${assignments.join(', ')} WHERE id = :id RETURNING ${messageColumns};
+        ${patch.text === undefined ? '' : `
+          UPDATE messages_fts SET text = :text WHERE rowid = (SELECT rowid FROM messages WHERE id = :id);`}`,
+      { ...params, id, updatedAt: Date.now() });
+      return asMessage(row);
+    },
+
+    /** @param {string} id */
+    async deleteMessage(id) {
+      const rows = await db.transaction(`
+        DELETE FROM messages_fts WHERE rowid = (SELECT rowid FROM messages WHERE id = :id);
+        DELETE FROM messages WHERE id = :id RETURNING id;`, { id });
+      return rows.length > 0;
+    },
+
+    /** @param {string} key @param {unknown} [fallback] */
+    async getSetting(key, fallback = null) {
+      const [row] = await db.query('SELECT value_json FROM settings WHERE key = :key;', { key });
+      return row ? JSON.parse(row.value_json) : fallback;
+    },
+
+    /** @param {string} key @param {unknown} value A JSON-serializable value. */
+    async setSetting(key, value) {
+      const json = JSON.stringify(value);
+      if (json === undefined) throw new TypeError('Pengaturan harus berupa nilai JSON.');
+      await db.write(`
+        INSERT INTO settings (key, value_json) VALUES (:key, :json)
+        ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json;`, { key, json });
+    },
+  };
+
+  return repo;
+}

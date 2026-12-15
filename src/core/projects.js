@@ -1,0 +1,57 @@
+/** @typedef {import('../platform/contract.js').Platform} Platform */
+/** @typedef {Awaited<ReturnType<typeof import('./store/repo.js').openStore>>} Store */
+/** @typedef {import('./store/repo.js').ProjectFields} ProjectFields */
+
+export const DEFAULTS_SETTING = 'defaults';
+
+/** @param {Platform} platform @param {Store} store */
+export function createProjectService(platform, store) {
+  /** @param {string} path */
+  async function validatePath(path) {
+    if (!path?.trim() || !await platform.fs.exists(path)) {
+      throw new Error('Folder proyek tidak ditemukan.');
+    }
+    try {
+      // The platform exposes existence checks and directory listing, without stat.
+      await platform.fs.list(path);
+    } catch (error) {
+      if (!['ENOENT', 'ENOTDIR'].some(code => error?.code === code || error?.message?.startsWith(code))) throw error;
+      throw new Error('Folder proyek tidak ditemukan.', { cause: error });
+    }
+  }
+
+  return {
+    /** @param {{archived?: boolean | null}} [options] */
+    list({ archived = false } = {}) { return store.listProjects({ archived }); },
+    /** @param {ProjectFields} input */
+    async create(input) {
+      await validatePath(input.path);
+      return store.createProject(input);
+    },
+    /** @param {string} id @param {Partial<ProjectFields>} patch */
+    async update(id, patch) {
+      if (patch.path !== undefined) await validatePath(patch.path);
+      return store.updateProject(id, patch);
+    },
+    /** @param {string} id @param {boolean} [archived] */
+    archive(id, archived = true) { return store.updateProject(id, { archived }); },
+    /**
+     * Global settings and project overrides use the same keys as agent options.
+     * The composer can apply per-message choices over the returned object.
+     * @param {string | null} [projectId]
+     */
+    async resolveDefaults(projectId) {
+      const [global, project] = await Promise.all([
+        store.getSetting(DEFAULTS_SETTING), projectId == null ? null : store.getProject(projectId),
+      ]);
+      return {
+        agent: project?.defaultAgent ?? global?.agent ?? 'claude',
+        model: project?.defaultModel ?? global?.model,
+        effort: project?.defaultEffort ?? global?.effort ?? 'medium',
+        permission: project?.permission ?? global?.permission ?? 'edit',
+        cwd: project?.path ?? global?.cwd ?? '~',
+        remote: project?.remote ?? global?.remote ?? false,
+      };
+    },
+  };
+}

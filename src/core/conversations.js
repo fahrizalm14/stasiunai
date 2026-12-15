@@ -1,0 +1,140 @@
+import { searchTerms } from './store/search.js';
+
+/** @typedef {import('../platform/contract.js').Platform} Platform */
+/** @typedef {Awaited<ReturnType<typeof import('./store/repo.js').openStore>>} Store */
+/** @typedef {import('./store/turns.js').TurnInput & {permission?: string, cwd: string}} TurnInput */
+/** @typedef {import('./agents/common.js').AgentEvent} AgentEvent */
+/** @typedef {TurnInput & Awaited<ReturnType<Store['insertTurn']>>} Turn */
+/** @typedef {Extract<AgentEvent, {type: 'step'}>} StepEvent */
+/** @typedef {{text: string, steps: Array<Omit<StepEvent, 'type'> & {id: string}>,
+ *   usage: {inputTokens: number, outputTokens: number} | null,
+ *   status: 'streaming' | 'done' | 'error' | 'stopped'}} Output */
+/** @typedef {{output: Output, sessionId: string | null, dirty: boolean, failed: boolean,
+ *   timer: ReturnType<typeof setTimeout> | null, write: Promise<void> | null,
+ *   finalWrite: Promise<void> | null}} PendingTurn */
+
+const batchDelay = 500;
+
+/** @param {Platform} platform @param {Store} store */
+export function createConversationService(platform, store) {
+  /** @type {WeakMap<Turn, PendingTurn>} */
+  const pendingTurns = new WeakMap();
+
+  /** @param {Turn} turn @param {PendingTurn} state */
+  function persist(turn, state) {
+    const { output, sessionId } = state;
+    state.dirty = false;
+    // Snapshot the array because step events can arrive during an asynchronous write.
+    const snapshot = { ...output, steps: [...output.steps] };
+    const write = store.saveTurn(turn, snapshot, sessionId);
+    state.write = write;
+    void write.then(() => {
+      if (state.sessionId === sessionId) state.sessionId = null;
+      state.write = null;
+      if (state.dirty && state.output.status === 'streaming') schedule(turn, state);
+    }, () => {
+      state.dirty = true;
+      state.write = null;
+    });
+    return write;
+  }
+
+  /** @param {Turn} turn @param {PendingTurn} state */
+  function schedule(turn, state) {
+    if (state.timer !== null || state.write) return;
+    state.timer = setTimeout(() => {
+      state.timer = null;
+      persist(turn, state);
+    }, batchDelay);
+  }
+
+  /** @param {Turn} turn @param {AgentEvent} event */
+  function recordEvent(turn, event) {
+    const state = pendingTurns.get(turn);
+    if (!state) return;
+    const { output } = state;
+    if (event.type === 'done') {
+      if (state.finalWrite) return state.finalWrite;
+      output.status = event.status === 'stopped' ? 'stopped'
+        : event.status === 'success' && !state.failed ? 'done' : 'error';
+      clearTimeout(state.timer);
+      state.timer = null;
+      state.finalWrite = (async () => {
+        await state.write?.catch(() => {});
+        await persist(turn, state);
+        pendingTurns.delete(turn);
+      })().catch(error => {
+        state.finalWrite = null;
+        throw error;
+      });
+      return state.finalWrite;
+    }
+
+    if (output.status !== 'streaming') return;
+    switch (event.type) {
+      case 'session':
+        if (!event.sessionId) return;
+        state.sessionId = event.sessionId;
+        break;
+      case 'text':
+        output.text += event.delta;
+        break;
+      case 'step': {
+        const { kind, title, detail, state: status } = event;
+        const index = output.steps.findLastIndex(step =>
+          step.state === 'running' && step.kind === kind && step.title === title);
+        if (index < 0) output.steps.push({ id: crypto.randomUUID(), kind, title, detail, state: status });
+        else output.steps[index] = {
+          ...output.steps[index], detail: detail || output.steps[index].detail, state: status,
+        };
+        break;
+      }
+      case 'usage':
+        output.usage = { inputTokens: event.inputTokens, outputTokens: event.outputTokens };
+        break;
+      case 'error':
+        state.failed = true;
+        return;
+      default:
+        return;
+    }
+    state.dirty = true;
+    schedule(turn, state);
+  }
+
+  return {
+    /** @param {import('./store/search.js').ConversationFilter & {query?: string}} [options] */
+    list({ query = '', ...filter } = {}) {
+      return searchTerms(query).length ? store.searchConversations(query, filter) : store.listConversations(filter);
+    },
+    /** @param {{projectId?: string | null, title?: string}} [input] */
+    create(input = {}) { return store.createConversation(input); },
+    /** @param {string} id @param {string} title */
+    rename(id, title) { return store.updateConversation(id, { title }); },
+    /** @param {string} id @param {boolean} [pinned] */
+    pin(id, pinned = true) { return store.updateConversation(id, { pinned }); },
+    /** @param {string} id @param {boolean} [archived] */
+    archive(id, archived = true) { return store.updateConversation(id, { archived }); },
+    /** @param {string} id */
+    remove(id) { return store.updateConversation(id, { archived: true }); },
+    /** @param {string} id */
+    async open(id) {
+      const conversation = await store.getConversation(id);
+      if (!conversation) return null;
+      const [messages, latest] = await Promise.all([
+        store.listMessages(id), store.listLatestAgentSessions(id),
+      ]);
+      return { conversation, messages, sessions: Object.fromEntries(latest.map(row => [row.agent, row.sessionId])) };
+    },
+    /** @param {TurnInput} input */
+    async beginTurn(input) {
+      const turn = { ...input, ...await store.insertTurn(input) };
+      pendingTurns.set(turn, {
+        output: { text: '', steps: [], usage: null, status: 'streaming' },
+        timer: null, write: null, finalWrite: null, dirty: false, failed: false, sessionId: null,
+      });
+      return turn;
+    },
+    recordEvent,
+  };
+}

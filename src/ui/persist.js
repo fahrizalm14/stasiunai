@@ -1,0 +1,341 @@
+import { openStore } from '../core/store/repo.js';
+import { createConversationService } from '../core/conversations.js';
+import { createProjectService, DEFAULTS_SETTING } from '../core/projects.js';
+import { getVisibleConversations, mapStoredConversation, mapStoredMessage } from './stored-chat.js';
+
+/** @typedef {import('./state.js').Conversation} Conversation */
+/** @typedef {import('./state.js').GlobalDefaults} GlobalDefaults */
+/** @typedef {import('./state.js').AgentId} AgentId */
+/** @typedef {import('../platform/contract.js').Platform} Platform */
+
+/** @param {GlobalDefaults} [defaults] */
+function conversationDefaults(defaults = {}) {
+  return {
+    activeAgent: defaults.agent ?? 'claude',
+    activeModel: defaults.model ?? '',
+    configuredModel: Boolean(defaults.model),
+    activeEffort: defaults.effort ?? 'medium',
+    activePermission: defaults.permission ?? 'edit',
+    cwd: defaults.cwd ?? '~',
+    remote: Boolean(defaults.remote),
+  };
+}
+
+/**
+ * @param {{
+ *   store: ReturnType<import('./state.js').createStore>,
+ *   openStoreImpl?: typeof openStore,
+ *   createChats?: typeof createConversationService,
+ *   createProjects?: typeof createProjectService,
+ *   onAlignModel?: (conv: Conversation) => void,
+ *   ensureModelsLoaded?: (agent: AgentId) => Promise<void>,
+ * }} deps
+ */
+export function createPersistence({
+  store,
+  openStoreImpl = openStore,
+  createChats = createConversationService,
+  createProjects = createProjectService,
+  onAlignModel = () => {},
+  ensureModelsLoaded = async () => {},
+}) {
+  const { state } = store;
+  let repo = null;
+  let chats = null;
+  let projects = null;
+  let initialization = null;
+  let listSeq = 0;
+  let navigationSeq = 0;
+  const reads = new WeakMap();
+  const mutations = new WeakMap();
+
+  function syncConversationRows(rows) {
+    const byId = new Map(state.conversations.map(conv => [conv.id, conv]));
+    state.visibleConversationIds = rows.map(row => {
+      const existing = byId.get(row.id);
+      const conv = mapStoredConversation(row, existing);
+      if (!existing) state.conversations.push(conv);
+      return conv.id;
+    });
+  }
+
+  /** @param {Platform} platform */
+  function init(platform) {
+    if (platform?.kind !== 'bridge' &&
+        !(platform?.kind === 'desktop' && state.accessState === 'granted')) return;
+    if (initialization) return initialization;
+    state.storageOpening = true;
+    initialization = initialize(platform);
+    store.notify();
+    return initialization;
+  }
+
+  async function initialize(platform) {
+    try {
+      const db = await openStoreImpl(platform);
+      const chatService = createChats(platform, db);
+      const projectService = createProjects(platform, db);
+      const [projRows, globalDefaults, resolvedGlobal] = await Promise.all([
+        projectService.list({ archived: false }),
+        db.getSetting(DEFAULTS_SETTING, null),
+        projectService.resolveDefaults(null),
+      ]);
+
+      const active = store.getActiveConversation();
+      if (!active.persisted && !active.messages.length) {
+        Object.assign(active, conversationDefaults(resolvedGlobal));
+        onAlignModel(active);
+      }
+      state.projects = projRows;
+      state.globalDefaults = globalDefaults;
+      repo = db;
+      chats = chatService;
+      projects = projectService;
+      await refreshConversations({ initializing: true });
+      state.storageReady = true;
+    } catch {
+      repo = chats = projects = null;
+      state.projects = [];
+      state.globalDefaults = null;
+      state.visibleConversationIds = null;
+      state.storageError = 'Penyimpanan riwayat tidak tersedia. Percakapan berjalan di memori sementara.';
+    } finally {
+      state.storageOpening = false;
+      store.notify();
+    }
+    void ensureModelsLoaded(store.getActiveConversation().activeAgent);
+  }
+
+  async function refreshConversations({ initializing = false } = {}) {
+    if (!chats || (!state.storageReady && !initializing)) return;
+    const seq = ++listSeq;
+
+    try {
+      const rows = await chats.list({ archived: false });
+      if (seq !== listSeq) {
+        if (initializing) return refreshConversations({ initializing });
+        return;
+      }
+      syncConversationRows(rows);
+      state.historyError = '';
+    } catch (error) {
+      if (initializing) throw error;
+      if (seq === listSeq) state.historyError = 'Gagal memuat daftar percakapan.';
+    }
+    store.notify();
+  }
+
+  /**
+   * Search stored conversations via SQLite FTS for the search modal.
+   * @param {string} query
+   */
+  async function searchConversations(query) {
+    const clean = query.trim();
+    if (!chats || !state.storageReady || !clean) return [];
+    const rows = await chats.list({ archived: false, query: clean });
+    // Ensure matched conversations exist in memory so selecting one can open it immediately.
+    const byId = new Map(state.conversations.map(conv => [conv.id, conv]));
+    for (const row of rows) {
+      if (!byId.has(row.id)) {
+        state.conversations.push(mapStoredConversation(row));
+      }
+    }
+    return rows;
+  }
+
+  async function resolveDefaults(projectId) {
+    const defaults = await projects.resolveDefaults(projectId);
+    const project = state.projects.find(item => item.id === projectId);
+    const globalAgent = state.globalDefaults?.agent ?? 'claude';
+    // A global model belongs to the global agent's catalog.
+    if (project?.defaultAgent && project.defaultAgent !== globalAgent && !project.defaultModel) {
+      return { ...defaults, model: undefined };
+    }
+    return defaults;
+  }
+
+  async function loadConversation(conv) {
+    conv.loadError = '';
+    store.notify();
+    try {
+      const [opened, defaults] = await Promise.all([
+        chats.open(conv.id), resolveDefaults(conv.projectId),
+      ]);
+      if (!opened) throw new Error('Missing conversation');
+      const messages = opened.messages.map(mapStoredMessage);
+      const last = messages.findLast(message => message.role === 'assistant');
+      Object.assign(conv, conversationDefaults(defaults), {
+        messages, sessions: { ...opened.sessions }, lastMessageAgent: last?.agent ?? null, loaded: true,
+      });
+      if (last) {
+        if (last.agent !== defaults.agent) conv.activeModel = '';
+        conv.activeAgent = last.agent;
+        conv.activeModel = last.model || conv.activeModel;
+        conv.configuredModel = Boolean(conv.activeModel);
+        conv.activeEffort = last.effort || conv.activeEffort;
+      }
+    } catch {
+      conv.loadError = 'Gagal membuka riwayat. Pilih percakapan ini lagi untuk mencoba ulang.';
+    }
+  }
+
+  /** @param {string} id */
+  async function openConversation(id) {
+    const conv = state.conversations.find(item => item.id === id && !item.archived);
+    if (!conv) return;
+    navigationSeq++;
+    store.selectConversation(id);
+    if (chats && !conv.loaded) {
+      if (!reads.has(conv)) reads.set(conv, loadConversation(conv).finally(() => reads.delete(conv)));
+      await reads.get(conv);
+    }
+    onAlignModel(conv);
+    store.notify();
+    if (conv.loaded) void ensureModelsLoaded(conv.activeAgent);
+  }
+
+  async function createNewChat(projectId = null) {
+    const seq = ++navigationSeq;
+    if (initialization && state.storageOpening) await initialization;
+    let defaults;
+    try {
+      if (projects) defaults = conversationDefaults(await resolveDefaults(projectId));
+    } catch {
+      if (seq === navigationSeq) {
+        state.historyError = 'Gagal memuat pengaturan chat baru. Coba lagi.';
+        store.notify();
+      }
+      return;
+    }
+    if (seq !== navigationSeq) return;
+    const conv = store.addConversation({ ...defaults, projectId });
+    onAlignModel(conv);
+    store.notify();
+    void ensureModelsLoaded(conv.activeAgent);
+    return conv;
+  }
+
+  function mutateConversation(id, save, apply) {
+    const conv = state.conversations.find(item => item.id === id && !item.archived);
+    if (!conv) return;
+    const change = (mutations.get(conv) ?? Promise.resolve()).then(async () => {
+      if (conv.archived) return;
+      try {
+        await conv.creating?.catch(() => {});
+        const next = await save(conv);
+        listSeq++;
+        state.historyError = '';
+        apply(conv, next);
+        if (state.storageReady) await refreshConversations();
+      } catch {
+        state.historyError = 'Gagal mengubah percakapan. Coba lagi.';
+      }
+      store.notify();
+    });
+    mutations.set(conv, change);
+    return change;
+  }
+
+  function renameConversation(id, title) {
+    const clean = title.trim();
+    if (!clean) return;
+    return mutateConversation(id, conv => conv.persisted && chats.rename(conv.id, clean), (conv, row) => {
+      conv.title = row?.title ?? clean;
+      conv.updatedAt = Math.max(conv.updatedAt, row?.updatedAt ?? Date.now());
+      conv.customTitle = true;
+    });
+  }
+
+  function togglePinConversation(id) {
+    return mutateConversation(id, conv => conv.persisted && chats.pin(conv.id, !conv.pinned), (conv, row) => {
+      conv.pinned = row?.pinned ?? !conv.pinned;
+    });
+  }
+
+  function archiveConversation(id) {
+    return mutateConversation(id, conv => conv.persisted && chats.archive(conv.id, true), conv => {
+      conv.archived = true;
+      if (!conv.running && state.activeConversationId !== conv.id) {
+        state.conversations = state.conversations.filter(item => item !== conv);
+      }
+      if (state.activeConversationId === conv.id) {
+        const next = getVisibleConversations(state)[0];
+        if (next) void openConversation(next.id);
+        else void createNewChat();
+      }
+    });
+  }
+
+  /**
+   * Apply a project's folder and default settings to the active conversation.
+   * For unpersisted (new) conversations, also assigns the conversation to that project.
+   * @param {string} projectId
+   */
+  async function applyProjectToActive(projectId) {
+    const project = state.projects.find(item => item.id === projectId);
+    if (!project) return;
+    const conv = store.getActiveConversation();
+    if (!conv || conv.running) return;
+    let defaults;
+    if (projects) {
+      defaults = conversationDefaults(await resolveDefaults(projectId));
+    } else {
+      defaults = {
+        cwd: project.path || '~',
+        ...(project.defaultAgent ? { activeAgent: project.defaultAgent } : {}),
+        ...(project.defaultModel ? { activeModel: project.defaultModel, configuredModel: true } : {}),
+        ...(project.defaultEffort ? { activeEffort: project.defaultEffort } : {}),
+        ...(project.permission ? { activePermission: project.permission } : {}),
+        remote: Boolean(project.remote),
+      };
+    }
+    if (!conv.persisted) conv.projectId = project.id;
+    Object.assign(conv, defaults);
+    onAlignModel(conv);
+    store.notify();
+    void ensureModelsLoaded(conv.activeAgent);
+  }
+
+  function updateProjectList(project) {
+    if (!project) throw new Error('Proyek tidak ditemukan.');
+    const rows = state.projects.filter(row => row.id !== project.id);
+    if (!project.archived) rows.push(project);
+    state.projects = rows.sort((a, b) => a.name.localeCompare(b.name, 'id') || a.id.localeCompare(b.id));
+    store.notify();
+  }
+
+  async function createProject(input) {
+    if (!state.storageReady) throw new Error('Penyimpanan proyek tidak tersedia.');
+    updateProjectList(await projects.create(input));
+  }
+
+  async function updateProject(id, patch) {
+    updateProjectList(await projects.update(id, patch));
+  }
+
+  async function archiveProject(id) {
+    try {
+      const archived = await projects.archive(id, true);
+      if (!archived) throw new Error('Proyek tidak ditemukan.');
+      updateProjectList(archived);
+    } catch {
+      state.historyError = 'Gagal mengarsipkan proyek. Coba lagi.';
+      store.notify();
+    }
+  }
+
+  /** @param {GlobalDefaults} defaults */
+  async function saveGlobalDefaults(defaults) {
+    if (!state.storageReady) throw new Error('Penyimpanan pengaturan tidak tersedia.');
+    await repo.setSetting(DEFAULTS_SETTING, defaults);
+    state.globalDefaults = { ...defaults };
+    store.notify();
+  }
+
+  return {
+    init, refreshConversations, searchConversations, openConversation, createNewChat,
+    applyProjectToActive, renameConversation, togglePinConversation, archiveConversation,
+    createProject, updateProject, archiveProject, saveGlobalDefaults,
+    getChatsService: () => state.storageReady ? chats : null,
+  };
+}

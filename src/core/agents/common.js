@@ -1,0 +1,328 @@
+/** @typedef {import('../../platform/contract.js').Platform} Platform */
+/** @typedef {import('../../platform/contract.js').ProcessHandle} ProcessHandle */
+
+/**
+ * @typedef (
+ *   {type: 'session', sessionId: string} |
+ *   {type: 'text', delta: string} |
+ *   {type: 'step', kind: 'tool'|'command'|'file'|'plan'|'thinking', title: string,
+ *     detail: string, state: 'running'|'done'|'error'} |
+ *   {type: 'usage', inputTokens: number, outputTokens: number} |
+ *   {type: 'limit', agent: 'claude'|'codex'|'agy', resetsAt: string|null, utilization: number|null,
+ *     status: string|null} |
+ *   {type: 'info', message: string} |
+ *   {type: 'error', code: string, message: string} |
+ *   {type: 'done', status: 'success'|'error'|'stopped'}
+ * ) AgentEvent
+ */
+
+/**
+ * @typedef {Object} AgentOptions
+ * @property {string} prompt
+ * @property {string} cwd
+ * @property {string} [model]
+ * @property {Partial<Record<'low'|'medium'|'high'|'max', string>>} [modelVariants]
+ * @property {'low'|'medium'|'high'|'max'} [effort]
+ * @property {'read-only'|'workspace-write'|'full'|'read'|'edit'} [permission]
+ * @property {string} [sessionId]
+ * @property {boolean} [remote]
+ * @property {string} [project]
+ * @property {AbortSignal} [signal]
+ * @property {string} [command] Absolute path to Claude, Antigravity, or Bun.
+ * @property {string} [codexPath] Absolute path to the Codex JavaScript launcher.
+ * @property {string} [bunPath] Alternate absolute Bun path for Codex.
+ */
+
+export function lineBuffer() {
+  let pending = '';
+  return {
+    push(chunk) {
+      pending += chunk;
+      const lines = pending.split('\n');
+      pending = lines.pop();
+      return lines.map(line => line.replace(/\r$/, ''));
+    },
+    flush() {
+      const line = pending;
+      pending = '';
+      return line ? [line.replace(/\r$/, '')] : [];
+    },
+  };
+}
+
+export function absoluteCommand(path) {
+  if (typeof path !== 'string' || !path.startsWith('/')) {
+    throw Object.assign(new Error('Path perintah harus absolut.'), { code: 'EINVAL' });
+  }
+  return path;
+}
+
+async function workingDirectory(platform, cwd) {
+  if (cwd?.startsWith('/')) return cwd;
+  const home = await platform.fs.home();
+  if (!cwd || cwd === '~') return home;
+  return home + '/' + (cwd.startsWith('~/') ? cwd.slice(2) : cwd);
+}
+
+export function permissionPreset(permission = 'workspace-write') {
+  if (permission === 'read-only' || permission === 'read') return 'read';
+  if (permission === 'workspace-write' || permission === 'edit') return 'edit';
+  if (permission === 'full') return 'full';
+  throw Object.assign(new Error(`Preset izin tidak dikenal: ${permission}`), { code: 'EINVAL' });
+}
+
+export function parseRecord(line) {
+  try {
+    const value = JSON.parse(line);
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export function asText(value) {
+  if (value == null) return '';
+  return typeof value === 'string' ? value : JSON.stringify(value);
+}
+
+export function step(kind, title, detail = '', state = 'done') {
+  return { type: 'step', kind, title: asText(title), detail: asText(detail), state };
+}
+
+export function unknownStep(record) {
+  return step('tool', 'Aktivitas agen', record);
+}
+
+export function stepState(value, fallback = 'done') {
+  const status = typeof value === 'string' ? value.toLowerCase() : '';
+  if (/fail|error|cancel|denied|reject/.test(status)) return 'error';
+  if (/active|running|progress|start|pending|queued/.test(status)) return 'running';
+  if (/done|success|complet|finish/.test(status)) return 'done';
+  return fallback;
+}
+
+export function snapshotDelta(snapshots, key, text) {
+  if (typeof text !== 'string' || !text) return [];
+  const previous = snapshots.get(key) ?? '';
+  const delta = text.startsWith(previous) ? text.slice(previous.length) : text;
+  snapshots.set(key, text);
+  return delta ? [{ type: 'text', delta }] : [];
+}
+
+export function sessionEvent(state, sessionId) {
+  if (typeof sessionId !== 'string' || !sessionId || sessionId === state.sessionId) return [];
+  state.sessionId = sessionId;
+  return [{ type: 'session', sessionId }];
+}
+
+export function usageEvent(usage) {
+  const input = usage?.input_tokens ?? usage?.inputTokens ?? usage?.prompt_tokens;
+  const output = usage?.output_tokens ?? usage?.outputTokens ?? usage?.completion_tokens;
+  if (typeof input !== 'number' && typeof output !== 'number') return [];
+  return [{ type: 'usage', inputTokens: Number.isFinite(input) ? input : 0,
+    outputTokens: Number.isFinite(output) ? output : 0 }];
+}
+
+export function limitEvent(agent, info = {}) {
+  const reset = info.resetsAt ?? info.resets_at ?? info.reset_at;
+  const numeric = typeof reset === 'string' && reset.trim() ? Number(reset) : reset;
+  const milliseconds = Number.isFinite(numeric) ? (numeric > 1e12 ? numeric : numeric * 1000)
+    : typeof reset === 'string' ? Date.parse(reset) : NaN;
+  const date = new Date(milliseconds);
+  const utilization = info.utilization ?? (Number.isFinite(info.used_percent) ? info.used_percent / 100 : null);
+  return {
+    type: 'limit', agent,
+    resetsAt: Number.isFinite(date.getTime()) ? date.toISOString() : null,
+    utilization: Number.isFinite(utilization) ? utilization : null,
+    status: typeof info.status === 'string' ? info.status.toLowerCase() : null,
+  };
+}
+
+export function quotaError(code, message) {
+  return /\b429\b|rate[ _-]*limit|usage[ _-]*limit|quota|resource[ _-]*exhausted|too many requests/i
+    .test(`${code} ${message}`);
+}
+
+export function failureEvents(agent, source, fallback = 'ECLI') {
+  const code = asText(source?.code ?? source?.error_code ?? source?.status ?? fallback);
+  const details = source?.message ?? source?.detail ?? source?.error
+    ?? (typeof source === 'string' ? source : '');
+  const message = (Array.isArray(details) ? details.map(asText).join('\n') : asText(details))
+    || 'Agen gagal menjalankan permintaan.';
+  const reset = message.match(/\d{4}-\d{2}-\d{2}T[\d:.]+(?:Z|[+-]\d{2}:\d{2})/i)?.[0];
+  const info = { ...source, status: 'blocked', resetsAt: source?.resetsAt ?? source?.resets_at ?? source?.reset_at ?? reset };
+  const limit = quotaError(code, message) ? [limitEvent(agent, info)] : [];
+  return [...limit, { type: 'error', code, message }];
+}
+
+export function terminalStatus(status) {
+  return typeof status === 'string' && /^(?:interrupted|stopped|cancel(?:l)?ed|aborted)$/i.test(status)
+    ? 'stopped' : 'error';
+}
+
+export const STOP_GRACE_MS = 5_000;
+const STOP_CONFIRM_MS = 1_000;
+const MAX_ACTIVE_AGENTS = 8;
+const activeAgents = new WeakMap();
+
+/** Attach before output consumption so stopping also works while the iterator is paused. */
+export function stopProcess(handle, signal, graceMs = STOP_GRACE_MS, onTimeout) {
+  let timer;
+  let stopping = false;
+  let finished = false;
+  const kill = name => Promise.resolve().then(() => handle.kill(name)).catch(() => {});
+  function stop() {
+    if (finished || stopping) return;
+    stopping = true;
+    timer = setTimeout(() => {
+      if (finished) return;
+      void kill('SIGKILL');
+      if (onTimeout) timer = setTimeout(onTimeout, STOP_CONFIRM_MS);
+    }, graceMs);
+    void kill('SIGINT');
+  }
+  function finish() {
+    finished = true;
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', stop);
+  }
+  signal?.addEventListener('abort', stop, { once: true });
+  if (signal?.aborted) stop();
+  return { stop, finish };
+}
+
+function processEvents(handle, agent, parseLine, signal, release) {
+  const lines = lineBuffer();
+  const state = {};
+  const pending = [];
+  const stopper = stopProcess(handle, signal, STOP_GRACE_MS, () => finish(null, null, null, true));
+  let stderr = '';
+  let closed = false;
+  let wake;
+  let status;
+  let reportedError = false;
+  let hasLimit = false;
+  const notes = new Set();
+
+  function queue(events) {
+    for (const event of events) {
+      if (event.type === 'done') status = event.status;
+      else {
+        if (event.type === 'info') {
+          if (notes.has(event.message)) continue;
+          notes.add(event.message);
+        }
+        if (event.type === 'error') reportedError = true;
+        if (event.type === 'limit') hasLimit = true;
+        pending.push(event);
+      }
+    }
+    wake?.();
+  }
+
+  function parse(line) {
+    try {
+      queue(parseLine(line, state));
+    } catch {
+      if (!reportedError) queue([{
+        type: 'error', code: 'EPROTO', message: 'Keluaran agen tidak dapat diproses.',
+      }]);
+      reportedError = true;
+    }
+  }
+
+  function finish(code, exitSignal, error, stopTimedOut = false) {
+    if (closed) return;
+    closed = true;
+    stopper.finish();
+    release();
+    for (const line of lines.flush()) parse(line);
+    if (stopTimedOut) {
+      status = 'error';
+      queue([{ type: 'error', code: 'ETIMEDOUT', message: 'Host tidak mengonfirmasi proses telah berhenti.' }]);
+    } else if (signal?.aborted) status = 'stopped';
+    else if (error || code !== 0 || exitSignal) {
+      if (status !== 'stopped') {
+        status = 'error';
+        const message = stderr.trim() || (exitSignal ? `Proses berhenti karena ${exitSignal}.`
+          : `Proses keluar dengan kode ${code}.`);
+        if (!reportedError) queue(failureEvents(agent, error ?? { message }));
+        else if (!hasLimit && quotaError('', message)) queue([limitEvent(agent, { status: 'blocked' })]);
+      }
+    } else if (!reportedError && (status === undefined || status === 'success')) {
+      const diagnostics = stderr.split(/\r?\n/).map(line => line.trim());
+      queue(diagnostics.filter(line => line && !(agent === 'codex' && line === 'Reading additional input from stdin...'))
+        .map(line => ({ type: 'info', message: line })));
+    }
+    pending.push({ type: 'done', status: status === 'stopped' ? status
+      : reportedError ? 'error' : status ?? 'success' });
+    wake?.();
+  }
+
+  handle.onOutput('stdout', chunk => {
+    if (!closed) for (const line of lines.push(chunk)) parse(line);
+  });
+  handle.onOutput('stderr', chunk => { stderr = (stderr + chunk).slice(-32_768); });
+  handle.onExit((code, exitSignal) => finish(code, exitSignal));
+  handle.onError(error => finish(null, null, error));
+
+  return {
+    async *[Symbol.asyncIterator]() {
+      try {
+        while (!closed || pending.length) {
+          if (!pending.length) await new Promise(resolve => { wake = resolve; });
+          wake = undefined;
+          for (const event of pending.splice(0)) yield event;
+        }
+      } finally {
+        if (!closed) stopper.stop();
+      }
+    },
+  };
+}
+
+/**
+ * @param {Platform} platform
+ * @param {AgentOptions} opts
+ * @returns {AsyncIterable<AgentEvent>}
+ */
+export async function* runAgent(platform, opts, agent, buildCommand, parseLine, stdin) {
+  if (opts.signal?.aborted) {
+    yield { type: 'done', status: 'stopped' };
+    return;
+  }
+  let handle;
+  let release;
+  try {
+    if (opts.remote && agent !== 'agy') {
+      throw Object.assign(new Error('Mode remote hanya tersedia untuk Antigravity.'), { code: 'ENOSYS' });
+    }
+    const cwd = await workingDirectory(platform, opts.cwd);
+    const [cmd, args] = await buildCommand(platform, { ...opts, cwd });
+    if (opts.signal?.aborted) {
+      yield { type: 'done', status: 'stopped' };
+      return;
+    }
+    const count = activeAgents.get(platform) ?? 0;
+    if (count >= MAX_ACTIVE_AGENTS) {
+      throw Object.assign(new Error('Delapan agen sedang berjalan.'), { code: 'EAGAIN' });
+    }
+    activeAgents.set(platform, count + 1);
+    release = () => activeAgents.set(platform, activeAgents.get(platform) - 1);
+    handle = platform.proc.spawn(absoluteCommand(cmd), args, { cwd });
+  } catch (error) {
+    release?.();
+    if (!opts.signal?.aborted) yield* failureEvents(agent, error);
+    yield { type: 'done', status: opts.signal?.aborted ? 'stopped' : 'error' };
+    return;
+  }
+  const events = processEvents(handle, agent, parseLine, opts.signal, release);
+  void (async () => {
+    try {
+      if (stdin !== undefined) await handle.write(stdin);
+    } finally {
+      await handle.end();
+    }
+  })().catch(() => {});
+  yield* events;
+}

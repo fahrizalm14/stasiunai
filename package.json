@@ -1,0 +1,10 @@
+{
+  "name": "stasiunai",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "bun test",
+    "test:live": "STASIUN_LIVE=1 bun test",
+    "dev": "bun dev/bridge.js"
+  }
+}

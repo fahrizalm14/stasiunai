@@ -1,0 +1,277 @@
+// Git workspace operations over Platform.proc.run (no shell, strict path validation, never pushes).
+
+import { decodeFileText, isInsidePath, normalizeAbsolutePath, readBoundedFile, realPath } from './scoped-files.js';
+
+const GIT_BIN = '/usr/bin/git';
+const GIT_OPTIONS = ['--literal-pathspecs', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null'];
+export const NO_HEAD_DISCARD = 'Belum ada commit; batalkan tidak tersedia';
+export const MAX_UNTRACKED_BYTES = 256 * 1024;
+
+/**
+ * @typedef {'modified'|'added'|'deleted'|'untracked'|'renamed'} GitFileKind
+ * @typedef {{ path: string, x: string, y: string, kind: GitFileKind, origPath?: string }} GitStatusEntry
+ * @typedef {{ type: 'meta'|'hunk'|'add'|'del'|'context', oldLine: number|null, newLine: number|null, text: string }} DiffLine
+ */
+
+/**
+ * Validate a repository-relative path so it cannot escape cwd or be parsed as a git flag.
+ * @param {string} relPath
+ * @returns {string}
+ */
+export function validateRelPath(relPath) {
+  if (typeof relPath !== 'string' || !relPath.length) {
+    throw new Error('Path file tidak boleh kosong.');
+  }
+  if (/[\0\r\n]/.test(relPath)) {
+    throw new Error('Path file mengandung karakter tidak valid.');
+  }
+  if (relPath.startsWith('/') || relPath.startsWith('~')) {
+    throw new Error(`Path harus relatif terhadap folder kerja: ${relPath}`);
+  }
+  if (relPath.startsWith('-')) {
+    throw new Error(`Path tidak boleh diawali tanda hubung: ${relPath}`);
+  }
+  if (relPath.includes('\\')) {
+    throw new Error(`Path mengandung pemisah tidak valid: ${relPath}`);
+  }
+  const segments = relPath.split('/');
+  if (segments.some((seg) => !seg || seg === '..' || seg === '.')) {
+    throw new Error(`Path tidak boleh mengandung segmen relatif: ${relPath}`);
+  }
+  return relPath;
+}
+
+/**
+ * Resolve a conversation cwd (supporting '~') to an absolute path.
+ * @param {import('../platform/contract.js').Platform} platform
+ * @param {string} cwd
+ * @returns {Promise<string>}
+ */
+async function resolveCwd(platform, cwd) {
+  const home = !cwd || cwd === '~' || cwd.startsWith('~/') ? await platform.fs.home() : '';
+  const absPath = normalizeAbsolutePath(!cwd || cwd === '~' ? home : home ? `${home}/${cwd.slice(2)}` : cwd);
+  if (!absPath) throw new Error('Folder kerja harus berupa path absolut.');
+  return absPath;
+}
+
+/**
+ * Map git porcelain v1 XY status characters to a normalized kind.
+ * @param {string} x
+ * @param {string} y
+ * @returns {GitFileKind}
+ */
+function classifyStatus(x, y) {
+  if (x === '?' && y === '?') return 'untracked';
+  if (x === 'R' || y === 'R') return 'renamed';
+  if (x === 'D' || y === 'D') return 'deleted';
+  if (x === 'A' || y === 'A') return 'added';
+  return 'modified';
+}
+
+/**
+ * Parse `git status --porcelain=v1 -z` output (handles renames and spaces in filenames).
+ * @param {string} stdout
+ * @returns {GitStatusEntry[]}
+ */
+export function parsePorcelainZ(stdout) {
+  if (!stdout) return [];
+  const tokens = stdout.split('\0');
+  /** @type {GitStatusEntry[]} */
+  const files = [];
+  let i = 0;
+
+  while (i < tokens.length) {
+    const entry = tokens[i++];
+    if (!entry || entry.length < 4) continue;
+    const x = entry[0];
+    const y = entry[1];
+    const path = entry.slice(3);
+    if (!path) continue;
+
+    /** @type {string | undefined} */
+    let origPath;
+    if (x === 'R' || y === 'R' || x === 'C' || y === 'C') {
+      origPath = tokens[i++];
+    }
+
+    const kind = classifyStatus(x, y);
+    files.push(origPath ? { path, x, y, kind, origPath } : { path, x, y, kind });
+  }
+  return files;
+}
+
+/**
+ * Parse unified diff text into structured lines with old/new line numbers.
+ * @param {string} diffText
+ * @returns {DiffLine[]}
+ */
+export function parseDiffLines(diffText) {
+  if (!diffText) return [];
+  const rawLines = diffText.replace(/\r\n?/g, '\n').split('\n');
+  if (rawLines.length && rawLines[rawLines.length - 1] === '') rawLines.pop();
+
+  /** @type {DiffLine[]} */
+  const out = [];
+  let oldNum = 0;
+  let newNum = 0;
+  let inHunk = false;
+
+  for (const line of rawLines) {
+    if (line.startsWith('@@')) {
+      const m = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+      if (m) {
+        oldNum = Number(m[1]);
+        newNum = Number(m[2]);
+        inHunk = true;
+      }
+      out.push({ type: 'hunk', oldLine: null, newLine: null, text: line });
+      continue;
+    }
+
+    if (!inHunk) {
+      out.push({ type: 'meta', oldLine: null, newLine: null, text: line });
+      continue;
+    }
+
+    if (line.startsWith('+')) {
+      out.push({ type: 'add', oldLine: null, newLine: newNum++, text: line.slice(1) });
+    } else if (line.startsWith('-')) {
+      out.push({ type: 'del', oldLine: oldNum++, newLine: null, text: line.slice(1) });
+    } else if (line.startsWith('\\')) {
+      out.push({ type: 'meta', oldLine: null, newLine: null, text: line });
+    } else {
+      out.push({
+        type: 'context',
+        oldLine: oldNum++,
+        newLine: newNum++,
+        text: line.startsWith(' ') ? line.slice(1) : line,
+      });
+    }
+  }
+  return out;
+}
+
+function runGit(platform, cwd, args) {
+  return platform.proc.run(GIT_BIN, [...GIT_OPTIONS, ...args], { cwd });
+}
+
+function gitError(result, command) {
+  return new Error((result.stderr || '').trim() || `git ${command} gagal (kode ${result.code}).`);
+}
+
+async function hasHead(platform, cwd) {
+  const result = await runGit(platform, cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+  if (result.code === 0) return true;
+  if (result.code === 1 && !result.stderr?.trim()) return false;
+  throw gitError(result, 'rev-parse');
+}
+
+/** Read git working tree status for a folder. */
+export async function status(platform, cwd) {
+  const absCwd = await resolveCwd(platform, cwd);
+  const res = await runGit(platform, absCwd, [
+    '--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.',
+  ]);
+  if (res.code !== 0) {
+    if (/not a git repository/i.test(res.stderr || '')) return { repo: false, files: [], hasHead: false };
+    throw gitError(res, 'status');
+  }
+  if (res.truncated) throw new Error('Daftar perubahan Git terlalu panjang.');
+  const prefix = await runGit(platform, absCwd, ['rev-parse', '--show-prefix']);
+  if (prefix.code !== 0) throw gitError(prefix, 'rev-parse');
+  const base = prefix.stdout.replace(/\r?\n$/, '');
+  const files = parsePorcelainZ(res.stdout || '')
+    .filter(file => file.path.startsWith(base))
+    .map(file => ({ ...file, path: file.path.slice(base.length) }));
+  return { repo: true, files, hasHead: await hasHead(platform, absCwd) };
+}
+
+async function workspaceFile(platform, cwd, relPath, { forTrash = false } = {}) {
+  const root = await realPath(platform, cwd);
+  const expected = `${root === '/' ? '' : root}/${relPath}`;
+  const actual = await realPath(platform, expected);
+  if (!isInsidePath(root, actual) || (forTrash && actual !== expected)) {
+    throw new Error('Path file tidak aman untuk folder kerja ini.');
+  }
+  return actual;
+}
+
+async function addedFileDiff(platform, cwd, relPath) {
+  const path = await workspaceFile(platform, cwd, relPath);
+  const { base64, truncated } = await readBoundedFile(platform, path, MAX_UNTRACKED_BYTES, { clip: true });
+  const content = decodeFileText(base64).replace(/\r\n?/g, '\n');
+  const rawLines = content ? content.split('\n') : [];
+  if (rawLines.at(-1) === '') rawLines.pop();
+  const lines = rawLines.map((text, idx) => ({
+    type: /** @type {const} */ ('add'), oldLine: null, newLine: idx + 1, text,
+  }));
+  return { raw: rawLines.map(line => `+${line}`).join('\n'), lines, untracked: true, truncated };
+}
+
+/** Get diff lines for a tracked or untracked file. */
+export async function diff(platform, cwd, relPath, opts = {}) {
+  validateRelPath(relPath);
+  const absCwd = await resolveCwd(platform, cwd);
+  if (opts.untracked || !await hasHead(platform, absCwd)) {
+    return addedFileDiff(platform, absCwd, relPath);
+  }
+  const res = await runGit(platform, absCwd, [
+    'diff', '--no-ext-diff', '--no-textconv', 'HEAD', '--', relPath,
+  ]);
+  if (res.code !== 0) throw gitError(res, 'diff');
+  const raw = res.stdout || '';
+  return { raw, lines: parseDiffLines(raw), untracked: false, truncated: Boolean(res.truncated) };
+}
+
+/** Restore a tracked file from HEAD or move a still-untracked file to Trash. */
+export async function discard(platform, cwd, relPath, opts = {}) {
+  validateRelPath(relPath);
+  const absCwd = await resolveCwd(platform, cwd);
+  if (opts.untracked) {
+    const path = await workspaceFile(platform, absCwd, relPath, { forTrash: true });
+    const res = await runGit(platform, absCwd, ['ls-files', '--others', '--exclude-standard', '-z', '--', relPath]);
+    if (res.code !== 0) throw gitError(res, 'ls-files');
+    if (res.truncated || res.stdout !== `${relPath}\0`) {
+      throw new Error('File ini sudah berubah status. Segarkan daftar perubahan.');
+    }
+    await platform.fs.trash(await workspaceFile(platform, absCwd, relPath, { forTrash: true }));
+    return { trashed: true, path: relPath };
+  }
+  if (!await hasHead(platform, absCwd)) throw new Error(NO_HEAD_DISCARD);
+  const res = await runGit(platform, absCwd, ['restore', '--source=HEAD', '--staged', '--worktree', '--', relPath]);
+  if (res.code !== 0) throw gitError(res, 'restore');
+  return { trashed: false, path: relPath };
+}
+
+/**
+ * Stage and commit selected paths locally. Never pushes or touches remotes.
+ * @param {import('../platform/contract.js').Platform} platform
+ * @param {string} cwd
+ * @param {string} message
+ * @param {string[]} paths
+ * @returns {Promise<{ stdout: string, stderr: string }>}
+ */
+export async function commit(platform, cwd, message, paths) {
+  const cleanMessage = typeof message === 'string' ? message.trim() : '';
+  if (!cleanMessage || cleanMessage.includes('\0')) {
+    throw new Error('Pesan commit tidak boleh kosong.');
+  }
+  if (!Array.isArray(paths) || paths.length === 0) {
+    throw new Error('Tidak ada file untuk di-commit.');
+  }
+  const validated = paths.map((p) => validateRelPath(p));
+  const absCwd = await resolveCwd(platform, cwd);
+
+  const addRes = await runGit(platform, absCwd, ['add', '--', ...validated]);
+  if (addRes.code !== 0) {
+    throw new Error((addRes.stderr || '').trim() || `git add gagal (kode ${addRes.code}).`);
+  }
+
+  const commitRes = await runGit(platform, absCwd, ['commit', '--no-gpg-sign', '-m', cleanMessage, '--', ...validated]);
+  if (commitRes.code !== 0) {
+    throw new Error(
+      (commitRes.stderr || commitRes.stdout || '').trim() || `git commit gagal (kode ${commitRes.code}).`,
+    );
+  }
+  return { stdout: commitRes.stdout || '', stderr: commitRes.stderr || '' };
+}

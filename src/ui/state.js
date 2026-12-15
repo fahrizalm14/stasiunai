@@ -1,0 +1,298 @@
+// Application state for StasiunAI UI (in-memory view model synced with SQLite store when active).
+
+/**
+ * @typedef {'claude'|'codex'|'agy'} AgentId
+ * @typedef {'low'|'medium'|'high'|'max'} EffortLevel
+ * @typedef {'read-only'|'edit'|'full'} PermissionPreset
+ *
+ * @typedef {Object} Project
+ * @property {string} id
+ * @property {string} name
+ * @property {string} path
+ * @property {boolean} remote
+ * @property {boolean} archived
+ * @property {AgentId | null} defaultAgent
+ * @property {string | null} defaultModel
+ * @property {EffortLevel | null} defaultEffort
+ * @property {PermissionPreset | null} permission
+ * @property {number} createdAt
+ * @property {number} updatedAt
+ *
+ * @typedef {Object} GlobalDefaults
+ * @property {AgentId} [agent]
+ * @property {string} [model]
+ * @property {EffortLevel} [effort]
+ * @property {PermissionPreset} [permission]
+ * @property {string} [cwd]
+ * @property {boolean} [remote]
+ *
+ * @typedef {Object} AgentStep
+ * @property {string} id
+ * @property {'tool'|'command'|'file'|'plan'|'thinking'} kind
+ * @property {string} title
+ * @property {string} detail
+ * @property {string} state
+ *
+ * @typedef {Object} ChatMessage
+ * @property {string} id
+ * @property {'user'|'assistant'|'divider'} role
+ * @property {number} createdAt
+ * @property {string} [text]
+ * @property {AgentId} [agent]
+ * @property {string} [model]
+ * @property {EffortLevel} [effort]
+ * @property {AgentStep[]} [steps]
+ * @property {{ inputTokens?: number, outputTokens?: number } | null} [usage]
+ * @property {{ agent?: string, resetsAt?: string|null, utilization?: number|null, status?: string|null } | null} [limit]
+ * @property {{ code?: string, message: string } | null} [error]
+ * @property {string[]} [notes]
+ * @property {'streaming'|'done'|'stopped'|'error'} [status]
+ * @property {number} [startedAt]
+ * @property {number} [durationMs]
+ * @property {(import('../core/agents/common.js').AgentOptions & {agent: AgentId})} [retryContext]
+ * @property {AgentId} [fromAgent]
+ * @property {AgentId} [toAgent]
+ * @property {string} [toModel]
+ *
+ * @typedef {Object} Conversation
+ * @property {string} id
+ * @property {string | null} projectId
+ * @property {string} title
+ * @property {boolean} pinned
+ * @property {boolean} archived
+ * @property {boolean} remote
+ * @property {boolean} persisted
+ * @property {boolean} [configuredModel]
+ * @property {boolean} [customTitle]
+ * @property {boolean} [localHistory]
+ * @property {Promise<void>} [creating]
+ * @property {string} [loadError]
+ * @property {boolean} loaded
+ * @property {number} createdAt
+ * @property {number} updatedAt
+ * @property {string} cwd
+ * @property {AgentId} activeAgent
+ * @property {string} activeModel
+ * @property {EffortLevel} activeEffort
+ * @property {PermissionPreset} activePermission
+ * @property {AgentId | null} lastMessageAgent
+ * @property {Partial<Record<AgentId, string>>} sessions
+ * @property {ChatMessage[]} messages
+ * @property {boolean} running
+ */
+
+let idCounter = 1;
+
+/**
+ * Generate a short unique local ID.
+ * @param {string} prefix
+ * @returns {string}
+ */
+export function nextId(prefix) {
+  idCounter += 1;
+  return `${prefix}-${Date.now().toString(36)}-${idCounter.toString(36)}`;
+}
+
+/**
+ * Read saved theme preference from localStorage safely.
+ * @returns {''|'light'|'dark'}
+ */
+function readSavedTheme() {
+  try {
+    const val = localStorage.getItem('stasiunai:theme');
+    if (val === 'light' || val === 'dark') return val;
+  } catch {
+    // Ignore storage errors in restricted frames.
+  }
+  return '';
+}
+
+/**
+ * Create a new blank conversation object.
+ * @param {Partial<Conversation>} [defaults]
+ * @returns {Conversation}
+ */
+export function createConversation(defaults = {}) {
+  const now = Date.now();
+  return {
+    id: defaults.id || nextId('conv'),
+    projectId: defaults.projectId ?? null,
+    title: defaults.title || 'Percakapan baru',
+    pinned: Boolean(defaults.pinned),
+    archived: Boolean(defaults.archived),
+    remote: Boolean(defaults.remote),
+    persisted: Boolean(defaults.persisted),
+    loaded: defaults.loaded ?? true,
+    createdAt: defaults.createdAt ?? now,
+    updatedAt: defaults.updatedAt ?? now,
+    cwd: defaults.cwd || '~',
+    activeAgent: defaults.activeAgent || 'claude',
+    activeModel: defaults.activeModel || '',
+    configuredModel: Boolean(defaults.configuredModel),
+    activeEffort: defaults.activeEffort || 'medium',
+    activePermission: defaults.activePermission || 'edit',
+    lastMessageAgent: defaults.lastMessageAgent ?? null,
+    sessions: defaults.sessions ? { ...defaults.sessions } : {},
+    messages: defaults.messages ? [...defaults.messages] : [],
+    running: Boolean(defaults.running),
+  };
+}
+
+/**
+ * Create the in-memory store with simple listener subscriptions.
+ */
+export function createStore() {
+  const initialConv = createConversation();
+
+  const state = {
+    /** @type {'loading'|'desktop'|'bridge'|'fake'|'demo'|'install'|'unavailable'} */
+    platformMode: 'loading',
+    /** @type {'available'|'installed'|'unavailable'} */
+    installState: 'unavailable',
+    /** @type {'unknown'|'granted'|'prompt'|'denied'|'unavailable'} */
+    accessState: 'unknown',
+    /** @type {''|'light'|'dark'} */
+    theme: readSavedTheme(),
+    storageReady: false,
+    storageOpening: false,
+    historyError: '',
+    storageError: '',
+    /** @type {GlobalDefaults | null} */
+    globalDefaults: null,
+    /** @type {Project[]} */
+    projects: [],
+    /** @type {Conversation[]} */
+    conversations: [initialConv],
+    /** @type {string[] | null} */
+    visibleConversationIds: null,
+    activeConversationId: initialConv.id,
+    /** @type {Record<AgentId, import('./agents.js').ModelInfo[]>} */
+    modelsByAgent: {
+      claude: [],
+      codex: [],
+      agy: [],
+    },
+    defaultModels: { claude: '', codex: '', agy: '' },
+    /** @type {Record<AgentId, boolean>} */
+    loadingModels: {
+      claude: false,
+      codex: false,
+      agy: false,
+    },
+    modelErrors: { claude: false, codex: false, agy: false },
+  };
+
+  /** @type {Set<() => void>} */
+  const listeners = new Set();
+
+  function notify() {
+    for (const fn of listeners) fn();
+  }
+
+  /** @param {() => void} fn */
+  function subscribe(fn) {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  }
+
+  function pruneArchived() {
+    state.conversations = state.conversations.filter(conv =>
+      !conv.archived || conv.running || conv.id === state.activeConversationId);
+  }
+
+  /** @returns {Conversation} */
+  function getActiveConversation() {
+    const found = state.conversations.find((c) => c.id === state.activeConversationId);
+    if (found) return found;
+    return state.conversations[0];
+  }
+
+  /** @param {''|'light'|'dark'} theme */
+  function setTheme(theme) {
+    state.theme = theme;
+    try {
+      if (theme) localStorage.setItem('stasiunai:theme', theme);
+      else localStorage.removeItem('stasiunai:theme');
+    } catch {
+      // Ignore storage errors.
+    }
+    notify();
+  }
+
+  /**
+   * Add a new conversation inheriting provided or current defaults and select it.
+   * @param {Partial<Conversation>} [defaults]
+   * @returns {Conversation}
+   */
+  function addConversation(defaults = {}) {
+    const current = getActiveConversation();
+    const conv = createConversation({
+      projectId: defaults.projectId ?? null,
+      cwd: defaults.cwd ?? current?.cwd ?? '~',
+      activeAgent: defaults.activeAgent ?? current?.activeAgent ?? 'claude',
+      activeModel: defaults.activeModel !== undefined ? defaults.activeModel : (current?.activeModel || ''),
+      configuredModel: defaults.configuredModel ?? (defaults.activeModel === undefined && current?.configuredModel),
+      activeEffort: defaults.activeEffort ?? current?.activeEffort ?? 'medium',
+      activePermission: defaults.activePermission ?? current?.activePermission ?? 'edit',
+      remote: defaults.remote ?? false,
+      persisted: false,
+      loaded: true,
+    });
+    state.conversations.unshift(conv);
+    state.activeConversationId = conv.id;
+    pruneArchived();
+    notify();
+    return conv;
+  }
+
+  /** @param {string} id */
+  function selectConversation(id) {
+    if (state.activeConversationId === id) return;
+    if (state.conversations.some((c) => c.id === id)) {
+      state.activeConversationId = id;
+      pruneArchived();
+      notify();
+    }
+  }
+
+  /** @returns {number} */
+  function countRunning() {
+    return state.conversations.filter((c) => c.running).length;
+  }
+
+  return {
+    state,
+    notify,
+    subscribe,
+    getActiveConversation,
+    setTheme,
+    addConversation,
+    selectConversation,
+    countRunning,
+  };
+}
+
+export function canSend({ platformMode, accessState, storageOpening }) {
+  if (storageOpening) return false;
+  return platformMode === 'desktop' ? accessState === 'granted'
+    : ['bridge', 'fake', 'demo'].includes(platformMode);
+}
+
+/** @param {ReturnType<createStore>['state']} state
+ * @param {Conversation} conv */
+export function selectedModel(state, conv) {
+  const models = state.modelsByAgent[conv.activeAgent];
+  return models.find(model => model.id === conv.activeModel) ??
+    models.find(model => Object.values(model.variants ?? {}).includes(conv.activeModel)) ??
+    (conv.configuredModel && conv.activeModel
+      ? { id: conv.activeModel, label: conv.activeModel, efforts: [conv.activeEffort] }
+      : undefined);
+}
+
+/** @param {ReturnType<createStore>['state']} state
+ * @param {Conversation} conv */
+export function canSendTurn(state, conv) {
+  const model = selectedModel(state, conv);
+  return conv.loaded && !conv.archived && canSend(state) && !state.loadingModels[conv.activeAgent] && Boolean(model &&
+    (!model.efforts.length || model.efforts.includes(conv.activeEffort)));
+}

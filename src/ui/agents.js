@@ -1,0 +1,82 @@
+// Agent metadata and access to real or explicitly selected demo streams.
+
+import { listDemoModels, runDemoAgent } from './demo.js';
+import * as claude from '../core/agents/claude.js';
+import * as codex from '../core/agents/codex.js';
+import * as agy from '../core/agents/agy.js';
+import { EFFORTS as MODEL_EFFORTS, isSelectableCodexModel, readCodexDefaultModel } from '../core/agents/models.js';
+
+/** @typedef {import('./state.js').AgentId} AgentId */
+/** @typedef {import('./state.js').EffortLevel} EffortLevel */
+/** @typedef {import('./state.js').PermissionPreset} PermissionPreset */
+/** @typedef {{ id: string, label: string, efforts: EffortLevel[],
+ *   variants?: Partial<Record<EffortLevel, string>> }} ModelInfo */
+
+const adapters = { claude, codex, agy };
+
+export const AGENTS = [
+  { id: /** @type {AgentId} */ ('claude'), label: 'Claude Code', shortLabel: 'Claude' },
+  { id: /** @type {AgentId} */ ('codex'), label: 'Codex', shortLabel: 'Codex' },
+  { id: /** @type {AgentId} */ ('agy'), label: 'Antigravity', shortLabel: 'Antigravity' },
+];
+
+export const EFFORTS = [
+  { id: /** @type {EffortLevel} */ ('low'), label: 'Rendah', shortLabel: 'Low' },
+  { id: /** @type {EffortLevel} */ ('medium'), label: 'Sedang', shortLabel: 'Med' },
+  { id: /** @type {EffortLevel} */ ('high'), label: 'Tinggi', shortLabel: 'High' },
+  { id: /** @type {EffortLevel} */ ('max'), label: 'Maks', shortLabel: 'Max' },
+];
+
+export const PERMISSIONS = [
+  { id: /** @type {PermissionPreset} */ ('read-only'), label: 'Hanya baca' },
+  { id: /** @type {PermissionPreset} */ ('edit'), label: 'Edit di folder' },
+  { id: /** @type {PermissionPreset} */ ('full'), label: 'Penuh' },
+];
+
+/**
+ * Get human-readable label for an agent ID.
+ * @param {string} agentId
+ * @returns {string}
+ */
+export function getAgentLabel(agentId) {
+  return AGENTS.find((a) => a.id === agentId)?.label || agentId;
+}
+
+/** @param {import('../platform/contract.js').Platform} platform
+ * @param {AgentId} agent
+ * @returns {Promise<{models: ModelInfo[], defaultModel: string}>} */
+export async function loadAgentModels(platform, agent, isDemo = false) {
+  if (agent === 'codex' && !isDemo) {
+    const [catalog, config] = await Promise.allSettled([codex.listModels(platform), readCodexDefaultModel(platform)]);
+    const models = catalog.status === 'fulfilled' ? catalog.value : [];
+    const configured = config.status === 'fulfilled' ? config.value : '';
+    const defaultModel = configured && isSelectableCodexModel({ slug: configured }) ? configured : '';
+    if (defaultModel && !models.some(model => model.id === defaultModel)) {
+      const explicitModel = { id: defaultModel, label: defaultModel, efforts: [...MODEL_EFFORTS] };
+      return { models: [explicitModel, ...models], defaultModel };
+    }
+    if (catalog.status === 'rejected') throw catalog.reason;
+    if (!models.length) throw new Error('Katalog model kosong.');
+    return { models, defaultModel };
+  }
+
+  const models = isDemo ? await listDemoModels(agent) : await adapters[agent].listModels(platform);
+  if (!models.length) throw new Error('Katalog model kosong.');
+  const defaultId = { claude: 'sonnet', codex: 'gpt-6.2-sol', agy: 'gemini-4-neon-medium' }[agent];
+  const preferred = models.find(model => model.id === defaultId || model.variants?.medium === defaultId);
+  if (!preferred) return { models, defaultModel: '' };
+  return {
+    models: models.map(model => model === preferred ? { ...model, id: defaultId } : model),
+    defaultModel: defaultId,
+  };
+}
+
+/**
+ * @param {import('../platform/contract.js').Platform} platform
+ * @param {AgentId} agent
+ * @param {import('../core/agents/common.js').AgentOptions} params
+ * @param {boolean} isDemo
+ */
+export function startAgentTurn(platform, agent, params, isDemo = false) {
+  return isDemo ? runDemoAgent(agent, params) : adapters[agent].run(platform, params);
+}

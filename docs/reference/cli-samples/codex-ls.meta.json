@@ -1,0 +1,6 @@
+{
+  "stderr": "Reading additional input from stdin...\n2026-12-14T18:08:25.667551Z  WARN codex_mcp_startup: MCP server unavailable server_name=\"idcloudhost\" reason=\"startup still pending; omitted from this turn\"\n",
+  "truncated": false,
+  "code": 0,
+  "signal": null
+}

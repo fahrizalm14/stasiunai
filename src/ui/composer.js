@@ -1,0 +1,415 @@
+// Bottom chat composer: layered 3D Antigravity-style card with attachments, drag-and-drop,
+// "+" action menu, model & permission pills inside the card bar, and folder picker pill below.
+
+import { isAgentQuotaExhausted } from '../core/quota.js';
+import { PERMISSIONS } from './agents.js';
+import { openComposerAddMenu } from './composer-add-menu.js';
+import { createComposerAttachments } from './composer-attachments.js';
+import { createAgentIcon, createIcon } from './icons.js';
+import { getEffortLabel, openModelMenu } from './model-menu.js';
+import { createPopover } from './popover.js';
+import { createSpinner } from './spinner.js';
+import { canSendTurn, selectedModel } from './state.js';
+import { formatCwdLabel } from './time.js';
+
+const PERMISSION_META = {
+  'read-only': {
+    icon: /** @type {const} */ ('lock'),
+    description: 'Agen hanya bisa membaca file tanpa mengubahnya',
+  },
+  edit: {
+    icon: /** @type {const} */ ('lock-open'),
+    description: 'Agen bisa mengedit file di dalam folder kerja',
+  },
+  full: {
+    icon: /** @type {const} */ ('shield'),
+    description: 'Agen bebas menjalankan perintah dan mengedit file',
+  },
+};
+
+/**
+ * Create the composer control center component.
+ * @param {HTMLElement} container
+ * @param {{
+ *   popover?: ReturnType<typeof createPopover>,
+ *   onSend: (text: string, attachments?: import('./attachments.js').PendingAttachment[]) => boolean | Promise<boolean>,
+ *   onStop: () => void,
+ *   onAgentChange?: (agent: import('./state.js').AgentId) => void,
+ *   onModelChange?: (modelId: string) => void,
+ *   onEffortChange?: (effort: import('./state.js').EffortLevel) => void,
+ *   onPermissionChange?: (perm: import('./state.js').PermissionPreset) => void,
+ *   onOpenFolderPicker?: (currentCwd: string) => void,
+ *   onSelectProject?: (projectId: string) => void,
+ *   onNewProject?: () => void,
+ *   onRequestModels?: (agent: import('./state.js').AgentId) => void,
+ *   getQuota?: () => import('../core/quota.js').QuotaSnapshot | null,
+ *   onOpenQuota?: (anchor: HTMLElement) => void,
+ * }} handlers
+ */
+export function createComposer(container, handlers) {
+  container.className = 'composer-shell';
+
+  const inner = document.createElement('div');
+  inner.className = 'composer-inner';
+
+  const frame = document.createElement('div');
+  frame.className = 'composer-frame';
+
+  const card = document.createElement('div');
+  card.className = 'composer-card';
+
+  const textarea = document.createElement('textarea');
+  textarea.className = 'composer-textarea';
+  textarea.rows = 1;
+  textarea.placeholder = 'Jelaskan tugas atau ajukan pertanyaan';
+  textarea.setAttribute('aria-label', 'Pesan untuk agen');
+
+  function autoResize() {
+    textarea.style.height = 'auto';
+    const nextHeight = Math.min(textarea.scrollHeight, 200);
+    textarea.style.height = `${Math.max(nextHeight, 24)}px`;
+  }
+
+  let isRunning = false;
+  let sendEnabled = false;
+  let isReady = false;
+  let submitting = false;
+  /** @type {ReturnType<import('./state.js').createStore>['state'] | null} */
+  let lastState = null;
+  /** @type {import('./state.js').Conversation | null} */
+  let lastConv = null;
+
+  const { attachBar, attachError, fileInput, handleFiles, getAttachments, setAttachments, showAttachError } =
+    createComposerAttachments(card, frame, () => isReady);
+
+  function submitCurrent() {
+    if (isRunning || !sendEnabled || submitting) return;
+    const text = textarea.value.trim();
+    if (!text) return;
+
+    const attachments = getAttachments();
+    if (!attachments.length) {
+      if (!handlers.onSend(text)) return;
+      textarea.value = '';
+      showAttachError('');
+      autoResize();
+      return;
+    }
+
+    submitting = true;
+    const batch = [...attachments];
+    Promise.resolve(handlers.onSend(text, batch)).then((accepted) => {
+      if (accepted) {
+        textarea.value = '';
+        setAttachments([]);
+        showAttachError('');
+        autoResize();
+      }
+    }).catch((err) => {
+      showAttachError(err instanceof Error ? err.message : 'Gagal menyiapkan lampiran.');
+    }).finally(() => {
+      submitting = false;
+    });
+  }
+
+  textarea.addEventListener('input', autoResize);
+  textarea.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      submitCurrent();
+    }
+  });
+
+  const cardBar = document.createElement('div');
+  cardBar.className = 'composer-card-bar';
+
+  const barLeft = document.createElement('div');
+  barLeft.className = 'composer-card-bar-left';
+
+  const barRight = document.createElement('div');
+  barRight.className = 'composer-card-bar-right';
+
+  const addBtn = document.createElement('button');
+  addBtn.type = 'button';
+  addBtn.className = 'composer-icon-btn composer-add-btn';
+  addBtn.setAttribute('aria-label', 'Tambah lampiran, folder, atau proyek');
+  addBtn.setAttribute('aria-haspopup', 'menu');
+  addBtn.setAttribute('aria-expanded', 'false');
+  addBtn.title = 'Lampirkan file, pilih folder, atau proyek';
+  addBtn.appendChild(createIcon('plus', { size: 17 }));
+
+  const modelPill = document.createElement('button');
+  modelPill.type = 'button';
+  modelPill.className = 'composer-pill pill-model';
+  modelPill.setAttribute('aria-haspopup', 'menu');
+  modelPill.setAttribute('aria-expanded', 'false');
+  modelPill.setAttribute('aria-label', 'Pilih model dan reasoning');
+  const modelIconSlot = document.createElement('span');
+  modelIconSlot.className = 'pill-icon-slot';
+  const modelNameEl = document.createElement('span');
+  modelNameEl.className = 'pill-label';
+  const modelEffortEl = document.createElement('span');
+  modelEffortEl.className = 'pill-muted';
+  const modelQuotaBadge = document.createElement('span');
+  modelQuotaBadge.className = 'pill-quota-badge';
+  modelQuotaBadge.hidden = true;
+  modelPill.append(
+    modelIconSlot,
+    modelNameEl,
+    modelEffortEl,
+    modelQuotaBadge,
+    createIcon('chevron-down', { size: 13, className: 'pill-chevron' }),
+  );
+
+  const permPill = document.createElement('button');
+  permPill.type = 'button';
+  permPill.className = 'composer-pill pill-permission';
+  permPill.setAttribute('aria-haspopup', 'menu');
+  permPill.setAttribute('aria-expanded', 'false');
+  permPill.setAttribute('aria-label', 'Preset izin');
+  const permIconSlot = document.createElement('span');
+  permIconSlot.className = 'pill-icon-slot';
+  const permLabelEl = document.createElement('span');
+  permLabelEl.className = 'pill-label';
+  permPill.append(
+    permIconSlot,
+    permLabelEl,
+    createIcon('chevron-down', { size: 13, className: 'pill-chevron' }),
+  );
+
+  const actionBtn = document.createElement('button');
+  actionBtn.type = 'button';
+  actionBtn.className = 'btn-send';
+  actionBtn.setAttribute('aria-label', 'Kirim');
+  actionBtn.title = 'Kirim';
+  actionBtn.appendChild(createIcon('arrow-up', { size: 17, strokeWidth: 2 }));
+  actionBtn.addEventListener('click', () => {
+    if (isRunning) handlers.onStop();
+    else submitCurrent();
+  });
+
+  barLeft.append(addBtn, modelPill);
+  barRight.append(permPill, actionBtn);
+  cardBar.append(barLeft, barRight);
+  card.append(attachBar, attachError, textarea, cardBar, fileInput);
+  frame.appendChild(card);
+
+  const pillsBar = document.createElement('div');
+  pillsBar.className = 'composer-pills';
+
+  const folderPill = document.createElement('button');
+  folderPill.type = 'button';
+  folderPill.className = 'composer-pill pill-folder';
+  folderPill.setAttribute('aria-haspopup', 'dialog');
+  folderPill.setAttribute('aria-label', 'Folder kerja');
+  const folderLabel = document.createElement('span');
+  folderLabel.className = 'pill-label';
+  folderLabel.textContent = '~';
+  folderPill.append(
+    createIcon('folder', { size: 14, className: 'pill-icon' }),
+    folderLabel,
+    createIcon('chevron-down', { size: 13, className: 'pill-chevron' }),
+  );
+
+  pillsBar.append(folderPill);
+  inner.append(frame, pillsBar);
+  container.replaceChildren(inner);
+
+  // Mount the fallback popover after the reset so it stays attached.
+  const popover = handlers.popover || createPopover(container);
+
+  addBtn.addEventListener('click', () => {
+    if (isReady && lastState && lastConv) openComposerAddMenu(popover, addBtn, fileInput, lastState, lastConv, handlers);
+  });
+
+  folderPill.addEventListener('click', () => {
+    if (!isReady || !lastConv) return;
+    handlers.onOpenFolderPicker?.(lastConv.cwd || '~');
+  });
+
+  /** @type {{ refresh: (state: any, conv: any) => void } | null} */
+  let activeModelMenu = null;
+
+  modelPill.addEventListener('click', () => {
+    if (!isReady || !lastState || !lastConv) return;
+    activeModelMenu = openModelMenu(popover, {
+      anchor: modelPill,
+      state: lastState,
+      conv: lastConv,
+      onRequestModels: handlers.onRequestModels,
+      getQuota: handlers.getQuota,
+      onOpenQuota: handlers.onOpenQuota,
+      onSelectModel(agentId, modelId, effort) {
+        if (lastConv && agentId !== lastConv.activeAgent) {
+          handlers.onAgentChange?.(agentId);
+        }
+        handlers.onModelChange?.(modelId);
+        if (effort) handlers.onEffortChange?.(effort);
+      },
+    });
+  });
+
+  permPill.addEventListener('click', () => {
+    if (!isReady || !lastConv) return;
+    const currentPerm = lastConv.activePermission;
+    popover.openMenu({
+      anchor: permPill,
+      title: 'Izin agen',
+      align: 'right',
+      preferAbove: true,
+      className: 'popover-permission',
+      items: PERMISSIONS.map((perm) => ({
+        label: perm.label,
+        description: PERMISSION_META[perm.id]?.description || '',
+        icon: PERMISSION_META[perm.id]?.icon || 'lock',
+        role: 'menuitemradio',
+        checked: currentPerm === perm.id,
+        onSelect: () => handlers.onPermissionChange?.(perm.id),
+      })),
+    });
+  });
+
+  let previousConversation;
+  let lastAgentIconKey = '';
+  let lastPermIconId = '';
+  let lastActionRunning = null;
+  let lastMenuSignature = '';
+  const drafts = new WeakMap();
+  const draftAttachments = new WeakMap();
+
+  /**
+   * Sync composer controls with active conversation and loaded models.
+   * @param {ReturnType<import('./state.js').createStore>['state']} state
+   * @param {import('./state.js').Conversation} conv
+   */
+  function render(state, conv) {
+    lastState = state;
+    lastConv = conv;
+    isRunning = conv.running;
+
+    const switched = previousConversation !== conv;
+    if (switched) {
+      if (previousConversation) {
+        drafts.set(previousConversation, textarea.value);
+        draftAttachments.set(previousConversation, getAttachments());
+      }
+      textarea.value = drafts.get(conv) ?? '';
+      setAttachments(draftAttachments.get(conv) ?? []);
+      showAttachError('');
+      previousConversation = conv;
+      autoResize();
+    }
+
+    isReady = conv.loaded && !conv.archived && !state.storageOpening &&
+      !['loading', 'unavailable'].includes(state.platformMode);
+    sendEnabled = canSendTurn(state, conv);
+
+    textarea.disabled = !isReady;
+    addBtn.disabled = !isReady;
+    folderPill.disabled = !isReady;
+    modelPill.disabled = !isReady;
+    permPill.disabled = !isReady;
+    actionBtn.disabled = !conv.running && !sendEnabled;
+
+    const cwd = conv.cwd || '~';
+    folderLabel.textContent = formatCwdLabel(cwd);
+    folderPill.title = cwd;
+
+    const loading = Boolean(state.loadingModels[conv.activeAgent]);
+    const unavailable = Boolean(state.modelErrors[conv.activeAgent]);
+    const chosen = selectedModel(state, conv);
+
+    const iconKey = loading ? 'loading' : conv.activeAgent;
+    if (lastAgentIconKey !== iconKey) {
+      lastAgentIconKey = iconKey;
+      modelIconSlot.replaceChildren(
+        loading ? createSpinner({ size: 13 }) : createAgentIcon(conv.activeAgent, 15),
+      );
+    }
+
+    const hasModelError = Boolean(unavailable && !chosen && !loading);
+    modelPill.className = hasModelError ? 'composer-pill pill-model is-error' : 'composer-pill pill-model';
+    if (chosen) {
+      modelNameEl.textContent = chosen.label || chosen.id;
+      const effortText = chosen.efforts.length ? getEffortLabel(conv.activeEffort) : '';
+      modelEffortEl.textContent = effortText;
+      modelEffortEl.hidden = !effortText;
+    } else if (loading) {
+      modelNameEl.textContent = 'Memuat model…';
+      modelEffortEl.textContent = '';
+      modelEffortEl.hidden = true;
+    } else if (unavailable) {
+      modelNameEl.textContent = 'Gagal memuat model';
+      modelEffortEl.textContent = '';
+      modelEffortEl.hidden = true;
+    } else {
+      modelNameEl.textContent = 'Pilih model';
+      modelEffortEl.textContent = '';
+      modelEffortEl.hidden = true;
+    }
+
+    const quotaSnap = handlers.getQuota?.() ?? null;
+    const quotaExhausted = isAgentQuotaExhausted(quotaSnap, conv.activeAgent, chosen?.id || conv.activeModel);
+    modelQuotaBadge.textContent = quotaExhausted ? 'Kuota habis' : '';
+    modelQuotaBadge.hidden = !quotaExhausted;
+
+    const permMeta = PERMISSION_META[conv.activePermission] || PERMISSION_META.edit;
+    const permInfo = PERMISSIONS.find((p) => p.id === conv.activePermission) || PERMISSIONS[1];
+    if (lastPermIconId !== conv.activePermission) {
+      lastPermIconId = conv.activePermission;
+      permIconSlot.replaceChildren(createIcon(permMeta.icon, { size: 14, className: 'pill-icon' }));
+    }
+    permLabelEl.textContent = permInfo.label;
+
+    if (lastActionRunning !== conv.running) {
+      lastActionRunning = conv.running;
+      if (conv.running) {
+        actionBtn.className = 'btn-send is-stop';
+        actionBtn.setAttribute('aria-label', 'Hentikan');
+        actionBtn.title = 'Hentikan';
+        actionBtn.replaceChildren(createIcon('square', { size: 14 }));
+      } else {
+        actionBtn.className = 'btn-send';
+        actionBtn.setAttribute('aria-label', 'Kirim');
+        actionBtn.title = 'Kirim';
+        actionBtn.replaceChildren(createIcon('arrow-up', { size: 17, strokeWidth: 2 }));
+      }
+    }
+
+    if (activeModelMenu && popover.isOpen(modelPill)) {
+      const sig = [
+        conv.activeAgent,
+        conv.activeModel,
+        conv.activeEffort,
+        JSON.stringify(state.loadingModels),
+        JSON.stringify(state.modelErrors),
+        state.modelsByAgent.claude.length,
+        state.modelsByAgent.codex.length,
+        state.modelsByAgent.agy.length,
+        quotaSnap?.data?.claude?.updatedAt ?? '',
+        quotaSnap?.data?.codex?.updatedAt ?? '',
+        quotaSnap?.data?.agy?.updatedAt ?? '',
+      ].join('|');
+      if (sig !== lastMenuSignature) {
+        lastMenuSignature = sig;
+        activeModelMenu.refresh(state, conv);
+      }
+    } else {
+      activeModelMenu = null;
+      lastMenuSignature = '';
+    }
+  }
+
+  /** @param {string} text */
+  function setDraftAndFocus(text) {
+    textarea.value = text;
+    autoResize();
+    textarea.focus();
+  }
+
+  function focusInput() {
+    textarea.focus();
+  }
+
+  return { render, setDraftAndFocus, focusInput, handleFiles };
+}

@@ -1,0 +1,402 @@
+// StasiunAI entry point: platform detection, persistent store, shell rendering, and chat orchestration.
+
+import { detectPlatform } from './startup.js';
+import { createQuotaStore, quotaLevel } from './core/quota.js';
+import { canSend, createStore, selectedModel } from './ui/state.js';
+import { createIcon } from './ui/icons.js';
+import { loadAgentModels } from './ui/agents.js';
+import { buildPromptWithAttachments } from './ui/attachments.js';
+import { createPersistence } from './ui/persist.js';
+import { createChatTurns } from './ui/turns.js';
+import { createPopoverMenu } from './ui/conv-menu.js';
+import { createFolderPicker } from './ui/folder-picker.js';
+import { createProjectDialog } from './ui/projects.js';
+import { createSearchModal } from './ui/search-modal.js';
+import { createSidebar } from './ui/sidebar.js';
+import { createSidebarResize } from './ui/sidebar-resize.js';
+import { createMessagesView } from './ui/messages.js';
+import { createComposer } from './ui/composer.js';
+import { openQuotaPopover } from './ui/quota-popover.js';
+import { createRightPanel } from './ui/right-panel.js';
+import { wireNarrowDrawers } from './ui/drawers.js';
+import {
+  createPermissionBanner,
+  createSettingsDialog,
+} from './ui/gate.js';
+
+const root = document.getElementById('app');
+const store = createStore();
+
+/** @type {import('./platform/contract.js').Platform | null} */
+let activePlatform = null;
+let platformError = '';
+/** @type {ReturnType<typeof createRightPanel> | null} */
+let rightPanel = null;
+const quota = createQuotaStore(() => (canSend(store.state) ? activePlatform : null));
+const persistence = createPersistence({
+  store,
+  onAlignModel: alignModel,
+  ensureModelsLoaded,
+});
+const turns = createChatTurns({
+  store,
+  getPlatform: () => activePlatform,
+  getChats: persistence.getChatsService,
+  onRunningChange: syncDockBadge,
+  onLimit: (event) => quota.recordLimit(event),
+  onTurnSettled: (conv, agent) => {
+    if (store.state.storageReady) void persistence.refreshConversations();
+    if (agent === 'codex' || agent === 'agy') void quota.refresh(agent);
+    rightPanel?.onTurnDone(conv);
+  },
+});
+
+/**
+ * Apply theme attribute to document root.
+ * @param {''|'light'|'dark'} theme
+ */
+function applyTheme(theme) {
+  if (theme === 'light' || theme === 'dark') {
+    document.documentElement.setAttribute('data-theme', theme);
+  } else {
+    document.documentElement.removeAttribute('data-theme');
+  }
+}
+
+/**
+ * Update macOS dock badge with number of active agent runs.
+ */
+function syncDockBadge() {
+  const count = store.countRunning();
+  activePlatform?.app?.setBadge?.(count > 0 ? String(count) : '').catch(() => {});
+}
+
+/**
+ * Ensure models are loaded for an agent and pick a valid default model & effort.
+ * In desktop mode prior to permission grant, avoid invoking CLI-backed model discovery.
+ * @param {import('./ui/state.js').AgentId} agent
+ */
+async function ensureModelsLoaded(agent) {
+  const { state } = store;
+  if (!activePlatform || !canSend(state) || state.loadingModels[agent] || state.modelsByAgent[agent].length) return;
+  state.loadingModels[agent] = true;
+  store.notify();
+
+  try {
+    const { models, defaultModel } = await loadAgentModels(activePlatform, agent, state.platformMode === 'demo');
+    state.modelsByAgent[agent] = models;
+    state.defaultModels[agent] = defaultModel;
+    state.modelErrors[agent] = false;
+    for (const conv of state.conversations) {
+      if (conv.activeAgent === agent) alignModel(conv);
+    }
+  } catch {
+    state.modelErrors[agent] = true;
+  } finally {
+    state.loadingModels[agent] = false;
+    store.notify();
+  }
+}
+
+function alignModel(conv) {
+  if (!store.state.modelsByAgent[conv.activeAgent].length) return;
+  conv.activeModel = selectedModel(store.state, conv)?.id ?? store.state.defaultModels[conv.activeAgent];
+  const chosen = selectedModel(store.state, conv);
+  if (chosen?.efforts.length && !chosen.efforts.includes(conv.activeEffort)) {
+    conv.activeEffort = chosen.efforts.includes('medium') ? 'medium' : chosen.efforts[0];
+  }
+}
+
+/**
+ * Request desktop permission from a user gesture and reload models when granted.
+ */
+async function handleRequestAccess() {
+  if (!activePlatform) return;
+  const next = await activePlatform.requestAccess();
+  store.state.accessState = next;
+  if (next === 'granted') {
+    await persistence.init(activePlatform);
+    if (!store.state.storageError) quota.start();
+  } else store.notify();
+}
+
+/**
+ * Mount the full chat workspace shell immediately (before awaiting desktop capability).
+ */
+function mountChatShell() {
+  if (!root) return null;
+
+  const shell = document.createElement('div');
+  shell.className = 'app-shell';
+
+  const sidebarEl = document.createElement('aside');
+  const mainEl = document.createElement('main');
+  mainEl.className = 'chat-main';
+
+  const topbar = document.createElement('header');
+  topbar.className = 'chat-topbar';
+  const topbarLeft = document.createElement('div');
+  topbarLeft.className = 'chat-topbar-left';
+  // Sidebar toggle lives in the sidebar brand row; the topbar copy shows only while the sidebar is hidden.
+  const sidebarToggleBtn = document.createElement('button');
+  sidebarToggleBtn.type = 'button';
+  sidebarToggleBtn.className = 'sidebar-toggle-btn';
+  sidebarToggleBtn.appendChild(createIcon('panel-left', { size: 16 }));
+  const topbarSidebarBtn = document.createElement('button');
+  topbarSidebarBtn.type = 'button';
+  topbarSidebarBtn.className = 'topbar-sidebar-btn';
+  topbarSidebarBtn.title = 'Tampilkan sidebar (⌘B)';
+  topbarSidebarBtn.setAttribute('aria-label', 'Tampilkan sidebar');
+  topbarSidebarBtn.appendChild(createIcon('panel-left', { size: 16 }));
+  const topbarTitle = document.createElement('div');
+  topbarTitle.className = 'chat-topbar-title';
+  topbarLeft.append(topbarSidebarBtn, topbarTitle);
+  const topbarRight = document.createElement('div');
+  topbarRight.className = 'chat-topbar-right';
+  const topbarSession = document.createElement('div');
+  topbarSession.className = 'chat-topbar-session';
+  rightPanel = createRightPanel({ shell, getPlatform: () => (canSend(store.state) ? activePlatform : null) });
+  topbarRight.append(topbarSession, rightPanel.toggleBtn);
+  topbar.append(topbarLeft, topbarRight);
+
+  const sidebarResize = createSidebarResize({ shell, toggleBtn: sidebarToggleBtn });
+  sidebarToggleBtn.addEventListener('click', () => sidebarResize.toggleCollapsed());
+  topbarSidebarBtn.addEventListener('click', () => sidebarResize.toggleCollapsed());
+
+  const permBannerEl = document.createElement('div');
+  const platformStatus = document.createElement('p');
+  platformStatus.className = 'permission-banner';
+  platformStatus.setAttribute('role', 'status');
+  const storageStatus = document.createElement('p');
+  storageStatus.className = 'storage-banner';
+  storageStatus.setAttribute('role', 'status');
+  storageStatus.hidden = true;
+  const messagesEl = document.createElement('section');
+  const composerEl = document.createElement('footer');
+
+  mainEl.append(topbar, platformStatus, permBannerEl, storageStatus, messagesEl, composerEl);
+  shell.append(sidebarEl, sidebarResize.resizer, mainEl, rightPanel.resizer, rightPanel.el);
+  wireNarrowDrawers({ shell, sidebar: sidebarResize, panel: rightPanel });
+  root.replaceChildren(shell);
+
+  const popoverMenu = createPopoverMenu(shell);
+  /** @type {{ refresh: () => void } | null} */
+  let activeQuotaPopover = null;
+  function showQuotaPopover(anchor) {
+    activeQuotaPopover = openQuotaPopover(popoverMenu, {
+      anchor,
+      getSnapshot: quota.getSnapshot,
+      onRefresh: () => void quota.refreshAll(),
+    });
+  }
+  quota.onChange(() => {
+    activeQuotaPopover?.refresh();
+    store.notify();
+  });
+  const folderPicker = createFolderPicker(shell, {
+    getPlatform: () => activePlatform,
+  });
+  const searchModal = createSearchModal(shell, {
+    getState: () => store.state,
+    searchStored: persistence.searchConversations,
+    onSelectConversation(id) {
+      void persistence.openConversation(id);
+    },
+  });
+  const projectDialog = createProjectDialog(shell, {
+    getModelsByAgent: () => store.state.modelsByAgent,
+    onBrowseFolder(currentPath, onPicked) {
+      void folderPicker.open({ initialPath: currentPath || '~', onSelect: onPicked });
+    },
+    onCreate: persistence.createProject,
+    onUpdate: persistence.updateProject,
+  });
+  const settingsDialog = createSettingsDialog(shell, {
+    getTheme: () => store.state.theme,
+    onSetTheme(next) {
+      store.setTheme(next);
+      applyTheme(next);
+      rightPanel?.refreshTheme();
+    },
+    getModelsByAgent: () => store.state.modelsByAgent,
+    onSaveDefaults: persistence.saveGlobalDefaults,
+  });
+
+  async function newChat(projectId = null) {
+    if (await persistence.createNewChat(projectId)) composer.focusInput();
+  }
+
+  function closeDrawerIfNarrow() {
+    if (window.innerWidth <= 760 && !sidebarResize.isCollapsed()) sidebarResize.toggleCollapsed(true);
+  }
+  const sidebar = createSidebar(sidebarEl, {
+    toggleButton: sidebarToggleBtn,
+    onNewChat: () => { closeDrawerIfNarrow(); void newChat(null); },
+    onNewChatInProject: (projectId) => { closeDrawerIfNarrow(); void newChat(projectId); },
+    onOpenSearch: () => { closeDrawerIfNarrow(); searchModal.open(); },
+    onSelectConversation(id) {
+      closeDrawerIfNarrow();
+      void persistence.openConversation(id);
+    },
+    onRenameConversation: (id, title) => persistence.renameConversation(id, title),
+    onTogglePin: (id) => persistence.togglePinConversation(id),
+    onArchiveConversation: (id) => persistence.archiveConversation(id),
+    onNewProject() {
+      projectDialog.open({ project: null, storageReady: store.state.storageReady, globalAgent: store.state.globalDefaults?.agent });
+    },
+    onEditProject(project) {
+      projectDialog.open({ project, storageReady: store.state.storageReady, globalAgent: store.state.globalDefaults?.agent });
+    },
+    onArchiveProject: (id) => persistence.archiveProject(id),
+    onOpenMenu: popoverMenu.open,
+    getQuotaLevel(state) {
+      const conv = state.conversations.find((c) => c.id === state.activeConversationId);
+      return conv ? quotaLevel(quota.getSnapshot(), conv.activeAgent, conv.activeModel) : null;
+    },
+    onOpenSettings() {
+      settingsDialog.open({
+        storageReady: store.state.storageReady,
+        defaults: store.state.globalDefaults,
+      });
+    },
+    onOpenQuota: showQuotaPopover,
+  });
+
+  const permBanner = createPermissionBanner(permBannerEl, {
+    onRequestAccess: handleRequestAccess,
+  });
+
+  const messagesView = createMessagesView(messagesEl, {
+    onQuickPrompt(text) {
+      composer.setDraftAndFocus(text);
+    },
+    onRetry: turns.retry,
+  });
+
+  const composer = createComposer(composerEl, {
+    popover: popoverMenu,
+    onRequestModels: ensureModelsLoaded,
+    getQuota: quota.getSnapshot,
+    onOpenQuota: showQuotaPopover,
+    onSend(text, attachments) {
+      if (!attachments?.length) return turns.send(text);
+      const isDemoOrFake = store.state.platformMode === 'demo' || store.state.platformMode === 'fake';
+      return buildPromptWithAttachments(activePlatform, text, attachments, isDemoOrFake)
+        .then((fullPrompt) => turns.send(fullPrompt));
+    },
+    onStop: turns.stop,
+    onAgentChange(agent) {
+      const conv = store.getActiveConversation();
+      conv.activeAgent = agent;
+      conv.activeModel = '';
+      conv.configuredModel = false;
+      conv.activeEffort = 'medium';
+      alignModel(conv);
+      store.notify();
+      ensureModelsLoaded(agent);
+    },
+    onModelChange(modelId) {
+      const conv = store.getActiveConversation();
+      conv.configuredModel = conv.configuredModel && conv.activeModel === modelId;
+      conv.activeModel = modelId;
+      alignModel(conv);
+      store.notify();
+    },
+    onEffortChange(effort) {
+      const conv = store.getActiveConversation();
+      conv.activeEffort = effort;
+      store.notify();
+    },
+    onPermissionChange(perm) {
+      const conv = store.getActiveConversation();
+      conv.activePermission = perm;
+      store.notify();
+    },
+    onOpenFolderPicker(currentCwd) {
+      void folderPicker.open({
+        initialPath: currentCwd || '~',
+        onSelect(chosen) {
+          const conv = store.getActiveConversation();
+          conv.cwd = chosen;
+          store.notify();
+        },
+      });
+    },
+    onSelectProject(projectId) {
+      void persistence.applyProjectToActive(projectId);
+    },
+    onNewProject() {
+      projectDialog.open({ project: null, storageReady: store.state.storageReady, globalAgent: store.state.globalDefaults?.agent });
+    },
+  });
+
+  const renderAll = () => {
+    const { state } = store;
+    const conv = store.getActiveConversation();
+    topbarTitle.textContent = conv.title;
+    const sid = conv.sessions[conv.activeAgent];
+    topbarSession.textContent = sid ? `Sesi: ${sid.slice(0, 14)}` : '';
+    sidebar.render(state);
+    permBanner.render(state.platformMode, state.accessState);
+    platformStatus.hidden = !platformError && state.platformMode !== 'loading';
+    platformStatus.textContent = platformError || 'Menyiapkan StasiunAI…';
+    storageStatus.textContent = state.storageError || state.historyError ||
+      (state.storageOpening ? 'Membuka penyimpanan riwayat…' : '');
+    storageStatus.hidden = !storageStatus.textContent;
+    messagesView.render(conv, state.platformMode === 'demo' || state.platformMode === 'fake');
+    composer.render(state, conv);
+    rightPanel?.setConversation(conv);
+  };
+
+  store.subscribe(renderAll);
+  renderAll();
+
+  // Keyboard shortcuts
+  window.addEventListener('keydown', (event) => {
+    if (event.defaultPrevented || event.target?.closest?.('dialog')) return;
+    const mod = event.metaKey || event.ctrlKey;
+    if (mod && event.key.toLowerCase() === 'n') {
+      event.preventDefault();
+      void newChat();
+    } else if (mod && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      searchModal.open();
+    } else if (mod && event.key.toLowerCase() === 'b') {
+      event.preventDefault();
+      sidebarResize.toggleCollapsed();
+    }
+  });
+
+  // Warn before reload/close if any agent is currently running (SPEC §4).
+  window.addEventListener('beforeunload', (event) => {
+    if (store.countRunning() > 0) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  });
+
+  return { renderAll };
+}
+
+async function activate(mode, platform) {
+  const access = mode === 'desktop' ? await platform.accessState() : 'granted';
+  activePlatform = platform;
+  store.state.accessState = access;
+  store.state.platformMode = mode;
+  const opening = persistence.init(platform);
+  if (opening) await opening;
+  else {
+    store.notify();
+    await ensureModelsLoaded(store.getActiveConversation().activeAgent);
+  }
+  if (canSend(store.state) && !store.state.storageError) quota.start();
+}
+
+// Render immediately before awaiting desktop capability (per desktop-api.md).
+applyTheme(store.state.theme);
+mountChatShell();
+detectPlatform({ root, store, activate }).catch(error => {
+  platformError = error?.message || 'Gagal menyiapkan StasiunAI.';
+  store.state.platformMode = 'unavailable';
+  store.notify();
+});

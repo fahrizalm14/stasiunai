@@ -1,0 +1,233 @@
+import { expect, test } from 'bun:test';
+import { openStore } from '../../src/core/store/repo.js';
+import { createSqlite } from '../../src/core/store/sqlite.js';
+import { createNodePlatform } from '../../src/platform/node.js';
+import { withStoreDir } from './fixture.js';
+
+const platform = createNodePlatform();
+
+test('migrates a new directory once, enables WAL and foreign keys, and reopens history', () => withStoreDir(async root => {
+  const dir = `${root}/nested/data`;
+  const [store] = await Promise.all([openStore(platform, { dir }), openStore(platform, { dir })]);
+  const project = await store.createProject({ name: 'StasiunAI', path: '/projects/stasiunai' });
+  const chat = await store.createConversation({ title: 'Migrasi', projectId: project.id });
+  const message = await store.addMessage({ conversationId: chat.id, role: 'user', text: 'Riwayat disimpan' });
+  await store.setSetting('theme', 'gelap');
+
+  const reopened = await openStore(platform, { dir });
+  expect(await reopened.getProject(project.id)).toEqual(project);
+  expect(await reopened.listMessages(chat.id)).toEqual([message]);
+  expect(await reopened.getSetting('theme')).toBe('gelap');
+  expect((await reopened.searchConversations('riwayat')).map(row => row.id)).toEqual([chat.id]);
+
+  const db = createSqlite(platform, `${dir}/stasiunai.db`);
+  expect(await db.query('SELECT version FROM schema_version ORDER BY version;')).toEqual([{ version: 1 }, { version: 2 }]);
+  expect(await db.query('PRAGMA journal_mode;')).toEqual([{ journal_mode: 'wal' }]);
+  expect(await db.query('PRAGMA foreign_keys;')).toEqual([{ foreign_keys: 1 }]);
+  expect(await db.query('PRAGMA trusted_schema;')).toEqual([{ trusted_schema: 0 }]);
+  expect(await db.query('PRAGMA foreign_key_check;')).toEqual([]);
+  const tables = await db.query("SELECT name FROM sqlite_schema WHERE type = 'table';");
+  expect(tables.map(row => row.name)).toEqual(expect.arrayContaining([
+    'projects', 'conversations', 'agent_sessions', 'messages', 'settings', 'artifacts', 'messages_fts', 'conversations_fts',
+  ]));
+}));
+
+test('rolls back schema changes and the version record when a migration fails', () => withStoreDir(async dir => {
+  const broken = {
+    ...platform,
+    fs: {
+      ...platform.fs,
+      readText: async path => `${await platform.fs.readText(path)}\nINSERT INTO missing_table VALUES (1);`,
+    },
+  };
+  await expect(openStore(broken, { dir })).rejects.toThrow('no such table: missing_table');
+  const db = createSqlite(platform, `${dir}/stasiunai.db`);
+  expect(await db.query('SELECT version FROM schema_version;')).toEqual([]);
+  expect(await db.query("SELECT name FROM sqlite_schema WHERE name = 'projects';")).toEqual([]);
+  const store = await openStore(platform, { dir });
+  expect(await store.listProjects()).toEqual([]);
+  expect(await db.query('SELECT version FROM schema_version ORDER BY version;')).toEqual([{ version: 1 }, { version: 2 }]);
+}));
+
+test('upgrades a version 1 database and rebuilds its search index', () => withStoreDir(async dir => {
+  const db = createSqlite(platform, `${dir}/stasiunai.db`);
+  const migration = await Bun.file(new URL('../../src/core/store/migrations/001_init.sql', import.meta.url)).text();
+  await db.write(`
+    PRAGMA trusted_schema=ON;
+    CREATE TABLE schema_version (version INTEGER PRIMARY KEY);
+    INSERT INTO schema_version VALUES (1);
+    ${migration}
+    INSERT INTO conversations (id, title, created_at, updated_at) VALUES ('legacy', 'Perjalanan', 1, 1);
+    INSERT INTO messages (id, conversation_id, role, text, created_at)
+    VALUES ('old', 'legacy', 'user', 'Berkemah', 1);`);
+
+  const store = await openStore(platform, { dir });
+  expect((await store.searchConversations('perjalanan berkemah')).map(row => row.id)).toEqual(['legacy']);
+  expect(await store.getMessage('old')).toMatchObject({ text: 'Berkemah', usage: null, steps: [] });
+  await store.updateMessage('old', { text: 'Berlayar' });
+  expect(await store.searchConversations('berkemah')).toEqual([]);
+  expect((await store.searchConversations('berlayar')).map(row => row.id)).toEqual(['legacy']);
+  expect(await db.query("SELECT name FROM sqlite_schema WHERE type = 'trigger';")).toEqual([]);
+}));
+
+test('creates, lists, edits and deletes projects while keeping linked chats', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const project = await store.createProject({
+    id: 'repo-1', name: 'Zebra', path: "/project/ada 'kutip'", remote: true,
+    defaultAgent: 'codex', defaultModel: 'gpt-6', defaultEffort: 'high', permission: 'edit', createdAt: 10,
+  });
+  const second = await store.createProject({ name: 'Alpha', path: '/project/alpha' });
+  expect(project).toEqual({
+    id: 'repo-1', name: 'Zebra', path: "/project/ada 'kutip'", remote: true, archived: false,
+    defaultAgent: 'codex', defaultModel: 'gpt-6', defaultEffort: 'high', permission: 'edit',
+    createdAt: 10, updatedAt: 10,
+  });
+  expect(await store.getProject(project.id)).toEqual(project);
+  expect(await store.listProjects()).toEqual([second, project]);
+  const updated = await store.updateProject(project.id, { name: 'Beta', remote: false, defaultModel: null });
+  expect(updated).toEqual({ ...project, name: 'Beta', remote: false, defaultModel: null, updatedAt: updated.updatedAt });
+  expect(updated.updatedAt).toBeGreaterThan(10);
+  const chat = await store.createConversation({ projectId: project.id });
+  expect(await store.deleteProject(project.id)).toBe(true);
+  expect(await store.getProject(project.id)).toBeNull();
+  expect(await store.updateProject(project.id, { name: 'Missing' })).toBeNull();
+  expect(await store.deleteProject(project.id)).toBe(false);
+  expect(await store.getConversation(chat.id)).toEqual({ ...chat, projectId: null });
+}));
+
+test('lists conversations by activity and filters project and archived state', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const project = await store.createProject({ name: 'Alpha', path: '/alpha' });
+  const older = await store.createConversation({ projectId: project.id, title: 'Awal', createdAt: 10 });
+  const newer = await store.createConversation({ title: 'Berikutnya', createdAt: 20 });
+  expect(await store.listConversations()).toEqual([newer, older]);
+  expect(await store.listConversations({ projectId: project.id })).toEqual([older]);
+  expect(await store.listConversations({ projectId: null })).toEqual([newer]);
+
+  const pinned = await store.updateConversation(older.id, { title: 'Judul baru', pinned: true });
+  expect(pinned).toEqual({ ...older, title: 'Judul baru', pinned: true, updatedAt: pinned.updatedAt });
+  expect(await store.listConversations()).toEqual([pinned, newer]);
+  const archived = await store.updateConversation(older.id, { archived: true });
+  expect(await store.listConversations()).toEqual([newer]);
+  expect(await store.listConversations({ archived: true })).toEqual([archived]);
+  expect(await store.listConversations({ archived: null })).toEqual([archived, newer]);
+  expect(await store.updateConversation(older.id, { archived: false, pinned: false, projectId: null }))
+    .toMatchObject({ archived: false, pinned: false, projectId: null });
+  expect(await store.deleteConversation(older.id)).toBe(true);
+  expect(await store.getConversation(older.id)).toBeNull();
+  expect(await store.deleteConversation(older.id)).toBe(false);
+}));
+
+test('keeps FTS synchronized with titles, edited messages and deleted chats', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const chat = await store.createConversation({ title: 'Kebun Café' });
+  expect((await store.searchConversations('cafe')).map(row => row.id)).toEqual([chat.id]);
+  const message = await store.addMessage({ conversationId: chat.id, role: 'assistant', text: 'Pohon durian' });
+  const second = await store.addMessage({ conversationId: chat.id, role: 'user', text: 'Bibit durian' });
+  expect((await store.searchConversations('kebun durian')).map(row => row.id)).toEqual([chat.id]);
+  expect((await store.searchConversations('pohon\u0000bibit')).map(row => row.id)).toEqual([chat.id]);
+  expect(await store.searchConversations('\u0000')).toEqual([]);
+  expect(await store.searchConversations('" OR (')).toEqual([]);
+  expect(await store.searchConversations('  ')).toEqual([]);
+
+  await store.updateConversation(chat.id, { title: 'Pasar' });
+  await store.updateMessage(message.id, { text: 'Panen mangga' });
+  expect(await store.searchConversations('kebun')).toEqual([]);
+  expect(await store.searchConversations('pohon')).toEqual([]);
+  expect((await store.searchConversations('pasar mangga')).map(row => row.id)).toEqual([chat.id]);
+  expect(await store.deleteMessage(second.id)).toBe(true);
+  expect(await store.searchConversations('durian')).toEqual([]);
+
+  await store.updateConversation(chat.id, { archived: true });
+  expect(await store.searchConversations('pasar')).toEqual([]);
+  expect((await store.searchConversations('pasar', { archived: null })).map(row => row.id)).toEqual([chat.id]);
+  await store.deleteConversation(chat.id);
+  expect(await store.listMessages(chat.id)).toEqual([]);
+  expect(await store.searchConversations('pasar', { archived: null })).toEqual([]);
+  const db = createSqlite(platform, `${dir}/stasiunai.db`);
+  expect(await db.query('SELECT * FROM messages_fts;')).toEqual([]);
+  expect(await db.query('SELECT * FROM conversations_fts;')).toEqual([]);
+}));
+
+test('stores messages in chronological order and persists final streaming content', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const chat = await store.createConversation({ createdAt: 1 });
+  const reply = await store.addMessage({ conversationId: chat.id, role: 'assistant', status: 'streaming', createdAt: 3 });
+  const prompt = await store.addMessage({ conversationId: chat.id, role: 'user', text: 'Halo', createdAt: 2 });
+  expect(await store.getMessage(reply.id)).toMatchObject({ text: '', status: 'streaming', steps: [], usage: null });
+  expect(await store.listMessages(chat.id)).toEqual([prompt, reply]);
+  expect((await store.getConversation(chat.id)).updatedAt).toBe(3);
+
+  const patch = {
+    text: 'Jawaban\u0000 lengkap 😺\nDengan dua baris.',
+    steps: [{ kind: 'tool', title: "Membaca 'file'", state: 'done' }],
+    usage: { inputTokens: 15, outputTokens: 28 },
+    status: 'done',
+  };
+  const updated = await store.updateMessage(reply.id, patch);
+  expect(updated).toEqual({ ...reply, ...patch });
+  expect((await store.getConversation(chat.id)).updatedAt).toBeGreaterThan(3);
+  const reopened = await openStore(platform, { dir });
+  expect(await reopened.listMessages(chat.id)).toEqual([prompt, updated]);
+  expect(await reopened.updateMessage(reply.id, { usage: null, steps: null })).toEqual({
+    ...updated, usage: null, steps: [],
+  });
+  const db = createSqlite(platform, `${dir}/stasiunai.db`);
+  expect(await db.query('SELECT usage_json, steps_json FROM messages WHERE id = :id;', { id: reply.id }))
+    .toEqual([{ usage_json: null, steps_json: null }]);
+  expect(await reopened.deleteMessage(reply.id)).toBe(true);
+  expect(await reopened.getMessage(reply.id)).toBeNull();
+  expect(await reopened.deleteMessage(reply.id)).toBe(false);
+}));
+
+test('resumes A after A→B→A and associates messages with the right conversation and session', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const chat = await store.createConversation({ createdAt: 1 });
+  const other = await store.createConversation({ createdAt: 2 });
+  const a = await store.saveAgentSession({
+    conversationId: chat.id, agent: 'claude', sessionId: 'session-a', model: 'sonnet', startedAt: 10,
+  });
+  const b = await store.saveAgentSession({
+    conversationId: chat.id, agent: 'codex', sessionId: 'session-b', model: 'gpt-6', startedAt: 20, remote: true,
+  });
+  const reopened = await openStore(platform, { dir });
+  expect(await reopened.getLastAgentSession(chat.id, 'claude')).toEqual(a);
+  expect(await reopened.getLastAgentSession(chat.id, 'codex')).toEqual(b);
+  expect(await reopened.getLastAgentSession(other.id, 'claude')).toBeNull();
+
+  const resumed = await reopened.saveAgentSession({ conversationId: chat.id, agent: 'claude', sessionId: a.sessionId });
+  expect(resumed).toEqual(a);
+  const completed = await reopened.saveAgentSession({
+    conversationId: chat.id, agent: 'claude', sessionId: a.sessionId, effort: 'high', endedAt: 30,
+  });
+  expect(completed).toEqual({ ...a, effort: 'high', endedAt: 30 });
+  const latest = await reopened.saveAgentSession({
+    conversationId: chat.id, agent: 'claude', sessionId: 'session-a-new', startedAt: 40,
+  });
+  expect(await reopened.getLastAgentSession(chat.id, 'claude')).toEqual(latest);
+
+  await expect(reopened.addMessage({
+    conversationId: other.id, agentSessionId: a.id, role: 'assistant', createdAt: 3,
+  })).rejects.toThrow('FOREIGN KEY constraint failed');
+  expect((await reopened.getConversation(other.id)).updatedAt).toBe(2);
+  const message = await reopened.addMessage({
+    conversationId: chat.id, agentSessionId: a.id, role: 'assistant', text: 'Melanjutkan sesi A',
+  });
+  expect(message.agentSessionId).toBe(a.id);
+  expect(await reopened.deleteConversation(chat.id)).toBe(true);
+  expect(await reopened.getMessage(message.id)).toBeNull();
+  expect(await reopened.getLastAgentSession(chat.id, 'claude')).toBeNull();
+}));
+
+test('stores and overwrites typed JSON settings', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const key = "preferensi'\neditor;😺";
+  expect(await store.getSetting(key, 'default')).toBe('default');
+  const value = { theme: 'gelap', model: '001', values: ['é\n', 1, false, null] };
+  await store.setSetting(key, value);
+  expect(await store.getSetting(key)).toEqual(value);
+  await store.setSetting(key, false);
+  expect(await store.getSetting(key)).toBe(false);
+  await store.setSetting(key, null);
+  expect(await store.getSetting(key, 'default')).toBeNull();
+}));

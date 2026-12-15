@@ -1,0 +1,206 @@
+import { describe, expect, test } from 'bun:test';
+import { readdir, readFile } from 'node:fs/promises';
+import * as agy from '../../src/core/agents/agy.js';
+import * as claude from '../../src/core/agents/claude.js';
+import * as codex from '../../src/core/agents/codex.js';
+
+const adapters = { agy, claude, codex };
+const samples = new URL('../../docs/reference/cli-samples/', import.meta.url);
+const fixtures = await readdir(samples);
+const parse = (adapter, records) => {
+  const state = {};
+  return records.flatMap(record => adapter.parseLine(JSON.stringify(record), state));
+};
+const answer = events => events.filter(event => event.type === 'text').map(event => event.delta).join('');
+
+for (const [agent, adapter] of Object.entries(adapters)) {
+  describe(agent, () => {
+    for (const file of fixtures.filter(name => name.startsWith(agent + '-') && name.endsWith('.jsonl'))) {
+      test(`parses ${file}`, async () => {
+        const source = await readFile(new URL(file, samples), 'utf8');
+        const state = {};
+        const events = source.split(/\r?\n/).flatMap(line => adapter.parseLine(line, state));
+        expect(events.every(event => ['session', 'text', 'step', 'usage', 'limit', 'info', 'error', 'done'].includes(event.type)))
+          .toBe(true);
+        const text = answer(events);
+        const session = events.find(event => event.type === 'session')?.sessionId;
+        if (/-turn[12]\.jsonl$/.test(file)) {
+          expect(session).toBeTruthy();
+          expect(events.filter(event => event.type === 'session')).toHaveLength(1);
+          expect(events.at(-1)).toEqual({ type: 'done', status: 'success' });
+          expect(events.find(event => event.type === 'usage')?.outputTokens).toBeGreaterThan(0);
+          if (file.endsWith('turn1.jsonl')) expect(text.trim()).toBe('pong');
+          else expect(text).toContain('pong');
+        } else {
+          const meta = JSON.parse(await readFile(new URL(file.replace('.jsonl', '.meta.json'), samples), 'utf8'));
+          const deniedCommand = file === 'agy-ls.jsonl';
+          const hasFailed = meta.code !== 0 || deniedCommand;
+          expect(events.at(-1)).toEqual({ type: 'done', status: hasFailed ? 'error' : 'success' });
+          expect(events.some(event => event.type === 'error')).toBe(hasFailed);
+          if (file.endsWith('invalid-model.jsonl')) {
+            expect(text).toBe('');
+            expect(events.find(event => event.type === 'error')?.message).toMatch(/model/i);
+          } else {
+            const kind = agent === 'codex' || file.endsWith('ls.jsonl') ? 'command' : 'file';
+            const action = events.findLast(event => event.type === 'step' && event.kind === kind);
+            expect(action?.state).toBe(deniedCommand ? 'error' : 'done');
+            if (deniedCommand) expect(action.detail).toContain('denied permission');
+          }
+        }
+      });
+    }
+
+    test('unknown and malformed input', () => {
+      const unknown = { event: 'new_event', type: 'new_event' };
+      expect(parse(adapter, [unknown])).toEqual([{
+        type: 'step', kind: 'tool', title: 'Aktivitas agen',
+        detail: JSON.stringify(unknown), state: 'done',
+      }]);
+      for (const line of ['', 'not a record', 'null', '[]', '42']) {
+        expect(adapter.parseLine(line, {})).toEqual([]);
+      }
+    });
+  });
+}
+
+test('Claude partial text, tool-result pairing, quota window and usage', () => {
+  const events = parse(claude, [
+    { type: 'stream_event', event: { type: 'message_start', message: { id: 'm1' } } },
+    { type: 'stream_event', event: { type: 'content_block_delta', index: 1, delta: { text: 'po' } } },
+    { type: 'stream_event', event: { type: 'content_block_delta', index: 1, delta: { text: 'ng' } } },
+    { type: 'assistant', message: { id: 'm1', content: [
+      { type: 'text', text: 'pong' },
+      { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } },
+      { type: 'tool_use', id: 't2', name: 'Edit', input: { file_path: 'notes.txt' } },
+      { type: 'thinking', thinking: 'Read notes' },
+    ] } },
+    { type: 'user', message: { content: [
+      { type: 'tool_result', tool_use_id: 't1', content: 'notes.txt' },
+      { type: 'tool_result', tool_use_id: 't2', is_error: true, content: 'denied' },
+    ] } },
+    { type: 'rate_limit_event', rate_limit_info: {
+      rateLimitType: 'seven_day', unifiedWindows: {
+        seven_day: { status: 'allowed', utilization: 0.95, resetsAt: 1_800_000_000 },
+      },
+    } },
+    { type: 'result', result: 'pong', usage: { input_tokens: 2, output_tokens: 4 } },
+  ]);
+  expect(events.filter(event => event.type === 'text').map(event => event.delta)).toEqual(['po', 'ng']);
+  expect(events.filter(event => event.type === 'step').map(event => [event.kind, event.state]))
+    .toEqual([['command', 'running'], ['file', 'running'], ['thinking', 'done'], ['command', 'done'], ['file', 'error']]);
+  expect(events).toContainEqual({
+    type: 'limit',
+    agent: 'claude',
+    status: 'allowed',
+    resetsAt: new Date(1_800_000_000_000).toISOString(),
+    utilization: 0.95,
+    windows: {
+      seven_day: {
+        utilization: 0.95,
+        resetsAt: new Date(1_800_000_000_000).toISOString(),
+        status: 'allowed',
+      },
+    },
+  });
+  expect(events).toContainEqual({ type: 'usage', inputTokens: 2, outputTokens: 4 });
+});
+
+test('Claude error result produces an error and terminal status', () => {
+  const events = parse(claude, [
+    { type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['Unknown model'] },
+  ]);
+  expect(events.map(event => event.type)).toEqual(['error', 'done']);
+  expect(events[0].message).toContain('Unknown model');
+  expect(events[1].status).toBe('error');
+});
+
+test('Codex item snapshots, reasoning, commands, files and plan', () => {
+  const events = parse(codex, [
+    { type: 'item.started', item: { type: 'agent_message', id: 'm1', text: 'po' } },
+    { type: 'item.updated', item: { type: 'agent_message', id: 'm1', text: 'pong' } },
+    { type: 'item.completed', item: { type: 'agent_message', id: 'm1', text: 'pong' } },
+    { type: 'item.started', item: { type: 'command_execution', command: 'ls', status: 'in_progress' } },
+    { type: 'item.completed', item: { type: 'file_change', changes: [{ path: 'notes.txt', kind: 'add' }] } },
+    { type: 'item.completed', item: { type: 'reasoning', text: 'Check notes' } },
+    { type: 'item.completed', item: { type: 'todo_list', items: [{ text: 'Read notes', completed: true }] } },
+  ]);
+  expect(events.filter(event => event.type === 'text').map(event => event.delta)).toEqual(['po', 'ng']);
+  expect(events.filter(event => event.type === 'step').map(event => [event.kind, event.state]))
+    .toEqual([['command', 'running'], ['file', 'done'], ['thinking', 'done'], ['plan', 'done']]);
+});
+
+test('Codex quota errors are classified and duplicate failures are suppressed', () => {
+  const message = 'Usage limit reached';
+  const events = parse(codex, [{ type: 'error', message }, { type: 'turn.failed', error: { message } }]);
+  expect(events.map(event => event.type)).toEqual(['limit', 'error', 'done']);
+  expect(events.at(-1)).toEqual({ type: 'done', status: 'error' });
+});
+
+test('Codex separates messages without separating chunks of the same message', () => {
+  const item = (stage, id, text) => ({ type: `item.${stage}`, item: { type: 'agent_message', id, text } });
+  expect(answer(parse(codex, [
+    item('completed', 'commentary', '4721.'),
+    item('started', 'answer', ''),
+    item('updated', 'answer', 'Saya'),
+    item('updated', 'answer', 'Saya ingat.'),
+    item('completed', 'answer', 'Saya ingat.'),
+    item('completed', 'postscript', '\nSelesai.'),
+  ]))).toBe('4721.\nSaya ingat.\nSelesai.');
+});
+
+test('Antigravity uses turn usage and handles tool steps and quota failures', () => {
+  const events = parse(agy, [
+    { event: 'step_update', step_update: { step_type: 'tool_call', tool_name: 'run_command', state: 'ACTIVE',
+      tool_info: { parameters: { CommandLine: 'ls' } } } },
+    { event: 'step_update', step_update: { step_type: 'tool', tool_name: 'write_to_file', state: 'DONE',
+      tool_info: { parameters: { TargetFile: 'notes.txt' } } } },
+    { event: 'step_update', step_update: { step_type: 'agent_response', text_delta: 'pong',
+      usage: { input_tokens: 4, output_tokens: 5 } } },
+    { event: 'result', result: { status: 'SUCCESS', response: 'pong', num_turns: 2,
+      usage: { input_tokens: 90, output_tokens: 50 } } },
+  ]);
+  expect(events.map(event => event.type)).toEqual(['step', 'step', 'text', 'usage', 'done']);
+  expect(events[0]).toMatchObject({ kind: 'command', state: 'running', detail: 'ls' });
+  expect(events[1]).toMatchObject({ kind: 'file', state: 'done', detail: 'notes.txt' });
+  expect(events[3]).toEqual({ type: 'usage', inputTokens: 4, outputTokens: 5 });
+  expect(parse(agy, [{ event: 'result', result: { status: 'RESOURCE_EXHAUSTED' } }])
+    .map(event => event.type)).toEqual(['limit', 'error', 'done']);
+});
+
+test('Claude real streaming samples emit the complete answer exactly once', async () => {
+  for (const scenario of ['read', 'ls', 'edit']) {
+    const source = await readFile(new URL(`claude-${scenario}.jsonl`, samples), 'utf8');
+    const records = source.trim().split('\n').map(JSON.parse);
+    const expected = records.find(record => record.type === 'result').result;
+    expect(expected).toBeTruthy();
+    expect(answer(parse(claude, records))).toBe(expected);
+    if (scenario === 'ls') {
+      expect(records.some(record => record.event?.delta?.type === 'text_delta' && record.event.index === 1)).toBe(true);
+    }
+  }
+});
+
+test('Claude preserves multiple text blocks after thinking in the same message', () => {
+  const stream = event => ({ type: 'stream_event', event });
+  const snapshot = (uuid, text) => ({ type: 'assistant', uuid, message: { id: 'm', content: [{ type: 'text', text }] } });
+  expect(answer(parse(claude, [
+    stream({ type: 'message_start', message: { id: 'm' } }),
+    stream({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'pong' } }),
+    snapshot('first', 'pong'),
+    snapshot('first', 'pong'),
+    stream({ type: 'content_block_start', index: 3, content_block: { type: 'text', text: '' } }),
+    snapshot('second', 'pong'),
+    { type: 'result', result: 'pongpong' },
+  ]))).toBe('pongpong');
+});
+
+test('Codex deduplicates repeated string errors and retains distinct messages', () => {
+  const events = parse(codex, [
+    { type: 'error', error: 'first message' },
+    { type: 'error', error: 'second message' },
+    { type: 'turn.failed', error: 'second message' },
+  ]);
+  expect(events.filter(event => event.type === 'error').map(event => event.message))
+    .toEqual(['first message', 'second message']);
+  expect(events.at(-1)).toEqual({ type: 'done', status: 'error' });
+});

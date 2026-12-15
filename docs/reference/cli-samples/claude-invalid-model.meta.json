@@ -1,0 +1,6 @@
+{
+  "stderr": "[claude-code:unrecognized_model] {\"model\":\"stasiunai-model-does-not-exist\",\"query_source\":\"sdk\"}\n",
+  "truncated": false,
+  "code": 1,
+  "signal": null
+}

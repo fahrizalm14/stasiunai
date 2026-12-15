@@ -1,0 +1,232 @@
+import { expect, test } from 'bun:test';
+import * as agy from '../../src/core/agents/agy.js';
+import * as claude from '../../src/core/agents/claude.js';
+import * as codex from '../../src/core/agents/codex.js';
+import { lineBuffer, runAgent, stopProcess, STOP_GRACE_MS } from '../../src/core/agents/common.js';
+import { createFakePlatform } from '../../src/platform/fake.js';
+
+async function collect(events) {
+  const result = [];
+  for await (const event of events) result.push(event);
+  return result;
+}
+
+const text = events => events.filter(event => event.type === 'text').map(event => event.delta).join('');
+
+test('line buffer handles CRLF, multiple records in one chunk, and an unterminated record', () => {
+  const lines = lineBuffer();
+  expect(lines.push('{"text":"po')).toEqual([]);
+  expect(lines.push('ng"}\r')).toEqual([]);
+  expect(lines.push('\n{"another":1}\nend')).toEqual(['{"text":"pong"}', '{"another":1}']);
+  expect(lines.flush()).toEqual(['end']);
+  expect(lines.flush()).toEqual([]);
+});
+
+for (const [name, agent] of Object.entries({ claude, codex, agy })) {
+  test(`fake platform replays ${name} startup and resume with split chunks`, async () => {
+    const fake = createFakePlatform({ delay: 0, chunkSize: 64 });
+    const opts = { prompt: 'hello', cwd: '/test' };
+    const turn1 = await collect(agent.run(fake, opts));
+    const sessionId = turn1.find(event => event.type === 'session')?.sessionId;
+    expect(sessionId).toBeTruthy();
+    expect(text(turn1).trim()).toBe('pong');
+    expect(turn1.filter(event => event.type === 'done')).toEqual([{ type: 'done', status: 'success' }]);
+
+    const turn2 = await collect(agent.run(fake, { ...opts, sessionId }));
+    expect(turn2.find(event => event.type === 'session')?.sessionId).toBe(sessionId);
+    expect(text(turn2)).toContain('pong');
+    expect(text(turn2).trim()).not.toBe('pong');
+  });
+}
+
+test('fake filesystem supports append, directory rename and trash with collision', async () => {
+  const { fs } = createFakePlatform({ files: { '~/work/file.txt': 'first' } });
+  const home = await fs.home();
+  await fs.appendText('~/work/file.txt', ' line');
+  await fs.rename('~/work', '~/project');
+  expect(await fs.exists('~/work')).toBe(false);
+  expect(await fs.readText('~/project/file.txt')).toBe('first line');
+  expect(await fs.list(home + '/project')).toEqual([
+    { name: 'file.txt', isFile: true, isDirectory: false, isSymbolicLink: false },
+  ]);
+  await fs.trash('~/project/file.txt');
+  await fs.writeText('~/project/file.txt', 'second');
+  await fs.trash('~/project/file.txt');
+  expect(await fs.readText('~/.Trash/file.txt')).toBe('first line');
+  expect(await fs.readText('~/.Trash/file.txt-1')).toBe('second');
+});
+
+test('abort ends a running fake process, and pre-abort skips spawn', async () => {
+  const abort = new AbortController();
+  let spawns = 0;
+  const platform = createFakePlatform({ delay: 10, chunkSize: 4 });
+  const spawn = platform.proc.spawn;
+  platform.proc.spawn = (...args) => { spawns++; return spawn(...args); };
+  const opts = { cwd: '/test', prompt: 'hello', signal: abort.signal };
+  const running = collect(codex.run(platform, opts));
+  await Bun.sleep(40);
+  abort.abort();
+  const events = await running;
+  expect(events.at(-1)).toEqual({ type: 'done', status: 'stopped' });
+  expect(await collect(codex.run(platform, opts))).toEqual([{ type: 'done', status: 'stopped' }]);
+  expect(spawns).toBe(1);
+});
+
+test('stop sends SIGINT once and escalates to SIGKILL after the grace period', async () => {
+  expect(STOP_GRACE_MS).toBe(5_000);
+  const abort = new AbortController();
+  const signals = [];
+  let killed;
+  const escalation = new Promise(done => { killed = done; });
+  const stop = stopProcess({ async kill(signal) {
+    signals.push(signal);
+    if (signal === 'SIGKILL') killed();
+  } }, abort.signal, 20);
+  abort.abort();
+  stop.stop();
+  await Promise.resolve();
+  expect(signals).toEqual(['SIGINT']);
+  await escalation;
+  expect(signals).toEqual(['SIGINT', 'SIGKILL']);
+  stop.finish();
+});
+
+test('a process exit cancels scheduled escalation', async () => {
+  const signals = [];
+  const stop = stopProcess({ async kill(signal) { signals.push(signal); } }, undefined, 10);
+  stop.stop();
+  await Promise.resolve();
+  stop.finish();
+  await Bun.sleep(25);
+  expect(signals).toEqual(['SIGINT']);
+});
+
+test('process failure uses stderr, flushes final stdout line, and overrides optimistic done', async () => {
+  const platform = createFakePlatform({ delay: 0, scenario: 'failure', loadSample: async name => {
+    expect(name).toBe('codex-failure');
+    return {
+      stdout: '{"type":"turn.completed","usage":{"input_tokens":5,"output_tokens":1}}',
+      stderr: '429 Usage limit reached', code: 1,
+    };
+  } });
+  const events = await collect(codex.run(platform, { cwd: '/test', prompt: 'hello' }));
+  expect(events.map(event => event.type)).toEqual(['usage', 'limit', 'error', 'done']);
+  expect(events.at(-1)).toEqual({ type: 'done', status: 'error' });
+});
+
+test('Codex shows successful stderr as info while JSON failures remain errors on exit zero', async () => {
+  const warning = '[ECLI] This session was recorded with model old but is resuming with new.';
+  for (const failure of [null, { type: 'error', message: 'Request failed' },
+    { type: 'turn.failed', error: { message: 'Request failed' } }]) {
+    const platform = createFakePlatform({ delay: 0, chunkSize: 21, loadSample: async () => ({
+      stdout: [
+        { type: 'item.completed', item: { type: 'agent_message', id: 'm', text: '4721' } },
+        failure?.type === 'turn.failed' ? failure : { type: 'turn.completed' },
+        ...(failure?.type === 'error' ? [failure] : []),
+      ].map(record => JSON.stringify(record)).join('\n'),
+      stderr: warning, code: 0,
+    }) });
+    const events = await collect(codex.run(platform, { cwd: '/test', prompt: 'answer' }));
+    expect(text(events)).toBe('4721');
+    expect(events.at(-1)).toEqual({ type: 'done', status: failure ? 'error' : 'success' });
+    expect(events.filter(event => event.type === 'info')).toEqual(failure ? [] : [{ type: 'info', message: warning }]);
+    expect(events.some(event => event.type === 'error')).toBe(Boolean(failure));
+  }
+});
+
+test('the per-platform agent limit frees slots on exit', async () => {
+  const platform = createFakePlatform({ delay: 20, loadSample: async () => ({
+    stdout: '{"type":"turn.completed"}\n',
+  }) });
+  const opts = { cwd: '/test', prompt: 'hello' };
+  const active = Array.from({ length: 8 }, () => collect(codex.run(platform, opts)));
+  expect(await collect(codex.run(platform, opts))).toEqual([
+    { type: 'error', code: 'EAGAIN', message: 'Delapan agen sedang berjalan.' },
+    { type: 'done', status: 'error' },
+  ]);
+  await Promise.all(active);
+  expect((await collect(codex.run(platform, opts))).at(-1)).toEqual({ type: 'done', status: 'success' });
+});
+
+test('a home-relative cwd is expanded for the process and CLI flag', async () => {
+  const platform = createFakePlatform({ delay: 0, scenario: ({ cmd, args }) => {
+    expect(cmd).toBe('/home/stasiunai/.bun/bin/bun');
+    expect(args[args.indexOf('-C') + 1]).toBe('/home/stasiunai/project');
+    return 'turn1';
+  } });
+  const spawn = platform.proc.spawn;
+  platform.proc.spawn = (cmd, args, opts) => {
+    expect(opts.cwd).toBe('/home/stasiunai/project');
+    return spawn(cmd, args, opts);
+  };
+  const events = await collect(codex.run(platform, { cwd: '~/project', prompt: 'hello' }));
+  expect(text(events)).toBe('pong');
+});
+
+test('a parser exception during a chunk or final flush still drains and ends the turn', async () => {
+  const build = async () => ['/test/claude', []];
+  for (const stdout of ['bad\ngood\n', 'good\nbad']) {
+    const fake = createFakePlatform({ delay: 0, loadSample: async () => ({ stdout }) });
+    const events = await collect(runAgent(fake, { cwd: '/test', prompt: 'hello' }, 'claude', build, line => {
+      if (line === 'bad') throw new Error('Unexpected record');
+      return [{ type: 'text', delta: line }, { type: 'done', status: 'success' }];
+    }));
+    expect(text(events)).toBe('good');
+    expect(events.find(event => event.type === 'error')?.code).toBe('EPROTO');
+    expect(events.at(-1)).toEqual({ type: 'done', status: 'error' });
+  }
+});
+
+test('Stop releases the agent slot and reports a timeout if the host stays silent', async () => {
+  const fake = createFakePlatform({ delay: 10 });
+  const spawn = fake.proc.spawn;
+  const abort = new AbortController();
+  const signals = [];
+  fake.proc.spawn = () => {
+    fake.proc.spawn = spawn;
+    queueMicrotask(() => abort.abort());
+    return {
+      onOutput() {}, onExit() {}, onError() {}, async end() {},
+      async kill(signal) { signals.push(signal); },
+    };
+  };
+  const opts = { cwd: '/test', prompt: 'hello' };
+  const events = await collect(claude.run(fake, { ...opts, signal: abort.signal }));
+  expect(signals).toEqual(['SIGINT', 'SIGKILL']);
+  expect(events[0]).toMatchObject({ type: 'error', code: 'ETIMEDOUT' });
+  expect(events.at(-1)).toEqual({ type: 'done', status: 'error' });
+  const next = await Promise.all(Array.from({ length: 8 }, () => collect(claude.run(fake, opts))));
+  expect(next.map(result => result.at(-1).status)).toEqual(Array(8).fill('success'));
+}, 9_000);
+
+test('the fake Codex only detects resume at the subcommand position', async () => {
+  const fake = createFakePlatform({ delay: 0 });
+  const opts = { cwd: '/test', prompt: 'resume', model: 'resume' };
+  expect(text(await collect(codex.run(fake, opts)))).toBe('pong');
+  expect(text(await collect(codex.run(fake, { ...opts, sessionId: 'previous-session' })))).not.toBe('pong');
+});
+
+test('unsupported remote options never spawn Claude or Codex locally', async () => {
+  const fake = createFakePlatform();
+  fake.proc.spawn = () => { throw new Error('Must not spawn'); };
+  for (const adapter of [claude, codex]) {
+    const events = await collect(adapter.run(fake, { cwd: '/test', prompt: 'remote', remote: true }));
+    expect(events[0]).toMatchObject({ code: 'ENOSYS' });
+    expect(events.at(-1)).toEqual({ type: 'done', status: 'error' });
+  }
+});
+
+test('the single dash sentinel sends the literal Codex prompt via stdin', async () => {
+  const fake = createFakePlatform({ delay: 0 });
+  const spawn = fake.proc.spawn;
+  const calls = [];
+  fake.proc.spawn = (...args) => {
+    expect(args[1].slice(-2)).toEqual(['--', '-']);
+    const handle = spawn(...args);
+    handle.write = async text => { calls.push(text); };
+    handle.end = async () => { calls.push('end'); };
+    return handle;
+  };
+  await collect(codex.run(fake, { cwd: '/test', prompt: '-' }));
+  expect(calls).toEqual(['-', 'end']);
+});
