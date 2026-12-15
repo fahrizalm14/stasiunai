@@ -39,7 +39,7 @@ const RULES = [
  */
 function transcriptItems(messages) {
   return messages
-    .filter(m => (m.role === 'user' || m.role === 'assistant') && m.text?.trim())
+    .filter(hasConversationText)
     .map(message => ({
       message,
       line: contextData(message.role === 'user' ? 'pengguna' : `agen ${message.agent ?? ''}`,
@@ -107,14 +107,16 @@ function workState(messages, cwd = '') {
   return lines.length ? `Status kerja:\n${lines.join('\n')}` : '';
 }
 
-/** No-model fallback when the cheap model fails: last user asks plus the last answer. */
-function extractiveSummary(messages) {
-  const users = messages.filter(m => m.role === 'user' && m.text?.trim());
-  const lastAnswer = messages.findLast(m => m.role === 'assistant' && m.text?.trim());
-  const asks = [...new Set([users[0], ...users.slice(-3)].filter(Boolean))];
-  const lines = ['Tujuan:', ...asks.map(m => `- ${condenseMessage(m.text, 200)}`)];
-  if (lastAnswer) lines.push('Laporan agen sebelumnya:', `- ${condenseMessage(lastAnswer.text, 300)}`);
-  return lines.join('\n');
+/** @param {Msg} message */
+function hasConversationText(message) {
+  return (message.role === 'user' || message.role === 'assistant') && Boolean(message.text?.trim());
+}
+
+/** @param {Msg[]} messages @param {number} [budget] */
+function conversationExcerpt(messages, budget = Infinity) {
+  const perMessage = Math.max(0, Math.floor(budget / messages.length) - 4);
+  return messages.map(message =>
+    `${message.role === 'user' ? 'U' : 'A'}: ${condenseMessage(message.text, perMessage)}`).join('\n');
 }
 
 /**
@@ -148,7 +150,8 @@ export function condenseMessage(text, maxChars = MAX_TAIL_MESSAGE_CHARS) {
   const clean = safeContextText(text).replace(/\s+/g, ' ').trim();
   if (clean.length <= maxChars) return clean;
   const sep = ' … ';
-  const budget = Math.max(30, maxChars - sep.length * 2);
+  if (maxChars <= sep.length * 2) return clean.slice(0, maxChars);
+  const budget = maxChars - sep.length * 2;
   const headLen = Math.floor(budget * 0.4);
   const midLen = Math.floor(budget * 0.25);
   const tailLen = budget - headLen - midLen;
@@ -165,84 +168,108 @@ export function condenseMessage(text, maxChars = MAX_TAIL_MESSAGE_CHARS) {
  * @param {number} [limit]
  */
 export function tailTranscript(messages, limit = COMPACT_TAIL_MESSAGES) {
-  const chat = messages.filter(m => (m.role === 'user' || m.role === 'assistant') && m.text?.trim());
-  return chat
-    .slice(-Math.max(1, limit))
-    .map(m => `${m.role === 'user' ? 'U' : 'A'}: ${condenseMessage(m.text, MAX_TAIL_MESSAGE_CHARS)}`)
-    .join('\n');
+  const tail = messages.filter(hasConversationText).slice(-Math.max(1, limit));
+  return conversationExcerpt(tail, tail.length * (MAX_TAIL_MESSAGE_CHARS + 4));
 }
 
 /**
  * @param {{
  *   store: { listMessages(id: string): Promise<Msg[]>, getLastAgentSession(id: string, agent: string): Promise<object|null>,
- *            getLatestHandoff(id: string, kind: Handoff['kind']): Promise<Handoff|null>, addHandoff(input: object): Promise<Handoff> },
+ *            getLatestHandoff(id: string, kind: Handoff['kind'], options?: {reusableOnly?: boolean}): Promise<Handoff|null>,
+ *            addHandoff(input: object): Promise<Handoff> },
  *   memoryContext?: (conversationId: string, projectId: string|null) => Promise<string>,
  *   runTask: (prompt: string, signal?: AbortSignal, meta?: {kind: string, conversationId: string|null}) => Promise<string>,
  * }} deps
  */
 export function createHandoffService({ store, memoryContext, runTask }) {
-  /**
-   * One rolling step: the previous summary plus one chunk of messages. A failed call falls back to
-   * an extractive summary of that chunk only, so the chunk is still represented and nothing else is skipped.
-   * @param {{ line: string, message: Msg }[]} chunk @param {string} base
-   */
-  async function summarizeChunk(chunk, base, meta) {
+  /** @param {{ line: string, message: Msg }[]} chunk @param {string} base */
+  async function summarizeChunk(chunk, base, meta, signal) {
     const transcript = chunk.map(item => item.line).join('\n');
     try {
       const prompt = `${RULES}\n\n${base ? `Previous summary:\n${contextData('ringkasan sebelumnya', base)}\n\n` : ''}New messages:\n${transcript}`;
-      const body = safeContextText(await runTask(prompt, undefined, meta)).trim().slice(0, MAX_SUMMARY_CHARS);
-      if (body) return body;
-    } catch { /* fall through to the extractive summary */ }
-    const recent = extractiveSummary(chunk.map(item => item.message));
-    if (!base) return recent;
-    const room = Math.max(200, MAX_SUMMARY_CHARS - recent.length - 2);
-    return `${condenseMessage(base, room)}\n\n${recent}`;
+      const answer = await runTask(prompt, signal, meta);
+      return safeContextText(answer).split(FILES_LINE)[0].trim().slice(0, MAX_SUMMARY_CHARS);
+    } catch {
+      signal?.throwIfAborted();
+      return '';
+    }
   }
 
-  /** @param {Msg[]} fresh @param {string} base */
-  async function summarize(fresh, base, meta) {
+  /** @param {Msg[]} fresh @param {string} base @param {string|null} coveredTo */
+  async function summarize(fresh, base, coveredTo, meta, signal) {
+    signal?.throwIfAborted();
     base = safeContextText(base);
     const items = transcriptItems(fresh);
-    if (!items.length) return base;
-    const chunks = chunkTranscript(items);
+    if (!items.length) return { summary: base, body: base, coveredTo, complete: true };
     const totalLength = items.reduce((sum, item) => sum + item.line.length, 0);
-    if (!base && totalLength < MIN_SUMMARY_CHARS) return extractiveSummary(fresh);
+    if (!base && totalLength < MIN_SUMMARY_CHARS) {
+      const summary = conversationExcerpt(items.map(item => item.message));
+      return { summary, body: summary, coveredTo: items.at(-1).message.id, complete: true };
+    }
     let summary = base;
-    for (const chunk of chunks) summary = await summarizeChunk(chunk, summary, meta);
-    return summary;
+    let body = base;
+    let complete = true;
+    for (const chunk of chunkTranscript(items)) {
+      const next = await summarizeChunk(chunk, summary, meta, signal);
+      signal?.throwIfAborted();
+      if (next) {
+        summary = next;
+        if (complete) {
+          body = next;
+          coveredTo = chunk.at(-1).message.id;
+        }
+      } else {
+        // Keep this range eligible for another attempt, even if subsequent chunks succeed.
+        complete = false;
+        const recent = conversationExcerpt(chunk.map(item => item.message), MAX_SUMMARY_CHARS / 2);
+        const earlier = condenseMessage(summary, MAX_SUMMARY_CHARS - recent.length - 2);
+        summary = [earlier, recent].filter(Boolean).join('\n\n');
+      }
+    }
+    return { summary, body, coveredTo, complete };
   }
 
   return {
     /**
      * @param {{ conversationId: string, toAgent: string, toModel?: string|null, fromAgent?: string|null,
-     *           prompt: string, projectId?: string|null }} input
+     *           prompt: string, projectId?: string|null, signal?: AbortSignal }} input
      * @returns {Promise<{ prompt: string, resume: boolean, handoff: Handoff|null }>}
      */
     // Memory is only sent when a session starts (new chat or agent switch); a resumed session
     // already holds it in its own history, so resending would only break provider caches.
-    async prepare({ conversationId, toAgent, toModel = null, fromAgent = null, prompt, projectId = null, contextForTurn = memoryContext }) {
+    async prepare({ conversationId, toAgent, toModel = null, fromAgent = null, prompt, projectId = null, contextForTurn = memoryContext, signal }) {
+      signal?.throwIfAborted();
       const messages = (await store.listMessages(conversationId)).filter(m => m.text?.trim() || m.steps?.length);
       const lastId = messages.at(-1)?.id;
       const existing = await store.getLastAgentSession(conversationId, toAgent);
+      signal?.throwIfAborted();
 
       if (existing) {
         const lastOwn = messages.findLastIndex(m => m.role === 'assistant' && m.agent === toAgent);
         const missed = messages.slice(lastOwn + 1);
         if (!missed.length || !lastId) return { prompt, resume: true, handoff: null };
-        const summary = [await summarize(missed, '', { kind: 'handoff', conversationId }), workState(missed)].filter(Boolean).join('\n\n');
+        const result = await summarize(missed, '', null, { kind: 'handoff', conversationId }, signal);
+        signal?.throwIfAborted();
+        const summary = [result.summary, workState(missed)].filter(Boolean).join('\n\n');
         const handoff = await store.addHandoff({ conversationId, kind: 'return', fromAgent, toAgent, toModel, summary, uptoMessageId: lastId });
         return { prompt: `${RETURN_PREAMBLE}\n${contextData('handoff kembali', summary)}${SEPARATOR}${prompt}`, resume: true, handoff };
       }
 
       const memory = contextForTurn ? await contextForTurn(conversationId, projectId) : '';
+      signal?.throwIfAborted();
       if (!lastId) return { prompt: memory ? `${memory}${SEPARATOR}${prompt}` : prompt, resume: false, handoff: null };
 
-      const base = await store.getLatestHandoff(conversationId, 'switch');
+      const base = await store.getLatestHandoff(conversationId, 'switch', { reusableOnly: true });
       const at = base ? messages.findIndex(m => m.id === base.uptoMessageId) : -1;
       const fresh = at >= 0 ? messages.slice(at + 1) : messages;
       const priorBody = at >= 0 ? base.summary.split('\n\nStatus kerja:')[0].split(FILES_LINE)[0] : '';
-      const summary = [await summarize(fresh, priorBody, { kind: 'handoff', conversationId }), workState(messages)].filter(Boolean).join('\n\n');
-      const handoff = await store.addHandoff({ conversationId, kind: 'switch', fromAgent, toAgent, toModel, summary, uptoMessageId: lastId });
+      const result = await summarize(fresh, priorBody, null, { kind: 'handoff', conversationId }, signal);
+      signal?.throwIfAborted();
+      const summary = [result.summary, workState(messages)].filter(Boolean).join('\n\n');
+      const handoff = await store.addHandoff({
+        conversationId, kind: 'switch', fromAgent, toAgent, toModel, summary,
+        uptoMessageId: lastId, reusable: result.complete,
+      });
       const parts = [memory, `${SWITCH_PREAMBLE}\n${contextData('handoff pindah agen', summary)}`, prompt].filter(Boolean);
       return { prompt: parts.join(SEPARATOR), resume: false, handoff };
     },
@@ -253,41 +280,32 @@ export function createHandoffService({ store, memoryContext, runTask }) {
      *           cwd?: string, tailCount?: number }} input
      */
     async compact({ conversationId, previousSummary = '', previousUptoId = null, cwd = '', tailCount = COMPACT_TAIL_MESSAGES }) {
-      const messages = (await store.listMessages(conversationId)).filter(m => m.text?.trim() || m.steps?.length);
-      if (!messages.length) return null;
+      const messages = await store.listMessages(conversationId);
+      if (!messages.some(message => message.text?.trim() || message.steps?.length)) return null;
       const lastId = messages.at(-1).id;
-      const conversational = messages.filter(m => (m.role === 'user' || m.role === 'assistant') && m.text?.trim());
+      const conversational = messages.filter(hasConversationText);
       const tailLimit = Math.max(1, tailCount);
       const tailSlice = conversational.slice(-tailLimit);
-      const tailIds = new Set(tailSlice.map(m => m.id));
-      const older = messages.filter(m => !tailIds.has(m.id));
+      const older = conversational.slice(0, conversational.length - tailSlice.length);
 
       // A packet only covers messages when it has a non-empty body; legacy packets with an empty
       // body cover nothing, so their pointer is ignored and every older message gets summarized.
-      const order = new Map(messages.map((m, index) => [m.id, index]));
-      const coveredAt = previousSummary?.trim() && previousUptoId ? (order.get(previousUptoId) ?? -1) : -1;
+      const coveredAt = previousSummary?.trim() ? older.findIndex(m => m.id === previousUptoId) : -1;
       const base = coveredAt >= 0 ? previousSummary : '';
-      const fresh = older.filter(m => order.get(m.id) > coveredAt);
-      let body = '';
-      let coveredTo = previousUptoId;
-      if (fresh.length) {
-        body = (await summarize(fresh, base, { kind: 'compact', conversationId })).split(FILES_LINE)[0].trim();
-        coveredTo = fresh.at(-1).id;
-      } else if (base.trim()) {
-        body = safeContextText(base).trim();
-      }
+      const result = await summarize(older.slice(coveredAt + 1), base, older[coveredAt]?.id ?? null,
+        { kind: 'compact', conversationId });
 
       const tail = tailTranscript(messages, tailLimit);
       const sections = [
-        body,
+        result.summary,
         workState(messages, cwd),
         tail ? `${tailSlice.length} pesan terakhir:\n${tail}` : '',
       ].filter(Boolean);
 
       return {
         summary: sections.join('\n\n'),
-        body,
-        uptoMessageId: body ? coveredTo : null,
+        body: result.body,
+        uptoMessageId: result.body ? result.coveredTo : null,
         lastMessageId: lastId,
         tailCount: tailSlice.length,
       };

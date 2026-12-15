@@ -289,6 +289,18 @@ export async function openStore(platform, { dir = '~/.stasiunai', migrations } =
       return Boolean(row);
     },
 
+    /** Read the newest compaction boundary for each agent when reopening a chat. */
+    async listCompactions(conversationId) {
+      const prefix = `compactContext:${conversationId}:`;
+      const rows = await db.query(`
+        SELECT substr(key, length(:prefix) + 1) AS agent, value_json AS packet
+        FROM settings WHERE instr(key, :prefix) = 1;`, { prefix });
+      return rows.map(({ agent, packet }) => {
+        const { lastMessageId, summary, createdAt } = JSON.parse(packet);
+        return { agent, lastMessageId, summary, createdAt };
+      });
+    },
+
     /** Acknowledge only the packet used by this turn, if it still exists. */
     async acknowledgeCompaction(conversationId, agent, packet) {
       await db.write(`

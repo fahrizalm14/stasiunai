@@ -125,11 +125,12 @@ export function createConversationService(platform, store) {
     async open(id) {
       const conversation = await store.getConversation(id);
       if (!conversation) return null;
-      const [messages, latest, handoffs] = await Promise.all([
+      const [messages, latest, handoffs, compactions] = await Promise.all([
         store.listMessages(id), store.listLatestAgentSessions(id), store.listHandoffs(id),
+        store.listCompactions(id),
       ]);
       return {
-        conversation, messages, handoffs,
+        conversation, messages, handoffs, compactions,
         sessions: Object.fromEntries(latest.map(row => [row.agent, row.sessionId])),
       };
     },

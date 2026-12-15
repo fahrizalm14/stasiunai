@@ -50,7 +50,7 @@ function hasUsage(usage) {
  */
 function sessionBoundary(conv) {
   return conv.messages.findLastIndex(msg => msg.role === 'divider'
-    && (msg.kind === 'compact' || msg.toAgent === conv.activeAgent));
+    && (msg.toAgent === conv.activeAgent || (msg.kind === 'compact' && !msg.toAgent)));
 }
 
 /**

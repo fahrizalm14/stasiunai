@@ -4,6 +4,7 @@ import { createChatTurns } from '../../src/ui/turns.js';
 import { loadAgentModels } from '../../src/ui/agents.js';
 import { runDemoAgent } from '../../src/ui/demo.js';
 import { createFakePlatform } from '../../src/platform/fake.js';
+import { createHandoffService } from '../../src/core/handoff.js';
 
 function setup(startTurn, scheduleFrame = queueMicrotask) {
   const store = createStore();
@@ -321,6 +322,53 @@ test('agent receives the prepared prompt while history keeps what the user typed
   expect(prepared[0]).toMatchObject({ conversationId: 'c1', toAgent: 'claude', fromAgent: 'codex', prompt: 'halo' });
   expect(conv.messages.find(m => m.role === 'user').text).toBe('halo');
   expect(conv.messages.find(m => m.role === 'divider').summary).toBe('Ringkas.');
+});
+
+test('Stop cancels the active handoff summary and skips remaining chunks', async () => {
+  const store = createStore();
+  store.state.platformMode = 'bridge';
+  store.state.modelsByAgent.claude = [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }];
+  const firstChunk = Promise.withResolvers();
+  const messages = Array.from({ length: 20 }, (_, index) => ({
+    id: `m${index}`, role: 'user', text: 'Konteks percakapan. '.repeat(60),
+  }));
+  let attempts = 0;
+  let handoffs = 0;
+  let starts = 0;
+  const handoff = createHandoffService({
+    store: {
+      listMessages: async () => messages,
+      getLastAgentSession: async () => null,
+      getLatestHandoff: async () => null,
+      addHandoff: async entry => { handoffs += 1; return entry; },
+    },
+    async runTask(_prompt, signal) {
+      attempts += 1;
+      firstChunk.resolve(signal);
+      if (signal) await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+      return 'Ringkasan.';
+    },
+  });
+  const chats = {
+    create: async () => ({ id: 'c1' }), beginTurn: async () => ({}), recordEvent: async () => {},
+  };
+  const settled = Promise.withResolvers();
+  const turns = createChatTurns({
+    store, getChats: () => chats, getPlatform: () => ({ kind: 'bridge' }), scheduleFrame: queueMicrotask,
+    prepareContext: input => handoff.prepare(input),
+    onTurnSettled: settled.resolve,
+    startTurn: () => { starts += 1; return []; },
+  });
+  const conv = store.getActiveConversation();
+  conv.lastMessageAgent = 'codex';
+  conv.activeModel = 'sonnet';
+  expect(turns.send('lanjut')).toBe(true);
+  const signal = await firstChunk.promise;
+  turns.stop(conv);
+  await settled.promise;
+  expect(signal?.aborted).toBe(true);
+  expect(conv.messages.at(-1).status).toBe('stopped');
+  expect({ attempts, handoffs, starts }).toEqual({ attempts: 1, handoffs: 0, starts: 0 });
 });
 
 test('quota continuation stays with the originating chat while models are loading', async () => {

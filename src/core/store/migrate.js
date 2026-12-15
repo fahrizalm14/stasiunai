@@ -6,6 +6,7 @@ import init005 from './migrations/005_workspace.js';
 import init006 from './migrations/006_answer_offset.js';
 import init007 from './migrations/007_tasks.js';
 import init008 from './migrations/008_compact_context.js';
+import init009 from './migrations/009_handoff_reuse.js';
 
 /** @typedef {ReturnType<typeof import('./sqlite.js').createSqlite>} Sqlite */
 /** @typedef {{version: number, sql: string}} Migration */
@@ -21,6 +22,7 @@ export const migrations = [
   { version: 6, sql: init006 },
   { version: 7, sql: init007 },
   { version: 8, sql: init008 },
+  { version: 9, sql: init009 },
 ];
 
 /** @param {Sqlite} db @param {Migration[]} [list] */

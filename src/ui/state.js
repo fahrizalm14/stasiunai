@@ -60,6 +60,7 @@
  * @property {number} [durationMs]
  * @property {(import('../core/agents/common.js').AgentOptions & {agent: AgentId})} [retryContext]
  * @property {AgentId} [fromAgent]
+ * @property {'compact'} [kind] Compaction divider.
  * @property {AgentId} [toAgent]
  * @property {string} [toModel]
  * @property {string} [summary] Handoff summary shown inside an agent-switch divider.

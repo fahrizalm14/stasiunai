@@ -76,6 +76,8 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
 
     /** An acknowledgement is written only after the provider completes the turn. */
     async prepareContext(input) {
+      const { signal } = input;
+      signal?.throwIfAborted();
       const parts = services();
       if (!parts) return { prompt: `${APP_NOTE}\n\n---\n${input.prompt}`, resume: false, handoff: null };
       const { repo, scopes } = parts;
@@ -88,6 +90,7 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
       const pendingCompact = await repo.getSetting(compactKey, null);
       if (pendingCompact?.pending && pendingCompact.summary) {
         snapshot = (await scopes.stablePrefix(projectId, { includeAppNote: false })).text;
+        signal?.throwIfAborted();
         delivered = rows.at(-1)?.seq ?? 0;
         const memory = composeContext(snapshot, rows);
         const partsList = [
@@ -120,6 +123,7 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
           return memory ? contextData('memori tersimpan', memory) : '';
         },
       });
+      signal?.throwIfAborted();
 
       let update = '';
       if (prepared.resume) {

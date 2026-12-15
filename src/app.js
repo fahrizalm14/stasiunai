@@ -297,6 +297,7 @@ function mountChatShell() {
     popover: popoverMenu,
     async onCompact(conv) {
       if (!conv || conv.running || !conv.persisted) return;
+      const toAgent = conv.activeAgent;
       try {
         const result = await memory.compactConversation(conv);
         if (!result) return;
@@ -304,6 +305,7 @@ function mountChatShell() {
           id: nextId('div'),
           role: 'divider',
           kind: 'compact',
+          toAgent,
           createdAt: Date.now(),
           summary: result.summary,
         });

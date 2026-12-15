@@ -10,22 +10,34 @@ import { applyWorktree, getVisibleConversations, mapStoredConversation, mapStore
 /** @typedef {import('../platform/contract.js').Platform} Platform */
 
 /**
- * Re-create agent-switch dividers (with their summaries) right after the message each handoff followed.
+ * Restore agent-switch and compaction dividers after the messages they followed.
  * @param {import('./state.js').ChatMessage[]} messages
  * @param {Array<{id: string, fromAgent: string|null, toAgent: string, toModel: string|null, summary: string, uptoMessageId: string, createdAt: number}>} handoffs
+ * @param {Array<{agent: AgentId, lastMessageId: string, summary: string, createdAt: number}>} compactions
  */
-function withHandoffDividers(messages, handoffs) {
-  if (!handoffs.length) return messages;
+function withHistoryDividers(messages, handoffs, compactions) {
   const after = new Map();
+  function append(messageId, divider) {
+    const list = after.get(messageId) ?? [];
+    list.push(divider);
+    after.set(messageId, list);
+  }
   for (const handoff of [...handoffs].reverse()) {
-    const list = after.get(handoff.uptoMessageId) ?? [];
-    list.push({
+    append(handoff.uptoMessageId, {
       id: `div-${handoff.id}`, role: 'divider', createdAt: handoff.createdAt,
       fromAgent: handoff.fromAgent, toAgent: handoff.toAgent, toModel: handoff.toModel ?? undefined, summary: handoff.summary,
     });
-    after.set(handoff.uptoMessageId, list);
   }
-  return messages.flatMap(message => [message, ...(after.get(message.id) ?? [])]);
+  for (const { agent, lastMessageId, createdAt, summary } of compactions) {
+    const anchor = messages.find(message => message.id === lastMessageId)
+      ?? messages.findLast(message => message.createdAt <= createdAt);
+    if (anchor) append(anchor.id, {
+      id: `div-compact-${agent}`, role: 'divider', kind: 'compact', toAgent: agent, createdAt, summary,
+    });
+  }
+  return messages.flatMap(message => [
+    message, ...(after.get(message.id) ?? []).sort((a, b) => a.createdAt - b.createdAt),
+  ]);
 }
 
 /** @param {GlobalDefaults} [defaults] */
@@ -190,7 +202,7 @@ export function createPersistence({
         chats.open(conv.id), resolveDefaults(conv.projectId),
       ]);
       if (!opened) throw new Error('Missing conversation');
-      const messages = withHandoffDividers(opened.messages.map(mapStoredMessage), opened.handoffs ?? []);
+      const messages = withHistoryDividers(opened.messages.map(mapStoredMessage), opened.handoffs ?? [], opened.compactions ?? []);
       const last = messages.findLast(message => message.role === 'assistant');
       Object.assign(conv, conversationDefaults(defaults), {
         messages, sessions: { ...opened.sessions }, lastMessageAgent: last?.agent ?? null, loaded: true,

@@ -294,6 +294,31 @@ test('stage A: compaction with no new text calls no summarizer and keeps the poi
   expect(second.body).toBe(first.body);
 }));
 
+test('a tool-only message after the quoted tail does not advance compaction coverage', async () => {
+  const messages = [
+    { id: 'm1', role: 'user', text: 'Perbarui konfigurasi.' },
+    { id: 'm2', role: 'user', text: 'Wajib kompatibel dengan v1.' },
+    { id: 'm3', role: 'assistant', text: '', steps: [{ kind: 'tool' }] },
+  ];
+  const service = createHandoffService({
+    store: { listMessages: async () => messages },
+    runTask: async prompt => prompt.includes('kompatibel') ? 'Wajib kompatibel dengan v1.' : '',
+  });
+  const first = await service.compact({ conversationId: 'chat', tailCount: 1 });
+  expect(first.lastMessageId).toBe('m3');
+  expect(first.uptoMessageId).toBe('m1');
+  expect(first.body).not.toContain('v1');
+  expect(first.summary).toContain('v1');
+  messages.push({ id: 'm4', role: 'user', text: 'Lanjut.' });
+  for (const previousUptoId of [first.uptoMessageId, 'm3']) {
+    const next = await service.compact({
+      conversationId: 'chat', tailCount: 1, previousSummary: first.body, previousUptoId,
+    });
+    expect(next.uptoMessageId).toBe('m2');
+    expect(next.body).toContain('v1');
+  }
+});
+
 // Stage B: markers at the start, middle and end must reach the summarizer for long chats.
 const STAGE_B_MARKERS = ['WAJIB-V1', 'KEPUTUSAN-B', 'AKHIR-C'];
 
@@ -376,6 +401,49 @@ test('stage B: a failing middle chunk falls back for that range without dropping
   const result = await service.prepare({ conversationId: chat.id, toAgent: 'codex', prompt: 'lanjut' });
   expect(calls).toBeGreaterThanOrEqual(3);
   for (const marker of STAGE_B_MARKERS) expect(result.handoff.summary).toContain(marker);
+}));
+
+test('failed chunks stay outside saved compaction coverage and are retried', async () => {
+  const messages = Array.from({ length: 24 }, (_, index) => ({
+    id: `m${index}`, role: index % 2 ? 'assistant' : 'user',
+    text: (index === 8 ? 'WAJIB-V1 ' : '') + longDetail,
+  }));
+  let calls = 0;
+  const service = createHandoffService({
+    store: { listMessages: async () => messages },
+    async runTask(prompt) {
+      calls += 1;
+      if (calls === 2) throw Error('Unavailable');
+      return prompt.includes('WAJIB-V1') ? 'WAJIB-V1' : 'Ringkasan.';
+    },
+  });
+  const first = await service.compact({ conversationId: 'chat', tailCount: 1 });
+  expect(calls).toBeGreaterThan(2);
+  expect(first.summary).toContain('WAJIB-V1');
+  expect(first.body).not.toContain('WAJIB-V1');
+  expect(Number(first.uptoMessageId.slice(1))).toBeLessThan(8);
+  const retry = await service.compact({
+    conversationId: 'chat', tailCount: 1, previousSummary: first.body, previousUptoId: first.uptoMessageId,
+  });
+  expect(retry.body).toContain('WAJIB-V1');
+  expect(retry.uptoMessageId).toBe('m22');
+});
+
+test('a partial switch remains in history and a later switch retries its source messages', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const chat = await store.createConversation({});
+  await seed(store, chat.id);
+  const prepare = { conversationId: chat.id, toAgent: 'codex', prompt: 'lanjut' };
+  const offline = createHandoffService({ store, runTask: async () => { throw Error('Unavailable'); } });
+  const first = await offline.prepare(prepare);
+  const reopened = await openStore(platform, { dir });
+  expect((await reopened.listHandoffs(chat.id))[0].id).toBe(first.handoff.id);
+  const online = createHandoffService({
+    store: reopened,
+    runTask: async prompt => prompt.includes('Tambah tombol simpan') ? 'Tujuan ditemukan kembali.' : '',
+  });
+  const next = await online.prepare({ ...prepare, toAgent: 'agy' });
+  expect(next.prompt).toContain('Tujuan ditemukan kembali.');
 }));
 
 test('stage B: secrets in early and late chunks never reach the summarizer or the summary', () => withStoreDir(async dir => {

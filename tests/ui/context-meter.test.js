@@ -5,6 +5,12 @@ import * as claude from '../../src/core/agents/claude.js';
 import * as codex from '../../src/core/agents/codex.js';
 import { pickUsage } from '../../src/core/agents/common.js';
 import { activeSessionContext, createContextMeter, turnBreakdown } from '../../src/ui/context-meter.js';
+import { openStore } from '../../src/core/store/repo.js';
+import { createNodePlatform } from '../../src/platform/node.js';
+import { createMemoryServices } from '../../src/ui/memory-services.js';
+import { createPersistence } from '../../src/ui/persist.js';
+import { createStore } from '../../src/ui/state.js';
+import { withStoreDir } from '../store/fixture.js';
 import { withDOM } from './dom-fixture.js';
 
 const samples = new URL('../../docs/reference/cli-samples/', import.meta.url);
@@ -111,7 +117,7 @@ test('recorded usage fills the popover with the context figure and separate turn
 test('usage from before a fresh session never feeds the meter after compaction or a switch into the agent', async () => {
   const usage = await recordedUsage(claude, 'claude-edit.jsonl');
   expect(activeSessionContext(conversation('claude', usage, [
-    { id: 'd1', role: 'divider', kind: 'compact', summary: 'Ringkasan' },
+    { id: 'd1', role: 'divider', kind: 'compact', toAgent: 'claude', summary: 'Ringkasan' },
   ]))).toBeNull();
   expect(activeSessionContext(conversation('claude', usage, [
     { id: 'd2', role: 'divider', fromAgent: 'codex', toAgent: 'claude', summary: 'Pindah' },
@@ -122,6 +128,45 @@ test('usage from before a fresh session never feeds the meter after compaction o
   ]);
   expect(activeSessionContext(afterSwitchTurn)).toBeNull();
 });
+
+test('reopening a compacted chat hides stale usage for that agent and shows usage from the fresh session', () => withStoreDir(async dir => {
+  const platform = { ...createNodePlatform(), kind: 'bridge' };
+  const repo = await openStore(platform, { dir });
+  const chat = await repo.createConversation({});
+  for (const [agent, contextTokens] of [['agy', 14_011], ['claude', 43_040]]) {
+    const session = await repo.saveAgentSession({ conversationId: chat.id, agent, sessionId: `old-${agent}` });
+    await repo.addMessage({
+      conversationId: chat.id, role: 'assistant', agent, agentSessionId: session.id, text: 'Jawaban lama',
+      usage: { inputTokens: 124_803, contextTokens },
+    });
+  }
+  const oldClaude = await repo.getLastAgentSession(chat.id, 'claude');
+  await repo.addMessage({
+    conversationId: chat.id, role: 'assistant', agent: 'claude', agentSessionId: oldClaude.id,
+    usage: { inputTokens: 200, contextTokens: 200 },
+  });
+  const memory = createMemoryServices({ getPlatform: () => platform, getRepo: () => repo, root: dir });
+  await memory.compactConversation({ id: chat.id, persisted: true, activeAgent: 'claude' });
+
+  async function reopen() {
+    const store = createStore();
+    const persistence = createPersistence({ store, openStoreImpl: () => openStore(platform, { dir }) });
+    await persistence.init(platform);
+    await persistence.openConversation(chat.id);
+    return store.getActiveConversation();
+  }
+  const reopened = await reopen();
+  expect(reopened.messages.at(-1)).toMatchObject({ kind: 'compact', toAgent: 'claude' });
+  expect(activeSessionContext(reopened)).toBeNull();
+  expect(activeSessionContext({ ...reopened, activeAgent: 'agy' })?.tokens).toBe(14_011);
+
+  const fresh = await repo.saveAgentSession({ conversationId: chat.id, agent: 'claude', sessionId: 'fresh' });
+  await repo.addMessage({
+    conversationId: chat.id, role: 'assistant', agent: 'claude', agentSessionId: fresh.id, text: 'Jawaban baru',
+    usage: { inputTokens: 500, contextTokens: 500 },
+  });
+  expect(activeSessionContext(await reopen())?.tokens).toBe(500);
+}));
 
 test('a streaming turn does not replace the last finished usage', async () => {
   const usage = await recordedUsage(claude, 'claude-edit.jsonl');
