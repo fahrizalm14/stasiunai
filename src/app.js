@@ -137,7 +137,7 @@ function mountChatShell() {
   topbar.className = 'chat-topbar';
   const topbarLeft = document.createElement('div');
   topbarLeft.className = 'chat-topbar-left';
-  // Sidebar toggle lives in the sidebar brand row; the topbar copy shows only while the sidebar is hidden.
+  // The topbar copy stays available when the sidebar is hidden or reduced to an icon rail.
   const sidebarToggleBtn = document.createElement('button');
   sidebarToggleBtn.type = 'button';
   sidebarToggleBtn.className = 'sidebar-toggle-btn';
@@ -159,7 +159,7 @@ function mountChatShell() {
   topbarRight.append(topbarSession, rightPanel.toggleBtn);
   topbar.append(topbarLeft, topbarRight);
 
-  const sidebarResize = createSidebarResize({ shell, toggleBtn: sidebarToggleBtn });
+  const sidebarResize = createSidebarResize({ shell, toggleBtn: sidebarToggleBtn, topbarToggleBtn: topbarSidebarBtn });
   sidebarToggleBtn.addEventListener('click', () => sidebarResize.toggleCollapsed());
   topbarSidebarBtn.addEventListener('click', () => sidebarResize.toggleCollapsed());
 

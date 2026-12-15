@@ -42,9 +42,10 @@ export function clampSidebarWidth(width, viewportWidth = window.innerWidth || 12
  * @param {{
  *   shell: HTMLElement,
  *   toggleBtn?: HTMLButtonElement,
+ *   topbarToggleBtn?: HTMLButtonElement,
  * }} opts
  */
-export function createSidebarResize({ shell, toggleBtn }) {
+export function createSidebarResize({ shell, toggleBtn, topbarToggleBtn }) {
   const resizer = document.createElement('div');
   resizer.className = 'sidebar-resizer';
   resizer.tabIndex = 0;
@@ -78,11 +79,12 @@ export function createSidebarResize({ shell, toggleBtn }) {
     if (collapsed) base.push('is-sidebar-collapsed');
     shell.className = base.join(' ');
 
-    if (toggleBtn) {
+    for (const button of [toggleBtn, topbarToggleBtn]) {
+      if (!button) continue;
       const label = collapsed ? 'Tampilkan sidebar' : 'Sembunyikan sidebar';
-      toggleBtn.setAttribute('aria-label', label);
-      toggleBtn.setAttribute('aria-expanded', String(!collapsed));
-      toggleBtn.title = `${label} (⌘B)`;
+      button.setAttribute('aria-label', label);
+      button.setAttribute('aria-expanded', String(!collapsed));
+      button.title = `${label} (⌘B)`;
     }
     // Drawer toggles on narrow screens are temporary; only wide-layout choices are remembered.
     if (persist && !(window.innerWidth <= 760)) writeStorage(COLLAPSED_STORAGE_KEY, collapsed ? '1' : '0');

@@ -90,9 +90,13 @@ test('sidebar resize clamps width, supports keyboard arrows, double-click reset,
   const shell = document.createElement('div');
   shell.className = 'app-shell';
   const toggleBtn = document.createElement('button');
-  root.append(shell, toggleBtn);
+  const topbarToggleBtn = document.createElement('button');
+  root.append(shell, toggleBtn, topbarToggleBtn);
 
-  const ctrl = createSidebarResize({ shell, toggleBtn });
+  const ctrl = createSidebarResize({ shell, toggleBtn, topbarToggleBtn });
+  for (const button of [toggleBtn, topbarToggleBtn]) {
+    button.addEventListener('click', () => ctrl.toggleCollapsed());
+  }
   expect(ctrl.getWidth()).toBe(DEFAULT_SIDEBAR_WIDTH);
   expect(ctrl.resizer.attrs.get('role')).toBe('separator');
   expect(ctrl.resizer.attrs.get('aria-orientation')).toBe('vertical');
@@ -109,12 +113,16 @@ test('sidebar resize clamps width, supports keyboard arrows, double-click reset,
   ctrl.resizer.dispatchEvent(new Event('dblclick'));
   expect(ctrl.getWidth()).toBe(DEFAULT_SIDEBAR_WIDTH);
 
-  ctrl.toggleCollapsed(true);
+  toggleBtn.dispatchEvent(new Event('click'));
   expect(ctrl.isCollapsed()).toBe(true);
   expect(shell.className).toContain('is-sidebar-collapsed');
   expect(toggleBtn.attrs.get('aria-expanded')).toBe('false');
+  expect(topbarToggleBtn.attrs.get('aria-expanded')).toBe('false');
+  expect(topbarToggleBtn.attrs.get('aria-label')).toBe('Tampilkan sidebar');
 
-  ctrl.toggleCollapsed(false);
+  topbarToggleBtn.dispatchEvent(new Event('click'));
   expect(ctrl.isCollapsed()).toBe(false);
   expect(toggleBtn.attrs.get('aria-expanded')).toBe('true');
+  expect(topbarToggleBtn.attrs.get('aria-expanded')).toBe('true');
+  expect(topbarToggleBtn.attrs.get('aria-label')).toBe('Sembunyikan sidebar');
 }));

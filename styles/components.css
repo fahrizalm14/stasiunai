@@ -45,6 +45,7 @@
 }
 
 .app-shell.is-sidebar-collapsed .topbar-sidebar-btn,
+.app-shell.is-sidebar-rail .topbar-sidebar-btn,
 .sidebar-toggle-btn {
   display: inline-flex;
   align-items: center;

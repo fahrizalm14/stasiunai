@@ -14,6 +14,11 @@
   grid-template-columns: 52px 1px minmax(0, 1fr) 1px var(--panel-width, 420px);
 }
 
+/* The 52px rail only covers part of the 80px traffic-light inset. */
+html[data-platform="desktop"] .app-shell.is-sidebar-rail:not(.is-sidebar-collapsed) .chat-topbar {
+  padding-left: 28px;
+}
+
 .app-shell.is-resizing-panel {
   user-select: none;
   cursor: col-resize;

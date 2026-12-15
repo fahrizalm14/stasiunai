@@ -84,7 +84,9 @@ export async function initDesktopWindow(desktop, iconDataUrl) {
     try {
       await desktop.window.setOptions({
         titleBarStyle: 'hiddenInset',
-        dragHeight: 36,
+        // Let CSS drag regions exclude titlebar controls from window dragging.
+        // A native full-width drag strip can intercept clicks even on no-drag buttons.
+        dragHeight: 0,
         vibrancy: 'under-window',
         width: 1200,
         height: 780,
