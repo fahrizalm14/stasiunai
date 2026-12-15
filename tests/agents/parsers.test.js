@@ -283,8 +283,8 @@ test('adapters normalize permission refusals into denied events', async () => {
   expect(codexLine(failedPatch, {}).some(event => event.type === 'denied')).toBe(false);
 });
 
-test('Antigravity holds done while queued stdin input is pending and emits input_read on the next user_input', () => {
-  const state = { pendingInput: [{ id: 'q-agy-1' }] };
+test('Antigravity holds done while queued stdin input is pending and emits input step on the next user_input', () => {
+  const state = { pendingInput: [{ id: 'q-agy-1', text: 'Tambahan' }] };
   const feed = record => agy.parseLine(JSON.stringify(record), state);
   expect(feed({ event: 'step_update', step_update: { step_index: 0, step_type: 'user_input', state: 'DONE' } })).toEqual([]);
   expect(feed({ event: 'step_update', step_update: { step_index: 1, step_type: 'agent_response', text_delta: 'Pertama.' } }))
@@ -293,7 +293,7 @@ test('Antigravity holds done while queued stdin input is pending and emits input
   expect(firstResult.some(event => event.type === 'done')).toBe(false);
 
   expect(feed({ event: 'step_update', step_update: { step_index: 2, step_type: 'user_input', state: 'DONE' } }))
-    .toEqual([{ type: 'input_read', id: 'q-agy-1' }]);
+    .toEqual([{ type: 'step', kind: 'input', title: 'Pesan tambahan', detail: 'Tambahan', state: 'done', info: { inputId: 'q-agy-1' }, key: '2' }]);
   expect(feed({ event: 'step_update', step_update: { step_index: 3, step_type: 'agent_response', text_delta: 'Kedua.' } }))
     .toEqual([{ type: 'text', delta: '\n\nKedua.' }]);
   expect(feed({ event: 'result', result: { status: 'SUCCESS', response: 'Kedua.' } }).at(-1))

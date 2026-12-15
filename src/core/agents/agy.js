@@ -13,6 +13,8 @@ const READ_COMMANDS = ['ls', 'cat', 'head', 'tail', 'wc', 'find', 'rg', 'grep', 
   'gh issue list', 'gh issue view', 'gh pr list', 'gh pr view', 'gh repo view'];
 const DEV_COMMANDS = ['bun test', 'node --check', 'npm test'];
 
+const READ_ONLY_DENY = ['write_to_file', 'replace_file_content', 'multi_replace_file_content', 'write_file', 'edit_file'];
+
 /** @param {string[]} commands */
 export function allowRules(commands) {
   // `*` alone misses some multi-argument paths in agy 1.5.30; `**` matches them (verified by probe).
@@ -29,12 +31,14 @@ export function buildArgs(opts) {
     : ['--input-format', 'stream-json', '--output-format', 'stream-json', '--disable-slash-commands', `--add-dir=${opts.cwd}`];
   const permission = permissionPreset(opts.permission);
   if (opts.minimal) {
-    args.push(`--settings=${JSON.stringify({ permissions: { allow: [] } })}`);
+    args.push(`--settings=${JSON.stringify({ permissions: { allow: [], deny: READ_ONLY_DENY } })}`);
   } else if (permission === 'full') {
     args.push('--dangerously-skip-permissions');
+  } else if (permission === 'read') {
+    args.push('--sandbox', `--settings=${JSON.stringify({ permissions: { allow: allowRules(READ_COMMANDS), deny: READ_ONLY_DENY } })}`);
   } else {
-    const commands = permission === 'read' ? READ_COMMANDS : [...READ_COMMANDS, ...DEV_COMMANDS];
-    if (permission !== 'read') args.push('--mode', 'accept-edits');
+    const commands = [...READ_COMMANDS, ...DEV_COMMANDS];
+    args.push('--mode', 'accept-edits');
     args.push(`--settings=${JSON.stringify({ permissions: { allow: allowRules(commands) } })}`);
   }
   if (opts.sessionId) args.push(`--conversation=${opts.sessionId}`);
@@ -82,7 +86,7 @@ function stepUpdate(update, state) {
     if (state.pendingInput?.length) {
       const added = state.pendingInput.shift();
       state.needsTextBreak = Boolean(state.sawText);
-      return [{ type: 'input_read', id: added.id }];
+      return [step('input', 'Pesan tambahan', added.text || '', 'done', added.id ? { inputId: added.id } : undefined)];
     }
     return [];
   }

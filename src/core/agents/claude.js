@@ -13,11 +13,13 @@ const modes = { read: 'plan', edit: 'acceptEdits', full: 'bypassPermissions' };
  * Replayed user messages tell when Claude has read them.
  */
 export function buildArgs(opts) {
+  const preset = permissionPreset(opts.permission);
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--include-partial-messages', '--replay-user-messages',
     '--strict-mcp-config', '--disable-slash-commands',
-    '--permission-mode', modes[permissionPreset(opts.permission)]];
+    '--permission-mode', modes[preset]];
   if (opts.minimal) args.push('--tools', '', '--no-session-persistence');
+  else if (preset === 'read') args.push('--disallowedTools', 'Edit,Write,NotebookEdit');
   if (opts.sessionId) args.push('--resume', opts.sessionId);
   if (opts.model) args.push('--model', opts.model);
   const effort = mapEffort('claude', opts.effort);

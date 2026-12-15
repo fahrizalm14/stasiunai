@@ -250,8 +250,9 @@ export function createMessageNode(msg, handlers) {
   /** @param {import('./state.js').ChatMessage} nextMsg */
   function update(nextMsg) {
     msg = nextMsg;
-    questionCard.update(nextMsg.question ?? null);
-    blockedCard.update(nextMsg);
+    // Active pending questions live in the above-composer turn dock; keep only answered/dismissed summaries inline.
+    questionCard.update(nextMsg.question?.status === 'pending' ? null : (nextMsg.question ?? null));
+    blockedCard.update(nextMsg.blocked?.state === 'blocked' ? { ...nextMsg, blocked: null } : nextMsg);
     const steps = nextMsg.steps || [];
     const lastStep = steps.at(-1);
     const notesLen = nextMsg.notes?.length ?? 0;

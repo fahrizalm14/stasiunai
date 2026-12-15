@@ -84,6 +84,7 @@ export function createTaskQueue({
   let interrupted = [];
   const paused = new Set();
   const questionChats = new Set();
+  const pendingQuestionSaves = new Map();
   /** Chats whose next turn may try despite quota data (event-based providers, user's "Coba lagi"). */
   const quotaOverride = new Set();
   let pumping = false;
@@ -99,8 +100,9 @@ export function createTaskQueue({
     if (questionChats.has(conv.id) && head.kind !== 'answer') return 'question';
     if (paused.has(conv.id) && head.kind === 'message') return 'paused';
     if (conv.worktreeMissing) return 'worktree';
-    if (!quotaOverride.has(conv.id) && ['blocked', 'awaiting'].includes(quotaState(head.context.agent, head.context.model))) {
-      return 'quota';
+    if (!quotaOverride.has(conv.id)) {
+      const qState = quotaState(head.context.agent, head.context.model);
+      if (qState === 'blocked' || (qState === 'awaiting' && head.kind === 'message')) return 'quota';
     }
     const folder = folderKey(head.context.cwd);
     if (state.conversations.some(other => other !== conv && other.running && folderKey(other.cwd) === folder)) return 'folder';
@@ -269,10 +271,12 @@ export function createTaskQueue({
       questionChats.add(conv.id);
       const repo = getRepo();
       if (repo?.saveQuestion && message.question.id) {
-        void repo.saveQuestion({
-          id: message.question.id, conversationId: conv.id, prompt: message.question.prompt,
+        const qid = message.question.id;
+        const saving = Promise.resolve(repo.saveQuestion({
+          id: qid, conversationId: conv.id, prompt: message.question.prompt,
           options: message.question.options, context: message.retryContext ? strip(message.retryContext) : {},
-        }).catch(() => {});
+        })).catch(() => {}).finally(() => { pendingQuestionSaves.delete(qid); });
+        pendingQuestionSaves.set(qid, saving);
       }
     }
     if (message && !skipped) notifyDone(conv, message);
@@ -289,8 +293,13 @@ export function createTaskQueue({
    * @param {Conversation} conv @param {ChatMessage} message @param {{permission?: string}} [override]
    */
   async function retry(conv, message, override = {}) {
-    const retryContext = message.retryContext;
-    if (!retryContext?.prompt) return false;
+    let retryContext = message.retryContext;
+    if (!retryContext?.prompt) {
+      const idx = conv.messages.indexOf(message);
+      const prevUser = (idx > 0 ? conv.messages.slice(0, idx) : conv.messages).findLast(m => m.role === 'user' && m.text?.trim());
+      if (!prevUser) return false;
+      retryContext = { ...captureContext(state, conv), prompt: prevUser.text, files: [] };
+    }
     const context = { ...strip(retryContext), ...override };
     const accepted = await submit(conv, {
       prompt: retryContext.prompt, files: retryContext.files ?? [], kind: 'retry', priority: 1, context,
@@ -319,6 +328,7 @@ export function createTaskQueue({
     const repo = getRepo();
     try {
       if (repo?.answerQuestion && question.id) {
+        await pendingQuestionSaves.get(question.id);
         const row = await repo.answerQuestion(question.id, text, {
           conversationId: conv.id, prompt, titleText: text, agent: context.agent, model: context.model ?? null,
           effort: context.effort ?? null, permission: context.permission ?? 'edit', cwd: context.cwd || '~',

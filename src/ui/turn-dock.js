@@ -1,0 +1,334 @@
+// Above-composer Antigravity-style interactive dock for pending questions and blocked permissions.
+
+import { createIcon } from './icons.js';
+
+/** @param {string} tag @param {string} [className] @param {string} [text] */
+function el(tag, className = '', text = '') {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text) node.textContent = text;
+  return node;
+}
+
+/**
+ * Find the active pending question or latest blocked turn to surface above the composer.
+ * @param {import('./state.js').Conversation | null} conv
+ */
+export function activeTurnPrompt(conv) {
+  if (!conv?.messages?.length) return null;
+  const pendingQuestion = conv.messages.findLast(msg => msg.role === 'assistant' && msg.question?.status === 'pending');
+  if (pendingQuestion) return { kind: 'question', message: pendingQuestion };
+  const lastAssistant = conv.messages.findLast(msg => msg.role === 'assistant');
+  if (lastAssistant && !conv.running && lastAssistant.blocked?.state === 'blocked') {
+    return { kind: 'blocked', message: lastAssistant };
+  }
+  return null;
+}
+
+/**
+ * @param {{
+ *   onAnswerQuestion?: (messageId: string, answer: string) => Promise<boolean> | boolean,
+ *   onDismissQuestion?: (messageId: string) => void,
+ *   onRecoverPermission?: (messageId: string, action: string) => Promise<string | void> | void,
+ *   onRetry?: (messageId: string) => void,
+ * }} handlers
+ */
+export function createTurnDock(handlers) {
+  const dock = el('section', 'turn-dock');
+  dock.hidden = true;
+  /** @type {string | null} */
+  let lastKey = null;
+  let confirmingId = '';
+  let desktopReady = false;
+  /** @type {import('./state.js').Conversation | null} */
+  let currentConv = null;
+
+  /** @param {any} message */
+  function renderQuestion(message) {
+    const { question } = message;
+    const steps = Array.isArray(question.items) && question.items.length > 1
+      ? question.items
+      : [{ prompt: question.prompt, options: question.options ?? [], multi: Boolean(question.multi) }];
+    const totalSteps = steps.length;
+    const stepStates = steps.map(() => ({ selected: new Set(), typed: '' }));
+    let stepIndex = 0;
+    let busy = false;
+
+    dock.dataset.kind = 'question';
+    dock.setAttribute('aria-label', 'Butuh jawaban');
+
+    const status = el('p', 'turn-dock-status');
+    status.setAttribute('role', 'status');
+    status.hidden = true;
+
+    function formatStepAnswer(index) {
+      const step = steps[index];
+      const st = stepStates[index];
+      const typed = st.typed.trim();
+      if (!st.selected.size) return typed;
+      const chosen = (step.options ?? []).filter(opt => st.selected.has(opt)).join(', ');
+      return typed ? `${chosen} — ${typed}` : chosen;
+    }
+
+    function buildFinalAnswer() {
+      if (totalSteps === 1) return formatStepAnswer(0);
+      return steps.map((step, i) => `${i + 1}. ${step.prompt}: ${formatStepAnswer(i)}`).join('\n');
+    }
+
+    async function submitAll() {
+      const finalAnswer = buildFinalAnswer();
+      if (busy || !finalAnswer.trim()) return;
+      busy = true;
+      dock.querySelectorAll('button, textarea').forEach(node => { node.disabled = true; });
+      status.textContent = 'Mengirim jawaban…';
+      status.hidden = false;
+      try {
+        const accepted = await handlers.onAnswerQuestion?.(message.id, finalAnswer);
+        status.textContent = accepted === false ? 'Pertanyaan ini sudah dijawab.' : '';
+        status.hidden = !status.textContent;
+      } catch {
+        status.textContent = 'Gagal mengirim jawaban. Coba lagi.';
+        status.hidden = false;
+        busy = false;
+        renderStep();
+      }
+    }
+
+    function renderStep() {
+      const step = steps[stepIndex];
+      const st = stepStates[stepIndex];
+      const isMulti = Boolean(step.multi);
+      const isLast = stepIndex === totalSteps - 1;
+
+      const header = el('div', 'turn-dock-header');
+      const titleWrap = el('div', 'turn-dock-title-wrap');
+      titleWrap.append(el('span', 'turn-dock-dot'), el('span', 'turn-dock-title', 'Butuh jawaban'));
+      if (totalSteps > 1) titleWrap.append(el('span', 'turn-dock-step', `${stepIndex + 1} / ${totalSteps}`));
+      if (isMulti) titleWrap.append(el('span', 'turn-dock-badge', 'Pilih beberapa'));
+      const dismiss = el('button', 'turn-dock-dismiss', 'Lewati');
+      dismiss.type = 'button';
+      dismiss.disabled = busy;
+      dismiss.addEventListener('click', () => handlers.onDismissQuestion?.(message.id));
+      header.append(titleWrap, dismiss);
+
+      const prompt = el('p', 'turn-dock-prompt', step.prompt);
+      const input = /** @type {HTMLTextAreaElement} */ (el('textarea', 'turn-dock-input'));
+      input.rows = 1;
+      input.value = st.typed;
+      input.disabled = busy;
+      input.placeholder = step.options?.length
+        ? (isMulti ? 'Catatan tambahan atau jawaban lain (opsional)…' : 'Atau tulis jawaban lain…')
+        : 'Tulis jawabanmu…';
+      input.setAttribute('aria-label', 'Jawaban');
+
+      const primaryBtn = el('button', 'turn-dock-btn-primary turn-dock-submit', isLast ? 'Kirim jawaban' : 'Lanjut');
+      primaryBtn.type = 'submit';
+
+      const syncPrimary = () => {
+        const ans = formatStepAnswer(stepIndex);
+        if (isLast && isMulti && st.selected.size > 1) {
+          primaryBtn.textContent = `Kirim jawaban (${st.selected.size})`;
+        } else {
+          primaryBtn.textContent = isLast ? 'Kirim jawaban' : 'Lanjut';
+        }
+        primaryBtn.disabled = busy || !ans;
+      };
+
+      /** @type {HTMLButtonElement[]} */
+      const optionButtons = [];
+      const children = [header, prompt];
+      if (step.options?.length) {
+        const list = el('div', 'turn-dock-options');
+        step.options.forEach((option, index) => {
+          const row = el('button', 'turn-dock-option');
+          row.type = 'button';
+          row.disabled = busy;
+          const active = st.selected.has(option);
+          row.classList.toggle('is-selected', active);
+          row.setAttribute('aria-pressed', active ? 'true' : 'false');
+          row.append(
+            el('span', 'turn-dock-option-num', String(index + 1)),
+            el('span', 'turn-dock-option-text', option),
+            createIcon('check', { size: 14, className: 'turn-dock-option-check' }),
+          );
+          row.addEventListener('click', () => {
+            if (busy) return;
+            if (isMulti) {
+              if (st.selected.has(option)) st.selected.delete(option);
+              else st.selected.add(option);
+            } else {
+              const wasSelected = st.selected.has(option);
+              st.selected.clear();
+              if (!wasSelected) st.selected.add(option);
+              if (st.selected.size && input.value) {
+                input.value = '';
+                st.typed = '';
+                if (input.style) input.style.height = 'auto';
+              }
+            }
+            optionButtons.forEach((btn, i) => {
+              const isSel = st.selected.has(step.options[i]);
+              btn.classList.toggle('is-selected', isSel);
+              btn.setAttribute('aria-pressed', isSel ? 'true' : 'false');
+            });
+            syncPrimary();
+          });
+          optionButtons.push(row);
+          list.append(row);
+        });
+        children.push(list);
+      }
+
+      const advance = () => {
+        if (busy || !formatStepAnswer(stepIndex)) return;
+        if (isLast) {
+          void submitAll();
+        } else {
+          stepIndex += 1;
+          renderStep();
+        }
+      };
+
+      const form = el('form', 'turn-dock-form');
+      const inputWrap = el('div', 'turn-dock-input-wrap');
+      input.addEventListener('input', () => {
+        st.typed = input.value;
+        if (!isMulti && input.value.trim() && st.selected.size) {
+          st.selected.clear();
+          optionButtons.forEach(btn => {
+            btn.classList.remove('is-selected');
+            btn.setAttribute('aria-pressed', 'false');
+          });
+        }
+        if (input.style) {
+          input.style.height = 'auto';
+          input.style.height = `${Math.min(input.scrollHeight || 28, 120)}px`;
+        }
+        syncPrimary();
+      });
+      input.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+          event.preventDefault();
+          advance();
+        }
+      });
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        advance();
+      });
+      inputWrap.append(input);
+
+      const footer = el('div', 'turn-dock-footer');
+      if (totalSteps > 1 && stepIndex > 0) {
+        const prevBtn = el('button', 'turn-dock-btn-ghost turn-dock-prev', 'Sebelumnya');
+        prevBtn.type = 'button';
+        prevBtn.disabled = busy;
+        prevBtn.addEventListener('click', () => {
+          stepIndex -= 1;
+          renderStep();
+        });
+        footer.append(prevBtn);
+      }
+      footer.append(primaryBtn);
+      form.append(inputWrap, footer);
+      syncPrimary();
+      children.push(form, status);
+      dock.replaceChildren(...children);
+    }
+
+    renderStep();
+  }
+
+  /** @param {any} message */
+  function renderBlocked(message) {
+    const { blocked } = message;
+    const confirming = confirmingId === message.id;
+    dock.dataset.kind = 'blocked';
+    dock.setAttribute('aria-label', 'Terblokir oleh izin');
+
+    const header = el('div', 'turn-dock-header');
+    const titleWrap = el('div', 'turn-dock-title-wrap');
+    titleWrap.append(el('span', 'turn-dock-dot is-warn'), el('span', 'turn-dock-title', 'Terblokir oleh izin'));
+    header.append(titleWrap);
+
+    const text = el('p', 'turn-dock-prompt', blocked.message);
+    const children = [header, text];
+    const actions = el('div', 'turn-dock-actions');
+
+    if (blocked.actions?.includes('change-permission')) {
+      const targetPerm = blocked.suggestedPermission === 'full' ? 'full' : 'edit';
+      const permLabel = targetPerm === 'full' ? 'Akses penuh' : 'Edit di folder';
+      if (confirming) {
+        children.push(el('p', 'turn-dock-subtext',
+          `Izin chat ini akan diubah ke ${permLabel} untuk ${blocked.folder || 'folder kerja chat'} lalu percobaan diulang.`));
+        const confirmBtn = el('button', 'turn-dock-btn-primary', `Konfirmasi ${permLabel}`);
+        confirmBtn.type = 'button';
+        confirmBtn.addEventListener('click', () => {
+          confirmBtn.disabled = true;
+          confirmingId = '';
+          void handlers.onRecoverPermission?.(message.id, targetPerm);
+        });
+        const cancelBtn = el('button', 'turn-dock-btn-ghost', 'Batal');
+        cancelBtn.type = 'button';
+        cancelBtn.addEventListener('click', () => {
+          confirmingId = '';
+          lastKey = null;
+          render(currentConv);
+        });
+        actions.append(confirmBtn, cancelBtn);
+      } else {
+        const allowBtn = el('button', 'turn-dock-btn-primary', `Izinkan ${permLabel} & coba lagi`);
+        allowBtn.type = 'button';
+        allowBtn.addEventListener('click', () => {
+          confirmingId = message.id;
+          lastKey = null;
+          render(currentConv);
+        });
+        actions.append(allowBtn);
+      }
+    }
+
+    if (blocked.actions?.includes('manage-desktop')) {
+      const manageBtn = el('button', 'turn-dock-btn-primary', 'Kelola izin');
+      manageBtn.type = 'button';
+      manageBtn.addEventListener('click', async () => {
+        const state = await handlers.onRecoverPermission?.(message.id, 'manage-desktop');
+        desktopReady = state === 'granted';
+        lastKey = null;
+        render(currentConv);
+      });
+      actions.append(manageBtn);
+      if (desktopReady) {
+        const retryBtn = el('button', 'turn-dock-btn-ghost', 'Coba lagi');
+        retryBtn.type = 'button';
+        retryBtn.addEventListener('click', () => handlers.onRetry?.(message.id));
+        actions.append(retryBtn);
+      }
+    }
+
+    if (actions.children.length) children.push(actions);
+    dock.replaceChildren(...children);
+  }
+
+  /** @param {import('./state.js').Conversation | null} conv */
+  function render(conv) {
+    currentConv = conv;
+    const active = activeTurnPrompt(conv);
+    const key = !active ? 'none'
+      : active.kind === 'question'
+        ? JSON.stringify(['q', active.message.id, active.message.question.status, active.message.question.prompt, active.message.question.options])
+        : JSON.stringify(['b', active.message.id, active.message.blocked, confirmingId === active.message.id, desktopReady]);
+    if (key === lastKey) return;
+    lastKey = key;
+    dock.hidden = !active;
+    if (!active) {
+      confirmingId = '';
+      dock.replaceChildren();
+      return;
+    }
+    if (active.kind === 'question') renderQuestion(active.message);
+    else renderBlocked(active.message);
+  }
+
+  return { el: dock, render };
+}

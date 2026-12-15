@@ -253,7 +253,9 @@ export function createComposer(container, handlers) {
   pillsLeft.className = 'composer-pills-left';
   pillsLeft.append(folderPill);
   pillsBar.append(pillsLeft);
-  inner.append(frame, pillsBar);
+  const dockSlot = document.createElement('div');
+  dockSlot.className = 'composer-dock-slot';
+  inner.append(dockSlot, frame, pillsBar);
   container.replaceChildren(inner);
 
   // Mount the fallback popover after the reset so it stays attached.
@@ -438,5 +440,5 @@ export function createComposer(container, handlers) {
     textarea.focus();
   }
 
-  return { render, setDraftAndFocus, focusInput, handleFiles, pillSlot: pillsLeft, queueSlot };
+  return { render, setDraftAndFocus, focusInput, handleFiles, pillSlot: pillsLeft, queueSlot, dockSlot };
 }

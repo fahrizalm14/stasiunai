@@ -84,7 +84,8 @@ export function classifyPermissionBlock({
   return {
     // Session/host policy is managed outside StasiunAI; the platform contract cannot open its settings.
     ...base, state: 'blocked', actions: [],
-    message: `${name} tidak bisa ${verb} ${target} karena kebijakan sesi atau host memblokirnya. `
-      + 'Lanjutkan tugas di sesi yang mengizinkan penulisan ke folder proyek.',
+    message: preset === 'full'
+      ? `${name} tidak bisa ${verb} ${target} karena dibatasi kebijakan keamanan CLI (misalnya akses di luar folder proyek).`
+      : `${name} tidak bisa ${verb} ${target} karena kebijakan sesi atau host memblokirnya.`,
   };
 }

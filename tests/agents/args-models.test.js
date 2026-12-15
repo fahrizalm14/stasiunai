@@ -60,7 +60,7 @@ test('Antigravity arguments map model variant and include remote project only in
 
 test('permission presets for all adapters', () => {
   const matrix = [
-    ['read-only', 'plan', 'read-only', `--settings=${JSON.stringify({ permissions: { allow: agy.allowRules(['ls', 'cat', 'head', 'tail', 'wc', 'find', 'rg', 'grep', 'pwd', 'git status', 'git diff', 'git log', 'git show', 'git remote', 'git branch', 'git rev-parse', 'gh issue list', 'gh issue view', 'gh pr list', 'gh pr view', 'gh repo view']) } })}`],
+    ['read-only', 'plan', 'read-only', '--sandbox'],
     ['workspace-write', 'acceptEdits', 'workspace-write', 'accept-edits'],
     ['full', 'bypassPermissions', 'danger-full-access', '--dangerously-skip-permissions'],
   ];
@@ -177,5 +177,11 @@ test('minimal mode disables tools and session persistence across adapters', () =
 
   const agyArgs = agy.buildArgs({ cwd: base.cwd, prompt: 'ringkas', permission: 'read-only', minimal: true });
   expect(agyArgs).toContain('--disable-slash-commands');
-  expect(agyArgs).toContain(`--settings=${JSON.stringify({ permissions: { allow: [] } })}`);
+  const agySettings = JSON.parse(agyArgs.find(a => a.startsWith('--settings=')).slice(11));
+  expect(agySettings.permissions.allow).toEqual([]);
+  expect(agySettings.permissions.deny).toContain('write_to_file');
+
+  const claudeRead = claude.buildArgs({ cwd: base.cwd, prompt: 'baca', permission: 'read-only' });
+  expect(claudeRead).toContain('--disallowedTools');
+  expect(claudeRead).toContain('Edit,Write,NotebookEdit');
 });

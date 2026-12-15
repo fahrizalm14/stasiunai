@@ -3,6 +3,7 @@
 import { getAgentLabel } from './agents.js';
 import { createQueueStrip, taskStatus } from './task-panel.js';
 import { createTaskQueue } from './task-queue.js';
+import { createTurnDock } from './turn-dock.js';
 import { createWorktreeDialog } from './worktree-dialog.js';
 import { createWorktreePill } from './worktree-pill.js';
 import { createWorktrees } from './worktrees.js';
@@ -69,6 +70,8 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
   });
   /** @type {ReturnType<typeof createWorktreePill> | null} */
   let worktreePill = null;
+  /** @type {ReturnType<typeof createTurnDock> | null} */
+  let turnDock = null;
 
   /** @param {string} messageId */
   function findMessage(messageId) {
@@ -90,7 +93,10 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     /** @param {string} messageId */
     onRetry(messageId) {
       const { conv, message } = findMessage(messageId);
-      if (message) void queue.retry(conv, message).catch(() => toast('Gagal mengantrekan percobaan ulang.', { tone: 'error' }));
+      if (message) {
+        void queue.retry(conv, message, { permission: conv.activePermission })
+          .catch(() => toast('Gagal mengantrekan percobaan ulang.', { tone: 'error' }));
+      }
     },
     /** @param {string} messageId @param {string} answer */
     async onAnswerQuestion(messageId, answer) {
@@ -110,9 +116,28 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
       const { conv, message } = findMessage(messageId);
       if (!message) return;
       if (action === 'edit' || action === 'full') {
-        // Only this attempt gets the new permission; the chat's preset and other tasks stay as they were.
+        if (message.blocked?.state !== 'blocked') return;
+        const previousBlocked = message.blocked;
+        const previousPerm = conv.activePermission;
+        conv.activePermission = action;
+        message.blocked = { ...previousBlocked, state: 'resolved' };
+        store.notify();
         const label = action === 'full' ? 'Akses penuh' : 'Edit di folder';
-        if (await queue.retry(conv, message, { permission: action })) toast(`Percobaan ulang dengan izin ${label} diantrekan.`);
+        try {
+          const accepted = await queue.retry(conv, message, { permission: action });
+          if (accepted) {
+            toast(`Izin diubah ke ${label} dan percobaan ulang dimulai.`);
+          } else {
+            conv.activePermission = previousPerm;
+            message.blocked = previousBlocked;
+            store.notify();
+          }
+        } catch {
+          conv.activePermission = previousPerm;
+          message.blocked = previousBlocked;
+          store.notify();
+          toast('Gagal memulai percobaan ulang.', { tone: 'error' });
+        }
         return;
       }
       const platform = getPlatform();
@@ -139,12 +164,19 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
       slot.append(worktreePill.el);
       return worktreePill;
     },
+    /** Put the Antigravity-style interactive turn prompt dock above the composer card. @param {HTMLElement} slot */
+    mountTurnDock(slot) {
+      turnDock = createTurnDock(messageHandlers);
+      slot.append(turnDock.el);
+      return turnDock;
+    },
     /** @param {(message: string, options?: object) => void} fn */
     setToast(fn) { toast = fn; },
     /** Render queue-related views for the active conversation. @param {Conversation} conv */
     render(conv) {
       queueStrip.render(conv, queue);
       worktreePill?.render(conv);
+      turnDock?.render(conv);
       // Inspect again when the platform becomes ready or the chat's folder changes (new and ongoing chats).
       // Worktrees are saved with the chat, so they are offered only when stored history is available.
       if (persistence.getRepo() && conv.loaded && !conv.worktree && !conv.running && conv.gitBaseFor !== (conv.cwd || '~')) {

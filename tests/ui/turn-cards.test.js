@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createBlockedCard, createQuestionCard } from '../../src/ui/turn-cards.js';
+import { activeTurnPrompt, createTurnDock } from '../../src/ui/turn-dock.js';
 import { createQueueStrip, taskStatus } from '../../src/ui/task-panel.js';
 import { createWorktreePill } from '../../src/ui/worktree-pill.js';
 import { createConversation, createStore } from '../../src/ui/state.js';
@@ -143,4 +144,85 @@ test('worktree pill switches new and ongoing chats, and offers recovery for a mi
   expect(dialogs[1].title).toBe('Worktree belum bisa dihapus');
   expect(dialogs[1].reasons).toHaveLength(1);
   expect(calls).toEqual(['worktree', 'move', 'recreate']);
+}));
+
+test('above-composer turn dock renders numbered options, submits custom answer on Enter, and recovers blocked permissions', () => withDOM(async () => {
+  const answers = [];
+  const recovered = [];
+  const dock = createTurnDock({
+    onAnswerQuestion: (id, text) => { answers.push([id, text]); return true; },
+    onRecoverPermission: (id, action) => { recovered.push([id, action]); },
+  });
+
+  const conv = createConversation({ id: 'c-dock' });
+  conv.messages.push({
+    id: 'm-q', role: 'assistant', status: 'done',
+    question: { id: 'q1', prompt: 'Pilih framework?', options: ['React', 'Vue'], status: 'pending' },
+  });
+  expect(activeTurnPrompt(conv)).toMatchObject({ kind: 'question' });
+  dock.render(conv);
+  expect(dock.el.hidden).toBe(false);
+  expect(dock.el.querySelectorAll('.turn-dock-option')).toHaveLength(2);
+  expect(dock.el.querySelector('.turn-dock-option-num').textContent).toBe('1');
+  const submitBtn = dock.el.querySelector('.turn-dock-submit');
+  expect(submitBtn.disabled).toBe(true);
+  click(dock.el.querySelectorAll('.turn-dock-option')[1]);
+  expect(answers).toEqual([]);
+  expect(submitBtn.disabled).toBe(false);
+  dock.el.querySelector('.turn-dock-form').dispatchEvent(new Event('submit', { cancelable: true }));
+  await Bun.sleep(0);
+  expect(answers).toEqual([['m-q', 'Vue']]);
+
+  conv.messages[0].question.status = 'answered';
+  conv.messages.push({
+    id: 'm-b', role: 'assistant', status: 'done',
+    blocked: { state: 'blocked', source: 'preset', message: 'Bash diblokir.', actions: ['change-permission'], suggestedPermission: 'full', folder: '/p' },
+  });
+  dock.render(conv);
+  expect(dock.el.dataset.kind).toBe('blocked');
+  click(dock.el.querySelector('.turn-dock-btn-primary'));
+  click(dock.el.querySelector('.turn-dock-btn-primary'));
+  expect(recovered).toEqual([['m-b', 'full']]);
+  conv.messages[1].blocked = { ...conv.messages[1].blocked, state: 'resolved' };
+  dock.render(conv);
+  expect(dock.el.hidden).toBe(true);
+
+  conv.messages.push({
+    id: 'm-multi', role: 'assistant', status: 'done',
+    question: { id: 'q-multi', prompt: 'Pilih fitur?', options: ['Login', 'Dark mode', 'Export'], multi: true, status: 'pending' },
+  });
+  dock.render(conv);
+  expect(dock.el.querySelector('.turn-dock-badge').textContent).toBe('Pilih beberapa');
+  const opts = dock.el.querySelectorAll('.turn-dock-option');
+  click(opts[0]);
+  click(opts[2]);
+  const multiSubmit = dock.el.querySelector('.turn-dock-submit');
+  expect(multiSubmit.textContent).toBe('Kirim jawaban (2)');
+  dock.el.querySelector('.turn-dock-form').dispatchEvent(new Event('submit', { cancelable: true }));
+  await Bun.sleep(0);
+  expect(answers.at(-1)).toEqual(['m-multi', 'Login, Export']);
+
+  conv.messages.push({
+    id: 'm-stepper', role: 'assistant', status: 'done',
+    question: {
+      id: 'q-step', prompt: 'Tema?', options: ['Gelap', 'Terang'], status: 'pending',
+      items: [
+        { prompt: 'Tema?', options: ['Gelap', 'Terang'] },
+        { prompt: 'Fitur?', options: ['Chat', 'Export'], multi: true },
+      ],
+    },
+  });
+  dock.render(conv);
+  expect(dock.el.querySelector('.turn-dock-step').textContent).toBe('1 / 2');
+  expect(dock.el.querySelector('.turn-dock-submit').textContent).toBe('Lanjut');
+  click(dock.el.querySelectorAll('.turn-dock-option')[0]);
+  dock.el.querySelector('.turn-dock-form').dispatchEvent(new Event('submit', { cancelable: true }));
+  expect(dock.el.querySelector('.turn-dock-step').textContent).toBe('2 / 2');
+  expect(dock.el.querySelector('.turn-dock-prev')).not.toBeNull();
+  const step2Opts = dock.el.querySelectorAll('.turn-dock-option');
+  click(step2Opts[0]);
+  click(step2Opts[1]);
+  dock.el.querySelector('.turn-dock-form').dispatchEvent(new Event('submit', { cancelable: true }));
+  await Bun.sleep(0);
+  expect(answers.at(-1)).toEqual(['m-stepper', '1. Tema?: Gelap\n2. Fitur?: Chat, Export']);
 }));

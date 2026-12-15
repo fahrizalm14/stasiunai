@@ -26,12 +26,23 @@ export function applyTurnOutcome(message, context, env = {}) {
   // A question counts only when the turn ended normally; a failed turn keeps its block as text.
   const parsed = message.status === 'done' ? readQuestion(message.text ?? '') : null;
   if (parsed) {
-    message.question = { id: crypto.randomUUID(), prompt: parsed.prompt, options: parsed.options, status: 'pending' };
+    message.question = {
+      id: crypto.randomUUID(), prompt: parsed.prompt, options: parsed.options,
+      ...(parsed.multi ? { multi: true } : {}),
+      ...(parsed.items?.length > 1 ? { items: parsed.items } : {}),
+      status: 'pending',
+    };
   }
   if (!blocked && !parsed) return null;
   return {
     ...(blocked ? { blocked, denials: message.denials } : {}),
-    ...(parsed ? { question: { id: message.question.id, prompt: parsed.prompt, options: parsed.options } } : {}),
+    ...(parsed ? {
+      question: {
+        id: message.question.id, prompt: parsed.prompt, options: parsed.options,
+        ...(parsed.multi ? { multi: true } : {}),
+        ...(parsed.items?.length > 1 ? { items: parsed.items } : {}),
+      },
+    } : {}),
     // Recovery and follow-up turns need the original request after the chat is reopened.
     retry: retryFields(context),
   };
@@ -55,9 +66,19 @@ export function restoreTurnOutcome(message, meta) {
   if (meta.blocked && typeof meta.blocked === 'object') message.blocked = meta.blocked;
   if (Array.isArray(meta.denials)) message.denials = meta.denials;
   if (meta.question?.prompt) {
+    const items = Array.isArray(meta.question.items) && meta.question.items.length > 1
+      ? meta.question.items.map(item => ({
+        prompt: String(item.prompt ?? ''),
+        options: (item.options ?? []).map(String),
+        ...(item.multi ? { multi: true } : {}),
+      }))
+      : null;
     message.question = {
       ...(meta.question.id ? { id: String(meta.question.id) } : {}),
-      prompt: String(meta.question.prompt), options: (meta.question.options ?? []).map(String), status: 'pending',
+      prompt: String(meta.question.prompt), options: (meta.question.options ?? []).map(String),
+      ...(meta.question.multi ? { multi: true } : {}),
+      ...(items ? { items } : {}),
+      status: 'pending',
     };
   }
   if (meta.retry?.prompt && meta.retry.agent) message.retryContext = { ...meta.retry };

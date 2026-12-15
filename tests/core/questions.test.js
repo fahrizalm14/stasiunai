@@ -20,6 +20,16 @@ test('reads a valid end-of-turn question and keeps invalid blocks as text', () =
   expect(parseQuestionBody('- A')).toBeNull();
   expect(readQuestion(`${F}stasiunai-question\n- A\n${F}`)).toBeNull();
   expect(parseQuestionBody('Isian bebas saja?')).toEqual({ prompt: 'Isian bebas saja?', options: [] });
+  expect(parseQuestionBody('Pilih?\n1. Satu\n2. Dua')).toEqual({ prompt: 'Pilih?', options: ['Satu', 'Dua'] });
+  expect(parseQuestionBody('Fitur apa?\nMode: multi\n- Login\n- Dark mode')).toEqual({ prompt: 'Fitur apa?', options: ['Login', 'Dark mode'], multi: true });
+  expect(parseQuestionBody('Tema?\n- Gelap\n- Terang\n---\nFitur?\nMode: multi\n- Chat\n- Export')).toMatchObject({
+    prompt: 'Tema?',
+    options: ['Gelap', 'Terang'],
+    items: [
+      { prompt: 'Tema?', options: ['Gelap', 'Terang'] },
+      { prompt: 'Fitur?', options: ['Chat', 'Export'], multi: true },
+    ],
+  });
   expect(answerPrompt('Warna?', 'Biru')).toContain('Biru');
 });
 
