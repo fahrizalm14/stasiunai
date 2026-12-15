@@ -1,5 +1,16 @@
 {
   "name": "stasiunai",
+  "version": "0.1.0",
+  "description": "macOS chat app that runs Claude Code, Codex, and Antigravity CLIs from one place",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fahrizalm14/stasiunai.git"
+  },
+  "bugs": {
+    "url": "https://github.com/fahrizalm14/stasiunai/issues"
+  },
+  "homepage": "https://github.com/fahrizalm14/stasiunai#readme",
   "private": true,
   "type": "module",
   "scripts": {

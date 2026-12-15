@@ -1,36 +1,50 @@
 # StasiunAI
 
-StasiunAI adalah aplikasi chat macOS untuk menjalankan Claude Code, Codex, dan Antigravity (`agy`) dari satu tempat. Satu percakapan bisa berpindah agen dan melanjutkan sesi yang sudah ada. Aplikasi menjalankan CLI yang terpasang dan memakai akun masing-masing CLI.
+[Bahasa Indonesia](README.id.md) · English
 
-## Menjalankan aplikasi
+StasiunAI is a macOS chat app that runs Claude Code, Codex, and Antigravity (`agy`) from one place. A single conversation can switch agents and continue an existing session. The app runs the CLIs you have installed and uses each CLI's own account.
 
-Di Claude Desktop, buka artifact StasiunAI, pilih **Pasang sebagai app**, lalu buka aplikasinya. Beri izin saat diminta pada penggunaan pertama. Instal dan siapkan hanya CLI yang ingin dipakai. Lokasi bawaan CLI ada di [spesifikasi](docs/SPEC.md#1-tujuan).
+## Running the app
 
-Untuk pengembangan lokal, gunakan Bun dan `/usr/bin/sqlite3` bawaan macOS.
+In Claude Desktop, open the StasiunAI artifact, choose **Install as app** (*Pasang sebagai app*), then open the app. Grant permissions when asked on first use. Install and sign in only to the CLIs you want to use. Default CLI locations are listed in the [specification](docs/SPEC.md#1-tujuan).
+
+For local development, use [Bun](https://bun.sh) and the `/usr/bin/sqlite3` that ships with macOS.
 
 ```sh
 bun run dev
 ```
 
-Buka URL lengkap bertoken yang dicetak terminal. Untuk demo tanpa memanggil CLI, tambahkan `&demo=1` ke URL itu. Terminal terintegrasi memakai PTY desktop atau `node-pty` pada mode bridge.
+Open the full tokenized URL printed in the terminal. For a demo that does not call any CLI, append `&demo=1` to that URL. The integrated terminal uses the desktop PTY, or `node-pty` in bridge mode.
 
-## Chat dan ruang kerja
+## Chat and workspace
 
-- **Proses kerja (Work Block)** melipat narasi dan aktivitas Claude Code, Codex, atau Antigravity ke satu baris. Buka baris itu untuk melihat detail. Jawaban dan kartu checklist tetap dapat dibaca di chat.
-- Panel kanan berisi **Perubahan**, **Rencana**, **Terminal**, **Artefak**, dan **Memori**. Rencana diperbarui saat event diterima. Artefak memakai file proyek dan menyimpan riwayat versi teks di SQLite.
-- Data StasiunAI ada di `~/.stasiunai/`. Arsipkan untuk menyembunyikan chat. Hapus dari StasiunAI membersihkan riwayat lokal dan salinan milik chat. File proyek, memori bersama, dan riwayat asli CLI dikelola di tempatnya masing-masing.
+- **Work Block** folds the narration and activity of Claude Code, Codex, or Antigravity into a single row. Open the row to see the details. Answers and checklist cards stay readable in the chat.
+- The right panel holds **Changes**, **Plan**, **Terminal**, **Artifacts**, and **Memory**. The plan updates as events arrive. Artifacts use project files and keep text version history in SQLite.
+- StasiunAI data lives in `~/.stasiunai/`. Archive a chat to hide it. Deleting from StasiunAI clears local history and the chat's own copies. Project files, shared memory, and the CLIs' original history are managed where they live.
 
-## Tes dan dokumen
+## Tests
 
 ```sh
-bun test
-bun run test:live
+bun test           # fixtures and a test SQLite database
+bun run test:live  # real CLIs; uses your account quota
 ```
 
-Tes standar memakai fixture dan SQLite uji. Tes live memakai CLI asli dan kuota akun yang tersedia.
+## Documentation
 
-- [Aturan untuk agen](AGENTS.md)
-- [Spesifikasi](docs/SPEC.md)
-- [Tahap pembangunan](docs/STAGES.md)
+The project documentation is written in Bahasa Indonesia.
+
+- [Rules for agents](AGENTS.md)
+- [Specification](docs/SPEC.md)
+- [Build stages](docs/STAGES.md)
 - [Backlog](docs/BACKLOG.md)
-- [Protokol CLI](docs/reference/cli-protocols.md)
+- [CLI protocols](docs/reference/cli-protocols.md)
+
+## Contributing
+
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). To report a security issue, follow [SECURITY.md](SECURITY.md).
+
+## License
+
+[MIT](LICENSE) © 2026 fahrizalm14
+
+StasiunAI is an independent project and is not affiliated with Anthropic, OpenAI, or Google. Claude Code, Codex, and Antigravity are trademarks of their respective owners.

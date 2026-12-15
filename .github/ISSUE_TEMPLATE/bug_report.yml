@@ -1,0 +1,54 @@
+name: Bug report / Laporan bug
+description: Something does not work as expected.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not report security issues here. See SECURITY.md.
+        Remove personal paths, tokens, and account data from logs before posting.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened? / Apa yang terjadi?
+      description: Include what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / Langkah reproduksi
+      placeholder: |
+        1. Open ...
+        2. Send ...
+        3. See ...
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent
+      multiple: true
+      options:
+        - Claude Code
+        - Codex
+        - Antigravity (agy)
+        - Not agent-specific
+  - type: dropdown
+    id: mode
+    attributes:
+      label: How are you running StasiunAI?
+      options:
+        - Installed app (Claude Desktop)
+        - Dev bridge (bun run dev)
+        - Demo mode
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      placeholder: macOS 15.2, commit abc1234, claude 2.1.x, codex 0.x
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      render: text
