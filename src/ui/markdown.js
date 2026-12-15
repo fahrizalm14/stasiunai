@@ -10,7 +10,7 @@ const SHADOW_STYLES = `
   color: var(--text-primary, #111214);
   font-family: var(--font-sans, "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
   font-size: 14px;
-  font-weight: 400;
+  font-weight: var(--weight-regular, 400);
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
@@ -19,7 +19,7 @@ p:last-child { margin-bottom: 0; }
 h1, h2, h3, h4, h5, h6 {
   margin: 1.1em 0 0.45em;
   line-height: 1.3;
-  font-weight: 550;
+  font-weight: var(--weight-medium, 500);
   letter-spacing: -0.01em;
 }
 :is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 0; }
@@ -27,7 +27,7 @@ h1 { font-size: 1.25rem; }
 h2 { font-size: 1.12rem; }
 h3 { font-size: 1.02rem; }
 h4, h5, h6 { font-size: 14px; }
-strong { font-weight: 600; }
+strong { font-weight: var(--weight-strong, 600); }
 ul, ol { margin: 0 0 0.75em; padding-left: 1.4em; }
 li { margin: 0.25em 0; }
 li > input[type="checkbox"] { margin-inline-end: 0.4em; accent-color: var(--accent); }
@@ -80,7 +80,7 @@ code {
   color: var(--text-secondary, #3c3f44);
   font-family: inherit;
   font-size: 12px;
-  font-weight: 500;
+  font-weight: var(--weight-regular, 400);
   min-height: 32px;
   padding: 0 0.5rem;
   border-radius: 6px;
@@ -113,7 +113,7 @@ th, td {
   padding: 0.45rem 0.65rem;
   border-bottom: 1px solid var(--border-divider, #e6e8eb);
 }
-th { font-weight: 550; color: var(--text-primary, #111214); background: var(--surface-subtle); }
+th { font-weight: var(--weight-medium, 500); color: var(--text-primary, #111214); background: var(--surface-subtle); }
 [align="center"] { text-align: center; }
 [align="right"] { text-align: right; }
 tbody tr:nth-child(even) { background: var(--surface-subtle); }

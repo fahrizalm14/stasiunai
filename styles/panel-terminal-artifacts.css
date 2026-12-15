@@ -50,7 +50,7 @@
 
 .term-tab.is-active .term-tab-btn {
   color: var(--text-primary);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
 }
 
 .term-tab-close {
@@ -157,7 +157,7 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-weight: 500;
+  font-weight: var(--weight-regular);
 }
 
 .artifact-row-tag {
@@ -194,7 +194,7 @@
 
 .artifact-preview-title {
   font-size: 12px;
-  font-weight: 600;
+  font-weight: var(--weight-medium);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -18,7 +18,11 @@ function createMessageCopy(getText) {
   button.className = 'msg-copy';
   button.setAttribute('aria-label', 'Salin pesan');
   button.title = 'Salin pesan';
-  button.append(createIcon('copy', { size: 16 }));
+  button.append(
+    createIcon('copy', { size: 16, className: 'msg-copy-idle' }),
+    createIcon('check', { size: 16, className: 'msg-copy-success' }),
+    createIcon('x', { size: 16, className: 'msg-copy-error' }),
+  );
 
   const status = document.createElement('span');
   status.className = 'msg-copy-feedback';
@@ -27,8 +31,6 @@ function createMessageCopy(getText) {
 
   enableCopy(button, getText, result => {
     status.textContent = result === null ? '' : result === 'success' ? 'Pesan tersalin' : 'Gagal menyalin pesan';
-    const icon = result === null ? 'copy' : result === 'success' ? 'check' : 'x';
-    button.replaceChildren(createIcon(icon, { size: 16 }));
     button.title = status.textContent || 'Salin pesan';
     button.dataset.result = result ?? '';
   });
