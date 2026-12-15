@@ -2,8 +2,8 @@
 
 const MODES = [
   { id: 'off', label: 'Mati', hint: 'Memori hanya bertambah dari isian di tab Memori.' },
-  { id: 'suggest', label: 'Saran', hint: 'Saat kamu meninggalkan percakapan, AI menyarankan memori. Hasilnya menunggu persetujuanmu di tab Memori dan tidak dikirim ke agen sebelum disetujui.' },
-  { id: 'auto', label: 'Otomatis', hint: 'AI menyimpan memori langsung dan memilih lingkupnya sendiri (sesi, proyek, atau global). Kamu tetap bisa mengurungkan, mengedit, atau memindahkannya. Berlaku mulai sesi berikutnya.' },
+  { id: 'suggest', label: 'Saran', hint: 'Saat kamu meninggalkan percakapan, AI menyarankan memori. Model internal membaca cuplikan chat setelah penyaringan. Saran menunggu persetujuan di tab Memori.' },
+  { id: 'auto', label: 'Otomatis', hint: 'Model internal membaca cuplikan chat setelah penyaringan. Memori sesi dapat langsung aktif. Saran untuk proyek atau global perlu disetujui dan dipindahkan lewat tab Memori.' },
 ];
 
 /**

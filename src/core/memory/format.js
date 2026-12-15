@@ -7,7 +7,7 @@ export const MAX_BODY = 2000;
 
 /**
  * @typedef {{ name: string, description: string, type: string, body: string,
- *   status?: 'pending', origin?: 'auto'|'manual', source?: string, created?: number }} Memory
+ *   status?: 'pending', origin?: 'auto'|'manual', source?: string, created?: number, approved?: true }} Memory
  * Optional fields are UI metadata only; they are never part of what is sent to an agent.
  */
 
@@ -31,7 +31,8 @@ export function normalizeMemory(input) {
   const body = String(input?.body ?? '').replace(/\r\n/g, '\n').trim().slice(0, MAX_BODY);
   /** @type {Memory} */
   const memory = { name, description, type, body };
-  if (input?.status === 'pending') memory.status = 'pending';
+  if (input?.status === 'pending' || (input?.origin === 'auto' && input.approved !== true)) memory.status = 'pending';
+  if (input?.approved === true) memory.approved = true;
   if (input?.origin === 'auto' || input?.origin === 'manual') memory.origin = input.origin;
   const source = oneLine(input?.source).slice(0, 80);
   if (source) memory.source = source;
@@ -48,6 +49,7 @@ export function normalizeMemory(input) {
 export function serializeMemory(memory) {
   const extra = [
     memory.status === 'pending' ? 'status: pending' : '',
+    memory.approved ? 'approved: true' : '',
     memory.origin ? `origin: ${memory.origin}` : '',
     memory.source ? `source: ${memory.source}` : '',
     memory.created ? `created: ${memory.created}` : '',
@@ -70,7 +72,7 @@ export function parseMemory(text) {
     if (at > 0) fields[line.slice(0, at).trim()] = line.slice(at + 1).trim();
   }
   try {
-    return normalizeMemory({ ...fields, body: match[2] });
+    return normalizeMemory({ ...fields, approved: fields.approved === 'true', body: match[2] });
   } catch {
     return null;
   }

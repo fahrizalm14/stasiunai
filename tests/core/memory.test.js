@@ -250,7 +250,7 @@ test('snapshot is frozen mid-session; "Terapkan sekarang" appends one note sent 
   expect((await services.applyNow({ id: chat.id, activeAgent: 'claude', sessions: { claude: 's1' } })).applied).toBe(false);
 }));
 
-test('auto mode stores in the scope the model chose, falls back when full, and can be undone', () => withStoreDir(async dir => {
+test('auto mode keeps shared suggestions pending and supports explicit promotion', () => withStoreDir(async dir => {
   const repo = await openStore(platform, { dir });
   const project = await repo.createProject({ name: 'P', path: dir });
   const chat = await repo.createConversation({ projectId: project.id });
@@ -270,19 +270,19 @@ test('auto mode stores in the scope the model chose, falls back when full, and c
     { text: 'Fokus chat ini pada modul memori', scope: 'session' },
     { text: 'token: abcdef123456', scope: 'global' },
   ]);
-  expect(result.saved.map(r => r.scope)).toEqual(['global', 'project', 'session']);
-  expect((await scopes.global.list())[0]).toMatchObject({ origin: 'auto', source: chat.id });
-  expect((await scopes.project(project.id).list()).length).toBe(1);
-  expect((await scopes.session(chat.id).list())[0]).toMatchObject({ status: 'active', origin: 'auto' });
-
-  await services.undoSaved(result.saved);
+  expect(result.saved.map(r => [r.scope, r.row.status])).toEqual([
+    ['session', 'pending'], ['session', 'pending'], ['session', 'active'],
+  ]);
   expect(await scopes.global.list()).toEqual([]);
   expect(await scopes.project(project.id).list()).toEqual([]);
-  expect(await scopes.session(chat.id).list()).toEqual([]);
 
-  for (let i = 0; i < 10; i += 1) await scopes.global.put(fact(`isi-${i}`));
-  const full = await run([{ text: 'Pengguna suka penjelasan singkat', scope: 'global' }]);
-  expect(full.saved.map(r => r.scope)).toEqual(['project']);
+  const session = scopes.session(chat.id);
+  const pending = result.saved[0].row;
+  const item = { scope: 'session', id: pending.id, conversationId: chat.id };
+  await expect(scopes.promote(item, 'global')).rejects.toThrow('Setujui');
+  const approved = await session.approve(pending.id);
+  await scopes.promote({ ...item, id: approved.id }, 'global');
+  expect((await scopes.global.listActive())[0]).toMatchObject({ approved: true, origin: 'auto', source: chat.id });
 }));
 
 test('undoing an automatic extraction preserves later edits in session and global memory', () => withStoreDir(async dir => {
@@ -334,7 +334,9 @@ test('compactConversation resets the active session and injects compacted contex
   expect(compacted).not.toBeNull();
   expect(conv.sessions.claude).toBeUndefined();
 
-  const next = await services.prepareContext({ conversationId: chat.id, toAgent: 'claude', prompt: 'Lanjut kerja', sessionId: undefined });
+  expect(await repo.listLatestAgentSessions(chat.id)).toEqual([]);
+  const next = await services.prepareContext({ conversationId: chat.id, toAgent: 'claude', prompt: 'Lanjut kerja', sessionId: 's-old' });
+  expect(next.resetSession).toBe(true);
   expect(next.resume).toBe(false);
   expect(next.prompt).toContain('dipadatkan');
   expect(next.prompt).toContain('5 pesan terakhir:');
@@ -342,8 +344,84 @@ test('compactConversation resets the active session and injects compacted contex
   expect(next.prompt).toContain('Obrolan ke-2');
   expect(next.prompt.endsWith('Lanjut kerja')).toBe(true);
 
+  await repo.saveAgentSession({ conversationId: chat.id, agent: 'claude', sessionId: 's-fresh' });
   await next.acknowledge('s-fresh');
   const after = await services.prepareContext({ conversationId: chat.id, toAgent: 'claude', prompt: 'Pesan berikut', sessionId: 's-fresh' });
   expect(after.resume).toBe(true);
   expect(after.prompt).toBe('Pesan berikut');
+  await repo.deleteConversation(chat.id);
+  expect(await repo.getSetting(`compactContext:${chat.id}:claude`)).toBeNull();
+}));
+
+test('extraction redacts whole sensitive messages, excludes existing memories and retries without advancing on failure', async () => {
+  let mark = null;
+  let output = 'invalid';
+  const prompts = [];
+  const scopes = {
+    session: () => ({
+      list: async () => [{ status: 'pending', text: 'CANDIDATE_WAITING' }],
+      async add() {
+        throw new Error('SQLite unavailable');
+      },
+    }),
+  };
+  const extract = createExtractor({
+    scopes,
+    getMark: async () => mark,
+    setMark: async (_id, value) => { mark = value; },
+    runTask: async prompt => { prompts.push(prompt); return output; },
+  });
+  const messages = [
+    { id: 'a', role: 'assistant', text: 'BEGIN_CREDENTIAL_BLOCK\napi_key=SYNTHETIC_VALUE\nEND_CREDENTIAL_BLOCK' },
+    { id: 'b', role: 'user', text: 'START_DECISION '.padEnd(12000, 'x') + 'END_DECISION' },
+  ];
+  expect((await extract.run('chat', messages)).skipped).toBe('retry');
+  expect(mark).toBeNull();
+  output = '[{"text":"Preferensi baru","scope":"session"}]';
+  expect((await extract.run('chat', messages)).skipped).toBe('retry');
+  expect(mark).toBeNull();
+  output = '[]';
+  expect((await extract.run('chat', messages)).skipped).toBeNull();
+  expect(mark).toBe('b');
+  const supplied = prompts.join('\n');
+  expect(supplied).toContain('START_DECISION');
+  expect(supplied).toContain('END_DECISION');
+  for (const value of ['BEGIN_CREDENTIAL_BLOCK', 'SYNTHETIC_VALUE', 'END_CREDENTIAL_BLOCK', 'CANDIDATE_WAITING']) {
+    expect(supplied).not.toContain(value);
+  }
+});
+
+test('apply now computes a delta from each destination snapshot', () => withStoreDir(async dir => {
+  const repo = await openStore(platform, { dir });
+  const chat = await repo.createConversation({});
+  const services = createMemoryServices({ getPlatform: () => platform, getRepo: () => repo, root: dir });
+  const { scopes } = services.services();
+  const prepare = (toAgent, sessionId) => services.prepareContext({ conversationId: chat.id, toAgent, sessionId, prompt: 'Lanjut' });
+  const start = async (agent, sessionId) => {
+    const initial = await prepare(agent);
+    await repo.saveAgentSession({ conversationId: chat.id, agent, sessionId });
+    await initial.acknowledge(sessionId);
+  };
+  await start('claude', 's-old');
+  await scopes.global.put(fact('alpha', { description: 'Preferensi Alpha' }));
+  await start('codex', 's-new');
+  await scopes.global.put(fact('beta', { description: 'Preferensi Beta' }));
+  await services.applyNow({ id: chat.id });
+  const old = await prepare('claude', 's-old');
+  const recent = await prepare('codex', 's-new');
+  expect(old.prompt).toContain('Preferensi Alpha');
+  expect(old.prompt).toContain('Preferensi Beta');
+  expect(recent.prompt).not.toContain('Preferensi Alpha');
+  expect(recent.prompt).toContain('Preferensi Beta');
+}));
+
+test('legacy shared auto memories require approval before appearing in context or the index', () => withStoreDir(async dir => {
+  const store = createMemoryStore(platform, { dir });
+  await writeFile(`${dir}/legacy.md`, '---\nname: legacy\ndescription: Memori lama\ntype: user\norigin: auto\n---\n');
+  await writeFile(`${dir}/INDEX.md`, 'Memori lama');
+  expect((await store.get('legacy')).status).toBe('pending');
+  expect(await store.listActive()).toEqual([]);
+  expect(await readFile(`${dir}/INDEX.md`, 'utf8')).toBe('');
+  await store.put({ ...await store.get('legacy'), status: undefined, approved: true });
+  expect(await store.listActive()).toHaveLength(1);
 }));

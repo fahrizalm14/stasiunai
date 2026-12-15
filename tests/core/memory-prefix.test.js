@@ -22,10 +22,10 @@ function shuffle(list, seed) {
 }
 
 test('serialization is byte-identical for the same memories in any order, without timestamps', () => {
-  const list = [mem('c'), mem('a', { body: 'Alasan.\nCara pakai.' }), mem('b', { created: 1700000000000, origin: 'auto' })];
+  const list = [mem('c'), mem('a', { body: 'Alasan.\nCara pakai.' }), mem('b', { created: 1700000000000, origin: 'auto', approved: true })];
   const first = serializeScope(list, 'Memori global:');
   for (let seed = 1; seed < 20; seed += 1) expect(serializeScope(shuffle(list, seed), 'Memori global:')).toBe(first);
-  expect(first).toBe('Memori global:\n- a: Fakta a\n  Alasan.\n  Cara pakai.\n- b: Fakta b\n- c: Fakta c\n');
+  expect(first).toBe('Memori global:\n- a: Fakta a\n  Alasan.\n  Cara pakai.\n- b: [Ekstraksi chat disetujui] Fakta b\n- c: Fakta c\n');
   expect(first).not.toMatch(/1700000000000|auto/);
   const same = buildStablePrefix({ global: list, project: [mem('p')] }).text;
   expect(buildStablePrefix({ global: shuffle(list, 7), project: [mem('p')] }).text).toBe(same);

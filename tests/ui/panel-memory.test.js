@@ -2,6 +2,13 @@ import { expect, test } from 'bun:test';
 import { waitFor, withDOM } from './dom-fixture.js';
 import { createMemoryTab } from '../../src/ui/panel-memory.js';
 import { createPanelNavigation } from '../../src/ui/panel-navigation.js';
+import { createConversationService } from '../../src/core/conversations.js';
+import { openStore } from '../../src/core/store/repo.js';
+import { createNodePlatform } from '../../src/platform/node.js';
+import { createMemoryServices } from '../../src/ui/memory-services.js';
+import { createStore } from '../../src/ui/state.js';
+import { createChatTurns } from '../../src/ui/turns.js';
+import { withStoreDir } from '../store/fixture.js';
 
 const click = el => el.dispatchEvent(new Event('click'));
 const key = (el, name) => el.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: name }));
@@ -136,3 +143,83 @@ test('memory tool is registered in the right panel launcher with a count', () =>
   expect(nav.getActive()).toBe('memory');
   expect(nav.getView('memory')).toBeTruthy();
 }));
+
+test('Terapkan sekarang sends each resumed CLI the memory missing from its own snapshot', () => withDOM(() => withStoreDir(async dir => {
+  const nodePlatform = createNodePlatform();
+  const repo = await openStore(nodePlatform, { dir });
+  const chats = createConversationService(nodePlatform, repo);
+  let spawned = false;
+  const platform = {
+    ...nodePlatform,
+    kind: 'fake',
+    fs: { ...nodePlatform.fs, home: async () => dir },
+    proc: {
+      spawn() {
+        spawned = true;
+        throw new Error('Real agent processes are disabled in this test');
+      },
+    },
+  };
+  const memory = createMemoryServices({ getPlatform: () => platform, getRepo: () => repo, root: dir });
+  const store = createStore();
+  store.state.platformMode = 'bridge';
+  store.state.modelsByAgent.codex = [{ id: 'codex-test', label: 'Codex', efforts: ['medium'] }];
+  store.state.modelsByAgent.agy = [{ id: 'agy-test', label: 'Antigravity', efforts: ['medium'] }];
+  const conv = store.getActiveConversation();
+  conv.cwd = dir;
+  conv.activePermission = 'read-only';
+
+  const runs = [];
+  const turns = createChatTurns({
+    store,
+    getPlatform: () => platform,
+    getChats: () => chats,
+    prepareContext: input => memory.prepareContext(input),
+    async *startTurn(_platform, agent, { prompt, sessionId }) {
+      runs.push({ agent, prompt, sessionId });
+      yield { type: 'session', sessionId: sessionId ?? `test-${agent}` };
+      yield { type: 'text', delta: 'Siap.' };
+      yield { type: 'done', status: 'success' };
+    },
+  });
+  async function send(agent, prompt) {
+    conv.activeAgent = agent;
+    conv.activeModel = `${agent}-test`;
+    expect(turns.send(prompt)).toBe(true);
+    await waitFor(() => conv.running, false);
+    return runs.at(-1);
+  }
+
+  const agy = await send('agy', 'Mulai sesi lama.');
+  expect(agy.prompt).not.toContain('Preferensi Alpha');
+
+  const { scopes } = memory.services();
+  await scopes.global.put({ name: 'alpha', type: 'user', description: 'Preferensi Alpha' });
+  const codex = await send('codex', 'Mulai sesi baru.');
+  expect(codex.prompt).toContain('Preferensi Alpha');
+  expect(codex.prompt).not.toContain('Preferensi Beta');
+
+  await scopes.global.put({ name: 'beta', type: 'user', description: 'Preferensi Beta' });
+  const view = document.createElement('div');
+  const toasts = [];
+  const tab = createMemoryTab(view, { memory, toast: message => toasts.push(message) });
+  tab.setConversation(conv);
+  tab.onShow();
+  await waitFor(() => Boolean(button(view, 'Terapkan sekarang')), true);
+  expect(conv.activeAgent).toBe('codex');
+  click(button(view, 'Terapkan sekarang'));
+  await waitFor(() => toasts.at(-1), 'Perubahan memori dikirim bersama pesanmu berikutnya.');
+
+  const old = await send('agy', 'Lanjutkan sesi lama.');
+  expect(old).toMatchObject({ agent: 'agy', sessionId: 'test-agy' });
+  expect(old.prompt).toContain('Preferensi Alpha');
+  expect(old.prompt).toContain('Preferensi Beta');
+  const recent = await send('codex', 'Lanjutkan sesi baru.');
+  expect(recent).toMatchObject({ agent: 'codex', sessionId: 'test-codex' });
+  expect(recent.prompt).not.toContain('Preferensi Alpha');
+  expect(recent.prompt).toContain('Preferensi Beta');
+
+  expect((await send('codex', 'Kirim lagi.')).prompt).toBe('Kirim lagi.');
+  expect(runs).toHaveLength(5);
+  expect(spawned).toBe(false);
+})), 15_000);

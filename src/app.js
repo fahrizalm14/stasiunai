@@ -317,7 +317,7 @@ function mountChatShell() {
   tasks.setToast((message, options) => toaster.show(message, options));
 
   // Optional (off by default): extract pending session memories when the user leaves a conversation.
-  // Results wait for approval in the Memori tab and are never sent before that.
+  // Shared suggestions wait for explicit promotion in the Memori tab.
   let lastActiveId = store.state.activeConversationId;
   const extractedMessageCounts = new Map();
   store.subscribe(() => {
@@ -328,12 +328,15 @@ function mountChatShell() {
     if (!left?.persisted || left.running || store.state.platformMode === 'demo') return;
     const messageCount = left.messages.length;
     if (!messageCount || extractedMessageCounts.get(left.id) === messageCount) return;
-    extractedMessageCounts.set(left.id, messageCount);
-    memory.extractFrom(left).then(({ saved }) => {
-      if (!saved?.length) return;
-      const pending = saved.every(item => item.row?.status === 'pending');
-      if (pending) {
-        toaster.show(`${saved.length} memori dari "${left.title || 'percakapan sebelumnya'}" menunggu persetujuanmu di tab Memori percakapan itu.`);
+    memory.extractFrom(left).then(({ saved, skipped }) => {
+      if (skipped === null || skipped === 'too-small') extractedMessageCounts.set(left.id, messageCount);
+      const pending = saved.filter(item => item.row?.status === 'pending');
+      if (pending.length) {
+        toaster.show(`${pending.length} memori dari "${left.title || 'percakapan sebelumnya'}" menunggu persetujuanmu di tab Memori percakapan itu.`);
+      }
+      saved = saved.filter(item => item.row?.status === 'active');
+      if (!saved.length) {
+        if (pending.length) rightPanel?.refreshMemory();
         return;
       }
       const label = { session: 'sesi', project: 'proyek', global: 'global' };

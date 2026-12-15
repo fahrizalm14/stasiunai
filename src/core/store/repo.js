@@ -209,7 +209,8 @@ export async function openStore(platform, { dir = '~/.stasiunai', migrations } =
             WHERE other.snapshot_path = artifacts.snapshot_path AND other.conversation_id != :id)
           AND NOT EXISTS (SELECT 1 FROM conversation_files AS other
             WHERE other.path = artifacts.snapshot_path AND other.conversation_id != :id);
-        DELETE FROM settings WHERE key IN ('memoryMark:' || :id, 'memorySnapshot:' || :id, 'memoryDelivered:' || :id);
+        DELETE FROM settings WHERE key IN ('memoryMark:' || :id, 'memorySnapshot:' || :id, 'memoryDelivered:' || :id)
+          OR instr(key, 'compactContext:' || :id || ':') = 1;
         DELETE FROM messages_fts WHERE rowid IN (SELECT rowid FROM messages WHERE conversation_id = :id);
         DELETE FROM conversations_fts WHERE rowid = (SELECT rowid FROM conversations WHERE id = :id);
         DELETE FROM conversations WHERE id = :id RETURNING id;`, { id });
@@ -271,6 +272,30 @@ export async function openStore(platform, { dir = '~/.stasiunai', migrations } =
           AND agent IN (SELECT value FROM json_each(:agents)) RETURNING agent;`,
       { conversationId, agents: JSON.stringify(agents), now: Date.now() });
       return rows.length;
+    },
+
+    /** Store the pending packet and retire active sessions in the same transaction. */
+    async saveCompaction(conversationId, agent, packet) {
+      const [row] = await db.transaction(`
+        UPDATE agent_sessions SET ended_at = :now
+        WHERE conversation_id = :conversationId AND agent = :agent AND ended_at IS NULL;
+        INSERT INTO settings (key, value_json)
+        SELECT :key, :json FROM conversations WHERE id = :conversationId
+        ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json
+        RETURNING key;`, {
+        conversationId, agent, now: Date.now(),
+        key: `compactContext:${conversationId}:${agent}`, json: JSON.stringify(packet),
+      });
+      return Boolean(row);
+    },
+
+    /** Acknowledge only the packet used by this turn, if it still exists. */
+    async acknowledgeCompaction(conversationId, agent, packet) {
+      await db.write(`
+        UPDATE settings SET value_json = :next WHERE key = :key AND value_json = :previous;`, {
+        key: `compactContext:${conversationId}:${agent}`,
+        previous: JSON.stringify(packet), next: JSON.stringify({ ...packet, pending: false }),
+      });
     },
 
     /** @param {string} conversationId */

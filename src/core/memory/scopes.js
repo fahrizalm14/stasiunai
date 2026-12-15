@@ -76,9 +76,9 @@ export function createMemoryScopes(platform, options = {}) {
        * @param {{ status?: 'pending'|'active', origin?: 'auto'|'manual', suggestedScope?: 'project'|'global'|null }} [meta]
        */
       async add(text, { status = 'active', origin = 'manual', suggestedScope = null } = {}) {
+        if (containsSecret(text)) throw new Error(SECRET_ERROR);
         const clean = oneLine(text).slice(0, SESSION_TEXT_MAX);
         if (!clean) throw new Error('Isi memori wajib diisi.');
-        if (containsSecret(clean)) throw new Error(SECRET_ERROR);
         const items = replaySession(await rows());
         const same = items.find(item => sameText(item.text) === sameText(clean));
         if (same) return { action: 'unchanged', row: same };
@@ -90,9 +90,9 @@ export function createMemoryScopes(platform, options = {}) {
 
       /** Edit = a correction appended at the end. @param {string} id @param {string} text */
       async edit(id, text) {
+        if (containsSecret(text)) throw new Error(SECRET_ERROR);
         const clean = oneLine(text).slice(0, SESSION_TEXT_MAX);
         if (!clean) throw new Error('Isi memori wajib diisi.');
-        if (containsSecret(clean)) throw new Error(SECRET_ERROR);
         const item = await find(id);
         if (!item) throw new Error('Memori tidak ditemukan.');
         if (item.status === 'pending') throw new Error('Setujui memori ini dulu sebelum mengeditnya.');
@@ -120,6 +120,7 @@ export function createMemoryScopes(platform, options = {}) {
       async approve(id) {
         const item = await find(id);
         if (!item || item.status !== 'pending') return null;
+        if (containsSecret(item.text)) throw new Error(SECRET_ERROR);
         const row = await repo.addSessionMemory({
           conversationId, text: item.text, status: 'active', origin: item.origin, suggestedScope: item.suggestedScope,
         });
@@ -155,7 +156,7 @@ export function createMemoryScopes(platform, options = {}) {
         const result = await to.put({
           name: slugFor(item.text), type: target === 'global' ? 'user' : 'project',
           description: item.text.slice(0, 140), body: item.text,
-          origin: item.origin, source: memory.source, created: item.createdAt,
+          origin: item.origin, approved: true, source: memory.source ?? memory.conversationId, created: item.createdAt,
         });
         await store.remove(item.id);
         return { ...result, from: 'session', to: target, previous: result.previous, sessionText: item.text };
@@ -164,6 +165,7 @@ export function createMemoryScopes(platform, options = {}) {
         const from = project(memory.projectId);
         const item = await from.get(memory.name);
         if (!item) throw new Error('Memori tidak ditemukan.');
+        if (item.status === 'pending') throw new Error('Setujui memori ini dulu.');
         const result = await to.put({ ...item, type: item.type === 'project' ? 'user' : item.type });
         await from.remove(item.name);
         return { ...result, from: 'project', to: target };

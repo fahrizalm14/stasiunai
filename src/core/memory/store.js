@@ -2,6 +2,7 @@
 // Writes are atomic, serialized, and skipped when the bytes would not change.
 
 import { buildIndex, GLOBAL_HEADER, INDEX_MAX_BYTES } from './index.js';
+import { containsSecret } from './secrets.js';
 import { normalizeMemory, parseMemory, serializeMemory } from './format.js';
 
 /** @typedef {import('../../platform/contract.js').Platform} Platform */
@@ -28,7 +29,8 @@ export function createMemoryStore(platform, options = {}) {
   const header = options.header ?? GLOBAL_HEADER;
   const maxIndexBytes = options.maxIndexBytes ?? INDEX_MAX_BYTES;
   const maxEntries = options.maxEntries ?? MAX_ENTRIES;
-  const makeIndex = list => buildIndex(list.filter(m => m.status !== 'pending'), maxIndexBytes, header);
+  const active = m => m.status !== 'pending' && !containsSecret(m.description) && !containsSecret(m.body);
+  const makeIndex = list => buildIndex(list.filter(active), maxIndexBytes, header);
   let queue = Promise.resolve();
 
   /** Serialize all mutations so concurrent callers never interleave file writes. */
@@ -85,6 +87,9 @@ export function createMemoryStore(platform, options = {}) {
   }
 
   async function putMemory(input, { keepExisting = false } = {}) {
+    if (containsSecret(input?.description) || containsSecret(input?.body)) {
+      throw new Error('Memori mengandung data sensitif.');
+    }
     const memory = normalizeMemory(input);
     const all = await readAll();
     const duplicate = findDuplicate(all, memory);
@@ -92,7 +97,7 @@ export function createMemoryStore(platform, options = {}) {
     if (keepExisting && previous) return { action: 'unchanged', memory: previous, previous };
     // Keep provenance of the existing fact when an update does not carry its own.
     const target = normalizeMemory({
-      origin: previous?.origin, source: previous?.source, created: previous?.created,
+      origin: previous?.origin, source: previous?.source, created: previous?.created, approved: previous?.approved,
       ...memory, name: duplicate?.name ?? memory.name,
     });
     const text = serializeMemory(target);
@@ -127,7 +132,11 @@ export function createMemoryStore(platform, options = {}) {
 
     /** Memories that may be sent to agents (pending ones wait for approval). */
     async listActive() {
-      return (await readAll()).filter(m => m.status !== 'pending');
+      return exclusive(async () => {
+        const all = await readAll();
+        await refreshIndex(all);
+        return all.filter(active);
+      });
     },
 
     /** @param {string} name */

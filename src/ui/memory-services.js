@@ -5,6 +5,7 @@
 import { closeWarmProcesses } from '../core/agents/warm-pool.js';
 import { COMPACT_PREAMBLE, COMPACT_TAIL_MESSAGES, createHandoffService } from '../core/handoff.js';
 import { createExtractor } from '../core/memory/extract.js';
+import { contextData } from '../core/memory/secrets.js';
 import { estimateTokens } from '../core/memory/limits.js';
 import {
   APP_INSTRUCTION_VERSION, APP_NOTE, composeContext, diffStablePrefix, sessionLines, UPDATE_TITLE,
@@ -76,22 +77,28 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
       let delivered = 0;
 
       const compactKey = `${COMPACT_PREFIX}${conversationId}:${toAgent}`;
-      const pendingCompact = !input.sessionId ? await repo.getSetting(compactKey, null) : null;
+      const pendingCompact = await repo.getSetting(compactKey, null);
       if (pendingCompact?.pending && pendingCompact.summary) {
         snapshot = (await scopes.stablePrefix(projectId, { includeAppNote: false })).text;
         delivered = rows.at(-1)?.seq ?? 0;
         const memory = composeContext(snapshot, rows);
-        const partsList = [APP_NOTE, memory, `${COMPACT_PREAMBLE}\n${pendingCompact.summary}`, input.prompt].filter(Boolean);
+        const partsList = [
+          APP_NOTE,
+          memory && contextData('memori tersimpan', memory),
+          `${COMPACT_PREAMBLE}\n${contextData('pemadatan', pendingCompact.summary)}`,
+          input.prompt,
+        ].filter(Boolean);
         return {
           prompt: partsList.join('\n\n---\n'),
           resume: false,
+          resetSession: true,
           handoff: null,
           async acknowledge(sessionId) {
             if (!sessionId) return;
-            await repo.setSetting(compactKey, { ...pendingCompact, pending: false });
             await repo.saveAgentContext({
               conversationId, agent: toAgent, sessionId, instructionVersion: APP_INSTRUCTION_VERSION, snapshot, delivered,
             });
+            await repo.acknowledgeCompaction(conversationId, toAgent, pendingCompact);
           },
         };
       }
@@ -101,7 +108,8 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
         async contextForTurn() {
           snapshot = (await scopes.stablePrefix(projectId, { includeAppNote: false })).text;
           delivered = rows.at(-1)?.seq ?? 0;
-          return composeContext(snapshot, rows);
+          const memory = composeContext(snapshot, rows);
+          return memory ? contextData('memori tersimpan', memory) : '';
         },
       });
 
@@ -111,11 +119,15 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
         const context = previousSession ? await repo.getAgentContext(conversationId, toAgent, previousSession) : null;
         snapshot = context?.snapshot ?? await repo.getSetting(`${SNAPSHOT_PREFIX}${conversationId}`, '');
         delivered = context?.delivered ?? Number(await repo.getSetting(`${DELIVERED_PREFIX}${conversationId}`, 0));
-        const fresh = rows.filter(row => row.kind === 'apply' && row.seq > delivered);
-        if (fresh.length) {
-          update = fresh.map(row => row.text).join('\n\n');
-          delivered = fresh.at(-1).seq;
-          snapshot = fresh.at(-1).memorySnapshot ?? snapshot;
+        const latest = rows.findLast(row => row.kind === 'apply' && row.seq > delivered);
+        if (latest) {
+          const targetSnapshot = latest.memorySnapshot ?? snapshot;
+          const before = sessionLines(rows.filter(row => row.seq <= delivered)).length;
+          const notes = sessionLines(rows.filter(row => row.seq <= latest.seq)).slice(before);
+          const delta = [diffStablePrefix(snapshot, targetSnapshot), ...notes].filter(Boolean);
+          if (delta.length) update = `${UPDATE_TITLE}\n${contextData('pembaruan memori', delta.join('\n'))}`;
+          delivered = latest.seq;
+          snapshot = targetSnapshot;
         }
         if (context?.instructionVersion !== APP_INSTRUCTION_VERSION) {
           update = [APP_NOTE, update].filter(Boolean).join('\n\n');
@@ -143,26 +155,31 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
     async applyNow(conversation) {
       const parts = services();
       if (!parts) return { applied: false, reason: 'unavailable' };
-      const { id, projectId, activeAgent, sessions } = conversation;
-      const sessionId = sessions?.[activeAgent];
-      const context = sessionId ? await parts.repo.getAgentContext(id, activeAgent, sessionId) : null;
-      const snapshot = context?.snapshot ?? await parts.repo.getSetting(`${SNAPSHOT_PREFIX}${id}`, null);
-      if (snapshot === null && !sessionId) return { applied: false, reason: 'no-session' };
+      const { id, projectId, sessions } = conversation;
+      const registered = await parts.repo.listLatestAgentSessions(id);
+      const targets = new Map(registered.map(row => [row.agent, row.sessionId]));
+      for (const [agent, sessionId] of Object.entries(sessions ?? {})) {
+        if (sessionId && !targets.has(agent)) targets.set(agent, sessionId);
+      }
+      if (!targets.size) return { applied: false, reason: 'no-session' };
       const stable = (await parts.scopes.stablePrefix(projectId, { includeAppNote: false })).text;
       const rows = await parts.repo.listSessionMemories(id);
       const lastApply = rows.findLast(row => row.kind === 'apply');
-      const delivered = Math.max(lastApply?.seq ?? 0, context?.delivered
-        ?? Number(await parts.repo.getSetting(`${DELIVERED_PREFIX}${id}`, 0)));
-      const before = sessionLines(rows.filter(row => row.seq <= delivered)).length;
-      const notes = sessionLines(rows).slice(before);
-      const prevStable = lastApply?.memorySnapshot ?? snapshot ?? '';
-      const stableDelta = stable !== prevStable
-        ? diffStablePrefix(prevStable, stable)
-        : '';
-      const pieces = [stableDelta, notes.join('\n')].filter(Boolean);
-      if (!pieces.length) return { applied: false, reason: 'unchanged' };
+      const legacySnapshot = await parts.repo.getSetting(`${SNAPSHOT_PREFIX}${id}`, '');
+      const legacyDelivered = Number(await parts.repo.getSetting(`${DELIVERED_PREFIX}${id}`, 0));
+      const contexts = await Promise.all([...targets].map(([agent, sessionId]) =>
+        parts.repo.getAgentContext(id, agent, sessionId)));
+      const lineCount = sessionLines(rows).length;
+      const changed = contexts.some(context => {
+        const delivered = context?.delivered ?? legacyDelivered;
+        const queued = lastApply && lastApply.seq > delivered;
+        const snapshot = (queued ? lastApply.memorySnapshot : context?.snapshot) ?? legacySnapshot;
+        const cursor = queued ? lastApply.seq : delivered;
+        return snapshot !== stable || lineCount > sessionLines(rows.filter(row => row.seq <= cursor)).length;
+      });
+      if (!changed) return { applied: false, reason: 'unchanged' };
       await parts.repo.addSessionMemory({
-        conversationId: id, kind: 'apply', memorySnapshot: stable, text: `${UPDATE_TITLE}\n${pieces.join('\n\n')}`,
+        conversationId: id, kind: 'apply', memorySnapshot: stable, text: UPDATE_TITLE,
       });
       return { applied: true };
     },
@@ -237,8 +254,8 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
         cwd: conversation.cwd || '',
         tailCount,
       });
-      if (!result) return null;
-      await parts.repo.setSetting(compactKey, {
+      if (!result || conversation.running || conversation.deleting) return null;
+      const stored = await parts.repo.saveCompaction(conversation.id, agent, {
         summary: result.summary,
         body: result.body,
         uptoMessageId: result.uptoMessageId,
@@ -247,6 +264,7 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
         pending: true,
         createdAt: Date.now(),
       });
+      if (!stored) return null;
       const oldSessionId = conversation.sessions?.[agent];
       if (oldSessionId) closeWarmProcesses(parts.platform, entry => entry.sessionId === oldSessionId);
       if (conversation.sessions) delete conversation.sessions[agent];

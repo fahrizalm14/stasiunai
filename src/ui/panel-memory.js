@@ -247,7 +247,7 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
       else {
         const store = storeFor(item);
         const current = await store.get(item.name);
-        if (current) await store.put({ ...current, status: undefined });
+        if (current) await store.put({ ...current, status: undefined, approved: true });
       }
       toast('Memori disetujui.', { tone: 'success' });
     } catch (error) { fail(error); }

@@ -220,6 +220,11 @@ export function createChatTurns({
               });
               agentPrompt = prepared?.prompt || prompt;
               acknowledgeContext = prepared?.acknowledge;
+              if (prepared?.resetSession) {
+                delete options.sessionId;
+                delete context.sessionId;
+                delete conv.sessions[agent];
+              }
               if (divider && prepared?.handoff) {
                 divider.summary = prepared.handoff.summary;
                 scheduleNotify();

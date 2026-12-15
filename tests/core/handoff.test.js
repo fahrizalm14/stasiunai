@@ -16,7 +16,7 @@ async function seed(store, conversationId, detailed = true) {
   await store.addMessage({
     conversationId, role: 'assistant', agent: 'claude', agentSessionId: session.id,
     text: detailed ? `Sudah kutambahkan. ${longDetail}` : 'Sudah kutambahkan.',
-    steps: [{ kind: 'file', title: 'Edit', detail: 'src/ui/save.js', state: 'done' }],
+    steps: [{ kind: 'file', title: 'Edit', detail: 'src/ui/save.js', info: { op: 'edit', path: 'src/ui/save.js' }, state: 'done' }],
   });
 }
 
@@ -35,7 +35,7 @@ test('switch builds a first message with summary, files and project memory; reus
   expect(first.resume).toBe(false);
   expect(first.prompt).toContain('- pakai-bun: Pakai Bun');
   expect(first.prompt.indexOf('Memori proyek:')).toBeLessThan(first.prompt.indexOf('Tujuan:'));
-  expect(first.prompt).toContain('Tujuan:\n- tombol simpan');
+  expect(first.handoff.summary).toContain('Tujuan:\n- tombol simpan');
   expect(first.prompt).toContain('File diubah: src/ui/save.js');
   expect(first.prompt.endsWith('lanjut')).toBe(true);
   expect(prompts[0].startsWith('Summarize a coding chat')).toBe(true);
@@ -107,7 +107,7 @@ test('a fresh agent uses the last cumulative summary after a return handoff', ()
   await store.addMessage({ conversationId: chat.id, role: 'assistant', agent: 'codex', text: `Validasi formulir selesai. ${longDetail}` });
   await service.prepare({ ...input, toAgent: 'claude' });
   const fresh = await service.prepare({ ...input, toAgent: 'agy' });
-  expect(prompts[2]).toContain('Previous summary:\nTujuan awal: tombol simpan');
+  expect(prompts[2]).toContain('{"sumber":"ringkasan sebelumnya","isi":"Tujuan awal: tombol simpan"}');
   expect(prompts[2]).not.toContain('Hanya delta untuk Claude');
   expect(fresh.handoff.summary).toContain('Tujuan awal: tombol simpan');
   expect(fresh.handoff.summary).toContain('Validasi formulir selesai');
@@ -116,8 +116,10 @@ test('a fresh agent uses the last cumulative summary after a return handoff', ()
 
 test('changedFiles dedupes, ignores failed edits and caps the list', () => {
   const steps = [
-    { kind: 'file', detail: 'a.js', state: 'done' }, { kind: 'file', detail: 'a.js', state: 'done' },
-    { kind: 'file', detail: 'b.js', state: 'error' }, { kind: 'command', detail: 'ls', state: 'done' },
+    { kind: 'file', detail: 'a.js', info: { op: 'edit', path: 'a.js' }, state: 'done' }, { kind: 'file', detail: 'a.js', info: { op: 'edit', path: 'a.js' }, state: 'done' },
+    { kind: 'file', detail: 'b.js', info: { op: 'edit', path: 'b.js' }, state: 'error' }, { kind: 'command', detail: 'ls', state: 'done' },
+    { kind: 'file', info: { op: 'read', path: 'read.js' }, state: 'done' },
+    { kind: 'file', info: { op: 'create', path: 'pending.js' }, state: 'running' },
   ];
   expect(changedFiles([{ id: '1', role: 'assistant', text: '', steps }])).toEqual(['a.js']);
 });
@@ -143,7 +145,7 @@ test('compact builds rolling summary, zero-token structured state, and keeps the
   await store.addMessage({
     conversationId: chat.id, role: 'assistant', agent: 'claude', text: `Rencana awal siap. ${longDetail}`,
     steps: [
-      { kind: 'file', title: 'Edit', detail: 'src/app.js', state: 'done' },
+      { kind: 'file', title: 'Edit', detail: 'src/app.js', info: { op: 'edit', path: 'src/app.js' }, state: 'done' },
       { kind: 'plan', title: 'Rencana', detail: '', state: 'running', info: {
         op: 'todo',
         todos: [
@@ -189,4 +191,35 @@ test('condenseMessage keeps start, middle, and end within the character budget',
   expect(condensed).toContain('AWAL_PENTING');
   expect(condensed).toContain('TENGAH_KUNCI');
   expect(condensed).toContain('AKHIR_KESIMPULAN');
+});
+
+test('handoff and compaction redact inputs and fallback while preserving recorded work status', async () => {
+  const messages = [
+    { id: '1', role: 'user', text: 'api_key=SYNTHETIC_VALUE\nSENSITIVE_NEIGHBOR' },
+    { id: '2', role: 'assistant', text: longDetail.repeat(2), steps: [
+      { kind: 'command', state: 'error', info: { op: 'command', command: 'bun test' } },
+      { kind: 'plan', info: { op: 'todo', todos: [{ text: 'Perbaiki tes', status: 'pending' }] } },
+    ] },
+    { id: '3', role: 'user', text: 'Selesaikan perbaikan' },
+  ];
+  const modelPrompts = [];
+  const service = createHandoffService({
+    store: {
+      listMessages: async () => messages,
+      getLastAgentSession: async () => null,
+      getLatestHandoff: async () => null,
+      addHandoff: async value => value,
+    },
+    runTask: async prompt => { modelPrompts.push(prompt); throw Error('Unavailable'); },
+  });
+  const prepared = await service.prepare({ conversationId: 'chat', toAgent: 'codex', prompt: 'Lanjut' });
+  const compacted = await service.compact({ conversationId: 'chat', tailCount: 1 });
+  expect(modelPrompts).toHaveLength(2);
+  for (const value of [...modelPrompts, prepared.prompt, compacted.summary]) {
+    expect(value).not.toContain('SYNTHETIC_VALUE');
+    expect(value).not.toContain('SENSITIVE_NEIGHBOR');
+  }
+  expect(prepared.handoff.summary).toContain('[gagal] bun test');
+  expect(prepared.handoff.summary).toContain('[ ] Perbaiki tes');
+  expect(prepared.prompt.endsWith('Lanjut')).toBe(true);
 });
