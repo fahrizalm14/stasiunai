@@ -63,6 +63,10 @@ You need macOS, and at least one of the `claude`, `codex`, or `agy` CLIs install
 
 This uses the **artifact desktop app** feature of Claude Desktop. An artifact with the `desktop` capability can be installed as a macOS app with its own window, Dock icon, notifications, and access to local processes and files.
 
+**Quickest way:** open the published artifact at <https://claude.ai/artifact/HnNdHQk9wGGq6fbovpkydg> in Claude Desktop, choose **Install as app** (*Pasang sebagai app*), and skip to step 4. It is built from `main` of this repo.
+
+To publish your own copy instead:
+
 1. Clone this repo.
 2. In Claude Desktop, or Claude Code with the artifact tools, ask Claude to publish the repo folder as an artifact. Use `index.html` as the entry page, include `src/` and `styles/` at the same paths, and enable the `desktop` capability. The permission manifest (`full-access`, `notifications`) is already in `index.html`.
 3. Open the artifact in Claude Desktop and choose **Install as app** (*Pasang sebagai app*).

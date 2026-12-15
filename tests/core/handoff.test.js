@@ -223,3 +223,292 @@ test('handoff and compaction redact inputs and fallback while preserving recorde
   expect(prepared.handoff.summary).toContain('[ ] Perbaiki tes');
   expect(prepared.prompt.endsWith('Lanjut')).toBe(true);
 });
+
+// Stage A: repeated compaction must keep messages that were never summarized.
+async function compactAndStore(service, store, chatId, options = {}) {
+  const previous = await store.getSetting(`compactContext:${chatId}:claude`, null);
+  const result = await service.compact({
+    conversationId: chatId,
+    previousSummary: previous?.body ?? '',
+    previousUptoId: previous?.uptoMessageId ?? null,
+    ...options,
+  });
+  await store.saveCompaction(chatId, 'claude', {
+    summary: result.summary, body: result.body, uptoMessageId: result.uptoMessageId,
+    lastMessageId: result.lastMessageId, tailCount: result.tailCount, pending: false, createdAt: Date.now(),
+  });
+  return result;
+}
+
+async function addAlternating(store, chatId, from, to) {
+  for (let i = from; i <= to; i += 1) {
+    await store.addMessage({
+      conversationId: chatId, role: i % 2 ? 'user' : 'assistant', agent: i % 2 ? null : 'claude',
+      text: i === 1 ? 'Wajib kompatibel dengan v1.' : `Pesan pendek ${i}.`,
+    });
+  }
+}
+
+test('stage A: second compaction after 4 then 10 messages still summarizes the first messages', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const chat = await store.createConversation({});
+  await addAlternating(store, chat.id, 1, 4);
+  const prompts = [];
+  const service = createHandoffService({
+    store,
+    runTask: async prompt => { prompts.push(prompt); return prompt.includes('v1') ? 'Syarat: kompatibel dengan v1.' : 'Ringkasan.'; },
+  });
+  await compactAndStore(service, store, chat.id);
+  await addAlternating(store, chat.id, 5, 10);
+  const second = await compactAndStore(service, store, chat.id);
+  expect(second.body).toContain('Wajib kompatibel dengan v1.');
+  expect(second.summary).toContain('Wajib kompatibel dengan v1.');
+}));
+
+test('stage A: legacy packet with empty body does not hide messages from the next compaction', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const chat = await store.createConversation({});
+  await addAlternating(store, chat.id, 1, 10);
+  const ids = (await store.listMessages(chat.id)).map(m => m.id);
+  await store.saveCompaction(chat.id, 'claude', {
+    summary: '', body: '', uptoMessageId: ids[3], lastMessageId: ids[3], tailCount: 5, pending: false, createdAt: Date.now(),
+  });
+  const prompts = [];
+  const service = createHandoffService({ store, runTask: async prompt => { prompts.push(prompt); return 'Syarat: v1.'; } });
+  const result = await compactAndStore(service, store, chat.id);
+  expect(result.body).toContain('Wajib kompatibel dengan v1.');
+  expect(result.uptoMessageId).toBe(ids[4]);
+}));
+
+test('stage A: compaction with no new text calls no summarizer and keeps the pointer', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const chat = await store.createConversation({});
+  await addAlternating(store, chat.id, 1, 10);
+  let calls = 0;
+  const service = createHandoffService({ store, runTask: async () => { calls += 1; return 'Ringkasan.'; } });
+  const first = await compactAndStore(service, store, chat.id, { tailCount: 2 });
+  const callsAfterFirst = calls;
+  const second = await compactAndStore(service, store, chat.id, { tailCount: 2 });
+  expect(calls).toBe(callsAfterFirst);
+  expect(second.uptoMessageId).toBe(first.uptoMessageId);
+  expect(second.body).toBe(first.body);
+}));
+
+test('a tool-only message after the quoted tail does not advance compaction coverage', async () => {
+  const messages = [
+    { id: 'm1', role: 'user', text: 'Perbarui konfigurasi.' },
+    { id: 'm2', role: 'user', text: 'Wajib kompatibel dengan v1.' },
+    { id: 'm3', role: 'assistant', text: '', steps: [{ kind: 'tool' }] },
+  ];
+  const service = createHandoffService({
+    store: { listMessages: async () => messages },
+    runTask: async prompt => prompt.includes('kompatibel') ? 'Wajib kompatibel dengan v1.' : '',
+  });
+  const first = await service.compact({ conversationId: 'chat', tailCount: 1 });
+  expect(first.lastMessageId).toBe('m3');
+  expect(first.uptoMessageId).toBe('m1');
+  expect(first.body).not.toContain('v1');
+  expect(first.summary).toContain('v1');
+  messages.push({ id: 'm4', role: 'user', text: 'Lanjut.' });
+  for (const previousUptoId of [first.uptoMessageId, 'm3']) {
+    const next = await service.compact({
+      conversationId: 'chat', tailCount: 1, previousSummary: first.body, previousUptoId,
+    });
+    expect(next.uptoMessageId).toBe('m2');
+    expect(next.body).toContain('v1');
+  }
+});
+
+// Stage B: markers at the start, middle and end must reach the summarizer for long chats.
+const STAGE_B_MARKERS = ['WAJIB-V1', 'KEPUTUSAN-B', 'AKHIR-C'];
+
+function stageBMessages(n) {
+  return Array.from({ length: n }, (_, i) => {
+    let marker = '';
+    if (i === 0) marker = STAGE_B_MARKERS[0];
+    if (i === Math.floor(n / 2)) marker = STAGE_B_MARKERS[1];
+    if (i === n - 1) marker = STAGE_B_MARKERS[2];
+    return { role: i % 2 ? 'assistant' : 'user', text: `${marker} Log sintetis untuk pemeriksaan token.`.repeat(43), i };
+  });
+}
+
+async function seedStageB(store, chatId, messages) {
+  for (const message of messages) {
+    await store.addMessage({ conversationId: chatId, role: message.role, agent: message.role === 'assistant' ? 'claude' : null, text: message.text });
+  }
+}
+
+for (const n of [12, 13, 24, 60]) {
+  test(`stage B: start, middle and end markers reach the summary for ${n} messages`, () => withStoreDir(async dir => {
+    const store = await openStore(platform, { dir });
+    const chat = await store.createConversation({});
+    await seedStageB(store, chat.id, stageBMessages(n));
+    const prompts = [];
+    const service = createHandoffService({
+      store,
+      runTask: async prompt => {
+        prompts.push(prompt);
+        return STAGE_B_MARKERS.filter(marker => prompt.includes(marker)).join(' ') || 'Log sintetis.';
+      },
+    });
+    const result = await service.prepare({ conversationId: chat.id, toAgent: 'codex', prompt: 'lanjut' });
+    for (const marker of STAGE_B_MARKERS) expect(result.handoff.summary).toContain(marker);
+    expect(prompts.every(prompt => prompt.length < 9000)).toBe(true);
+  }));
+}
+
+test('stage B: a later correction is sent after the older rule and the prompt says the newer one wins', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const chat = await store.createConversation({});
+  const filler = ' Catatan rutin tanpa keputusan baru.'.repeat(30);
+  const texts = Array.from({ length: 24 }, (_, i) => `Pesan ${i}.${filler}`);
+  texts[0] = `Tujuan awal: Migrasikan pengaturan.${filler}`;
+  texts[4] = `Wajib membaca berkas v1.${filler}`;
+  texts[20] = `Batalkan dukungan v1, gunakan v2.${filler}`;
+  await seedStageB(store, chat.id, texts.map((text, i) => ({ role: i % 2 ? 'assistant' : 'user', text })));
+  const prompts = [];
+  const service = createHandoffService({
+    store,
+    runTask: async prompt => {
+      prompts.push(prompt);
+      // A real model carries the decision forward through the rolling summary, so the fake does too.
+      return prompt.includes('Batalkan dukungan v1') || prompt.includes('Keputusan terakhir')
+        ? 'Keputusan terakhir: gunakan v2.'
+        : 'Ringkasan.';
+    },
+  });
+  const result = await service.prepare({ conversationId: chat.id, toAgent: 'codex', prompt: 'lanjut' });
+  const joined = prompts.join('\n');
+  expect(joined.indexOf('Wajib membaca berkas v1')).toBeLessThan(joined.indexOf('Batalkan dukungan v1'));
+  expect(joined.indexOf('Tujuan awal: Migrasikan pengaturan')).toBeLessThan(joined.indexOf('Batalkan dukungan v1'));
+  expect(prompts.every(prompt => prompt.includes('newer message overrides'))).toBe(true);
+  expect(result.handoff.summary).toContain('gunakan v2');
+}));
+
+test('stage B: a failing middle chunk falls back for that range without dropping later chunks', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const chat = await store.createConversation({});
+  await seedStageB(store, chat.id, stageBMessages(24));
+  let calls = 0;
+  const service = createHandoffService({
+    store,
+    runTask: async prompt => {
+      calls += 1;
+      if (calls === 2) throw new Error('Layanan ringkasan tidak tersedia');
+      return STAGE_B_MARKERS.filter(marker => prompt.includes(marker)).join(' ') || 'Log sintetis.';
+    },
+  });
+  const result = await service.prepare({ conversationId: chat.id, toAgent: 'codex', prompt: 'lanjut' });
+  expect(calls).toBeGreaterThanOrEqual(3);
+  for (const marker of STAGE_B_MARKERS) expect(result.handoff.summary).toContain(marker);
+}));
+
+test('failed chunks stay outside saved compaction coverage and are retried', async () => {
+  const messages = Array.from({ length: 24 }, (_, index) => ({
+    id: `m${index}`, role: index % 2 ? 'assistant' : 'user',
+    text: (index === 8 ? 'WAJIB-V1 ' : '') + longDetail,
+  }));
+  let calls = 0;
+  const service = createHandoffService({
+    store: { listMessages: async () => messages },
+    async runTask(prompt) {
+      calls += 1;
+      if (calls === 2) throw Error('Unavailable');
+      return prompt.includes('WAJIB-V1') ? 'WAJIB-V1' : 'Ringkasan.';
+    },
+  });
+  const first = await service.compact({ conversationId: 'chat', tailCount: 1 });
+  expect(calls).toBeGreaterThan(2);
+  expect(first.summary).toContain('WAJIB-V1');
+  expect(first.body).not.toContain('WAJIB-V1');
+  expect(Number(first.uptoMessageId.slice(1))).toBeLessThan(8);
+  const retry = await service.compact({
+    conversationId: 'chat', tailCount: 1, previousSummary: first.body, previousUptoId: first.uptoMessageId,
+  });
+  expect(retry.body).toContain('WAJIB-V1');
+  expect(retry.uptoMessageId).toBe('m22');
+});
+
+test('a partial switch remains in history and a later switch retries its source messages', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const chat = await store.createConversation({});
+  await seed(store, chat.id);
+  const prepare = { conversationId: chat.id, toAgent: 'codex', prompt: 'lanjut' };
+  const offline = createHandoffService({ store, runTask: async () => { throw Error('Unavailable'); } });
+  const first = await offline.prepare(prepare);
+  const reopened = await openStore(platform, { dir });
+  expect((await reopened.listHandoffs(chat.id))[0].id).toBe(first.handoff.id);
+  const online = createHandoffService({
+    store: reopened,
+    runTask: async prompt => prompt.includes('Tambah tombol simpan') ? 'Tujuan ditemukan kembali.' : '',
+  });
+  const next = await online.prepare({ ...prepare, toAgent: 'agy' });
+  expect(next.prompt).toContain('Tujuan ditemukan kembali.');
+}));
+
+test('stage B: secrets in early and late chunks never reach the summarizer or the summary', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const chat = await store.createConversation({});
+  const messages = stageBMessages(24);
+  messages[1].text = `api_key=SYNTHETIC_SECRET ${messages[1].text}`;
+  messages[22].text = `api_key=SYNTHETIC_SECRET ${messages[22].text}`;
+  await seedStageB(store, chat.id, messages);
+  const prompts = [];
+  const service = createHandoffService({ store, runTask: async prompt => { prompts.push(prompt); return 'Ringkasan.'; } });
+  const result = await service.prepare({ conversationId: chat.id, toAgent: 'codex', prompt: 'lanjut' });
+  expect(prompts.length).toBeGreaterThan(1);
+  for (const value of [...prompts, result.handoff.summary, result.prompt]) expect(value).not.toContain('SYNTHETIC_SECRET');
+}));
+
+test('stage D: handoff and compaction pass their kind and conversation to runTask without changing the prompt', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const chat = await store.createConversation({});
+  await seedStageB(store, chat.id, stageBMessages(24));
+  const metas = [];
+  const prompts = [];
+  const service = createHandoffService({
+    store,
+    runTask: async (prompt, _signal, meta) => { prompts.push(prompt); metas.push(meta); return 'Ringkasan.'; },
+  });
+  await service.prepare({ conversationId: chat.id, toAgent: 'codex', prompt: 'lanjut' });
+  const afterSwitch = metas.length;
+  await service.compact({ conversationId: chat.id, tailCount: 1 });
+  expect(afterSwitch).toBeGreaterThan(0);
+  expect(metas.slice(0, afterSwitch).every(meta => meta.kind === 'handoff' && meta.conversationId === chat.id)).toBe(true);
+  expect(metas.length).toBeGreaterThan(afterSwitch);
+  expect(metas.slice(afterSwitch).every(meta => meta.kind === 'compact' && meta.conversationId === chat.id)).toBe(true);
+  expect(prompts.every(prompt => prompt.startsWith('Summarize a coding chat'))).toBe(true);
+}));
+
+// Stage F: repeated tool output stays out of app prompts; status, the failure and file paths remain,
+// and the full detail stays in history.
+test('stage F: repeated command output never changes the handoff prompt, while status, failure and file paths remain', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const noisy = `${Array.from({ length: 400 }, (_, i) => `LOG ulang ${i}: menunggu modul`).join('\n')}\nFAIL_DI_TENGAH: assertion gagal pada modul utama`;
+  const build = async detail => {
+    const chat = await store.createConversation({});
+    await store.addMessage({ conversationId: chat.id, role: 'user', text: 'Perbaiki tes' });
+    await store.addMessage({
+      conversationId: chat.id, role: 'assistant', agent: 'claude', text: 'Sudah dicoba.',
+      steps: [
+        { kind: 'command', state: 'error', title: 'Perintah', detail, info: { op: 'command', command: 'bun test' } },
+        { kind: 'file', state: 'done', title: 'Edit', detail: 'src/ui/save.js', info: { op: 'edit', path: 'src/ui/save.js' } },
+      ],
+    });
+    return chat;
+  };
+  const noisyChat = await build(noisy);
+  const quietChat = await build('ok');
+  const prompts = [];
+  const service = createHandoffService({ store, runTask: async prompt => { prompts.push(prompt); return 'Ringkasan.'; } });
+  const withLog = await service.prepare({ conversationId: noisyChat.id, toAgent: 'codex', prompt: 'lanjut' });
+  const withoutLog = await service.prepare({ conversationId: quietChat.id, toAgent: 'codex', prompt: 'lanjut' });
+
+  for (const prompt of prompts) expect(prompt).not.toContain('LOG ulang');
+  expect(withLog.prompt).toBe(withoutLog.prompt);
+  expect(withLog.handoff.summary).not.toContain('FAIL_DI_TENGAH');
+  expect(withLog.handoff.summary).toContain('[gagal] bun test');
+  expect(withLog.handoff.summary).toContain('File diubah: src/ui/save.js');
+  const [assistant] = (await store.listMessages(noisyChat.id)).filter(m => m.role === 'assistant');
+  expect(assistant.steps[0].detail).toContain('FAIL_DI_TENGAH');
+}));

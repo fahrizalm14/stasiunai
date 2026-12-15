@@ -425,3 +425,111 @@ test('legacy shared auto memories require approval before appearing in context o
   await store.put({ ...await store.get('legacy'), status: undefined, approved: true });
   expect(await store.listActive()).toHaveLength(1);
 }));
+
+test('stage A: two compactions through the UI service keep the first rule after reopening the chat', () => withStoreDir(async dir => {
+  const { platform: rec } = recordingPlatform(dir);
+  let repo = await openStore(platform, { dir });
+  const chat = await repo.createConversation({});
+  const services = createMemoryServices({ getPlatform: () => rec, getRepo: () => repo, root: `${dir}/.stasiunai` });
+  const session = await repo.saveAgentSession({ conversationId: chat.id, agent: 'claude', sessionId: 's-1' });
+  const add = (i, text) => repo.addMessage({
+    conversationId: chat.id,
+    role: i % 2 === 1 ? 'user' : 'assistant',
+    agent: i % 2 === 1 ? null : 'claude',
+    agentSessionId: i % 2 === 1 ? null : session.id,
+    text,
+  });
+  for (let i = 1; i <= 4; i += 1) await add(i, i === 1 ? 'Wajib kompatibel dengan v1.' : `Pesan awal ${i}.`);
+
+  const conv = { id: chat.id, persisted: true, activeAgent: 'claude', cwd: dir, sessions: { claude: 's-1' } };
+  await services.compactConversation(conv);
+  const first = await services.prepareContext({ conversationId: chat.id, toAgent: 'claude', prompt: 'Lanjut' });
+  expect(first.prompt).toContain('Wajib kompatibel dengan v1.');
+  await repo.saveAgentSession({ conversationId: chat.id, agent: 'claude', sessionId: 's-2' });
+  await first.acknowledge('s-2');
+
+  for (let i = 5; i <= 10; i += 1) await add(i, `Lanjutan ${i}.`);
+  repo = await openStore(platform, { dir });
+  conv.sessions = { claude: 's-2' };
+  await services.compactConversation(conv);
+  const second = await services.prepareContext({ conversationId: chat.id, toAgent: 'claude', prompt: 'Lanjut lagi' });
+  expect(second.resume).toBe(false);
+  expect(second.prompt).toContain('Wajib kompatibel dengan v1.');
+  expect(second.prompt.endsWith('Lanjut lagi')).toBe(true);
+  await repo.deleteConversation(chat.id);
+}));
+
+test('stage E: two projects keep their own facts in new and resumed sessions, and pending candidates stay out', () => withStoreDir(async dir => {
+  const { platform: rec } = recordingPlatform(dir);
+  const repo = await openStore(platform, { dir });
+  const projA = await repo.createProject({ name: 'A', path: `${dir}/a` });
+  const projB = await repo.createProject({ name: 'B', path: `${dir}/b` });
+  const chatA = await repo.createConversation({ projectId: projA.id });
+  const services = createMemoryServices({ getPlatform: () => rec, getRepo: () => repo, root: `${dir}/.stasiunai` });
+  const scopes = services.services().scopes;
+  await scopes.global.put(fact('bahasa', { description: 'Jawab dalam Bahasa Indonesia' }));
+  await scopes.project(projA.id).put(fact('stack-a', { type: 'project', description: 'Proyek A memakai Bun', body: 'FAKTA_PROYEK_A' }));
+  await scopes.project(projB.id).put(fact('stack-b', { type: 'project', description: 'Proyek B memakai Node', body: 'FAKTA_PROYEK_B' }));
+  await scopes.session(chatA.id).add('KANDIDAT_PENDING_A', { status: 'pending' });
+
+  const fresh = await services.prepareContext({ conversationId: chatA.id, toAgent: 'claude', projectId: projA.id, prompt: 'Mulai' });
+  expect(fresh.resume).toBe(false);
+  expect(fresh.prompt).toContain('Jawab dalam Bahasa Indonesia');
+  expect(fresh.prompt).toContain('FAKTA_PROYEK_A');
+  expect(fresh.prompt).not.toContain('FAKTA_PROYEK_B');
+  expect(fresh.prompt).not.toContain('KANDIDAT_PENDING_A');
+
+  const session = await repo.saveAgentSession({ conversationId: chatA.id, agent: 'claude', sessionId: 's-a' });
+  await repo.addMessage({ conversationId: chatA.id, role: 'user', text: 'Mulai' });
+  await repo.addMessage({ conversationId: chatA.id, role: 'assistant', agent: 'claude', agentSessionId: session.id, text: 'Oke.' });
+  await fresh.acknowledge('s-a');
+  const resumed = await services.prepareContext({ conversationId: chatA.id, toAgent: 'claude', projectId: projA.id, prompt: 'lagi' });
+  expect(resumed).toMatchObject({ prompt: 'lagi', resume: true });
+
+  const chatB = await repo.createConversation({ projectId: projB.id });
+  const other = await services.prepareContext({ conversationId: chatB.id, toAgent: 'claude', projectId: projB.id, prompt: 'Mulai' });
+  expect(other.prompt).toContain('Jawab dalam Bahasa Indonesia');
+  expect(other.prompt).toContain('FAKTA_PROYEK_B');
+  expect(other.prompt).not.toContain('FAKTA_PROYEK_A');
+  expect(other.prompt).not.toContain('KANDIDAT_PENDING_A');
+}));
+
+test('stage G: a running or deleted chat is not summarized, so no summary cost is spent', () => withStoreDir(async dir => {
+  const { platform: rec } = recordingPlatform(dir);
+  const repo = await openStore(platform, { dir });
+  const chat = await repo.createConversation({});
+  await repo.addMessage({ conversationId: chat.id, role: 'user', text: 'Pesan pertama' });
+  const services = createMemoryServices({ getPlatform: () => rec, getRepo: () => repo, root: `${dir}/.stasiunai` });
+  const parts = services.services();
+  let summarized = 0;
+  const realCompact = parts.handoff.compact;
+  parts.handoff.compact = async input => { summarized += 1; return realCompact(input); };
+
+  expect(await services.compactConversation({ id: chat.id, persisted: true, activeAgent: 'claude', running: true })).toBeNull();
+  expect(await services.compactConversation({ id: chat.id, persisted: true, activeAgent: 'claude', deleting: true })).toBeNull();
+  expect(summarized).toBe(0);
+  expect(await repo.getSetting(`compactContext:${chat.id}:claude`, null)).toBeNull();
+  parts.handoff.compact = realCompact;
+}));
+
+test('stage G: compacting again while the packet is still pending keeps the first rule', () => withStoreDir(async dir => {
+  const { platform: rec } = recordingPlatform(dir);
+  const repo = await openStore(platform, { dir });
+  const chat = await repo.createConversation({});
+  const services = createMemoryServices({ getPlatform: () => rec, getRepo: () => repo, root: `${dir}/.stasiunai` });
+  const session = await repo.saveAgentSession({ conversationId: chat.id, agent: 'claude', sessionId: 's-1' });
+  const add = (i, text) => repo.addMessage({
+    conversationId: chat.id, role: i % 2 ? 'user' : 'assistant', agent: i % 2 ? null : 'claude',
+    agentSessionId: i % 2 ? null : session.id, text,
+  });
+  for (let i = 1; i <= 4; i += 1) await add(i, i === 1 ? 'Wajib kompatibel dengan v1.' : `Pesan awal ${i}.`);
+  const conv = { id: chat.id, persisted: true, activeAgent: 'claude', cwd: dir, sessions: { claude: 's-1' } };
+  await services.compactConversation(conv);
+  for (let i = 5; i <= 10; i += 1) await add(i, `Lanjutan ${i}.`);
+  await services.compactConversation(conv);
+  const packet = await repo.getSetting(`compactContext:${chat.id}:claude`, null);
+  expect(packet.pending).toBe(true);
+  expect(packet.body).toContain('Wajib kompatibel dengan v1.');
+  const next = await services.prepareContext({ conversationId: chat.id, toAgent: 'claude', prompt: 'Lanjut' });
+  expect(next.prompt).toContain('Wajib kompatibel dengan v1.');
+}));

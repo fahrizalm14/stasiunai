@@ -1,0 +1,204 @@
+import { expect, test } from 'bun:test';
+import { readFile } from 'node:fs/promises';
+import * as agy from '../../src/core/agents/agy.js';
+import * as claude from '../../src/core/agents/claude.js';
+import * as codex from '../../src/core/agents/codex.js';
+import { pickUsage } from '../../src/core/agents/common.js';
+import { activeSessionContext, createContextMeter, turnBreakdown } from '../../src/ui/context-meter.js';
+import { openStore } from '../../src/core/store/repo.js';
+import { createNodePlatform } from '../../src/platform/node.js';
+import { createMemoryServices } from '../../src/ui/memory-services.js';
+import { createPersistence } from '../../src/ui/persist.js';
+import { createStore } from '../../src/ui/state.js';
+import { withStoreDir } from '../store/fixture.js';
+import { withDOM } from './dom-fixture.js';
+
+const samples = new URL('../../docs/reference/cli-samples/', import.meta.url);
+const fmt = n => n.toLocaleString('id-ID');
+
+/** Usage exactly as the app stores it on an assistant message: the last usage event of one recorded turn. */
+async function recordedUsage(adapter, file) {
+  const source = await readFile(new URL(file, samples), 'utf8');
+  const state = {};
+  const events = source.split(/\r?\n/).flatMap(line => adapter.parseLine(line, state));
+  return pickUsage(events.filter(event => event.type === 'usage').at(-1));
+}
+
+function conversation(agent, usage, extra = []) {
+  return {
+    id: 'c1', persisted: true, running: false, activeAgent: agent, activeModel: null,
+    messages: [
+      { id: 'u1', role: 'user', agent: null, text: 'Tambah fitur' },
+      { id: 'a1', role: 'assistant', agent, status: 'done', usage },
+      ...extra,
+    ],
+  };
+}
+
+function mountMeter(root) {
+  const host = document.createElement('div');
+  root.append(host);
+  let opened = null;
+  const meter = createContextMeter(host, {
+    popover: { openCustom(opts) { opened = opts; return true; }, close() { opened = null; } },
+    async onCompact() {},
+  });
+  return { host, meter, opened: () => opened };
+}
+
+test('Claude edit recording: active context is the last request, not the turn total', async () => {
+  const usage = await recordedUsage(claude, 'claude-edit.jsonl');
+  const stats = activeSessionContext(conversation('claude', usage));
+  expect(stats.known).toBe(true);
+  expect(stats.tokens).toBe(43_040);
+  expect(stats.window).toBe(1_000_000);
+  expect(turnBreakdown(usage)).toEqual({
+    totalIn: 124_803, fresh: 6, cacheRead: 104_450, cacheWrite: 20_347, output: 826, thinking: 249,
+  });
+});
+
+test('Antigravity edit recording: active context comes from the last step', async () => {
+  const usage = await recordedUsage(agy, 'agy-edit.jsonl');
+  const stats = activeSessionContext(conversation('agy', usage));
+  expect(stats.known).toBe(true);
+  expect(stats.tokens).toBe(14_011);
+  expect(turnBreakdown(usage).totalIn).toBe(41_208);
+});
+
+test('Codex edit recording has no active context size, so the meter shows unknown and never a percentage of the total', async () => {
+  const usage = await recordedUsage(codex, 'codex-edit.jsonl');
+  expect(usage.inputTokens).toBe(67_216);
+  const stats = activeSessionContext(conversation('codex', usage));
+  expect(stats.known).toBe(false);
+  expect(stats.tokens).toBeNull();
+  expect(stats.percent).toBe(0);
+  expect(stats.level).toBe('normal');
+
+  await withDOM(async root => {
+    const { host, meter, opened } = mountMeter(root);
+    meter.render(conversation('codex', usage));
+    const btn = host.querySelector('.context-meter-btn');
+    expect(btn.hidden).toBe(false);
+    expect(btn.querySelector('.context-meter-label').textContent).toBe('—');
+    expect(btn.getAttribute('aria-label')).toBe('Konteks sesi belum diketahui');
+    btn.dispatchEvent(new Event('click'));
+    const content = opened().content;
+    expect(content.querySelector('.context-popover-stat').textContent).toContain('Konteks belum diketahui');
+    expect(content.querySelector('.context-popover-pct').textContent).toBe('—');
+    const details = content.querySelector('.context-popover-details').textContent;
+    expect(details).toContain(`Total giliran terakhir (semua permintaan): ${fmt(67_216)} masuk`);
+    expect(details).toContain(`Baca cache: ${fmt(58_368)}`);
+    expect(details).not.toContain('34%');
+    expect(content.querySelector('.context-compact-btn')).not.toBeNull();
+  });
+});
+
+test('Antigravity single-step turn without context size is unknown rather than its input total', async () => {
+  const usage = await recordedUsage(agy, 'agy-turn1.jsonl');
+  expect(usage.contextTokens).toBeUndefined();
+  expect(activeSessionContext(conversation('agy', usage)).known).toBe(false);
+});
+
+test('recorded usage fills the popover with the context figure and separate turn figures for Claude', async () => {
+  const usage = await recordedUsage(claude, 'claude-edit.jsonl');
+  await withDOM(async root => {
+    const { host, meter, opened } = mountMeter(root);
+    meter.render(conversation('claude', usage));
+    expect(host.querySelector('.context-meter-label').textContent).toBe('43K · 4%');
+    host.querySelector('.context-meter-btn').dispatchEvent(new Event('click'));
+    const details = opened().content.querySelector('.context-popover-details').textContent;
+    expect(details).toContain(`Total giliran terakhir (semua permintaan): ${fmt(124_803)} masuk`);
+    expect(details).toContain(`Baru: ${fmt(6)} · Baca cache: ${fmt(104_450)}`);
+    expect(details).toContain(`Keluaran: ${fmt(826)} token`);
+    expect(details).toContain('sudah termasuk keluaran');
+  });
+});
+
+test('usage from before a fresh session never feeds the meter after compaction or a switch into the agent', async () => {
+  const usage = await recordedUsage(claude, 'claude-edit.jsonl');
+  expect(activeSessionContext(conversation('claude', usage, [
+    { id: 'd1', role: 'divider', kind: 'compact', toAgent: 'claude', summary: 'Ringkasan' },
+  ]))).toBeNull();
+  expect(activeSessionContext(conversation('claude', usage, [
+    { id: 'd2', role: 'divider', fromAgent: 'codex', toAgent: 'claude', summary: 'Pindah' },
+  ]))).toBeNull();
+  const afterSwitchTurn = conversation('claude', usage, [
+    { id: 'd3', role: 'divider', fromAgent: 'codex', toAgent: 'claude', summary: 'Pindah' },
+    { id: 'a2', role: 'assistant', agent: 'claude', status: 'streaming', usage: { inputTokens: 900, contextTokens: 900 } },
+  ]);
+  expect(activeSessionContext(afterSwitchTurn)).toBeNull();
+});
+
+test('reopening a compacted chat hides stale usage for that agent and shows usage from the fresh session', () => withStoreDir(async dir => {
+  const platform = { ...createNodePlatform(), kind: 'bridge' };
+  const repo = await openStore(platform, { dir });
+  const chat = await repo.createConversation({});
+  for (const [agent, contextTokens] of [['agy', 14_011], ['claude', 43_040]]) {
+    const session = await repo.saveAgentSession({ conversationId: chat.id, agent, sessionId: `old-${agent}` });
+    await repo.addMessage({
+      conversationId: chat.id, role: 'assistant', agent, agentSessionId: session.id, text: 'Jawaban lama',
+      usage: { inputTokens: 124_803, contextTokens },
+    });
+  }
+  const oldClaude = await repo.getLastAgentSession(chat.id, 'claude');
+  await repo.addMessage({
+    conversationId: chat.id, role: 'assistant', agent: 'claude', agentSessionId: oldClaude.id,
+    usage: { inputTokens: 200, contextTokens: 200 },
+  });
+  const memory = createMemoryServices({ getPlatform: () => platform, getRepo: () => repo, root: dir });
+  await memory.compactConversation({ id: chat.id, persisted: true, activeAgent: 'claude' });
+
+  async function reopen() {
+    const store = createStore();
+    const persistence = createPersistence({ store, openStoreImpl: () => openStore(platform, { dir }) });
+    await persistence.init(platform);
+    await persistence.openConversation(chat.id);
+    return store.getActiveConversation();
+  }
+  const reopened = await reopen();
+  expect(reopened.messages.at(-1)).toMatchObject({ kind: 'compact', toAgent: 'claude' });
+  expect(activeSessionContext(reopened)).toBeNull();
+  expect(activeSessionContext({ ...reopened, activeAgent: 'agy' })?.tokens).toBe(14_011);
+
+  const fresh = await repo.saveAgentSession({ conversationId: chat.id, agent: 'claude', sessionId: 'fresh' });
+  await repo.addMessage({
+    conversationId: chat.id, role: 'assistant', agent: 'claude', agentSessionId: fresh.id, text: 'Jawaban baru',
+    usage: { inputTokens: 500, contextTokens: 500 },
+  });
+  expect(activeSessionContext(await reopen())?.tokens).toBe(500);
+}));
+
+test('a streaming turn does not replace the last finished usage', async () => {
+  const usage = await recordedUsage(claude, 'claude-edit.jsonl');
+  const conv = conversation('claude', usage, [
+    { id: 'a2', role: 'assistant', agent: 'claude', status: 'streaming', usage: { inputTokens: 900, contextTokens: 900 } },
+  ]);
+  expect(activeSessionContext(conv).tokens).toBe(43_040);
+});
+
+test('turnBreakdown treats a missing cache split as zero new input when totals are reported without cache', () => {
+  expect(turnBreakdown({ inputTokens: 500, outputTokens: 20 })).toEqual({
+    totalIn: 500, fresh: 500, cacheRead: 0, cacheWrite: 0, output: 20, thinking: 0,
+  });
+});
+
+test('stage G: a double click on compact runs one compaction, and unknown context still offers it', async () => {
+  await withDOM(async root => {
+    let compacted = 0;
+    const host = document.createElement('div');
+    root.append(host);
+    let opened = null;
+    const meter = createContextMeter(host, {
+      popover: { openCustom(opts) { opened = opts; return true; }, close() {} },
+      async onCompact() { compacted += 1; await new Promise(resolve => setTimeout(resolve, 5)); },
+    });
+    meter.render(conversation('codex', { inputTokens: 67_216, outputTokens: 196 }));
+    host.querySelector('.context-meter-btn').dispatchEvent(new Event('click'));
+    const action = opened.content.querySelector('.context-compact-btn');
+    expect(action).not.toBeNull();
+    action.dispatchEvent(new Event('click'));
+    action.dispatchEvent(new Event('click'));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(compacted).toBe(1);
+  });
+});

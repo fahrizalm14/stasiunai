@@ -13,6 +13,7 @@ import {
 import { createMemoryScopes } from '../core/memory/scopes.js';
 import { cleanLegacyBlocks, ensureProjectLink } from '../core/memory/sync.js';
 import { createInternalTask, INTERNAL_TASK_SETTING } from './internal-task.js';
+import { createUsageLedger, summarizeUsage } from '../core/usage-ledger.js';
 
 const MARK_PREFIX = 'memoryMark:';
 const SNAPSHOT_PREFIX = 'memorySnapshot:';
@@ -35,12 +36,14 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
   let built = null;
   let builtFor = null;
   const extractions = new Map();
+  const usage = createUsageLedger();
 
   function build(platform, repo) {
     const scopes = createMemoryScopes(platform, { root, repo });
     const runTask = createInternalTask({
       getPlatform, isDemo,
       getConfig: async () => (await repo.getSetting(INTERNAL_TASK_SETTING, null)) ?? undefined,
+      onRecord: record => usage.add(record),
     });
     const handoff = createHandoffService({ store: repo, runTask });
     const extractor = createExtractor({
@@ -66,8 +69,15 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
   return {
     services,
 
+    /** Totals for internal tasks (handoff, compaction, extraction) in this conversation, this app run. */
+    internalUsage(conversationId) {
+      return summarizeUsage(usage.list(conversationId));
+    },
+
     /** An acknowledgement is written only after the provider completes the turn. */
     async prepareContext(input) {
+      const { signal } = input;
+      signal?.throwIfAborted();
       const parts = services();
       if (!parts) return { prompt: `${APP_NOTE}\n\n---\n${input.prompt}`, resume: false, handoff: null };
       const { repo, scopes } = parts;
@@ -80,6 +90,7 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
       const pendingCompact = await repo.getSetting(compactKey, null);
       if (pendingCompact?.pending && pendingCompact.summary) {
         snapshot = (await scopes.stablePrefix(projectId, { includeAppNote: false })).text;
+        signal?.throwIfAborted();
         delivered = rows.at(-1)?.seq ?? 0;
         const memory = composeContext(snapshot, rows);
         const partsList = [
@@ -112,6 +123,7 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
           return memory ? contextData('memori tersimpan', memory) : '';
         },
       });
+      signal?.throwIfAborted();
 
       let update = '';
       if (prepared.resume) {
@@ -243,7 +255,8 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
      */
     async compactConversation(conversation, { tailCount = COMPACT_TAIL_MESSAGES } = {}) {
       const parts = services();
-      if (!parts || !conversation?.persisted) return null;
+      // Check before summarizing: a busy or deleted chat must not pay for a summary it cannot keep.
+      if (!parts || !conversation?.persisted || conversation.running || conversation.deleting) return null;
       const agent = conversation.activeAgent;
       const compactKey = `${COMPACT_PREFIX}${conversation.id}:${agent}`;
       const previous = await parts.repo.getSetting(compactKey, null);

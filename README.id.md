@@ -61,6 +61,10 @@ Persyaratan umum: macOS, serta minimal satu dari CLI `claude`, `codex`, atau `ag
 
 Cara ini memakai fitur **app desktop artifact** di Claude Desktop. Artifact dengan capability `desktop` bisa dipasang sebagai app macOS yang punya jendela sendiri, ikon di Dock, notifikasi, dan akses ke proses serta file lokal.
 
+**Cara tercepat:** buka artifact yang sudah di-publish di <https://claude.ai/artifact/HnNdHQk9wGGq6fbovpkydg> lewat Claude Desktop, pilih **Pasang sebagai app**, lalu lanjut ke langkah 4. Artifact ini dibuat dari branch `main` repo ini.
+
+Kalau ingin mem-publish salinan sendiri:
+
 1. Clone repo ini.
 2. Di Claude Desktop atau Claude Code dengan tool artifact, minta Claude mem-publish folder repo sebagai artifact. Gunakan `index.html` sebagai halaman utama, sertakan folder `src/` dan `styles/` dengan path yang sama, lalu aktifkan capability `desktop`. Manifest izin (`full-access`, `notifications`) sudah ada di `index.html`.
 3. Buka artifact itu di Claude Desktop, lalu pilih **Pasang sebagai app**.

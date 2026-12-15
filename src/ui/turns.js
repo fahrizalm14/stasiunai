@@ -217,6 +217,7 @@ export function createChatTurns({
               const prepared = await prepareContext({
                 conversationId: conv.id, toAgent: agent, toModel: model, fromAgent,
                 prompt, projectId: conv.projectId ?? null, cwd: options.cwd, sessionId: options.sessionId,
+                signal: controller.signal,
               });
               agentPrompt = prepared?.prompt || prompt;
               acknowledgeContext = prepared?.acknowledge;
