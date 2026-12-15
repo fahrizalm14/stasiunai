@@ -1,5 +1,5 @@
 import {
-  failureEvents, limitEvent, parseRecord, permissionPreset, runAgent, sessionEvent,
+  deniedEvent, failureEvents, limitEvent, parseRecord, permissionPreset, runAgent, sessionEvent,
   step, terminalStatus, unknownStep, usageEvent,
 } from './common.js';
 import { normalizeTodos, planStep } from '../plans.js';
@@ -8,8 +8,13 @@ import { listModels as catalog, mapEffort } from './models.js';
 
 const modes = { read: 'plan', edit: 'acceptEdits', full: 'bypassPermissions' };
 
+/**
+ * The prompt goes through stdin as stream-json so the user can add messages while the turn runs.
+ * Replayed user messages tell when Claude has read them.
+ */
 export function buildArgs(opts) {
-  const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
+  const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
+    '--include-partial-messages', '--replay-user-messages',
     '--strict-mcp-config', '--disable-slash-commands',
     '--permission-mode', modes[permissionPreset(opts.permission)]];
   if (opts.minimal) args.push('--tools', '', '--no-session-persistence');
@@ -17,7 +22,44 @@ export function buildArgs(opts) {
   if (opts.model) args.push('--model', opts.model);
   const effort = mapEffort('claude', opts.effort);
   if (effort) args.push('--effort', effort);
-  return [...args, '--', opts.prompt];
+  return args;
+}
+
+/** One stream-json user message line for stdin. @param {string} text */
+export function userLine(text) {
+  return `${JSON.stringify({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null })}\n`;
+}
+
+/** @param {any} content */
+function contentText(content) {
+  if (typeof content === 'string') return content;
+  return Array.isArray(content) ? content.map(block => (block?.type === 'text' ? block.text : '')).join('') : '';
+}
+
+/**
+ * A replayed user message: the first one is the prompt; later ones are messages the user added during
+ * the turn, now read by Claude.
+ */
+function replayedInput(record, state) {
+  if (!state.promptReplayed) {
+    state.promptReplayed = true;
+    return [];
+  }
+  const sent = state.pendingInput?.shift();
+  const text = contentText(record.message?.content) || sent?.text || '';
+  if (state.sawText) state.textBreak = true;
+  return [step('input', 'Pesan tambahan', text, 'done', sent?.id ? { inputId: sent.id } : undefined)];
+}
+
+/** Separate text written after an added message from the text before it. */
+function withTextBreak(events, state) {
+  if (!state.textBreak) return events;
+  const index = events.findIndex(event => event.type === 'text' && event.delta);
+  if (index < 0) return events;
+  state.textBreak = false;
+  const copy = [...events];
+  copy[index] = { ...copy[index], delta: `\n\n${copy[index].delta}` };
+  return copy;
 }
 
 const PLAN_TOOLS = /^(todowrite|taskcreate|taskupdate)$/i;
@@ -162,6 +204,10 @@ function partial(event, state) {
 }
 
 export function parseLine(line, state = {}) {
+  return withTextBreak(parseClaudeLine(line, state), state);
+}
+
+function parseClaudeLine(line, state) {
   const record = parseRecord(line);
   if (!record) return [];
   switch (record.type) {
@@ -173,6 +219,7 @@ export function parseLine(line, state = {}) {
       return partial(record.event, state);
     case 'assistant':
     case 'user':
+      if (record.type === 'user' && record.isReplay) return replayedInput(record, state);
       return record.error ? failureEvents('claude', {
         code: record.error?.code ?? record.error,
         message: record.error?.message ?? record.message?.content?.[0]?.text,
@@ -214,6 +261,13 @@ export function parseLine(line, state = {}) {
         ...sessionEvent(state, record.session_id),
         ...usageEvent(record.usage, { inputIncludesCache: false, contextTokens, contextWindow: modelEntry?.contextWindow }),
       ];
+      for (const denial of Array.isArray(record.permission_denials) ? record.permission_denials : []) {
+        if (!denial || typeof denial !== 'object') continue;
+        events.push(deniedEvent({
+          tool: denial.tool_name, key: denial.tool_use_id,
+          path: denial.tool_input?.file_path ?? denial.tool_input?.notebook_path ?? denial.tool_input?.path,
+        }));
+      }
       if (stopped) return [...events, { type: 'done', status: 'stopped' }];
       if (failed) {
         return [...events, ...failureEvents('claude', {
@@ -225,6 +279,8 @@ export function parseLine(line, state = {}) {
         events.push({ type: 'text', delta: record.result });
         state.sawText = true;
       }
+      // A message sent just before this result starts one more turn in the same process.
+      if (state.pendingInput?.length) return events;
       return [...events, { type: 'done', status: 'success' }];
     }
     default:
@@ -235,7 +291,7 @@ export function parseLine(line, state = {}) {
 export function run(platform, opts) {
   return runAgent(platform, opts, 'claude', async (host, options) => [
     options.command ?? `${await host.fs.home()}/.local/bin/claude`, buildArgs(options),
-  ], parseLine);
+  ], parseLine, { initial: userLine(opts.prompt), encode: userLine });
 }
 
 export function listModels() {

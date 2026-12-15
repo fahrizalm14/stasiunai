@@ -1,0 +1,404 @@
+// Background task queue: FIFO per chat, one active turn per chat and per working folder,
+// persisted in SQLite so queued messages survive a reload and run exactly once.
+
+import { answerPrompt } from '../core/questions.js';
+import { nextId, selectedModel } from './state.js';
+import { ensureStoredConversation, titleFromPrompt } from './turns.js';
+
+/** @typedef {import('./state.js').Conversation} Conversation */
+/** @typedef {import('./state.js').ChatMessage} ChatMessage */
+/**
+ * @typedef {{agent: import('./state.js').AgentId, model?: string, modelVariants?: object, effort?: string,
+ *   permission: string, cwd: string, remote?: boolean}} TaskContext
+ * @typedef {{id: string, conversationId: string, kind: 'message'|'answer'|'retry', priority: number,
+ *   prompt: string, titleText: string, files: string[], context: TaskContext,
+ *   status: 'queued'|'running'|'interrupted'|'added', assistantMessageId?: string | null, createdAt: number,
+ *   persisted: boolean}} TaskItem
+ * @typedef {'paused'|'question'|'worktree'|'quota'|'folder'|'slots'|'running'|''} HoldReason
+ */
+
+export const HOLD_LABELS = {
+  paused: 'Antrean dijeda setelah aplikasi dibuka ulang',
+  question: 'Menunggu jawabanmu',
+  worktree: 'Folder worktree hilang',
+  quota: 'Menunggu kuota',
+  folder: 'Menunggu chat lain di folder ini selesai. Pakai worktree agar bisa jalan bersamaan.',
+  slots: 'Menunggu slot agen',
+  running: 'Menunggu giliran sebelumnya',
+};
+
+const MAX_ACTIVE = 8;
+
+/** @param {string} cwd */
+const folderKey = cwd => (cwd || '~').replace(/\/+$/, '') || '/';
+
+/**
+ * Settings of the current composer, captured when the user sends.
+ * @param {ReturnType<import('./state.js').createStore>['state']} state @param {Conversation} conv
+ * @returns {TaskContext}
+ */
+export function captureContext(state, conv) {
+  const selected = selectedModel(state, conv);
+  return {
+    agent: conv.activeAgent,
+    model: selected?.variants?.[conv.activeEffort] ?? selected?.id,
+    ...(selected?.variants ? { modelVariants: selected.variants } : {}),
+    ...(selected?.efforts.length ? { effort: conv.activeEffort } : {}),
+    permission: conv.activePermission, cwd: conv.cwd || '~',
+    ...(conv.activeAgent === 'agy' && conv.remote ? { remote: true } : {}),
+  };
+}
+
+/** @param {any} row @returns {TaskItem} */
+function fromRow(row) {
+  return {
+    id: row.id, conversationId: row.conversationId, kind: row.kind, priority: row.priority,
+    prompt: row.prompt, titleText: row.titleText ?? row.prompt, files: row.files,
+    context: {
+      agent: row.agent, ...(row.model ? { model: row.model } : {}), ...(row.effort ? { effort: row.effort } : {}),
+      permission: row.permission ?? 'edit', cwd: row.cwd, ...(row.remote ? { remote: true } : {}),
+    },
+    status: row.status, assistantMessageId: row.assistantMessageId, createdAt: row.createdAt, persisted: true,
+  };
+}
+
+/**
+ * @param {{
+ *   store: ReturnType<import('./state.js').createStore>,
+ *   turns: ReturnType<typeof import('./turns.js').createChatTurns>,
+ *   getRepo: () => any, getChats: () => any,
+ *   quotaState?: (agent: string, model?: string) => string,
+ *   ensureLoaded?: (conv: Conversation) => Promise<void>,
+ *   notifyDone?: (conv: Conversation, message: ChatMessage | null) => void,
+ *   maxActive?: number,
+ * }} deps
+ */
+export function createTaskQueue({
+  store, turns, getRepo, getChats, quotaState = () => 'available', ensureLoaded = async () => {},
+  notifyDone = () => {}, maxActive = MAX_ACTIVE,
+}) {
+  const { state } = store;
+  /** @type {TaskItem[]} */
+  let items = [];
+  /** @type {TaskItem[]} */
+  let interrupted = [];
+  const paused = new Set();
+  const questionChats = new Set();
+  /** Chats whose next turn may try despite quota data (event-based providers, user's "Coba lagi"). */
+  const quotaOverride = new Set();
+  let pumping = false;
+  let again = false;
+
+  const byConversation = id => state.conversations.find(conv => conv.id === id);
+  const ordered = list => [...list].sort((a, b) => b.priority - a.priority || a.createdAt - b.createdAt);
+
+  /** @param {Conversation} conv @param {TaskItem} [head] @returns {HoldReason} */
+  function holdReason(conv, head = ordered(items.filter(item => item.conversationId === conv.id && item.status === 'queued'))[0]) {
+    if (!head) return '';
+    if (conv.running) return 'running';
+    if (questionChats.has(conv.id) && head.kind !== 'answer') return 'question';
+    if (paused.has(conv.id) && head.kind === 'message') return 'paused';
+    if (conv.worktreeMissing) return 'worktree';
+    if (!quotaOverride.has(conv.id) && ['blocked', 'awaiting'].includes(quotaState(head.context.agent, head.context.model))) {
+      return 'quota';
+    }
+    const folder = folderKey(head.context.cwd);
+    if (state.conversations.some(other => other !== conv && other.running && folderKey(other.cwd) === folder)) return 'folder';
+    if (state.conversations.filter(other => other.running).length >= maxActive) return 'slots';
+    return '';
+  }
+
+  /** Start every queue head that may run now. Re-entrant calls collapse into one more pass. */
+  async function pump() {
+    if (pumping) { again = true; return; }
+    pumping = true;
+    try {
+      do {
+        again = false;
+        const heads = new Map();
+        for (const item of ordered(items)) {
+          if (item.status === 'queued' && !heads.has(item.conversationId)) heads.set(item.conversationId, item);
+        }
+        for (const head of [...heads.values()].sort((a, b) => a.createdAt - b.createdAt)) {
+          const conv = byConversation(head.conversationId);
+          if (!conv || conv.archived || conv.deleting || holdReason(conv, head)) continue;
+          if (!conv.loaded) await ensureLoaded(conv);
+          if (!conv.loaded || conv.running || head.status !== 'queued') continue;
+          head.status = 'running';
+          const started = turns.send(head.prompt, head.titleText, head.files, conv, {
+            queueId: head.persisted ? head.id : null, context: head.context,
+          });
+          if (!started) head.status = 'queued';
+          else quotaOverride.delete(conv.id);
+        }
+      } while (again);
+    } finally {
+      pumping = false;
+      store.notify();
+    }
+  }
+
+  /**
+   * Queue a message from the composer. Returns false only when nothing was recorded.
+   * @param {Conversation} conv @param {{prompt: string, titleText?: string, files?: string[], clientKey?: string,
+   *   kind?: TaskItem['kind'], priority?: number, context?: TaskContext}} input
+   */
+  async function submit(conv, { prompt, titleText = prompt, files = [], clientKey, kind = 'message', priority = 0, context }) {
+    if (!prompt.trim() || !conv.loaded || conv.archived || conv.deleting) return false;
+    const captured = context ?? captureContext(state, conv);
+    const repo = getRepo();
+    const chats = getChats();
+    /** @type {TaskItem} */
+    let item = {
+      id: nextId('task'), conversationId: conv.id, kind, priority, prompt, titleText, files, context: captured,
+      status: 'queued', createdAt: Date.now(), persisted: false,
+    };
+    if (repo?.enqueueTurn && chats) {
+      if (!conv.persisted && !conv.messages.length && !conv.customTitle) conv.title = titleFromPrompt(titleText);
+      await ensureStoredConversation(store, chats, conv);
+      const { item: row, created } = await repo.enqueueTurn({
+        conversationId: conv.id, prompt, titleText, files, kind, priority, clientKey: clientKey ?? null,
+        agent: captured.agent, model: captured.model ?? null, effort: captured.effort ?? null,
+        permission: captured.permission, cwd: captured.cwd, remote: Boolean(captured.remote),
+      });
+      if (!created) return true;
+      item = { ...fromRow(row), context: { ...captured, cwd: row.cwd } };
+    }
+    items.push(item);
+    if (kind !== 'message') paused.delete(conv.id);
+    // While Claude works, a new message joins the running turn instead of waiting for it to end.
+    if (kind === 'message' && conv.running && !holdsBehind(item) && addToRunningTurn(conv, item)) return true;
+    void pump();
+    return true;
+  }
+
+  /** Earlier queued messages of the chat keep their order: a later one does not jump ahead. */
+  function holdsBehind(item) {
+    return items.some(entry => entry !== item && entry.conversationId === item.conversationId
+      && entry.status === 'queued' && entry.createdAt <= item.createdAt);
+  }
+
+  /** @param {Conversation} conv @param {TaskItem} item */
+  function addToRunningTurn(conv, item) {
+    if (item.files.length || !turns.input?.(conv, item.prompt, item.id, item.context.agent)) return false;
+    item.status = 'added';
+    paused.delete(conv.id);
+    store.notify();
+    return true;
+  }
+
+  /** Whether a queued message of this chat can join the running turn now. @param {Conversation} conv */
+  function canAdd(conv, item) {
+    return Boolean(conv.running && !item.files.length && turns.canInput?.(conv, item.context.agent));
+  }
+
+  /**
+   * The agent has read an added message: it is part of the running turn now.
+   * @param {Conversation} conv @param {string | null} id
+   */
+  function onInputRead(conv, id) {
+    const item = items.find(entry => entry.status === 'added' && entry.conversationId === conv.id && (!id || entry.id === id));
+    if (!item) return;
+    items = items.filter(entry => entry !== item);
+    if (item.persisted) void getRepo()?.completeQueued?.(item.id).catch(() => {});
+    store.notify();
+  }
+
+  /** @param {string} id */
+  async function cancel(id) {
+    const item = items.find(entry => entry.id === id && entry.status === 'queued');
+    if (!item) return false;
+    if (item.persisted && !await getRepo()?.cancelQueued(id)) return false;
+    items = items.filter(entry => entry !== item);
+    store.notify();
+    return true;
+  }
+
+  /**
+   * "Kirim sekarang": Claude reads the message in its running turn without stopping. For agents that
+   * cannot take input mid-turn, the message moves first and the running turn stops, so it starts next
+   * in the same session.
+   * @param {string} id
+   */
+  async function sendNow(id) {
+    const item = items.find(entry => entry.id === id && entry.status === 'queued');
+    if (!item) return false;
+    const conv = byConversation(item.conversationId);
+    if (conv && addToRunningTurn(conv, item)) return true;
+    const others = items.filter(entry => entry !== item && entry.conversationId === item.conversationId && entry.status === 'queued');
+    const priority = Math.max(item.priority, ...others.map(entry => entry.priority + 1));
+    if (item.persisted && priority !== item.priority && !await getRepo()?.promoteQueued?.(id, priority)) return false;
+    item.priority = priority;
+    paused.delete(item.conversationId);
+    store.notify();
+    if (conv?.running) turns.stop?.(conv);
+    else void pump();
+    return true;
+  }
+
+  /** @param {string} conversationId */
+  function resume(conversationId) {
+    paused.delete(conversationId);
+    void pump();
+  }
+
+  /** Try the next turn once even though quota data says the model is blocked or unconfirmed. */
+  function retryQuota(conversationId) {
+    quotaOverride.add(conversationId);
+    void pump();
+  }
+
+  /**
+   * Called by turns when a turn ends (or was already started elsewhere).
+   * @param {Conversation} conv @param {ChatMessage | null} message
+   * @param {{queueId?: string | null, skipped?: boolean}} info
+   */
+  function onSettled(conv, message, { queueId = null, skipped = false } = {}) {
+    const item = items.find(entry => entry.status === 'running' && entry.conversationId === conv.id
+      && (!queueId || entry.id === queueId));
+    if (item) items = items.filter(entry => entry !== item);
+    // Added messages the agent never read (stop, error) go back to the front of the queue.
+    for (const entry of items) {
+      if (entry.conversationId === conv.id && entry.status === 'added') entry.status = 'queued';
+    }
+    if (item?.persisted && !skipped) {
+      const status = message?.status === 'done' ? 'done' : message?.status === 'stopped' ? 'stopped' : 'error';
+      void getRepo()?.finishQueued(item.id, status).catch(() => {});
+    }
+    if (message?.question?.status === 'pending') {
+      questionChats.add(conv.id);
+      const repo = getRepo();
+      if (repo?.saveQuestion && message.question.id) {
+        void repo.saveQuestion({
+          id: message.question.id, conversationId: conv.id, prompt: message.question.prompt,
+          options: message.question.options, context: message.retryContext ? strip(message.retryContext) : {},
+        }).catch(() => {});
+      }
+    }
+    if (message && !skipped) notifyDone(conv, message);
+    void pump();
+  }
+
+  /** @param {any} retry */
+  function strip({ prompt: _p, files: _f, sessionId: _s, signal: _sig, planTasks: _t, ...context }) {
+    return context;
+  }
+
+  /**
+   * Run a turn again on explicit user action (error, interrupted, or blocked with new permission).
+   * @param {Conversation} conv @param {ChatMessage} message @param {{permission?: string}} [override]
+   */
+  async function retry(conv, message, override = {}) {
+    const retryContext = message.retryContext;
+    if (!retryContext?.prompt) return false;
+    const context = { ...strip(retryContext), ...override };
+    const accepted = await submit(conv, {
+      prompt: retryContext.prompt, files: retryContext.files ?? [], kind: 'retry', priority: 1, context,
+    });
+    if (accepted && message.interruptedTaskId) {
+      const id = message.interruptedTaskId;
+      interrupted = interrupted.filter(entry => entry.id !== id);
+      void getRepo()?.dismissInterrupted(id).catch(() => {});
+      message.interruptedTaskId = undefined;
+    }
+    return accepted;
+  }
+
+  /**
+   * Answer a pending question once and continue the same session before ordinary messages.
+   * @param {Conversation} conv @param {ChatMessage & {question?: any}} message @param {string} answer
+   */
+  async function answer(conv, message, answer) {
+    const question = message.question;
+    const text = answer.trim();
+    if (!question || question.status !== 'pending' || !text) return false;
+    question.status = 'answering';
+    const context = message.retryContext ? strip(message.retryContext)
+      : { agent: message.agent, model: message.model, effort: message.effort, permission: conv.activePermission, cwd: conv.cwd };
+    const prompt = answerPrompt(question.prompt, text);
+    const repo = getRepo();
+    try {
+      if (repo?.answerQuestion && question.id) {
+        const row = await repo.answerQuestion(question.id, text, {
+          conversationId: conv.id, prompt, titleText: text, agent: context.agent, model: context.model ?? null,
+          effort: context.effort ?? null, permission: context.permission ?? 'edit', cwd: context.cwd || '~',
+          remote: Boolean(context.remote),
+        });
+        if (!row) {
+          question.status = 'answered';
+          return false;
+        }
+        items.push({ ...fromRow(row), titleText: text, context: { ...context, cwd: row.cwd } });
+      } else {
+        items.push({ id: nextId('task'), conversationId: conv.id, kind: 'answer', priority: 1, prompt, titleText: text,
+          files: [], context, status: 'queued', createdAt: Date.now(), persisted: false });
+      }
+      question.status = 'answered';
+      question.answer = text;
+      questionChats.delete(conv.id);
+      void pump();
+      return true;
+    } catch (error) {
+      question.status = 'pending';
+      store.notify();
+      throw error;
+    }
+  }
+
+  /** @param {Conversation} conv @param {ChatMessage & {question?: any}} message */
+  async function dismissQuestion(conv, message) {
+    if (message.question?.status !== 'pending') return;
+    message.question.status = 'dismissed';
+    if (message.question.id) await getRepo()?.dismissQuestion(message.question.id).catch(() => {});
+    questionChats.delete(conv.id);
+    void pump();
+  }
+
+  /** After a restart: running rows become interrupted, queued rows wait for "Lanjutkan antrean". */
+  async function restore() {
+    const repo = getRepo();
+    if (!repo?.recoverQueue) return;
+    await repo.recoverQueue();
+    const rows = await repo.listQueue({ statuses: ['queued', 'interrupted'] });
+    items = rows.filter(row => row.status === 'queued').map(fromRow);
+    interrupted = rows.filter(row => row.status === 'interrupted').map(fromRow);
+    for (const item of items) if (item.kind === 'message') paused.add(item.conversationId);
+    for (const id of await repo.listPendingQuestionChats()) questionChats.add(id);
+    store.notify();
+    void pump();
+  }
+
+  /**
+   * Attach queue state to messages loaded from history: retry context for interrupted turns
+   * and the answer state of questions.
+   * @param {Conversation} conv
+   */
+  async function decorate(conv) {
+    for (const item of interrupted.filter(entry => entry.conversationId === conv.id)) {
+      const message = conv.messages.find(entry => entry.id === item.assistantMessageId);
+      if (!message) continue;
+      message.retryContext = /** @type {any} */ ({ ...item.context, prompt: item.prompt, files: item.files });
+      message.interruptedTaskId = item.id;
+    }
+    const asked = conv.messages.filter(message => message.question?.id);
+    if (!asked.length) return;
+    const rows = await getRepo()?.listQuestions?.(conv.id).catch(() => []) ?? [];
+    for (const message of asked) {
+      const row = rows.find(entry => entry.id === message.question.id);
+      if (row) Object.assign(message.question, { status: row.status, answer: row.answer });
+    }
+  }
+
+  return {
+    submit, cancel, sendNow, onInputRead, canAdd, resume, retryQuota, retry, answer, dismissQuestion, restore, decorate, onSettled, pump,
+    /** @param {string} conversationId */
+    queued: conversationId => ordered(items.filter(item => item.conversationId === conversationId && item.status === 'queued')),
+    /** Messages added to the running turn that the agent has not read yet. */
+    added: conversationId => items.filter(item => item.conversationId === conversationId && item.status === 'added'),
+    all: () => ordered(items),
+    interruptedFor: conversationId => interrupted.filter(item => item.conversationId === conversationId),
+    isPaused: conversationId => paused.has(conversationId) && items.some(item => item.conversationId === conversationId && item.status === 'queued'),
+    hasQuestion: conversationId => questionChats.has(conversationId),
+    holdReason,
+  };
+}

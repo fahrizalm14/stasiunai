@@ -1,6 +1,6 @@
 // Shared quota meter UI helpers and sidebar quota details popover for all three agents.
 
-import { isExhaustedStatus, selectAgyGroup } from '../core/quota.js';
+import { isExhaustedStatus, modelQuota, windowLabel } from '../core/quota.js';
 import { AGENTS } from './agents.js';
 import { createAgentIcon, createIcon } from './icons.js';
 import { createSpinner } from './spinner.js';
@@ -96,10 +96,40 @@ export function createQuotaBar(win, opts = {}) {
  */
 export function getAgentFiveHourWindow(quota, agentId, modelId = '') {
   if (!quota?.groups?.length) return null;
-  const group = agentId === 'agy' ? selectAgyGroup(quota, modelId) : quota.groups[0];
-  if (!group?.windows?.length) return null;
-  const win = group.windows.find((w) => w.kind === '5h') ?? group.windows[0];
-  return win ? { group, window: win } : null;
+  const status = modelQuota({ data: { claude: null, codex: null, agy: null, [agentId]: quota }, loading: {}, exhausted: {} },
+    agentId, modelId);
+  return status.group && status.window ? { group: status.group, window: status.window } : null;
+}
+
+/**
+ * Countdown text such as "2 j 15 mnt lagi".
+ * @param {string|null|undefined} resetsAt @param {number} now
+ */
+export function formatCountdown(resetsAt, now = Date.now()) {
+  const ms = resetsAt ? Date.parse(resetsAt) - now : NaN;
+  if (!Number.isFinite(ms) || ms <= 0) return '';
+  const minutes = Math.ceil(ms / MINUTE_MS);
+  if (minutes < 60) return `${minutes} mnt lagi`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours} j ${minutes % 60} mnt lagi`;
+  return `${Math.floor(hours / 24)} hari lagi`;
+}
+
+/**
+ * Status line for one agent/model shared by the popover and the chat limit card.
+ * @param {import('../core/quota.js').QuotaSnapshot} snap @param {import('../core/quota.js').AgentId} agentId
+ * @param {string} [modelId] @param {number} [now]
+ */
+export function describeModelQuota(snap, agentId, modelId = '', now = Date.now()) {
+  const status = modelQuota(snap, agentId, modelId, now);
+  if (status.state === 'blocked') {
+    const reset = formatResetTime(status.resetsAt, now);
+    return reset ? `Kuota habis · reset ${reset} (${formatCountdown(status.resetsAt, now)})`
+      : 'Kuota habis · Waktu reset belum diketahui';
+  }
+  if (status.state === 'awaiting') return 'Menunggu pembaruan kuota';
+  if (status.state === 'unknown') return 'Kuota belum diketahui';
+  return formatQuotaSummary(status.window, now);
 }
 
 /**
@@ -199,15 +229,25 @@ export function openQuotaPopover(popover, opts) {
       } else if (quota?.updatedAt) {
         const updatedEl = document.createElement('span');
         updatedEl.className = 'quota-updated';
-        updatedEl.textContent = formatUpdatedAgo(quota.updatedAt, currentNow);
+        const prefix = snap.stale?.[agent.id] ? 'Data terakhir · ' : '';
+        updatedEl.textContent = `${prefix}${formatUpdatedAgo(quota.updatedAt, currentNow)}`;
         agentHead.appendChild(updatedEl);
       }
       section.appendChild(agentHead);
+      const errorText = { auth: 'Gagal sinkron: perlu masuk ulang di CLI.', network: 'Gagal sinkron: koneksi terputus.',
+        error: 'Gagal sinkron kuota.' }[snap.errors?.[agent.id] || ''];
+      const note = errorText || (agent.id === 'claude' ? 'Data Claude diperbarui saat digunakan.' : '');
+      if (note) {
+        const noteEl = document.createElement('div');
+        noteEl.className = 'quota-note';
+        noteEl.textContent = note;
+        section.appendChild(noteEl);
+      }
 
       if (!quota?.groups?.length) {
         const empty = document.createElement('div');
         empty.className = 'quota-empty';
-        empty.textContent = 'Kuota belum diketahui';
+        empty.textContent = snap.errors?.[agent.id] ? 'Data kuota belum tersedia' : 'Kuota belum diketahui';
         section.appendChild(empty);
       } else {
         for (const group of quota.groups) {
@@ -228,7 +268,7 @@ export function openQuotaPopover(popover, opts) {
             const rowTop = document.createElement('div');
             rowTop.className = 'quota-window-top';
 
-            const kindLabel = win.kind === '5h' ? '5 jam' : 'Mingguan';
+            const kindLabel = windowLabel(win.kind);
             const kindEl = document.createElement('span');
             kindEl.className = 'quota-window-kind';
             kindEl.textContent = kindLabel;
@@ -239,7 +279,12 @@ export function openQuotaPopover(popover, opts) {
               ? `${Math.max(0, Math.min(100, Math.round(win.remaining * 100)))}%`
               : (isExhaustedStatus(win.status) ? '0%' : '—');
             const resetText = formatResetTime(win.resetsAt, currentNow);
-            valueEl.textContent = resetText ? `${pctText} · reset ${resetText}` : pctText;
+            const exhaustedWin = isExhaustedStatus(win.status) || (win.remaining !== null && win.remaining <= 0);
+            const passed = win.resetsAt && Date.parse(win.resetsAt) <= currentNow;
+            valueEl.textContent = exhaustedWin && passed ? 'Menunggu pembaruan kuota'
+              : resetText ? `${pctText} · reset ${resetText}`
+                : exhaustedWin ? `${pctText} · Waktu reset belum diketahui` : pctText;
+            if (exhaustedWin && !passed && win.resetsAt) valueEl.title = formatCountdown(win.resetsAt, currentNow);
 
             rowTop.append(kindEl, valueEl);
             row.append(

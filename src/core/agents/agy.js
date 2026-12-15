@@ -1,6 +1,6 @@
 import { normalizeTodos, planStep } from '../plans.js';
 import {
-  absoluteCommand, failureEvents, limitEvent, parseRecord, permissionPreset, runAgent, sessionEvent,
+  absoluteCommand, deniedEvent, failureEvents, limitEvent, parseRecord, permissionPreset, runAgent, sessionEvent,
   snapshotDelta, step, stepState, terminalStatus, unknownStep, usageEvent,
 } from './common.js';
 import { agyStepInfo } from '../step-info.js';
@@ -9,7 +9,8 @@ import { agyModel, listModels as catalog, mapEffort } from './models.js';
 // Headless agy auto-denies shell commands that no rule allows, and `--mode plan`
 // only writes a plan, so presets grant commands through session settings (SPEC §4).
 const READ_COMMANDS = ['ls', 'cat', 'head', 'tail', 'wc', 'find', 'rg', 'grep', 'pwd',
-  'git status', 'git diff', 'git log', 'git show'];
+  'git status', 'git diff', 'git log', 'git show', 'git remote', 'git branch', 'git rev-parse',
+  'gh issue list', 'gh issue view', 'gh pr list', 'gh pr view', 'gh repo view'];
 const DEV_COMMANDS = ['bun test', 'node --check', 'npm test'];
 
 /** @param {string[]} commands */
@@ -18,8 +19,14 @@ export function allowRules(commands) {
   return commands.flatMap((cmd) => [`command(${cmd})`, `command(${cmd} *)`, `command(${cmd} **)`]);
 }
 
+export function userLine(text) {
+  return `${JSON.stringify({ event: 'user', message: { role: 'user', content: text } })}\n`;
+}
+
 export function buildArgs(opts) {
-  const args = [`-p=${opts.prompt}`, '--output-format', 'stream-json', '--disable-slash-commands', `--add-dir=${opts.cwd}`];
+  const args = opts.minimal
+    ? [`-p=${opts.prompt}`, '--output-format', 'stream-json', '--disable-slash-commands', `--add-dir=${opts.cwd}`]
+    : ['--input-format', 'stream-json', '--output-format', 'stream-json', '--disable-slash-commands', `--add-dir=${opts.cwd}`];
   const permission = permissionPreset(opts.permission);
   if (opts.minimal) {
     args.push(`--settings=${JSON.stringify({ permissions: { allow: [] } })}`);
@@ -49,16 +56,37 @@ function stepUpdate(update, state) {
   if (type === 'agent_response') {
     const responses = state.responses ??= new Map();
     const key = update.step_index ?? 'response';
+    const prefix = () => {
+      if (!state.needsTextBreak) return '';
+      state.needsTextBreak = false;
+      return '\n\n';
+    };
     if (typeof update.text_delta === 'string' && update.text_delta) {
       responses.set(key, (responses.get(key) ?? '') + update.text_delta);
       state.sawText = true;
-      return [{ type: 'text', delta: update.text_delta }];
+      return [{ type: 'text', delta: prefix() + update.text_delta }];
     }
     const events = snapshotDelta(responses, key, update.text ?? update.response);
-    state.sawText ||= events.length > 0;
+    if (events.length) {
+      events[0] = { ...events[0], delta: prefix() + events[0].delta };
+      state.sawText = true;
+    }
     return events;
   }
-  if (['user_input', 'system_message', 'checkpoint'].includes(type)) return [];
+  if (type === 'user_input') {
+    const seen = state.seenUserInputs ??= new Set();
+    const key = update.step_index ?? seen.size;
+    if (seen.has(key)) return [];
+    seen.add(key);
+    if (seen.size === 1) return [];
+    if (state.pendingInput?.length) {
+      const added = state.pendingInput.shift();
+      state.needsTextBreak = Boolean(state.sawText);
+      return [{ type: 'input_read', id: added.id }];
+    }
+    return [];
+  }
+  if (['system_message', 'checkpoint'].includes(type)) return [];
   const tool = update.tool_info ?? update.tool_call ?? update.tool ?? {};
   const name = typeof tool.name === 'string' ? tool.name
     : typeof update.tool_name === 'string' ? update.tool_name : '';
@@ -94,13 +122,21 @@ function resultEvents(record, state) {
     cache_read_tokens: total.cache_read_tokens + (event.cacheReadTokens ?? 0),
     thinking_tokens: total.thinking_tokens + (event.thinkingTokens ?? 0),
   }), { input_tokens: 0, output_tokens: 0, cache_write_tokens: 0, cache_read_tokens: 0, thinking_tokens: 0 });
-  const usage = result.num_turns > 1 && stepUsage.length ? turnUsage
-    : result.usage ?? (stepUsage.length ? turnUsage : null);
+  const useStepTotal = Boolean((result.num_turns > 1 && stepUsage.length) || (!result.usage && stepUsage.length));
+  const usage = useStepTotal ? turnUsage : result.usage ?? null;
   const contextTokens = stepUsage.length > 1 ? stepUsage.at(-1)?.inputTokens : undefined;
   const events = [
     ...sessionEvent(state, result.conversation_id ?? record.conversation_id),
-    ...usageEvent(usage, { contextTokens }),
+    ...usageEvent(usage, { inputIncludesCache: useStepTotal, contextTokens }),
   ];
+  for (const denial of Array.isArray(result.denied_actions) ? result.denied_actions : []) {
+    if (!denial || typeof denial !== 'object') continue;
+    const action = String(denial.action ?? '');
+    events.push(deniedEvent({
+      tool: denial.display_name ?? denial.tool ?? action, path: denial.path ?? denial.file ?? denial.target,
+      write: /write|edit|create|delete|file_change/i.test(action) || undefined,
+    }));
+  }
   if (typeof result.status === 'string' && /^(success|completed|ok)$/i.test(result.status)) {
     const response = typeof result.response === 'string' ? result.response : '';
     if (!state.sawText && !response.trim() && result.denied_actions?.length) {
@@ -111,6 +147,11 @@ function resultEvents(record, state) {
     if (!state.sawText && response) {
       events.push({ type: 'text', delta: response });
       state.sawText = true;
+    }
+    // A message added before this result starts one more turn in the same agy process.
+    if (state.pendingInput?.length) {
+      state.needsTextBreak = Boolean(state.sawText);
+      return events;
     }
     return [...events, { type: 'done', status: 'success' }];
   }
@@ -131,7 +172,7 @@ export function parseLine(line, state = {}) {
       return sessionEvent(state, record.conversation_id ?? record.init?.conversation_id);
     case 'step_update': {
       const update = record.step_update ?? record;
-      const [usage] = usageEvent(update.usage);
+      const [usage] = usageEvent(update.usage, { inputIncludesCache: false });
       if (usage) (state.usageByStep ??= new Map()).set(update.step_index ?? 'latest', usage);
       const events = stepUpdate(update, state);
       for (const event of events) {
@@ -160,7 +201,7 @@ async function command(platform, opts) {
 export function run(platform, opts) {
   return runAgent(platform, opts, 'agy', async (host, options) => [
     await command(host, options), buildArgs(options),
-  ], parseLine);
+  ], parseLine, opts.minimal ? undefined : { initial: userLine(opts.prompt), encode: userLine });
 }
 
 export function listModels(platform, options) {

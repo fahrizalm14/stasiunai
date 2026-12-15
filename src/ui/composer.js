@@ -97,7 +97,8 @@ export function createComposer(container, handlers) {
     createComposerAttachments(card, frame, () => isReady);
 
   function submitCurrent() {
-    if (isRunning || !sendEnabled || submitting) return;
+    // While the agent works, a new message joins this chat's queue.
+    if (!sendEnabled || submitting) return;
     const text = textarea.value.trim();
     if (!text) return;
 
@@ -107,6 +108,7 @@ export function createComposer(container, handlers) {
       textarea.value = '';
       showAttachError('');
       autoResize();
+      syncAction();
       return;
     }
 
@@ -118,6 +120,7 @@ export function createComposer(container, handlers) {
         setAttachments([]);
         showAttachError('');
         autoResize();
+        syncAction();
       }
     }).catch((err) => {
       showAttachError(err instanceof Error ? err.message : 'Gagal menyiapkan lampiran.');
@@ -126,7 +129,10 @@ export function createComposer(container, handlers) {
     });
   }
 
-  textarea.addEventListener('input', scheduleAutoResize);
+  textarea.addEventListener('input', () => {
+    scheduleAutoResize();
+    syncAction();
+  });
   textarea.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
@@ -198,14 +204,31 @@ export function createComposer(container, handlers) {
   actionBtn.title = 'Kirim';
   actionBtn.appendChild(createIcon('arrow-up', { size: 17, strokeWidth: 2 }));
   actionBtn.addEventListener('click', () => {
-    if (isRunning) handlers.onStop();
+    if (isRunning && !textarea.value.trim()) handlers.onStop();
     else submitCurrent();
   });
+
+  /** Running chat with an empty box: stop. With text: queue the message. */
+  let lastActionMode = '';
+  function syncAction() {
+    const mode = !isRunning ? 'send' : textarea.value.trim() ? 'queue' : 'stop';
+    if (mode === lastActionMode) return;
+    lastActionMode = mode;
+    const label = mode === 'stop' ? 'Hentikan' : mode === 'queue' ? 'Antrekan pesan' : 'Kirim';
+    actionBtn.className = mode === 'stop' ? 'btn-send is-stop' : 'btn-send';
+    actionBtn.setAttribute('aria-label', label);
+    actionBtn.title = label;
+    actionBtn.replaceChildren(mode === 'stop' ? createIcon('square', { size: 14 })
+      : createIcon('arrow-up', { size: 17, strokeWidth: 2 }));
+  }
 
   barLeft.append(addBtn, modelPill);
   barRight.append(permPill, actionBtn);
   cardBar.append(barLeft, barRight);
-  card.append(attachBar, attachError, textarea, cardBar, fileInput);
+  // Messages queued while the agent works sit on top of the card, right above the next draft.
+  const queueSlot = document.createElement('div');
+  queueSlot.className = 'composer-queue-slot';
+  card.append(queueSlot, attachBar, attachError, textarea, cardBar, fileInput);
   frame.appendChild(card);
 
   const pillsBar = document.createElement('div');
@@ -225,7 +248,11 @@ export function createComposer(container, handlers) {
     createIcon('chevron-down', { size: 13, className: 'pill-chevron' }),
   );
 
-  pillsBar.append(folderPill);
+  // Left group: working folder, plus slots for related controls such as the worktree pill.
+  const pillsLeft = document.createElement('div');
+  pillsLeft.className = 'composer-pills-left';
+  pillsLeft.append(folderPill);
+  pillsBar.append(pillsLeft);
   inner.append(frame, pillsBar);
   container.replaceChildren(inner);
 
@@ -286,7 +313,6 @@ export function createComposer(container, handlers) {
   let previousConversation;
   let lastAgentIconKey = '';
   let lastPermIconId = '';
-  let lastActionRunning = null;
   let lastMenuSignature = '';
   const drafts = new WeakMap();
   const draftAttachments = new WeakMap();
@@ -375,20 +401,7 @@ export function createComposer(container, handlers) {
     }
     permLabelEl.textContent = permInfo.label;
 
-    if (lastActionRunning !== conv.running) {
-      lastActionRunning = conv.running;
-      if (conv.running) {
-        actionBtn.className = 'btn-send is-stop';
-        actionBtn.setAttribute('aria-label', 'Hentikan');
-        actionBtn.title = 'Hentikan';
-        actionBtn.replaceChildren(createIcon('square', { size: 14 }));
-      } else {
-        actionBtn.className = 'btn-send';
-        actionBtn.setAttribute('aria-label', 'Kirim');
-        actionBtn.title = 'Kirim';
-        actionBtn.replaceChildren(createIcon('arrow-up', { size: 17, strokeWidth: 2 }));
-      }
-    }
+    syncAction();
 
     if (activeModelMenu && popover.isOpen(modelPill)) {
       const sig = [
@@ -425,5 +438,5 @@ export function createComposer(container, handlers) {
     textarea.focus();
   }
 
-  return { render, setDraftAndFocus, focusInput, handleFiles };
+  return { render, setDraftAndFocus, focusInput, handleFiles, pillSlot: pillsLeft, queueSlot };
 }

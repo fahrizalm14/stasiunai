@@ -316,6 +316,9 @@ test('bridge Codex keeps both replies, sends composer choices and resumes with a
 
       textarea.value = firstPrompt;
       enter(textarea);
+      // Sends go through the persistent queue, so the CLI starts after the row is recorded.
+      await waitFor(() => calls.length, 1);
+      await waitFor(() => root.querySelector('.msg-row-assistant')?.querySelector('.msg-usage')?.hidden, false);
       await waitFor(() => send.attrs.get('aria-label'), 'Kirim');
       expect(calls[0].slice(-6, -1)).toEqual(['-m', 'gpt-6.2-sol', '-c', 'model_reasoning_effort=low', '--']);
       expect(calls[0].at(-1)).toContain('StasiunAI');
@@ -344,6 +347,8 @@ test('bridge Codex keeps both replies, sends composer choices and resumes with a
       textarea.value = secondPrompt;
       enter(textarea);
       expect(text(first)).toBe(`${comment}\n${answer}`);
+      await waitFor(() => calls.length, 2);
+      await waitFor(() => root.querySelector('.messages-inner').children.at(-1).querySelector('.msg-notes')?.hidden, false);
       await waitFor(() => send.attrs.get('aria-label'), 'Kirim');
       expect(calls[1].slice(1, 4)).toEqual(['exec', 'resume', 'codex-history']);
       expect(calls[1].slice(-6, -1)).toEqual(['-m', 'gpt-6.1-terra', '-c', 'model_reasoning_effort=low', '--']);
@@ -590,10 +595,12 @@ test('topbar context meter shows usage levels, resets after compact divider, and
     const btn = host.querySelector('.context-meter-btn');
     expect(btn.hidden).toBe(false);
     expect(btn.dataset.level).toBe('warn');
-    expect(btn.textContent).toBe('65K / 1M · 7%');
+    expect(btn.querySelector('.context-ring')).not.toBeNull();
+    expect(btn.querySelector('.context-meter-label').textContent).toBe('65K · 7%');
 
     btn.dispatchEvent(new Event('click'));
     expect(opened).not.toBeNull();
+    expect(opened.content.querySelector('.context-progress-bar')).not.toBeNull();
     const compactBtn = opened.content.querySelector('.context-compact-btn');
     compactBtn.dispatchEvent(new Event('click'));
     await Promise.resolve();

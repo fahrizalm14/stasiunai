@@ -1,7 +1,8 @@
 /** @typedef {ReturnType<typeof import('./sqlite.js').createSqlite>} Sqlite */
 /** @typedef {{conversationId: string, agent: string, model?: string, effort?: string,
- *   remote?: boolean, prompt: string, files?: string[]}} TurnInput */
-/** @typedef {{text: string, answerOffset?: number, steps: object[], usage: object | null, status: string}} TurnOutput */
+ *   remote?: boolean, prompt: string, files?: string[], queueId?: string | null}} TurnInput */
+/** @typedef {{text: string, answerOffset?: number, steps: object[], usage: object | null, status: string,
+ *   meta?: object | null}} TurnOutput */
 
 const needsTitle = `id = :conversationId AND auto_title = 1 AND NOT EXISTS (
   SELECT 1 FROM messages WHERE conversation_id = :conversationId AND role = 'user'
@@ -11,36 +12,43 @@ const needsTitle = `id = :conversationId AND auto_title = 1 AND NOT EXISTS (
 export function createTurnStore(db) {
   return {
     /** @param {TurnInput} input */
-    async insertTurn({ conversationId, agent, model = null, effort = null, prompt, files = [] }) {
+    async insertTurn({ conversationId, agent, model = null, effort = null, prompt, files = [], queueId = null }) {
       const userMessageId = crypto.randomUUID();
       const assistantMessageId = crypto.randomUUID();
       const createdAt = Date.now();
       const cleanPrompt = prompt.replace(/\s+/g, ' ').trim();
       const title = cleanPrompt ? Array.from(cleanPrompt).slice(0, 240).join('') : 'Percakapan baru';
+      // A queued turn is claimed in the same transaction that records it, so it can start only once.
+      const claimed = `(:queueId IS NULL OR EXISTS (SELECT 1 FROM turn_queue
+        WHERE id = :queueId AND assistant_message_id = :assistantMessageId))`;
       const [row] = await db.transaction(`
+        UPDATE turn_queue SET status = 'running', started_at = :createdAt, assistant_message_id = :assistantMessageId
+        WHERE id = :queueId AND status = 'queued';
         UPDATE conversations_fts SET title = :title
-        WHERE rowid = (SELECT rowid FROM conversations WHERE ${needsTitle});
-        UPDATE conversations SET title = :title, auto_title = 0 WHERE ${needsTitle};
-        UPDATE conversations SET updated_at = MAX(updated_at, :createdAt) WHERE id = :conversationId;
+        WHERE rowid = (SELECT rowid FROM conversations WHERE ${needsTitle}) AND ${claimed};
+        UPDATE conversations SET title = :title, auto_title = 0 WHERE ${needsTitle} AND ${claimed};
+        UPDATE conversations SET updated_at = MAX(updated_at, :createdAt) WHERE id = :conversationId AND ${claimed};
 
         INSERT INTO messages (id, conversation_id, role, text, created_at)
-        VALUES (:userMessageId, :conversationId, 'user', :prompt, :createdAt);
+        SELECT :userMessageId, :conversationId, 'user', :prompt, :createdAt WHERE ${claimed};
         INSERT INTO messages (id, conversation_id, agent_session_id, role, agent, model, effort, status, created_at)
-        VALUES (:assistantMessageId, :conversationId, (
-          SELECT id FROM agent_sessions WHERE conversation_id = :conversationId AND agent = :agent
+        SELECT :assistantMessageId, :conversationId, (
+          SELECT id FROM agent_sessions WHERE conversation_id = :conversationId AND agent = :agent AND ended_at IS NULL
           ORDER BY started_at DESC, rowid DESC LIMIT 1
-        ), 'assistant', :agent, :model, :effort, 'streaming', :createdAt);
+        ), 'assistant', :agent, :model, :effort, 'streaming', :createdAt WHERE ${claimed};
         INSERT INTO messages_fts (rowid, text)
         SELECT rowid, text FROM messages WHERE id IN (:userMessageId, :assistantMessageId);
         INSERT OR IGNORE INTO conversation_files (conversation_id, path)
-        SELECT :conversationId, value FROM json_each(:files);
-        DELETE FROM workspace_cleanup WHERE path IN (SELECT value FROM json_each(:files));
+        SELECT :conversationId, value FROM json_each(:files) WHERE ${claimed};
+        DELETE FROM workspace_cleanup WHERE path IN (SELECT value FROM json_each(:files)) AND ${claimed};
 
         SELECT c.title, c.updated_at AS updatedAt, s.session_id AS sessionId
         FROM messages m JOIN conversations c ON c.id = m.conversation_id
         LEFT JOIN agent_sessions s ON s.id = m.agent_session_id
         WHERE m.id = :assistantMessageId;`,
-      { conversationId, agent, model, effort, prompt, title, userMessageId, assistantMessageId, createdAt, files: JSON.stringify(files) });
+      { conversationId, agent, model, effort, prompt, title, userMessageId, assistantMessageId, createdAt,
+        files: JSON.stringify(files), queueId });
+      if (!row) throw Object.assign(new Error('Pesan antrean sudah dijalankan atau dibatalkan.'), { code: 'EQUEUE' });
       return { ...row, sessionId: row.sessionId ?? undefined, userMessageId, assistantMessageId, createdAt };
     },
 
@@ -50,7 +58,7 @@ export function createTurnStore(db) {
      * @param {string | null} newSessionId
      */
     async saveTurn({ conversationId, assistantMessageId, agent, model = null, effort = null, remote },
-      { text, answerOffset = null, steps, usage, status }, newSessionId) {
+      { text, answerOffset = null, steps, usage, status, meta = null }, newSessionId) {
       const now = Date.now();
       await db.transaction(`
         ${newSessionId === null ? '' : `
@@ -68,11 +76,12 @@ export function createTurnStore(db) {
         UPDATE messages_fts SET text = :text WHERE rowid = (
           SELECT rowid FROM messages WHERE id = :assistantMessageId AND text IS NOT :text
         );
-        UPDATE messages SET text = :text, answer_offset = :answerOffset, steps_json = :steps, usage_json = :usage, status = :status
+        UPDATE messages SET text = :text, answer_offset = :answerOffset, steps_json = :steps, usage_json = :usage, status = :status,
+          meta_json = coalesce(:meta, meta_json)
         WHERE id = :assistantMessageId;
         UPDATE conversations SET updated_at = MAX(updated_at, :now) WHERE id = :conversationId;`,
       { assistantMessageId, conversationId, text, answerOffset, steps: JSON.stringify(steps),
-        usage: usage === null ? null : JSON.stringify(usage), status, now,
+        usage: usage === null ? null : JSON.stringify(usage), status, now, meta: meta === null ? null : JSON.stringify(meta),
         ...(newSessionId === null ? {} : {
           id: crypto.randomUUID(), agent, sessionId: newSessionId, model, effort, remote: remote ?? null,
         }) });

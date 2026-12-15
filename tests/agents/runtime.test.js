@@ -230,3 +230,79 @@ test('the single dash sentinel sends the literal Codex prompt via stdin', async 
   await collect(codex.run(fake, { cwd: '/test', prompt: '-' }));
   expect(calls).toEqual(['-', 'end']);
 });
+
+/**
+ * A scripted Claude process that behaves like CLI 2.1.346 with --input-format stream-json
+ * (recorded with a live probe): user lines on stdin are replayed when Claude reads them, after the
+ * current tool calls; a line that arrives after the result starts one more turn in the same process.
+ */
+function scriptedClaude(fake, script) {
+  const io = { stdout: [], exit: [], written: [], ended: false };
+  fake.proc.spawn = () => ({
+    onOutput(type, fn) { if (type === 'stdout') io.stdout.push(fn); },
+    onExit(fn) { io.exit.push(fn); }, onError() {},
+    async write(data) { io.written.push(JSON.parse(data)); await script.onWrite?.(io, JSON.parse(data)); },
+    async end() { io.ended = true; queueMicrotask(() => io.exit.forEach(fn => fn(0, null))); },
+    async kill() { io.exit.forEach(fn => fn(null, 'SIGINT')); },
+  });
+  io.emit = record => io.stdout.forEach(fn => fn(`${JSON.stringify(record)}\n`));
+  return io;
+}
+
+const replay = text => ({ type: 'user', isReplay: true, message: { role: 'user', content: text } });
+
+test('Claude reads a message added during tool calls in the same turn and closes stdin after the result', async () => {
+  const fake = createFakePlatform({ delay: 0 });
+  let send = null;
+  const io = scriptedClaude(fake, {
+    async onWrite(io, line) {
+      if (io.written.length === 1) {
+        io.emit({ type: 'system', subtype: 'init', session_id: 's-1' });
+        io.emit(replay(line.message.content));
+        io.emit({ type: 'assistant', message: { id: 'a1', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'sleep 3' } }] } });
+        queueMicrotask(() => send('Sebutkan PISANG.', 'q-1'));
+        return;
+      }
+      io.emit({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: '' }] } });
+      io.emit(replay(line.message.content));
+      io.emit({ type: 'assistant', message: { id: 'a2', content: [{ type: 'text', text: 'selesai PISANG' }] } });
+      io.emit({ type: 'result', subtype: 'success', result: 'selesai PISANG', session_id: 's-1' });
+    },
+  });
+  const inputs = [];
+  const events = await collect(claude.run(fake, {
+    cwd: '/test', prompt: 'jalankan sleep', onInput: fn => { inputs.push(Boolean(fn)); if (fn) send = fn; },
+  }));
+  expect(io.written.map(line => line.message.content)).toEqual(['jalankan sleep', 'Sebutkan PISANG.']);
+  const added = events.filter(event => event.type === 'step' && event.kind === 'input');
+  expect(added).toEqual([{ type: 'step', kind: 'input', title: 'Pesan tambahan', detail: 'Sebutkan PISANG.', state: 'done', info: { inputId: 'q-1' } }]);
+  expect(events.filter(event => event.type === 'done')).toEqual([{ type: 'done', status: 'success' }]);
+  expect(io.ended).toBe(true);
+  expect(inputs).toEqual([true, false]);
+  // Input is closed once the turn is over.
+  expect(send('telat', 'q-2')).toBe(false);
+});
+
+test('a message sent just before the result gets its own pass and the turn ends once, with a text break', async () => {
+  const fake = createFakePlatform({ delay: 0 });
+  let send = null;
+  scriptedClaude(fake, {
+    async onWrite(io, line) {
+      if (io.written.length === 1) {
+        io.emit({ type: 'system', subtype: 'init', session_id: 's-2' });
+        io.emit(replay(line.message.content));
+        io.emit({ type: 'assistant', message: { id: 'a1', content: [{ type: 'text', text: 'Tokyo.' }] } });
+        send('Tambah PISANG.', 'q-1');
+        return;
+      }
+      io.emit({ type: 'result', subtype: 'success', result: 'Tokyo.', session_id: 's-2' });
+      io.emit({ type: 'system', subtype: 'init', session_id: 's-2' });
+      io.emit(replay(line.message.content));
+      io.emit({ type: 'assistant', message: { id: 'a2', content: [{ type: 'text', text: 'PISANG' }] } });
+      io.emit({ type: 'result', subtype: 'success', result: 'PISANG', session_id: 's-2' });
+    },
+  });
+  const events = await collect(claude.run(fake, { cwd: '/test', prompt: 'ibu kota Jepang?', onInput: fn => { if (fn) send = fn; } }));
+  expect(text(events)).toBe('Tokyo.\n\nPISANG');
+  expect(events.filter(event => event.type === 'done')).toEqual([{ type: 'done', status: 'success' }]);
+});

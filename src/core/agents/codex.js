@@ -1,6 +1,6 @@
 import { normalizeTodos, planStep } from '../plans.js';
 import {
-  absoluteCommand, failureEvents, limitEvent, parseRecord, permissionPreset, runAgent, sessionEvent,
+  absoluteCommand, deniedEvent, failureEvents, limitEvent, parseRecord, permissionPreset, runAgent, sessionEvent,
   snapshotDelta, step, stepState, terminalStatus, unknownStep, usageEvent,
 } from './common.js';
 import { codexStepInfo } from '../step-info.js';
@@ -64,8 +64,18 @@ function itemEvents(record, state) {
       return [step('command', item.command ?? 'Perintah', item.aggregated_output ?? item.output,
         item.exit_code != null && item.exit_code !== 0 ? 'error' : status, codexStepInfo(item))];
     case 'file_change':
-    case 'patch_apply':
-      return [step('file', 'Perubahan file', item.changes ?? item.path, status, codexStepInfo(item))];
+    case 'patch_apply': {
+      const info = codexStepInfo(item);
+      const events = [step('file', 'Perubahan file', item.changes ?? item.path, status, info)];
+      // With approval_policy="never" a failed patch is a refusal only when the sandbox is read-only
+      // or Codex says so; other failures (a patch that does not apply) stay ordinary errors.
+      const refused = state.readOnly || /sandbox|read-only|permission|not permitted|denied/i
+        .test(JSON.stringify(item.error ?? item.output ?? item.message ?? ''));
+      if (record.type === 'item.completed' && status === 'error' && refused) {
+        events.push(deniedEvent({ tool: item.type, path: info?.path ?? item.path, write: true, key: item.id }));
+      }
+      return events;
+    }
     case 'todo_list':
     case 'plan': {
       const todos = normalizeTodos(item.items, { inferCurrent: item.type === 'todo_list' });

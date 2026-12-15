@@ -151,11 +151,11 @@ export function parseDiffLines(diffText) {
   return out;
 }
 
-function runGit(platform, cwd, args) {
+export function runGit(platform, cwd, args) {
   return platform.proc.run(GIT_BIN, [...GIT_OPTIONS, ...args], { cwd });
 }
 
-function gitError(result, command) {
+export function gitError(result, command) {
   return new Error((result.stderr || '').trim() || `git ${command} gagal (kode ${result.code}).`);
 }
 

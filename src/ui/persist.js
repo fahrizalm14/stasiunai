@@ -2,7 +2,7 @@ import { openStore } from '../core/store/repo.js';
 import { createConversationService } from '../core/conversations.js';
 import { createProjectService, DEFAULTS_SETTING } from '../core/projects.js';
 import { createWorkspaceFiles } from '../core/workspace-files.js';
-import { getVisibleConversations, mapStoredConversation, mapStoredMessage } from './stored-chat.js';
+import { applyWorktree, getVisibleConversations, mapStoredConversation, mapStoredMessage } from './stored-chat.js';
 
 /** @typedef {import('./state.js').Conversation} Conversation */
 /** @typedef {import('./state.js').GlobalDefaults} GlobalDefaults */
@@ -49,6 +49,8 @@ function conversationDefaults(defaults = {}) {
  *   createProjects?: typeof createProjectService,
  *   onAlignModel?: (conv: Conversation) => void,
  *   ensureModelsLoaded?: (agent: AgentId) => Promise<void>,
+ *   onConversationLoaded?: (conv: Conversation) => Promise<void> | void,
+ *   onStorageReady?: (repo: any) => Promise<void> | void,
  * }} deps
  */
 export function createPersistence({
@@ -58,6 +60,8 @@ export function createPersistence({
   createProjects = createProjectService,
   onAlignModel = () => {},
   ensureModelsLoaded = async () => {},
+  onConversationLoaded = async () => {},
+  onStorageReady = async () => {},
 }) {
   const { state } = store;
   let repo = null;
@@ -116,6 +120,7 @@ export function createPersistence({
       await refreshConversations({ initializing: true });
       state.storageReady = true;
       void retryCleanup();
+      void Promise.resolve().then(() => onStorageReady(db)).catch(() => {});
     } catch {
       repo = chats = projects = workspace = null;
       state.projects = [];
@@ -190,6 +195,7 @@ export function createPersistence({
       Object.assign(conv, conversationDefaults(defaults), {
         messages, sessions: { ...opened.sessions }, lastMessageAgent: last?.agent ?? null, loaded: true,
       });
+      applyWorktree(conv, opened.conversation);
       if (last) {
         if (last.agent !== defaults.agent) conv.activeModel = '';
         conv.activeAgent = last.agent;
@@ -199,7 +205,17 @@ export function createPersistence({
       }
     } catch {
       conv.loadError = 'Gagal membuka riwayat. Pilih percakapan ini lagi untuk mencoba ulang.';
+      return;
     }
+    try { await onConversationLoaded(conv); } catch { /* Queue decorations are optional. */ }
+  }
+
+  /** Load history without selecting the chat, e.g. to run its queued messages in the background. */
+  async function ensureLoaded(conv) {
+    if (!chats || conv.loaded) return;
+    if (!reads.has(conv)) reads.set(conv, loadConversation(conv).finally(() => reads.delete(conv)));
+    await reads.get(conv);
+    onAlignModel(conv);
   }
 
   /** @param {string} id */
@@ -421,7 +437,7 @@ export function createPersistence({
   }
 
   return {
-    init, refreshConversations, searchConversations, openConversation, createNewChat,
+    init, refreshConversations, searchConversations, openConversation, createNewChat, ensureLoaded,
     applyProjectToActive, renameConversation, moveConversation, togglePinConversation, archiveConversation, deleteConversation,
     createProject, updateProject, archiveProject, saveGlobalDefaults,
     getChatsService: () => state.storageReady ? chats : null,

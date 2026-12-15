@@ -28,7 +28,7 @@
  *
  * @typedef {Object} AgentStep
  * @property {string} id
- * @property {'tool'|'command'|'file'|'plan'|'thinking'} kind
+ * @property {'tool'|'command'|'file'|'plan'|'thinking'|'input'} kind
  * @property {string} title
  * @property {string} detail
  * @property {string} state
@@ -50,7 +50,11 @@
  * @property {{ agent?: string, resetsAt?: string|null, utilization?: number|null, status?: string|null } | null} [limit]
  * @property {{ code?: string, message: string } | null} [error]
  * @property {string[]} [notes]
- * @property {'streaming'|'done'|'stopped'|'error'} [status]
+ * @property {'streaming'|'done'|'stopped'|'error'|'interrupted'} [status]
+ * @property {Array<{tool: string, path?: string, write: boolean}>} [denials] Permission refusals reported by the CLI.
+ * @property {import('../core/permission-block.js').PermissionBlock} [blocked]
+ * @property {import('./turn-outcome.js').MessageQuestion} [question]
+ * @property {string} [interruptedTaskId] Queue row of a turn cut off by a reload.
  * @property {'preparing'|'waiting'|'working'} [activity] Transient UI phase while a turn is streaming.
  * @property {number} [startedAt]
  * @property {number} [durationMs]
@@ -86,6 +90,11 @@
  * @property {Partial<Record<AgentId, string>>} sessions
  * @property {ChatMessage[]} messages
  * @property {boolean} running
+ * @property {{path: string, base: string, repo: string} | null} [worktree] Per-chat Git worktree.
+ * @property {boolean} [worktreeMissing] The worktree folder is gone; the queue waits for recovery.
+ * @property {'project'|'worktree'} [workdirMode] Choice for a draft chat in a Git project.
+ * @property {{root: string, head: string, label: string} | null} [gitBase] Base commit offered for a new worktree.
+ * @property {string} [gitBaseFor] Working folder that gitBase was looked up for.
  */
 
 let idCounter = 1;

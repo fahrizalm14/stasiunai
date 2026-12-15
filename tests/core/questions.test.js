@@ -1,0 +1,46 @@
+import { expect, test } from 'bun:test';
+import { answerPrompt, parseQuestionBody, questionRanges, readQuestion } from '../../src/core/questions.js';
+import { classifyPermissionBlock, reachedByOtherStep } from '../../src/core/permission-block.js';
+
+const F = '`'.repeat(3);
+
+test('reads a valid end-of-turn question and keeps invalid blocks as text', () => {
+  const text = `Saya perlu tahu satu hal.\n${F}stasiunai-question\nPertanyaan: Pakai warna apa?\n- Merah\n- Biru\n${F}\n`;
+  const question = readQuestion(text);
+  expect(question).toMatchObject({ prompt: 'Pakai warna apa?', options: ['Merah', 'Biru'] });
+  expect(text.slice(...question.range).startsWith(F)).toBe(true);
+  expect(questionRanges(text)).toEqual([question.range]);
+
+  // A trailing plan block is allowed; other prose after the block means the agent kept going.
+  expect(readQuestion(`${text}${F}stasiunai-plan\n- [x] Selesai\n${F}`)).not.toBeNull();
+  expect(readQuestion(`${text}Lanjut bekerja.`)).toBeNull();
+  // Options before the question, duplicates, or no question are invalid and stay visible as code.
+  expect(parseQuestionBody('- A\nPertanyaan?')).toBeNull();
+  expect(parseQuestionBody('Pilih?\n- A\n- A')).toBeNull();
+  expect(parseQuestionBody('- A')).toBeNull();
+  expect(readQuestion(`${F}stasiunai-question\n- A\n${F}`)).toBeNull();
+  expect(parseQuestionBody('Isian bebas saja?')).toEqual({ prompt: 'Isian bebas saja?', options: [] });
+  expect(answerPrompt('Warna?', 'Biru')).toContain('Biru');
+});
+
+test('classifies refusals by effective permission instead of log text', () => {
+  const denial = [{ tool: 'Write', path: '/p/a.md', write: true }];
+  expect(classifyPermissionBlock({ agent: 'codex', permission: 'read-only', denials: denial, status: 'done', cwd: '/p', platformKind: 'desktop', accessState: 'granted' }))
+    .toMatchObject({ state: 'blocked', source: 'preset', actions: ['change-permission'], suggestedPermission: 'edit', folder: '/p' });
+  expect(classifyPermissionBlock({ agent: 'codex', permission: 'read-only', denials: denial, status: 'done', platformKind: 'desktop', accessState: 'denied' }))
+    .toMatchObject({ source: 'desktop', actions: ['manage-desktop'] });
+  expect(classifyPermissionBlock({ agent: 'claude', permission: 'edit', denials: denial, status: 'done', platformKind: 'desktop' }))
+    .toMatchObject({ source: 'host', actions: [] });
+  expect(classifyPermissionBlock({ agent: 'claude', permission: 'edit', denials: denial, status: 'done', platformKind: 'bridge' }).actions).toEqual([]);
+  expect(classifyPermissionBlock({ agent: 'claude', permission: 'edit', denials: [], status: 'done' })).toBeNull();
+  expect(classifyPermissionBlock({ agent: 'claude', permission: 'edit', denials: denial, status: 'stopped' })).toBeNull();
+
+  const wroteAnyway = [{ kind: 'file', state: 'done', info: { op: 'create', path: '/p/a.md' } }];
+  expect(reachedByOtherStep(denial, wroteAnyway)).toBe(true);
+  expect(classifyPermissionBlock({ agent: 'agy', permission: 'edit', denials: denial, steps: wroteAnyway, status: 'done' }).state).toBe('noted');
+  expect(reachedByOtherStep([{ tool: 'Bash', write: false }], wroteAnyway)).toBe(false);
+
+  const bashDenial = [{ tool: 'Bash', write: false }];
+  expect(classifyPermissionBlock({ agent: 'agy', permission: 'edit', denials: bashDenial, status: 'done', cwd: '/p', platformKind: 'bridge' }))
+    .toMatchObject({ state: 'blocked', source: 'preset', actions: ['change-permission'], suggestedPermission: 'full', folder: '/p' });
+});

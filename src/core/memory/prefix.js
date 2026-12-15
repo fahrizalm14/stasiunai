@@ -7,12 +7,13 @@ import { buildIndex, GLOBAL_HEADER } from './index.js';
 import { estimateTokens, FULL_CONTENT_TOKEN_THRESHOLD } from './limits.js';
 
 // Stable on purpose: identical bytes on every session keep provider prompt caches valid.
-export const APP_INSTRUCTION_VERSION = 1;
+export const APP_INSTRUCTION_VERSION = 2;
 export const APP_NOTE = 'StasiunAI: simpan file hasil proyek (gambar, HTML, Markdown, SVG, PDF) di folder proyek; salin gambar generate ke sana, '
   + 'dan tulis path absolut tiap hasil pada baris sendiri: `Artefak: /path/file.ext`. '
   + 'Jika folder keluaran percakapan diberikan, simpan hasil chat tanpa proyek di sana. '
   + 'Untuk tugas kompleks (>= 3 langkah), buat dan perbarui rencana lewat alat todo bawaan; '
-  + 'jika tidak dipakai, kirim blok ```stasiunai-plan berisi `- [ ]`, `- [~]`, `- [x]`. Tugas singkat tidak perlu rencana.';
+  + 'jika tidak dipakai, kirim blok ```stasiunai-plan berisi `- [ ]`, `- [~]`, `- [x]`. Tugas singkat tidak perlu rencana. '
+  + 'Jika butuh keputusan pengguna, akhiri giliran dengan blok ```stasiunai-question berisi pertanyaan di baris pertama dan opsi opsional `- ` tanpa teks lain sesudahnya.';
 export const GLOBAL_TITLE = 'Memori global:';
 export const PROJECT_TITLE = 'Memori proyek:';
 export const SESSION_TITLE = 'Catatan memori sesi ini:';

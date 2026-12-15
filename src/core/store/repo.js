@@ -5,25 +5,30 @@ import { createHandoffStore } from './handoffs.js';
 import { createSessionMemoryStore } from './session-memories.js';
 import { createTurnStore } from './turns.js';
 import { createWorkspaceStore } from './workspace.js';
+import { createQueueStore } from './queue.js';
+import { createQuestionStore } from './questions.js';
+import { createQuotaSnapshotStore } from './quota-snapshots.js';
 
 /** @typedef {import('../../platform/contract.js').Platform} Platform */
 /** @typedef {import('./sqlite.js').SqlParameters} SqlParameters */
 /** @typedef {{name: string, path: string, remote?: boolean, archived?: boolean, defaultAgent?: string | null, defaultModel?: string | null, defaultEffort?: string | null, permission?: string | null}} ProjectFields */
-/** @typedef {{projectId?: string | null, title?: string, pinned?: boolean, archived?: boolean}} ConversationFields */
+/** @typedef {{projectId?: string | null, title?: string, pinned?: boolean, archived?: boolean,
+ *   worktreePath?: string | null, worktreeBase?: string | null, worktreeRepo?: string | null}} ConversationFields */
 /** @typedef {import('./search.js').ConversationFilter} ConversationFilter */
 /** @typedef {{conversationId: string, agent: string, sessionId: string, model?: string | null, effort?: string | null, remote?: boolean, startedAt?: number, endedAt?: number | null, id?: string}} SessionInput */
-/** @typedef {{agentSessionId?: string | null, agent?: string | null, model?: string | null, effort?: string | null, text?: string, steps?: unknown[] | null, usage?: object | null, status?: string}} MessageFields */
+/** @typedef {{agentSessionId?: string | null, agent?: string | null, model?: string | null, effort?: string | null, text?: string, steps?: unknown[] | null, usage?: object | null, status?: string, meta?: object | null}} MessageFields */
 
 const projectColumns = `id, name, path, remote, archived, default_agent AS defaultAgent,
   default_model AS defaultModel, default_effort AS defaultEffort, permission,
   created_at AS createdAt, updated_at AS updatedAt`;
 const conversationColumns = `id, project_id AS projectId, title, pinned, archived,
-  created_at AS createdAt, updated_at AS updatedAt`;
+  created_at AS createdAt, updated_at AS updatedAt, worktree_path AS worktreePath,
+  worktree_base AS worktreeBase, worktree_repo AS worktreeRepo`;
 const sessionColumns = `id, conversation_id AS conversationId, agent, session_id AS sessionId,
   model, effort, remote, started_at AS startedAt, ended_at AS endedAt`;
 const messageColumns = `id, conversation_id AS conversationId, agent_session_id AS agentSessionId,
   role, agent, model, effort, json_quote(text) AS textJson, steps_json AS stepsJson,
-  usage_json AS usageJson, status, created_at AS createdAt, answer_offset AS answerOffset`;
+  usage_json AS usageJson, status, created_at AS createdAt, answer_offset AS answerOffset, meta_json AS metaJson`;
 
 const projectFields = {
   name: 'name', path: 'path', remote: 'remote', archived: 'archived', defaultAgent: 'default_agent',
@@ -31,11 +36,12 @@ const projectFields = {
 };
 const conversationFields = {
   projectId: 'project_id', title: 'title', pinned: 'pinned', archived: 'archived',
+  worktreePath: 'worktree_path', worktreeBase: 'worktree_base', worktreeRepo: 'worktree_repo',
 };
 const sessionFields = { model: 'model', effort: 'effort', remote: 'remote', endedAt: 'ended_at' };
 const messageFields = {
   agentSessionId: 'agent_session_id', agent: 'agent', model: 'model', effort: 'effort',
-  text: 'text', stepsJson: 'steps_json', usageJson: 'usage_json', status: 'status',
+  text: 'text', stepsJson: 'steps_json', usageJson: 'usage_json', status: 'status', metaJson: 'meta_json',
 };
 
 /** @param {Record<string, string>} fields @param {Partial<SqlParameters>} patch */
@@ -65,7 +71,9 @@ function asConversation(row) {
 
 function asMessage(row) {
   if (!row) return null;
-  const { textJson, stepsJson, usageJson, answerOffset, ...message } = row;
+  const { textJson, stepsJson, usageJson, answerOffset, metaJson, ...message } = row;
+  let meta = null;
+  try { meta = metaJson ? JSON.parse(metaJson) : null; } catch { /* Ignore unreadable metadata. */ }
   // json_quote preserves embedded NULs that the shell's -json text formatter truncates.
   return {
     ...message,
@@ -73,6 +81,7 @@ function asMessage(row) {
     text: JSON.parse(textJson),
     steps: (stepsJson === null ? null : JSON.parse(stepsJson)) ?? [],
     usage: usageJson === null ? null : JSON.parse(usageJson),
+    ...(meta && typeof meta === 'object' ? { meta } : {}),
   };
 }
 
@@ -94,6 +103,9 @@ export async function openStore(platform, { dir = '~/.stasiunai', migrations } =
     ...createHandoffStore(db),
     ...createSessionMemoryStore(db),
     ...createWorkspaceStore(db),
+    ...createQueueStore(db),
+    ...createQuestionStore(db),
+    ...createQuotaSnapshotStore(db),
     /** @param {ProjectFields & {id?: string, createdAt?: number, updatedAt?: number}} input */
     async createProject({
       name, path, remote = false, archived = false, defaultAgent = null, defaultModel = null,
@@ -244,7 +256,21 @@ export async function openStore(platform, { dir = '~/.stasiunai', migrations } =
       const [row] = await db.query(`
         SELECT ${sessionColumns} FROM agent_sessions WHERE conversation_id = :conversationId AND agent = :agent
         ORDER BY started_at DESC, rowid DESC LIMIT 1;`, { conversationId, agent });
-      return withRemote(row);
+      // An ended session (e.g. bound to a folder the chat left) cannot be resumed.
+      return row?.endedAt == null ? withRemote(row) : null;
+    },
+
+    /**
+     * End the latest sessions of these agents, so the next turn starts a new session with a summary.
+     * @param {string} conversationId @param {string[]} agents
+     */
+    async endAgentSessions(conversationId, agents) {
+      const rows = await db.write(`
+        UPDATE agent_sessions SET ended_at = :now
+        WHERE conversation_id = :conversationId AND ended_at IS NULL
+          AND agent IN (SELECT value FROM json_each(:agents)) RETURNING agent;`,
+      { conversationId, agents: JSON.stringify(agents), now: Date.now() });
+      return rows.length;
     },
 
     /** @param {string} conversationId */
@@ -255,7 +281,7 @@ export async function openStore(platform, { dir = '~/.stasiunai', migrations } =
           SELECT rowid FROM agent_sessions
           WHERE conversation_id = :conversationId AND agent = session.agent
           ORDER BY started_at DESC, rowid DESC LIMIT 1
-        );`, { conversationId });
+        ) AND ended_at IS NULL;`, { conversationId });
       return rows.map(withRemote);
     },
 
@@ -294,10 +320,11 @@ export async function openStore(platform, { dir = '~/.stasiunai', migrations } =
     },
 
     /** @param {string} id @param {MessageFields} patch */
-    async updateMessage(id, { steps, usage, ...patch }) {
+    async updateMessage(id, { steps, usage, meta, ...patch }) {
       const { assignments, params } = updateFields(messageFields, {
         ...patch, stepsJson: steps === null ? null : JSON.stringify(steps),
         usageJson: usage === null ? null : JSON.stringify(usage),
+        metaJson: meta === undefined ? undefined : meta === null ? null : JSON.stringify(meta),
       });
       if (!assignments.length) return repo.getMessage(id);
       const [row] = await db.transaction(`
@@ -316,6 +343,17 @@ export async function openStore(platform, { dir = '~/.stasiunai', migrations } =
         DELETE FROM messages_fts WHERE rowid = (SELECT rowid FROM messages WHERE id = :id);
         DELETE FROM messages WHERE id = :id RETURNING id;`, { id });
       return rows.length > 0;
+    },
+
+    /**
+     * Artifacts registered inside a folder (e.g. a worktree) that have no copy in StasiunAI storage.
+     * @param {string} conversationId @param {string} folder
+     */
+    async countUncopiedArtifacts(conversationId, folder) {
+      const [row] = await db.query(`SELECT count(*) AS count FROM artifacts
+        WHERE conversation_id = :conversationId AND snapshot_path IS NULL
+          AND substr(path, 1, length(:prefix)) = :prefix;`, { conversationId, prefix: `${folder.replace(/\/+$/, '')}/` });
+      return Number(row?.count ?? 0);
     },
 
     /** @param {string} key @param {unknown} [fallback] */

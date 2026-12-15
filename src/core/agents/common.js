@@ -5,7 +5,7 @@
  * @typedef (
  *   {type: 'session', sessionId: string} |
  *   {type: 'text', delta: string, answerOffset?: number} |
- *   {type: 'step', kind: 'tool'|'command'|'file'|'plan'|'thinking', title: string,
+ *   {type: 'step', kind: 'tool'|'command'|'file'|'plan'|'thinking'|'input', title: string,
  *     detail: string, state: 'running'|'done'|'error', key?: string, output?: boolean,
  *     info?: import('../step-info.js').StepInfo} |
  *   {type: 'usage', inputTokens: number, outputTokens: number, cacheWriteTokens?: number,
@@ -13,6 +13,7 @@
  *   {type: 'limit', agent: 'claude'|'codex'|'agy', resetsAt: string|null, utilization: number|null,
  *     status: string|null} |
  *   {type: 'info', message: string} |
+ *   {type: 'denied', tool: string, path?: string, write: boolean, key?: string} |
  *   {type: 'error', code: string, message: string} |
  *   {type: 'done', status: 'success'|'error'|'stopped'}
  * ) AgentEvent
@@ -35,6 +36,13 @@
  * @property {string} [command] Absolute path to Claude, Antigravity, or Bun.
  * @property {string} [codexPath] Absolute path to the Codex JavaScript launcher.
  * @property {string} [bunPath] Alternate absolute Bun path for Codex.
+ * @property {(send: ((text: string, id: string) => boolean) | null) => void} [onInput] Streaming-input agents
+ *   hand over a function that adds a user message to the running turn; null once input has closed.
+ */
+
+/**
+ * Streaming stdin for agents that read user messages while a turn runs.
+ * @typedef {{ initial: string, encode: (text: string) => string }} StreamInput
  */
 
 export function lineBuffer() {
@@ -187,6 +195,20 @@ export function limitEvent(agent, info = {}) {
   };
 }
 
+const WRITE_TOOLS = /^(write|edit|multiedit|notebookedit|apply_patch|patch|file_change|create|delete|write_to_file|replace_file_content|multi_replace_file_content)$/i;
+
+/**
+ * A tool call that the CLI itself reports as refused by its permission policy.
+ * @param {{tool?: unknown, path?: unknown, write?: boolean, key?: unknown}} denial
+ */
+export function deniedEvent({ tool, path, write, key }) {
+  const name = typeof tool === 'string' && tool.trim() ? tool.trim() : 'Alat';
+  const event = { type: 'denied', tool: name, write: write ?? WRITE_TOOLS.test(name) };
+  if (typeof path === 'string' && path) event.path = path;
+  if (typeof key === 'string' && key) event.key = key;
+  return event;
+}
+
 export function quotaError(code, message) {
   return /\b429\b|rate[ _-]*limit|usage[ _-]*limit|quota|resource[ _-]*exhausted|too many requests/i
     .test(`${code} ${message}`);
@@ -240,7 +262,7 @@ export function stopProcess(handle, signal, graceMs = STOP_GRACE_MS, onTimeout) 
   return { stop, finish };
 }
 
-function processEvents(handle, agent, parseLine, signal, release, state) {
+function processEvents(handle, agent, parseLine, signal, release, state, onDone = null) {
   const lines = lineBuffer();
   const pending = [];
   const stopper = stopProcess(handle, signal, STOP_GRACE_MS, () => finish(null, null, null, true));
@@ -254,8 +276,10 @@ function processEvents(handle, agent, parseLine, signal, release, state) {
 
   function queue(events) {
     for (const event of events) {
-      if (event.type === 'done') status = event.status;
-      else {
+      if (event.type === 'done') {
+        status = event.status;
+        onDone?.();
+      } else {
         if (event.type === 'info') {
           if (notes.has(event.message)) continue;
           notes.add(event.message);
@@ -282,6 +306,7 @@ function processEvents(handle, agent, parseLine, signal, release, state) {
   function finish(code, exitSignal, error, stopTimedOut = false) {
     if (closed) return;
     closed = true;
+    onDone?.();
     stopper.finish();
     release();
     for (const line of lines.flush()) parse(line);
@@ -365,10 +390,15 @@ export async function* runAgent(platform, opts, agent, buildCommand, parseLine, 
     return;
   }
   const state = {};
+  if (opts.permission && permissionPreset(opts.permission) === 'read') state.readOnly = true;
   if (agent === 'claude' && opts.sessionId) {
     state.resumedSessionId = opts.sessionId;
     state.planTasks = new Map((opts.planTasks ?? []).filter(task => task.taskId)
       .map(task => [task.taskId, { ...task }]));
+  }
+  if (stdin !== null && typeof stdin === 'object') {
+    yield* streamingTurn(handle, agent, parseLine, opts, release, state, stdin);
+    return;
   }
   const events = processEvents(handle, agent, parseLine, opts.signal, release, state);
   void (async () => {
@@ -379,4 +409,32 @@ export async function* runAgent(platform, opts, agent, buildCommand, parseLine, 
     }
   })().catch(() => {});
   yield* events;
+}
+
+/**
+ * Keep stdin open while the turn runs so the user can add messages; the agent reads them after its
+ * current tool calls. stdin closes on the final result (the parser holds it back while sent messages
+ * are unread), so the process exits like a one-shot turn.
+ * @param {StreamInput} input
+ */
+function streamingTurn(handle, agent, parseLine, opts, release, state, input) {
+  let open = true;
+  state.pendingInput = [];
+  const close = () => {
+    if (!open) return;
+    open = false;
+    opts.onInput?.(null);
+    void Promise.resolve().then(() => handle.end()).catch(() => {});
+  };
+  const events = processEvents(handle, agent, parseLine, opts.signal, release, state, close);
+  const write = text => Promise.resolve().then(() => handle.write(text));
+  void write(input.initial).catch(close);
+  opts.onInput?.((text, id) => {
+    if (!open || opts.signal?.aborted || typeof text !== 'string' || !text.trim()) return false;
+    state.pendingInput.push({ id, text });
+    void write(input.encode(text)).catch(close);
+    return true;
+  });
+  opts.signal?.addEventListener('abort', close, { once: true });
+  return events;
 }

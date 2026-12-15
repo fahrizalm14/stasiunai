@@ -153,7 +153,8 @@ test('model menu renders 5h thin quota bar, selects matching Antigravity group, 
   });
 
   const quotaTexts = root.querySelectorAll('.model-quota-text').map((el) => el.textContent);
-  expect(quotaTexts[0]).toContain('sisa 85%');
+  // The compact summary shows the lowest window (weekly 15%) instead of always the 5-hour one.
+  expect(quotaTexts[0]).toContain('sisa 15%');
   expect(quotaTexts[1]).toBe('Kuota belum diketahui');
   // Active Antigravity model is Claude Sonnet 4.5 -> uses Claude & GPT group (12% remaining)
   expect(quotaTexts[2]).toBe('sisa 12%');

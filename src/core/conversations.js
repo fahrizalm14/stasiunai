@@ -9,7 +9,7 @@ import { pickUsage } from './agents/common.js';
 /** @typedef {TurnInput & Awaited<ReturnType<Store['insertTurn']>>} Turn */
 /** @typedef {{text: string, answerOffset?: number, steps: import('./agent-steps.js').RecordedStep[],
  *   usage: {inputTokens: number, outputTokens: number} | null,
- *   status: 'streaming' | 'done' | 'error' | 'stopped'}} Output */
+ *   status: 'streaming' | 'done' | 'error' | 'stopped', meta?: object | null}} Output */
 /** @typedef {{output: Output, sessionId: string | null, dirty: boolean, failed: boolean,
  *   timer: ReturnType<typeof setTimeout> | null, write: Promise<void> | null,
  *   finalWrite: Promise<void> | null}} PendingTurn */
@@ -74,6 +74,10 @@ export function createConversationService(platform, store) {
 
     if (output.status !== 'streaming') return;
     switch (event.type) {
+      case 'meta':
+        // Turn outcome (permission block, question) saved with the final write.
+        output.meta = event.meta && typeof event.meta === 'object' ? event.meta : null;
+        break;
       case 'session':
         if (!event.sessionId) return;
         state.sessionId = event.sessionId;

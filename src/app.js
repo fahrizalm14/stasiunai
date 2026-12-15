@@ -8,6 +8,7 @@ import { loadAgentModels } from './ui/agents.js';
 import { buildPromptWithAttachments } from './ui/attachments.js';
 import { createPersistence } from './ui/persist.js';
 import { createChatTurns } from './ui/turns.js';
+import { createTaskFeatures } from './ui/task-wiring.js';
 import { createMemoryServices } from './ui/memory-services.js';
 import { createMemoryTab } from './ui/panel-memory.js';
 import { createToaster } from './ui/toast.js';
@@ -23,7 +24,7 @@ import { createSidebar } from './ui/sidebar.js';
 import { createSidebarResize } from './ui/sidebar-resize.js';
 import { createMessagesView } from './ui/messages.js';
 import { createComposer } from './ui/composer.js';
-import { openQuotaPopover } from './ui/quota-popover.js';
+import { describeModelQuota, openQuotaPopover } from './ui/quota-popover.js';
 import { createContextMeter } from './ui/context-meter.js';
 import { createRightPanel } from './ui/right-panel.js';
 import { displayPath } from './ui/step-summary.js';
@@ -48,6 +49,8 @@ const persistence = createPersistence({
   store,
   onAlignModel: alignModel,
   ensureModelsLoaded,
+  onStorageReady: repo => tasks.onStorageReady(repo),
+  onConversationLoaded: conv => tasks.onConversationLoaded(conv),
 });
 const memory = createMemoryServices({
   getPlatform: () => (canSend(store.state) ? activePlatform : null),
@@ -63,12 +66,21 @@ const turns = createChatTurns({
   alignModel,
   onRunningChange: syncDockBadge,
   onLimit: (event) => quota.recordLimit(event),
-  onTurnSettled: (conv, agent) => {
+  getPermissionEnv: () => ({ platformKind: activePlatform?.kind, accessState: store.state.accessState }),
+  onTurnSettled: (conv, agent, message, info) => {
     if (store.state.storageReady) void persistence.refreshConversations();
     if (agent === 'codex' || agent === 'agy') void quota.refresh(agent);
-    rightPanel?.onTurnDone(conv);
+    if (message) rightPanel?.onTurnDone(conv);
+    tasks.queue.onSettled(conv, message, info);
   },
+  onInputRead: (conv, id) => tasks.queue.onInputRead(conv, id),
 });
+const tasks = createTaskFeatures({
+  store, getTurns: () => turns, persistence, quota,
+  getPlatform: () => (canSend(store.state) ? activePlatform : null),
+  onWorkdirChange: conv => { if (conv === store.getActiveConversation()) rightPanel?.setConversation(conv); },
+});
+quota.onChange(() => void tasks.queue.pump());
 
 /** Resolve the home folder once file access exists (desktop must not touch fs before permission is granted). */
 function loadHomeDir() {
@@ -192,6 +204,8 @@ function mountChatShell() {
   topbarRight.className = 'chat-topbar-right';
   const topbarSession = document.createElement('div');
   topbarSession.className = 'chat-topbar-session';
+  const topbarContext = document.createElement('div');
+  topbarContext.className = 'chat-topbar-context';
   rightPanel = createRightPanel({
     shell,
     getPlatform: () => (canSend(store.state) ? activePlatform : null),
@@ -200,7 +214,7 @@ function mountChatShell() {
       ...deps, memory, getHome: () => homeDir || '~', toast: (message, options) => toaster.show(message, options),
     }),
   });
-  topbarRight.append(topbarSession, rightPanel.toggleBtn);
+  topbarRight.append(topbarSession, topbarContext, rightPanel.toggleBtn);
   topbar.append(topbarLeft, topbarRight);
 
   const sidebarResize = createSidebarResize({ shell, toggleBtn: sidebarToggleBtn, topbarToggleBtn: topbarSidebarBtn });
@@ -230,7 +244,7 @@ function mountChatShell() {
     activeQuotaPopover = openQuotaPopover(popoverMenu, {
       anchor,
       getSnapshot: quota.getSnapshot,
-      onRefresh: () => void quota.refreshAll(),
+      onRefresh: () => void quota.refreshAll({ force: true }),
     });
   }
   quota.onChange(() => {
@@ -279,7 +293,7 @@ function mountChatShell() {
   });
 
   const toaster = createToaster(shell);
-  const contextMeter = createContextMeter(topbarSession, {
+  const contextMeter = createContextMeter(topbarContext, {
     popover: popoverMenu,
     async onCompact(conv) {
       if (!conv || conv.running || !conv.persisted) return;
@@ -300,6 +314,7 @@ function mountChatShell() {
       }
     },
   });
+  tasks.setToast((message, options) => toaster.show(message, options));
 
   // Optional (off by default): extract pending session memories when the user leaves a conversation.
   // Results wait for approval in the Memori tab and are never sent before that.
@@ -344,6 +359,8 @@ function mountChatShell() {
   }
   const sidebar = createSidebar(sidebarEl, {
     toggleButton: sidebarToggleBtn,
+    getTaskStatus: tasks.taskStatus,
+    onStopConversation: tasks.stopConversation,
     onNewChat: () => { closeDrawerIfNarrow(); void newChat(null); },
     onNewChatInProject: (projectId) => { closeDrawerIfNarrow(); void newChat(projectId); },
     onOpenSearch: () => { closeDrawerIfNarrow(); searchModal.open(); },
@@ -390,7 +407,7 @@ function mountChatShell() {
     onQuickPrompt(text) {
       composer.setDraftAndFocus(text);
     },
-    onRetry: turns.retry,
+    ...tasks.messageHandlers,
     async loadImage(path) {
       const scope = await imageScope();
       return readImageDataUrl(activePlatform, path, scope);
@@ -406,10 +423,13 @@ function mountChatShell() {
       rightPanel?.setTab('changes');
     },
     displayPath: path => displayPath(path, store.getActiveConversation().cwd || ''),
+    describeQuota: (agent, model) => describeModelQuota(quota.getSnapshot(), agent, model ?? ''),
     artifactForStep: step => artifactPathForStep(step, {
       cwd: store.getActiveConversation().cwd || '~', home: homeDir,
     }),
-    suggestAgent: current => suggestAgent({ snapshot: quota.getSnapshot(), current })?.agent ?? null,
+    suggestAgent: current => suggestAgent({
+      snapshot: quota.getSnapshot(), current, models: store.state.defaultModels,
+    })?.agent ?? null,
     onContinueWith: (agent, messageId) => void turns.continueWith(agent, messageId),
   });
 
@@ -419,12 +439,23 @@ function mountChatShell() {
     getQuota: quota.getSnapshot,
     onOpenQuota: showQuotaPopover,
     onSend(text, attachments) {
-      if (!attachments?.length) return turns.send(text);
-      const isDemoOrFake = store.state.platformMode === 'demo' || store.state.platformMode === 'fake';
       const conv = store.getActiveConversation();
-      const files = [];
-      return buildPromptWithAttachments(activePlatform, text, attachments, isDemoOrFake, path => files.push(path))
-        .then(fullPrompt => turns.send(fullPrompt, text, files, conv));
+      const queued = (async () => {
+        if (!attachments?.length) return tasks.submit(conv, { prompt: text });
+        const isDemoOrFake = store.state.platformMode === 'demo' || store.state.platformMode === 'fake';
+        const files = [];
+        const fullPrompt = await buildPromptWithAttachments(activePlatform, text, attachments, isDemoOrFake, path => files.push(path));
+        return tasks.submit(conv, { prompt: fullPrompt, titleText: text, files });
+      })();
+      if (!attachments?.length) {
+        // The box clears right away; give the text back if the message could not be recorded.
+        void queued.then(ok => { if (!ok) composer.setDraftAndFocus(text); }, error => {
+          toaster.show(error?.message || 'Gagal mengirim pesan.', { tone: 'error' });
+          composer.setDraftAndFocus(text);
+        });
+        return true;
+      }
+      return queued;
     },
     onStop: turns.stop,
     onAgentChange(agent) {
@@ -465,12 +496,16 @@ function mountChatShell() {
       });
     },
     onSelectProject(projectId) {
+      const conv = store.getActiveConversation();
+      conv.workdirMode = 'project';
       void persistence.applyProjectToActive(projectId);
     },
     onNewProject() {
       projectDialog.open({ project: null, storageReady: store.state.storageReady, globalAgent: store.state.globalDefaults?.agent });
     },
   });
+  composer.queueSlot.append(tasks.queueStrip.el);
+  tasks.mountWorktreePill({ slot: composer.pillSlot, popover: popoverMenu, host: shell });
 
   store.subscribe(update => {
     const { state } = store;
@@ -478,6 +513,8 @@ function mountChatShell() {
     if (update?.scope === 'quota') {
       sidebar.render(state);
       composer.render(state, conv);
+      tasks.render(conv);
+      messagesView.render(conv, state.platformMode === 'demo' || state.platformMode === 'fake');
       return;
     }
     if (update && update.conversation !== conv) return;
@@ -502,6 +539,7 @@ function mountChatShell() {
     storageStatus.hidden = !storageStatus.textContent;
     messagesView.render(conv, state.platformMode === 'demo' || state.platformMode === 'fake');
     composer.render(state, conv);
+    tasks.render(conv);
     rightPanel?.setConversation(conv);
   });
   store.notify();
@@ -524,7 +562,7 @@ function mountChatShell() {
 
   // Warn before reload/close if any agent is currently running (SPEC §4).
   window.addEventListener('beforeunload', (event) => {
-    if (store.countRunning() > 0) {
+    if (store.countRunning() > 0 || tasks.queue.all().length > 0) {
       event.preventDefault();
       event.returnValue = '';
     }

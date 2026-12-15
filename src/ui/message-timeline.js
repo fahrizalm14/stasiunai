@@ -3,6 +3,7 @@ import { displayPath, summarizeSteps, changedFiles, testResultForStep, totals } 
 import { createCommandView, createDiffView, createStats, createTodoCard, updateStats } from './step-views.js';
 import { createWorkBlock, oneLine } from './work-block.js';
 import { readPlanBlocks } from '../core/plans.js';
+import { questionRanges } from '../core/questions.js';
 
 const kindLabels = {
   tool: 'Alat',
@@ -10,6 +11,7 @@ const kindLabels = {
   file: 'File',
   plan: 'Rencana',
   thinking: 'Berpikir',
+  input: 'Pesan kamu',
 };
 const opLabels = {
   read: 'Baca',
@@ -41,6 +43,7 @@ function isDeliveredFile(step) {
 function stepTitle(step, handlers) {
   const info = step.info;
   const show = handlers.displayPath ?? displayPath;
+  if (step.kind === 'input') return oneLine(step.detail) || step.title;
   if (info?.command) return oneLine(info.command);
   if (info?.files?.length > 1) return `${info.files.length} file`;
   if (info?.path && info.op !== 'search') return show(info.path);
@@ -265,10 +268,12 @@ export function createMessageTimeline(handlers = {}) {
    * @param {import('./state.js').AgentStep[]} steps
    * @param {boolean} [live] Turn still running.
    * @param {number} [answerOffset] Explicit final-answer boundary when the CLI provides one.
+   * @param {boolean} [hideQuestion] The question block is shown as an answer card instead.
    */
-  function update(text, steps, live = false, answerOffset) {
+  function update(text, steps, live = false, answerOffset, hideQuestion = false) {
     const lastTodo = steps.findLast(step => step.info?.op === 'todo' && Array.isArray(step.info.todos));
-    const ranges = lastTodo ? readPlanBlocks(text).ranges : [];
+    const ranges = [...(lastTodo ? readPlanBlocks(text).ranges : []), ...(hideQuestion ? questionRanges(text) : [])]
+      .sort((a, b) => a[0] - b[0]);
     const finalStart = Number.isSafeInteger(answerOffset) ? Math.max(0, Math.min(text.length, answerOffset)) : null;
     const keys = new Set();
     const nodes = [];

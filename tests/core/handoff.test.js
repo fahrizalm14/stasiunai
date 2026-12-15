@@ -126,9 +126,11 @@ test('limit switch only offers when blocked and suggests the healthiest other ag
   expect(isLimitBlocking({ status: 'allowed', utilization: 0.9 })).toBe(false);
   expect(isLimitBlocking({ status: 'rejected' })).toBe(true);
   expect(isLimitBlocking({ utilization: 1 })).toBe(true);
-  const win = remaining => ({ groups: [{ label: 'x', windows: [{ kind: '5h', remaining, resetsAt: null, status: null }] }] });
-  const snapshot = { data: { claude: win(0), codex: win(0.3), agy: win(0.8) }, loading: {}, exhausted: {} };
-  expect(suggestAgent({ snapshot, current: 'claude' }).agent).toBe('agy');
+  const win = (remaining, label = 'x') => ({ groups: [{ label, windows: [{ kind: '5h', remaining, resetsAt: null, status: null }] }] });
+  const snapshot = { data: { claude: win(0), codex: win(0.3), agy: win(0.8, 'Gemini') }, loading: {}, exhausted: {} };
+  expect(suggestAgent({ snapshot, current: 'claude', models: { agy: 'gemini-3-pro' } }).agent).toBe('agy');
+  // An Antigravity model without a known quota group counts as unknown and ranks below known quota.
+  expect(suggestAgent({ snapshot, current: 'claude' }).agent).toBe('codex');
   expect(suggestAgent({ snapshot: { ...snapshot, exhausted: { agy: true } }, current: 'claude' }).agent).toBe('codex');
   expect(suggestAgent({ snapshot: { ...snapshot, exhausted: { agy: true, codex: true } }, current: 'claude' })).toBeNull();
   expect(suggestAgent({ snapshot: null, current: 'codex' }).agent).toBe('claude');

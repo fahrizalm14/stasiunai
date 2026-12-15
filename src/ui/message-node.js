@@ -5,12 +5,15 @@ import { getAgentLabel } from './agents.js';
 import { createIcon } from './icons.js';
 import { isLimitBlocking } from '../core/limit-switch.js';
 import { createImageStrip, imagePathsFromSteps, splitUploadedImages } from './message-images.js';
+import { createBlockedCard, createQuestionCard } from './turn-cards.js';
 
 const statusLabels = {
   streaming: 'Menjalankan',
   done: 'Selesai',
   stopped: 'Dihentikan',
   error: 'Gagal',
+  interrupted: 'Terputus',
+  blocked: 'Terblokir oleh izin',
 };
 
 const activityLabels = {
@@ -228,7 +231,10 @@ export function createMessageNode(msg, handlers) {
 
   const imageStrip = createImageStrip(handlers);
   const turnChanges = createTurnChanges(handlers);
-  article.append(header, timeline.el, imageStrip.el, turnChanges.el, notesEl, limitBox, errorBox, usageEl);
+  const questionCard = createQuestionCard(handlers, () => msg.id);
+  const blockedCard = createBlockedCard(handlers, () => msg.id);
+  article.append(header, timeline.el, imageStrip.el, turnChanges.el, questionCard.el, blockedCard.el,
+    notesEl, limitBox, errorBox, usageEl);
 
   /** @type {ReturnType<typeof setInterval> | null} */
   let timerId = null;
@@ -243,11 +249,16 @@ export function createMessageNode(msg, handlers) {
 
   /** @param {import('./state.js').ChatMessage} nextMsg */
   function update(nextMsg) {
+    msg = nextMsg;
+    questionCard.update(nextMsg.question ?? null);
+    blockedCard.update(nextMsg);
     const steps = nextMsg.steps || [];
     const lastStep = steps.at(-1);
     const notesLen = nextMsg.notes?.length ?? 0;
     const limit = nextMsg.limit;
-    const limitKey = limit ? `${limit.status ?? ''}|${limit.utilization ?? ''}|${limit.resetsAt ?? ''}` : '';
+    // The card reads the shared quota store, so it stays in sync with the sidebar and model picker.
+    const liveQuota = limit ? handlers.describeQuota?.(nextMsg.agent, nextMsg.model) ?? '' : '';
+    const limitKey = limit ? `${limit.status ?? ''}|${limit.utilization ?? ''}|${limit.resetsAt ?? ''}|${liveQuota}` : '';
     if (
       lastSnap &&
       nextMsg.status !== 'streaming' &&
@@ -297,7 +308,8 @@ export function createMessageNode(msg, handlers) {
     copyText = nextMsg.text || '';
     copy.hidden = !copyText;
 
-    const status = Object.hasOwn(statusLabels, nextMsg.status) ? nextMsg.status : '';
+    const blockedNow = nextMsg.blocked?.state === 'blocked' && !isStreaming;
+    const status = blockedNow ? 'blocked' : Object.hasOwn(statusLabels, nextMsg.status) ? nextMsg.status : '';
     const statusText = (isStreaming && activityLabels[nextMsg.activity]) || statusLabels[status] || '';
     if (statusLabel.textContent !== statusText) statusLabel.textContent = statusText;
     if (statusBadge.dataset.state !== status) {
@@ -322,7 +334,7 @@ export function createMessageNode(msg, handlers) {
       if (!workLabel.hidden) workLabel.textContent = formatWorkDuration(nextMsg.durationMs);
     }
 
-    timeline.update(copyText, nextMsg.steps || [], isStreaming, nextMsg.answerOffset);
+    timeline.update(copyText, nextMsg.steps || [], isStreaming, nextMsg.answerOffset, Boolean(nextMsg.question));
     turnChanges.update(nextMsg.steps || [], nextMsg.status);
     imageStrip.update(imagePathsFromSteps(nextMsg.steps));
 
@@ -338,9 +350,12 @@ export function createMessageNode(msg, handlers) {
         : '';
       const blocked = isLimitBlocking(limit);
       const suggestion = blocked ? handlers.suggestAgent?.(nextMsg.agent) : null;
-      limitText.textContent = blocked
-        ? `Kuota ${agentName} habis.${resetInfo}${suggestion ? '' : ' Ganti agen di kotak pesan untuk melanjutkan.'} `
-        : `Kuota ${agentName} mendekati batas.${resetInfo} `;
+      const head = blocked ? `Kuota ${agentName} habis saat giliran ini.` : `Kuota ${agentName} mendekati batas.`;
+      limitText.textContent = liveQuota
+        ? `${head} Status terkini: ${liveQuota}.${blocked && !suggestion ? ' Ganti agen di kotak pesan untuk melanjutkan.' : ''} `
+        : blocked
+          ? `${head}${resetInfo}${suggestion ? '' : ' Ganti agen di kotak pesan untuk melanjutkan.'} `
+          : `${head}${resetInfo} `;
       limitBtn.hidden = !suggestion;
       if (suggestion) {
         limitBtn.dataset.agent = suggestion;
@@ -350,9 +365,10 @@ export function createMessageNode(msg, handlers) {
       limitBox.hidden = true;
     }
 
-    // Error
+    // Error (a permission block explains itself in its own card)
     retryBtn.hidden = !nextMsg.retryContext;
-    if (nextMsg.error) {
+    retryBtn.textContent = nextMsg.status === 'interrupted' ? 'Jalankan ulang' : 'Coba lagi';
+    if (nextMsg.error && !blockedNow) {
       errorBox.hidden = false;
       const prefix = nextMsg.error.code ? `[${nextMsg.error.code}] ` : '';
       errorText.textContent = `${prefix}${nextMsg.error.message}`;

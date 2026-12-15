@@ -152,6 +152,10 @@ const ICON_SHAPES = {
     ['path', { d: 'M3 10.5 12 3l9 7.5' }],
     ['path', { d: 'M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5' }],
   ],
+  'corner-down-right': [
+    ['path', { d: 'M5 4v7a4 4 0 0 0 4 4h11' }],
+    ['path', { d: 'm15 10 5 5-5 5' }],
+  ],
   'arrow-up-left': [
     ['path', { d: 'M7 17V7h10' }],
     ['path', { d: 'M7 7l10 10' }],
@@ -180,6 +184,13 @@ const ICON_SHAPES = {
     ['path', { d: 'm3 7 2 2 4-4' }],
     ['path', { d: 'm3 17 2 2 4-4' }],
     ['path', { d: 'M13 6h8M13 12h8M13 18h8' }],
+  ],
+  'git-branch': [
+    ['circle', { cx: '6', cy: '5', r: '2' }],
+    ['circle', { cx: '6', cy: '19', r: '2' }],
+    ['circle', { cx: '18', cy: '7', r: '2' }],
+    ['path', { d: 'M6 7v10' }],
+    ['path', { d: 'M18 9c0 5-6 4-11.2 8.4' }],
   ],
   layers: [
     ['path', { d: 'm12 3 9 4.5-9 4.5-9-4.5L12 3Z' }],

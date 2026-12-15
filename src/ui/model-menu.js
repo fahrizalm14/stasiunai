@@ -3,7 +3,7 @@
 import { AGENTS, EFFORTS } from './agents.js';
 import { createAgentIcon, createIcon } from './icons.js';
 import { getFocusableMenuButtons } from './popover.js';
-import { createQuotaBar, formatQuotaSummary, getAgentFiveHourWindow } from './quota-popover.js';
+import { createQuotaBar, describeModelQuota, getAgentFiveHourWindow } from './quota-popover.js';
 import { createSpinner } from './spinner.js';
 import { selectedModel } from './state.js';
 
@@ -236,19 +236,20 @@ export function openModelMenu(popover, opts) {
 
       const quotaSnap = getQuota?.() ?? null;
       const agentQuota = quotaSnap?.data?.[agent.id] ?? null;
-      const agyModelId = currentConv.activeAgent === 'agy' ? (activeChosen?.id || currentConv.activeModel) : '';
+      const agyModelId = currentConv.activeAgent === 'agy' ? (activeChosen?.id || currentConv.activeModel)
+        : currentState.defaultModels?.agy || '';
       const info = getAgentFiveHourWindow(agentQuota, agent.id, agyModelId);
 
       const quotaMeta = document.createElement('span');
       quotaMeta.className = 'model-quota-text';
-      quotaMeta.textContent = info?.window ? formatQuotaSummary(info.window) : 'Kuota belum diketahui';
+      quotaMeta.textContent = quotaSnap ? describeModelQuota(quotaSnap, agent.id, agyModelId) : 'Kuota belum diketahui';
       sectionTop.appendChild(quotaMeta);
       sectionHeader.appendChild(sectionTop);
 
       if (info?.window) {
         sectionHeader.appendChild(createQuotaBar(info.window, {
           thin: true,
-          label: `Sisa kuota 5 jam ${agent.label}`,
+          label: `Sisa kuota ${agent.label}`,
         }));
       }
       frag.appendChild(sectionHeader);

@@ -1,0 +1,146 @@
+import { expect, test } from 'bun:test';
+import { createBlockedCard, createQuestionCard } from '../../src/ui/turn-cards.js';
+import { createQueueStrip, taskStatus } from '../../src/ui/task-panel.js';
+import { createWorktreePill } from '../../src/ui/worktree-pill.js';
+import { createConversation, createStore } from '../../src/ui/state.js';
+import { withDOM } from './dom-fixture.js';
+
+const click = node => node.dispatchEvent(new Event('click'));
+const texts = (root, selector) => root.querySelectorAll(selector).map(node => node.textContent);
+
+test('question card answers with an option once and shows the answered state', () => withDOM(async () => {
+  const answers = [];
+  const card = createQuestionCard({ onAnswerQuestion: (id, answer) => { answers.push([id, answer]); return true; } }, () => 'm1');
+  const question = { id: 'q1', prompt: 'Warna?', options: ['Merah', 'Biru'], status: 'pending' };
+  card.update(question);
+  expect(card.el.hidden).toBe(false);
+  expect(card.el.querySelector('.turn-card-title').textContent).toBe('Butuh jawaban');
+  const [, biru] = card.el.querySelectorAll('.question-option');
+  click(biru);
+  click(biru);
+  await Bun.sleep(0);
+  expect(answers).toEqual([['m1', 'Biru']]);
+  card.update({ ...question, status: 'answered', answer: 'Biru' });
+  expect(card.el.querySelector('.turn-card-answer').textContent).toBe('Jawabanmu: Biru');
+  expect(card.el.querySelector('.question-option')).toBeNull();
+}));
+
+test('question card submits on Enter and enables submit button only when text is entered', () => withDOM(async () => {
+  const answers = [];
+  const card = createQuestionCard({ onAnswerQuestion: (id, answer) => { answers.push([id, answer]); return true; } }, () => 'm-enter');
+  card.update({ id: 'q2', prompt: 'Nama cabang?', options: [], status: 'pending' });
+  const input = card.el.querySelector('.question-input');
+  const submit = card.el.querySelector('.question-submit-btn');
+  expect(submit.disabled).toBe(true);
+  input.value = 'feat/baru';
+  input.dispatchEvent(new Event('input'));
+  expect(submit.disabled).toBe(false);
+  input.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Enter', shiftKey: false }));
+  await Bun.sleep(0);
+  expect(answers).toEqual([['m-enter', 'feat/baru']]);
+}));
+
+test('blocked card confirms Edit di folder before retrying and keeps technical details', () => withDOM(async () => {
+  const calls = [];
+  const card = createBlockedCard({ onRecoverPermission: (id, action) => calls.push([id, action]) }, () => 'm2');
+  card.update({
+    blocked: { state: 'blocked', source: 'preset', message: 'Codex tidak bisa menyimpan file a.md.', actions: ['change-permission'], folder: '/p' },
+    denials: [{ tool: 'file_change', path: '/p/a.md', write: true }], notes: ['sandbox: read-only'], usage: { inputTokens: 5, outputTokens: 2 },
+  });
+  expect(card.el.querySelector('.turn-card-title').textContent).toBe('Terblokir oleh izin');
+  click(card.el.querySelectorAll('button').find(node => node.textContent === 'Ubah izin dan coba lagi'));
+  expect(calls).toEqual([]);
+  expect(card.el.textContent).toContain('/p');
+  click(card.el.querySelectorAll('button').find(node => node.textContent === 'Konfirmasi Edit di folder'));
+  expect(calls).toEqual([['m2', 'edit']]);
+  const log = card.el.querySelector('.turn-card-log').textContent;
+  expect(log).toContain('Ditolak: file_change · /p/a.md');
+  expect(log).toContain('Token: 5 masuk · 2 keluar');
+}));
+
+test('chat status for sidebar rows and queued messages in the composer card', () => withDOM(async () => {
+  const running = createConversation({ id: 'run', title: 'Sedang jalan', running: true, messages: [] });
+  const paused = createConversation({ id: 'wait', title: 'Dijeda' });
+  const idle = createConversation({ id: 'idle', title: 'Diam' });
+  const queued = [{ id: 't1', conversationId: 'wait', kind: 'message', titleText: 'pesan antre', context: { agent: 'codex' } }];
+  const queue = {
+    queued: id => (id === 'wait' ? queued : []), hasQuestion: () => false, interruptedFor: () => [],
+    holdReason: conv => (conv.id === 'wait' ? 'paused' : ''), isPaused: id => id === 'wait',
+  };
+  expect(taskStatus(running, queue)?.tone).toBe('running');
+  expect(taskStatus(paused, queue)).toMatchObject({ tone: 'paused', queued: 1 });
+  expect(taskStatus(idle, queue)).toBeNull();
+
+  const actions = [];
+  const strip = createQueueStrip({
+    onCancel: id => actions.push(['cancel', id]), onSendNow: id => actions.push(['now', id]),
+    onResume: id => actions.push(['resume', id]),
+  });
+  strip.render(paused, queue);
+  expect(strip.el.hidden).toBe(false);
+  expect(texts(strip.el, '.composer-queue-text')).toEqual(['pesan antre']);
+  expect(strip.el.querySelector('.composer-queue-note').textContent).toContain('dijeda');
+  click(strip.el.querySelectorAll('button').find(node => node.textContent === 'Lanjutkan'));
+  click(strip.el.querySelectorAll('.composer-queue-btn').find(node => node.getAttribute('aria-label') === 'Kirim sekarang'));
+  click(strip.el.querySelectorAll('.composer-queue-btn').find(node => node.getAttribute('aria-label') === 'Batalkan pesan ini'));
+  expect(actions).toEqual([['resume', 'wait'], ['now', 't1'], ['cancel', 't1']]);
+  strip.render(idle, queue);
+  expect(strip.el.hidden).toBe(true);
+}));
+
+test('worktree pill switches new and ongoing chats, and offers recovery for a missing folder', () => withDOM(async () => {
+  const calls = [];
+  const worktrees = {
+    busy: () => false,
+    choose: (conv, mode) => { conv.workdirMode = mode; calls.push(mode); },
+    moveToWorktree: async () => calls.push('move'),
+    recover: async (_conv, choice) => calls.push(choice),
+    blocks: async () => ['Worktree punya perubahan lokal yang belum masuk commit.'],
+    remove: async () => [],
+  };
+  let menu = null;
+  const popover = { openMenu: opts => { menu = opts; } };
+  const dialogs = [];
+  const dialog = { open: options => dialogs.push(options) };
+  const pill = createWorktreePill({ worktrees, popover, dialog });
+  const conv = createConversation({ projectId: 'p' });
+  conv.loaded = true;
+  pill.render(conv);
+  expect(pill.el.hidden).toBe(true);
+
+  conv.gitBase = { root: '/repo', head: 'a'.repeat(40), label: 'aaaaaaa awal' };
+  pill.render(conv);
+  expect(pill.el.hidden).toBe(false);
+  expect(pill.el.textContent).toContain('Folder proyek');
+  click(pill.el);
+  const pick = label => menu.items.find(item => item.label === label);
+  expect(pick('Worktree terpisah').description).toContain('aaaaaaa awal');
+  pick('Worktree terpisah').onSelect();
+  pill.render(conv);
+  expect(pill.el.textContent).toContain('Worktree baru');
+
+  // An ongoing chat asks for confirmation before moving.
+  conv.workdirMode = 'project';
+  conv.messages.push({ id: 'm1', role: 'user', text: 'halo' });
+  click(pill.el);
+  pick('Worktree terpisah').onSelect();
+  expect(dialogs[0].body.join(' ')).toContain('Claude Code');
+  await dialogs[0].onConfirm();
+
+  conv.worktree = { path: '/home/.stasiunai/worktrees/repo-x', base: 'a'.repeat(40), repo: '/repo' };
+  conv.worktreeMissing = true;
+  pill.render(conv);
+  expect(pill.el.dataset.tone).toBe('warning');
+  click(pill.el);
+  pick('Buat ulang worktree').onSelect();
+  await Bun.sleep(0);
+  conv.worktreeMissing = false;
+  pill.render(conv);
+  expect(pill.el.textContent).toContain('Worktree · aaaaaaa');
+  click(pill.el);
+  pick('Hapus worktree').onSelect();
+  await Bun.sleep(0);
+  expect(dialogs[1].title).toBe('Worktree belum bisa dihapus');
+  expect(dialogs[1].reasons).toHaveLength(1);
+  expect(calls).toEqual(['worktree', 'move', 'recreate']);
+}));

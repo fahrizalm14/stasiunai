@@ -102,7 +102,7 @@ test('a pending history read is shared, blocks sending, and restores all session
     sessions: { claude: 'claude-1', codex: 'codex-1', agy: 'agy-1' },
   });
   expect(selectedModel(store.state, savedConv)?.id).toBe('saved-model');
-  expect(savedConv.messages[0].status).toBe('stopped');
+  expect(savedConv.messages[0].status).toBe('interrupted');
   expect(mapStoredMessage({ role: 'assistant', status: 'streaming', steps: [{ state: 'running' }] }).steps[0].state)
     .toBe('error');
 });

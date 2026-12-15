@@ -1,7 +1,24 @@
-// Topbar context usage pill and compact popover for the active agent session.
+// Topbar context usage progress ring and compact popover for the active agent session.
 
 export const CONTEXT_WARN_TOKENS = 60_000;
 export const CONTEXT_HIGH_TOKENS = 120_000;
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const RING_RADIUS = 6;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+
+/**
+ * Fallback context window when the CLI does not report one explicitly.
+ * @param {string} agent
+ * @param {string} [model]
+ * @returns {number}
+ */
+export function defaultContextWindow(agent, model = '') {
+  const id = String(model || '').toLowerCase();
+  if (agent === 'agy') return /claude/.test(id) ? 200_000 : 1_000_000;
+  if (agent === 'codex') return 200_000;
+  return 200_000;
+}
 
 /**
  * Format a token count compactly for the topbar badge (e.g. 42K, 1,2M).
@@ -39,21 +56,55 @@ export function activeSessionContext(conv) {
   if (!last?.usage) return null;
   const { usage } = last;
   const tokens = usage.contextTokens ?? usage.inputTokens ?? 0;
-  const window = usage.contextWindow > 0 ? usage.contextWindow : null;
-  const percent = window ? Math.min(100, Math.round((tokens / window) * 100)) : null;
-  const level = tokens >= CONTEXT_HIGH_TOKENS || (percent !== null && percent >= 80)
+  const window = usage.contextWindow > 0 ? usage.contextWindow : defaultContextWindow(conv.activeAgent, last.model || conv.activeModel);
+  const ratio = Math.min(1, Math.max(0, tokens / window));
+  const percent = Math.min(100, Math.max(tokens > 0 ? 1 : 0, Math.round(ratio * 100)));
+  const level = tokens >= CONTEXT_HIGH_TOKENS || percent >= 80
     ? 'high'
-    : tokens >= CONTEXT_WARN_TOKENS || (percent !== null && percent >= 50)
+    : tokens >= CONTEXT_WARN_TOKENS || percent >= 50
       ? 'warn'
       : 'normal';
-  return { tokens, window, percent, level, usage };
+  return { tokens, window, ratio, percent, level, usage };
+}
+
+function createProgressRing() {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', 'context-ring');
+  svg.classList?.add('context-ring');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('width', '14');
+  svg.setAttribute('height', '14');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const track = document.createElementNS(SVG_NS, 'circle');
+  track.setAttribute('class', 'context-ring-track');
+  track.setAttribute('cx', '8');
+  track.setAttribute('cy', '8');
+  track.setAttribute('r', String(RING_RADIUS));
+
+  const fill = document.createElementNS(SVG_NS, 'circle');
+  fill.setAttribute('class', 'context-ring-fill');
+  fill.setAttribute('cx', '8');
+  fill.setAttribute('cy', '8');
+  fill.setAttribute('r', String(RING_RADIUS));
+  fill.setAttribute('stroke-dasharray', RING_CIRCUMFERENCE.toFixed(2));
+  fill.setAttribute('stroke-dashoffset', RING_CIRCUMFERENCE.toFixed(2));
+
+  svg.append(track, fill);
+  return {
+    el: svg,
+    set(ratio) {
+      const offset = RING_CIRCUMFERENCE * (1 - Math.min(1, Math.max(0.02, ratio)));
+      fill.setAttribute('stroke-dashoffset', offset.toFixed(2));
+    },
+  };
 }
 
 /**
  * Mount the topbar context indicator and popover menu.
  * @param {HTMLElement} container
  * @param {{
- *   popover: { open: (anchor: HTMLElement, content: HTMLElement) => void, close?: () => void },
+ *   popover: { openCustom: (opts: any) => boolean, close?: () => void },
  *   onCompact: (conv: import('./state.js').Conversation) => Promise<void>,
  * }} handlers
  */
@@ -63,6 +114,11 @@ export function createContextMeter(container, { popover, onCompact }) {
   button.className = 'context-meter-btn';
   button.hidden = true;
   button.setAttribute('aria-haspopup', 'dialog');
+
+  const ring = createProgressRing();
+  const labelEl = document.createElement('span');
+  labelEl.className = 'context-meter-label';
+  button.append(ring.el, labelEl);
   container.replaceChildren(button);
 
   /** @type {import('./state.js').Conversation | null} */
@@ -73,16 +129,33 @@ export function createContextMeter(container, { popover, onCompact }) {
     const panel = document.createElement('div');
     panel.className = 'context-popover';
 
+    const header = document.createElement('div');
+    header.className = 'context-popover-header';
     const title = document.createElement('div');
     title.className = 'context-popover-title';
     title.textContent = 'Konteks sesi aktif';
+    const pct = document.createElement('span');
+    pct.className = 'context-popover-pct';
+    pct.dataset.level = stats.level;
+    pct.textContent = `${stats.percent}%`;
+    header.append(title, pct);
+
+    const bar = document.createElement('div');
+    bar.className = 'context-progress-bar';
+    bar.setAttribute('role', 'progressbar');
+    bar.setAttribute('aria-valuemin', '0');
+    bar.setAttribute('aria-valuemax', '100');
+    bar.setAttribute('aria-valuenow', String(stats.percent));
+    const fill = document.createElement('div');
+    fill.className = 'context-progress-fill';
+    fill.dataset.level = stats.level;
+    fill.style.width = `${Math.max(2, stats.percent)}%`;
+    bar.append(fill);
 
     const fmt = n => n.toLocaleString('id-ID');
     const summary = document.createElement('div');
     summary.className = 'context-popover-stat';
-    summary.textContent = stats.window
-      ? `${fmt(stats.tokens)} / ${fmt(stats.window)} token (${stats.percent}%)`
-      : `${fmt(stats.tokens)} token masuk pada giliran terakhir`;
+    summary.textContent = `${fmt(stats.tokens)} / ${fmt(stats.window)} token`;
 
     const details = document.createElement('div');
     details.className = 'context-popover-details';
@@ -126,7 +199,7 @@ export function createContextMeter(container, { popover, onCompact }) {
       }
     });
 
-    panel.append(title, summary, details, hint, action);
+    panel.append(header, bar, summary, details, hint, action);
     return panel;
   }
 
@@ -141,8 +214,8 @@ export function createContextMeter(container, { popover, onCompact }) {
       label: 'Konteks sesi aktif',
       align: 'right',
       preferAbove: false,
-      minWidth: 260,
-      estimatedHeight: 190,
+      minWidth: 270,
+      estimatedHeight: 210,
     });
   });
 
@@ -152,17 +225,16 @@ export function createContextMeter(container, { popover, onCompact }) {
     const stats = activeSessionContext(conv);
     if (!stats) {
       button.hidden = true;
-      button.textContent = '';
+      labelEl.textContent = '';
       delete button.dataset.level;
       return;
     }
-    const label = stats.window
-      ? `${formatCompactTokens(stats.tokens)} / ${formatCompactTokens(stats.window)} · ${stats.percent}%`
-      : `${formatCompactTokens(stats.tokens)} konteks`;
+    const label = `${formatCompactTokens(stats.tokens)} · ${stats.percent}%`;
     button.hidden = false;
     button.dataset.level = stats.level;
-    if (button.textContent !== label) button.textContent = label;
-    button.title = 'Lihat rincian konteks atau padatkan sesi';
+    ring.set(stats.ratio);
+    if (labelEl.textContent !== label) labelEl.textContent = label;
+    button.title = `Konteks sesi: ${stats.tokens.toLocaleString('id-ID')} / ${stats.window.toLocaleString('id-ID')} token (${stats.percent}%) — klik untuk rincian atau padatkan`;
     button.setAttribute('aria-label', `Konteks sesi ${label}`);
   }
 

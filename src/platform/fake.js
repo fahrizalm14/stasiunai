@@ -194,7 +194,7 @@ export function createFakePlatform({
       return { stdout: 'ID  Nama\ngemini-4-neon-low  Gemini 4 Neon (Low)\ngemini-4-neon-high  Gemini 4 Neon (High)\n' };
     }
     if (agent === 'agy' && args[0] === 'usage') return { stdout: 'Gemini 4 Neon  80% remaining\n' };
-    const resume = agent === 'claude' ? args.slice(0, -2).includes('--resume')
+    const resume = agent === 'claude' ? args.includes('--resume')
       : agent === 'agy' ? args.some(arg => arg.startsWith('--conversation='))
         : args[1] === 'exec' && args[2] === 'resume';
     const sample = typeof scenario === 'function' ? scenario({ agent, cmd, args, resume }) : scenario;

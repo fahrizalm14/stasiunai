@@ -20,7 +20,7 @@ for (const [agent, adapter] of Object.entries(adapters)) {
         const source = await readFile(new URL(file, samples), 'utf8');
         const state = {};
         const events = source.split(/\r?\n/).flatMap(line => adapter.parseLine(line, state));
-        expect(events.every(event => ['session', 'text', 'step', 'usage', 'limit', 'info', 'error', 'done'].includes(event.type)))
+        expect(events.every(event => ['session', 'text', 'step', 'usage', 'limit', 'info', 'error', 'denied', 'done'].includes(event.type)))
           .toBe(true);
         const text = answer(events);
         const session = events.find(event => event.type === 'session')?.sessionId;
@@ -246,4 +246,56 @@ test('all three adapters report full token usage including cache write, cache re
     outputTokens: 27,
     thinkingTokens: 25,
   });
+  expect(await readUsage(agy, 'agy-turn2.jsonl')).toEqual({
+    type: 'usage',
+    inputTokens: 14281,
+    outputTokens: 62,
+    cacheReadTokens: 11847,
+    thinkingTokens: 48,
+  });
+  const agyEdit = await readUsage(agy, 'agy-edit.jsonl');
+  expect(agyEdit).toMatchObject({
+    inputTokens: 41208,
+    cacheReadTokens: 11195,
+    contextTokens: 14011,
+  });
+});
+
+test('adapters normalize permission refusals into denied events', async () => {
+  const { parseLine: agyLine } = await import('../../src/core/agents/agy.js');
+  const { parseLine: claudeLine } = await import('../../src/core/agents/claude.js');
+  const { parseLine: codexLine } = await import('../../src/core/agents/codex.js');
+  const source = await readFile(new URL('agy-ls.jsonl', samples), 'utf8');
+  const agyEvents = source.split(/\r?\n/).flatMap(line => agyLine(line, {}));
+  expect(agyEvents.filter(event => event.type === 'denied')).toEqual([{ type: 'denied', tool: 'Bash', write: false }]);
+
+  const claude = claudeLine(JSON.stringify({
+    type: 'result', subtype: 'success', result: 'Tidak bisa menulis.', session_id: 's1',
+    permission_denials: [{ tool_name: 'Write', tool_use_id: 'tu1', tool_input: { file_path: '/p/a.md' } }],
+  }), {});
+  expect(claude.find(event => event.type === 'denied')).toEqual({ type: 'denied', tool: 'Write', write: true, path: '/p/a.md', key: 'tu1' });
+
+  const failedPatch = JSON.stringify({ type: 'item.completed', item: {
+    id: 'i1', type: 'file_change', status: 'failed', changes: [{ path: '/p/a.md', kind: 'add' }],
+  } });
+  expect(codexLine(failedPatch, { readOnly: true }).find(event => event.type === 'denied'))
+    .toMatchObject({ tool: 'file_change', write: true, path: '/p/a.md' });
+  expect(codexLine(failedPatch, {}).some(event => event.type === 'denied')).toBe(false);
+});
+
+test('Antigravity holds done while queued stdin input is pending and emits input_read on the next user_input', () => {
+  const state = { pendingInput: [{ id: 'q-agy-1' }] };
+  const feed = record => agy.parseLine(JSON.stringify(record), state);
+  expect(feed({ event: 'step_update', step_update: { step_index: 0, step_type: 'user_input', state: 'DONE' } })).toEqual([]);
+  expect(feed({ event: 'step_update', step_update: { step_index: 1, step_type: 'agent_response', text_delta: 'Pertama.' } }))
+    .toEqual([{ type: 'text', delta: 'Pertama.' }]);
+  const firstResult = feed({ event: 'result', result: { status: 'SUCCESS', response: 'Pertama.' } });
+  expect(firstResult.some(event => event.type === 'done')).toBe(false);
+
+  expect(feed({ event: 'step_update', step_update: { step_index: 2, step_type: 'user_input', state: 'DONE' } }))
+    .toEqual([{ type: 'input_read', id: 'q-agy-1' }]);
+  expect(feed({ event: 'step_update', step_update: { step_index: 3, step_type: 'agent_response', text_delta: 'Kedua.' } }))
+    .toEqual([{ type: 'text', delta: '\n\nKedua.' }]);
+  expect(feed({ event: 'result', result: { status: 'SUCCESS', response: 'Kedua.' } }).at(-1))
+    .toEqual({ type: 'done', status: 'success' });
 });

@@ -6,6 +6,7 @@ import { APP_INSTRUCTION_VERSION, APP_NOTE } from '../core/memory/prefix.js';
 import { pickUsage } from '../core/agents/common.js';
 import { planStep, readPlanBlocks } from '../core/plans.js';
 import { startAgentTurn } from './agents.js';
+import { applyTurnOutcome } from './turn-outcome.js';
 import { nextId, canSend, canSendTurn, selectedModel } from './state.js';
 
 const MAX_AUTO_TITLE_LENGTH = 240;
@@ -16,7 +17,7 @@ const MAX_AUTO_TITLE_LENGTH = 240;
  * @param {string} text
  * @returns {string}
  */
-function titleFromPrompt(text) {
+export function titleFromPrompt(text) {
   const clean = text.replace(/\s+/g, ' ').trim();
   if (!clean) return 'Percakapan baru';
   return Array.from(clean).slice(0, MAX_AUTO_TITLE_LENGTH).join('');
@@ -24,18 +25,50 @@ function titleFromPrompt(text) {
 
 const genericError = () => ({ message: 'Agen gagal menyelesaikan permintaan.' });
 
+/**
+ * Save a draft conversation once and swap its local id for the stored one.
+ * Concurrent callers share the same creation.
+ * @param {ReturnType<import('./state.js').createStore>} store @param {any} chats
+ * @param {import('./state.js').Conversation} conv
+ */
+export async function ensureStoredConversation(store, chats, conv) {
+  if (conv.persisted) return;
+  if (!conv.creating) {
+    conv.creating = (async () => {
+      const created = await chats.create({
+        projectId: conv.projectId, title: conv.title, ...(conv.pinned ? { pinned: true } : {}),
+      });
+      const oldId = conv.id;
+      conv.id = created.id;
+      conv.persisted = true;
+      store.state.conversations = store.state.conversations.filter(item => item === conv || item.id !== created.id);
+      if (store.state.activeConversationId === oldId) store.state.activeConversationId = conv.id;
+      store.notify();
+    })().finally(() => { conv.creating = undefined; });
+  }
+  await conv.creating;
+}
+
 export function createChatTurns({
   store, getPlatform, getChats = () => null, onRunningChange = () => {},
   onTurnSettled = () => {}, onLimit = () => {}, prepareContext = null, scheduleFrame = requestAnimationFrame,
   startTurn = startAgentTurn, ensureModelsLoaded = async () => {}, alignModel = () => {},
+  getPermissionEnv = () => ({}), onInputRead = () => {},
 }) {
   /** @type {Map<import('./state.js').Conversation, AbortController>} */
   const controllers = new Map();
+  /** Running turns that accept added user messages (Claude Code stream-json input). */
+  const inputs = new Map();
   const fallbackContexts = new WeakMap();
 
-  function send(prompt, retryContext, titleText = prompt, conv = store.getActiveConversation(), files = []) {
+  /**
+   * @param {{queueId?: string | null, context?: any}} [queued] A queued turn carries the settings chosen
+   *   when the user sent it; its session is read now, so it continues the previous turn's session.
+   */
+  function send(prompt, retryContext, titleText = prompt, conv = store.getActiveConversation(), files = [], queued = {}) {
     const platform = getPlatform();
     if (!platform || !canSend(store.state) || !conv.loaded || conv.archived || conv.deleting || controllers.has(conv) || !prompt.trim()) return false;
+    if (queued.context) retryContext = { ...queued.context, prompt, files, sessionId: conv.sessions[queued.context.agent] };
     if (!retryContext && !canSendTurn(store.state, conv)) return false;
 
     const agent = conv.activeAgent;
@@ -50,7 +83,7 @@ export function createChatTurns({
     const controller = new AbortController();
     controllers.set(conv, controller);
     conv.running = true;
-    void run(conv, platform, context, controller, Boolean(retryContext), titleText);
+    void run(conv, platform, context, controller, Boolean(retryContext) && !queued.context, titleText, queued.queueId ?? null);
     return true;
   }
 
@@ -74,7 +107,7 @@ export function createChatTurns({
     return false;
   }
 
-  async function run(conv, platform, context, controller, isRetry, titleText) {
+  async function run(conv, platform, context, controller, isRetry, titleText, queueId = null) {
     const { agent, prompt, model, effort, files, ...options } = context;
     const fromAgent = conv.lastMessageAgent;
     /** @type {import('./state.js').ChatMessage | null} */
@@ -88,9 +121,12 @@ export function createChatTurns({
     }
     const chats = getChats();
     // The store records a user row for each attempt. Keep the visible history in sync.
+    /** @type {import('./state.js').ChatMessage | null} */
+    let userMessage = null;
     if (!isRetry || chats) {
       if (!conv.messages.length && !conv.customTitle) conv.title = titleFromPrompt(titleText);
-      conv.messages.push({ id: nextId('usr'), role: 'user', createdAt: Date.now(), text: prompt });
+      userMessage = { id: nextId('usr'), role: 'user', createdAt: Date.now(), text: prompt };
+      conv.messages.push(userMessage);
     }
     const startedAt = Date.now();
     /** @type {import('./state.js').ChatMessage} */
@@ -131,6 +167,7 @@ export function createChatTurns({
     /** @type {any} */
     let persistedTurn = null;
     let sawDone = false;
+    let skipped = false;
     // What the agent actually receives; the visible/persisted prompt stays what the user typed.
     let agentPrompt = prompt;
     let acknowledgeContext;
@@ -174,24 +211,7 @@ export function createChatTurns({
       if (prepareContext && !chats && store.state.platformMode !== 'demo') useFallbackInstructions();
       if (chats) {
         try {
-          if (!conv.persisted) {
-            conv.creating = (async () => {
-              const created = await chats.create({
-                projectId: conv.projectId, title: conv.title, ...(conv.pinned ? { pinned: true } : {}),
-              });
-              const oldId = conv.id;
-              conv.id = created.id;
-              conv.persisted = true;
-              store.state.conversations = store.state.conversations.filter(item => item === conv || item.id !== created.id);
-              if (store.state.activeConversationId === oldId) store.state.activeConversationId = conv.id;
-              store.notify();
-            })();
-            try {
-              await conv.creating;
-            } finally {
-              conv.creating = undefined;
-            }
-          }
+          await ensureStoredConversation(store, chats, conv);
           if (prepareContext) {
             try {
               const prepared = await prepareContext({
@@ -214,9 +234,16 @@ export function createChatTurns({
             permission: options.permission,
             cwd: options.cwd,
             remote: Boolean(options.remote),
-            prompt, ...(files?.length ? { files } : {}),
+            prompt, ...(files?.length ? { files } : {}), ...(queueId ? { queueId } : {}),
           });
-        } catch {
+        } catch (error) {
+          // Another window or a double submit already started this queued turn: show nothing twice.
+          if (error?.code === 'EQUEUE') {
+            skipped = true;
+            conv.messages = conv.messages.filter(item => item !== message && item !== divider && item !== userMessage);
+            controller.abort();
+            return;
+          }
           markSaveError();
           if (prepareContext && !acknowledgeContext && agentPrompt === prompt) useFallbackInstructions();
         }
@@ -262,6 +289,10 @@ export function createChatTurns({
         scheduleNotify();
         const stream = await startTurn(platform, agent, {
           ...options, prompt: agentPrompt, model, effort, signal: controller.signal, planTasks: previousPlan?.info.todos,
+          onInput: sendInput => {
+            if (sendInput && controllers.get(conv) === controller) inputs.set(conv, { agent, send: sendInput });
+            else if (inputs.get(conv)?.send === sendInput || !sendInput) inputs.delete(conv);
+          },
         }, store.state.platformMode === 'demo');
         for await (const event of stream) {
           let fallbackPlan;
@@ -292,6 +323,7 @@ export function createChatTurns({
               message.activity = 'working';
               nativePlan ||= event.kind === 'plan';
               void recordStep(event);
+              if (event.kind === 'input') onInputRead(conv, event.info?.inputId ?? null);
               break;
             case 'usage':
               message.usage = pickUsage(event);
@@ -302,6 +334,9 @@ export function createChatTurns({
               break;
             case 'info':
               (message.notes ??= []).push(event.message);
+              break;
+            case 'denied':
+              (message.denials ??= []).push({ tool: event.tool, path: event.path, write: event.write, key: event.key });
               break;
             case 'error':
               message.error = { code: event.code, message: event.message || genericError().message };
@@ -320,7 +355,11 @@ export function createChatTurns({
               }
               break;
           }
-          if (event?.type === 'done') await attachOutputs();
+          if (event?.type === 'done') {
+            await attachOutputs();
+            const meta = applyTurnOutcome(message, context, getPermissionEnv());
+            if (meta) await persistEvent({ type: 'meta', meta });
+          }
           const write = event?.type === 'step' ? undefined : persistEvent(event);
           if (fallbackPlan) void recordStep(fallbackPlan);
           scheduleNotify();
@@ -346,6 +385,17 @@ export function createChatTurns({
         code: error?.code, message: error?.message || genericError().message,
       } : null;
     } finally {
+      inputs.delete(conv);
+      if (skipped) {
+        if (controllers.get(conv) === controller) {
+          controllers.delete(conv);
+          conv.running = false;
+        }
+        onRunningChange();
+        onTurnSettled(conv, agent, null, { queueId, skipped: true });
+        store.notify();
+        return;
+      }
       if (!sawDone) {
         await persistEvent({ type: 'done', status: message.status === 'stopped' ? 'stopped' : 'error' });
       }
@@ -359,16 +409,30 @@ export function createChatTurns({
           store.state.conversations = store.state.conversations.filter(item => item !== conv);
         }
         onRunningChange();
-        onTurnSettled(conv, agent);
+        onTurnSettled(conv, agent, message, { queueId, context });
         store.notify();
       }
     }
   }
 
   return {
-    send: (prompt, titleText, files, conv) => send(prompt, undefined, titleText, conv, files),
+    send: (prompt, titleText, files, conv, queued) => send(prompt, undefined, titleText, conv, files, queued),
     continueWith,
-    stop() { controllers.get(store.getActiveConversation())?.abort(); },
+    stop(conv = store.getActiveConversation()) { controllers.get(conv)?.abort(); },
+    /** Whether the running turn of this chat can take an added message for this agent. */
+    canInput(conv, agent) {
+      const input = inputs.get(conv);
+      return Boolean(input && (!agent || input.agent === agent));
+    },
+    /**
+     * Add a user message to the running turn without stopping it; the agent reads it after its current
+     * tool calls. Returns false when the turn cannot take input (other agents, demo, or already ending).
+     */
+    input(conv, text, id, agent) {
+      const input = inputs.get(conv);
+      if (!input || (agent && input.agent !== agent)) return false;
+      return input.send(text, id);
+    },
     retry(messageId) {
       const message = store.getActiveConversation().messages.find(message => message.id === messageId);
       if (message?.status === 'error' && message.retryContext) {

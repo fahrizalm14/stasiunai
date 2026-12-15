@@ -8,13 +8,19 @@ import { createFakePlatform } from '../../src/platform/fake.js';
 const prompt = '-Use cat notes.txt; $(pwd) literally';
 const base = { cwd: '/tmp/stasiun cwd', prompt, sessionId: 'previous-session' };
 
-test('Claude arguments preserve prompt as one value and configure resume, model and effort', () => {
-  expect(claude.buildArgs({ ...base, model: 'haiku', effort: 'max' })).toEqual([
-    '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
+test('Claude reads the prompt from stdin as stream-json and configures resume, model and effort', () => {
+  const args = claude.buildArgs({ ...base, model: 'haiku', effort: 'max' });
+  expect(args).toEqual([
+    '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
+    '--include-partial-messages', '--replay-user-messages',
     '--strict-mcp-config', '--disable-slash-commands',
     '--permission-mode', 'acceptEdits', '--resume', base.sessionId,
-    '--model', 'haiku', '--effort', 'max', '--', prompt,
+    '--model', 'haiku', '--effort', 'max',
   ]);
+  expect(args).not.toContain(prompt);
+  const line = claude.userLine(prompt);
+  expect(line.endsWith('\n')).toBe(true);
+  expect(JSON.parse(line)).toEqual({ type: 'user', message: { role: 'user', content: prompt }, parent_tool_use_id: null });
 });
 
 test('Codex resume puts the ID first and uses its own sandbox option', () => {
@@ -29,18 +35,22 @@ test('every prompt is separated from flags and subcommands', () => {
   for (const text of ['hello', 'resume', 'review', '--help', '-', '- list item']) {
     const opts = { cwd: base.cwd, prompt: text };
     expect(codex.buildArgs(opts).slice(-2)).toEqual(['--', text]);
-    expect(claude.buildArgs(opts).slice(-2)).toEqual(['--', text]);
-    expect(agy.buildArgs(opts)[0]).toBe(`-p=${text}`);
+    expect(claude.buildArgs(opts)).not.toContain(text);
+    expect(agy.buildArgs(opts)).not.toContain(`-p=${text}`);
+    expect(agy.buildArgs({ ...opts, minimal: true })[0]).toBe(`-p=${text}`);
   }
 });
 
 test('Antigravity arguments map model variant and include remote project only in remote mode', () => {
   const opts = { ...base, model: 'gemini-4-neon-low', effort: 'max', project: 'my-project' };
   expect(agy.buildArgs({ ...opts, remote: true })).toEqual([
-    `-p=${prompt}`, '--output-format', 'stream-json', '--disable-slash-commands', `--add-dir=${base.cwd}`, '--mode', 'accept-edits',
-    `--settings=${JSON.stringify({ permissions: { allow: agy.allowRules(['ls', 'cat', 'head', 'tail', 'wc', 'find', 'rg', 'grep', 'pwd', 'git status', 'git diff', 'git log', 'git show', 'bun test', 'node --check', 'npm test']) } })}`,
+    '--input-format', 'stream-json', '--output-format', 'stream-json', '--disable-slash-commands', `--add-dir=${base.cwd}`, '--mode', 'accept-edits',
+    `--settings=${JSON.stringify({ permissions: { allow: agy.allowRules(['ls', 'cat', 'head', 'tail', 'wc', 'find', 'rg', 'grep', 'pwd', 'git status', 'git diff', 'git log', 'git show', 'git remote', 'git branch', 'git rev-parse', 'gh issue list', 'gh issue view', 'gh pr list', 'gh pr view', 'gh repo view', 'bun test', 'node --check', 'npm test']) } })}`,
     `--conversation=${base.sessionId}`, '--model=gemini-4-neon-xhigh', '--remote-agent', '--project=my-project',
   ]);
+  const line = agy.userLine(prompt);
+  expect(line.endsWith('\n')).toBe(true);
+  expect(JSON.parse(line)).toEqual({ event: 'user', message: { role: 'user', content: prompt } });
   expect(agy.buildArgs(opts)).not.toContain('--project=my-project');
   const direct = agy.buildArgs({ ...opts, model: 'unsuffixed-model' });
   expect(direct).toContain('--model=unsuffixed-model');
@@ -50,7 +60,7 @@ test('Antigravity arguments map model variant and include remote project only in
 
 test('permission presets for all adapters', () => {
   const matrix = [
-    ['read-only', 'plan', 'read-only', `--settings=${JSON.stringify({ permissions: { allow: agy.allowRules(['ls', 'cat', 'head', 'tail', 'wc', 'find', 'rg', 'grep', 'pwd', 'git status', 'git diff', 'git log', 'git show']) } })}`],
+    ['read-only', 'plan', 'read-only', `--settings=${JSON.stringify({ permissions: { allow: agy.allowRules(['ls', 'cat', 'head', 'tail', 'wc', 'find', 'rg', 'grep', 'pwd', 'git status', 'git diff', 'git log', 'git show', 'git remote', 'git branch', 'git rev-parse', 'gh issue list', 'gh issue view', 'gh pr list', 'gh pr view', 'gh repo view']) } })}`],
     ['workspace-write', 'acceptEdits', 'workspace-write', 'accept-edits'],
     ['full', 'bypassPermissions', 'danger-full-access', '--dangerously-skip-permissions'],
   ];

@@ -121,8 +121,8 @@ describe('parseCodexRateLimits', () => {
         {
           label: 'Codex',
           windows: [
-            { kind: '5h', remaining: 0.63, resetsAt: new Date(1797308775 * 1000).toISOString(), status: 'allowed' },
-            { kind: 'week', remaining: 0.8, resetsAt: new Date(1797668318 * 1000).toISOString(), status: 'allowed' },
+            { kind: '5h', remaining: 0.63, resetsAt: new Date(1797308775 * 1000).toISOString(), status: 'allowed', windowMinutes: 300, limitId: 'codex' },
+            { kind: 'week', remaining: 0.8, resetsAt: new Date(1797668318 * 1000).toISOString(), status: 'allowed', windowMinutes: 10080, limitId: 'codex' },
           ],
         },
       ],
