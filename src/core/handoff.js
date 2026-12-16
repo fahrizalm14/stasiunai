@@ -198,6 +198,15 @@ export function tailTranscript(messages, limit = COMPACT_TAIL_MESSAGES) {
  *   runTask: (prompt: string, signal?: AbortSignal, meta?: {kind: string, conversationId: string|null}) => Promise<string>,
  * }} deps
  */
+/**
+ * Drop a trailing user message that is the prompt being sent now (a retry or a recovered session).
+ * @param {Msg[]} messages @param {string} prompt
+ */
+function withoutRetriedPrompt(messages, prompt) {
+  const last = messages.at(-1);
+  return last?.role === 'user' && last.text?.trim() === prompt.trim() ? messages.slice(0, -1) : messages;
+}
+
 export function createHandoffService({ store, memoryContext, runTask }) {
   /** @param {{ line: string, message: Msg }[]} chunk @param {string} base */
   async function summarizeChunk(chunk, base, meta, signal) {
@@ -257,7 +266,8 @@ export function createHandoffService({ store, memoryContext, runTask }) {
     // already holds it in its own history, so resending would only break provider caches.
     async prepare({ conversationId, toAgent, toModel = null, fromAgent = null, prompt, projectId = null, contextForTurn = memoryContext, signal }) {
       signal?.throwIfAborted();
-      const messages = (await store.listMessages(conversationId)).filter(m => m.text?.trim() || m.steps?.length);
+      // A retried prompt is already stored as the last user message. It is sent once, as the prompt.
+      const messages = withoutRetriedPrompt((await store.listMessages(conversationId)).filter(m => m.text?.trim() || m.steps?.length), prompt);
       const lastId = messages.at(-1)?.id;
       const existing = await store.getLastAgentSession(conversationId, toAgent);
       signal?.throwIfAborted();

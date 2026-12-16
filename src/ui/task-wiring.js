@@ -117,6 +117,14 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
           .catch(() => toast('Gagal mengantrekan percobaan ulang.', { tone: 'error' }));
       }
     },
+    /** @param {string} messageId */
+    onRecoverSession(messageId) {
+      const { conv, message } = findMessage(messageId);
+      if (!message) return;
+      void queue.recoverSession(conv, message)
+        .then(started => { if (!started) toast('Sesi baru belum bisa dimulai sekarang. Coba lagi setelah giliran selesai.'); })
+        .catch(() => toast('Gagal memulai sesi baru.', { tone: 'error' }));
+    },
     /** @param {string} messageId @param {string} answer */
     async onAnswerQuestion(messageId, answer) {
       const { conv, message } = findMessage(messageId);

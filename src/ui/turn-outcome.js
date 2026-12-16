@@ -2,6 +2,7 @@
 
 import { classifyPermissionBlock } from '../core/permission-block.js';
 import { readQuestion } from '../core/questions.js';
+import { MISSING_SESSION_CODE } from '../core/agents/missing-session.js';
 
 /**
  * @typedef {{ prompt: string, options: string[], status: 'pending'|'answered'|'dismissed',
@@ -33,9 +34,12 @@ export function applyTurnOutcome(message, context, env = {}) {
       status: 'pending',
     };
   }
-  if (!blocked && !parsed) return null;
+  // A stale session id must survive a reload, or the recovery action would disappear with it.
+  const sessionMissing = message.error?.code === MISSING_SESSION_CODE;
+  if (!blocked && !parsed && !sessionMissing) return null;
   return {
     ...(blocked ? { blocked, denials: message.denials } : {}),
+    ...(sessionMissing ? { sessionMissing: { message: String(message.error.message ?? '') } } : {}),
     ...(parsed ? {
       question: {
         id: message.question.id, prompt: parsed.prompt, options: parsed.options,
@@ -64,6 +68,9 @@ function retryFields({ prompt, files, agent, model, modelVariants, effort, permi
 export function restoreTurnOutcome(message, meta) {
   if (!meta || typeof meta !== 'object') return message;
   if (meta.blocked && typeof meta.blocked === 'object') message.blocked = meta.blocked;
+  if (meta.sessionMissing && typeof meta.sessionMissing === 'object') {
+    message.error = { code: MISSING_SESSION_CODE, message: String(meta.sessionMissing.message ?? '') };
+  }
   if (Array.isArray(meta.denials)) message.denials = meta.denials;
   if (meta.question?.prompt) {
     const items = Array.isArray(meta.question.items) && meta.question.items.length > 1

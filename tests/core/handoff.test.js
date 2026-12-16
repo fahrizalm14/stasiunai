@@ -571,3 +571,16 @@ test('stage F: repeated command output never changes the handoff prompt, while s
   const [assistant] = (await store.listMessages(noisyChat.id)).filter(m => m.role === 'assistant');
   expect(assistant.steps[0].detail).toContain('FAIL_DI_TENGAH');
 }));
+
+test('a retried prompt is sent once: the switch summary leaves out the stored copy of it', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const chat = await store.createConversation({});
+  await seed(store, chat.id, false);
+  await store.addMessage({ conversationId: chat.id, role: 'user', text: 'Coba lagi ini' });
+  const service = createHandoffService({ store, runTask: async () => 'LLM' });
+  // The recovered session is ended, so the next turn starts from the switch summary.
+  const result = await service.prepare({ conversationId: chat.id, toAgent: 'codex', fromAgent: 'claude', prompt: 'Coba lagi ini' });
+  expect(result.handoff.summary).toContain('Tambah tombol simpan');
+  expect(result.handoff.summary).not.toContain('Coba lagi ini');
+  expect(result.prompt.split('Coba lagi ini').length - 1).toBe(1);
+}));
