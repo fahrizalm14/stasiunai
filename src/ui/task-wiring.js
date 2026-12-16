@@ -7,6 +7,8 @@ import { createTurnDock } from './turn-dock.js';
 import { createWorktreeDialog } from './worktree-dialog.js';
 import { createWorktreePill } from './worktree-pill.js';
 import { createWorktrees } from './worktrees.js';
+import { createResumePill } from './resume-pill.js';
+import { readSessionForImport, scanAgySessions, scanClaudeSessions, scanCodexSessions } from '../core/cli-sessions/scan.js';
 
 /** @typedef {import('./state.js').Conversation} Conversation */
 
@@ -75,6 +77,30 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     },
   });
 
+  /**
+   * CLI sessions the Resume pill can show: only the chat's folder (`~` when none), and never a session
+   * that is already attached to a chat.
+   * @param {string} agent @param {string} cwd
+   */
+  async function listCliSessions(agent, cwd) {
+    const platform = getPlatform();
+    if (!platform) throw new Error('Platform belum siap.');
+    const attached = new Set(await persistence.getRepo()?.listAgentSessionIds(agent) ?? []);
+    const options = { cwd, exclude: attached };
+    if (agent === 'claude') return scanClaudeSessions(platform, options);
+    if (agent === 'codex') return scanCodexSessions(platform, options);
+    if (agent === 'agy') return scanAgySessions(platform, options);
+    return [];
+  }
+
+  /** Read a listed session and attach it to an empty chat. @param {Conversation} conv @param {any} item */
+  async function importSessionInto(conv, item) {
+    const platform = getPlatform();
+    if (!platform) return false;
+    const detail = await readSessionForImport(platform, item);
+    return persistence.importCliSession(conv, { item, cwd: detail.cwd || item.cwd, messages: detail.messages });
+  }
+
   /** Stop the running turn of any chat (sidebar row menu). @param {string} id */
   function stopConversation(id) {
     const conv = store.state.conversations.find(item => item.id === id);
@@ -89,6 +115,7 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
   });
   /** @type {ReturnType<typeof createWorktreePill> | null} */
   let worktreePill = null;
+  let resumePill = null;
   /** @type {ReturnType<typeof createTurnDock> | null} */
   let turnDock = null;
 
@@ -195,6 +222,19 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
       slot.append(worktreePill.el);
       return worktreePill;
     },
+    /**
+     * Put the Resume pill next to the folder and worktree pills on the chat start screen.
+     * @param {{ slot: HTMLElement }} mount
+     */
+    mountResumePill({ slot }) {
+      resumePill = createResumePill({
+        listSessions: listCliSessions,
+        importSession: importSessionInto,
+        toast: (message, options) => toast(message, options),
+      });
+      slot.append(resumePill.el);
+      return resumePill;
+    },
     /** Put the Antigravity-style interactive turn prompt dock above the composer card. @param {HTMLElement} slot */
     mountTurnDock(slot) {
       turnDock = createTurnDock(messageHandlers);
@@ -207,6 +247,7 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     render(conv) {
       queueStrip.render(conv, queue);
       worktreePill?.render(conv);
+      resumePill?.render(conv);
       turnDock?.render(conv);
       // Inspect again when the platform becomes ready or the chat's folder changes (new and ongoing chats).
       // Worktrees are saved with the chat, so they are offered only when stored history is available.

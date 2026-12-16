@@ -294,3 +294,50 @@ export function createAgentIcon(agentId, size = 16) {
 
   return wrap;
 }
+
+/**
+ * Resume icon: a circular arrow with circuit nodes, filled with a cyan-to-violet gradient.
+ * The gradient is defined inside each SVG so it renders the same in light and dark themes.
+ * @param {number} [size=14]
+ * @returns {SVGSVGElement}
+ */
+export function createResumeIcon(size = 14) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', 'ui-icon resume-icon');
+  const defs = document.createElementNS(SVG_NS, 'defs');
+  const gradient = document.createElementNS(SVG_NS, 'linearGradient');
+  gradient.setAttribute('id', 'stasiun-resume-gradient');
+  gradient.setAttribute('x1', '0');
+  gradient.setAttribute('y1', '0');
+  gradient.setAttribute('x2', '24');
+  gradient.setAttribute('y2', '24');
+  gradient.setAttribute('gradientUnits', 'userSpaceOnUse');
+  for (const [offset, color] of [['0', '#22d3ee'], ['1', '#8b5cf6']]) {
+    const stop = document.createElementNS(SVG_NS, 'stop');
+    stop.setAttribute('offset', offset);
+    stop.setAttribute('stop-color', color);
+    gradient.appendChild(stop);
+  }
+  defs.appendChild(gradient);
+  svg.appendChild(defs);
+  const stroke = 'url(#stasiun-resume-gradient)';
+  const shapes = [
+    ['path', { d: 'M19.5 12a7.5 7.5 0 1 1-2.2-5.3', stroke, 'stroke-width': '1.8', 'stroke-linecap': 'round' }],
+    ['path', { d: 'M19.5 4.5v4h-4', stroke, 'stroke-width': '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }],
+    ['path', { d: 'M9 12h2.5l1.5-2', stroke, 'stroke-width': '1.4', 'stroke-linecap': 'round' }],
+    ['circle', { cx: '9', cy: '12', r: '1.2', fill: stroke, stroke: 'none' }],
+    ['circle', { cx: '13', cy: '10', r: '1', fill: stroke, stroke: 'none' }],
+    ['circle', { cx: '12', cy: '15', r: '1', fill: stroke, stroke: 'none' }],
+  ];
+  for (const [tag, attrs] of shapes) {
+    const el = document.createElementNS(SVG_NS, tag);
+    for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
+    svg.appendChild(el);
+  }
+  return svg;
+}

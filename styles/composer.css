@@ -238,3 +238,12 @@
   color: var(--text-muted);
   margin-left: -1px;
 }
+
+/* Resume pill: the icon carries the cyan-to-violet accent; hover adds a soft glow in both themes. */
+.pill-resume .resume-icon {
+  transition: filter var(--dur-fast) ease;
+}
+
+.pill-resume:hover:not(:disabled) .resume-icon {
+  filter: drop-shadow(0 0 4px var(--glow-violet)) drop-shadow(0 0 2px var(--glow-cyan));
+}

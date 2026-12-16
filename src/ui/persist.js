@@ -3,6 +3,7 @@ import { createConversationService } from '../core/conversations.js';
 import { createProjectService, DEFAULTS_SETTING } from '../core/projects.js';
 import { createWorkspaceFiles } from '../core/workspace-files.js';
 import { applyWorktree, getVisibleConversations, mapStoredConversation, mapStoredMessage } from './stored-chat.js';
+import { ensureStoredConversation } from './turns.js';
 
 /** @typedef {import('./state.js').Conversation} Conversation */
 /** @typedef {import('./state.js').GlobalDefaults} GlobalDefaults */
@@ -291,6 +292,31 @@ export function createPersistence({
     return change;
   }
 
+  /**
+   * Attach a CLI session to an empty chat and show its history. Later messages resume that session.
+   * @param {Conversation} conv
+   * @param {{ item: { id: string, agent: string, title: string }, cwd: string, messages: { role: 'user' | 'assistant', text: string }[] }} imported
+   */
+  async function importCliSession(conv, { item, cwd, messages }) {
+    if (!chats || !repo || conv.messages.length || conv.running) return false;
+    await ensureStoredConversation(store, chats, conv);
+    await repo.importAgentSession({
+      conversationId: conv.id, agent: item.agent, sessionId: item.id, folderPath: cwd, title: item.title, messages,
+    });
+    conv.loaded = false;
+    conv.messages = [];
+    await loadConversation(conv);
+    store.notify();
+    return true;
+  }
+
+  /** Remember a chat's working folder so it survives a reload. @param {string} id @param {string} folderPath */
+  function setConversationFolder(id, folderPath) {
+    const conv = state.conversations.find(item => item.id === id);
+    if (!conv?.persisted || !repo) return Promise.resolve();
+    return repo.updateConversation(id, { folderPath }).catch(() => {});
+  }
+
   function renameConversation(id, title) {
     const clean = title.trim();
     if (!clean) return;
@@ -451,6 +477,7 @@ export function createPersistence({
   return {
     init, refreshConversations, searchConversations, openConversation, createNewChat, ensureLoaded,
     applyProjectToActive, renameConversation, moveConversation, togglePinConversation, archiveConversation, deleteConversation,
+    importCliSession, setConversationFolder,
     createProject, updateProject, archiveProject, saveGlobalDefaults,
     getChatsService: () => state.storageReady ? chats : null,
     getRepo: () => state.storageReady ? repo : null,
