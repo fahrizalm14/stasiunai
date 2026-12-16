@@ -174,6 +174,16 @@ test('Antigravity uses turn usage and handles tool steps and quota failures', ()
   expect(events[0]).toMatchObject({ kind: 'command', state: 'running', detail: 'ls' });
   expect(events[1]).toMatchObject({ kind: 'file', state: 'done', detail: 'notes.txt' });
   expect(events[3]).toEqual({ type: 'usage', inputTokens: 4, outputTokens: 5 });
+  const partialUsage = parse(agy, [
+    { event: 'step_update', step_update: { step_type: 'agent_response', step_index: 1,
+      usage: { input_tokens: 10, output_tokens: 1, cache_read_tokens: 0, cache_write_tokens: 0 } } },
+    { event: 'step_update', step_update: { step_type: 'agent_response', step_index: 2,
+      usage: { input_tokens: 20, output_tokens: 2, cache_read_tokens: 5 } } },
+    { event: 'result', result: { status: 'SUCCESS', num_turns: 2 } },
+  ]).find(event => event.type === 'usage');
+  expect(partialUsage).toEqual({
+    type: 'usage', inputTokens: 35, outputTokens: 3, cacheReadTokens: 5, contextTokens: 25,
+  });
   expect(parse(agy, [{ event: 'result', result: { status: 'RESOURCE_EXHAUSTED' } }])
     .map(event => event.type)).toEqual(['limit', 'error', 'done']);
 });
@@ -238,12 +248,14 @@ test('all three adapters report full token usage including cache write, cache re
     type: 'usage',
     inputTokens: 17339,
     outputTokens: 5,
+    cacheWriteTokens: 0,
     cacheReadTokens: 11520,
   });
   expect(await readUsage(agy, 'agy-turn1.jsonl')).toEqual({
     type: 'usage',
     inputTokens: 14043,
     outputTokens: 27,
+    cacheReadTokens: 0,
     thinkingTokens: 25,
   });
   expect(await readUsage(agy, 'agy-turn2.jsonl')).toEqual({

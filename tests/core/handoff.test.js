@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { changedFiles, condenseMessage, createHandoffService } from '../../src/core/handoff.js';
+import { changedFiles, condenseMessage, createHandoffService, MAX_TRANSCRIPT_CHARS } from '../../src/core/handoff.js';
 import { isLimitBlocking, suggestAgent } from '../../src/core/limit-switch.js';
 import { createMemoryScopes } from '../../src/core/memory/scopes.js';
 import { openStore } from '../../src/core/store/repo.js';
@@ -426,7 +426,66 @@ test('failed chunks stay outside saved compaction coverage and are retried', asy
     conversationId: 'chat', tailCount: 1, previousSummary: first.body, previousUptoId: first.uptoMessageId,
   });
   expect(retry.body).toContain('WAJIB-V1');
-  expect(retry.uptoMessageId).toBe('m22');
+  expect(retry.uptoMessageId).toBe('m23');
+});
+
+test('long messages reach handoff and compaction in full, including messages in the compacted tail', async () => {
+  const marker = 'Wajib pertahankan format v1.';
+  const message = {
+    id: 'm1', role: 'user',
+    text: `${'Catatan awal. '.repeat(100)}\n  ${marker}${'\n  Catatan lanjutan.'.repeat(800)}`,
+  };
+  const prompts = [];
+  const service = createHandoffService({
+    store: {
+      listMessages: async () => [message],
+      getLastAgentSession: async () => null,
+      getLatestHandoff: async () => null,
+      addHandoff: async input => input,
+    },
+    runTask: async prompt => {
+      prompts.push(prompt);
+      return prompt.includes(marker) ? marker : 'Ringkasan.';
+    },
+  });
+  const records = () => prompts.flatMap(prompt =>
+    prompt.split('New messages:\n').at(-1).split('\n').map(line => JSON.parse(line)));
+  const handoff = await service.prepare({ conversationId: 'c1', toAgent: 'codex', prompt: 'Lanjut.' });
+  expect(handoff.prompt).toContain(marker);
+  expect(records().map(record => record.isi).join('')).toBe(message.text);
+  expect(records().every(record => record.sumber.startsWith('pengguna'))).toBe(true);
+  expect(prompts.every(prompt => prompt.split('New messages:\n').at(-1).length <= MAX_TRANSCRIPT_CHARS)).toBe(true);
+
+  prompts.length = 0;
+  const compacted = await service.compact({ conversationId: 'c1' });
+  expect(compacted.summary).toContain(marker);
+  expect(compacted.uptoMessageId).toBe('m1');
+  expect(records().map(record => record.isi).join('')).toBe(message.text);
+
+  prompts.length = 0;
+  const again = await service.compact({
+    conversationId: 'c1', previousSummary: compacted.body, previousUptoId: compacted.uptoMessageId,
+  });
+  expect(again.summary).toBe(compacted.summary);
+  expect(prompts).toHaveLength(0);
+});
+
+test('a failed fragment never marks an incomplete message as covered', async () => {
+  const message = { id: 'm1', role: 'user', text: 'Wajib pertahankan v1. '.repeat(800) };
+  let calls = 0;
+  const service = createHandoffService({
+    store: { listMessages: async () => [message] },
+    async runTask() {
+      calls += 1;
+      if (calls === 2) throw Error('Unavailable');
+      return 'Wajib pertahankan v1.';
+    },
+  });
+  const first = await service.compact({ conversationId: 'c1' });
+  expect(calls).toBeGreaterThan(2);
+  expect(first.uptoMessageId).toBeNull();
+  const next = await service.compact({ conversationId: 'c1', previousSummary: first.body, previousUptoId: first.uptoMessageId });
+  expect(next.uptoMessageId).toBe('m1');
 });
 
 test('a partial switch remains in history and a later switch retries its source messages', () => withStoreDir(async dir => {

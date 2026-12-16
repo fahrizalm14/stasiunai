@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import * as agy from '../../src/core/agents/agy.js';
 import * as claude from '../../src/core/agents/claude.js';
 import * as codex from '../../src/core/agents/codex.js';
-import { pickUsage } from '../../src/core/agents/common.js';
+import { pickUsage, usageEvent } from '../../src/core/agents/common.js';
 import { activeSessionContext, createContextMeter, turnBreakdown } from '../../src/ui/context-meter.js';
 import { openStore } from '../../src/core/store/repo.js';
 import { createNodePlatform } from '../../src/platform/node.js';
@@ -176,9 +176,18 @@ test('a streaming turn does not replace the last finished usage', async () => {
   expect(activeSessionContext(conv).tokens).toBe(43_040);
 });
 
-test('turnBreakdown treats a missing cache split as zero new input when totals are reported without cache', () => {
+test('missing cache data stays unknown and explicit zero survives persistence normalization', async () => {
   expect(turnBreakdown({ inputTokens: 500, outputTokens: 20 })).toEqual({
-    totalIn: 500, fresh: 500, cacheRead: 0, cacheWrite: 0, output: 20, thinking: 0,
+    totalIn: 500, fresh: null, cacheRead: null, cacheWrite: null, output: 20, thinking: 0,
+  });
+  const [usage] = usageEvent({ input_tokens: 500, cache_read_tokens: 0, cache_write_tokens: 0 });
+  expect(turnBreakdown(pickUsage(usage))).toMatchObject({ fresh: 500, cacheRead: 0, cacheWrite: 0 });
+  await withDOM(async root => {
+    const { host, meter, opened } = mountMeter(root);
+    meter.render(conversation('codex', { inputTokens: 500, cacheReadTokens: 0 }));
+    host.querySelector('.context-meter-btn').dispatchEvent(new Event('click'));
+    const details = opened().content.querySelector('.context-popover-details').textContent;
+    expect(details).toContain('Baru: tidak diketahui · Baca cache: 0 (0%) · Tulis cache: tidak diketahui');
   });
 });
 

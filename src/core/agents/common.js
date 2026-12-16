@@ -144,11 +144,11 @@ export function usageEvent(usage, { inputIncludesCache = true, contextTokens, co
     ?? usage?.output_tokens_details?.thinking_tokens ?? usage?.thinkingTokens;
   if (typeof rawInput !== 'number' && typeof rawOutput !== 'number'
     && typeof rawCacheWrite !== 'number' && typeof rawCacheRead !== 'number') return [];
-  const cacheWriteTokens = Number.isFinite(rawCacheWrite) && rawCacheWrite > 0 ? rawCacheWrite : 0;
-  const cacheReadTokens = Number.isFinite(rawCacheRead) && rawCacheRead > 0 ? rawCacheRead : 0;
+  const cacheWriteTokens = Number.isFinite(rawCacheWrite) && rawCacheWrite >= 0 ? rawCacheWrite : undefined;
+  const cacheReadTokens = Number.isFinite(rawCacheRead) && rawCacheRead >= 0 ? rawCacheRead : undefined;
   const thinkingTokens = Number.isFinite(rawThinking) && rawThinking > 0 ? rawThinking : 0;
   const baseInput = Number.isFinite(rawInput) ? rawInput : 0;
-  const inputTokens = inputIncludesCache ? baseInput : baseInput + cacheWriteTokens + cacheReadTokens;
+  const inputTokens = inputIncludesCache ? baseInput : baseInput + (cacheWriteTokens ?? 0) + (cacheReadTokens ?? 0);
   const outputTokens = Number.isFinite(rawOutput) ? rawOutput : 0;
   const ctxTok = Number.isFinite(contextTokens) && contextTokens > 0 ? contextTokens : 0;
   const ctxWin = Number.isFinite(contextWindow) && contextWindow > 0 ? contextWindow : 0;
@@ -156,8 +156,8 @@ export function usageEvent(usage, { inputIncludesCache = true, contextTokens, co
     type: 'usage',
     inputTokens,
     outputTokens,
-    ...(cacheWriteTokens > 0 ? { cacheWriteTokens } : {}),
-    ...(cacheReadTokens > 0 ? { cacheReadTokens } : {}),
+    ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
+    ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
     ...(thinkingTokens > 0 ? { thinkingTokens } : {}),
     ...(ctxTok > 0 ? { contextTokens: ctxTok } : {}),
     ...(ctxWin > 0 ? { contextWindow: ctxWin } : {}),
@@ -168,16 +168,15 @@ export function pickUsage(usage) {
   if (!usage || typeof usage !== 'object') return null;
   const inputTokens = Number(usage.inputTokens ?? 0);
   const outputTokens = Number(usage.outputTokens ?? 0);
-  const cacheWriteTokens = Number(usage.cacheWriteTokens ?? 0);
-  const cacheReadTokens = Number(usage.cacheReadTokens ?? 0);
+  const { cacheWriteTokens, cacheReadTokens } = usage;
   const thinkingTokens = Number(usage.thinkingTokens ?? 0);
   const contextTokens = Number(usage.contextTokens ?? 0);
   const contextWindow = Number(usage.contextWindow ?? 0);
   return {
     inputTokens: Number.isFinite(inputTokens) ? inputTokens : 0,
     outputTokens: Number.isFinite(outputTokens) ? outputTokens : 0,
-    ...(Number.isFinite(cacheWriteTokens) && cacheWriteTokens > 0 ? { cacheWriteTokens } : {}),
-    ...(Number.isFinite(cacheReadTokens) && cacheReadTokens > 0 ? { cacheReadTokens } : {}),
+    ...(Number.isFinite(cacheWriteTokens) && cacheWriteTokens >= 0 ? { cacheWriteTokens } : {}),
+    ...(Number.isFinite(cacheReadTokens) && cacheReadTokens >= 0 ? { cacheReadTokens } : {}),
     ...(Number.isFinite(thinkingTokens) && thinkingTokens > 0 ? { thinkingTokens } : {}),
     ...(Number.isFinite(contextTokens) && contextTokens > 0 ? { contextTokens } : {}),
     ...(Number.isFinite(contextWindow) && contextWindow > 0 ? { contextWindow } : {}),
