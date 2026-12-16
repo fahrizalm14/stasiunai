@@ -84,6 +84,118 @@ for (const [agent, adapter] of Object.entries({ claude, codex, agy })) {
   });
 }
 
+for (const [agent, adapter, planRecord, checklistRecord] of [
+  ['codex', codex,
+    (stage, slot, text) => ({
+      type: `item.${stage}`, item: { type: 'plan', id: slot === 0 ? 'plan-a' : 'plan-b', text },
+    }),
+    (text) => ({
+      type: 'item.completed', item: { type: 'todo_list', id: 'todo-1', items: [{ text, completed: false }] },
+    })],
+  ['agy', agy,
+    (stage, slot, text) => ({
+      event: 'step_update',
+      step_update: {
+        step_index: slot === 0 ? 11 : 12, step_type: 'plan', state: stage === 'started' ? 'ACTIVE' : 'DONE', text,
+      },
+    }),
+    (text) => ({
+      event: 'step_update',
+      step_update: {
+        step_type: 'tool_call', tool_name: 'plan', step_index: 13, state: 'ACTIVE',
+        tool_info: { parameters: { todos: [{ text }] } },
+      },
+    })],
+]) {
+  test(`${agent} overlapping text plans render separately while streaming and from saved history`, () => withDOM(root => {
+    const parser = {};
+    const steps = [];
+    let nextId = 0;
+    const feed = (record, offset = 0) => {
+      for (const event of adapter.parseLine(JSON.stringify(record), parser)) {
+        if (event.type === 'step') recordAgentStep(steps, event, offset, () => `${agent}-step-${nextId++}`);
+      }
+    };
+    const message = {
+      id: 'turn', role: 'assistant', agent, text: '', status: 'streaming', steps, answerOffset: 0,
+    };
+    const live = createMessageNode(message, {});
+    root.append(live.el);
+    const liveUpdate = () => live.update({ ...message, steps: [...steps] });
+    const openWork = container => {
+      const work = container.querySelector('.work-block');
+      if (!work.open) {
+        work.open = true;
+        work.dispatchEvent(new Event('toggle'));
+      }
+      return work;
+    };
+    const readRows = work => work.querySelectorAll('.step-item').map(row => {
+      if (!row.open) {
+        row.open = true;
+        row.dispatchEvent(new Event('toggle'));
+      }
+      return {
+        title: row.querySelector('.step-title').textContent,
+        detail: row.querySelector('.step-detail')?.textContent ?? '',
+        state: row.dataset.state,
+      };
+    });
+
+    feed(planRecord('started', 0, 'Rencana A'));
+    liveUpdate();
+    let work = openWork(live.el);
+    expect(work.dataset.state).toBe('running');
+    expect(readRows(work)).toEqual([{ title: 'Rencana', detail: 'Rencana A', state: 'running' }]);
+
+    feed(planRecord('started', 1, 'Rencana B'));
+    liveUpdate();
+    work = openWork(live.el);
+    expect(readRows(work)).toEqual([
+      { title: 'Rencana', detail: 'Rencana A', state: 'running' },
+      { title: 'Rencana', detail: 'Rencana B', state: 'running' },
+    ]);
+
+    feed(planRecord('completed', 0, 'Rencana A'));
+    liveUpdate();
+    expect(readRows(openWork(live.el))).toEqual([
+      { title: 'Rencana', detail: 'Rencana A', state: 'done' },
+      { title: 'Rencana', detail: 'Rencana B', state: 'running' },
+    ]);
+
+    feed(planRecord('completed', 1, 'Rencana B'));
+    feed(checklistRecord('Langkah berikutnya'));
+    liveUpdate();
+    work = openWork(live.el);
+    expect(readRows(work)).toEqual([
+      { title: 'Rencana', detail: 'Rencana A', state: 'done' },
+      { title: 'Rencana', detail: 'Rencana B', state: 'done' },
+    ]);
+    expect(live.el.querySelector('.todo-card')).not.toBeNull();
+
+    message.text = 'Jawaban akhir.';
+    message.status = 'done';
+    live.update({ ...message, steps: [...steps] });
+    live.cleanup();
+
+    const stored = mapStoredMessage(JSON.parse(JSON.stringify(message)));
+    const history = createMessageNode(stored, {});
+    root.append(history.el);
+    const timeline = history.el.querySelector('.message-timeline');
+    expect(timeline.children.map(el => el.className)).toEqual(['work-block', 'todo-card', 'markdown-host']);
+    expect(timeline.children[0].open).toBeFalsy();
+    expect(openWork(history.el).dataset.state).toBe('done');
+    expect(readRows(timeline.children[0])).toEqual([
+      { title: 'Rencana', detail: 'Rencana A', state: 'done' },
+      { title: 'Rencana', detail: 'Rencana B', state: 'done' },
+    ]);
+    expect(timeline.children[0].contains(timeline.children[1])).toBe(false);
+    expect(timeline.children[0].contains(timeline.children[2])).toBe(false);
+    expect(renderedMarkdown(timeline.children[2]).trim()).toBe('Jawaban akhir.');
+    history.cleanup();
+  }));
+}
+
 test('narration-split steps fold into one closed work block; the answer stays outside', () => withDOM(() => {
   const timeline = createMessageTimeline();
   timeline.update('Awal. Lagi. Jawaban akhir.', steps, false);

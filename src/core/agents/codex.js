@@ -162,7 +162,8 @@ export function parseLine(line, state = {}) {
         ? trackCommandOverlap(record.item, state.activeCommands) : [];
       const events = itemEvents(record, state);
       for (const event of events) {
-        if (event.type === 'step' && event.kind !== 'plan' && event.key === undefined && typeof record.item?.id === 'string') {
+        const checklist = event.kind === 'plan' && event.info?.op === 'todo';
+        if (event.type === 'step' && !checklist && event.key === undefined && typeof record.item?.id === 'string') {
           event.key = record.item.id;
         }
       }
