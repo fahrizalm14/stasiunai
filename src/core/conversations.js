@@ -55,20 +55,23 @@ export function createConversationService(platform, store) {
    * the final save waits for it, so the diff is stored with the turn.
    * @param {Turn} turn @param {PendingTurn} state @param {string} stepId
    * @param {import('./step-info.js').StepInfo} info
+   * @param {(info: import('./step-info.js').StepInfo) => void} [onStepInfo]
    */
-  function attachDiff(turn, state, stepId, info) {
+  function attachDiff(turn, state, stepId, info, onStepInfo) {
     const work = fileStepDiff(platform, turn.cwd, info).then(next => {
       const step = state.output.steps.find(candidate => candidate.id === stepId);
       if (!next || !step || step.info?.diff?.length) return;
       step.info = next;
+      onStepInfo?.(next);
       state.dirty = true;
       if (state.output.status === 'streaming') schedule(turn, state);
     }, () => {});
     state.diffWork = [...(state.diffWork ?? []), work];
   }
 
-  /** @param {Turn} turn @param {AgentEvent} event */
-  function recordEvent(turn, event) {
+  /** @param {Turn} turn @param {AgentEvent} event
+   * @param {(info: import('./step-info.js').StepInfo) => void} [onStepInfo] */
+  function recordEvent(turn, event, onStepInfo) {
     const state = pendingTurns.get(turn);
     if (!state) return;
     const { output } = state;
@@ -109,7 +112,7 @@ export function createConversationService(platform, store) {
         recordAgentStep(output.steps, event, output.text.length, () => crypto.randomUUID());
         if (event.kind === 'file' && event.state === 'done' && needsGitDiff(event.info)) {
           const target = output.steps.findLast(step => step.kind === 'file' && (event.key === undefined || step.key === event.key));
-          if (target) attachDiff(turn, state, target.id, event.info);
+          if (target) attachDiff(turn, state, target.id, event.info, onStepInfo);
         }
         break;
       case 'usage':

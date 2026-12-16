@@ -22,6 +22,15 @@ test('file steps without a CLI diff get the Git diff for their file, using absol
   expect(relative?.added).toBe(1);
   expect(await fileStepDiff(platform, root, { op: 'edit', files: [{ path: '/etc/hosts', op: 'edit' }] })).toBeUndefined();
   expect(await fileStepDiff(platform, root, { op: 'edit', files: [{ path: '../escape.md', op: 'edit' }] })).toBeUndefined();
+
+  await writeFile(`${root}/.gitignore`, 'ignored.txt\n');
+  await writeFile(`${root}/ignored.txt`, 'ignored content\n');
+  await writeFile(`${root}/auth.json`, '{}\n');
+  await writeFile(`${root}/new.md`, 'new content\n');
+  expect(await fileStepDiff(platform, root, { op: 'create', path: 'ignored.txt' })).toBeUndefined();
+  expect(await fileStepDiff(platform, root, { op: 'create', path: 'auth.json' })).toBeUndefined();
+  expect(await fileStepDiff(platform, root, { op: 'create', path: 'new.md' }))
+    .toMatchObject({ added: 1, diff: ['+new content'] });
 }));
 
 test('path-only agy edit steps need a Git diff, while reads and finished diffs do not', () => inTemp(async root => {
