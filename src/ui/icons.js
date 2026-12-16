@@ -138,6 +138,17 @@ const ICON_SHAPES = {
     ['path', { d: 'M12 11v5' }],
     ['path', { d: 'M12 8h.01' }],
   ],
+  'circle-help': [
+    ['circle', { cx: '12', cy: '12', r: '9' }],
+    ['path', { d: 'M9.5 9a2.5 2.5 0 1 1 3.8 2.1c-.9.6-1.3 1.1-1.3 2.4M12 17h.01' }],
+  ],
+  clock: [
+    ['circle', { cx: '12', cy: '12', r: '9' }],
+    ['path', { d: 'M12 7v5l3 2' }],
+  ],
+  pause: [
+    ['path', { d: 'M9 5v14M15 5v14' }],
+  ],
   'check-circle': [
     ['circle', { cx: '12', cy: '12', r: '9' }],
     ['path', { d: 'm8.5 12.5 2.5 2.5 4.5-5' }],

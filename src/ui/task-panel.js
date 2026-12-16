@@ -3,6 +3,7 @@
 import { getAgentLabel } from './agents.js';
 import { createIcon } from './icons.js';
 import { HOLD_LABELS } from './task-queue.js';
+import { activeTurnPrompt } from './turn-dock.js';
 
 /** @typedef {ReturnType<typeof import('./task-queue.js').createTaskQueue>} TaskQueue */
 
@@ -40,6 +41,16 @@ export function taskStatus(conv, queue) {
   if (!queued) return null;
   const reason = queue.holdReason(conv);
   return { label: reason ? HOLD_LABELS[reason] : 'Mengantre', tone: reason === 'paused' ? 'paused' : 'queued', queued };
+}
+
+/** @param {import('./state.js').Conversation} conv @param {TaskQueue} queue */
+export function sidebarConversationStatus(conv, queue) {
+  const status = taskStatus(conv, queue);
+  if (status?.tone === 'running' || status?.tone === 'question') return status;
+  const prompt = activeTurnPrompt(conv);
+  if (prompt?.kind === 'question') return { label: 'Butuh jawaban', tone: 'question', queued: status?.queued ?? 0 };
+  if (prompt?.kind === 'blocked') return { label: 'Terblokir oleh izin', tone: 'blocked', queued: status?.queued ?? 0 };
+  return status;
 }
 
 /**
