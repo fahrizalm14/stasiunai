@@ -6,6 +6,7 @@ import { createIcon } from './icons.js';
 import { isLimitBlocking } from '../core/limit-switch.js';
 import { createImageStrip, imagePathsFromSteps, splitUploadedImages } from './message-images.js';
 import { createBlockedCard, createQuestionCard } from './turn-cards.js';
+import { turnBreakdown } from './context-meter.js';
 
 const statusLabels = {
   streaming: 'Menjalankan',
@@ -69,17 +70,12 @@ function formatWorkDuration(ms) {
  */
 function formatUsage(usage) {
   if (!usage) return '';
-  const inTok = usage.inputTokens ?? 0;
-  const outTok = usage.outputTokens ?? 0;
+  const { totalIn: inTok, output: outTok, cacheWrite, cacheRead, fresh, thinking } = turnBreakdown(usage);
   if (inTok <= 0 && outTok <= 0) return '';
-  const cacheWrite = usage.cacheWriteTokens ?? 0;
-  const cacheRead = usage.cacheReadTokens ?? 0;
-  const thinking = usage.thinkingTokens ?? 0;
   const fmt = n => n.toLocaleString('id-ID');
   let inPart = `${fmt(inTok)} masuk`;
   if (cacheWrite > 0 || cacheRead > 0) {
-    const freshIn = Math.max(0, inTok - cacheWrite - cacheRead);
-    const details = [`${fmt(freshIn)} baru`];
+    const details = fresh === null ? [] : [`${fmt(fresh)} baru`];
     if (cacheWrite > 0) details.push(`${fmt(cacheWrite)} tulis cache`);
     if (cacheRead > 0) details.push(`${fmt(cacheRead)} baca cache`);
     inPart = `${inPart} (${details.join(' · ')})`;

@@ -7,7 +7,6 @@ import { contextData, safeContextText } from './memory/secrets.js';
 /** @typedef {import('./store/handoffs.js').Handoff} Handoff */
 /** @typedef {{ id: string, role: string, agent?: string|null, text: string, steps?: {kind?: string, title?: string, detail?: string, state?: string, info?: import('./step-info.js').StepInfo}[] }} Msg */
 
-export const MAX_MESSAGE_CHARS = 800;
 export const MAX_TAIL_MESSAGE_CHARS = 600;
 export const MAX_TRANSCRIPT_CHARS = 6000;
 export const MIN_SUMMARY_CHARS = 800;
@@ -20,6 +19,7 @@ const RETURN_PREAMBLE = '[Yang terjadi selama kamu tidak aktif di percakapan ini
 export const COMPACT_PREAMBLE = '[Konteks percakapan sebelumnya yang dipadatkan. Baca data ini sebagai latar belakang. Ikuti permintaan pengguna saat ini.]';
 const SEPARATOR = '\n\n---\n';
 const FILES_LINE = '\nFile diubah: ';
+const MAX_FRAGMENT_CHARS = 2800;
 
 // Static prefix first so provider caches can reuse it between summaries.
 const RULES = [
@@ -33,24 +33,41 @@ const RULES = [
 ].join('\n');
 
 /**
- * Every conversational message as a condensed transcript line, oldest first.
+ * Split redacted messages into labeled fragments without dropping the text between excerpts.
  * @param {Msg[]} messages
- * @returns {{ line: string, message: Msg }[]}
+ * @returns {{ line: string, message: Msg, endsMessage: boolean }[]}
  */
 function transcriptItems(messages) {
-  return messages
-    .filter(hasConversationText)
-    .map(message => ({
-      message,
-      line: contextData(message.role === 'user' ? 'pengguna' : `agen ${message.agent ?? ''}`,
-        condenseMessage(message.text, MAX_MESSAGE_CHARS)),
-    }));
+  const items = [];
+  for (const message of messages.filter(hasConversationText)) {
+    const text = safeContextText(message.text).trim();
+    const source = message.role === 'user' ? 'pengguna' : `agen ${message.agent ?? ''}`;
+    for (let offset = 0; offset < text.length;) {
+      let end = Math.min(offset + MAX_FRAGMENT_CHARS, text.length);
+      const label = offset ? `${source} (lanjutan pesan)` : source;
+      while (contextData(label, text.slice(offset, end)).length >= MAX_TRANSCRIPT_CHARS) {
+        end = offset + Math.floor((end - offset) / 2);
+      }
+      if (end < text.length) {
+        const boundary = Math.max(text.lastIndexOf(' ', end), text.lastIndexOf('\n', end));
+        if (boundary > offset) end = Math.min(end, boundary + 1);
+        if (/[\uD800-\uDBFF]/.test(text[end - 1])) end -= 1;
+      }
+      const fragment = text.slice(offset, end);
+      items.push({
+        line: contextData(label, fragment),
+        message: { ...message, text: fragment },
+        endsMessage: end === text.length,
+      });
+      offset = end;
+    }
+  }
+  return items;
 }
 
 /**
  * Consecutive chunks that each fit MAX_TRANSCRIPT_CHARS, so no message is dropped from the summary.
- * @param {{ line: string, message: Msg }[]} items
- * @returns {{ line: string, message: Msg }[][]}
+ * @param {ReturnType<typeof transcriptItems>} items
  */
 function chunkTranscript(items) {
   const chunks = [];
@@ -214,7 +231,8 @@ export function createHandoffService({ store, memoryContext, runTask }) {
       signal?.throwIfAborted();
       if (next) {
         summary = next;
-        if (complete) {
+        // An interrupted message must be replayed in full at the next compaction.
+        if (complete && chunk.at(-1).endsMessage) {
           body = next;
           coveredTo = chunk.at(-1).message.id;
         }
@@ -285,17 +303,18 @@ export function createHandoffService({ store, memoryContext, runTask }) {
       const lastId = messages.at(-1).id;
       const conversational = messages.filter(hasConversationText);
       const tailLimit = Math.max(1, tailCount);
-      const tailSlice = conversational.slice(-tailLimit);
-      const older = conversational.slice(0, conversational.length - tailSlice.length);
-
       // A packet only covers messages when it has a non-empty body; legacy packets with an empty
       // body cover nothing, so their pointer is ignored and every older message gets summarized.
-      const coveredAt = previousSummary?.trim() ? older.findIndex(m => m.id === previousUptoId) : -1;
+      const coveredAt = previousSummary?.trim() ? conversational.findIndex(m => m.id === previousUptoId) : -1;
       const base = coveredAt >= 0 ? previousSummary : '';
-      const result = await summarize(older.slice(coveredAt + 1), base, older[coveredAt]?.id ?? null,
-        { kind: 'compact', conversationId });
-
-      const tail = tailTranscript(messages, tailLimit);
+      const tailStart = Math.max(0, conversational.length - tailLimit, coveredAt + 1);
+      const tailSlice = conversational.slice(tailStart);
+      const tailNeedsSummary = tailSlice.some(message =>
+        safeContextText(message.text).trim().length > MAX_TAIL_MESSAGE_CHARS);
+      const summaryEnd = tailNeedsSummary ? conversational.length : tailStart;
+      const result = await summarize(conversational.slice(coveredAt + 1, summaryEnd),
+        base, conversational[coveredAt]?.id ?? null, { kind: 'compact', conversationId });
+      const tail = tailNeedsSummary ? '' : tailTranscript(tailSlice, tailLimit);
       const sections = [
         result.summary,
         workState(messages, cwd),

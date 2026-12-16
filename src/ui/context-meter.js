@@ -92,11 +92,11 @@ export function activeSessionContext(conv) {
  */
 export function turnBreakdown(usage) {
   const totalIn = usage.inputTokens ?? 0;
-  const cacheWrite = usage.cacheWriteTokens ?? 0;
-  const cacheRead = usage.cacheReadTokens ?? 0;
+  const cacheWrite = usage.cacheWriteTokens ?? null;
+  const cacheRead = usage.cacheReadTokens ?? null;
   return {
     totalIn,
-    fresh: Math.max(0, totalIn - cacheWrite - cacheRead),
+    fresh: cacheWrite === null || cacheRead === null ? null : Math.max(0, totalIn - cacheWrite - cacheRead),
     cacheWrite,
     cacheRead,
     output: usage.outputTokens ?? 0,
@@ -201,9 +201,10 @@ export function createContextMeter(container, { popover, onCompact }) {
     const b = turnBreakdown(stats.usage);
     const lines = [];
     if (b.totalIn > 0) {
-      const hitPct = Math.round((b.cacheRead / b.totalIn) * 100);
+      const display = count => count === null ? 'tidak diketahui' : fmt(count);
+      const hitRate = b.cacheRead === null ? '' : ` (${Math.round((b.cacheRead / b.totalIn) * 100)}%)`;
       lines.push(`Total giliran terakhir (semua permintaan): ${fmt(b.totalIn)} masuk`);
-      lines.push(`Baru: ${fmt(b.fresh)} · Baca cache: ${fmt(b.cacheRead)} (${hitPct}%) · Tulis cache: ${fmt(b.cacheWrite)}`);
+      lines.push(`Baru: ${display(b.fresh)} · Baca cache: ${display(b.cacheRead)}${hitRate} · Tulis cache: ${display(b.cacheWrite)}`);
     }
     if (b.output > 0) lines.push(`Keluaran: ${fmt(b.output)} token`);
     if (b.thinking > 0) lines.push(`Penalaran: ${fmt(b.thinking)} token (sudah termasuk keluaran)`);
@@ -213,10 +214,10 @@ export function createContextMeter(container, { popover, onCompact }) {
     const hint = document.createElement('p');
     hint.className = 'context-popover-hint';
     hint.textContent = !stats.known
-      ? 'Padatkan manual jika percakapan terasa panjang. Ringkasan, status kerja, dan 5 pesan terakhir tetap dibuat.'
+      ? 'Padatkan manual jika percakapan terasa panjang. Sesi baru menerima ringkasan, status kerja, dan konteks pesan terbaru.'
       : stats.level !== 'normal'
-        ? 'Konteks mulai besar. Padatkan agar giliran berikutnya lebih hemat (ringkasan + status kerja + 5 pesan terakhir).'
-        : 'Padatkan untuk memulai sesi baru yang lebih ringkas dengan ringkasan, status kerja, dan 5 pesan terakhir.';
+        ? 'Konteks mulai besar. Pemadatan memakai ringkasan untuk memulai sesi baru.'
+        : 'Padatkan untuk memulai sesi baru dengan ringkasan, status kerja, dan konteks pesan terbaru.';
 
     const action = document.createElement('button');
     action.type = 'button';

@@ -126,6 +126,9 @@ function resultEvents(record, state) {
     cache_read_tokens: total.cache_read_tokens + (event.cacheReadTokens ?? 0),
     thinking_tokens: total.thinking_tokens + (event.thinkingTokens ?? 0),
   }), { input_tokens: 0, output_tokens: 0, cache_write_tokens: 0, cache_read_tokens: 0, thinking_tokens: 0 });
+  // A partial breakdown cannot describe the whole turn.
+  if (stepUsage.some(event => event.cacheWriteTokens === undefined)) delete turnUsage.cache_write_tokens;
+  if (stepUsage.some(event => event.cacheReadTokens === undefined)) delete turnUsage.cache_read_tokens;
   const useStepTotal = Boolean((result.num_turns > 1 && stepUsage.length) || (!result.usage && stepUsage.length));
   const usage = useStepTotal ? turnUsage : result.usage ?? null;
   const contextTokens = stepUsage.length > 1 ? stepUsage.at(-1)?.inputTokens : undefined;
