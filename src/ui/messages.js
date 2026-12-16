@@ -1,20 +1,12 @@
 // Chat message stream renderer with incremental Shadow DOM Markdown updates,
 // loading skeleton, thinking/work-duration indicator, collapsible agent steps, and retryable errors.
 
-import { createIcon } from './icons.js';
 import { createMessageNode } from './message-node.js';
-
-const QUICK_SUGGESTIONS = [
-  { icon: /** @type {const} */ ('folder-open'), text: 'Jelaskan struktur folder proyek ini secara ringkas.' },
-  { icon: /** @type {const} */ ('code'), text: 'Bantu tinjau perubahan terakhir dan temukan potensi bug.' },
-  { icon: /** @type {const} */ ('list'), text: 'Buatkan rencana implementasi fitur baru langkah demi langkah.' },
-];
 
 /**
  * Create the messages stream component.
  * @param {HTMLElement} container
  * @param {{
- *   onQuickPrompt: (text: string) => void,
  *   onRetry: (messageId: string) => void,
  * }} handlers
  */
@@ -28,7 +20,6 @@ export function createMessagesView(container, handlers) {
   /** @type {Map<string, { el: HTMLElement, update: (msg: any) => void, cleanup?: () => void }>} */
   const renderedNodes = new Map();
   let lastConversation;
-  let lastDemoMode;
   let lastLoaded = false;
   let userNearBottom = true;
 
@@ -74,47 +65,10 @@ export function createMessagesView(container, handlers) {
   }
 
   /**
-   * Build the empty welcome state with centered 28px title and left-aligned icon suggestion rows.
-   * @param {boolean} isDemo
-   */
-  function buildEmptyState(isDemo) {
-    const wrap = document.createElement('div');
-    wrap.className = 'empty-state';
-
-    const title = document.createElement('h1');
-    title.className = 'empty-title';
-    title.textContent = 'Mau mengerjakan apa hari ini?';
-
-    const subtitle = document.createElement('p');
-    subtitle.className = 'empty-subtitle';
-    subtitle.textContent = isDemo
-      ? 'Anda sedang di mode demo. Kirim pesan untuk mencoba alur streaming, langkah kerja, dan perpindahan agen.'
-      : 'Pilih agen, model, dan folder kerja di bawah untuk mulai bercakap.';
-
-    const list = document.createElement('div');
-    list.className = 'suggestion-list';
-    for (const item of QUICK_SUGGESTIONS) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'suggestion-row';
-      btn.append(
-        createIcon(item.icon, { size: 15, className: 'suggestion-row-icon' }),
-        Object.assign(document.createElement('span'), { textContent: item.text }),
-      );
-      btn.addEventListener('click', () => handlers.onQuickPrompt(item.text));
-      list.appendChild(btn);
-    }
-
-    wrap.append(title, subtitle, list);
-    return wrap;
-  }
-
-  /**
    * Render active conversation messages incrementally.
    * @param {import('./state.js').Conversation} conv
-   * @param {boolean} isDemo
    */
-  function render(conv, isDemo) {
+  function render(conv) {
     const switchedConv = conv !== lastConversation;
     const historyBecameReady = conv.loaded && !lastLoaded;
     lastLoaded = conv.loaded;
@@ -141,18 +95,6 @@ export function createMessagesView(container, handlers) {
 
     inner.querySelector('.history-skeleton')?.remove();
     inner.querySelector('.history-status')?.remove();
-
-    if (conv.messages.length === 0) {
-      if (lastDemoMode !== isDemo || !inner.querySelector('.empty-state')) {
-        clearRenderedNodes();
-        inner.replaceChildren(buildEmptyState(isDemo));
-      }
-      lastDemoMode = isDemo;
-      return;
-    }
-
-    // Remove empty state if messages arrived
-    inner.querySelector('.empty-state')?.remove();
 
     const activeIds = new Set(conv.messages.map(message => message.id));
     for (const [id, record] of renderedNodes.entries()) {

@@ -1,10 +1,11 @@
-// Bottom chat composer: layered 3D Antigravity-style card with attachments, drag-and-drop,
+// Chat composer with attachments, drag-and-drop,
 // "+" action menu, model & permission pills inside the card bar, and folder picker pill below.
 
 import { isAgentQuotaExhausted } from '../core/quota.js';
 import { PERMISSIONS } from './agents.js';
 import { openComposerAddMenu } from './composer-add-menu.js';
 import { createComposerAttachments } from './composer-attachments.js';
+import { createBrandMarkSvg } from './icon.js';
 import { createAgentIcon, createIcon } from './icons.js';
 import { getEffortLabel, openModelMenu } from './model-menu.js';
 import { createPopover } from './popover.js';
@@ -218,7 +219,7 @@ export function createComposer(container, handlers) {
     actionBtn.className = mode === 'stop' ? 'btn-send is-stop' : 'btn-send';
     actionBtn.setAttribute('aria-label', label);
     actionBtn.title = label;
-    actionBtn.replaceChildren(mode === 'stop' ? createIcon('square', { size: 14 })
+    actionBtn.replaceChildren(mode === 'stop' ? createIcon('square', { size: 22 })
       : createIcon('arrow-up', { size: 17, strokeWidth: 2 }));
   }
 
@@ -255,7 +256,17 @@ export function createComposer(container, handlers) {
   pillsBar.append(pillsLeft);
   const dockSlot = document.createElement('div');
   dockSlot.className = 'composer-dock-slot';
-  inner.append(dockSlot, frame, pillsBar);
+  const startHeader = document.createElement('header');
+  startHeader.className = 'composer-start-header';
+  startHeader.hidden = true;
+  const startMark = document.createElement('div');
+  startMark.className = 'composer-start-mark';
+  startMark.append(createBrandMarkSvg(44));
+  const startTitle = document.createElement('h1');
+  startTitle.className = 'composer-start-title';
+  startTitle.textContent = 'Mau mengerjakan apa?';
+  startHeader.append(startMark, startTitle);
+  inner.append(startHeader, dockSlot, frame, pillsBar);
   container.replaceChildren(inner);
 
   // Mount the fallback popover after the reset so it stays attached.
@@ -313,6 +324,7 @@ export function createComposer(container, handlers) {
   });
 
   let previousConversation;
+  let showChatStart = false;
   let lastAgentIconKey = '';
   let lastPermIconId = '';
   let lastMenuSignature = '';
@@ -345,6 +357,16 @@ export function createComposer(container, handlers) {
     isReady = conv.loaded && !conv.archived && !state.storageOpening &&
       !['loading', 'unavailable'].includes(state.platformMode);
     sendEnabled = canSendTurn(state, conv);
+
+    // Saving the draft can change its ID before the first queued message appears.
+    const nextChatStart = isReady && conv.messages.length === 0 &&
+      (!conv.persisted || (!switched && showChatStart));
+    if (nextChatStart !== showChatStart) {
+      showChatStart = nextChatStart;
+      container.classList.toggle('is-chat-start', showChatStart);
+      startHeader.hidden = !showChatStart;
+      autoResize();
+    }
 
     textarea.disabled = !isReady;
     addBtn.disabled = !isReady;

@@ -125,11 +125,15 @@ test('assistant messages render diffs, command blocks, a todo card and the chang
     .toEqual(['step-diff-line is-del', 'step-diff-line is-add']);
   command.open = true;
   command.dispatchEvent(new Event('toggle'));
+  expect(command.dataset.kind).toBe('command');
   expect(command.querySelector('.step-command-line-text').textContent).toBe('$ ls');
+  const output = command.querySelector('.step-command-output-text');
+  expect(output.textContent).toBe(longOutput.split('\n').slice(0, 6).join('\n'));
   const more = command.querySelector('.step-more');
   expect(more.textContent).toBe('Tampilkan semua (20 baris)');
   more.dispatchEvent(new Event('click'));
-  expect(command.querySelector('.step-command-output-text').textContent).toBe(longOutput);
+  expect(output.textContent).toBe(longOutput);
+  expect(document.activeElement).toBe(output);
 
   const card = record.el.querySelector('.turn-changes');
   expect(card.hidden).toBe(false);

@@ -320,9 +320,9 @@ test('spinner renders on async button actions and messages view shows 3-line ske
   // Messages view renders 3-line skeleton while conversation is unloaded
   const msgContainer = document.createElement('section');
   root.append(msgContainer);
-  const view = createMessagesView(msgContainer, { onQuickPrompt: () => {}, onRetry: () => {} });
+  const view = createMessagesView(msgContainer, { onRetry: () => {} });
   const unloaded = createConversation({ id: 'u1', loaded: false });
-  view.render(unloaded, false);
+  view.render(unloaded);
   const skeleton = msgContainer.querySelector('.history-skeleton');
   expect(skeleton).not.toBeNull();
   expect(skeleton.querySelectorAll('.skeleton-line')).toHaveLength(3);

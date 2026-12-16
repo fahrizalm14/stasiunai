@@ -471,6 +471,25 @@ html[data-platform="desktop"] .app-shell.is-sidebar-collapsed .chat-topbar {
   padding: 6px 24px 14px;
 }
 
+.messages-scroll:has(+ .composer-shell.is-chat-start) {
+  display: none;
+}
+
+.chat-main:has(> .composer-shell.is-chat-start) {
+  background-image: radial-gradient(ellipse at 50% 42%, var(--brand-soft), transparent 68%);
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: min(840px, 100%) min(560px, 100%);
+}
+
+.composer-shell.is-chat-start {
+  flex-shrink: 1;
+  min-height: 0;
+  margin-block: auto;
+  overflow-y: auto;
+  padding-block: 16px;
+}
+
 .composer-inner {
   max-width: 720px;
   margin: 0 auto;

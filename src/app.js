@@ -409,9 +409,6 @@ function mountChatShell() {
   }
 
   const messagesView = createMessagesView(messagesEl, {
-    onQuickPrompt(text) {
-      composer.setDraftAndFocus(text);
-    },
     ...tasks.messageHandlers,
     async loadImage(path) {
       const scope = await imageScope();
@@ -521,7 +518,7 @@ function mountChatShell() {
       composer.render(state, conv);
       tasks.render(conv);
       rightPanel?.setTasks(tasks.getTaskRows());
-      messagesView.render(conv, state.platformMode === 'demo' || state.platformMode === 'fake');
+      messagesView.render(conv);
       return;
     }
     if (update && update.conversation !== conv) return;
@@ -544,8 +541,8 @@ function mountChatShell() {
     // Warning banner is for failures only; loading states stay silent.
     storageStatus.textContent = state.storageError || state.historyError || '';
     storageStatus.hidden = !storageStatus.textContent;
-    messagesView.render(conv, state.platformMode === 'demo' || state.platformMode === 'fake');
     composer.render(state, conv);
+    messagesView.render(conv);
     tasks.render(conv);
     rightPanel?.setTasks(tasks.getTaskRows());
     rightPanel?.setConversation(conv);

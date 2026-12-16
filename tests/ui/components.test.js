@@ -62,6 +62,41 @@ test('composer is disabled while loading and preserves a draft until send is acc
   expect(send.disabled).toBe(true);
 }));
 
+test('new-chat composer stays centered while drafting and saving, then returns below the first message', () => withDOM(root => {
+  const store = createStore();
+  store.state.platformMode = 'demo';
+  const conv = store.getActiveConversation();
+  const composer = createComposer(root, { onSend: () => true });
+  const header = root.querySelector('.composer-start-header');
+  const textarea = root.querySelector('.composer-textarea');
+  const isCentered = () => root.className.split(' ').includes('is-chat-start');
+
+  composer.render(store.state, conv);
+  expect(isCentered()).toBe(true);
+  expect(header.hidden).toBe(false);
+  expect(header.textContent).toBe('Mau mengerjakan apa?');
+  textarea.focus();
+  textarea.value = 'Draf pertama';
+  textarea.dispatchEvent(new Event('input'));
+
+  conv.id = 'saved-chat';
+  conv.persisted = true;
+  composer.render(store.state, conv);
+  expect(isCentered()).toBe(true);
+  conv.messages.push({ id: 'first', role: 'user', text: textarea.value });
+  composer.render(store.state, conv);
+  expect(isCentered()).toBe(false);
+  expect(header.hidden).toBe(true);
+  expect(root.querySelector('.composer-textarea')).toBe(textarea);
+  expect(document.activeElement).toBe(textarea);
+
+  const draft = store.addConversation();
+  composer.render(store.state, draft);
+  expect(isCentered()).toBe(true);
+  composer.render(store.state, conv);
+  expect(isCentered()).toBe(false);
+}));
+
 test('permission is requested only when the permission button is clicked', () => withDOM(async root => {
   const { createPermissionBanner } = await import('../../src/ui/gate.js');
   let requested = 0;
@@ -79,7 +114,7 @@ test('successful messages hide the retry box and only show actionable quota warn
     limit: { status: 'allowed', utilization: 0.15 } };
   conv.messages.push(msg);
   const view = createMessagesView(root, {});
-  view.render(conv, false);
+  view.render(conv);
   const error = root.querySelector('.msg-error-box');
   const limit = root.querySelector('.msg-limit-box');
   expect(error.hidden).toBe(true);
@@ -87,15 +122,15 @@ test('successful messages hide the retry box and only show actionable quota warn
   const css = await Bun.file(new URL('../../styles/controls.css', import.meta.url)).text();
   expect(css).toMatch(/\.msg-error-box\[hidden\][^{]*\{\s*display:\s*none\s*;/);
   msg.limit.utilization = 0.8;
-  view.render(conv, false);
+  view.render(conv);
   expect(limit.hidden).toBe(false);
   msg.limit = { status: 'rejected', utilization: 0.15 };
   msg.error = { message: 'Denied' };
-  view.render(conv, false);
+  view.render(conv);
   expect(limit.hidden).toBe(false);
   expect(error.hidden).toBe(false);
   msg.error = null;
-  view.render(conv, false);
+  view.render(conv);
   expect(error.hidden).toBe(true);
 }));
 
@@ -104,12 +139,12 @@ test('metadata-only updates leave the rendered text of an earlier reply in place
   const first = { id: 'first', role: 'assistant', agent: 'codex', text: 'SPEC.md, STAGES.md, cli-protocols.md.' };
   conv.messages.push(first);
   const view = createMessagesView(root, {});
-  view.render(conv, false);
+  view.render(conv);
   const host = root.querySelector('.markdown-host');
 
   conv.messages[0] = { id: first.id, role: first.role, agent: first.agent, status: 'done', usage: { outputTokens: 10 } };
   conv.messages.push({ id: 'second', role: 'assistant', agent: 'codex', text: '4721' });
-  view.render(conv, false);
+  view.render(conv);
 
   expect(host.shadowRoot.querySelector('.plain-fallback').textContent).toBe(first.text);
   expect(root.querySelector('.msg-usage').hidden).toBe(false);
@@ -128,14 +163,14 @@ test('an uploaded image stays in the user bubble above AI thinking and the strea
   });
   const reply = { id: 'reply', role: 'assistant', agent: 'claude', status: 'streaming', text: '' };
   conv.messages.push(reply);
-  view.render(conv, false);
+  view.render(conv);
   const assistant = root.querySelector('.msg-row-assistant');
 
   conv.messages.unshift({
     id: 'upload', role: 'user',
     text: `Cek gambar ini.\n\nLampiran: ${path}\nLampiran: ${second}\nLampiran: ${third}`,
   });
-  view.render(conv, false);
+  view.render(conv);
   const list = root.querySelector('.messages-inner');
   const sent = root.querySelector('.msg-row-user');
   const bubble = sent.querySelector('.msg-bubble-user');
@@ -159,7 +194,7 @@ test('an uploaded image stays in the user bubble above AI thinking and the strea
     expect(list.children).toEqual([sent, assistant]);
 
     conv.messages.push({ id: 'newest-upload', role: 'user', text: `Lampiran: ${path}` });
-    view.render(conv, false);
+    view.render(conv);
     const latest = list.children.at(-1);
     expect(latest.querySelector('.msg-bubble-user').querySelector('.msg-image-card')).toBeTruthy();
     expect(latest.querySelector('.msg-user-text')).toBeNull();
@@ -181,14 +216,14 @@ test('chat follows growing content from the bottom and preserves the position wh
     const conv = store.getActiveConversation();
     conv.loaded = false;
     const view = createMessagesView(root, {});
-    view.render(conv, false);
+    view.render(conv);
     expect(observed).toBe(root.querySelector('.messages-inner'));
 
     Object.assign(root, { clientHeight: 250, scrollHeight: 900, scrollTop: 0 });
     root.dispatchEvent(new Event('scroll'));
     conv.loaded = true;
     conv.messages.push({ id: 'reply', role: 'assistant', agent: 'claude', text: 'Halo', status: 'done' });
-    view.render(conv, false);
+    view.render(conv);
     expect(root.scrollTop).toBe(900);
 
     root.scrollTop = 650;
@@ -278,9 +313,11 @@ test('bridge Codex keeps both replies, sends composer choices and resumes with a
       const permPill = root.querySelector('.pill-permission');
       const textarea = root.querySelector('.composer-textarea');
       const send = root.querySelector('.btn-send');
+      const startHeader = root.querySelector('.composer-start-header');
       const text = row => row.querySelectorAll('.markdown-host').map(host =>
         host.shadowRoot.querySelector('.plain-fallback')?.textContent).join('');
       await waitFor(() => modelPill.textContent, 'SonnetSedang');
+      expect(startHeader.hidden).toBe(false);
 
       // Update working folder via folder picker modal
       folderPill.dispatchEvent(new Event('click'));
@@ -318,6 +355,7 @@ test('bridge Codex keeps both replies, sends composer choices and resumes with a
       enter(textarea);
       // Sends go through the persistent queue, so the CLI starts after the row is recorded.
       await waitFor(() => calls.length, 1);
+      expect(startHeader.hidden).toBe(true);
       await waitFor(() => root.querySelector('.msg-row-assistant')?.querySelector('.msg-usage')?.hidden, false);
       await waitFor(() => send.attrs.get('aria-label'), 'Kirim');
       expect(calls[0].slice(-6, -1)).toEqual(['-m', 'gpt-6.2-sol', '-c', 'model_reasoning_effort=low', '--']);
@@ -435,7 +473,7 @@ test('step groups are lazy, retain their position and focus, and allow one open 
   }, { navigator: { clipboard: { writeText: async text => copied.push(text) } } });
 });
 
-test('the assistant header distinguishes working, completed, stopped, and failed turns', () => withDOM(root => {
+test('the assistant header shows only three dots while streaming and restores terminal labels', () => withDOM(root => {
   const message = { id: 'reply', role: 'assistant', status: 'streaming', text: '' };
   const record = createMessageNode(message, {});
   root.append(record.el);
@@ -444,14 +482,16 @@ test('the assistant header distinguishes working, completed, stopped, and failed
   const loader = badge.querySelector('.msg-status-loader');
   try {
     expect(badge.textContent).toBe('Menjalankan');
-    expect(timer.hidden).toBe(false);
+    expect(badge.getAttribute('role')).toBe('status');
+    expect(badge.querySelector('.sr-only').textContent).toBe('Menjalankan');
+    expect(timer.hidden).toBe(true);
     expect(loader.hidden).toBe(false);
     expect(loader.children).toHaveLength(3);
     expect(loader.getAttribute('aria-hidden')).toBe('true');
     record.update({ ...message, activity: 'preparing' });
-    expect(badge.textContent).toBe('Menyiapkan permintaan');
+    expect(badge.querySelector('.sr-only').textContent).toBe('Menyiapkan permintaan');
     record.update({ ...message, activity: 'waiting' });
-    expect(badge.textContent).toBe('Menunggu respons agen');
+    expect(badge.querySelector('.sr-only').textContent).toBe('Menunggu respons agen');
     record.update({ ...message, activity: 'working', text: 'Balasan mulai tampil' });
     expect(badge.textContent).toBe('Menjalankan');
     expect(badge.querySelector('.msg-status-loader')).toBe(loader);
@@ -459,6 +499,7 @@ test('the assistant header distinguishes working, completed, stopped, and failed
     for (const [status, label] of [['done', 'Selesai'], ['stopped', 'Dihentikan'], ['error', 'Gagal']]) {
       record.update({ ...message, status, durationMs: 3000 });
       expect(badge.textContent).toBe(label);
+      expect(badge.querySelector('.sr-only')).toBeNull();
       expect(loader.hidden).toBe(true);
       expect(timer.textContent).toBe('3 dtk');
     }
