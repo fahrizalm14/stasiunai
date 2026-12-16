@@ -13,6 +13,10 @@ const READ_COMMANDS = ['ls', 'cat', 'head', 'tail', 'wc', 'find', 'rg', 'grep', 
   'gh issue list', 'gh issue view', 'gh pr list', 'gh pr view', 'gh repo view'];
 const DEV_COMMANDS = ['bun test', 'node --check', 'npm test'];
 
+// Titles shown in the Work Block, matching the labels Claude Code uses for the same actions.
+const TOOL_TITLES = { read_file: 'Read', write_file: 'Write', edit_file: 'Edit', run_command: 'Bash' };
+const toolTitle = name => TOOL_TITLES[name] ?? name;
+
 const READ_ONLY_DENY = ['write_to_file', 'replace_file_content', 'multi_replace_file_content', 'write_file', 'edit_file'];
 
 /** @param {string[]} commands */
@@ -110,8 +114,8 @@ function stepUpdate(update, state) {
     return todos ? [planStep(todos, state.sessionId)] : [step('plan', 'Rencana', detail, status)];
   }
   const info = agyStepInfo(name, params);
-  if (/command|terminal|shell/.test(category)) return [step('command', name || 'Perintah', detail, status, info)];
-  if (/file|patch|directory|grep/.test(category)) return [step('file', name || 'File', detail, status, info)];
+  if (/command|terminal|shell/.test(category)) return [step('command', toolTitle(name) || 'Perintah', detail, status, info)];
+  if (/file|patch|directory|grep/.test(category)) return [step('file', toolTitle(name) || 'File', detail, status, info)];
   if (/tool|search|browser/.test(category)) return [step('tool', name || 'Alat', detail, status)];
   return [unknownStep(update)];
 }
