@@ -1,5 +1,55 @@
 /* Composer: textarea, card bar, send button and the compact pill bar. */
 
+.composer-start-header {
+  margin-bottom: clamp(16px, 3vh, 28px);
+  text-align: center;
+}
+
+.composer-start-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.composer-start-mark::before,
+.composer-start-mark::after {
+  content: '';
+  width: 32px;
+  border-block-start: 1px solid var(--border-strong);
+}
+
+.composer-start-title {
+  margin: 0;
+  font-size: clamp(var(--text-display), 4vw, 44px);
+  line-height: 1.12;
+  font-weight: var(--weight-strong);
+  letter-spacing: -0.045em;
+  text-wrap: balance;
+}
+
+.is-chat-start .composer-inner {
+  max-width: 640px;
+}
+
+.is-chat-start .composer-frame:not(.is-drag-over) {
+  background: var(--surface-subtle);
+}
+
+.is-chat-start .composer-card {
+  padding-block-start: 16px;
+}
+
+.is-chat-start .composer-textarea {
+  min-height: clamp(48px, 9vh, 80px);
+  font-size: var(--text-lg);
+}
+
+.is-chat-start .composer-pills {
+  padding-inline: 4px;
+}
+
 /* Composer */
 .composer-textarea {
   width: 100%;
@@ -80,12 +130,14 @@
 }
 
 .btn-send.is-stop {
-  background: var(--send-bg);
-  color: var(--send-fg);
+  border: 1px solid color-mix(in srgb, var(--danger) 24%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .btn-send.is-stop:hover:not(:disabled) {
-  background: var(--send-hover);
+  background: color-mix(in srgb, var(--danger) 20%, var(--composer-card-bg));
 }
 
 /* Below-card compact pill bar */

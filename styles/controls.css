@@ -150,8 +150,8 @@ button.is-busy {
   .btn-browse-folder, .folder-tool-btn, .panel-btn-primary, .panel-btn-ghost,
   .sidebar-nav-btn, .sidebar-footer-btn, .sidebar-footer-icon-btn, .topbar-sidebar-btn,
   .btn-section-action, .item-action-btn, .popover-item, .composer-icon-btn,
-  .composer-pill, .btn-send, .folder-recent-chip, .suggestion-row,
-  .prompt-chip, .dialog-close, .toast-action, .toast-close):active:not(:disabled) {
+  .composer-pill, .btn-send, .folder-recent-chip,
+  .dialog-close, .toast-action, .toast-close):active:not(:disabled) {
   transform: scale(0.98);
   transition-duration: var(--dur-instant);
 }

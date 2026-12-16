@@ -67,46 +67,6 @@ body:has(dialog:modal) .skeleton-line {
   animation: stasiun-shimmer 1.4s ease-in-out infinite;
 }
 
-/* Empty state suggestion rows (Claude-like left-aligned muted icon rows) */
-.suggestion-list {
-  width: 100%;
-  max-width: 560px;
-  margin-top: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.suggestion-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 8px 12px;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--text-muted);
-  font-size: var(--text-base);
-  text-align: left;
-  cursor: pointer;
-  transition: background var(--dur-fast) ease, color var(--dur-fast) ease, transform var(--dur-instant) ease;
-}
-
-.suggestion-row:hover {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
-
-.suggestion-row-icon {
-  color: var(--text-muted);
-  transition: color var(--dur-fast) ease;
-}
-
-.suggestion-row:hover .suggestion-row-icon {
-  color: var(--text-primary);
-}
-
 /* Sidebar project hover actions (+ and ...) */
 .project-chevron-slot {
   display: inline-flex;
