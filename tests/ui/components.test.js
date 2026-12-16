@@ -473,7 +473,7 @@ test('step groups are lazy, retain their position and focus, and allow one open 
   }, { navigator: { clipboard: { writeText: async text => copied.push(text) } } });
 });
 
-test('the assistant header distinguishes working, completed, stopped, and failed turns', () => withDOM(root => {
+test('the assistant header shows only three dots while streaming and restores terminal labels', () => withDOM(root => {
   const message = { id: 'reply', role: 'assistant', status: 'streaming', text: '' };
   const record = createMessageNode(message, {});
   root.append(record.el);
@@ -482,14 +482,16 @@ test('the assistant header distinguishes working, completed, stopped, and failed
   const loader = badge.querySelector('.msg-status-loader');
   try {
     expect(badge.textContent).toBe('Menjalankan');
-    expect(timer.hidden).toBe(false);
+    expect(badge.getAttribute('role')).toBe('status');
+    expect(badge.querySelector('.sr-only').textContent).toBe('Menjalankan');
+    expect(timer.hidden).toBe(true);
     expect(loader.hidden).toBe(false);
     expect(loader.children).toHaveLength(3);
     expect(loader.getAttribute('aria-hidden')).toBe('true');
     record.update({ ...message, activity: 'preparing' });
-    expect(badge.textContent).toBe('Menyiapkan permintaan');
+    expect(badge.querySelector('.sr-only').textContent).toBe('Menyiapkan permintaan');
     record.update({ ...message, activity: 'waiting' });
-    expect(badge.textContent).toBe('Menunggu respons agen');
+    expect(badge.querySelector('.sr-only').textContent).toBe('Menunggu respons agen');
     record.update({ ...message, activity: 'working', text: 'Balasan mulai tampil' });
     expect(badge.textContent).toBe('Menjalankan');
     expect(badge.querySelector('.msg-status-loader')).toBe(loader);
@@ -497,6 +499,7 @@ test('the assistant header distinguishes working, completed, stopped, and failed
     for (const [status, label] of [['done', 'Selesai'], ['stopped', 'Dihentikan'], ['error', 'Gagal']]) {
       record.update({ ...message, status, durationMs: 3000 });
       expect(badge.textContent).toBe(label);
+      expect(badge.querySelector('.sr-only')).toBeNull();
       expect(loader.hidden).toBe(true);
       expect(timer.textContent).toBe('3 dtk');
     }

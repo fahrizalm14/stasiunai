@@ -232,16 +232,7 @@ export function createMessageNode(msg, handlers) {
   article.append(header, timeline.el, imageStrip.el, turnChanges.el, questionCard.el, blockedCard.el,
     notesEl, limitBox, errorBox, usageEl);
 
-  /** @type {ReturnType<typeof setInterval> | null} */
-  let timerId = null;
   let lastSnap = null;
-
-  function stopTimer() {
-    if (timerId !== null) {
-      clearInterval(timerId);
-      timerId = null;
-    }
-  }
 
   /** @param {import('./state.js').ChatMessage} nextMsg */
   function update(nextMsg) {
@@ -312,24 +303,12 @@ export function createMessageNode(msg, handlers) {
     if (statusBadge.dataset.state !== status) {
       statusBadge.dataset.state = status;
       statusBadge.hidden = !statusText;
+      statusLabel.classList.toggle('sr-only', isStreaming);
       statusLoader.hidden = !isStreaming;
     }
 
-    if (isStreaming) {
-      const startTs = nextMsg.startedAt || nextMsg.createdAt || Date.now();
-      const refreshElapsed = () => {
-        workLabel.textContent = formatWorkDuration(Date.now() - startTs);
-      };
-      workLabel.hidden = false;
-      if (timerId === null) {
-        refreshElapsed();
-        timerId = setInterval(refreshElapsed, 1000);
-      }
-    } else {
-      stopTimer();
-      workLabel.hidden = typeof nextMsg.durationMs !== 'number';
-      if (!workLabel.hidden) workLabel.textContent = formatWorkDuration(nextMsg.durationMs);
-    }
+    workLabel.hidden = isStreaming || typeof nextMsg.durationMs !== 'number';
+    if (!workLabel.hidden) workLabel.textContent = formatWorkDuration(nextMsg.durationMs);
 
     timeline.update(copyText, nextMsg.steps || [], isStreaming, nextMsg.answerOffset, Boolean(nextMsg.question));
     turnChanges.update(nextMsg.steps || [], nextMsg.status);
@@ -384,6 +363,6 @@ export function createMessageNode(msg, handlers) {
   }
 
   update(msg);
-  return { el: article, update, cleanup() { stopTimer(); timeline.cleanup(); } };
+  return { el: article, update, cleanup() { timeline.cleanup(); } };
 }
 
