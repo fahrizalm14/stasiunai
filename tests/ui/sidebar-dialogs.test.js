@@ -4,7 +4,9 @@ import { createPopoverMenu } from '../../src/ui/conv-menu.js';
 import { createSettingsDialog } from '../../src/ui/gate.js';
 import { createProjectDialog } from '../../src/ui/projects.js';
 import { createSidebar } from '../../src/ui/sidebar.js';
-import { createStore } from '../../src/ui/state.js';
+import { createConversation, createStore } from '../../src/ui/state.js';
+import { createTaskFeatures } from '../../src/ui/task-wiring.js';
+import { sidebarConversationStatus } from '../../src/ui/task-panel.js';
 import { enter, waitFor, withDOM } from './dom-fixture.js';
 
 function key(key, target = document) {
@@ -106,6 +108,49 @@ test('sidebar menu and inline rename retain keyboard focus during a background r
   enter(next);
   expect(actions).toEqual([[conv.id, 'saved title']]);
   expect(document.activeElement).toBe(trigger);
+}));
+
+test('sidebar updates status for pinned, project, and recent chats without changing the selected chat', () => withDOM(async root => {
+  const store = createStore();
+  const selected = store.getActiveConversation();
+  selected.persisted = true;
+  const running = createConversation({ title: 'Latar belakang', pinned: true, persisted: true, running: true });
+  const questionChat = createConversation({ title: 'Perlu keputusan', projectId: 'p', persisted: true });
+  const queued = createConversation({ title: 'Dalam antrean', persisted: true });
+  store.state.projects = [{ id: 'p', name: 'Proyek' }];
+  store.state.conversations.push(running, questionChat, queued);
+
+  const tasks = createTaskFeatures({
+    store, getPlatform: () => null, getTurns: () => ({ send: () => false }),
+    persistence: { getRepo: () => null, getChatsService: () => null },
+    quota: { status: () => ({ state: 'available' }) },
+  });
+  const sidebar = createSidebar(root, { getConversationStatus: conv => sidebarConversationStatus(conv, tasks.queue) });
+  store.subscribe(() => sidebar.render(store.state));
+  await tasks.queue.submit(queued, { prompt: 'Mulai pekerjaan' });
+  const message = { id: 'ask', role: 'assistant', status: 'done', question: { status: 'pending' } };
+  questionChat.messages.push(message);
+  tasks.queue.onSettled(questionChat, message);
+
+  const itemFor = conv => root.querySelectorAll('.conv-item').find(item => item.querySelector('.conv-title').textContent === conv.title);
+  const pinnedItem = itemFor(running);
+  const questionItem = itemFor(questionChat);
+  expect(pinnedItem.querySelector('.conv-status').dataset.tone).toBe('running');
+  expect(pinnedItem.getAttribute('aria-current')).toBeNull();
+  expect(questionItem.querySelector('.conv-status').dataset.tone).toBe('question');
+  expect(questionItem.getAttribute('aria-label')).toContain('Butuh jawaban');
+  expect(itemFor(queued).getAttribute('aria-label')).toContain('1 pesan mengantre');
+  expect(itemFor(selected).getAttribute('aria-current')).toBe('page');
+  expect(itemFor(selected).querySelector('.conv-status').hidden).toBe(true);
+
+  await tasks.queue.dismissQuestion(questionChat, message);
+  expect(questionItem.querySelector('.conv-status').hidden).toBe(true);
+  questionChat.messages.push({ id: 'blocked', role: 'assistant', blocked: { state: 'blocked' } });
+  running.running = false;
+  store.notify();
+  expect(itemFor(questionChat)).toBe(questionItem);
+  expect(questionItem.getAttribute('aria-label')).toContain('Terblokir oleh izin');
+  expect(pinnedItem.querySelector('.conv-status').hidden).toBe(true);
 }));
 
 test('project editor preserves inherited Antigravity remote and prevents duplicate saves', () => withDOM(async root => {

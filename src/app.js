@@ -9,6 +9,7 @@ import { buildPromptWithAttachments } from './ui/attachments.js';
 import { createPersistence } from './ui/persist.js';
 import { createChatTurns } from './ui/turns.js';
 import { createTaskFeatures } from './ui/task-wiring.js';
+import { sidebarConversationStatus } from './ui/task-panel.js';
 import { createMemoryServices } from './ui/memory-services.js';
 import { createMemoryTab } from './ui/panel-memory.js';
 import { createToaster } from './ui/toast.js';
@@ -366,6 +367,7 @@ function mountChatShell() {
   const sidebar = createSidebar(sidebarEl, {
     toggleButton: sidebarToggleBtn,
     onStopConversation: tasks.stopConversation,
+    getConversationStatus: conv => sidebarConversationStatus(conv, tasks.queue),
     onNewChat: () => { closeDrawerIfNarrow(); void newChat(null); },
     onNewChatInProject: (projectId) => { closeDrawerIfNarrow(); void newChat(projectId); },
     onOpenSearch: () => { closeDrawerIfNarrow(); searchModal.open(); },

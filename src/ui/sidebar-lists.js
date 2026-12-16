@@ -9,6 +9,14 @@ import { createSidebarDrag } from './sidebar-drag.js';
 
 export const COLLAPSED_PROJECTS_KEY = 'stasiunai:project-collapsed';
 
+const STATUS_ICONS = {
+  question: 'circle-help',
+  queued: 'clock',
+  paused: 'pause',
+  blocked: 'lock',
+  interrupted: 'alert-triangle',
+};
+
 function readCollapsedProjects() {
   try {
     const raw = localStorage.getItem(COLLAPSED_PROJECTS_KEY);
@@ -57,7 +65,11 @@ function createConversationRow(handlers, drag) {
   const time = document.createElement('span');
   time.className = 'conv-time';
 
-  select.append(title, time);
+  const statusMark = document.createElement('span');
+  statusMark.className = 'conv-status';
+  statusMark.hidden = true;
+  statusMark.setAttribute('aria-hidden', 'true');
+  select.append(title, time, statusMark);
 
   const menu = button('item-menu-btn');
   menu.setAttribute('aria-haspopup', 'menu');
@@ -104,12 +116,27 @@ function createConversationRow(handlers, drag) {
       title.title = item.title;
     }
     menu.setAttribute('aria-label', `Menu percakapan ${item.title}`);
+    const status = handlers.getConversationStatus?.(item);
+    const tone = status?.tone ?? '';
+    if (statusMark.dataset.tone !== tone) {
+      statusMark.dataset.tone = tone;
+      statusMark.hidden = !status;
+      if (status) {
+        statusMark.replaceChildren(tone === 'running' ? createSpinner({ size: 13 })
+          : createIcon(STATUS_ICONS[tone], { size: 15 }));
+      }
+    }
+    const statusText = status ? [status.label, status.queued ? `${status.queued} pesan mengantre` : ''].filter(Boolean).join(' · ') : '';
+    statusMark.title = statusText;
+    if (statusText) select.setAttribute('aria-label', `${item.title}. ${statusText}`);
+    else select.removeAttribute('aria-label');
+
     const rel = formatRelativeTime(item.updatedAt);
     if (time.textContent !== rel) time.textContent = rel;
     // The time column is hidden for width; keep it reachable as tooltip text.
     const words = { mnt: 'menit', j: 'jam', h: 'hari', bln: 'bulan', thn: 'tahun' };
     const ago = rel === 'Baru saja' ? 'baru saja' : rel.replace(/(\S+)$/, unit => words[unit] ?? unit) + ' lalu';
-    const tip = rel ? `${item.title}\nDiperbarui ${ago}` : item.title;
+    const tip = [item.title, statusText, rel ? `Diperbarui ${ago}` : ''].filter(Boolean).join('\n');
     if (select.title !== tip) select.title = tip;
   }
 
