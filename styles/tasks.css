@@ -1,32 +1,4 @@
-/* Background tasks: status badges on sidebar chat rows, queued messages in the composer card,
-   worktree pill, and turn cards in chat. */
-
-/* ---------- Sidebar chat row badge ---------- */
-.conv-badge {
-  flex-shrink: 0;
-  margin-left: auto;
-  padding: 0 6px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-pill);
-  color: var(--text-muted);
-  font-size: var(--text-2xs);
-  font-weight: var(--weight-medium);
-  line-height: 16px;
-  font-variant-numeric: tabular-nums;
-}
-
-.conv-badge[hidden] { display: none; }
-
-.conv-badge[data-tone='question'] {
-  background: var(--info-soft);
-  color: var(--info);
-}
-
-.conv-badge[data-tone='interrupted'],
-.conv-badge[data-tone='paused'] {
-  background: var(--warning-soft);
-  color: var(--warning);
-}
+/* Task queue in the composer, worktree controls, and turn cards. */
 
 /* ---------- Queued messages on top of the composer card ---------- */
 .composer-queue-slot:empty,

@@ -51,6 +51,34 @@ function makeFakePanelPlatform({ files = {}, gitStatus = '', gitDiff = '', hasHe
 }
 
 describe('ui/right-panel', () => {
+  test('opens Tugas from the launcher and keeps the chat row as its status changes', () => withDOM(root => {
+    const shell = document.createElement('div');
+    root.append(shell);
+    const opened = [];
+    const panel = createRightPanel({
+      shell,
+      getPlatform: () => makeFakePanelPlatform(),
+      openTaskConversation: id => opened.push(id),
+    });
+    shell.append(panel.el);
+    panel.setOpen(true);
+    panel.setTab('');
+    panel.el.querySelectorAll('button').find(button => button.dataset.tool === 'tasks')
+      .dispatchEvent(new Event('click'));
+    expect(panel.getTab()).toBe('tasks');
+    const pane = panel.el.querySelectorAll('.panel-tab-pane').find(item => item.id === 'workspace-pane-tasks');
+    expect(pane.textContent).toContain('Belum ada tugas.');
+    const task = { id: 'other', title: 'Chat lain', status: 'Codex bekerja' };
+    panel.setTasks([task]);
+    const row = pane.querySelector('button');
+    expect(row.textContent).toContain('Codex bekerja');
+    panel.setTasks([{ ...task, status: 'Codex selesai' }]);
+    expect(pane.querySelector('button')).toBe(row);
+    expect(row.textContent).toContain('Codex selesai');
+    row.dispatchEvent(new Event('click'));
+    expect(opened).toEqual(['other']);
+  }));
+
   test('a live plan updates a closed panel and a background turn cannot replace it', () => withDOM(async root => {
     const shell = document.createElement('div');
     root.appendChild(shell);

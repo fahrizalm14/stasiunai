@@ -25,7 +25,6 @@ import { createSidebarLists } from './sidebar-lists.js';
  *   onOpenSettings: () => void,
  *   onOpenQuota?: (anchor: HTMLElement) => void,
  *   toggleButton?: HTMLElement,
- *   getTaskStatus?: (conv: import('./state.js').Conversation) => ({label: string, tone: string, queued: number} | null),
  *   onStopConversation?: (id: string) => void,
  * }} handlers
  */

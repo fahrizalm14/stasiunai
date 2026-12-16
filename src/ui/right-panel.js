@@ -6,6 +6,7 @@ import { createPlanTab } from './panel-plan.js';
 import { createTerminalTab } from './panel-terminal.js';
 import { createArtifactsTab } from './panel-artifacts.js';
 import { createPanelNavigation } from './panel-navigation.js';
+import { createTasksTab } from './task-panel.js';
 
 export const DEFAULT_PANEL_WIDTH = 420;
 export const MIN_PANEL_WIDTH = 320;
@@ -73,6 +74,7 @@ export function clampPanelWidth(width, viewportWidth = window.innerWidth || 1280
  *   shell: HTMLElement,
  *   getPlatform: () => import('../platform/contract.js').Platform | null,
  *   loadXtermImpl?: any,
+ *   openTaskConversation?: (id: string) => void,
  *   createMemoryTab?: (view: HTMLElement, deps: { onCountChange: (count: number) => void }) =>
  *     { setConversation(conv: any): void, onShow(): void, onHide(): void, refresh(): Promise<void> },
  * }} opts
@@ -142,6 +144,7 @@ export function createRightPanel(opts) {
     onCountChange: count => navigation.setCount('changes', count),
   });
   const planTab = createPlanTab(navigation.getView('plan'));
+  const tasksTab = createTasksTab(navigation.getView('tasks'), opts.openTaskConversation ?? (() => {}));
   const terminalTab = createTerminalTab(navigation.getView('terminal'), {
     getPlatform,
     loadXtermImpl: opts.loadXtermImpl,
@@ -381,6 +384,7 @@ export function createRightPanel(opts) {
     setWidth: (next) => applyWidth(next, true),
     setConversation,
     updateTurn,
+    setTasks: tasksTab.render,
     onTurnDone,
     refreshTheme: () => terminalTab.refreshTheme(),
     refreshChanges: () => changesTab.refresh(),

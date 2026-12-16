@@ -22,6 +22,8 @@ import { createWorktrees } from './worktrees.js';
  */
 export function createTaskFeatures({ store, getTurns, persistence, quota, getPlatform, onWorkdirChange }) {
   let toast = (_message, _options) => {};
+  /** @type {WeakMap<Conversation, string>} */
+  const backgroundOutcomes = new WeakMap();
   const turnsProxy = /** @type {any} */ ({
     send: (...args) => getTurns().send(...args),
     stop: conv => getTurns().stop(conv),
@@ -32,11 +34,16 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
   /** Desktop notification when a background chat finishes, needs an answer, or is blocked. */
   function notifyDone(conv, message) {
     const visible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
-    if (conv.id === store.state.activeConversationId && visible) return;
+    if (conv.id === store.state.activeConversationId && visible) {
+      backgroundOutcomes.delete(conv);
+      return;
+    }
     const agent = getAgentLabel(message.agent ?? conv.activeAgent);
     const outcome = message.question?.status === 'pending' ? 'butuh jawaban'
       : message.blocked?.state === 'blocked' ? 'terblokir oleh izin'
         : message.status === 'done' ? 'selesai' : message.status === 'stopped' ? 'dihentikan' : 'gagal';
+    if (message.question?.status === 'pending') backgroundOutcomes.delete(conv);
+    else backgroundOutcomes.set(conv, `${agent} ${outcome}`);
     void getPlatform()?.app?.notify?.(`${agent} ${outcome}: ${conv.title}`)?.catch?.(() => {});
   }
 
@@ -151,8 +158,18 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
 
   return {
     queue, worktrees, queueStrip, messageHandlers, submit, stopConversation,
-    /** @param {Conversation} conv */
-    taskStatus: conv => taskStatus(conv, queue),
+    getTaskRows() {
+      return store.state.conversations.flatMap(conv => {
+        if (conv.archived || conv.deleting) return [];
+        const status = taskStatus(conv, queue);
+        if (status) {
+          const queued = status.queued ? ` · ${status.queued} pesan` : '';
+          return [{ id: conv.id, title: conv.title, status: status.label + queued }];
+        }
+        const outcome = backgroundOutcomes.get(conv);
+        return outcome ? [{ id: conv.id, title: conv.title, status: outcome }] : [];
+      });
+    },
     /**
      * Put the worktree pill next to the composer's folder pill.
      * @param {{ slot: HTMLElement, popover: any, host: HTMLElement }} mount
