@@ -74,7 +74,7 @@ export function clampPanelWidth(width, viewportWidth = window.innerWidth || 1280
  *   shell: HTMLElement,
  *   getPlatform: () => import('../platform/contract.js').Platform | null,
  *   loadXtermImpl?: any,
- *   openTaskConversation?: (id: string) => void,
+ *   revealTaskMessage?: (messageId: string) => void,
  *   createMemoryTab?: (view: HTMLElement, deps: { onCountChange: (count: number) => void }) =>
  *     { setConversation(conv: any): void, onShow(): void, onHide(): void, refresh(): Promise<void> },
  * }} opts
@@ -144,7 +144,8 @@ export function createRightPanel(opts) {
     onCountChange: count => navigation.setCount('changes', count),
   });
   const planTab = createPlanTab(navigation.getView('plan'));
-  const tasksTab = createTasksTab(navigation.getView('tasks'), opts.openTaskConversation ?? (() => {}));
+  const tasksTab = createTasksTab(navigation.getView('tasks'), opts.revealTaskMessage ?? (() => {}));
+  const renderTasks = conv => navigation.setCount('tasks', tasksTab.render(conv));
   const terminalTab = createTerminalTab(navigation.getView('terminal'), {
     getPlatform,
     loadXtermImpl: opts.loadXtermImpl,
@@ -329,6 +330,7 @@ export function createRightPanel(opts) {
   function setConversation(conv) {
     currentConv = conv;
     planTab.render(conv);
+    renderTasks(conv);
     memoryTab?.setConversation(conv);
 
     const cwd = conv?.cwd || '~';
@@ -346,8 +348,9 @@ export function createRightPanel(opts) {
     }
   }
 
-  function updateTurn({ conversation, planChanged, artifactsChanged }) {
+  function updateTurn({ conversation, stepsChanged, planChanged, artifactsChanged }) {
     if (conversation !== currentConv) return;
+    if (stepsChanged) renderTasks(conversation);
     if (planChanged) planTab.render(conversation);
     if (artifactsChanged) artifactsTab.setConversation(conversation, {
       refreshNow: open && ['', 'artifacts'].includes(navigation.getActive()),
@@ -384,7 +387,6 @@ export function createRightPanel(opts) {
     setWidth: (next) => applyWidth(next, true),
     setConversation,
     updateTurn,
-    setTasks: tasksTab.render,
     onTurnDone,
     refreshTheme: () => terminalTab.refreshTheme(),
     refreshChanges: () => changesTab.refresh(),

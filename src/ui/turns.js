@@ -53,7 +53,7 @@ export function createChatTurns({
   store, getPlatform, getChats = () => null, onRunningChange = () => {},
   onTurnSettled = () => {}, onLimit = () => {}, prepareContext = null, scheduleFrame = requestAnimationFrame,
   startTurn = startAgentTurn, ensureModelsLoaded = async () => {}, alignModel = () => {},
-  getPermissionEnv = () => ({}), onInputRead = () => {},
+  getPermissionEnv = () => ({}), onInputRead = () => {}, onBackgroundSettled = () => {},
 }) {
   /** @type {Map<import('./state.js').Conversation, AbortController>} */
   const controllers = new Map();
@@ -187,7 +187,10 @@ export function createChatTurns({
     let planOffset = 0;
     let nativePlan = false;
     const recordStep = event => {
+      const pending = event.background && event.key && event.state !== 'running'
+        && message.steps.some(step => step.key === event.key && step.state === 'running');
       recordAgentStep(message.steps, event, message.text.length, () => nextId('step'));
+      if (pending) onBackgroundSettled(conv, event);
       stepsChanged = true;
       planChanged ||= event.kind === 'plan';
       artifactsChanged ||= event.kind === 'file';
@@ -296,9 +299,14 @@ export function createChatTurns({
         const stream = await startTurn(platform, agent, {
           ...options, prompt: agentPrompt, model, effort, signal: controller.signal, planTasks: previousPlan?.info.todos,
           keepAlive: platform.kind !== 'fake' && store.state.platformMode !== 'demo',
+          onBackgroundStep: event => {
+            void recordStep(event);
+            scheduleNotify();
+          },
           onInput: sendInput => {
-            if (sendInput && controllers.get(conv) === controller) inputs.set(conv, { agent, send: sendInput });
-            else if (inputs.get(conv)?.send === sendInput || !sendInput) inputs.delete(conv);
+            if (controllers.get(conv) !== controller) return;
+            if (sendInput) inputs.set(conv, { agent, send: sendInput });
+            else inputs.delete(conv);
           },
         }, store.state.platformMode === 'demo');
         for await (const event of stream) {

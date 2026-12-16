@@ -251,6 +251,46 @@ function scriptedClaude(fake, script) {
 
 const replay = text => ({ type: 'user', isReplay: true, message: { role: 'user', content: text } });
 
+for (const keepAlive of [false, true]) {
+  test(`Claude delivers a late task completion to its original turn (warm: ${keepAlive})`, async () => {
+    const fake = createFakePlatform({ delay: 0 });
+    const late = [];
+    const io = scriptedClaude(fake, {
+      onWrite(io, line) {
+        if (io.written.length === 1) {
+          io.emit({ type: 'system', subtype: 'init', session_id: 'background-session' });
+          io.emit(replay(line.message.content));
+          io.emit({ type: 'assistant', message: { content: [
+            { type: 'tool_use', id: 'test-task', name: 'Bash', input: { command: 'sleep 1', run_in_background: true } },
+          ] } });
+          io.emit({ type: 'result', subtype: 'success', result: 'Mulai tes' });
+          return;
+        }
+        io.emit({ type: 'assistant', message: { content: [{ type: 'text', text: 'Pesan otomatis' }] } });
+        io.emit({ type: 'result', subtype: 'success', result: 'Hasil otomatis' });
+        io.emit(replay(line.message.content));
+        io.emit({ type: 'result', subtype: 'success', result: 'Balasan pengguna' });
+      },
+    });
+    const first = await collect(claude.run(fake, {
+      cwd: '/test', prompt: 'Mulai', keepAlive, warmIdleMs: 20, onBackgroundStep: event => late.push(event),
+    }));
+    expect(first).toContainEqual(expect.objectContaining({ key: 'test-task', state: 'running', background: true }));
+    expect(first.at(-1)).toEqual({ type: 'done', status: 'success' });
+    expect(io.ended).toBe(false);
+    io.emit({ type: 'system', subtype: 'task_notification', tool_use_id: 'test-task', status: 'completed', summary: 'Tes selesai' });
+    expect(late).toEqual([expect.objectContaining({ key: 'test-task', detail: 'Tes selesai', state: 'done' })]);
+    if (keepAlive) {
+      const next = await collect(claude.run(fake, { cwd: '/test', prompt: 'Lanjut', sessionId: 'background-session', keepAlive, warmIdleMs: 20 }));
+      expect(text(next)).toBe('Balasan pengguna');
+      expect(next.filter(event => event.type === 'done')).toHaveLength(1);
+    } else {
+      await Bun.sleep(0);
+      expect(io.ended).toBe(true);
+    }
+  });
+}
+
 test('Claude reads a message added during tool calls in the same turn and closes stdin after the result', async () => {
   const fake = createFakePlatform({ delay: 0 });
   let send = null;

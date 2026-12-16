@@ -1,0 +1,11 @@
+{"type":"thread.started","thread_id":"fixture-id-1"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"I’ll delegate the calculation and wait for both the agent’s report and `sleep 6` to finish.","phase":"commentary"}}
+{"type":"item.started","item":{"id":"item_1","type":"collab_tool_call","tool":"spawn_agent","sender_thread_id":"fixture-id-1","receiver_thread_ids":["fixture-id-2"],"prompt":null,"agents_states":{},"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"collab_tool_call","tool":"spawn_agent","sender_thread_id":"fixture-id-1","receiver_thread_ids":["fixture-id-2"],"prompt":null,"agents_states":{},"status":"completed"}}
+{"type":"item.started","item":{"id":"item_2","type":"command_execution","command":"/bin/zsh -lc 'sleep 6'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.started","item":{"id":"item_3","type":"collab_tool_call","tool":"wait","sender_thread_id":"fixture-id-1","receiver_thread_ids":[],"prompt":null,"agents_states":{},"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_3","type":"collab_tool_call","tool":"wait","sender_thread_id":"fixture-id-1","receiver_thread_ids":[],"prompt":null,"agents_states":{},"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_2","type":"command_execution","command":"/bin/zsh -lc 'sleep 6'","aggregated_output":"","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_4","type":"agent_message","text":"The subagent reported `SUBTASK-15`. The background command `sleep 6` exited successfully. No files were modified.","phase":"final_answer"}}
+{"type":"turn.completed","usage":{"input_tokens":74349,"cached_input_tokens":70583,"cache_write_input_tokens":0,"output_tokens":181,"reasoning_output_tokens":0}}

@@ -2,6 +2,7 @@
 /** @typedef {import('../../platform/contract.js').ProcessHandle} ProcessHandle */
 
 import { createWarmEntry, runWarmTurn, takeWarmEntry, warmPoolKey } from './warm-pool.js';
+import { processEvents, streamingTurn } from './process-stream.js';
 
 /**
  * @typedef (
@@ -9,6 +10,7 @@ import { createWarmEntry, runWarmTurn, takeWarmEntry, warmPoolKey } from './warm
  *   {type: 'text', delta: string, answerOffset?: number} |
  *   {type: 'step', kind: 'tool'|'command'|'file'|'plan'|'thinking'|'input', title: string,
  *     detail: string, state: 'running'|'done'|'error', key?: string, output?: boolean,
+ *     background?: boolean, backgroundInterrupted?: boolean,
  *     info?: import('../step-info.js').StepInfo} |
  *   {type: 'usage', inputTokens: number, outputTokens: number, cacheWriteTokens?: number,
  *     cacheReadTokens?: number, thinkingTokens?: number, contextTokens?: number, contextWindow?: number} |
@@ -33,6 +35,7 @@ import { createWarmEntry, runWarmTurn, takeWarmEntry, warmPoolKey } from './warm
  * @property {boolean} [minimal] Disable tools and session persistence for lightweight internal tasks.
  * @property {boolean} [keepAlive] Keep stream-json CLI process warm across turns of the same session.
  * @property {number} [warmIdleMs] Override idle timeout for warm processes (tests).
+ * @property {(event: Extract<AgentEvent, {type: 'step'}>) => void} [onBackgroundStep] Update the original turn after it ends.
  * @property {import('../step-info.js').StepInfo['todos']} [planTasks]
  * @property {boolean} [remote]
  * @property {string} [project]
@@ -265,98 +268,6 @@ export function stopProcess(handle, signal, graceMs = STOP_GRACE_MS, onTimeout) 
   return { stop, finish };
 }
 
-function processEvents(handle, agent, parseLine, signal, release, state, onDone = null) {
-  const lines = lineBuffer();
-  const pending = [];
-  const stopper = stopProcess(handle, signal, STOP_GRACE_MS, () => finish(null, null, null, true));
-  let stderr = '';
-  let closed = false;
-  let wake;
-  let status;
-  let reportedError = false;
-  let hasLimit = false;
-  const notes = new Set();
-
-  function queue(events) {
-    for (const event of events) {
-      if (event.type === 'done') {
-        status = event.status;
-        onDone?.();
-      } else {
-        if (event.type === 'info') {
-          if (notes.has(event.message)) continue;
-          notes.add(event.message);
-        }
-        if (event.type === 'error') reportedError = true;
-        if (event.type === 'limit') hasLimit = true;
-        pending.push(event);
-      }
-    }
-    wake?.();
-  }
-
-  function parse(line) {
-    try {
-      queue(parseLine(line, state));
-    } catch {
-      if (!reportedError) queue([{
-        type: 'error', code: 'EPROTO', message: 'Keluaran agen tidak dapat diproses.',
-      }]);
-      reportedError = true;
-    }
-  }
-
-  function finish(code, exitSignal, error, stopTimedOut = false) {
-    if (closed) return;
-    closed = true;
-    onDone?.();
-    stopper.finish();
-    release();
-    for (const line of lines.flush()) parse(line);
-    if (stopTimedOut) {
-      status = 'error';
-      queue([{ type: 'error', code: 'ETIMEDOUT', message: 'Host tidak mengonfirmasi proses telah berhenti.' }]);
-    } else if (signal?.aborted) status = 'stopped';
-    else if (error || code !== 0 || exitSignal) {
-      if (status !== 'stopped') {
-        status = 'error';
-        const message = stderr.trim() || (exitSignal ? `Proses berhenti karena ${exitSignal}.`
-          : `Proses keluar dengan kode ${code}.`);
-        if (!reportedError) queue(failureEvents(agent, error ?? { message }));
-        else if (!hasLimit && quotaError('', message)) queue([limitEvent(agent, { status: 'blocked' })]);
-      }
-    } else if (!reportedError && (status === undefined || status === 'success')) {
-      const diagnostics = stderr.split(/\r?\n/).map(line => line.trim());
-      queue(diagnostics.filter(line => line && !(agent === 'codex' && line === 'Reading additional input from stdin...'))
-        .map(line => ({ type: 'info', message: line })));
-    }
-    pending.push({ type: 'done', status: status === 'stopped' ? status
-      : reportedError ? 'error' : status ?? 'success' });
-    wake?.();
-  }
-
-  handle.onOutput('stdout', chunk => {
-    if (!closed) for (const line of lines.push(chunk)) parse(line);
-  });
-  handle.onOutput('stderr', chunk => { stderr = (stderr + chunk).slice(-32_768); });
-  handle.onExit((code, exitSignal) => finish(code, exitSignal));
-  handle.onError(error => finish(null, null, error));
-
-  return {
-    async *[Symbol.asyncIterator]() {
-      try {
-        while (!closed || pending.length) {
-          if (!pending.length) await new Promise(resolve => { wake = resolve; });
-          wake = undefined;
-          for (const event of pending.splice(0)) yield event;
-        }
-      } finally {
-        if (!closed) stopper.stop();
-      }
-    },
-  };
-}
-
 /**
  * @param {Platform} platform
  * @param {AgentOptions} opts
@@ -415,7 +326,7 @@ export async function* runAgent(platform, opts, agent, buildCommand, parseLine, 
     yield* streamingTurn(handle, agent, parseLine, opts, release, state, stdin);
     return;
   }
-  const events = processEvents(handle, agent, parseLine, opts.signal, release, state);
+  const events = processEvents(handle, agent, parseLine, opts, release, state);
   void (async () => {
     try {
       if (stdin !== undefined) await handle.write(stdin);
@@ -424,32 +335,4 @@ export async function* runAgent(platform, opts, agent, buildCommand, parseLine, 
     }
   })().catch(() => {});
   yield* events;
-}
-
-/**
- * Keep stdin open while the turn runs so the user can add messages; the agent reads them after its
- * current tool calls. stdin closes on the final result (the parser holds it back while sent messages
- * are unread), so the process exits like a one-shot turn.
- * @param {StreamInput} input
- */
-function streamingTurn(handle, agent, parseLine, opts, release, state, input) {
-  let open = true;
-  state.pendingInput = [];
-  const close = () => {
-    if (!open) return;
-    open = false;
-    opts.onInput?.(null);
-    void Promise.resolve().then(() => handle.end()).catch(() => {});
-  };
-  const events = processEvents(handle, agent, parseLine, opts.signal, release, state, close);
-  const write = text => Promise.resolve().then(() => handle.write(text));
-  void write(input.initial).catch(close);
-  opts.onInput?.((text, id) => {
-    if (!open || opts.signal?.aborted || typeof text !== 'string' || !text.trim()) return false;
-    state.pendingInput.push({ id, text });
-    void write(input.encode(text)).catch(close);
-    return true;
-  });
-  opts.signal?.addEventListener('abort', close, { once: true });
-  return events;
 }

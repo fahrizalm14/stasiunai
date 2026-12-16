@@ -5,6 +5,10 @@ import { createMessageTimeline } from '../../src/ui/message-timeline.js';
 import { createStore } from '../../src/ui/state.js';
 import { mapStoredMessage } from '../../src/ui/stored-chat.js';
 import { createChatTurns } from '../../src/ui/turns.js';
+import { recordAgentStep } from '../../src/core/agent-steps.js';
+import * as claude from '../../src/core/agents/claude.js';
+import * as codex from '../../src/core/agents/codex.js';
+import * as agy from '../../src/core/agents/agy.js';
 import { waitFor, withDOM } from './dom-fixture.js';
 
 const steps = [
@@ -15,6 +19,70 @@ const steps = [
   { id: 'b', kind: 'command', title: 'Tes', detail: '5 pass', state: 'done', textOffset: 13,
     info: { op: 'command', command: 'bun test' } },
 ];
+
+for (const [agent, adapter] of Object.entries({ claude, codex, agy })) {
+  test(`${agent} background capture renders a stable work-block row and survives history mapping`, async () => {
+    const records = (await Bun.file(new URL(`../../docs/reference/cli-samples/${agent}-background.jsonl`, import.meta.url)).text())
+      .trim().split('\n');
+    const parser = {};
+    const parsed = records.flatMap(line => {
+      const events = adapter.parseLine(line, parser);
+      if (events.some(event => event.type === 'done')) parser.backgroundOnly = true;
+      return events;
+    });
+    if (agent === 'claude') {
+      const answers = parsed.filter(event => event.type === 'text').map(event => event.delta).join('');
+      expect(answers).toContain('MAIN-READY');
+      expect(answers).not.toContain('Both tasks are now done');
+      expect(answers.startsWith('7 + 8')).toBe(false);
+    }
+    const events = parsed.filter(event => event.type === 'step' && event.background);
+    const start = events.find(event => event.state === 'running');
+    expect(start?.key).toBeTruthy();
+    let end = events.find(event => event.key === start.key && event.state === 'done');
+    if (agent === 'codex') {
+      const command = events.find(event => event.kind === 'command' && event.state === 'running');
+      expect(command?.title).toContain('sleep 6');
+      expect(events.some(event => event.key === command.key && event.state === 'done')).toBe(true);
+      // This CLI build omits wait results. Feed an explicit agents_states result to test the
+      // supported structured status without claiming the recorder observed it.
+      const receiver = start.key.slice('subagent:'.length);
+      end = adapter.parseLine(JSON.stringify({ type: 'item.completed', item: {
+        type: 'collab_tool_call', tool: 'wait', id: 'wait-result',
+        agents_states: { [receiver]: { status: 'completed', message: 'Hasil subagen' } },
+      } }), parser)[0];
+    }
+    expect(end).toMatchObject({ key: start.key, state: 'done', background: true });
+
+    await withDOM(root => {
+      const steps = [];
+      const message = { id: 'turn', role: 'assistant', agent, text: 'Jawaban utama', status: 'streaming', steps, answerOffset: 0 };
+      recordAgentStep(steps, start, 0, () => 'same-step');
+      const record = createMessageNode(message, {});
+      root.append(record.el);
+      const work = root.querySelector('.work-block');
+      work.open = true;
+      work.dispatchEvent(new Event('toggle'));
+      const row = work.querySelector('.step-item');
+      expect(row.querySelector('.step-background').textContent).toBe('Latar belakang');
+      expect(row.dataset.state).toBe('running');
+      recordAgentStep(steps, end, 0, () => 'unexpected');
+      record.update({ ...message, status: 'done' });
+      expect(work.querySelector('.step-item')).toBe(row);
+      expect(row.dataset.state).toBe('done');
+      const reopened = mapStoredMessage({ ...JSON.parse(JSON.stringify(message)), status: 'done' });
+      expect(reopened.steps[0]).toMatchObject({ id: 'same-step', background: true, state: 'done' });
+      const history = createMessageNode(reopened, {});
+      const reopenedWork = history.el.querySelector('.work-block');
+      reopenedWork.open = true;
+      reopenedWork.dispatchEvent(new Event('toggle'));
+      expect(reopenedWork.querySelector('.step-background').hidden).toBe(false);
+      expect(history.el.querySelector('.message-timeline').children.at(-1).className).toBe('markdown-host');
+      record.cleanup();
+      history.cleanup();
+    });
+  });
+}
 
 test('narration-split steps fold into one closed work block; the answer stays outside', () => withDOM(() => {
   const timeline = createMessageTimeline();

@@ -45,6 +45,14 @@ agy "-p=<prompt>" --output-format stream-json [--model=<id>] [--add-dir=<cwd>] [
 - Model tidak valid langsung menghasilkan `result.status: "ERROR"` dengan teks di `result.error`, tanpa event `init`. Diagnostik juga muncul di stderr dan kode keluar adalah 1.
 - `agy models` menyediakan ID varian model yang dipakai apa adanya, termasuk sufiks `-max` atau `-xhigh`. Untuk ID dasar yang diberikan langsung tanpa katalog, CLI juga menyediakan `--effort`. Gunakan `agy usage` untuk data kuota.
 
+## Rekaman tugas latar belakang
+
+File `*-background.jsonl` direkam dengan `STASIUN_LIVE=1` di folder temporer. Rekaman dipadatkan dan pengenal serta path lokal diganti. Skenarionya mendelegasikan penjumlahan sederhana dan menjalankan `sleep`.
+
+- **Claude Code** memperlihatkan `system/task_started` dan `system/task_notification` dengan `tool_use_id` sebagai penghubung ke `Agent` atau `Bash`. Rekaman memuat keluaran subagen berinduk, notifikasi Bash setelah `result` utama, serta `result` otomatis berikutnya. Pada proses yang dipakai ulang, replay prompt pengguna membatasi awal giliran baru.
+- **Codex** memperlihatkan `collab_tool_call` untuk `spawn_agent` dan `wait`. Rekaman `wait` tidak membawa entri `agents_states`, baik pada probe biasa maupun multi-agent v2. Pada keluaran publik ini, suatu subtugas dapat terdeteksi tanpa status akhir yang dapat dikonfirmasi. Perintah yang masih aktif saat pemanggilan alat lain dimulai dianggap berjalan di latar belakang.
+- **Antigravity** memperlihatkan `step_type: "subagent"` dengan `subagent_info` dan status `ACTIVE` serta `DONE`. `run_command` pada rekaman memakai `step_index` yang sama sampai keluaran akhir. Rekaman tidak memuat `WaitMsBeforeAsync` pada parameter yang diterbitkan CLI, sehingga keluaran itu sendiri tidak membuktikan mode asinkron perintah.
+
 ## sqlite3
 
 Pakai `/usr/bin/sqlite3` (3.43.2, FTS5 + JSON ada). **Jangan** `sqlite3` dari PATH (di Mac ini mengarah ke Android SDK).

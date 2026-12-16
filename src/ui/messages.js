@@ -128,5 +128,12 @@ export function createMessagesView(container, handlers) {
     if (!observesLayout) scrollToBottom();
   }
 
-  return { render, updateMessage, scrollToBottom };
+  function revealMessage(messageId) {
+    const row = renderedNodes.get(messageId)?.el;
+    const work = row?.querySelector('.work-block');
+    if (work) work.open = true;
+    row?.scrollIntoView?.({ block: 'start' });
+  }
+
+  return { render, updateMessage, scrollToBottom, revealMessage };
 }

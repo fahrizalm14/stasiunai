@@ -30,14 +30,19 @@ export function mapStoredMessage(row) {
   const rawSteps = Array.isArray(row.steps) ? row.steps : [];
   const steps = rawSteps.map((step) => {
     const info = sanitizeStepInfo(step?.info);
+    const backgroundInterrupted = step?.background === true
+      && (step.backgroundInterrupted === true || step.state === 'running');
     return {
       id: String(step?.id || nextId('step')),
       kind: step?.kind || 'tool',
       title: String(step?.title || 'Langkah'),
       detail: String(step?.detail || ''),
-      state: String(step?.state === 'running' && ['stopped', 'error', 'interrupted'].includes(status) ? 'error' : step?.state || 'done'),
+      state: String(backgroundInterrupted || (step?.state === 'running' && ['stopped', 'error', 'interrupted'].includes(status))
+        ? 'error' : step?.state || 'done'),
       textOffset: Number.isSafeInteger(step?.textOffset) ? step.textOffset : undefined,
       ...(step?.output === true ? { output: true } : {}),
+      ...(step?.background === true ? { background: true } : {}),
+      ...(backgroundInterrupted ? { backgroundInterrupted: true } : {}),
       ...(info ? { info } : {}),
     };
   });

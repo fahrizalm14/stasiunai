@@ -54,6 +54,7 @@ export function createConversationService(platform, store) {
     const state = pendingTurns.get(turn);
     if (!state) return;
     const { output } = state;
+    const hasBackground = () => output.steps.some(step => step.background && step.state === 'running');
     if (event.type === 'done') {
       if (state.finalWrite) return state.finalWrite;
       output.status = event.status === 'stopped' ? 'stopped'
@@ -64,7 +65,7 @@ export function createConversationService(platform, store) {
       state.finalWrite = (async () => {
         await state.write?.catch(() => {});
         await persist(turn, state);
-        pendingTurns.delete(turn);
+        if (!hasBackground()) pendingTurns.delete(turn);
       })().catch(error => {
         state.finalWrite = null;
         throw error;
@@ -72,7 +73,16 @@ export function createConversationService(platform, store) {
       return state.finalWrite;
     }
 
-    if (output.status !== 'streaming') return;
+    if (output.status !== 'streaming') {
+      if (event.type !== 'step' || !event.background) return;
+      recordAgentStep(output.steps, event, output.text.length, () => crypto.randomUUID());
+      const snapshot = [...output.steps];
+      state.finalWrite = Promise.resolve(state.finalWrite).catch(() => {}).then(async () => {
+        await store.updateMessage(turn.assistantMessageId, { steps: snapshot });
+        if (!hasBackground()) pendingTurns.delete(turn);
+      });
+      return state.finalWrite;
+    }
     switch (event.type) {
       case 'meta':
         // Turn outcome (permission block, question) saved with the final write.

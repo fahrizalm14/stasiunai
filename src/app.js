@@ -74,6 +74,7 @@ const turns = createChatTurns({
     tasks.queue.onSettled(conv, message, info);
   },
   onInputRead: (conv, id) => tasks.queue.onInputRead(conv, id),
+  onBackgroundSettled: (conv, step) => tasks.notifyBackgroundSettled(conv, step),
 });
 const tasks = createTaskFeatures({
   store, getTurns: () => turns, persistence, quota,
@@ -210,7 +211,7 @@ function mountChatShell() {
     shell,
     getPlatform: () => (canSend(store.state) ? activePlatform : null),
     getWorkspace: persistence.getWorkspace,
-    openTaskConversation: id => void persistence.openConversation(id),
+    revealTaskMessage: id => messagesView.revealMessage(id),
     createMemoryTab: (view, deps) => createMemoryTab(view, {
       ...deps, memory, getHome: () => homeDir || '~', toast: (message, options) => toaster.show(message, options),
     }),
@@ -517,7 +518,6 @@ function mountChatShell() {
       sidebar.render(state);
       composer.render(state, conv);
       tasks.render(conv);
-      rightPanel?.setTasks(tasks.getTaskRows());
       messagesView.render(conv);
       return;
     }
@@ -544,7 +544,6 @@ function mountChatShell() {
     composer.render(state, conv);
     messagesView.render(conv);
     tasks.render(conv);
-    rightPanel?.setTasks(tasks.getTaskRows());
     rightPanel?.setConversation(conv);
   });
   store.notify();
