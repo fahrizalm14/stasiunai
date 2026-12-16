@@ -37,7 +37,12 @@ for (const [agent, adapter] of Object.entries(adapters)) {
           const hasFailed = meta.code !== 0 || deniedCommand;
           expect(events.at(-1)).toEqual({ type: 'done', status: hasFailed ? 'error' : 'success' });
           expect(events.some(event => event.type === 'error')).toBe(hasFailed);
-          if (file.endsWith('invalid-model.jsonl')) {
+          if (file.endsWith('-background.jsonl')) {
+            expect(session).toBeTruthy();
+            expect(events.some(event => event.type === 'step' && event.background && event.state === 'running')).toBe(true);
+            expect(events.some(event => event.type === 'step' && event.background && event.state === 'done')).toBe(true);
+            expect(events.some(event => event.type === 'step' && event.title === 'Aktivitas agen')).toBe(false);
+          } else if (file.endsWith('invalid-model.jsonl')) {
             expect(text).toBe('');
             expect(events.find(event => event.type === 'error')?.message).toMatch(/model/i);
           } else {

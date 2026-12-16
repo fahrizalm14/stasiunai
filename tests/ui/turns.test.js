@@ -188,7 +188,7 @@ test('switching A to B to A resumes the stored A session', async () => {
 
 test('retry reuses the failed turn context even after selections and session have changed', async () => {
   const calls = [];
-  const { turns, conv, store, idle } = setup((_platform, agent, { signal, onInput, ...options }) => {
+  const { turns, conv, store, idle } = setup((_platform, agent, { signal, onInput, onBackgroundStep, ...options }) => {
     calls.push({ agent, ...options });
     return [{ type: 'done', status: calls.length === 1 ? 'error' : 'success' }];
   });

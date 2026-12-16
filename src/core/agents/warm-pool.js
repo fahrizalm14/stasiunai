@@ -2,6 +2,7 @@
 // turns of the same session so turn 2+ skips CLI startup completely.
 
 import { failureEvents, lineBuffer, limitEvent, quotaError, STOP_GRACE_MS, stopProcess } from './common.js';
+import { createBackgroundSteps } from './background-steps.js';
 
 export const DEFAULT_WARM_IDLE_MS = 5 * 60_000;
 const MAX_WARM_PER_PLATFORM = 2;
@@ -16,6 +17,9 @@ const MAX_WARM_PER_PLATFORM = 2;
  *   closed: boolean,
  *   stderr: string,
  *   active: null | { onLine: (line: string) => void, onExit: (code: number|null, signal: string|null, error?: any) => void },
+ *   onIdleLine: null | ((line: string) => void),
+ *   background: ReturnType<typeof createBackgroundSteps>,
+ *   parserTasks: Record<string, Map<any, any> | Set<any>>,
  *   idleTimer: ReturnType<typeof setTimeout> | null,
  *   lastUsed: number,
  * }} WarmEntry
@@ -54,6 +58,7 @@ function disposeEntry(platform, entry) {
     entry.idleTimer = null;
   }
   pools.get(platform)?.delete(entry);
+  entry.background.interrupt();
   if (!entry.closed) {
     entry.closed = true;
     void Promise.resolve().then(() => entry.handle.end()).catch(() => {});
@@ -93,7 +98,7 @@ export function takeWarmEntry(platform, key, sessionId) {
       return entry;
     }
     // Same session with changed settings (model/effort/permission/cwd): retire the stale process.
-    if (entry.sessionId === sessionId) disposeEntry(platform, entry);
+    if (entry.sessionId === sessionId && !entry.background.size) disposeEntry(platform, entry);
   }
   return null;
 }
@@ -108,14 +113,18 @@ function parkWarmEntry(platform, entry, idleMs = DEFAULT_WARM_IDLE_MS) {
     return;
   }
   const set = poolOf(platform);
+  if (entry.idleTimer !== null) clearTimeout(entry.idleTimer);
+  entry.idleTimer = null;
   entry.lastUsed = Date.now();
   entry.stderr = '';
   set.add(entry);
   while (set.size > MAX_WARM_PER_PLATFORM) {
-    const oldest = [...set].sort((a, b) => a.lastUsed - b.lastUsed)[0];
-    if (!oldest || oldest === entry) break;
+    const oldest = [...set].filter(candidate => !candidate.background.size && candidate !== entry)
+      .sort((a, b) => a.lastUsed - b.lastUsed)[0];
+    if (!oldest) break;
     disposeEntry(platform, oldest);
   }
+  if (entry.background.size) return;
   entry.idleTimer = setTimeout(() => disposeEntry(platform, entry), idleMs);
   entry.idleTimer.unref?.();
 }
@@ -134,6 +143,12 @@ export function createWarmEntry(platform, handle, agent, key, sessionId) {
     closed: false,
     stderr: '',
     active: null,
+    onIdleLine: null,
+    background: createBackgroundSteps(),
+    parserTasks: {
+      backgroundTools: new Map(), backgroundTaskKeys: new Map(), backgroundCommands: new Set(),
+      observedAgyInputs: new Set(), subagentSteps: new Map(), subagentText: new Map(),
+    },
     idleTimer: null,
     lastUsed: Date.now(),
   };
@@ -141,7 +156,8 @@ export function createWarmEntry(platform, handle, agent, key, sessionId) {
   handle.onOutput('stdout', chunk => {
     if (entry.closed) return;
     for (const line of entry.lines.push(chunk)) {
-      entry.active?.onLine(line);
+      if (entry.active) entry.active.onLine(line);
+      else entry.onIdleLine?.(line);
     }
   });
   handle.onOutput('stderr', chunk => {
@@ -156,7 +172,9 @@ export function createWarmEntry(platform, handle, agent, key, sessionId) {
     }
     const active = entry.active;
     entry.active = null;
+    if (!active) for (const line of entry.lines.flush()) entry.onIdleLine?.(line);
     active?.onExit(code, exitSignal);
+    entry.background.interrupt();
   });
   handle.onError(error => {
     entry.closed = true;
@@ -168,6 +186,7 @@ export function createWarmEntry(platform, handle, agent, key, sessionId) {
     const active = entry.active;
     entry.active = null;
     active?.onExit(null, null, error);
+    entry.background.interrupt();
   });
 
   return entry;
@@ -187,7 +206,16 @@ export function runWarmTurn(platform, entry, parseLine, opts, release, state, in
   let reportedError = false;
   let hasLimit = false;
   const notes = new Set();
+  const late = [];
+  let foregroundConsumed = false;
   state.pendingInput = [];
+  Object.assign(state, entry.parserTasks);
+  if (entry.agent === 'claude' && entry.onIdleLine) state.awaitingPromptEcho = opts.prompt;
+  if (entry.agent === 'agy' && entry.onIdleLine) {
+    state.awaitingUserInput = true;
+    state.parentConversation = entry.sessionId;
+  }
+  entry.onIdleLine = null;
 
   const stopper = stopProcess(entry.handle, opts.signal, STOP_GRACE_MS, () => {
     complete(null, null, null, true);
@@ -195,6 +223,7 @@ export function runWarmTurn(platform, entry, parseLine, opts, release, state, in
 
   function queue(events) {
     for (const event of events) {
+      if (entry.background.handle(event, deliverBackground)) continue;
       if (event.type === 'session' && event.sessionId) entry.sessionId = event.sessionId;
       if (event.type === 'done') {
         status = event.status;
@@ -216,6 +245,17 @@ export function runWarmTurn(platform, entry, parseLine, opts, release, state, in
     wake?.();
   }
 
+  function deliverBackground(event) {
+    if (finished) {
+      if (foregroundConsumed) opts.onBackgroundStep?.(event);
+      else late.push(event);
+    }
+    else {
+      pending.push(event);
+      wake?.();
+    }
+  }
+
   function finishTurn(keepWarm) {
     if (finished) return;
     finished = true;
@@ -224,6 +264,16 @@ export function runWarmTurn(platform, entry, parseLine, opts, release, state, in
     entry.active = null;
     release();
     if (keepWarm && !entry.closed && entry.sessionId) {
+      state.backgroundOnly = true;
+      entry.onIdleLine = line => {
+        const hadBackground = Boolean(entry.background.size);
+        try {
+          for (const event of parseLine(line, state)) entry.background.handle(event);
+        } catch { /* An idle diagnostic must not affect the next user turn. */ }
+        if (!entry.closed && hadBackground && !entry.background.size) {
+          parkWarmEntry(platform, entry, opts.warmIdleMs ?? DEFAULT_WARM_IDLE_MS);
+        }
+      };
       parkWarmEntry(platform, entry, opts.warmIdleMs ?? DEFAULT_WARM_IDLE_MS);
     } else {
       disposeEntry(platform, entry);
@@ -298,6 +348,8 @@ export function runWarmTurn(platform, entry, parseLine, opts, release, state, in
           stopper.stop();
           finishTurn(false);
         }
+        foregroundConsumed = true;
+        for (const event of late.splice(0)) opts.onBackgroundStep?.(event);
       }
     },
   };

@@ -4,7 +4,7 @@ import { createPanelLauncher } from './panel-launcher.js';
 const TOOLS = [
   { id: 'changes', label: 'Perubahan', icon: 'git-diff', detail: 'Status Git' },
   { id: 'plan', label: 'Rencana', icon: 'list-checks', detail: 'Langkah agen' },
-  { id: 'tasks', label: 'Tugas', icon: 'list', detail: 'Antrean dan status' },
+  { id: 'tasks', label: 'Tugas', icon: 'list', detail: 'Tugas latar belakang chat ini' },
   { id: 'terminal', label: 'Terminal', icon: 'terminal', detail: 'Shell proyek' },
   { id: 'artifacts', label: 'Artefak', icon: 'layers', detail: 'Hasil percakapan' },
   { id: 'memory', label: 'Memori', icon: 'sparkle', detail: 'Sesi, proyek, global' },

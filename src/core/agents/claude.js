@@ -43,14 +43,16 @@ function contentText(content) {
  * the turn, now read by Claude.
  */
 function replayedInput(record, state) {
+  const text = contentText(record.message?.content);
+  if (text.startsWith('<task-notification>')) return [];
   if (!state.promptReplayed) {
     state.promptReplayed = true;
     return [];
   }
   const sent = state.pendingInput?.shift();
-  const text = contentText(record.message?.content) || sent?.text || '';
+  if (!sent) return [];
   if (state.sawText) state.textBreak = true;
-  return [step('input', 'Pesan tambahan', text, 'done', sent?.id ? { inputId: sent.id } : undefined)];
+  return [step('input', 'Pesan tambahan', text || sent.text, 'done', sent.id ? { inputId: sent.id } : undefined)];
 }
 
 /** Separate text written after an added message from the text before it. */
@@ -149,7 +151,16 @@ function claudeTool(block, state) {
   const kind = toolKind(name);
   state.tools ??= new Map();
   if (block.id && state.tools.get(block.id)?.complete) return [];
-  if (block.id) state.tools.set(block.id, { kind, name, input: block.input, planTodo, silent: kind === 'plan', complete: true });
+  const delegated = /^(agent|task)$/i.test(name);
+  const background = Boolean(block.id && (delegated || block.input?.run_in_background === true));
+  const tool = { kind, name, input: block.input, planTodo, silent: kind === 'plan', background, complete: true };
+  if (block.id) state.tools.set(block.id, tool);
+  if (background) {
+    (state.backgroundTools ??= new Map()).set(block.id, tool);
+    const title = block.input?.description ?? (delegated ? 'Subagen' : 'Perintah');
+    tool.title = title;
+    return [backgroundStep(block.id, tool, block.input?.prompt, 'running')];
+  }
   if (planTodo) return [];
   if (name === 'ExitPlanMode' && typeof block.input?.plan === 'string') {
     return [step('plan', 'Rencana mode baca', block.input.plan, 'done')];
@@ -157,6 +168,24 @@ function claudeTool(block, state) {
   const detail = block.input?.command ?? block.input?.file_path ?? block.input;
   const event = step(kind, name, detail, 'running', claudeStepInfo(name, block.input));
   return [block.id ? { ...event, key: block.id } : event];
+}
+
+function backgroundStep(key, tool, detail, status) {
+  return { ...step(tool.kind, tool.title || tool.name, detail, status, claudeStepInfo(tool.name, tool.input)), key, background: true };
+}
+
+function backgroundNotice(record, state) {
+  const keys = state.backgroundTaskKeys ??= new Map();
+  if (record.tool_use_id && record.task_id) keys.set(record.task_id, record.tool_use_id);
+  const key = record.tool_use_id ?? keys.get(record.task_id);
+  if (!key) return [];
+  const tool = state.backgroundTools?.get(key);
+  if (!tool || record.subtype !== 'task_notification') return [];
+  if (!['completed', 'failed', 'stopped', 'cancelled', 'canceled'].includes(record.status)) return [];
+  const summary = typeof record.summary === 'string' ? record.summary : '';
+  const detail = tool.transcript && !summary.includes(tool.transcript)
+    ? [tool.transcript, summary].filter(Boolean).join('\n\n') : summary;
+  return [backgroundStep(key, tool, detail, record.status === 'completed' ? 'done' : 'error')];
 }
 
 function textMessage(state, id) {
@@ -197,6 +226,11 @@ function messageBlocks(record, state, role) {
     }
     if (block.type === 'tool_result') {
       const tool = state.tools?.get(block.tool_use_id);
+      if (tool?.background) {
+        const result = record.tool_use_result;
+        if (!block.is_error && (result?.isAsync || result?.backgroundTaskId || tool.input?.run_in_background)) return [];
+        return [backgroundStep(block.tool_use_id, tool, block.content, block.is_error ? 'error' : 'done')];
+      }
       // Plan results ("Todos have been modified…") would overwrite the checklist.
       if (tool?.planTodo) {
         const completed = state.completedPlanTools ??= new Set();
@@ -253,10 +287,32 @@ export function parseLine(line, state = {}) {
 function parseClaudeLine(line, state) {
   const record = parseRecord(line);
   if (!record) return [];
+  if (record.type === 'system' && ['task_started', 'task_notification'].includes(record.subtype)) {
+    return backgroundNotice(record, state);
+  }
+  if (record.parent_tool_use_id) {
+    const tool = state.backgroundTools?.get(record.parent_tool_use_id);
+    if (!tool || record.type !== 'assistant') return [];
+    const snapshots = tool.snapshots ??= new Set();
+    if (record.uuid && snapshots.has(record.uuid)) return [];
+    if (record.uuid) snapshots.add(record.uuid);
+    const text = contentText(record.message?.content);
+    if (!text) return [];
+    tool.transcript = [tool.transcript, text].filter(Boolean).join('\n').slice(0, 8_000);
+    return [backgroundStep(record.parent_tool_use_id, tool, tool.transcript, 'running')];
+  }
+  // On a reused stream, only the echo of our own prompt starts this turn. Claude can emit
+  // another assistant reply and result for a background notification while the stream is idle.
+  if (state.awaitingPromptEcho !== undefined) {
+    if (record.type !== 'user' || !record.isReplay || contentText(record.message?.content) !== state.awaitingPromptEcho) return [];
+    delete state.awaitingPromptEcho;
+  }
+  if (state.backgroundOnly) return [];
   switch (record.type) {
     case 'system':
       if (record.subtype === 'init') return sessionEvent(state, record.session_id);
-      if (['commands_changed', 'post_turn_summary', 'status', 'thinking_tokens', 'task_summary'].includes(record.subtype)) return [];
+      if (['commands_changed', 'post_turn_summary', 'status', 'thinking_tokens', 'task_summary',
+        'task_updated', 'background_tasks_changed'].includes(record.subtype)) return [];
       return [unknownStep(record)];
     case 'stream_event':
       return partial(record.event, state);

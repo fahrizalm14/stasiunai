@@ -323,12 +323,26 @@ export async function createPlatform(existingDesktop) {
       async notify(text) {
         try {
           const state = await desktop.permissions?.state?.('notifications');
-          if (state === 'granted') {
+          if (state === 'granted' && desktop.notification?.show) {
             await desktop.notification?.show?.({ body: text });
+            return true;
           }
         } catch {
           // Best-effort notifications.
         }
+        return false;
+      },
+      async notificationAccessState() {
+        try { return await desktop.permissions?.state?.('notifications') ?? 'unavailable'; }
+        catch { return 'unavailable'; }
+      },
+      async requestNotificationAccess() {
+        try {
+          if (await platform.app.notificationAccessState() === 'prompt') {
+            await desktop.permissions?.request?.(['notifications']);
+          }
+          return await platform.app.notificationAccessState();
+        } catch { return 'unavailable'; }
       },
       async setBadge(text) {
         try {

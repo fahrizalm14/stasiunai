@@ -49,6 +49,45 @@ export function buildArgs(opts) {
   return [...args, '--', opts.prompt];
 }
 
+function collaborationEvents(item, status, state) {
+  const agents = state.backgroundAgents ??= new Map();
+  const events = [];
+  if (item.tool === 'spawn_agent') {
+    for (const receiver of item.receiver_thread_ids ?? []) {
+      if (typeof receiver !== 'string' || agents.has(receiver)) continue;
+      const key = `subagent:${receiver}`;
+      const event = { ...step('tool', 'Subagen', item.prompt, status === 'error' ? 'error' : 'running'), background: true, key };
+      agents.set(receiver, event);
+      events.push(event);
+    }
+    if (!events.length && status === 'error' && typeof item.id === 'string' && !item.receiver_thread_ids?.length) {
+      events.push({ ...step('tool', 'Subagen', item.error, 'error'), key: item.id, background: true });
+    }
+  }
+  for (const [receiver, agent] of Object.entries(item.agents_states ?? {})) {
+    const previous = agents.get(receiver);
+    if (!previous || typeof agent?.status !== 'string') continue;
+    const next = stepState(agent.status, agent.status === 'shutdown' || agent.status === 'not_found' ? 'error' : 'running');
+    if (next === previous.state && !agent.message) continue;
+    const update = { ...previous, state: next, detail: typeof agent.message === 'string' ? agent.message : previous.detail };
+    agents.set(receiver, update);
+    events.push(update);
+  }
+  return events;
+}
+
+function trackCommandOverlap(event, commands) {
+  const updates = [];
+  if (event.type !== 'agent_message' && event.type !== 'reasoning') {
+    for (const command of commands.values()) {
+      if (command.key === event.id || command.background) continue;
+      command.background = true;
+      updates.push({ ...command });
+    }
+  }
+  return updates;
+}
+
 function itemEvents(record, state) {
   const item = record.item;
   if (!item || typeof item !== 'object') return [unknownStep(record)];
@@ -60,9 +99,17 @@ function itemEvents(record, state) {
     case 'reasoning':
       return [step('thinking', 'Penalaran', item.text ?? item.summary, status)];
     case 'command_execution':
-    case 'local_shell_call':
-      return [step('command', item.command ?? 'Perintah', item.aggregated_output ?? item.output,
-        item.exit_code != null && item.exit_code !== 0 ? 'error' : status, codexStepInfo(item))];
+    case 'local_shell_call': {
+      const commands = state.activeCommands ??= new Map();
+      const key = typeof item.id === 'string' ? item.id : undefined;
+      const background = item.run_in_background === true || commands.get(key)?.background;
+      const command = { ...step('command', item.command ?? 'Perintah', item.aggregated_output ?? item.output,
+        item.exit_code != null && item.exit_code !== 0 ? 'error' : status, codexStepInfo(item)),
+      ...(key ? { key } : {}), ...(background ? { background: true } : {}) };
+      if (key && command.state === 'running') commands.set(key, { ...command });
+      else commands.delete(key);
+      return [command];
+    }
     case 'file_change':
     case 'patch_apply': {
       const info = codexStepInfo(item);
@@ -83,9 +130,10 @@ function itemEvents(record, state) {
     }
     case 'mcp_tool_call':
     case 'web_search':
+      return [step('tool', item.tool ?? item.type, item.error ?? item.result ?? item.query ?? item.arguments, status)];
     case 'agent_tool_call':
     case 'collab_tool_call':
-      return [step('tool', item.tool ?? item.type, item.error ?? item.result ?? item.query ?? item.arguments, status)];
+      return collaborationEvents(item, status, state);
     case 'error': {
       const warning = resumeWarning(item.error ?? item);
       if (warning) return [warning];
@@ -110,11 +158,15 @@ export function parseLine(line, state = {}) {
     case 'item.started':
     case 'item.updated':
     case 'item.completed': {
+      const overlap = record.type === 'item.started' && record.item && state.activeCommands
+        ? trackCommandOverlap(record.item, state.activeCommands) : [];
       const events = itemEvents(record, state);
       for (const event of events) {
-        if (event.type === 'step' && event.kind !== 'plan' && typeof record.item?.id === 'string') event.key = record.item.id;
+        if (event.type === 'step' && event.kind !== 'plan' && event.key === undefined && typeof record.item?.id === 'string') {
+          event.key = record.item.id;
+        }
       }
-      return events;
+      return [...overlap, ...events];
     }
     case 'turn.completed':
       return [...usageEvent(record.usage), { type: 'done', status: 'success' }];

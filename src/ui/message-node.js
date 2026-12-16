@@ -241,7 +241,6 @@ export function createMessageNode(msg, handlers) {
     questionCard.update(nextMsg.question?.status === 'pending' ? null : (nextMsg.question ?? null));
     blockedCard.update(nextMsg.blocked?.state === 'blocked' ? { ...nextMsg, blocked: null } : nextMsg);
     const steps = nextMsg.steps || [];
-    const lastStep = steps.at(-1);
     const notesLen = nextMsg.notes?.length ?? 0;
     const limit = nextMsg.limit;
     // The card reads the shared quota store, so it stays in sync with the sidebar and model picker.
@@ -253,8 +252,8 @@ export function createMessageNode(msg, handlers) {
       lastSnap.status === nextMsg.status &&
       lastSnap.text === nextMsg.text &&
       lastSnap.answerOffset === nextMsg.answerOffset &&
-      lastSnap.stepsLen === steps.length &&
-      lastSnap.lastStep === lastStep &&
+      lastSnap.steps.length === steps.length &&
+      steps.every((item, index) => item === lastSnap.steps[index]) &&
       lastSnap.durationMs === nextMsg.durationMs &&
       lastSnap.error === nextMsg.error &&
       lastSnap.usage === nextMsg.usage &&
@@ -271,8 +270,7 @@ export function createMessageNode(msg, handlers) {
       status: nextMsg.status,
       text: nextMsg.text,
       answerOffset: nextMsg.answerOffset,
-      stepsLen: steps.length,
-      lastStep,
+      steps: [...steps],
       durationMs: nextMsg.durationMs,
       error: nextMsg.error,
       usage: nextMsg.usage,

@@ -13,7 +13,7 @@ export function recordAgentStep(steps, event, textOffset, createId) {
   const title = String(event.title || 'Langkah');
   const detail = String(event.detail || '');
   const state = event.state || 'done';
-  const { key, output, info } = event;
+  const { key, output, info, background, backgroundInterrupted } = event;
   const index = steps.findLastIndex(step =>
     step.kind === kind && (key === undefined
       ? step.key === undefined && step.state === 'running' && step.title === title
@@ -21,13 +21,18 @@ export function recordAgentStep(steps, event, textOffset, createId) {
   if (index === -1) {
     steps.push({
       id: createId(), kind, title, detail, state, textOffset,
-      ...(key === undefined ? {} : { key }), ...(output ? { output } : {}), ...(info ? { info } : {}),
+      ...(key === undefined ? {} : { key }), ...(output ? { output } : {}),
+      ...(background ? { background } : {}), ...(backgroundInterrupted ? { backgroundInterrupted } : {}),
+      ...(info ? { info } : {}),
     });
   } else {
     const previous = steps[index];
     if (previous.state !== 'running' && state === 'running') return;
     const nextInfo = info ?? previous.info;
-    steps[index] = { ...previous, detail: detail || previous.detail, state, ...(nextInfo ? { info: nextInfo } : {}) };
+    steps[index] = { ...previous, detail: detail || previous.detail, state,
+      ...(background ? { background } : {}), ...(background && !previous.background ? { title } : {}),
+      ...(backgroundInterrupted ? { backgroundInterrupted } : {}),
+      ...(nextInfo ? { info: nextInfo } : {}) };
   }
 }
 
@@ -41,7 +46,7 @@ export function finalizeAgentSteps(steps, turnStatus) {
   const terminalState = turnStatus === 'done' ? 'done' : 'error';
   let changed = false;
   for (let i = 0; i < steps.length; i += 1) {
-    if (steps[i]?.state === 'running') {
+    if (steps[i]?.state === 'running' && !(turnStatus === 'done' && steps[i].background)) {
       steps[i] = { ...steps[i], state: terminalState };
       changed = true;
     }

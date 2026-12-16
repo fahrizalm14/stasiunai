@@ -61,6 +61,21 @@ export function buildArgs(opts) {
 
 function stepUpdate(update, state) {
   const type = typeof update.step_type === 'string' ? update.step_type.toLowerCase() : '';
+  if (type === 'subagent') {
+    const subagents = update.subagent_info?.subagents;
+    const byConversation = state.subagentSteps ??= new Map();
+    const descriptions = Array.isArray(subagents) ? subagents.flatMap(agent => {
+      const name = agent?.role ?? agent?.type_name;
+      const description = agent?.result ?? agent?.initial_prompt;
+      return [name, description].filter(value => typeof value === 'string' && value).join(': ');
+    }).join('\n') : '';
+    const parent = { ...step('tool', 'Subagen', descriptions, stepState(update.state)), background: true };
+    if (Array.isArray(subagents) && Number.isInteger(update.step_index)) {
+      parent.key = String(update.step_index);
+      for (const agent of subagents) if (typeof agent?.conversation_id === 'string') byConversation.set(agent.conversation_id, parent);
+    }
+    return [parent];
+  }
   if (type === 'agent_response') {
     const responses = state.responses ??= new Map();
     const key = update.step_index ?? 'response';
@@ -114,7 +129,14 @@ function stepUpdate(update, state) {
     return todos ? [planStep(todos, state.sessionId)] : [step('plan', 'Rencana', detail, status)];
   }
   const info = agyStepInfo(name, params);
-  if (/command|terminal|shell/.test(category)) return [step('command', toolTitle(name) || 'Perintah', detail, status, info)];
+  if (/command|terminal|shell/.test(category)) {
+    const index = update.step_index;
+    const backgroundCommands = state.backgroundCommands ??= new Set();
+    if (Number.isInteger(index) && (Number(params.WaitMsBeforeAsync) > 0 || params.IsDaemon === true)) backgroundCommands.add(index);
+    const background = backgroundCommands.has(index);
+    if (status !== 'running') backgroundCommands.delete(index);
+    return [{ ...step('command', toolTitle(name) || 'Perintah', detail, status, info), ...(background ? { background: true } : {}) }];
+  }
   if (/file|patch|directory|grep/.test(category)) return [step('file', toolTitle(name) || 'File', detail, status, info)];
   if (/tool|search|browser/.test(category)) return [step('tool', name || 'Alat', detail, status)];
   return [unknownStep(update)];
@@ -178,11 +200,32 @@ function resultEvents(record, state) {
 export function parseLine(line, state = {}) {
   const record = parseRecord(line);
   if (!record) return [];
-  switch (record.event ?? (record.status && Object.hasOwn(record, 'conversation_id') ? 'result' : undefined)) {
+  const event = record.event ?? (record.status && Object.hasOwn(record, 'conversation_id') ? 'result' : undefined);
+  const update = record.step_update ?? record;
+  const conversation = update.conversation_id;
+  const parentConversation = state.sessionId ?? state.parentConversation;
+  if (parentConversation && conversation && conversation !== parentConversation && event === 'step_update') {
+    // A child response can only decorate the parent subagent step. Its text is never part of
+    // the active conversation's assistant response.
+    const parent = state.subagentSteps?.get(conversation);
+    if (!parent || update.step_type !== 'agent_response' || typeof update.text_delta !== 'string') return [];
+    const deltas = state.subagentText ??= new Map();
+    const detail = ((deltas.get(conversation) ?? '') + update.text_delta).slice(0, 8_000);
+    deltas.set(conversation, detail);
+    return [{ ...parent, detail }];
+  }
+  if (event === 'step_update' && update.step_type === 'user_input' && !state.backgroundOnly) {
+    const inputs = state.observedAgyInputs ??= new Set();
+    if (!inputs.has(update.step_index)) state.awaitingUserInput = false;
+    if (Number.isInteger(update.step_index)) inputs.add(update.step_index);
+  }
+  if (state.awaitingUserInput || state.backgroundOnly) {
+    if (event !== 'step_update' || !(update.step_type === 'subagent' || state.backgroundCommands?.has(update.step_index))) return [];
+  }
+  switch (event) {
     case 'init':
       return sessionEvent(state, record.conversation_id ?? record.init?.conversation_id);
     case 'step_update': {
-      const update = record.step_update ?? record;
       const [usage] = usageEvent(update.usage, { inputIncludesCache: false });
       if (usage) (state.usageByStep ??= new Map()).set(update.step_index ?? 'latest', usage);
       const events = stepUpdate(update, state);

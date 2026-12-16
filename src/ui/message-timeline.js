@@ -81,12 +81,16 @@ function createStepRow(onOpen, handlers = {}) {
   const stats = createStats(0, 0);
   const status = document.createElement('span');
   status.className = 'step-status';
+  const background = document.createElement('span');
+  background.className = 'step-background';
+  background.textContent = 'Latar belakang';
+  background.hidden = true;
   const openLink = document.createElement('button');
   openLink.type = 'button';
   openLink.className = 'step-open';
   openLink.textContent = 'Buka di panel';
   openLink.hidden = true;
-  summary.append(kind, title, stats, openLink, status);
+  summary.append(kind, title, stats, openLink, background, status);
   el.append(summary);
 
   let step;
@@ -134,6 +138,7 @@ function createStepRow(onOpen, handlers = {}) {
       step = next;
       const state = Object.hasOwn(stateLabels, step.state) ? step.state : 'done';
       el.dataset.state = state;
+      background.hidden = !step.background;
       el.dataset.kind = step.info?.command ? 'command' : step.kind;
       const op = step.info?.op;
       kind.textContent = op && Object.hasOwn(opLabels, op) ? opLabels[op]
@@ -146,7 +151,7 @@ function createStepRow(onOpen, handlers = {}) {
       updateStats(stats, sum.added, sum.removed, files.length === 1 && files[0].op === 'create' ? 'A' : '');
       status.textContent = tests && state === 'done'
         ? `${tests.passed} lulus${tests.skipped ? ` · ${tests.skipped} dilewati` : ''}${tests.failed ? ` · ${tests.failed} gagal` : ''}`
-        : state === 'done' ? '' : stateLabels[state];
+        : step.backgroundInterrupted ? 'Status tidak tersedia' : state === 'done' ? '' : stateLabels[state];
       status.hidden = !status.textContent;
       artifactPath = step.kind === 'file' ? handlers.artifactForStep?.(step) ?? '' : '';
       openLink.hidden = !artifactPath || !handlers.onOpenArtifact;

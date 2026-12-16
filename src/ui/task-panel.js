@@ -1,4 +1,4 @@
-// Background task views for the workspace panel and the composer queue.
+// Per-session background tasks for the workspace panel and queued messages for the composer.
 
 import { getAgentLabel } from './agents.js';
 import { createIcon } from './icons.js';
@@ -55,19 +55,22 @@ export function sidebarConversationStatus(conv, queue) {
 
 /**
  * @param {HTMLElement} view
- * @param {(id: string) => void} openConversation
+ * @param {(messageId: string) => void} revealMessage
  */
-export function createTasksTab(view, openConversation) {
+export function createTasksTab(view, revealMessage) {
   const section = el('section', 'panel-launcher');
   const heading = el('h2', 'panel-launch-heading', 'Tugas');
   const list = el('div', 'panel-launch-tools');
-  const empty = el('p', 'panel-status-msg', 'Belum ada tugas.');
+  const empty = el('p', 'panel-status-msg', 'Belum ada tugas latar belakang di chat ini.');
   section.append(heading, list, empty);
   view.append(section);
   const rows = new Map();
 
-  /** @param {{ id: string, title: string, status: string }[]} tasks */
-  function render(tasks) {
+  /** @param {import('./state.js').Conversation | null} conv */
+  function render(conv) {
+    const tasks = (conv?.messages ?? []).flatMap(message => (message.steps ?? [])
+      .filter(step => step.background)
+      .map(step => ({ id: `${message.id}:${step.id}`, messageId: message.id, step })));
     const currentIds = new Set(tasks.map(task => task.id));
     for (const [id, row] of rows) {
       if (currentIds.has(id)) continue;
@@ -78,7 +81,7 @@ export function createTasksTab(view, openConversation) {
     for (const task of tasks) {
       let row = rows.get(task.id);
       if (!row) {
-        const node = button('', () => openConversation(task.id), 'panel-launch-row');
+        const node = button('', () => revealMessage(task.messageId), 'panel-launch-row');
         const title = el('span', 'panel-launch-label');
         const status = el('span', 'panel-launch-status');
         node.append(createIcon('file', { size: 16 }), title, status, createIcon('chevron-right', { size: 13 }));
@@ -86,10 +89,14 @@ export function createTasksTab(view, openConversation) {
         rows.set(task.id, row);
         list.append(node);
       }
-      if (row.title.textContent !== task.title) row.title.textContent = task.title;
-      if (row.status.textContent !== task.status) row.status.textContent = task.status;
-      row.node.title = `${task.title}\n${task.status}`;
+      const { title, state, backgroundInterrupted } = task.step;
+      const status = backgroundInterrupted ? 'Status tidak tersedia' : state === 'running' ? 'Berjalan'
+        : state === 'done' ? 'Selesai' : 'Gagal';
+      if (row.title.textContent !== title) row.title.textContent = title;
+      if (row.status.textContent !== status) row.status.textContent = status;
+      row.node.title = `${title}\n${status}`;
     }
+    return tasks.filter(task => task.step.state === 'running').length;
   }
 
   return { render };

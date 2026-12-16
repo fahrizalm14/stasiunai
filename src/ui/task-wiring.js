@@ -1,7 +1,7 @@
 // Connect the task queue, worktrees, interactive questions, and permission recovery to the app shell.
 
 import { getAgentLabel } from './agents.js';
-import { createQueueStrip, taskStatus } from './task-panel.js';
+import { createQueueStrip } from './task-panel.js';
 import { createTaskQueue } from './task-queue.js';
 import { createTurnDock } from './turn-dock.js';
 import { createWorktreeDialog } from './worktree-dialog.js';
@@ -22,8 +22,7 @@ import { createWorktrees } from './worktrees.js';
  */
 export function createTaskFeatures({ store, getTurns, persistence, quota, getPlatform, onWorkdirChange }) {
   let toast = (_message, _options) => {};
-  /** @type {WeakMap<Conversation, string>} */
-  const backgroundOutcomes = new WeakMap();
+  let notificationOffered = false;
   const turnsProxy = /** @type {any} */ ({
     send: (...args) => getTurns().send(...args),
     stop: conv => getTurns().stop(conv),
@@ -34,17 +33,30 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
   /** Desktop notification when a background chat finishes, needs an answer, or is blocked. */
   function notifyDone(conv, message) {
     const visible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
-    if (conv.id === store.state.activeConversationId && visible) {
-      backgroundOutcomes.delete(conv);
-      return;
-    }
+    if (conv.id === store.state.activeConversationId && visible) return;
     const agent = getAgentLabel(message.agent ?? conv.activeAgent);
     const outcome = message.question?.status === 'pending' ? 'butuh jawaban'
       : message.blocked?.state === 'blocked' ? 'terblokir oleh izin'
         : message.status === 'done' ? 'selesai' : message.status === 'stopped' ? 'dihentikan' : 'gagal';
-    if (message.question?.status === 'pending') backgroundOutcomes.delete(conv);
-    else backgroundOutcomes.set(conv, `${agent} ${outcome}`);
-    void getPlatform()?.app?.notify?.(`${agent} ${outcome}: ${conv.title}`)?.catch?.(() => {});
+    notify(`${agent} ${outcome}: ${conv.title}`);
+  }
+
+  function notify(text) {
+    const platform = getPlatform();
+    void (async () => {
+      let shown = false;
+      try { shown = (await platform?.app?.notify?.(text)) === true; } catch { /* Use the in-app fallback. */ }
+      if (shown) return;
+      const app = /** @type {any} */ (platform?.app);
+      let access = 'unavailable';
+      try { access = await app?.notificationAccessState?.() ?? 'unavailable'; } catch { /* Use a plain toast. */ }
+      if (!notificationOffered && access === 'prompt' && app?.requestNotificationAccess) {
+        notificationOffered = true;
+        toast(`${text}. Izinkan notifikasi agar kabar tugas tampil saat aplikasi di latar belakang.`, {
+          actionLabel: 'Izinkan', onAction: () => { void app.requestNotificationAccess(); },
+        });
+      } else toast(text);
+    })();
   }
 
   const queue = createTaskQueue({
@@ -158,17 +170,11 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
 
   return {
     queue, worktrees, queueStrip, messageHandlers, submit, stopConversation,
-    getTaskRows() {
-      return store.state.conversations.flatMap(conv => {
-        if (conv.archived || conv.deleting) return [];
-        const status = taskStatus(conv, queue);
-        if (status) {
-          const queued = status.queued ? ` · ${status.queued} pesan` : '';
-          return [{ id: conv.id, title: conv.title, status: status.label + queued }];
-        }
-        const outcome = backgroundOutcomes.get(conv);
-        return outcome ? [{ id: conv.id, title: conv.title, status: outcome }] : [];
-      });
+    /** @param {Conversation} conv @param {{ title: string, state: string, backgroundInterrupted?: boolean }} step */
+    notifyBackgroundSettled(conv, step) {
+      if (conv.deleting) return;
+      const status = step.backgroundInterrupted ? 'tidak dapat dipantau lagi' : step.state === 'done' ? 'selesai' : 'gagal';
+      notify(`Subtask ${status}: ${step.title} · ${conv.title}`);
     },
     /**
      * Put the worktree pill next to the composer's folder pill.
