@@ -1,6 +1,7 @@
 // DOM pieces for rich agent steps: +/− stats, inline diffs, command blocks and the todo checklist.
 // All agent data goes in through textContent only.
-const COMMAND_PREVIEW_LINES = 12;
+const COMMAND_PREVIEW_LINES = 4;
+const OUTPUT_PREVIEW_LINES = 6;
 
 const LANGUAGES = {
   js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'javascript',
@@ -116,14 +117,14 @@ export function createDiffView(lines, path) {
   return el;
 }
 
-function collapsible(className, text, label, language = '') {
+function collapsible(className, text, label, previewLines, language = '') {
   const wrap = document.createElement('div');
   wrap.className = className;
   const lines = text.replace(/\n+$/, '').split('\n');
   const body = document.createElement('pre');
   body.className = `${className}-text`;
   const full = lines.join('\n');
-  const long = lines.length > COMMAND_PREVIEW_LINES;
+  const long = lines.length > previewLines;
   const render = value => {
     if (!language) {
       body.textContent = value;
@@ -136,7 +137,7 @@ function collapsible(className, text, label, language = '') {
     highlightInto(code, value, language);
     body.replaceChildren(prompt, code);
   };
-  render(long ? lines.slice(0, COMMAND_PREVIEW_LINES).join('\n') : full);
+  render(long ? lines.slice(0, previewLines).join('\n') : full);
   wrap.append(body);
   if (long) {
     const more = document.createElement('button');
@@ -146,6 +147,9 @@ function collapsible(className, text, label, language = '') {
     more.setAttribute('aria-label', `${label}: tampilkan semua ${lines.length} baris`);
     more.addEventListener('click', () => {
       render(full);
+      body.tabIndex = 0;
+      body.setAttribute('aria-label', label);
+      body.focus();
       more.remove();
     });
     wrap.append(more);
@@ -164,11 +168,11 @@ export function createCommandView(command, output, state) {
   el.className = 'step-command';
   el.tabIndex = 0;
   el.setAttribute('aria-label', 'Perintah dan keluarannya');
-  const prompt = collapsible('step-command-line', command, 'Perintah', 'bash');
+  const prompt = collapsible('step-command-line', command, 'Perintah', COMMAND_PREVIEW_LINES, 'bash');
   el.append(prompt);
   const trimmed = output && output !== command ? output : '';
   if (trimmed.trim()) {
-    el.append(collapsible('step-command-output', trimmed, 'Keluaran'));
+    el.append(collapsible('step-command-output', trimmed, 'Keluaran', OUTPUT_PREVIEW_LINES));
   } else if (state !== 'running') {
     const empty = document.createElement('p');
     empty.className = 'step-command-empty';

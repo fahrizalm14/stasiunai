@@ -134,6 +134,7 @@ function createStepRow(onOpen, handlers = {}) {
       step = next;
       const state = Object.hasOwn(stateLabels, step.state) ? step.state : 'done';
       el.dataset.state = state;
+      el.dataset.kind = step.info?.command ? 'command' : step.kind;
       const op = step.info?.op;
       kind.textContent = op && Object.hasOwn(opLabels, op) ? opLabels[op]
         : Object.hasOwn(kindLabels, step.kind) ? kindLabels[step.kind] : 'Langkah';
