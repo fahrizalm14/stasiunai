@@ -4,12 +4,15 @@ import { collectReportedArtifacts, safeArtifactName } from '../core/artifacts.js
 import { normalizePath, snapshotDirectory } from '../core/artifact-paths.js';
 import { APP_INSTRUCTION_VERSION, APP_NOTE } from '../core/memory/prefix.js';
 import { pickUsage } from '../core/agents/common.js';
+import { readCliSessionTitle } from '../core/session-title.js';
 import { planStep, readPlanBlocks } from '../core/plans.js';
 import { startAgentTurn } from './agents.js';
 import { applyTurnOutcome } from './turn-outcome.js';
 import { nextId, canSend, canSendTurn, selectedModel } from './state.js';
 
 const MAX_AUTO_TITLE_LENGTH = 240;
+// Claude Code and Codex write their AI-generated session titles shortly after the first reply.
+const CLI_TITLE_SYNC_DELAYS_MS = [2000, 6000, 15000];
 
 /**
  * Derive a single-line title from the first user message.
@@ -24,6 +27,36 @@ export function titleFromPrompt(text) {
 }
 
 const genericError = () => ({ message: 'Agen gagal menyelesaikan permintaan.' });
+
+/**
+ * Adopt the title the CLI gives its session, so the chat matches `claude`/`codex` naming.
+ * Manual renames (`customTitle`) always win. Runs in the background; failures keep the local title.
+ * @param {any} store
+ * @param {any} platform
+ * @param {{ conv: import('./state.js').Conversation, chats: any, agent: string, sessionId: string, cwd?: string | null,
+ *   delaysMs?: number[], sleep?: (ms: number) => Promise<void> }} input
+ */
+export function syncCliSessionTitle(store, platform, {
+  conv, chats, agent, sessionId, cwd,
+  delaysMs = CLI_TITLE_SYNC_DELAYS_MS,
+  sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
+}) {
+  if (!platform || !chats || !sessionId || !conv.persisted) return;
+  void (async () => {
+    for (const wait of delaysMs) {
+      await sleep(wait);
+      if (conv.customTitle || conv.deleting) return;
+      const title = await readCliSessionTitle(platform, { agent, sessionId, cwd });
+      if (!title || title === conv.title) continue;
+      try {
+        await chats.rename(conv.id, title);
+      } catch { continue; }
+      if (conv.customTitle) return;
+      conv.title = title;
+      store.notify();
+    }
+  })();
+}
 
 /**
  * Save a draft conversation once and swap its local id for the stored one.
@@ -435,6 +468,11 @@ export function createChatTurns({
         onRunningChange();
         onTurnSettled(conv, agent, message, { queueId, context });
         store.notify();
+        if (message.status === 'done' && conv.sessions[agent]) {
+          syncCliSessionTitle(store, platform, {
+            conv, chats: getChats(), agent, sessionId: conv.sessions[agent], cwd: options.cwd,
+          });
+        }
       }
     }
   }
