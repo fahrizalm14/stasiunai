@@ -2,6 +2,7 @@
 // loading skeleton, thinking/work-duration indicator, collapsible agent steps, and retryable errors.
 
 import { createMessageNode } from './message-node.js';
+import { createIcon } from './icons.js';
 
 /**
  * Create the messages stream component.
@@ -11,34 +12,73 @@ import { createMessageNode } from './message-node.js';
  * }} handlers
  */
 export function createMessagesView(container, handlers) {
-  container.className = 'messages-scroll';
+  container.className = 'messages-pane';
+
+  const scroller = document.createElement('div');
+  scroller.className = 'messages-scroll';
+  scroller.tabIndex = 0;
+  scroller.setAttribute('role', 'region');
+  scroller.setAttribute('aria-label', 'Riwayat percakapan');
 
   const inner = document.createElement('div');
   inner.className = 'messages-inner';
-  container.replaceChildren(inner);
+  scroller.append(inner);
+
+  const jump = document.createElement('button');
+  jump.type = 'button';
+  jump.className = 'messages-jump';
+  jump.hidden = true;
+  const jumpLabel = document.createElement('span');
+  jumpLabel.textContent = 'Pesan terbaru';
+  jump.append(createIcon('arrow-down', { size: 16, strokeWidth: 2 }), jumpLabel);
+  container.replaceChildren(scroller, jump);
 
   /** @type {Map<string, { el: HTMLElement, update: (msg: any) => void, cleanup?: () => void }>} */
   const renderedNodes = new Map();
   let lastConversation;
   let lastLoaded = false;
   let userNearBottom = true;
+  let hasUnseenUpdate = false;
+  let latestMessageId;
+  let latestMessageText;
 
-  container.addEventListener('scroll', () => {
-    const distance = container.scrollHeight - container.scrollTop - container.clientHeight;
+  const distanceFromBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+
+  function syncJumpButton() {
+    jump.hidden = !hasUnseenUpdate || distanceFromBottom() <= 12;
+  }
+
+  scroller.addEventListener('scroll', () => {
+    const distance = distanceFromBottom();
     userNearBottom = distance < 96;
+    if (distance <= 12) hasUnseenUpdate = false;
+    syncJumpButton();
   }, { passive: true });
 
-  function scrollToBottom(force = false) {
+  function shouldFollowBottom() {
     const readingSteps = document.activeElement?.closest?.('.work-block[open]');
-    if (force || (userNearBottom && !(readingSteps && container.contains(readingSteps)))) {
-      container.scrollTop = container.scrollHeight;
-    }
+    return userNearBottom && !(readingSteps && scroller.contains(readingSteps));
   }
+
+  function scrollToBottom(force = false) {
+    if (force || shouldFollowBottom()) {
+      scroller.scrollTop = scroller.scrollHeight;
+      userNearBottom = true;
+      hasUnseenUpdate = false;
+    }
+    syncJumpButton();
+  }
+
+  jump.addEventListener('click', () => {
+    scrollToBottom(true);
+    scroller.focus({ preventScroll: true });
+  });
 
   // Content can grow after rendering, for example when an image finishes loading.
   const observesLayout = typeof ResizeObserver === 'function';
   if (observesLayout) {
     const layout = new ResizeObserver(() => scrollToBottom());
+    layout.observe(scroller);
     layout.observe(inner);
   }
 
@@ -80,6 +120,10 @@ export function createMessagesView(container, handlers) {
     }
 
     if (!conv.loaded) {
+      latestMessageId = undefined;
+      latestMessageText = undefined;
+      hasUnseenUpdate = false;
+      syncJumpButton();
       clearRenderedNodes();
       if (conv.loadError) {
         const status = inner.querySelector('.history-status') ?? document.createElement('p');
@@ -95,6 +139,15 @@ export function createMessagesView(container, handlers) {
 
     inner.querySelector('.history-skeleton')?.remove();
     inner.querySelector('.history-status')?.remove();
+
+    const latest = conv.messages.at(-1);
+    const latestChanged = latest && (latest.id === latestMessageId
+      ? latest.text !== latestMessageText : !renderedNodes.has(latest.id));
+    if (!switchedConv && !historyBecameReady && latestChanged && !shouldFollowBottom()) {
+      hasUnseenUpdate = true;
+    }
+    latestMessageId = latest?.id;
+    latestMessageText = latest?.text;
 
     const activeIds = new Set(conv.messages.map(message => message.id));
     for (const [id, record] of renderedNodes.entries()) {
@@ -124,8 +177,13 @@ export function createMessagesView(container, handlers) {
   function updateMessage(message) {
     const record = renderedNodes.get(message.id);
     if (!record) return;
+    if (message.id === latestMessageId && message.text !== latestMessageText) {
+      latestMessageText = message.text;
+      if (!shouldFollowBottom()) hasUnseenUpdate = true;
+    }
     record.update(message);
-    if (!observesLayout) scrollToBottom();
+    if (observesLayout) syncJumpButton();
+    else scrollToBottom();
   }
 
   function revealMessage(messageId) {

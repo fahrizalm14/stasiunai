@@ -29,6 +29,10 @@ const ICON_SHAPES = {
     ['path', { d: 'M12 19V5' }],
     ['path', { d: 'm6 11 6-6 6 6' }],
   ],
+  'arrow-down': [
+    ['path', { d: 'M12 5v14' }],
+    ['path', { d: 'm6 13 6 6 6-6' }],
+  ],
   square: [
     ['rect', { x: '6', y: '6', width: '12', height: '12', rx: '2', fill: 'currentColor', stroke: 'none' }],
   ],
@@ -133,6 +137,17 @@ const ICON_SHAPES = {
     ['circle', { cx: '12', cy: '12', r: '9' }],
     ['path', { d: 'M12 11v5' }],
     ['path', { d: 'M12 8h.01' }],
+  ],
+  'circle-help': [
+    ['circle', { cx: '12', cy: '12', r: '9' }],
+    ['path', { d: 'M9.5 9a2.5 2.5 0 1 1 3.8 2.1c-.9.6-1.3 1.1-1.3 2.4M12 17h.01' }],
+  ],
+  clock: [
+    ['circle', { cx: '12', cy: '12', r: '9' }],
+    ['path', { d: 'M12 7v5l3 2' }],
+  ],
+  pause: [
+    ['path', { d: 'M9 5v14M15 5v14' }],
   ],
   'check-circle': [
     ['circle', { cx: '12', cy: '12', r: '9' }],

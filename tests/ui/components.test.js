@@ -203,7 +203,7 @@ test('an uploaded image stays in the user bubble above AI thinking and the strea
   }
 }));
 
-test('chat follows growing content from the bottom and preserves the position when reading earlier messages', () => {
+test('chat follows the bottom and offers a jump for unseen messages and streamed text', () => {
   let onResize;
   let observed;
   class MockResizeObserver {
@@ -218,25 +218,59 @@ test('chat follows growing content from the bottom and preserves the position wh
     const view = createMessagesView(root, {});
     view.render(conv);
     expect(observed).toBe(root.querySelector('.messages-inner'));
+    const scroller = root.querySelector('.messages-scroll');
+    const jump = root.querySelector('.messages-jump');
 
-    Object.assign(root, { clientHeight: 250, scrollHeight: 900, scrollTop: 0 });
-    root.dispatchEvent(new Event('scroll'));
+    Object.assign(scroller, { clientHeight: 250, scrollHeight: 900, scrollTop: 0 });
+    scroller.dispatchEvent(new Event('scroll'));
     conv.loaded = true;
     conv.messages.push({ id: 'reply', role: 'assistant', agent: 'claude', text: 'Halo', status: 'done' });
     view.render(conv);
-    expect(root.scrollTop).toBe(900);
+    expect(scroller.scrollTop).toBe(900);
+    expect(jump.hidden).toBe(true);
 
-    root.scrollTop = 650;
-    root.dispatchEvent(new Event('scroll'));
-    root.scrollHeight = 1050;
+    scroller.scrollTop = 650;
+    scroller.dispatchEvent(new Event('scroll'));
+    scroller.scrollHeight = 1050;
     onResize();
-    expect(root.scrollTop).toBe(1050);
+    expect(scroller.scrollTop).toBe(1050);
+    expect(jump.hidden).toBe(true);
 
-    root.scrollTop = 100;
-    root.dispatchEvent(new Event('scroll'));
-    root.scrollHeight = 1300;
+    scroller.scrollTop = 100;
+    scroller.dispatchEvent(new Event('scroll'));
+    scroller.scrollHeight = 1300;
     onResize();
-    expect(root.scrollTop).toBe(100);
+    expect(scroller.scrollTop).toBe(100);
+    expect(jump.hidden).toBe(true);
+
+    const latest = { id: 'latest', role: 'assistant', text: 'Pesan baru', status: 'streaming' };
+    conv.messages.push(latest);
+    view.render(conv);
+    expect(scroller.scrollTop).toBe(100);
+    expect(jump.hidden).toBe(false);
+    jump.dispatchEvent(new Event('click'));
+    expect(scroller.scrollTop).toBe(1300);
+    expect(jump.hidden).toBe(true);
+    expect(document.activeElement).toBe(scroller);
+
+    view.updateMessage({ ...latest, text: 'Pesan sudah terlihat' });
+    scroller.scrollTop = 100;
+    scroller.dispatchEvent(new Event('scroll'));
+    expect(jump.hidden).toBe(true);
+    view.updateMessage({ ...latest, text: 'Pesan sudah terlihat', activity: 'working' });
+    expect(jump.hidden).toBe(true);
+    view.updateMessage({ ...latest, text: 'Pesan baru disambung' });
+    expect(jump.hidden).toBe(false);
+    scroller.scrollTop = 1050;
+    scroller.dispatchEvent(new Event('scroll'));
+    expect(jump.hidden).toBe(true);
+
+    scroller.scrollTop = 100;
+    scroller.dispatchEvent(new Event('scroll'));
+    view.updateMessage({ ...latest, text: 'Pesan baru disambung lagi' });
+    expect(jump.hidden).toBe(false);
+    view.render(store.addConversation());
+    expect(jump.hidden).toBe(true);
   }, { ResizeObserver: MockResizeObserver });
 });
 

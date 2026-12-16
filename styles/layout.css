@@ -450,6 +450,14 @@ html[data-platform="desktop"] .app-shell.is-sidebar-collapsed .chat-topbar {
   cursor: not-allowed;
 }
 
+.messages-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
 .messages-scroll {
   flex: 1;
   min-height: 0;
@@ -471,7 +479,7 @@ html[data-platform="desktop"] .app-shell.is-sidebar-collapsed .chat-topbar {
   padding: 6px 24px 14px;
 }
 
-.messages-scroll:has(+ .composer-shell.is-chat-start) {
+.messages-pane:has(+ .composer-shell.is-chat-start) {
   display: none;
 }
 

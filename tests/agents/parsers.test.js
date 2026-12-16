@@ -316,3 +316,72 @@ test('Antigravity holds done while queued stdin input is pending and emits input
   expect(feed({ event: 'result', result: { status: 'SUCCESS', response: 'Kedua.' } }).at(-1))
     .toEqual({ type: 'done', status: 'success' });
 });
+
+test('Claude shows a streaming tool call as running before its complete record, without duplicates', () => {
+  const stream = event => ({ type: 'stream_event', event });
+  const events = parse(claude, [
+    stream({ type: 'message_start', message: { id: 'm1' } }),
+    stream({ type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 't9', name: 'Edit', input: {} } }),
+    stream({ type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{"file' } }),
+    { type: 'assistant', message: { id: 'm1', content: [
+      { type: 'tool_use', id: 't9', name: 'Edit', input: { file_path: 'a.md', old_string: 'x', new_string: 'y' } },
+    ] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't9', content: 'ok' }] } },
+  ]);
+  const steps = events.filter(event => event.type === 'step');
+  expect(steps.map(step => [step.kind, step.state, step.key])).toEqual([
+    ['file', 'running', 't9'],
+    ['file', 'running', 't9'],
+    ['file', 'done', 't9'],
+  ]);
+  expect(steps[0].detail).toBe('');
+  expect(steps[1].info).toMatchObject({ op: 'edit', path: 'a.md', added: 1, removed: 1 });
+});
+
+test('Claude reasoning shows a running marker that the complete (often empty) thinking block closes', () => {
+  const stream = event => ({ type: 'stream_event', event });
+  const steps = parse(claude, [
+    stream({ type: 'message_start', message: { id: 'm2' } }),
+    stream({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } }),
+    { type: 'assistant', message: { id: 'm2', content: [{ type: 'thinking', thinking: '', signature: 'x' }] } },
+    stream({ type: 'content_block_start', index: 1, content_block: { type: 'thinking', thinking: '' } }),
+    { type: 'assistant', message: { id: 'm2', content: [{ type: 'thinking', thinking: 'Pikir dulu' }] } },
+  ]).filter(event => event.type === 'step');
+  expect(steps.map(step => [step.kind, step.title, step.state, step.detail])).toEqual([
+    ['thinking', 'Penalaran', 'running', ''],
+    ['thinking', 'Penalaran', 'done', ''],
+    ['thinking', 'Penalaran', 'running', ''],
+    ['thinking', 'Penalaran', 'done', 'Pikir dulu'],
+  ]);
+  expect(steps[0].key).toBe(steps[1].key);
+  expect(steps[2].key).toBe(steps[3].key);
+  expect(steps[0].key).not.toBe(steps[2].key);
+});
+
+test('Claude recorded sample finishes each tool call and thinking block exactly once', async () => {
+  const source = await readFile(new URL('claude-edit.jsonl', samples), 'utf8');
+  const state = {};
+  const steps = source.split(/\r?\n/).flatMap(line => claude.parseLine(line, state)).filter(event => event.type === 'step');
+  const keyed = steps.filter(step => step.key);
+  const finished = keyed.filter(step => step.state !== 'running').map(step => step.key);
+  expect(new Set(finished).size).toBe(finished.length);
+  expect(finished.length).toBeGreaterThan(0);
+  for (const key of new Set(finished)) {
+    const states = keyed.filter(step => step.key === key).map(step => step.state);
+    expect(states[0]).toBe('running');
+  }
+});
+
+test('agy recorded samples map tool steps to Work Block titles, kinds and file info', async () => {
+  const readSteps = async file => {
+    const source = await readFile(new URL(file, samples), 'utf8');
+    const state = {};
+    return source.split(/\r?\n/).flatMap(line => agy.parseLine(line, state)).filter(event => event.type === 'step');
+  };
+  const edit = await readSteps('agy-edit.jsonl');
+  expect(edit.filter(step => step.state === 'done').map(step => [step.kind, step.title, step.info?.op]))
+    .toEqual([['file', 'Write', 'create'], ['file', 'Read', 'read'], ['file', 'Edit', 'edit']]);
+  expect(edit.find(step => step.title === 'Edit' && step.state === 'done').info.path).toMatch(/input\.txt$/);
+  const ls = await readSteps('agy-ls.jsonl');
+  expect(ls.find(step => step.kind === 'command').title).toBe('Bash');
+});

@@ -30,7 +30,8 @@ export function recordAgentStep(steps, event, textOffset, createId) {
     if (previous.state !== 'running' && state === 'running') return;
     const nextInfo = info ?? previous.info;
     steps[index] = { ...previous, detail: detail || previous.detail, state,
-      ...(background ? { background } : {}), ...(backgroundInterrupted ? { backgroundInterrupted } : {}),
+      ...(background ? { background } : {}), ...(background && !previous.background ? { title } : {}),
+      ...(backgroundInterrupted ? { backgroundInterrupted } : {}),
       ...(nextInfo ? { info: nextInfo } : {}) };
   }
 }

@@ -260,6 +260,10 @@ for (const keepAlive of [false, true]) {
         if (io.written.length === 1) {
           io.emit({ type: 'system', subtype: 'init', session_id: 'background-session' });
           io.emit(replay(line.message.content));
+          io.emit({ type: 'stream_event', event: {
+            type: 'content_block_start', index: 0,
+            content_block: { type: 'tool_use', id: 'test-task', name: 'Bash', input: {} },
+          } });
           io.emit({ type: 'assistant', message: { content: [
             { type: 'tool_use', id: 'test-task', name: 'Bash', input: { command: 'sleep 1', run_in_background: true } },
           ] } });
