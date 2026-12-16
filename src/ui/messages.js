@@ -9,6 +9,7 @@ import { createIcon } from './icons.js';
  * @param {HTMLElement} container
  * @param {{
  *   onRetry: (messageId: string) => void,
+ *   onRecoverSession?: (messageId: string) => void,
  * }} handlers
  */
 export function createMessagesView(container, handlers) {

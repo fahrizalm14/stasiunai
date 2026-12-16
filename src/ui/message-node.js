@@ -2,6 +2,7 @@ import { createMessageTimeline } from './message-timeline.js';
 import { createTurnChanges } from './turn-changes.js';
 import { enableCopy } from './clipboard.js';
 import { getAgentLabel } from './agents.js';
+import { MISSING_SESSION_CODE } from '../core/agents/missing-session.js';
 import { createIcon } from './icons.js';
 import { isLimitBlocking } from '../core/limit-switch.js';
 import { createImageStrip, imagePathsFromSteps, splitUploadedImages } from './message-images.js';
@@ -89,7 +90,7 @@ function formatUsage(usage) {
 /**
  * Create a DOM record for a single message.
  * @param {import('./state.js').ChatMessage} msg
- * @param {{ onRetry: (messageId: string) => void }} handlers
+ * @param {{ onRetry: (messageId: string) => void, onRecoverSession?: (messageId: string) => void }} handlers
  */
 export function createMessageNode(msg, handlers) {
   if (msg.role === 'user') {
@@ -210,7 +211,15 @@ export function createMessageNode(msg, handlers) {
   retryBtn.textContent = 'Coba lagi';
   retryBtn.addEventListener('click', () => handlers.onRetry(msg.id));
 
-  errorBox.append(errorText, retryBtn);
+  // The CLI no longer has the session: retrying would resume the same stale id, so offer a new one.
+  const recoverBtn = document.createElement('button');
+  recoverBtn.type = 'button';
+  recoverBtn.className = 'btn-retry';
+  recoverBtn.hidden = true;
+  recoverBtn.textContent = 'Mulai sesi baru dari ringkasan';
+  recoverBtn.addEventListener('click', () => handlers.onRecoverSession?.(msg.id));
+
+  errorBox.append(errorText, retryBtn, recoverBtn);
 
   // Usage footer
   const usageEl = document.createElement('div');
@@ -340,12 +349,19 @@ export function createMessageNode(msg, handlers) {
     }
 
     // Error (a permission block explains itself in its own card)
-    retryBtn.hidden = !nextMsg.retryContext;
+    const sessionGone = nextMsg.error?.code === MISSING_SESSION_CODE;
+    retryBtn.hidden = !nextMsg.retryContext || sessionGone;
     retryBtn.textContent = nextMsg.status === 'interrupted' ? 'Jalankan ulang' : 'Coba lagi';
+    recoverBtn.hidden = !sessionGone || !nextMsg.retryContext;
     if (nextMsg.error && !blockedNow) {
       errorBox.hidden = false;
-      const prefix = nextMsg.error.code ? `[${nextMsg.error.code}] ` : '';
-      errorText.textContent = `${prefix}${nextMsg.error.message}`;
+      if (sessionGone) {
+        errorText.textContent = `Sesi ${getAgentLabel(nextMsg.agent || '')} sudah tidak ada di CLI, jadi percobaan ulang `
+          + 'tidak bisa melanjutkannya. Riwayat chat tetap tersimpan. Mulai sesi baru dari ringkasan untuk melanjutkan.';
+      } else {
+        const prefix = nextMsg.error.code ? `[${nextMsg.error.code}] ` : '';
+        errorText.textContent = `${prefix}${nextMsg.error.message}`;
+      }
     } else {
       errorBox.hidden = true;
     }

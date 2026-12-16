@@ -3,6 +3,7 @@
 
 import { createWarmEntry, runWarmTurn, takeWarmEntry, warmPoolKey } from './warm-pool.js';
 import { processEvents, streamingTurn } from './process-stream.js';
+import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.js';
 
 /**
  * @typedef (
@@ -221,11 +222,12 @@ export function quotaError(code, message) {
 }
 
 export function failureEvents(agent, source, fallback = 'ECLI') {
-  const code = asText(source?.code ?? source?.error_code ?? source?.status ?? fallback);
   const details = source?.message ?? source?.detail ?? source?.error
     ?? (typeof source === 'string' ? source : '');
   const message = (Array.isArray(details) ? details.map(asText).join('\n') : asText(details))
     || 'Agen gagal menjalankan permintaan.';
+  const code = isMissingSessionError(agent, message) ? MISSING_SESSION_CODE
+    : asText(source?.code ?? source?.error_code ?? source?.status ?? fallback);
   const reset = message.match(/\d{4}-\d{2}-\d{2}T[\d:.]+(?:Z|[+-]\d{2}:\d{2})/i)?.[0];
   const info = { ...source, status: 'blocked', resetsAt: source?.resetsAt ?? source?.resets_at ?? source?.reset_at ?? reset };
   const limit = quotaError(code, message) ? [limitEvent(agent, info)] : [];

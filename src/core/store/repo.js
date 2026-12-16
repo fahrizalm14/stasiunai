@@ -23,7 +23,7 @@ const projectColumns = `id, name, path, remote, archived, default_agent AS defau
   created_at AS createdAt, updated_at AS updatedAt`;
 const conversationColumns = `id, project_id AS projectId, title, pinned, archived,
   created_at AS createdAt, updated_at AS updatedAt, worktree_path AS worktreePath,
-  worktree_base AS worktreeBase, worktree_repo AS worktreeRepo`;
+  worktree_base AS worktreeBase, worktree_repo AS worktreeRepo, folder_path AS folderPath`;
 const sessionColumns = `id, conversation_id AS conversationId, agent, session_id AS sessionId,
   model, effort, remote, started_at AS startedAt, ended_at AS endedAt`;
 const messageColumns = `id, conversation_id AS conversationId, agent_session_id AS agentSessionId,
@@ -37,6 +37,7 @@ const projectFields = {
 const conversationFields = {
   projectId: 'project_id', title: 'title', pinned: 'pinned', archived: 'archived',
   worktreePath: 'worktree_path', worktreeBase: 'worktree_base', worktreeRepo: 'worktree_repo',
+  folderPath: 'folder_path',
 };
 const sessionFields = { model: 'model', effort: 'effort', remote: 'remote', endedAt: 'ended_at' };
 const messageFields = {
@@ -250,6 +251,51 @@ export async function openStore(platform, { dir = '~/.stasiunai', migrations } =
         ON CONFLICT (conversation_id, agent, session_id) DO UPDATE SET ${assignments.join(', ') || 'id = agent_sessions.id'}
         RETURNING ${sessionColumns};`, { id, conversationId, agent, sessionId, model, effort, remote, startedAt, endedAt });
       return withRemote(row);
+    },
+
+    /**
+     * Attach a CLI session to a chat: its id, folder, title, and history, in one transaction.
+     * Imported history is plain text and always precedes the chat's own messages.
+     * @param {{ conversationId: string, agent: string, sessionId: string, folderPath: string, title?: string,
+     *   messages: { role: 'user' | 'assistant', text: string }[] }} input
+     */
+    async importAgentSession({ conversationId, agent, sessionId, folderPath, title = '', messages }) {
+      const now = Date.now();
+      const rows = messages.map((message, index) => ({
+        id: crypto.randomUUID(), role: message.role, text: message.text,
+        createdAt: now - (messages.length - index) * 1000,
+      }));
+      const [row] = await db.transaction(`
+        INSERT INTO agent_sessions (id, conversation_id, agent, session_id, model, effort, remote, started_at, ended_at)
+        VALUES (:sessionRowId, :conversationId, :agent, :sessionId, NULL, NULL, 0, :now, NULL)
+        ON CONFLICT (conversation_id, agent, session_id) DO UPDATE SET ended_at = NULL;
+        UPDATE conversations SET folder_path = :folderPath, updated_at = MAX(updated_at, :now),
+          title = CASE WHEN :title <> '' AND auto_title = 1 THEN :title ELSE title END,
+          auto_title = CASE WHEN :title <> '' AND auto_title = 1 THEN 0 ELSE auto_title END
+        WHERE id = :conversationId;
+        INSERT INTO messages (id, conversation_id, agent_session_id, role, agent, text, status, created_at)
+        SELECT json_extract(value, '$.id'), :conversationId,
+          CASE WHEN json_extract(value, '$.role') = 'assistant' THEN (
+            SELECT id FROM agent_sessions WHERE conversation_id = :conversationId AND agent = :agent AND session_id = :sessionId
+          ) END,
+          json_extract(value, '$.role'),
+          CASE WHEN json_extract(value, '$.role') = 'assistant' THEN :agent END,
+          json_extract(value, '$.text'), 'done', json_extract(value, '$.createdAt')
+        FROM json_each(:rows);
+        INSERT INTO messages_fts (rowid, text)
+        SELECT rowid, text FROM messages WHERE id IN (SELECT json_extract(value, '$.id') FROM json_each(:rows));
+        SELECT ${sessionColumns} FROM agent_sessions
+        WHERE conversation_id = :conversationId AND agent = :agent AND session_id = :sessionId;`, {
+        sessionRowId: crypto.randomUUID(), conversationId, agent, sessionId, folderPath, title, now,
+        rows: JSON.stringify(rows),
+      });
+      return withRemote(row);
+    },
+
+    /** Session ids already attached to any chat for an agent, so a resume list never offers them twice. @param {string} agent */
+    async listAgentSessionIds(agent) {
+      const rows = await db.query('SELECT DISTINCT session_id AS sessionId FROM agent_sessions WHERE agent = :agent;', { agent });
+      return rows.map(row => row.sessionId);
     },
 
     /** @param {string} conversationId @param {string} agent */

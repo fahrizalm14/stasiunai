@@ -23,7 +23,7 @@ test('migrates a new directory once, enables WAL and foreign keys, and reopens h
   expect((await reopened.searchConversations('riwayat')).map(row => row.id)).toEqual([chat.id]);
 
   const db = createSqlite(platform, `${dir}/stasiunai.db`);
-  expect(await db.query('SELECT version FROM schema_version ORDER BY version;')).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }, { version: 9 }]);
+  expect(await db.query('SELECT version FROM schema_version ORDER BY version;')).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }, { version: 9 }, { version: 10 }]);
   expect(await db.query('PRAGMA journal_mode;')).toEqual([{ journal_mode: 'wal' }]);
   expect(await db.query('PRAGMA foreign_keys;')).toEqual([{ foreign_keys: 1 }]);
   expect(await db.query('PRAGMA trusted_schema;')).toEqual([{ trusted_schema: 0 }]);
@@ -44,7 +44,7 @@ test('rolls back schema changes and the version record when a migration fails', 
   expect(await db.query("SELECT name FROM sqlite_schema WHERE name = 'projects';")).toEqual([]);
   const store = await openStore(platform, { dir });
   expect(await store.listProjects()).toEqual([]);
-  expect(await db.query('SELECT version FROM schema_version ORDER BY version;')).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }, { version: 9 }]);
+  expect(await db.query('SELECT version FROM schema_version ORDER BY version;')).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }, { version: 9 }, { version: 10 }]);
 }));
 
 test('upgrades a version 1 database and rebuilds its search index', () => withStoreDir(async dir => {
@@ -231,7 +231,11 @@ test('stores and overwrites typed JSON settings', () => withStoreDir(async dir =
 
 test('compaction migration removes orphaned packets and retires sessions with live pending packets', () => withStoreDir(async dir => {
   const old = await openStore(platform, { dir, migrations: migrations.filter(item => item.version < 8) });
-  const chat = await old.createConversation({});
+  // Build the chat with SQL: the store's own queries already expect columns added after version 7.
+  const chat = { id: crypto.randomUUID() };
+  await createSqlite(platform, `${dir}/stasiunai.db`).write(
+    "INSERT INTO conversations (id, title, auto_title, pinned, archived, created_at, updated_at) VALUES (:id, 'Percakapan baru', 1, 0, 0, 1, 1);",
+    { id: chat.id });
   const key = `compactContext:${chat.id}:codex`;
   await old.saveAgentSession({ conversationId: chat.id, agent: 'codex', sessionId: 'old' });
   await old.setSetting(key, { summary: 'Active packet', pending: true });

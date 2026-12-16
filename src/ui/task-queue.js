@@ -2,6 +2,7 @@
 // persisted in SQLite so queued messages survive a reload and run exactly once.
 
 import { answerPrompt } from '../core/questions.js';
+import { MISSING_SESSION_CODE } from '../core/agents/missing-session.js';
 import { nextId, selectedModel } from './state.js';
 import { ensureStoredConversation, titleFromPrompt } from './turns.js';
 
@@ -289,6 +290,28 @@ export function createTaskQueue({
   }
 
   /**
+   * Continue a chat whose CLI session no longer exists. The local history stays. The stale session
+   * is ended in the store and forgotten here, so the retry starts a session from the summary that a
+   * manual agent switch would build, and later resumes cannot reuse the stale id.
+   * @param {Conversation} conv @param {ChatMessage} message
+   */
+  async function recoverSession(conv, message) {
+    const agent = message.agent;
+    if (!agent || message.error?.code !== MISSING_SESSION_CODE || conv.running || conv.deleting) return false;
+    // A later reply from this agent means the chat already moved on to a fresh session.
+    const continued = conv.messages.some(item => item !== message && item.role === 'assistant' && item.agent === agent
+      && item.createdAt >= message.createdAt && (item.status === 'done' || item.status === 'streaming'));
+    if (continued) return false;
+    const repo = getRepo();
+    if (conv.persisted) {
+      if (!repo?.endAgentSessions) return false;
+      await repo.endAgentSessions(conv.id, [agent]);
+    }
+    if (conv.sessions) delete conv.sessions[agent];
+    return retry(conv, message, { permission: conv.activePermission });
+  }
+
+  /**
    * Run a turn again on explicit user action (error, interrupted, or blocked with new permission).
    * @param {Conversation} conv @param {ChatMessage} message @param {{permission?: string}} [override]
    */
@@ -400,7 +423,7 @@ export function createTaskQueue({
   }
 
   return {
-    submit, cancel, sendNow, onInputRead, canAdd, resume, retryQuota, retry, answer, dismissQuestion, restore, decorate, onSettled, pump,
+    submit, cancel, sendNow, onInputRead, canAdd, resume, retryQuota, retry, recoverSession, answer, dismissQuestion, restore, decorate, onSettled, pump,
     /** @param {string} conversationId */
     queued: conversationId => ordered(items.filter(item => item.conversationId === conversationId && item.status === 'queued')),
     /** Messages added to the running turn that the agent has not read yet. */
