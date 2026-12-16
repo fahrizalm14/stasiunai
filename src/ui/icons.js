@@ -29,6 +29,10 @@ const ICON_SHAPES = {
     ['path', { d: 'M12 19V5' }],
     ['path', { d: 'm6 11 6-6 6 6' }],
   ],
+  'arrow-down': [
+    ['path', { d: 'M12 5v14' }],
+    ['path', { d: 'm6 13 6 6 6-6' }],
+  ],
   square: [
     ['rect', { x: '6', y: '6', width: '12', height: '12', rx: '2', fill: 'currentColor', stroke: 'none' }],
   ],
