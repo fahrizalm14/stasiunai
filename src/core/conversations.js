@@ -1,6 +1,7 @@
 import { searchTerms } from './store/search.js';
 import { finalizeAgentSteps, recordAgentStep } from './agent-steps.js';
 import { pickUsage } from './agents/common.js';
+import { fileStepDiff, needsGitDiff } from './step-diff.js';
 
 /** @typedef {import('../platform/contract.js').Platform} Platform */
 /** @typedef {Awaited<ReturnType<typeof import('./store/repo.js').openStore>>} Store */
@@ -49,8 +50,28 @@ export function createConversationService(platform, store) {
     }, batchDelay);
   }
 
-  /** @param {Turn} turn @param {AgentEvent} event */
-  function recordEvent(turn, event) {
+  /**
+   * Fill in a file step's diff from Git (Codex and agy report only paths). Runs in the background;
+   * the final save waits for it, so the diff is stored with the turn.
+   * @param {Turn} turn @param {PendingTurn} state @param {string} stepId
+   * @param {import('./step-info.js').StepInfo} info
+   * @param {(info: import('./step-info.js').StepInfo) => void} [onStepInfo]
+   */
+  function attachDiff(turn, state, stepId, info, onStepInfo) {
+    const work = fileStepDiff(platform, turn.cwd, info).then(next => {
+      const step = state.output.steps.find(candidate => candidate.id === stepId);
+      if (!next || !step || step.info?.diff?.length) return;
+      step.info = next;
+      onStepInfo?.(next);
+      state.dirty = true;
+      if (state.output.status === 'streaming') schedule(turn, state);
+    }, () => {});
+    state.diffWork = [...(state.diffWork ?? []), work];
+  }
+
+  /** @param {Turn} turn @param {AgentEvent} event
+   * @param {(info: import('./step-info.js').StepInfo) => void} [onStepInfo] */
+  function recordEvent(turn, event, onStepInfo) {
     const state = pendingTurns.get(turn);
     if (!state) return;
     const { output } = state;
@@ -62,6 +83,7 @@ export function createConversationService(platform, store) {
       clearTimeout(state.timer);
       state.timer = null;
       state.finalWrite = (async () => {
+        await Promise.all(state.diffWork ?? []);
         await state.write?.catch(() => {});
         await persist(turn, state);
         pendingTurns.delete(turn);
@@ -88,6 +110,10 @@ export function createConversationService(platform, store) {
         break;
       case 'step':
         recordAgentStep(output.steps, event, output.text.length, () => crypto.randomUUID());
+        if (event.kind === 'file' && event.state === 'done' && needsGitDiff(event.info)) {
+          const target = output.steps.findLast(step => step.kind === 'file' && (event.key === undefined || step.key === event.key));
+          if (target) attachDiff(turn, state, target.id, event.info, onStepInfo);
+        }
         break;
       case 'usage':
         output.usage = pickUsage(event);

@@ -108,15 +108,48 @@ function applyPlanResult({ name, input }, block, state, toolUseResult) {
   return [planStep([...tasks.values()], state.sessionId ?? state.resumedSessionId)];
 }
 
+/** Map a Claude tool name to the step kind shown in the Work Block. */
+function toolKind(name) {
+  if (/^(bash|shell|terminal)$/.test(name.toLowerCase())) return 'command';
+  if (/^(read|write|edit|multiedit|notebookedit|glob|grep)$/i.test(name)) return 'file';
+  return PLAN_TOOLS.test(name) || /plan|todo/i.test(name) ? 'plan' : 'tool';
+}
+
+/**
+ * A thinking block starts streaming: show the reasoning marker as running. The key is queued so the
+ * complete thinking block (which arrives later, in order) upgrades this same step.
+ */
+function startedThinking(state) {
+  state.thinkingCount = (state.thinkingCount ?? 0) + 1;
+  const key = `thinking:${state.messageId ?? ''}:${state.thinkingCount}`;
+  state.thinkingKeys ??= [];
+  state.thinkingKeys.push(key);
+  return [{ ...step('thinking', 'Penalaran', '', 'running'), key }];
+}
+
+/**
+ * A tool call starts streaming: show it as running before its full input arrives. The complete
+ * assistant record later upgrades the same step (same key) with its parameters and diff.
+ */
+function startedTool(block, state) {
+  if (!block.id) return [];
+  state.tools ??= new Map();
+  if (state.tools.has(block.id)) return [];
+  const name = typeof block.name === 'string' ? block.name : 'Aktivitas agen';
+  const kind = toolKind(name);
+  const planTodo = PLAN_TOOLS.test(name);
+  state.tools.set(block.id, { kind, name, planTodo, silent: kind === 'plan', complete: false });
+  if (planTodo || kind === 'plan') return [];
+  return [{ ...step(kind, name, '', 'running'), key: block.id }];
+}
+
 function claudeTool(block, state) {
   const name = typeof block.name === 'string' ? block.name : 'Aktivitas agen';
   const planTodo = PLAN_TOOLS.test(name);
-  const kind = /^(bash|shell|terminal)$/.test(name.toLowerCase()) ? 'command'
-    : /^(read|write|edit|multiedit|notebookedit|glob|grep)$/i.test(name) ? 'file'
-      : planTodo || /plan|todo/i.test(name) ? 'plan' : 'tool';
+  const kind = toolKind(name);
   state.tools ??= new Map();
-  if (block.id && state.tools.has(block.id)) return [];
-  if (block.id) state.tools.set(block.id, { kind, name, input: block.input, planTodo, silent: kind === 'plan' });
+  if (block.id && state.tools.get(block.id)?.complete) return [];
+  if (block.id) state.tools.set(block.id, { kind, name, input: block.input, planTodo, silent: kind === 'plan', complete: true });
   if (planTodo) return [];
   if (name === 'ExitPlanMode' && typeof block.input?.plan === 'string') {
     return [step('plan', 'Rencana mode baca', block.input.plan, 'done')];
@@ -154,7 +187,11 @@ function messageBlocks(record, state, role) {
       }
       if (block.type === 'tool_use' || block.type === 'server_tool_use') return claudeTool(block, state);
       if (block.type === 'thinking' || block.type === 'redacted_thinking') {
-        return [step('thinking', 'Penalaran', block.thinking)];
+        // Claude's thinking text is often empty in print mode; the running marker opened while streaming
+        // is closed here, in the same order, so the Work Block treats both agents alike.
+        const key = state.thinkingKeys?.shift();
+        const event = step('thinking', 'Penalaran', block.thinking);
+        return [key ? { ...event, key } : event];
       }
       return [unknownStep(block)];
     }
@@ -184,7 +221,11 @@ function partial(event, state) {
       return [];
     case 'content_block_start':
     case 'content_block_delta': {
-      if (event.type === 'content_block_start' && event.content_block?.type !== 'text') return [];
+      if (event.type === 'content_block_start' && event.content_block?.type !== 'text') {
+        const block = event.content_block;
+        if (block?.type === 'thinking' || block?.type === 'redacted_thinking') return startedThinking(state);
+        return block?.type === 'tool_use' || block?.type === 'server_tool_use' ? startedTool(block, state) : [];
+      }
       if (event.type === 'content_block_delta' && event.delta?.type && event.delta.type !== 'text_delta') return [];
       const text = event.content_block?.text ?? event.delta?.text;
       if (typeof text !== 'string') return [];

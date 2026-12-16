@@ -191,14 +191,23 @@ export function createChatTurns({
       stepsChanged = true;
       planChanged ||= event.kind === 'plan';
       artifactsChanged ||= event.kind === 'file';
-      return persistEvent(event);
+      const target = event.kind === 'file' && event.state === 'done'
+        ? message.steps.findLast(step => step.kind === 'file' && (event.key === undefined || step.key === event.key))
+        : null;
+      return persistEvent(event, target ? info => {
+        const step = message.steps.find(candidate => candidate.id === target.id);
+        if (!step || step.info?.diff?.length) return;
+        step.info = info;
+        stepsChanged = true;
+        scheduleNotify();
+      } : undefined);
     };
 
-    /** @param {any} event */
-    function persistEvent(event) {
+    /** @param {any} event @param {(info: import('../core/step-info.js').StepInfo) => void} [onStepInfo] */
+    function persistEvent(event, onStepInfo) {
       if (!persistedTurn || !event) return;
       try {
-        return Promise.resolve(chats.recordEvent(persistedTurn, event)).catch(markSaveError);
+        return Promise.resolve(chats.recordEvent(persistedTurn, event, onStepInfo)).catch(markSaveError);
       } catch {
         markSaveError();
       }
