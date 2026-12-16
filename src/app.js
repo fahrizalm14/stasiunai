@@ -210,6 +210,7 @@ function mountChatShell() {
     shell,
     getPlatform: () => (canSend(store.state) ? activePlatform : null),
     getWorkspace: persistence.getWorkspace,
+    openTaskConversation: id => void persistence.openConversation(id),
     createMemoryTab: (view, deps) => createMemoryTab(view, {
       ...deps, memory, getHome: () => homeDir || '~', toast: (message, options) => toaster.show(message, options),
     }),
@@ -364,7 +365,6 @@ function mountChatShell() {
   }
   const sidebar = createSidebar(sidebarEl, {
     toggleButton: sidebarToggleBtn,
-    getTaskStatus: tasks.taskStatus,
     onStopConversation: tasks.stopConversation,
     onNewChat: () => { closeDrawerIfNarrow(); void newChat(null); },
     onNewChatInProject: (projectId) => { closeDrawerIfNarrow(); void newChat(projectId); },
@@ -520,6 +520,7 @@ function mountChatShell() {
       sidebar.render(state);
       composer.render(state, conv);
       tasks.render(conv);
+      rightPanel?.setTasks(tasks.getTaskRows());
       messagesView.render(conv, state.platformMode === 'demo' || state.platformMode === 'fake');
       return;
     }
@@ -546,6 +547,7 @@ function mountChatShell() {
     messagesView.render(conv, state.platformMode === 'demo' || state.platformMode === 'fake');
     composer.render(state, conv);
     tasks.render(conv);
+    rightPanel?.setTasks(tasks.getTaskRows());
     rightPanel?.setConversation(conv);
   });
   store.notify();

@@ -1,4 +1,4 @@
-// Background task views: per-chat status for the sidebar rows, and the queued messages inside the composer card.
+// Background task views for the workspace panel and the composer queue.
 
 import { getAgentLabel } from './agents.js';
 import { createIcon } from './icons.js';
@@ -26,18 +26,62 @@ function button(text, onClick, className) {
 }
 
 /**
- * Status of one chat for its sidebar row, or null when it has nothing running, queued, or waiting.
+ * Status of one chat, or null when it has nothing running, queued, or waiting.
  * @param {import('./state.js').Conversation} conv @param {TaskQueue} queue
  */
 export function taskStatus(conv, queue) {
   const queued = queue.queued(conv.id).length;
-  const last = conv.messages.findLast(message => message.role === 'assistant');
-  if (conv.running) return { label: `${getAgentLabel(last?.agent ?? conv.activeAgent)} bekerja`, tone: 'running', queued };
+  if (conv.running) {
+    const last = conv.messages.findLast(message => message.role === 'assistant');
+    return { label: `${getAgentLabel(last?.agent ?? conv.activeAgent)} bekerja`, tone: 'running', queued };
+  }
   if (queue.hasQuestion(conv.id)) return { label: 'Butuh jawaban', tone: 'question', queued };
   if (queue.interruptedFor(conv.id).length) return { label: 'Terputus', tone: 'interrupted', queued };
   if (!queued) return null;
   const reason = queue.holdReason(conv);
   return { label: reason ? HOLD_LABELS[reason] : 'Mengantre', tone: reason === 'paused' ? 'paused' : 'queued', queued };
+}
+
+/**
+ * @param {HTMLElement} view
+ * @param {(id: string) => void} openConversation
+ */
+export function createTasksTab(view, openConversation) {
+  const section = el('section', 'panel-launcher');
+  const heading = el('h2', 'panel-launch-heading', 'Tugas');
+  const list = el('div', 'panel-launch-tools');
+  const empty = el('p', 'panel-status-msg', 'Belum ada tugas.');
+  section.append(heading, list, empty);
+  view.append(section);
+  const rows = new Map();
+
+  /** @param {{ id: string, title: string, status: string }[]} tasks */
+  function render(tasks) {
+    const currentIds = new Set(tasks.map(task => task.id));
+    for (const [id, row] of rows) {
+      if (currentIds.has(id)) continue;
+      row.node.remove();
+      rows.delete(id);
+    }
+    empty.hidden = tasks.length > 0;
+    for (const task of tasks) {
+      let row = rows.get(task.id);
+      if (!row) {
+        const node = button('', () => openConversation(task.id), 'panel-launch-row');
+        const title = el('span', 'panel-launch-label');
+        const status = el('span', 'panel-launch-status');
+        node.append(createIcon('file', { size: 16 }), title, status, createIcon('chevron-right', { size: 13 }));
+        row = { node, title, status };
+        rows.set(task.id, row);
+        list.append(node);
+      }
+      if (row.title.textContent !== task.title) row.title.textContent = task.title;
+      if (row.status.textContent !== task.status) row.status.textContent = task.status;
+      row.node.title = `${task.title}\n${task.status}`;
+    }
+  }
+
+  return { render };
 }
 
 /** @param {Parameters<typeof createIcon>[0]} icon @param {string} label @param {() => void} onClick */

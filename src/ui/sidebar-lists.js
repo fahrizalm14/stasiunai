@@ -51,23 +51,13 @@ function createConversationRow(handlers, drag) {
   row.className = 'sidebar-item-row conv-row';
 
   const select = button('conv-item');
-  const running = document.createElement('span');
-  running.className = 'conv-running-dot';
-  running.setAttribute('aria-label', 'Sedang berjalan');
-  running.hidden = true;
-
   const title = document.createElement('span');
   title.className = 'conv-title';
 
   const time = document.createElement('span');
   time.className = 'conv-time';
 
-  // Background work of this chat: waiting for an answer, interrupted, or queued messages.
-  const badge = document.createElement('span');
-  badge.className = 'conv-badge';
-  badge.hidden = true;
-
-  select.append(running, title, badge, time);
+  select.append(title, time);
 
   const menu = button('item-menu-btn');
   menu.setAttribute('aria-haspopup', 'menu');
@@ -114,17 +104,6 @@ function createConversationRow(handlers, drag) {
       title.title = item.title;
     }
     menu.setAttribute('aria-label', `Menu percakapan ${item.title}`);
-    running.hidden = !item.running;
-    const status = handlers.getTaskStatus?.(item) ?? null;
-    const badgeText = !status ? ''
-      : status.tone === 'question' ? 'Jawab'
-        : status.tone === 'interrupted' ? 'Terputus'
-          : status.queued ? `+${status.queued}` : '';
-    badge.hidden = !badgeText;
-    if (badge.textContent !== badgeText) badge.textContent = badgeText;
-    badge.dataset.tone = status?.tone ?? '';
-    badge.title = status ? (status.queued ? `${status.label} · ${status.queued} pesan mengantre` : status.label) : '';
-
     const rel = formatRelativeTime(item.updatedAt);
     if (time.textContent !== rel) time.textContent = rel;
     // The time column is hidden for width; keep it reachable as tooltip text.

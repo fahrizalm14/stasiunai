@@ -37,7 +37,6 @@
 }
 
 /* Pause decorative background animations while a modal dialog is open to avoid idle compositor repaints. */
-body:has(dialog:modal) .conv-running-dot,
 body:has(dialog:modal) .msg-status-loader > span,
 body:has(dialog:modal) .work-block[data-state="running"] .work-block-indicator,
 body:has(dialog:modal) .todo-mark::before,

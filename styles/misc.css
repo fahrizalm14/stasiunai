@@ -51,8 +51,7 @@
   gap: 8px;
 }
 
-.sidebar-item-row > button[hidden],
-.conv-running-dot[hidden] {
+.sidebar-item-row > button[hidden] {
   display: none;
 }
 
