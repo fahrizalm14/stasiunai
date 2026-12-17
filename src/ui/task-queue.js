@@ -463,6 +463,10 @@ export function createTaskQueue({
       });
       if (accepted) {
         message.retryNeedsConfirmation = false;
+        // The failed attempt is superseded by this retry, so its error must not come back after a reload.
+        message.error = null;
+        message.status = 'superseded';
+        void getRepo()?.updateMessage(message.id, { status: 'superseded' }).catch(() => {});
         if (message.interruptedTaskId) {
           const id = message.interruptedTaskId;
           interrupted = interrupted.filter(entry => entry.id !== id);

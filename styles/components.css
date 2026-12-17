@@ -325,20 +325,18 @@
   color: var(--text-muted);
 }
 
+/* Status shows only the icon or loader: no chip background, just the tone colour. */
 .conv-status[data-tone="running"] {
-  background: var(--accent-soft);
   color: var(--accent);
 }
 
 .conv-status[data-tone="question"],
 .conv-status[data-tone="paused"] {
-  background: var(--warning-soft);
   color: var(--warning);
 }
 
 .conv-status[data-tone="blocked"],
 .conv-status[data-tone="interrupted"] {
-  background: var(--danger-soft);
   color: var(--danger);
 }
 

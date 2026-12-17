@@ -131,7 +131,7 @@ function collectPlanEntries(conv) {
   const entries = [];
   for (const msg of conv?.messages || []) {
     const msgLive = msg.status === 'streaming';
-    const msgTerminal = msg.status === 'done' || msg.status === 'error' || msg.status === 'stopped';
+    const msgTerminal = msg.status === 'done' || msg.status === 'error' || msg.status === 'stopped' || msg.status === 'superseded';
     for (const step of msg.steps || []) {
       if (step?.kind !== 'plan') continue;
       const live = msgLive || (!msgTerminal && conv?.running !== false && step.state === 'running');
