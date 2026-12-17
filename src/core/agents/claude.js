@@ -9,14 +9,15 @@ import { listModels as catalog, mapEffort } from './models.js';
 /**
  * Auto runs without permission prompts so reads, writes, and commands also work outside the folder.
  * Tanya (`ask`) uses the default mode, so each action outside Claude's auto-allowed set asks the app.
- * A worktree chat keeps `acceptEdits` plus the write block below so it cannot touch the origin checkout (SPEC §3).
+ * A worktree chat also runs with `bypassPermissions` (commands such as gh and npm work), and the write block
+ * below keeps writes inside the worktree so it cannot touch the origin checkout (SPEC §3).
  * @param {any} opts
  */
 function permissionMode(opts) {
   const preset = permissionPreset(opts.permission);
   if (preset === 'read') return 'plan';
   if (preset === 'ask') return 'default';
-  return opts.protectWrites && !opts.minimal ? 'acceptEdits' : 'bypassPermissions';
+  return 'bypassPermissions';
 }
 
 /**
@@ -31,6 +32,8 @@ export function buildArgs(opts) {
     '--permission-mode', permissionMode(opts)];
   if (opts.minimal) args.push('--tools', '', '--no-session-persistence');
   else if (preset === 'read') args.push('--disallowedTools', 'Edit,Write,NotebookEdit');
+  // Without this flag the CLI denies prompts itself and never sends can_use_tool, so Tanya shows no approval.
+  if (preset === 'ask' && !opts.minimal && opts.onApproval) args.push('--permission-prompt-tool', 'stdio');
   // Worktree sessions must not write into the origin checkout outside their working directory.
   if (opts.protectWrites && !opts.minimal) {
     args.push(`--settings=${JSON.stringify({ permissions: { blockWritesOutsideWorkingDirectories: true } })}`);
@@ -50,12 +53,14 @@ export function buildArgs(opts) {
 function controlEvents(record, state) {
   const request = record.request ?? {};
   const id = typeof record.request_id === 'string' ? record.request_id : '';
-  const interactive = id && request.type === 'can_use_tool' && state.interactive && state.respondControl;
+  // The CLI names the request kind in `subtype`; `type` is accepted for older builds.
+  const kind = request.subtype ?? request.type;
+  const interactive = id && kind === 'can_use_tool' && state.interactive && state.respondControl;
   if (!interactive) {
     if (id) state.respondControl?.(id, false, 'Izin untuk tindakan ini tidak tersedia di aplikasi.');
     return [];
   }
-  const input = request.tool_input ?? {};
+  const input = request.input ?? request.tool_input ?? {};
   const tool = typeof request.tool_name === 'string' && request.tool_name ? request.tool_name : 'Alat';
   const path = input.file_path ?? input.path ?? input.notebook_path;
   const detail = input.command ?? path ?? '';

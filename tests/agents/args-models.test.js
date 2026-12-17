@@ -168,9 +168,18 @@ test('agy presets never use plan mode and grant commands via settings', () => {
   expect(legacyFull).not.toContain('--dangerously-skip-permissions');
 });
 
+test('Tanya asks through the stdio prompt tool only when the host can answer', () => {
+  const ask = { ...base, permission: 'ask' };
+  expect(claude.buildArgs({ ...ask, onApproval: () => {} })).toContain('--permission-prompt-tool');
+  expect(claude.buildArgs({ ...ask, onApproval: () => {} })).toContain('stdio');
+  expect(claude.buildArgs({ ...ask })).not.toContain('--permission-prompt-tool');
+  expect(claude.buildArgs({ ...base, onApproval: () => {} })).not.toContain('--permission-prompt-tool');
+});
+
 test('worktree protection blocks writes outside the working directory where supported', () => {
   const claudeArgs = claude.buildArgs({ ...base, protectWrites: true });
-  expect(claudeArgs).toContain('acceptEdits');
+  expect(claudeArgs).toContain('bypassPermissions');
+  expect(claudeArgs).not.toContain('acceptEdits');
   const settings = JSON.parse(claudeArgs.find(arg => arg.startsWith('--settings=')).slice(11));
   expect(settings.permissions.blockWritesOutsideWorkingDirectories).toBe(true);
   expect(claude.buildArgs(base).some(arg => arg.startsWith('--settings='))).toBe(false);
@@ -206,4 +215,15 @@ test('minimal mode disables tools and session persistence across adapters', () =
   const claudeRead = claude.buildArgs({ cwd: base.cwd, prompt: 'baca', permission: 'read-only' });
   expect(claudeRead).toContain('--disallowedTools');
   expect(claudeRead).toContain('Edit,Write,NotebookEdit');
+});
+
+test('Claude approval requests read the CLI input field and reach the host', () => {
+  const answers = [];
+  const state = { interactive: true, respondControl: (id, allow) => { answers.push([id, allow]); return true; } };
+  const events = claude.parseLine(JSON.stringify({
+    type: 'control_request', request_id: 'r1',
+    request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'gh --version' } },
+  }), state);
+  expect(events).toEqual([expect.objectContaining({ type: 'approval', id: 'r1', tool: 'Bash', detail: 'gh --version' })]);
+  expect(answers).toEqual([]);
 });

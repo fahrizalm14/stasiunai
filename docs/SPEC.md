@@ -47,10 +47,10 @@ Rinciannya ada di [protokol CLI](reference/cli-protocols.md), beserta sampel kel
 | Preset | Claude Code | Codex | Antigravity |
 |---|---|---|---|
 | Plan | `--permission-mode plan` | `read-only` | Mode default dengan daftar perintah baca |
-| Tanya | `--permission-mode default`; izin per aksi lewat `can_use_tool` | `workspace-write` (tanpa kanal persetujuan) | `--mode accept-edits` dan daftar perintah baca/dev |
+| Tanya | `--permission-mode default --permission-prompt-tool stdio`; izin per aksi lewat `can_use_tool` | `workspace-write` (tanpa kanal persetujuan) | `--mode accept-edits` dan daftar perintah baca/dev |
 | Auto | `--permission-mode bypassPermissions` | `danger-full-access` | `--mode accept-edits` dan daftar perintah baca/dev |
 
-Di worktree, Claude Code memakai `acceptEdits` dengan blokir penulisan di luar folder, dan Codex memakai `workspace-write` (lihat bagian worktree).
+Di worktree, Claude Code memakai `bypassPermissions` dengan blokir penulisan di luar folder (`acceptEdits` menolak perintah Bash seperti `gh` dan `npm` dalam mode stream-json), dan Codex memakai `workspace-write` (lihat bagian worktree).
 
 Preset Penuh sudah dihapus dari pilihan. Nilai tersimpan `full` dijalankan sebagai Auto di adapter, sehingga pengaturan lama tidak memberi akses penuh secara diam-diam.
 
