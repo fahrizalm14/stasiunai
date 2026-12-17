@@ -185,7 +185,8 @@ function renderCode(text, info = '') {
     code = highlighter.highlight(text, { language, ignoreIllegals: true }).value;
   }
   return `<div class="code-block"><div class="code-header"><span>${escapeHtml(language || 'teks')}</span>` +
-    '<button type="button" class="copy-btn" aria-label="Salin kode" aria-live="polite">Salin</button>' +
+    // Icons are added after sanitising in markdown.js; the label stays empty here.
+    '<button type="button" class="copy-btn" aria-label="Salin kode" title="Salin kode"></button>' +
     `</div><pre><code>${code}</code></pre></div>`;
 }
 

@@ -1,5 +1,6 @@
 // Safe Markdown renderer using DOMPurify 3.5.0 inside an isolated Shadow DOM.
 import { enableCopy } from './clipboard.js';
+import { createIcon } from './icons.js';
 import { markdownToHtml } from './markdown-renderer.js';
 
 export { markdownToHtml } from './markdown-renderer.js';
@@ -13,6 +14,8 @@ const SHADOW_STYLES = `
   font-weight: var(--weight-regular, 400);
   line-height: var(--markdown-line-height, 1.65);
   overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 100%;
 }
 p { margin: 0 0 0.75em; }
 p:last-child { margin-bottom: 0; }
@@ -70,6 +73,8 @@ code {
   border: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.08));
   background: var(--code-block-bg, #f6f7f8);
   overflow: hidden;
+  min-width: 0;
+  max-width: 100%;
 }
 .code-header {
   display: flex;
@@ -82,26 +87,36 @@ code {
 }
 .copy-btn {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
   border: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.08));
   background: transparent;
   color: var(--text-secondary, #3c3f44);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: var(--weight-regular, 400);
-  min-height: 32px;
-  padding: 0 0.5rem;
   border-radius: 6px;
   cursor: pointer;
 }
-.copy-btn:hover {
+.copy-btn:hover, .copy-btn:focus-visible {
   background: var(--surface-hover, #eef0f2);
   color: var(--text-primary, #111214);
 }
+.copy-btn[data-result="success"] { color: var(--accent, #1a73e8); }
+.copy-btn[data-result="error"] { color: var(--danger, #c5221f); }
+.copy-btn .ui-icon { display: none; }
+.copy-btn:not([data-result="success"]):not([data-result="error"]) .copy-icon-idle,
+.copy-btn[data-result="success"] .copy-icon-success,
+.copy-btn[data-result="error"] .copy-icon-error { display: block; }
 pre {
   margin: 0;
   padding: 0.85rem 1rem;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   overflow-wrap: normal;
+  tab-size: 2;
+  max-width: 100%;
 }
 pre code {
   background: transparent;
@@ -208,7 +223,16 @@ export function createMarkdownView({ resolveImage } = {}) {
         contentEl.replaceChildren(cleanFragment);
         for (const button of contentEl.querySelectorAll('.copy-btn')) {
           const code = button.closest('.code-block')?.querySelector('code');
-          enableCopy(button, () => code?.textContent || '');
+          button.replaceChildren(
+            createIcon('copy', { size: 15, className: 'copy-icon-idle' }),
+            createIcon('check', { size: 15, className: 'copy-icon-success' }),
+            createIcon('x', { size: 15, className: 'copy-icon-error' }),
+          );
+          enableCopy(button, () => code?.textContent || '', result => {
+            button.dataset.result = result ?? '';
+            button.title = result === 'success' ? 'Tersalin' : result === 'error' ? 'Gagal menyalin' : 'Salin kode';
+            button.setAttribute('aria-label', button.title);
+          });
         }
         lastRendered = next;
         if (resolveImage) void hydrateImages(next);
