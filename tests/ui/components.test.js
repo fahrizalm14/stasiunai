@@ -825,3 +825,37 @@ test('a send keeps targeting the origin chat after its draft gets a persistent i
   expect(textarea.value).toBe('');
   expect(chips()).toEqual([]);
 }));
+
+test('a failed text send with a newer draft keeps the draft and reports the lost message', () => withDOM(async root => {
+  const pending = Promise.withResolvers();
+  const { store, conv, composer, textarea } = readyComposer(root, () => pending.promise);
+  composer.render(store.state, conv);
+  textarea.value = 'pesan lama';
+  enter(textarea);
+  textarea.value = 'draf baru';
+  pending.resolve(false);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(textarea.value).toBe('draf baru');
+  expect(root.querySelector('.composer-attach-error').textContent).toBe('Pesan sebelumnya tidak terkirim.');
+}));
+
+test('synchronous send results clear on success and keep the text on rejection or throw', () => withDOM(async root => {
+  let mode = 'ok';
+  const { store, conv, composer, textarea } = readyComposer(root, () => {
+    if (mode === 'throw') throw new Error('gagal sinkron');
+    return mode === 'ok';
+  });
+  composer.render(store.state, conv);
+  textarea.value = 'a';
+  mode = 'no';
+  enter(textarea);
+  expect(textarea.value).toBe('a');
+  mode = 'throw';
+  enter(textarea);
+  expect(textarea.value).toBe('a');
+  expect(root.querySelector('.composer-attach-error').textContent).toBe('gagal sinkron');
+  mode = 'ok';
+  enter(textarea);
+  expect(textarea.value).toBe('');
+}));

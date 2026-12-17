@@ -175,7 +175,9 @@ export function createComposer(container, handlers) {
     const restoreText = !draft.text.trim() && Boolean(sentText);
     const nextText = restoreText ? sentText : draft.text;
     writeDraftFor(origin, nextText, draft.attachments, { focus: restoreText && origin === lastConv });
-    setDraftError(origin, message);
+    // A newer draft wins, so tell the user the earlier message was not sent.
+    const lost = !restoreText && Boolean(sentText);
+    setDraftError(origin, message || (lost ? 'Pesan sebelumnya tidak terkirim.' : ''));
   }
 
   /** @param {unknown} error @param {boolean} hadAttachments */
@@ -557,17 +559,9 @@ export function createComposer(container, handlers) {
     }
   }
 
-  /** @param {string} text */
-  function setDraftAndFocus(text) {
-    if (lastConv) drafts.set(lastConv, text);
-    textarea.value = text;
-    autoResize();
-    textarea.focus();
-  }
-
   function focusInput() {
     textarea.focus();
   }
 
-  return { render, setDraftAndFocus, focusInput, handleFiles, pillSlot: pillsLeft, queueSlot, dockSlot };
+  return { render, focusInput, handleFiles, pillSlot: pillsLeft, queueSlot, dockSlot };
 }
