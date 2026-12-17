@@ -61,6 +61,7 @@
  * @property {number} [startedAt]
  * @property {number} [durationMs]
  * @property {(import('../core/agents/common.js').AgentOptions & {agent: AgentId})} [retryContext]
+ * @property {boolean} [retryNeedsConfirmation] Legacy retry context inferred without saved folder or queue row.
  * @property {AgentId} [fromAgent]
  * @property {'compact'} [kind] Compaction divider.
  * @property {AgentId} [toAgent]

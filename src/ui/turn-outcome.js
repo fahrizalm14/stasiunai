@@ -36,7 +36,9 @@ export function applyTurnOutcome(message, context, env = {}) {
   }
   // A stale session id must survive a reload, or the recovery action would disappear with it.
   const sessionMissing = message.error?.code === MISSING_SESSION_CODE;
-  if (!blocked && !parsed && !sessionMissing) return null;
+  const retryableFailure = ['error', 'stopped', 'interrupted'].includes(message.status ?? '');
+  if (!blocked && !parsed && !sessionMissing && !retryableFailure) return null;
+  const retry = retryFields(context);
   return {
     ...(blocked ? { blocked, denials: message.denials } : {}),
     ...(sessionMissing ? { sessionMissing: { message: String(message.error.message ?? '') } } : {}),
@@ -48,16 +50,28 @@ export function applyTurnOutcome(message, context, env = {}) {
       },
     } : {}),
     // Recovery and follow-up turns need the original request after the chat is reopened.
-    retry: retryFields(context),
+    ...(retry ? { retry } : {}),
   };
 }
 
-/** @param {any} context */
-function retryFields({ prompt, files, agent, model, modelVariants, effort, permission, cwd, remote }) {
+/**
+ * Keep only serializable retry fields: no AbortSignal, session link, or attachment contents.
+ * @param {any} context
+ */
+export function retryFields(context = {}) {
+  const { prompt, files, agent, model, modelVariants, effort, permission, cwd, remote } = context ?? {};
+  if (typeof prompt !== 'string' || typeof agent !== 'string' || !agent) return null;
+  const paths = Array.isArray(files)
+    ? files.filter(path => typeof path === 'string' && path.trim()).map(path => path.trim())
+    : [];
+  const variants = modelVariants && typeof modelVariants === 'object' && !Array.isArray(modelVariants)
+    ? Object.fromEntries(Object.entries(modelVariants).filter(([, value]) => typeof value === 'string' && value))
+    : null;
   return {
-    prompt, ...(files?.length ? { files } : {}), agent, ...(model ? { model } : {}),
-    ...(modelVariants ? { modelVariants } : {}), ...(effort ? { effort } : {}),
-    permission: permission ?? 'edit', cwd: cwd || '~', ...(remote ? { remote: true } : {}),
+    prompt, ...(paths.length ? { files: paths } : {}), agent, ...(model ? { model } : {}),
+    ...(variants && Object.keys(variants).length ? { modelVariants: variants } : {}),
+    ...(effort ? { effort } : {}), permission: permission ?? 'edit', cwd: cwd || '~',
+    ...(remote ? { remote: true } : {}),
   };
 }
 
@@ -88,6 +102,7 @@ export function restoreTurnOutcome(message, meta) {
       status: 'pending',
     };
   }
-  if (meta.retry?.prompt && meta.retry.agent) message.retryContext = { ...meta.retry };
+  const retry = retryFields(meta.retry);
+  if (retry) message.retryContext = retry;
   return message;
 }

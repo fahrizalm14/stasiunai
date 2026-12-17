@@ -67,6 +67,17 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     quotaState: (agent, model) => quota.status(/** @type {any} */ (agent), model ?? '').state,
     ensureLoaded: conv => persistence.ensureLoaded(conv),
     notifyDone,
+    onRetryNeedsConfirmation({ conv, message, context, override }) {
+      const folder = context?.cwd || conv.cwd || '~';
+      const files = context?.files?.length ? ` ${context.files.length} lampiran asal akan disertakan.` : '';
+      toast(`Folder asli giliran ini tidak diketahui. Jalankan ulang di ${folder}?${files}`, {
+        tone: 'warning', actionLabel: 'Tetap jalankan', ms: 15000,
+        onAction: () => {
+          void queue.retry(conv, message, { ...override, confirmContext: true })
+            .catch(() => toast('Gagal mengantrekan percobaan ulang.', { tone: 'error' }));
+        },
+      });
+    },
   });
   const worktrees = createWorktrees({
     store, getPlatform, getRepo: () => persistence.getRepo(), getChats: () => persistence.getChatsService(),

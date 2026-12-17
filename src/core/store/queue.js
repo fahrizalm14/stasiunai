@@ -72,6 +72,13 @@ export function createQueueStore(db) {
       return asQueueItem(row);
     },
 
+    /** Queue row explicitly linked to an assistant message, if any. @param {string} assistantMessageId */
+    async getQueueForMessage(assistantMessageId) {
+      const [row] = await db.query(`SELECT ${queueColumns} FROM turn_queue
+        WHERE assistant_message_id = :assistantMessageId ORDER BY created_at DESC, rowid DESC LIMIT 1;`, { assistantMessageId });
+      return asQueueItem(row);
+    },
+
     /**
      * Unfinished queue rows in execution order (answers first, then FIFO).
      * @param {{conversationId?: string | null, statuses?: QueueStatus[]}} [options]
