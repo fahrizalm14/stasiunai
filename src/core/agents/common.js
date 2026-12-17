@@ -345,7 +345,9 @@ export async function* runAgent(platform, opts, agent, buildCommand, parseLine, 
     yield* streamingTurn(handle, agent, parseLine, opts, release, state, stdin);
     return;
   }
-  const events = processEvents(handle, agent, parseLine, opts, release, state);
+  // Codex one-shot stdin is already closed, so its final answer can be released while subtasks keep running.
+  const onResult = agent === 'codex' ? () => {} : null;
+  const events = processEvents(handle, agent, parseLine, opts, release, state, onResult);
   void (async () => {
     try {
       if (stdin !== undefined) await handle.write(stdin);

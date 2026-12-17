@@ -435,3 +435,38 @@ test('keepAlive reuses the warm agy process across turns and retires it when set
   await Bun.sleep(60);
   expect(processes[1].ended).toBe(true);
 });
+
+test('Codex one-shot releases the main answer at turn.completed and keeps subtask updates until exit', async () => {
+  const platform = createFakePlatform({ delay: 0 });
+  const listeners = { stdout: [], stderr: [], exit: [], error: [] };
+  const handle = {
+    onOutput(name, listener) { listeners[name].push(listener); },
+    onExit(listener) { listeners.exit.push(listener); },
+    onError(listener) { listeners.error.push(listener); },
+    async write() {},
+    async end() {},
+    async kill() { listeners.exit.forEach(listener => listener(null, 'SIGINT')); },
+  };
+  platform.proc.spawn = () => handle;
+  const emit = record => listeners.stdout.forEach(listener => listener(`${JSON.stringify(record)}\n`));
+  const later = [];
+  const backgroundSteps = [];
+  setTimeout(() => {
+    emit({ type: 'thread.started', thread_id: 't-1' });
+    emit({ type: 'item.started', item: { type: 'collab_tool_call', id: 'c-1', tool: 'spawn_agent', status: 'in_progress', prompt: 'Cek latar', receiver_thread_ids: ['sub-1'] } });
+    emit({ type: 'item.completed', item: { type: 'agent_message', id: 'm-1', text: 'Jawaban utama' } });
+    emit({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });
+    later.push(() => emit({ type: 'item.completed', item: { type: 'collab_tool_call', id: 'c-2', tool: 'wait', status: 'completed', agents_states: { 'sub-1': { status: 'completed', message: 'Selesai' } } } }));
+    later.push(() => listeners.exit.forEach(listener => listener(0, null)));
+  }, 0);
+
+  const events = await collect(codex.run(platform, { cwd: '/test', prompt: 'hello', onBackgroundStep: step => backgroundSteps.push(step) }));
+  expect(text(events)).toBe('Jawaban utama');
+  expect(events.filter(event => event.type === 'done')).toEqual([{ type: 'done', status: 'success' }]);
+  expect(events.at(-1)).toEqual({ type: 'done', status: 'success' });
+
+  for (const step of later) step();
+  await Bun.sleep(5);
+  expect(backgroundSteps.at(-1)).toEqual(expect.objectContaining({ key: 'subagent:sub-1', state: 'done', background: true }));
+  expect(backgroundSteps.filter(step => step.state === 'done')).toHaveLength(1);
+});
