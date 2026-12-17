@@ -26,7 +26,8 @@ async function hasWorktreeChanges(platform, worktree, uncopiedArtifacts) {
   if (status.stdout) return true;
   const head = await runGit(platform, worktree.path, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
   const sha = head.stdout.trim();
-  return head.code === 0 && Boolean(sha) && sha !== worktree.base;
+  // An unreadable HEAD cannot prove the worktree is unchanged.
+  return head.code !== 0 || !sha || sha !== worktree.base;
 }
 
 /**
@@ -56,11 +57,8 @@ export function createWorktreeCleanup({
   /** @param {any} conv */
   async function countUncopied(conv) {
     if (!conv?.worktree?.path) return 0;
-    try {
-      return await getRepo()?.countUncopiedArtifacts?.(conv.id, conv.worktree.path) ?? 0;
-    } catch {
-      return 0;
-    }
+    // Errors propagate: callers treat a failed check as "unsafe to delete".
+    return await getRepo()?.countUncopiedArtifacts?.(conv.id, conv.worktree.path) ?? 0;
   }
 
   /** @param {Platform} platform @param {any} conv */
@@ -137,6 +135,7 @@ export function createWorktreeCleanup({
             notify();
             return { removed: false, snapshot: true };
           }
+          // Folder still exists and the snapshot could not be restored; keep both.
           return { removed: false, snapshot: true };
         }
       }
