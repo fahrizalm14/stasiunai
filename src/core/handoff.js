@@ -222,7 +222,7 @@ export function createHandoffService({ store, memoryContext, runTask }) {
   }
 
   /** @param {Msg[]} fresh @param {string} base @param {string|null} coveredTo */
-  async function summarize(fresh, base, coveredTo, meta, signal) {
+  async function summarize(fresh, base, coveredTo, meta, signal, onProgress) {
     signal?.throwIfAborted();
     base = safeContextText(base);
     const items = transcriptItems(fresh);
@@ -235,7 +235,10 @@ export function createHandoffService({ store, memoryContext, runTask }) {
     let summary = base;
     let body = base;
     let complete = true;
-    for (const chunk of chunkTranscript(items)) {
+    const chunks = chunkTranscript(items);
+    for (const [index, chunk] of chunks.entries()) {
+      signal?.throwIfAborted();
+      onProgress?.({ current: index + 1, total: chunks.length });
       const next = await summarizeChunk(chunk, summary, meta, signal);
       signal?.throwIfAborted();
       if (next) {
@@ -305,9 +308,10 @@ export function createHandoffService({ store, memoryContext, runTask }) {
     /**
      * Compact an active session into: rolling summary + zero-token structured state + last N messages.
      * @param {{ conversationId: string, previousSummary?: string, previousUptoId?: string|null,
-     *           cwd?: string, tailCount?: number }} input
+     *           cwd?: string, tailCount?: number, signal?: AbortSignal, onProgress?: Function }} input
      */
-    async compact({ conversationId, previousSummary = '', previousUptoId = null, cwd = '', tailCount = COMPACT_TAIL_MESSAGES }) {
+    async compact({ conversationId, previousSummary = '', previousUptoId = null, cwd = '', tailCount = COMPACT_TAIL_MESSAGES, signal, onProgress }) {
+      signal?.throwIfAborted();
       const messages = await store.listMessages(conversationId);
       if (!messages.some(message => message.text?.trim() || message.steps?.length)) return null;
       const lastId = messages.at(-1).id;
@@ -323,7 +327,7 @@ export function createHandoffService({ store, memoryContext, runTask }) {
         safeContextText(message.text).trim().length > MAX_TAIL_MESSAGE_CHARS);
       const summaryEnd = tailNeedsSummary ? conversational.length : tailStart;
       const result = await summarize(conversational.slice(coveredAt + 1, summaryEnd),
-        base, conversational[coveredAt]?.id ?? null, { kind: 'compact', conversationId });
+        base, conversational[coveredAt]?.id ?? null, { kind: 'compact', conversationId }, signal, onProgress);
       const tail = tailNeedsSummary ? '' : tailTranscript(tailSlice, tailLimit);
       const sections = [
         result.summary,

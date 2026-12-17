@@ -342,11 +342,11 @@ function mountChatShell() {
   const toaster = createToaster(shell);
   const contextMeter = createContextMeter(topbarContext, {
     popover: popoverMenu,
-    async onCompact(conv) {
+    async onCompact(conv, options) {
       if (!conv || conv.running || !conv.persisted) return;
       const toAgent = conv.activeAgent;
       try {
-        const result = await memory.compactConversation(conv);
+        const result = await memory.compactConversation(conv, options);
         if (!result) return;
         conv.messages.push({
           id: nextId('div'),
@@ -359,7 +359,7 @@ function mountChatShell() {
         toaster.show('Konteks dipadatkan. Giliran berikutnya dimulai dengan sesi baru yang lebih ringkas.');
         store.notify();
       } catch (error) {
-        toaster.show(error?.message || 'Gagal memadatkan konteks.');
+        toaster.show(options?.signal?.aborted ? 'Pemadatan dibatalkan. Sesi lama tetap tersedia.' : error?.message || 'Gagal memadatkan konteks.');
       }
     },
   });
