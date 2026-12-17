@@ -454,6 +454,9 @@ export function createChatTurns({
         return;
       }
       if (!sawDone) {
+        // Streams that throw or end without a terminal event still record retry context.
+        const meta = applyTurnOutcome(message, context, getPermissionEnv());
+        if (meta) await persistEvent({ type: 'meta', meta });
         await persistEvent({ type: 'done', status: message.status === 'stopped' ? 'stopped' : 'error' });
       }
       if (controllers.get(conv) === controller) {

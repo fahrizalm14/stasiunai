@@ -4,6 +4,7 @@
 import { answerPrompt } from '../core/questions.js';
 import { MISSING_SESSION_CODE } from '../core/agents/missing-session.js';
 import { nextId, selectedModel } from './state.js';
+import { retryFields } from './turn-outcome.js';
 import { ensureStoredConversation, titleFromPrompt } from './turns.js';
 
 /** @typedef {import('./state.js').Conversation} Conversation */
@@ -71,12 +72,14 @@ function fromRow(row) {
  *   quotaState?: (agent: string, model?: string) => string,
  *   ensureLoaded?: (conv: Conversation) => Promise<void>,
  *   notifyDone?: (conv: Conversation, message: ChatMessage | null) => void,
+ *   onRetryNeedsConfirmation?: (details: {conv: Conversation, message: ChatMessage,
+ *     context: any, override: Record<string, any>}) => void,
  *   maxActive?: number,
  * }} deps
  */
 export function createTaskQueue({
   store, turns, getRepo, getChats, quotaState = () => 'available', ensureLoaded = async () => {},
-  notifyDone = () => {}, maxActive = MAX_ACTIVE,
+  notifyDone = () => {}, onRetryNeedsConfirmation = () => {}, maxActive = MAX_ACTIVE,
 }) {
   const { state } = store;
   /** @type {TaskItem[]} */
@@ -86,6 +89,7 @@ export function createTaskQueue({
   const paused = new Set();
   const questionChats = new Set();
   const pendingQuestionSaves = new Map();
+  const pendingRetries = new Set();
   /** Chats whose next turn may try despite quota data (event-based providers, user's "Coba lagi"). */
   const quotaOverride = new Set();
   let pumping = false;
@@ -289,6 +293,63 @@ export function createTaskQueue({
     return context;
   }
 
+  /** @param {string | undefined} agent @param {string | undefined} model */
+  function modelVariantsFor(agent, model) {
+    if (!agent || !model) return undefined;
+    const models = state.modelsByAgent?.[agent] ?? [];
+    const entry = models.find(item => item.id === model || Object.values(item.variants ?? {}).includes(model));
+    return entry?.variants;
+  }
+
+  /** Attachment copies referenced by an older stored user prompt. @param {string} text */
+  function attachmentPaths(text) {
+    const paths = [];
+    for (const match of String(text ?? '').matchAll(/^Lampiran:[ \t]+(\/[^\n\r\0]+)[ \t]*$/gim)) {
+      const path = match[1].trim();
+      if (path && !paths.includes(path)) paths.push(path);
+    }
+    return paths;
+  }
+
+  /** Context of a failed turn reconstructed from the queue row linked to its assistant message. */
+  async function linkedQueueRetryContext(conv, message) {
+    const repo = getRepo();
+    if (!repo || !message?.id) return null;
+    try {
+      let row = await repo.getQueueForMessage?.(message.id);
+      if (!row && repo.listQueue) {
+        const rows = await repo.listQueue({
+          conversationId: conv.id, statuses: ['done', 'error', 'stopped', 'interrupted'],
+        });
+        row = rows?.find(entry => entry.assistantMessageId === message.id);
+      }
+      if (!row || row.conversationId !== conv.id || typeof row.prompt !== 'string') return null;
+      const item = fromRow(row);
+      const variants = modelVariantsFor(item.context.agent, item.context.model);
+      return retryFields({
+        ...item.context, ...(variants ? { modelVariants: variants } : {}), prompt: row.prompt, files: item.files,
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  /** Best-effort context for a legacy failure saved without metadata or a queue row. */
+  function legacyRetryContext(conv, message) {
+    const idx = conv.messages.indexOf(message);
+    const prevUser = (idx > 0 ? conv.messages.slice(0, idx) : conv.messages)
+      .findLast(item => item.role === 'user' && item.text?.trim());
+    if (!prevUser?.text?.trim()) return null;
+    const agent = message.agent || conv.activeAgent;
+    return retryFields({
+      prompt: prevUser.text, files: attachmentPaths(prevUser.text), agent,
+      ...(message.model ? { model: message.model } : {}),
+      ...(message.effort ? { effort: message.effort } : {}),
+      permission: conv.activePermission || 'edit', cwd: conv.cwd || '~',
+      ...(agent === 'agy' && conv.remote ? { remote: true } : {}),
+    });
+  }
+
   /**
    * Continue a chat whose CLI session no longer exists. The local history stays. The stale session
    * is ended in the store and forgotten here, so the retry starts a session from the summary that a
@@ -316,24 +377,48 @@ export function createTaskQueue({
    * @param {Conversation} conv @param {ChatMessage} message @param {{permission?: string}} [override]
    */
   async function retry(conv, message, override = {}) {
-    let retryContext = message.retryContext;
-    if (!retryContext?.prompt) {
-      const idx = conv.messages.indexOf(message);
-      const prevUser = (idx > 0 ? conv.messages.slice(0, idx) : conv.messages).findLast(m => m.role === 'user' && m.text?.trim());
-      if (!prevUser) return false;
-      retryContext = { ...captureContext(state, conv), prompt: prevUser.text, files: [] };
+    const pendingKey = `${conv.id}:${message.id}`;
+    if (pendingRetries.has(pendingKey)) return false;
+    pendingRetries.add(pendingKey);
+    try {
+      const { confirmContext = false, ...overrides } = override ?? {};
+      let retryContext = retryFields(message.retryContext);
+      if (!retryContext) retryContext = await linkedQueueRetryContext(conv, message);
+      if (!retryContext && message.retryNeedsConfirmation) {
+        retryContext = retryFields(legacyRetryContext(conv, message));
+      }
+      if (retryContext && message.retryNeedsConfirmation && !confirmContext) {
+        onRetryNeedsConfirmation({ conv, message, context: retryContext, override: overrides });
+        return false;
+      }
+      if (!retryContext) {
+        const legacy = retryFields(legacyRetryContext(conv, message));
+        if (!legacy) return false;
+        if (!confirmContext) {
+          onRetryNeedsConfirmation({ conv, message, context: legacy, override: overrides });
+          return false;
+        }
+        retryContext = legacy;
+      }
+      const context = { ...strip(retryContext), ...overrides };
+      const accepted = await submit(conv, {
+        prompt: retryContext.prompt, files: retryContext.files ?? [], kind: 'retry', priority: 1, context,
+        // Unique per attempt: a finished or lost earlier retry must not silently block a new one.
+        clientKey: `retry:${message.id}:${crypto.randomUUID()}`,
+      });
+      if (accepted) {
+        message.retryNeedsConfirmation = false;
+        if (message.interruptedTaskId) {
+          const id = message.interruptedTaskId;
+          interrupted = interrupted.filter(entry => entry.id !== id);
+          void getRepo()?.dismissInterrupted(id).catch(() => {});
+          message.interruptedTaskId = undefined;
+        }
+      }
+      return accepted;
+    } finally {
+      pendingRetries.delete(pendingKey);
     }
-    const context = { ...strip(retryContext), ...override };
-    const accepted = await submit(conv, {
-      prompt: retryContext.prompt, files: retryContext.files ?? [], kind: 'retry', priority: 1, context,
-    });
-    if (accepted && message.interruptedTaskId) {
-      const id = message.interruptedTaskId;
-      interrupted = interrupted.filter(entry => entry.id !== id);
-      void getRepo()?.dismissInterrupted(id).catch(() => {});
-      message.interruptedTaskId = undefined;
-    }
-    return accepted;
   }
 
   /**
@@ -410,8 +495,34 @@ export function createTaskQueue({
     for (const item of interrupted.filter(entry => entry.conversationId === conv.id)) {
       const message = conv.messages.find(entry => entry.id === item.assistantMessageId);
       if (!message) continue;
-      message.retryContext = /** @type {any} */ ({ ...item.context, prompt: item.prompt, files: item.files });
+      const variants = modelVariantsFor(item.context.agent, item.context.model);
+      message.retryContext = /** @type {any} */ (retryFields({
+        ...item.context, ...(variants ? { modelVariants: variants } : {}), prompt: item.prompt, files: item.files,
+      }));
       message.interruptedTaskId = item.id;
+    }
+    const failed = conv.messages.filter(message => message.role === 'assistant' && !message.retryContext
+      && ['error', 'interrupted', 'stopped'].includes(message.status ?? ''));
+    if (failed.length) {
+      const rows = await getRepo()?.listQueue?.({
+        conversationId: conv.id, statuses: ['done', 'error', 'stopped', 'interrupted'],
+      }).catch(() => []) ?? [];
+      for (const message of failed) {
+        const row = rows.find(entry => entry.assistantMessageId === message.id);
+        if (row) {
+          const item = fromRow(row);
+          const variants = modelVariantsFor(item.context.agent, item.context.model);
+          message.retryContext = /** @type {any} */ (retryFields({
+            ...item.context, ...(variants ? { modelVariants: variants } : {}), prompt: row.prompt, files: item.files,
+          }));
+          continue;
+        }
+        const legacy = legacyRetryContext(conv, message);
+        if (legacy) {
+          message.retryContext = /** @type {any} */ (legacy);
+          message.retryNeedsConfirmation = true;
+        }
+      }
     }
     const asked = conv.messages.filter(message => message.question?.id);
     if (!asked.length) return;
