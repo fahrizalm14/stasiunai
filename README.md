@@ -1,8 +1,72 @@
-# StasiunAI
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="StasiunAI: one macOS chat for Claude Code, Codex, and Antigravity" width="100%">
+</p>
 
-[Bahasa Indonesia](README.id.md) · English
+<h1 align="center">StasiunAI</h1>
 
-StasiunAI is a macOS chat app that runs **Claude Code**, **Codex**, and **Antigravity** (`agy`) from one place. It has no model or server of its own: it runs the CLIs already installed on your machine and uses each CLI's own account.
+<p align="center">
+  <strong>One macOS chat for Claude Code, Codex, and Antigravity.</strong><br>
+  Open-source AI coding agent chat with shared memory, resumable sessions, and agent handoff.
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/platform-macOS-black?logo=apple" alt="Platform: macOS">
+  <img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT">
+  <img src="https://img.shields.io/badge/runtime-Bun-f9f1e1?logo=bun&logoColor=black" alt="Runtime: Bun">
+  <img src="https://img.shields.io/badge/no%20build%20step-ES%20modules-f7df1e?logo=javascript&logoColor=black" alt="No build step, ES modules">
+  <img src="https://img.shields.io/badge/agents-Claude%20Code%20%7C%20Codex%20%7C%20Antigravity-8b5cf6" alt="Agents: Claude Code, Codex, Antigravity">
+</p>
+
+<p align="center">
+  <a href="README.id.md">Bahasa Indonesia</a> · English · <a href="docs/index.md">Documentation index</a>
+</p>
+
+StasiunAI is an open-source macOS chat app for AI coding agents. It runs **Claude Code**, **Codex**, and **Antigravity** (`agy`) from one place, so you can switch agents mid-conversation without losing context. It has no model or server of its own: it runs the CLIs already installed on your machine and uses each CLI's own account.
+
+| | Agent | Command |
+|:-:|---|---|
+| 🟣 | **Claude Code** | `claude` |
+| 🟢 | **OpenAI Codex CLI** | `codex` |
+| 🔵 | **Antigravity** | `agy` |
+
+## Features
+
+- 🧩 **Multiple AI coding agents in one chat**: Claude Code, OpenAI Codex CLI, and Antigravity.
+- 🔁 **Agent handoff**: when a quota runs out, a summary moves the work to the next agent.
+- ♻️ **Resumable sessions** with `--resume`, `exec resume`, and `--conversation`.
+- 🧱 **Work Block** folds commands, file edits, and tool calls, keeping final answers and checklists visible.
+- 🪟 **Right panel** with Changes, Plan, Terminal, Artifacts, and Memory.
+- 🧠 **Shared memory** (global, project, session) sent to whichever agent you use.
+- 🌿 **Git worktree per chat** with `.worktreeinclude`, setup commands, and Branch, Commit, and PR actions.
+- 🔒 **Local-first data**: SQLite and full-text search in `~/.stasiunai/`.
+
+The app UI is in Bahasa Indonesia by default. English is planned; see the [backlog](docs/BACKLOG.md).
+
+## FAQ
+
+**What is StasiunAI?**
+A macOS chat app that drives the Claude Code, Codex, and Antigravity command-line agents from a single window, with shared memory and handoff between them.
+
+**Do I need an API key?**
+StasiunAI does not ask for one. Each CLI uses the account you signed in with. Check that CLI's own terms for plans, quotas, and billing.
+
+**Which AI coding agents are supported?**
+Claude Code (`claude`), Codex (`codex`), and Antigravity (`agy`). At least one must be installed and signed in.
+
+**Does it run on Windows or Linux?**
+Not yet. The app is built for macOS. You can try the browser bridge on other systems, but it is not a supported target.
+
+**Can I try it without installing any CLI?**
+Yes. Open the bridge URL with `&demo=1` to use simulated streams. No CLI is called and no quota is used.
+
+**Where are my files and chat history stored?**
+Chat history, memory, and session metadata are in `~/.stasiunai/`. Your project files stay in your project folder.
+
+**Is my code sent to StasiunAI's servers?**
+StasiunAI has no server of its own. Prompts go to the CLI you chose, which talks to its provider under that CLI's terms.
+
+**How do I report a bug or a security issue?**
+Open an issue with the bug template. For security problems, follow [SECURITY.md](SECURITY.md) instead of filing a public issue.
 
 - **One chat, many agents.** Pick the agent, model, reasoning level, and permission preset per chat. When you switch agents (for example when a quota runs out), StasiunAI sends a handoff summary so the next agent can carry on.
 - **Resumable sessions.** Replying to the same agent continues the same CLI session (`--resume`, `exec resume`, `--conversation`).

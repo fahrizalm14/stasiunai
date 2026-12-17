@@ -1,7 +1,22 @@
 {
   "name": "stasiunai",
   "version": "0.1.0",
-  "description": "macOS chat app that runs Claude Code, Codex, and Antigravity CLIs from one place",
+  "description": "Open-source macOS chat app to run Claude Code, Codex, and Antigravity (agy) CLI agents from one place, with shared memory, resumable sessions, and agent handoff",
+  "keywords": [
+    "claude-code",
+    "codex",
+    "antigravity",
+    "ai-agent",
+    "ai-coding-agent",
+    "coding-assistant",
+    "cli",
+    "macos",
+    "desktop-app",
+    "chat",
+    "bun",
+    "sqlite"
+  ],
+  "author": "fahrizalm14",
   "license": "MIT",
   "repository": {
     "type": "git",
