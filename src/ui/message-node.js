@@ -350,7 +350,8 @@ export function createMessageNode(msg, handlers) {
 
     // Error (a permission block explains itself in its own card)
     const sessionGone = nextMsg.error?.code === MISSING_SESSION_CODE;
-    retryBtn.hidden = !nextMsg.retryContext || sessionGone;
+    const superseded = nextMsg.status === 'superseded';
+    retryBtn.hidden = !nextMsg.retryContext || sessionGone || superseded;
     retryBtn.textContent = nextMsg.status === 'interrupted' ? 'Jalankan ulang' : 'Coba lagi';
     recoverBtn.hidden = !sessionGone || !nextMsg.retryContext;
     if (nextMsg.error && !blockedNow) {
