@@ -32,10 +32,25 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     canInput: (...args) => getTurns().canInput(...args),
   });
 
-  /** Desktop notification when a background chat finishes, needs an answer, or is blocked. */
+  /**
+   * Whether the user is actually looking at this chat right now. A visible document can still
+   * belong to an unfocused window, so the document must also report focus when supported.
+   * @param {Conversation} conv
+   */
+  function isChatSeen(conv) {
+    if (conv.id !== store.state.activeConversationId) return false;
+    if (typeof document === 'undefined') return true;
+    const visibility = document.visibilityState;
+    if (visibility === 'hidden' || (visibility && visibility !== 'visible')) return false;
+    if (typeof document.hasFocus === 'function') {
+      try { return document.hasFocus() === true; } catch { return false; }
+    }
+    return true;
+  }
+
+  /** Desktop notification when a chat result is not being looked at: finished, question, or blocked. */
   function notifyDone(conv, message) {
-    const visible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
-    if (conv.id === store.state.activeConversationId && visible) return;
+    if (isChatSeen(conv)) return;
     const agent = getAgentLabel(message.agent ?? conv.activeAgent);
     const outcome = message.question?.status === 'pending' ? 'butuh jawaban'
       : message.blocked?.state === 'blocked' ? 'terblokir oleh izin'
@@ -281,11 +296,13 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
 
   return {
     queue, worktrees, queueStrip, messageHandlers, submit, stopConversation, onTurnSettled,
-    /** @param {Conversation} conv @param {{ title: string, state: string, backgroundInterrupted?: boolean }} step */
-    notifyBackgroundSettled(conv, step) {
+    /**
+     * Track a settled background subtask. Its steps already update the Work Block and storage;
+     * the main turn result owns user notifications, so no separate desktop/toast notice is sent.
+     * @param {Conversation} conv @param {{ title: string, state: string, backgroundInterrupted?: boolean }} _step
+     */
+    notifyBackgroundSettled(conv, _step) {
       if (conv.deleting) return;
-      const status = step.backgroundInterrupted ? 'tidak dapat dipantau lagi' : step.state === 'done' ? 'selesai' : 'gagal';
-      notify(`Subtask ${status}: ${step.title} · ${conv.title}`);
       // A background subtask may have kept the worktree busy when the turn settled or the chat was archived.
       void worktrees.cleanupAfterTurn(conv);
     },
