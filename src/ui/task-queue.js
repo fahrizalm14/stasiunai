@@ -188,11 +188,25 @@ export function createTaskQueue({
       item = { ...fromRow(row), context: { ...captured, cwd: row.cwd } };
     }
     items.push(item);
+    // A new prompt means the user has moved on from an interrupted turn, so its alert must clear.
+    if (kind === 'message') clearInterrupted(conv.id);
     if (kind !== 'message') paused.delete(conv.id);
     // While Claude works, a new message joins the running turn instead of waiting for it to end.
     if (kind === 'message' && conv.running && !holdsBehind(item) && addToRunningTurn(conv, item)) return true;
     void pump();
     return true;
+  }
+
+  /**
+   * Drop the interrupted alert of a chat: memory first, then the stored rows so a reload stays clear.
+   * @param {string} conversationId
+   */
+  function clearInterrupted(conversationId) {
+    const stale = interrupted.filter(entry => entry.conversationId === conversationId);
+    if (!stale.length) return;
+    interrupted = interrupted.filter(entry => entry.conversationId !== conversationId);
+    for (const entry of stale) void getRepo()?.dismissInterrupted?.(entry.id)?.catch?.(() => {});
+    store.notify();
   }
 
   /** Earlier queued messages of the chat keep their order: a later one does not jump ahead. */
