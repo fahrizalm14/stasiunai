@@ -444,24 +444,16 @@ function mountChatShell() {
     onRequestModels: ensureModelsLoaded,
     getQuota: quota.getSnapshot,
     onOpenQuota: showQuotaPopover,
+    onSendError: message => toaster.show(message, { tone: 'error' }),
     onSend(text, attachments) {
       const conv = store.getActiveConversation();
-      const queued = (async () => {
+      return (async () => {
         if (!attachments?.length) return tasks.submit(conv, { prompt: text });
         const isDemoOrFake = store.state.platformMode === 'demo' || store.state.platformMode === 'fake';
         const files = [];
         const fullPrompt = await buildPromptWithAttachments(activePlatform, text, attachments, isDemoOrFake, path => files.push(path));
         return tasks.submit(conv, { prompt: fullPrompt, titleText: text, files });
       })();
-      if (!attachments?.length) {
-        // The box clears right away; give the text back if the message could not be recorded.
-        void queued.then(ok => { if (!ok) composer.setDraftAndFocus(text); }, error => {
-          toaster.show(error?.message || 'Gagal mengirim pesan.', { tone: 'error' });
-          composer.setDraftAndFocus(text);
-        });
-        return true;
-      }
-      return queued;
     },
     onStop: turns.stop,
     onAgentChange(agent) {

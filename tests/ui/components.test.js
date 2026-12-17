@@ -691,3 +691,196 @@ test('topbar context meter shows usage levels, resets after compact divider, and
     expect(divider.el.querySelector('.msg-divider-summary').textContent).toBe('Ringkasan padat');
   });
 });
+
+function readyComposer(root, onSend) {
+  const store = createStore();
+  store.state.platformMode = 'demo';
+  store.state.modelsByAgent.claude = [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }];
+  const conv = store.getActiveConversation();
+  conv.activeModel = 'sonnet';
+  const composer = createComposer(root, { onSend });
+  const textarea = root.querySelector('.composer-textarea');
+  const chips = () => root.querySelectorAll('.attachment-chip-name').map(el => el.textContent);
+  const attach = async (name) => composer.handleFiles([{
+    name, size: 4, type: 'text/plain', text: async () => 'isi',
+  }]);
+  return { store, conv, composer, textarea, chips, attach };
+}
+
+test('an accepted attachment send only clears its origin chat and keeps another draft intact', () => withDOM(async root => {
+  const pending = Promise.withResolvers();
+  const { store, conv, composer, textarea, chips, attach } = readyComposer(root, () => pending.promise);
+  composer.render(store.state, conv);
+  textarea.value = 'kirim dari A';
+  await attach('a.txt');
+  expect(chips()).toEqual(['a.txt']);
+  enter(textarea);
+
+  const second = store.addConversation({ persisted: true, loaded: true });
+  composer.render(store.state, second);
+  textarea.value = 'draf B';
+  await attach('b.txt');
+  expect(chips()).toEqual(['b.txt']);
+
+  pending.resolve(true);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(textarea.value).toBe('draf B');
+  expect(chips()).toEqual(['b.txt']);
+
+  composer.render(store.state, conv);
+  expect(textarea.value).toBe('');
+  expect(chips()).toEqual([]);
+}));
+
+test('newer text and attachments in the origin chat survive its completed send', () => withDOM(async root => {
+  const pending = Promise.withResolvers();
+  const { store, conv, composer, textarea, chips, attach } = readyComposer(root, () => pending.promise);
+  composer.render(store.state, conv);
+  textarea.value = 'pesan lama';
+  await attach('lama.txt');
+  enter(textarea);
+
+  textarea.value = 'pesan lama ditambah baru';
+  await attach('baru.txt');
+  pending.resolve(true);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(textarea.value).toBe('pesan lama ditambah baru');
+  expect(chips()).toEqual(['baru.txt']);
+
+  const other = store.addConversation({ persisted: true, loaded: true });
+  composer.render(store.state, other);
+  composer.render(store.state, conv);
+  expect(textarea.value).toBe('pesan lama ditambah baru');
+  expect(chips()).toEqual(['baru.txt']);
+}));
+
+test('failed attachment sends keep the error and draft on the origin chat', () => withDOM(async root => {
+  const pending = Promise.withResolvers();
+  const { store, conv, composer, textarea, chips, attach } = readyComposer(root, () => pending.promise);
+  composer.render(store.state, conv);
+  textarea.value = 'akan gagal';
+  await attach('a.txt');
+  enter(textarea);
+
+  const second = store.addConversation({ persisted: true, loaded: true });
+  composer.render(store.state, second);
+  textarea.value = 'draf B';
+  await attach('b.txt');
+  pending.reject(new Error('server menolak'));
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(textarea.value).toBe('draf B');
+  expect(chips()).toEqual(['b.txt']);
+  expect(root.querySelector('.composer-attach-error').hidden).toBe(true);
+
+  composer.render(store.state, conv);
+  expect(textarea.value).toBe('akan gagal');
+  expect(chips()).toEqual(['a.txt']);
+  expect(root.querySelector('.composer-attach-error').textContent).toBe('server menolak');
+}));
+
+test('a failed text-only send restores the origin draft instead of another chat', () => withDOM(async root => {
+  const pending = Promise.withResolvers();
+  const { store, conv, composer, textarea } = readyComposer(root, () => pending.promise);
+  composer.render(store.state, conv);
+  textarea.value = 'pesan tanpa lampiran';
+  enter(textarea);
+  expect(textarea.value).toBe('');
+
+  const second = store.addConversation({ persisted: true, loaded: true });
+  composer.render(store.state, second);
+  textarea.value = 'draf B';
+  pending.reject(new Error('tidak tersimpan'));
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(textarea.value).toBe('draf B');
+  expect(root.querySelector('.composer-attach-error').hidden).toBe(true);
+
+  composer.render(store.state, conv);
+  expect(textarea.value).toBe('pesan tanpa lampiran');
+  expect(root.querySelector('.composer-attach-error').textContent).toBe('tidak tersimpan');
+}));
+
+test('a send keeps targeting the origin chat after its draft gets a persistent id', () => withDOM(async root => {
+  const pending = Promise.withResolvers();
+  const { store, conv, composer, textarea, chips, attach } = readyComposer(root, () => pending.promise);
+  composer.render(store.state, conv);
+  textarea.value = 'simpan chat baru';
+  await attach('a.txt');
+  enter(textarea);
+
+  conv.id = 'saved-chat';
+  conv.persisted = true;
+  const second = store.addConversation({ loaded: true });
+  composer.render(store.state, second);
+  textarea.value = 'draf B';
+  pending.resolve(true);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(textarea.value).toBe('draf B');
+
+  composer.render(store.state, conv);
+  expect(textarea.value).toBe('');
+  expect(chips()).toEqual([]);
+}));
+
+test('a failed text send with a newer draft keeps the draft and reports the lost message', () => withDOM(async root => {
+  const pending = Promise.withResolvers();
+  const { store, conv, composer, textarea } = readyComposer(root, () => pending.promise);
+  composer.render(store.state, conv);
+  textarea.value = 'pesan lama';
+  enter(textarea);
+  textarea.value = 'draf baru';
+  pending.resolve(false);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(textarea.value).toBe('draf baru');
+  expect(root.querySelector('.composer-attach-error').textContent).toBe('Pesan sebelumnya tidak terkirim.');
+}));
+
+test('synchronous send results clear on success and keep the text on rejection or throw', () => withDOM(async root => {
+  let mode = 'ok';
+  const { store, conv, composer, textarea } = readyComposer(root, () => {
+    if (mode === 'throw') throw new Error('gagal sinkron');
+    return mode === 'ok';
+  });
+  composer.render(store.state, conv);
+  textarea.value = 'a';
+  mode = 'no';
+  enter(textarea);
+  expect(textarea.value).toBe('a');
+  mode = 'throw';
+  enter(textarea);
+  expect(textarea.value).toBe('a');
+  expect(root.querySelector('.composer-attach-error').textContent).toBe('gagal sinkron');
+  mode = 'ok';
+  enter(textarea);
+  expect(textarea.value).toBe('');
+}));
+
+test('text-only sends do not block the next message and rejections raise onSendError', () => withDOM(async root => {
+  const pending = [];
+  const errors = [];
+  const { store, conv, composer, textarea } = readyComposer(root, () => {
+    const d = Promise.withResolvers();
+    pending.push(d);
+    return d.promise;
+  });
+  composer.render(store.state, conv);
+  // readyComposer has no onSendError hook, so recreate with one.
+  root.innerHTML = '';
+  const c2 = createComposer(root, { onSend: () => { const d = Promise.withResolvers(); pending.push(d); return d.promise; }, onSendError: m => errors.push(m) });
+  c2.render(store.state, conv);
+  const ta = root.querySelector('.composer-textarea');
+  ta.value = 'satu';
+  enter(ta);
+  ta.value = 'dua';
+  enter(ta);
+  expect(pending.length).toBe(2);
+  pending[0].reject(new Error('gagal satu'));
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(errors).toEqual(['gagal satu']);
+}));

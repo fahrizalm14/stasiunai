@@ -88,45 +88,155 @@ export function createComposer(container, handlers) {
   let isRunning = false;
   let sendEnabled = false;
   let isReady = false;
-  let submitting = false;
+  /** @type {WeakSet<import('./state.js').Conversation>} */
+  const submitting = new WeakSet();
   /** @type {ReturnType<import('./state.js').createStore>['state'] | null} */
   let lastState = null;
   /** @type {import('./state.js').Conversation | null} */
   let lastConv = null;
+  const drafts = new WeakMap();
+  const draftAttachments = new WeakMap();
+  const draftErrors = new WeakMap();
 
   const { attachBar, attachError, fileInput, handleFiles, getAttachments, setAttachments, showAttachError } =
-    createComposerAttachments(card, frame, () => isReady);
+    createComposerAttachments(card, frame, () => isReady, (message) => {
+      if (!lastConv) return;
+      if (message) draftErrors.set(lastConv, message);
+      else draftErrors.delete(lastConv);
+    });
+
+  /** @param {any} value */
+  function isAsync(value) {
+    return Boolean(value && typeof value.then === 'function');
+  }
+
+  /** @param {Conversation} conv */
+  function readDraftFor(conv) {
+    if (conv === lastConv) {
+      return { text: textarea.value, attachments: [...getAttachments()] };
+    }
+    return {
+      text: drafts.get(conv) ?? '',
+      attachments: [...(draftAttachments.get(conv) ?? [])],
+    };
+  }
+
+  /**
+   * Update a chat's draft, rendering it only when that chat is visible.
+   * @param {import('./state.js').Conversation} conv
+   * @param {string} text
+   * @param {import('./attachments.js').PendingAttachment[]} attachments
+   * @param {{ focus?: boolean }} [options]
+   */
+  function writeDraftFor(conv, text, attachments, { focus = false } = {}) {
+    drafts.set(conv, text);
+    draftAttachments.set(conv, [...attachments]);
+    if (conv !== lastConv) return;
+    textarea.value = text;
+    setAttachments([...attachments]);
+    autoResize();
+    syncAction();
+    if (focus) textarea.focus();
+  }
+
+  /**
+   * Save or clear the attachment error for a chat, showing it only when visible.
+   * @param {import('./state.js').Conversation} conv
+   * @param {string} message
+   */
+  function setDraftError(conv, message) {
+    if (message) draftErrors.set(conv, message);
+    else draftErrors.delete(conv);
+    if (conv === lastConv) showAttachError(message);
+  }
+
+  /**
+   * Apply a successful send to its originating chat without touching newer input.
+   * @param {import('./state.js').Conversation} origin
+   * @param {string} sentText
+   * @param {Set<string>} sentAttachmentIds
+   */
+  function applyAcceptedSend(origin, sentText, sentAttachmentIds) {
+    const draft = readDraftFor(origin);
+    const nextText = draft.text.trim() === sentText ? '' : draft.text;
+    const nextAttachments = draft.attachments.filter(att => !sentAttachmentIds.has(att.id));
+    setDraftError(origin, '');
+    writeDraftFor(origin, nextText, nextAttachments);
+  }
+
+  /**
+   * Put a failed send back into its originating chat unless a newer draft exists.
+   * @param {import('./state.js').Conversation} origin
+   * @param {string} sentText
+   * @param {string} message
+   */
+  function restoreFailedSend(origin, sentText, message) {
+    const draft = readDraftFor(origin);
+    const restoreText = !draft.text.trim() && Boolean(sentText);
+    const nextText = restoreText ? sentText : draft.text;
+    writeDraftFor(origin, nextText, draft.attachments, { focus: restoreText && origin === lastConv });
+    // A newer draft wins, so tell the user the earlier message was not sent.
+    const lost = !restoreText && Boolean(sentText);
+    setDraftError(origin, message || (lost ? 'Pesan sebelumnya tidak terkirim.' : ''));
+  }
+
+  /** @param {unknown} error @param {boolean} hadAttachments */
+  function sendErrorMessage(error, hadAttachments) {
+    if (error instanceof Error && error.message) return error.message;
+    return hadAttachments ? 'Gagal menyiapkan lampiran.' : 'Gagal mengirim pesan.';
+  }
 
   function submitCurrent() {
     // While the agent works, a new message joins this chat's queue.
-    if (!sendEnabled || submitting) return;
+    const origin = lastConv;
+    if (!sendEnabled || !origin || submitting.has(origin)) return;
     const text = textarea.value.trim();
     if (!text) return;
 
-    const attachments = getAttachments();
+    const attachments = [...getAttachments()];
     if (!attachments.length) {
-      if (!handlers.onSend(text)) return;
-      textarea.value = '';
-      showAttachError('');
-      autoResize();
-      syncAction();
+      let result;
+      try {
+        result = handlers.onSend(text);
+      } catch (error) {
+        setDraftError(origin, sendErrorMessage(error, false));
+        return;
+      }
+      if (!isAsync(result)) {
+        if (!result) return;
+        setDraftError(origin, '');
+        writeDraftFor(origin, '', []);
+        return;
+      }
+      // Clear immediately; later messages may queue while this one is recorded.
+      setDraftError(origin, '');
+      writeDraftFor(origin, '', []);
+      Promise.resolve(result).then((accepted) => {
+        if (!accepted) restoreFailedSend(origin, text, '');
+      }).catch((error) => {
+        const message = sendErrorMessage(error, false);
+        restoreFailedSend(origin, text, message);
+        handlers.onSendError?.(message);
+      });
       return;
     }
 
-    submitting = true;
-    const batch = [...attachments];
-    Promise.resolve(handlers.onSend(text, batch)).then((accepted) => {
-      if (accepted) {
-        textarea.value = '';
-        setAttachments([]);
-        showAttachError('');
-        autoResize();
-        syncAction();
-      }
-    }).catch((err) => {
-      showAttachError(err instanceof Error ? err.message : 'Gagal menyiapkan lampiran.');
+    submitting.add(origin);
+    const batch = attachments;
+    const sentAttachmentIds = new Set(batch.map(att => att.id));
+    let pending;
+    try {
+      pending = Promise.resolve(handlers.onSend(text, batch));
+    } catch (error) {
+      pending = Promise.reject(error);
+    }
+    pending.then((accepted) => {
+      if (accepted) applyAcceptedSend(origin, text, sentAttachmentIds);
+      else restoreFailedSend(origin, text, '');
+    }).catch((error) => {
+      restoreFailedSend(origin, text, sendErrorMessage(error, true));
     }).finally(() => {
-      submitting = false;
+      submitting.delete(origin);
     });
   }
 
@@ -328,9 +438,6 @@ export function createComposer(container, handlers) {
   let lastAgentIconKey = '';
   let lastPermIconId = '';
   let lastMenuSignature = '';
-  const drafts = new WeakMap();
-  const draftAttachments = new WeakMap();
-
   /**
    * Sync composer controls with active conversation and loaded models.
    * @param {ReturnType<import('./state.js').createStore>['state']} state
@@ -345,11 +452,11 @@ export function createComposer(container, handlers) {
     if (switched) {
       if (previousConversation) {
         drafts.set(previousConversation, textarea.value);
-        draftAttachments.set(previousConversation, getAttachments());
+        draftAttachments.set(previousConversation, [...getAttachments()]);
       }
       textarea.value = drafts.get(conv) ?? '';
-      setAttachments(draftAttachments.get(conv) ?? []);
-      showAttachError('');
+      setAttachments([...(draftAttachments.get(conv) ?? [])]);
+      showAttachError(draftErrors.get(conv) ?? '');
       previousConversation = conv;
       autoResize();
     }
@@ -451,16 +558,9 @@ export function createComposer(container, handlers) {
     }
   }
 
-  /** @param {string} text */
-  function setDraftAndFocus(text) {
-    textarea.value = text;
-    autoResize();
-    textarea.focus();
-  }
-
   function focusInput() {
     textarea.focus();
   }
 
-  return { render, setDraftAndFocus, focusInput, handleFiles, pillSlot: pillsLeft, queueSlot, dockSlot };
+  return { render, focusInput, handleFiles, pillSlot: pillsLeft, queueSlot, dockSlot };
 }
