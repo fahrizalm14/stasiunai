@@ -8,6 +8,7 @@ import { isLimitBlocking } from '../core/limit-switch.js';
 import { createImageStrip, imagePathsFromSteps, splitUploadedImages } from './message-images.js';
 import { createBlockedCard, createQuestionCard } from './turn-cards.js';
 import { turnBreakdown } from './context-meter.js';
+import { renderUserText } from './user-text.js';
 
 const statusLabels = {
   streaming: 'Menjalankan',
@@ -106,8 +107,8 @@ export function createMessageNode(msg, handlers) {
     }
     if (plainText) {
       const text = document.createElement('div');
-      text.className = 'msg-user-text';
-      text.textContent = plainText;
+      text.className = 'msg-user-text msg-user-md';
+      renderUserText(text, plainText);
       bubble.append(text);
     }
     row.append(bubble);

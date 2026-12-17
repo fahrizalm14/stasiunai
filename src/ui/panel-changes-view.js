@@ -186,21 +186,39 @@ export function buildChangesView(container) {
   // Scope row: which files the list shows (folder, this chat, one turn, or since the chat's first commit)
   const scopeRow = document.createElement('div');
   scopeRow.className = 'panel-scope-row';
-  const scopeSelect = document.createElement('select');
-  scopeSelect.className = 'panel-select';
-  scopeSelect.setAttribute('aria-label', 'Cakupan perubahan');
-  const turnSelect = document.createElement('select');
-  turnSelect.className = 'panel-select';
-  turnSelect.setAttribute('aria-label', 'Giliran');
-  turnSelect.hidden = true;
+  // Same pill + popover menu as the composer's model and permission controls.
+  const scope = createScopePill('Cakupan perubahan', 'layers');
+  const turn = createScopePill('Giliran', 'clock');
+  turn.pill.hidden = true;
   const scopeNote = document.createElement('p');
   scopeNote.className = 'panel-scope-note';
-  scopeRow.append(scopeSelect, turnSelect, scopeNote);
+  scopeRow.append(scope.pill, turn.pill, scopeNote);
 
   container.replaceChildren(toolbar, scopeRow, statusEl, emptyEl, body, worktreeActionsEl, commitForm);
   return { summaryEl, discardAllBtn, refreshBtn, statusEl, emptyEl, fileList,
     diffWrap, diffTitle, diffBadge, diffContent, worktreeActionsEl, commitForm, commitInput, commitBtn,
-    scopeSelect, turnSelect, scopeNote };
+    scopePill: scope.pill, scopeLabel: scope.label, turnPill: turn.pill, turnLabel: turn.label, scopeNote };
+}
+
+/**
+ * Pill trigger for a scope menu, styled like the composer pills.
+ * @param {string} ariaLabel @param {Parameters<typeof createIcon>[0]} icon
+ */
+function createScopePill(ariaLabel, icon) {
+  const pill = document.createElement('button');
+  pill.type = 'button';
+  pill.className = 'composer-pill panel-scope-pill';
+  pill.setAttribute('aria-haspopup', 'menu');
+  pill.setAttribute('aria-expanded', 'false');
+  pill.setAttribute('aria-label', ariaLabel);
+  const label = document.createElement('span');
+  label.className = 'pill-label';
+  pill.append(
+    createIcon(icon, { size: 14, className: 'pill-icon' }),
+    label,
+    createIcon('chevron-down', { size: 13, className: 'pill-chevron' }),
+  );
+  return { pill, label };
 }
 
 export function createDiscardDialog(host) {
