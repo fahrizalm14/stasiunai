@@ -6,6 +6,7 @@ import * as git from '../core/git.js';
 import { createSpinner, setButtonBusy } from './spinner.js';
 import { buildChangesView, createDiscardDialog, fillChangeButton, renderDiffLines } from './panel-changes-view.js';
 import { createWorktreeActions } from './panel-worktree-actions.js';
+import { createPopover } from './popover.js';
 import { SCOPES, inScope, scopePaths, turnsWithChanges } from './panel-changes-scope.js';
 
 export { renderDiffLines } from './panel-changes-view.js';
@@ -29,7 +30,8 @@ const EMPTY_TEXT = {
 export function createChangesTab(container, opts) {
   const { summaryEl, discardAllBtn, refreshBtn, statusEl, emptyEl, fileList,
     diffWrap, diffTitle, diffBadge, diffContent, worktreeActionsEl, commitForm, commitInput, commitBtn,
-    scopeSelect, turnSelect, scopeNote } = buildChangesView(container);
+    scopePill, scopeLabel, turnPill, turnLabel, scopeNote } = buildChangesView(container);
+  const popover = createPopover(opts.dialogHost || container);
 
   const { dlgCtrl, dlgDesc, dlgError, dlgCancel, dlgConfirm } = createDiscardDialog(opts.dialogHost || container);
 
@@ -52,11 +54,6 @@ export function createChangesTab(container, opts) {
   let activeConv = null;
   /** Commit the chat started from; the "Sejak commit awal" scope compares against it. */
   let baseHead = '';
-  let scopeKey = '';
-  /** Scope options are created once; the branch option is kept so it can be disabled without querying the select. */
-  let scopeBuilt = false;
-  /** @type {HTMLOptionElement | null} */
-  let branchOption = null;
 
   function setStatus(message, isError = false) {
     statusEl.textContent = message || '';
@@ -245,49 +242,64 @@ export function createChangesTab(container, opts) {
     updateCommitButton();
   }
 
-  /**
-   * @param {string} label
-   * @param {string} value
-   */
-  function optionNode(label, value) {
-    const option = document.createElement('option');
-    option.value = value;
-    option.textContent = label;
-    return option;
-  }
+  /** @param {{number: number, files: unknown[]}} turn */
+  const turnText = turn => `Giliran ${turn.number} · ${turn.files.length} file`;
 
-  /**
-   * Scope controls follow the chat. The turn list is rebuilt only when its contents change, so an open
-   * dropdown stays open across unrelated re-renders.
-   */
+  /** Scope controls follow the chat: pill labels, the turn pill's visibility, and the note. */
   function renderScopeControls() {
-    if (!scopeBuilt) {
-      scopeBuilt = true;
-      for (const item of SCOPES) {
-        const node = optionNode(item.label, item.id);
-        if (item.id === 'branch') branchOption = node;
-        scopeSelect.append(node);
-      }
-    }
-    scopeSelect.value = scope;
-    if (branchOption) branchOption.disabled = !baseHead;
-
+    scopeLabel.textContent = SCOPES.find(item => item.id === scope)?.label ?? '';
     const turns = turnsWithChanges(activeConv?.messages ?? []);
-    turnSelect.hidden = scope !== 'turn';
+    turnPill.hidden = scope !== 'turn';
     if (scope === 'turn') {
-      const key = turns.map(turn => `${turn.id}:${turn.files.length}`).join('|');
-      if (key !== scopeKey) {
-        scopeKey = key;
-        turnSelect.replaceChildren(...(turns.length
-          ? turns.map(turn => optionNode(`Giliran ${turn.number} · ${turn.files.length} file`, turn.id))
-          : [optionNode('Belum ada giliran dengan perubahan', '')]));
-      }
-      turnSelect.disabled = !turns.length;
       turnId = turns.find(turn => turn.id === turnId)?.id ?? turns[0]?.id ?? '';
-      turnSelect.value = turnId;
+      const current = turns.find(turn => turn.id === turnId);
+      turnLabel.textContent = current ? turnText(current) : 'Belum ada giliran dengan perubahan';
+      turnPill.disabled = !turns.length;
     }
     scopeNote.textContent = SCOPES.find(item => item.id === scope)?.note ?? '';
   }
+
+  scopePill.addEventListener('click', () => {
+    popover.openMenu({
+      anchor: scopePill,
+      title: 'Cakupan perubahan',
+      className: 'popover-scope',
+      items: SCOPES.map(item => ({
+        label: item.label,
+        role: 'menuitemradio',
+        checked: item.id === scope,
+        disabled: item.id === 'branch' && !baseHead,
+        onSelect: () => {
+          if (item.id === scope) return;
+          scope = item.id;
+          selectedPath = '';
+          renderScopeControls();
+          void refresh();
+        },
+      })),
+    });
+  });
+
+  turnPill.addEventListener('click', () => {
+    const turns = turnsWithChanges(activeConv?.messages ?? []);
+    popover.openMenu({
+      anchor: turnPill,
+      title: 'Giliran',
+      className: 'popover-scope',
+      items: turns.map(turn => ({
+        label: turnText(turn),
+        role: 'menuitemradio',
+        checked: turn.id === turnId,
+        onSelect: () => {
+          if (turn.id === turnId) return;
+          turnId = turn.id;
+          selectedPath = '';
+          renderScopeControls();
+          void refresh();
+        },
+      })),
+    });
+  });
 
   /**
    * Files for the current scope. The chat scopes filter the folder's status by the paths the chat touched.
@@ -343,18 +355,6 @@ export function createChangesTab(container, opts) {
   refreshBtn.addEventListener('click', () => void refresh());
   discardAllBtn.addEventListener('click', () => openDiscardConfirm(files, true));
   commitInput.addEventListener('input', updateCommitButton);
-
-  scopeSelect.addEventListener('change', () => {
-    scope = /** @type {import('./panel-changes-scope.js').ChangeScope} */ (scopeSelect.value);
-    selectedPath = '';
-    renderScopeControls();
-    void refresh();
-  });
-  turnSelect.addEventListener('change', () => {
-    turnId = turnSelect.value;
-    selectedPath = '';
-    void refresh();
-  });
 
   commitForm.addEventListener('submit', async (event) => {
     event.preventDefault();

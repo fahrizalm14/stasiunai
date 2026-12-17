@@ -4,6 +4,7 @@ import { isAgentQuotaExhausted } from '../core/quota.js';
 import { PERMISSIONS } from './agents.js';
 import { openComposerAddMenu } from './composer-add-menu.js';
 import { createComposerAttachments } from './composer-attachments.js';
+import { handleComposerShortcut } from './composer-shortcuts.js';
 import { createAgentIcon, createIcon } from './icons.js';
 import { getEffortLabel, openModelMenu } from './model-menu.js';
 import { createPopover } from './popover.js';
@@ -61,8 +62,13 @@ export function createComposer(container, handlers) {
 
   let resizeFrame = false;
   function autoResize() {
+    // Hold the card height while measuring so the chat pane above never shrinks for a frame;
+    // otherwise its scroll position is clamped and the conversation jumps on every keystroke.
+    const held = card.offsetHeight;
+    if (held) card.style.minHeight = `${held}px`;
     textarea.style.height = 'auto';
     if (textarea.value && textarea.clientWidth) textarea.style.height = `${textarea.scrollHeight}px`;
+    if (held) card.style.minHeight = '';
   }
 
   function scheduleAutoResize() {
@@ -234,7 +240,9 @@ export function createComposer(container, handlers) {
     syncAction();
   });
   textarea.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    if (handleComposerShortcut(textarea, event)) return;
+    // Plain Enter sends; ⌘/Ctrl+Enter and Shift+Enter add a line (handled above).
+    if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.isComposing) {
       event.preventDefault();
       submitCurrent();
     }
@@ -355,7 +363,11 @@ export function createComposer(container, handlers) {
   );
 
   contextBar.append(folderPill);
-  card.append(contextBar, queueSlot, dockSlot, draftControls);
+  // Two layers: the card is the outer tray holding the context row; the surface is the raised inner card.
+  const surface = document.createElement('div');
+  surface.className = 'composer-surface';
+  surface.append(queueSlot, dockSlot, draftControls);
+  card.append(contextBar, surface);
   const startHeader = document.createElement('header');
   startHeader.className = 'composer-start-header';
   startHeader.hidden = true;

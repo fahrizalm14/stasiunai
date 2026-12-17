@@ -137,10 +137,10 @@ body:has(dialog:modal) .skeleton-line {
   align-items: center;
   gap: 5px;
   max-width: 220px;
-  height: 26px;
-  padding: 0 6px 0 8px;
-  border-radius: var(--radius-control);
-  background: var(--surface-subtle);
+  height: 28px;
+  padding: 0 4px 0 12px;
+  border-radius: var(--radius-pill);
+  background: var(--composer-frame-bg);
   border: 1px solid var(--border-subtle);
   font-size: var(--text-sm);
   color: var(--text-secondary);

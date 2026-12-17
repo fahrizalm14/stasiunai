@@ -1,7 +1,7 @@
 /* Composer surface, working context and draft controls. */
 
 .composer-start-header {
-  margin-bottom: 20px;
+  margin-bottom: 28px;
   text-align: center;
 }
 
@@ -10,8 +10,10 @@
   font-size: clamp(var(--text-2xl), 3vw, var(--text-display));
   line-height: var(--leading-tight);
   font-weight: var(--weight-strong);
-  letter-spacing: -0.025em;
+  letter-spacing: -0.03em;
   text-wrap: balance;
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
 }
 
 .composer-inner {
@@ -23,68 +25,131 @@
   container-type: inline-size;
 }
 
+/* ---------- Two-layer card ----------
+   Outer tray (.composer-card) carries the working context; the raised inner surface (.composer-surface)
+   holds the draft. Each layer has its own hairline border and a faint top highlight, which gives the
+   thin 3D edge. The tray inset equals the radius difference so both curves stay concentric. */
 .composer-card {
-  --composer-inset: 8px;
+  --composer-tray-inset: 6px;
+  --composer-tray-radius: 24px;
+  --composer-surface-radius: calc(var(--composer-tray-radius) - var(--composer-tray-inset));
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: var(--composer-inset);
-  background: var(--bg-surface);
-  border: 1px solid color-mix(in srgb, var(--text-primary) 20%, var(--bg-surface));
-  border-radius: var(--radius-md);
-  box-shadow: var(--composer-card-shadow);
-  transition: border-color var(--dur-fast) ease;
+  padding: 0 var(--composer-tray-inset) var(--composer-tray-inset);
+  background: var(--composer-frame-bg);
+  border: 1px solid var(--composer-frame-border);
+  border-radius: var(--composer-tray-radius);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.035),
+    0 1px 2px rgba(0, 0, 0, 0.08),
+    0 12px 32px -12px rgba(0, 0, 0, 0.28);
 }
 
-.composer-card:focus-within {
-  border-color: var(--text-muted);
+.composer-surface {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 12px 8px;
+  background: var(--composer-card-bg);
+  border: 1px solid var(--composer-card-border);
+  border-radius: var(--composer-surface-radius);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), var(--composer-card-shadow);
+  transition: border-color var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard);
 }
 
-.composer-frame.is-drag-over .composer-card {
+.composer-card:focus-within .composer-surface {
+  border-color: var(--composer-card-border-focus);
+}
+
+.composer-frame.is-drag-over .composer-surface {
+  border-style: dashed;
   border-color: var(--accent);
-  background: var(--accent-soft);
+  background: color-mix(in srgb, var(--accent-soft) 50%, var(--composer-card-bg));
 }
 
+/* Working context row in the tray: plain text pills, no fill or divider. */
 .composer-context {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 2px 4px;
-  margin: calc(-1 * var(--composer-inset));
-  margin-bottom: 2px;
-  padding: 3px var(--composer-inset);
-  border-bottom: 1px solid var(--border-subtle);
-  border-radius: calc(var(--radius-md) - 1px) calc(var(--radius-md) - 1px) 0 0;
-  background: var(--surface-subtle);
+  gap: 4px 12px;
+  padding: 6px 4px;
+  background: transparent;
 }
 
+/* ---------- Textarea ---------- */
 .composer-textarea {
   width: 100%;
   display: block;
   min-height: 44px;
-  max-height: min(200px, 32vh);
+  max-height: min(240px, 36vh);
   resize: none;
   border: 0;
   background: transparent;
   font-size: var(--text-lg);
-  line-height: 22px;
-  padding: 8px;
+  line-height: 24px;
+  padding: 0 4px;
   color: var(--text-primary);
+  caret-color: var(--accent);
 }
 
 .composer-textarea:focus {
   outline: none;
 }
 
-.composer-textarea::placeholder {
-  color: var(--text-muted);
+/* Inside an ongoing chat the draft starts at one line so the conversation keeps the space. */
+.composer-shell:not(.is-chat-start) .composer-textarea {
+  min-height: 24px;
 }
 
+.composer-shell:not(.is-chat-start) {
+  padding-bottom: 10px;
+}
+
+.composer-shell:not(.is-chat-start) .composer-card {
+  --composer-tray-inset: 4px;
+  --composer-tray-radius: 20px;
+}
+
+.composer-shell:not(.is-chat-start) .composer-context {
+  padding: 2px 4px;
+}
+
+.composer-shell:not(.is-chat-start) .composer-context .composer-pill {
+  height: 24px;
+  font-size: var(--text-sm);
+}
+
+.composer-shell:not(.is-chat-start) .composer-surface {
+  gap: 4px;
+  padding: 8px 8px 4px 10px;
+}
+
+.composer-shell:not(.is-chat-start) :is(.composer-pill, .composer-icon-btn) {
+  height: 30px;
+}
+
+.composer-shell:not(.is-chat-start) .composer-icon-btn {
+  flex-basis: 30px;
+  width: 30px;
+}
+
+.composer-shell:not(.is-chat-start) .btn-send {
+  flex-basis: 32px;
+  width: 32px;
+  height: 32px;
+}
+
+.composer-textarea::placeholder {
+  color: color-mix(in srgb, var(--text-muted) 80%, transparent);
+}
+
+/* ---------- Bottom bar ---------- */
 .composer-card-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: 8px;
 }
 
 .composer-card-bar-left,
@@ -100,6 +165,7 @@
 
 .composer-card-bar-right {
   flex-shrink: 0;
+  gap: 8px;
 }
 
 .composer-icon-btn {
@@ -111,14 +177,18 @@
   height: var(--control-md);
   padding: 0;
   border: 0;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
-  transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
+  transition:
+    background var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard),
+    transform var(--dur-fast) var(--ease-standard);
 }
 
-.composer-icon-btn:hover:not(:disabled) {
+.composer-icon-btn:hover:not(:disabled),
+.composer-icon-btn[aria-expanded="true"] {
   background: var(--surface-hover);
   color: var(--text-primary);
 }
@@ -128,41 +198,57 @@
   cursor: default;
 }
 
+/* ---------- Send / queue / stop ---------- */
 .btn-send {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: var(--control-md);
-  height: var(--control-md);
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
   padding: 0;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: var(--accent);
-  color: var(--on-accent);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: var(--send-bg);
+  color: var(--send-fg);
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.25);
   cursor: pointer;
-  transition: background var(--dur-fast) ease, opacity var(--dur-fast) ease;
-}
-
-.btn-send:disabled {
-  background: var(--surface-active);
-  color: var(--text-muted);
-  cursor: default;
+  transition:
+    background var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-fast) var(--ease-standard),
+    opacity var(--dur-fast) var(--ease-standard),
+    transform var(--dur-fast) var(--ease-standard);
 }
 
 .btn-send:hover:not(:disabled) {
-  background: var(--accent-hover);
+  background: var(--send-hover);
+}
+
+.composer-card .btn-send:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.btn-send:disabled {
+  border-color: var(--border-subtle);
+  background: var(--surface-active);
+  color: var(--text-muted);
+  box-shadow: none;
+  cursor: default;
 }
 
 .btn-send.is-stop {
-  border: 1px solid color-mix(in srgb, var(--danger) 24%, transparent);
+  border: 1px solid color-mix(in srgb, var(--danger) 26%, transparent);
   background: var(--danger-soft);
   color: var(--danger);
+  box-shadow: none;
 }
 
 .btn-send.is-stop:hover:not(:disabled) {
   background: color-mix(in srgb, var(--danger) 20%, var(--bg-surface));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 10%, transparent);
 }
 
+/* ---------- Pills (model, permission, folder) ---------- */
 .composer-pill {
   display: inline-flex;
   align-items: center;
@@ -170,19 +256,24 @@
   height: var(--control-md);
   padding: 0 8px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--text-secondary);
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
   font-weight: var(--weight-regular);
   cursor: pointer;
   min-width: 0;
   max-width: min(260px, 100%);
-  transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
+  transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
 }
 
 .composer-pill:hover:not(:disabled) {
   background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.composer-pill[aria-expanded="true"] {
+  background: var(--surface-active);
   color: var(--text-primary);
 }
 
@@ -193,6 +284,10 @@
 
 .composer-pill.is-error {
   color: var(--danger);
+}
+
+.composer-pill.is-error:hover:not(:disabled) {
+  background: var(--danger-soft);
 }
 
 .pill-icon-slot {
@@ -230,14 +325,19 @@
   max-width: 340px;
 }
 
+.pill-model .pill-label {
+  color: var(--text-primary);
+}
+
 .composer-context .composer-pill {
   height: var(--control-sm);
+  padding: 0 6px;
 }
 
 .pill-quota-badge {
   font-size: var(--text-2xs);
   font-weight: var(--weight-medium);
-  padding: 1px 6px;
+  padding: 1px 7px;
   border-radius: var(--radius-pill);
   background: var(--danger-soft);
   color: var(--danger);
@@ -252,6 +352,20 @@
 .pill-chevron {
   color: var(--text-muted);
   margin-left: -1px;
+  transition: transform var(--dur-fast) var(--ease-standard);
+}
+
+[aria-expanded="true"] > .pill-chevron {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-surface,
+  .btn-send,
+  .composer-icon-btn,
+  .pill-chevron {
+    transition: none;
+  }
 }
 
 /* The chat column can be narrow even with a wide window and both panels open. */

@@ -1,0 +1,48 @@
+/* Light Markdown (lists, paragraphs, code, bold) in user chat bubbles, rendered by src/ui/user-text.js. */
+
+.msg-user-md > :is(p, ul, ol, pre) {
+  margin: 0;
+}
+
+.msg-user-md > :is(p, ul, ol, pre) + :is(p, ul, ol, pre) {
+  margin-top: 0.5em;
+}
+
+.msg-user-md :is(ul, ol) {
+  padding-left: 1.35em;
+  white-space: normal;
+}
+
+.msg-user-md li {
+  margin: 0.15em 0;
+  white-space: pre-wrap;
+}
+
+.msg-user-md li::marker {
+  color: var(--text-muted);
+}
+
+.msg-user-md code {
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--code-inline-bg);
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+}
+
+.msg-user-md pre {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--code-block-bg);
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.msg-user-md pre code {
+  padding: 0;
+  background: transparent;
+}
+
+.msg-user-md strong {
+  font-weight: var(--weight-strong);
+}
