@@ -142,7 +142,7 @@ function createProgressRing() {
  * @param {HTMLElement} container
  * @param {{
  *   popover: { openCustom: (opts: any) => boolean, close?: () => void },
- *   onCompact: (conv: import('./state.js').Conversation) => Promise<void>,
+ *   onCompact: (conv: import('./state.js').Conversation, options?: any) => Promise<void>,
  * }} handlers
  */
 export function createContextMeter(container, { popover, onCompact }) {
@@ -224,21 +224,49 @@ export function createContextMeter(container, { popover, onCompact }) {
     action.className = 'context-compact-btn';
     action.textContent = compacting ? 'Memadatkan…' : 'Padatkan konteks';
     action.disabled = compacting || conv.running || !conv.persisted;
+    const progress = document.createElement('p');
+    progress.className = 'context-compact-progress context-popover-hint';
+    progress.setAttribute('role', 'status');
+    progress.hidden = true;
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = 'Batalkan pemadatan';
+    cancel.hidden = true;
+    let controller;
+    cancel.addEventListener('click', () => {
+      controller?.abort();
+      cancel.disabled = true;
+      progress.textContent = 'Menghentikan pemadatan…';
+    });
     action.addEventListener('click', async () => {
       if (compacting || conv.running || !conv.persisted) return;
       compacting = true;
       action.disabled = true;
       action.textContent = 'Memadatkan…';
+      controller = new AbortController();
+      progress.hidden = false;
+      progress.textContent = 'Menyiapkan riwayat… Tiap bagian dapat memerlukan hingga 90 detik.';
+      cancel.hidden = false;
+      cancel.disabled = false;
       try {
-        await onCompact(conv);
+        await onCompact(conv, {
+          signal: controller.signal,
+          onProgress({ current, total }) {
+            if (!controller.signal.aborted) progress.textContent = `Merangkum bagian ${current} dari ${total}… Tiap bagian dapat memerlukan hingga 90 detik.`;
+          },
+        });
         popover.close?.();
       } finally {
         compacting = false;
+        action.disabled = conv.running || !conv.persisted;
+        action.textContent = 'Padatkan konteks';
+        cancel.hidden = true;
+        progress.hidden = true;
         render(currentConv);
       }
     });
 
-    panel.append(header, bar, summary, details, hint, action);
+    panel.append(header, bar, summary, details, hint, action, progress, cancel);
     return panel;
   }
 

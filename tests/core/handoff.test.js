@@ -584,3 +584,25 @@ test('a retried prompt is sent once: the switch summary leaves out the stored co
   expect(result.handoff.summary).not.toContain('Coba lagi ini');
   expect(result.prompt.split('Coba lagi ini').length - 1).toBe(1);
 }));
+
+test('compact cancellation stops remaining chunks and reports progress', async () => {
+  const controller = new AbortController();
+  const progress = [];
+  let calls = 0;
+  const service = createHandoffService({
+    store: { async listMessages() { return [{ id: 'm1', role: 'user', text: 'Long history. '.repeat(2000) }]; } },
+    async runTask(prompt, signal) {
+      calls += 1;
+      expect(signal).toBe(controller.signal);
+      controller.abort();
+      return 'Summary';
+    },
+  });
+  await expect(service.compact({
+    conversationId: 'chat', signal: controller.signal,
+    onProgress: value => progress.push(value),
+  })).rejects.toThrow();
+  expect(calls).toBe(1);
+  expect(progress[0].current).toBe(1);
+  expect(progress[0].total).toBeGreaterThan(1);
+});
