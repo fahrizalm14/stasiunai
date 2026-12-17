@@ -136,6 +136,7 @@ function createStepRow(onOpen, handlers = {}) {
     update(next) {
       if (next === step) return;
       step = next;
+      if (step.id !== undefined) el.dataset.stepId = String(step.id);
       const state = Object.hasOwn(stateLabels, step.state) ? step.state : 'done';
       el.dataset.state = state;
       background.hidden = !step.background;

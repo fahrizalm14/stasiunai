@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { realpath, stat } from 'node:fs/promises';
 import { resolve, relative, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createSessionHost } from './bridge-sessions.js';
 import { collectProcess, createNodePlatform } from '../src/platform/node.js';
 
 const projectRoot = fileURLToPath(new URL('../', import.meta.url));
@@ -28,7 +29,7 @@ function trackProcess(socket, platform, cmd, args, opts) {
   return handle;
 }
 
-function methods(socket, platform) {
+function methods(socket, platform, sessions) {
   const { handles, active } = socket.data;
 
   function watchProcess(id, ...args) {
@@ -67,7 +68,24 @@ function methods(socket, platform) {
     if (method !== 'kill' && method !== 'end') throw rpcError('ESRCH', 'Proses sudah berhenti.');
   }
 
+  // Persistent sessions outlive this socket: closing only detaches the listener, it never kills.
+  const attached = new Map();
+  function attachSession(callId, turnId, fromSeq) {
+    attached.get(callId)?.detach();
+    const info = sessions.attach(turnId, fromSeq, (event, args) => send(socket, { handle: callId, event, args }));
+    attached.set(callId, info);
+    socket.data.detachSessions.add(info.detach);
+    return { firstSeq: info.firstSeq, lastSeq: info.lastSeq, truncated: info.truncated };
+  }
+
   const calls = {
+    'session.start': (_, ...args) => sessions.start(...args),
+    'session.attach': attachSession,
+    'session.status': (_, id) => sessions.status(id),
+    'session.list': () => sessions.list(),
+    'session.write': (_, id, data) => sessions.write(id, data),
+    'session.end': (_, id) => sessions.end(id),
+    'session.kill': (_, id, signal) => sessions.kill(id, signal),
     accessState: (_, ...args) => platform.accessState(...args),
     requestAccess: (_, ...args) => platform.requestAccess(...args),
     'proc.spawn': watchProcess,
@@ -163,6 +181,7 @@ export async function startBridge({
   serve = options => Bun.serve(options),
 } = {}) {
   const folder = await realpath(root);
+  const sessions = createSessionHost({ platform });
   if (!token) throw rpcError('EINVAL', 'Token bridge wajib diisi.');
   // Cookies are shared by ports on the same host. Keep RPC credentials out of them.
   const httpSession = randomBytes(32).toString('hex');
@@ -181,7 +200,7 @@ export async function startBridge({
       if (url.pathname === '/ws') {
         const origin = request.headers.get('origin');
         if (!validToken || (origin && origin !== `http://${expectedHost}`)) return forbidden();
-        const data = { handles: new Map(), active: new Set(), seen: new Set(), calls: null };
+        const data = { handles: new Map(), active: new Set(), detachSessions: new Set(), seen: new Set(), calls: null };
         if (server.upgrade(request, { data })) return;
         return new Response(null, { status: 426 });
       }
@@ -196,18 +215,20 @@ export async function startBridge({
       return staticFile(request, folder, url.pathname, sessionCookie);
     },
     websocket: {
-      open(socket) { socket.data.calls = methods(socket, platform); },
+      open(socket) { socket.data.calls = methods(socket, platform, sessions); },
       message: onMessage,
       close(socket) {
         for (const dispose of socket.data.active) void Promise.resolve().then(dispose).catch(() => {});
         socket.data.active.clear();
+        for (const detach of socket.data.detachSessions) detach();
+        socket.data.detachSessions.clear();
         socket.data.handles.clear();
       },
     },
   });
   const url = new URL(server.url);
   url.searchParams.set('token', token);
-  return { server, token, url: url.href };
+  return { server, token, url: url.href, sessions };
 }
 
 if (import.meta.main) {

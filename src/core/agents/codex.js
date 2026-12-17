@@ -1,6 +1,6 @@
 import { normalizeTodos, planStep } from '../plans.js';
 import {
-  absoluteCommand, deniedEvent, failureEvents, limitEvent, parseRecord, permissionPreset, runAgent, sessionEvent,
+  absoluteCommand, deniedEvent, failureEvents, limitEvent, parseRecord, permissionPreset, runAgent, attachAgent, sessionEvent,
   snapshotDelta, step, stepState, terminalStatus, unknownStep, usageEvent,
 } from './common.js';
 import { codexStepInfo } from '../step-info.js';
@@ -212,6 +212,11 @@ export function run(platform, opts) {
     const launcher = options.codexPath ?? `${home}/.bun/install/global/node_modules/@openai/codex/bin/codex.js`;
     return [cmd, [absoluteCommand(launcher), ...buildArgs(options)]];
   }, parseLine, opts.prompt === '-' ? '-' : undefined);
+}
+
+/** Re-attach to a persistent turn started with `opts.sessionKey`. */
+export function attach(platform, opts) {
+  return attachAgent(platform, opts, 'codex', parseLine);
 }
 
 export function listModels(platform, options) {

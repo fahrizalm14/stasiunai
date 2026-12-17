@@ -1,6 +1,6 @@
 import { normalizeTodos, planStep } from '../plans.js';
 import {
-  absoluteCommand, deniedEvent, failureEvents, limitEvent, parseRecord, permissionPreset, runAgent, sessionEvent,
+  absoluteCommand, deniedEvent, failureEvents, limitEvent, parseRecord, permissionPreset, runAgent, attachAgent, sessionEvent,
   snapshotDelta, step, stepState, terminalStatus, unknownStep, usageEvent,
 } from './common.js';
 import { agyStepInfo } from '../step-info.js';
@@ -255,6 +255,11 @@ export function run(platform, opts) {
   return runAgent(platform, opts, 'agy', async (host, options) => [
     await command(host, options), buildArgs(options),
   ], parseLine, opts.minimal ? undefined : { initial: userLine(opts.prompt), encode: userLine });
+}
+
+/** Re-attach to a persistent turn started with `opts.sessionKey`. */
+export function attach(platform, opts) {
+  return attachAgent(platform, opts, 'agy', parseLine);
 }
 
 export function listModels(platform, options) {

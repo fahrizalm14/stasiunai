@@ -35,6 +35,9 @@ import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.j
  * @property {'read-only'|'workspace-write'|'full'|'read'|'edit'} [permission] "full" is retired and runs as "edit".
  * @property {string} [sessionId]
  * @property {boolean} [minimal] Disable tools and session persistence for lightweight internal tasks.
+ * @property {string} [sessionKey] Persistent turn ID. On a host with `platform.sessions` the process is owned by the
+ *   host under this ID, so it survives a closed UI and can be re-attached with `attachAgent`. Disables the warm pool.
+ * @property {number} [fromSeq] First output sequence to replay when attaching.
  * @property {boolean} [keepAlive] Keep stream-json CLI process warm across turns of the same session.
  * @property {number} [warmIdleMs] Override idle timeout for warm processes (tests).
  * @property {(event: Extract<AgentEvent, {type: 'step'}>) => void} [onBackgroundStep] Update the original turn after it ends.
@@ -259,6 +262,32 @@ const STOP_CONFIRM_MS = 1_000;
 const MAX_ACTIVE_AGENTS = 8;
 const activeAgents = new WeakMap();
 
+/**
+ * Re-attach to a turn owned by the host: replay its buffered output from `opts.fromSeq`, then follow it live.
+ * Never spawns. A turn the host no longer knows ends as an error so the user decides whether to retry.
+ * @param {Platform} platform @param {AgentOptions} opts @param {string} agent
+ * @param {(line: string, state: object) => any[]} parseLine
+ * @returns {AsyncIterable<AgentEvent>}
+ */
+export async function* attachAgent(platform, opts, agent, parseLine) {
+  if (!opts.sessionKey || !platform.sessions) {
+    yield { type: 'error', code: 'ENOSYS', message: 'Host ini tidak menyimpan giliran setelah jendela ditutup.' };
+    yield { type: 'done', status: 'error' };
+    return;
+  }
+  const handle = platform.sessions.attach(opts.sessionKey, opts.fromSeq ?? 0);
+  const meta = await handle.attached;
+  if (!meta) {
+    yield { type: 'error', code: 'ESRCH', message: 'Giliran ini sudah tidak ada di host. Jalankan ulang bila perlu.' };
+    yield { type: 'done', status: 'error' };
+    return;
+  }
+  const state = {};
+  if (opts.permission && permissionPreset(opts.permission) === 'read') state.readOnly = true;
+  if (meta.truncated) yield { type: 'info', message: 'Sebagian keluaran awal sudah terpotong dari buffer host.' };
+  yield* processEvents(handle, agent, parseLine, opts, () => {}, state);
+}
+
 /** Attach before output consumption so stopping also works while the iterator is paused. */
 export function stopProcess(handle, signal, graceMs = STOP_GRACE_MS, onTimeout) {
   let timer;
@@ -299,7 +328,8 @@ export async function* runAgent(platform, opts, agent, buildCommand, parseLine, 
   let warmEntry = null;
   let release;
   const isStreamInput = stdin !== null && typeof stdin === 'object';
-  const useWarm = Boolean(opts.keepAlive && isStreamInput && !opts.minimal);
+  const persistent = Boolean(opts.sessionKey && platform.sessions);
+  const useWarm = Boolean(opts.keepAlive && isStreamInput && !opts.minimal && !persistent);
   try {
     if (opts.remote && agent !== 'agy') {
       throw Object.assign(new Error('Mode remote hanya tersedia untuk Antigravity.'), { code: 'ENOSYS' });
@@ -319,7 +349,9 @@ export async function* runAgent(platform, opts, agent, buildCommand, parseLine, 
     activeAgents.set(platform, count + 1);
     release = () => activeAgents.set(platform, activeAgents.get(platform) - 1);
     if (!warmEntry) {
-      handle = platform.proc.spawn(absoluteCommand(cmd), args, { cwd });
+      handle = persistent
+        ? platform.sessions.start(opts.sessionKey, absoluteCommand(cmd), args, { cwd })
+        : platform.proc.spawn(absoluteCommand(cmd), args, { cwd });
       if (useWarm) warmEntry = createWarmEntry(platform, handle, agent, poolKey, opts.sessionId ?? null);
     }
   } catch (error) {

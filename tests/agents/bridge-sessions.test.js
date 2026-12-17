@@ -1,0 +1,179 @@
+import { expect, test } from 'bun:test';
+import { startBridge } from '../../dev/bridge.js';
+import { createBridgePlatform } from '../../src/platform/bridge.js';
+import { memoryTransport } from './bridge-transport.js';
+
+const holdScript = `
+  console.log('one');
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', () => {});
+  process.stdin.on('end', () => { console.log('two'); });
+`;
+const waitFor = async (check, label) => {
+  for (let i = 0; i < 200; i += 1) {
+    if (check()) return;
+    await new Promise(done => setTimeout(done, 10));
+  }
+  throw new Error(`timeout: ${label}`);
+};
+
+async function withBridge(run) {
+  const transport = memoryTransport();
+  const sockets = [];
+  class Socket extends transport.WebSocket {
+    constructor(endpoint) {
+      super(endpoint);
+      sockets.push(this);
+    }
+  }
+  const { server, url, sessions } = await startBridge({ serve: options => transport.serve(options) });
+  const connect = () => createBridgePlatform({ url, WebSocket: Socket });
+  try {
+    await run({ connect, sessions, sockets });
+  } finally {
+    sessions.dispose();
+    await server.stop(true);
+  }
+}
+
+function collect(handle) {
+  const state = { stdout: '', seqs: [], exit: null, error: null };
+  handle.onOutput('stdout', (chunk, seq) => { state.stdout += chunk; state.seqs.push(seq); });
+  handle.onExit((code, signal) => { state.exit = { code, signal }; });
+  handle.onError(error => { state.error = error; });
+  return state;
+}
+
+test('a persistent session survives a closed UI socket and attaches again without duplicates', async () => {
+  await withBridge(async ({ connect, sessions, sockets }) => {
+    const first = connect();
+    const run = first.sessions.start('turn-1', process.execPath, ['-e', holdScript]);
+    const before = collect(run);
+    await waitFor(() => before.stdout === 'one\n', 'first output');
+    const resumeFrom = run.lastSeq() + 1;
+
+    // Closing the UI socket reports a connection error to the old handle but does not kill the process.
+    sockets[0].close();
+    await waitFor(() => before.error?.code === 'ECONNRESET', 'connection error');
+    expect(before.exit).toBeNull();
+    expect(sessions.status('turn-1').state).toBe('running');
+
+    const second = connect();
+    expect(await second.sessions.status('turn-1')).toMatchObject({ state: 'running' });
+    const replay = second.sessions.attach('turn-1', 0);
+    const all = collect(replay);
+    expect(await replay.attached).toMatchObject({ truncated: false });
+    expect(all.stdout).toBe('one\n');
+
+    const resumed = second.sessions.attach('turn-1', resumeFrom);
+    const tail = collect(resumed);
+    await resumed.attached;
+    expect(tail.stdout).toBe('');
+    await resumed.end();
+    await waitFor(() => all.exit && tail.exit, 'exit');
+    expect(all.stdout).toBe('one\ntwo\n');
+    expect(tail.stdout).toBe('two\n');
+    expect(all.exit).toEqual({ code: 0, signal: null });
+    // Exactly one process was ever spawned for this turn.
+    expect(sessions.list().map(item => item.id)).toEqual(['turn-1']);
+    expect(await second.sessions.status('turn-1')).toMatchObject({ state: 'exited', exit: [0, null] });
+  });
+});
+
+test('a turn ID cannot be spawned twice and stopping one session leaves the other running', async () => {
+  await withBridge(async ({ connect, sessions }) => {
+    const platform = connect();
+    const a = platform.sessions.start('a', process.execPath, ['-e', holdScript]);
+    const b = platform.sessions.start('b', process.execPath, ['-e', holdScript]);
+    const aState = collect(a);
+    const bState = collect(b);
+    await waitFor(() => aState.stdout === 'one\n' && bState.stdout === 'one\n', 'both started');
+
+    const duplicate = platform.sessions.start('a', process.execPath, ['-e', holdScript]);
+    const duplicateState = collect(duplicate);
+    await waitFor(() => duplicateState.error?.code === 'EEXIST', 'duplicate rejected');
+    expect(sessions.list().length).toBe(2);
+
+    await platform.sessions.kill('a', 'SIGKILL');
+    await waitFor(() => aState.exit, 'a stopped');
+    expect(aState.exit.signal).toBe('SIGKILL');
+    expect(sessions.status('b').state).toBe('running');
+    expect(bState.exit).toBeNull();
+  });
+});
+
+test('a missing session reports missing and the attach fails instead of respawning', async () => {
+  await withBridge(async ({ connect, sessions }) => {
+    const platform = connect();
+    expect(await platform.sessions.status('ghost')).toEqual({ state: 'missing' });
+    const handle = platform.sessions.attach('ghost');
+    const state = collect(handle);
+    expect(await handle.attached).toBeNull();
+    expect(state.error.code).toBe('ESRCH');
+    expect(sessions.list()).toEqual([]);
+  });
+});
+
+test('output beyond the buffer limit is dropped oldest-first and flagged as truncated', async () => {
+  const { createSessionHost } = await import('../../dev/bridge-sessions.js');
+  const listeners = {};
+  const fake = {
+    proc: { spawn: () => ({
+      pid: Promise.resolve(1),
+      onOutput: (channel, listener) => { listeners[channel] = listener; },
+      onExit: () => {}, onError: () => {}, kill: async () => {}, write: async () => {}, end: async () => {},
+    }) },
+  };
+  const host = createSessionHost({ platform: fake, limits: { bufferBytes: 6 } });
+  host.start('t', '/bin/x', []);
+  for (const text of ['aaa', 'bbb', 'ccc']) listeners.stdout(text);
+  const seen = [];
+  const info = host.attach('t', 0, (event, args) => seen.push([event, args[0]]));
+  expect(info.truncated).toBe(true);
+  expect(info.firstSeq).toBe(1);
+  expect(seen).toEqual([['stdout', 'bbb'], ['stdout', 'ccc']]);
+  listeners.stdout('ddd');
+  expect(seen.at(-1)).toEqual(['stdout', 'ddd']);
+});
+
+test('an agent turn started with a session key can be re-attached after the UI socket closes', async () => {
+  const { runAgent, attachAgent } = await import('../../src/core/agents/common.js');
+  const script = `
+    const lines = ['{"type":"thread.started","thread_id":"t-1"}', 'one', 'two'];
+    console.log(lines[0]);
+    console.log(JSON.stringify({ type: 'item.completed', item: { id: 'a', type: 'agent_message', text: 'jawaban' } }));
+    process.stdin.resume();
+    process.stdin.on('data', () => console.log(JSON.stringify({ type: 'turn.completed', usage: {} })));
+    process.stdin.on('end', () => { console.log(JSON.stringify({ type: 'turn.completed', usage: {} })); process.exit(0); });
+  `;
+  const { parseLine } = await import('../../src/core/agents/codex.js');
+  await withBridge(async ({ connect, sessions, sockets }) => {
+    const first = connect();
+    const events = [];
+    const stream = runAgent(first, { prompt: 'x', cwd: '/tmp', sessionKey: 'turn-9' }, 'codex',
+      async () => [process.execPath, ['-e', script]], parseLine, undefined);
+    const reader = (async () => { for await (const event of stream) events.push(event); })();
+    await waitFor(() => sessions.list().length === 1 && sessions.status('turn-9').lastSeq >= 1, 'agent output');
+    sockets[0].close();
+    await reader.catch(() => {});
+    expect(sessions.list().length).toBe(1);
+
+    const second = connect();
+    const replay = [];
+    const attached = (async () => {
+      for await (const event of attachAgent(second, { sessionKey: 'turn-9' }, 'codex', parseLine)) replay.push(event);
+    })();
+    await waitFor(() => replay.some(event => event.type === 'text'), 'replayed answer');
+    await second.sessions.kill('turn-9', 'SIGKILL');
+    await attached;
+    expect(replay.find(event => event.type === 'session')?.sessionId).toBe('t-1');
+    expect(replay.filter(event => event.type === 'text').map(event => event.delta).join('')).toBe('jawaban');
+    expect(sessions.list().length).toBe(1);
+
+    const ghost = [];
+    for await (const event of attachAgent(second, { sessionKey: 'nope' }, 'codex', parseLine)) ghost.push(event);
+    expect(ghost).toEqual([
+      { type: 'error', code: 'ESRCH', message: expect.any(String) }, { type: 'done', status: 'error' },
+    ]);
+  });
+});
