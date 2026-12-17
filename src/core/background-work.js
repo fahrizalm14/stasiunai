@@ -41,6 +41,7 @@ export function createBackgroundWork() {
   const owners = new Map();
   /** Owners whose process/turn ended; late callbacks must not re-register them. @type {Set<any>} */
   const closed = new Set();
+  const MAX_CLOSED = 500;
 
   function all() {
     return [...owners.values()].flatMap(entries => [...entries.values()]);
@@ -97,6 +98,8 @@ export function createBackgroundWork() {
     /** Drop all background records owned by a turn/process that ended, and ignore its late callbacks. @param {any} owner */
     clearOwner(owner) {
       closed.add(owner);
+      // Owners are unique ids (never reused), so evicting the oldest closed ones is safe.
+      if (closed.size > MAX_CLOSED) closed.delete(closed.values().next().value);
       return owners.delete(owner);
     },
 

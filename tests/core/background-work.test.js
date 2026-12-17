@@ -29,3 +29,12 @@ test('an owner keeps its folder until its own terminal callback and closed owner
   expect(work.settle('next', { key: 'task', state: 'done' })).toBe(true);
   expect(work.size).toBe(0);
 });
+
+test('closed owners are bounded without reviving recent closed owners', () => {
+  const work = createBackgroundWork();
+  const event = { background: true, key: 'a', kind: 'tool', title: 'x' };
+  for (let i = 0; i < 600; i++) work.clearOwner(`old-${i}`);
+  work.clearOwner('recent');
+  expect(work.start({ owner: 'recent', conversationId: 'c', cwd: '/tmp', event })).toBeNull();
+  expect(work.size).toBe(0);
+});

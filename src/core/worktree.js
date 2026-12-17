@@ -114,9 +114,8 @@ export async function removeWorktree(platform, worktree, options = {}) {
   if (!isInsidePath(`${home}/${WORKTREE_DIR}`, worktree.path) || worktree.path === `${home}/${WORKTREE_DIR}`) {
     throw new Error('Hanya worktree StasiunAI yang dapat dihapus dari aplikasi.');
   }
-  const exists = await worktreeExists(platform, worktree);
   if (options.beforeRemove && await options.beforeRemove()) return false;
-  if (exists) {
+  if (await worktreeExists(platform, worktree)) {
     const result = await runGit(platform, worktree.repo, ['worktree', 'remove', '--', worktree.path]);
     if (result.code !== 0) throw gitError(result, 'worktree remove');
   }
