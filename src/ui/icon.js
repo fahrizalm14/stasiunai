@@ -1,169 +1,146 @@
-// Canvas-rendered 256px app icon (train station theme) and safe inline SVG brand mark.
+// StasiunAI app icon (canvas PNG for the dock) and inline SVG brand mark.
+// Design: two rails in perspective, painted in a four-color gradient, with two
+// cross-ties, on a light or dark tile that follows the theme.
+
+/** Gradient stops shared by the dock icon and the SVG brand mark. */
+const RAIL_STOPS = [
+  [0, '#4285F4'],
+  [0.38, '#34A853'],
+  [0.68, '#FBBC04'],
+  [1, '#EA4335'],
+];
+
+/** Dock icon colors per mode; the SVG mark reads the matching tokens from tokens.css. */
+const MODES = {
+  light: { tile: '#FFFFFF', edge: '#E3E5EA', tie: '#1F2330' },
+  dark: { tile: '#17191F', edge: '#2A2E38', tie: '#E8EAF0' },
+};
+
+/** Geometry in a 100x100 box, shared by the canvas and the SVG. */
+const RAILS = [[40, 22, 28, 80], [60, 22, 72, 80]];
+const TIES = [[35, 40, 65, 40], [31, 60, 69, 60]];
+const RAIL_WIDTH = 10;
+const TIE_WIDTH = 7;
 
 /**
- * Draw the StasiunAI train-station icon onto a 256x256 canvas and return a PNG data URL.
+ * Mode the page is drawn in: the explicit theme, else the system preference.
+ * @returns {'light'|'dark'}
+ */
+export function currentIconMode() {
+  if (typeof document === 'undefined') return 'light';
+  const theme = document.documentElement.getAttribute('data-theme');
+  if (theme === 'light' || theme === 'dark') return theme;
+  return globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+/**
+ * Call onChange with the new mode whenever the theme or system appearance changes.
+ * @param {(mode: 'light'|'dark') => void} onChange
+ * @returns {() => void} stop watching
+ */
+export function watchIconMode(onChange) {
+  if (typeof document === 'undefined') return () => {};
+  let last = currentIconMode();
+  const check = () => {
+    const next = currentIconMode();
+    if (next !== last) { last = next; onChange(next); }
+  };
+  const observer = typeof MutationObserver === 'function' ? new MutationObserver(check) : null;
+  observer?.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  const media = globalThis.matchMedia?.('(prefers-color-scheme: dark)');
+  media?.addEventListener?.('change', check);
+  return () => {
+    observer?.disconnect();
+    media?.removeEventListener?.('change', check);
+  };
+}
+
+/**
+ * Draw the StasiunAI icon onto a square canvas and return a PNG data URL.
  * @param {number} [size=256]
+ * @param {'light'|'dark'} [mode]
  * @returns {string}
  */
-export function renderAppIconDataUrl(size = 256) {
+export function renderAppIconDataUrl(size = 256, mode = currentIconMode()) {
   if (typeof document === 'undefined') return '';
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
+  const colors = MODES[mode] || MODES.light;
 
-  const s = size / 256;
   ctx.save();
-  ctx.scale(s, s);
+  ctx.scale(size / 100, size / 100);
 
-  // Rounded macOS-style squircle background
-  const r = 56;
+  // Rounded macOS-style tile with a hairline edge.
   ctx.beginPath();
-  ctx.moveTo(r, 8);
-  ctx.lineTo(256 - r, 8);
-  ctx.quadraticCurveTo(248, 8, 248, r);
-  ctx.lineTo(248, 256 - r);
-  ctx.quadraticCurveTo(248, 248, 256 - r, 248);
-  ctx.lineTo(r, 248);
-  ctx.quadraticCurveTo(8, 248, 8, 256 - r);
-  ctx.lineTo(8, r);
-  ctx.quadraticCurveTo(8, 8, r, 8);
-  ctx.closePath();
-
-  const bg = ctx.createLinearGradient(0, 8, 256, 248);
-  bg.addColorStop(0, '#D4714E');
-  bg.addColorStop(1, '#9E462A');
-  ctx.fillStyle = bg;
+  ctx.roundRect(2, 2, 96, 96, 22);
+  ctx.fillStyle = colors.tile;
   ctx.fill();
-
-  // Subtle architectural station arch frame
-  ctx.strokeStyle = 'rgba(255, 247, 238, 0.28)';
-  ctx.lineWidth = 6;
-  ctx.beginPath();
-  ctx.moveTo(46, 206);
-  ctx.lineTo(46, 118);
-  ctx.arc(128, 118, 82, Math.PI, 0, false);
-  ctx.lineTo(210, 206);
+  ctx.strokeStyle = colors.edge;
+  ctx.lineWidth = 1;
   ctx.stroke();
 
-  // Station clock / signal beacon at apex of the arch
-  ctx.fillStyle = '#FFF8F0';
-  ctx.beginPath();
-  ctx.arc(128, 56, 12, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = '#B85635';
-  ctx.beginPath();
-  ctx.arc(128, 56, 5, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Stylized front of a modern train centered inside the station arch
-  ctx.fillStyle = '#FFF8F0';
-  ctx.beginPath();
-  ctx.roundRect(78, 84, 100, 92, [24, 24, 14, 14]);
-  ctx.fill();
-
-  // Train windshield
-  ctx.fillStyle = '#2B2420';
-  ctx.beginPath();
-  ctx.roundRect(92, 98, 72, 34, 10);
-  ctx.fill();
-
-  // Two crisp headlights
-  ctx.fillStyle = '#D4714E';
-  ctx.beginPath();
-  ctx.arc(103, 154, 8, 0, Math.PI * 2);
-  ctx.arc(153, 154, 8, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Perspective railway tracks below the train
-  ctx.strokeStyle = '#FFF8F0';
   ctx.lineCap = 'round';
-  ctx.lineWidth = 8;
 
-  // Left & right rails
+  const rails = ctx.createLinearGradient(28, 0, 72, 0);
+  for (const [at, color] of RAIL_STOPS) rails.addColorStop(at, color);
+  ctx.strokeStyle = rails;
+  ctx.lineWidth = RAIL_WIDTH;
   ctx.beginPath();
-  ctx.moveTo(100, 184);
-  ctx.lineTo(74, 222);
-  ctx.moveTo(156, 184);
-  ctx.lineTo(182, 222);
+  for (const [x1, y1, x2, y2] of RAILS) { ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); }
   ctx.stroke();
 
-  // Cross-ties
-  ctx.lineWidth = 6;
+  ctx.strokeStyle = colors.tie;
+  ctx.lineWidth = TIE_WIDTH;
   ctx.beginPath();
-  ctx.moveTo(92, 196);
-  ctx.lineTo(164, 196);
-  ctx.moveTo(83, 212);
-  ctx.lineTo(173, 212);
+  for (const [x1, y1, x2, y2] of TIES) { ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); }
   ctx.stroke();
 
   ctx.restore();
   return canvas.toDataURL('image/png');
 }
 
+let markId = 0;
+
 /**
- * Create a small crisp SVG brand icon using safe DOM APIs (no innerHTML).
+ * Create the small SVG brand mark using safe DOM APIs (no innerHTML).
+ * Tile and tie colors come from --brand-mark-* tokens, so the mark follows the theme.
+ * Each instance gets its own gradient id so several marks can share a page.
  * @param {number} [size=24]
  * @returns {SVGSVGElement}
  */
 export function createBrandMarkSvg(size = 24) {
   const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('width', String(size));
-  svg.setAttribute('height', String(size));
-  svg.setAttribute('viewBox', '0 0 32 32');
-  svg.setAttribute('aria-hidden', 'true');
+  const id = `stasiun-mark-${++markId}`;
+  const el = (name, attrs) => {
+    const node = document.createElementNS(ns, name);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
+    return node;
+  };
+  const path = lines => lines.map(([x1, y1, x2, y2]) => `M${x1} ${y1} L${x2} ${y2}`).join(' ');
 
-  const bg = document.createElementNS(ns, 'rect');
-  bg.setAttribute('x', '1');
-  bg.setAttribute('y', '1');
-  bg.setAttribute('width', '30');
-  bg.setAttribute('height', '30');
-  bg.setAttribute('rx', '8');
-  bg.setAttribute('fill', 'var(--brand)');
-  svg.appendChild(bg);
+  const svg = el('svg', { width: size, height: size, viewBox: '0 0 100 100', 'aria-hidden': 'true' });
 
-  const body = document.createElementNS(ns, 'rect');
-  body.setAttribute('x', '9');
-  body.setAttribute('y', '7');
-  body.setAttribute('width', '14');
-  body.setAttribute('height', '13');
-  body.setAttribute('rx', '3.5');
-  body.setAttribute('fill', '#FFF8F0');
-  svg.appendChild(body);
+  const defs = el('defs', {});
+  const gradient = el('linearGradient', { id: `${id}-rails`, gradientUnits: 'userSpaceOnUse', x1: 28, y1: 0, x2: 72, y2: 0 });
+  for (const [at, color] of RAIL_STOPS) gradient.appendChild(el('stop', { offset: at, 'stop-color': color }));
+  defs.appendChild(gradient);
+  svg.appendChild(defs);
 
-  const windowEl = document.createElementNS(ns, 'rect');
-  windowEl.setAttribute('x', '11.2');
-  windowEl.setAttribute('y', '9.2');
-  windowEl.setAttribute('width', '9.6');
-  windowEl.setAttribute('height', '4.8');
-  windowEl.setAttribute('rx', '1.5');
-  windowEl.setAttribute('fill', '#2B2420');
-  svg.appendChild(windowEl);
-
-  const leftLamp = document.createElementNS(ns, 'circle');
-  leftLamp.setAttribute('cx', '12.5');
-  leftLamp.setAttribute('cy', '17');
-  leftLamp.setAttribute('r', '1.3');
-  leftLamp.setAttribute('fill', 'var(--brand)');
-  svg.appendChild(leftLamp);
-
-  const rightLamp = document.createElementNS(ns, 'circle');
-  rightLamp.setAttribute('cx', '19.5');
-  rightLamp.setAttribute('cy', '17');
-  rightLamp.setAttribute('r', '1.3');
-  rightLamp.setAttribute('fill', 'var(--brand)');
-  svg.appendChild(rightLamp);
-
-  const tracks = document.createElementNS(ns, 'path');
-  tracks.setAttribute('d', 'M12 22 L9.5 26 M20 22 L22.5 26 M11 24.2 H21');
-  tracks.setAttribute('stroke', '#FFF8F0');
-  tracks.setAttribute('stroke-width', '1.8');
-  tracks.setAttribute('stroke-linecap', 'round');
-  tracks.setAttribute('fill', 'none');
-  svg.appendChild(tracks);
+  svg.appendChild(el('rect', {
+    x: 2, y: 2, width: 96, height: 96, rx: 22,
+    fill: 'var(--brand-mark-tile)', stroke: 'var(--brand-mark-edge)', 'stroke-width': 1,
+  }));
+  svg.appendChild(el('path', {
+    d: path(RAILS), fill: 'none', stroke: `url(#${id}-rails)`,
+    'stroke-width': RAIL_WIDTH, 'stroke-linecap': 'round',
+  }));
+  svg.appendChild(el('path', {
+    d: path(TIES), fill: 'none', stroke: 'var(--brand-mark-tie)',
+    'stroke-width': TIE_WIDTH, 'stroke-linecap': 'round',
+  }));
 
   return svg;
 }

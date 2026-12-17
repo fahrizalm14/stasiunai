@@ -137,9 +137,14 @@ test('model menu refresh closes submenu and detached rows cannot open a submenu'
   expect(root.querySelector('.popover-submenu')).toBeNull();
 }));
 
-test('createBrandMarkSvg uses --brand token instead of --accent', () => withDOM(() => {
-  const svg = createBrandMarkSvg(24);
-  const fills = svg.children.map((child) => child.getAttribute('fill')).filter(Boolean);
-  expect(fills).toContain('var(--brand)');
-  expect(fills).not.toContain('var(--accent)');
+test('createBrandMarkSvg follows theme tokens and gives each mark its own rail gradient', () => withDOM(() => {
+  const first = createBrandMarkSvg(24);
+  const second = createBrandMarkSvg(48);
+  const attrs = (svg, name) => svg.children.map((child) => child.getAttribute(name)).filter(Boolean);
+  expect(attrs(first, 'fill')).toContain('var(--brand-mark-tile)');
+  expect(attrs(first, 'stroke')).toContain('var(--brand-mark-tie)');
+  expect(attrs(first, 'fill')).not.toContain('var(--accent)');
+  const rails = attrs(first, 'stroke').find((stroke) => stroke.startsWith('url(#'));
+  expect(rails).toBeTruthy();
+  expect(attrs(second, 'stroke')).not.toContain(rails);
 }));

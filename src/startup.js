@@ -1,6 +1,6 @@
-import { probeDesktop, createPlatform as createDesktopPlatform, initDesktopWindow, requestInstall, openInstalledApp } from './platform/desktop.js';
+import { probeDesktop, createPlatform as createDesktopPlatform, initDesktopWindow, requestInstall, openInstalledApp, setDockIcon } from './platform/desktop.js';
 import { createDemoPlatform } from './ui/demo.js';
-import { renderAppIconDataUrl } from './ui/icon.js';
+import { renderAppIconDataUrl, watchIconMode } from './ui/icon.js';
 import { renderInstallGate } from './ui/gate.js';
 
 /**
@@ -16,6 +16,8 @@ export async function detectPlatform({ root, store, activate }) {
     if (probe.installed && probe.desktop) {
       const iconDataUrl = renderAppIconDataUrl(256);
       await initDesktopWindow(probe.desktop, iconDataUrl);
+      // Keep the dock icon in step with the light or dark theme.
+      watchIconMode(mode => setDockIcon(probe.desktop, renderAppIconDataUrl(256, mode)));
       await activate('desktop', await createDesktopPlatform(probe.desktop));
       return;
     }

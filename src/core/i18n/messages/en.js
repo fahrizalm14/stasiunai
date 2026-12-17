@@ -16,4 +16,11 @@ export const messages = {
   'sidebar.show_less': 'Show less',
   'sidebar.settings': 'Settings',
   'sidebar.quota': 'Quota',
+  'permission.prompt': 'StasiunAI needs permission to run CLI agents and read the workspace folder.',
+  'permission.allow': 'Allow StasiunAI to run agents',
+  'permission.denied': 'Full access was denied. Open permission management so StasiunAI can run agents.',
+  'permission.manage': 'Manage permissions',
+  'permission.unavailable': 'Full access is not available in this window.',
+  'permission.requesting': 'Requesting permission…',
+  'permission.request_failed': 'Could not open full access permission. Try again from the permission button.',
 };
