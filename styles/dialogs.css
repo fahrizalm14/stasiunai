@@ -2,6 +2,10 @@
 
 /* ---------- Shell ---------- */
 .stasiun-dialog {
+  --accent: var(--send-bg);
+  --accent-hover: var(--send-hover);
+  --accent-contrast: var(--send-fg);
+  --focus-ring-color: var(--border-strong);
   max-width: 440px;
   width: calc(100% - 32px);
   padding: 20px 22px;

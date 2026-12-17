@@ -70,7 +70,9 @@ test('the same composer input keeps its draft and focus through the first messag
   const textarea = root.querySelector('.composer-textarea');
 
   composer.render(store.state, conv);
-  expect(root.querySelector('.composer-start-header')).toBeNull();
+  const header = root.querySelector('.composer-start-header');
+  expect(header.hidden).toBe(false);
+  expect(header.textContent).toBe('Mau mengerjakan apa?');
   expect(root.querySelector('.composer-card').querySelector('.composer-dock-slot')).toBe(composer.dockSlot);
   textarea.focus();
   textarea.value = 'Draf pertama';
@@ -79,8 +81,10 @@ test('the same composer input keeps its draft and focus through the first messag
   conv.id = 'saved-chat';
   conv.persisted = true;
   composer.render(store.state, conv);
+  expect(header.hidden).toBe(false);
   conv.messages.push({ id: 'first', role: 'user', text: 'Pesan pertama' });
   composer.render(store.state, conv);
+  expect(header.hidden).toBe(true);
   expect(root.querySelector('.composer-textarea')).toBe(textarea);
   expect(document.activeElement).toBe(textarea);
 

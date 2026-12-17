@@ -21,6 +21,10 @@
   line-height: var(--leading-tight);
 }
 
+.toast :focus-visible {
+  outline-color: var(--text-secondary);
+}
+
 .toast[hidden] {
   display: none;
 }

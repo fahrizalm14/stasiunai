@@ -142,50 +142,9 @@ html[data-platform="desktop"] .app-shell.is-sidebar-rail .brand-identity,
   color: var(--text-primary);
 }
 
-/* Panel left-edge resizer */
-.panel-resizer {
-  position: relative;
-  width: 1px;
-  height: 100%;
-  background: var(--border-divider);
-  cursor: col-resize;
-  z-index: var(--z-sticky);
-  touch-action: none;
-}
-
 .panel-resizer[hidden],
 .right-panel[hidden] {
   display: none;
-}
-
-.panel-resizer::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: -4px;
-  right: -4px;
-}
-
-.panel-resizer::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: -1px;
-  width: 3px;
-  background: transparent;
-  transition: background var(--dur-fast) ease;
-}
-
-.panel-resizer:hover::after,
-.panel-resizer:focus-visible::after,
-.panel-resizer.is-dragging::after {
-  background: var(--accent);
-}
-
-.panel-resizer:focus-visible {
-  outline: none;
 }
 
 /* Right panel shell */
