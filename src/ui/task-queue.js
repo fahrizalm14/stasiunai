@@ -403,7 +403,8 @@ export function createTaskQueue({
       const context = { ...strip(retryContext), ...overrides };
       const accepted = await submit(conv, {
         prompt: retryContext.prompt, files: retryContext.files ?? [], kind: 'retry', priority: 1, context,
-        clientKey: `retry:${message.id}`,
+        // Unique per attempt: a finished or lost earlier retry must not silently block a new one.
+        clientKey: `retry:${message.id}:${crypto.randomUUID()}`,
       });
       if (accepted) {
         message.retryNeedsConfirmation = false;

@@ -103,30 +103,24 @@ test('ordinary failed turn keeps full retry context and attachment paths across 
   await until(() => !mirror.running, 'retry done');
 }));
 
-test('stream throw and missing terminal event still persist retry context', () => withStoreDir(async dir => {
-  for (const [index, fail] of [(_p, _a, options) => {
-    if (options.prompt.includes('lempar')) throw new Error('spawn failed');
-    return (async function* () { yield { type: 'text', delta: 'sebagian' }; })();
-  }].entries()) {
-    const scenarioDir = `${dir}/s${index}`;
-    const { repo, queue, chat, store } = await setup(scenarioDir, fail);
-    const conv = chat();
-    await queue.submit(conv, { prompt: 'lempar' });
-    await until(() => !conv.running, 'thrown');
-    const [failed] = (await repo.listMessages(conv.id)).filter(row => row.role === 'assistant').map(mapStoredMessage);
-    expect(failed.status).toBe('error');
-    expect(failed.retryContext).toMatchObject({ prompt: 'lempar', agent: 'claude', cwd: '/work/a' });
+test('a stream that throws still persists retry context', () => withStoreDir(async dir => {
+  const { repo, queue, chat } = await setup(dir, () => { throw new Error('spawn failed'); });
+  const conv = chat();
+  await queue.submit(conv, { prompt: 'lempar' });
+  await until(() => !conv.running, 'thrown');
+  const [failed] = (await repo.listMessages(conv.id)).filter(row => row.role === 'assistant').map(mapStoredMessage);
+  expect(failed.status).toBe('error');
+  expect(failed.retryContext).toMatchObject({ prompt: 'lempar', agent: 'claude', cwd: '/work/a' });
+}));
 
-    const second = chat({ id: `${conv.id}-2` });
-    const conv2 = second;
-    conv2.cwd = '/work/a';
-    await queue.submit(conv2, { prompt: 'tanpa terminal' });
-    await until(() => !conv2.running, 'no terminal');
-    const rows = (await repo.listMessages(conv2.id)).filter(row => row.role === 'assistant').map(mapStoredMessage);
-    expect(rows[0].status).toBe('error');
-    expect(rows[0].retryContext).toMatchObject({ prompt: 'tanpa terminal', agent: 'claude', cwd: '/work/a' });
-    expect(store.state.conversations.length).toBeGreaterThan(0);
-  }
+test('a stream that ends without a terminal event still persists retry context', () => withStoreDir(async dir => {
+  const { repo, queue, chat } = await setup(dir, () => (async function* () { yield { type: 'text', delta: 'sebagian' }; })());
+  const conv = chat();
+  await queue.submit(conv, { prompt: 'tanpa terminal' });
+  await until(() => !conv.running, 'no terminal');
+  const [failed] = (await repo.listMessages(conv.id)).filter(row => row.role === 'assistant').map(mapStoredMessage);
+  expect(failed.status).toBe('error');
+  expect(failed.retryContext).toMatchObject({ prompt: 'tanpa terminal', agent: 'claude', cwd: '/work/a' });
 }));
 
 test('legacy failure uses linked queue row and asks before using an unrecorded folder', () => withStoreDir(async dir => {
@@ -168,15 +162,19 @@ test('legacy failure uses linked queue row and asks before using an unrecorded f
     agent: 'claude', model: 'sonnet', effort: 'low', cwd: '/work/b',
     files: ['/home/.stasiunai/uploads/u/old.png'],
   });
-  expect(await queue.retry(legacy, target, { confirmContext: true })).toBe(true);
+  expect(await queue.retry(legacy, target, { confirmContext: true, permission: 'full' })).toBe(true);
   await until(() => runs.length === 2, 'confirmed legacy retry');
   expect(runs[1].options).toMatchObject({
     prompt: 'lama\n\nLampiran: /home/.stasiunai/uploads/u/old.png',
-    cwd: '/work/b', model: 'sonnet', effort: 'low',
+    cwd: '/work/b', model: 'sonnet', effort: 'low', permission: 'full',
   });
   runs[1].release();
   await until(() => !legacy.running, 'legacy done');
 }));
+
+const retryRows = async (repo, conversationId) => (await repo.listQueue({
+  conversationId, statuses: ['queued', 'running', 'done', 'error', 'stopped', 'interrupted'],
+})).filter(row => row.kind === 'retry');
 
 test('one retry inserts and spawns once even when clicked twice', () => withStoreDir(async dir => {
   const { repo, queue, chat, runs } = await setup(dir);
@@ -189,11 +187,16 @@ test('one retry inserts and spawns once even when clicked twice', () => withStor
   const [first, second] = await Promise.all([queue.retry(conv, failed), queue.retry(conv, failed)]);
   expect([first, second].filter(Boolean)).toHaveLength(1);
   await until(() => runs.length === 2, 'one retry');
-  expect(await queue.retry(conv, failed)).toBe(true);
   expect(runs).toHaveLength(2);
-  const rows = await repo.listQueue({ conversationId: conv.id });
-  expect(rows.filter(row => row.kind === 'retry')).toHaveLength(1);
   runs[1].release();
   await until(() => !conv.running, 'done');
   expect(runs).toHaveLength(2);
+  expect((await retryRows(repo, conv.id))).toHaveLength(1);
+
+  // A later, deliberate retry of the same failed message is a new attempt, not a silent no-op.
+  expect(await queue.retry(conv, failed)).toBe(true);
+  await until(() => runs.length === 3, 'second attempt');
+  runs[2].release();
+  await until(() => !conv.running, 'second done');
+  expect((await retryRows(repo, conv.id))).toHaveLength(2);
 }));
