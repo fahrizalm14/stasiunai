@@ -131,7 +131,7 @@
   --composer-card-bg: #ffffff;
   --composer-card-border: rgba(17, 18, 20, 0.1);
   --composer-card-border-focus: rgba(17, 18, 20, 0.22);
-  --composer-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 1px 0 rgba(17, 18, 20, 0.06), 0 10px 28px rgba(0, 0, 0, 0.08);
+  --composer-card-shadow: 0 1px 2px rgba(17, 18, 20, 0.12), 0 5px 16px rgba(17, 18, 20, 0.08);
   --modal-backdrop: rgba(17, 18, 20, 0.32);
 
   /* Artifact documents render on paper white in both themes. */
@@ -208,7 +208,7 @@
     --composer-card-bg: #141318;
     --composer-card-border: rgba(255, 255, 255, 0.09);
     --composer-card-border-focus: rgba(255, 255, 255, 0.16);
-    --composer-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 1px 0 rgba(0, 0, 0, 0.6), 0 10px 30px rgba(0, 0, 0, 0.55);
+    --composer-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 5px 16px rgba(0, 0, 0, 0.35);
     --modal-backdrop: rgba(0, 0, 0, 0.55);
 
     --agent-claude: #d97757;
@@ -279,7 +279,7 @@
   --composer-card-bg: #141318;
   --composer-card-border: rgba(255, 255, 255, 0.09);
   --composer-card-border-focus: rgba(255, 255, 255, 0.16);
-  --composer-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 1px 0 rgba(0, 0, 0, 0.6), 0 10px 30px rgba(0, 0, 0, 0.55);
+  --composer-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 5px 16px rgba(0, 0, 0, 0.35);
   --modal-backdrop: rgba(0, 0, 0, 0.55);
 
   --agent-claude: #d97757;

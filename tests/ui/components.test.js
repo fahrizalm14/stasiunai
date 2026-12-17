@@ -71,9 +71,13 @@ test('the same composer input keeps its draft and focus through the first messag
 
   composer.render(store.state, conv);
   const header = root.querySelector('.composer-start-header');
+  const card = root.querySelector('.composer-card');
+  const send = root.querySelector('.btn-send');
   expect(header.hidden).toBe(false);
   expect(header.textContent).toBe('Mau mengerjakan apa?');
-  expect(root.querySelector('.composer-card').querySelector('.composer-dock-slot')).toBe(composer.dockSlot);
+  expect(card.querySelector('.composer-dock-slot')).toBe(composer.dockSlot);
+  expect(card.querySelector('.composer-context')).toBe(composer.pillSlot);
+  expect(send.disabled).toBe(true);
   textarea.focus();
   textarea.value = 'Draf pertama';
   textarea.dispatchEvent(new Event('input'));

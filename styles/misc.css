@@ -119,8 +119,8 @@
 }
 
 .theme-segment-btn[aria-pressed="true"] {
-  background: var(--bg-surface);
-  color: var(--text-primary);
+  background: var(--accent);
+  color: var(--on-accent);
   box-shadow: var(--shadow-xs);
 }
 

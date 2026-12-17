@@ -181,14 +181,6 @@ body:has(dialog:modal) .skeleton-line {
   display: none;
 }
 
-.composer-card-bar-left,
-.composer-card-bar-right {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-}
-
 @media (hover: none) {
   .project-row-actions {
     opacity: 1;

@@ -238,10 +238,14 @@ test('desktop permission button opens storage after grant and falls back to memo
     await import('../../src/app.js?permission-storage');
     const button = root.querySelector('.btn-permission');
     const send = root.querySelector('.btn-send');
+    const input = root.querySelector('.composer-textarea');
     const storage = root.querySelector('.storage-banner');
     await waitFor(() => button.textContent, 'Izinkan StasiunAI menjalankan agen');
     expect(storeAttempts).toBe(0);
     expect(storage.hidden).toBe(true);
+    expect(send.disabled).toBe(true);
+    input.value = 'Pesan untuk agen';
+    input.dispatchEvent(new Event('input'));
     expect(send.disabled).toBe(true);
     button.dispatchEvent(new Event('click'));
     await waitFor(() => send.disabled, false);
