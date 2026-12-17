@@ -5,7 +5,8 @@ import { createConversationService } from '../../src/core/conversations.js';
 import { createConversation, createStore } from '../../src/ui/state.js';
 import { createChatTurns } from '../../src/ui/turns.js';
 import { createTaskQueue } from '../../src/ui/task-queue.js';
-import { mapStoredMessage } from '../../src/ui/stored-chat.js';
+import { mapStoredConversation, mapStoredMessage } from '../../src/ui/stored-chat.js';
+import { createWorktrees } from '../../src/ui/worktrees.js';
 import { withStoreDir } from '../store/fixture.js';
 
 const nodePlatform = createNodePlatform();
@@ -310,4 +311,262 @@ test('a message sent while Claude works joins the running turn; an unread one go
   expect(agent.runs[2].options.prompt).toBe('belum terbaca');
   agent.runs[2].finish();
   await until(() => !conv.running && !queue.all().length, 'idle');
+}));
+
+/** Worktree service wired to the test queue and a platform where only the origin exists. */
+function worktreeFixture(env, platform, changes = []) {
+  const worktrees = createWorktrees({
+    store: env.store, getPlatform: () => platform, getRepo: () => env.repo, getChats: () => env.chats,
+    hasQueuedWork: conv => env.queue.queued(conv.id).length > 0, queue: env.queue,
+    onWorkdirChange: conv => { changes.push(conv.cwd); void env.queue.pump(); },
+  });
+  return { worktrees, changes };
+}
+
+async function storedWorktreeChat(env, id, { cwd, base, repo }) {
+  const conv = env.chat(cwd);
+  await env.repo.createConversation({ id: conv.id, title: 'Worktree hilang' });
+  conv.persisted = true;
+  conv.worktree = { path: cwd, base, repo };
+  conv.cwd = cwd;
+  await env.repo.updateConversation(conv.id, { worktreePath: cwd, worktreeBase: base, worktreeRepo: repo });
+  return conv;
+}
+
+test('queued messages on a missing worktree stay held and move to the origin only after an explicit choice', () => withStoreDir(async dir => {
+  const project = '/project';
+  const oldWorktree = '/old/worktree';
+  const base = 'a'.repeat(40);
+  const platform = { kind: 'bridge', fs: { exists: async path => path !== oldWorktree } };
+
+  const first = await setup(dir);
+  const conv = await storedWorktreeChat(first, 'chat-missing', { cwd: oldWorktree, base, repo: project });
+  const firstWt = worktreeFixture(first, platform);
+  expect(await firstWt.worktrees.check(conv)).toBe(false);
+  expect(conv.worktreeMissing).toBe(true);
+  expect(await first.queue.submit(conv, { prompt: 'satu' })).toBe(true);
+  expect(await first.queue.submit(conv, { prompt: 'dua', files: ['/tmp/lampiran.png'] })).toBe(true);
+  await Bun.sleep(20);
+  expect(first.agent.runs).toHaveLength(0);
+  expect(conv.worktreeMissing).toBe(true);
+  expect((await first.repo.listQueue({ conversationId: conv.id })).map(row => [row.prompt, row.cwd]))
+    .toEqual([['satu', oldWorktree], ['dua', oldWorktree]]);
+
+  // Reopen the app: missing worktree is marked before restore, and the queued messages wait for Lanjutkan antrean.
+  const second = await setup(dir);
+  const reopened = mapStoredConversation(await second.repo.getConversation(conv.id));
+  reopened.loaded = true;
+  second.store.state.conversations.push(reopened);
+  const secondWt = worktreeFixture(second, platform);
+  expect(await secondWt.worktrees.check(reopened)).toBe(false);
+  await second.queue.restore();
+  expect(reopened.worktreeMissing).toBe(true);
+  expect(second.queue.isPaused(reopened.id)).toBe(true);
+  expect(second.queue.queued(reopened.id).map(item => item.prompt)).toEqual(['satu', 'dua']);
+
+  // No explicit decision: the chat and queued tasks stay held on the missing worktree.
+  await expect(secondWt.worktrees.recover(reopened, 'project')).rejects.toThrow('Pilih pindahkan atau batalkan');
+  await Bun.sleep(20);
+  expect(second.agent.runs).toHaveLength(0);
+  expect(reopened.cwd).toBe(oldWorktree);
+  expect(reopened.worktreeMissing).toBe(true);
+  expect(secondWt.changes).toEqual([]);
+  expect(second.queue.queuedAt(reopened.id, oldWorktree)).toHaveLength(2);
+
+  // Explicit move updates SQLite and memory before detaching. Paused messages still do not spawn yet.
+  await secondWt.worktrees.recover(reopened, 'project', { queued: 'move' });
+  expect(reopened.worktree).toBeNull();
+  expect(reopened.cwd).toBe(project);
+  expect(reopened.worktreeMissing).toBe(false);
+  expect(secondWt.changes).toEqual([project]);
+  expect(second.queue.queuedAt(reopened.id, oldWorktree)).toEqual([]);
+  expect(second.queue.queued(reopened.id).map(item => [item.prompt, item.context.cwd, item.files])).toEqual([
+    ['satu', project, []], ['dua', project, ['/tmp/lampiran.png']],
+  ]);
+  await Bun.sleep(20);
+  expect(second.agent.runs).toHaveLength(0);
+
+  // Reload again: the decision persisted. Continue the queue and both prompts run in the origin in order.
+  const third = await setup(dir);
+  const stored = await third.repo.getConversation(conv.id);
+  expect(stored).toMatchObject({ worktreePath: null, folderPath: project });
+  const finalConv = mapStoredConversation(stored);
+  finalConv.loaded = true;
+  third.store.state.conversations.push(finalConv);
+  expect(finalConv.cwd).toBe(project);
+  await third.queue.restore();
+  expect(third.queue.isPaused(conv.id)).toBe(true);
+  expect(third.agent.runs).toHaveLength(0);
+  expect(third.queue.queued(conv.id).map(item => [item.prompt, item.context.cwd, item.files])).toEqual([
+    ['satu', project, []], ['dua', project, ['/tmp/lampiran.png']],
+  ]);
+  third.queue.resume(conv.id);
+  await until(() => third.agent.runs.length === 1, 'first prompt in origin');
+  expect(third.agent.runs[0].options).toMatchObject({ prompt: 'satu', cwd: project });
+  third.agent.runs[0].release([{ type: 'text', delta: 'ok satu' }]);
+  await until(() => third.agent.runs.length === 2, 'second prompt in origin');
+  expect(third.agent.runs[1].options).toMatchObject({ prompt: 'dua', cwd: project });
+  third.agent.runs[1].release([{ type: 'text', delta: 'ok dua' }]);
+  await until(() => !finalConv.running && !third.queue.all().length, 'queue done');
+  expect(finalConv.messages.filter(message => message.role === 'user').map(message => message.text))
+    .toEqual(['satu', 'dua']);
+  const done = await third.repo.listQueue({ conversationId: conv.id, statuses: ['done'] });
+  expect(done.map(row => [row.prompt, row.cwd])).toEqual([['satu', project], ['dua', project]]);
+}));
+
+test('cancelling queued work on a missing worktree leaves tasks in other folders alone', () => withStoreDir(async dir => {
+  const project = '/project';
+  const oldWorktree = '/old/worktree';
+  const base = 'b'.repeat(40);
+  const otherFolder = '/other/folder';
+  const platform = { kind: 'bridge', fs: { exists: async path => path !== oldWorktree } };
+  const env = await setup(dir);
+  const conv = await storedWorktreeChat(env, 'chat-cancel', { cwd: oldWorktree, base, repo: project });
+  const { worktrees, changes } = worktreeFixture(env, platform);
+  await worktrees.check(conv);
+  await env.queue.submit(conv, { prompt: 'batal' });
+  await env.queue.submit(conv, {
+    prompt: 'folder lain', context: { agent: 'claude', model: 'sonnet', permission: 'edit', cwd: otherFolder },
+  });
+  await Bun.sleep(20);
+  expect(env.agent.runs).toHaveLength(0);
+
+  await worktrees.recover(conv, 'project', { queued: 'cancel' });
+  expect(conv.worktree).toBeNull();
+  expect(conv.worktreeMissing).toBe(false);
+  expect(conv.cwd).toBe(project);
+  expect(changes).toEqual([project]);
+  await until(() => env.agent.runs.length === 1, 'other folder task starts');
+  expect(env.agent.runs[0].options).toMatchObject({ prompt: 'folder lain', cwd: otherFolder });
+  expect(env.queue.queuedAt(conv.id, oldWorktree)).toEqual([]);
+  const rows = await env.repo.listQueue({ conversationId: conv.id, statuses: ['queued', 'running', 'cancelled'] });
+  expect(rows.map(row => [row.prompt, row.status, row.cwd])).toEqual([
+    ['batal', 'cancelled', oldWorktree],
+    ['folder lain', 'running', otherFolder],
+  ]);
+  env.agent.runs[0].release([{ type: 'text', delta: 'ok' }]);
+  await until(() => !conv.running && !env.queue.all().length, 'done');
+  expect(env.agent.runs.some(run => run.options.cwd === oldWorktree)).toBe(false);
+  expect((await env.repo.listQueue({ conversationId: conv.id, statuses: ['done'] })).map(row => row.prompt))
+    .toEqual(['folder lain']);
+}));
+
+test('a failed SQLite retarget keeps queued work held on the missing worktree across reload', () => withStoreDir(async dir => {
+  const project = '/project';
+  const oldWorktree = '/old/worktree';
+  const base = 'c'.repeat(40);
+  const platform = { kind: 'bridge', fs: { exists: async path => path !== oldWorktree } };
+  const env = await setup(dir);
+  const conv = await storedWorktreeChat(env, 'chat-fail', { cwd: oldWorktree, base, repo: project });
+  const { worktrees, changes } = worktreeFixture(env, platform);
+  await worktrees.check(conv);
+  await env.queue.submit(conv, { prompt: 'tetap tertahan' });
+  await Bun.sleep(20);
+  expect(env.agent.runs).toHaveLength(0);
+
+  env.repo.retargetQueued = async () => { throw new Error('SQLite penuh'); };
+  await expect(worktrees.recover(conv, 'project', { queued: 'move' })).rejects.toThrow('SQLite penuh');
+  expect(conv.worktree).not.toBeNull();
+  expect(conv.worktreeMissing).toBe(true);
+  expect(conv.cwd).toBe(oldWorktree);
+  expect(changes).toEqual([]);
+  expect(env.queue.queuedAt(conv.id, oldWorktree)).toHaveLength(1);
+  expect(env.queue.queued(conv.id)[0].context.cwd).toBe(oldWorktree);
+  await Bun.sleep(20);
+  expect(env.agent.runs).toHaveLength(0);
+  expect(await env.repo.listQueue({ conversationId: conv.id })).toMatchObject([
+    { prompt: 'tetap tertahan', status: 'queued', cwd: oldWorktree },
+  ]);
+
+  const after = await setup(dir);
+  const reopened = mapStoredConversation(await after.repo.getConversation(conv.id));
+  reopened.loaded = true;
+  after.store.state.conversations.push(reopened);
+  const afterWt = worktreeFixture(after, platform);
+  await afterWt.worktrees.check(reopened);
+  await after.queue.restore();
+  expect(reopened.worktreeMissing).toBe(true);
+  expect(after.queue.isPaused(conv.id)).toBe(true);
+  expect(after.queue.queuedAt(conv.id, oldWorktree)).toHaveLength(1);
+  // Continuing after reload still cannot run because the worktree is missing.
+  after.queue.resume(conv.id);
+  await Bun.sleep(20);
+  expect(after.queue.holdReason(reopened)).toBe('worktree');
+  expect(after.agent.runs).toHaveLength(0);
+}));
+
+test('recreating a missing worktree keeps the queued cwd and runs once the folder exists', () => withStoreDir(async dir => {
+  const project = '/repo';
+  const oldWorktree = '/home/.stasiunai/worktrees/repo-chat';
+  const base = 'd'.repeat(40);
+  let folderExists = false;
+  const platform = {
+    kind: 'bridge',
+    fs: {
+      home: async () => '/home',
+      exists: async path => (path === oldWorktree ? folderExists : path === project),
+    },
+    proc: {
+      run: async (_cmd, args) => {
+        if (args.includes('worktree') && args.includes('add')) folderExists = true;
+        return { code: 0, stdout: '', stderr: '', truncated: false };
+      },
+    },
+  };
+  const env = await setup(dir);
+  const conv = await storedWorktreeChat(env, 'chat-recreate', { cwd: oldWorktree, base, repo: project });
+  const { worktrees, changes } = worktreeFixture(env, platform);
+  expect(await worktrees.check(conv)).toBe(false);
+  await env.queue.submit(conv, { prompt: 'setelah dibuat ulang' });
+  await Bun.sleep(20);
+  expect(env.agent.runs).toHaveLength(0);
+
+  await worktrees.recover(conv, 'recreate');
+  expect(folderExists).toBe(true);
+  expect(conv.worktreeMissing).toBe(false);
+  expect(conv.cwd).toBe(oldWorktree);
+  expect(conv.worktree).toMatchObject({ path: oldWorktree, base, repo: project });
+  expect(changes).toEqual([oldWorktree]);
+  await until(() => env.agent.runs.length === 1, 'queued task runs in restored worktree');
+  expect(env.agent.runs[0].options).toMatchObject({ prompt: 'setelah dibuat ulang', cwd: oldWorktree });
+  const [storedRow] = await env.repo.listQueue({ conversationId: conv.id });
+  expect(storedRow).toMatchObject({ cwd: oldWorktree, status: 'running' });
+  env.agent.runs[0].release([{ type: 'text', delta: 'ok' }]);
+  await until(() => !conv.running && !env.queue.all().length, 'done');
+}));
+
+test('the moved context is written to SQLite before the scheduler starts the task', () => withStoreDir(async dir => {
+  const project = '/project';
+  const oldWorktree = '/old/worktree';
+  const base = 'e'.repeat(40);
+  const platform = { kind: 'bridge', fs: { exists: async path => path !== oldWorktree } };
+  const env = await setup(dir);
+  const conv = await storedWorktreeChat(env, 'chat-order', { cwd: oldWorktree, base, repo: project });
+  const { worktrees } = worktreeFixture(env, platform);
+  await worktrees.check(conv);
+  await env.queue.submit(conv, { prompt: 'pindah', files: ['/tmp/a.png'] });
+  await Bun.sleep(20);
+  expect(env.agent.runs).toHaveLength(0);
+
+  let retargetDone = false;
+  const realRetarget = env.repo.retargetQueued.bind(env.repo);
+  env.repo.retargetQueued = async input => {
+    await Bun.sleep(30);
+    const rows = await realRetarget(input);
+    retargetDone = true;
+    return rows;
+  };
+  const recovery = worktrees.recover(conv, 'project', { queued: 'move' });
+  await Bun.sleep(10);
+  expect(retargetDone).toBe(false);
+  expect(conv.worktreeMissing).toBe(true);
+  expect(env.agent.runs).toHaveLength(0);
+  await recovery;
+  await until(() => env.agent.runs.length === 1, 'moved task starts');
+  expect(retargetDone).toBe(true);
+  expect(env.agent.runs[0].options).toMatchObject({ prompt: 'pindah', cwd: project });
+  const [runningRow] = await env.repo.listQueue({ conversationId: conv.id, statuses: ['running'] });
+  expect(runningRow).toMatchObject({ prompt: 'pindah', cwd: project, files: ['/tmp/a.png'] });
+  env.agent.runs[0].release([{ type: 'text', delta: 'ok' }]);
+  await until(() => !conv.running && !env.queue.all().length, 'done');
 }));

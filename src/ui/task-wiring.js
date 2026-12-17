@@ -82,6 +82,7 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
   const worktrees = createWorktrees({
     store, getPlatform, getRepo: () => persistence.getRepo(), getChats: () => persistence.getChatsService(),
     hasQueuedWork: conv => queue.queued(conv.id).length > 0,
+    queue,
     onWorkdirChange: conv => {
       onWorkdirChange?.(conv);
       void queue.pump();
@@ -269,8 +270,9 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     /** @param {any} repo */
     async onStorageReady(repo) {
       await quota.attachRepo(repo);
+      // Mark missing worktrees before restoring and pumping the queue.
+      await Promise.all(store.state.conversations.filter(conv => conv.worktree).map(conv => worktrees.check(conv)));
       await queue.restore();
-      for (const conv of store.state.conversations) if (conv.worktree) void worktrees.check(conv);
     },
     /** @param {Conversation} conv */
     async onConversationLoaded(conv) {

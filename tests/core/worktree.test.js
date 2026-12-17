@@ -250,3 +250,89 @@ test('a background subtask starting during removal re-checks ownership before gi
   expect(await worktrees.remove(chat)).toEqual([]);
   expect(chat.worktree).toBeNull();
 }));
+
+test('recovering a missing worktree recreates it in place and holds queued work until a decision', () => inTemp(async rawRoot => {
+  const { createWorktrees } = await import('../../src/ui/worktrees.js');
+  const { createStore, createConversation } = await import('../../src/ui/state.js');
+  const root = await realpath(rawRoot);
+  const platform = sandboxPlatform(root);
+  const repo = `${root}/repo`;
+  await platform.fs.mkdirp(repo);
+  await git(platform, repo, 'init', '-q');
+  await writeFile(`${repo}/a.md`, 'a\n');
+  await git(platform, repo, 'add', 'a.md');
+  await git(platform, repo, 'commit', '-q', '-m', 'awal');
+
+  const store = createStore();
+  const updates = [];
+  const calls = [];
+  const changes = [];
+  const queued = [];
+  const repoStore = {
+    updateConversation: async (id, patch) => { updates.push(patch); return { id, ...patch }; },
+    endAgentSessions: async () => {},
+    countUncopiedArtifacts: async () => 0,
+  };
+  const worktrees = createWorktrees({
+    store, getPlatform: () => platform, getRepo: () => repoStore, getChats: () => ({}),
+    hasQueuedWork: () => queued.length > 0,
+    onWorkdirChange: conv => changes.push(conv.cwd),
+    listQueued: (id, cwd) => queued.filter(item => item.conversationId === id && item.context.cwd === cwd),
+    moveQueued: async (id, fromCwd, toCwd) => {
+      const matching = queued.filter(item => item.conversationId === id && item.context.cwd === fromCwd);
+      calls.push(['move', id, fromCwd, toCwd]);
+      for (const item of matching) item.context.cwd = toCwd;
+      return matching.length;
+    },
+    cancelQueuedAt: async (id, cwd) => {
+      const matching = queued.filter(item => item.conversationId === id && item.context.cwd === cwd);
+      calls.push(['cancel', id, cwd]);
+      for (const item of matching) queued.splice(queued.indexOf(item), 1);
+      return matching.length;
+    },
+  });
+  const conv = createConversation({ id: 'chat-recover', persisted: true, cwd: repo, activeModel: 'sonnet' });
+  conv.messages.push({ id: 'm-recover', role: 'user', text: 'halo' });
+  store.state.conversations.push(conv);
+  expect((await worktrees.inspect(conv))?.root).toBe(repo);
+  await worktrees.moveToWorktree(conv);
+  const worktreePath = conv.worktree.path;
+  queued.push(
+    { id: 't1', conversationId: conv.id, context: { cwd: worktreePath } },
+    { id: 't2', conversationId: conv.id, context: { cwd: worktreePath } },
+  );
+  await removeWorktree(platform, conv.worktree);
+  expect(await worktreeExists(platform, conv.worktree)).toBe(false);
+  expect(await worktrees.check(conv)).toBe(false);
+  expect(conv.worktreeMissing).toBe(true);
+
+  // Origin needs an explicit decision while queued work still points to the old worktree.
+  const changesBefore = changes.length;
+  await expect(worktrees.recover(conv, 'project')).rejects.toThrow('Pilih pindahkan atau batalkan');
+  expect(conv.worktree).not.toBeNull();
+  expect(conv.cwd).toBe(worktreePath);
+  expect(conv.worktreeMissing).toBe(true);
+  expect(changes).toHaveLength(changesBefore);
+  expect(calls).toEqual([]);
+
+  // Recreate keeps the original worktree cwd and resumes only after the folder exists.
+  await worktrees.recover(conv, 'recreate');
+  expect(await worktreeExists(platform, conv.worktree)).toBe(true);
+  expect(conv.worktreeMissing).toBe(false);
+  expect(conv.cwd).toBe(worktreePath);
+  expect(changes.at(-1)).toBe(worktreePath);
+  expect(calls).toEqual([]);
+  expect(queued.map(item => item.context.cwd)).toEqual([worktreePath, worktreePath]);
+
+  // Cancel removes only the matching queued work and detaches with the recorded old path.
+  await removeWorktree(platform, conv.worktree);
+  expect(await worktrees.check(conv)).toBe(false);
+  await worktrees.recover(conv, 'project', { queued: 'cancel' });
+  expect(calls).toEqual([['cancel', conv.id, worktreePath]]);
+  expect(queued).toHaveLength(0);
+  expect(conv.worktree).toBeNull();
+  expect(conv.worktreeMissing).toBe(false);
+  expect(conv.cwd).toBe(repo);
+  expect(updates.at(-1)).toMatchObject({ worktreePath: null, folderPath: repo });
+  expect(changes.at(-1)).toBe(repo);
+}));

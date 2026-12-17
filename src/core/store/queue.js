@@ -92,6 +92,31 @@ export function createQueueStore(db) {
       return rows.map(asQueueItem);
     },
 
+    /**
+     * Move queued rows of one chat that still point to a folder to another folder.
+     * Scoped by conversation, queued status, and old cwd so other chats, folders, and turns stay untouched.
+     * @param {{conversationId: string, fromCwd: string, toCwd: string}} input
+     */
+    async retargetQueued({ conversationId, fromCwd, toCwd }) {
+      return db.write(`
+        UPDATE turn_queue SET cwd = :toCwd
+        WHERE conversation_id = :conversationId AND status = 'queued' AND cwd = :fromCwd
+        RETURNING id, conversation_id AS conversationId, status, cwd;`,
+      { conversationId, fromCwd, toCwd });
+    },
+
+    /**
+     * Cancel queued rows of one chat that still point to a folder.
+     * @param {{conversationId: string, cwd: string}} input
+     */
+    async cancelQueuedAt({ conversationId, cwd }) {
+      return db.write(`
+        UPDATE turn_queue SET status = 'cancelled', ended_at = :now
+        WHERE conversation_id = :conversationId AND status = 'queued' AND cwd = :cwd
+        RETURNING id, conversation_id AS conversationId, status, ended_at AS endedAt;`,
+      { conversationId, cwd, now: Date.now() });
+    },
+
     /** Cancel a row that has not started. Returns false when it already ran. @param {string} id */
     async cancelQueued(id) {
       const rows = await db.write(`

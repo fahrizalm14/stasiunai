@@ -10,6 +10,9 @@ import { manageDialog } from './dialog-lifecycle.js';
  *   confirmLabel?: string,
  *   danger?: boolean,
  *   onConfirm?: () => Promise<void> | void,
+ *   secondaryLabel?: string,
+ *   secondaryDanger?: boolean,
+ *   onSecondary?: () => Promise<void> | void,
  * }} WorktreeDialogOptions
  */
 
@@ -35,10 +38,15 @@ export function createWorktreeDialog(host) {
   cancelBtn.type = 'button';
   cancelBtn.className = 'btn-secondary';
 
+  const secondaryBtn = document.createElement('button');
+  secondaryBtn.type = 'button';
+  secondaryBtn.className = 'btn-secondary';
+  secondaryBtn.hidden = true;
+
   const confirmBtn = document.createElement('button');
   confirmBtn.type = 'button';
 
-  actions.append(cancelBtn, confirmBtn);
+  actions.append(cancelBtn, secondaryBtn, confirmBtn);
   dialog.append(title, body, error, actions);
   host.appendChild(dialog);
 
@@ -48,22 +56,32 @@ export function createWorktreeDialog(host) {
   /** @type {WorktreeDialogOptions | null} */
   let current = null;
 
-  confirmBtn.addEventListener('click', async () => {
-    if (!current?.onConfirm || confirmBtn.disabled) return;
-    confirmBtn.disabled = true;
-    cancelBtn.disabled = true;
+  /** @param {boolean} busy */
+  function setBusy(busy) {
+    confirmBtn.disabled = busy;
+    secondaryBtn.disabled = busy;
+    cancelBtn.disabled = busy;
+  }
+
+  /** @param {(() => Promise<void> | void) | undefined} handler */
+  async function run(handler) {
+    if (!handler || confirmBtn.disabled) return;
+    setBusy(true);
     error.hidden = true;
     try {
-      await current.onConfirm();
+      await handler();
+      setBusy(false);
       ctrl.close();
     } catch (failure) {
       error.textContent = failure?.message || 'Gagal mengubah folder kerja. Coba lagi.';
       error.hidden = false;
     } finally {
-      confirmBtn.disabled = false;
-      cancelBtn.disabled = false;
+      setBusy(false);
     }
-  });
+  }
+
+  confirmBtn.addEventListener('click', () => void run(current?.onConfirm));
+  secondaryBtn.addEventListener('click', () => void run(current?.onSecondary));
 
   return {
     el: dialog,
@@ -89,10 +107,15 @@ export function createWorktreeDialog(host) {
       body.replaceChildren(...nodes);
       error.hidden = true;
       const canConfirm = Boolean(options.onConfirm);
+      const canSecondary = Boolean(options.secondaryLabel && options.onSecondary);
       confirmBtn.hidden = !canConfirm;
       confirmBtn.textContent = options.confirmLabel ?? 'Lanjutkan';
       confirmBtn.className = options.danger ? 'btn-primary is-danger' : 'btn-primary';
-      cancelBtn.textContent = canConfirm ? 'Batal' : 'Tutup';
+      secondaryBtn.hidden = !canSecondary;
+      secondaryBtn.textContent = options.secondaryLabel ?? '';
+      secondaryBtn.className = options.secondaryDanger ? 'btn-secondary is-danger' : 'btn-secondary';
+      cancelBtn.textContent = canConfirm || canSecondary ? 'Batal' : 'Tutup';
+      setBusy(false);
       ctrl.open(cancelBtn);
     },
     close() { ctrl.close(); },
