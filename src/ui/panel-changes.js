@@ -1,11 +1,21 @@
 // Changes tab: git status list, safe textContent diff viewer, discard confirmation, and local-only commit.
+// The list can narrow to the files one chat changed, one of its turns, or everything since its first commit.
+// Only the working-folder scope can discard or commit; the other scopes are read-only.
 
 import * as git from '../core/git.js';
 import { createSpinner, setButtonBusy } from './spinner.js';
 import { buildChangesView, createDiscardDialog, fillChangeButton, renderDiffLines } from './panel-changes-view.js';
 import { createWorktreeActions } from './panel-worktree-actions.js';
+import { SCOPES, inScope, scopePaths, turnsWithChanges } from './panel-changes-scope.js';
 
 export { renderDiffLines } from './panel-changes-view.js';
+
+const EMPTY_TEXT = {
+  folder: 'Tidak ada perubahan lokal.',
+  chat: 'Chat ini belum mengubah file.',
+  turn: 'Giliran ini belum mengubah file.',
+  branch: 'Belum ada perubahan sejak commit awal chat.',
+};
 
 /**
  * Create the Perubahan (Changes) tab view.
@@ -18,7 +28,8 @@ export { renderDiffLines } from './panel-changes-view.js';
  */
 export function createChangesTab(container, opts) {
   const { summaryEl, discardAllBtn, refreshBtn, statusEl, emptyEl, fileList,
-    diffWrap, diffTitle, diffBadge, diffContent, worktreeActionsEl, commitForm, commitInput, commitBtn } = buildChangesView(container);
+    diffWrap, diffTitle, diffBadge, diffContent, worktreeActionsEl, commitForm, commitInput, commitBtn,
+    scopeSelect, turnSelect, scopeNote } = buildChangesView(container);
 
   const { dlgCtrl, dlgDesc, dlgError, dlgCancel, dlgConfirm } = createDiscardDialog(opts.dialogHost || container);
 
@@ -34,6 +45,18 @@ export function createChangesTab(container, opts) {
   let busy = false;
   /** @type {import('../core/git.js').GitStatusEntry[]} */
   let pendingDiscard = [];
+  /** @type {import('./panel-changes-scope.js').ChangeScope} */
+  let scope = 'folder';
+  let turnId = '';
+  /** @type {import('./state.js').Conversation | null} */
+  let activeConv = null;
+  /** Commit the chat started from; the "Sejak commit awal" scope compares against it. */
+  let baseHead = '';
+  let scopeKey = '';
+  /** Scope options are created once; the branch option is kept so it can be disabled without querying the select. */
+  let scopeBuilt = false;
+  /** @type {HTMLOptionElement | null} */
+  let branchOption = null;
 
   function setStatus(message, isError = false) {
     statusEl.textContent = message || '';
@@ -52,6 +75,7 @@ export function createChangesTab(container, opts) {
   }
 
   function openDiscardConfirm(entries, all = false) {
+    if (scope !== 'folder') return;
     if (!entries.length || busy || (!hasHead && (all || entries.some(f => f.kind !== 'untracked')))) return;
     pendingDiscard = [...entries];
     pendingCwd = currentCwd;
@@ -119,6 +143,7 @@ export function createChangesTab(container, opts) {
     try {
       const res = await git.diff(platform, currentCwd, entry.path, {
         untracked: entry.kind === 'untracked',
+        ...(scope === 'branch' ? { base: baseHead } : {}),
       });
       if (seq !== diffSeq) return;
       if (res.truncated) {
@@ -146,6 +171,7 @@ export function createChangesTab(container, opts) {
   }
 
   function renderFileList() {
+    const editable = scope === 'folder';
     if (!isRepo) {
       emptyEl.textContent = 'Folder ini bukan repo git';
       emptyEl.hidden = false;
@@ -159,7 +185,7 @@ export function createChangesTab(container, opts) {
     }
 
     if (files.length === 0) {
-      emptyEl.textContent = 'Tidak ada perubahan lokal.';
+      emptyEl.textContent = EMPTY_TEXT[scope];
       emptyEl.hidden = false;
       fileList.replaceChildren();
       diffWrap.hidden = true;
@@ -171,10 +197,10 @@ export function createChangesTab(container, opts) {
     }
 
     emptyEl.hidden = true;
-    discardAllBtn.hidden = false;
+    discardAllBtn.hidden = !editable;
     discardAllBtn.disabled = !hasHead || busy;
     discardAllBtn.title = hasHead ? '' : git.NO_HEAD_DISCARD;
-    commitForm.hidden = false;
+    commitForm.hidden = !editable;
     summaryEl.textContent = `Perubahan (${files.length})`;
 
     const frag = document.createDocumentFragment();
@@ -192,28 +218,89 @@ export function createChangesTab(container, opts) {
         renderFileList();
         void loadDiff(file);
       });
+      li.append(selectBtn);
 
-      const discardBtn = document.createElement('button');
-      discardBtn.type = 'button';
-      discardBtn.className = 'change-discard-btn';
-      const needsHead = !hasHead && file.kind !== 'untracked';
-      discardBtn.disabled = needsHead || busy;
-      discardBtn.title = needsHead ? git.NO_HEAD_DISCARD : `Batalkan ${file.path}`;
-      discardBtn.textContent = 'Batalkan';
-      discardBtn.addEventListener('click', (event) => {
-        event.stopPropagation();
-        openDiscardConfirm([file]);
-      });
+      if (editable) {
+        const discardBtn = document.createElement('button');
+        discardBtn.type = 'button';
+        discardBtn.className = 'change-discard-btn';
+        const needsHead = !hasHead && file.kind !== 'untracked';
+        discardBtn.disabled = needsHead || busy;
+        discardBtn.title = needsHead ? git.NO_HEAD_DISCARD : `Batalkan ${file.path}`;
+        discardBtn.textContent = 'Batalkan';
+        discardBtn.addEventListener('click', (event) => {
+          event.stopPropagation();
+          openDiscardConfirm([file]);
+        });
 
-      const discardControl = document.createElement('span');
-      discardControl.className = 'change-discard-control';
-      if (needsHead) discardControl.title = git.NO_HEAD_DISCARD;
-      discardControl.appendChild(discardBtn);
-      li.append(selectBtn, discardControl);
+        const discardControl = document.createElement('span');
+        discardControl.className = 'change-discard-control';
+        if (needsHead) discardControl.title = git.NO_HEAD_DISCARD;
+        discardControl.appendChild(discardBtn);
+        li.append(discardControl);
+      }
       frag.appendChild(li);
     }
     fileList.replaceChildren(frag);
     updateCommitButton();
+  }
+
+  /**
+   * @param {string} label
+   * @param {string} value
+   */
+  function optionNode(label, value) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = label;
+    return option;
+  }
+
+  /**
+   * Scope controls follow the chat. The turn list is rebuilt only when its contents change, so an open
+   * dropdown stays open across unrelated re-renders.
+   */
+  function renderScopeControls() {
+    if (!scopeBuilt) {
+      scopeBuilt = true;
+      for (const item of SCOPES) {
+        const node = optionNode(item.label, item.id);
+        if (item.id === 'branch') branchOption = node;
+        scopeSelect.append(node);
+      }
+    }
+    scopeSelect.value = scope;
+    if (branchOption) branchOption.disabled = !baseHead;
+
+    const turns = turnsWithChanges(activeConv?.messages ?? []);
+    turnSelect.hidden = scope !== 'turn';
+    if (scope === 'turn') {
+      const key = turns.map(turn => `${turn.id}:${turn.files.length}`).join('|');
+      if (key !== scopeKey) {
+        scopeKey = key;
+        turnSelect.replaceChildren(...(turns.length
+          ? turns.map(turn => optionNode(`Giliran ${turn.number} · ${turn.files.length} file`, turn.id))
+          : [optionNode('Belum ada giliran dengan perubahan', '')]));
+      }
+      turnSelect.disabled = !turns.length;
+      turnId = turns.find(turn => turn.id === turnId)?.id ?? turns[0]?.id ?? '';
+      turnSelect.value = turnId;
+    }
+    scopeNote.textContent = SCOPES.find(item => item.id === scope)?.note ?? '';
+  }
+
+  /**
+   * Files for the current scope. The chat scopes filter the folder's status by the paths the chat touched.
+   * @param {string} platform
+   */
+  async function loadEntries(platform) {
+    if (scope === 'branch') {
+      return { repo: true, hasHead: true, files: await git.branchChanges(platform, currentCwd, baseHead) };
+    }
+    const res = await git.status(platform, currentCwd);
+    if (scope === 'folder' || !res.repo) return res;
+    const paths = scopePaths(scope, activeConv?.messages ?? [], turnId);
+    return { ...res, files: res.files.filter(file => inScope(file, res, paths)) };
   }
 
   async function refresh({ loadSelected = true } = {}) {
@@ -224,7 +311,7 @@ export function createChangesTab(container, opts) {
     setStatus('');
 
     try {
-      const res = await git.status(platform, currentCwd);
+      const res = await loadEntries(platform);
       if (seq !== refreshSeq) return;
       isRepo = res.repo;
       hasHead = res.hasHead;
@@ -257,11 +344,23 @@ export function createChangesTab(container, opts) {
   discardAllBtn.addEventListener('click', () => openDiscardConfirm(files, true));
   commitInput.addEventListener('input', updateCommitButton);
 
+  scopeSelect.addEventListener('change', () => {
+    scope = /** @type {import('./panel-changes-scope.js').ChangeScope} */ (scopeSelect.value);
+    selectedPath = '';
+    renderScopeControls();
+    void refresh();
+  });
+  turnSelect.addEventListener('change', () => {
+    turnId = turnSelect.value;
+    selectedPath = '';
+    void refresh();
+  });
+
   commitForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     const platform = opts.getPlatform();
     const msg = commitInput.value.trim();
-    if (!platform || !msg || !files.length || busy) return;
+    if (scope !== 'folder' || !platform || !msg || !files.length || busy) return;
 
     busy = true;
     setStatus('');
@@ -283,6 +382,17 @@ export function createChangesTab(container, opts) {
   return {
     setWorktree(worktree, title = '') {
       worktreeActions.setWorktree(worktree, title);
+    },
+    /**
+     * The chat whose changes the scopes filter. Updates only the controls; the list refreshes when the
+     * turn ends, when the tab is shown, or when the chat changes.
+     * @param {import('./state.js').Conversation | null} conv
+     */
+    setActivity(conv) {
+      activeConv = conv;
+      baseHead = conv?.gitBase?.head ?? '';
+      if (scope === 'branch' && !baseHead) scope = 'folder';
+      renderScopeControls();
     },
     setCwd(cwd) {
       const next = cwd || '~';

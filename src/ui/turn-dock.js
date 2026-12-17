@@ -29,7 +29,7 @@ export function activeTurnPrompt(conv) {
  * @param {{
  *   onAnswerQuestion?: (messageId: string, answer: string) => Promise<boolean> | boolean,
  *   onDismissQuestion?: (messageId: string) => void,
- *   onRecoverPermission?: (messageId: string, action: string) => Promise<string | void> | void,
+ *   onRecoverPermission?: (messageId: string, action: string, scope?: 'turn' | 'chat') => Promise<string | void> | void,
  *   onRetry?: (messageId: string) => void,
  * }} handlers
  */
@@ -257,18 +257,25 @@ export function createTurnDock(handlers) {
     const actions = el('div', 'turn-dock-actions');
 
     if (blocked.actions?.includes('change-permission')) {
-      const targetPerm = blocked.suggestedPermission === 'full' ? 'full' : 'edit';
-      const permLabel = targetPerm === 'full' ? 'Akses penuh' : 'Edit di folder';
+      // Only Plan can be escalated, and it escalates to Auto.
+      const targetPerm = 'edit';
+      const permLabel = 'Auto';
       if (confirming) {
         children.push(el('p', 'turn-dock-subtext',
-          `Izin chat ini akan diubah ke ${permLabel} untuk ${blocked.folder || 'folder kerja chat'} lalu percobaan diulang.`));
-        const confirmBtn = el('button', 'turn-dock-btn-primary', `Konfirmasi ${permLabel}`);
+          `Pilih cakupan izin ${permLabel} untuk ${blocked.folder || 'folder kerja chat'}. Percobaan diulang dengan prompt yang sama.`));
+        // "Untuk giliran ini" leaves the chat's permission alone; "Untuk chat ini" keeps it for later messages too.
+        const confirmBtn = el('button', 'turn-dock-btn-primary', 'Untuk giliran ini');
         confirmBtn.type = 'button';
-        confirmBtn.addEventListener('click', () => {
+        const chatBtn = el('button', 'turn-dock-btn-ghost', 'Untuk chat ini');
+        chatBtn.type = 'button';
+        const submitScope = scope => {
           confirmBtn.disabled = true;
+          chatBtn.disabled = true;
           confirmingId = '';
-          void handlers.onRecoverPermission?.(message.id, targetPerm);
-        });
+          void handlers.onRecoverPermission?.(message.id, targetPerm, scope);
+        };
+        confirmBtn.addEventListener('click', () => submitScope('turn'));
+        chatBtn.addEventListener('click', () => submitScope('chat'));
         const cancelBtn = el('button', 'turn-dock-btn-ghost', 'Batal');
         cancelBtn.type = 'button';
         cancelBtn.addEventListener('click', () => {
@@ -276,7 +283,7 @@ export function createTurnDock(handlers) {
           lastKey = null;
           render(currentConv);
         });
-        actions.append(confirmBtn, cancelBtn);
+        actions.append(confirmBtn, chatBtn, cancelBtn);
       } else {
         const allowBtn = el('button', 'turn-dock-btn-primary', `Izinkan ${permLabel} & coba lagi`);
         allowBtn.type = 'button';

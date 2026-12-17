@@ -252,29 +252,31 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
           .finally(() => store.notify());
       }
     },
-    /** @param {string} messageId @param {string} action */
-    async onRecoverPermission(messageId, action) {
+    /**
+     * @param {string} messageId @param {string} action
+     * @param {'turn' | 'chat'} [scope] "turn" retries with the new permission only; "chat" keeps it for the chat.
+     */
+    async onRecoverPermission(messageId, action, scope = 'turn') {
       const { conv, message } = findMessage(messageId);
       if (!message) return;
-      if (action === 'edit' || action === 'full') {
+      if (action === 'edit') {
         if (message.blocked?.state !== 'blocked') return;
         const previousBlocked = message.blocked;
-        const previousPerm = conv.activePermission;
-        conv.activePermission = action;
+        const forChat = scope === 'chat';
         message.blocked = { ...previousBlocked, state: 'resolved' };
         store.notify();
-        const label = action === 'full' ? 'Akses penuh' : 'Edit di folder';
+        const label = 'Auto';
         try {
+          // The retry carries the permission itself, so the chat's saved permission only changes when accepted.
           const accepted = await queue.retry(conv, message, { permission: action });
           if (accepted) {
-            toast(`Izin diubah ke ${label} dan percobaan ulang dimulai.`);
+            if (forChat) await persistence.setConversationPermission(conv, action);
+            toast(`Izin ${forChat ? 'chat ini' : 'giliran ini'} diubah ke ${label} dan percobaan ulang dimulai.`);
           } else {
-            conv.activePermission = previousPerm;
             message.blocked = previousBlocked;
             store.notify();
           }
         } catch {
-          conv.activePermission = previousPerm;
           message.blocked = previousBlocked;
           store.notify();
           toast('Gagal memulai percobaan ulang.', { tone: 'error' });

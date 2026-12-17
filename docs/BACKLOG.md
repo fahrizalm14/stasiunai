@@ -24,7 +24,16 @@ Centang pekerjaan setelah hasilnya diverifikasi. Kriteria per tahap ada di [STAG
 - [x] **Worktree otomatis (#9).** Pemicu antrean saat folder sibuk, tombol inline **Jalankan di worktree baru**/**Tunggu**, kebijakan proyek `ask`/`auto`, migrasi `011_project_worktree` dan `012_project_worktree_setup`, rollback aman, serta penanganan tugas latar belakang dan pemulihan antrean.
 - [x] **Isi worktree (#9).** Salin file ignored sesuai `.worktreeinclude`, opsi bawa perubahan lokal yang belum di-commit, perintah setup proyek sebagai langkah kerja, dan peringatan perubahan yang tertinggal di folder asal.
 - [x] **Konteks dan hasil worktree (#9).** Catatan konteks untuk sesi baru ketiga adapter, pembatasan tulis sesuai kemampuan adapter, panel Perubahan/Terminal/Artefak mengikuti folder worktree termasuk setelah restart, serta aksi Handoff/Branch/Commit/PR dengan deteksi konflik (terverifikasi lewat tes fixture).
-- [x] **Pembersihan otomatis dan snapshot (#9).** Worktree bersih dihapus setelah giliran selesai atau arsip, worktree berubah disimpan snapshot-nya sebelum dihapus saat arsip atau batas 15, chat pinned/sibuk/berantre dilindungi, dan pemulihan lewat `restoreWorktree` (terverifikasi lewat tes fixture).
+- [x] **Pembersihan otomatis dan snapshot (#9).** Worktree bersih dihapus saat chat diarsipkan atau dari batas 15 (tidak lagi setelah giliran selesai), worktree berubah disimpan snapshot-nya sebelum dihapus, chat pinned/sibuk/berantre dilindungi, dan pemulihan lewat `restoreWorktree` (terverifikasi lewat tes fixture).
+- [x] **Worktree bertahan per chat.** Giliran selesai tidak lagi menghapus worktree, baik bersih maupun berubah. Sesi, folder, dan panel Perubahan tetap mengikuti worktree sampai arsip (`tests/core/worktree-cleanup.test.js`).
+
+### Izin dan panel Perubahan
+
+- [x] **Preset Plan dan Auto.** Pilihan izin hanya Plan (baca saja) dan Auto (edit di folder). Preset Penuh dihapus; nilai lama `full` dijalankan sebagai Auto (`tests/agents/args-models.test.js`, `tests/core/questions.test.js`).
+- [x] **Izin per chat (penyimpanan).** Migrasi `013_conversation_permission`; override tersimpan, terbaca setelah buka ulang, dan kembali ke default saat null (`tests/store/repo.test.js`). Alur pilihan **Dari pengaturan** di composer dan pemulihan setelah muat ulang belum punya tes.
+- [x] **Kartu izin bercakupan (giliran).** **Untuk giliran ini** pada kartu dan dock mengirim ulang prompt yang sama dengan izin baru (`tests/ui/turn-cards.test.js`). Jalur **Untuk chat ini** belum punya tes.
+- [x] **Cakupan panel Perubahan.** Folder kerja, Dari chat ini, Per giliran, dan Sejak commit awal. Pencocokan path memakai root repo sehingga proyek di subfolder juga cocok (`tests/ui/panel-changes-scope.test.js`).
+- [ ] Uji manual di aplikasi desktop untuk kartu izin bercakupan dan panel Perubahan dengan chat yang punya worktree.
 
 ### Antarmuka
 

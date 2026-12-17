@@ -75,6 +75,8 @@ export async function ensureStoredConversation(store, chats, conv) {
       const oldId = conv.id;
       conv.id = created.id;
       conv.persisted = true;
+      // A permission chosen before the first save belongs to the new row too.
+      if (conv.permissionOverride) await chats.setPermission?.(created.id, conv.activePermission).catch(() => {});
       store.state.conversations = store.state.conversations.filter(item => item === conv || item.id !== created.id);
       if (store.state.activeConversationId === oldId) store.state.activeConversationId = conv.id;
       store.notify();

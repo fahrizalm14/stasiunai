@@ -23,7 +23,7 @@ test('migrates a new directory once, enables WAL and foreign keys, and reopens h
   expect((await reopened.searchConversations('riwayat')).map(row => row.id)).toEqual([chat.id]);
 
   const db = createSqlite(platform, `${dir}/stasiunai.db`);
-  expect(await db.query('SELECT version FROM schema_version ORDER BY version;')).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }, { version: 9 }, { version: 10 }, { version: 11 }, { version: 12 }]);
+  expect(await db.query('SELECT version FROM schema_version ORDER BY version;')).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }, { version: 9 }, { version: 10 }, { version: 11 }, { version: 12 }, { version: 13 }]);
   expect(await db.query('PRAGMA journal_mode;')).toEqual([{ journal_mode: 'wal' }]);
   expect(await db.query('PRAGMA foreign_keys;')).toEqual([{ foreign_keys: 1 }]);
   expect(await db.query('PRAGMA trusted_schema;')).toEqual([{ trusted_schema: 0 }]);
@@ -44,7 +44,7 @@ test('rolls back schema changes and the version record when a migration fails', 
   expect(await db.query("SELECT name FROM sqlite_schema WHERE name = 'projects';")).toEqual([]);
   const store = await openStore(platform, { dir });
   expect(await store.listProjects()).toEqual([]);
-  expect(await db.query('SELECT version FROM schema_version ORDER BY version;')).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }, { version: 9 }, { version: 10 }, { version: 11 }, { version: 12 }]);
+  expect(await db.query('SELECT version FROM schema_version ORDER BY version;')).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }, { version: 9 }, { version: 10 }, { version: 11 }, { version: 12 }, { version: 13 }]);
 }));
 
 test('upgrades a version 1 database and rebuilds its search index', () => withStoreDir(async dir => {
@@ -245,4 +245,17 @@ test('compaction migration removes orphaned packets and retires sessions with li
   expect(await upgraded.getSetting('compactContext:deleted-chat:agy')).toBeNull();
   expect(await upgraded.getSetting(key)).toMatchObject({ pending: true });
   expect(await upgraded.listLatestAgentSessions(chat.id)).toEqual([]);
+}));
+
+test('stores a per-chat permission override that survives reopening and clears back to the default', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const chat = await store.createConversation({ title: 'Izin' });
+  expect((await store.getConversation(chat.id)).permission).toBeNull();
+
+  await store.updateConversation(chat.id, { permission: 'read-only' });
+  const reopened = await openStore(platform, { dir });
+  expect((await reopened.getConversation(chat.id)).permission).toBe('read-only');
+
+  await reopened.updateConversation(chat.id, { permission: null });
+  expect((await reopened.getConversation(chat.id)).permission).toBeNull();
 }));

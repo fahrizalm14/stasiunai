@@ -172,7 +172,7 @@ export function createPlanTab(container) {
     if (!entries.length) {
       const empty = document.createElement('div');
       empty.className = 'panel-empty';
-      empty.textContent = 'Belum ada rencana. Agen menyusun rencana untuk tugas bertahap, atau pakai mode Hanya baca.';
+      empty.textContent = 'Belum ada rencana. Agen menyusun rencana untuk tugas bertahap, atau pakai izin Plan.';
       body.replaceChildren(empty);
       return;
     }

@@ -604,7 +604,9 @@ export function createTaskQueue({
     const repo = getRepo();
     if (question.id && repo?.dismissQuestion) {
       if (!await persistQuestion(conv, message)) throw new Error(QUESTION_NOT_STORED);
-      if (!await repo.dismissQuestion(question.id)) {
+      // A failed write is treated like "not changed"; the stored row decides whether it actually landed.
+      const dismissed = await repo.dismissQuestion(question.id).catch(() => null);
+      if (!dismissed) {
         const stored = await storedQuestion(conv, message);
         if (!stored || stored.status === 'pending') throw new Error(QUESTION_NOT_DISMISSED);
         adoptStoredQuestion(conv, question, stored);

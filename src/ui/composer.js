@@ -10,21 +10,17 @@ import { createAgentIcon, createIcon } from './icons.js';
 import { getEffortLabel, openModelMenu } from './model-menu.js';
 import { createPopover } from './popover.js';
 import { createSpinner } from './spinner.js';
-import { canSendTurn, selectedModel } from './state.js';
+import { canSendTurn, normalizePermission, selectedModel } from './state.js';
 import { formatCwdLabel } from './time.js';
 
 const PERMISSION_META = {
   'read-only': {
     icon: /** @type {const} */ ('lock'),
-    description: 'Agen hanya bisa membaca file tanpa mengubahnya',
+    description: 'Plan: agen hanya membaca file dan tidak mengubahnya',
   },
   edit: {
     icon: /** @type {const} */ ('lock-open'),
-    description: 'Agen bisa mengedit file di dalam folder kerja',
-  },
-  full: {
-    icon: /** @type {const} */ ('shield'),
-    description: 'Agen bebas menjalankan perintah dan mengedit file',
+    description: 'Auto: agen mengedit file di dalam folder kerja',
   },
 };
 
@@ -38,7 +34,7 @@ const PERMISSION_META = {
  *   onAgentChange?: (agent: import('./state.js').AgentId) => void,
  *   onModelChange?: (modelId: string) => void,
  *   onEffortChange?: (effort: import('./state.js').EffortLevel) => void,
- *   onPermissionChange?: (perm: import('./state.js').PermissionPreset) => void,
+ *   onPermissionChange?: (perm: import('./state.js').PermissionPreset | null) => void,
  *   onOpenFolderPicker?: (currentCwd: string) => void,
  *   onSelectProject?: (projectId: string) => void,
  *   onNewProject?: () => void,
@@ -430,9 +426,16 @@ export function createComposer(container, handlers) {
         description: PERMISSION_META[perm.id]?.description || '',
         icon: PERMISSION_META[perm.id]?.icon || 'lock',
         role: 'menuitemradio',
-        checked: currentPerm === perm.id,
+        checked: currentPerm === perm.id && Boolean(lastConv.permissionOverride),
         onSelect: () => handlers.onPermissionChange?.(perm.id),
-      })),
+      })).concat({
+        label: 'Dari pengaturan',
+        description: 'Ikuti izin default project atau global',
+        icon: 'settings',
+        role: 'menuitemradio',
+        checked: !lastConv.permissionOverride,
+        onSelect: () => handlers.onPermissionChange?.(null),
+      }),
     });
   });
 

@@ -5,6 +5,7 @@ import { createWorkspaceFiles } from '../core/workspace-files.js';
 import { applyWorktree, getVisibleConversations, mapStoredConversation, mapStoredMessage } from './stored-chat.js';
 import { ensureStoredConversation } from './turns.js';
 import { backgroundWorkFor } from '../core/background-work.js';
+import { normalizePermission } from './state.js';
 
 /** @typedef {import('./state.js').Conversation} Conversation */
 /** @typedef {import('./state.js').GlobalDefaults} GlobalDefaults */
@@ -49,7 +50,7 @@ function conversationDefaults(defaults = {}) {
     activeModel: defaults.model ?? '',
     configuredModel: Boolean(defaults.model),
     activeEffort: defaults.effort ?? 'medium',
-    activePermission: defaults.permission ?? 'edit',
+    activePermission: normalizePermission(defaults.permission),
     cwd: defaults.cwd ?? '~',
     remote: Boolean(defaults.remote),
   };
@@ -212,6 +213,9 @@ export function createPersistence({
         messages, sessions: { ...opened.sessions }, lastMessageAgent: last?.agent ?? null, loaded: true,
       });
       applyWorktree(conv, opened.conversation);
+      // A permission the chat chose outlives the reload; without one, the project or global default applies.
+      conv.permissionOverride = Boolean(opened.conversation?.permission);
+      if (conv.permissionOverride) conv.activePermission = normalizePermission(opened.conversation.permission);
       if (last) {
         if (last.agent !== defaults.agent) conv.activeModel = '';
         conv.activeAgent = last.agent;
@@ -311,6 +315,27 @@ export function createPersistence({
     await loadConversation(conv);
     store.notify();
     return true;
+  }
+
+  /**
+   * Save the chat's own permission. `null` hands the chat back to the project or global default.
+   * @param {import('./state.js').Conversation} conv
+   * @param {import('./state.js').PermissionPreset | null} permission
+   */
+  async function setConversationPermission(conv, permission) {
+    if (permission) {
+      conv.activePermission = permission;
+      conv.permissionOverride = true;
+    } else {
+      const defaults = await resolveDefaults(conv.projectId);
+      conv.activePermission = normalizePermission(defaults.activePermission);
+      conv.permissionOverride = false;
+    }
+    store.notify();
+    if (conv.persisted && repo) {
+      await repo.updateConversation(conv.id, { permission: conv.permissionOverride ? conv.activePermission : null })
+        .catch(() => {});
+    }
   }
 
   /** Remember a chat's working folder so it survives a reload. @param {string} id @param {string} folderPath */
@@ -445,11 +470,13 @@ export function createPersistence({
         ...(project.defaultAgent ? { activeAgent: project.defaultAgent } : {}),
         ...(project.defaultModel ? { activeModel: project.defaultModel, configuredModel: true } : {}),
         ...(project.defaultEffort ? { activeEffort: project.defaultEffort } : {}),
-        ...(project.permission ? { activePermission: project.permission } : {}),
+        ...(project.permission ? { activePermission: normalizePermission(project.permission) } : {}),
         remote: Boolean(project.remote),
       };
     }
     if (!conv.persisted) conv.projectId = project.id;
+    // The chat's own permission stays when the project changes; only chats that follow defaults take the new one.
+    if (conv.permissionOverride) delete defaults.activePermission;
     Object.assign(conv, defaults);
     onAlignModel(conv);
     store.notify();
@@ -495,7 +522,7 @@ export function createPersistence({
   return {
     init, refreshConversations, searchConversations, openConversation, createNewChat, ensureLoaded,
     applyProjectToActive, renameConversation, moveConversation, togglePinConversation, archiveConversation, deleteConversation,
-    importCliSession, setConversationFolder,
+    importCliSession, setConversationFolder, setConversationPermission,
     createProject, updateProject, archiveProject, saveGlobalDefaults,
     getChatsService: () => state.storageReady ? chats : null,
     getRepo: () => state.storageReady ? repo : null,

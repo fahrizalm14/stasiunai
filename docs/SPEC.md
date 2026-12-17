@@ -46,11 +46,14 @@ Rinciannya ada di [protokol CLI](reference/cli-protocols.md), beserta sampel kel
 
 | Preset | Claude Code | Codex | Antigravity |
 |---|---|---|---|
-| Hanya baca | `--permission-mode plan` | `read-only` | Mode default dengan daftar perintah baca |
-| Edit di folder | `--permission-mode acceptEdits` | `workspace-write` | `--mode accept-edits` dan daftar perintah baca/dev |
-| Penuh | `--permission-mode bypassPermissions` | `danger-full-access` | `--dangerously-skip-permissions` |
+| Plan | `--permission-mode plan` | `read-only` | Mode default dengan daftar perintah baca |
+| Auto | `--permission-mode acceptEdits` | `workspace-write` | `--mode accept-edits` dan daftar perintah baca/dev |
+
+Preset Penuh sudah dihapus dari pilihan. Nilai tersimpan `full` dijalankan sebagai Auto di adapter, sehingga pengaturan lama tidak memberi akses penuh secara diam-diam.
 
 Codex memakai `approval_policy="never"`. Antigravity memakai `--settings` dengan pola `command(...)` untuk perintah yang secara eksplisit didukung pada preset baca dan edit. Daftar perintah ada di adapter `src/core/agents/agy.js`.
+
+Izin dapat diatur per chat. Pilihan **Dari pengaturan** di composer menghapus override chat dan kembali ke default proyek atau global. Override disimpan di kolom `conversations.permission` (migrasi `013_conversation_permission`) sehingga tetap berlaku setelah aplikasi dimuat ulang. Saat giliran gagal karena izin Plan, kartu izin menawarkan **Untuk giliran ini** (hanya prompt dan lampiran yang sama dikirim ulang dengan izin Auto) atau **Untuk chat ini** (izin chat ikut diubah), lalu percobaan dimulai. Perintah yang ditolak di bawah Auto tidak mendapat tombol izin, karena Auto adalah preset tertinggi yang tersedia. Persetujuan per aksi untuk setiap perintah belum didukung; izin hanya berupa preset di atas.
 
 ## 5. Model dan tugas internal
 
@@ -66,8 +69,9 @@ Satu percakapan menyimpan satu atau lebih sesi CLI. Balasan pada agen yang sama 
 - Saat pesan dikirim di chat tanpa sesi CLI, folder proyek sedang dipakai chat lain, dan foldernya repo Git, antrean menawarkan **Jalankan di worktree baru** atau **Tunggu**. Pengaturan proyek dapat memilih kebijakan `ask` atau `auto` untuk membuat worktree tanpa bertanya.
 - Pembuatan worktree dapat menyalin file ignored yang cocok dengan `.worktreeinclude` (tanpa menimpa file yang ada dan melewati symlink), membawa perubahan lokal yang belum di-commit bila opsi proyek diaktifkan, dan menjalankan perintah setup proyek dengan batas waktu lima menit. Keluaran setup dicatat sebagai langkah kerja. Perubahan yang tidak dibawa tetap di folder asal dan pengguna diberi peringatan.
 - Sesi CLI baru di worktree menerima catatan konteks berisi path worktree, repo, commit dasar, larangan mengubah folder asal, dan info perintah setup. Saat adapter mendukung, penulisan di luar folder kerja ditolak: Claude Code memakai `permissions.blockWritesOutsideWorkingDirectories`, Codex memakai sandbox `workspace-write`; Antigravity belum membatasi path melalui aturan izin.
+- Panel **Perubahan** memakai cakupan **Folder kerja** (semua perubahan lokal; satu-satunya cakupan yang bisa dibatalkan atau di-commit), **Dari chat ini** (file yang tercatat di langkah tulis chat), **Per giliran** (file dari satu giliran), dan **Sejak commit awal** (dibandingkan dengan commit dasar chat, hanya baca). Cakupan chat memakai jejak langkah, sehingga perubahan chat lain di folder yang sama tidak ikut tampil. Diff selalu menampilkan kondisi file saat ini.
 - Panel **Perubahan** menyediakan aksi **Handoff ke folder proyek** (menerapkan perubahan committed dan belum di-commit beserta file baru non-ignored dengan deteksi konflik sebelum menulis folder asal dan rollback bila gagal), **Commit** lokal, **Buat branch**, dan **Buat PR** lewat push branch lalu GitHub CLI `gh`. File kredensial tidak pernah dibaca atau ditampilkan.
-- Worktree bersih dihapus otomatis setelah giliran selesai atau saat chat diarsipkan, lalu chat kembali ke folder asalnya. Chat pinned, proses yang sedang berjalan, subtask latar belakang, atau antrean yang masih aktif mencegah pembersihan.
+- Worktree tetap terpasang pada chat setelah giliran selesai, baik bersih maupun berubah, sehingga sesi, folder, dan panel Perubahan tetap sama di giliran berikutnya. Saat chat diarsipkan, worktree dibersihkan dan chat kembali ke folder asalnya: worktree bersih dihapus, worktree berubah di-snapshot lebih dulu. Chat pinned, proses yang sedang berjalan, subtask latar belakang, atau antrean yang masih aktif mencegah pembersihan.
 - Worktree berisi perubahan—termasuk commit di luar commit dasar dan Artefak yang belum disalin—disimpan snapshot-nya terlebih dahulu sebelum dihapus saat chat diarsipkan atau jumlah worktree melewati batas 15. Worktree tertua yang tidak pinned atau sibuk digusur lebih dulu. Jika snapshot gagal dibuat, worktree tidak dihapus; jika penghapusan gagal setelah reset, snapshot dipulihkan kembali ke folder.
 - Snapshot disimpan di `~/.stasiunai/worktree-snapshots/<nama-worktree>-<hash>/` sebagai bundle Git dan `meta.json`. Snapshot memuat HEAD, perubahan terlacak, dan file untracked non-ignored; file ignored seperti kredensial tidak ikut. `restoreWorktree` memulihkan isi snapshot ke path semula tanpa membuat atau memakai ulang branch.
 - Chat yang worktree-nya hilang ditandai dan pill menampilkan **Worktree hilang · snapshot** bila snapshot tersedia. Antrean ditahan sampai pengguna memilih memulihkan worktree atau pindah ke folder proyek; metadata worktree berubah atau berantre dipertahankan agar pilihan pindahkan atau batalkan tugas tetap tersedia. Worktree tidak dipindahkan atau dihapus selama masih dipakai tugas latar belakang.

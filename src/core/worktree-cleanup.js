@@ -146,29 +146,15 @@ export function createWorktreeCleanup({
   }
 
   /**
-   * A settled turn removes its clean worktree and returns the chat to its origin folder.
-   * Dirty worktrees, pinned chats, queued work, and chats with background subtasks stay untouched.
+   * A settled turn keeps the chat's worktree: the user chose it, and its CLI session lives there.
+   * Only an archived chat is cleaned up here (see cleanupArchived); other worktrees go away on archive,
+   * when the limit is exceeded, or through the explicit remove action.
    * @param {any} conv
    */
   async function cleanupAfterTurn(conv) {
     if (!conv?.worktree) return { removed: false, snapshot: false };
     if (conv.archived) return cleanupArchived(conv);
-    if (conv.pinned || conv.worktreeMissing) return { removed: false, snapshot: false };
-    const platform = getPlatform();
-    if (!platform) return { removed: false, snapshot: false };
-    if (hasQueuedWork(conv) || activeProcess(conv, conv.worktree.path)) {
-      return { removed: false, snapshot: false };
-    }
-    try {
-      if (await changesFor(platform, conv)) return { removed: false, snapshot: false };
-      const blocked = () => (activeProcess(conv, conv.worktree.path) || hasQueuedWork(conv) ? BUSY_REASON : '');
-      const removed = await removeWorktree(platform, conv.worktree, { beforeRemove: blocked });
-      if (removed === false) return { removed: false, snapshot: false };
-      await settleMetadata(conv, false);
-      return { removed: true, snapshot: false };
-    } catch {
-      return { removed: false, snapshot: false };
-    }
+    return { removed: false, snapshot: false };
   }
 
   /**

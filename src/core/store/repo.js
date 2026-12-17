@@ -24,7 +24,8 @@ const projectColumns = `id, name, path, remote, archived, default_agent AS defau
   setup_command AS setupCommand, created_at AS createdAt, updated_at AS updatedAt`;
 const conversationColumns = `id, project_id AS projectId, title, pinned, archived,
   created_at AS createdAt, updated_at AS updatedAt, worktree_path AS worktreePath,
-  worktree_base AS worktreeBase, worktree_repo AS worktreeRepo, folder_path AS folderPath`;
+  worktree_base AS worktreeBase, worktree_repo AS worktreeRepo, folder_path AS folderPath,
+  permission`;
 const sessionColumns = `id, conversation_id AS conversationId, agent, session_id AS sessionId,
   model, effort, remote, started_at AS startedAt, ended_at AS endedAt`;
 const messageColumns = `id, conversation_id AS conversationId, agent_session_id AS agentSessionId,
@@ -41,7 +42,7 @@ const projectFields = {
 const conversationFields = {
   projectId: 'project_id', title: 'title', pinned: 'pinned', archived: 'archived',
   worktreePath: 'worktree_path', worktreeBase: 'worktree_base', worktreeRepo: 'worktree_repo',
-  folderPath: 'folder_path',
+  folderPath: 'folder_path', permission: 'permission',
 };
 const sessionFields = { model: 'model', effort: 'effort', remote: 'remote', endedAt: 'ended_at' };
 const messageFields = {

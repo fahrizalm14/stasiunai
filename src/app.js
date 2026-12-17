@@ -522,9 +522,7 @@ function mountChatShell() {
       store.notify();
     },
     onPermissionChange(perm) {
-      const conv = store.getActiveConversation();
-      conv.activePermission = perm;
-      store.notify();
+      void persistence.setConversationPermission(store.getActiveConversation(), perm);
     },
     onOpenFolderPicker(currentCwd) {
       const conv = store.getActiveConversation();

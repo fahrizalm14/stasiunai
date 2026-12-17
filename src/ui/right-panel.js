@@ -336,6 +336,7 @@ export function createRightPanel(opts) {
     renderTasks(conv);
     memoryTab?.setConversation(conv);
     changesTab.setWorktree(conv?.worktree ?? null, conv?.title ?? '');
+    changesTab.setActivity(conv);
 
     const cwd = conv?.cwd || '~';
     const convKey = `${conv?.id || ''}|${cwd}`;

@@ -42,9 +42,9 @@ test('question card submits on Enter and enables submit button only when text is
   expect(answers).toEqual([['m-enter', 'feat/baru']]);
 }));
 
-test('blocked card confirms Edit di folder before retrying and keeps technical details', () => withDOM(async () => {
+test('blocked card confirms Auto before retrying and keeps technical details', () => withDOM(async () => {
   const calls = [];
-  const card = createBlockedCard({ onRecoverPermission: (id, action) => calls.push([id, action]) }, () => 'm2');
+  const card = createBlockedCard({ onRecoverPermission: (id, action, scope) => calls.push([id, action, scope]) }, () => 'm2');
   card.update({
     blocked: { state: 'blocked', source: 'preset', message: 'Codex tidak bisa menyimpan file a.md.', actions: ['change-permission'], folder: '/p' },
     denials: [{ tool: 'file_change', path: '/p/a.md', write: true }], notes: ['sandbox: read-only'], usage: { inputTokens: 5, outputTokens: 2 },
@@ -53,8 +53,8 @@ test('blocked card confirms Edit di folder before retrying and keeps technical d
   click(card.el.querySelectorAll('button').find(node => node.textContent === 'Ubah izin dan coba lagi'));
   expect(calls).toEqual([]);
   expect(card.el.textContent).toContain('/p');
-  click(card.el.querySelectorAll('button').find(node => node.textContent === 'Konfirmasi Edit di folder'));
-  expect(calls).toEqual([['m2', 'edit']]);
+  click(card.el.querySelectorAll('button').find(node => node.textContent === 'Untuk giliran ini'));
+  expect(calls).toEqual([['m2', 'edit', 'turn']]);
   const log = card.el.querySelector('.turn-card-log').textContent;
   expect(log).toContain('Ditolak: file_change · /p/a.md');
   expect(log).toContain('Token: 5 masuk · 2 keluar');
@@ -152,7 +152,7 @@ test('inline turn dock renders single-choice options, submits custom answer on E
   const recovered = [];
   const dock = createTurnDock({
     onAnswerQuestion: (id, text) => { answers.push([id, text]); return true; },
-    onRecoverPermission: (id, action) => { recovered.push([id, action]); },
+    onRecoverPermission: (id, action, scope) => { recovered.push([id, action, scope]); },
   });
 
   const conv = createConversation({ id: 'c-dock' });
@@ -177,13 +177,13 @@ test('inline turn dock renders single-choice options, submits custom answer on E
   conv.messages[0].question.status = 'answered';
   conv.messages.push({
     id: 'm-b', role: 'assistant', status: 'done',
-    blocked: { state: 'blocked', source: 'preset', message: 'Bash diblokir.', actions: ['change-permission'], suggestedPermission: 'full', folder: '/p' },
+    blocked: { state: 'blocked', source: 'preset', message: 'Bash diblokir.', actions: ['change-permission'], suggestedPermission: 'edit', folder: '/p' },
   });
   dock.render(conv);
   expect(dock.el.dataset.kind).toBe('blocked');
   click(dock.el.querySelector('.turn-dock-btn-primary'));
   click(dock.el.querySelector('.turn-dock-btn-primary'));
-  expect(recovered).toEqual([['m-b', 'full']]);
+  expect(recovered).toEqual([['m-b', 'edit', 'turn']]);
   conv.messages[1].blocked = { ...conv.messages[1].blocked, state: 'resolved' };
   dock.render(conv);
   expect(dock.el.hidden).toBe(true);

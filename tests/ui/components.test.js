@@ -361,9 +361,9 @@ test('bridge Codex keeps both replies, sends composer choices and resumes with a
 
       // Update permission via permission pill popover
       permPill.dispatchEvent(new Event('click'));
-      const readOnlyItem = root.querySelectorAll('.popover-item').find(b => b.textContent.includes('Hanya baca'));
+      const readOnlyItem = root.querySelectorAll('.popover-item').find(b => b.textContent.includes('Plan'));
       readOnlyItem.dispatchEvent(new Event('click'));
-      expect(permPill.textContent).toBe('Hanya baca');
+      expect(permPill.textContent).toBe('Plan');
 
       // Open model popover (triggers lazy loading of Codex models)
       modelPill.dispatchEvent(new Event('click'));

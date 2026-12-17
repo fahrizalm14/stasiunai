@@ -3,6 +3,7 @@
 import { createExtractModeField } from './memory-setting.js';
 import { createBrandMarkSvg } from './icon.js';
 import { AGENTS, EFFORTS, PERMISSIONS } from './agents.js';
+import { normalizePermission } from './state.js';
 import { manageDialog } from './dialog-lifecycle.js';
 import { setButtonBusy } from './spinner.js';
 
@@ -407,7 +408,7 @@ export function createSettingsDialog(mountPoint, handlers = {}) {
         agentSelect.value = defaults?.agent || 'claude';
         modelInput.value = defaults?.model || '';
         effortSelect.value = defaults?.effort || 'medium';
-        permSelect.value = defaults?.permission || 'edit';
+        permSelect.value = normalizePermission(defaults?.permission);
         cwdInput.value = defaults?.cwd || '~';
         syncModelsDatalist();
       }
