@@ -303,6 +303,10 @@
   background: var(--surface-hover);
 }
 
+.project-more-btn {
+  margin-left: 22px;
+}
+
 .sidebar-more-btn[hidden] {
   display: none;
 }

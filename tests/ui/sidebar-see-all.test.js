@@ -53,3 +53,29 @@ test('sidebar hides the see-all toggle when the list fits the limit', () => with
   expect(root.querySelector('.sidebar-more-btn').hidden).toBe(true);
   expect(root.querySelectorAll('.conv-item').length).toBe(10);
 }));
+
+test('project chat lists also limit rows and toggle the full list', () => withDOM(root => {
+  const store = createStore();
+  seed(store, 12);
+  for (const conv of store.state.conversations) conv.projectId = 'pa';
+  store.state.projects = [{ id: 'pa', name: 'A' }];
+  const sidebar = createSidebar(root, {
+    onOpenMenu: () => {},
+    onSelectConversation: () => {},
+  });
+  sidebar.render(store.state);
+
+  const group = root.querySelector('.project-group-item');
+  const toggle = group.querySelector('.project-more-btn');
+  const items = () => group.querySelectorAll('.conv-item').length;
+  expect(toggle.hidden).toBe(false);
+  expect(toggle.textContent).toBe('Lihat semua (12)');
+  expect(items()).toBe(10);
+
+  toggle.dispatchEvent(new Event('click'));
+  expect(items()).toBe(12);
+  expect(toggle.textContent).toBe('Tampilkan lebih sedikit');
+
+  toggle.dispatchEvent(new Event('click'));
+  expect(items()).toBe(10);
+}));

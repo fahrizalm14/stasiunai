@@ -228,6 +228,20 @@ function createConversationRow(handlers, drag) {
   return { li, update };
 }
 
+/**
+ * Label a "Lihat semua" toggle for a list longer than RECENT_VISIBLE_LIMIT.
+ * @param {HTMLButtonElement} btn
+ * @param {number} total conversations in the list; 0 hides the toggle
+ * @param {boolean} expanded
+ */
+function setMoreToggle(btn, total, expanded) {
+  btn.hidden = !total;
+  if (!total) return;
+  const label = expanded ? t('sidebar.show_less') : t('sidebar.see_all', { count: total });
+  if (btn.textContent !== label) btn.textContent = label;
+  btn.setAttribute('aria-expanded', String(expanded));
+}
+
 function createProjectGroup(handlers, collapsedSet, onToggleCollapse, drag) {
   const li = document.createElement('li');
   li.className = 'project-group-item';
@@ -262,7 +276,16 @@ function createProjectGroup(handlers, collapsedSet, onToggleCollapse, drag) {
   convList.className = 'conv-list project-conv-list';
   convList.setAttribute('role', 'list');
 
-  li.append(row, convList);
+  const moreBtn = button('sidebar-more-btn project-more-btn');
+  moreBtn.hidden = true;
+  moreBtn.setAttribute('aria-expanded', 'false');
+  let showAll = false;
+  moreBtn.addEventListener('click', () => {
+    showAll = !showAll;
+    onToggleCollapse();
+  });
+
+  li.append(row, convList, moreBtn);
 
   let item;
   let lastCollapsed = null;
@@ -294,8 +317,11 @@ function createProjectGroup(handlers, collapsedSet, onToggleCollapse, drag) {
       chevronSlot.replaceChildren(createIcon(isCollapsed ? 'chevron-right' : 'chevron-down', { size: 13 }));
     }
 
+    const overflow = childNodes.length > RECENT_VISIBLE_LIMIT;
     convList.hidden = isCollapsed || !childNodes.length;
-    syncList(convList, childNodes, () => {});
+    syncList(convList, overflow && !showAll ? childNodes.slice(0, RECENT_VISIBLE_LIMIT) : childNodes, () => {});
+    setMoreToggle(moreBtn, overflow ? childNodes.length : 0, showAll);
+    moreBtn.hidden = isCollapsed || !overflow;
   }
 
   function toggleCollapse() {
@@ -445,21 +471,12 @@ export function createSidebarLists({ projectListEl, pinnedSection, pinnedListEl,
     syncList(pinnedListEl, pinned, () => {});
     const overflow = recent.length > RECENT_VISIBLE_LIMIT;
     syncList(recentListEl, overflow && !showAllRecent ? recent.slice(0, RECENT_VISIBLE_LIMIT) : recent, () => {});
-    renderRecentToggle(overflow ? recent.length : 0);
+    setMoreToggle(recentMoreBtn, overflow ? recent.length : 0, showAllRecent);
 
     if (restoreFocus && document.activeElement !== activeEl) {
       if (activeEl.isConnected) activeEl.focus();
       else focusFallback?.();
     }
-  }
-
-  /** @param {number} total conversations in the list; 0 hides the toggle */
-  function renderRecentToggle(total) {
-    recentMoreBtn.hidden = !total;
-    if (!total) return;
-    const label = showAllRecent ? t('sidebar.show_less') : t('sidebar.see_all', { count: total });
-    if (recentMoreBtn.textContent !== label) recentMoreBtn.textContent = label;
-    recentMoreBtn.setAttribute('aria-expanded', String(showAllRecent));
   }
 
   recentMoreBtn.addEventListener('click', () => {
