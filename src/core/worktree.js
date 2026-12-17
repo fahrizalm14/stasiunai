@@ -2,6 +2,9 @@
 
 import { gitError, runGit } from './git.js';
 import { isInsidePath, normalizeAbsolutePath } from './scoped-files.js';
+export {
+  discardWorktreeSnapshot, readWorktreeSnapshot, restoreWorktree, snapshotWorktree, WORKTREE_SNAPSHOT_DIR,
+} from './worktree-snapshot.js';
 
 /** @typedef {import('../platform/contract.js').Platform} Platform */
 /**
@@ -104,10 +107,11 @@ export async function removalBlocks(platform, worktree, { running = false, uncop
 }
 
 /**
- * Remove a worktree that passed removalBlocks. git refuses dirty trees because --force is never used.
+ * Remove a worktree that passed removalBlocks. git refuses dirty trees because --force is never used;
+ * callers that already saved a snapshot can opt into cleaning the worktree copy first.
  * An optional final guard runs immediately before Git mutates anything and returns a blocking reason.
  * @param {Platform} platform @param {Worktree} worktree
- * @param {{beforeRemove?: () => string | null | Promise<string | null>}} [options]
+ * @param {{beforeRemove?: () => string | null | Promise<string | null>, discardChanges?: boolean}} [options]
  */
 export async function removeWorktree(platform, worktree, options = {}) {
   const home = await platform.fs.home();
@@ -116,21 +120,15 @@ export async function removeWorktree(platform, worktree, options = {}) {
   }
   if (options.beforeRemove && await options.beforeRemove()) return false;
   if (await worktreeExists(platform, worktree)) {
+    if (options.discardChanges) {
+      const reset = await runGit(platform, worktree.path, ['reset', '--hard', '--quiet', 'HEAD']);
+      if (reset.code !== 0) throw gitError(reset, 'reset');
+      const clean = await runGit(platform, worktree.path, ['clean', '-ffd', '--quiet']);
+      if (clean.code !== 0) throw gitError(clean, 'clean');
+    }
     const result = await runGit(platform, worktree.repo, ['worktree', 'remove', '--', worktree.path]);
     if (result.code !== 0) throw gitError(result, 'worktree remove');
   }
   await runGit(platform, worktree.repo, ['worktree', 'prune']);
   return true;
-}
-
-/**
- * Recreate a missing worktree at the same path and base commit.
- * @param {Platform} platform @param {Worktree} worktree
- */
-export async function restoreWorktree(platform, worktree) {
-  if (await worktreeExists(platform, worktree)) return worktree;
-  await runGit(platform, worktree.repo, ['worktree', 'prune']);
-  const result = await runGit(platform, worktree.repo, ['worktree', 'add', '--detach', '--', worktree.path, worktree.base]);
-  if (result.code !== 0) throw gitError(result, 'worktree add');
-  return worktree;
 }

@@ -101,6 +101,7 @@ import { createBackgroundWork } from '../core/background-work.js';
  * @property {boolean} running
  * @property {{path: string, base: string, repo: string} | null} [worktree] Per-chat Git worktree.
  * @property {boolean} [worktreeMissing] The worktree folder is gone; the queue waits for recovery.
+ * @property {boolean} [worktreeSnapshot] A saved snapshot can restore the missing worktree's changes.
  * @property {'project'|'worktree'} [workdirMode] Choice for a draft chat in a Git project.
  * @property {{root: string, head: string, label: string} | null} [gitBase] Base commit offered for a new worktree.
  * @property {string} [gitBaseFor] Working folder that gitBase was looked up for.

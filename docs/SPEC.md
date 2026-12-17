@@ -67,7 +67,10 @@ Satu percakapan menyimpan satu atau lebih sesi CLI. Balasan pada agen yang sama 
 - Pembuatan worktree dapat menyalin file ignored yang cocok dengan `.worktreeinclude` (tanpa menimpa file yang ada dan melewati symlink), membawa perubahan lokal yang belum di-commit bila opsi proyek diaktifkan, dan menjalankan perintah setup proyek dengan batas waktu lima menit. Keluaran setup dicatat sebagai langkah kerja. Perubahan yang tidak dibawa tetap di folder asal dan pengguna diberi peringatan.
 - Sesi CLI baru di worktree menerima catatan konteks berisi path worktree, repo, commit dasar, larangan mengubah folder asal, dan info perintah setup. Saat adapter mendukung, penulisan di luar folder kerja ditolak: Claude Code memakai `permissions.blockWritesOutsideWorkingDirectories`, Codex memakai sandbox `workspace-write`; Antigravity belum membatasi path melalui aturan izin.
 - Panel **Perubahan** menyediakan aksi **Handoff ke folder proyek** (menerapkan perubahan committed dan belum di-commit beserta file baru non-ignored dengan deteksi konflik sebelum menulis folder asal dan rollback bila gagal), **Commit** lokal, **Buat branch**, dan **Buat PR** lewat push branch lalu GitHub CLI `gh`. File kredensial tidak pernah dibaca atau ditampilkan.
-- Chat yang worktree-nya hilang ditandai dan antreannya ditahan sampai pengguna memilih memindahkan tugas ke folder proyek atau membatalkannya. Worktree tidak dipindahkan atau dihapus selama masih dipakai tugas latar belakang.
+- Worktree bersih dihapus otomatis setelah giliran selesai atau saat chat diarsipkan, lalu chat kembali ke folder asalnya. Chat pinned, proses yang sedang berjalan, subtask latar belakang, atau antrean yang masih aktif mencegah pembersihan.
+- Worktree berisi perubahan—termasuk commit di luar commit dasar dan Artefak yang belum disalin—disimpan snapshot-nya terlebih dahulu sebelum dihapus saat chat diarsipkan atau jumlah worktree melewati batas 15. Worktree tertua yang tidak pinned atau sibuk digusur lebih dulu. Jika snapshot gagal dibuat, worktree tidak dihapus; jika penghapusan gagal setelah reset, snapshot dipulihkan kembali ke folder.
+- Snapshot disimpan di `~/.stasiunai/worktree-snapshots/<nama-worktree>-<hash>/` sebagai bundle Git dan `meta.json`. Snapshot memuat HEAD, perubahan terlacak, dan file untracked non-ignored; file ignored seperti kredensial tidak ikut. `restoreWorktree` memulihkan isi snapshot ke path semula tanpa membuat atau memakai ulang branch.
+- Chat yang worktree-nya hilang ditandai dan pill menampilkan **Worktree hilang · snapshot** bila snapshot tersedia. Antrean ditahan sampai pengguna memilih memulihkan worktree atau pindah ke folder proyek; metadata worktree berubah atau berantre dipertahankan agar pilihan pindahkan atau batalkan tugas tetap tersedia. Worktree tidak dipindahkan atau dihapus selama masih dipakai tugas latar belakang.
 
 ## 7. Penyimpanan dan penghapusan
 
@@ -77,6 +80,7 @@ Satu percakapan menyimpan satu atau lebih sesi CLI. Balasan pada agen yang sama 
 | Memori sesi | SQLite, terkait dengan percakapan |
 | Memori global dan proyek | `~/.stasiunai/memory/` dan `~/.stasiunai/memory/projects/<id>/` |
 | Salinan lampiran | `~/.stasiunai/uploads/` |
+| Snapshot worktree sebelum pembersihan otomatis | `~/.stasiunai/worktree-snapshots/` |
 | Snapshot teks, salinan gambar yang ditangkap, dan keluaran chat tanpa proyek jika foldernya disediakan | `~/.stasiunai/artifacts/<id-chat>/` |
 | File yang dipakai proyek | Folder proyek. SQLite mencatat referensi dan versi untuk Artefak yang terdaftar. |
 | Transkrip asli CLI dan konfigurasi MCP/skill/plugin | Dikelola oleh CLI masing-masing |

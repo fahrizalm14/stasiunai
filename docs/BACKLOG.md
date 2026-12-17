@@ -8,7 +8,6 @@ Centang pekerjaan setelah hasilnya diverifikasi. Kriteria per tahap ada di [STAG
 - [ ] Rancang persetujuan per aksi untuk ketiga CLI. Tentukan dukungan protokol dan cara menampilkan permintaan izin di chat.
 - [ ] Rancang pengelola MCP, skill, dan plugin yang membaca konfigurasi CLI masing-masing.
 - [ ] Tentukan kebijakan pemulihan snapshot lama yang belum tercatat di SQLite. Versi lama yang namanya bertabrakan perlu ditangani sebagai data ambigu.
-- [ ] Selesaikan pembersihan otomatis worktree dan snapshot (#9): hapus worktree bersih saat chat selesai atau diarsipkan, simpan snapshot sebelum menghapus worktree berisi perubahan, batasi jumlah worktree, dan sediakan pemulihan lewat `restoreWorktree`.
 - [ ] Uji live ketiga CLI (`STASIUN_LIVE=1`) untuk sesi di worktree serta alur Handoff, Buat branch, Commit, dan Buat PR.
 
 ## Sudah diverifikasi
@@ -25,6 +24,7 @@ Centang pekerjaan setelah hasilnya diverifikasi. Kriteria per tahap ada di [STAG
 - [x] **Worktree otomatis (#9).** Pemicu antrean saat folder sibuk, tombol inline **Jalankan di worktree baru**/**Tunggu**, kebijakan proyek `ask`/`auto`, migrasi `011_project_worktree` dan `012_project_worktree_setup`, rollback aman, serta penanganan tugas latar belakang dan pemulihan antrean.
 - [x] **Isi worktree (#9).** Salin file ignored sesuai `.worktreeinclude`, opsi bawa perubahan lokal yang belum di-commit, perintah setup proyek sebagai langkah kerja, dan peringatan perubahan yang tertinggal di folder asal.
 - [x] **Konteks dan hasil worktree (#9).** Catatan konteks untuk sesi baru ketiga adapter, pembatasan tulis sesuai kemampuan adapter, panel Perubahan/Terminal/Artefak mengikuti folder worktree termasuk setelah restart, serta aksi Handoff/Branch/Commit/PR dengan deteksi konflik (terverifikasi lewat tes fixture).
+- [x] **Pembersihan otomatis dan snapshot (#9).** Worktree bersih dihapus setelah giliran selesai atau arsip, worktree berubah disimpan snapshot-nya sebelum dihapus saat arsip atau batas 15, chat pinned/sibuk/berantre dilindungi, dan pemulihan lewat `restoreWorktree` (terverifikasi lewat tes fixture).
 
 ### Antarmuka
 

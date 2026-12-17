@@ -2,7 +2,11 @@
 // working folder in sync, and remove or recover it safely. Claude Code stores sessions per folder,
 // so moving a chat ends its Claude session; the next Claude turn starts fresh with a chat summary.
 
-import { createWorktree, inspectRepo, removalBlocks, REMOVAL_REASONS, removeWorktree, restoreWorktree, worktreeExists } from '../core/worktree.js';
+import {
+  createWorktree, discardWorktreeSnapshot, inspectRepo, readWorktreeSnapshot, removalBlocks, REMOVAL_REASONS,
+  removeWorktree, restoreWorktree, worktreeExists,
+} from '../core/worktree.js';
+import { createWorktreeCleanup } from '../core/worktree-cleanup.js';
 import { carryUncommitted, copyWorktreeIncludes } from '../core/worktree-include.js';
 import { runSetupCommand } from '../core/worktree-setup.js';
 import { status } from '../core/git.js';
@@ -23,12 +27,13 @@ import { ensureStoredConversation } from './turns.js';
  *   listQueued?: (conversationId: string, cwd: string) => any[],
  *   moveQueued?: (conversationId: string, fromCwd: string, toCwd: string) => Promise<number>,
  *   cancelQueuedAt?: (conversationId: string, cwd: string) => Promise<number>,
+ *   maxWorktrees?: number,
  * }} deps
  */
 export function createWorktrees({
   store, getPlatform, getRepo, getChats, hasQueuedWork = () => false, onWorkdirChange = () => {},
   backgroundWork = backgroundWorkFor(store), queue = null, listQueued = null,
-  moveQueued = null, cancelQueuedAt = null,
+  moveQueued = null, cancelQueuedAt = null, maxWorktrees,
 }) {
   /** @type {Map<string, Promise<any>>} */
   const repoInfo = new Map();
@@ -101,12 +106,16 @@ export function createWorktrees({
       || backgroundWork.hasConversation(conv.id) || backgroundWork.usesFolder(folder);
   }
 
+  const cleanup = createWorktreeCleanup({
+    store, getPlatform, getRepo, backgroundWork, hasQueuedWork, detach, maxWorktrees,
+  });
+
   const MOVE_BUSY = 'Tunggu tugas dan subtugas latar belakang chat ini selesai sebelum pindah folder kerja.';
 
   /** Sessions bound to the old folder cannot resume in the new one. @param {Conversation} conv */
   async function leaveFolderSessions(conv) {
-    if (!conv.messages.length) return;
-    delete conv.sessions.claude;
+    if (conv.loaded !== false && !conv.messages?.length) return;
+    if (conv.sessions) delete conv.sessions.claude;
     await getRepo()?.endAgentSessions?.(conv.id, ['claude']);
   }
 
@@ -158,6 +167,7 @@ export function createWorktrees({
     await ensureStoredConversation(store, chats, conv);
     ensureIdle?.();
     const worktree = await createWorktree(platform, { repo: base.root, base: base.head, conversationId: conv.id });
+    await discardWorktreeSnapshot(platform, worktree).catch(() => {});
     let moved = false;
     let step = null;
     try {
@@ -187,6 +197,7 @@ export function createWorktrees({
     if (step) conv.pendingSteps = [...(conv.pendingSteps ?? []), step];
     onWorkdirChange(conv);
     store.notify();
+    await cleanup.enforceLimit({ protectId: conv.id }).catch(() => {});
   }
 
   /** A draft chat in a Git folder with no running or background work can start in a new worktree. @param {Conversation} conv */
@@ -260,16 +271,20 @@ export function createWorktrees({
     return { path: conv.worktree.path, base: conv.worktree.base, dirty, carried: dirty && carry };
   }
 
-  /** Flag a missing worktree folder so the queue waits for the user's recovery choice. */
+  /** Flag a missing worktree folder and any snapshot so the queue waits for the user's recovery choice. */
   async function check(conv) {
     const platform = getPlatform();
     if (!platform || !conv.worktree) {
       conv.worktreeMissing = false;
+      conv.worktreeSnapshot = false;
       return true;
     }
     const exists = await worktreeExists(platform, conv.worktree);
-    if (conv.worktreeMissing !== !exists) {
+    let snapshot = false;
+    if (!exists) snapshot = Boolean(await readWorktreeSnapshot(platform, conv.worktree));
+    if (conv.worktreeMissing !== !exists || Boolean(conv.worktreeSnapshot) !== snapshot) {
       conv.worktreeMissing = !exists;
+      conv.worktreeSnapshot = snapshot;
       store.notify();
     }
     return exists;
@@ -294,6 +309,7 @@ export function createWorktrees({
     await leaveFolderSessions(conv);
     conv.worktree = null;
     conv.worktreeMissing = false;
+    conv.worktreeSnapshot = false;
     conv.workdirMode = 'project';
     conv.cwd = origin;
     onWorkdirChange(conv);
@@ -318,6 +334,7 @@ export function createWorktrees({
       },
     });
     if (removed === false || blocked) return [REMOVAL_REASONS.running];
+    await discardWorktreeSnapshot(platform, conv.worktree).catch(() => {});
     await detach(conv);
     return [];
   }
@@ -340,8 +357,10 @@ export function createWorktrees({
     if (choice === 'recreate') {
       await restoreWorktree(platform, conv.worktree);
       conv.worktreeMissing = false;
+      conv.worktreeSnapshot = false;
       onWorkdirChange(conv);
       store.notify();
+      await cleanup.enforceLimit({ protectId: conv.id }).catch(() => {});
       return;
     }
     const oldPath = conv.worktree.path;
@@ -361,6 +380,7 @@ export function createWorktrees({
       }
     }
     gitBaseReset(conv);
+    await discardWorktreeSnapshot(platform, conv.worktree).catch(() => {});
     await detach(conv, origin);
   }
 
@@ -372,5 +392,7 @@ export function createWorktrees({
   return {
     inspect, choose, prepare, moveToWorktree, startInNewWorktree, canStartInWorktree,
     carriesByDefault, dirtyOrigin, busy, check, blocks, remove, recover, queuedInWorktree, originPath,
+    cleanupAfterTurn: cleanup.cleanupAfterTurn, cleanupArchived: cleanup.cleanupArchived,
+    enforceLimit: cleanup.enforceLimit,
   };
 }

@@ -270,13 +270,24 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     },
   };
 
+  /**
+   * Settle the finished turn, pump the queue, and clean up its worktree when it is safe.
+   * @param {Conversation} conv @param {any} message @param {any} info
+   */
+  function onTurnSettled(conv, message, info) {
+    queue.onSettled(conv, message, info);
+    void worktrees.cleanupAfterTurn(conv);
+  }
+
   return {
-    queue, worktrees, queueStrip, messageHandlers, submit, stopConversation,
+    queue, worktrees, queueStrip, messageHandlers, submit, stopConversation, onTurnSettled,
     /** @param {Conversation} conv @param {{ title: string, state: string, backgroundInterrupted?: boolean }} step */
     notifyBackgroundSettled(conv, step) {
       if (conv.deleting) return;
       const status = step.backgroundInterrupted ? 'tidak dapat dipantau lagi' : step.state === 'done' ? 'selesai' : 'gagal';
       notify(`Subtask ${status}: ${step.title} · ${conv.title}`);
+      // A background subtask may have kept the worktree busy when the turn settled or the chat was archived.
+      void worktrees.cleanupAfterTurn(conv);
     },
     /**
      * Put the worktree pill next to the composer's folder pill.

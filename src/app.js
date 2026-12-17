@@ -52,6 +52,7 @@ const persistence = createPersistence({
   ensureModelsLoaded,
   onStorageReady: repo => tasks.onStorageReady(repo),
   onConversationLoaded: conv => tasks.onConversationLoaded(conv),
+  onArchiveConversation: conv => tasks.worktrees.cleanupArchived(conv),
 });
 const memory = createMemoryServices({
   getPlatform: () => (canSend(store.state) ? activePlatform : null),
@@ -72,7 +73,7 @@ const turns = createChatTurns({
     if (store.state.storageReady) void persistence.refreshConversations();
     if (agent === 'codex' || agent === 'agy') void quota.refresh(agent);
     if (message) rightPanel?.onTurnDone(conv);
-    tasks.queue.onSettled(conv, message, info);
+    tasks.onTurnSettled(conv, message, info);
   },
   onInputRead: (conv, id) => tasks.queue.onInputRead(conv, id),
   onBackgroundSettled: (conv, step) => tasks.notifyBackgroundSettled(conv, step),

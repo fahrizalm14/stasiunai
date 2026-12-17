@@ -43,7 +43,12 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
     if (current.worktree) {
       const base = current.worktree.base.slice(0, 7);
       return current.worktreeMissing
-        ? { text: 'Worktree hilang', tone: 'warning', title: `Folder worktree tidak ditemukan: ${current.worktree.path}` }
+        ? current.worktreeSnapshot
+          ? {
+            text: 'Worktree hilang · snapshot', tone: 'warning',
+            title: `Folder worktree tidak ditemukan: ${current.worktree.path}. Snapshot perubahan tersimpan dan dapat dipulihkan.`,
+          }
+          : { text: 'Worktree hilang', tone: 'warning', title: `Folder worktree tidak ditemukan: ${current.worktree.path}` }
         : { text: `Worktree · ${base}`, tone: 'worktree', title: current.worktree.path };
     }
     if (current.workdirMode === 'worktree' && !current.messages.length) {
@@ -129,32 +134,38 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
    */
   async function recoverOrigin(current) {
     const queued = worktrees.queuedInWorktree?.(current) ?? [];
-    if (!queued.length) {
+    const snapshot = Boolean(current.worktreeSnapshot);
+    if (!queued.length && !snapshot) {
       await worktrees.recover(current, 'project');
       return;
     }
     const count = queued.length;
     const label = count === 1 ? '1 tugas' : `${count} tugas`;
     const origin = worktrees.originPath?.(current) ?? current.worktree?.repo ?? current.cwd ?? '~';
+    const body = [`Folder ${current.worktree?.path ?? 'worktree'} tidak ditemukan.`];
+    if (snapshot) {
+      body.push('Perubahan terakhir tersimpan sebagai snapshot. Melanjutkan ke folder asal akan membuang snapshot tersebut.');
+    }
+    if (queued.length) {
+      body.push(`Ada ${label} di chat ini yang masih mengantre untuk folder worktree lama. `
+        + `Pindahkan ke ${origin} atau batalkan tugas tersebut sebelum chat kembali ke folder asal.`);
+      body.push('Pesan yang dibatalkan tidak dijalankan dan tidak dapat dikembalikan.');
+    }
     dialog.open({
       title: 'Folder worktree hilang',
-      body: [
-        `Folder ${current.worktree?.path ?? 'worktree'} tidak ditemukan.`,
-        `Ada ${label} di chat ini yang masih mengantre untuk folder worktree lama. `
-          + `Pindahkan ke ${origin} atau batalkan tugas tersebut sebelum chat kembali ke folder asal.`,
-        'Pesan yang dibatalkan tidak dijalankan dan tidak dapat dikembalikan.',
-      ],
-      confirmLabel: `Pindahkan ${label} ke folder asal`,
-      secondaryLabel: `Batalkan ${label}`,
-      secondaryDanger: true,
+      body,
+      confirmLabel: queued.length ? `Pindahkan ${label} ke folder asal` : 'Pakai folder asal',
+      ...(queued.length ? { secondaryLabel: `Batalkan ${label}`, secondaryDanger: true } : {}),
       onConfirm: async () => {
-        await worktrees.recover(current, 'project', { queued: 'move' });
-        toast(`${label} dipindahkan ke folder asal.`, { tone: 'success' });
+        await worktrees.recover(current, 'project', ...(queued.length ? [{ queued: 'move' }] : []));
+        toast(queued.length ? `${label} dipindahkan ke folder asal.` : 'Chat kembali ke folder asal.', { tone: 'success' });
       },
-      onSecondary: async () => {
-        await worktrees.recover(current, 'project', { queued: 'cancel' });
-        toast(`${label} dibatalkan. Chat kembali ke folder asal.`, { tone: 'success' });
-      },
+      ...(queued.length ? {
+        onSecondary: async () => {
+          await worktrees.recover(current, 'project', { queued: 'cancel' });
+          toast(`${label} dibatalkan. Chat kembali ke folder asal.`, { tone: 'success' });
+        },
+      } : {}),
     });
   }
 
@@ -167,7 +178,9 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
         { sectionLabel: 'Folder worktree tidak ditemukan' },
         {
           label: 'Buat ulang worktree', icon: 'refresh',
-          description: `Dari commit ${current.worktree.base.slice(0, 7)}`,
+          description: current.worktreeSnapshot
+            ? 'Pulihkan perubahan dari snapshot'
+            : `Dari commit ${current.worktree.base.slice(0, 7)}`,
           onSelect: () => void act(() => worktrees.recover(current, 'recreate'), 'Gagal membuat ulang worktree.'),
         },
         {
