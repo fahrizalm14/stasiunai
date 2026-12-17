@@ -105,7 +105,7 @@ export function createChatTurns({
   onTurnSettled = () => {}, onLimit = () => {}, prepareContext = null, scheduleFrame = requestAnimationFrame,
   startTurn = startAgentTurn, ensureModelsLoaded = async () => {}, alignModel = () => {},
   getPermissionEnv = () => ({}), onInputRead = () => {}, onBackgroundSettled = () => {},
-  backgroundWork = null,
+  backgroundWork = null, notify = () => {},
 }) {
   /** @type {Map<import('./state.js').Conversation, AbortController>} */
   const controllers = new Map();
@@ -121,6 +121,8 @@ export function createChatTurns({
    * actually started with (not the chat's current folder).
    * @param {any} conv @param {string} [cwd]
    */
+  const FOLDER_BUSY = 'Folder ini sedang dipakai chat lain. Tunggu sampai giliran itu selesai.';
+
   function folderOwner(conv, cwd = conv.cwd || '~') {
     const resolved = resolveBackgroundFolder(getPlatform(), cwd || '~');
     const raw = normalizeWorkFolder(cwd || '~');
@@ -188,6 +190,11 @@ export function createChatTurns({
     if (conv !== store.getActiveConversation() || conv.running || conv.archived
       || conv.messages.at(-1) !== lastMessage || conv.activeAgent !== originalAgent
       || conv.cwd !== cwd || conv.projectId !== projectId) return false;
+    // Checked before the chat is switched to the new agent, so a refusal leaves it untouched.
+    if (folderOwner(conv, cwd)) {
+      notify(FOLDER_BUSY, { tone: 'warning' });
+      return false;
+    }
     conv.activeAgent = agent;
     conv.activeModel = '';
     conv.configuredModel = false;
@@ -582,6 +589,10 @@ export function createChatTurns({
     retry(messageId) {
       const message = store.getActiveConversation().messages.find(message => message.id === messageId);
       if (message?.status === 'error' && message.retryContext) {
+        if (folderOwner(store.getActiveConversation(), message.retryContext.cwd)) {
+          notify(FOLDER_BUSY, { tone: 'warning' });
+          return false;
+        }
         return send(message.retryContext.prompt, message.retryContext);
       }
       return false;
