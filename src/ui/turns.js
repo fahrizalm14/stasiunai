@@ -12,6 +12,7 @@ import { applyTurnOutcome } from './turn-outcome.js';
 import { nextId, canSend, canSendTurn, selectedModel } from './state.js';
 
 const MAX_AUTO_TITLE_LENGTH = 240;
+const DRAFT_TITLE = 'Percakapan baru';
 // Claude Code and Codex write their AI-generated session titles shortly after the first reply.
 const CLI_TITLE_SYNC_DELAYS_MS = [2000, 6000, 15000];
 
@@ -23,7 +24,7 @@ const CLI_TITLE_SYNC_DELAYS_MS = [2000, 6000, 15000];
  */
 export function titleFromPrompt(text) {
   const clean = text.replace(/\s+/g, ' ').trim();
-  if (!clean) return 'Percakapan baru';
+  if (!clean) return DRAFT_TITLE;
   return Array.from(clean).slice(0, MAX_AUTO_TITLE_LENGTH).join('');
 }
 
@@ -69,8 +70,11 @@ export async function ensureStoredConversation(store, chats, conv) {
   if (conv.persisted) return;
   if (!conv.creating) {
     conv.creating = (async () => {
+      // A placeholder title stays auto so the first turn can replace it with the prompt.
+      const keepTitle = conv.customTitle || conv.title !== DRAFT_TITLE;
       const created = await chats.create({
-        projectId: conv.projectId, title: conv.title, ...(conv.pinned ? { pinned: true } : {}),
+        projectId: conv.projectId, ...(keepTitle ? { title: conv.title } : {}),
+        ...(conv.pinned ? { pinned: true } : {}),
       });
       const oldId = conv.id;
       conv.id = created.id;
