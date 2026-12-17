@@ -111,7 +111,7 @@ export function createChatTurns({
   const controllers = new Map();
   /** Running turns that accept added user messages (Claude Code stream-json input). */
   const inputs = new Map();
-  /** Folder each running chat really works in, held until its own turn ends. @type {Map<any, {controller: AbortController, folder: string}>} */
+  /** Folder each running chat really works in, held until its own turn ends. @type {Map<any, {controller: AbortController, folder: string, raw: string}>} */
   const claims = new Map();
   const fallbackContexts = new WeakMap();
   const workTracker = backgroundWork ?? backgroundWorkFor(store);
@@ -123,9 +123,11 @@ export function createChatTurns({
    */
   function folderOwner(conv, cwd = conv.cwd || '~') {
     const resolved = resolveBackgroundFolder(getPlatform(), cwd || '~');
-    const folder = normalizeWorkFolder(typeof resolved === 'string' ? resolved : cwd || '~');
+    const raw = normalizeWorkFolder(cwd || '~');
+    const folder = typeof resolved === 'string' ? normalizeWorkFolder(resolved) : raw;
     for (const [owner, claim] of claims) {
-      if (owner !== conv && claim.folder === folder) return owner;
+      // The raw key also matches while an async home lookup has not resolved yet on either side.
+      if (owner !== conv && (claim.folder === folder || claim.raw === raw)) return owner;
     }
     return null;
   }
@@ -133,7 +135,8 @@ export function createChatTurns({
   /** Record the folder this turn runs in; an async home lookup refines the key once it resolves. */
   function claimFolder(conv, controller, cwd) {
     const platform = getPlatform();
-    claims.set(conv, { controller, folder: normalizeWorkFolder(cwd || '~') });
+    const raw = normalizeWorkFolder(cwd || '~');
+    claims.set(conv, { controller, folder: raw, raw });
     const resolved = resolveBackgroundFolder(platform, cwd);
     if (typeof resolved === 'string') {
       claims.get(conv).folder = normalizeWorkFolder(resolved);
