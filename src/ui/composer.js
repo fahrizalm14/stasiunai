@@ -4,6 +4,7 @@ import { isAgentQuotaExhausted } from '../core/quota.js';
 import { PERMISSIONS } from './agents.js';
 import { openComposerAddMenu } from './composer-add-menu.js';
 import { createComposerAttachments } from './composer-attachments.js';
+import { createInputHistory } from './composer-history.js';
 import { handleComposerShortcut } from './composer-shortcuts.js';
 import { createAgentIcon, createIcon } from './icons.js';
 import { getEffortLabel, openModelMenu } from './model-menu.js';
@@ -191,6 +192,7 @@ export function createComposer(container, handlers) {
     if (!sendEnabled || !origin || submitting.has(origin)) return;
     const text = textarea.value.trim();
     if (!text) return;
+    inputHistory.record(text);
 
     const attachments = [...getAttachments()];
     if (!attachments.length) {
@@ -239,11 +241,52 @@ export function createComposer(container, handlers) {
     });
   }
 
-  textarea.addEventListener('input', () => {
+  /** Earlier sent texts for ArrowUp/ArrowDown recall. */
+  const inputHistory = createInputHistory();
+
+  /**
+   * Replace the whole draft with a recalled text and put the caret at its end.
+   * @param {string} text
+   */
+  function showHistoryText(text) {
+    textarea.value = text;
+    textarea.setSelectionRange(text.length, text.length);
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  /** @param {KeyboardEvent} event @returns {boolean} whether the arrow key recalled a history entry */
+  function handleHistoryArrow(event) {
+    if (event.isComposing || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return false;
+    const { value, selectionStart: start, selectionEnd: end } = textarea;
+    if (start !== end) return false;
+    if (event.key === 'ArrowUp') {
+      // Only on the first line, so ArrowUp still moves the caret inside a multi-line draft.
+      if (value.slice(0, start).includes('\n')) return false;
+      const text = inputHistory.previous(value);
+      if (text === null) return false;
+      event.preventDefault();
+      showHistoryText(text);
+      return true;
+    }
+    if (event.key === 'ArrowDown') {
+      if (!inputHistory.browsing() || value.slice(end).includes('\n')) return false;
+      const text = inputHistory.next();
+      if (text === null) return false;
+      event.preventDefault();
+      showHistoryText(text);
+      return true;
+    }
+    return false;
+  }
+
+  textarea.addEventListener('input', (event) => {
+    // Typing edits the recalled text as a new draft; it is no longer a history walk.
+    if (event.isTrusted) inputHistory.reset();
     scheduleAutoResize();
     syncAction();
   });
   textarea.addEventListener('keydown', (event) => {
+    if (handleHistoryArrow(event)) return;
     if (handleComposerShortcut(textarea, event)) return;
     // Plain Enter sends; ⌘/Ctrl+Enter and Shift+Enter add a line (handled above).
     if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.isComposing) {
