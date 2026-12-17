@@ -3,9 +3,33 @@ import { createPersistence } from '../../src/ui/persist.js';
 import { createStore, canSendTurn, selectedModel } from '../../src/ui/state.js';
 import { getVisibleConversations, mapStoredMessage } from '../../src/ui/stored-chat.js';
 import { createChatTurns } from '../../src/ui/turns.js';
+import { createComposer } from '../../src/ui/composer.js';
+import { withDOM } from './dom-fixture.js';
 
 const globalDefaults = { agent: 'claude', model: 'custom-model', cwd: '/global', permission: 'read-only', effort: 'low' };
 const row = (id, fields = {}) => ({ id, title: id, createdAt: 1, updatedAt: 1, ...fields });
+
+test('new chat restores unsent composers per project after opening history', () => withDOM(async root => {
+  const { store, platform, persistence } = setup({ chats: { list: async () => [row('saved')] } });
+  await persistence.init(platform);
+  const composer = createComposer(root, {});
+  const input = root.querySelector('.composer-textarea');
+  const first = await persistence.createNewChat();
+  composer.render(store.state, first);
+  input.value = 'Pesan awal belum dikirim';
+  await persistence.openConversation('saved');
+  composer.render(store.state, store.getActiveConversation());
+  const project = await persistence.createNewChat('p1');
+  composer.render(store.state, project);
+  input.value = 'Draf proyek';
+  expect(await persistence.createNewChat()).toBe(first);
+  composer.render(store.state, first);
+  expect(input.value).toBe('Pesan awal belum dikirim');
+  expect(await persistence.createNewChat()).toBe(first);
+  expect(await persistence.createNewChat('p1')).toBe(project);
+  composer.render(store.state, project);
+  expect(input.value).toBe('Draf proyek');
+}));
 
 function setup({ chats = {}, projects = {}, openStoreImpl, mode = 'bridge' } = {}) {
   const store = createStore();
@@ -211,8 +235,8 @@ test('stale list refresh cannot override newer refresh; pin then recency wins', 
   old.resolve([row('stale hit')]);
   await stale;
   expect(getVisibleConversations(store.state).map(conv => conv.id)).toEqual(['pinned', 'recent', 'global']);
-  // Unsent new chats are not conversations yet: hidden from the list, and only one draft is kept.
-  expect(store.state.conversations.filter(conv => !conv.persisted).map(conv => conv.id)).toEqual([local.id]);
+  // Unsent chats stay hidden, but each project's draft remains reachable.
+  expect(store.state.conversations.filter(conv => !conv.persisted).map(conv => conv.id)).toEqual([local.id, initial.id]);
   expect(initial.id).not.toBe(local.id);
   const hits = await persistence.searchConversations('match');
   expect(hits.map(r => r.id)).toEqual(['recent']);

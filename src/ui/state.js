@@ -291,8 +291,7 @@ export function createStore() {
     });
     state.conversations.unshift(conv);
     state.activeConversationId = conv.id;
-    // A new chat that never got a message is not a conversation yet: do not let drafts pile up.
-    state.conversations = state.conversations.filter(item => item === conv || !isEmptyDraft(item));
+    // Keep unsent chats reachable when returning to their project's composer.
     pruneArchived();
     notify();
     return conv;

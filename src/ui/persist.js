@@ -5,7 +5,7 @@ import { createWorkspaceFiles } from '../core/workspace-files.js';
 import { applyWorktree, getVisibleConversations, mapStoredConversation, mapStoredMessage } from './stored-chat.js';
 import { ensureStoredConversation } from './turns.js';
 import { backgroundWorkFor } from '../core/background-work.js';
-import { normalizePermission } from './state.js';
+import { isEmptyDraft, normalizePermission } from './state.js';
 
 /** @typedef {import('./state.js').Conversation} Conversation */
 /** @typedef {import('./state.js').GlobalDefaults} GlobalDefaults */
@@ -256,6 +256,16 @@ export function createPersistence({
   async function createNewChat(projectId = null) {
     const seq = ++navigationSeq;
     if (initialization && state.storageOpening) await initialization;
+    if (seq !== navigationSeq) return;
+    const draft = state.conversations.find(conv =>
+      !conv.archived && conv.projectId === projectId && isEmptyDraft(conv));
+    if (draft) {
+      store.selectConversation(draft.id);
+      onAlignModel(draft);
+      store.notify();
+      void ensureModelsLoaded(draft.activeAgent);
+      return draft;
+    }
     let defaults;
     try {
       if (projects) defaults = conversationDefaults(await resolveDefaults(projectId));
