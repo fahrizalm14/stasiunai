@@ -1,7 +1,7 @@
 import { readAttachment } from './attachments.js';
 import { createIcon } from './icons.js';
 
-export function createComposerAttachments(card, frame, isReady) {
+export function createComposerAttachments(card, frame, isReady, onError = () => {}) {
   // Attachment chips bar & inline validation error
   const attachBar = document.createElement('div');
   attachBar.className = 'composer-attachments';
@@ -66,6 +66,7 @@ export function createComposerAttachments(card, frame, isReady) {
   function showAttachError(message) {
     attachError.textContent = message;
     attachError.hidden = !message;
+    onError(message);
   }
 
   /** @param {FileList | File[] | null | undefined} files */
