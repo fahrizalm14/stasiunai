@@ -42,29 +42,29 @@ export function renderInstallGate(root, opts) {
   statusNote.hidden = true;
 
   if (opts.installState === 'available') {
-    desc.textContent = 'Pasang StasiunAI sebagai aplikasi desktop untuk menjalankan agen CLI lokal di Mac Anda.';
+    desc.textContent = 'Install StasiunAI as a desktop app to run local CLI agents on your Mac.';
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'btn-primary';
-    btn.textContent = 'Pasang sebagai app';
+    btn.textContent = 'Install as app';
     btn.addEventListener('click', async () => {
       setButtonBusy(btn, true, 'Memasang…');
       statusNote.hidden = true;
       try {
         await opts.onInstall();
       } catch (err) {
-        statusNote.textContent = err instanceof Error ? err.message : 'Gagal memulai pemasangan.';
+        statusNote.textContent = err instanceof Error ? err.message : 'Failed to start installation.';
         statusNote.hidden = false;
         setButtonBusy(btn, false);
       }
     });
     card.append(btn, statusNote);
   } else if (opts.installState === 'installed') {
-    desc.textContent = 'StasiunAI sudah terpasang di Mac Anda. Buka aplikasinya untuk mulai bercakap.';
+    desc.textContent = 'StasiunAI is already installed on your Mac. Open the app to start chatting.';
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'btn-primary';
-    btn.textContent = 'Buka app';
+    btn.textContent = 'Open app';
     btn.addEventListener('click', async () => {
       setButtonBusy(btn, true, 'Membuka…');
       statusNote.hidden = true;
@@ -81,15 +81,15 @@ export function renderInstallGate(root, opts) {
     const reinstallBtn = document.createElement('button');
     reinstallBtn.type = 'button';
     reinstallBtn.className = 'btn-secondary';
-    reinstallBtn.textContent = 'Pasang ulang';
+    reinstallBtn.textContent = 'Reinstall';
     reinstallBtn.title = 'Pakai ini bila app sudah dihapus tetapi masih dianggap terpasang';
     reinstallBtn.addEventListener('click', async () => {
-      setButtonBusy(reinstallBtn, true, 'Memasang…');
+      setButtonBusy(reinstallBtn, true, 'Installing…');
       statusNote.hidden = true;
       try {
         await opts.onInstall();
       } catch (err) {
-        statusNote.textContent = err instanceof Error ? err.message : 'Gagal memasang ulang.';
+        statusNote.textContent = err instanceof Error ? err.message : 'Failed to reinstall.';
         statusNote.hidden = false;
       } finally {
         setButtonBusy(reinstallBtn, false);
@@ -100,7 +100,7 @@ export function renderInstallGate(root, opts) {
     actions.append(btn, reinstallBtn);
     card.append(actions, statusNote);
   } else {
-    desc.textContent = 'App ini hanya berjalan sebagai app desktop, pasang dari Claude desktop app.';
+    desc.textContent = 'This only runs as a desktop app; install from the Claude desktop app.';
   }
 
   screen.appendChild(card);
@@ -148,15 +148,15 @@ export function createPermissionBanner(container, handlers) {
 
     container.hidden = false;
     if (accessState === 'denied') {
-      text.textContent = 'Izin akses penuh ditolak. Buka pengelolaan izin agar StasiunAI dapat menjalankan agen.';
-      btn.textContent = 'Kelola izin';
+      text.textContent = 'Full access permissions denied. Open permission management for StasiunAI to run agents.';
+      btn.textContent = 'Manage permissions';
       btn.hidden = false;
     } else if (accessState === 'unavailable') {
-      text.textContent = 'Izin akses penuh tidak tersedia di jendela ini.';
+      text.textContent = 'Full access permissions not available in this window.';
       btn.hidden = true;
     } else {
-      text.textContent = 'StasiunAI memerlukan izin untuk menjalankan agen CLI dan membaca folder kerja.';
-      btn.textContent = 'Izinkan StasiunAI menjalankan agen';
+      text.textContent = 'StasiunAI requires permission to run CLI agents and read the workspace folder.';
+      btn.textContent = 'Allow StasiunAI to run agents';
       btn.hidden = false;
     }
   }
@@ -187,7 +187,7 @@ export function createSettingsDialog(mountPoint, handlers = {}) {
 
   const title = document.createElement('h2');
   title.className = 'dialog-title';
-  title.textContent = 'Pengaturan';
+  title.textContent = 'Settings';
 
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';

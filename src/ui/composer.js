@@ -62,8 +62,8 @@ export function createComposer(container, handlers) {
   const textarea = document.createElement('textarea');
   textarea.className = 'composer-textarea';
   textarea.rows = 1;
-  textarea.placeholder = 'Tulis pesan untuk agen…';
-  textarea.setAttribute('aria-label', 'Pesan untuk agen');
+  textarea.placeholder = 'Write a message for the agent…';
+  textarea.setAttribute('aria-label', 'Message for the agent');
 
   let resizeFrame = false;
   function autoResize() {
@@ -177,13 +177,13 @@ export function createComposer(container, handlers) {
     writeDraftFor(origin, nextText, draft.attachments, { focus: restoreText && origin === lastConv });
     // A newer draft wins, so tell the user the earlier message was not sent.
     const lost = !restoreText && Boolean(sentText);
-    setDraftError(origin, message || (lost ? 'Pesan sebelumnya tidak terkirim.' : ''));
+    setDraftError(origin, message || (lost ? 'message not sent previously' : ''));
   }
 
   /** @param {unknown} error @param {boolean} hadAttachments */
   function sendErrorMessage(error, hadAttachments) {
     if (error instanceof Error && error.message) return error.message;
-    return hadAttachments ? 'Gagal menyiapkan lampiran.' : 'Gagal mengirim pesan.';
+    return hadAttachments ? 'Failed to prepare attachment.' : 'Failed to send message.';
   }
 
   function submitCurrent() {
@@ -355,8 +355,8 @@ export function createComposer(container, handlers) {
   const actionBtn = document.createElement('button');
   actionBtn.type = 'button';
   actionBtn.className = 'btn-send';
-  actionBtn.setAttribute('aria-label', 'Kirim');
-  actionBtn.title = 'Kirim';
+  actionBtn.setAttribute('aria-label', 'Send');
+  actionBtn.title = 'Send';
   actionBtn.appendChild(createIcon('arrow-up', { size: 17, strokeWidth: 2 }));
   actionBtn.addEventListener('click', () => {
     if (isRunning && !textarea.value.trim()) handlers.onStop();
@@ -371,7 +371,7 @@ export function createComposer(container, handlers) {
     actionBtn.disabled = mode !== 'stop' && (!sendEnabled || !hasText);
     if (mode === lastActionMode) return;
     lastActionMode = mode;
-    const label = mode === 'stop' ? 'Hentikan' : mode === 'queue' ? 'Antrekan pesan' : 'Kirim';
+    const label = mode === 'stop' ? 'Hentikan' : mode === 'queue' ? 'Antrekan pesan' : 'Send';
     actionBtn.className = mode === 'stop' ? 'btn-send is-stop' : 'btn-send';
     actionBtn.setAttribute('aria-label', label);
     actionBtn.title = label;
@@ -399,7 +399,7 @@ export function createComposer(container, handlers) {
   folderPill.type = 'button';
   folderPill.className = 'composer-pill pill-folder';
   folderPill.setAttribute('aria-haspopup', 'dialog');
-  folderPill.setAttribute('aria-label', 'Folder kerja');
+  folderPill.setAttribute('aria-label', 'Workspace folder');
   const folderLabel = document.createElement('span');
   folderLabel.className = 'pill-label';
   folderLabel.textContent = '~';
@@ -420,7 +420,7 @@ export function createComposer(container, handlers) {
   startHeader.hidden = true;
   const startTitle = document.createElement('h1');
   startTitle.className = 'composer-start-title';
-  startTitle.textContent = 'Mau mengerjakan apa?';
+  startTitle.textContent = 'What do you want to do?';
   startHeader.append(startTitle);
   inner.append(startHeader, frame);
   container.replaceChildren(inner);
@@ -476,7 +476,7 @@ export function createComposer(container, handlers) {
     const currentPerm = lastConv.activePermission;
     popover.openMenu({
       anchor: permPill,
-      title: 'Izin agen',
+      title: 'Agent permissions',
       align: 'right',
       preferAbove: true,
       className: 'popover-permission',
@@ -488,8 +488,8 @@ export function createComposer(container, handlers) {
         checked: currentPerm === perm.id && Boolean(lastConv.permissionOverride),
         onSelect: () => handlers.onPermissionChange?.(perm.id),
       })).concat({
-        label: 'Dari pengaturan',
-        description: 'Ikuti izin default project atau global',
+        label: 'From settings',
+        description: 'Follow default project or global permissions',
         icon: 'settings',
         role: 'menuitemradio',
         checked: !lastConv.permissionOverride,
