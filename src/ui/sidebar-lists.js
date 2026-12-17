@@ -6,6 +6,10 @@ import { createSpinner } from './spinner.js';
 import { getVisibleConversations } from './stored-chat.js';
 import { formatRelativeTime } from './time.js';
 import { createSidebarDrag } from './sidebar-drag.js';
+import { t } from '../core/i18n/index.js';
+
+/** Unassigned conversations shown before the "Lihat semua" toggle. */
+export const RECENT_VISIBLE_LIMIT = 10;
 
 /** Pulsing dot shown beside a running chat; purely decorative, the label lives on the row. */
 function createPulseDot() {
@@ -369,8 +373,9 @@ function syncList(list, nodes, focusFallback) {
   }
 }
 
-export function createSidebarLists({ projectListEl, pinnedSection, pinnedListEl, recentListEl, focusFallback }, handlers) {
+export function createSidebarLists({ projectListEl, pinnedSection, pinnedListEl, recentListEl, recentMoreBtn, focusFallback }, handlers) {
   const projectRows = new Map();
+  let showAllRecent = false;
   const conversationRows = new WeakMap();
   const collapsedProjects = readCollapsedProjects();
   const drag = createSidebarDrag(handlers.onMoveConversation);
@@ -438,13 +443,29 @@ export function createSidebarLists({ projectListEl, pinnedSection, pinnedListEl,
 
     pinnedSection.hidden = !pinned.length;
     syncList(pinnedListEl, pinned, () => {});
-    syncList(recentListEl, recent, () => {});
+    const overflow = recent.length > RECENT_VISIBLE_LIMIT;
+    syncList(recentListEl, overflow && !showAllRecent ? recent.slice(0, RECENT_VISIBLE_LIMIT) : recent, () => {});
+    renderRecentToggle(overflow ? recent.length : 0);
 
     if (restoreFocus && document.activeElement !== activeEl) {
       if (activeEl.isConnected) activeEl.focus();
       else focusFallback?.();
     }
   }
+
+  /** @param {number} total conversations in the list; 0 hides the toggle */
+  function renderRecentToggle(total) {
+    recentMoreBtn.hidden = !total;
+    if (!total) return;
+    const label = showAllRecent ? t('sidebar.show_less') : t('sidebar.see_all', { count: total });
+    if (recentMoreBtn.textContent !== label) recentMoreBtn.textContent = label;
+    recentMoreBtn.setAttribute('aria-expanded', String(showAllRecent));
+  }
+
+  recentMoreBtn.addEventListener('click', () => {
+    showAllRecent = !showAllRecent;
+    if (lastState) render(lastState);
+  });
 
   return render;
 }
