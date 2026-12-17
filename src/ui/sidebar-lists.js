@@ -147,8 +147,8 @@ function createConversationRow(handlers, drag) {
     const rel = formatRelativeTime(item.updatedAt);
     if (time.textContent !== rel) time.textContent = rel;
     // The time column is hidden for width; keep it reachable as tooltip text.
-    const words = { mnt: 'menit', j: 'jam', h: 'hari', bln: 'bulan', thn: 'tahun' };
-    const ago = rel === 'Baru saja' ? 'baru saja' : rel.replace(/(\S+)$/, unit => words[unit] ?? unit) + ' lalu';
+    const words = { mnt: 'minute', j: 'hour', h: 'day', bln: 'month', thn: 'year' };
+    const ago = rel === 'Just now' ? 'Just now' : rel.replace(/(\S+)$/, unit => words[unit] ?? unit) + ' ago';
     const tip = [item.title, statusText, rel ? `Diperbarui ${ago}` : ''].filter(Boolean).join('\n');
     if (select.title !== tip) select.title = tip;
   }
@@ -406,9 +406,9 @@ export function createSidebarLists({ projectListEl, pinnedSection, pinnedListEl,
   const collapsedProjects = readCollapsedProjects();
   const drag = createSidebarDrag(handlers.onMoveConversation);
 
-  const noProjects = emptyItem('Belum ada proyek.');
-  const noConversations = emptyItem('Belum ada percakapan.');
-  const onlyPinned = emptyItem('Semua percakapan disematkan.');
+  const noProjects = emptyItem('No projects yet.');
+  const noConversations = emptyItem('No conversations yet.');
+  const onlyPinned = emptyItem('All conversations pinned.');
 
   let lastState = null;
 
