@@ -121,7 +121,12 @@ test('sidebar updates status for pinned, project, and recent chats without chang
   store.state.conversations.push(running, questionChat, queued);
 
   const tasks = createTaskFeatures({
-    store, getPlatform: () => null, getTurns: () => ({ send: () => false }),
+    store, getPlatform: () => null, getTurns: () => ({
+      send: () => false,
+      // Stand-in for the turn's folder claim: a running chat holds its folder.
+      folderOwner: (conv, cwd = conv.cwd || '~') => store.state.conversations.find(other => other !== conv
+        && other.running && (other.cwd || '~') === cwd) ?? null,
+    }),
     persistence: { getRepo: () => null, getChatsService: () => null },
     quota: { status: () => ({ state: 'available' }) },
   });

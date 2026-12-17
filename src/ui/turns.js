@@ -111,8 +111,42 @@ export function createChatTurns({
   const controllers = new Map();
   /** Running turns that accept added user messages (Claude Code stream-json input). */
   const inputs = new Map();
+  /** Folder each running chat really works in, held until its own turn ends. @type {Map<any, {controller: AbortController, folder: string, raw: string}>} */
+  const claims = new Map();
   const fallbackContexts = new WeakMap();
   const workTracker = backgroundWork ?? backgroundWorkFor(store);
+
+  /**
+   * Another running chat whose turn works in the same folder as `cwd`, using the folder the turn
+   * actually started with (not the chat's current folder).
+   * @param {any} conv @param {string} [cwd]
+   */
+  function folderOwner(conv, cwd = conv.cwd || '~') {
+    const resolved = resolveBackgroundFolder(getPlatform(), cwd || '~');
+    const raw = normalizeWorkFolder(cwd || '~');
+    const folder = typeof resolved === 'string' ? normalizeWorkFolder(resolved) : raw;
+    for (const [owner, claim] of claims) {
+      // The raw key also matches while an async home lookup has not resolved yet on either side.
+      if (owner !== conv && (claim.folder === folder || claim.raw === raw)) return owner;
+    }
+    return null;
+  }
+
+  /** Record the folder this turn runs in; an async home lookup refines the key once it resolves. */
+  function claimFolder(conv, controller, cwd) {
+    const platform = getPlatform();
+    const raw = normalizeWorkFolder(cwd || '~');
+    claims.set(conv, { controller, folder: raw, raw });
+    const resolved = resolveBackgroundFolder(platform, cwd);
+    if (typeof resolved === 'string') {
+      claims.get(conv).folder = normalizeWorkFolder(resolved);
+      return;
+    }
+    void Promise.resolve(resolved).then(value => {
+      const claim = claims.get(conv);
+      if (claim?.controller === controller && typeof value === 'string') claim.folder = normalizeWorkFolder(value);
+    });
+  }
 
   /**
    * @param {{queueId?: string | null, context?: any}} [queued] A queued turn carries the settings chosen
@@ -133,8 +167,11 @@ export function createChatTurns({
       permission: conv.activePermission, sessionId: conv.sessions[agent],
       ...(agent === 'agy' && conv.remote ? { remote: true } : {}),
     };
+    // Checked again here: a direct send can race a queued one for the same folder.
+    if (folderOwner(conv, context.cwd)) return false;
     const controller = new AbortController();
     controllers.set(conv, controller);
+    claimFolder(conv, controller, context.cwd);
     conv.running = true;
     void run(conv, platform, context, controller, Boolean(retryContext) && !queued.context, titleText, queued.queueId ?? null);
     return true;
@@ -485,6 +522,7 @@ export function createChatTurns({
         workTracker.clearOwner(backgroundOwner);
         if (controllers.get(conv) === controller) {
           controllers.delete(conv);
+          claims.delete(conv);
           conv.running = false;
         }
         onRunningChange();
@@ -502,6 +540,7 @@ export function createChatTurns({
       if (message.status !== 'done') workTracker.clearOwner(backgroundOwner);
       if (controllers.get(conv) === controller) {
         controllers.delete(conv);
+        claims.delete(conv);
         conv.running = false;
         finalizeAgentSteps(message.steps, message.status);
         message.durationMs = Math.max(0, Date.now() - startedAt);
@@ -525,6 +564,7 @@ export function createChatTurns({
     send: (prompt, titleText, files, conv, queued) => send(prompt, undefined, titleText, conv, files, queued),
     continueWith,
     stop(conv = store.getActiveConversation()) { controllers.get(conv)?.abort(); },
+    folderOwner,
     /** Whether the running turn of this chat can take an added message for this agent. */
     canInput(conv, agent) {
       const input = inputs.get(conv);

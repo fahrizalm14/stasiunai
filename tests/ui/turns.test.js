@@ -122,7 +122,9 @@ test('finishing one conversation leaves another conversation stoppable', async (
   });
   turns.send('first');
   const other = store.addConversation();
-  turns.send('other');
+  // A different folder: two chats in one folder must not run together (issue #17).
+  other.cwd = '/work/other';
+  turns.send('other', 'other', [], other);
   const firstIdle = new Promise(resolve => {
     const unsubscribe = store.subscribe(() => {
       if (conv.running) return;
