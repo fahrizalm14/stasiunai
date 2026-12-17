@@ -230,7 +230,8 @@ export function parseLine(line, state = {}) {
       if (usage) (state.usageByStep ??= new Map()).set(update.step_index ?? 'latest', usage);
       const events = stepUpdate(update, state);
       for (const event of events) {
-        if (event.type === 'step' && event.kind !== 'plan' && Number.isInteger(update.step_index)) {
+        const checklist = event.kind === 'plan' && event.info?.op === 'todo';
+        if (event.type === 'step' && !checklist && Number.isInteger(update.step_index)) {
           event.key = String(update.step_index);
         }
       }

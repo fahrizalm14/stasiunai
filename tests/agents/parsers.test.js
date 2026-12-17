@@ -3,6 +3,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import * as agy from '../../src/core/agents/agy.js';
 import * as claude from '../../src/core/agents/claude.js';
 import * as codex from '../../src/core/agents/codex.js';
+import { recordAgentStep } from '../../src/core/agent-steps.js';
 
 const adapters = { agy, claude, codex };
 const samples = new URL('../../docs/reference/cli-samples/', import.meta.url);
@@ -132,6 +133,119 @@ test('Codex item snapshots, reasoning, commands, files and plan', () => {
   expect(events.filter(event => event.type === 'text').map(event => event.delta)).toEqual(['po', 'ng']);
   expect(events.filter(event => event.type === 'step').map(event => [event.kind, event.state]))
     .toEqual([['command', 'running'], ['file', 'done'], ['thinking', 'done'], ['plan', 'running']]);
+});
+
+const textPlanCases = [
+  {
+    agent: 'codex',
+    expectedKeys: ['plan-a', 'plan-b'],
+    identities: ['plan-a', 'plan-b'],
+    parse: (state, stage, identity, text) => codex.parseLine(JSON.stringify({
+      type: `item.${stage}`, item: { type: 'plan', id: identity, text },
+    }), state),
+  },
+  {
+    agent: 'agy',
+    expectedKeys: ['11', '12'],
+    identities: [11, 12],
+    parse: (state, stage, identity, text) => agy.parseLine(JSON.stringify({
+      event: 'step_update',
+      step_update: {
+        step_index: identity, step_type: 'plan', state: stage === 'started' ? 'ACTIVE' : 'DONE', text,
+      },
+    }), state),
+  },
+];
+
+for (const { agent, expectedKeys, identities, parse } of textPlanCases) {
+  test(`${agent} overlapping text plan steps keep separate identities, positions and offsets`, () => {
+    const state = {};
+    const steps = [];
+    let nextId = 0;
+    const apply = (stage, slot, offset) => {
+      const events = parse(state, stage, identities[slot], `Rencana ${slot === 0 ? 'A' : 'B'}`);
+      expect(events).toHaveLength(1);
+      const [step] = events;
+      expect(step).toMatchObject({
+        type: 'step', kind: 'plan', title: 'Rencana', detail: `Rencana ${slot === 0 ? 'A' : 'B'}`,
+        key: expectedKeys[slot],
+      });
+      recordAgentStep(steps, step, offset, () => `step-${nextId++}`);
+    };
+    const snapshot = () => steps.map(({ id, key, state: stepState, detail, textOffset }) => ({
+      id, key, state: stepState, detail, textOffset,
+    }));
+
+    apply('started', 0, 4);
+    expect(snapshot()).toEqual([
+      { id: 'step-0', key: expectedKeys[0], state: 'running', detail: 'Rencana A', textOffset: 4 },
+    ]);
+    apply('started', 1, 9);
+    expect(snapshot()).toEqual([
+      { id: 'step-0', key: expectedKeys[0], state: 'running', detail: 'Rencana A', textOffset: 4 },
+      { id: 'step-1', key: expectedKeys[1], state: 'running', detail: 'Rencana B', textOffset: 9 },
+    ]);
+    apply('completed', 0, 14);
+    expect(snapshot()).toEqual([
+      { id: 'step-0', key: expectedKeys[0], state: 'done', detail: 'Rencana A', textOffset: 4 },
+      { id: 'step-1', key: expectedKeys[1], state: 'running', detail: 'Rencana B', textOffset: 9 },
+    ]);
+    apply('completed', 1, 19);
+    expect(snapshot()).toEqual([
+      { id: 'step-0', key: expectedKeys[0], state: 'done', detail: 'Rencana A', textOffset: 4 },
+      { id: 'step-1', key: expectedKeys[1], state: 'done', detail: 'Rencana B', textOffset: 9 },
+    ]);
+  });
+
+  test(`${agent} text plans without an identity keep the legacy positional fallback`, () => {
+    const state = {};
+    const steps = [];
+    let nextId = 0;
+    const feed = (stage, offset) => {
+      const events = parse(state, stage, undefined, 'Rencana tanpa ID');
+      expect(events).toHaveLength(1);
+      expect(events[0].key).toBeUndefined();
+      recordAgentStep(steps, events[0], offset, () => `legacy-${nextId++}`);
+    };
+    feed('started', 2);
+    feed('completed', 20);
+    expect(steps).toHaveLength(1);
+    expect(steps[0]).toMatchObject({
+      id: 'legacy-0', kind: 'plan', title: 'Rencana', detail: 'Rencana tanpa ID', state: 'done', textOffset: 2,
+    });
+    expect(steps[0].key).toBeUndefined();
+  });
+}
+
+test('structured checklist updates keep merging and stay keyless in Codex and Antigravity', () => {
+  const run = (adapter, inputs) => {
+    const steps = [];
+    const state = {};
+    let nextId = 0;
+    for (const [input, offset] of inputs) {
+      const events = adapter.parseLine(JSON.stringify(input), state);
+      expect(events).toHaveLength(1);
+      const [event] = events;
+      expect(event).toMatchObject({ type: 'step', kind: 'plan', info: { op: 'todo' } });
+      expect(event.key).toBeUndefined();
+      recordAgentStep(steps, event, offset, () => `checklist-${nextId++}`);
+    }
+    return steps.map(step => [step.id, step.state, step.textOffset, step.info.todos[0].text]);
+  };
+  const codexInput = (text) => ({
+    type: 'item.completed', item: { type: 'todo_list', id: 'todo-1', items: [{ text, completed: false }] },
+  });
+  const agyInput = (text) => ({
+    event: 'step_update',
+    step_update: {
+      step_type: 'tool_call', tool_name: 'plan', step_index: 4, state: 'ACTIVE',
+      tool_info: { parameters: { todos: [{ text }] } },
+    },
+  });
+  expect(run(codex, [[codexInput('Satu'), 3], [codexInput('Dua'), 30]]))
+    .toEqual([['checklist-0', 'running', 3, 'Dua']]);
+  expect(run(agy, [[agyInput('Satu'), 13], [agyInput('Dua'), 40]]))
+    .toEqual([['checklist-0', 'running', 13, 'Dua']]);
 });
 
 test('Codex quota errors are classified and duplicate failures are suppressed', () => {

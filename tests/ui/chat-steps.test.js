@@ -55,6 +55,18 @@ test('overlapping tool calls with the same label retain their own outcomes and p
   ]);
 });
 
+test('legacy text plan steps without keys still merge by the running fallback', () => {
+  const steps = [{
+    id: 'old-plan', kind: 'plan', title: 'Rencana', detail: 'Rencana lama', state: 'running', textOffset: 4,
+  }];
+  recordAgentStep(steps, {
+    type: 'step', kind: 'plan', title: 'Rencana', detail: 'Rencana selesai', state: 'done',
+  }, 20, () => 'unexpected');
+  expect(steps).toEqual([{
+    id: 'old-plan', kind: 'plan', title: 'Rencana', detail: 'Rencana selesai', state: 'done', textOffset: 4,
+  }]);
+});
+
 test('Codex items map to file lists, commands and an in-progress todo', () => {
   expect(codexStepInfo({ type: 'file_change', changes: [{ path: '/p/a', kind: 'add' }, { path: '/p/b', kind: 'update' }] }))
     .toEqual({ op: 'edit', path: '/p/a', files: [{ path: '/p/a', op: 'create' }, { path: '/p/b', op: 'edit' }] });
