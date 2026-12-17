@@ -1,4 +1,4 @@
-// Above-composer Antigravity-style interactive dock for pending questions and blocked permissions.
+// Inline composer prompts for pending questions and blocked permissions.
 
 import { createIcon } from './icons.js';
 
@@ -94,7 +94,7 @@ export function createTurnDock(handlers) {
       }
     }
 
-    function renderStep() {
+    function renderStep(focus = false) {
       const step = steps[stepIndex];
       const st = stepStates[stepIndex];
       const isMulti = Boolean(step.multi);
@@ -102,7 +102,7 @@ export function createTurnDock(handlers) {
 
       const header = el('div', 'turn-dock-header');
       const titleWrap = el('div', 'turn-dock-title-wrap');
-      titleWrap.append(el('span', 'turn-dock-dot'), el('span', 'turn-dock-title', 'Butuh jawaban'));
+      titleWrap.append(el('span', 'turn-dock-title', 'Butuh jawaban'));
       if (totalSteps > 1) titleWrap.append(el('span', 'turn-dock-step', `${stepIndex + 1} / ${totalSteps}`));
       if (isMulti) titleWrap.append(el('span', 'turn-dock-badge', 'Pilih beberapa'));
       const dismiss = el('button', 'turn-dock-dismiss', 'Lewati');
@@ -139,7 +139,8 @@ export function createTurnDock(handlers) {
       const children = [header, prompt];
       if (step.options?.length) {
         const list = el('div', 'turn-dock-options');
-        step.options.forEach((option, index) => {
+        list.dataset.selection = isMulti ? 'multiple' : 'single';
+        step.options.forEach(option => {
           const row = el('button', 'turn-dock-option');
           row.type = 'button';
           row.disabled = busy;
@@ -147,9 +148,8 @@ export function createTurnDock(handlers) {
           row.classList.toggle('is-selected', active);
           row.setAttribute('aria-pressed', active ? 'true' : 'false');
           row.append(
-            el('span', 'turn-dock-option-num', String(index + 1)),
             el('span', 'turn-dock-option-text', option),
-            createIcon('check', { size: 14, className: 'turn-dock-option-check' }),
+            createIcon('check', { size: 11, className: 'turn-dock-option-check' }),
           );
           row.addEventListener('click', () => {
             if (busy) return;
@@ -185,7 +185,7 @@ export function createTurnDock(handlers) {
           void submitAll();
         } else {
           stepIndex += 1;
-          renderStep();
+          renderStep(true);
         }
       };
 
@@ -225,7 +225,7 @@ export function createTurnDock(handlers) {
         prevBtn.disabled = busy;
         prevBtn.addEventListener('click', () => {
           stepIndex -= 1;
-          renderStep();
+          renderStep(true);
         });
         footer.append(prevBtn);
       }
@@ -234,6 +234,7 @@ export function createTurnDock(handlers) {
       syncPrimary();
       children.push(form, status);
       dock.replaceChildren(...children);
+      if (focus) (optionButtons[0] ?? input).focus();
     }
 
     renderStep();
@@ -248,7 +249,7 @@ export function createTurnDock(handlers) {
 
     const header = el('div', 'turn-dock-header');
     const titleWrap = el('div', 'turn-dock-title-wrap');
-    titleWrap.append(el('span', 'turn-dock-dot is-warn'), el('span', 'turn-dock-title', 'Terblokir oleh izin'));
+    titleWrap.append(el('span', 'turn-dock-title', 'Terblokir oleh izin'));
     header.append(titleWrap);
 
     const text = el('p', 'turn-dock-prompt', blocked.message);

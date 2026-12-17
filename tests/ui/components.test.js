@@ -62,19 +62,16 @@ test('composer is disabled while loading and preserves a draft until send is acc
   expect(send.disabled).toBe(true);
 }));
 
-test('new-chat composer stays centered while drafting and saving, then returns below the first message', () => withDOM(root => {
+test('the same composer input keeps its draft and focus through the first message', () => withDOM(root => {
   const store = createStore();
   store.state.platformMode = 'demo';
   const conv = store.getActiveConversation();
   const composer = createComposer(root, { onSend: () => true });
-  const header = root.querySelector('.composer-start-header');
   const textarea = root.querySelector('.composer-textarea');
-  const isCentered = () => root.className.split(' ').includes('is-chat-start');
 
   composer.render(store.state, conv);
-  expect(isCentered()).toBe(true);
-  expect(header.hidden).toBe(false);
-  expect(header.textContent).toBe('Mau mengerjakan apa?');
+  expect(root.querySelector('.composer-start-header')).toBeNull();
+  expect(root.querySelector('.composer-card').querySelector('.composer-dock-slot')).toBe(composer.dockSlot);
   textarea.focus();
   textarea.value = 'Draf pertama';
   textarea.dispatchEvent(new Event('input'));
@@ -82,19 +79,16 @@ test('new-chat composer stays centered while drafting and saving, then returns b
   conv.id = 'saved-chat';
   conv.persisted = true;
   composer.render(store.state, conv);
-  expect(isCentered()).toBe(true);
-  conv.messages.push({ id: 'first', role: 'user', text: textarea.value });
+  conv.messages.push({ id: 'first', role: 'user', text: 'Pesan pertama' });
   composer.render(store.state, conv);
-  expect(isCentered()).toBe(false);
-  expect(header.hidden).toBe(true);
   expect(root.querySelector('.composer-textarea')).toBe(textarea);
   expect(document.activeElement).toBe(textarea);
 
   const draft = store.addConversation();
   composer.render(store.state, draft);
-  expect(isCentered()).toBe(true);
+  expect(textarea.value).toBe('');
   composer.render(store.state, conv);
-  expect(isCentered()).toBe(false);
+  expect(textarea.value).toBe('Draf pertama');
 }));
 
 test('permission is requested only when the permission button is clicked', () => withDOM(async root => {
@@ -347,11 +341,9 @@ test('bridge Codex keeps both replies, sends composer choices and resumes with a
       const permPill = root.querySelector('.pill-permission');
       const textarea = root.querySelector('.composer-textarea');
       const send = root.querySelector('.btn-send');
-      const startHeader = root.querySelector('.composer-start-header');
       const text = row => row.querySelectorAll('.markdown-host').map(host =>
         host.shadowRoot.querySelector('.plain-fallback')?.textContent).join('');
       await waitFor(() => modelPill.textContent, 'SonnetSedang');
-      expect(startHeader.hidden).toBe(false);
 
       // Update working folder via folder picker modal
       folderPill.dispatchEvent(new Event('click'));
@@ -389,7 +381,6 @@ test('bridge Codex keeps both replies, sends composer choices and resumes with a
       enter(textarea);
       // Sends go through the persistent queue, so the CLI starts after the row is recorded.
       await waitFor(() => calls.length, 1);
-      expect(startHeader.hidden).toBe(true);
       await waitFor(() => root.querySelector('.msg-row-assistant')?.querySelector('.msg-usage')?.hidden, false);
       await waitFor(() => send.attrs.get('aria-label'), 'Kirim');
       expect(calls[0].slice(-6, -1)).toEqual(['-m', 'gpt-6.2-sol', '-c', 'model_reasoning_effort=low', '--']);

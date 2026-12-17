@@ -190,6 +190,7 @@ export function createSidebarResize({ shell, toggleBtn, topbarToggleBtn }) {
   // Both sidebars may stay open. Only when the chat column would drop below
   // MIN_CHAT_WIDTH with the right panel open does the left sidebar become an icon rail.
   function updateRail() {
+    if (dragging) return;
     const classes = shell.className.split(/\s+/).filter(Boolean);
     const panelOpen = classes.includes('is-panel-open');
     const panelWidth = parseFloat(shell.style?.getPropertyValue?.('--panel-width') || shell.style?.['--panel-width']) || 420;

@@ -339,19 +339,28 @@
 /* ---------- Above-composer Antigravity-style turn dock ---------- */
 .composer-dock-slot:empty { display: none; }
 
-.composer-dock-slot {
-  margin-bottom: 10px;
+.composer-dock-slot,
+.composer-draft-controls {
+  display: contents;
+}
+
+.composer-card:has(.turn-dock[data-kind="question"]:not([hidden])):not(:has(.is-stop)) .composer-draft-controls {
+  display: none;
 }
 
 .turn-dock {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-composer);
+  gap: 8px;
+  padding: 4px 0;
+  min-height: 0;
+  max-height: min(50vh, 360px);
+  overflow: auto;
+}
+
+.turn-dock[data-kind="blocked"] {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-divider);
 }
 
 .turn-dock[hidden] { display: none; }
@@ -369,41 +378,16 @@
   gap: 7px;
 }
 
-.turn-dock-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: var(--radius-pill);
-  background: var(--accent);
-  flex-shrink: 0;
-}
-
-.turn-dock-dot.is-warn {
-  background: var(--warning);
-}
-
 .turn-dock-title {
   font-size: var(--text-xs);
   font-weight: var(--weight-strong);
   color: var(--text-secondary);
 }
 
-.turn-dock-step {
-  padding: 1px 7px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-pill);
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: var(--text-3xs);
-  font-weight: var(--weight-medium);
-}
-
+.turn-dock-step,
 .turn-dock-badge {
-  padding: 1px 7px;
-  border-radius: var(--radius-pill);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: var(--text-3xs);
-  font-weight: var(--weight-medium);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
 }
 
 .turn-dock-dismiss {
@@ -445,61 +429,33 @@
 .turn-dock-options {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 
 .turn-dock-option {
   display: flex;
+  flex-direction: row-reverse;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
-  padding: 8px 10px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-control);
-  background: var(--surface-subtle);
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
   color: var(--text-primary);
   font: inherit;
   font-size: var(--text-sm);
   text-align: left;
   cursor: pointer;
-  transition: background var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard);
 }
 
 .turn-dock-option:hover:not(:disabled) {
   background: var(--surface-hover);
-  border-color: var(--border-strong);
-}
-
-.turn-dock-option.is-selected {
-  background: var(--accent-soft);
-  border-color: var(--accent);
 }
 
 .turn-dock-option:disabled {
   opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.turn-dock-option-num {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: var(--radius-xs);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: var(--text-3xs);
-  font-weight: var(--weight-medium);
-  flex-shrink: 0;
-}
-
-.turn-dock-option.is-selected .turn-dock-option-num {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-contrast);
+  cursor: default;
 }
 
 .turn-dock-option-text {
@@ -508,14 +464,22 @@
 }
 
 .turn-dock-option-check {
+  box-sizing: content-box;
   flex-shrink: 0;
-  color: var(--accent);
-  opacity: 0;
-  transition: opacity var(--dur-fast) var(--ease-standard);
+  padding: 1px;
+  border: 1px solid var(--text-muted);
+  border-radius: 3px;
+  color: transparent;
 }
 
 .turn-dock-option.is-selected .turn-dock-option-check {
-  opacity: 1;
+  background: var(--send-bg);
+  border-color: var(--send-bg);
+  color: var(--send-fg);
+}
+
+.turn-dock-options[data-selection="single"] .turn-dock-option-check {
+  border-radius: 50%;
 }
 
 .turn-dock-form {
@@ -576,8 +540,8 @@
   padding: 0 14px;
   border: 0;
   border-radius: var(--radius-control);
-  background: var(--accent);
-  color: var(--accent-contrast);
+  background: var(--send-bg);
+  color: var(--send-fg);
   font: inherit;
   font-size: var(--text-xs);
   font-weight: var(--weight-medium);
@@ -585,7 +549,7 @@
 }
 
 .turn-dock-btn-primary:hover:not(:disabled) {
-  background: var(--accent-hover);
+  background: var(--send-hover);
 }
 
 .turn-dock-btn-ghost {
