@@ -1,11 +1,9 @@
-// Chat composer with attachments, drag-and-drop,
-// "+" action menu, model & permission pills inside the card bar, and folder picker pill below.
+// Chat composer with working context above the draft and agent controls below it.
 
 import { isAgentQuotaExhausted } from '../core/quota.js';
 import { PERMISSIONS } from './agents.js';
 import { openComposerAddMenu } from './composer-add-menu.js';
 import { createComposerAttachments } from './composer-attachments.js';
-import { createBrandMarkSvg } from './icon.js';
 import { createAgentIcon, createIcon } from './icons.js';
 import { getEffortLabel, openModelMenu } from './model-menu.js';
 import { createPopover } from './popover.js';
@@ -58,18 +56,13 @@ export function createComposer(container, handlers) {
   const textarea = document.createElement('textarea');
   textarea.className = 'composer-textarea';
   textarea.rows = 1;
-  textarea.placeholder = 'Jelaskan tugas atau ajukan pertanyaan';
+  textarea.placeholder = 'Tulis pesan untuk agen…';
   textarea.setAttribute('aria-label', 'Pesan untuk agen');
 
   let resizeFrame = false;
   function autoResize() {
-    if (!textarea.value) {
-      textarea.style.height = '24px';
-      return;
-    }
     textarea.style.height = 'auto';
-    const nextHeight = Math.min(textarea.scrollHeight, 200);
-    textarea.style.height = `${Math.max(nextHeight, 24)}px`;
+    if (textarea.value && textarea.clientWidth) textarea.style.height = `${textarea.scrollHeight}px`;
   }
 
   function scheduleAutoResize() {
@@ -318,14 +311,16 @@ export function createComposer(container, handlers) {
   /** Running chat with an empty box: stop. With text: queue the message. */
   let lastActionMode = '';
   function syncAction() {
-    const mode = !isRunning ? 'send' : textarea.value.trim() ? 'queue' : 'stop';
+    const hasText = Boolean(textarea.value.trim());
+    const mode = !isRunning ? 'send' : hasText ? 'queue' : 'stop';
+    actionBtn.disabled = mode !== 'stop' && (!sendEnabled || !hasText);
     if (mode === lastActionMode) return;
     lastActionMode = mode;
     const label = mode === 'stop' ? 'Hentikan' : mode === 'queue' ? 'Antrekan pesan' : 'Kirim';
     actionBtn.className = mode === 'stop' ? 'btn-send is-stop' : 'btn-send';
     actionBtn.setAttribute('aria-label', label);
     actionBtn.title = label;
-    actionBtn.replaceChildren(mode === 'stop' ? createIcon('square', { size: 22 })
+    actionBtn.replaceChildren(mode === 'stop' ? createIcon('square', { size: 18 })
       : createIcon('arrow-up', { size: 17, strokeWidth: 2 }));
   }
 
@@ -340,11 +335,10 @@ export function createComposer(container, handlers) {
   const draftControls = document.createElement('div');
   draftControls.className = 'composer-draft-controls';
   draftControls.append(attachBar, attachError, textarea, cardBar, fileInput);
-  card.append(queueSlot, dockSlot, draftControls);
   frame.appendChild(card);
 
-  const pillsBar = document.createElement('div');
-  pillsBar.className = 'composer-pills';
+  const contextBar = document.createElement('div');
+  contextBar.className = 'composer-context';
 
   const folderPill = document.createElement('button');
   folderPill.type = 'button';
@@ -360,23 +354,29 @@ export function createComposer(container, handlers) {
     createIcon('chevron-down', { size: 13, className: 'pill-chevron' }),
   );
 
-  // Left group: working folder, plus slots for related controls such as the worktree pill.
-  const pillsLeft = document.createElement('div');
-  pillsLeft.className = 'composer-pills-left';
-  pillsLeft.append(folderPill);
-  pillsBar.append(pillsLeft);
+  contextBar.append(folderPill);
+  card.append(contextBar, queueSlot, dockSlot, draftControls);
   const startHeader = document.createElement('header');
   startHeader.className = 'composer-start-header';
   startHeader.hidden = true;
-  const startMark = document.createElement('div');
-  startMark.className = 'composer-start-mark';
-  startMark.append(createBrandMarkSvg(44));
   const startTitle = document.createElement('h1');
   startTitle.className = 'composer-start-title';
   startTitle.textContent = 'Mau mengerjakan apa?';
-  startHeader.append(startMark, startTitle);
-  inner.append(startHeader, frame, pillsBar);
+  startHeader.append(startTitle);
+  inner.append(startHeader, frame);
   container.replaceChildren(inner);
+
+  // Panel resizing can change text wrapping without a new input event.
+  if (typeof ResizeObserver === 'function') {
+    let previousWidth = 0;
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry.contentRect.width;
+      if (width === previousWidth) return;
+      previousWidth = width;
+      scheduleAutoResize();
+    });
+    observer.observe(card);
+  }
 
   // Mount the fallback popover after the reset so it stays attached.
   const popover = handlers.popover || createPopover(container);
@@ -486,7 +486,6 @@ export function createComposer(container, handlers) {
     folderPill.disabled = !isReady;
     modelPill.disabled = !isReady;
     permPill.disabled = !isReady;
-    actionBtn.disabled = !conv.running && !sendEnabled;
 
     const cwd = conv.cwd || '~';
     folderLabel.textContent = formatCwdLabel(cwd);
@@ -538,6 +537,12 @@ export function createComposer(container, handlers) {
     }
     permLabelEl.textContent = permInfo.label;
 
+    const modelLabel = [modelNameEl.textContent, modelEffortEl.textContent, modelQuotaBadge.textContent]
+      .filter(Boolean).join(' · ');
+    modelPill.title = modelLabel;
+    modelPill.setAttribute('aria-label', `Pilih model dan reasoning: ${modelLabel}`);
+    permPill.title = permInfo.label;
+    permPill.setAttribute('aria-label', `Izin agen: ${permInfo.label}`);
     syncAction();
 
     if (activeModelMenu && popover.isOpen(modelPill)) {
@@ -568,5 +573,5 @@ export function createComposer(container, handlers) {
     textarea.focus();
   }
 
-  return { render, focusInput, handleFiles, pillSlot: pillsLeft, queueSlot, dockSlot };
+  return { render, focusInput, handleFiles, pillSlot: contextBar, queueSlot, dockSlot };
 }

@@ -1,61 +1,74 @@
-/* Composer: textarea, card bar, send button and the compact pill bar. */
+/* Composer surface, working context and draft controls. */
 
 .composer-start-header {
-  margin-bottom: clamp(16px, 3vh, 28px);
+  margin-bottom: 20px;
   text-align: center;
-}
-
-.composer-start-mark {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-  margin-bottom: 14px;
 }
 
 .composer-start-title {
   margin: 0;
-  font-size: clamp(var(--text-display), 4vw, 44px);
-  line-height: 1.12;
+  font-size: clamp(var(--text-2xl), 3vw, var(--text-display));
+  line-height: var(--leading-tight);
   font-weight: var(--weight-strong);
-  letter-spacing: -0.045em;
+  letter-spacing: -0.025em;
   text-wrap: balance;
 }
 
-.is-chat-start .composer-inner {
-  max-width: 640px;
+.composer-inner {
+  max-width: 720px;
+  margin-inline: auto;
 }
 
-.is-chat-start .composer-card {
-  padding: 16px 14px 8px 18px;
+.composer-frame {
+  container-type: inline-size;
 }
 
-.is-chat-start .composer-textarea {
-  min-height: clamp(48px, 9vh, 80px);
-  font-size: var(--text-lg);
+.composer-card {
+  --composer-inset: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--composer-inset);
+  background: var(--bg-surface);
+  border: 1px solid color-mix(in srgb, var(--text-primary) 20%, var(--bg-surface));
+  border-radius: var(--radius-md);
+  box-shadow: var(--composer-card-shadow);
+  transition: border-color var(--dur-fast) ease;
 }
 
-.is-chat-start .composer-pills {
-  padding-inline: 4px;
+.composer-card:focus-within {
+  border-color: var(--text-muted);
 }
 
-/* Keep keyboard focus visible without tinting the composer or its controls. */
-.composer-shell :focus-visible {
-  outline-color: var(--text-secondary);
+.composer-frame.is-drag-over .composer-card {
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 
-/* Composer */
+.composer-context {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  margin: calc(-1 * var(--composer-inset));
+  margin-bottom: 2px;
+  padding: 3px var(--composer-inset);
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: calc(var(--radius-md) - 1px) calc(var(--radius-md) - 1px) 0 0;
+  background: var(--surface-subtle);
+}
+
 .composer-textarea {
   width: 100%;
   display: block;
-  min-height: 24px;
-  max-height: 200px;
+  min-height: 44px;
+  max-height: min(200px, 32vh);
   resize: none;
   border: 0;
   background: transparent;
-  font-size: var(--text-base);
-  line-height: 24px;
-  padding: 0 2px;
+  font-size: var(--text-lg);
+  line-height: 22px;
+  padding: 8px;
   color: var(--text-primary);
 }
 
@@ -71,15 +84,31 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 4px;
+}
+
+.composer-card-bar-left,
+.composer-card-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.composer-card-bar-left {
+  min-width: 0;
+}
+
+.composer-card-bar-right {
+  flex-shrink: 0;
 }
 
 .composer-icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  flex: 0 0 var(--control-md);
+  width: var(--control-md);
+  height: var(--control-md);
   padding: 0;
   border: 0;
   border-radius: var(--radius-control);
@@ -103,70 +132,52 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
+  width: var(--control-md);
+  height: var(--control-md);
   padding: 0;
   border: 0;
   border-radius: var(--radius-control);
-  background: var(--send-bg);
-  color: var(--send-fg);
+  background: var(--accent);
+  color: var(--on-accent);
   cursor: pointer;
   transition: background var(--dur-fast) ease, opacity var(--dur-fast) ease;
 }
 
 .btn-send:disabled {
-  opacity: 0.35;
+  background: var(--surface-active);
+  color: var(--text-muted);
   cursor: default;
 }
 
 .btn-send:hover:not(:disabled) {
-  background: var(--send-hover);
+  background: var(--accent-hover);
 }
 
 .btn-send.is-stop {
   border: 1px solid color-mix(in srgb, var(--danger) 24%, transparent);
-  border-radius: var(--radius-md);
   background: var(--danger-soft);
   color: var(--danger);
 }
 
 .btn-send.is-stop:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 20%, var(--composer-card-bg));
-}
-
-/* Below-card compact pill bar */
-.composer-pills {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 4px;
-  flex-wrap: wrap;
-}
-
-.composer-pills-left,
-.composer-pills-right {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
-  min-width: 0;
+  background: color-mix(in srgb, var(--danger) 20%, var(--bg-surface));
 }
 
 .composer-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 28px;
+  height: var(--control-md);
   padding: 0 8px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
-  font-size: var(--text-base);
+  font-size: var(--text-sm);
   font-weight: var(--weight-regular);
   cursor: pointer;
-  max-width: 260px;
+  min-width: 0;
+  max-width: min(260px, 100%);
   transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 
@@ -187,6 +198,12 @@
 .pill-icon-slot {
   display: inline-flex;
   align-items: center;
+}
+
+.pill-icon-slot,
+.pill-icon,
+.pill-chevron {
+  flex-shrink: 0;
 }
 
 .pill-icon {
@@ -213,6 +230,10 @@
   max-width: 340px;
 }
 
+.composer-context .composer-pill {
+  height: var(--control-sm);
+}
+
 .pill-quota-badge {
   font-size: var(--text-2xs);
   font-weight: var(--weight-medium);
@@ -231,4 +252,17 @@
 .pill-chevron {
   color: var(--text-muted);
   margin-left: -1px;
+}
+
+/* The chat column can be narrow even with a wide window and both panels open. */
+@container (max-width: 420px) {
+  .pill-permission .pill-label {
+    display: none;
+  }
+}
+
+@container (max-width: 320px) {
+  .pill-model .pill-muted {
+    display: none;
+  }
 }

@@ -4,7 +4,7 @@
 .stasiun-dialog {
   --accent: var(--send-bg);
   --accent-hover: var(--send-hover);
-  --accent-contrast: var(--send-fg);
+  --on-accent: var(--send-fg);
   --focus-ring-color: var(--border-strong);
   max-width: 440px;
   width: calc(100% - 32px);
@@ -99,6 +99,23 @@ html[data-platform="desktop"] .panel-confirm-dialog {
   align-items: center;
   gap: 8px;
   margin-top: 8px;
+}
+
+.stasiun-dialog :is(.btn-secondary, .btn-browse-folder, .folder-tool-btn):not(.is-danger, :disabled) {
+  background: var(--surface-subtle);
+  border-color: var(--text-muted);
+  color: var(--text-primary);
+}
+
+.stasiun-dialog :is(.btn-secondary, .btn-browse-folder, .folder-tool-btn):not(.is-danger, :disabled):hover {
+  background: var(--surface-active);
+}
+
+.stasiun-dialog :is(.btn-primary, .btn-secondary, .btn-browse-folder, .folder-tool-btn):disabled {
+  background: var(--surface-subtle);
+  border-color: var(--border-strong);
+  color: var(--text-muted);
+  opacity: 1;
 }
 
 .stasiun-dialog .panel-status-msg {

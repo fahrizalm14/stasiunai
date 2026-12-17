@@ -69,9 +69,4 @@
     padding-left: 12px;
     padding-right: 12px;
   }
-
-  /* Permission pill shows its lock icon only; the label stays in its title. */
-  .pill-permission .pill-label {
-    display: none;
-  }
 }
