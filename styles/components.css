@@ -331,6 +331,7 @@
 }
 
 .conv-status[data-tone="question"],
+.conv-status[data-tone="approval"],
 .conv-status[data-tone="paused"] {
   color: var(--warning);
 }

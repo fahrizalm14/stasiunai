@@ -323,6 +323,14 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
       void worktrees.cleanupAfterTurn(conv);
     },
     /**
+     * A permission request waits for the user until answered; tell them when the chat is not on screen.
+     * @param {Conversation} conv @param {{ tool: string }} request
+     */
+    notifyApproval(conv, request) {
+      if (conv.deleting || isChatSeen(conv)) return;
+      notify(`${getAgentLabel(conv.activeAgent)} butuh izin (${request.tool}): ${conv.title}`);
+    },
+    /**
      * Put the worktree pill next to the composer's folder pill.
      * @param {{ slot: HTMLElement, popover: any, host: HTMLElement }} mount
      */
