@@ -257,6 +257,47 @@ function mountChatShell() {
     activeQuotaPopover?.refresh();
     store.notify({ scope: 'quota' });
   });
+  /** Why the chat's working folder cannot change now, or '' when it can. */
+  function folderChangeBlock(conv) {
+    if (conv.worktree) return 'Chat ini bekerja di worktree. Hapus worktree dari menu worktree dulu untuk memilih folder lain.';
+    if (conv.running || tasks.queue.queued(conv.id).length || store.backgroundWork.hasConversation(conv.id)) {
+      return 'Tunggu tugas chat ini selesai sebelum memilih folder lain.';
+    }
+    return '';
+  }
+
+  /**
+   * Point the chat at another folder. Its CLI sessions belong to the old folder, so they end here and the
+   * next turn starts fresh in the new one. The change is refused while the chat has work in the old folder.
+   * @param {import('./ui/state.js').Conversation} conv @param {string} chosen
+   */
+  async function changeChatFolder(conv, chosen) {
+    if (!chosen || chosen === conv.cwd) return;
+    const blocked = folderChangeBlock(conv);
+    if (blocked) {
+      toaster.show(blocked, { tone: 'warning' });
+      return;
+    }
+    if (conv.persisted) {
+      try {
+        await persistence.getRepo()?.endAgentSessions?.(conv.id, ['claude', 'codex', 'agy']);
+      } catch {
+        toaster.show('Gagal memindahkan folder chat. Coba lagi.', { tone: 'error' });
+        return;
+      }
+    }
+    // Work may have started while the sessions were ending; the folder then stays where it is.
+    const late = folderChangeBlock(conv);
+    if (late) {
+      toaster.show(late, { tone: 'warning' });
+      return;
+    }
+    for (const agent of Object.keys(conv.sessions ?? {})) delete conv.sessions[agent];
+    conv.cwd = chosen;
+    void persistence.setConversationFolder(conv.id, chosen);
+    store.notify();
+  }
+
   const folderPicker = createFolderPicker(shell, {
     getPlatform: () => activePlatform,
   });
@@ -486,14 +527,15 @@ function mountChatShell() {
       store.notify();
     },
     onOpenFolderPicker(currentCwd) {
+      const conv = store.getActiveConversation();
+      const blocked = folderChangeBlock(conv);
+      if (blocked) {
+        toaster.show(blocked, { tone: 'warning' });
+        return;
+      }
       void folderPicker.open({
         initialPath: currentCwd || '~',
-        onSelect(chosen) {
-          const conv = store.getActiveConversation();
-          conv.cwd = chosen;
-          if (!conv.worktree) void persistence.setConversationFolder(conv.id, chosen);
-          store.notify();
-        },
+        onSelect(chosen) { void changeChatFolder(conv, chosen); },
       });
     },
     onSelectProject(projectId) {

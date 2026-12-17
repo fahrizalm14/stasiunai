@@ -30,6 +30,8 @@ export const HOLD_LABELS = {
 };
 
 const MAX_ACTIVE = 8;
+const QUESTION_NOT_STORED = 'Jawaban belum tersimpan. Coba kirim lagi.';
+const QUESTION_NOT_DISMISSED = 'Pertanyaan belum bisa dilewati. Coba lagi.';
 
 /**
  * Settings of the current composer, captured when the user sends.
@@ -85,7 +87,10 @@ export function createTaskQueue({
   let interrupted = [];
   const paused = new Set();
   const questionChats = new Set();
-  const pendingQuestionSaves = new Map();
+  /** Question ids whose row is in SQLite, and the write still in flight for each pending question. */
+  const storedQuestionIds = new Set();
+  /** @type {Map<string, Promise<boolean>>} */
+  const questionSaves = new Map();
   const pendingRetries = new Set();
   /** Chats whose next turn may try despite quota data (event-based providers, user's "Coba lagi"). */
   const quotaOverride = new Set();
@@ -137,7 +142,8 @@ export function createTaskQueue({
           if (!conv || conv.archived || conv.deleting || holdReason(conv, head)) continue;
           if (!conv.loaded) await ensureLoaded(conv);
           // Loading history is an await: the chat, its folder, and the folder's owner are checked again.
-          if (!conv.loaded || conv.running || head.status !== 'queued' || holdReason(conv, head)) continue;
+          // A head cancelled while the history loaded is no longer in the queue and must not start.
+          if (!conv.loaded || conv.running || head.status !== 'queued' || !items.includes(head) || holdReason(conv, head)) continue;
           head.status = 'running';
           const started = turns.send(head.prompt, head.titleText, head.files, conv, {
             queueId: head.persisted ? head.id : null, context: head.context,
@@ -280,6 +286,8 @@ export function createTaskQueue({
     if (item.persisted && !await getRepo()?.cancelQueued(id)) return false;
     items = items.filter(entry => entry !== item);
     store.notify();
+    // The cancelled head may have been the only thing holding the next message of another agent back.
+    void pump();
     return true;
   }
 
@@ -336,15 +344,7 @@ export function createTaskQueue({
     }
     if (message?.question?.status === 'pending') {
       questionChats.add(conv.id);
-      const repo = getRepo();
-      if (repo?.saveQuestion && message.question.id) {
-        const qid = message.question.id;
-        const saving = Promise.resolve(repo.saveQuestion({
-          id: qid, conversationId: conv.id, prompt: message.question.prompt,
-          options: message.question.options, context: message.retryContext ? strip(message.retryContext) : {},
-        })).catch(() => {}).finally(() => { pendingQuestionSaves.delete(qid); });
-        pendingQuestionSaves.set(qid, saving);
-      }
+      void persistQuestion(conv, message);
     }
     if (message && !skipped) notifyDone(conv, message);
     void pump();
@@ -353,6 +353,64 @@ export function createTaskQueue({
   /** @param {any} retry */
   function strip({ prompt: _p, files: _f, sessionId: _s, signal: _sig, planTasks: _t, ...context }) {
     return context;
+  }
+
+  /**
+   * The SQLite row of a pending question. Every attempt uses the same id, so a retry cannot store a second row.
+   * @param {Conversation} conv @param {ChatMessage & {question?: any}} message
+   */
+  function questionRecord(conv, message) {
+    return {
+      id: message.question.id, conversationId: conv.id, prompt: message.question.prompt,
+      options: message.question.options, context: message.retryContext ? strip(message.retryContext) : {},
+    };
+  }
+
+  /**
+   * Store the question row. Resolves true only when SQLite holds the row. A failed write is not
+   * remembered as saved, so the next attempt tries again with the same id.
+   * @param {Conversation} conv @param {ChatMessage & {question?: any}} message
+   * @returns {Promise<boolean>}
+   */
+  function persistQuestion(conv, message) {
+    const qid = message.question?.id;
+    const repo = getRepo();
+    if (!qid || !repo?.saveQuestion || storedQuestionIds.has(qid)) return Promise.resolve(true);
+    const inFlight = questionSaves.get(qid);
+    if (inFlight) return inFlight;
+    const attempt = (async () => {
+      try {
+        await repo.saveQuestion(questionRecord(conv, message));
+        return true;
+      } catch {
+        // The write may have committed before its error surfaced. Only a row that is actually there counts.
+        const rows = await repo.listQuestions?.(conv.id).catch(() => null);
+        return Array.isArray(rows) && rows.some(row => row.id === qid);
+      }
+    })().then(saved => {
+      if (saved) storedQuestionIds.add(qid);
+      return saved;
+    }).finally(() => questionSaves.delete(qid));
+    questionSaves.set(qid, attempt);
+    return attempt;
+  }
+
+  /** The question row SQLite holds for this message, or null when none exists or the read fails. */
+  async function storedQuestion(conv, message) {
+    const rows = await getRepo()?.listQuestions?.(conv.id).catch(() => null);
+    return Array.isArray(rows) ? rows.find(row => row.id === message.question?.id) ?? null : null;
+  }
+
+  /**
+   * Take over the state SQLite already recorded for a question that another answer or dismissal settled.
+   * @param {Conversation} conv @param {{status: string, answer?: string | null}} question @param {{status: string, answer?: string | null}} row
+   */
+  function adoptStoredQuestion(conv, question, row) {
+    question.status = row.status;
+    question.answer = row.answer ?? null;
+    questionChats.delete(conv.id);
+    store.notify();
+    void pump();
   }
 
   /** @param {string | undefined} agent @param {string | undefined} model */
@@ -502,15 +560,21 @@ export function createTaskQueue({
     const repo = getRepo();
     try {
       if (repo?.answerQuestion && question.id) {
-        await pendingQuestionSaves.get(question.id);
+        // Without a stored row no follow-up may be queued: the answer is retried by the user instead.
+        if (!await persistQuestion(conv, message)) throw new Error(QUESTION_NOT_STORED);
         const row = await repo.answerQuestion(question.id, text, {
           conversationId: conv.id, prompt, titleText: text, agent: context.agent, model: context.model ?? null,
           effort: context.effort ?? null, permission: context.permission ?? 'edit', cwd: context.cwd || '~',
           remote: Boolean(context.remote),
         });
         if (!row) {
-          question.status = 'answered';
-          return false;
+          // Either another answer or a dismissal settled the question first, or the row is not there.
+          const stored = await storedQuestion(conv, message);
+          if (stored?.status === 'answered' || stored?.status === 'dismissed') {
+            adoptStoredQuestion(conv, question, stored);
+            return false;
+          }
+          throw new Error(QUESTION_NOT_STORED);
         }
         items.push({ ...fromRow(row), titleText: text, context: { ...context, cwd: row.cwd } });
       } else {
@@ -529,13 +593,28 @@ export function createTaskQueue({
     }
   }
 
-  /** @param {Conversation} conv @param {ChatMessage & {question?: any}} message */
+  /**
+   * Skip a pending question. Returns false when the question was already settled elsewhere. Throws when
+   * SQLite refused the change; the question then stays pending so the user can try again.
+   * @param {Conversation} conv @param {ChatMessage & {question?: any}} message
+   */
   async function dismissQuestion(conv, message) {
-    if (message.question?.status !== 'pending') return;
-    message.question.status = 'dismissed';
-    if (message.question.id) await getRepo()?.dismissQuestion(message.question.id).catch(() => {});
+    const question = message.question;
+    if (question?.status !== 'pending') return false;
+    const repo = getRepo();
+    if (question.id && repo?.dismissQuestion) {
+      if (!await persistQuestion(conv, message)) throw new Error(QUESTION_NOT_STORED);
+      if (!await repo.dismissQuestion(question.id)) {
+        const stored = await storedQuestion(conv, message);
+        if (!stored || stored.status === 'pending') throw new Error(QUESTION_NOT_DISMISSED);
+        adoptStoredQuestion(conv, question, stored);
+        return false;
+      }
+    }
+    question.status = 'dismissed';
     questionChats.delete(conv.id);
     void pump();
+    return true;
   }
 
   /** After a restart: running rows become interrupted, queued rows wait for "Lanjutkan antrean". */
@@ -595,7 +674,16 @@ export function createTaskQueue({
     const rows = await getRepo()?.listQuestions?.(conv.id).catch(() => []) ?? [];
     for (const message of asked) {
       const row = rows.find(entry => entry.id === message.question.id);
-      if (row) Object.assign(message.question, { status: row.status, answer: row.answer });
+      if (row) {
+        Object.assign(message.question, { status: row.status, answer: row.answer });
+        if (row.status === 'pending') questionChats.add(conv.id);
+        continue;
+      }
+      // The question text survived but its row did not: store it again so the chat stays on hold.
+      if (message.question.status === 'pending') {
+        await persistQuestion(conv, message);
+        questionChats.add(conv.id);
+      }
     }
   }
 

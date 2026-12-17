@@ -135,9 +135,13 @@ export function createBlockedCard(handlers, getMessageId) {
   function render() {
     const blocked = current;
     if (!blocked) return card.replaceChildren();
+    // "resolved" means the user changed the permission and a retry started; it is not a refusal anymore.
+    const resolved = blocked.state === 'resolved';
+    const title = blocked.state === 'blocked' ? 'Terblokir oleh izin'
+      : resolved ? 'Izin sudah diubah' : 'Izin ditolak pada satu langkah';
     const children = [
-      el('div', 'turn-card-title', blocked.state === 'blocked' ? 'Terblokir oleh izin' : 'Izin ditolak pada satu langkah'),
-      el('p', 'turn-card-text', blocked.message),
+      el('div', 'turn-card-title', title),
+      el('p', 'turn-card-text', resolved ? 'Percobaan ulang dengan izin baru sudah dimulai.' : blocked.message),
     ];
     if (blocked.state === 'blocked') {
       const actions = el('div', 'turn-card-actions');
@@ -145,8 +149,9 @@ export function createBlockedCard(handlers, getMessageId) {
         const targetPerm = blocked.suggestedPermission === 'full' ? 'full' : 'edit';
         const permLabel = targetPerm === 'full' ? 'Akses penuh' : 'Edit di folder';
         if (confirming) {
-          children.push(el('p', 'turn-card-text', `Percobaan ini akan memakai izin ${permLabel} untuk ${blocked.folder || 'folder kerja chat'}. `
-            + 'Prompt dan lampiran yang sama dikirim ulang; izin chat lain tidak berubah.'));
+          // Same wording as the composer dock: the chat keeps the new permission for later messages too.
+          children.push(el('p', 'turn-card-text', `Izin chat ini akan diubah ke ${permLabel} untuk ${blocked.folder || 'folder kerja chat'} `
+            + 'lalu percobaan diulang dengan prompt dan lampiran yang sama.'));
           actions.append(
             button(`Konfirmasi ${permLabel}`, () => {
               confirming = false;

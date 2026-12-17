@@ -615,3 +615,146 @@ test('the moved context is written to SQLite before the scheduler starts the tas
   env.agent.runs[0].release([{ type: 'text', delta: 'ok' }]);
   await until(() => !conv.running && !env.queue.all().length, 'done');
 }));
+
+/** Make the next `count` calls of one SQLite method fail, then let them through. */
+function failWrites(repo, method, count) {
+  const original = repo[method];
+  let left = count;
+  repo[method] = async (...args) => {
+    if (left > 0) { left -= 1; throw new Error('SQLite tidak bisa menulis'); }
+    return original(...args);
+  };
+}
+
+const QUESTION_TEXT = `Perlu konfirmasi.\n${FENCE}stasiunai-question\nWarna apa?\n- Merah\n- Biru\n${FENCE}\n`;
+
+/** Send one message whose turn ends with the question block; returns the asked message. */
+async function askAndFinish(queue, agent, conv, prompt) {
+  const before = agent.runs.length;
+  await queue.submit(conv, { prompt });
+  await until(() => agent.runs.length === before + 1, 'asking run');
+  agent.runs.at(-1).release([{ type: 'text', delta: QUESTION_TEXT }]);
+  await until(() => !conv.running, 'asked');
+  return conv.messages.at(-1);
+}
+
+test('cancelling a quota-held head starts the next message of another agent once (issue #27)', () => withStoreDir(async dir => {
+  const { queue, agent, chat } = await setup(dir, { quotaState: name => (name === 'claude' ? 'blocked' : 'available') });
+  const conv = chat('/work/a');
+  await queue.submit(conv, { prompt: 'prompt claude', context: { agent: 'claude', permission: 'edit', cwd: '/work/a' } });
+  await queue.submit(conv, { prompt: 'prompt codex', context: { agent: 'codex', permission: 'edit', cwd: '/work/a' } });
+  await Bun.sleep(20);
+  expect(agent.runs).toHaveLength(0);
+  expect(queue.holdReason(conv)).toBe('quota');
+  const [head] = queue.queued(conv.id);
+  expect(head.prompt).toBe('prompt claude');
+  expect(await queue.cancel(head.id)).toBe(true);
+  await until(() => agent.runs.length === 1, 'codex starts after cancel');
+  expect(agent.runs[0].agent).toBe('codex');
+  await Bun.sleep(20);
+  expect(agent.runs).toHaveLength(1);
+  agent.runs[0].release();
+  await until(() => !conv.running && !queue.all().length, 'done');
+}));
+
+test('cancelling a blocked head keeps the next message held while its folder is busy (issue #27)', () => withStoreDir(async dir => {
+  const { queue, agent, chat } = await setup(dir, { quotaState: name => (name === 'claude' ? 'blocked' : 'available') });
+  const other = chat('/work/a');
+  const conv = chat('/work/a');
+  await queue.submit(other, { prompt: 'chat lain', context: { agent: 'codex', permission: 'edit', cwd: '/work/a' } });
+  await until(() => agent.runs.length === 1, 'other chat runs');
+  await queue.submit(conv, { prompt: 'prompt claude', context: { agent: 'claude', permission: 'edit', cwd: '/work/a' } });
+  await queue.submit(conv, { prompt: 'prompt codex', context: { agent: 'codex', permission: 'edit', cwd: '/work/a' } });
+  const [head] = queue.queued(conv.id);
+  expect(await queue.cancel(head.id)).toBe(true);
+  await Bun.sleep(20);
+  expect(agent.runs).toHaveLength(1);
+  expect(queue.holdReason(conv)).toBe('folder');
+  agent.runs[0].release();
+  await until(() => agent.runs.length === 2, 'codex starts when the folder frees');
+  expect(agent.runs[1].agent).toBe('codex');
+  agent.runs[1].release();
+  await until(() => !conv.running && !other.running, 'idle');
+}));
+
+test('a question whose save fails stays pending and answers once after the write recovers (issue #19)', () => withStoreDir(async dir => {
+  const { queue, agent, chat, repo } = await setup(dir);
+  const conv = chat('/work/a');
+  // One failure for the save when the turn ends, one for the first answer attempt.
+  failWrites(repo, 'saveQuestion', 2);
+  const asked = await askAndFinish(queue, agent, conv, 'tanya aku');
+  expect(asked.question).toMatchObject({ status: 'pending' });
+  expect(queue.holdReason(conv)).toBe('question');
+  await expect(queue.answer(conv, asked, 'Biru')).rejects.toThrow('Jawaban belum tersimpan');
+  expect(asked.question.status).toBe('pending');
+  expect(await repo.listQuestions(conv.id)).toHaveLength(0);
+  expect(agent.runs).toHaveLength(1);
+  expect(queue.holdReason(conv)).toBe('question');
+
+  expect(await queue.answer(conv, asked, 'Biru')).toBe(true);
+  await until(() => agent.runs.length === 2, 'follow-up');
+  expect(agent.runs[1].options.prompt).toContain('Biru');
+  agent.runs[1].release();
+  await until(() => !conv.running, 'follow-up done');
+  const [stored] = await repo.listQuestions(conv.id);
+  expect(stored).toMatchObject({ id: asked.question.id, status: 'answered', answer: 'Biru' });
+  const kinds = (await repo.listQueue({ conversationId: conv.id, statuses: ['done'] })).map(item => item.kind).sort();
+  expect(kinds).toEqual(['answer', 'message']);
+}));
+
+test('a question dismissed in another window releases its chat without a follow-up (issue #19)', () => withStoreDir(async dir => {
+  const { queue, agent, chat, repo } = await setup(dir);
+  const conv = chat('/work/a');
+  const asked = await askAndFinish(queue, agent, conv, 'tanya aku');
+  await repo.dismissQuestion(asked.question.id);
+  expect(await queue.answer(conv, asked, 'Biru')).toBe(false);
+  expect(asked.question).toMatchObject({ status: 'dismissed' });
+  await queue.submit(conv, { prompt: 'pesan berikutnya' });
+  await until(() => agent.runs.length === 2, 'ordinary message runs');
+  expect(agent.runs[1].options.prompt).toBe('pesan berikutnya');
+  agent.runs[1].release();
+  await until(() => !conv.running, 'done');
+  expect(await repo.listQueue({ conversationId: conv.id, kind: 'answer', statuses: ['queued', 'done'] })).toHaveLength(0);
+}));
+
+test('a failed dismissal keeps the question pending and can be tried again (issue #19)', () => withStoreDir(async dir => {
+  const { queue, agent, chat, repo } = await setup(dir);
+  const conv = chat('/work/a');
+  const asked = await askAndFinish(queue, agent, conv, 'tanya aku');
+  await queue.submit(conv, { prompt: 'pesan berikutnya' });
+  failWrites(repo, 'dismissQuestion', 1);
+  await expect(queue.dismissQuestion(conv, asked)).rejects.toThrow('belum bisa dilewati');
+  expect(asked.question.status).toBe('pending');
+  expect(queue.holdReason(conv)).toBe('question');
+  await Bun.sleep(20);
+  expect(agent.runs).toHaveLength(1);
+
+  expect(await queue.dismissQuestion(conv, asked)).toBe(true);
+  expect(asked.question.status).toBe('dismissed');
+  await until(() => agent.runs.length === 2, 'held message runs after dismissal');
+  agent.runs[1].release();
+  await until(() => !conv.running, 'done');
+}));
+
+test('a question whose row never reached SQLite stays on hold after a reload (issue #19)', () => withStoreDir(async dir => {
+  const before = await setup(dir);
+  const conv = before.chat('/work/a');
+  failWrites(before.repo, 'saveQuestion', Infinity);
+  await askAndFinish(before.queue, before.agent, conv, 'tanya aku');
+  // The window closes here: the question text was saved with the message, but its row was not.
+
+  const after = await setup(dir);
+  const reopened = createConversation({ id: conv.id, persisted: true, loaded: true, cwd: '/work/a', activeModel: 'sonnet' });
+  after.store.state.conversations.push(reopened);
+  await after.queue.restore();
+  reopened.messages = (await after.repo.listMessages(conv.id)).map(mapStoredMessage);
+  await after.queue.decorate(reopened);
+  const asked = reopened.messages.find(message => message.question);
+  expect(asked.question).toMatchObject({ status: 'pending' });
+  expect(await after.repo.listQuestions(conv.id)).toHaveLength(1);
+  expect(after.queue.hasQuestion(conv.id)).toBe(true);
+  await after.queue.submit(reopened, { prompt: 'pesan berikutnya' });
+  await Bun.sleep(20);
+  expect(after.agent.runs).toHaveLength(0);
+  expect(after.queue.holdReason(reopened)).toBe('question');
+}));
