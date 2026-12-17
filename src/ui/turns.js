@@ -446,6 +446,7 @@ export function createChatTurns({
         const sessionKey = platform.sessions && queueId ? queueId : undefined;
         const stream = adoption ? attachTurn(platform, agent, {
           sessionKey, fromSeq: 0, permission: options.permission, signal: controller.signal,
+          sessionId: options.sessionId, planTasks: previousPlan?.info.todos,
           onApproval: respond => {
             if (controllers.get(conv) !== controller) return;
             if (respond) approvals.set(conv, respond);
@@ -633,7 +634,9 @@ export function createChatTurns({
       controllers.set(conv, controller);
       claimFolder(conv, controller, item.context.cwd);
       conv.running = true;
-      void run(conv, platform, { ...item.context, prompt: item.prompt, files: [] }, controller, false,
+      // The stored queue context drops the CLI session ID, so take it from the chat; Claude needs it to restore its plan.
+      const sessionId = conv.sessions?.[item.context.agent];
+      void run(conv, platform, { ...item.context, prompt: item.prompt, files: [], ...(sessionId ? { sessionId } : {}) }, controller, false,
         item.titleText ?? item.prompt, item.id, { message, turn: { assistantMessageId: message.id } });
       return true;
     },

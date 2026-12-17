@@ -263,6 +263,18 @@ const MAX_ACTIVE_AGENTS = 8;
 const activeAgents = new WeakMap();
 
 /**
+ * Restore what a resumed Claude session needs to keep its checklist correct: the session ID and the
+ * tasks created in earlier turns. Used by both a fresh turn and a replay after reload.
+ * @param {object} state @param {string} agent @param {AgentOptions} opts
+ */
+function seedClaudeContext(state, agent, opts) {
+  if (agent !== 'claude' || !opts.sessionId) return;
+  state.resumedSessionId = opts.sessionId;
+  state.planTasks = new Map((opts.planTasks ?? []).filter(task => task.taskId)
+    .map(task => [task.taskId, { ...task }]));
+}
+
+/**
  * Re-attach to a turn owned by the host: replay its buffered output from `opts.fromSeq`, then follow it live.
  * Never spawns. A turn the host no longer knows ends as an error so the user decides whether to retry.
  * @param {Platform} platform @param {AgentOptions} opts @param {string} agent
@@ -284,8 +296,12 @@ export async function* attachAgent(platform, opts, agent, parseLine) {
   }
   const state = {};
   if (opts.permission && permissionPreset(opts.permission) === 'read') state.readOnly = true;
+  // The replay starts at the first buffered line, so the plan carried over from earlier turns must be restored.
+  seedClaudeContext(state, agent, opts);
   if (meta.truncated) yield { type: 'info', message: 'Sebagian keluaran awal sudah terpotong dari buffer host.' };
-  yield* processEvents(handle, agent, parseLine, opts, () => {}, state);
+  // A Claude process keeps stdin open after its final result; a live turn closes it there, so a replay must too.
+  const closeInput = agent === 'claude' ? () => { void Promise.resolve().then(() => handle.end()).catch(() => {}); } : null;
+  yield* processEvents(handle, agent, parseLine, opts, () => {}, state, closeInput);
 }
 
 /** Attach before output consumption so stopping also works while the iterator is paused. */
@@ -364,11 +380,7 @@ export async function* runAgent(platform, opts, agent, buildCommand, parseLine, 
   if (opts.permission && permissionPreset(opts.permission) === 'read') state.readOnly = true;
   // Only a turn whose host answers permission prompts may ask; the rest deny so the CLI never waits.
   state.interactive = Boolean(opts.onApproval) && !opts.minimal;
-  if (agent === 'claude' && opts.sessionId) {
-    state.resumedSessionId = opts.sessionId;
-    state.planTasks = new Map((opts.planTasks ?? []).filter(task => task.taskId)
-      .map(task => [task.taskId, { ...task }]));
-  }
+  seedClaudeContext(state, agent, opts);
   if (warmEntry) {
     yield* runWarmTurn(platform, warmEntry, parseLine, opts, release, state, stdin);
     return;
