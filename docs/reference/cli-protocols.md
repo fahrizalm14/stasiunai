@@ -59,3 +59,9 @@ Pakai `/usr/bin/sqlite3` (3.43.2, FTS5 + JSON ada). **Jangan** `sqlite3` dari PA
 ```
 printf ".parameter set :n 'nilai'\nselect :n as v;\n" | /usr/bin/sqlite3 -json db.sqlite
 ```
+
+## Side chat Claude (fork, diuji 17-12-2026)
+
+- `/btw` tidak tersedia di mode `-p` stream-json. Dengan dan tanpa `--disable-slash-commands`, CLI membalas `/btw isn't available in this environment` dan tidak menjalankan apa pun. Jangan mengirim `/btw` sebagai prompt CLI.
+- Side chat memakai `--resume <id> --fork-session --no-session-persistence`. Uji live: jawaban mengingat konteks induk, ID sesi fork berbeda dari induk, dan transkrip induk di `~/.claude/projects/*/<id>.jsonl` identik byte per byte (SHA-256 sama) sebelum dan sesudah.
+- Codex tidak punya fork non-interaktif: `codex fork` hanya TUI tanpa `--json`, dan `exec resume` menambah entri ke thread induk. Side chat untuk Codex ditolak sebelum proses dimulai.

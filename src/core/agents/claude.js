@@ -39,6 +39,8 @@ export function buildArgs(opts) {
     args.push(`--settings=${JSON.stringify({ permissions: { blockWritesOutsideWorkingDirectories: true } })}`);
   }
   if (opts.sessionId) args.push('--resume', opts.sessionId);
+  // A side chat forks the parent session into a new, unsaved session, so the parent transcript is never appended to.
+  if (opts.sideChat && opts.sessionId && !opts.minimal) args.push('--fork-session', '--no-session-persistence');
   if (opts.model) args.push('--model', opts.model);
   const effort = mapEffort('claude', opts.effort);
   if (effort) args.push('--effort', effort);
