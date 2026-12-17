@@ -6,6 +6,7 @@ import { AGENTS, EFFORTS, PERMISSIONS } from './agents.js';
 import { normalizePermission } from './state.js';
 import { manageDialog } from './dialog-lifecycle.js';
 import { setButtonBusy } from './spinner.js';
+import { LOCALES, getLocale, onLocaleChange, t } from '../core/i18n/index.js';
 
 /**
  * Render the standalone Install / Open App gate screen (per docs/reference/desktop-api.md).
@@ -171,6 +172,8 @@ export function createPermissionBanner(container, handlers) {
  *   onSaveDefaults?: (defaults: import('./state.js').GlobalDefaults) => Promise<void>,
  *   getTheme?: () => string,
  *   onSetTheme?: (theme: string) => void,
+ *   getLocale?: () => import('../core/i18n/index.js').Locale,
+ *   onSetLocale?: (locale: import('../core/i18n/index.js').Locale) => void,
  *   getExtractMode?: () => Promise<string>,
  *   onSetExtractMode?: (mode: string) => Promise<void>,
  * }} [handlers]
@@ -225,6 +228,42 @@ export function createSettingsDialog(mountPoint, handlers = {}) {
     const current = handlers.getTheme?.() ?? '';
     for (const btn of themeButtons) btn.setAttribute('aria-pressed', String(btn.dataset.theme === current));
   }
+
+  // Language applies immediately. Only this row and the dialog title are translated so far.
+  const languageField = document.createElement('div');
+  languageField.className = 'form-field language-field';
+  const languageLabel = document.createElement('span');
+  languageLabel.className = 'form-label';
+  languageLabel.id = 'stasiun-language-label';
+  const languageGroup = document.createElement('div');
+  languageGroup.className = 'theme-segment';
+  languageGroup.setAttribute('role', 'group');
+  languageGroup.setAttribute('aria-labelledby', languageLabel.id);
+  /** @type {HTMLButtonElement[]} */
+  const languageButtons = LOCALES.map(locale => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'theme-segment-btn';
+    btn.dataset.locale = locale;
+    btn.addEventListener('click', () => {
+      handlers.onSetLocale?.(locale);
+      syncLanguage();
+    });
+    return btn;
+  });
+  languageGroup.append(...languageButtons);
+  languageField.append(languageLabel, languageGroup);
+  function syncLanguage() {
+    const current = handlers.getLocale?.() ?? getLocale();
+    title.textContent = t('settings.title');
+    languageLabel.textContent = t('settings.language');
+    for (const btn of languageButtons) {
+      btn.textContent = t(`settings.language.${btn.dataset.locale}`);
+      btn.setAttribute('aria-pressed', String(btn.dataset.locale === current));
+    }
+  }
+  syncLanguage();
+  onLocaleChange(() => syncLanguage());
 
   // Fallback view when persistent storage is unavailable (fake/demo or store failed).
   const unavailableBox = document.createElement('div');
@@ -389,7 +428,7 @@ export function createSettingsDialog(mountPoint, handlers = {}) {
   const lifecycle = manageDialog(dialog, title, saveBtn, 'stasiun-gate-title');
   const { close } = lifecycle;
   const autoExtract = createExtractModeField(handlers);
-  dialog.append(header, themeField, autoExtract.el, unavailableBox, form);
+  dialog.append(header, languageField, themeField, autoExtract.el, unavailableBox, form);
 
   mountPoint.appendChild(dialog);
 
@@ -398,6 +437,7 @@ export function createSettingsDialog(mountPoint, handlers = {}) {
     open({ storageReady = false, defaults = null } = {}) {
       if (dialog.open) return;
       syncTheme();
+      syncLanguage();
       void autoExtract.sync(storageReady);
       unavailableBox.hidden = storageReady;
       form.hidden = !storageReady;

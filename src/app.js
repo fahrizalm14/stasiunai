@@ -1,6 +1,8 @@
 // StasiunAI entry point: platform detection, persistent store, shell rendering, and chat orchestration.
 
 import { detectPlatform } from './startup.js';
+import { getLocale, setLocale } from './core/i18n/index.js';
+import { readSavedLocale, saveLocale } from './ui/locale.js';
 import { createQuotaStore, quotaLevel } from './core/quota.js';
 import { canSend, createStore, nextId, selectedModel } from './ui/state.js';
 import { createIcon } from './ui/icons.js';
@@ -334,6 +336,13 @@ function mountChatShell() {
       applyTheme(next);
       rightPanel?.refreshTheme();
     },
+    getLocale,
+    onSetLocale(next) {
+      if (!setLocale(next)) return;
+      saveLocale(next);
+      document.documentElement.lang = next;
+      store.notify();
+    },
     getModelsByAgent: () => store.state.modelsByAgent,
     onSaveDefaults: persistence.saveGlobalDefaults,
     getExtractMode: () => memory.getExtractMode(),
@@ -631,6 +640,10 @@ async function activate(mode, platform) {
   }
   if (canSend(store.state) && !store.state.storageError) { quota.start(); loadHomeDir(); }
 }
+
+// Language is applied before the first render so the shell never flashes the wrong language.
+setLocale(readSavedLocale());
+document.documentElement.lang = getLocale();
 
 // Render immediately before awaiting desktop capability (per desktop-api.md).
 applyTheme(store.state.theme);

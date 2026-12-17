@@ -3,6 +3,7 @@
 import { createBrandMarkSvg } from './icon.js';
 import { createIcon } from './icons.js';
 import { createSidebarLists } from './sidebar-lists.js';
+import { getLocale, t } from '../core/i18n/index.js';
 
 /**
  * Create and manage the sidebar UI.
@@ -61,12 +62,10 @@ export function createSidebar(container, handlers) {
   const newChatBtn = document.createElement('button');
   newChatBtn.type = 'button';
   newChatBtn.className = 'sidebar-nav-btn btn-new-chat';
-  newChatBtn.title = 'Chat baru (⌘N)';
   const newChatLead = document.createElement('span');
   newChatLead.className = 'sidebar-nav-lead';
   newChatLead.append(createIcon('plus', { size: 16 }));
   const newChatLabel = document.createElement('span');
-  newChatLabel.textContent = 'Chat baru';
   newChatLead.appendChild(newChatLabel);
   const newChatHint = document.createElement('kbd');
   newChatHint.className = 'sidebar-kbd';
@@ -77,12 +76,10 @@ export function createSidebar(container, handlers) {
   const searchToggleBtn = document.createElement('button');
   searchToggleBtn.type = 'button';
   searchToggleBtn.className = 'sidebar-nav-btn btn-search-toggle';
-  searchToggleBtn.title = 'Cari (⌘K)';
   const searchLead = document.createElement('span');
   searchLead.className = 'sidebar-nav-lead';
   searchLead.append(createIcon('search', { size: 16 }));
   const searchBtnLabel = document.createElement('span');
-  searchBtnLabel.textContent = 'Cari';
   searchLead.appendChild(searchBtnLabel);
   const searchHint = document.createElement('kbd');
   searchHint.className = 'sidebar-kbd';
@@ -105,13 +102,10 @@ export function createSidebar(container, handlers) {
 
   const projectLabel = document.createElement('div');
   projectLabel.className = 'sidebar-section-label';
-  projectLabel.textContent = 'Proyek';
 
   const newProjectBtn = document.createElement('button');
   newProjectBtn.type = 'button';
   newProjectBtn.className = 'btn-section-action';
-  newProjectBtn.setAttribute('aria-label', 'Proyek baru');
-  newProjectBtn.title = 'Proyek baru';
   newProjectBtn.appendChild(createIcon('plus', { size: 15 }));
   newProjectBtn.addEventListener('click', () => handlers.onNewProject());
 
@@ -130,7 +124,6 @@ export function createSidebar(container, handlers) {
 
   const pinnedLabel = document.createElement('div');
   pinnedLabel.className = 'sidebar-section-label';
-  pinnedLabel.textContent = 'Disematkan';
 
   const pinnedListEl = document.createElement('ul');
   pinnedListEl.className = 'conv-list';
@@ -144,7 +137,6 @@ export function createSidebar(container, handlers) {
 
   const recentLabel = document.createElement('div');
   recentLabel.className = 'sidebar-section-label';
-  recentLabel.textContent = 'Percakapan';
 
   const recentListEl = document.createElement('ul');
   recentListEl.className = 'conv-list';
@@ -161,10 +153,8 @@ export function createSidebar(container, handlers) {
   const settingsBtn = document.createElement('button');
   settingsBtn.type = 'button';
   settingsBtn.className = 'sidebar-footer-btn btn-settings';
-  settingsBtn.title = 'Pengaturan';
   settingsBtn.append(createIcon('settings', { size: 16 }));
   const settingsLabel = document.createElement('span');
-  settingsLabel.textContent = 'Pengaturan';
   settingsBtn.appendChild(settingsLabel);
   settingsBtn.addEventListener('click', () => handlers.onOpenSettings());
 
@@ -209,6 +199,24 @@ export function createSidebar(container, handlers) {
 
   container.replaceChildren(brandRow, actions, scrollBody, footer);
 
+  // Static labels follow the active language. render() re-applies them when the language changes.
+  let appliedLocale = null;
+  function applyStaticLabels() {
+    newChatBtn.title = `${t('sidebar.new_chat')} (⌘N)`;
+    newChatLabel.textContent = t('sidebar.new_chat');
+    searchToggleBtn.title = `${t('sidebar.search')} (⌘K)`;
+    searchBtnLabel.textContent = t('sidebar.search');
+    projectLabel.textContent = t('sidebar.projects');
+    newProjectBtn.setAttribute('aria-label', t('sidebar.new_project'));
+    newProjectBtn.title = t('sidebar.new_project');
+    pinnedLabel.textContent = t('sidebar.pinned');
+    recentLabel.textContent = t('sidebar.conversations');
+    settingsBtn.title = t('sidebar.settings');
+    settingsLabel.textContent = t('sidebar.settings');
+    appliedLocale = getLocale();
+  }
+  applyStaticLabels();
+
   const renderLists = createSidebarLists({
     projectListEl,
     pinnedSection,
@@ -222,6 +230,7 @@ export function createSidebar(container, handlers) {
    * @param {ReturnType<import('./state.js').createStore>['state']} state
    */
   function render(state) {
+    if (appliedLocale !== getLocale()) applyStaticLabels();
     // Lets CSS reserve room for the macOS traffic lights (hiddenInset window) only in the desktop app.
     if (document.documentElement.dataset.platform !== state.platformMode) {
       document.documentElement.dataset.platform = state.platformMode;
