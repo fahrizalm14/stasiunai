@@ -208,16 +208,15 @@ export function createComposer(container, handlers) {
         writeDraftFor(origin, '', []);
         return;
       }
-      // Clear immediately like before, then restore only to the origin chat on failure.
-      submitting.add(origin);
+      // Clear immediately; later messages may queue while this one is recorded.
       setDraftError(origin, '');
       writeDraftFor(origin, '', []);
       Promise.resolve(result).then((accepted) => {
         if (!accepted) restoreFailedSend(origin, text, '');
       }).catch((error) => {
-        restoreFailedSend(origin, text, sendErrorMessage(error, false));
-      }).finally(() => {
-        submitting.delete(origin);
+        const message = sendErrorMessage(error, false);
+        restoreFailedSend(origin, text, message);
+        handlers.onSendError?.(message);
       });
       return;
     }

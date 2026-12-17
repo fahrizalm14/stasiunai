@@ -444,6 +444,7 @@ function mountChatShell() {
     onRequestModels: ensureModelsLoaded,
     getQuota: quota.getSnapshot,
     onOpenQuota: showQuotaPopover,
+    onSendError: message => toaster.show(message, { tone: 'error' }),
     onSend(text, attachments) {
       const conv = store.getActiveConversation();
       return (async () => {

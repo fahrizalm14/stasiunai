@@ -859,3 +859,28 @@ test('synchronous send results clear on success and keep the text on rejection o
   enter(textarea);
   expect(textarea.value).toBe('');
 }));
+
+test('text-only sends do not block the next message and rejections raise onSendError', () => withDOM(async root => {
+  const pending = [];
+  const errors = [];
+  const { store, conv, composer, textarea } = readyComposer(root, () => {
+    const d = Promise.withResolvers();
+    pending.push(d);
+    return d.promise;
+  });
+  composer.render(store.state, conv);
+  // readyComposer has no onSendError hook, so recreate with one.
+  root.innerHTML = '';
+  const c2 = createComposer(root, { onSend: () => { const d = Promise.withResolvers(); pending.push(d); return d.promise; }, onSendError: m => errors.push(m) });
+  c2.render(store.state, conv);
+  const ta = root.querySelector('.composer-textarea');
+  ta.value = 'satu';
+  enter(ta);
+  ta.value = 'dua';
+  enter(ta);
+  expect(pending.length).toBe(2);
+  pending[0].reject(new Error('gagal satu'));
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(errors).toEqual(['gagal satu']);
+}));
