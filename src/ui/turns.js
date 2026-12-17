@@ -412,7 +412,8 @@ export function createChatTurns({
           try {
             const home = normalizePath(await platform.fs.home());
             const cwd = normalizePath(options.cwd || home, home);
-            for (const item of await collectReportedArtifacts(platform, message.text, { home, cwd })) {
+            const projectRoot = normalizePath(store.state.projects?.find(project => project.id === conv.projectId)?.path, home);
+            for (const item of await collectReportedArtifacts(platform, message.text, { home, cwd, projectRoot })) {
               if (message.steps.some(step => step.kind === 'file'
                 && [step.detail, step.info?.path, ...(step.info?.files ?? []).map(file => file.path)].includes(item.path))) continue;
               await recordStep({ type: 'step', kind: 'file', title: 'Artefak dihasilkan',

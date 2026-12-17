@@ -44,19 +44,20 @@ export function resolveArtifactPath(filePath, cwd, home) {
 }
 
 /**
- * Check if an artifact path resides strictly inside cwd, ~/.gemini/antigravity/brain/, or ~/.stasiunai/artifacts/.
+ * Check if an artifact path resides inside cwd, the conversation's project folder, or an app-managed root.
  * @param {string} filePath
- * @param {{ cwd?: string, home?: string }} scope
+ * @param {{ cwd?: string, home?: string, projectRoot?: string }} scope
  * @returns {boolean}
  */
-export function isAllowedArtifactPath(filePath, { cwd = '', home = '' } = {}) {
+export function isAllowedArtifactPath(filePath, { cwd = '', home = '', projectRoot = '' } = {}) {
   if (typeof filePath !== 'string' || !filePath.trim() || /[\0\r\n]/.test(filePath)) return false;
   const normHome = normalizePath(home);
   const normCwd = normalizePath(cwd, normHome);
+  const normProject = normalizePath(projectRoot, normHome);
   const target = resolveArtifactPath(filePath, normCwd, normHome);
   if (!target || !target.startsWith('/')) return false;
 
-  return Boolean(artifactRoot(target, normCwd, normHome));
+  return Boolean(artifactRoot(target, normCwd, normHome, normProject));
 }
 
 // Antigravity CLI keeps per-conversation output in brain/<conversation-id>; older builds used the legacy folder.
@@ -68,9 +69,10 @@ export const UPLOADS_DIR = '.stasiunai/uploads';
 export const SNAPSHOT_DIR = '.stasiunai/artifacts';
 const MANAGED_DIRS = [BRAIN_DIR, LEGACY_BRAIN_DIR, CODEX_IMAGES_DIR, UPLOADS_DIR, SNAPSHOT_DIR];
 
-function artifactRoot(path, cwd, home) {
+function artifactRoot(path, cwd, home, projectRoot = '') {
   const roots = home.startsWith('/') && home !== '/' ? MANAGED_DIRS.map(dir => `${home}/${dir}`) : [];
   if (cwd.startsWith('/') && cwd !== '/') roots.push(cwd);
+  if (projectRoot.startsWith('/') && projectRoot !== '/') roots.push(projectRoot);
   return roots.find(root => isInsidePath(root, path));
 }
 
@@ -79,7 +81,7 @@ export async function checkedArtifactPath(platform, filePath, { cwd = '', home =
   home = normalizePath(home);
   cwd = normalizePath(cwd, home);
   const path = resolveArtifactPath(filePath, cwd, home);
-  const root = artifactRoot(path, cwd, home) || artifactRoot(path, normalizePath(projectRoot, home), home);
+  const root = artifactRoot(path, cwd, home, normalizePath(projectRoot, home));
   if (!root) throw new Error('Path artifact berada di luar folder yang diizinkan.');
 
   // A project may itself be a symlink. The app-managed roots must stay at
