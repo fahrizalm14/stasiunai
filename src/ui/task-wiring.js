@@ -246,7 +246,11 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     /** @param {string} messageId */
     onDismissQuestion(messageId) {
       const { conv, message } = findMessage(messageId);
-      if (message) void queue.dismissQuestion(conv, message).then(() => store.notify());
+      if (message) {
+        void queue.dismissQuestion(conv, message)
+          .catch(error => toast(error?.message || 'Pertanyaan belum bisa dilewati. Coba lagi.', { tone: 'error' }))
+          .finally(() => store.notify());
+      }
     },
     /** @param {string} messageId @param {string} action */
     async onRecoverPermission(messageId, action) {
