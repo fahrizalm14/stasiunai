@@ -157,6 +157,13 @@ test('createPullRequest pushes the branch and invokes gh with validated argument
   expect(pushed.code).toBe(0);
 
   await expect(createPullRequest(platform, { cwd: worktree.path, title: '', repo })).rejects.toThrow('Judul PR tidak boleh kosong');
+
+  // An optional empty description must still reach gh as --body, or gh refuses the non-interactive call.
+  calls.length = 0;
+  await createPullRequest(platform, { cwd: worktree.path, title: 'Tanpa deskripsi', repo });
+  expect(calls).toHaveLength(1);
+  expect(calls[0].args).toContain('--body=');
+  expect(calls[0].args).toContain('--title=Tanpa deskripsi');
 }));
 
 test('createPullRequest reports missing remote and gh failures without leaking remote credentials', () => inTemp(async rawRoot => {

@@ -196,8 +196,9 @@ export async function createPullRequest(platform, { cwd, title, body = '', base,
   const push = await runGit(platform, cwd, ['push', '-u', 'origin', branch], undefined, PR_TIMEOUT_MS);
   if (push.code !== 0) throw new Error(failureMessage(push, 'Gagal mendorong branch ke remote.'));
   const cleanBody = typeof body === 'string' ? body.trim() : '';
-  const args = ['gh', 'pr', 'create', `--base=${baseBranch}`, `--head=${branch}`, `--title=${cleanTitle}`];
-  if (cleanBody) args.push(`--body=${cleanBody}`);
+  // gh refuses non-interactive runs without --body, so an empty description is still passed explicitly.
+  const args = ['gh', 'pr', 'create', `--base=${baseBranch}`, `--head=${branch}`, `--title=${cleanTitle}`,
+    `--body=${cleanBody}`];
   const pr = await platform.proc.run('/usr/bin/env', args, { cwd, timeout: PR_TIMEOUT_MS });
   if (pr.code !== 0) throw new Error(failureMessage(pr, 'Gagal membuat pull request.'));
   const url = (pr.stdout || '').split(/\s+/).find(token => /^https?:\/\//.test(token)) || (pr.stdout || '').trim();
