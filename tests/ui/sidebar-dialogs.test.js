@@ -30,6 +30,7 @@ test('project actions stay distinct and only an internal chat drag can move a co
   });
   sidebar.render(store.state);
   const [first, second] = root.querySelectorAll('.project-row');
+  const lists = () => root.querySelectorAll('.project-conv-list');
   first.querySelector('.project-new-chat-btn').dispatchEvent(new Event('click'));
   first.querySelector('.project-menu-btn').dispatchEvent(new Event('click'));
   expect(first.querySelector('.item-menu-btn')).toBeNull();
@@ -47,10 +48,15 @@ test('project actions stay distinct and only an internal chat drag can move a co
   expect(first.className).toContain('is-drop-target');
   drag(first, 'dragleave');
   expect(first.className).not.toContain('is-drop-target');
+  // The chat list under the project header is part of the drop area and highlights that header.
+  expect(drag(lists()[0], 'dragover')).toBe(false);
+  expect(first.className).toContain('is-drop-target');
+  drag(lists()[0], 'dragleave');
+  expect(first.className).not.toContain('is-drop-target');
   expect(drag(second, 'dragover')).toBe(false);
   expect(drag(second, 'drop')).toBe(false);
   expect(second.className).not.toContain('is-drop-target');
-  expect(root.querySelectorAll('.project-conv-list')[1].contains(select)).toBe(true);
+  expect(lists()[1].contains(select)).toBe(true);
   drag(select, 'dragstart');
   expect(drag(second, 'drop')).toBe(true);
   expect(calls).toEqual([['new', 'pa'], ['menu'], ['move', conv.id, 'pb']]);

@@ -14,7 +14,7 @@ test('Claude reads the prompt from stdin as stream-json and configures resume, m
     '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--include-partial-messages', '--replay-user-messages',
     '--strict-mcp-config', '--disable-slash-commands',
-    '--permission-mode', 'acceptEdits', '--resume', base.sessionId,
+    '--permission-mode', 'bypassPermissions', '--resume', base.sessionId,
     '--model', 'haiku', '--effort', 'max',
   ]);
   expect(args).not.toContain(prompt);
@@ -25,7 +25,7 @@ test('Claude reads the prompt from stdin as stream-json and configures resume, m
 
 test('Codex resume puts the ID first and uses its own sandbox option', () => {
   expect(codex.buildArgs({ ...base, model: 'gpt-6.2-sol', effort: 'max' })).toEqual([
-    'exec', 'resume', base.sessionId, '--json', '--skip-git-repo-check', '-c', 'sandbox_mode="workspace-write"',
+    'exec', 'resume', base.sessionId, '--json', '--skip-git-repo-check', '-c', 'sandbox_mode="danger-full-access"',
     '--ignore-user-config', '-c', 'mcp_servers={}', '-c', 'approval_policy="never"', '-m', 'gpt-6.2-sol',
     '-c', 'model_reasoning_effort=xhigh', '--', prompt,
   ]);
@@ -61,9 +61,12 @@ test('Antigravity arguments map model variant and include remote project only in
 test('permission presets for all adapters', () => {
   const matrix = [
     ['read-only', 'plan', 'read-only', '--sandbox'],
-    ['workspace-write', 'acceptEdits', 'workspace-write', 'accept-edits'],
+    // Tanya asks per action in Claude Code; Codex exec has no approval channel, so it stays in the folder.
+    ['ask', 'default', 'workspace-write', 'accept-edits'],
+    // Auto has no permission prompts for Claude Code and no sandbox for Codex.
+    ['workspace-write', 'bypassPermissions', 'danger-full-access', 'accept-edits'],
     // The retired "full" preset runs as Auto for every adapter.
-    ['full', 'acceptEdits', 'workspace-write', 'accept-edits'],
+    ['full', 'bypassPermissions', 'danger-full-access', 'accept-edits'],
   ];
   for (const [permission, claudeMode, codexMode, agyMode] of matrix) {
     const opts = { ...base, permission };
@@ -167,6 +170,7 @@ test('agy presets never use plan mode and grant commands via settings', () => {
 
 test('worktree protection blocks writes outside the working directory where supported', () => {
   const claudeArgs = claude.buildArgs({ ...base, protectWrites: true });
+  expect(claudeArgs).toContain('acceptEdits');
   const settings = JSON.parse(claudeArgs.find(arg => arg.startsWith('--settings=')).slice(11));
   expect(settings.permissions.blockWritesOutsideWorkingDirectories).toBe(true);
   expect(claude.buildArgs(base).some(arg => arg.startsWith('--settings='))).toBe(false);
@@ -175,6 +179,7 @@ test('worktree protection blocks writes outside the working directory where supp
   expect(codexResume).toContain('sandbox_mode="workspace-write"');
   const codexNew = codex.buildArgs({ ...base, sessionId: undefined, protectWrites: true });
   expect(codexNew).toContain('workspace-write');
+  expect(codex.buildArgs({ ...base, sessionId: undefined })).toContain('danger-full-access');
 
   const agyArgs = agy.buildArgs({ ...base, protectWrites: true });
   expect(agyArgs).toContain(`--add-dir=${base.cwd}`);

@@ -261,6 +261,8 @@ export function runWarmTurn(platform, entry, parseLine, opts, release, state, in
     finished = true;
     stopper.finish();
     opts.onInput?.(null);
+    opts.onApproval?.(null);
+    state.respondControl = null;
     entry.active = null;
     release();
     if (keepWarm && !entry.closed && entry.sessionId) {
@@ -328,6 +330,16 @@ export function runWarmTurn(platform, entry, parseLine, opts, release, state, in
 
   const write = text => Promise.resolve().then(() => entry.handle.write(text));
   void write(input.initial).catch(error => complete(null, null, error));
+  // Permission prompts are answered on the same stdin, so the CLI never waits on a silent host.
+  state.respondControl = (requestId, allow, message) => {
+    if (finished || entry.closed || typeof requestId !== 'string' || !requestId) return false;
+    const response = allow ? { behavior: 'allow' }
+      : { behavior: 'deny', message: typeof message === 'string' && message ? message : 'Tindakan ditolak dari StasiunAI.' };
+    void write(`${JSON.stringify({ type: 'control_response', response: { request_id: requestId, response } })}\n`)
+      .catch(() => finishTurn(false));
+    return true;
+  };
+  opts.onApproval?.(state.respondControl);
   opts.onInput?.((text, id) => {
     if (finished || entry.closed || opts.signal?.aborted || typeof text !== 'string' || !text.trim()) return false;
     state.pendingInput.push({ id, text });

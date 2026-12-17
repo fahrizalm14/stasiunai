@@ -1,12 +1,23 @@
 import {
-  deniedEvent, failureEvents, limitEvent, parseRecord, permissionPreset, runAgent, sessionEvent,
+  deniedEvent, failureEvents, isWriteTool, limitEvent, parseRecord, permissionPreset, runAgent, sessionEvent,
   step, terminalStatus, unknownStep, usageEvent,
 } from './common.js';
 import { normalizeTodos, planStep } from '../plans.js';
 import { claudeStepInfo } from '../step-info.js';
 import { listModels as catalog, mapEffort } from './models.js';
 
-const modes = { read: 'plan', edit: 'acceptEdits' };
+/**
+ * Auto runs without permission prompts so reads, writes, and commands also work outside the folder.
+ * Tanya (`ask`) uses the default mode, so each action outside Claude's auto-allowed set asks the app.
+ * A worktree chat keeps `acceptEdits` plus the write block below so it cannot touch the origin checkout (SPEC §3).
+ * @param {any} opts
+ */
+function permissionMode(opts) {
+  const preset = permissionPreset(opts.permission);
+  if (preset === 'read') return 'plan';
+  if (preset === 'ask') return 'default';
+  return opts.protectWrites && !opts.minimal ? 'acceptEdits' : 'bypassPermissions';
+}
 
 /**
  * The prompt goes through stdin as stream-json so the user can add messages while the turn runs.
@@ -17,7 +28,7 @@ export function buildArgs(opts) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--include-partial-messages', '--replay-user-messages',
     '--strict-mcp-config', '--disable-slash-commands',
-    '--permission-mode', modes[preset]];
+    '--permission-mode', permissionMode(opts)];
   if (opts.minimal) args.push('--tools', '', '--no-session-persistence');
   else if (preset === 'read') args.push('--disallowedTools', 'Edit,Write,NotebookEdit');
   // Worktree sessions must not write into the origin checkout outside their working directory.
@@ -29,6 +40,30 @@ export function buildArgs(opts) {
   const effort = mapEffort('claude', opts.effort);
   if (effort) args.push('--effort', effort);
   return args;
+}
+
+/**
+ * A permission prompt from the CLI. The host answers it over stdin, so a turn whose host cannot
+ * answer (internal tasks) is denied here instead of waiting forever.
+ * @param {any} record @param {any} state
+ */
+function controlEvents(record, state) {
+  const request = record.request ?? {};
+  const id = typeof record.request_id === 'string' ? record.request_id : '';
+  const interactive = id && request.type === 'can_use_tool' && state.interactive && state.respondControl;
+  if (!interactive) {
+    if (id) state.respondControl?.(id, false, 'Izin untuk tindakan ini tidak tersedia di aplikasi.');
+    return [];
+  }
+  const input = request.tool_input ?? {};
+  const tool = typeof request.tool_name === 'string' && request.tool_name ? request.tool_name : 'Alat';
+  const path = input.file_path ?? input.path ?? input.notebook_path;
+  const detail = input.command ?? path ?? '';
+  const event = /** @type {import('./common.js').AgentEvent} */ (
+    { type: 'approval', id, tool, write: isWriteTool(tool) });
+  if (typeof path === 'string' && path) event.path = path;
+  if (typeof detail === 'string' && detail) event.detail = detail;
+  return [event];
 }
 
 /** One stream-json user message line for stdin. @param {string} text */
@@ -291,6 +326,7 @@ export function parseLine(line, state = {}) {
 function parseClaudeLine(line, state) {
   const record = parseRecord(line);
   if (!record) return [];
+  if (record.type === 'control_request') return controlEvents(record, state);
   if (record.type === 'system' && ['task_started', 'task_notification'].includes(record.subtype)) {
     return backgroundNotice(record, state);
   }

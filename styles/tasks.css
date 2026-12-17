@@ -343,17 +343,14 @@
   display: contents;
 }
 
-.composer-card:has(.turn-dock[data-kind="question"]:not([hidden])):not(:has(.is-stop)) .composer-draft-controls {
-  display: none;
-}
-
 .turn-dock {
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding: 4px 0;
   min-height: 0;
-  max-height: min(50vh, 360px);
+  /* Capped so the prompt never pushes the message list out of the window; it scrolls instead. */
+  max-height: min(38vh, 260px);
   overflow: auto;
 }
 

@@ -8,6 +8,19 @@ import { listModels as catalog, mapEffort } from './models.js';
 
 const modes = { read: 'read-only', edit: 'workspace-write' };
 
+/**
+ * Auto runs without a sandbox so reads, writes, and commands also work outside the folder. Tanya stays in
+ * `workspace-write` because `codex exec` has no approval channel. A worktree chat keeps `workspace-write`
+ * so it cannot touch the origin checkout (SPEC §3).
+ * @param {any} opts
+ */
+function sandboxMode(opts) {
+  const preset = permissionPreset(opts.permission);
+  if (preset === 'read') return modes.read;
+  if (preset === 'ask' || opts.protectWrites) return modes.edit;
+  return 'danger-full-access';
+}
+
 function resumeWarning(error) {
   const message = typeof error === 'string' ? error : error?.message;
   return typeof message === 'string' && /^(?:\[ECLI\]\s*)?This session was recorded with model .+ but is resuming with /i.test(message.trim())
@@ -36,7 +49,7 @@ function messageEvents(item, state) {
 }
 
 export function buildArgs(opts) {
-  const sandbox = modes[permissionPreset(opts.permission)];
+  const sandbox = sandboxMode(opts);
   // The resume subcommand uses the process cwd and accepts sandbox_mode via config.
   const args = opts.sessionId
     ? ['exec', 'resume', opts.sessionId, '--json', '--skip-git-repo-check', '-c', `sandbox_mode="${sandbox}"`]
