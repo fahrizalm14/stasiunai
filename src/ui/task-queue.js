@@ -535,12 +535,17 @@ export function createTaskQueue({
         message.error = null;
         message.status = 'superseded';
         void getRepo()?.updateMessage(message.id, { status: 'superseded' }).catch(() => {});
-        if (message.interruptedTaskId) {
-          const id = message.interruptedTaskId;
-          interrupted = interrupted.filter(entry => entry.id !== id);
-          void getRepo()?.dismissInterrupted(id).catch(() => {});
-          message.interruptedTaskId = undefined;
+        // Clear every interrupted entry of this turn, matched by task id or assistant message id, so the
+        // "Terputus" alert goes away even when the entry was found without a message link.
+        const settled = interrupted.filter(entry => entry.conversationId === conv.id
+          && (entry.id === message.interruptedTaskId || entry.assistantMessageId === message.id));
+        if (settled.length) {
+          const ids = new Set(settled.map(entry => entry.id));
+          interrupted = interrupted.filter(entry => !ids.has(entry.id));
+          for (const id of ids) void getRepo()?.dismissInterrupted(id).catch(() => {});
+          store.notify();
         }
+        message.interruptedTaskId = undefined;
       }
       return accepted;
     } finally {
@@ -696,6 +701,8 @@ export function createTaskQueue({
           message.retryContext = /** @type {any} */ (retryFields({
             ...item.context, ...(variants ? { modelVariants: variants } : {}), prompt: row.prompt, files: item.files,
           }));
+          // Link the interrupted row here too, so a later retry can clear its alert.
+          if (row.status === 'interrupted') message.interruptedTaskId = row.id;
           continue;
         }
         const legacy = legacyRetryContext(conv, message);

@@ -200,3 +200,31 @@ test('one retry inserts and spawns once even when clicked twice', () => withStor
   await until(() => !conv.running, 'second done');
   expect((await retryRows(repo, conv.id))).toHaveLength(2);
 }));
+
+test('successful retry clears the interrupted alert after a reload', () => withStoreDir(async dir => {
+  const first = await setup(dir);
+  const conv = first.chat();
+  await first.queue.submit(conv, { prompt: 'putus saat reload' });
+  await until(() => first.runs.length === 1, 'hanging run');
+
+  // Reload: the running row has no live process, so restore marks it interrupted.
+  const reopened = await setup(dir);
+  await reopened.queue.restore();
+  const reloaded = reopened.chat({ id: conv.id, persisted: true });
+  reloaded.messages = (await reopened.repo.listMessages(conv.id)).map(mapStoredMessage);
+  await reopened.queue.decorate(reloaded);
+  expect(reopened.queue.interruptedFor(conv.id)).toHaveLength(1);
+  const cut = reloaded.messages.findLast(message => message.role === 'assistant');
+  expect(cut.interruptedTaskId).toBeTruthy();
+
+  expect(await reopened.queue.retry(reloaded, cut)).toBe(true);
+  expect(reopened.queue.interruptedFor(conv.id)).toHaveLength(0);
+  await until(() => reopened.runs.length === 1, 'retry run');
+  reopened.runs[0].release();
+  await until(() => !reloaded.running, 'retry done');
+
+  // The alert must not come back after another reload.
+  const again = await setup(dir);
+  await again.queue.restore();
+  expect(again.queue.interruptedFor(conv.id)).toHaveLength(0);
+}));
