@@ -31,6 +31,7 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     input: (...args) => getTurns().input(...args),
     canInput: (...args) => getTurns().canInput(...args),
     folderOwner: (...args) => getTurns().folderOwner(...args),
+    answerApproval: (...args) => getTurns().answerApproval(...args),
   });
 
   /**
@@ -240,6 +241,14 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
       const { conv, message } = findMessage(messageId);
       if (!message) return false;
       const accepted = await queue.answer(conv, message, answer);
+      store.notify();
+      return accepted;
+    },
+    /** @param {string} messageId @param {string} approvalId @param {boolean} allow */
+    onAnswerApproval(messageId, approvalId, allow) {
+      const { conv, message } = findMessage(messageId);
+      if (!message || !conv) return false;
+      const accepted = turnsProxy.answerApproval(conv, approvalId, allow);
       store.notify();
       return accepted;
     },

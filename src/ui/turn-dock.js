@@ -16,6 +16,9 @@ function el(tag, className = '', text = '') {
  */
 export function activeTurnPrompt(conv) {
   if (!conv?.messages?.length) return null;
+  // A running turn waits on its permission answer, so this comes before any other prompt.
+  const waiting = conv.messages.findLast(msg => msg.role === 'assistant' && msg.approvals?.length);
+  if (waiting) return { kind: 'approval', message: waiting };
   const pendingQuestion = conv.messages.findLast(msg => msg.role === 'assistant' && msg.question?.status === 'pending');
   if (pendingQuestion) return { kind: 'question', message: pendingQuestion };
   const lastAssistant = conv.messages.findLast(msg => msg.role === 'assistant');
@@ -31,6 +34,7 @@ export function activeTurnPrompt(conv) {
  *   onDismissQuestion?: (messageId: string) => void,
  *   onRecoverPermission?: (messageId: string, action: string, scope?: 'turn' | 'chat') => Promise<string | void> | void,
  *   onRetry?: (messageId: string) => void,
+ *   onAnswerApproval?: (messageId: string, approvalId: string, allow: boolean) => boolean,
  * }} handlers
  */
 export function createTurnDock(handlers) {
@@ -42,6 +46,44 @@ export function createTurnDock(handlers) {
   let desktopReady = false;
   /** @type {import('./state.js').Conversation | null} */
   let currentConv = null;
+
+  /** Interactive permission request of a running turn: allow or deny each action the CLI asks for. @param {any} message */
+  function renderApproval(message) {
+    dock.dataset.kind = 'approval';
+    dock.setAttribute('aria-label', 'Izin diminta');
+    const pending = message.approvals;
+    const header = el('div', 'turn-dock-header');
+    const titleWrap = el('div', 'turn-dock-title-wrap');
+    titleWrap.append(el('span', 'turn-dock-title', 'Izin diminta'));
+    if (pending.length > 1) titleWrap.append(el('span', 'turn-dock-step', `${pending.length} permintaan`));
+    header.append(titleWrap);
+    const children = [header];
+
+    for (const request of pending) {
+      let text = `Agen ingin memakai ${request.tool}.`;
+      if (request.path) text = `Agen ingin ${request.write ? 'mengubah' : 'membaca'} ${request.path} lewat ${request.tool}.`;
+      else if (request.detail) text = `Agen ingin menjalankan perintah ${request.detail}.`;
+      children.push(el('p', 'turn-dock-prompt', text));
+      const actions = el('div', 'turn-dock-actions');
+      const allowBtn = el('button', 'turn-dock-btn-primary', 'Izinkan');
+      allowBtn.type = 'button';
+      const denyBtn = el('button', 'turn-dock-btn-ghost', 'Tolak');
+      denyBtn.type = 'button';
+      const answer = allow => {
+        allowBtn.disabled = true;
+        denyBtn.disabled = true;
+        // An accepted answer drops the request from the message; a refused one means the turn already ended.
+        handlers.onAnswerApproval?.(message.id, request.id, allow);
+        lastKey = null;
+        render(currentConv);
+      };
+      allowBtn.addEventListener('click', () => answer(true));
+      denyBtn.addEventListener('click', () => answer(false));
+      actions.append(allowBtn, denyBtn);
+      children.push(actions);
+    }
+    dock.replaceChildren(...children);
+  }
 
   /** @param {any} message */
   function renderQuestion(message) {
@@ -323,6 +365,8 @@ export function createTurnDock(handlers) {
     currentConv = conv;
     const active = activeTurnPrompt(conv);
     const key = !active ? 'none'
+      : active.kind === 'approval'
+        ? JSON.stringify(['a', active.message.id, active.message.approvals.map(request => [request.id, request.tool, request.path ?? '', request.detail ?? ''])])
       : active.kind === 'question'
         ? JSON.stringify(['q', active.message.id, active.message.question.status, active.message.question.prompt, active.message.question.options])
         : JSON.stringify(['b', active.message.id, active.message.blocked, confirmingId === active.message.id, desktopReady]);
@@ -334,7 +378,8 @@ export function createTurnDock(handlers) {
       dock.replaceChildren();
       return;
     }
-    if (active.kind === 'question') renderQuestion(active.message);
+    if (active.kind === 'approval') renderApproval(active.message);
+    else if (active.kind === 'question') renderQuestion(active.message);
     else renderBlocked(active.message);
   }
 

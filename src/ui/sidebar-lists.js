@@ -262,7 +262,9 @@ function createProjectGroup(handlers, collapsedSet, onToggleCollapse, drag) {
   let item;
   let lastCollapsed = null;
   let busy = false;
-  drag.bindTarget(row, () => busy ? null : item, expandProject);
+  // Both the header row and the chat list under it accept a dropped conversation.
+  drag.bindTarget(row, () => busy ? null : item, expandProject, row);
+  drag.bindTarget(convList, () => busy ? null : item, expandProject, row);
 
   function setBusy(nextBusy) {
     busy = nextBusy;

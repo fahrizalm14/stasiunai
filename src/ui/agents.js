@@ -27,9 +27,11 @@ export const EFFORTS = [
   { id: /** @type {EffortLevel} */ ('max'), label: 'Maks', shortLabel: 'Max' },
 ];
 
-/** Plan only reads; Auto edits inside the working folder. The retired "full" preset is not offered. */
+/** Plan only reads; Tanya asks before each action outside the auto-allowed set; Auto has full access.
+ * The retired "full" preset is not offered. */
 export const PERMISSIONS = [
   { id: /** @type {PermissionPreset} */ ('read-only'), label: 'Plan' },
+  { id: /** @type {PermissionPreset} */ ('ask'), label: 'Tanya' },
   { id: /** @type {PermissionPreset} */ ('edit'), label: 'Auto' },
 ];
 

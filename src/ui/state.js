@@ -5,7 +5,7 @@ import { createBackgroundWork } from '../core/background-work.js';
 /**
  * @typedef {'claude'|'codex'|'agy'} AgentId
  * @typedef {'low'|'medium'|'high'|'max'} EffortLevel
- * @typedef {'read-only'|'edit'} PermissionPreset
+ * @typedef {'read-only'|'edit'|'ask'} PermissionPreset
  *
  * @typedef {Object} Project
  * @property {string} id
@@ -136,13 +136,14 @@ function readSavedTheme() {
 }
 
 /**
- * Only Plan ("read-only") and Auto ("edit") exist. Stored values from the retired "full" preset, and
+ * Plan ("read-only"), Tanya ("ask") and Auto ("edit") exist. Stored values from the retired "full" preset, and
  * anything missing or unknown, resolve to Auto so no old setting silently grants full access.
  * @param {string | null | undefined} value
  * @returns {PermissionPreset}
  */
 export function normalizePermission(value) {
-  return value === 'read-only' ? 'read-only' : 'edit';
+  if (value === 'read-only' || value === 'ask') return value;
+  return 'edit';
 }
 
 /**

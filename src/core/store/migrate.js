@@ -11,9 +11,13 @@ import init010 from './migrations/010_conversation_folder.js';
 import init011 from './migrations/011_project_worktree.js';
 import init012 from './migrations/012_project_worktree_setup.js';
 import init013 from './migrations/013_conversation_permission.js';
+import init014 from './migrations/014_permission_ask.js';
 
 /** @typedef {ReturnType<typeof import('./sqlite.js').createSqlite>} Sqlite */
-/** @typedef {{version: number, sql: string}} Migration */
+/**
+ * `foreignKeysOff` runs the migration in a session where foreign keys are disabled, for table rebuilds.
+ * @typedef {{version: number, sql: string, foreignKeysOff?: boolean}} Migration
+ */
 
 // Migrations are bundled as modules: the published desktop app cannot fetch .sql files at runtime.
 /** @type {Migration[]} */
@@ -31,6 +35,7 @@ export const migrations = [
   { version: 11, sql: init011 },
   { version: 12, sql: init012 },
   { version: 13, sql: init013 },
+  { version: 14, sql: init014, foreignKeysOff: true },
 ];
 
 /** @param {Sqlite} db @param {Migration[]} [list] */
@@ -40,9 +45,15 @@ export async function migrate(db, list = migrations) {
   await db.write('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY);');
   const applied = new Set((await db.query('SELECT version FROM schema_version;')).map(row => row.version));
 
-  for (const { version, sql } of list) {
+  for (const { version, sql, foreignKeysOff } of list) {
     if (applied.has(version)) continue;
     try {
+      if (foreignKeysOff) {
+        // PRAGMA foreign_keys is a no-op inside a transaction, so it is set in the same session before BEGIN.
+        // Each write starts a fresh session with foreign keys on; the script's own COMMIT ends this one.
+        await db.write(`PRAGMA foreign_keys=OFF;\nBEGIN IMMEDIATE;\nINSERT INTO schema_version (version) VALUES (:version);\n${sql}\n;\nCOMMIT;`, { version });
+        continue;
+      }
       // Claim the version inside the same transaction, before running the DDL.
       await db.transaction(`INSERT INTO schema_version (version) VALUES (:version);\n${sql}`, { version });
     } catch (error) {

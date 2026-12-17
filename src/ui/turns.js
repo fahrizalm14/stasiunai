@@ -117,6 +117,8 @@ export function createChatTurns({
   const controllers = new Map();
   /** Running turns that accept added user messages (Claude Code stream-json input). */
   const inputs = new Map();
+  /** Running turns waiting on permission answers; each function answers one CLI request id. */
+  const approvals = new Map();
   /** Folder each running chat really works in, held until its own turn ends. @type {Map<any, {controller: AbortController, folder: string, raw: string}>} */
   const claims = new Map();
   const fallbackContexts = new WeakMap();
@@ -438,6 +440,11 @@ export function createChatTurns({
             if (sendInput) inputs.set(conv, { agent, send: sendInput });
             else inputs.delete(conv);
           },
+          onApproval: respond => {
+            if (controllers.get(conv) !== controller) return;
+            if (respond) approvals.set(conv, respond);
+            else approvals.delete(conv);
+          },
         }, store.state.platformMode === 'demo');
         for await (const event of stream) {
           let fallbackPlan;
@@ -483,6 +490,12 @@ export function createChatTurns({
             case 'denied':
               (message.denials ??= []).push({ tool: event.tool, path: event.path, write: event.write, key: event.key });
               break;
+            case 'approval':
+              // Transient: the CLI waits for the answer, so this is not stored with the chat history.
+              message.approvals = [...(message.approvals ?? []), {
+                id: event.id, tool: event.tool, path: event.path, detail: event.detail, write: event.write,
+              }];
+              break;
             case 'error':
               message.error = { code: event.code, message: event.message || genericError().message };
               message.status = 'error';
@@ -505,7 +518,7 @@ export function createChatTurns({
             const meta = applyTurnOutcome(message, context, getPermissionEnv());
             if (meta) await persistEvent({ type: 'meta', meta });
           }
-          const write = event?.type === 'step' ? undefined : persistEvent(event);
+          const write = event?.type === 'step' || event?.type === 'approval' ? undefined : persistEvent(event);
           if (fallbackPlan) void recordStep(fallbackPlan);
           scheduleNotify();
           if (event?.type === 'done') {
@@ -531,6 +544,8 @@ export function createChatTurns({
       } : null;
     } finally {
       inputs.delete(conv);
+      approvals.delete(conv);
+      message.approvals = [];
       if (skipped) {
         workTracker.clearOwner(backgroundOwner);
         if (controllers.get(conv) === controller) {
@@ -591,6 +606,21 @@ export function createChatTurns({
       const input = inputs.get(conv);
       if (!input || (agent && input.agent !== agent)) return false;
       return input.send(text, id);
+    },
+    /**
+     * Answer one pending permission request of the running turn. Returns false when the turn can no longer
+     * take the answer, for example after it ended or the request was already answered.
+     * @param {import('./state.js').Conversation} conv @param {string} approvalId @param {boolean} allow
+     */
+    answerApproval(conv, approvalId, allow) {
+      const respond = approvals.get(conv);
+      if (!respond || typeof approvalId !== 'string' || !approvalId) return false;
+      const accepted = respond(approvalId, allow === true, allow ? undefined : 'Ditolak dari StasiunAI.');
+      if (accepted) {
+        const message = conv.messages.find(item => item.approvals?.some(request => request.id === approvalId));
+        if (message) message.approvals = message.approvals.filter(request => request.id !== approvalId);
+      }
+      return accepted;
     },
     retry(messageId) {
       const message = store.getActiveConversation().messages.find(message => message.id === messageId);

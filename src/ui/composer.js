@@ -17,9 +17,13 @@ const PERMISSION_META = {
     icon: /** @type {const} */ ('lock'),
     description: 'Plan: agen hanya membaca file dan tidak mengubahnya',
   },
+  ask: {
+    icon: /** @type {const} */ ('shield'),
+    description: 'Tanya: Claude meminta izin untuk setiap aksi di luar yang diizinkan otomatis. Codex dan Antigravity hanya bekerja di dalam folder',
+  },
   edit: {
     icon: /** @type {const} */ ('lock-open'),
-    description: 'Auto: agen mengedit file di dalam folder kerja',
+    description: 'Auto: agen bebas membaca, mengedit, dan menjalankan perintah, termasuk di luar folder kerja',
   },
 };
 

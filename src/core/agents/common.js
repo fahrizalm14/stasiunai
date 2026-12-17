@@ -19,6 +19,7 @@ import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.j
  *     status: string|null} |
  *   {type: 'info', message: string} |
  *   {type: 'denied', tool: string, path?: string, write: boolean, key?: string} |
+ *   {type: 'approval', id: string, tool: string, path?: string, detail?: string, write: boolean} |
  *   {type: 'error', code: string, message: string} |
  *   {type: 'done', status: 'success'|'error'|'stopped'}
  * ) AgentEvent
@@ -46,6 +47,9 @@ import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.j
  * @property {string} [bunPath] Alternate absolute Bun path for Codex.
  * @property {(send: ((text: string, id: string) => boolean) | null) => void} [onInput] Streaming-input agents
  *   hand over a function that adds a user message to the running turn; null once input has closed.
+ * @property {(respond: ((requestId: string, allow: boolean, message?: string) => boolean) | null) => void} [onApproval]
+ *   Interactive permission: the agent registers the function that answers the CLI's permission
+ *   prompt (allow or deny); null once the turn ends. Without it, prompts are denied immediately.
  */
 
 /**
@@ -88,11 +92,12 @@ async function workingDirectory(platform, cwd) {
  * Map a stored permission to an adapter preset. Plan is read-only and Auto edits inside the folder.
  * The retired "full" preset runs as Auto, so old settings never grant full access.
  * @param {string} [permission]
- * @returns {'read' | 'edit'}
+ * @returns {'read' | 'edit' | 'ask'}
  */
 export function permissionPreset(permission = 'workspace-write') {
   if (permission === 'read-only' || permission === 'read') return 'read';
   if (permission === 'workspace-write' || permission === 'edit' || permission === 'full') return 'edit';
+  if (permission === 'ask') return 'ask';
   throw Object.assign(new Error(`Preset izin tidak dikenal: ${permission}`), { code: 'EINVAL' });
 }
 
@@ -209,6 +214,11 @@ export function limitEvent(agent, info = {}) {
 
 const WRITE_TOOLS = /^(write|edit|multiedit|notebookedit|apply_patch|patch|file_change|create|delete|write_to_file|replace_file_content|multi_replace_file_content)$/i;
 
+/** Whether a tool name writes or changes files. @param {string} name */
+export function isWriteTool(name) {
+  return WRITE_TOOLS.test(typeof name === 'string' ? name : '');
+}
+
 /**
  * A tool call that the CLI itself reports as refused by its permission policy.
  * @param {{tool?: unknown, path?: unknown, write?: boolean, key?: unknown}} denial
@@ -320,6 +330,8 @@ export async function* runAgent(platform, opts, agent, buildCommand, parseLine, 
   }
   const state = {};
   if (opts.permission && permissionPreset(opts.permission) === 'read') state.readOnly = true;
+  // Only a turn whose host answers permission prompts may ask; the rest deny so the CLI never waits.
+  state.interactive = Boolean(opts.onApproval) && !opts.minimal;
   if (agent === 'claude' && opts.sessionId) {
     state.resumedSessionId = opts.sessionId;
     state.planTasks = new Map((opts.planTasks ?? []).filter(task => task.taskId)

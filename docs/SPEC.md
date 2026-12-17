@@ -47,13 +47,16 @@ Rinciannya ada di [protokol CLI](reference/cli-protocols.md), beserta sampel kel
 | Preset | Claude Code | Codex | Antigravity |
 |---|---|---|---|
 | Plan | `--permission-mode plan` | `read-only` | Mode default dengan daftar perintah baca |
-| Auto | `--permission-mode acceptEdits` | `workspace-write` | `--mode accept-edits` dan daftar perintah baca/dev |
+| Tanya | `--permission-mode default`; izin per aksi lewat `can_use_tool` | `workspace-write` (tanpa kanal persetujuan) | `--mode accept-edits` dan daftar perintah baca/dev |
+| Auto | `--permission-mode bypassPermissions` | `danger-full-access` | `--mode accept-edits` dan daftar perintah baca/dev |
+
+Di worktree, Claude Code memakai `acceptEdits` dengan blokir penulisan di luar folder, dan Codex memakai `workspace-write` (lihat bagian worktree).
 
 Preset Penuh sudah dihapus dari pilihan. Nilai tersimpan `full` dijalankan sebagai Auto di adapter, sehingga pengaturan lama tidak memberi akses penuh secara diam-diam.
 
 Codex memakai `approval_policy="never"`. Antigravity memakai `--settings` dengan pola `command(...)` untuk perintah yang secara eksplisit didukung pada preset baca dan edit. Daftar perintah ada di adapter `src/core/agents/agy.js`.
 
-Izin dapat diatur per chat. Pilihan **Dari pengaturan** di composer menghapus override chat dan kembali ke default proyek atau global. Override disimpan di kolom `conversations.permission` (migrasi `013_conversation_permission`) sehingga tetap berlaku setelah aplikasi dimuat ulang. Saat giliran gagal karena izin Plan, kartu izin menawarkan **Untuk giliran ini** (hanya prompt dan lampiran yang sama dikirim ulang dengan izin Auto) atau **Untuk chat ini** (izin chat ikut diubah), lalu percobaan dimulai. Perintah yang ditolak di bawah Auto tidak mendapat tombol izin, karena Auto adalah preset tertinggi yang tersedia. Persetujuan per aksi untuk setiap perintah belum didukung; izin hanya berupa preset di atas.
+Izin dapat diatur per chat. Pilihan **Dari pengaturan** di composer menghapus override chat dan kembali ke default proyek atau global. Override disimpan di kolom `conversations.permission` (migrasi `013_conversation_permission`) sehingga tetap berlaku setelah aplikasi dimuat ulang. Saat giliran gagal karena izin Plan, kartu izin menawarkan **Untuk giliran ini** (hanya prompt dan lampiran yang sama dikirim ulang dengan izin Auto) atau **Untuk chat ini** (izin chat ikut diubah), lalu percobaan dimulai. Auto tidak menampilkan prompt izin dan bekerja di dalam maupun di luar folder. Preset **Tanya** (hanya Claude Code) meminta persetujuan untuk setiap aksi yang tidak diizinkan otomatis lewat kartu di atas composer dengan tombol **Izinkan** dan **Tolak**. Persetujuan hanya hidup selama giliran berjalan dan tidak disimpan ke riwayat. Codex dan Antigravity tidak punya kanal persetujuan, sehingga Tanya di kedua adapter itu tetap di dalam folder kerja. Kolom `conversations.permission` menerima `ask` sejak migrasi `014_permission_ask`, yang membangun ulang tabel dengan foreign key dimatikan.
 
 ## 5. Model dan tugas internal
 
