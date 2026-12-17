@@ -36,6 +36,10 @@ export const migrations = [
   { version: 12, sql: init012 },
   { version: 13, sql: init013 },
   { version: 14, sql: init014, foreignKeysOff: true },
+  { version: 15, sql: `
+    DELETE FROM conversations_fts;
+    INSERT INTO conversations_fts (rowid, title) SELECT rowid, title FROM conversations;
+  ` },
 ];
 
 /** @param {Sqlite} db @param {Migration[]} [list] */

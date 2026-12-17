@@ -63,6 +63,11 @@ describe('core/artifacts path & URL restrictions', () => {
     expect(isAllowedArtifactPath('/Users/dev/.stasiunai/artifacts-copy/a.md', scope)).toBe(false);
     expect(isAllowedArtifactPath('folder/../ok.html', scope)).toBe(true);
     expect(isAllowedArtifactPath('/Users/dev/.ssh/id_rsa.md', scope)).toBe(false);
+    // A project folder outside the chat's cwd is an allowed root too.
+    const projectScope = { ...scope, projectRoot: '/Users/dev/Developer/app' };
+    expect(isAllowedArtifactPath('/Users/dev/Developer/app/out/report.html', projectScope)).toBe(true);
+    expect(isAllowedArtifactPath('/Users/dev/Developer/app-other/report.html', projectScope)).toBe(false);
+    expect(isAllowedArtifactPath('/Users/dev/Developer/app/out/report.html', scope)).toBe(false);
   });
 
   test('validates local preview URLs strictly to localhost or 127.0.0.1 with port', () => {

@@ -19,11 +19,11 @@ CREATE TABLE conversations_next (
 );
 
 INSERT INTO conversations_next (
-  id, project_id, title, pinned, archived, created_at, updated_at, auto_title,
+  rowid, id, project_id, title, pinned, archived, created_at, updated_at, auto_title,
   worktree_path, worktree_base, worktree_repo, folder_path, permission
 )
 SELECT
-  id, project_id, title, pinned, archived, created_at, updated_at, auto_title,
+  rowid, id, project_id, title, pinned, archived, created_at, updated_at, auto_title,
   worktree_path, worktree_base, worktree_repo, folder_path, permission
 FROM conversations;
 

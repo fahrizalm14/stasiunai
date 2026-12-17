@@ -42,9 +42,9 @@ export function createWorkspaceFiles(platform, repo) {
 
   async function capture(conversation) {
     const { id, projectId } = conversation;
-    const { home, cwd, items } = await collectConversationArtifacts(platform, conversation);
     const project = projectId ? await repo.getProject(projectId) : null;
-    const root = normalizePath(project?.path, home);
+    const root = normalizePath(project?.path, await platform.fs.home());
+    const { home, cwd, items } = await collectConversationArtifacts(platform, conversation, { projectRoot: root });
     const latest = new Map((await repo.listArtifactVersions(id)).map(row => [row.key, row]));
     for (const item of items) {
       const underProject = root.startsWith('/') && isInsidePath(root, item.path) && !managedPath(home, item.path);
@@ -61,7 +61,7 @@ export function createWorkspaceFiles(platform, repo) {
         if (previous?.digest === 'reference') continue;
         snapshot = await snapshotArtifactVersion(platform, {
           conversationId: id, filePath: item.path, version: (previous?.version ?? 0) + 1, cwd, home,
-          previousDigest: previous?.digest,
+          projectRoot: root, previousDigest: previous?.digest,
         });
         if (!snapshot) continue;
         const version = await repo.addArtifactVersion({

@@ -14,7 +14,7 @@ import { createMemoryServices } from './ui/memory-services.js';
 import { createMemoryTab } from './ui/panel-memory.js';
 import { createToaster } from './ui/toast.js';
 import { suggestAgent } from './core/limit-switch.js';
-import { artifactPathForStep, readImageDataUrl } from './core/artifacts.js';
+import { artifactPathForStep, normalizePath, readImageDataUrl } from './core/artifacts.js';
 import { openArtifact } from './ui/artifact-preview.js';
 import { createPopoverMenu } from './ui/conv-menu.js';
 import { createFolderPicker } from './ui/folder-picker.js';
@@ -450,9 +450,16 @@ function mountChatShell() {
     onRequestAccess: handleRequestAccess,
   });
 
+  /** Folder scope for artifact checks: the chat's folder plus its project folder, if any. */
+  function artifactScope(home) {
+    const conv = store.getActiveConversation();
+    const projectRoot = store.state.projects.find(project => project.id === conv?.projectId)?.path ?? '';
+    return { cwd: conv?.cwd || '~', home, projectRoot: projectRoot ? normalizePath(projectRoot, home) : '' };
+  }
+
   async function imageScope() {
     if (!activePlatform) throw new Error('Platform belum siap.');
-    return { cwd: store.getActiveConversation().cwd || '~', home: await activePlatform.fs.home() };
+    return artifactScope(await activePlatform.fs.home());
   }
 
   const messagesView = createMessagesView(messagesEl, {
@@ -473,9 +480,7 @@ function mountChatShell() {
     },
     displayPath: path => displayPath(path, store.getActiveConversation().cwd || ''),
     describeQuota: (agent, model) => describeModelQuota(quota.getSnapshot(), agent, model ?? ''),
-    artifactForStep: step => artifactPathForStep(step, {
-      cwd: store.getActiveConversation().cwd || '~', home: homeDir,
-    }),
+    artifactForStep: step => artifactPathForStep(step, artifactScope(homeDir)),
     suggestAgent: current => suggestAgent({
       snapshot: quota.getSnapshot(), current, models: store.state.defaultModels,
     })?.agent ?? null,

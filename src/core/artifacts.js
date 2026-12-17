@@ -161,7 +161,7 @@ function extractPathsFromDetail(detail) {
 /**
  * Absolute path of the artifact a single file step refers to (first allowed one), or ''.
  * @param {{ kind?: string, detail?: unknown, title?: unknown }} step
- * @param {{ cwd?: string, home?: string }} scope
+ * @param {{ cwd?: string, home?: string, projectRoot?: string }} scope
  * @returns {string}
  */
 export function artifactPathForStep(step, scope) {
@@ -171,10 +171,10 @@ export function artifactPathForStep(step, scope) {
 /**
  * Extract allowed artifact items from `kind: 'file'` steps in conversation messages.
  * @param {import('../ui/state.js').ChatMessage[]} messages
- * @param {{ cwd?: string, home?: string }} scope
+ * @param {{ cwd?: string, home?: string, projectRoot?: string }} scope
  * @returns {ArtifactItem[]}
  */
-export function extractStepArtifacts(messages, { cwd = '', home = '' } = {}) {
+export function extractStepArtifacts(messages, { cwd = '', home = '', projectRoot = '' } = {}) {
   const seen = new Set();
   /** @type {ArtifactItem[]} */
   const items = [];
@@ -192,7 +192,7 @@ export function extractStepArtifacts(messages, { cwd = '', home = '' } = {}) {
         const abs = resolveArtifactPath(raw, cwd, home);
         if (!abs || seen.has(abs)) continue;
         const kind = getArtifactKind(abs);
-        if (!kind || !isAllowedArtifactPath(abs, { cwd, home })) continue;
+        if (!kind || !isAllowedArtifactPath(abs, { cwd, home, projectRoot })) continue;
         seen.add(abs);
         items.push({
           path: abs,
@@ -283,13 +283,20 @@ export async function listSessionImages(platform, { agent, sessionId, home }) {
   return items.filter(item => item.kind === 'image');
 }
 
-export async function collectReportedArtifacts(platform, text, { cwd, home }) {
+/**
+ * Files the agent named in `Artefak:` lines that exist inside an allowed folder.
+ * @param {import('../platform/contract.js').Platform} platform
+ * @param {string} text
+ * @param {{ cwd?: string, home?: string, projectRoot?: string }} scope
+ */
+export async function collectReportedArtifacts(platform, text, { cwd, home, projectRoot = '' }) {
   const reported = [];
+  const scope = { cwd, home, projectRoot };
   for (const path of new Set(reportedArtifactPaths(text).slice(-100))) {
-    if (!getArtifactKind(path) || !isAllowedArtifactPath(path, { cwd, home })) continue;
+    if (!getArtifactKind(path) || !isAllowedArtifactPath(path, scope)) continue;
     try {
       if (!await platform.fs.exists(path)) continue;
-      const canonical = await checkedArtifactPath(platform, path, { cwd, home }, { file: true });
+      const canonical = await checkedArtifactPath(platform, path, scope, { file: true });
       if (getArtifactKind(canonical) === getArtifactKind(path)) {
         reported.push({ path: normalizePath(path), name: path.split('/').at(-1), kind: getArtifactKind(path), source: 'step' });
       }
@@ -302,15 +309,17 @@ export async function collectReportedArtifacts(platform, text, { cwd, home }) {
  * Collect artifacts from file steps, attachments, and agent output folders.
  * @param {import('../platform/contract.js').Platform} platform
  * @param {import('../ui/state.js').Conversation} conv
+ * @param {{ projectRoot?: string }} [options] Absolute project folder of the conversation, if any.
  * @returns {Promise<{ home: string, cwd: string, items: ArtifactItem[] }>}
  */
-export async function collectConversationArtifacts(platform, conv) {
+export async function collectConversationArtifacts(platform, conv, { projectRoot = '' } = {}) {
   const home = normalizePath(await platform.fs.home());
   const cwd = normalizePath(conv?.cwd || home, home);
+  const project = normalizePath(projectRoot, home);
   const messages = conv?.messages || [];
-  const stepItems = extractStepArtifacts(messages, { cwd, home });
+  const stepItems = extractStepArtifacts(messages, { cwd, home, projectRoot: project });
   const reported = await collectReportedArtifacts(platform,
-    messages.filter(message => message.role === 'assistant').map(message => message.text).join('\n'), { cwd, home });
+    messages.filter(message => message.role === 'assistant').map(message => message.text).join('\n'), { cwd, home, projectRoot: project });
   const uploadsRoot = `${home}/${UPLOADS_DIR}`;
   const uploads = messages.filter(message => message.role === 'user')
     .flatMap(message => splitUploadedImages(message.text).paths)
@@ -338,11 +347,11 @@ export async function collectConversationArtifacts(platform, conv) {
  * Snapshot a text artifact to ~/.stasiunai/artifacts/<conversationId>/<version>-<safe-name>.
  * Binary artifacts skip copying and return snapshotPath: null.
  * @param {import('../platform/contract.js').Platform} platform
- * @param {{ conversationId: string, filePath: string, version: number, cwd: string, home: string, previousContent?: string }} opts
+ * @param {{ conversationId: string, filePath: string, version: number, cwd: string, home: string, projectRoot?: string, previousContent?: string }} opts
  * @returns {Promise<{ version: number, snapshotPath: string | null, binary: boolean, content?: string } | null>}
  */
-export async function snapshotArtifactVersion(platform, { conversationId, filePath, version, cwd, home, previousContent, previousDigest }) {
-  const scope = { cwd, home };
+export async function snapshotArtifactVersion(platform, { conversationId, filePath, version, cwd, home, projectRoot = '', previousContent, previousDigest }) {
+  const scope = { cwd, home, projectRoot };
   if (!isTextArtifactKind(getArtifactKind(filePath))) {
     await checkedArtifactPath(platform, filePath, scope, { file: true });
     return { version, snapshotPath: null, binary: true };
