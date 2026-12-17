@@ -211,6 +211,61 @@ export function createTaskQueue({
     store.notify();
   }
 
+  /** Queued items of one chat still bound to a specific folder. @param {string} conversationId @param {string} cwd */
+  function queuedAt(conversationId, cwd) {
+    return ordered(items.filter(item => item.conversationId === conversationId
+      && item.status === 'queued' && item.context.cwd === cwd));
+  }
+
+  /**
+   * Explicit worktree recovery: move queued items bound to the old folder into the origin.
+   * SQLite is written first and in-memory contexts follow the rows the write returned.
+   * @param {string} conversationId @param {string} fromCwd @param {string} toCwd
+   */
+  async function moveQueued(conversationId, fromCwd, toCwd) {
+    const matching = queuedAt(conversationId, fromCwd);
+    if (!matching.length) return 0;
+    const repo = getRepo();
+    if (repo?.retargetQueued) {
+      const rows = await repo.retargetQueued({ conversationId, fromCwd, toCwd });
+      if (!Array.isArray(rows)) throw new Error('Gagal memindahkan antrean ke folder asal.');
+      const written = new Map(rows.map(row => [row.id, row]));
+      for (const item of matching) {
+        const row = written.get(item.id);
+        if (item.persisted && row) item.context = { ...item.context, cwd: row.cwd ?? toCwd };
+        else if (!item.persisted) item.context = { ...item.context, cwd: toCwd };
+      }
+      if (queuedAt(conversationId, fromCwd).length) throw new Error('Sebagian tugas masih memakai folder worktree lama.');
+      store.notify();
+      return rows.length;
+    }
+    for (const item of matching) item.context = { ...item.context, cwd: toCwd };
+    store.notify();
+    return matching.length;
+  }
+
+  /**
+   * Explicit worktree recovery: cancel queued items bound to the old folder.
+   * @param {string} conversationId @param {string} cwd
+   */
+  async function cancelQueuedAt(conversationId, cwd) {
+    const matching = queuedAt(conversationId, cwd);
+    if (!matching.length) return 0;
+    const repo = getRepo();
+    if (repo?.cancelQueuedAt) {
+      const rows = await repo.cancelQueuedAt({ conversationId, cwd });
+      if (!Array.isArray(rows)) throw new Error('Gagal membatalkan antrean di folder worktree.');
+      const cancelled = new Set(rows.map(row => row.id));
+      items = items.filter(item => !(item.persisted ? cancelled.has(item.id) : matching.includes(item)));
+      if (queuedAt(conversationId, cwd).length) throw new Error('Sebagian tugas masih memakai folder worktree lama.');
+      store.notify();
+      return cancelled.size;
+    }
+    items = items.filter(item => !matching.includes(item));
+    store.notify();
+    return matching.length;
+  }
+
   /** @param {string} id */
   async function cancel(id) {
     const item = items.find(entry => entry.id === id && entry.status === 'queued');
@@ -535,6 +590,7 @@ export function createTaskQueue({
 
   return {
     submit, cancel, sendNow, onInputRead, canAdd, resume, retryQuota, retry, recoverSession, answer, dismissQuestion, restore, decorate, onSettled, pump,
+    queuedAt, moveQueued, cancelQueuedAt,
     /** @param {string} conversationId */
     queued: conversationId => ordered(items.filter(item => item.conversationId === conversationId && item.status === 'queued')),
     /** Messages added to the running turn that the agent has not read yet. */

@@ -56,8 +56,9 @@ export function sidebarConversationStatus(conv, queue) {
 /**
  * @param {HTMLElement} view
  * @param {(messageId: string) => void} revealMessage
+ * @param {(() => ReturnType<typeof import('../core/background-work.js').createBackgroundWork> | null) | null} [getBackgroundWork]
  */
-export function createTasksTab(view, revealMessage) {
+export function createTasksTab(view, revealMessage, getBackgroundWork = null) {
   const section = el('section', 'panel-launcher');
   const heading = el('h2', 'panel-launch-heading', 'Tugas');
   const list = el('div', 'panel-launch-tools');
@@ -65,6 +66,16 @@ export function createTasksTab(view, revealMessage) {
   section.append(heading, list, empty);
   view.append(section);
   const rows = new Map();
+
+  /** @param {import('./state.js').Conversation | null} conv @param {import('./state.js').AgentStep} step */
+  function statusFor(conv, step) {
+    if (step.backgroundInterrupted) return 'Status tidak tersedia';
+    if (step.state !== 'running') return step.state === 'done' ? 'Selesai' : 'Gagal';
+    // Live background steps are only "Berjalan" while the same in-memory owner is alive.
+    const work = getBackgroundWork?.() ?? null;
+    if (work && !work.hasStep(conv?.id ?? '', step)) return 'Status tidak tersedia';
+    return 'Berjalan';
+  }
 
   /** @param {import('./state.js').Conversation | null} conv */
   function render(conv) {
@@ -78,6 +89,7 @@ export function createTasksTab(view, revealMessage) {
       rows.delete(id);
     }
     empty.hidden = tasks.length > 0;
+    let running = 0;
     for (const task of tasks) {
       let row = rows.get(task.id);
       if (!row) {
@@ -89,14 +101,14 @@ export function createTasksTab(view, revealMessage) {
         rows.set(task.id, row);
         list.append(node);
       }
-      const { title, state, backgroundInterrupted } = task.step;
-      const status = backgroundInterrupted ? 'Status tidak tersedia' : state === 'running' ? 'Berjalan'
-        : state === 'done' ? 'Selesai' : 'Gagal';
+      const { title } = task.step;
+      const status = statusFor(conv, task.step);
+      if (status === 'Berjalan') running += 1;
       if (row.title.textContent !== title) row.title.textContent = title;
       if (row.status.textContent !== status) row.status.textContent = status;
       row.node.title = `${title}\n${status}`;
     }
-    return tasks.filter(task => task.step.state === 'running').length;
+    return running;
   }
 
   return { render };

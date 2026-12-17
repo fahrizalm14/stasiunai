@@ -1,5 +1,7 @@
 // Application state for StasiunAI UI (in-memory view model synced with SQLite store when active).
 
+import { createBackgroundWork } from '../core/background-work.js';
+
 /**
  * @typedef {'claude'|'codex'|'agy'} AgentId
  * @typedef {'low'|'medium'|'high'|'max'} EffortLevel
@@ -171,6 +173,7 @@ export function isEmptyDraft(conv) {
 
 export function createStore() {
   const initialConv = createConversation();
+  const backgroundWork = createBackgroundWork();
 
   const state = {
     /** @type {'loading'|'desktop'|'bridge'|'fake'|'demo'|'install'|'unavailable'} */
@@ -302,6 +305,8 @@ export function createStore() {
     addConversation,
     selectConversation,
     countRunning,
+    backgroundWork,
+    hasBackgroundWork: () => backgroundWork.size > 0,
   };
 }
 

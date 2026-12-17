@@ -212,6 +212,7 @@ function mountChatShell() {
     shell,
     getPlatform: () => (canSend(store.state) ? activePlatform : null),
     getWorkspace: persistence.getWorkspace,
+    getBackgroundWork: () => store.backgroundWork,
     revealTaskMessage: id => messagesView.revealMessage(id),
     createMemoryTab: (view, deps) => createMemoryTab(view, {
       ...deps, memory, getHome: () => homeDir || '~', toast: (message, options) => toaster.show(message, options),
@@ -568,9 +569,9 @@ function mountChatShell() {
     }
   });
 
-  // Warn before reload/close if any agent is currently running (SPEC §4).
+  // Warn before reload/close if any agent or background subtask is still running (SPEC §4).
   window.addEventListener('beforeunload', (event) => {
-    if (store.countRunning() > 0 || tasks.queue.all().length > 0) {
+    if (store.countRunning() > 0 || store.hasBackgroundWork() || tasks.queue.all().length > 0) {
       event.preventDefault();
       event.returnValue = '';
     }

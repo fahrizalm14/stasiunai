@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { createBlockedCard, createQuestionCard } from '../../src/ui/turn-cards.js';
 import { activeTurnPrompt, createTurnDock } from '../../src/ui/turn-dock.js';
 import { createQueueStrip, taskStatus } from '../../src/ui/task-panel.js';
+import { createWorktreeDialog } from '../../src/ui/worktree-dialog.js';
 import { createWorktreePill } from '../../src/ui/worktree-pill.js';
 import { createConversation, createStore } from '../../src/ui/state.js';
 import { withDOM } from './dom-fixture.js';
@@ -225,4 +226,60 @@ test('above-composer turn dock renders numbered options, submits custom answer o
   dock.el.querySelector('.turn-dock-form').dispatchEvent(new Event('submit', { cancelable: true }));
   await Bun.sleep(0);
   expect(answers.at(-1)).toEqual(['m-stepper', '1. Tema?: Gelap\n2. Fitur?: Chat, Export']);
+}));
+
+test('worktree pill explains queued tasks and asks move or cancel before using the origin folder', () => withDOM(async () => {
+  const calls = [];
+  const worktrees = {
+    queuedInWorktree: () => [{ id: 't1' }, { id: 't2' }],
+    originPath: () => '/repo',
+    recover: async (_conv, choice, options) => { calls.push([choice, options?.queued]); },
+  };
+  let menu = null;
+  const popover = { openMenu: options => { menu = options; } };
+  const dialogs = [];
+  const dialog = { open: options => dialogs.push(options) };
+  const pill = createWorktreePill({ worktrees, popover, dialog });
+  const conv = createConversation({ id: 'recover', projectId: 'p', cwd: '/old/worktree' });
+  conv.loaded = true;
+  conv.worktree = { path: '/old/worktree', base: 'a'.repeat(40), repo: '/repo' };
+  conv.worktreeMissing = true;
+  pill.render(conv);
+  click(pill.el);
+  menu.items.find(item => item.label === 'Pakai folder proyek').onSelect();
+  await Bun.sleep(0);
+  expect(calls).toEqual([]);
+  const options = dialogs[0];
+  expect(options.title).toBe('Folder worktree hilang');
+  expect(options.body.join(' ')).toContain('2 tugas');
+  expect(options.body.join(' ')).toContain('/repo');
+  expect(options.confirmLabel).toBe('Pindahkan 2 tugas ke folder asal');
+  expect(options.secondaryLabel).toBe('Batalkan 2 tugas');
+  await options.onConfirm();
+  expect(calls).toEqual([['project', 'move']]);
+  await options.onSecondary();
+  expect(calls).toEqual([['project', 'move'], ['project', 'cancel']]);
+}));
+
+test('worktree dialog supports a secondary cancel action and closes after it succeeds', () => withDOM(async root => {
+  const calls = [];
+  const dialog = createWorktreeDialog(root);
+  dialog.open({
+    title: 'Folder worktree hilang',
+    body: ['Ada 2 tugas.'],
+    confirmLabel: 'Pindahkan 2 tugas ke folder asal',
+    onConfirm: async () => { calls.push('move'); },
+    secondaryLabel: 'Batalkan 2 tugas',
+    secondaryDanger: true,
+    onSecondary: async () => { calls.push('cancel'); },
+  });
+  const element = root.querySelector('dialog');
+  expect(element.open).toBe(true);
+  const buttons = element.querySelectorAll('button');
+  expect(buttons.map(node => node.textContent)).toEqual(['Batal', 'Batalkan 2 tugas', 'Pindahkan 2 tugas ke folder asal']);
+  expect(buttons[1].className).toContain('is-danger');
+  click(buttons[1]);
+  await Bun.sleep(0);
+  expect(calls).toEqual(['cancel']);
+  expect(element.open).toBe(false);
 }));

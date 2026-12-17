@@ -68,7 +68,7 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
   /** Ongoing chat: confirm, then move it into a new worktree. @param {Conversation} current */
   function confirmMove(current) {
     if (worktrees.busy(current)) {
-      toast('Tunggu tugas chat ini selesai sebelum pindah ke worktree.', { tone: 'error' });
+      toast('Tunggu tugas dan subtugas latar belakang chat ini selesai sebelum pindah ke worktree.', { tone: 'error' });
       return;
     }
     dialog.open({
@@ -117,6 +117,41 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
     });
   }
 
+  /**
+   * "Pakai folder asal": ask how to handle queued tasks still bound to the missing worktree
+   * before detaching it, so no task silently runs with the old folder. @param {Conversation} current
+   */
+  async function recoverOrigin(current) {
+    const queued = worktrees.queuedInWorktree?.(current) ?? [];
+    if (!queued.length) {
+      await worktrees.recover(current, 'project');
+      return;
+    }
+    const count = queued.length;
+    const label = count === 1 ? '1 tugas' : `${count} tugas`;
+    const origin = worktrees.originPath?.(current) ?? current.worktree?.repo ?? current.cwd ?? '~';
+    dialog.open({
+      title: 'Folder worktree hilang',
+      body: [
+        `Folder ${current.worktree?.path ?? 'worktree'} tidak ditemukan.`,
+        `Ada ${label} di chat ini yang masih mengantre untuk folder worktree lama. `
+          + `Pindahkan ke ${origin} atau batalkan tugas tersebut sebelum chat kembali ke folder asal.`,
+        'Pesan yang dibatalkan tidak dijalankan dan tidak dapat dikembalikan.',
+      ],
+      confirmLabel: `Pindahkan ${label} ke folder asal`,
+      secondaryLabel: `Batalkan ${label}`,
+      secondaryDanger: true,
+      onConfirm: async () => {
+        await worktrees.recover(current, 'project', { queued: 'move' });
+        toast(`${label} dipindahkan ke folder asal.`, { tone: 'success' });
+      },
+      onSecondary: async () => {
+        await worktrees.recover(current, 'project', { queued: 'cancel' });
+        toast(`${label} dibatalkan. Chat kembali ke folder asal.`, { tone: 'success' });
+      },
+    });
+  }
+
   /** @param {Conversation} current */
   function menuItems(current) {
     const draft = !current.messages.length;
@@ -132,7 +167,7 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
         {
           label: `Pakai ${originLabel(current).toLowerCase()}`, icon: 'folder',
           description: formatCwdLabel(origin),
-          onSelect: () => void act(() => worktrees.recover(current, 'project'), 'Gagal beralih ke folder asal.'),
+          onSelect: () => void act(() => recoverOrigin(current), 'Gagal beralih ke folder asal.'),
         },
       ];
     }

@@ -4,6 +4,7 @@ import { createProjectService, DEFAULTS_SETTING } from '../core/projects.js';
 import { createWorkspaceFiles } from '../core/workspace-files.js';
 import { applyWorktree, getVisibleConversations, mapStoredConversation, mapStoredMessage } from './stored-chat.js';
 import { ensureStoredConversation } from './turns.js';
+import { backgroundWorkFor } from '../core/background-work.js';
 
 /** @typedef {import('./state.js').Conversation} Conversation */
 /** @typedef {import('./state.js').GlobalDefaults} GlobalDefaults */
@@ -376,13 +377,23 @@ export function createPersistence({
     });
   }
 
+  /** @param {Conversation} conv */
+  function ensureDeletable(conv) {
+    if (conv.running) {
+      throw Object.assign(new Error('Hentikan agen sebelum menghapus percakapan.'), { code: 'EBUSY' });
+    }
+    if (backgroundWorkFor(store).hasConversation(conv.id)) {
+      throw Object.assign(new Error(
+        'Hentikan agen atau tunggu tugas latar belakang yang masih memakai folder percakapan ini selesai sebelum menghapus percakapan.',
+      ), { code: 'EBUSY' });
+    }
+  }
+
   /** Delete only the chat and StasiunAI-owned copies. Failed cleanup stays queued in SQLite. */
   async function deleteConversation(id, beforeDelete = async () => {}) {
     const conv = state.conversations.find(item => item.id === id && !item.archived);
     if (!conv || conv.deleting) throw new Error('Percakapan sudah tidak tersedia.');
-    if (conv.running) {
-      throw new Error('Hentikan agen sebelum menghapus percakapan.');
-    }
+    ensureDeletable(conv);
     conv.deleting = true;
     store.notify();
     try {
@@ -390,6 +401,7 @@ export function createPersistence({
         if (!conv.persisted) return;
         await beforeDelete(conv.id);
         await workspace?.beforeDelete(conv.id);
+        ensureDeletable(conv);
         if (!await chats.delete(conv.id)) throw new Error('Percakapan sudah tidak tersedia.');
       }, conv => {
         conv.archived = true;

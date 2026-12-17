@@ -82,6 +82,46 @@ test('deleting a saved chat removes it from the sidebar state; a running chat is
   expect(ids).not.toContain('b');
 });
 
+test('a background subtask still using a chat folder blocks deletion until it settles', async () => {
+  const deleted = [];
+  const chats = [row('a'), row('b')];
+  const store = createStore();
+  store.state.platformMode = 'bridge';
+  const persistence = createPersistence({
+    store,
+    openStoreImpl: async () => ({ getSetting: async () => globalDefaults }),
+    createChats: () => ({
+      list: async () => chats.filter(item => !deleted.includes(item.id)),
+      delete: async id => { deleted.push(id); return true; },
+    }),
+    createProjects: () => ({ list: async () => [], resolveDefaults: async () => globalDefaults }),
+  });
+  await persistence.init({ kind: 'bridge' });
+  const event = { kind: 'tool', title: 'Subagen', key: 'task-1', background: true };
+  store.backgroundWork.start({ owner: 'turn-1', conversationId: 'a', cwd: '/work/a', event: { ...event, state: 'running' } });
+  await expect(persistence.deleteConversation('a')).rejects.toThrow('folder percakapan');
+  expect(deleted).toEqual([]);
+  store.backgroundWork.settle('turn-1', { ...event, state: 'done' });
+  await persistence.deleteConversation('a');
+  expect(deleted).toEqual(['a']);
+});
+
+test('the delete dialog explains when a background task still blocks the chat', () => withDOM(async root => {
+  const dialog = createDeleteChatDialog(root, {
+    onConfirm: async () => {
+      throw Object.assign(new Error(
+        'Hentikan agen atau tunggu tugas latar belakang yang masih memakai folder percakapan ini selesai sebelum menghapus percakapan.',
+      ), { code: 'EBUSY' });
+    },
+  });
+  const el = root.querySelector('dialog');
+  dialog.open('a', 'Rapat');
+  el.querySelector('.btn-primary').dispatchEvent(new Event('click'));
+  await waitFor(() => el.querySelector('.is-error').hidden, false);
+  expect(el.querySelector('.is-error').textContent).toContain('tugas latar belakang');
+  expect(el.querySelector('.is-error').textContent).toContain('folder percakapan');
+}));
+
 test('the chat menu offers Hapus after Arsipkan and passes the chat id and title', () => withDOM(async root => {
   const { createSidebar } = await import('../../src/ui/sidebar.js');
   const store = createStore();

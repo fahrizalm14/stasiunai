@@ -89,6 +89,16 @@
   background: var(--danger-hover);
 }
 
+.btn-secondary.is-danger {
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+  color: var(--danger);
+}
+
+.btn-secondary.is-danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
 .btn-retry,
 .panel-btn-ghost.is-danger {
   border-color: color-mix(in srgb, var(--danger) 45%, transparent);

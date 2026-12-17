@@ -5,6 +5,7 @@
 import {
   createWorktree, inspectRepo, removalBlocks, REMOVAL_REASONS, removeWorktree, restoreWorktree, worktreeExists,
 } from '../core/worktree.js';
+import { backgroundWorkFor } from '../core/background-work.js';
 import { ensureStoredConversation } from './turns.js';
 
 /** @typedef {import('./state.js').Conversation} Conversation */
@@ -16,9 +17,18 @@ import { ensureStoredConversation } from './turns.js';
  *   getRepo: () => any, getChats: () => any,
  *   hasQueuedWork?: (conv: Conversation) => boolean,
  *   onWorkdirChange?: (conv: Conversation) => void,
+ *   backgroundWork?: ReturnType<typeof import('../core/background-work.js').createBackgroundWork>,
+ *   queue?: Partial<ReturnType<typeof import('./task-queue.js').createTaskQueue>> | null,
+ *   listQueued?: (conversationId: string, cwd: string) => any[],
+ *   moveQueued?: (conversationId: string, fromCwd: string, toCwd: string) => Promise<number>,
+ *   cancelQueuedAt?: (conversationId: string, cwd: string) => Promise<number>,
  * }} deps
  */
-export function createWorktrees({ store, getPlatform, getRepo, getChats, hasQueuedWork = () => false, onWorkdirChange = () => {} }) {
+export function createWorktrees({
+  store, getPlatform, getRepo, getChats, hasQueuedWork = () => false, onWorkdirChange = () => {},
+  backgroundWork = backgroundWorkFor(store), queue = null, listQueued = null,
+  moveQueued = null, cancelQueuedAt = null,
+}) {
   /** @type {Map<string, Promise<any>>} */
   const repoInfo = new Map();
 
@@ -26,6 +36,23 @@ export function createWorktrees({ store, getPlatform, getRepo, getChats, hasQueu
   function projectPath(conv) {
     return store.state.projects.find(project => project.id === conv.projectId)?.path ?? null;
   }
+
+  /** Original chat folder, recorded before any worktree fields are cleared. @param {Conversation} conv */
+  function originPath(conv) {
+    return projectPath(conv) ?? conv.worktree?.repo ?? conv.cwd ?? '~';
+  }
+
+  /** @param {string} conversationId @param {string} cwd */
+  function queuedInFolder(conversationId, cwd) {
+    if (listQueued) return listQueued(conversationId, cwd);
+    if (queue?.queuedAt) return queue.queuedAt(conversationId, cwd);
+    return (queue?.queued?.(conversationId) ?? []).filter(item => item.context?.cwd === cwd);
+  }
+
+  const moveQueuedTasks = moveQueued ?? (queue?.moveQueued
+    ? (conversationId, fromCwd, toCwd) => queue.moveQueued(conversationId, fromCwd, toCwd) : null);
+  const cancelQueuedTasks = cancelQueuedAt ?? (queue?.cancelQueuedAt
+    ? (conversationId, cwd) => queue.cancelQueuedAt(conversationId, cwd) : null);
 
   /**
    * A draft chat whose working folder is a Git repository can choose a worktree.
@@ -56,10 +83,19 @@ export function createWorktrees({ store, getPlatform, getRepo, getChats, hasQueu
     return info;
   }
 
-  /** Running or queued work still uses the current folder. @param {Conversation} conv */
+  /** Running, queued, or background subtask work still uses the current folder. @param {Conversation} conv */
   function busy(conv) {
-    return conv.running || hasQueuedWork(conv);
+    return conv.running || hasQueuedWork(conv)
+      || backgroundWork.hasConversation(conv.id) || backgroundWork.usesFolder(conv.cwd || '~');
   }
+
+  /** Live work that still owns the worktree folder. @param {Conversation} conv @param {string} folder */
+  function activeInFolder(conv, folder) {
+    return conv.running || hasQueuedWork(conv)
+      || backgroundWork.hasConversation(conv.id) || backgroundWork.usesFolder(folder);
+  }
+
+  const MOVE_BUSY = 'Tunggu tugas dan subtugas latar belakang chat ini selesai sebelum pindah folder kerja.';
 
   /** Sessions bound to the old folder cannot resume in the new one. @param {Conversation} conv */
   async function leaveFolderSessions(conv) {
@@ -68,15 +104,22 @@ export function createWorktrees({ store, getPlatform, getRepo, getChats, hasQueu
     await getRepo()?.endAgentSessions?.(conv.id, ['claude']);
   }
 
-  /** @param {Conversation} conv */
-  async function create(conv) {
+  /** @param {Conversation} conv @param {(() => void) | null} [ensureIdle] */
+  async function create(conv, ensureIdle = null) {
     const platform = getPlatform();
     const repo = getRepo();
     const chats = getChats();
     const base = conv.gitBase ?? await inspect(conv);
     if (!platform || !repo || !chats || !base) throw new Error('Worktree hanya tersedia untuk folder Git saat riwayat tersimpan aktif.');
     await ensureStoredConversation(store, chats, conv);
+    ensureIdle?.();
     const worktree = await createWorktree(platform, { repo: base.root, base: base.head, conversationId: conv.id });
+    try {
+      ensureIdle?.();
+    } catch (error) {
+      await removeWorktree(platform, worktree).catch(() => {});
+      throw error;
+    }
     await repo.updateConversation(conv.id, { worktreePath: worktree.path, worktreeBase: worktree.base, worktreeRepo: worktree.repo });
     await leaveFolderSessions(conv);
     conv.worktree = worktree;
@@ -89,8 +132,10 @@ export function createWorktrees({ store, getPlatform, getRepo, getChats, hasQueu
   /** Move an ongoing chat into a new worktree right away (after the user confirmed). @param {Conversation} conv */
   async function moveToWorktree(conv) {
     if (conv.worktree) return;
-    if (busy(conv)) throw new Error('Tunggu tugas chat ini selesai sebelum pindah folder kerja.');
-    await create(conv);
+    if (busy(conv)) throw new Error(MOVE_BUSY);
+    await create(conv, () => {
+      if (busy(conv)) throw new Error(MOVE_BUSY);
+    });
   }
 
   /** @param {Conversation} conv @param {'project'|'worktree'} mode */
@@ -127,15 +172,16 @@ export function createWorktrees({ store, getPlatform, getRepo, getChats, hasQueu
     if (!platform || !conv.worktree) return [];
     const uncopied = await getRepo()?.countUncopiedArtifacts?.(conv.id, conv.worktree.path) ?? 0;
     const reasons = await removalBlocks(platform, conv.worktree, {
-      running: conv.running || hasQueuedWork(conv), uncopiedArtifacts: uncopied,
+      running: activeInFolder(conv, conv.worktree.path), uncopiedArtifacts: uncopied,
     });
     return reasons.map(reason => REMOVAL_REASONS[reason]);
   }
 
-  /** @param {Conversation} conv */
-  async function detach(conv) {
-    const origin = projectPath(conv) ?? conv.worktree?.repo ?? conv.cwd;
-    await getRepo()?.updateConversation(conv.id, { worktreePath: null, worktreeBase: null, worktreeRepo: null });
+  /** @param {Conversation} conv @param {string} [origin] */
+  async function detach(conv, origin = originPath(conv)) {
+    const patch = { worktreePath: null, worktreeBase: null, worktreeRepo: null };
+    if (!projectPath(conv)) patch.folderPath = origin;
+    await getRepo()?.updateConversation(conv.id, patch);
     await leaveFolderSessions(conv);
     conv.worktree = null;
     conv.worktreeMissing = false;
@@ -151,14 +197,35 @@ export function createWorktrees({ store, getPlatform, getRepo, getChats, hasQueu
     if (reasons.length) return reasons;
     const platform = getPlatform();
     if (!platform || !conv.worktree) return [];
+    // Final ownership check immediately before the destructive command: a subtask may have
+    // started or finished while the dialog was open or while Git checks were running.
+    if (activeInFolder(conv, conv.worktree.path)) return [REMOVAL_REASONS.running];
     gitBaseReset(conv);
-    await removeWorktree(platform, conv.worktree);
+    let blocked = false;
+    const removed = await removeWorktree(platform, conv.worktree, {
+      beforeRemove: () => {
+        blocked = activeInFolder(conv, conv.worktree.path);
+        return blocked ? REMOVAL_REASONS.running : '';
+      },
+    });
+    if (removed === false || blocked) return [REMOVAL_REASONS.running];
     await detach(conv);
     return [];
   }
 
-  /** @param {Conversation} conv @param {'recreate'|'project'} choice */
-  async function recover(conv, choice) {
+  /** Queued work still bound to the missing worktree folder. @param {Conversation} conv */
+  function queuedInWorktree(conv) {
+    const path = conv.worktree?.path;
+    return path ? queuedInFolder(conv.id, path) : [];
+  }
+
+  /**
+   * Recover a missing worktree: recreate it, or return to the origin after an explicit decision
+   * for queued tasks still bound to the old worktree folder.
+   * @param {Conversation} conv @param {'recreate'|'project'} choice
+   * @param {{queued?: 'move'|'cancel'}} [options]
+   */
+  async function recover(conv, choice, options = {}) {
     const platform = getPlatform();
     if (!platform || !conv.worktree) return;
     if (choice === 'recreate') {
@@ -166,10 +233,26 @@ export function createWorktrees({ store, getPlatform, getRepo, getChats, hasQueu
       conv.worktreeMissing = false;
       onWorkdirChange(conv);
       store.notify();
-    } else {
-      gitBaseReset(conv);
-      await detach(conv);
+      return;
     }
+    const oldPath = conv.worktree.path;
+    const origin = originPath(conv);
+    const queued = queuedInFolder(conv.id, oldPath);
+    if (queued.length) {
+      if (options.queued === 'move') {
+        if (!moveQueuedTasks) throw new Error('Antrean chat belum siap dipindahkan.');
+        await moveQueuedTasks(conv.id, oldPath, origin);
+        if (queuedInFolder(conv.id, oldPath).length) throw new Error('Sebagian tugas masih memakai folder worktree lama.');
+      } else if (options.queued === 'cancel') {
+        if (!cancelQueuedTasks) throw new Error('Antrean chat belum siap dibatalkan.');
+        await cancelQueuedTasks(conv.id, oldPath);
+        if (queuedInFolder(conv.id, oldPath).length) throw new Error('Sebagian tugas masih memakai folder worktree lama.');
+      } else {
+        throw new Error('Pilih pindahkan atau batalkan tugas yang mengantre sebelum memakai folder asal.');
+      }
+    }
+    gitBaseReset(conv);
+    await detach(conv, origin);
   }
 
   /** After leaving a worktree the original folder is inspected again. @param {Conversation} conv */
@@ -177,5 +260,8 @@ export function createWorktrees({ store, getPlatform, getRepo, getChats, hasQueu
     conv.gitBaseFor = undefined;
   }
 
-  return { inspect, choose, prepare, moveToWorktree, busy, check, blocks, remove, recover };
+  return {
+    inspect, choose, prepare, moveToWorktree, busy, check, blocks, remove, recover,
+    queuedInWorktree, originPath,
+  };
 }

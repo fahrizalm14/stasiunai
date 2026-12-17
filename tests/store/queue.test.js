@@ -41,6 +41,57 @@ test('queue rows are idempotent per client key and start exactly once', () => wi
   expect(await store.dismissInterrupted(first.item.id)).toBe(true);
 }));
 
+test('worktree recovery retargets or cancels only queued rows of one chat in the old folder', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const chat = await store.createConversation({});
+  const other = await store.createConversation({});
+  const oldCwd = '/old/worktree';
+  const first = await store.enqueueTurn({
+    ...base, conversationId: chat.id, prompt: 'satu', cwd: oldCwd, files: ['/tmp/a.png'],
+  });
+  const second = await store.enqueueTurn({
+    ...base, conversationId: chat.id, prompt: 'dua', cwd: oldCwd, agent: 'codex',
+  });
+  const differentCwd = await store.enqueueTurn({
+    ...base, conversationId: chat.id, prompt: 'beda folder', cwd: '/other/folder',
+  });
+  const otherChat = await store.enqueueTurn({
+    ...base, conversationId: other.id, prompt: 'chat lain', cwd: oldCwd,
+  });
+  const running = await store.enqueueTurn({
+    ...base, conversationId: chat.id, prompt: 'sedang jalan', cwd: oldCwd,
+  });
+  await store.insertTurn({ ...base, conversationId: chat.id, prompt: 'sedang jalan', cwd: oldCwd, queueId: running.item.id });
+  const done = await store.enqueueTurn({ ...base, conversationId: chat.id, prompt: 'selesai', cwd: oldCwd });
+  await store.completeQueued(done.item.id);
+
+  const moved = await store.retargetQueued({ conversationId: chat.id, fromCwd: oldCwd, toCwd: '/project' });
+  expect(moved.map(row => row.id).sort()).toEqual([first.item.id, second.item.id].sort());
+  expect(moved.every(row => row.status === 'queued' && row.cwd === '/project')).toBe(true);
+  const rows = new Map((await store.listQueue({
+    conversationId: chat.id, statuses: ['queued', 'running', 'done'],
+  })).map(row => [row.id, row]));
+  expect(rows.get(first.item.id)).toMatchObject({
+    prompt: 'satu', cwd: '/project', files: ['/tmp/a.png'], agent: 'claude', status: 'queued',
+  });
+  expect(rows.get(second.item.id)).toMatchObject({
+    prompt: 'dua', cwd: '/project', agent: 'codex', status: 'queued',
+  });
+  expect(rows.get(differentCwd.item.id).cwd).toBe('/other/folder');
+  expect(rows.get(running.item.id)).toMatchObject({ cwd: oldCwd, status: 'running' });
+  expect(rows.get(done.item.id)).toMatchObject({ cwd: oldCwd, status: 'done' });
+  expect(await store.getQueued(otherChat.item.id)).toMatchObject({ cwd: oldCwd, status: 'queued' });
+
+  const third = await store.enqueueTurn({ ...base, conversationId: chat.id, prompt: 'tiga', cwd: oldCwd });
+  const cancelled = await store.cancelQueuedAt({ conversationId: chat.id, cwd: oldCwd });
+  expect(cancelled.map(row => row.id)).toEqual([third.item.id]);
+  expect(cancelled[0]).toMatchObject({ conversationId: chat.id, status: 'cancelled' });
+  expect((await store.getQueued(third.item.id)).status).toBe('cancelled');
+  expect((await store.getQueued(differentCwd.item.id)).status).toBe('queued');
+  expect((await store.getQueued(otherChat.item.id)).status).toBe('queued');
+  expect(await store.getQueued(first.item.id)).toMatchObject({ status: 'queued', cwd: '/project' });
+}));
+
 test('answering a question queues one follow-up ahead of ordinary messages', () => withStoreDir(async dir => {
   const store = await openStore(platform, { dir });
   const chat = await store.createConversation({});

@@ -295,6 +295,31 @@ for (const keepAlive of [false, true]) {
   });
 }
 
+test('Claude delivers background task interruption when its CLI process exits', async () => {
+  const fake = createFakePlatform({ delay: 0 });
+  const late = [];
+  const io = scriptedClaude(fake, {
+    onWrite(io, line) {
+      if (io.written.length !== 1) return;
+      io.emit({ type: 'system', subtype: 'init', session_id: 'exit-session' });
+      io.emit(replay(line.message.content));
+      io.emit({ type: 'assistant', message: { content: [
+        { type: 'tool_use', id: 'exit-task', name: 'Bash', input: { command: 'sleep 1', run_in_background: true } },
+      ] } });
+      io.emit({ type: 'result', subtype: 'success', result: 'Mulai' });
+    },
+  });
+  const first = await collect(claude.run(fake, {
+    cwd: '/test', prompt: 'Mulai', onBackgroundStep: event => late.push(event),
+  }));
+  expect(first).toContainEqual(expect.objectContaining({ key: 'exit-task', state: 'running', background: true }));
+  expect(late).toEqual([]);
+  io.exit.forEach(fn => fn(1, null));
+  expect(late).toEqual([expect.objectContaining({
+    key: 'exit-task', state: 'error', background: true, backgroundInterrupted: true,
+  })]);
+});
+
 test('Claude reads a message added during tool calls in the same turn and closes stdin after the result', async () => {
   const fake = createFakePlatform({ delay: 0 });
   let send = null;
