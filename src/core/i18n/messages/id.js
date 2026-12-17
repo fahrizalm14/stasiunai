@@ -13,6 +13,8 @@ export const messages = {
   'sidebar.new_project': 'Proyek baru',
   'sidebar.pinned': 'Disematkan',
   'sidebar.conversations': 'Percakapan',
+  'sidebar.see_all': 'Lihat semua ({count})',
+  'sidebar.show_less': 'Tampilkan lebih sedikit',
   'sidebar.settings': 'Pengaturan',
   'sidebar.quota': 'Kuota',
 };

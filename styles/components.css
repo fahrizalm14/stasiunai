@@ -284,6 +284,29 @@
   color: var(--text-muted);
 }
 
+/* "Lihat semua" toggle under the unassigned conversation list. */
+.sidebar-more-btn {
+  align-self: flex-start;
+  margin-left: 6px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.sidebar-more-btn:hover,
+.sidebar-more-btn:focus-visible {
+  color: var(--text-primary);
+  background: var(--surface-hover);
+}
+
+.sidebar-more-btn[hidden] {
+  display: none;
+}
+
 .conv-item {
   flex: 1;
   min-width: 0;

@@ -142,7 +142,14 @@ export function createSidebar(container, handlers) {
   recentListEl.className = 'conv-list';
   recentListEl.setAttribute('role', 'list');
 
-  recentSection.append(recentLabel, recentListEl);
+  // Shown only when the list is longer than its visible limit (see sidebar-lists.js).
+  const recentMoreBtn = document.createElement('button');
+  recentMoreBtn.type = 'button';
+  recentMoreBtn.className = 'sidebar-more-btn';
+  recentMoreBtn.hidden = true;
+  recentMoreBtn.setAttribute('aria-expanded', 'false');
+
+  recentSection.append(recentLabel, recentListEl, recentMoreBtn);
 
   scrollBody.append(projectSection, pinnedSection, recentSection);
 
@@ -222,6 +229,7 @@ export function createSidebar(container, handlers) {
     pinnedSection,
     pinnedListEl,
     recentListEl,
+    recentMoreBtn,
     focusFallback: () => newChatBtn.focus(),
   }, handlers);
 
