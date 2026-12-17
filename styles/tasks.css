@@ -498,7 +498,7 @@
 }
 
 .turn-dock-input-wrap:focus-within {
-  border-color: var(--accent);
+  border-color: var(--text-secondary);
   background: var(--bg-surface);
 }
 

@@ -296,8 +296,7 @@ export function createAgentIcon(agentId, size = 16) {
 }
 
 /**
- * Resume icon: a circular arrow with circuit nodes, filled with a cyan-to-violet gradient.
- * The gradient is defined inside each SVG so it renders the same in light and dark themes.
+ * Resume icon: a circular arrow with circuit nodes in the toolbar foreground color.
  * @param {number} [size=14]
  * @returns {SVGSVGElement}
  */
@@ -309,23 +308,7 @@ export function createResumeIcon(size = 14) {
   svg.setAttribute('fill', 'none');
   svg.setAttribute('aria-hidden', 'true');
   svg.setAttribute('class', 'ui-icon resume-icon');
-  const defs = document.createElementNS(SVG_NS, 'defs');
-  const gradient = document.createElementNS(SVG_NS, 'linearGradient');
-  gradient.setAttribute('id', 'stasiun-resume-gradient');
-  gradient.setAttribute('x1', '0');
-  gradient.setAttribute('y1', '0');
-  gradient.setAttribute('x2', '24');
-  gradient.setAttribute('y2', '24');
-  gradient.setAttribute('gradientUnits', 'userSpaceOnUse');
-  for (const [offset, color] of [['0', '#22d3ee'], ['1', '#8b5cf6']]) {
-    const stop = document.createElementNS(SVG_NS, 'stop');
-    stop.setAttribute('offset', offset);
-    stop.setAttribute('stop-color', color);
-    gradient.appendChild(stop);
-  }
-  defs.appendChild(gradient);
-  svg.appendChild(defs);
-  const stroke = 'url(#stasiun-resume-gradient)';
+  const stroke = 'currentColor';
   const shapes = [
     ['path', { d: 'M19.5 12a7.5 7.5 0 1 1-2.2-5.3', stroke, 'stroke-width': '1.8', 'stroke-linecap': 'round' }],
     ['path', { d: 'M19.5 4.5v4h-4', stroke, 'stroke-width': '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }],
