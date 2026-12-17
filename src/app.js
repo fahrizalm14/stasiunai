@@ -30,6 +30,8 @@ import { createComposer } from './ui/composer.js';
 import { describeModelQuota, openQuotaPopover } from './ui/quota-popover.js';
 import { createContextMeter } from './ui/context-meter.js';
 import { createRightPanel } from './ui/right-panel.js';
+import { createSideChats } from './ui/side-chat.js';
+import { createSideChatView } from './ui/side-chat-view.js';
 import { displayPath } from './ui/step-summary.js';
 import { wireNarrowDrawers } from './ui/drawers.js';
 import {
@@ -497,6 +499,18 @@ function mountChatShell() {
     onContinueWith: (agent, messageId) => void turns.continueWith(agent, messageId),
   });
 
+  const sideChats = createSideChats({
+    store, getPlatform: () => (canSend(store.state) ? activePlatform : null),
+    notify: (message, options) => toaster.show(message, options),
+  });
+  const sideView = createSideChatView(composerEl, {
+    onClose: () => sideChats.close(store.getActiveConversation().id),
+  });
+  store.subscribe(() => {
+    const conv = store.getActiveConversation();
+    sideView.render(conv ? sideChats.get(conv.id) : null);
+  });
+
   const composer = createComposer(composerEl, {
     popover: popoverMenu,
     onRequestModels: ensureModelsLoaded,
@@ -505,6 +519,7 @@ function mountChatShell() {
     onSendError: message => toaster.show(message, { tone: 'error' }),
     onSend(text, attachments) {
       const conv = store.getActiveConversation();
+      if (sideChats.handles(text)) return sideChats.ask(conv, text, Boolean(attachments?.length));
       return (async () => {
         if (!attachments?.length) return tasks.submit(conv, { prompt: text });
         const isDemoOrFake = store.state.platformMode === 'demo' || store.state.platformMode === 'fake';
