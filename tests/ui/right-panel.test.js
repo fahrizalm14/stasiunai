@@ -3,6 +3,7 @@ import { waitFor, withDOM } from './dom-fixture.js';
 import { createRightPanel, isInModalDialog } from '../../src/ui/right-panel.js';
 import { renderDiffLines } from '../../src/ui/panel-changes.js';
 import { createTerminalTab } from '../../src/ui/panel-terminal.js';
+import { createBackgroundWork } from '../../src/core/background-work.js';
 
 function makeLocalStorage() {
   const data = new Map();
@@ -548,3 +549,30 @@ test('global shortcuts only stand down inside modal dialogs, not the docked arti
   const legacy = { matches() { throw new SyntaxError(':modal'); }, getAttribute: () => null };
   expect(isInModalDialog(inside(legacy))).toBe(true);
 });
+
+test('the tasks tab only shows Berjalan while the live background owner exists', () => withDOM(root => {
+  const work = createBackgroundWork();
+  const shell = document.createElement('div');
+  root.append(shell);
+  const panel = createRightPanel({
+    shell,
+    getPlatform: () => makeFakePanelPlatform(),
+    getBackgroundWork: () => work,
+  });
+  shell.append(panel.el);
+  panel.setOpen(true);
+  panel.setTab('tasks');
+  const pane = panel.el.querySelectorAll('.panel-tab-pane').find(item => item.id === 'workspace-pane-tasks');
+  const task = { id: 'task', key: 'sub-1', title: 'Subagen', state: 'running', background: true };
+  const conv = { id: 'chat-a', cwd: '/work/a', messages: [{ id: 'reply', steps: [task] }] };
+  work.start({
+    owner: 'turn-1', conversationId: 'chat-a', cwd: '/work/a',
+    event: { kind: 'tool', title: 'Subagen', key: 'sub-1', background: true, state: 'running' },
+  });
+  panel.setConversation(conv);
+  expect(pane.querySelector('.panel-launch-row').textContent).toContain('Berjalan');
+
+  work.clearOwner('turn-1');
+  panel.updateTurn({ conversation: conv, stepsChanged: true });
+  expect(pane.querySelector('.panel-launch-row').textContent).toContain('Status tidak tersedia');
+}));

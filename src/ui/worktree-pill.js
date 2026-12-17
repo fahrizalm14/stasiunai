@@ -68,7 +68,7 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
   /** Ongoing chat: confirm, then move it into a new worktree. @param {Conversation} current */
   function confirmMove(current) {
     if (worktrees.busy(current)) {
-      toast('Tunggu tugas chat ini selesai sebelum pindah ke worktree.', { tone: 'error' });
+      toast('Tunggu tugas dan subtugas latar belakang chat ini selesai sebelum pindah ke worktree.', { tone: 'error' });
       return;
     }
     dialog.open({

@@ -64,8 +64,8 @@ export function createDeleteChatDialog(host, { onConfirm, onRetryCleanup }) {
         ctrl.close();
       }
     } catch (failure) {
-      error.textContent = failure?.message === 'Hentikan agen sebelum menghapus percakapan.'
-        ? failure.message : 'Gagal menghapus percakapan. Coba lagi.';
+      const blocking = failure?.code === 'EBUSY' || String(failure?.message || '').startsWith('Hentikan agen');
+      error.textContent = blocking ? failure.message : 'Gagal menghapus percakapan. Coba lagi.';
       error.hidden = false;
     } finally {
       confirmBtn.disabled = false;

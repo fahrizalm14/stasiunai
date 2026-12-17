@@ -75,6 +75,7 @@ export function clampPanelWidth(width, viewportWidth = window.innerWidth || 1280
  *   getPlatform: () => import('../platform/contract.js').Platform | null,
  *   loadXtermImpl?: any,
  *   revealTaskMessage?: (messageId: string) => void,
+ *   getBackgroundWork?: () => ReturnType<typeof import('../core/background-work.js').createBackgroundWork> | null,
  *   createMemoryTab?: (view: HTMLElement, deps: { onCountChange: (count: number) => void }) =>
  *     { setConversation(conv: any): void, onShow(): void, onHide(): void, refresh(): Promise<void> },
  * }} opts
@@ -144,7 +145,9 @@ export function createRightPanel(opts) {
     onCountChange: count => navigation.setCount('changes', count),
   });
   const planTab = createPlanTab(navigation.getView('plan'));
-  const tasksTab = createTasksTab(navigation.getView('tasks'), opts.revealTaskMessage ?? (() => {}));
+  const tasksTab = createTasksTab(
+    navigation.getView('tasks'), opts.revealTaskMessage ?? (() => {}), opts.getBackgroundWork ?? null,
+  );
   const renderTasks = conv => navigation.setCount('tasks', tasksTab.render(conv));
   const terminalTab = createTerminalTab(navigation.getView('terminal'), {
     getPlatform,

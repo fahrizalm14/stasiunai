@@ -465,3 +465,36 @@ test('retry preserves a newly created sessionId and stop acknowledges an accepte
   expect(prompts[1]).not.toContain('Folder keluaran percakapan:');
   expect(acked).toEqual(['created-s1', 'created-s1']);
 });
+
+test('a finished turn keeps background subtask ownership until the late terminal event', async () => {
+  const store = createStore();
+  store.state.platformMode = 'bridge';
+  store.state.modelsByAgent.claude = [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }];
+  let emitBackground = null;
+  const turns = createChatTurns({
+    store,
+    getPlatform: () => ({ kind: 'bridge' }),
+    scheduleFrame: queueMicrotask,
+    startTurn: async function* (_platform, _agent, options) {
+      emitBackground = options.onBackgroundStep;
+      yield { type: 'session', sessionId: 's-1' };
+      yield { type: 'step', kind: 'tool', title: 'Subagen', detail: '', key: 'sub-1', background: true, state: 'running' };
+      yield { type: 'done', status: 'success' };
+    },
+  });
+  const conv = store.getActiveConversation();
+  Object.assign(conv, { activeModel: 'sonnet', cwd: '/work/a' });
+  const idle = () => new Promise(resolve => {
+    if (!conv.running) return resolve();
+    const off = store.subscribe(() => { if (!conv.running) { off(); resolve(); } });
+  });
+
+  expect(turns.send('mulai')).toBe(true);
+  await idle();
+  expect(conv.running).toBe(false);
+  expect(store.hasBackgroundWork()).toBe(true);
+  expect(store.backgroundWork.forFolder('/work/a')).toHaveLength(1);
+
+  emitBackground({ type: 'step', kind: 'tool', title: 'Subagen', detail: 'selesai', key: 'sub-1', background: true, state: 'done' });
+  expect(store.hasBackgroundWork()).toBe(false);
+});

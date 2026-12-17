@@ -132,3 +132,121 @@ test('an ongoing chat moves into a worktree and back, ending only its Claude ses
   expect(ended).toHaveLength(2);
   expect(changes).toHaveLength(2);
 }));
+
+test('background subtasks keep a worktree busy until they settle without blocking unrelated folders', () => inTemp(async rawRoot => {
+  const { createWorktrees } = await import('../../src/ui/worktrees.js');
+  const { createStore, createConversation } = await import('../../src/ui/state.js');
+  const root = await realpath(rawRoot);
+  const base = sandboxPlatform(root);
+  const platform = base;
+  const repo = `${root}/repo`;
+  await platform.fs.mkdirp(repo);
+  await git(platform, repo, 'init', '-q');
+  await writeFile(`${repo}/a.md`, 'a\n');
+  await git(platform, repo, 'add', 'a.md');
+  await git(platform, repo, 'commit', '-q', '-m', 'awal');
+
+  const store = createStore();
+  const worktrees = createWorktrees({
+    store, getPlatform: () => platform,
+    getRepo: () => ({ updateConversation: async () => {}, endAgentSessions: async () => {}, countUncopiedArtifacts: async () => 0 }),
+    getChats: () => ({}),
+  });
+  const chatIn = async id => {
+    const conv = createConversation({ id, persisted: true, cwd: repo, activeModel: 'sonnet' });
+    conv.messages.push({ id: `m-${id}`, role: 'user', text: 'halo' });
+    store.state.conversations.push(conv);
+    expect((await worktrees.inspect(conv))?.root).toBe(repo);
+    await worktrees.moveToWorktree(conv);
+    return conv;
+  };
+  const a = await chatIn('chat-a');
+  const b = await chatIn('chat-b');
+  const start = (owner, conv, cwd, key = 'task-1') => store.backgroundWork.start({
+    owner, conversationId: conv.id, cwd, event: { kind: 'tool', title: 'Subagen', key, background: true, state: 'running' },
+  });
+  const settle = (owner, key = 'task-1') => store.backgroundWork.settle(owner, {
+    kind: 'tool', title: 'Subagen', key, background: true, state: 'done',
+  });
+
+  start('turn-a', a, a.worktree.path);
+  expect(worktrees.busy(a)).toBe(true);
+  expect(await worktrees.blocks(a)).toContain('Masih ada tugas yang memakai worktree ini.');
+  expect(await worktrees.remove(a)).toEqual(['Masih ada tugas yang memakai worktree ini.']);
+  expect(await worktreeExists(platform, a.worktree)).toBe(true);
+  // A subtask in chat A's worktree does not block chat B's separate worktree.
+  expect(await worktrees.remove(b)).toEqual([]);
+
+  // A stale callback from an older owner cannot clear the new owner's claim.
+  store.backgroundWork.clearOwner('turn-a');
+  start('turn-a2', a, a.worktree.path);
+  settle('turn-a');
+  expect(store.backgroundWork.usesFolder(a.worktree.path)).toBe(true);
+  expect(await worktrees.remove(a)).toEqual(['Masih ada tugas yang memakai worktree ini.']);
+  settle('turn-a2');
+  expect(await worktrees.remove(a)).toEqual([]);
+
+  // Moving an ongoing chat waits for its background subtask too.
+  const c = createConversation({ id: 'chat-c', persisted: true, cwd: repo, activeModel: 'sonnet' });
+  c.messages.push({ id: 'm-c', role: 'user', text: 'halo' });
+  store.state.conversations.push(c);
+  expect((await worktrees.inspect(c))?.root).toBe(repo);
+  start('turn-c', c, repo);
+  await expect(worktrees.moveToWorktree(c)).rejects.toThrow('Tunggu');
+  settle('turn-c');
+  await worktrees.moveToWorktree(c);
+  expect(c.cwd).toBe(c.worktree.path);
+}));
+
+test('a background subtask starting during removal re-checks ownership before git removes the folder', () => inTemp(async rawRoot => {
+  const { createWorktrees } = await import('../../src/ui/worktrees.js');
+  const { createStore, createConversation } = await import('../../src/ui/state.js');
+  const root = await realpath(rawRoot);
+  const base = sandboxPlatform(root);
+  const repo = `${root}/repo`;
+  await base.fs.mkdirp(repo);
+  await git(base, repo, 'init', '-q');
+  await writeFile(`${repo}/a.md`, 'a\n');
+  await git(base, repo, 'add', 'a.md');
+  await git(base, repo, 'commit', '-q', '-m', 'awal');
+
+  const store = createStore();
+  const chat = createConversation({ id: 'chat-race', persisted: true, cwd: repo, activeModel: 'sonnet' });
+  chat.messages.push({ id: 'm-1', role: 'user', text: 'halo' });
+  store.state.conversations.push(chat);
+  let armed = false;
+  let homeCalls = 0;
+  const platform = {
+    ...base,
+    fs: {
+      ...base.fs,
+      async home() {
+        homeCalls += 1;
+        if (armed && homeCalls === 1) {
+          store.backgroundWork.start({
+            owner: 'late', conversationId: chat.id, cwd: chat.worktree.path,
+            event: { kind: 'tool', title: 'Subagen', key: 'late-task', background: true, state: 'running' },
+          });
+        }
+        return root;
+      },
+    },
+  };
+  const worktrees = createWorktrees({
+    store, getPlatform: () => platform,
+    getRepo: () => ({ updateConversation: async () => {}, endAgentSessions: async () => {}, countUncopiedArtifacts: async () => 0 }),
+    getChats: () => ({}),
+  });
+  expect((await worktrees.inspect(chat))?.root).toBe(repo);
+  await worktrees.moveToWorktree(chat);
+
+  armed = true;
+  homeCalls = 0;
+  expect(await worktrees.remove(chat)).toEqual(['Masih ada tugas yang memakai worktree ini.']);
+  expect(chat.worktree).not.toBeNull();
+  expect(await worktreeExists(base, chat.worktree)).toBe(true);
+
+  store.backgroundWork.settle('late', { kind: 'tool', title: 'Subagen', key: 'late-task', background: true, state: 'done' });
+  expect(await worktrees.remove(chat)).toEqual([]);
+  expect(chat.worktree).toBeNull();
+}));

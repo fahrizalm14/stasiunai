@@ -105,18 +105,23 @@ export async function removalBlocks(platform, worktree, { running = false, uncop
 
 /**
  * Remove a worktree that passed removalBlocks. git refuses dirty trees because --force is never used.
+ * An optional final guard runs immediately before Git mutates anything and returns a blocking reason.
  * @param {Platform} platform @param {Worktree} worktree
+ * @param {{beforeRemove?: () => string | null | Promise<string | null>}} [options]
  */
-export async function removeWorktree(platform, worktree) {
+export async function removeWorktree(platform, worktree, options = {}) {
   const home = await platform.fs.home();
   if (!isInsidePath(`${home}/${WORKTREE_DIR}`, worktree.path) || worktree.path === `${home}/${WORKTREE_DIR}`) {
     throw new Error('Hanya worktree StasiunAI yang dapat dihapus dari aplikasi.');
   }
-  if (await worktreeExists(platform, worktree)) {
+  const exists = await worktreeExists(platform, worktree);
+  if (options.beforeRemove && await options.beforeRemove()) return false;
+  if (exists) {
     const result = await runGit(platform, worktree.repo, ['worktree', 'remove', '--', worktree.path]);
     if (result.code !== 0) throw gitError(result, 'worktree remove');
   }
   await runGit(platform, worktree.repo, ['worktree', 'prune']);
+  return true;
 }
 
 /**

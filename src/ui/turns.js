@@ -1,4 +1,5 @@
 import { finalizeAgentSteps, recordAgentStep } from '../core/agent-steps.js';
+import { backgroundWorkFor, normalizeWorkFolder } from '../core/background-work.js';
 import { trackGeneratedImages } from '../core/generated-images.js';
 import { collectReportedArtifacts, safeArtifactName } from '../core/artifacts.js';
 import { normalizePath, snapshotDirectory } from '../core/artifact-paths.js';
@@ -82,17 +83,36 @@ export async function ensureStoredConversation(store, chats, conv) {
   await conv.creating;
 }
 
+/** Resolve the folder used when a turn's process starts, matching the adapter's cwd. */
+function resolveBackgroundFolder(platform, cwd) {
+  const raw = cwd || '~';
+  if (!(raw === '~' || raw.startsWith('~/'))) return raw;
+  const expand = home => normalizeWorkFolder(raw === '~' ? home : `${home}/${raw.slice(2)}`);
+  const getHome = platform?.fs?.home;
+  if (typeof getHome !== 'function') return raw;
+  try {
+    const home = getHome.call(platform.fs);
+    if (typeof home === 'string' && home) return expand(home);
+    if (home && typeof home.then === 'function') {
+      return Promise.resolve(home).then(value => typeof value === 'string' && value ? expand(value) : raw).catch(() => raw);
+    }
+  } catch { /* Fall back to the raw folder. */ }
+  return raw;
+}
+
 export function createChatTurns({
   store, getPlatform, getChats = () => null, onRunningChange = () => {},
   onTurnSettled = () => {}, onLimit = () => {}, prepareContext = null, scheduleFrame = requestAnimationFrame,
   startTurn = startAgentTurn, ensureModelsLoaded = async () => {}, alignModel = () => {},
   getPermissionEnv = () => ({}), onInputRead = () => {}, onBackgroundSettled = () => {},
+  backgroundWork = null,
 }) {
   /** @type {Map<import('./state.js').Conversation, AbortController>} */
   const controllers = new Map();
   /** Running turns that accept added user messages (Claude Code stream-json input). */
   const inputs = new Map();
   const fallbackContexts = new WeakMap();
+  const workTracker = backgroundWork ?? backgroundWorkFor(store);
 
   /**
    * @param {{queueId?: string | null, context?: any}} [queued] A queued turn carries the settings chosen
@@ -142,6 +162,8 @@ export function createChatTurns({
 
   async function run(conv, platform, context, controller, isRetry, titleText, queueId = null) {
     const { agent, prompt, model, effort, files, ...options } = context;
+    const backgroundOwner = nextId('turn');
+    let backgroundFolder = normalizeWorkFolder(options.cwd || '~');
     const fromAgent = conv.lastMessageAgent;
     /** @type {import('./state.js').ChatMessage | null} */
     let divider = null;
@@ -220,6 +242,15 @@ export function createChatTurns({
     let planOffset = 0;
     let nativePlan = false;
     const recordStep = event => {
+      const running = (event?.state || 'done') === 'running';
+      if (event?.background && running) {
+        workTracker.start({
+          owner: backgroundOwner, conversationId: conv.id, cwd: backgroundFolder,
+          requestedCwd: options.cwd || '~', messageId: message.id, event,
+        });
+      } else if (!running && (event?.background || event?.key !== undefined)) {
+        workTracker.settle(backgroundOwner, event);
+      }
       const pending = event.background && event.key && event.state !== 'running'
         && message.steps.some(step => step.key === event.key && step.state === 'running');
       recordAgentStep(message.steps, event, message.text.length, () => nextId('step'));
@@ -338,6 +369,8 @@ export function createChatTurns({
             item.info?.op === 'todo' && item.info.planSessionId === options.sessionId && !item.info.fallback) : null;
         message.activity = 'waiting';
         scheduleNotify();
+        const resolvedFolder = resolveBackgroundFolder(platform, options.cwd);
+        backgroundFolder = typeof resolvedFolder === 'string' ? resolvedFolder : await resolvedFolder;
         const stream = await startTurn(platform, agent, {
           ...options, prompt: agentPrompt, model, effort, signal: controller.signal, planTasks: previousPlan?.info.todos,
           keepAlive: platform.kind !== 'fake' && store.state.platformMode !== 'demo',
@@ -444,6 +477,7 @@ export function createChatTurns({
     } finally {
       inputs.delete(conv);
       if (skipped) {
+        workTracker.clearOwner(backgroundOwner);
         if (controllers.get(conv) === controller) {
           controllers.delete(conv);
           conv.running = false;
@@ -459,6 +493,8 @@ export function createChatTurns({
         if (meta) await persistEvent({ type: 'meta', meta });
         await persistEvent({ type: 'done', status: message.status === 'stopped' ? 'stopped' : 'error' });
       }
+      // Background subtasks may outlive a successful main turn, but a stopped/failed turn means its process is gone.
+      if (message.status !== 'done') workTracker.clearOwner(backgroundOwner);
       if (controllers.get(conv) === controller) {
         controllers.delete(conv);
         conv.running = false;
