@@ -80,7 +80,7 @@ async function createEnv(dir, { policy = 'auto' } = {}) {
   return { home, platform, repoDir, repo, store, features, agent, toasts, chat };
 }
 
-test('a finished turn removes its clean worktree and keeps a dirty one', () => withStoreDir(async dir => {
+test('a finished turn keeps its clean and dirty worktrees until the chat is archived', () => withStoreDir(async dir => {
   await withDOM(async () => {
     const env = await createEnv(dir);
     const a = env.chat();
@@ -95,10 +95,11 @@ test('a finished turn removes its clean worktree and keeps a dirty one', () => w
     expect(await env.repo.getConversation(b.id)).toMatchObject({ worktreePath });
 
     env.agent.runs[1].release([{ type: 'text', delta: 'selesai' }]);
-    await until(() => !b.running && b.worktree === null, 'automatic cleanup');
-    expect(await env.platform.fs.exists(worktreePath)).toBe(false);
-    expect(b.cwd).toBe(env.repoDir);
-    expect(await env.repo.getConversation(b.id)).toMatchObject({ worktreePath: null });
+    await until(() => !b.running, 'turn settled');
+    await Bun.sleep(30);
+    expect(b.worktree).toMatchObject({ path: worktreePath });
+    expect(await env.platform.fs.exists(worktreePath)).toBe(true);
+    expect(await env.repo.getConversation(b.id)).toMatchObject({ worktreePath });
 
     const c = env.chat();
     await env.features.submit(c, { prompt: 'ubah file' });
