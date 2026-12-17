@@ -124,16 +124,25 @@ test('Codex never starts a process for a side question, and its session stays un
   expect(side.get(conv.id)?.messages ?? []).toHaveLength(0);
 });
 
-test('a side question waits for a running Claude turn and for a first message', () => {
-  const running = makeConv({ running: true });
-  const envRunning = makeEnv(running);
-  expect(envRunning.side.ask(running, '/btw sekarang')).toBe(true);
-  expect(envRunning.notices[0].message).toMatch(/Tunggu giliran/);
+test('a side question runs at once even while the chat\'s Claude turn is still running', async () => {
+  const conv = makeConv({ running: true });
+  const { fake, side, notices } = makeEnv(conv);
+  const io = scriptedClaude(fake, (state) => {
+    state.emit({ type: 'result', subtype: 'success', result: 'Saat giliran jalan', session_id: 'fork' });
+  });
+  expect(side.ask(conv, '/btw sekarang')).toBe(true);
+  expect(notices).toHaveLength(0);
+  await until(() => side.get(conv.id)?.busy === false && side.get(conv.id).messages.at(-1).state === 'done', 'running-turn answer');
+  expect(io.spawns).toHaveLength(1);
+  expect(side.get(conv.id).messages.at(-1).text).toBe('Saat giliran jalan');
+  expect(conv.sessions.claude).toBe('parent-1');
+});
 
+test('a side question asks for a first message in the chat', () => {
   const fresh = makeConv({ sessions: {} });
-  const envFresh = makeEnv(fresh);
-  expect(envFresh.side.ask(fresh, '/btw belum')).toBe(true);
-  expect(envFresh.notices[0].message).toMatch(/Kirim satu pesan/);
+  const { side, notices } = makeEnv(fresh);
+  expect(side.ask(fresh, '/btw belum')).toBe(true);
+  expect(notices[0].message).toMatch(/Kirim satu pesan/);
 });
 
 test('attachments with /btw are refused so the composer keeps them', () => {

@@ -14,14 +14,14 @@ const SIDE_INSTRUCTION = 'Ini side chat untuk pertanyaan samping. Jawab singkat 
 
 /**
  * Why a side question cannot be asked now, or null when it can.
- * @param {{ agent: string, sessionId?: string | null, busy?: boolean, running?: boolean }} state
+ * A running Claude turn does not block a side question: the fork is verified to run alongside it (live test).
+ * @param {{ agent: string, sessionId?: string | null, busy?: boolean }} state
  * @returns {string | null}
  */
-export function sideChatBlocker({ agent, sessionId, busy = false, running = false }) {
+export function sideChatBlocker({ agent, sessionId, busy = false }) {
   if (agent === 'codex') return 'Side chat belum tersedia untuk Codex. Pindah ke Claude Code untuk memakai /btw.';
   if (agent !== 'claude') return 'Side chat belum tersedia untuk agen ini.';
   if (!sessionId) return 'Kirim satu pesan di chat ini dulu, lalu coba /btw lagi.';
-  if (running) return 'Tunggu giliran chat ini selesai sebelum memakai /btw.';
   if (busy) return 'Side chat masih menjawab. Tunggu jawabannya selesai.';
   return null;
 }
