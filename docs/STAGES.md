@@ -7,11 +7,12 @@ Status ini mengikuti implementasi di repositori. Versi desktop yang terbit dan c
 | 0 · Fondasi | Selesai | Kontrak platform, spesifikasi, dan aturan halaman disepakati. |
 | 1 · Mesin agen | Selesai | Claude Code, Codex, dan Antigravity menjawab, resume, dan bisa dihentikan. Adapter punya fixture JSONL dan tes opt-in untuk CLI asli. |
 | 2 · Chat | Selesai | Chat streaming mendukung ketiga agen. Work Block melipat narasi dan langkah, jawaban akhir tetap terlihat, dan riwayat dapat dirender kembali. Mode bridge dan demo tersedia. |
-| 3 · Penyimpanan | Selesai | Migrasi `001_init` hingga `006_answer_offset` menjaga riwayat lama, FTS5, sesi agen, langkah chat, metadata versi Artefak, dan pembersihan file chat. |
+| 3 · Penyimpanan | Selesai | Migrasi `001_init` hingga `012_project_worktree_setup` menjaga riwayat lama, FTS5, sesi agen, langkah chat, metadata versi Artefak, konteks pemadatan, folder percakapan, pengaturan worktree proyek, dan pembersihan file chat. |
 | 4 · Sidebar dan proyek | Selesai | Chat dapat dicari, disematkan, dipindah, diarsipkan, atau dihapus. Folder dan default model dapat diatur per proyek. |
 | 5 · Instruksi, Memori, dan handoff | Selesai untuk alur saat ini | Instruksi berversi, memori lintas agen, ringkasan pindah agen, pilihan lanjut saat limit, dan mode ekstraksi Mati/Saran/Otomatis tersedia. |
 | 6 · Panel ruang kerja | Selesai untuk alur saat ini | Peluncur dan lima tab berfungsi. Rencana diperbarui saat streaming. Versi teks Artefak dapat dibuka setelah restart. Pratinjau HTML/SVG terisolasi. |
 | 7 · Pengelolaan CLI lanjutan | Belum dimulai | Tentukan dukungan MCP, skill, plugin, dan persetujuan per aksi untuk ketiga CLI. |
+| 8 · Worktree per percakapan | Selesai untuk alur saat ini | Pemicu antrean folder sibuk, kebijakan proyek `ask`/`auto`, `.worktreeinclude`, bawa perubahan lokal, perintah setup, catatan konteks untuk sesi baru, panel mengikuti folder worktree setelah restart, serta aksi Handoff/Branch/Commit/PR dengan deteksi konflik tersedia. Pembersihan otomatis worktree bersih, snapshot sebelum penghapusan, batas 15 worktree, dan pemulihan lewat `restoreWorktree` tersedia (terverifikasi lewat tes fixture). |
 
 ## Verifikasi
 

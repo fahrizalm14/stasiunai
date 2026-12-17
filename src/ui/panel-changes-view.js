@@ -151,7 +151,11 @@ export function buildChangesView(container) {
   diffWrap.append(diffHeader, diffContent);
   body.append(fileList, diffWrap);
 
-  // Local commit footer
+  // Worktree actions (hidden outside worktree chats)
+  const worktreeActionsEl = document.createElement('div');
+  worktreeActionsEl.className = 'panel-worktree-actions-host';
+
+  // Commit footer
   const commitForm = document.createElement('form');
   commitForm.className = 'panel-commit-form';
   commitForm.hidden = true;
@@ -162,26 +166,26 @@ export function buildChangesView(container) {
   const commitInput = document.createElement('input');
   commitInput.type = 'text';
   commitInput.className = 'panel-input panel-commit-input';
-  commitInput.placeholder = 'Pesan commit lokal…';
-  commitInput.setAttribute('aria-label', 'Pesan commit lokal');
+  commitInput.placeholder = 'Pesan commit…';
+  commitInput.setAttribute('aria-label', 'Pesan commit');
 
   const commitBtn = document.createElement('button');
   commitBtn.type = 'submit';
   commitBtn.className = 'panel-btn-primary panel-commit-btn';
-  commitBtn.textContent = 'Commit lokal';
+  commitBtn.textContent = 'Commit';
   commitBtn.disabled = true;
 
   commitRow.append(commitInput, commitBtn);
 
   const commitNote = document.createElement('div');
   commitNote.className = 'panel-commit-note';
-  commitNote.textContent = 'Tidak pernah push';
+  commitNote.textContent = 'Commit hanya lokal; push dilakukan lewat Buat PR.';
 
   commitForm.append(commitRow, commitNote);
 
-  container.replaceChildren(toolbar, statusEl, emptyEl, body, commitForm);
+  container.replaceChildren(toolbar, statusEl, emptyEl, body, worktreeActionsEl, commitForm);
   return { summaryEl, discardAllBtn, refreshBtn, statusEl, emptyEl, fileList,
-    diffWrap, diffTitle, diffBadge, diffContent, commitForm, commitInput, commitBtn };
+    diffWrap, diffTitle, diffBadge, diffContent, worktreeActionsEl, commitForm, commitInput, commitBtn };
 }
 
 export function createDiscardDialog(host) {

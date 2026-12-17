@@ -11,7 +11,7 @@ import { createQuotaSnapshotStore } from './quota-snapshots.js';
 
 /** @typedef {import('../../platform/contract.js').Platform} Platform */
 /** @typedef {import('./sqlite.js').SqlParameters} SqlParameters */
-/** @typedef {{name: string, path: string, remote?: boolean, archived?: boolean, defaultAgent?: string | null, defaultModel?: string | null, defaultEffort?: string | null, permission?: string | null}} ProjectFields */
+/** @typedef {{name: string, path: string, remote?: boolean, archived?: boolean, defaultAgent?: string | null, defaultModel?: string | null, defaultEffort?: string | null, permission?: string | null, worktreePolicy?: 'ask'|'auto', worktreeCarryChanges?: boolean, setupCommand?: string | null}} ProjectFields */
 /** @typedef {{projectId?: string | null, title?: string, pinned?: boolean, archived?: boolean,
  *   worktreePath?: string | null, worktreeBase?: string | null, worktreeRepo?: string | null}} ConversationFields */
 /** @typedef {import('./search.js').ConversationFilter} ConversationFilter */
@@ -20,7 +20,8 @@ import { createQuotaSnapshotStore } from './quota-snapshots.js';
 
 const projectColumns = `id, name, path, remote, archived, default_agent AS defaultAgent,
   default_model AS defaultModel, default_effort AS defaultEffort, permission,
-  created_at AS createdAt, updated_at AS updatedAt`;
+  worktree_policy AS worktreePolicy, worktree_carry AS worktreeCarryChanges,
+  setup_command AS setupCommand, created_at AS createdAt, updated_at AS updatedAt`;
 const conversationColumns = `id, project_id AS projectId, title, pinned, archived,
   created_at AS createdAt, updated_at AS updatedAt, worktree_path AS worktreePath,
   worktree_base AS worktreeBase, worktree_repo AS worktreeRepo, folder_path AS folderPath`;
@@ -33,6 +34,9 @@ const messageColumns = `id, conversation_id AS conversationId, agent_session_id 
 const projectFields = {
   name: 'name', path: 'path', remote: 'remote', archived: 'archived', defaultAgent: 'default_agent',
   defaultModel: 'default_model', defaultEffort: 'default_effort', permission: 'permission',
+  worktreePolicy: 'worktree_policy',
+  worktreeCarryChanges: 'worktree_carry',
+  setupCommand: 'setup_command',
 };
 const conversationFields = {
   projectId: 'project_id', title: 'title', pinned: 'pinned', archived: 'archived',
@@ -63,7 +67,9 @@ function withRemote(row) {
 }
 
 function asProject(row) {
-  return row ? { ...withRemote(row), archived: Boolean(row.archived) } : null;
+  return row ? {
+    ...withRemote(row), archived: Boolean(row.archived), worktreeCarryChanges: Boolean(row.worktreeCarryChanges),
+  } : null;
 }
 
 function asConversation(row) {
@@ -110,16 +116,17 @@ export async function openStore(platform, { dir = '~/.stasiunai', migrations } =
     /** @param {ProjectFields & {id?: string, createdAt?: number, updatedAt?: number}} input */
     async createProject({
       name, path, remote = false, archived = false, defaultAgent = null, defaultModel = null,
-      defaultEffort = null, permission = null, id = crypto.randomUUID(),
-      createdAt = Date.now(), updatedAt = createdAt,
+      defaultEffort = null, permission = null, worktreePolicy = 'ask', worktreeCarryChanges = false,
+      setupCommand = null, id = crypto.randomUUID(), createdAt = Date.now(), updatedAt = createdAt,
     }) {
       const [row] = await db.write(`
         INSERT INTO projects (id, name, path, remote, archived, default_agent, default_model,
-          default_effort, permission, created_at, updated_at)
+          default_effort, permission, worktree_policy, worktree_carry, setup_command, created_at, updated_at)
         VALUES (:id, :name, :path, :remote, :archived, :defaultAgent, :defaultModel,
-          :defaultEffort, :permission, :createdAt, :updatedAt)
+          :defaultEffort, :permission, :worktreePolicy, :worktreeCarryChanges, :setupCommand, :createdAt, :updatedAt)
         RETURNING ${projectColumns};`,
-      { id, name, path, remote, archived, defaultAgent, defaultModel, defaultEffort, permission, createdAt, updatedAt });
+      { id, name, path, remote, archived, defaultAgent, defaultModel, defaultEffort, permission,
+        worktreePolicy, worktreeCarryChanges, setupCommand, createdAt, updatedAt });
       return asProject(row);
     },
 

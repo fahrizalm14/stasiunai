@@ -119,11 +119,52 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     if (conv) getTurns().stop(conv);
   }
 
+  /** Worktree offer dismissed per chat for the current queued head, so "Tunggu" stays until a new message. */
+  const waitWorktree = new Map();
+  /** @param {Conversation} conv @param {string | undefined} cwd */
+  function queuedHeadKey(conv, cwd) {
+    const head = queue.queued(conv.id)[0];
+    return head && head.kind === 'message' && (head.context.cwd || '~') === (cwd || '~') ? `${head.id}:${cwd}` : '';
+  }
+  /** @param {Conversation} conv */
+  function shouldOfferWorktree(conv) {
+    if (conv.worktree || conv.messages.length || queue.holdReason(conv) !== 'folder') return false;
+    const cwd = conv.cwd || '~';
+    const key = queuedHeadKey(conv, cwd);
+    if (!key || waitWorktree.get(conv.id) === key) return false;
+    return worktrees.canStartInWorktree(conv);
+  }
+  /** @param {{ path: string, dirty: boolean, carried?: boolean }} result @param {string} message */
+  function announceWorktree(result, message) {
+    const note = result.dirty && !result.carried ? ' Perubahan yang belum di-commit tetap di folder asal.'
+      : result.carried ? ' Perubahan lokal yang belum di-commit ikut dibawa ke worktree.' : '';
+    toast(`${message}${note}`, { tone: 'success' });
+  }
+  /** @param {string} id */
+  async function startWorktreeFromQueue(id) {
+    const conv = store.state.conversations.find(item => item.id === id);
+    if (!conv) return;
+    try {
+      const result = await worktrees.startInNewWorktree(conv);
+      announceWorktree(result, 'Chat sekarang bekerja di worktree baru.');
+    } catch (error) {
+      toast(`Gagal membuat worktree. ${error?.message ?? ''}`.trim(), { tone: 'error' });
+    }
+  }
+
   const queueStrip = createQueueStrip({
     onCancel: id => void queue.cancel(id),
     onSendNow: id => void queue.sendNow(id).catch(() => toast('Gagal mengirim pesan sekarang.', { tone: 'error' })),
     onResume: id => queue.resume(id),
     onRetryQuota: id => queue.retryQuota(id),
+    shouldOfferWorktree,
+    onWorktree: id => void startWorktreeFromQueue(id),
+    onWait: id => {
+      const conv = store.state.conversations.find(item => item.id === id);
+      const key = conv ? queuedHeadKey(conv, conv.cwd || '~') : '';
+      if (key) waitWorktree.set(id, key);
+      store.notify();
+    },
   });
   /** @type {ReturnType<typeof createWorktreePill> | null} */
   let worktreePill = null;
@@ -139,11 +180,25 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
 
   /**
    * Composer send: create the chosen worktree first, then queue the message for this chat.
+   * A project with "auto" policy starts a draft chat in a new worktree when its folder is busy.
    * @param {Conversation} conv @param {{prompt: string, titleText?: string, files?: string[]}} input
    */
   async function submit(conv, input) {
-    await worktrees.prepare(conv);
+    const prepared = await worktrees.prepare(conv);
+    if (prepared) announceWorktree(prepared, 'Chat sekarang bekerja di worktree baru.');
     await worktrees.check(conv);
+    const policy = store.state.projects.find(project => project.id === conv.projectId)?.worktreePolicy ?? 'ask';
+    if (policy === 'auto' && !conv.worktree && !conv.messages.length && queue.folderConflict(conv)) {
+      const base = conv.gitBase ?? await worktrees.inspect(conv).catch(() => null);
+      if (base) {
+        try {
+          const result = await worktrees.startInNewWorktree(conv);
+          announceWorktree(result, 'Chat berjalan di worktree baru karena folder sedang dipakai chat lain.');
+        } catch (error) {
+          toast(`Worktree otomatis gagal dibuat. ${error?.message ?? ''}`.trim(), { tone: 'error' });
+        }
+      }
+    }
     return queue.submit(conv, input);
   }
 
@@ -215,13 +270,24 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     },
   };
 
+  /**
+   * Settle the finished turn, pump the queue, and clean up its worktree when it is safe.
+   * @param {Conversation} conv @param {any} message @param {any} info
+   */
+  function onTurnSettled(conv, message, info) {
+    queue.onSettled(conv, message, info);
+    void worktrees.cleanupAfterTurn(conv);
+  }
+
   return {
-    queue, worktrees, queueStrip, messageHandlers, submit, stopConversation,
+    queue, worktrees, queueStrip, messageHandlers, submit, stopConversation, onTurnSettled,
     /** @param {Conversation} conv @param {{ title: string, state: string, backgroundInterrupted?: boolean }} step */
     notifyBackgroundSettled(conv, step) {
       if (conv.deleting) return;
       const status = step.backgroundInterrupted ? 'tidak dapat dipantau lagi' : step.state === 'done' ? 'selesai' : 'gagal';
       notify(`Subtask ${status}: ${step.title} · ${conv.title}`);
+      // A background subtask may have kept the worktree busy when the turn settled or the chat was archived.
+      void worktrees.cleanupAfterTurn(conv);
     },
     /**
      * Put the worktree pill next to the composer's folder pill.

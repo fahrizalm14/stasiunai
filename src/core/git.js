@@ -151,8 +151,12 @@ export function parseDiffLines(diffText) {
   return out;
 }
 
-export function runGit(platform, cwd, args) {
-  return platform.proc.run(GIT_BIN, [...GIT_OPTIONS, ...args], { cwd });
+export function runGit(platform, cwd, args, input, timeout) {
+  /** @type {{cwd: string, input?: string, timeout?: number}} */
+  const opts = { cwd };
+  if (input !== undefined) opts.input = input;
+  if (timeout) opts.timeout = timeout;
+  return platform.proc.run(GIT_BIN, [...GIT_OPTIONS, ...args], opts);
 }
 
 export function gitError(result, command) {

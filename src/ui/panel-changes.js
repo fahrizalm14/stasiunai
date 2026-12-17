@@ -3,6 +3,7 @@
 import * as git from '../core/git.js';
 import { createSpinner, setButtonBusy } from './spinner.js';
 import { buildChangesView, createDiscardDialog, fillChangeButton, renderDiffLines } from './panel-changes-view.js';
+import { createWorktreeActions } from './panel-worktree-actions.js';
 
 export { renderDiffLines } from './panel-changes-view.js';
 
@@ -17,7 +18,7 @@ export { renderDiffLines } from './panel-changes-view.js';
  */
 export function createChangesTab(container, opts) {
   const { summaryEl, discardAllBtn, refreshBtn, statusEl, emptyEl, fileList,
-    diffWrap, diffTitle, diffBadge, diffContent, commitForm, commitInput, commitBtn } = buildChangesView(container);
+    diffWrap, diffTitle, diffBadge, diffContent, worktreeActionsEl, commitForm, commitInput, commitBtn } = buildChangesView(container);
 
   const { dlgCtrl, dlgDesc, dlgError, dlgCancel, dlgConfirm } = createDiscardDialog(opts.dialogHost || container);
 
@@ -39,6 +40,12 @@ export function createChangesTab(container, opts) {
     statusEl.className = isError ? 'panel-status-msg is-error' : 'panel-status-msg';
     statusEl.hidden = !message;
   }
+
+  const worktreeActions = createWorktreeActions(worktreeActionsEl, {
+    dialogHost: opts.dialogHost || container,
+    getPlatform: opts.getPlatform,
+    setStatus,
+  });
 
   function updateCommitButton() {
     commitBtn.disabled = busy || !isRepo || files.length === 0 || !commitInput.value.trim();
@@ -274,6 +281,9 @@ export function createChangesTab(container, opts) {
   });
 
   return {
+    setWorktree(worktree, title = '') {
+      worktreeActions.setWorktree(worktree, title);
+    },
     setCwd(cwd) {
       const next = cwd || '~';
       if (next !== currentCwd) {
@@ -285,6 +295,7 @@ export function createChangesTab(container, opts) {
         opts.onCountChange?.(0);
         hasHead = false;
         dlgCtrl.close();
+        worktreeActions.closeDialog();
         renderFileList();
       }
     },

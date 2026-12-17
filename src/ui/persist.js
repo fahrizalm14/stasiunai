@@ -65,6 +65,7 @@ function conversationDefaults(defaults = {}) {
  *   ensureModelsLoaded?: (agent: AgentId) => Promise<void>,
  *   onConversationLoaded?: (conv: Conversation) => Promise<void> | void,
  *   onStorageReady?: (repo: any) => Promise<void> | void,
+ *   onArchiveConversation?: (conv: Conversation) => Promise<void> | void,
  * }} deps
  */
 export function createPersistence({
@@ -76,6 +77,7 @@ export function createPersistence({
   ensureModelsLoaded = async () => {},
   onConversationLoaded = async () => {},
   onStorageReady = async () => {},
+  onArchiveConversation = async () => {},
 }) {
   const { state } = store;
   let repo = null;
@@ -368,7 +370,11 @@ export function createPersistence({
   }
 
   function archiveConversation(id) {
-    return mutateConversation(id, conv => conv.persisted && chats.archive(conv.id, true), conv => {
+    return mutateConversation(id, async conv => {
+      const saved = conv.persisted && await chats.archive(conv.id, true);
+      try { await onArchiveConversation(conv); } catch { /* Worktree cleanup is best effort. */ }
+      return saved;
+    }, conv => {
       conv.archived = true;
       if (!conv.running && state.activeConversationId !== conv.id) {
         state.conversations = state.conversations.filter(item => item !== conv);

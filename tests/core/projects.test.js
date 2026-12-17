@@ -20,12 +20,25 @@ test('validates project folders, layers defaults, and archives projects with the
   await expect(projects.create({ name: 'Berkas', path: `${dir}/stasiunai.db` })).rejects.toThrow('Folder proyek');
 
   const project = await projects.create({ name: 'Tim', path: dir, defaultEffort: 'low', permission: 'read-only' });
+  expect(project.worktreePolicy).toBe('ask');
+  expect(project.worktreeCarryChanges).toBe(false);
+  expect(project.setupCommand).toBeNull();
+  await expect(projects.update(project.id, { worktreePolicy: 'always' })).rejects.toThrow('Kebijakan worktree');
+  await expect(projects.update(project.id, { worktreeCarryChanges: 'ya' })).rejects.toThrow('Opsi membawa');
+  await expect(projects.update(project.id, { setupCommand: 'bun "install' })).rejects.toThrow('Perintah setup');
+  await expect(projects.update(project.id, { setupCommand: 'echo a\nb' })).rejects.toThrow('Perintah setup');
+  await projects.update(project.id, {
+    worktreePolicy: 'auto', worktreeCarryChanges: true, setupCommand: null,
+  });
+  expect((await projects.update(project.id, { setupCommand: 'bun install' })).setupCommand).toBe('bun install');
+  const auto = await projects.update(project.id, { setupCommand: 'bun install' });
+  expect(auto).toMatchObject({ worktreePolicy: 'auto', worktreeCarryChanges: true, setupCommand: 'bun install' });
   const chat = await store.createConversation({ projectId: project.id });
   expect(await projects.resolveDefaults(project.id)).toEqual({
     ...global, effort: 'low', permission: 'read-only', cwd: dir, remote: false,
   });
   await expect(projects.update(project.id, { path: `${dir}/missing`, name: 'Ganti' })).rejects.toThrow('Folder proyek');
-  expect(await projects.list()).toEqual([project]);
+  expect(await projects.list()).toEqual([auto]);
   await projects.update(project.id, {
     defaultAgent: 'agy', defaultModel: 'neon', defaultEffort: null, remote: true,
   });
