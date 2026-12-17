@@ -121,25 +121,13 @@ button, input, select, textarea {
   right: -4px;
 }
 
-.sidebar-resizer::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: -1px;
-  width: 3px;
-  background: transparent;
-  transition: background var(--dur-fast) ease;
-}
-
-.sidebar-resizer:hover::after,
-.sidebar-resizer:focus-visible::after,
-.sidebar-resizer.is-dragging::after {
-  background: var(--accent);
+.sidebar-resizer:hover,
+.sidebar-resizer.is-dragging {
+  background: var(--border-strong);
 }
 
 .sidebar-resizer:focus-visible {
-  outline: none;
+  outline: 1px solid var(--focus-ring-color);
 }
 
 /* Brand row = window drag strip, same height as the chat topbar so both align. */
@@ -479,25 +467,6 @@ html[data-platform="desktop"] .app-shell.is-sidebar-collapsed .chat-topbar {
   padding: 6px 24px 14px;
 }
 
-.messages-pane:has(+ .composer-shell.is-chat-start) {
-  display: none;
-}
-
-.chat-main:has(> .composer-shell.is-chat-start) {
-  background-image: radial-gradient(ellipse at 50% 42%, var(--brand-soft), transparent 68%);
-  background-repeat: no-repeat;
-  background-position: center;
-  background-size: min(840px, 100%) min(560px, 100%);
-}
-
-.composer-shell.is-chat-start {
-  flex-shrink: 1;
-  min-height: 0;
-  margin-block: auto;
-  overflow-y: auto;
-  padding-block: 16px;
-}
-
 .composer-inner {
   max-width: 720px;
   margin: 0 auto;
@@ -508,14 +477,9 @@ html[data-platform="desktop"] .app-shell.is-sidebar-collapsed .chat-topbar {
 
 .composer-frame {
   width: 100%;
-  border-radius: 26px;
-  padding: 4px;
-  background: var(--composer-frame-bg);
-  border: 1px solid var(--composer-frame-border);
-  transition: border-color var(--dur-base) ease, background var(--dur-base) ease;
 }
 
-.composer-frame.is-drag-over {
+.composer-frame.is-drag-over .composer-card {
   border-color: var(--accent);
   background: var(--accent-soft);
 }
@@ -524,13 +488,12 @@ html[data-platform="desktop"] .app-shell.is-sidebar-collapsed .chat-topbar {
   width: 100%;
   background: var(--composer-card-bg);
   border: 1px solid var(--composer-card-border);
-  border-radius: 22px;
-  box-shadow: var(--composer-card-shadow);
+  border-radius: var(--radius-md);
   padding: 10px 12px 6px 16px;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  transition: border-color var(--dur-base) ease, box-shadow var(--dur-base) ease;
+  transition: border-color var(--dur-base) ease;
 }
 
 .composer-card:focus-within {

@@ -147,7 +147,7 @@ test('worktree pill switches new and ongoing chats, and offers recovery for a mi
   expect(calls).toEqual(['worktree', 'move', 'recreate']);
 }));
 
-test('above-composer turn dock renders numbered options, submits custom answer on Enter, and recovers blocked permissions', () => withDOM(async () => {
+test('inline turn dock renders single-choice options, submits custom answer on Enter, and recovers blocked permissions', () => withDOM(async () => {
   const answers = [];
   const recovered = [];
   const dock = createTurnDock({
@@ -164,7 +164,7 @@ test('above-composer turn dock renders numbered options, submits custom answer o
   dock.render(conv);
   expect(dock.el.hidden).toBe(false);
   expect(dock.el.querySelectorAll('.turn-dock-option')).toHaveLength(2);
-  expect(dock.el.querySelector('.turn-dock-option-num').textContent).toBe('1');
+  expect(dock.el.querySelector('.turn-dock-options').dataset.selection).toBe('single');
   const submitBtn = dock.el.querySelector('.turn-dock-submit');
   expect(submitBtn.disabled).toBe(true);
   click(dock.el.querySelectorAll('.turn-dock-option')[1]);
