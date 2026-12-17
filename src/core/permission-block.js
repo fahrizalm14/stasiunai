@@ -9,7 +9,7 @@ import { permissionPreset } from './agents/common.js';
  * @typedef {{
  *   state: 'blocked'|'noted', source: BlockSource, agent: string, permission: string,
  *   tool: string, path: string | null, write: boolean, message: string,
- *   actions: RecoveryAction[], suggestedPermission?: 'edit'|'full', folder?: string,
+ *   actions: RecoveryAction[], suggestedPermission?: 'edit', folder?: string,
  * }} PermissionBlock
  */
 
@@ -62,17 +62,17 @@ export function classifyPermissionBlock({
   const verb = first.write ? 'menyimpan' : 'menjalankan';
   if (source === 'preset') {
     // The app can grant elevated rights itself only when the platform can access the project folder.
+    // Only Plan can be escalated (to Auto); Auto is the highest preset the app offers.
     const canWrite = platformKind === 'bridge' || platformKind === 'node' || platformKind === 'fake'
       || (platformKind === 'desktop' && accessState === 'granted');
-    const suggestedPermission = first.write ? 'edit' : 'full';
-    const currentLabel = preset === 'read' ? 'Hanya baca' : 'Edit di folder';
+    const canEscalate = canWrite && preset === 'read';
     return {
       ...base, state: 'blocked',
-      message: first.write
-        ? `${name} tidak bisa ${verb} ${target} karena folder proyek hanya bisa dibaca dengan izin Hanya baca.`
-        : `${name} tidak bisa ${verb} ${target} dengan izin ${currentLabel}. Ubah ke Akses penuh untuk mengizinkan perintah ini.`,
-      actions: canWrite ? ['change-permission'] : [],
-      ...(canWrite ? { suggestedPermission, folder: cwd } : {}),
+      message: preset === 'read'
+        ? `${name} tidak bisa ${verb} ${target} karena izin Plan hanya membaca. Ubah ke Auto untuk mengizinkannya.`
+        : `${name} tidak bisa ${verb} ${target} dengan izin Auto karena perintah ini tidak termasuk yang diizinkan Auto.`,
+      actions: canEscalate ? ['change-permission'] : [],
+      ...(canEscalate ? { suggestedPermission: 'edit', folder: cwd } : {}),
     };
   }
   if (source === 'desktop') {
@@ -84,8 +84,6 @@ export function classifyPermissionBlock({
   return {
     // Session/host policy is managed outside StasiunAI; the platform contract cannot open its settings.
     ...base, state: 'blocked', actions: [],
-    message: preset === 'full'
-      ? `${name} tidak bisa ${verb} ${target} karena dibatasi kebijakan keamanan CLI (misalnya akses di luar folder proyek).`
-      : `${name} tidak bisa ${verb} ${target} karena kebijakan sesi atau host memblokirnya.`,
+    message: `${name} tidak bisa ${verb} ${target} karena kebijakan sesi atau host memblokirnya.`,
   };
 }

@@ -146,8 +146,9 @@ export function createBlockedCard(handlers, getMessageId) {
     if (blocked.state === 'blocked') {
       const actions = el('div', 'turn-card-actions');
       if (blocked.actions.includes('change-permission')) {
-        const targetPerm = blocked.suggestedPermission === 'full' ? 'full' : 'edit';
-        const permLabel = targetPerm === 'full' ? 'Akses penuh' : 'Edit di folder';
+        // Only Plan can be escalated, and it escalates to Auto.
+        const targetPerm = 'edit';
+        const permLabel = 'Auto';
         if (confirming) {
           children.push(el('p', 'turn-card-text', `Pilih cakupan izin ${permLabel} untuk ${blocked.folder || 'folder kerja chat'}. `
             + 'Prompt dan lampiran yang sama dikirim ulang.'));

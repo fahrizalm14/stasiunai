@@ -5,7 +5,7 @@ import { createBackgroundWork } from '../core/background-work.js';
 /**
  * @typedef {'claude'|'codex'|'agy'} AgentId
  * @typedef {'low'|'medium'|'high'|'max'} EffortLevel
- * @typedef {'read-only'|'edit'|'full'} PermissionPreset
+ * @typedef {'read-only'|'edit'} PermissionPreset
  *
  * @typedef {Object} Project
  * @property {string} id
@@ -136,6 +136,16 @@ function readSavedTheme() {
 }
 
 /**
+ * Only Plan ("read-only") and Auto ("edit") exist. Stored values from the retired "full" preset, and
+ * anything missing or unknown, resolve to Auto so no old setting silently grants full access.
+ * @param {string | null | undefined} value
+ * @returns {PermissionPreset}
+ */
+export function normalizePermission(value) {
+  return value === 'read-only' ? 'read-only' : 'edit';
+}
+
+/**
  * Create a new blank conversation object.
  * @param {Partial<Conversation>} [defaults]
  * @returns {Conversation}
@@ -158,7 +168,7 @@ export function createConversation(defaults = {}) {
     activeModel: defaults.activeModel || '',
     configuredModel: Boolean(defaults.configuredModel),
     activeEffort: defaults.activeEffort || 'medium',
-    activePermission: defaults.activePermission || 'edit',
+    activePermission: normalizePermission(defaults.activePermission),
     permissionOverride: Boolean(defaults.permissionOverride),
     lastMessageAgent: defaults.lastMessageAgent ?? null,
     sessions: defaults.sessions ? { ...defaults.sessions } : {},
@@ -274,7 +284,7 @@ export function createStore() {
       activeModel: defaults.activeModel !== undefined ? defaults.activeModel : (current?.activeModel || ''),
       configuredModel: defaults.configuredModel ?? (defaults.activeModel === undefined && current?.configuredModel),
       activeEffort: defaults.activeEffort ?? current?.activeEffort ?? 'medium',
-      activePermission: defaults.activePermission ?? current?.activePermission ?? 'edit',
+      activePermission: normalizePermission(defaults.activePermission ?? current?.activePermission),
       remote: defaults.remote ?? false,
       persisted: false,
       loaded: true,

@@ -269,7 +269,8 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
      * Compact the active agent session: rolling summary + structured state + last 5 messages,
      * then clear the live sessionId so the next turn starts fresh with the compacted packet.
      */
-    async compactConversation(conversation, { tailCount = COMPACT_TAIL_MESSAGES } = {}) {
+    async compactConversation(conversation, { tailCount = COMPACT_TAIL_MESSAGES, signal, onProgress } = {}) {
+      signal?.throwIfAborted();
       const parts = services();
       // Check before summarizing: a busy or deleted chat must not pay for a summary it cannot keep.
       if (!parts || !conversation?.persisted || conversation.running || conversation.deleting) return null;
@@ -281,8 +282,9 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
         previousSummary: previous?.body ?? '',
         previousUptoId: previous?.uptoMessageId ?? null,
         cwd: conversation.cwd || '',
-        tailCount,
+        tailCount, signal, onProgress,
       });
+      signal?.throwIfAborted();
       if (!result || conversation.running || conversation.deleting) return null;
       const stored = await parts.repo.saveCompaction(conversation.id, agent, {
         summary: result.summary,

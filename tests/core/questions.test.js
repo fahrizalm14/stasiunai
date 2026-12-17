@@ -51,6 +51,11 @@ test('classifies refusals by effective permission instead of log text', () => {
   expect(reachedByOtherStep([{ tool: 'Bash', write: false }], wroteAnyway)).toBe(false);
 
   const bashDenial = [{ tool: 'Bash', write: false }];
-  expect(classifyPermissionBlock({ agent: 'agy', permission: 'edit', denials: bashDenial, status: 'done', cwd: '/p', platformKind: 'bridge' }))
-    .toMatchObject({ state: 'blocked', source: 'preset', actions: ['change-permission'], suggestedPermission: 'full', folder: '/p' });
+  // Auto cannot be escalated further, so a refused command gets no permission button.
+  const autoBlock = classifyPermissionBlock({ agent: 'agy', permission: 'edit', denials: bashDenial, status: 'done', cwd: '/p', platformKind: 'bridge' });
+  expect(autoBlock).toMatchObject({ state: 'blocked', source: 'preset', actions: [] });
+  expect(autoBlock).not.toHaveProperty('suggestedPermission');
+  // Plan escalates to Auto when the app can grant it.
+  const planBlock = classifyPermissionBlock({ agent: 'agy', permission: 'read-only', denials: [{ tool: 'Edit', write: true, path: '/p/a.js' }], status: 'done', cwd: '/p', platformKind: 'bridge' });
+  expect(planBlock).toMatchObject({ state: 'blocked', source: 'preset', actions: ['change-permission'], suggestedPermission: 'edit', folder: '/p' });
 });

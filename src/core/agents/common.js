@@ -31,7 +31,7 @@ import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.j
  * @property {string} [model]
  * @property {Partial<Record<'low'|'medium'|'high'|'max', string>>} [modelVariants]
  * @property {'low'|'medium'|'high'|'max'} [effort]
- * @property {'read-only'|'workspace-write'|'full'|'read'|'edit'} [permission]
+ * @property {'read-only'|'workspace-write'|'full'|'read'|'edit'} [permission] "full" is retired and runs as "edit".
  * @property {string} [sessionId]
  * @property {boolean} [minimal] Disable tools and session persistence for lightweight internal tasks.
  * @property {boolean} [keepAlive] Keep stream-json CLI process warm across turns of the same session.
@@ -84,10 +84,15 @@ async function workingDirectory(platform, cwd) {
   return home + '/' + (cwd.startsWith('~/') ? cwd.slice(2) : cwd);
 }
 
+/**
+ * Map a stored permission to an adapter preset. Plan is read-only and Auto edits inside the folder.
+ * The retired "full" preset runs as Auto, so old settings never grant full access.
+ * @param {string} [permission]
+ * @returns {'read' | 'edit'}
+ */
 export function permissionPreset(permission = 'workspace-write') {
   if (permission === 'read-only' || permission === 'read') return 'read';
-  if (permission === 'workspace-write' || permission === 'edit') return 'edit';
-  if (permission === 'full') return 'full';
+  if (permission === 'workspace-write' || permission === 'edit' || permission === 'full') return 'edit';
   throw Object.assign(new Error(`Preset izin tidak dikenal: ${permission}`), { code: 'EINVAL' });
 }
 

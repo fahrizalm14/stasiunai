@@ -211,3 +211,32 @@ test('stage G: a double click on compact runs one compaction, and unknown contex
     expect(compacted).toBe(1);
   });
 });
+
+test('compact reports chunk progress and can be cancelled without leaving the action stuck', async () => {
+  await withDOM(async root => {
+    const host = document.createElement('div');
+    root.append(host);
+    let opened;
+    let signal;
+    const meter = createContextMeter(host, {
+      popover: { openCustom(opts) { opened = opts; return true; }, close() {} },
+      async onCompact(conv, options) {
+        signal = options.signal;
+        options.onProgress({ current: 2, total: 4 });
+        await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+      },
+    });
+    meter.render(conversation('codex', { inputTokens: 500 }));
+    host.querySelector('.context-meter-btn').dispatchEvent(new Event('click'));
+    const panel = opened.content;
+    const action = panel.querySelector('.context-compact-btn');
+    action.dispatchEvent(new Event('click'));
+    expect(panel.querySelector('.context-compact-progress').textContent).toContain('bagian 2 dari 4');
+    const cancel = [...panel.querySelectorAll('button')].find(el => el.textContent === 'Batalkan pemadatan');
+    cancel.dispatchEvent(new Event('click'));
+    expect(signal.aborted).toBe(true);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(action.disabled).toBe(false);
+    expect(cancel.hidden).toBe(true);
+  });
+});

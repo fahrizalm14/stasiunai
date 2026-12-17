@@ -259,13 +259,13 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     async onRecoverPermission(messageId, action, scope = 'turn') {
       const { conv, message } = findMessage(messageId);
       if (!message) return;
-      if (action === 'edit' || action === 'full') {
+      if (action === 'edit') {
         if (message.blocked?.state !== 'blocked') return;
         const previousBlocked = message.blocked;
         const forChat = scope === 'chat';
         message.blocked = { ...previousBlocked, state: 'resolved' };
         store.notify();
-        const label = action === 'full' ? 'Akses penuh' : 'Edit di folder';
+        const label = 'Auto';
         try {
           // The retry carries the permission itself, so the chat's saved permission only changes when accepted.
           const accepted = await queue.retry(conv, message, { permission: action });

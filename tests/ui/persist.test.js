@@ -273,7 +273,8 @@ test('persistence resolves project defaults for new chat and restores sessions o
   expect(projChat.activeAgent).toBe('agy');
   expect(projChat.activeModel).toBe('gemini-4-neon-high');
   expect(projChat.activeEffort).toBe('high');
-  expect(projChat.activePermission).toBe('full');
+  // The project still stores the retired "full" value; the chat resolves it to Auto.
+  expect(projChat.activePermission).toBe('edit');
   expect(projChat.cwd).toBe('/Users/dev/stasiun');
   expect(projChat.remote).toBe(true);
 

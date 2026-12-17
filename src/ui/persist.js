@@ -5,7 +5,7 @@ import { createWorkspaceFiles } from '../core/workspace-files.js';
 import { applyWorktree, getVisibleConversations, mapStoredConversation, mapStoredMessage } from './stored-chat.js';
 import { ensureStoredConversation } from './turns.js';
 import { backgroundWorkFor } from '../core/background-work.js';
-import { isEmptyDraft } from './state.js';
+import { isEmptyDraft, normalizePermission } from './state.js';
 
 /** @typedef {import('./state.js').Conversation} Conversation */
 /** @typedef {import('./state.js').GlobalDefaults} GlobalDefaults */
@@ -50,7 +50,7 @@ function conversationDefaults(defaults = {}) {
     activeModel: defaults.model ?? '',
     configuredModel: Boolean(defaults.model),
     activeEffort: defaults.effort ?? 'medium',
-    activePermission: defaults.permission ?? 'edit',
+    activePermission: normalizePermission(defaults.permission),
     cwd: defaults.cwd ?? '~',
     remote: Boolean(defaults.remote),
   };
@@ -215,7 +215,7 @@ export function createPersistence({
       applyWorktree(conv, opened.conversation);
       // A permission the chat chose outlives the reload; without one, the project or global default applies.
       conv.permissionOverride = Boolean(opened.conversation?.permission);
-      if (conv.permissionOverride) conv.activePermission = opened.conversation.permission;
+      if (conv.permissionOverride) conv.activePermission = normalizePermission(opened.conversation.permission);
       if (last) {
         if (last.agent !== defaults.agent) conv.activeModel = '';
         conv.activeAgent = last.agent;
@@ -338,7 +338,7 @@ export function createPersistence({
       conv.permissionOverride = true;
     } else {
       const defaults = await resolveDefaults(conv.projectId);
-      conv.activePermission = defaults.activePermission ?? 'edit';
+      conv.activePermission = normalizePermission(defaults.activePermission);
       conv.permissionOverride = false;
     }
     store.notify();
@@ -480,7 +480,7 @@ export function createPersistence({
         ...(project.defaultAgent ? { activeAgent: project.defaultAgent } : {}),
         ...(project.defaultModel ? { activeModel: project.defaultModel, configuredModel: true } : {}),
         ...(project.defaultEffort ? { activeEffort: project.defaultEffort } : {}),
-        ...(project.permission ? { activePermission: project.permission } : {}),
+        ...(project.permission ? { activePermission: normalizePermission(project.permission) } : {}),
         remote: Boolean(project.remote),
       };
     }

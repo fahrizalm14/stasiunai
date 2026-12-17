@@ -257,8 +257,9 @@ export function createTurnDock(handlers) {
     const actions = el('div', 'turn-dock-actions');
 
     if (blocked.actions?.includes('change-permission')) {
-      const targetPerm = blocked.suggestedPermission === 'full' ? 'full' : 'edit';
-      const permLabel = targetPerm === 'full' ? 'Akses penuh' : 'Edit di folder';
+      // Only Plan can be escalated, and it escalates to Auto.
+      const targetPerm = 'edit';
+      const permLabel = 'Auto';
       if (confirming) {
         children.push(el('p', 'turn-dock-subtext',
           `Pilih cakupan izin ${permLabel} untuk ${blocked.folder || 'folder kerja chat'}. Percobaan diulang dengan prompt yang sama.`));
