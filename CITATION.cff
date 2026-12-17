@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use StasiunAI in your work, please cite it using the metadata below."
+title: "StasiunAI"
+abstract: "macOS chat app that runs Claude Code, Codex, and Antigravity (agy) CLI agents from one place, with shared memory, resumable sessions, and agent handoff."
+type: software
+version: 0.1.0
+license: MIT
+repository-code: "https://github.com/fahrizalm14/stasiunai"
+url: "https://github.com/fahrizalm14/stasiunai"
+keywords:
+  - claude-code
+  - codex
+  - antigravity
+  - ai-agent
+  - coding-assistant
+  - macos
+  - desktop-app
+authors:
+  - name: "fahrizalm14"

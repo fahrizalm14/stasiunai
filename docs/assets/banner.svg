@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360" role="img" aria-labelledby="title desc">
+  <title id="title">StasiunAI banner</title>
+  <desc id="desc">StasiunAI, one macOS chat for Claude Code, Codex, and Antigravity agents.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f172a"/>
+      <stop offset="1" stop-color="#1e1b4b"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset="1" stop-color="#8b5cf6"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="360" rx="24" fill="url(#bg)"/>
+  <circle cx="1040" cy="120" r="220" fill="#8b5cf6" opacity="0.18"/>
+  <circle cx="160" cy="300" r="180" fill="#22d3ee" opacity="0.14"/>
+  <!-- Station rail: three agent stops joined by one line -->
+  <line x1="640" y1="250" x2="1120" y2="250" stroke="url(#accent)" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="700" cy="250" r="12" fill="#22d3ee"/>
+  <circle cx="880" cy="250" r="12" fill="#a78bfa"/>
+  <circle cx="1060" cy="250" r="12" fill="#8b5cf6"/>
+  <text x="700" y="290" font-family="-apple-system, Inter, Segoe UI, sans-serif" font-size="20" fill="#cbd5e1" text-anchor="middle">Claude Code</text>
+  <text x="880" y="290" font-family="-apple-system, Inter, Segoe UI, sans-serif" font-size="20" fill="#cbd5e1" text-anchor="middle">Codex</text>
+  <text x="1060" y="290" font-family="-apple-system, Inter, Segoe UI, sans-serif" font-size="20" fill="#cbd5e1" text-anchor="middle">Antigravity</text>
+  <text x="72" y="170" font-family="-apple-system, Inter, Segoe UI, sans-serif" font-size="80" font-weight="700" fill="#f8fafc">StasiunAI</text>
+  <text x="76" y="222" font-family="-apple-system, Inter, Segoe UI, sans-serif" font-size="28" fill="url(#accent)">One chat for many AI coding agents</text>
+  <text x="76" y="270" font-family="-apple-system, Inter, Segoe UI, sans-serif" font-size="20" fill="#94a3b8">macOS · runs your installed CLIs · shared memory · agent handoff</text>
+</svg>

@@ -1,8 +1,72 @@
-# StasiunAI
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="StasiunAI: satu chat macOS untuk Claude Code, Codex, dan Antigravity" width="100%">
+</p>
 
-Bahasa Indonesia · [English](README.md)
+<h1 align="center">StasiunAI</h1>
 
-StasiunAI adalah aplikasi chat macOS untuk menjalankan **Claude Code**, **Codex**, dan **Antigravity** (`agy`) dari satu tempat. StasiunAI tidak punya model atau server sendiri. Aplikasi ini menjalankan CLI yang sudah terpasang di komputer Anda dan memakai akun masing-masing CLI.
+<p align="center">
+  <strong>Satu chat macOS untuk Claude Code, Codex, dan Antigravity.</strong><br>
+  Chat agen AI coding open-source dengan memori bersama, sesi yang bisa dilanjutkan, dan handoff antaragen.
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/platform-macOS-black?logo=apple" alt="Platform: macOS">
+  <img src="https://img.shields.io/badge/license-MIT-blue" alt="Lisensi: MIT">
+  <img src="https://img.shields.io/badge/runtime-Bun-f9f1e1?logo=bun&logoColor=black" alt="Runtime: Bun">
+  <img src="https://img.shields.io/badge/tanpa%20build-ES%20modules-f7df1e?logo=javascript&logoColor=black" alt="Tanpa build, ES modules">
+  <img src="https://img.shields.io/badge/agen-Claude%20Code%20%7C%20Codex%20%7C%20Antigravity-8b5cf6" alt="Agen: Claude Code, Codex, Antigravity">
+</p>
+
+<p align="center">
+  Bahasa Indonesia · <a href="README.md">English</a> · <a href="docs/index.md">Indeks dokumentasi</a>
+</p>
+
+StasiunAI adalah aplikasi chat macOS open-source untuk agen AI coding. Aplikasi ini menjalankan **Claude Code**, **Codex**, dan **Antigravity** (`agy`) dari satu tempat, sehingga Anda bisa berpindah agen di tengah percakapan tanpa kehilangan konteks. StasiunAI tidak punya model atau server sendiri. Aplikasi ini menjalankan CLI yang sudah terpasang di komputer Anda dan memakai akun masing-masing CLI.
+
+| | Agen | Perintah |
+|:-:|---|---|
+| 🟣 | **Claude Code** | `claude` |
+| 🟢 | **OpenAI Codex CLI** | `codex` |
+| 🔵 | **Antigravity** | `agy` |
+
+## Fitur
+
+- 🧩 **Banyak agen AI coding dalam satu chat**: Claude Code, OpenAI Codex CLI, dan Antigravity.
+- 🔁 **Handoff antaragen**: saat kuota habis, ringkasan memindahkan pekerjaan ke agen berikutnya.
+- ♻️ **Sesi bisa dilanjutkan** dengan `--resume`, `exec resume`, dan `--conversation`.
+- 🧱 **Work Block** melipat perintah, perubahan file, dan pemanggilan alat, sementara jawaban akhir dan checklist tetap terlihat.
+- 🪟 **Panel kanan** berisi Perubahan, Rencana, Terminal, Artefak, dan Memori.
+- 🧠 **Memori bersama** (global, proyek, sesi) yang dikirim ke agen mana pun yang Anda pakai.
+- 🌿 **Git worktree per chat** dengan `.worktreeinclude`, perintah setup, dan aksi Branch, Commit, serta PR.
+- 🔒 **Data tersimpan lokal**: SQLite dan pencarian teks penuh di `~/.stasiunai/`.
+
+UI aplikasi memakai Bahasa Indonesia secara bawaan. Dukungan Bahasa Inggris direncanakan; lihat [backlog](docs/BACKLOG.md).
+
+## Tanya Jawab (FAQ)
+
+**Apa itu StasiunAI?**
+Aplikasi chat macOS yang menjalankan agen CLI Claude Code, Codex, dan Antigravity dari satu jendela, dengan memori bersama dan handoff di antara ketiganya.
+
+**Apakah perlu API key?**
+StasiunAI tidak meminta API key. Setiap CLI memakai akun yang Anda login-kan. Periksa ketentuan CLI tersebut untuk paket, kuota, dan tagihan.
+
+**Agen AI coding apa yang didukung?**
+Claude Code (`claude`), Codex (`codex`), dan Antigravity (`agy`). Minimal satu harus terpasang dan sudah login.
+
+**Apakah berjalan di Windows atau Linux?**
+Belum. Aplikasi ini dibuat untuk macOS. Mode bridge di browser bisa dicoba di sistem lain, tetapi bukan target yang didukung.
+
+**Bisakah dicoba tanpa memasang CLI?**
+Bisa. Buka URL bridge dengan `&demo=1` untuk memakai aliran tiruan. Tidak ada CLI yang dipanggil dan tidak ada kuota yang terpakai.
+
+**Di mana file dan riwayat chat saya disimpan?**
+Riwayat chat, memori, dan metadata sesi ada di `~/.stasiunai/`. File proyek Anda tetap berada di folder proyek.
+
+**Apakah kode saya dikirim ke server StasiunAI?**
+StasiunAI tidak punya server sendiri. Prompt dikirim ke CLI yang Anda pilih, yang berkomunikasi dengan penyedianya sesuai ketentuan CLI tersebut.
+
+**Bagaimana melaporkan bug atau masalah keamanan?**
+Buka issue dengan template bug. Untuk masalah keamanan, ikuti [SECURITY.md](SECURITY.md) dan jangan membuat issue publik.
 
 - **Satu chat, banyak agen.** Pilih agen, model, tingkat reasoning, dan preset izin per chat. Saat berpindah agen (misalnya karena kuota habis), StasiunAI mengirim ringkasan handoff supaya agen berikutnya bisa melanjutkan pekerjaan.
 - **Melanjutkan sesi.** Balasan ke agen yang sama memakai sesi CLI yang sama (`--resume`, `exec resume`, `--conversation`).
