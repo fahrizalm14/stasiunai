@@ -184,21 +184,13 @@
 }
 .step-open:hover { background: var(--surface-hover); }
 
-/* Side chat panel above the composer (in-memory, not part of the chat history). */
-.side-chat {
-  margin: 0 auto 8px;
-  width: min(100%, 760px);
-  padding: 10px 12px;
-  border: 1px dashed var(--border-subtle, currentColor);
-  border-radius: var(--radius-lg);
-  background: var(--bg-surface);
-  max-height: 40vh;
-  overflow: auto;
-}
-.side-chat[hidden] { display: none; }
-.side-chat-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+/* Side chat tab in the right panel (in-memory, not part of the chat history). */
+.side-chat { padding: 10px 12px; display: grid; gap: 8px; }
+.side-chat-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .side-chat-close { border: 0; background: none; color: inherit; cursor: pointer; text-decoration: underline; font: inherit; }
-.side-chat-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-.side-chat-label { font-size: 12px; opacity: 0.7; }
-.side-chat-text { white-space: pre-wrap; overflow-wrap: anywhere; }
-.side-chat-error .side-chat-text { color: var(--text-danger, #c0392b); }
+.side-chat-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.side-chat-label { display: block; font-size: 12px; opacity: 0.7; margin-bottom: 2px; }
+.side-chat-text { overflow-wrap: anywhere; }
+.side-chat-user .side-chat-text { white-space: pre-wrap; }
+.side-chat-error .side-chat-text { color: var(--text-danger, #c0392b); white-space: pre-wrap; }
+.side-chat-empty { margin: 0; opacity: 0.7; font-size: 13px; }

@@ -7,6 +7,7 @@ import { createTerminalTab } from './panel-terminal.js';
 import { createArtifactsTab } from './panel-artifacts.js';
 import { createPanelNavigation } from './panel-navigation.js';
 import { createTasksTab } from './task-panel.js';
+import { createSideChatTab } from './panel-side-chat.js';
 
 export const DEFAULT_PANEL_WIDTH = 420;
 export const MIN_PANEL_WIDTH = 320;
@@ -79,6 +80,7 @@ export function clampPanelWidth(width, viewportWidth = window.innerWidth || 1280
  *   getBackgroundWork?: () => ReturnType<typeof import('../core/background-work.js').createBackgroundWork> | null,
  *   createMemoryTab?: (view: HTMLElement, deps: { onCountChange: (count: number) => void }) =>
  *     { setConversation(conv: any): void, onShow(): void, onHide(): void, refresh(): Promise<void> },
+ *   onSideChatClose?: () => void,
  * }} opts
  */
 export function createRightPanel(opts) {
@@ -163,6 +165,9 @@ export function createRightPanel(opts) {
   const memoryTab = opts.createMemoryTab?.(navigation.getView('memory'), {
     onCountChange: count => navigation.setCount('memory', count),
   }) ?? null;
+  const sideChatTab = createSideChatTab(navigation.getView('side'), {
+    onClose: () => opts.onSideChatClose?.(),
+  });
 
   // Restore saved state
   const savedWidth = Number(readStorage(WIDTH_KEY));
@@ -391,6 +396,13 @@ export function createRightPanel(opts) {
     getTab: navigation.getActive,
     setTab: (id, persist = true) => navigation.select(id, { persist }),
     getWidth: () => width,
+    /** Renders the chat's side chat (or null) in the Side chat tab. */
+    renderSideChat: chat => sideChatTab.render(chat),
+    /** Opens the panel on the Side chat tab, e.g. after `/btw`. */
+    showSideChat() {
+      if (!open) setOpen(true, true);
+      navigation.select('side');
+    },
     setWidth: (next) => applyWidth(next, true),
     setConversation,
     updateTurn,
