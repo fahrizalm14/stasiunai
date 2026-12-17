@@ -28,6 +28,22 @@ const r = await desktop.childProcess.exec(command, { cwd, env, timeout, input })
 - Proses **mati** saat jendela ditutup atau halaman reload.
 - Perintah yang dipilih halaman sendiri dan bisa menghapus/menimpa data pengguna harus ditampilkan dulu dan menunggu satu klik konfirmasi di halaman (`confirm()` tidak berfungsi).
 
+## Sesi bertahan (bridge) dan Background Task
+Hanya host bridge (`dev/bridge.js`, `platform.sessions`) menyimpan giliran setelah UI hilang. Host desktop tidak punya `platform.sessions`: prosesnya mati bersama jendela (lihat di atas), jadi tidak ada adopsi.
+
+| Kondisi | Pemilik proses | Penyimpan hasil | Penerima Stop |
+|---|---|---|---|
+| Ganti chat | Host (desktop: slot proses jendela; bridge: sesi bridge). Giliran terus berjalan | Pesan assistant di memori UI dan SQLite lewat `recordEvent`; UI tidak membuang giliran chat lain | `turns.stop(conv)` milik chat itu; chat lain tidak tersentuh |
+| Jendela disembunyikan, host hidup | Sama seperti di atas. Panggilan host dari jendela tersembunyi dapat gagal dengan `ENOTSUP` | Sama; belum diverifikasi di aplikasi terpasang | Sama; belum diverifikasi saat tersembunyi |
+| Tutup atau reload | Desktop: tidak ada, proses mati. Bridge: sesi bridge tetap hidup per ID giliran (ID baris antrean) | Bridge menyangga keluaran (4 MiB, 10 menit setelah selesai, hanya di memori). SQLite menyimpan pesan `streaming` dan baris antrean `running` | UI baru yang mengadopsi giliran, atau `session.kill` per ID |
+
+Aturan adopsi:
+- `restore()` mengadopsi baris `running` yang masih dimiliki host; sisanya menjadi `interrupted`. Tidak pernah spawn ulang.
+- Replay mulai dari seq 0 dengan konteks Claude (`sessionId`, `planTasks` giliran sebelumnya) dipulihkan agar rencana tetap benar.
+- Giliran tanpa baris antrean tidak punya ID persisten dan tidak diadopsi.
+- Dua pengikut pada satu sesi menerima tiap potongan dan satu event akhir. Notifikasi akhir dikirim per jendela UI, bukan per host; dua jendela terbuka pada bridge yang sama menotifikasi masing-masing.
+- Bridge yang restart kehilangan semua sesi (`missing`); baris `running` ditandai `interrupted`.
+
 ## Terminal
 `desktop.pty.spawn(file?, args?, {cols, rows, cwd, env})` → `onData`, `onExit`, `onError`, `write`, `resize`, `kill`. Shell login pengguna bila `file` kosong.
 

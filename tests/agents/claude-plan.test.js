@@ -71,3 +71,33 @@ test('a resumed checklist keeps its task IDs, ignores failed updates, and clears
   ], state);
   expect(deleted[0].info.todos).toEqual([]);
 });
+
+test('a replay after reload keeps the plan from earlier turns of the resumed Claude session', async () => {
+  const { attachAgent } = await import('../../src/core/agents/common.js');
+  const lines = [
+    toolUse('u', 'TaskUpdate', { taskId: '7', status: 'completed' }), toolResult('u'),
+    toolUse('c', 'TaskCreate', { subject: 'Tulis tes' }), toolResult('c', 'Task #8 created successfully: Tulis tes'),
+  ].map(record => JSON.stringify(record));
+  const replayOf = state => ({
+    sessions: { attach: () => ({
+      attached: Promise.resolve({ truncated: false }),
+      onOutput: (channel, listener) => { if (channel === 'stdout') for (const line of lines) listener(line + '\n'); },
+      onExit: listener => listener(0, null), onError: () => {}, kill: async () => {}, write: async () => {}, end: async () => {},
+    }) },
+    state,
+  });
+  const plans = async opts => {
+    const found = [];
+    for await (const event of attachAgent(replayOf(), { sessionKey: 'q1', ...opts }, 'claude', claude.parseLine)) {
+      if (event.type === 'step' && event.info?.op === 'todo') found.push(event.info.todos);
+    }
+    return found.at(-1);
+  };
+  const carried = [{ taskId: '7', text: 'Baca kode', status: 'in_progress' }];
+  // Without the carried tasks the update to task 7 is dropped; with them the plan matches the live turn.
+  expect(await plans({ sessionId: 's-1', planTasks: carried })).toEqual([
+    { taskId: '7', text: 'Baca kode', status: 'completed' },
+    { taskId: '8', text: 'Tulis tes', status: 'pending' },
+  ]);
+  expect(await plans({})).toEqual([{ taskId: '8', text: 'Tulis tes', status: 'pending' }]);
+});

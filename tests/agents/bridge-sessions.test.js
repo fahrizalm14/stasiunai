@@ -177,3 +177,79 @@ test('an agent turn started with a session key can be re-attached after the UI s
     ]);
   });
 });
+
+test('two followers of one session each get every chunk once and one terminal event', async () => {
+  const { createSessionHost } = await import('../../dev/bridge-sessions.js');
+  const listeners = {};
+  let exit;
+  const kills = [];
+  const fake = { proc: { spawn: () => ({
+    pid: Promise.resolve(1),
+    onOutput: (channel, listener) => { listeners[channel] = listener; },
+    onExit: listener => { exit = listener; }, onError: () => {},
+    kill: async signal => { kills.push(signal); }, write: async () => {}, end: async () => {},
+  }) } };
+  const host = createSessionHost({ platform: fake });
+  host.start('t', '/bin/x', []);
+  listeners.stdout('one');
+  const seen = { a: [], b: [] };
+  // Tab A follows from the start; tab B reloads later and replays from the beginning.
+  host.attach('t', 0, (event, args) => seen.a.push([event, args[0]]));
+  listeners.stdout('two');
+  host.attach('t', 0, (event, args) => seen.b.push([event, args[0]]));
+  listeners.stdout('three');
+  exit(0, null);
+  // A late attach after the end gets the replay and the single terminal event, with nothing to follow.
+  const late = [];
+  host.attach('t', 0, (event, args) => late.push([event, args[0]]));
+  const expected = [['stdout', 'one'], ['stdout', 'two'], ['stdout', 'three'], ['exit', 0]];
+  expect(seen.a).toEqual(expected);
+  expect(seen.b).toEqual(expected);
+  expect(late).toEqual(expected);
+  await host.kill('t');
+  expect(kills).toEqual([]);
+  expect(host.list()).toHaveLength(1);
+});
+
+test('Stop from a second tab after the first tab is gone ends the turn exactly once', async () => {
+  await withBridge(async ({ connect, sessions, sockets }) => {
+    const first = connect();
+    const run = first.sessions.start('turn-3', process.execPath, ['-e', holdScript]);
+    const before = collect(run);
+    await waitFor(() => before.stdout === 'one\n', 'first output');
+    sockets[0].close();
+    await waitFor(() => before.error?.code === 'ECONNRESET', 'connection error');
+
+    const second = connect();
+    const replay = second.sessions.attach('turn-3', 0);
+    const state = collect(replay);
+    await replay.attached;
+    await second.sessions.kill('turn-3', 'SIGKILL');
+    await waitFor(() => state.exit, 'stopped');
+    expect(state.exit.signal).toBe('SIGKILL');
+    expect(sessions.list()).toHaveLength(1);
+  });
+});
+
+test('a replayed Claude turn ends after its result even though the CLI waits for stdin to close', async () => {
+  const { attachAgent } = await import('../../src/core/agents/common.js');
+  const { parseLine } = await import('../../src/core/agents/claude.js');
+  const script = `
+    console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: 's-1' }));
+    console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'pong', session_id: 's-1' }));
+    process.stdin.resume();
+    process.stdin.on('end', () => process.exit(0));
+  `;
+  await withBridge(async ({ connect, sessions }) => {
+    const owner = connect();
+    owner.sessions.start('claude-1', process.execPath, ['-e', script]);
+    await waitFor(() => sessions.status('claude-1').lastSeq >= 0, 'result output');
+    await new Promise(done => setTimeout(done, 100));
+    const events = [];
+    const replay = (async () => { for await (const event of attachAgent(connect(), { sessionKey: 'claude-1' }, 'claude', parseLine)) events.push(event); })();
+    await Promise.race([replay, new Promise((_, reject) => setTimeout(() => reject(new Error('replay hung')), 3000))]);
+    expect(events.at(-1)).toEqual({ type: 'done', status: 'success' });
+    expect(events.filter(event => event.type === 'done')).toHaveLength(1);
+    expect(sessions.status('claude-1').state).toBe('exited');
+  });
+});

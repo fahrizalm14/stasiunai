@@ -24,6 +24,15 @@ Centang pekerjaan setelah hasilnya diverifikasi. Kriteria per tahap ada di [STAG
 - [x] Bersihkan salinan milik chat, pertahankan file bersama, dan sediakan percobaan ulang jika pembersihan gagal.
 - [x] Amankan pembaruan dan Urungkan Memori serta sediakan peninjauan memori yang terkait dengan chat yang dihapus.
 
+### Sesi bertahan dan adopsi giliran (#59, #60)
+
+- [x] **Konteks Claude saat replay (#59).** `sessionId` dan `planTasks` giliran sebelumnya dipulihkan saat adopsi, sehingga Rencana tetap benar setelah reload (`tests/agents/claude-plan.test.js`, `tests/ui/turn-adopt.test.js`).
+- [x] **Stop dan notifikasi akhir setelah adopsi (#60).** Stop membatalkan aliran replay, giliran selesai melapor sekali, adopsi kedua untuk chat yang sama ditolak, dan dua pengikut satu sesi menerima tiap potongan sekali (`tests/ui/turn-adopt.test.js`, `tests/agents/bridge-sessions.test.js`). Tabel pemilik proses, penyimpan hasil, dan penerima Stop ada di [desktop-api.md](reference/desktop-api.md).
+- [x] **Adopsi live Claude dan Codex (#60).** `tests/live/adoption.live.test.js` (`STASIUN_LIVE=1`) lulus untuk keduanya: reload tengah giliran, replay tanpa proses kedua, replay ulang giliran selesai, dan Stop setelah adopsi. Uji ini menemukan bug: replay Claude tidak pernah mengirim `done` karena stdin CLI tidak ditutup setelah `result`. Sudah diperbaiki di `attachAgent` (`tests/agents/bridge-sessions.test.js`).
+- [ ] **Antigravity:** uji adopsi live belum bisa dijalankan karena kuota akun habis. Tes live yang sama sudah ada dan tinggal dijalankan ulang.
+- [ ] **Belum diverifikasi:** dua tab sungguhan pada satu bridge (transport tes memakai satu socket); jendela tersembunyi dengan host hidup di aplikasi terpasang; dampak warm pool pada giliran persisten (warm pool tetap mati untuk giliran persisten).
+- [ ] **Batas yang diketahui (#59):** giliran tanpa baris antrean tidak punya ID persisten; sesi hanya di memori bridge dan hilang saat bridge restart; penyimpanan sesi di luar memori belum dirancang karena proses CLI tidak ikut pulih.
+
 ### Worktree
 
 - [x] **Worktree otomatis (#9).** Pemicu antrean saat folder sibuk, tombol inline **Jalankan di worktree baru**/**Tunggu**, kebijakan proyek `ask`/`auto`, migrasi `011_project_worktree` dan `012_project_worktree_setup`, rollback aman, serta penanganan tugas latar belakang dan pemulihan antrean.

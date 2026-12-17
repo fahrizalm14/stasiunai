@@ -3,7 +3,7 @@ import { createStore } from '../../src/ui/state.js';
 import { createChatTurns } from '../../src/ui/turns.js';
 import { createTaskQueue } from '../../src/ui/task-queue.js';
 
-function setup({ sessions = {}, attach } = {}) {
+function setup({ sessions = {}, attach, onTurnSettled } = {}) {
   const store = createStore();
   const conv = store.getActiveConversation();
   conv.id = 'chat-1';
@@ -17,7 +17,7 @@ function setup({ sessions = {}, attach } = {}) {
   };
   const platform = { kind: 'bridge', sessions };
   const turns = createChatTurns({
-    store, getPlatform: () => platform, getChats: () => chats, scheduleFrame: queueMicrotask,
+    store, getPlatform: () => platform, getChats: () => chats, scheduleFrame: queueMicrotask, onTurnSettled,
     startTurn: () => { calls.start += 1; throw new Error('must not spawn'); },
     attachTurn: attach ?? (async function* () {
       yield { type: 'text', delta: 'jawaban ' };
@@ -116,4 +116,50 @@ test('restore without live host sessions interrupts running rows as before', asy
   await queue.restore();
   expect(calls.recover).toEqual([[]]);
   expect(calls.adopted).toEqual([]);
+});
+
+test('adopt hands the chat session ID and previous Claude plan to the replay', async () => {
+  const seen = [];
+  const { turns, conv, message, idle } = setup({
+    attach: async function* (_platform, agent, opts) {
+      seen.push({ agent, sessionId: opts.sessionId, planTasks: opts.planTasks });
+      yield { type: 'done', status: 'success' };
+    },
+  });
+  const todos = [{ taskId: '1', text: 'Satu', status: 'pending' }];
+  message.agent = 'claude';
+  conv.sessions = { claude: 's-1' };
+  conv.messages.unshift({ id: 'old', role: 'assistant', steps: [{ id: 'p', info: { op: 'todo', planSessionId: 's-1', todos } }] });
+  expect(turns.adopt(conv, { ...item, context: { ...item.context, agent: 'claude' } })).toBe(true);
+  await idle();
+  expect(seen).toEqual([{ agent: 'claude', sessionId: 's-1', planTasks: todos }]);
+});
+
+test('an adopted turn reports its end once, and a second adopt of the same chat starts nothing', async () => {
+  const settled = [];
+  const { turns, conv, calls, idle } = setup({ onTurnSettled: (_conv, agent, message, info) => settled.push([agent, message?.status, info.queueId]) });
+  expect(turns.adopt(conv, item)).toBe(true);
+  // A second tab or a repeated restore for the same chat cannot add a second follower.
+  expect(turns.adopt(conv, item)).toBe(false);
+  await idle();
+  expect(settled).toEqual([['codex', 'done', 'q1']]);
+  expect(calls.resume).toHaveLength(1);
+});
+
+test('Stop after adoption aborts the replay stream and ends the message as stopped', async () => {
+  let signal;
+  const { turns, conv, message, idle } = setup({
+    attach: async function* (_platform, _agent, opts) {
+      signal = opts.signal;
+      yield { type: 'text', delta: 'sebagian' };
+      await new Promise(resolve => opts.signal.addEventListener('abort', resolve, { once: true }));
+      yield { type: 'done', status: 'stopped' };
+    },
+  });
+  turns.adopt(conv, item);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  turns.stop(conv);
+  await idle();
+  expect(signal.aborted).toBe(true);
+  expect(message.status).toBe('stopped');
 });
