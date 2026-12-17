@@ -187,6 +187,31 @@ test('after a reload, running turns are interrupted and queued messages wait for
   expect(after.queue.interruptedFor(conv.id)).toHaveLength(0);
 }));
 
+test('a new prompt clears the interrupted alert of its chat without a retry', () => withStoreDir(async dir => {
+  const before = await setup(dir);
+  const conv = before.chat('/work/a');
+  await before.queue.submit(conv, { prompt: 'berjalan' });
+  await until(() => before.agent.runs.length === 1, 'run');
+
+  const after = await setup(dir);
+  const reopened = createConversation({ id: conv.id, persisted: true, loaded: true, cwd: '/work/a', activeModel: 'sonnet' });
+  after.store.state.conversations.push(reopened);
+  await after.queue.restore();
+  expect(after.queue.interruptedFor(conv.id)).toHaveLength(1);
+
+  await after.queue.submit(reopened, { prompt: 'pesan baru' });
+  expect(after.queue.interruptedFor(conv.id)).toHaveLength(0);
+  await until(() => after.agent.runs.length === 1, 'new prompt runs');
+  after.agent.runs[0].release();
+  await until(() => !reopened.running, 'done');
+
+  const again = await setup(dir);
+  const reloaded = createConversation({ id: conv.id, persisted: true, loaded: true, cwd: '/work/a', activeModel: 'sonnet' });
+  again.store.state.conversations.push(reloaded);
+  await again.queue.restore();
+  expect(again.queue.interruptedFor(conv.id)).toHaveLength(0);
+}));
+
 test('a question holds its chat, another chat keeps running, and a double answer continues once', () => withStoreDir(async dir => {
   const { queue, agent, chat, repo } = await setup(dir);
   const a = chat('/work/a');
