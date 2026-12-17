@@ -187,11 +187,23 @@ export function createMessagesView(container, handlers) {
     else scrollToBottom();
   }
 
-  function revealMessage(messageId) {
+  /**
+   * Scroll to a message, opening its Work Block. With a step id, also scroll to that step row,
+   * which is rendered only once the block has been opened.
+   * @param {string} messageId @param {string} [stepId]
+   */
+  function revealMessage(messageId, stepId) {
     const row = renderedNodes.get(messageId)?.el;
     const work = row?.querySelector('.work-block');
     if (work) work.open = true;
     row?.scrollIntoView?.({ block: 'start' });
+    if (!row || stepId === undefined || stepId === '') return;
+    const findStep = () => [...row.querySelectorAll('[data-step-id]')]
+      .find(node => node.dataset.stepId === String(stepId));
+    const scrollToStep = () => findStep()?.scrollIntoView?.({ block: 'center' });
+    if (findStep()) scrollToStep();
+    // The details `toggle` event fires asynchronously, so rows may appear a tick later.
+    else setTimeout(scrollToStep, 0);
   }
 
   return { render, updateMessage, scrollToBottom, revealMessage };

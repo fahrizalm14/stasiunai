@@ -216,7 +216,7 @@ function mountChatShell() {
     getPlatform: () => (canSend(store.state) ? activePlatform : null),
     getWorkspace: persistence.getWorkspace,
     getBackgroundWork: () => store.backgroundWork,
-    revealTaskMessage: id => messagesView.revealMessage(id),
+    revealTaskMessage: (id, stepId) => messagesView.revealMessage(id, stepId),
     createMemoryTab: (view, deps) => createMemoryTab(view, {
       ...deps, memory, getHome: () => homeDir || '~', toast: (message, options) => toaster.show(message, options),
     }),

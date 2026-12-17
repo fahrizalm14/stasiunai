@@ -82,3 +82,12 @@ export async function loadAgentModels(platform, agent, isDemo = false) {
 export function startAgentTurn(platform, agent, params, isDemo = false) {
   return isDemo ? runDemoAgent(agent, params) : adapters[agent].run(platform, params);
 }
+
+/**
+ * Follow a turn the host still owns (replaying its buffered output first). Never spawns a process.
+ * @param {import('../platform/contract.js').Platform} platform @param {AgentId} agent
+ * @param {import('../core/agents/common.js').AgentOptions} params
+ */
+export function attachAgentTurn(platform, agent, params) {
+  return adapters[agent].attach(platform, params);
+}

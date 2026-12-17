@@ -131,3 +131,21 @@ test('quota snapshots keep the newest observation and message metadata round-tri
   const updated = await store.updateConversation(chat.id, { worktreePath: '/tmp/wt', worktreeBase: 'abc', worktreeRepo: '/tmp/repo' });
   expect(updated).toMatchObject({ worktreePath: '/tmp/wt', worktreeBase: 'abc', worktreeRepo: '/tmp/repo' });
 }));
+
+test('recoverQueue keeps rows and messages still owned by a live host session', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const chat = await store.createConversation({});
+  const live = await store.enqueueTurn({ ...base, conversationId: chat.id, prompt: 'hidup' });
+  const gone = await store.enqueueTurn({ ...base, conversationId: chat.id, prompt: 'hilang' });
+  const liveTurn = await store.insertTurn({ ...base, conversationId: chat.id, prompt: 'hidup', queueId: live.item.id });
+  const goneTurn = await store.insertTurn({ ...base, conversationId: chat.id, prompt: 'hilang', queueId: gone.item.id });
+
+  const recovered = await store.recoverQueue({ keep: [live.item.id] });
+  expect(recovered.map(row => row.id)).toEqual([gone.item.id]);
+  expect((await store.getMessage(liveTurn.assistantMessageId)).status).toBe('streaming');
+  expect((await store.getMessage(goneTurn.assistantMessageId)).status).toBe('interrupted');
+  expect(await store.getQueued(live.item.id)).toMatchObject({ status: 'running' });
+  expect(await store.getQueued(gone.item.id)).toMatchObject({ status: 'interrupted' });
+  // Without a live host session the row is interrupted as before.
+  expect((await store.recoverQueue()).map(row => row.id)).toEqual([live.item.id]);
+}));

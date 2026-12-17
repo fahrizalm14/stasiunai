@@ -68,7 +68,7 @@ describe('ui/right-panel', () => {
       .dispatchEvent(new Event('click'));
     expect(panel.getTab()).toBe('tasks');
     const pane = panel.el.querySelectorAll('.panel-tab-pane').find(item => item.id === 'workspace-pane-tasks');
-    expect(pane.textContent).toContain('Belum ada tugas latar belakang');
+    expect(pane.textContent).toContain('Belum ada pekerjaan latar belakang');
     const task = { id: 'task', title: 'Jalankan tes', state: 'running', background: true };
     const message = { id: 'reply', steps: [task, { id: 'foreground', title: 'Langkah biasa' }] };
     const active = { id: 'active', messages: [message] };
@@ -575,4 +575,70 @@ test('the tasks tab only shows Berjalan while the live background owner exists',
   work.clearOwner('turn-1');
   panel.updateTurn({ conversation: conv, stepsChanged: true });
   expect(pane.querySelector('.panel-launch-row').textContent).toContain('Status tidak tersedia');
+}));
+
+test('Background Task reveals the clicked step, explains missing stop, and stops one row only', () => withDOM(async root => {
+  const shell = document.createElement('div');
+  root.append(shell);
+  const revealed = [];
+  const stopped = [];
+  let release;
+  const panel = createRightPanel({
+    shell,
+    getPlatform: () => makeFakePanelPlatform(),
+    revealTaskMessage: (messageId, stepId) => revealed.push([messageId, stepId]),
+  });
+  shell.append(panel.el);
+  panel.setOpen(true);
+  panel.setTab('tasks');
+  const pane = panel.el.querySelectorAll('.panel-tab-pane').find(item => item.id === 'workspace-pane-tasks');
+  const a = { id: 'a', title: 'Subagen A', state: 'running', background: true };
+  const b = { id: 'b', title: 'Subagen B', state: 'running', background: true };
+  const conv = { id: 'chat', messages: [{ id: 'reply', steps: [a, b, { id: 'fg', title: 'Biasa' }] }] };
+  panel.setConversation(conv);
+  const rows = () => pane.querySelectorAll('.panel-launch-row');
+  expect(rows().length).toBe(2);
+  expect(pane.textContent).toContain('Background Task');
+  expect(pane.textContent).toContain('Belum dapat dihentikan sendiri');
+  rows()[1].dispatchEvent(new Event('click'));
+  expect(revealed).toEqual([['reply', 'b']]);
+
+  const panel2 = createRightPanel({
+    shell,
+    getPlatform: () => makeFakePanelPlatform(),
+    taskControls: { stop: (_conv, task) => new Promise(done => { stopped.push(task.step.id); release = done; }) },
+  });
+  shell.append(panel2.el);
+  panel2.setOpen(true);
+  panel2.setTab('tasks');
+  const pane2 = panel2.el.querySelectorAll('.panel-tab-pane').find(item => item.id === 'workspace-pane-tasks');
+  panel2.setConversation(conv);
+  const stops = pane2.querySelectorAll('.panel-task-stop');
+  stops[0].dispatchEvent(new Event('click'));
+  stops[0].dispatchEvent(new Event('click'));
+  expect(stopped).toEqual(['a']);
+  expect(stops[0].textContent).toBe('Menghentikan…');
+  expect(stops[1].textContent).toBe('Hentikan');
+  a.state = 'error';
+  release();
+  await Promise.resolve();
+  panel2.updateTurn({ conversation: conv, stepsChanged: true });
+  expect(pane2.querySelectorAll('.panel-launch-row')[0].textContent).toContain('Gagal');
+  expect(pane2.querySelectorAll('.panel-launch-row')[1].textContent).toContain('Berjalan');
+}));
+
+test('Background Task explains the window-close limit unless the host keeps sessions', () => withDOM(root => {
+  const build = platform => {
+    const shell = document.createElement('div');
+    root.append(shell);
+    const panel = createRightPanel({ shell, getPlatform: () => platform });
+    shell.append(panel.el);
+    panel.setOpen(true);
+    panel.setTab('tasks');
+    panel.setConversation({ id: 'c', messages: [] });
+    return panel.el.querySelectorAll('.panel-tab-pane').find(item => item.id === 'workspace-pane-tasks')
+      .querySelector('.panel-task-limit');
+  };
+  expect(build(makeFakePanelPlatform()).hidden).toBe(false);
+  expect(build({ ...makeFakePanelPlatform(), sessions: {} }).hidden).toBe(true);
 }));

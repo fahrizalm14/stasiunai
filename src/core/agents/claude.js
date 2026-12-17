@@ -1,5 +1,5 @@
 import {
-  deniedEvent, failureEvents, isWriteTool, limitEvent, parseRecord, permissionPreset, runAgent, sessionEvent,
+  deniedEvent, failureEvents, isWriteTool, limitEvent, parseRecord, permissionPreset, runAgent, attachAgent, sessionEvent,
   step, terminalStatus, unknownStep, usageEvent,
 } from './common.js';
 import { normalizeTodos, planStep } from '../plans.js';
@@ -436,6 +436,11 @@ export function run(platform, opts) {
   return runAgent(platform, opts, 'claude', async (host, options) => [
     options.command ?? `${await host.fs.home()}/.local/bin/claude`, buildArgs(options),
   ], parseLine, { initial: userLine(opts.prompt), encode: userLine });
+}
+
+/** Re-attach to a persistent turn started with `opts.sessionKey`. */
+export function attach(platform, opts) {
+  return attachAgent(platform, opts, 'claude', parseLine);
 }
 
 export function listModels() {

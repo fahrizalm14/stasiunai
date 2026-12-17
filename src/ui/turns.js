@@ -7,7 +7,7 @@ import { APP_INSTRUCTION_VERSION, APP_NOTE } from '../core/memory/prefix.js';
 import { pickUsage } from '../core/agents/common.js';
 import { readCliSessionTitle } from '../core/session-title.js';
 import { planStep, readPlanBlocks } from '../core/plans.js';
-import { startAgentTurn } from './agents.js';
+import { attachAgentTurn, startAgentTurn } from './agents.js';
 import { applyTurnOutcome } from './turn-outcome.js';
 import { nextId, canSend, canSendTurn, selectedModel } from './state.js';
 
@@ -109,7 +109,7 @@ function resolveBackgroundFolder(platform, cwd) {
 export function createChatTurns({
   store, getPlatform, getChats = () => null, onRunningChange = () => {},
   onTurnSettled = () => {}, onLimit = () => {}, prepareContext = null, scheduleFrame = requestAnimationFrame,
-  startTurn = startAgentTurn, ensureModelsLoaded = async () => {}, alignModel = () => {},
+  startTurn = startAgentTurn, attachTurn = attachAgentTurn, ensureModelsLoaded = async () => {}, alignModel = () => {},
   getPermissionEnv = () => ({}), onInputRead = () => {}, onBackgroundSettled = () => {},
   backgroundWork = null, notify = () => {}, onApprovalRequested = () => {},
 }) {
@@ -212,7 +212,12 @@ export function createChatTurns({
     return false;
   }
 
-  async function run(conv, platform, context, controller, isRetry, titleText, queueId = null) {
+  /**
+   * @param {{message: import('./state.js').ChatMessage, turn: {assistantMessageId: string}} | null} [adoption]
+   *   A turn the host kept running while the UI was closed: its stored assistant message is rebuilt from the
+   *   host's buffered output instead of starting a new process.
+   */
+  async function run(conv, platform, context, controller, isRetry, titleText, queueId = null, adoption = null) {
     const { agent, prompt, model, effort, files, ...options } = context;
     const seededSteps = conv.pendingSteps?.length ? conv.pendingSteps : [];
     if (seededSteps.length) conv.pendingSteps = [];
@@ -221,7 +226,7 @@ export function createChatTurns({
     const fromAgent = conv.lastMessageAgent;
     /** @type {import('./state.js').ChatMessage | null} */
     let divider = null;
-    if (conv.lastMessageAgent && conv.lastMessageAgent !== agent) {
+    if (!adoption && conv.lastMessageAgent && conv.lastMessageAgent !== agent) {
       divider = {
         id: nextId('div'), role: 'divider', createdAt: Date.now(),
         fromAgent: conv.lastMessageAgent, toAgent: agent, toModel: model,
@@ -232,18 +237,24 @@ export function createChatTurns({
     // The store records a user row for each attempt. Keep the visible history in sync.
     /** @type {import('./state.js').ChatMessage | null} */
     let userMessage = null;
-    if (!isRetry || chats) {
+    if (!adoption && (!isRetry || chats)) {
       if (!conv.messages.length && !conv.customTitle) conv.title = titleFromPrompt(titleText);
       userMessage = { id: nextId('usr'), role: 'user', createdAt: Date.now(), text: prompt };
       conv.messages.push(userMessage);
     }
     const startedAt = Date.now();
     /** @type {import('./state.js').ChatMessage} */
-    const message = {
+    const message = adoption ? adoption.message : {
       id: nextId('ast'), role: 'assistant', createdAt: startedAt, startedAt,
       agent, model, effort, text: '', steps: [...seededSteps], status: 'streaming', activity: 'preparing', retryContext: context,
     };
-    conv.messages.push(message);
+    if (adoption) {
+      // The replay delivers the whole turn again, so start from an empty message that keeps its identity.
+      Object.assign(message, {
+        text: '', steps: [], status: 'streaming', activity: 'waiting', error: null, usage: undefined,
+        answerOffset: undefined, notes: undefined, denials: undefined, approvals: [], retryContext: context,
+      });
+    } else conv.messages.push(message);
     conv.lastMessageAgent = agent;
     conv.updatedAt = Date.now();
 
@@ -339,7 +350,11 @@ export function createChatTurns({
       store.notify();
 
       if (prepareContext && !chats && store.state.platformMode !== 'demo') useFallbackInstructions();
-      if (chats) {
+      if (adoption) persistedTurn = chats?.resumeTurn?.({
+        conversationId: conv.id, assistantMessageId: adoption.turn.assistantMessageId, agent, model, effort,
+        permission: options.permission, cwd: options.cwd, remote: Boolean(options.remote), prompt, queueId,
+      }) ?? null;
+      else if (chats) {
         try {
           await ensureStoredConversation(store, chats, conv);
           if (prepareContext) {
@@ -428,8 +443,16 @@ export function createChatTurns({
         scheduleNotify();
         const resolvedFolder = resolveBackgroundFolder(platform, options.cwd);
         backgroundFolder = typeof resolvedFolder === 'string' ? resolvedFolder : await resolvedFolder;
-        const stream = await startTurn(platform, agent, {
-          ...options, prompt: agentPrompt, model, effort, signal: controller.signal, planTasks: previousPlan?.info.todos,
+        const sessionKey = platform.sessions && queueId ? queueId : undefined;
+        const stream = adoption ? attachTurn(platform, agent, {
+          sessionKey, fromSeq: 0, permission: options.permission, signal: controller.signal,
+          onApproval: respond => {
+            if (controllers.get(conv) !== controller) return;
+            if (respond) approvals.set(conv, respond);
+            else approvals.delete(conv);
+          },
+        }) : await startTurn(platform, agent, {
+          ...options, ...(sessionKey ? { sessionKey } : {}), prompt: agentPrompt, model, effort, signal: controller.signal, planTasks: previousPlan?.info.todos,
           protectWrites: Boolean(conv.worktree && options.cwd === conv.worktree.path),
           keepAlive: platform.kind !== 'fake' && store.state.platformMode !== 'demo',
           onBackgroundStep: event => {
@@ -573,7 +596,7 @@ export function createChatTurns({
         claims.delete(conv);
         conv.running = false;
         finalizeAgentSteps(message.steps, message.status);
-        message.durationMs = Math.max(0, Date.now() - startedAt);
+        message.durationMs = Math.max(0, Date.now() - (message.startedAt ?? startedAt));
         conv.updatedAt = Date.now();
         if (conv.archived && conv !== store.getActiveConversation()) {
           store.state.conversations = store.state.conversations.filter(item => item !== conv);
@@ -594,6 +617,26 @@ export function createChatTurns({
     send: (prompt, titleText, files, conv, queued) => send(prompt, undefined, titleText, conv, files, queued),
     continueWith,
     stop(conv = store.getActiveConversation()) { controllers.get(conv)?.abort(); },
+    /**
+     * Follow a turn the host kept running after the window was reloaded. Returns false (nothing started)
+     * when the chat is busy, not loaded, or its stored assistant message cannot be found.
+     * @param {import('./state.js').Conversation} conv
+     * @param {{id: string, assistantMessageId: string | null, prompt: string, titleText?: string, context: any}} item
+     */
+    adopt(conv, item) {
+      const platform = getPlatform();
+      const message = conv.messages.find(entry => entry.id === item.assistantMessageId);
+      if (!platform?.sessions || !message || !conv.loaded || controllers.has(conv) || folderOwner(conv, item.context.cwd)) {
+        return false;
+      }
+      const controller = new AbortController();
+      controllers.set(conv, controller);
+      claimFolder(conv, controller, item.context.cwd);
+      conv.running = true;
+      void run(conv, platform, { ...item.context, prompt: item.prompt, files: [] }, controller, false,
+        item.titleText ?? item.prompt, item.id, { message, turn: { assistantMessageId: message.id } });
+      return true;
+    },
     folderOwner,
     /** Whether the running turn of this chat can take an added message for this agent. */
     canInput(conv, agent) {

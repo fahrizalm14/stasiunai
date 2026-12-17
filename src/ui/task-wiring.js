@@ -28,6 +28,7 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
   const turnsProxy = /** @type {any} */ ({
     send: (...args) => getTurns().send(...args),
     stop: conv => getTurns().stop(conv),
+    adopt: (...args) => getTurns().adopt(...args),
     input: (...args) => getTurns().input(...args),
     canInput: (...args) => getTurns().canInput(...args),
     folderOwner: (...args) => getTurns().folderOwner(...args),
@@ -83,6 +84,10 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     getRepo: () => persistence.getRepo(), getChats: () => persistence.getChatsService(),
     quotaState: (agent, model) => quota.status(/** @type {any} */ (agent), model ?? '').state,
     ensureLoaded: conv => persistence.ensureLoaded(conv),
+    // Turns the host still owns after a reload (bridge sessions); the desktop host has none.
+    liveTurns: async () => (await getPlatform()?.sessions?.list?.() ?? [])
+      .filter(session => session.state === 'running' || session.state === 'exited').map(session => session.id),
+    releaseTurn: id => getPlatform()?.sessions?.kill?.(id, 'SIGKILL'),
     notifyDone,
     onRetryNeedsConfirmation({ conv, message, context, override }) {
       const folder = context?.cwd || conv.cwd || '~';

@@ -164,14 +164,22 @@ export function createQueueStore(db) {
     /**
      * After a restart, rows that were running when the window closed become interrupted,
      * together with their streaming assistant messages. Queued rows stay untouched.
+     * Rows listed in `keep` are still owned by a live host session: they stay running, and so
+     * do their messages, so the UI can adopt them again.
+     * @param {{keep?: string[]}} [options]
      */
-    async recoverQueue() {
+    async recoverQueue({ keep = [] } = {}) {
       const now = Date.now();
+      const kept = JSON.stringify(keep.map(String));
       return db.transaction(`
         UPDATE messages SET status = 'interrupted'
-        WHERE role = 'assistant' AND status = 'streaming';
+        WHERE role = 'assistant' AND status = 'streaming' AND id NOT IN (
+          SELECT assistant_message_id FROM turn_queue
+          WHERE status = 'running' AND assistant_message_id IS NOT NULL
+            AND id IN (SELECT value FROM json_each(:kept)));
         UPDATE turn_queue SET status = 'interrupted', ended_at = :now
-        WHERE status = 'running' RETURNING id, conversation_id AS conversationId;`, { now });
+        WHERE status = 'running' AND id NOT IN (SELECT value FROM json_each(:kept))
+        RETURNING id, conversation_id AS conversationId;`, { now, kept });
     },
   };
 }

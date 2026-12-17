@@ -76,11 +76,17 @@ function connectBridge({
     return request(++nextId, method, args);
   }
 
-  function spawn(kind, args) {
-    const id = ++nextId;
+  /** Event fan-out for one remote handle; terminal events replay to late listeners. */
+  function createHub(kind) {
     const subscribers = new Map();
     const terminal = new Map();
+    // Session output can arrive (replay) before the caller subscribes; hold it until a listener exists.
+    const held = new Map();
     function emit(event, values) {
+      if (kind === 'session' && (event === 'stdout' || event === 'stderr') && !subscribers.has(event)) {
+        held.set(event, [...(held.get(event) ?? []), values]);
+        return;
+      }
       if (event === 'error') {
         if (terminal.has('error') || terminal.has('exit')) return;
         values = [remoteError(values[0])];
@@ -95,8 +101,16 @@ function connectBridge({
         const listeners = subscribers.get(event) ?? [];
         listeners.push(listener);
         subscribers.set(event, listeners);
+        for (const values of held.get(event) ?? []) listener(...values);
+        held.delete(event);
       }
     }
+    return { emit, listen, terminal };
+  }
+
+  function spawn(kind, args) {
+    const id = ++nextId;
+    const { emit, listen, terminal } = createHub(kind);
     handles.set(id, emit);
     const started = request(id, `${kind}.spawn`, args).catch(error => {
       handles.delete(id);
@@ -131,6 +145,54 @@ function connectBridge({
     };
   }
 
+  /**
+   * Persistent sessions: the bridge owns the process by turn ID, so a new socket can attach again.
+   * Output listeners receive (chunk, seq); pass the last seen seq + 1 to resume without duplicates.
+   * @param {string} turnId @param {{start?: any[], fromSeq?: number}} input
+   */
+  function openSession(turnId, { start, fromSeq = 0 }) {
+    const id = ++nextId;
+    const { emit, listen, terminal } = createHub('session');
+    let lastSeq = fromSeq - 1;
+    // Track the sequence here, not through a listener, so output stays held until the caller subscribes.
+    handles.set(id, (event, values) => {
+      if ((event === 'stdout' || event === 'stderr') && Number.isSafeInteger(values?.[1])) {
+        lastSeq = Math.max(lastSeq, values[1]);
+      }
+      emit(event, values);
+    });
+    const fail = error => {
+      handles.delete(id);
+      emit('error', [{ message: error.message, code: error.code }]);
+      return null;
+    };
+    const ready = (async () => {
+      if (start) await request(++nextId, 'session.start', [turnId, ...start]);
+      return request(id, 'session.attach', [turnId, fromSeq]);
+    })().catch(fail);
+    const done = () => terminal.has('exit') || terminal.has('error');
+    async function control(method, ...params) {
+      await ready;
+      if (done() && method !== 'kill' && method !== 'end') {
+        throw terminal.get('error')?.[0] ?? remoteError({ code: 'ESRCH', message: 'Proses sudah berhenti.' });
+      }
+      if (done()) return;
+      return call(`session.${method}`, turnId, ...params);
+    }
+    return {
+      turnId,
+      /** Resolves with {firstSeq, lastSeq, truncated}, or null when the session is missing. */
+      attached: ready,
+      lastSeq: () => lastSeq,
+      onOutput: listen,
+      onExit: listener => listen('exit', listener),
+      onError: listener => listen('error', listener),
+      write: data => control('write', data),
+      end: () => control('end'),
+      kill: signal => control('kill', signal ?? 'SIGTERM'),
+    };
+  }
+
   function namespace(group, names) {
     return Object.fromEntries(names.map(name => [name, (...args) => call(`${group}.${name}`, ...args)]));
   }
@@ -146,6 +208,14 @@ function connectBridge({
     },
     fs: namespace('fs', ['readText', 'writeText', 'appendText', 'list', 'exists', 'mkdirp', 'trash', 'rename', 'home']),
     pty: { spawn: (...args) => spawn('pty', args) },
+    // Bridge-only extension (not part of the host contract): processes that survive a closed socket.
+    sessions: {
+      start: (turnId, cmd, args, opts = {}) => openSession(turnId, { start: [cmd, args, opts] }),
+      attach: (turnId, fromSeq = 0) => openSession(turnId, { fromSeq }),
+      status: turnId => call('session.status', turnId),
+      list: () => call('session.list'),
+      kill: (turnId, signal) => call('session.kill', turnId, signal ?? 'SIGTERM'),
+    },
     app: namespace('app', ['notify', 'setBadge', 'openPath']),
   };
   return { platform, close };

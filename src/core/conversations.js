@@ -182,6 +182,19 @@ export function createConversationService(platform, store) {
       });
       return turn;
     },
+    /**
+     * Continue recording an already stored turn whose output is being replayed from the host.
+     * The replay starts from the first event, so the final write replaces the partial text and steps.
+     * @param {TurnInput & {assistantMessageId: string}} input
+     */
+    resumeTurn(input) {
+      const turn = /** @type {Turn} */ ({ ...input });
+      pendingTurns.set(turn, {
+        output: { text: '', steps: [], usage: null, status: 'streaming' },
+        timer: null, write: null, finalWrite: null, dirty: false, failed: false, sessionId: null,
+      });
+      return turn;
+    },
     recordEvent,
   };
 }

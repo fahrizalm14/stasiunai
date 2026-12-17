@@ -56,16 +56,25 @@ export function sidebarConversationStatus(conv, queue) {
 }
 
 /**
+ * Background Task tab: only steps flagged `background` by the adapters. Foreground turns stay in the chat.
+ * @typedef {{
+ *   canStop?: (conv: import('./state.js').Conversation, task: {messageId: string, step: import('./state.js').AgentStep}) => boolean,
+ *   stop?: (conv: import('./state.js').Conversation, task: {messageId: string, step: import('./state.js').AgentStep}) => Promise<unknown> | unknown,
+ *   survivesClose?: () => boolean,
+ * }} TaskControls
  * @param {HTMLElement} view
- * @param {(messageId: string) => void} revealMessage
+ * @param {(messageId: string, stepId?: string) => void} revealMessage
  * @param {(() => ReturnType<typeof import('../core/background-work.js').createBackgroundWork> | null) | null} [getBackgroundWork]
+ * @param {TaskControls} [controls] Per-task stop support; without it running rows explain why they cannot be stopped.
  */
-export function createTasksTab(view, revealMessage, getBackgroundWork = null) {
+export function createTasksTab(view, revealMessage, getBackgroundWork = null, controls = {}) {
   const section = el('section', 'panel-launcher');
-  const heading = el('h2', 'panel-launch-heading', 'Tugas');
+  const heading = el('h2', 'panel-launch-heading', 'Background Task');
   const list = el('div', 'panel-launch-tools');
-  const empty = el('p', 'panel-status-msg', 'Belum ada tugas latar belakang di chat ini.');
-  section.append(heading, list, empty);
+  const empty = el('p', 'panel-status-msg', 'Belum ada pekerjaan latar belakang di chat ini.');
+  const limit = el('p', 'panel-status-msg panel-task-limit',
+    'Menutup atau me-reload jendela menghentikan giliran yang sedang berjalan.');
+  section.append(heading, list, empty, limit);
   view.append(section);
   const rows = new Map();
 
@@ -77,6 +86,49 @@ export function createTasksTab(view, revealMessage, getBackgroundWork = null) {
     const work = getBackgroundWork?.() ?? null;
     if (work && !work.hasStep(conv?.id ?? '', step)) return 'Status tidak tersedia';
     return 'Berjalan';
+  }
+
+  /** @param {string} id */
+  function createRow(id) {
+    const node = el('div', 'panel-task-item');
+    const main = button('', () => revealMessage(row.task.messageId, String(row.task.step.id ?? '')), 'panel-launch-row');
+    const title = el('span', 'panel-launch-label');
+    const status = el('span', 'panel-launch-status');
+    main.append(createIcon('file', { size: 16 }), title, status, createIcon('chevron-right', { size: 13 }));
+    const actions = el('div', 'panel-task-actions');
+    const note = el('span', 'panel-task-note', 'Belum dapat dihentikan sendiri.');
+    const stop = button('Hentikan', () => stopTask(row), 'panel-task-stop');
+    actions.append(note, stop);
+    node.append(main, actions);
+    const row = { id, node, main, title, status, actions, note, stop, task: null, conv: null, stopping: false };
+    return row;
+  }
+
+  /** Stop exactly the task this row was created for, never another row or the parent turn. */
+  async function stopTask(row) {
+    const { task, conv } = row;
+    if (row.stopping || !task || !conv || !controls.stop) return;
+    row.stopping = true;
+    syncActions(row, 'Berjalan');
+    try {
+      await controls.stop(conv, task);
+    } finally {
+      // The next render shows the result from the shared step state; only the local flag is cleared here.
+      row.stopping = false;
+      syncActions(row, statusFor(row.conv, row.task.step));
+    }
+  }
+
+  function syncActions(row, status) {
+    const live = status === 'Berjalan';
+    const stoppable = live && Boolean(controls.stop) && (controls.canStop?.(row.conv, row.task) ?? true);
+    row.actions.hidden = !live;
+    row.note.hidden = !live || stoppable;
+    row.stop.hidden = !stoppable;
+    row.stop.disabled = row.stopping;
+    const label = row.stopping ? 'Menghentikan…' : 'Hentikan';
+    if (row.stop.textContent !== label) row.stop.textContent = label;
+    row.stop.setAttribute('aria-label', `${label} ${row.task.step.title}`);
   }
 
   /** @param {import('./state.js').Conversation | null} conv */
@@ -91,24 +143,26 @@ export function createTasksTab(view, revealMessage, getBackgroundWork = null) {
       rows.delete(id);
     }
     empty.hidden = tasks.length > 0;
+    // Only hosts whose processes outlive the window (the bridge) may omit the limit note.
+    limit.hidden = Boolean(controls.survivesClose?.());
     let running = 0;
     for (const task of tasks) {
       let row = rows.get(task.id);
       if (!row) {
-        const node = button('', () => revealMessage(task.messageId), 'panel-launch-row');
-        const title = el('span', 'panel-launch-label');
-        const status = el('span', 'panel-launch-status');
-        node.append(createIcon('file', { size: 16 }), title, status, createIcon('chevron-right', { size: 13 }));
-        row = { node, title, status };
+        row = createRow(task.id);
         rows.set(task.id, row);
-        list.append(node);
+        list.append(row.node);
       }
+      row.task = task;
+      row.conv = conv;
       const { title } = task.step;
       const status = statusFor(conv, task.step);
       if (status === 'Berjalan') running += 1;
+      else row.stopping = false;
       if (row.title.textContent !== title) row.title.textContent = title;
       if (row.status.textContent !== status) row.status.textContent = status;
-      row.node.title = `${title}\n${status}`;
+      row.main.title = `${title}\n${status}`;
+      syncActions(row, status);
     }
     return running;
   }

@@ -74,11 +74,14 @@ function fromRow(row) {
  *   onRetryNeedsConfirmation?: (details: {conv: Conversation, message: ChatMessage,
  *     context: any, override: Record<string, any>}) => void,
  *   maxActive?: number,
+ *   liveTurns?: () => Promise<string[]>,
+ *   releaseTurn?: (id: string) => Promise<unknown>,
  * }} deps
  */
 export function createTaskQueue({
   store, turns, getRepo, getChats, quotaState = () => 'available', ensureLoaded = async () => {},
   notifyDone = () => {}, onRetryNeedsConfirmation = () => {}, maxActive = MAX_ACTIVE,
+  liveTurns = async () => [], releaseTurn = async () => {},
 }) {
   const { state } = store;
   /** @type {TaskItem[]} */
@@ -619,18 +622,49 @@ export function createTaskQueue({
     return true;
   }
 
-  /** After a restart: running rows become interrupted, queued rows wait for "Lanjutkan antrean". */
+  /**
+   * After a restart: rows whose process the host still owns keep running and are adopted again; other
+   * running rows become interrupted. Queued rows wait for "Lanjutkan antrean".
+   */
   async function restore() {
     const repo = getRepo();
     if (!repo?.recoverQueue) return;
-    await repo.recoverQueue();
-    const rows = await repo.listQueue({ statuses: ['queued', 'interrupted'] });
-    items = rows.filter(row => row.status === 'queued').map(fromRow);
+    const live = new Set((await liveTurns().catch(() => [])).map(String));
+    await repo.recoverQueue({ keep: [...live] });
+    const rows = await repo.listQueue({ statuses: ['queued', 'interrupted', 'running'] });
+    const running = rows.filter(row => row.status === 'running' && live.has(row.id)).map(fromRow);
+    items = [...rows.filter(row => row.status === 'queued').map(fromRow), ...running];
     interrupted = rows.filter(row => row.status === 'interrupted').map(fromRow);
-    for (const item of items) if (item.kind === 'message') paused.add(item.conversationId);
+    for (const item of items) if (item.kind === 'message' && item.status === 'queued') paused.add(item.conversationId);
     for (const id of await repo.listPendingQuestionChats()) questionChats.add(id);
     store.notify();
     void pump();
+    for (const item of running) void adopt(item);
+  }
+
+  /**
+   * Follow a running turn again. When the chat or its stored message is unavailable, the row is
+   * marked interrupted like before, so the user can retry; nothing is ever spawned again.
+   * @param {TaskItem} item
+   */
+  async function adopt(item) {
+    const conv = byConversation(item.conversationId);
+    let started = false;
+    try {
+      if (conv && !conv.archived && !conv.deleting) {
+        if (!conv.loaded) await ensureLoaded(conv);
+        started = Boolean(turns.adopt?.(conv, item));
+      }
+    } catch { started = false; }
+    if (started) return;
+    items = items.filter(entry => entry !== item);
+    const repo = getRepo();
+    // The host can no longer be followed here, so stop its process instead of leaving it unowned.
+    await Promise.resolve(releaseTurn(item.id)).catch(() => {});
+    await repo.recoverQueue({ keep: items.filter(entry => entry.status === 'running' && entry.persisted).map(entry => entry.id) });
+    const rows = await repo.listQueue({ statuses: ['interrupted'] });
+    interrupted = rows.map(fromRow);
+    store.notify();
   }
 
   /**
