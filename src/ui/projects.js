@@ -144,6 +144,35 @@ export function createProjectDialog(mountPoint, handlers) {
   remoteText.textContent = 'Remote agent (khusus Antigravity)';
   remoteRow.append(remoteInput, remoteText);
 
+  const worktreeRow = document.createElement('label');
+  worktreeRow.className = 'form-checkbox-row';
+  const worktreeInput = document.createElement('input');
+  worktreeInput.type = 'checkbox';
+  worktreeInput.className = 'form-checkbox';
+  const worktreeText = document.createElement('span');
+  worktreeText.textContent = 'Buat worktree otomatis saat folder sedang dipakai chat lain';
+  worktreeRow.append(worktreeInput, worktreeText);
+
+  const carryRow = document.createElement('label');
+  carryRow.className = 'form-checkbox-row';
+  const carryInput = document.createElement('input');
+  carryInput.type = 'checkbox';
+  carryInput.className = 'form-checkbox';
+  const carryText = document.createElement('span');
+  carryText.textContent = 'Bawa perubahan lokal yang belum di-commit ke worktree baru';
+  carryRow.append(carryInput, carryText);
+
+  const setupInput = document.createElement('input');
+  setupInput.type = 'text';
+  setupInput.className = 'form-input form-input-mono';
+  setupInput.placeholder = 'Mis. bun install';
+  setupInput.spellcheck = false;
+  const setupField = makeField('proj-setup', 'Perintah setup worktree (opsional)', setupInput);
+  const setupHint = document.createElement('p');
+  setupHint.className = 'form-hint';
+  setupHint.textContent = 'Dijalankan tanpa shell di worktree baru sebelum pesan pertama. Hasilnya tampil sebagai langkah kerja.';
+  setupField.append(setupHint);
+
   const errorEl = document.createElement('p');
   errorEl.className = 'form-error';
   errorEl.setAttribute('role', 'alert');
@@ -182,6 +211,9 @@ export function createProjectDialog(mountPoint, handlers) {
     makeField('proj-effort', 'Reasoning default', effortSelect),
     makeField('proj-perm', 'Preset izin', permSelect),
     remoteRow,
+    worktreeRow,
+    carryRow,
+    setupField,
     errorEl,
     footer,
   );
@@ -255,6 +287,9 @@ export function createProjectDialog(mountPoint, handlers) {
       defaultEffort: effortSelect.value || null,
       permission: permSelect.value || null,
       remote: !remoteInput.disabled && remoteInput.checked,
+      worktreePolicy: worktreeInput.checked ? 'auto' : 'ask',
+      worktreeCarryChanges: carryInput.checked,
+      setupCommand: setupInput.value.trim() || null,
     };
 
     try {
@@ -296,6 +331,9 @@ export function createProjectDialog(mountPoint, handlers) {
       effortSelect.value = project?.defaultEffort || '';
       permSelect.value = project?.permission || '';
       remoteInput.checked = Boolean(project?.remote);
+      worktreeInput.checked = project?.worktreePolicy === 'auto';
+      carryInput.checked = Boolean(project?.worktreeCarryChanges);
+      setupInput.value = project?.setupCommand || '';
       syncAgentDependentControls();
     }
 

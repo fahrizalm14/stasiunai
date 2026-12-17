@@ -2,7 +2,28 @@
 /** @typedef {Awaited<ReturnType<typeof import('./store/repo.js').openStore>>} Store */
 /** @typedef {import('./store/repo.js').ProjectFields} ProjectFields */
 
+import { parseCommandLine } from './worktree-setup.js';
+
 export const DEFAULTS_SETTING = 'defaults';
+const WORKTREE_POLICIES = ['ask', 'auto'];
+
+/** @param {Partial<ProjectFields>} patch */
+function checkWorktreePolicy(patch) {
+  if (patch.worktreePolicy !== undefined && !WORKTREE_POLICIES.includes(patch.worktreePolicy)) {
+    throw new Error('Kebijakan worktree proyek tidak valid.');
+  }
+  if (patch.worktreeCarryChanges !== undefined && typeof patch.worktreeCarryChanges !== 'boolean') {
+    throw new Error('Opsi membawa perubahan lokal tidak valid.');
+  }
+  if (patch.setupCommand !== undefined && patch.setupCommand !== null && patch.setupCommand !== '') {
+    try {
+      if (typeof patch.setupCommand !== 'string') throw new Error('invalid');
+      parseCommandLine(patch.setupCommand);
+    } catch {
+      throw new Error('Perintah setup proyek tidak valid.');
+    }
+  }
+}
 
 /** @param {Platform} platform @param {Store} store */
 export function createProjectService(platform, store) {
@@ -26,11 +47,13 @@ export function createProjectService(platform, store) {
     /** @param {ProjectFields} input */
     async create(input) {
       await validatePath(input.path);
+      checkWorktreePolicy(input);
       return store.createProject(input);
     },
     /** @param {string} id @param {Partial<ProjectFields>} patch */
     async update(id, patch) {
       if (patch.path !== undefined) await validatePath(patch.path);
+      checkWorktreePolicy(patch);
       return store.updateProject(id, patch);
     },
     /** @param {string} id @param {boolean} [archived] */

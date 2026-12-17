@@ -24,7 +24,7 @@ export const HOLD_LABELS = {
   question: 'Menunggu jawabanmu',
   worktree: 'Folder worktree hilang',
   quota: 'Menunggu kuota',
-  folder: 'Menunggu chat lain di folder ini selesai. Pakai worktree agar bisa jalan bersamaan.',
+  folder: 'Menunggu chat lain di folder ini selesai.',
   slots: 'Menunggu slot agen',
   running: 'Menunggu giliran sebelumnya',
 };
@@ -98,6 +98,16 @@ export function createTaskQueue({
   const byConversation = id => state.conversations.find(conv => conv.id === id);
   const ordered = list => [...list].sort((a, b) => b.priority - a.priority || a.createdAt - b.createdAt);
 
+  /**
+   * Another running chat that currently uses the same folder as this chat.
+   * @param {Conversation} conv @param {string} [cwd]
+   * @returns {Conversation | null}
+   */
+  function folderConflict(conv, cwd = conv.cwd || '~') {
+    const folder = folderKey(cwd);
+    return state.conversations.find(other => other !== conv && other.running && folderKey(other.cwd) === folder) ?? null;
+  }
+
   /** @param {Conversation} conv @param {TaskItem} [head] @returns {HoldReason} */
   function holdReason(conv, head = ordered(items.filter(item => item.conversationId === conv.id && item.status === 'queued'))[0]) {
     if (!head) return '';
@@ -109,8 +119,7 @@ export function createTaskQueue({
       const qState = quotaState(head.context.agent, head.context.model);
       if (qState === 'blocked' || (qState === 'awaiting' && head.kind === 'message')) return 'quota';
     }
-    const folder = folderKey(head.context.cwd);
-    if (state.conversations.some(other => other !== conv && other.running && folderKey(other.cwd) === folder)) return 'folder';
+    if (folderConflict(conv, head.context.cwd)) return 'folder';
     if (state.conversations.filter(other => other.running).length >= maxActive) return 'slots';
     return '';
   }
@@ -599,6 +608,6 @@ export function createTaskQueue({
     interruptedFor: conversationId => interrupted.filter(item => item.conversationId === conversationId),
     isPaused: conversationId => paused.has(conversationId) && items.some(item => item.conversationId === conversationId && item.status === 'queued'),
     hasQuestion: conversationId => questionChats.has(conversationId),
-    holdReason,
+    holdReason, folderConflict,
   };
 }

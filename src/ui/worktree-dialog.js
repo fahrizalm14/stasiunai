@@ -9,7 +9,8 @@ import { manageDialog } from './dialog-lifecycle.js';
  *   reasons?: string[],
  *   confirmLabel?: string,
  *   danger?: boolean,
- *   onConfirm?: () => Promise<void> | void,
+ *   checkbox?: { label: string, checked?: boolean },
+ *   onConfirm?: (checked: boolean) => Promise<void> | void,
  *   secondaryLabel?: string,
  *   secondaryDanger?: boolean,
  *   onSecondary?: () => Promise<void> | void,
@@ -46,6 +47,15 @@ export function createWorktreeDialog(host) {
   const confirmBtn = document.createElement('button');
   confirmBtn.type = 'button';
 
+  const checkRow = document.createElement('label');
+  checkRow.className = 'form-checkbox-row';
+  checkRow.hidden = true;
+  const checkInput = document.createElement('input');
+  checkInput.type = 'checkbox';
+  checkInput.className = 'form-checkbox';
+  const checkText = document.createElement('span');
+  checkRow.append(checkInput, checkText);
+
   actions.append(cancelBtn, secondaryBtn, confirmBtn);
   dialog.append(title, body, error, actions);
   host.appendChild(dialog);
@@ -63,13 +73,13 @@ export function createWorktreeDialog(host) {
     cancelBtn.disabled = busy;
   }
 
-  /** @param {(() => Promise<void> | void) | undefined} handler */
+  /** @param {((checked: boolean) => Promise<void> | void) | undefined} handler */
   async function run(handler) {
     if (!handler || confirmBtn.disabled) return;
     setBusy(true);
     error.hidden = true;
     try {
-      await handler();
+      await handler(checkInput.checked);
       setBusy(false);
       ctrl.close();
     } catch (failure) {
@@ -104,6 +114,10 @@ export function createWorktreeDialog(host) {
         }
         nodes.push(list);
       }
+      checkRow.hidden = !options.checkbox;
+      checkInput.checked = Boolean(options.checkbox?.checked);
+      checkText.textContent = options.checkbox?.label ?? '';
+      if (options.checkbox) nodes.push(checkRow);
       body.replaceChildren(...nodes);
       error.hidden = true;
       const canConfirm = Boolean(options.onConfirm);

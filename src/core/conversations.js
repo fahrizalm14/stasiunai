@@ -170,11 +170,12 @@ export function createConversationService(platform, store) {
         sessions: Object.fromEntries(latest.map(row => [row.agent, row.sessionId])),
       };
     },
-    /** @param {TurnInput} input */
+    /** @param {TurnInput & {initialSteps?: object[]}} input */
     async beginTurn(input) {
-      const turn = { ...input, ...await store.insertTurn(input) };
+      const { initialSteps = [], ...turnInput } = input;
+      const turn = { ...turnInput, ...await store.insertTurn(turnInput) };
       pendingTurns.set(turn, {
-        output: { text: '', steps: [], usage: null, status: 'streaming' },
+        output: { text: '', steps: Array.isArray(initialSteps) ? [...initialSteps] : [], usage: null, status: 'streaming' },
         timer: null, write: null, finalWrite: null, dirty: false, failed: false, sessionId: null,
       });
       return turn;

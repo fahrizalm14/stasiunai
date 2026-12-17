@@ -17,6 +17,9 @@ import { createBackgroundWork } from '../core/background-work.js';
  * @property {string | null} defaultModel
  * @property {EffortLevel | null} defaultEffort
  * @property {PermissionPreset | null} permission
+ * @property {'ask'|'auto'} [worktreePolicy]
+ * @property {boolean} [worktreeCarryChanges]
+ * @property {string | null} [setupCommand]
  * @property {number} createdAt
  * @property {number} updatedAt
  *
@@ -101,6 +104,7 @@ import { createBackgroundWork } from '../core/background-work.js';
  * @property {'project'|'worktree'} [workdirMode] Choice for a draft chat in a Git project.
  * @property {{root: string, head: string, label: string} | null} [gitBase] Base commit offered for a new worktree.
  * @property {string} [gitBaseFor] Working folder that gitBase was looked up for.
+ * @property {AgentStep[]} [pendingSteps] Work steps prepended to the chat's next turn (e.g. worktree setup).
  */
 
 let idCounter = 1;

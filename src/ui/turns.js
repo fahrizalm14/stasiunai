@@ -162,6 +162,8 @@ export function createChatTurns({
 
   async function run(conv, platform, context, controller, isRetry, titleText, queueId = null) {
     const { agent, prompt, model, effort, files, ...options } = context;
+    const seededSteps = conv.pendingSteps?.length ? conv.pendingSteps : [];
+    if (seededSteps.length) conv.pendingSteps = [];
     const backgroundOwner = nextId('turn');
     let backgroundFolder = normalizeWorkFolder(options.cwd || '~');
     const fromAgent = conv.lastMessageAgent;
@@ -187,7 +189,7 @@ export function createChatTurns({
     /** @type {import('./state.js').ChatMessage} */
     const message = {
       id: nextId('ast'), role: 'assistant', createdAt: startedAt, startedAt,
-      agent, model, effort, text: '', steps: [], status: 'streaming', activity: 'preparing', retryContext: context,
+      agent, model, effort, text: '', steps: [...seededSteps], status: 'streaming', activity: 'preparing', retryContext: context,
     };
     conv.messages.push(message);
     conv.lastMessageAgent = agent;
@@ -317,11 +319,13 @@ export function createChatTurns({
             cwd: options.cwd,
             remote: Boolean(options.remote),
             prompt, ...(files?.length ? { files } : {}), ...(queueId ? { queueId } : {}),
+            ...(seededSteps.length ? { initialSteps: seededSteps } : {}),
           });
         } catch (error) {
           // Another window or a double submit already started this queued turn: show nothing twice.
           if (error?.code === 'EQUEUE') {
             skipped = true;
+            if (seededSteps.length) conv.pendingSteps = [...seededSteps, ...(conv.pendingSteps ?? [])];
             conv.messages = conv.messages.filter(item => item !== message && item !== divider && item !== userMessage);
             controller.abort();
             return;

@@ -132,7 +132,9 @@ function iconButton(icon, label, onClick) {
  * Queued messages of the active chat, shown at the top of the composer card.
  * Each row can be sent now (stopping the running turn) or cancelled.
  * @param {{ onCancel: (id: string) => void, onSendNow?: (id: string) => void,
- *   onResume: (conversationId: string) => void, onRetryQuota?: (conversationId: string) => void }} handlers
+ *   onResume: (conversationId: string) => void, onRetryQuota?: (conversationId: string) => void,
+ *   shouldOfferWorktree?: (conv: import('./state.js').Conversation) => boolean,
+ *   onWorktree?: (conversationId: string) => void, onWait?: (conversationId: string) => void }} handlers
  */
 export function createQueueStrip(handlers) {
   const strip = el('div', 'composer-queue');
@@ -147,8 +149,9 @@ export function createQueueStrip(handlers) {
     const paused = queue.isPaused(conv.id);
     const reason = items.length ? queue.holdReason(conv) : '';
     const joinable = items.map(item => Boolean(queue.canAdd?.(conv, item)));
+    const offer = reason === 'folder' && Boolean(handlers.shouldOfferWorktree?.(conv));
     const key = JSON.stringify([conv.id, items.map(item => [item.id, item.titleText]), added.map(item => item.id),
-      paused, reason, joinable, conv.running]);
+      paused, reason, joinable, conv.running, offer]);
     if (key === lastKey) return;
     lastKey = key;
     strip.hidden = !items.length && !added.length;
@@ -157,7 +160,12 @@ export function createQueueStrip(handlers) {
     // The normal case (agent still working) needs no note: the rows already say "next".
     if (reason && reason !== 'running') {
       const note = el('div', 'composer-queue-note');
-      note.append(createIcon('info', { size: 13 }), el('span', '', HOLD_LABELS[reason]));
+      note.append(createIcon('info', { size: 13 }),
+        el('span', '', offer ? 'Folder ini sedang dipakai chat lain.' : HOLD_LABELS[reason]));
+      if (offer) {
+        note.append(button('Jalankan di worktree baru', () => handlers.onWorktree?.(conv.id), 'composer-queue-link'));
+        note.append(button('Tunggu', () => handlers.onWait?.(conv.id), 'composer-queue-link'));
+      }
       if (paused) note.append(button('Lanjutkan', () => handlers.onResume(conv.id), 'composer-queue-link'));
       if (reason === 'quota') note.append(button('Coba lagi', () => handlers.onRetryQuota?.(conv.id), 'composer-queue-link'));
       children.push(note);

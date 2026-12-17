@@ -76,14 +76,20 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
       body: [
         `StasiunAI membuat salinan kerja terpisah dari commit ${current.gitBase?.label ?? 'terakhir'}. `
           + 'Giliran berikutnya berjalan di sana tanpa mengubah folder asal.',
-        'Perubahan yang belum masuk commit tetap berada di folder asal dan tidak ikut terbawa.',
+        'Perubahan yang belum masuk commit tetap berada di folder asal, kecuali kamu memilih untuk membawanya.',
         'Claude Code mencatat sesi per folder, jadi giliran Claude berikutnya memulai sesi baru dengan ringkasan chat ini. '
           + 'Codex dan Antigravity tetap melanjutkan sesinya.',
       ],
+      checkbox: {
+        label: 'Bawa perubahan lokal yang belum di-commit',
+        checked: Boolean(worktrees.carriesByDefault?.(current)),
+      },
       confirmLabel: 'Pindahkan',
-      onConfirm: async () => {
-        await worktrees.moveToWorktree(current);
-        toast('Chat sekarang bekerja di worktree.', { tone: 'success' });
+      onConfirm: async checked => {
+        const result = await worktrees.moveToWorktree(current, { carryChanges: Boolean(checked) });
+        const note = result?.dirty && !result?.carried ? ' Perubahan yang belum di-commit tetap di folder asal.'
+          : result?.carried ? ' Perubahan lokal yang belum di-commit ikut dibawa ke worktree.' : '';
+        toast(`Chat sekarang bekerja di worktree.${note}`, { tone: 'success' });
       },
     });
   }
