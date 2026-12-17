@@ -31,7 +31,6 @@ import { describeModelQuota, openQuotaPopover } from './ui/quota-popover.js';
 import { createContextMeter } from './ui/context-meter.js';
 import { createRightPanel } from './ui/right-panel.js';
 import { createSideChats } from './ui/side-chat.js';
-import { createSideChatView } from './ui/side-chat-view.js';
 import { displayPath } from './ui/step-summary.js';
 import { wireNarrowDrawers } from './ui/drawers.js';
 import {
@@ -221,6 +220,7 @@ function mountChatShell() {
     getWorkspace: persistence.getWorkspace,
     getBackgroundWork: () => store.backgroundWork,
     revealTaskMessage: (id, stepId) => messagesView.revealMessage(id, stepId),
+    onSideChatClose: () => sideChats.close(store.getActiveConversation()?.id),
     createMemoryTab: (view, deps) => createMemoryTab(view, {
       ...deps, memory, getHome: () => homeDir || '~', toast: (message, options) => toaster.show(message, options),
     }),
@@ -503,12 +503,9 @@ function mountChatShell() {
     store, getPlatform: () => (canSend(store.state) ? activePlatform : null),
     notify: (message, options) => toaster.show(message, options),
   });
-  const sideView = createSideChatView(composerEl, {
-    onClose: () => sideChats.close(store.getActiveConversation().id),
-  });
   store.subscribe(() => {
     const conv = store.getActiveConversation();
-    sideView.render(conv ? sideChats.get(conv.id) : null);
+    rightPanel?.renderSideChat(conv ? sideChats.get(conv.id) : null);
   });
 
   const composer = createComposer(composerEl, {
@@ -519,7 +516,11 @@ function mountChatShell() {
     onSendError: message => toaster.show(message, { tone: 'error' }),
     onSend(text, attachments) {
       const conv = store.getActiveConversation();
-      if (sideChats.handles(text)) return sideChats.ask(conv, text, Boolean(attachments?.length));
+      if (sideChats.handles(text)) {
+        const handled = sideChats.ask(conv, text, Boolean(attachments?.length));
+        if (handled) rightPanel?.showSideChat();
+        return handled;
+      }
       return (async () => {
         if (!attachments?.length) return tasks.submit(conv, { prompt: text });
         const isDemoOrFake = store.state.platformMode === 'demo' || store.state.platformMode === 'fake';

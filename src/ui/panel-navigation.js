@@ -8,6 +8,7 @@ const TOOLS = [
   { id: 'terminal', label: 'Terminal', icon: 'terminal', detail: 'Shell proyek' },
   { id: 'artifacts', label: 'Artefak', icon: 'layers', detail: 'Hasil percakapan' },
   { id: 'memory', label: 'Memori', icon: 'sparkle', detail: 'Sesi, proyek, global' },
+  { id: 'side', label: 'Side chat', icon: 'message', detail: 'Tanya tanpa masuk riwayat chat' },
 ];
 
 function iconButton(label, icon, className) {
