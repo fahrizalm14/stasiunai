@@ -499,3 +499,46 @@ test('agy recorded samples map tool steps to Work Block titles, kinds and file i
   const ls = await readSteps('agy-ls.jsonl');
   expect(ls.find(step => step.kind === 'command').title).toBe('Bash');
 });
+
+test('Antigravity child conversation results never change the parent turn', () => {
+  const state = {};
+  const feed = record => agy.parseLine(JSON.stringify(record), state);
+  feed({ event: 'init', conversation_id: 'parent' });
+  feed({ event: 'step_update', step_update: { step_type: 'subagent', step_index: 1, state: 'ACTIVE',
+    subagent_info: { subagents: [{ role: 'Peneliti', conversation_id: 'child' }] } } });
+  const childResult = feed({ event: 'result', result: { conversation_id: 'child', status: 'SUCCESS', response: 'anak' } });
+  expect(childResult.map(event => event.type)).toEqual(['step']);
+  expect(childResult[0]).toMatchObject({ key: '1', detail: expect.stringContaining('anak') });
+  expect(feed({ event: 'error', conversation_id: 'stranger', error: { message: 'asing' } })).toEqual([]);
+  expect(feed({ event: 'result', result: { conversation_id: 'stranger', status: 'SUCCESS', response: 'asing' } })).toEqual([]);
+  const parentResult = feed({ event: 'result', result: { conversation_id: 'parent', status: 'SUCCESS', response: 'utama' } });
+  expect(answer(parentResult)).toBe('utama');
+  expect(parentResult.filter(event => event.type === 'done')).toEqual([{ type: 'done', status: 'success' }]);
+  expect(parentResult.some(event => event.type === 'session')).toBe(false);
+  expect(state.sessionId).toBe('parent');
+});
+
+test('Antigravity keeps each subagent output separate within one parent step', () => {
+  const state = {};
+  const feed = record => agy.parseLine(JSON.stringify(record), state);
+  feed({ event: 'init', conversation_id: 'parent' });
+  feed({ event: 'step_update', step_update: { step_type: 'subagent', step_index: 1, state: 'ACTIVE',
+    subagent_info: { subagents: [
+      { role: 'Peneliti', conversation_id: 'A' },
+      { role: 'Peneliti', conversation_id: 'B' },
+    ] } } });
+  const text = (conversation, delta) => feed({ event: 'step_update', step_update: { step_type: 'agent_response',
+    conversation_id: conversation, step_index: 1, text_delta: delta } });
+  text('A', 'A1');
+  const lastB = text('B', 'B1');
+  expect(lastB[0]).toMatchObject({ key: '1' });
+  expect(lastB[0].detail).toContain('Peneliti 1:\nA1\n\nPeneliti 2:\nB1');
+  const lastA = text('A', 'A2');
+  expect(lastA[0].detail).toContain('Peneliti 1:\nA1A2\n\nPeneliti 2:\nB1');
+  // A later snapshot that only mentions A must not erase B's output.
+  const snapshot = feed({ event: 'step_update', step_update: { step_type: 'subagent', step_index: 1, state: 'ACTIVE',
+    subagent_info: { subagents: [{ role: 'Peneliti', result: 'selesai', conversation_id: 'A' }] } } });
+  expect(snapshot[0].key).toBe('1');
+  expect(snapshot[0].detail).toContain('Peneliti 2:\nB1');
+  expect(snapshot[0].detail).toContain('Peneliti 1:\nA1A2');
+});

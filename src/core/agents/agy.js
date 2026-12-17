@@ -57,11 +57,31 @@ export function buildArgs(opts) {
   return args;
 }
 
+/**
+ * Builds the Work Block detail of a subagent step: the snapshot text followed by the streamed
+ * output of every child registered under that step, in registration order. Children missing from
+ * a later snapshot keep their output.
+ * @param {object} state
+ * @param {string} key parent step key
+ * @param {string} base snapshot text for the parent step
+ * @returns {string}
+ */
+function subagentDetail(state, key, base) {
+  const parts = [base];
+  for (const [conversation, owner] of state.subagentSteps ?? []) {
+    const text = state.subagentText?.get(conversation);
+    if (owner.key === key && text) parts.push(`${state.subagentLabels?.get(conversation) ?? 'Subagen'}:\n${text}`);
+  }
+  return parts.filter(Boolean).join('\n\n');
+}
+
 function stepUpdate(update, state) {
   const type = typeof update.step_type === 'string' ? update.step_type.toLowerCase() : '';
   if (type === 'subagent') {
     const subagents = update.subagent_info?.subagents;
     const byConversation = state.subagentSteps ??= new Map();
+    const labels = state.subagentLabels ??= new Map();
+    const bases = state.subagentBase ??= new Map();
     const descriptions = Array.isArray(subagents) ? subagents.flatMap(agent => {
       const name = agent?.role ?? agent?.type_name;
       const description = agent?.result ?? agent?.initial_prompt;
@@ -69,8 +89,15 @@ function stepUpdate(update, state) {
     }).join('\n') : '';
     const parent = { ...step('tool', 'Subagen', descriptions, stepState(update.state)), background: true };
     if (Array.isArray(subagents) && Number.isInteger(update.step_index)) {
-      parent.key = String(update.step_index);
-      for (const agent of subagents) if (typeof agent?.conversation_id === 'string') byConversation.set(agent.conversation_id, parent);
+      const key = String(update.step_index);
+      parent.key = key;
+      bases.set(key, descriptions);
+      subagents.forEach((agent, index) => {
+        if (typeof agent?.conversation_id !== 'string') return;
+        byConversation.set(agent.conversation_id, parent);
+        labels.set(agent.conversation_id, `${agent?.role ?? agent?.type_name ?? 'Subagen'} ${index + 1}`);
+      });
+      parent.detail = subagentDetail(state, key, descriptions);
     }
     return [parent];
   }
@@ -200,17 +227,25 @@ export function parseLine(line, state = {}) {
   if (!record) return [];
   const event = record.event ?? (record.status && Object.hasOwn(record, 'conversation_id') ? 'result' : undefined);
   const update = record.step_update ?? record;
-  const conversation = update.conversation_id;
   const parentConversation = state.sessionId ?? state.parentConversation;
-  if (parentConversation && conversation && conversation !== parentConversation && event === 'step_update') {
-    // A child response can only decorate the parent subagent step. Its text is never part of
-    // the active conversation's assistant response.
-    const parent = state.subagentSteps?.get(conversation);
-    if (!parent || update.step_type !== 'agent_response' || typeof update.text_delta !== 'string') return [];
+  // Terminal records carry their conversation in `result`, or at the top level for error and limit records.
+  const source = event === 'result' ? (record.result?.conversation_id ?? record.conversation_id) : update.conversation_id;
+  if (parentConversation && typeof source === 'string' && source && source !== parentConversation && event !== 'init') {
+    // Records from another conversation never change the parent's session, text, or terminal status.
+    // Only registered subagent children may decorate their own parent step.
+    const parent = state.subagentSteps?.get(source);
+    if (!parent) return [];
     const deltas = state.subagentText ??= new Map();
-    const detail = ((deltas.get(conversation) ?? '') + update.text_delta).slice(0, 8_000);
-    deltas.set(conversation, detail);
-    return [{ ...parent, detail }];
+    if (event === 'step_update') {
+      if (update.step_type !== 'agent_response' || typeof update.text_delta !== 'string') return [];
+      deltas.set(source, ((deltas.get(source) ?? '') + update.text_delta).slice(0, 8_000));
+    } else if (event === 'result') {
+      const response = (record.result ?? record).response;
+      if (typeof response === 'string' && response.trim() && !deltas.has(source)) deltas.set(source, response.slice(0, 8_000));
+    } else {
+      return [];
+    }
+    return [{ ...parent, detail: subagentDetail(state, parent.key, state.subagentBase?.get(parent.key) ?? '') }];
   }
   if (event === 'step_update' && update.step_type === 'user_input' && !state.backgroundOnly) {
     const inputs = state.observedAgyInputs ??= new Set();
