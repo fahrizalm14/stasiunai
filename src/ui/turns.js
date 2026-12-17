@@ -111,7 +111,7 @@ export function createChatTurns({
   onTurnSettled = () => {}, onLimit = () => {}, prepareContext = null, scheduleFrame = requestAnimationFrame,
   startTurn = startAgentTurn, ensureModelsLoaded = async () => {}, alignModel = () => {},
   getPermissionEnv = () => ({}), onInputRead = () => {}, onBackgroundSettled = () => {},
-  backgroundWork = null, notify = () => {},
+  backgroundWork = null, notify = () => {}, onApprovalRequested = () => {},
 }) {
   /** @type {Map<import('./state.js').Conversation, AbortController>} */
   const controllers = new Map();
@@ -496,6 +496,7 @@ export function createChatTurns({
               message.approvals = [...(message.approvals ?? []), {
                 id: event.id, tool: event.tool, path: event.path, detail: event.detail, write: event.write,
               }];
+              onApprovalRequested(conv, event);
               break;
             case 'error':
               message.error = { code: event.code, message: event.message || genericError().message };

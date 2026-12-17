@@ -19,6 +19,7 @@ export const COLLAPSED_PROJECTS_KEY = 'stasiunai:project-collapsed';
 
 const STATUS_ICONS = {
   question: 'circle-help',
+  approval: 'shield',
   queued: 'clock',
   paused: 'pause',
   blocked: 'lock',

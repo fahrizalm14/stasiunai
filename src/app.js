@@ -78,6 +78,7 @@ const turns = createChatTurns({
   onInputRead: (conv, id) => tasks.queue.onInputRead(conv, id),
   onBackgroundSettled: (conv, step) => tasks.notifyBackgroundSettled(conv, step),
   notify: (message, options) => toaster.show(message, options),
+  onApprovalRequested: (conv, request) => tasks.notifyApproval(conv, request),
 });
 const tasks = createTaskFeatures({
   store, getTurns: () => turns, persistence, quota,

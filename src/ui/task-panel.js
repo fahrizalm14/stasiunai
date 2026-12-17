@@ -46,8 +46,10 @@ export function taskStatus(conv, queue) {
 /** @param {import('./state.js').Conversation} conv @param {TaskQueue} queue */
 export function sidebarConversationStatus(conv, queue) {
   const status = taskStatus(conv, queue);
-  if (status?.tone === 'running' || status?.tone === 'question') return status;
   const prompt = activeTurnPrompt(conv);
+  // A permission request outranks the running pulse: the turn cannot continue until it is answered.
+  if (prompt?.kind === 'approval') return { label: 'Butuh izin', tone: 'approval', queued: status?.queued ?? 0 };
+  if (status?.tone === 'running' || status?.tone === 'question') return status;
   if (prompt?.kind === 'question') return { label: 'Butuh jawaban', tone: 'question', queued: status?.queued ?? 0 };
   if (prompt?.kind === 'blocked') return { label: 'Terblokir oleh izin', tone: 'blocked', queued: status?.queued ?? 0 };
   return status;
