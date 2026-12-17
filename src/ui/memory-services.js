@@ -14,6 +14,7 @@ import { createMemoryScopes } from '../core/memory/scopes.js';
 import { cleanLegacyBlocks, ensureProjectLink } from '../core/memory/sync.js';
 import { createInternalTask, INTERNAL_TASK_SETTING } from './internal-task.js';
 import { createUsageLedger, summarizeUsage } from '../core/usage-ledger.js';
+import { buildWorktreeContext } from '../core/worktree-context.js';
 
 const MARK_PREFIX = 'memoryMark:';
 const SNAPSHOT_PREFIX = 'memorySnapshot:';
@@ -79,9 +80,23 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
       const { signal } = input;
       signal?.throwIfAborted();
       const parts = services();
-      if (!parts) return { prompt: `${APP_NOTE}\n\n---\n${input.prompt}`, resume: false, handoff: null };
+      if (!parts) {
+        const note = buildWorktreeContext({ worktree: input.worktree });
+        const prefix = [APP_NOTE, note].filter(Boolean).join('\n\n');
+        return { prompt: `${prefix}\n\n---\n${input.prompt}`, resume: false, handoff: null };
+      }
       const { repo, scopes } = parts;
       const { conversationId, toAgent, projectId } = input;
+      let worktreeNote = '';
+      if (input.worktree?.path && input.worktree?.repo) {
+        let setupCommand = null;
+        if (projectId) {
+          try {
+            setupCommand = (await repo.getProject?.(projectId))?.setupCommand ?? null;
+          } catch { /* Missing project metadata keeps the note without setup info. */ }
+        }
+        worktreeNote = buildWorktreeContext({ worktree: input.worktree, setupCommand });
+      }
       const rows = await repo.listSessionMemories(conversationId);
       let snapshot = '';
       let delivered = 0;
@@ -95,6 +110,7 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
         const memory = composeContext(snapshot, rows);
         const partsList = [
           APP_NOTE,
+          worktreeNote,
           memory && contextData('memori tersimpan', memory),
           `${COMPACT_PREAMBLE}\n${contextData('pemadatan', pendingCompact.summary)}`,
           input.prompt,
@@ -148,7 +164,7 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
         if (!isDemo() && projectId && toAgent === 'claude') {
           await ensureProjectLink(parts.platform, input.cwd).catch(() => {});
         }
-        update = APP_NOTE;
+        update = [APP_NOTE, worktreeNote].filter(Boolean).join('\n\n');
       }
 
       if (update) prepared.prompt = `${update}\n\n---\n${prepared.prompt}`;

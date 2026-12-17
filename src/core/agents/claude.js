@@ -20,6 +20,10 @@ export function buildArgs(opts) {
     '--permission-mode', modes[preset]];
   if (opts.minimal) args.push('--tools', '', '--no-session-persistence');
   else if (preset === 'read') args.push('--disallowedTools', 'Edit,Write,NotebookEdit');
+  // Worktree sessions must not write into the origin checkout outside their working directory.
+  if (opts.protectWrites && !opts.minimal) {
+    args.push(`--settings=${JSON.stringify({ permissions: { blockWritesOutsideWorkingDirectories: true } })}`);
+  }
   if (opts.sessionId) args.push('--resume', opts.sessionId);
   if (opts.model) args.push('--model', opts.model);
   const effort = mapEffort('claude', opts.effort);

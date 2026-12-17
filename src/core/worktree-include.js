@@ -103,7 +103,7 @@ export function matchesInclude(rules, relPath) {
 }
 
 /** @param {string} relPath */
-function safeRelative(relPath) {
+export function isSafeRelativePath(relPath) {
   if (!relPath || relPath.startsWith('/') || relPath.includes('\\') || /[\0\r\n]/.test(relPath)) return false;
   return relPath.split('/').every(segment => segment && segment !== '.' && segment !== '..');
 }
@@ -112,7 +112,7 @@ function safeRelative(relPath) {
  * Cached directory listings so path type checks never read file contents.
  * @param {Platform} platform
  */
-function makeEntries(platform) {
+export function createEntryCache(platform) {
   /** @type {Map<string, Promise<import('../platform/contract.js').DirEntry[]>>} */
   const cache = new Map();
   return dir => {
@@ -131,7 +131,7 @@ function makeEntries(platform) {
  * @param {(dir: string) => Promise<import('../platform/contract.js').DirEntry[]>} entries
  * @param {boolean} [parentsOnly]
  */
-async function safeComponents(platform, root, relPath, entries, parentsOnly = false) {
+export async function pathComponentsSafe(platform, root, relPath, entries, parentsOnly = false) {
   const segments = relPath.split('/');
   let dir = root;
   const limit = parentsOnly ? segments.length - 1 : segments.length;
@@ -176,12 +176,12 @@ export async function copyWorktreeIncludes(platform, { repo, worktree }) {
   const listing = await runGit(platform, repo, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z']);
   if (listing.code !== 0) throw new Error('Gagal membaca daftar file ignored untuk .worktreeinclude.');
   if (listing.truncated) throw new Error('Daftar file .worktreeinclude terlalu panjang.');
-  const entries = makeEntries(platform);
+  const entries = createEntryCache(platform);
   let copied = 0;
   for (const relPath of listing.stdout.split('\0').filter(Boolean)) {
-    if (!safeRelative(relPath) || !matchesInclude(rules, relPath)) continue;
-    if (!await safeComponents(platform, repo, relPath, entries)) continue;
-    if (!await safeComponents(platform, worktree, relPath, entries, true)) continue;
+    if (!isSafeRelativePath(relPath) || !matchesInclude(rules, relPath)) continue;
+    if (!await pathComponentsSafe(platform, repo, relPath, entries)) continue;
+    if (!await pathComponentsSafe(platform, worktree, relPath, entries, true)) continue;
     const dest = `${worktree}/${relPath}`;
     if (await platform.fs.exists(dest)) continue;
     if (!await copyFile(platform, `${repo}/${relPath}`, dest)) {
@@ -210,12 +210,12 @@ export async function carryUncommitted(platform, { repo, worktree }) {
   const listing = await runGit(platform, repo, ['ls-files', '--others', '--exclude-standard', '-z']);
   if (listing.code !== 0) throw new Error('Gagal membaca file baru yang belum di-commit.');
   if (listing.truncated) throw new Error('Daftar file lokal terlalu panjang untuk dibawa ke worktree.');
-  const entries = makeEntries(platform);
+  const entries = createEntryCache(platform);
   let copied = 0;
   for (const relPath of listing.stdout.split('\0').filter(Boolean)) {
-    if (!safeRelative(relPath)) continue;
-    if (!await safeComponents(platform, repo, relPath, entries)) continue;
-    if (!await safeComponents(platform, worktree, relPath, entries, true)) continue;
+    if (!isSafeRelativePath(relPath)) continue;
+    if (!await pathComponentsSafe(platform, repo, relPath, entries)) continue;
+    if (!await pathComponentsSafe(platform, worktree, relPath, entries, true)) continue;
     const dest = `${worktree}/${relPath}`;
     if (await platform.fs.exists(dest)) continue;
     if (!await copyFile(platform, `${repo}/${relPath}`, dest)) {

@@ -295,7 +295,7 @@ export function createChatTurns({
               const prepared = await prepareContext({
                 conversationId: conv.id, toAgent: agent, toModel: model, fromAgent,
                 prompt, projectId: conv.projectId ?? null, cwd: options.cwd, sessionId: options.sessionId,
-                signal: controller.signal,
+                worktree: conv.worktree ?? null, signal: controller.signal,
               });
               agentPrompt = prepared?.prompt || prompt;
               acknowledgeContext = prepared?.acknowledge;
@@ -377,6 +377,7 @@ export function createChatTurns({
         backgroundFolder = typeof resolvedFolder === 'string' ? resolvedFolder : await resolvedFolder;
         const stream = await startTurn(platform, agent, {
           ...options, prompt: agentPrompt, model, effort, signal: controller.signal, planTasks: previousPlan?.info.todos,
+          protectWrites: Boolean(conv.worktree && options.cwd === conv.worktree.path),
           keepAlive: platform.kind !== 'fake' && store.state.platformMode !== 'demo',
           onBackgroundStep: event => {
             void recordStep(event);

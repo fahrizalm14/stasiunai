@@ -60,6 +60,15 @@ Claude menggunakan alias model, Codex membaca katalog lokal, dan Antigravity mem
 
 Satu percakapan menyimpan satu atau lebih sesi CLI. Balasan pada agen yang sama melanjutkan sesi tersebut. Pergantian agen menyertakan ringkasan tujuan, keputusan, pekerjaan yang sudah dilakukan, dan sisanya. Kembali ke agen sebelumnya melanjutkan sesi lama dengan ringkasan pesan yang terlewat. Bila kuota memblokir eksekusi, UI dapat menawarkan agen lain lewat alur handoff yang sama.
 
+### Worktree per percakapan
+
+- Chat proyek Git dapat bekerja di folder proyek atau worktree baru di `~/.stasiunai/worktrees/` dengan HEAD terlepas dari commit dasar. Path worktree disimpan pada percakapan agar CLI, Terminal, Perubahan, dan Artefak memakai folder yang sama, termasuk setelah aplikasi dibuka ulang.
+- Saat pesan dikirim di chat tanpa sesi CLI, folder proyek sedang dipakai chat lain, dan foldernya repo Git, antrean menawarkan **Jalankan di worktree baru** atau **Tunggu**. Pengaturan proyek dapat memilih kebijakan `ask` atau `auto` untuk membuat worktree tanpa bertanya.
+- Pembuatan worktree dapat menyalin file ignored yang cocok dengan `.worktreeinclude` (tanpa menimpa file yang ada dan melewati symlink), membawa perubahan lokal yang belum di-commit bila opsi proyek diaktifkan, dan menjalankan perintah setup proyek dengan batas waktu lima menit. Keluaran setup dicatat sebagai langkah kerja. Perubahan yang tidak dibawa tetap di folder asal dan pengguna diberi peringatan.
+- Sesi CLI baru di worktree menerima catatan konteks berisi path worktree, repo, commit dasar, larangan mengubah folder asal, dan info perintah setup. Saat adapter mendukung, penulisan di luar folder kerja ditolak: Claude Code memakai `permissions.blockWritesOutsideWorkingDirectories`, Codex memakai sandbox `workspace-write`; Antigravity belum membatasi path melalui aturan izin.
+- Panel **Perubahan** menyediakan aksi **Handoff ke folder proyek** (menerapkan perubahan committed dan belum di-commit beserta file baru non-ignored dengan deteksi konflik sebelum menulis folder asal dan rollback bila gagal), **Commit** lokal, **Buat branch**, dan **Buat PR** lewat push branch lalu GitHub CLI `gh`. File kredensial tidak pernah dibaca atau ditampilkan.
+- Chat yang worktree-nya hilang ditandai dan antreannya ditahan sampai pengguna memilih memindahkan tugas ke folder proyek atau membatalkannya. Worktree tidak dipindahkan atau dihapus selama masih dipakai tugas latar belakang.
+
 ## 7. Penyimpanan dan penghapusan
 
 | Data | Lokasi |

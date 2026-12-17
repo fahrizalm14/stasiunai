@@ -163,6 +163,21 @@ test('agy presets never use plan mode and grant commands via settings', () => {
   expect(full.some((a) => a.startsWith('--settings='))).toBe(false);
 });
 
+test('worktree protection blocks writes outside the working directory where supported', () => {
+  const claudeArgs = claude.buildArgs({ ...base, protectWrites: true });
+  const settings = JSON.parse(claudeArgs.find(arg => arg.startsWith('--settings=')).slice(11));
+  expect(settings.permissions.blockWritesOutsideWorkingDirectories).toBe(true);
+  expect(claude.buildArgs(base).some(arg => arg.startsWith('--settings='))).toBe(false);
+
+  const codexResume = codex.buildArgs({ ...base, protectWrites: true });
+  expect(codexResume).toContain('sandbox_mode="workspace-write"');
+  const codexNew = codex.buildArgs({ ...base, sessionId: undefined, protectWrites: true });
+  expect(codexNew).toContain('workspace-write');
+
+  const agyArgs = agy.buildArgs({ ...base, protectWrites: true });
+  expect(agyArgs).toContain(`--add-dir=${base.cwd}`);
+});
+
 test('minimal mode disables tools and session persistence across adapters', () => {
   const claudeArgs = claude.buildArgs({ cwd: base.cwd, prompt: 'ringkas', permission: 'read-only', minimal: true });
   expect(claudeArgs).toContain('--strict-mcp-config');
