@@ -34,25 +34,35 @@ export function createSideChats({ store, getPlatform, notify = () => {} }) {
     }
     const chat = sides.open(conv.id);
     const blocked = sideChatBlocker({
-      agent: conv.activeAgent, sessionId: conv.sessions?.claude, busy: chat.busy, running: Boolean(conv.running),
+      agent: conv.activeAgent, sessionId: conv.sessions?.claude, busy: chat.busy,
     });
     if (blocked) {
       notify(blocked, { tone: 'warning' });
       return true;
     }
-    const platform = getPlatform();
-    const selected = selectedModel(store.state, conv);
     const history = chat.messages.map(({ role, text: body, state }) => ({ role, text: body, state }))
       .filter(item => item.state === 'done');
-    const controller = new AbortController();
-    controllers.set(conv.id, controller);
     chat.busy = true;
     sides.addMessage(conv.id, 'user', question);
     const answer = sides.addMessage(conv.id, 'assistant', '', 'running');
     store.notify();
-    void collect(platform, conv, answer, { question, history, controller, model: selected?.variants?.[conv.activeEffort] ?? selected?.id, effort: selected?.efforts.length ? conv.activeEffort : undefined });
+    run({ conv, question, history, answer });
     return true;
   }
+
+  /** Starts one side answer whose message is already in the chat. */
+  function run({ conv, question, history, answer }) {
+    const selected = selectedModel(store.state, conv);
+    const controller = new AbortController();
+    controllers.set(conv.id, controller);
+    sides.updateMessage(conv.id, answer.id, { state: 'running' });
+    void collect(getPlatform(), conv, answer, {
+      question, history, controller,
+      model: selected?.variants?.[conv.activeEffort] ?? selected?.id,
+      effort: selected?.efforts.length ? conv.activeEffort : undefined,
+    });
+  }
+
 
   /**
    * Streams the answer into the side message. Only text, error, and done events are used; the fork's

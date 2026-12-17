@@ -26,7 +26,6 @@ test('side chat is refused for Codex, Antigravity, unsaved chats, and busy chats
   expect(sideChatBlocker({ agent: 'codex', sessionId: 'x' })).toMatch(/Codex/);
   expect(sideChatBlocker({ agent: 'agy', sessionId: 'x' })).toMatch(/agen ini/);
   expect(sideChatBlocker({ agent: 'claude', sessionId: null })).toMatch(/Kirim satu pesan/);
-  expect(sideChatBlocker({ agent: 'claude', sessionId: 'x', running: true })).toMatch(/Tunggu giliran/);
   expect(sideChatBlocker({ agent: 'claude', sessionId: 'x', busy: true })).toMatch(/masih menjawab/);
   expect(sideChatBlocker({ agent: 'claude', sessionId: 'x' })).toBeNull();
 });
