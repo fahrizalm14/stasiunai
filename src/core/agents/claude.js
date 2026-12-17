@@ -6,7 +6,7 @@ import { normalizeTodos, planStep } from '../plans.js';
 import { claudeStepInfo } from '../step-info.js';
 import { listModels as catalog, mapEffort } from './models.js';
 
-const modes = { read: 'plan', edit: 'acceptEdits', full: 'bypassPermissions' };
+const modes = { read: 'plan', edit: 'acceptEdits' };
 
 /**
  * The prompt goes through stdin as stream-json so the user can add messages while the turn runs.

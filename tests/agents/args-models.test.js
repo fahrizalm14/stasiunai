@@ -62,7 +62,8 @@ test('permission presets for all adapters', () => {
   const matrix = [
     ['read-only', 'plan', 'read-only', '--sandbox'],
     ['workspace-write', 'acceptEdits', 'workspace-write', 'accept-edits'],
-    ['full', 'bypassPermissions', 'danger-full-access', '--dangerously-skip-permissions'],
+    // The retired "full" preset runs as Auto for every adapter.
+    ['full', 'acceptEdits', 'workspace-write', 'accept-edits'],
   ];
   for (const [permission, claudeMode, codexMode, agyMode] of matrix) {
     const opts = { ...base, permission };
@@ -159,8 +160,9 @@ test('agy presets never use plan mode and grant commands via settings', () => {
   const editRules = JSON.parse(edit.find((a) => a.startsWith('--settings=')).slice(11)).permissions.allow;
   expect(edit).toContain('accept-edits');
   expect(editRules).toContain('command(bun test *)');
-  const full = agy.buildArgs({ ...base, permission: 'full' });
-  expect(full.some((a) => a.startsWith('--settings='))).toBe(false);
+  const legacyFull = agy.buildArgs({ ...base, permission: 'full' });
+  expect(legacyFull).toContain('accept-edits');
+  expect(legacyFull).not.toContain('--dangerously-skip-permissions');
 });
 
 test('worktree protection blocks writes outside the working directory where supported', () => {

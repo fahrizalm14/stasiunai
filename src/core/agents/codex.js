@@ -6,7 +6,7 @@ import {
 import { codexStepInfo } from '../step-info.js';
 import { listModels as catalog, mapEffort } from './models.js';
 
-const modes = { read: 'read-only', edit: 'workspace-write', full: 'danger-full-access' };
+const modes = { read: 'read-only', edit: 'workspace-write' };
 
 function resumeWarning(error) {
   const message = typeof error === 'string' ? error : error?.message;

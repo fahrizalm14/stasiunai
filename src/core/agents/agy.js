@@ -36,8 +36,6 @@ export function buildArgs(opts) {
   const permission = permissionPreset(opts.permission);
   if (opts.minimal) {
     args.push(`--settings=${JSON.stringify({ permissions: { allow: [], deny: READ_ONLY_DENY } })}`);
-  } else if (permission === 'full') {
-    args.push('--dangerously-skip-permissions');
   } else if (permission === 'read') {
     args.push('--sandbox', `--settings=${JSON.stringify({ permissions: { allow: allowRules(READ_COMMANDS), deny: READ_ONLY_DENY } })}`);
   } else {

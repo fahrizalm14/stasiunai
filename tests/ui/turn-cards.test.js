@@ -42,7 +42,7 @@ test('question card submits on Enter and enables submit button only when text is
   expect(answers).toEqual([['m-enter', 'feat/baru']]);
 }));
 
-test('blocked card confirms Edit di folder before retrying and keeps technical details', () => withDOM(async () => {
+test('blocked card confirms Auto before retrying and keeps technical details', () => withDOM(async () => {
   const calls = [];
   const card = createBlockedCard({ onRecoverPermission: (id, action, scope) => calls.push([id, action, scope]) }, () => 'm2');
   card.update({
@@ -177,13 +177,13 @@ test('inline turn dock renders single-choice options, submits custom answer on E
   conv.messages[0].question.status = 'answered';
   conv.messages.push({
     id: 'm-b', role: 'assistant', status: 'done',
-    blocked: { state: 'blocked', source: 'preset', message: 'Bash diblokir.', actions: ['change-permission'], suggestedPermission: 'full', folder: '/p' },
+    blocked: { state: 'blocked', source: 'preset', message: 'Bash diblokir.', actions: ['change-permission'], suggestedPermission: 'edit', folder: '/p' },
   });
   dock.render(conv);
   expect(dock.el.dataset.kind).toBe('blocked');
   click(dock.el.querySelector('.turn-dock-btn-primary'));
   click(dock.el.querySelector('.turn-dock-btn-primary'));
-  expect(recovered).toEqual([['m-b', 'full', 'turn']]);
+  expect(recovered).toEqual([['m-b', 'edit', 'turn']]);
   conv.messages[1].blocked = { ...conv.messages[1].blocked, state: 'resolved' };
   dock.render(conv);
   expect(dock.el.hidden).toBe(true);

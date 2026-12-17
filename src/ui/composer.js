@@ -10,21 +10,17 @@ import { createAgentIcon, createIcon } from './icons.js';
 import { getEffortLabel, openModelMenu } from './model-menu.js';
 import { createPopover } from './popover.js';
 import { createSpinner } from './spinner.js';
-import { canSendTurn, selectedModel } from './state.js';
+import { canSendTurn, normalizePermission, selectedModel } from './state.js';
 import { formatCwdLabel } from './time.js';
 
 const PERMISSION_META = {
   'read-only': {
     icon: /** @type {const} */ ('lock'),
-    description: 'Agen hanya bisa membaca file tanpa mengubahnya',
+    description: 'Plan: agen hanya membaca file dan tidak mengubahnya',
   },
   edit: {
     icon: /** @type {const} */ ('lock-open'),
-    description: 'Agen bisa mengedit file di dalam folder kerja',
-  },
-  full: {
-    icon: /** @type {const} */ ('shield'),
-    description: 'Agen bebas menjalankan perintah dan mengedit file',
+    description: 'Auto: agen mengedit file di dalam folder kerja',
   },
 };
 

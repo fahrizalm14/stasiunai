@@ -46,13 +46,14 @@ Rinciannya ada di [protokol CLI](reference/cli-protocols.md), beserta sampel kel
 
 | Preset | Claude Code | Codex | Antigravity |
 |---|---|---|---|
-| Hanya baca | `--permission-mode plan` | `read-only` | Mode default dengan daftar perintah baca |
-| Edit di folder | `--permission-mode acceptEdits` | `workspace-write` | `--mode accept-edits` dan daftar perintah baca/dev |
-| Penuh | `--permission-mode bypassPermissions` | `danger-full-access` | `--dangerously-skip-permissions` |
+| Plan | `--permission-mode plan` | `read-only` | Mode default dengan daftar perintah baca |
+| Auto | `--permission-mode acceptEdits` | `workspace-write` | `--mode accept-edits` dan daftar perintah baca/dev |
+
+Preset Penuh sudah dihapus dari pilihan. Nilai tersimpan `full` dijalankan sebagai Auto di adapter, sehingga pengaturan lama tidak memberi akses penuh secara diam-diam.
 
 Codex memakai `approval_policy="never"`. Antigravity memakai `--settings` dengan pola `command(...)` untuk perintah yang secara eksplisit didukung pada preset baca dan edit. Daftar perintah ada di adapter `src/core/agents/agy.js`.
 
-Izin dapat diatur per chat. Pilihan **Dari pengaturan** di composer menghapus override chat dan kembali ke default proyek atau global. Override disimpan di kolom `conversations.permission` (migrasi `013_conversation_permission`) sehingga tetap berlaku setelah aplikasi dimuat ulang. Saat giliran gagal karena izin, kartu izin menawarkan **Untuk giliran ini** (hanya prompt dan lampiran yang sama dikirim ulang dengan izin baru) atau **Untuk chat ini** (izin chat ikut diubah), lalu percobaan dimulai. Persetujuan per aksi untuk setiap perintah belum didukung; izin hanya berupa preset di atas.
+Izin dapat diatur per chat. Pilihan **Dari pengaturan** di composer menghapus override chat dan kembali ke default proyek atau global. Override disimpan di kolom `conversations.permission` (migrasi `013_conversation_permission`) sehingga tetap berlaku setelah aplikasi dimuat ulang. Saat giliran gagal karena izin Plan, kartu izin menawarkan **Untuk giliran ini** (hanya prompt dan lampiran yang sama dikirim ulang dengan izin Auto) atau **Untuk chat ini** (izin chat ikut diubah), lalu percobaan dimulai. Perintah yang ditolak di bawah Auto tidak mendapat tombol izin, karena Auto adalah preset tertinggi yang tersedia. Persetujuan per aksi untuk setiap perintah belum didukung; izin hanya berupa preset di atas.
 
 ## 5. Model dan tugas internal
 

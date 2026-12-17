@@ -1,6 +1,7 @@
 // Project creation and editing <dialog> component.
 
 import { AGENTS, EFFORTS, PERMISSIONS } from './agents.js';
+import { normalizePermission } from './state.js';
 import { manageDialog } from './dialog-lifecycle.js';
 import { setButtonBusy } from './spinner.js';
 
@@ -329,7 +330,7 @@ export function createProjectDialog(mountPoint, handlers) {
       agentSelect.value = project?.defaultAgent || '';
       modelInput.value = project?.defaultModel || '';
       effortSelect.value = project?.defaultEffort || '';
-      permSelect.value = project?.permission || '';
+      permSelect.value = project?.permission ? normalizePermission(project.permission) : '';
       remoteInput.checked = Boolean(project?.remote);
       worktreeInput.checked = project?.worktreePolicy === 'auto';
       carryInput.checked = Boolean(project?.worktreeCarryChanges);
