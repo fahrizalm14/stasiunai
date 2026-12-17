@@ -7,6 +7,14 @@ import { getVisibleConversations } from './stored-chat.js';
 import { formatRelativeTime } from './time.js';
 import { createSidebarDrag } from './sidebar-drag.js';
 
+/** Pulsing dot shown beside a running chat; purely decorative, the label lives on the row. */
+function createPulseDot() {
+  const dot = document.createElement('span');
+  dot.className = 'conv-pulse-dot';
+  dot.setAttribute('aria-hidden', 'true');
+  return dot;
+}
+
 export const COLLAPSED_PROJECTS_KEY = 'stasiunai:project-collapsed';
 
 const STATUS_ICONS = {
@@ -122,7 +130,7 @@ function createConversationRow(handlers, drag) {
       statusMark.dataset.tone = tone;
       statusMark.hidden = !status;
       if (status) {
-        statusMark.replaceChildren(tone === 'running' ? createSpinner({ size: 13 })
+        statusMark.replaceChildren(tone === 'running' ? createPulseDot()
           : createIcon(STATUS_ICONS[tone], { size: 15 }));
       }
     }

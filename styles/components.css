@@ -400,3 +400,21 @@
   color: var(--text-primary);
   font-size: var(--text-base);
 }
+
+/* Running chat indicator in the sidebar: a dot that pulses instead of a spinner. */
+.conv-pulse-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: conv-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes conv-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.8); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conv-pulse-dot { animation: none; }
+}
