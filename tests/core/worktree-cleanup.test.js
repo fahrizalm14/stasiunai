@@ -98,51 +98,26 @@ test('worktree snapshot captures commits, uncommitted edits and untracked files 
   expect(refs.stdout.trim()).toBe('');
 }));
 
-test('a settled turn removes a clean worktree and returns the chat to its origin folder', () => inTemp(async rawRoot => {
+test('a settled turn keeps the chat worktree, its session, and its folder until the chat is archived', () => inTemp(async rawRoot => {
   const root = await realpath(rawRoot);
-  let queued = false;
-  const options = { hasQueuedWork: conv => conv.id === 'queued' && queued };
-  const env = await cleanupEnv(root, options);
+  const env = await cleanupEnv(root);
   const conv = await env.makeChat('clean');
   const path = conv.worktree.path;
 
-  // Pinned, busy, and queued chats keep their worktree.
-  conv.pinned = true;
+  // A clean worktree survives its turn: the chat stays in it and no session is ended.
   expect(await env.worktrees.cleanupAfterTurn(conv)).toEqual({ removed: false, snapshot: false });
   expect(await worktreeExists(env.platform, conv.worktree)).toBe(true);
-  conv.pinned = false;
+  expect(conv.worktree?.path).toBe(path);
+  expect(conv.cwd).toBe(path);
+  expect(env.updates.filter(update => update.worktreePath === null)).toEqual([]);
 
-  env.store.backgroundWork.start({
-    owner: 'turn-bg', conversationId: conv.id, cwd: path,
-    event: { kind: 'tool', title: 'Subagen', key: 'bg', background: true, state: 'running' },
-  });
-  expect(await env.worktrees.cleanupAfterTurn(conv)).toEqual({ removed: false, snapshot: false });
-  expect(await worktreeExists(env.platform, conv.worktree)).toBe(true);
-  env.store.backgroundWork.settle('turn-bg', { kind: 'tool', title: 'Subagen', key: 'bg', background: true, state: 'done' });
+  // Archiving a clean chat removes its worktree and returns it to the origin folder.
+  conv.archived = true;
   expect(await env.worktrees.cleanupAfterTurn(conv)).toEqual({ removed: true, snapshot: false });
   expect(await worktreeExists(env.platform, { ...conv.worktree, path })).toBe(false);
   expect(conv.worktree).toBeNull();
   expect(conv.cwd).toBe(env.repo);
   expect(env.updates.at(-1)).toMatchObject({ id: conv.id, worktreePath: null, worktreeBase: null, worktreeRepo: null });
-
-  const queuedChat = await env.makeChat('queued');
-  queued = true;
-  expect(await env.worktrees.cleanupAfterTurn(queuedChat)).toEqual({ removed: false, snapshot: false });
-  expect(queuedChat.worktree).not.toBeNull();
-  queued = false;
-  expect(await env.worktrees.cleanupAfterTurn(queuedChat)).toEqual({ removed: true, snapshot: false });
-
-  // A changed worktree stays after its turn; a running chat is never cleaned up.
-  const dirty = await env.makeChat('dirty-turn');
-  const dirtyPath = dirty.worktree.path;
-  await writeFile(`${dirtyPath}/note.md`, 'ubah\n');
-  expect(await env.worktrees.cleanupAfterTurn(dirty)).toEqual({ removed: false, snapshot: false });
-  expect(await env.platform.fs.readText(`${dirtyPath}/note.md`)).toBe('ubah\n');
-  const running = await env.makeChat('running-turn');
-  running.running = true;
-  await writeFile(`${running.worktree.path}/note.md`, 'ubah\n');
-  expect(await env.worktrees.cleanupAfterTurn(running)).toEqual({ removed: false, snapshot: false });
-  expect(await worktreeExists(env.platform, running.worktree)).toBe(true);
 }));
 
 test('archiving snapshots a changed worktree and recover recreates it with the saved changes', () => inTemp(async rawRoot => {

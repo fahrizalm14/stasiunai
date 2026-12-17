@@ -684,6 +684,10 @@ test('a question whose save fails stays pending and answers once after the write
   failWrites(repo, 'saveQuestion', 2);
   const asked = await askAndFinish(queue, agent, conv, 'tanya aku');
   expect(asked.question).toMatchObject({ status: 'pending' });
+  // A follow-up message must wait behind the pending question, so the hold has a head to report.
+  await queue.submit(conv, { prompt: 'pesan tertahan' });
+  await Bun.sleep(20);
+  expect(agent.runs).toHaveLength(1);
   expect(queue.holdReason(conv)).toBe('question');
   await expect(queue.answer(conv, asked, 'Biru')).rejects.toThrow('Jawaban belum tersimpan');
   expect(asked.question.status).toBe('pending');
@@ -695,11 +699,13 @@ test('a question whose save fails stays pending and answers once after the write
   await until(() => agent.runs.length === 2, 'follow-up');
   expect(agent.runs[1].options.prompt).toContain('Biru');
   agent.runs[1].release();
+  await until(() => agent.runs.length === 3, 'held message runs after the answer');
+  agent.runs[2].release();
   await until(() => !conv.running, 'follow-up done');
   const [stored] = await repo.listQuestions(conv.id);
   expect(stored).toMatchObject({ id: asked.question.id, status: 'answered', answer: 'Biru' });
   const kinds = (await repo.listQueue({ conversationId: conv.id, statuses: ['done'] })).map(item => item.kind).sort();
-  expect(kinds).toEqual(['answer', 'message']);
+  expect(kinds).toEqual(['answer', 'message', 'message']);
 }));
 
 test('a question dismissed in another window releases its chat without a follow-up (issue #19)', () => withStoreDir(async dir => {
@@ -714,7 +720,9 @@ test('a question dismissed in another window releases its chat without a follow-
   expect(agent.runs[1].options.prompt).toBe('pesan berikutnya');
   agent.runs[1].release();
   await until(() => !conv.running, 'done');
-  expect(await repo.listQueue({ conversationId: conv.id, kind: 'answer', statuses: ['queued', 'done'] })).toHaveLength(0);
+  // listQueue filters by status only, so the kind check happens here.
+  const rows = await repo.listQueue({ conversationId: conv.id, statuses: ['queued', 'done'] });
+  expect(rows.filter(row => row.kind === 'answer')).toHaveLength(0);
 }));
 
 test('a failed dismissal keeps the question pending and can be tried again (issue #19)', () => withStoreDir(async dir => {

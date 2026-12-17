@@ -117,7 +117,7 @@ const SOURCE_TITLES = {
 };
 
 /**
- * @param {{ onRecoverPermission?: (messageId: string, action: string) => Promise<string | void> | void,
+ * @param {{ onRecoverPermission?: (messageId: string, action: string, scope?: 'turn' | 'chat') => Promise<string | void> | void,
  *   onRetry?: (messageId: string) => void }} handlers
  * @param {() => string} getMessageId
  */
@@ -149,14 +149,17 @@ export function createBlockedCard(handlers, getMessageId) {
         const targetPerm = blocked.suggestedPermission === 'full' ? 'full' : 'edit';
         const permLabel = targetPerm === 'full' ? 'Akses penuh' : 'Edit di folder';
         if (confirming) {
-          // Same wording as the composer dock: the chat keeps the new permission for later messages too.
-          children.push(el('p', 'turn-card-text', `Izin chat ini akan diubah ke ${permLabel} untuk ${blocked.folder || 'folder kerja chat'} `
-            + 'lalu percobaan diulang dengan prompt dan lampiran yang sama.'));
+          children.push(el('p', 'turn-card-text', `Pilih cakupan izin ${permLabel} untuk ${blocked.folder || 'folder kerja chat'}. `
+            + 'Prompt dan lampiran yang sama dikirim ulang.'));
           actions.append(
-            button(`Konfirmasi ${permLabel}`, () => {
+            button('Untuk giliran ini', () => {
               confirming = false;
-              void handlers.onRecoverPermission?.(getMessageId(), targetPerm);
+              void handlers.onRecoverPermission?.(getMessageId(), targetPerm, 'turn');
             }),
+            button('Untuk chat ini', () => {
+              confirming = false;
+              void handlers.onRecoverPermission?.(getMessageId(), targetPerm, 'chat');
+            }, 'panel-btn-ghost'),
             button('Batal', () => { confirming = false; render(); }, 'panel-btn-ghost'),
           );
         } else {

@@ -95,6 +95,7 @@ import { createBackgroundWork } from '../core/background-work.js';
  * @property {string} activeModel
  * @property {EffortLevel} activeEffort
  * @property {PermissionPreset} activePermission
+ * @property {boolean} permissionOverride True when the chat keeps its own permission instead of the default.
  * @property {AgentId | null} lastMessageAgent
  * @property {Partial<Record<AgentId, string>>} sessions
  * @property {ChatMessage[]} messages
@@ -158,6 +159,7 @@ export function createConversation(defaults = {}) {
     configuredModel: Boolean(defaults.configuredModel),
     activeEffort: defaults.activeEffort || 'medium',
     activePermission: defaults.activePermission || 'edit',
+    permissionOverride: Boolean(defaults.permissionOverride),
     lastMessageAgent: defaults.lastMessageAgent ?? null,
     sessions: defaults.sessions ? { ...defaults.sessions } : {},
     messages: defaults.messages ? [...defaults.messages] : [],

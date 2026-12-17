@@ -187,7 +187,46 @@ export async function status(platform, cwd) {
   const files = parsePorcelainZ(res.stdout || '')
     .filter(file => file.path.startsWith(base))
     .map(file => ({ ...file, path: file.path.slice(base.length) }));
-  return { repo: true, files, hasHead: await hasHead(platform, absCwd) };
+  // `root` and `prefix` let callers map a file back to its absolute path (prefix is cwd inside the repo).
+  const top = await runGit(platform, absCwd, ['rev-parse', '--show-toplevel']);
+  if (top.code !== 0) throw gitError(top, 'rev-parse');
+  return {
+    repo: true, files, hasHead: await hasHead(platform, absCwd),
+    root: top.stdout.replace(/\r?\n$/, ''), prefix: base,
+  };
+}
+
+/**
+ * Changes since a base commit: committed and uncommitted tracked files under `cwd`, as the Changes panel
+ * lists them. Paths are relative to `cwd`. Untracked files are not part of a commit comparison.
+ * @param {any} platform @param {string} cwd @param {string} base
+ * @returns {Promise<GitStatusEntry[]>}
+ */
+export async function branchChanges(platform, cwd, base) {
+  if (!/^[0-9a-f]{7,64}$/i.test(base)) throw new Error('Commit dasar chat tidak valid.');
+  const absCwd = await resolveCwd(platform, cwd);
+  const res = await runGit(platform, absCwd, ['diff', '--relative', '--no-ext-diff', '--name-status', '-z', base, '--', '.']);
+  if (res.code !== 0) throw gitError(res, 'diff');
+  if (res.truncated) throw new Error('Daftar perubahan sejak commit dasar terlalu panjang.');
+  const tokens = (res.stdout || '').split('\0');
+  /** @type {GitStatusEntry[]} */
+  const files = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const code = tokens[i];
+    if (!code) continue;
+    const letter = code[0];
+    if (letter === 'R' || letter === 'C') {
+      const origPath = tokens[++i];
+      const path = tokens[++i];
+      if (path) files.push({ path, x: letter, y: ' ', kind: 'renamed', origPath });
+      continue;
+    }
+    const path = tokens[++i];
+    if (!path) continue;
+    const kind = letter === 'A' ? 'added' : letter === 'D' ? 'deleted' : 'modified';
+    files.push({ path, x: letter, y: ' ', kind });
+  }
+  return files;
 }
 
 async function workspaceFile(platform, cwd, relPath, { forTrash = false } = {}) {
@@ -219,8 +258,11 @@ export async function diff(platform, cwd, relPath, opts = {}) {
   if (opts.untracked || !await hasHead(platform, absCwd)) {
     return addedFileDiff(platform, absCwd, relPath);
   }
+  // `base` compares against a chat's starting commit; the default compares against HEAD.
+  const against = opts.base ? String(opts.base) : 'HEAD';
+  if (against !== 'HEAD' && !/^[0-9a-f]{7,64}$/i.test(against)) throw new Error('Commit dasar chat tidak valid.');
   const res = await runGit(platform, absCwd, [
-    'diff', '--no-ext-diff', '--no-textconv', 'HEAD', '--', relPath,
+    'diff', '--no-ext-diff', '--no-textconv', against, '--', relPath,
   ]);
   if (res.code !== 0) throw gitError(res, 'diff');
   const raw = res.stdout || '';

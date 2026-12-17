@@ -147,6 +147,8 @@ export function createConversationService(platform, store) {
     create(input = {}) { return store.createConversation(input); },
     /** @param {string} id @param {string} title */
     rename(id, title) { return store.updateConversation(id, { title }); },
+    /** The chat's own permission; null follows the project or global default. @param {string} id @param {string | null} permission */
+    setPermission(id, permission) { return store.updateConversation(id, { permission }); },
     /** @param {string} id @param {string} projectId */
     move(id, projectId) { return store.updateConversation(id, { projectId }); },
     /** @param {string} id @param {boolean} [pinned] */

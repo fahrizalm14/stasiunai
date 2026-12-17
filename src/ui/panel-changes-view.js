@@ -183,9 +183,24 @@ export function buildChangesView(container) {
 
   commitForm.append(commitRow, commitNote);
 
-  container.replaceChildren(toolbar, statusEl, emptyEl, body, worktreeActionsEl, commitForm);
+  // Scope row: which files the list shows (folder, this chat, one turn, or since the chat's first commit)
+  const scopeRow = document.createElement('div');
+  scopeRow.className = 'panel-scope-row';
+  const scopeSelect = document.createElement('select');
+  scopeSelect.className = 'panel-select';
+  scopeSelect.setAttribute('aria-label', 'Cakupan perubahan');
+  const turnSelect = document.createElement('select');
+  turnSelect.className = 'panel-select';
+  turnSelect.setAttribute('aria-label', 'Giliran');
+  turnSelect.hidden = true;
+  const scopeNote = document.createElement('p');
+  scopeNote.className = 'panel-scope-note';
+  scopeRow.append(scopeSelect, turnSelect, scopeNote);
+
+  container.replaceChildren(toolbar, scopeRow, statusEl, emptyEl, body, worktreeActionsEl, commitForm);
   return { summaryEl, discardAllBtn, refreshBtn, statusEl, emptyEl, fileList,
-    diffWrap, diffTitle, diffBadge, diffContent, worktreeActionsEl, commitForm, commitInput, commitBtn };
+    diffWrap, diffTitle, diffBadge, diffContent, worktreeActionsEl, commitForm, commitInput, commitBtn,
+    scopeSelect, turnSelect, scopeNote };
 }
 
 export function createDiscardDialog(host) {

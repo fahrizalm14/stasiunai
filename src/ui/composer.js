@@ -38,7 +38,7 @@ const PERMISSION_META = {
  *   onAgentChange?: (agent: import('./state.js').AgentId) => void,
  *   onModelChange?: (modelId: string) => void,
  *   onEffortChange?: (effort: import('./state.js').EffortLevel) => void,
- *   onPermissionChange?: (perm: import('./state.js').PermissionPreset) => void,
+ *   onPermissionChange?: (perm: import('./state.js').PermissionPreset | null) => void,
  *   onOpenFolderPicker?: (currentCwd: string) => void,
  *   onSelectProject?: (projectId: string) => void,
  *   onNewProject?: () => void,
@@ -430,9 +430,16 @@ export function createComposer(container, handlers) {
         description: PERMISSION_META[perm.id]?.description || '',
         icon: PERMISSION_META[perm.id]?.icon || 'lock',
         role: 'menuitemradio',
-        checked: currentPerm === perm.id,
+        checked: currentPerm === perm.id && Boolean(lastConv.permissionOverride),
         onSelect: () => handlers.onPermissionChange?.(perm.id),
-      })),
+      })).concat({
+        label: 'Dari pengaturan',
+        description: 'Ikuti izin default project atau global',
+        icon: 'settings',
+        role: 'menuitemradio',
+        checked: !lastConv.permissionOverride,
+        onSelect: () => handlers.onPermissionChange?.(null),
+      }),
     });
   });
 

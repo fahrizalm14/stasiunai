@@ -10,6 +10,7 @@ import init009 from './migrations/009_handoff_reuse.js';
 import init010 from './migrations/010_conversation_folder.js';
 import init011 from './migrations/011_project_worktree.js';
 import init012 from './migrations/012_project_worktree_setup.js';
+import init013 from './migrations/013_conversation_permission.js';
 
 /** @typedef {ReturnType<typeof import('./sqlite.js').createSqlite>} Sqlite */
 /** @typedef {{version: number, sql: string}} Migration */
@@ -29,6 +30,7 @@ export const migrations = [
   { version: 10, sql: init010 },
   { version: 11, sql: init011 },
   { version: 12, sql: init012 },
+  { version: 13, sql: init013 },
 ];
 
 /** @param {Sqlite} db @param {Migration[]} [list] */
