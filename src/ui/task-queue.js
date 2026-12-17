@@ -31,9 +31,6 @@ export const HOLD_LABELS = {
 
 const MAX_ACTIVE = 8;
 
-/** @param {string} cwd */
-const folderKey = cwd => (cwd || '~').replace(/\/+$/, '') || '/';
-
 /**
  * Settings of the current composer, captured when the user sends.
  * @param {ReturnType<import('./state.js').createStore>['state']} state @param {Conversation} conv
@@ -99,13 +96,13 @@ export function createTaskQueue({
   const ordered = list => [...list].sort((a, b) => b.priority - a.priority || a.createdAt - b.createdAt);
 
   /**
-   * Another running chat that currently uses the same folder as this chat.
+   * Another running chat whose turn works in the same folder as `cwd`. Uses the folder the running
+   * turn started with, not the chat's current folder, which may have changed since.
    * @param {Conversation} conv @param {string} [cwd]
    * @returns {Conversation | null}
    */
   function folderConflict(conv, cwd = conv.cwd || '~') {
-    const folder = folderKey(cwd);
-    return state.conversations.find(other => other !== conv && other.running && folderKey(other.cwd) === folder) ?? null;
+    return turns.folderOwner(conv, cwd) ?? null;
   }
 
   /** @param {Conversation} conv @param {TaskItem} [head] @returns {HoldReason} */
@@ -139,7 +136,8 @@ export function createTaskQueue({
           const conv = byConversation(head.conversationId);
           if (!conv || conv.archived || conv.deleting || holdReason(conv, head)) continue;
           if (!conv.loaded) await ensureLoaded(conv);
-          if (!conv.loaded || conv.running || head.status !== 'queued') continue;
+          // Loading history is an await: the chat, its folder, and the folder's owner are checked again.
+          if (!conv.loaded || conv.running || head.status !== 'queued' || holdReason(conv, head)) continue;
           head.status = 'running';
           const started = turns.send(head.prompt, head.titleText, head.files, conv, {
             queueId: head.persisted ? head.id : null, context: head.context,

@@ -86,6 +86,51 @@ test('two messages in one chat run in order while a chat in another folder runs 
   expect(await repo.listQueue({ statuses: ['done'] })).toHaveLength(4);
 }));
 
+test('a running chat keeps the folder it started in when its folder changes (issue #17)', () => withStoreDir(async dir => {
+  const { queue, agent, chat } = await setup(dir);
+  const a = chat('/work/a');
+  const b = chat('/work/a');
+  const c = chat('/work/b');
+  await queue.submit(a, { prompt: 'A' });
+  await until(() => agent.runs.length === 1, 'A runs in /work/a');
+  a.cwd = '/work/b';
+  await queue.submit(b, { prompt: 'B' });
+  await queue.submit(c, { prompt: 'C' });
+  expect(queue.holdReason(b)).toBe('folder');
+  await until(() => agent.runs.length === 2, 'C runs beside A');
+  expect(agent.runs.map(run => run.options.prompt.split('\n').at(-1))).toEqual(['A', 'C']);
+
+  agent.runs[0].release();
+  agent.runs[1].release();
+  await until(() => agent.runs.length === 3, 'B starts once A frees /work/a');
+  expect(agent.runs[2].options.prompt.split('\n').at(-1)).toBe('B');
+  agent.runs[2].release();
+  await until(() => !a.running && !b.running && !c.running && !queue.all().length, 'idle');
+  await Bun.sleep(20);
+  expect(agent.runs).toHaveLength(3);
+}));
+
+test('a trailing slash and a direct send cannot start a second turn in a busy folder (issue #17)', () => withStoreDir(async dir => {
+  const { queue, turns, agent, chat } = await setup(dir);
+  const a = chat('/work/a');
+  const b = chat('/work/a/');
+  await queue.submit(a, { prompt: 'satu' });
+  await until(() => agent.runs.length === 1, 'A runs');
+  await queue.submit(b, { prompt: 'dua' });
+  expect(queue.holdReason(b)).toBe('folder');
+  expect(turns.send('langsung', 'langsung', [], b)).toBe(false);
+  expect(b.running).toBe(false);
+  expect(agent.runs).toHaveLength(1);
+
+  agent.runs[0].release();
+  await until(() => agent.runs.length === 2, 'B starts once A settles');
+  expect(agent.runs[1].options.prompt.split('\n').at(-1)).toBe('dua');
+  agent.runs[1].release();
+  await until(() => !a.running && !b.running && !queue.all().length, 'idle');
+  await Bun.sleep(20);
+  expect(agent.runs).toHaveLength(2);
+}));
+
 test('a queued row starts once even when two windows race for it', () => withStoreDir(async dir => {
   const first = await setup(dir);
   const conv = first.chat('/work/a');

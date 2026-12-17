@@ -30,6 +30,7 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     stop: conv => getTurns().stop(conv),
     input: (...args) => getTurns().input(...args),
     canInput: (...args) => getTurns().canInput(...args),
+    folderOwner: (...args) => getTurns().folderOwner(...args),
   });
 
   /** Desktop notification when a background chat finishes, needs an answer, or is blocked. */
