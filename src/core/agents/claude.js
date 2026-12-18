@@ -365,7 +365,8 @@ function parseClaudeLine(line, state) {
       return partial(record.event, state);
     case 'assistant':
     case 'user':
-      if (record.type === 'user' && record.isReplay) return replayedInput(record, state);
+      if (record.type === 'user' && record.isReplay
+        && !record.message?.content?.some?.(block => block?.type === 'tool_result')) return replayedInput(record, state);
       return record.error ? failureEvents('claude', {
         code: record.error?.code ?? record.error,
         message: record.error?.message ?? record.message?.content?.[0]?.text,

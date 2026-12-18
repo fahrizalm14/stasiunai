@@ -148,8 +148,12 @@ function stepUpdate(update, state) {
   if (/think|reasoning/.test(category)) return [step('thinking', 'Penalaran', detail, status)];
   if (/plan|todo/.test(category)) {
     if (status === 'error') return [step('tool', name || 'Rencana', detail, status)];
-    const items = Array.isArray(detail) ? detail : detail?.items ?? detail?.todos ?? detail?.steps
-      ?? params.items ?? params.todos ?? params.Todos;
+    let output = detail;
+    if (typeof output === 'string') {
+      try { output = JSON.parse(output); } catch { /* Plain-text tool output. */ }
+    }
+    const items = Array.isArray(output) ? output : output?.items ?? output?.todos ?? output?.steps ?? output?.Todos
+      ?? update.items ?? update.todos ?? update.steps ?? params.items ?? params.todos ?? params.Todos;
     const todos = normalizeTodos(items);
     return todos ? [planStep(todos, state.sessionId)] : [step('plan', 'Rencana', detail, status)];
   }
