@@ -4,7 +4,7 @@ const SESSION_ID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const TIMEOUT_MS = 2_000;
 
 // Match the record envelope so that tool output containing JSON never enters the parser.
-const TURN_RECORD = String.raw`^[[:space:]]*\{[[:space:]]*("timestamp"[[:space:]]*:[[:space:]]*"[^"]+"[[:space:]]*,[[:space:]]*)?"type"[[:space:]]*:[[:space:]]*"event_msg"[[:space:]]*,[[:space:]]*"payload"[[:space:]]*:[[:space:]]*\{[[:space:]]*"type"[[:space:]]*:[[:space:]]*"(task_started|turn_started|token_count|task_complete|turn_complete|turn_aborted)"`;
+const TURN_RECORD = String.raw`^[[:space:]]*\{[[:space:]]*("timestamp"[[:space:]]*:[[:space:]]*"[^"]+"[[:space:]]*,[[:space:]]*)?("ordinal"[[:space:]]*:[[:space:]]*[0-9]+[[:space:]]*,[[:space:]]*)?"type"[[:space:]]*:[[:space:]]*"event_msg"[[:space:]]*,[[:space:]]*"payload"[[:space:]]*:[[:space:]]*\{[[:space:]]*"type"[[:space:]]*:[[:space:]]*"(task_started|turn_started|token_count|task_complete|turn_complete|turn_aborted)"`;
 
 function sameUsage(total, usage) {
   const [recorded] = usageEvent(total);

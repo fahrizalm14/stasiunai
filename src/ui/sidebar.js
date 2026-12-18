@@ -139,7 +139,7 @@ export function createSidebar(container, handlers) {
   recentLabel.className = 'sidebar-section-label';
 
   const recentListEl = document.createElement('ul');
-  recentListEl.className = 'conv-list';
+  recentListEl.className = 'conv-list recent-conv-list';
   recentListEl.setAttribute('role', 'list');
 
   // Shown only when the list is longer than its visible limit (see sidebar-lists.js).

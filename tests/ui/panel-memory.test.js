@@ -8,6 +8,7 @@ import { createNodePlatform } from '../../src/platform/node.js';
 import { createMemoryServices } from '../../src/ui/memory-services.js';
 import { createStore } from '../../src/ui/state.js';
 import { createChatTurns } from '../../src/ui/turns.js';
+import { PLAN_PERMISSION_INSTRUCTION } from '../../src/core/permission-block.js';
 import { withStoreDir } from '../store/fixture.js';
 
 const click = el => el.dispatchEvent(new Event('click'));
@@ -235,7 +236,7 @@ test('Terapkan sekarang sends each resumed CLI the memory missing from its own s
   expect(recent.prompt).not.toContain('Preferensi Alpha');
   expect(recent.prompt).toContain('Preferensi Beta');
 
-  expect((await send('codex', 'Kirim lagi.')).prompt).toBe('Kirim lagi.');
+  expect((await send('codex', 'Kirim lagi.')).prompt).toBe(`Kirim lagi.\n\n${PLAN_PERMISSION_INSTRUCTION}`);
   expect(runs).toHaveLength(5);
   expect(spawned).toBe(false);
 })), 15_000);

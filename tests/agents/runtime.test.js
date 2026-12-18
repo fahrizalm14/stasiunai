@@ -159,6 +159,13 @@ test('Codex matches completed rollout usage across turns and ignores large tool 
   });
   expect(events.at(-1)).toEqual({ type: 'done', status: 'success' });
 
+  await write([...firstTurn, ...laterTurn].map(({ timestamp, ...record }, ordinal) => ({
+    timestamp, ordinal, ...record,
+  })));
+  expect((await run()).at(-2)).toMatchObject({
+    type: 'usage', contextTokens: 37_000, contextWindow: 475_000,
+  });
+
   await write([...firstTurn, rollout(start), rollout(done)]);
   const ambiguous = await run();
   expect(ambiguous.findLast(event => event.type === 'usage').contextTokens).toBeUndefined();
@@ -304,6 +311,43 @@ function scriptedClaude(fake, script) {
 }
 
 const replay = text => ({ type: 'user', isReplay: true, message: { role: 'user', content: text } });
+
+for (const [changedOptions, expectedFlag] of [
+  [{ protectWrites: true }, '--settings='],
+  [{ sideChat: true }, '--fork-session'],
+  [{ onApproval: () => {} }, '--permission-prompt-tool'],
+]) {
+  test(`Claude starts a new process when ${expectedFlag} changes`, async () => {
+    const fake = createFakePlatform({ delay: 0 });
+    const spawns = [];
+    fake.proc.spawn = (_cmd, args) => {
+      spawns.push(args);
+      let output;
+      let exit;
+      return {
+        onOutput(type, fn) { if (type === 'stdout') output = fn; },
+        onExit(fn) { exit = fn; }, onError() {},
+        async write(data) {
+          const line = JSON.parse(data);
+          for (const record of [
+            { type: 'system', subtype: 'init', session_id: 'permission-session' },
+            replay(line.message.content),
+            { type: 'result', subtype: 'success', result: 'Selesai' },
+          ]) output(`${JSON.stringify(record)}\n`);
+        },
+        async end() { queueMicrotask(() => exit(0, null)); }, async kill() {},
+      };
+    };
+    const opts = { cwd: '/test', prompt: 'Mulai', permission: 'ask', keepAlive: true, warmIdleMs: 100 };
+    await collect(claude.run(fake, opts));
+    const result = await collect(claude.run(fake, {
+      ...opts, sessionId: 'permission-session', ...changedOptions,
+    }));
+    expect(result.at(-1)).toEqual({ type: 'done', status: 'success' });
+    expect(spawns).toHaveLength(2);
+    expect(spawns[1].some(arg => arg.startsWith(expectedFlag))).toBe(true);
+  });
+}
 
 for (const keepAlive of [false, true]) {
   test(`Claude delivers a late task completion to its original turn (warm: ${keepAlive})`, async () => {
