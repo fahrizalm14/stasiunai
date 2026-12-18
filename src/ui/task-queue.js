@@ -15,7 +15,7 @@ import { ensureStoredConversation, titleFromPrompt } from './turns.js';
  * @typedef {{id: string, conversationId: string, kind: 'message'|'answer'|'retry', priority: number,
  *   prompt: string, titleText: string, files: string[], context: TaskContext,
  *   status: 'queued'|'running'|'interrupted'|'added', assistantMessageId?: string | null, createdAt: number,
- *   persisted: boolean}} TaskItem
+ *   persisted: boolean, clientKey?: string | null}} TaskItem
  * @typedef {'paused'|'question'|'worktree'|'quota'|'folder'|'slots'|'running'|''} HoldReason
  */
 
@@ -30,6 +30,8 @@ export const HOLD_LABELS = {
 };
 
 const MAX_ACTIVE = 8;
+const PERMISSION_RETRY_KEY = 'permission-retry:';
+const PERMISSION_RETRY_PRIORITY = 2;
 const QUESTION_NOT_STORED = 'Jawaban belum tersimpan. Coba kirim lagi.';
 const QUESTION_NOT_DISMISSED = 'Pertanyaan belum bisa dilewati. Coba lagi.';
 
@@ -53,7 +55,7 @@ export function captureContext(state, conv) {
 /** @param {any} row @returns {TaskItem} */
 function fromRow(row) {
   return {
-    id: row.id, conversationId: row.conversationId, kind: row.kind, priority: row.priority,
+    id: row.id, conversationId: row.conversationId, kind: row.kind, priority: row.priority, clientKey: row.clientKey,
     prompt: row.prompt, titleText: row.titleText ?? row.prompt, files: row.files,
     context: {
       agent: row.agent, ...(row.model ? { model: row.model } : {}), ...(row.effort ? { effort: row.effort } : {}),
@@ -117,7 +119,8 @@ export function createTaskQueue({
   function holdReason(conv, head = ordered(items.filter(item => item.conversationId === conv.id && item.status === 'queued'))[0]) {
     if (!head) return '';
     if (conv.running) return 'running';
-    if (questionChats.has(conv.id) && head.kind !== 'answer') return 'question';
+    const permissionRetry = head.kind === 'retry' && head.clientKey?.startsWith(PERMISSION_RETRY_KEY);
+    if (questionChats.has(conv.id) && head.kind !== 'answer' && !permissionRetry) return 'question';
     if (paused.has(conv.id) && head.kind === 'message') return 'paused';
     if (conv.worktreeMissing) return 'worktree';
     if (!quotaOverride.has(conv.id)) {
@@ -174,7 +177,7 @@ export function createTaskQueue({
     /** @type {TaskItem} */
     let item = {
       id: nextId('task'), conversationId: conv.id, kind, priority, prompt, titleText, files, context: captured,
-      status: 'queued', createdAt: Date.now(), persisted: false,
+      status: 'queued', createdAt: Date.now(), persisted: false, clientKey,
     };
     if (repo?.enqueueTurn && chats) {
       if (!conv.persisted && !conv.messages.length && !conv.customTitle) conv.title = titleFromPrompt(titleText);
@@ -538,10 +541,14 @@ export function createTaskQueue({
         retryContext = legacy;
       }
       const context = { ...strip(retryContext), ...overrides };
+      const permissionRetry = overrides.permission === 'edit' && ['read-only', 'read'].includes(retryContext.permission)
+        && message.blocked?.actions?.includes('change-permission');
+      const keyPrefix = permissionRetry ? PERMISSION_RETRY_KEY : 'retry:';
       const accepted = await submit(conv, {
-        prompt: retryContext.prompt, files: retryContext.files ?? [], kind: 'retry', priority: 1, context,
+        prompt: retryContext.prompt, files: retryContext.files ?? [], kind: 'retry', context,
+        priority: permissionRetry ? PERMISSION_RETRY_PRIORITY : 1,
         // Unique per attempt: a finished or lost earlier retry must not silently block a new one.
-        clientKey: `retry:${message.id}:${crypto.randomUUID()}`,
+        clientKey: `${keyPrefix}${message.id}:${crypto.randomUUID()}`,
       });
       if (accepted) {
         message.retryNeedsConfirmation = false;

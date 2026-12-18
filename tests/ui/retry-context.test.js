@@ -127,12 +127,22 @@ test('Plan recovery retries the original request with Auto for one turn', () => 
   const blocked = conv.messages.at(-1);
   expect(blocked.blocked.actions).toEqual(['change-permission']);
   expect(blocked.retryContext.files).toEqual(files);
+
+  // An older pending question may be restored while the latest Plan result is in view.
+  const olderQuestion = { id: 'older-question', prompt: 'Pilih format', options: ['Markdown'], status: 'pending' };
+  conv.messages.unshift({ id: 'older-assistant', role: 'assistant', question: olderQuestion });
+  queue.onSettled(conv, { question: olderQuestion, status: 'done' });
+  await queue.submit(conv, { prompt: 'Pesan biasa menunggu jawaban' });
+  expect(queue.holdReason(conv)).toBe('question');
+
   expect(await queue.retry(conv, blocked, { permission: 'edit' })).toBe(true);
   await until(() => runs.length === 2, 'auto run');
   expect(runs[1].options).toMatchObject({ prompt, permission: 'edit', cwd: '/work/a' });
   expect(conv.activePermission).toBe('read-only');
   runs[1].release();
   await until(() => !conv.running, 'auto done');
+  expect(olderQuestion.status).toBe('pending');
+  expect(queue.holdReason(conv)).toBe('question');
 }));
 
 test('a stream that ends without a terminal event still persists retry context', () => withStoreDir(async dir => {
