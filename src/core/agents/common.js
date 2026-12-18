@@ -42,6 +42,7 @@ import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.j
  * @property {number} [warmIdleMs] Override idle timeout for warm processes (tests).
  * @property {(event: Extract<AgentEvent, {type: 'step'}>) => void} [onBackgroundStep] Update the original turn after it ends.
  * @property {import('../step-info.js').StepInfo['todos']} [planTasks]
+ * @property {boolean} [networkAccess] User-approved network access for this turn only.
  * @property {boolean} [remote]
  * @property {string} [project]
  * @property {AbortSignal} [signal]
@@ -345,7 +346,7 @@ export async function* runAgent(platform, opts, agent, buildCommand, parseLine, 
   let release;
   const isStreamInput = stdin !== null && typeof stdin === 'object';
   const persistent = Boolean(opts.sessionKey && platform.sessions);
-  const useWarm = Boolean(opts.keepAlive && isStreamInput && !opts.minimal && !persistent);
+  const useWarm = Boolean(opts.keepAlive && isStreamInput && !opts.minimal && !opts.networkAccess && !persistent);
   try {
     if (opts.remote && agent !== 'agy') {
       throw Object.assign(new Error('Mode remote hanya tersedia untuk Antigravity.'), { code: 'ENOSYS' });

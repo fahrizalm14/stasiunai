@@ -11,7 +11,7 @@ import { ensureStoredConversation, titleFromPrompt } from './turns.js';
 /** @typedef {import('./state.js').ChatMessage} ChatMessage */
 /**
  * @typedef {{agent: import('./state.js').AgentId, model?: string, modelVariants?: object, effort?: string,
- *   permission: string, cwd: string, remote?: boolean}} TaskContext
+ *   permission: string, cwd: string, remote?: boolean, networkAccess?: boolean}} TaskContext
  * @typedef {{id: string, conversationId: string, kind: 'message'|'answer'|'retry', priority: number,
  *   prompt: string, titleText: string, files: string[], context: TaskContext,
  *   status: 'queued'|'running'|'interrupted'|'added', assistantMessageId?: string | null, createdAt: number,
@@ -59,7 +59,7 @@ function fromRow(row) {
     prompt: row.prompt, titleText: row.titleText ?? row.prompt, files: row.files,
     context: {
       agent: row.agent, ...(row.model ? { model: row.model } : {}), ...(row.effort ? { effort: row.effort } : {}),
-      permission: row.permission ?? 'edit', cwd: row.cwd, ...(row.remote ? { remote: true } : {}),
+      permission: row.permission ?? 'edit', cwd: row.cwd, ...(row.networkAccess ? { networkAccess: true } : {}), ...(row.remote ? { remote: true } : {}),
     },
     status: row.status, assistantMessageId: row.assistantMessageId, createdAt: row.createdAt, persisted: true,
   };
@@ -166,12 +166,12 @@ export function createTaskQueue({
 
   /**
    * Queue a message from the composer. Returns false only when nothing was recorded.
-   * @param {Conversation} conv @param {{prompt: string, titleText?: string, files?: string[], clientKey?: string,
+   * @param {Conversation} conv @param {{prompt: string, titleText?: string, files?: string[], clientKey?: string, networkAccess?: boolean,
    *   kind?: TaskItem['kind'], priority?: number, context?: TaskContext}} input
    */
-  async function submit(conv, { prompt, titleText = prompt, files = [], clientKey, kind = 'message', priority = 0, context }) {
+  async function submit(conv, { prompt, titleText = prompt, files = [], clientKey, kind = 'message', priority = 0, context, networkAccess = false }) {
     if (!prompt.trim() || !conv.loaded || conv.archived || conv.deleting) return false;
-    const captured = context ?? captureContext(state, conv);
+    const captured = context ?? { ...captureContext(state, conv), ...(networkAccess ? { networkAccess: true } : {}) };
     const repo = getRepo();
     const chats = getChats();
     /** @type {TaskItem} */
@@ -185,7 +185,7 @@ export function createTaskQueue({
       const { item: row, created } = await repo.enqueueTurn({
         conversationId: conv.id, prompt, titleText, files, kind, priority, clientKey: clientKey ?? null,
         agent: captured.agent, model: captured.model ?? null, effort: captured.effort ?? null,
-        permission: captured.permission, cwd: captured.cwd, remote: Boolean(captured.remote),
+        permission: captured.permission, cwd: captured.cwd, remote: Boolean(captured.remote), networkAccess: captured.networkAccess === true,
       });
       if (!created) return true;
       item = { ...fromRow(row), context: { ...captured, cwd: row.cwd } };
@@ -220,7 +220,7 @@ export function createTaskQueue({
 
   /** @param {Conversation} conv @param {TaskItem} item */
   function addToRunningTurn(conv, item) {
-    if (item.files.length || !turns.input?.(conv, item.prompt, item.id, item.context.agent)) return false;
+    if (item.context.networkAccess || item.files.length || !turns.input?.(conv, item.prompt, item.id, item.context.agent)) return false;
     item.status = 'added';
     paused.delete(conv.id);
     store.notify();
@@ -229,7 +229,7 @@ export function createTaskQueue({
 
   /** Whether a queued message of this chat can join the running turn now. @param {Conversation} conv */
   function canAdd(conv, item) {
-    return Boolean(conv.running && !item.files.length && turns.canInput?.(conv, item.context.agent));
+    return Boolean(conv.running && !item.context.networkAccess && !item.files.length && turns.canInput?.(conv, item.context.agent));
   }
 
   /**
@@ -514,7 +514,7 @@ export function createTaskQueue({
 
   /**
    * Run a turn again on explicit user action (error, interrupted, or blocked with new permission).
-   * @param {Conversation} conv @param {ChatMessage} message @param {{permission?: string}} [override]
+   * @param {Conversation} conv @param {ChatMessage} message @param {{permission?: string, networkAccess?: boolean}} [override]
    */
   async function retry(conv, message, override = {}) {
     const pendingKey = `${conv.id}:${message.id}`;
@@ -543,10 +543,11 @@ export function createTaskQueue({
       const context = { ...strip(retryContext), ...overrides };
       const permissionRetry = overrides.permission === 'edit' && ['read-only', 'read'].includes(retryContext.permission)
         && message.blocked?.actions?.includes('change-permission');
-      const keyPrefix = permissionRetry ? PERMISSION_RETRY_KEY : 'retry:';
+      const approvedRetry = permissionRetry || overrides.networkAccess === true;
+      const keyPrefix = approvedRetry ? PERMISSION_RETRY_KEY : 'retry:';
       const accepted = await submit(conv, {
         prompt: retryContext.prompt, files: retryContext.files ?? [], kind: 'retry', context,
-        priority: permissionRetry ? PERMISSION_RETRY_PRIORITY : 1,
+        priority: approvedRetry ? PERMISSION_RETRY_PRIORITY : 1,
         // Unique per attempt: a finished or lost earlier retry must not silently block a new one.
         clientKey: `${keyPrefix}${message.id}:${crypto.randomUUID()}`,
       });
