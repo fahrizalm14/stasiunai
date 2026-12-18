@@ -35,7 +35,7 @@ export const messages = {
   'composer.network.detail': 'Choose the scope of network access. The Plan or Auto preset still applies.',
   'composer.network.allow_turn': 'For this turn',
   'composer.network.deny': 'Deny',
-  'composer.network.chat_active': 'Network allowed for this chat',
+  'composer.network.active_label': 'Network on',
   'composer.network.revoke_chat': 'Revoke chat network permission',
   'composer.network.allow_chat': 'For this chat',
   'composer.network.web_detail': 'Choose a scope for the agent’s web tools. Shell network rules and the permission preset still apply.',

@@ -331,6 +331,19 @@
   padding: 0 6px;
 }
 
+.composer-context .pill-network {
+  margin-inline-start: auto;
+  background: var(--accent-soft);
+}
+
+.composer-context .pill-network[hidden] {
+  display: none;
+}
+
+.pill-network .pill-icon:first-child {
+  color: var(--accent);
+}
+
 .pill-quota-badge {
   font-size: var(--text-2xs);
   font-weight: var(--weight-medium);

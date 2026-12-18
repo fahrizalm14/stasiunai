@@ -36,7 +36,7 @@ export const messages = {
   'composer.network.detail': 'Pilih cakupan akses jaringan. Preset Plan atau Auto tetap berlaku.',
   'composer.network.allow_turn': 'Untuk giliran ini',
   'composer.network.deny': 'Tolak',
-  'composer.network.chat_active': 'Jaringan diizinkan untuk chat ini',
+  'composer.network.active_label': 'Jaringan aktif',
   'composer.network.revoke_chat': 'Cabut izin jaringan chat',
   'composer.network.allow_chat': 'Untuk chat ini',
   'composer.network.web_detail': 'Pilih cakupan izin alat web agen. Aturan jaringan perintah shell dan preset izin tetap berlaku.',
