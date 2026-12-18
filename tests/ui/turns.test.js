@@ -72,22 +72,23 @@ test('streaming batches message updates and flags changed steps for the panel', 
   unsubscribe();
 });
 
-test('publishes a streamed fallback checklist while the turn is still running', async () => {
+test('publishes a streamed fallback checklist after a plain plan step', async () => {
   const finish = Promise.withResolvers();
   const seen = Promise.withResolvers();
   const { turns, conv, store, idle } = setup(async function* () {
+    yield { type: 'step', kind: 'plan', title: 'Rencana mode baca', detail: 'Periksa kode' };
     yield { type: 'text', delta: '`'.repeat(3) + 'stasiunai-plan\n- [~] Periksa\n' };
     yield { type: 'text', delta: '`'.repeat(3) + 'Mulai memeriksa.' };
     await finish.promise;
     yield { type: 'done', status: 'success' };
   });
   const unsubscribe = store.subscribe(update => {
-    if (update?.planChanged) seen.resolve(update);
+    if (update?.planChanged && update.message.steps.some(step => step.info?.op === 'todo')) seen.resolve(update);
   });
   expect(turns.send('Buat rencana')).toBe(true);
   const update = await seen.promise;
   expect(conv.running).toBe(true);
-  expect(update.message.steps[0].info).toMatchObject({ todos: [{ text: 'Periksa', status: 'in_progress' }] });
+  expect(update.message.steps.at(-1).info).toMatchObject({ todos: [{ text: 'Periksa', status: 'in_progress' }] });
   expect(update.artifactsChanged).toBe(false);
   finish.resolve();
   await idle();

@@ -25,7 +25,7 @@ test('TaskCreate/TaskUpdate fold into one checklist plan step', () => {
   const steps = run([
     toolUse('a', 'TaskCreate', { subject: 'Baca kode' }), toolResult('a', 'Task #7 created successfully: Baca kode'),
     toolUse('b', 'TaskCreate', { subject: 'Tulis tes' }), toolResult('b', '', false, { task: { id: '42' } }),
-    toolUse('c', 'TaskUpdate', { taskId: '7', status: 'completed' }), toolResult('c'),
+    toolUse('c', 'TaskUpdate', { taskId: '7', status: 'completed' }), { ...toolResult('c'), isReplay: true },
     toolUse('d', 'TaskUpdate', { taskId: '42', status: 'in_progress' }), toolResult('d'),
   ]);
   const plans = collectPlanSteps({ messages: [{ steps }] });

@@ -498,7 +498,7 @@ export function createChatTurns({
               break;
             case 'step':
               message.activity = 'working';
-              nativePlan ||= event.kind === 'plan';
+              nativePlan ||= event.kind === 'plan' && event.info?.op === 'todo';
               void recordStep(event);
               if (event.kind === 'input') onInputRead(conv, event.info?.inputId ?? null);
               break;
