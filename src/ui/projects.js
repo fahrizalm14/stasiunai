@@ -132,7 +132,7 @@ export function createProjectDialog(mountPoint, handlers) {
   for (const perm of PERMISSIONS) {
     const opt = document.createElement('option');
     opt.value = perm.id;
-    opt.textContent = perm.label;
+    opt.textContent = perm.settingsLabel ?? perm.label;
     permSelect.appendChild(opt);
   }
 

@@ -1,7 +1,7 @@
 // Warm process pool for stream-json agents (agy, claude): keeps an idle process alive between
 // turns of the same session so turn 2+ skips CLI startup completely.
 
-import { failureEvents, lineBuffer, limitEvent, quotaError, STOP_GRACE_MS, stopProcess } from './common.js';
+import { failureEvents, lineBuffer, limitEvent, permissionPreset, quotaError, STOP_GRACE_MS, stopProcess } from './common.js';
 import { createBackgroundSteps } from './background-steps.js';
 
 export const DEFAULT_WARM_IDLE_MS = 5 * 60_000;
@@ -48,6 +48,8 @@ export function warmPoolKey(agent, cwd, opts) {
     opts.permission ?? 'workspace-write',
     Boolean(opts.remote),
     opts.project ?? '',
+    Boolean(opts.protectWrites),
+    agent === 'claude' && permissionPreset(opts.permission) === 'ask' && Boolean(opts.onApproval),
   ]);
 }
 

@@ -382,7 +382,7 @@ export async function* runAgent(platform, opts, agent, buildCommand, parseLine, 
   let release;
   const isStreamInput = stdin !== null && typeof stdin === 'object';
   const persistent = Boolean(opts.sessionKey && platform.sessions);
-  const useWarm = Boolean(opts.keepAlive && isStreamInput && !opts.minimal && !opts.networkAccess && !persistent);
+  const useWarm = Boolean(opts.keepAlive && isStreamInput && !opts.minimal && !opts.networkAccess && !opts.sideChat && !persistent);
   try {
     if (opts.remote && agent !== 'agy') {
       throw Object.assign(new Error('Mode remote hanya tersedia untuk Antigravity.'), { code: 'ENOSYS' });
