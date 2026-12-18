@@ -117,14 +117,14 @@ test('the connection card offers the same recovery where an agent supports it', 
 }));
 
 
-test('the turn dock denies a network request and revokes a chat grant', () => withDOM(root => {
+test('the turn dock denies a network request and the composer pill revokes a chat grant', () => withDOM(root => {
   const conv = {
     activeAgent: 'codex', activePermission: 'ask', cwd: '/work/a',
     messages: [{ id: 'failed', role: 'assistant', status: 'error', networkIssue: { canRetry: true } }],
   };
   const requests = [];
   const dock = createTurnDock({ onRecoverNetwork: async (...args) => { requests.push(args); return true; } });
-  root.append(dock.el);
+  root.append(dock.el, dock.networkPill);
   dock.render(conv);
   click(dock.el.querySelectorAll('button').find(button => button.textContent === 'Tolak'));
   expect(dock.el.hidden).toBe(true);
@@ -134,11 +134,14 @@ test('the turn dock denies a network request and revokes a chat grant', () => wi
 
   setChatNetwork(conv, chatNetworkContext(conv));
   dock.render(conv);
-  expect(dock.el.hidden).toBe(false);
+  expect(dock.el.hidden).toBe(true);
+  expect(dock.networkPill.hidden).toBe(false);
+  expect(dock.networkPill.getAttribute('aria-label')).toBe('Jaringan aktif. Cabut izin jaringan chat');
   const other = { ...conv, messages: [] };
   setChatNetwork(other, chatNetworkContext(other));
   dock.render(other);
-  click(dock.el.querySelectorAll('button').find(button => button.textContent === 'Cabut izin jaringan chat'));
+  click(dock.networkPill);
+  expect(dock.networkPill.hidden).toBe(true);
   expect(hasChatNetwork(other)).toBe(false);
   expect(hasChatNetwork(conv)).toBe(true);
   expect(dock.el.hidden).toBe(true);
