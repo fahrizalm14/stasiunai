@@ -31,13 +31,16 @@ export function buildArgs(opts) {
     ? [`-p=${opts.prompt}`, '--output-format', 'stream-json', '--disable-slash-commands', `--add-dir=${opts.cwd}`]
     : ['--input-format', 'stream-json', '--output-format', 'stream-json', '--disable-slash-commands', `--add-dir=${opts.cwd}`];
   const permission = permissionPreset(opts.permission);
+  const network = opts.networkAccess === true && canGrantTurnNetwork({ ...opts, agent: 'agy' });
   if (opts.minimal) {
     args.push(`--settings=${JSON.stringify({ permissions: { allow: [], deny: READ_ONLY_DENY } })}`);
   } else if (permission === 'read') {
-    args.push('--sandbox', `--settings=${JSON.stringify({ permissions: { allow: allowRules(READ_COMMANDS), deny: READ_ONLY_DENY } })}`);
+    const allow = allowRules(READ_COMMANDS);
+    if (network) allow.push('read_url(*)');
+    args.push('--sandbox', `--settings=${JSON.stringify({ permissions: { allow, deny: READ_ONLY_DENY } })}`);
   } else {
     const allow = allowRules([...READ_COMMANDS, ...DEV_COMMANDS]);
-    if (opts.networkAccess === true && canGrantTurnNetwork({ ...opts, agent: 'agy' })) {
+    if (network) {
       args.push('--sandbox');
       allow.push('read_url(*)');
     }

@@ -61,6 +61,9 @@ export function buildArgs(opts) {
   if (opts.networkAccess === true && sandbox === modes.edit && !opts.minimal) {
     args.push('-c', 'sandbox_workspace_write.network_access=true');
   }
+  if (opts.networkAccess === true && sandbox === modes.read && !opts.minimal && !opts.remote) {
+    args.push('-c', 'web_search="live"');
+  }
   if (opts.minimal) args.push('--ephemeral');
   if (opts.model) args.push('-m', opts.model);
   const effort = mapEffort('codex', opts.effort);

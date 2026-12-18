@@ -1,6 +1,5 @@
 // Chat composer with working context above the draft and agent controls below it.
 
-import { canGrantTurnNetwork } from '../core/turn-network.js';
 import { t } from '../core/i18n/index.js';
 import { isAgentQuotaExhausted } from '../core/quota.js';
 import { PERMISSIONS } from './agents.js';
@@ -11,7 +10,6 @@ import { createInputHistory } from './composer-history.js';
 import { handleComposerShortcut } from './composer-shortcuts.js';
 import { createAgentIcon, createIcon } from './icons.js';
 import { getEffortLabel, openModelMenu } from './model-menu.js';
-import { createNetworkPermissionForm } from './network-permission-form.js';
 import { createPopover } from './popover.js';
 import { createSpinner } from './spinner.js';
 import { canSendTurn, normalizePermission, selectedModel } from './state.js';
@@ -43,7 +41,7 @@ function askDescription(agent) {
  * @param {HTMLElement} container
  * @param {{
  *   popover?: ReturnType<typeof createPopover>,
- *   onSend: (text: string, attachments?: import('./attachments.js').PendingAttachment[], options?: {networkAccess: boolean}) => boolean | Promise<boolean>,
+ *   onSend: (text: string, attachments?: import('./attachments.js').PendingAttachment[]) => boolean | Promise<boolean>,
  *   onStop: () => void,
  *   onAgentChange?: (agent: import('./state.js').AgentId) => void,
  *   onModelChange?: (modelId: string) => void,
@@ -218,12 +216,7 @@ export function createComposer(container, handlers) {
     inputHistory.record(text);
 
     const attachments = [...getAttachments()];
-    const grantNetwork = networkApproved && !networkPill.hidden;
-    setNetworkApproval(false);
-    if (popover.isOpen(networkPill)) popover.close();
-    const send = () => grantNetwork
-      ? handlers.onSend(text, attachments, { networkAccess: true })
-      : attachments.length ? handlers.onSend(text, attachments) : handlers.onSend(text);
+    const send = () => attachments.length ? handlers.onSend(text, attachments) : handlers.onSend(text);
     if (!attachments.length) {
       let result;
       try {
@@ -439,25 +432,7 @@ export function createComposer(container, handlers) {
     createIcon('chevron-down', { size: 13, className: 'pill-chevron' }),
   );
 
-  const networkPill = document.createElement('button');
-  networkPill.type = 'button';
-  networkPill.className = 'composer-pill pill-network';
-  networkPill.hidden = true;
-  networkPill.setAttribute('aria-haspopup', 'dialog');
-  const networkLabel = document.createElement('span');
-  networkLabel.className = 'pill-label';
-  networkPill.append(createIcon('globe', { size: 14, className: 'pill-icon' }), networkLabel);
-  let networkApproved = false;
-  let lastNetworkScope = '';
-  setNetworkApproval(false);
-
-  function setNetworkApproval(approved) {
-    networkApproved = approved;
-    networkLabel.textContent = approved ? t('composer.network.allowed') : t('composer.network.label');
-    networkPill.dataset.approved = String(approved);
-  }
-
-  contextBar.append(folderPill, networkPill);
+  contextBar.append(folderPill);
   // Two layers: the card is the outer tray holding the context row; the surface is the raised inner card.
   const surface = document.createElement('div');
   surface.className = 'composer-surface';
@@ -483,7 +458,6 @@ export function createComposer(container, handlers) {
     permPill.setAttribute('aria-label', t('composer.permission.aria'));
     folderPill.setAttribute('aria-label', t('composer.folder.aria'));
     startTitle.textContent = t('composer.start.title');
-    networkLabel.textContent = networkApproved ? t('composer.network.allowed') : t('composer.network.label');
   }
 
   // Panel resizing can change text wrapping without a new input event.
@@ -500,29 +474,6 @@ export function createComposer(container, handlers) {
 
   // Mount the fallback popover after the reset so it stays attached.
   const popover = handlers.popover || createPopover(container);
-
-  networkPill.addEventListener('click', () => {
-    if (networkPill.hidden) return;
-    const { form } = createNetworkPermissionForm({
-      detail: networkApproved
-        ? t('composer.network.approved_detail')
-        : t('composer.network.detail'),
-      confirmLabel: networkApproved ? t('composer.network.revoke') : t('composer.network.allow_turn'),
-      onConfirm() {
-        setNetworkApproval(!networkApproved);
-        popover.close(true);
-      },
-      onCancel: () => popover.close(true),
-    });
-    popover.openCustom({
-      anchor: networkPill, content: form, role: 'dialog', label: t('composer.network.dialog'),
-      className: 'popover-network-permission', focusSelector: '.network-permission-cancel',
-    });
-  });
-
-  addBtn.addEventListener('click', () => {
-    if (isReady && lastState && lastConv) openComposerAddMenu(popover, addBtn, fileInput, lastState, lastConv, handlers);
-  });
 
   folderPill.addEventListener('click', () => {
     if (!isReady || !lastConv) return;
@@ -613,16 +564,6 @@ export function createComposer(container, handlers) {
     isReady = conv.loaded && !conv.archived && !state.storageOpening &&
       !['loading', 'unavailable'].includes(state.platformMode);
     sendEnabled = canSendTurn(state, conv);
-    const networkScope = JSON.stringify([conv.activeAgent, conv.activePermission, conv.remote, conv.worktree?.path, conv.cwd]);
-    networkPill.hidden = !isReady || !canGrantTurnNetwork({
-      agent: conv.activeAgent, permission: conv.activePermission, remote: conv.activeAgent === 'agy' && Boolean(conv.remote),
-      protectWrites: Boolean(conv.worktree && conv.cwd === conv.worktree.path),
-    });
-    if (switched || lastNetworkScope !== networkScope || networkPill.hidden) {
-      setNetworkApproval(false);
-      if (popover.isOpen(networkPill)) popover.close();
-    }
-    lastNetworkScope = networkScope;
 
     // Saving the draft can change its ID before the first queued message appears.
     const nextChatStart = isReady && conv.messages.length === 0 &&

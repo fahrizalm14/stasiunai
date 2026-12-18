@@ -1,5 +1,8 @@
 // Inline composer prompts for pending questions and blocked permissions.
 
+import { canRevokeChatNetwork, setChatNetwork } from './chat-network.js';
+import { t } from '../core/i18n/index.js';
+import { createNetworkPermissionForm } from './network-permission-form.js';
 import { createIcon } from './icons.js';
 
 /** @param {string} tag @param {string} [className] @param {string} [text] */
@@ -14,7 +17,7 @@ function el(tag, className = '', text = '') {
  * Find the active pending question or latest blocked turn to surface above the composer.
  * @param {import('./state.js').Conversation | null} conv
  */
-export function activeTurnPrompt(conv) {
+export function activeTurnPrompt(conv, deniedNetwork) {
   if (!conv?.messages?.length) return null;
   // A running turn waits on its permission answer, so this comes before any other prompt.
   const waiting = conv.messages.findLast(msg => msg.role === 'assistant' && msg.approvals?.length);
@@ -24,7 +27,8 @@ export function activeTurnPrompt(conv) {
     && lastAssistant.blocked.actions?.includes('change-permission')) {
     return { kind: 'blocked', message: lastAssistant };
   }
-  const networkIssue = !conv.running && lastAssistant?.status !== 'superseded' && lastAssistant?.networkIssue;
+  const networkIssue = !conv.running && lastAssistant?.status !== 'superseded'
+    && !deniedNetwork?.has(lastAssistant) && lastAssistant?.networkIssue;
   if (networkIssue?.canRetry) return { kind: 'network', message: lastAssistant };
   const pendingQuestion = conv.messages.findLast(msg => msg.role === 'assistant' && msg.question?.status === 'pending');
   if (pendingQuestion) return { kind: 'question', message: pendingQuestion };
@@ -40,7 +44,7 @@ export function activeTurnPrompt(conv) {
  *   onAnswerQuestion?: (messageId: string, answer: string) => Promise<boolean> | boolean,
  *   onDismissQuestion?: (messageId: string) => void,
  *   onRecoverPermission?: (messageId: string, action: string, scope?: 'turn' | 'chat') => Promise<string | void> | void,
- *   onRecoverNetwork?: (messageId: string) => Promise<boolean>,
+ *   onRecoverNetwork?: (messageId: string, scope?: 'chat') => Promise<boolean>,
  *   onRetry?: (messageId: string) => void,
  *   onAnswerApproval?: (messageId: string, approvalId: string, allow: boolean) => boolean,
  * }} handlers
@@ -52,6 +56,7 @@ export function createTurnDock(handlers) {
   let lastKey = null;
   let confirmingId = '';
   let desktopReady = false;
+  const deniedNetwork = new WeakSet();
   /** @type {import('./state.js').Conversation | null} */
   let currentConv = null;
 
@@ -295,24 +300,22 @@ export function createTurnDock(handlers) {
     dock.dataset.kind = 'network';
     dock.setAttribute('aria-label', 'Koneksi gagal');
     const title = el('div', 'turn-dock-title', 'Koneksi gagal');
-    const detail = el('p', 'turn-dock-prompt', message.networkIssue.canRetry
-      ? 'Izinkan akses jaringan untuk seluruh percobaan ulang ini. Izin Plan atau Auto tetap sama.'
-      : 'Periksa jaringan atau pengaturan agen sebelum mencoba lagi.');
-    dock.replaceChildren(title, detail);
-    if (!message.networkIssue.canRetry) return;
-    const retry = el('button', 'turn-dock-btn-primary', 'Izinkan jaringan & coba lagi');
-    retry.type = 'button';
-    retry.addEventListener('click', async () => {
-      retry.disabled = true;
-      try {
-        await handlers.onRecoverNetwork?.(message.id);
-      } finally {
-        retry.disabled = false;
-      }
+    if (!message.networkIssue.canRetry) {
+      dock.replaceChildren(title, el('p', 'turn-dock-prompt', 'Periksa jaringan atau pengaturan agen sebelum mencoba lagi.'));
+      return;
+    }
+    const { agent, permission } = message.retryContext ?? {};
+    const webOnly = agent && (agent !== 'codex' || ['read', 'read-only'].includes(permission));
+    const { form } = createNetworkPermissionForm({
+      detail: t(webOnly ? 'composer.network.web_detail' : 'composer.network.detail'),
+      onConfirm: () => handlers.onRecoverNetwork?.(message.id),
+      onConfirmChat: () => handlers.onRecoverNetwork?.(message.id, 'chat'),
+      onDeny() {
+        deniedNetwork.add(message);
+        render(currentConv);
+      },
     });
-    const actions = el('div', 'turn-dock-actions');
-    actions.append(retry);
-    dock.append(actions);
+    dock.replaceChildren(title, form);
   }
 
   /** @param {any} message */
@@ -396,26 +399,41 @@ export function createTurnDock(handlers) {
   /** @param {import('./state.js').Conversation | null} conv */
   function render(conv) {
     currentConv = conv;
-    const active = activeTurnPrompt(conv);
-    const key = !active ? 'none'
+    const active = activeTurnPrompt(conv, deniedNetwork);
+    const canRevoke = Boolean(conv && canRevokeChatNetwork(conv));
+    const promptKey = !active ? 'none'
       : active.kind === 'approval'
         ? JSON.stringify(['a', active.message.id, active.message.approvals.map(request => [request.id, request.tool, request.path ?? '', request.detail ?? ''])])
       : active.kind === 'question'
         ? JSON.stringify(['q', active.message.id, active.message.question.status, active.message.question.prompt, active.message.question.options])
         : active.kind === 'network' ? JSON.stringify(['n', active.message.id, active.message.networkIssue])
         : JSON.stringify(['b', active.message.id, active.message.blocked, confirmingId === active.message.id, desktopReady]);
+    const key = JSON.stringify([promptKey, canRevoke]);
     if (key === lastKey) return;
     lastKey = key;
-    dock.hidden = !active;
+    dock.hidden = !active && !canRevoke;
     if (!active) {
       confirmingId = '';
+      dock.dataset.kind = 'network';
+      dock.setAttribute('aria-label', t('composer.network.chat_active'));
       dock.replaceChildren();
-      return;
-    }
-    if (active.kind === 'approval') renderApproval(active.message);
+      if (canRevoke) dock.append(el('p', 'turn-dock-prompt', t('composer.network.chat_active')));
+    } else if (active.kind === 'approval') renderApproval(active.message);
     else if (active.kind === 'question') renderQuestion(active.message);
     else if (active.kind === 'network') renderNetwork(active.message);
     else renderBlocked(active.message);
+    if (canRevoke) {
+      const revoke = el('button', 'turn-dock-btn-ghost', t('composer.network.revoke_chat'));
+      revoke.type = 'button';
+      revoke.addEventListener('click', () => {
+        if (!currentConv) return;
+        setChatNetwork(currentConv, null);
+        render(currentConv);
+      });
+      const actions = el('div', 'turn-dock-actions');
+      actions.append(revoke);
+      dock.append(actions);
+    }
   }
 
   return { el: dock, render };

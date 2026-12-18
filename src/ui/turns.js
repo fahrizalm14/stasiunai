@@ -1,3 +1,4 @@
+import { hasChatNetwork } from './chat-network.js';
 import { finalizeAgentSteps, recordAgentStep } from '../core/agent-steps.js';
 import { backgroundWorkFor, normalizeWorkFolder } from '../core/background-work.js';
 import { trackGeneratedImages } from '../core/generated-images.js';
@@ -222,8 +223,10 @@ export function createChatTurns({
   async function run(conv, platform, context, controller, isRetry, titleText, queueId = null, adoption = null) {
     const { agent, prompt, model, effort, files, ...options } = context;
     const protectWrites = Boolean(conv.worktree && options.cwd === conv.worktree.path);
-    const networkAccess = options.networkAccess === true && canGrantTurnNetwork({ ...options, agent, protectWrites });
-    if (!networkAccess) delete options.networkAccess;
+    const networkAccess = (options.networkAccess === true || hasChatNetwork(conv, context))
+      && canGrantTurnNetwork({ ...options, agent, protectWrites });
+    if (networkAccess) options.networkAccess = true;
+    else delete options.networkAccess;
     const seededSteps = conv.pendingSteps?.length ? conv.pendingSteps : [];
     if (seededSteps.length) conv.pendingSteps = [];
     const backgroundOwner = nextId('turn');
