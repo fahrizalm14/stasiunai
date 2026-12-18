@@ -1,6 +1,5 @@
 // Inline composer prompts for pending questions and blocked permissions.
 
-import { createNetworkPermissionForm } from './network-permission-form.js';
 import { createIcon } from './icons.js';
 
 /** @param {string} tag @param {string} [className] @param {string} [text] */
@@ -297,24 +296,19 @@ export function createTurnDock(handlers) {
     dock.setAttribute('aria-label', 'Koneksi gagal');
     const title = el('div', 'turn-dock-title', 'Koneksi gagal');
     const detail = el('p', 'turn-dock-prompt', message.networkIssue.canRetry
-      ? 'Tinjau izin jaringan untuk mencoba giliran ini lagi.'
+      ? 'Izinkan akses jaringan untuk seluruh percobaan ulang ini. Izin Plan atau Auto tetap sama.'
       : 'Periksa jaringan atau pengaturan agen sebelum mencoba lagi.');
     dock.replaceChildren(title, detail);
     if (!message.networkIssue.canRetry) return;
-    const retry = el('button', 'turn-dock-btn-primary', 'Tinjau izin jaringan');
+    const retry = el('button', 'turn-dock-btn-primary', 'Izinkan jaringan & coba lagi');
     retry.type = 'button';
-    retry.addEventListener('click', () => {
-      const { form, cancel } = createNetworkPermissionForm({
-        detail: 'Izinkan akses jaringan untuk seluruh percobaan ulang ini. Preset Plan atau Auto tetap berlaku.',
-        confirmLabel: 'Izinkan & coba lagi',
-        onConfirm: () => handlers.onRecoverNetwork?.(message.id),
-        onCancel() {
-          dock.replaceChildren(title, detail, actions);
-          retry.focus();
-        },
-      });
-      dock.replaceChildren(title, form);
-      cancel.focus();
+    retry.addEventListener('click', async () => {
+      retry.disabled = true;
+      try {
+        await handlers.onRecoverNetwork?.(message.id);
+      } finally {
+        retry.disabled = false;
+      }
     });
     const actions = el('div', 'turn-dock-actions');
     actions.append(retry);

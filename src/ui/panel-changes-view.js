@@ -195,7 +195,7 @@ export function buildChangesView(container) {
   scopeRow.append(scope.pill, turn.pill, scopeNote);
 
   container.replaceChildren(toolbar, scopeRow, statusEl, emptyEl, body, worktreeActionsEl, commitForm);
-  return { summaryEl, discardAllBtn, refreshBtn, statusEl, emptyEl, fileList,
+  return { summaryEl, discardAllBtn, refreshBtn, toolbarActions, statusEl, emptyEl, fileList,
     diffWrap, diffTitle, diffBadge, diffContent, worktreeActionsEl, commitForm, commitInput, commitBtn,
     scopePill: scope.pill, scopeLabel: scope.label, turnPill: turn.pill, turnLabel: turn.label, scopeNote };
 }

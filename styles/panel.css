@@ -212,6 +212,34 @@ html[data-platform="desktop"] .app-shell.is-sidebar-rail .brand-identity,
   gap: 4px;
 }
 
+/* Pull request indicator in the Changes toolbar: icon, CI dot, and PR number. */
+.panel-pr-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.panel-pr-btn:hover { background: var(--surface-hover); color: inherit; }
+.panel-pr-btn[hidden] { display: none; }
+.panel-pr-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--border-strong); }
+.panel-pr-dot.is-passed { background: var(--success); }
+.panel-pr-dot.is-failed { background: var(--danger); }
+.panel-pr-dot.is-pending { background: var(--warning); }
+.panel-pr-btn[data-state='merged'] { color: var(--accent); }
+.panel-pr-popover { display: grid; gap: 8px; padding: 10px 12px; min-width: 240px; max-width: 340px; }
+.panel-pr-title { font-size: 13px; overflow-wrap: anywhere; }
+.panel-pr-meta { margin: 0; font-size: 12px; opacity: 0.75; }
+.panel-pr-url { font-size: 11px; overflow-wrap: anywhere; opacity: 0.75; }
+.panel-pr-popover .panel-btn-ghost { justify-self: start; }
+
 .panel-icon-btn {
   display: inline-flex;
   align-items: center;

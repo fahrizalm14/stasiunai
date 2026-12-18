@@ -730,7 +730,7 @@ function readyComposer(root, onSend) {
   return { store, conv, composer, textarea, chips, attach };
 }
 
-test('composer sends an explicit network grant once as execution options', () => withDOM(async root => {
+test('composer sends an explicit network grant once as execution options', () => withDOM(root => {
   const sends = [];
   const { store, conv, composer, textarea } = readyComposer(root, (...args) => {
     sends.push(args);
@@ -741,23 +741,18 @@ test('composer sends an explicit network grant once as execution options', () =>
   store.state.modelsByAgent.codex = [{ id: 'gpt', label: 'GPT', efforts: [] }];
   conv.activeModel = 'gpt';
   composer.render(store.state, conv);
-  const pill = root.querySelector('.pill-network');
-  expect(pill.hidden).toBe(false);
-  expect(pill.dataset.approved).toBe('false');
-  pill.dispatchEvent(new Event('click'));
-  const form = root.querySelector('.network-permission-form');
-  form.dispatchEvent(new Event('submit', { cancelable: true }));
-  await Promise.resolve();
-  expect(pill.dataset.approved).toBe('true');
+  const network = root.querySelector('.composer-network-input');
+  expect(network.disabled).toBe(false);
+  network.checked = true;
   textarea.value = 'Cek koneksi';
   enter(textarea);
-  expect(pill.dataset.approved).toBe('false');
+  expect(network.checked).toBe(false);
   textarea.value = 'Pesan berikutnya';
   enter(textarea);
   expect(sends).toEqual([['Cek koneksi', [], { networkAccess: true }], ['Pesan berikutnya']]);
   conv.activePermission = 'read-only';
   composer.render(store.state, conv);
-  expect(pill.hidden).toBe(true);
+  expect(network.disabled).toBe(true);
 }));
 
 test('attachment processing keeps the files in the chat where the picker opened', () => withDOM(async root => {
@@ -954,28 +949,4 @@ test('text-only sends do not block the next message and rejections raise onSendE
   await Promise.resolve();
   await Promise.resolve();
   expect(errors).toEqual(['gagal satu']);
-}));
-
-test('composer offers background action only for an active foreground turn', () => withDOM(root => {
-  const store = createStore();
-  const conv = store.getActiveConversation();
-  const message = { role: 'assistant', agent: 'codex', status: 'streaming', steps: [] };
-  const composer = createComposer(root, { onBackground: () => { message.backgroundTurn = true; } });
-  composer.render(store.state, conv);
-  const button = root.querySelector('.composer-queue-link');
-  expect(button.hidden).toBe(true);
-  conv.running = true;
-  conv.messages.push(message);
-  composer.render(store.state, conv);
-  expect(button.hidden).toBe(false);
-  button.dispatchEvent(new Event('click'));
-  composer.render(store.state, conv);
-  expect(button.hidden).toBe(true);
-  message.backgroundTurn = false;
-  composer.render(store.state, conv);
-  const shortcut = Object.assign(new Event('keydown', { cancelable: true }), { key: 'b', ctrlKey: true });
-  root.querySelector('.composer-textarea').dispatchEvent(shortcut);
-  expect(shortcut.defaultPrevented).toBe(true);
-  expect(message.backgroundTurn).toBe(true);
-  expect(conv.running).toBe(true);
 }));

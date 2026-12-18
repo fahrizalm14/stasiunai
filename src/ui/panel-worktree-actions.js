@@ -296,5 +296,7 @@ export function createWorktreeActions(container, { dialogHost, getPlatform, setS
     },
     refreshBranch,
     closeDialog() { dialog.close(); },
+    /** Opens the create-PR dialog, the same one the button in this section uses. */
+    openPullRequest() { prBtn.click(); },
   };
 }
