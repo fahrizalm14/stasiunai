@@ -1,8 +1,10 @@
 // Shared confirmation for a new message or a retry with network access.
+import { t } from '../core/i18n/index.js';
+
 export function createNetworkPermissionForm({ detail, confirmLabel, onConfirm, onCancel }) {
   const form = document.createElement('form');
   form.className = 'network-permission-form';
-  form.setAttribute('aria-label', 'Persetujuan akses jaringan');
+  form.setAttribute('aria-label', t('composer.network.form_aria'));
 
   const description = document.createElement('p');
   description.className = 'turn-dock-prompt';
@@ -13,7 +15,7 @@ export function createNetworkPermissionForm({ detail, confirmLabel, onConfirm, o
   const cancel = document.createElement('button');
   cancel.type = 'button';
   cancel.className = 'turn-dock-btn-ghost network-permission-cancel';
-  cancel.textContent = 'Batal';
+  cancel.textContent = t('composer.network.cancel');
   const confirm = document.createElement('button');
   confirm.type = 'submit';
   confirm.className = 'turn-dock-btn-primary';

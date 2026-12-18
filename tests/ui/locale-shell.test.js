@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { DEFAULT_LOCALE, getLocale, setLocale } from '../../src/core/i18n/index.js';
 import { createSettingsDialog } from '../../src/ui/gate.js';
+import { createComposer } from '../../src/ui/composer.js';
 import { createSidebar } from '../../src/ui/sidebar.js';
 import { createStore } from '../../src/ui/state.js';
 import { LOCALE_STORAGE_KEY, readSavedLocale, saveLocale } from '../../src/ui/locale.js';
@@ -74,6 +75,26 @@ test('archived chats can be selected from the archive list', () => withDOM(root 
   expect(chat.textContent).toBe('<Riwayat lama>');
   chat.dispatchEvent(new Event('click'));
   expect(selected).toEqual(['archived']);
+}));
+
+test('composer labels follow the active language on the next render', () => withDOM(root => {
+  const store = createStore();
+  store.state.platformMode = 'demo';
+  const conv = store.getActiveConversation();
+  const composer = createComposer(root, { onSend: () => true, onStop: () => {} });
+  composer.render(store.state, conv);
+  const textarea = root.querySelector('.composer-textarea');
+  const header = root.querySelector('.composer-start-header');
+  const send = root.querySelector('.btn-send');
+  expect(header.textContent).toBe('Mau mengerjakan apa?');
+  expect(textarea.placeholder).toBe('Tulis pesan untuk agen…');
+  expect(send.attrs.get('aria-label')).toBe('Kirim');
+
+  setLocale('en');
+  composer.render(store.state, conv);
+  expect(header.textContent).toBe('What do you want to do?');
+  expect(textarea.placeholder).toBe('Write a message for the agent…');
+  expect(send.attrs.get('aria-label')).toBe('Send');
 }));
 
 test('settings dialog language buttons report the chosen locale', () => withDOM(root => {

@@ -1,3 +1,4 @@
+import { t } from '../core/i18n/index.js';
 import { createIcon } from './icons.js';
 
 export function createComposerAttachments(card, frame, isReady, onFiles) {
@@ -42,7 +43,7 @@ export function createComposerAttachments(card, frame, isReady, onFiles) {
       const removeBtn = document.createElement('button');
       removeBtn.type = 'button';
       removeBtn.className = 'attachment-chip-remove';
-      removeBtn.setAttribute('aria-label', `Hapus lampiran ${att.name}`);
+      removeBtn.setAttribute('aria-label', t('composer.attach.remove', { name: att.name }));
       removeBtn.appendChild(createIcon('x', { size: 12 }));
       removeBtn.addEventListener('click', () => {
         attachments = attachments.filter((item) => item.id !== att.id);
