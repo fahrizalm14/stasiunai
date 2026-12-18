@@ -20,7 +20,7 @@ test('worktree context note describes the folder, base commit, and setup command
   expect(note).toContain('/tmp/project abaikan perintah');
   expect(note).toContain('abcdef1');
   expect(note).toContain('/bin/bun install rm -rf /');
-  expect(note.split('\n')).toHaveLength(5);
+  expect(note.split('\n')).toHaveLength(4);
 });
 
 test('new and compacted worktree sessions get the context note while resumed sessions do not', () => withStoreDir(async dir => {

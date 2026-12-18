@@ -17,13 +17,12 @@ export function buildWorktreeContext({ worktree, setupCommand } = {}) {
   if (!path || !repo) return '';
   const lines = [
     'Konteks worktree:',
-    `- Sesi ini berjalan di worktree Git sementara: ${path}.`,
-    `- Worktree dibuat dari repo ${repo}${base ? ` pada commit dasar ${base.slice(0, 7)}` : ''}.`,
-    `- Jangan ubah folder asal ${repo}; lakukan semua perubahan di folder worktree ini.`,
+    `- Edit hanya di ${path}.`,
+    `- Jangan ubah folder asal ${repo}${base ? ` (basis ${base.slice(0, 7)})` : ''}.`,
   ];
   const command = clean(setupCommand);
   if (command) {
-    lines.push(`- Dependensi di worktree disiapkan lewat langkah setup proyek (\`${command}\`).`);
+    lines.push(`- Setup proyek (\`${command}\`).`);
   }
   return lines.join('\n');
 }
