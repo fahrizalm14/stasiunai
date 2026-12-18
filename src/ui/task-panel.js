@@ -2,7 +2,7 @@
 
 import { getAgentLabel } from './agents.js';
 import { createIcon } from './icons.js';
-import { createSpinner } from './spinner.js';
+import { createDotMatrix } from './spinner.js';
 import { HOLD_LABELS } from './task-queue.js';
 import { activeTurnPrompt } from './turn-dock.js';
 
@@ -130,7 +130,7 @@ export function createTasksTab(view, revealMessage, getBackgroundWork = null, co
   function syncStatusIcon(slot, tone) {
     if (slot.dataset.state === tone) return;
     slot.dataset.state = tone;
-    slot.replaceChildren(tone === 'running' ? createSpinner({ size: 12 })
+    slot.replaceChildren(tone === 'running' ? createDotMatrix()
       : createIcon(tone === 'done' ? 'check-circle' : tone === 'error' ? 'alert-circle' : 'clock', { size: 14 }));
   }
 

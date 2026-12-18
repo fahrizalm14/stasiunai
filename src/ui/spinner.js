@@ -15,6 +15,19 @@ export function createSpinner(opts = {}) {
   return el;
 }
 
+/** Create a decorative 12-square activity indicator. */
+export function createDotMatrix(opts = {}) {
+  const el = document.createElement('span');
+  el.className = opts.className ? `ui-dot-matrix ${opts.className}` : 'ui-dot-matrix';
+  el.setAttribute('aria-hidden', 'true');
+  for (let index = 0; index < 12; index += 1) {
+    const dot = document.createElement('span');
+    dot.style.animationDelay = `${index * 70}ms`;
+    el.append(dot);
+  }
+  return el;
+}
+
 /** @type {WeakMap<HTMLButtonElement, { nodes: Node[], text: string }>} */
 const savedButtonState = new WeakMap();
 
