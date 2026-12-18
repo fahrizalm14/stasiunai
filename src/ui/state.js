@@ -216,6 +216,7 @@ export function createStore() {
     conversations: [initialConv],
     /** @type {string[] | null} */
     visibleConversationIds: null,
+    archivedConversationRows: [],
     activeConversationId: initialConv.id,
     /** @type {Record<AgentId, import('./agents.js').ModelInfo[]>} */
     modelsByAgent: {

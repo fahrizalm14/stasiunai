@@ -399,13 +399,15 @@ function syncList(list, nodes, focusFallback) {
   }
 }
 
-export function createSidebarLists({ projectListEl, pinnedSection, pinnedListEl, recentListEl, recentMoreBtn, focusFallback }, handlers) {
+export function createSidebarLists({ projectListEl, pinnedSection, pinnedListEl, recentListEl, recentMoreBtn, archiveListEl, archiveLabel, focusFallback }, handlers) {
   const projectRows = new Map();
   let showAllRecent = false;
   const conversationRows = new WeakMap();
   const collapsedProjects = readCollapsedProjects();
   const drag = createSidebarDrag(handlers.onMoveConversation);
 
+  const archiveRows = new Map();
+  const noArchivedChats = emptyItem('');
   const noProjects = emptyItem('No projects yet.');
   const noConversations = emptyItem('No conversations yet.');
   const onlyPinned = emptyItem('All conversations pinned.');
@@ -414,6 +416,36 @@ export function createSidebarLists({ projectListEl, pinnedSection, pinnedListEl,
 
   function render(state) {
     lastState = state;
+    if (archiveListEl) {
+      const archived = state.archivedConversationRows ?? [];
+      const archiveIds = new Set(archived.map(conv => conv.id));
+      for (const id of archiveRows.keys()) {
+        if (!archiveIds.has(id)) archiveRows.delete(id);
+      }
+      const nodes = archived.map(conv => {
+        if (!archiveRows.has(conv.id)) {
+          const li = document.createElement('li');
+          li.className = 'sidebar-item-row conv-row';
+          const select = button('conv-item');
+          const title = document.createElement('span');
+          title.className = 'conv-title';
+          select.append(title);
+          select.addEventListener('click', () => handlers.onSelectConversation(conv.id));
+          li.append(select);
+          archiveRows.set(conv.id, { li, select, title });
+        }
+        const { li, select, title } = archiveRows.get(conv.id);
+        title.textContent = conv.title;
+        select.title = conv.title;
+        const active = conv.id === state.activeConversationId;
+        li.classList.toggle('is-active', active);
+        if (active) select.setAttribute('aria-current', 'page');
+        else select.removeAttribute('aria-current');
+        return li;
+      });
+      noArchivedChats.textContent = t('sidebar.no_archived_chats');
+      syncList(archiveListEl, nodes.length ? nodes : [noArchivedChats], () => archiveLabel.focus());
+    }
     const activeEl = document.activeElement;
     const restoreFocus = activeEl && (
       projectListEl.contains(activeEl) ||

@@ -11,6 +11,8 @@ export const messages = {
   'sidebar.projects': 'Projects',
   'sidebar.new_project': 'New project',
   'sidebar.pinned': 'Pinned',
+  'sidebar.archived_chats': 'Archived chats',
+  'sidebar.no_archived_chats': 'No archived chats yet.',
   'sidebar.conversations': 'Conversations',
   'sidebar.see_all': 'See all ({count})',
   'sidebar.show_less': 'Show less',

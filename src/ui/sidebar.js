@@ -151,7 +151,15 @@ export function createSidebar(container, handlers) {
 
   recentSection.append(recentLabel, recentListEl, recentMoreBtn);
 
-  scrollBody.append(projectSection, pinnedSection, recentSection);
+  const archiveSection = document.createElement('details');
+  archiveSection.className = 'sidebar-group';
+  const archiveLabel = document.createElement('summary');
+  archiveLabel.className = 'sidebar-section-label';
+  const archiveListEl = document.createElement('ul');
+  archiveListEl.className = 'conv-list';
+  archiveSection.append(archiveLabel, archiveListEl);
+
+  scrollBody.append(projectSection, pinnedSection, recentSection, archiveSection);
 
   // Footer: Settings + compact quota meter for the selected agent (theme lives in Settings).
   const footer = document.createElement('div');
@@ -218,6 +226,7 @@ export function createSidebar(container, handlers) {
     newProjectBtn.title = t('sidebar.new_project');
     pinnedLabel.textContent = t('sidebar.pinned');
     recentLabel.textContent = t('sidebar.conversations');
+    archiveLabel.textContent = t('sidebar.archived_chats');
     settingsBtn.title = t('sidebar.settings');
     settingsLabel.textContent = t('sidebar.settings');
     appliedLocale = getLocale();
@@ -230,6 +239,8 @@ export function createSidebar(container, handlers) {
     pinnedListEl,
     recentListEl,
     recentMoreBtn,
+    archiveListEl,
+    archiveLabel,
     focusFallback: () => newChatBtn.focus(),
   }, handlers);
 
