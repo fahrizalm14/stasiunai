@@ -79,6 +79,16 @@ test('Claude task lifecycle notes never become chat rows', () => {
   expect(parse(claude, notes)).toEqual([]);
 });
 
+test('Claude startup hook and plugin notes never become chat rows', () => {
+  const notes = [
+    { type: 'system', subtype: 'hook_started', hook_id: 'h1', hook_name: 'SessionStart:startup', hook_event: 'SessionStart' },
+    { type: 'system', subtype: 'hook_progress', hook_id: 'h1', output: 'loading' },
+    { type: 'system', subtype: 'hook_response', hook_id: 'h1', exit_code: 0 },
+    { type: 'system', subtype: 'plugin_install', name: 'example' },
+  ];
+  expect(parse(claude, notes)).toEqual([]);
+});
+
 test('Claude partial text, tool-result pairing, quota window and usage', () => {
   const events = parse(claude, [
     { type: 'stream_event', event: { type: 'message_start', message: { id: 'm1' } } },
