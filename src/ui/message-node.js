@@ -94,7 +94,8 @@ function formatUsage(usage) {
   const outPart = thinking > 0
     ? `${fmt(outTok)} keluar (${fmt(thinking)} penalaran)`
     : `${fmt(outTok)} keluar`;
-  return `Token: ${inPart} · ${outPart}`;
+  const label = usage.usageScope === 'session' ? 'Total token sesi' : 'Token';
+  return `${label}: ${inPart} · ${outPart}`;
 }
 
 /**
