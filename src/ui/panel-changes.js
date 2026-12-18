@@ -10,7 +10,7 @@ import { buildChangesView, createDiscardDialog, fillChangeButton, renderDiffLine
 import { createWorktreeActions } from './panel-worktree-actions.js';
 import { createPopover } from './popover.js';
 import { createPullRequestIndicator } from './panel-pull-request.js';
-import { SCOPES, inScope, scopePaths, turnsWithChanges } from './panel-changes-scope.js';
+import { SCOPES, changesSince, inScope, scopePaths, turnsWithChanges } from './panel-changes-scope.js';
 
 export { renderDiffLines } from './panel-changes-view.js';
 
@@ -55,7 +55,7 @@ export function createChangesTab(container, opts) {
   let turnId = '';
   /** @type {import('./state.js').Conversation | null} */
   let activeConv = null;
-  /** Commit the chat started from; the "Sejak commit awal" scope compares against it. */
+  /** Commit the chat started from; the chat scopes and "Sejak commit awal" compare against it. */
   let baseHead = '';
 
   function setStatus(message, isError = false) {
@@ -152,7 +152,7 @@ export function createChangesTab(container, opts) {
     try {
       const res = await git.diff(platform, currentCwd, entry.path, {
         untracked: entry.kind === 'untracked',
-        ...(scope === 'branch' ? { base: baseHead } : {}),
+        ...(scope !== 'folder' && baseHead ? { base: baseHead } : {}),
       });
       if (seq !== diffSeq) return;
       if (res.binary) {
@@ -275,7 +275,9 @@ export function createChangesTab(container, opts) {
       turnLabel.textContent = current ? turnText(current) : t('panel.remaining.12');
       turnPill.disabled = !turns.length;
     }
-    panelLabel(scopeNote, 'textContent', `changes.scope.${scope}.note`);
+    // Chats saved before the base commit was kept have none, so their chat scopes list uncommitted files only.
+    const legacy = (scope === 'chat' || scope === 'turn') && !baseHead;
+    panelLabel(scopeNote, 'textContent', `changes.scope.${scope}.note${legacy ? '_uncommitted' : ''}`);
   }
 
   scopePill.addEventListener('click', () => {
@@ -325,13 +327,12 @@ export function createChangesTab(container, opts) {
    * @param {string} platform
    */
   async function loadEntries(platform) {
-    if (scope === 'branch') {
-      return { repo: true, hasHead: true, files: await git.branchChanges(platform, currentCwd, baseHead) };
-    }
     const res = await git.status(platform, currentCwd);
     if (scope === 'folder' || !res.repo) return res;
+    const since = baseHead ? await git.branchChanges(platform, currentCwd, baseHead) : null;
+    if (scope === 'branch') return { ...res, files: changesSince(res.files, since) };
     const paths = scopePaths(scope, activeConv?.messages ?? [], turnId);
-    return { ...res, files: res.files.filter(file => inScope(file, res, paths)) };
+    return { ...res, files: changesSince(res.files, since).filter(file => inScope(file, res, paths)) };
   }
 
   async function refresh({ loadSelected = true } = {}) {
@@ -412,7 +413,7 @@ export function createChangesTab(container, opts) {
      */
     setActivity(conv) {
       activeConv = conv;
-      baseHead = conv?.gitBase?.head ?? '';
+      baseHead = conv?.chatBaseHead ?? '';
       if (scope === 'branch' && !baseHead) scope = 'folder';
       renderScopeControls();
     },

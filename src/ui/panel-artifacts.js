@@ -252,11 +252,6 @@ export function createArtifactsTab(container, opts) {
       btn.className = 'artifact-row-btn';
       btn.title = item.path;
 
-      const iconName = item.kind === 'html' || item.kind === 'svg' ? 'code'
-        : item.kind === 'markdown' ? 'file'
-        : 'layers';
-      btn.appendChild(createIcon(iconName, { size: 14, className: 'artifact-row-icon' }));
-
       const nameEl = doc.createElement('span');
       nameEl.className = 'artifact-row-name';
       nameEl.textContent = item.name;

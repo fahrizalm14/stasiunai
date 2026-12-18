@@ -94,6 +94,17 @@ export function createWorktrees({
     return info;
   }
 
+  /**
+   * The commit a chat starts from, read fresh. `inspect` caches HEAD per folder for the whole session,
+   * which would hand a new chat an old commit after the user has committed in the same folder.
+   * @param {Conversation} conv
+   */
+  async function startCommit(conv) {
+    const platform = getPlatform();
+    if (!platform || conv.worktree) return null;
+    return inspectRepo(platform, conv.cwd || '~').catch(() => null);
+  }
+
   /** Running, queued, or background subtask work still uses the current folder. @param {Conversation} conv */
   function busy(conv) {
     return conv.running || hasQueuedWork(conv)
@@ -390,7 +401,7 @@ export function createWorktrees({
   }
 
   return {
-    inspect, choose, prepare, moveToWorktree, startInNewWorktree, canStartInWorktree,
+    inspect, startCommit, choose, prepare, moveToWorktree, startInNewWorktree, canStartInWorktree,
     carriesByDefault, dirtyOrigin, busy, check, blocks, remove, recover, queuedInWorktree, originPath,
     cleanupAfterTurn: cleanup.cleanupAfterTurn, cleanupArchived: cleanup.cleanupArchived,
     enforceLimit: cleanup.enforceLimit,
