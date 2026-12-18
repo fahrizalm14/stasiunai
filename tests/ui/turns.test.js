@@ -191,7 +191,7 @@ test('switching A to B to A resumes the stored A session', async () => {
 
 test('retry reuses the failed turn context even after selections and session have changed', async () => {
   const calls = [];
-  const { turns, conv, store, idle } = setup((_platform, agent, { signal, onInput, onBackgroundStep, ...options }) => {
+  const { turns, conv, store, idle } = setup((_platform, agent, { signal, onInput, onApproval, onBackgroundStep, ...options }) => {
     calls.push({ agent, ...options });
     return [{ type: 'done', status: calls.length === 1 ? 'error' : 'success' }];
   });
@@ -209,9 +209,11 @@ test('retry reuses the failed turn context even after selections and session hav
   await idle();
   expect(calls[1]).toEqual(calls[0]);
   expect(calls[1]).toMatchObject({
-    agent: 'claude', prompt: 'try this', cwd: '/original', permission: 'read-only',
+    agent: 'claude', cwd: '/original', permission: 'read-only',
     effort: 'low', model: 'haiku', sessionId: 'original-session',
   });
+  expect(calls[1].prompt).toStartWith('try this\n\n');
+  expect(calls[1].prompt).toContain('stasiunai-permission');
   expect(conv.messages.filter(msg => msg.role === 'user')).toHaveLength(1);
 });
 

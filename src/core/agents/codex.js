@@ -122,6 +122,10 @@ function itemEvents(record, state) {
       ...(key ? { key } : {}), ...(background ? { background: true } : {}) };
       if (key && command.state === 'running') commands.set(key, { ...command });
       else commands.delete(key);
+      if (state.readOnly && record.type === 'item.completed' && command.state === 'error'
+        && /\bread[- ]only file system\b/i.test(item.aggregated_output ?? item.output ?? '')) {
+        return [command, deniedEvent({ tool: 'Bash', write: true, key })];
+      }
       return [command];
     }
     case 'file_change':
