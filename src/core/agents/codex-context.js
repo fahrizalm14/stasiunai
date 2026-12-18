@@ -1,12 +1,27 @@
-import { parseRecord } from './common.js';
+import { parseRecord, usageEvent } from './common.js';
 
 const SESSION_ID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const TIMEOUT_MS = 2_000;
 
-/** Read the final request's input size from the latest completed turn in this rollout. */
-function rolloutContext(source) {
-  let context;
-  let completed = false;
+// Match the record envelope so that tool output containing JSON never enters the parser.
+const TURN_RECORD = String.raw`^[[:space:]]*\{[[:space:]]*("timestamp"[[:space:]]*:[[:space:]]*"[^"]+"[[:space:]]*,[[:space:]]*)?"type"[[:space:]]*:[[:space:]]*"event_msg"[[:space:]]*,[[:space:]]*"payload"[[:space:]]*:[[:space:]]*\{[[:space:]]*"type"[[:space:]]*:[[:space:]]*"(task_started|turn_started|token_count|task_complete|turn_complete|turn_aborted)"`;
+
+function sameUsage(total, usage) {
+  const [recorded] = usageEvent(total);
+  return recorded?.inputTokens === usage.inputTokens
+    && recorded.outputTokens === usage.outputTokens
+    && (recorded.cacheReadTokens ?? 0) === (usage.cacheReadTokens ?? 0)
+    && (recorded.cacheWriteTokens ?? 0) === (usage.cacheWriteTokens ?? 0)
+    && (recorded.thinkingTokens ?? 0) === (usage.thinkingTokens ?? 0);
+}
+
+/** Codex exec reports cumulative thread usage without a turn ID. Match that usage at completion. */
+function rolloutContext(source, usage) {
+  let insideTurn = false;
+  let info;
+  let threadTotal;
+  let match;
+  let matches = 0;
   for (const line of source.split(/\r?\n/)) {
     const record = parseRecord(line);
     if (record?.type !== 'event_msg') continue;
@@ -14,34 +29,39 @@ function rolloutContext(source) {
     switch (payload?.type) {
       case 'task_started':
       case 'turn_started':
-        context = undefined;
-        completed = false;
+        insideTurn = true;
+        info = undefined;
         break;
-      case 'token_count': {
-        if (completed) break;
-        const tokens = payload.info?.last_token_usage?.input_tokens;
-        const window = payload.info?.model_context_window;
-        if (Number.isFinite(tokens) && tokens > 0) {
-          context = { contextTokens: tokens };
-          if (Number.isFinite(window) && window > 0) context.contextWindow = window;
+      case 'token_count':
+        if (payload.info?.total_token_usage) {
+          threadTotal = payload.info.total_token_usage;
+          if (insideTurn) info = payload.info;
         }
         break;
-      }
       case 'task_complete':
       case 'turn_complete':
-        completed = true;
+        if (insideTurn && sameUsage(threadTotal, usage)) {
+          matches += 1;
+          match = info;
+        }
+        insideTurn = false;
         break;
       case 'turn_aborted':
-        context = undefined;
-        completed = false;
+        insideTurn = false;
         break;
     }
   }
-  return completed ? context : undefined;
+  const contextTokens = match?.last_token_usage?.input_tokens;
+  if (matches !== 1 || !Number.isFinite(contextTokens) || contextTokens <= 0) return undefined;
+  const contextWindow = match.model_context_window;
+  return {
+    contextTokens,
+    ...(Number.isFinite(contextWindow) && contextWindow > 0 ? { contextWindow } : {}),
+  };
 }
 
 /** @param {import('../../platform/contract.js').Platform} platform */
-async function readContext(platform, sessionId) {
+async function readContext(platform, sessionId, usage) {
   if (!SESSION_ID.test(sessionId ?? '')) return undefined;
   try {
     const home = await platform.fs.home();
@@ -49,9 +69,11 @@ async function readContext(platform, sessionId) {
       `${home}/.codex/sessions`, '-type', 'f', '-name', `rollout-*-${sessionId}.jsonl`, '-print',
     ], { timeout: TIMEOUT_MS });
     const paths = result.stdout.trim().split('\n');
-    if (result.code !== 0 || paths.length !== 1 || !paths[0]) return undefined;
-    const tail = await platform.proc.run('/usr/bin/tail', ['-n', '400', paths[0]], { timeout: TIMEOUT_MS });
-    return tail.code === 0 ? rolloutContext(tail.stdout) : undefined;
+    if (result.code !== 0 || result.truncated || paths.length !== 1 || !paths[0]) return undefined;
+    const records = await platform.proc.run('/usr/bin/grep', ['-E', TURN_RECORD, '--', paths[0]], {
+      timeout: TIMEOUT_MS,
+    });
+    return records.code === 0 && !records.truncated ? rolloutContext(records.stdout, usage) : undefined;
   } catch {
     // Rollouts can be disabled or unavailable on the host.
     return undefined;
@@ -66,7 +88,7 @@ export async function* withCodexContext(platform, opts, events) {
     if (event.type === 'session') sessionId = event.sessionId;
     if (event.type === 'usage') usage = event;
     if (event.type === 'done' && event.status === 'success' && usage && !opts.minimal && !opts.signal?.aborted) {
-      const context = await readContext(platform, sessionId);
+      const context = await readContext(platform, sessionId, usage);
       if (context && !opts.signal?.aborted) yield { ...usage, ...context };
     }
     yield event;
