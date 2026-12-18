@@ -58,6 +58,7 @@ export function sidebarConversationStatus(conv, queue) {
 /**
  * Background Task tab: only steps flagged `background` by the adapters. Foreground turns stay in the chat.
  * @typedef {{
+ *   stopTurn?: (conv: import('./state.js').Conversation, message: import('./state.js').ChatMessage) => void,
  *   canStop?: (conv: import('./state.js').Conversation, task: {messageId: string, step: import('./state.js').AgentStep}) => boolean,
  *   stop?: (conv: import('./state.js').Conversation, task: {messageId: string, step: import('./state.js').AgentStep}) => Promise<unknown> | unknown,
  *   survivesClose?: () => boolean,
@@ -74,9 +75,12 @@ export function createTasksTab(view, revealMessage, getBackgroundWork = null, co
   const empty = el('p', 'panel-status-msg', 'Belum ada pekerjaan latar belakang di chat ini.');
   const limit = el('p', 'panel-status-msg panel-task-limit',
     'Menutup atau me-reload jendela menghentikan giliran yang sedang berjalan.');
-  section.append(heading, list, empty, limit);
+  const turns = el('div', 'panel-launch-tools');
+  section.append(heading, turns, list, empty, limit);
   view.append(section);
   const rows = new Map();
+  let lastConversation;
+  let lastTurnKey;
 
   /** @param {import('./state.js').Conversation | null} conv @param {import('./state.js').AgentStep} step */
   function statusFor(conv, step) {
@@ -142,10 +146,29 @@ export function createTasksTab(view, revealMessage, getBackgroundWork = null, co
       row.node.remove();
       rows.delete(id);
     }
-    empty.hidden = tasks.length > 0;
+    const backgroundTurns = conv?.messages?.filter(message => message.backgroundTurn) ?? [];
+    const liveTurn = message => conv.running && message.status === 'streaming';
+    const turnKey = JSON.stringify(backgroundTurns.map(message => [message.id, message.status, liveTurn(message)]));
+    if (conv !== lastConversation || turnKey !== lastTurnKey) {
+      lastConversation = conv;
+      lastTurnKey = turnKey;
+      turns.replaceChildren(...backgroundTurns.map(message => {
+        const node = el('div', 'panel-task-item');
+        const status = liveTurn(message) ? 'Berjalan' : ({
+          stopped: 'Dihentikan', done: 'Selesai', error: 'Gagal',
+        }[message.status] ?? 'Terputus');
+        node.append(button(`Giliran ${getAgentLabel(message.agent)} · ${status}`,
+          () => revealMessage(message.id), 'panel-launch-row'));
+        if (liveTurn(message) && controls.stopTurn) {
+          node.append(button('Hentikan giliran', () => controls.stopTurn(conv, message), 'panel-task-stop'));
+        }
+        return node;
+      }));
+    }
+    empty.hidden = tasks.length + backgroundTurns.length > 0;
     // Only hosts whose processes outlive the window (the bridge) may omit the limit note.
     limit.hidden = Boolean(controls.survivesClose?.());
-    let running = 0;
+    let running = backgroundTurns.filter(liveTurn).length;
     for (const task of tasks) {
       let row = rows.get(task.id);
       if (!row) {

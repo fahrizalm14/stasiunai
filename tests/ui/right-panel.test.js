@@ -642,3 +642,29 @@ test('Background Task explains the window-close limit unless the host keeps sess
   expect(build(makeFakePanelPlatform()).hidden).toBe(false);
   expect(build({ ...makeFakePanelPlatform(), sessions: {} }).hidden).toBe(true);
 }));
+
+test('a background turn stays stoppable during streaming and shows its final status', () => withDOM(root => {
+  const stopped = [];
+  const panel = createRightPanel({
+    shell: root, getPlatform: () => makeFakePanelPlatform(),
+    taskControls: { stopTurn: (conv, message) => stopped.push([conv.id, message.id]) },
+  });
+  root.append(panel.el);
+  panel.setOpen(true);
+  panel.setTab('tasks');
+  for (const agent of ['codex', 'claude', 'agy']) {
+    const message = { id: agent, agent, status: 'streaming', backgroundTurn: true, steps: [] };
+    const conv = { id: 'chat', messages: [message], running: true };
+    panel.setConversation(conv);
+    const stop = panel.el.querySelector('.panel-task-stop');
+    panel.updateTurn({ conversation: conv, stepsChanged: true });
+    expect(panel.el.querySelector('.panel-task-stop')).toBe(stop);
+    stop.dispatchEvent(new Event('click'));
+    expect(stopped.at(-1)).toEqual(['chat', agent]);
+    message.status = 'stopped';
+    conv.running = false;
+    panel.setConversation(conv);
+    expect(panel.el.querySelector('.panel-task-stop')).toBeNull();
+    expect(panel.el.textContent).toContain('Dihentikan');
+  }
+}));

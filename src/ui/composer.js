@@ -34,6 +34,7 @@ const PERMISSION_META = {
  * @param {{
  *   popover?: ReturnType<typeof createPopover>,
  *   onSend: (text: string, attachments?: import('./attachments.js').PendingAttachment[]) => boolean | Promise<boolean>,
+ *   onBackground?: () => void,
  *   onStop: () => void,
  *   onAgentChange?: (agent: import('./state.js').AgentId) => void,
  *   onModelChange?: (modelId: string) => void,
@@ -287,6 +288,12 @@ export function createComposer(container, handlers) {
     syncAction();
   });
   textarea.addEventListener('keydown', (event) => {
+    if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey &&
+        event.key.toLowerCase() === 'b' && !backgroundBtn.hidden) {
+      event.preventDefault();
+      handlers.onBackground?.();
+      return;
+    }
     if (handleHistoryArrow(event)) return;
     if (handleComposerShortcut(textarea, event)) return;
     // Plain Enter sends; ⌘/Ctrl+Enter and Shift+Enter add a line (handled above).
@@ -381,7 +388,14 @@ export function createComposer(container, handlers) {
   }
 
   barLeft.append(addBtn, modelPill);
-  barRight.append(permPill, actionBtn);
+  const backgroundBtn = document.createElement('button');
+  backgroundBtn.type = 'button';
+  backgroundBtn.className = 'composer-queue-link';
+  backgroundBtn.textContent = 'Jalankan di latar belakang';
+  backgroundBtn.title = 'Jalankan giliran ini di latar belakang (Ctrl+B)';
+  backgroundBtn.hidden = true;
+  backgroundBtn.addEventListener('click', () => handlers.onBackground?.());
+  barRight.append(permPill, backgroundBtn, actionBtn);
   cardBar.append(barLeft, barRight);
   // Messages queued while the agent works sit on top of the card, right above the next draft.
   const queueSlot = document.createElement('div');
@@ -513,6 +527,8 @@ export function createComposer(container, handlers) {
     lastState = state;
     lastConv = conv;
     isRunning = conv.running;
+    const activeMessage = isRunning && conv.messages?.findLast(message => message.role === 'assistant' && message.status === 'streaming');
+    backgroundBtn.hidden = !handlers.onBackground || !activeMessage || Boolean(activeMessage.backgroundTurn);
 
     const switched = previousConversation !== conv;
     if (switched) {
