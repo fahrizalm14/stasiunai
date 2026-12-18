@@ -31,6 +31,27 @@ test('Codex resume puts the ID first and uses its own sandbox option', () => {
   ]);
 });
 
+test('turn network grants preserve existing sandbox and command permissions', () => {
+  const flag = 'sandbox_workspace_write.network_access=true';
+  for (const sessionId of [undefined, base.sessionId]) {
+    const opts = { ...base, sessionId, protectWrites: true, permission: 'edit', networkAccess: true };
+    const args = codex.buildArgs(opts);
+    expect(args).toContain(sessionId ? 'sandbox_mode="workspace-write"' : 'workspace-write');
+    expect(args).toContain(flag);
+    expect(codex.buildArgs({ ...opts, permission: 'read-only' })).not.toContain(flag);
+    expect(codex.buildArgs({ ...opts, networkAccess: false })).not.toContain(flag);
+  }
+  const opts = { ...base, permission: 'edit' };
+  const settings = args => JSON.parse(args.find(arg => arg.startsWith('--settings=')).slice('--settings='.length));
+  const grant = agy.buildArgs({ ...opts, networkAccess: true });
+  expect(grant).toContain('--sandbox');
+  expect(settings(grant).permissions.allow).toEqual([
+    ...settings(agy.buildArgs(opts)).permissions.allow, 'read_url(*)',
+  ]);
+  expect(settings(agy.buildArgs({ ...opts, networkAccess: true, remote: true })).permissions.allow).not.toContain('read_url(*)');
+  expect(claude.buildArgs({ ...opts, networkAccess: true })).toEqual(claude.buildArgs(opts));
+});
+
 test('every prompt is separated from flags and subcommands', () => {
   for (const text of ['hello', 'resume', 'review', '--help', '-', '- list item']) {
     const opts = { cwd: base.cwd, prompt: text };

@@ -3,17 +3,17 @@
  * @typedef {'queued'|'running'|'done'|'error'|'stopped'|'interrupted'|'cancelled'} QueueStatus
  * @typedef {{conversationId: string, prompt: string, titleText?: string | null, files?: string[],
  *   agent: string, model?: string | null, effort?: string | null, permission?: string | null,
- *   cwd: string, remote?: boolean, kind?: 'message'|'answer'|'retry', priority?: number,
+ *   cwd: string, remote?: boolean, networkAccess?: boolean, kind?: 'message'|'answer'|'retry', priority?: number,
  *   clientKey?: string | null, id?: string, createdAt?: number}} QueueInput
  * @typedef {{id: string, conversationId: string, clientKey: string | null, kind: string, priority: number,
  *   prompt: string, titleText: string | null, files: string[], agent: string, model: string | null,
- *   effort: string | null, permission: string | null, cwd: string, remote: boolean, status: QueueStatus,
+ *   effort: string | null, permission: string | null, cwd: string, remote: boolean, networkAccess: boolean, status: QueueStatus,
  *   assistantMessageId: string | null, createdAt: number, startedAt: number | null, endedAt: number | null}} QueueItem
  */
 
 export const queueColumns = `id, conversation_id AS conversationId, client_key AS clientKey, kind, priority,
   json_quote(prompt) AS promptJson, title_text AS titleText, files_json AS filesJson, agent, model, effort,
-  permission, cwd, remote, status, assistant_message_id AS assistantMessageId,
+  permission, cwd, remote, network_access AS networkAccess, status, assistant_message_id AS assistantMessageId,
   created_at AS createdAt, started_at AS startedAt, ended_at AS endedAt`;
 
 /** @returns {QueueItem | null} */
@@ -24,26 +24,26 @@ export function asQueueItem(row) {
   try { files = JSON.parse(filesJson); } catch { /* Keep an unreadable list empty. */ }
   return {
     ...item, prompt: JSON.parse(promptJson), files: Array.isArray(files) ? files.map(String) : [],
-    remote: Boolean(item.remote),
+    remote: Boolean(item.remote), networkAccess: Boolean(item.networkAccess),
   };
 }
 
 /** SQL that inserts one queue row from the standard parameter names. */
 export const insertQueueSql = `
   INSERT INTO turn_queue (id, conversation_id, client_key, kind, priority, prompt, title_text, files_json,
-    agent, model, effort, permission, cwd, remote, status, created_at)
+    agent, model, effort, permission, cwd, remote, network_access, status, created_at)
   SELECT :queueId, :conversationId, :clientKey, :kind, :priority, :prompt, :titleText, :files,
-    :agent, :model, :effort, :permission, :cwd, :remote, 'queued', :createdAt`;
+    :agent, :model, :effort, :permission, :cwd, :remote, :networkAccess, 'queued', :createdAt`;
 
 /** @param {QueueInput} input */
 export function queueParams({
   conversationId, prompt, titleText = null, files = [], agent, model = null, effort = null,
-  permission = null, cwd, remote = false, kind = 'message', priority = 0, clientKey = null,
+  permission = null, cwd, remote = false, networkAccess = false, kind = 'message', priority = 0, clientKey = null,
   id = crypto.randomUUID(), createdAt = Date.now(),
 }) {
   return {
     queueId: id, conversationId, clientKey, kind, priority, prompt, titleText,
-    files: JSON.stringify(files), agent, model, effort, permission, cwd, remote, createdAt,
+    files: JSON.stringify(files), agent, model, effort, permission, cwd, remote, networkAccess: networkAccess === true, createdAt,
   };
 }
 

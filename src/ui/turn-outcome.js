@@ -1,6 +1,7 @@
 // Turn outcome after the agent finishes: permission block recovery and end-of-turn questions.
 
-import { classifyPermissionBlock } from '../core/permission-block.js';
+import { classifyPermissionBlock, planPermissionRange } from '../core/permission-block.js';
+import { canGrantTurnNetwork, hasTurnConnectionFailure } from '../core/turn-network.js';
 import { readQuestion } from '../core/questions.js';
 import { MISSING_SESSION_CODE } from '../core/agents/missing-session.js';
 
@@ -15,15 +16,20 @@ import { MISSING_SESSION_CODE } from '../core/agents/missing-session.js';
  * @param {import('./state.js').ChatMessage & {denials?: any[], blocked?: any, question?: MessageQuestion}} message
  * @param {{agent: string, prompt?: string, files?: string[], model?: string, effort?: string,
  *   permission?: string, cwd?: string, remote?: boolean}} context
- * @param {{platformKind?: string, accessState?: string}} [env]
+ * @param {{platformKind?: string, accessState?: string, protectWrites?: boolean, networkAccess?: boolean}} [env]
  */
 export function applyTurnOutcome(message, context, env = {}) {
   const blocked = classifyPermissionBlock({
     agent: context.agent, permission: context.permission ?? 'edit', denials: message.denials ?? [],
     steps: message.steps ?? [], status: message.status ?? 'done', cwd: context.cwd,
     platformKind: env.platformKind, accessState: env.accessState,
+    requested: message.status === 'done' && Boolean(planPermissionRange(message.text ?? '')),
   });
   if (blocked) message.blocked = blocked;
+  const networkIssue = ['done', 'error'].includes(message.status) && hasTurnConnectionFailure(message)
+    ? { canRetry: !env.networkAccess && canGrantTurnNetwork({ ...context, protectWrites: env.protectWrites }) }
+    : null;
+  if (networkIssue) message.networkIssue = networkIssue;
   // A question counts only when the turn ended normally; a failed turn keeps its block as text.
   const parsed = message.status === 'done' ? readQuestion(message.text ?? '') : null;
   if (parsed) {
@@ -37,10 +43,11 @@ export function applyTurnOutcome(message, context, env = {}) {
   // A stale session id must survive a reload, or the recovery action would disappear with it.
   const sessionMissing = message.error?.code === MISSING_SESSION_CODE;
   const retryableFailure = ['error', 'stopped', 'interrupted'].includes(message.status ?? '');
-  if (!blocked && !parsed && !sessionMissing && !retryableFailure) return null;
+  if (!blocked && !networkIssue && !parsed && !sessionMissing && !retryableFailure) return null;
   const retry = retryFields(context);
   return {
     ...(blocked ? { blocked, denials: message.denials } : {}),
+    ...(networkIssue ? { networkIssue } : {}),
     ...(sessionMissing ? { sessionMissing: { message: String(message.error.message ?? '') } } : {}),
     ...(parsed ? {
       question: {
@@ -81,7 +88,13 @@ export function retryFields(context = {}) {
  */
 export function restoreTurnOutcome(message, meta) {
   if (!meta || typeof meta !== 'object') return message;
-  if (meta.blocked && typeof meta.blocked === 'object') message.blocked = meta.blocked;
+  if (meta.blocked && typeof meta.blocked === 'object') {
+    message.blocked = message.status === 'superseded' && meta.blocked.state === 'blocked'
+      ? { ...meta.blocked, state: 'resolved' } : meta.blocked;
+  }
+  if (meta.networkIssue && message.status !== 'superseded') {
+    message.networkIssue = { canRetry: meta.networkIssue.canRetry === true };
+  }
   if (meta.sessionMissing && typeof meta.sessionMissing === 'object') {
     message.error = { code: MISSING_SESSION_CODE, message: String(meta.sessionMissing.message ?? '') };
   }

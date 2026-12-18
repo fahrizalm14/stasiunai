@@ -19,12 +19,19 @@ export function activeTurnPrompt(conv) {
   // A running turn waits on its permission answer, so this comes before any other prompt.
   const waiting = conv.messages.findLast(msg => msg.role === 'assistant' && msg.approvals?.length);
   if (waiting) return { kind: 'approval', message: waiting };
+  const lastAssistant = conv.messages.findLast(msg => msg.role === 'assistant');
+  if (!conv.running && lastAssistant?.blocked?.state === 'blocked'
+    && lastAssistant.blocked.actions?.includes('change-permission')) {
+    return { kind: 'blocked', message: lastAssistant };
+  }
+  const networkIssue = !conv.running && lastAssistant?.status !== 'superseded' && lastAssistant?.networkIssue;
+  if (networkIssue?.canRetry) return { kind: 'network', message: lastAssistant };
   const pendingQuestion = conv.messages.findLast(msg => msg.role === 'assistant' && msg.question?.status === 'pending');
   if (pendingQuestion) return { kind: 'question', message: pendingQuestion };
-  const lastAssistant = conv.messages.findLast(msg => msg.role === 'assistant');
   if (lastAssistant && !conv.running && lastAssistant.blocked?.state === 'blocked') {
     return { kind: 'blocked', message: lastAssistant };
   }
+  if (networkIssue) return { kind: 'network', message: lastAssistant };
   return null;
 }
 
@@ -33,6 +40,7 @@ export function activeTurnPrompt(conv) {
  *   onAnswerQuestion?: (messageId: string, answer: string) => Promise<boolean> | boolean,
  *   onDismissQuestion?: (messageId: string) => void,
  *   onRecoverPermission?: (messageId: string, action: string, scope?: 'turn' | 'chat') => Promise<string | void> | void,
+ *   onRecoverNetwork?: (messageId: string) => Promise<boolean>,
  *   onRetry?: (messageId: string) => void,
  *   onAnswerApproval?: (messageId: string, approvalId: string, allow: boolean) => boolean,
  * }} handlers
@@ -283,6 +291,31 @@ export function createTurnDock(handlers) {
   }
 
   /** @param {any} message */
+  function renderNetwork(message) {
+    dock.dataset.kind = 'network';
+    dock.setAttribute('aria-label', 'Koneksi gagal');
+    const title = el('div', 'turn-dock-title', 'Koneksi gagal');
+    const detail = el('p', 'turn-dock-prompt', message.networkIssue.canRetry
+      ? 'Izinkan akses jaringan untuk seluruh percobaan ulang ini. Izin Plan atau Auto tetap sama.'
+      : 'Periksa jaringan atau pengaturan agen sebelum mencoba lagi.');
+    dock.replaceChildren(title, detail);
+    if (!message.networkIssue.canRetry) return;
+    const retry = el('button', 'turn-dock-btn-primary', 'Izinkan jaringan & coba lagi');
+    retry.type = 'button';
+    retry.addEventListener('click', async () => {
+      retry.disabled = true;
+      try {
+        await handlers.onRecoverNetwork?.(message.id);
+      } finally {
+        retry.disabled = false;
+      }
+    });
+    const actions = el('div', 'turn-dock-actions');
+    actions.append(retry);
+    dock.append(actions);
+  }
+
+  /** @param {any} message */
   function renderBlocked(message) {
     const { blocked } = message;
     const confirming = confirmingId === message.id;
@@ -369,6 +402,7 @@ export function createTurnDock(handlers) {
         ? JSON.stringify(['a', active.message.id, active.message.approvals.map(request => [request.id, request.tool, request.path ?? '', request.detail ?? ''])])
       : active.kind === 'question'
         ? JSON.stringify(['q', active.message.id, active.message.question.status, active.message.question.prompt, active.message.question.options])
+        : active.kind === 'network' ? JSON.stringify(['n', active.message.id, active.message.networkIssue])
         : JSON.stringify(['b', active.message.id, active.message.blocked, confirmingId === active.message.id, desktopReady]);
     if (key === lastKey) return;
     lastKey = key;
@@ -380,6 +414,7 @@ export function createTurnDock(handlers) {
     }
     if (active.kind === 'approval') renderApproval(active.message);
     else if (active.kind === 'question') renderQuestion(active.message);
+    else if (active.kind === 'network') renderNetwork(active.message);
     else renderBlocked(active.message);
   }
 

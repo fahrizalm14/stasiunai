@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { parseLine } from '../../src/core/agents/claude.js';
 import { activeTurnPrompt, createTurnDock } from '../../src/ui/turn-dock.js';
+import { applyTurnOutcome, restoreTurnOutcome } from '../../src/ui/turn-outcome.js';
 import { withDOM } from './dom-fixture.js';
 
 const click = node => node.dispatchEvent(new Event('click'));
@@ -67,3 +68,40 @@ test('Claude turns with a host ask the user; turns without one are denied right 
   expect(denied[0][0]).toBe('req-1');
   expect(denied[0][1]).toBe(false);
 });
+
+test('a Plan request without a tool failure offers turn-scoped recovery after reload', () => {
+  const context = { agent: 'codex', permission: 'read-only', cwd: '/p', prompt: 'Buat catatan', files: ['/p/input.md'] };
+  const text = 'Saya akan membuat catatan.\n\n\x60\x60\x60stasiunai-permission\nauto\n\x60\x60\x60';
+  const message = { id: 'm1', role: 'assistant', status: 'done', text };
+  const env = { platformKind: 'bridge' };
+  const meta = applyTurnOutcome(message, context, env);
+  const restored = restoreTurnOutcome({ id: 'm1', role: 'assistant', text }, meta);
+  const question = { role: 'assistant', question: { status: 'pending' } };
+  expect(activeTurnPrompt({ messages: [question, restored] })).toMatchObject({
+    kind: 'blocked', message: { blocked: { actions: ['change-permission'] }, retryContext: context },
+  });
+  expect(applyTurnOutcome({ status: 'done', text }, { ...context, permission: 'edit' }, env)).toBeNull();
+  expect(applyTurnOutcome({ status: 'done', text: text + '\nContoh saja.' }, context, env)).toBeNull();
+  expect(applyTurnOutcome({ status: 'done', text: 'Contoh:\n~~~~markdown\n' + text }, context, env)).toBeNull();
+
+  const superseded = restoreTurnOutcome({ id: 'm1', role: 'assistant', status: 'superseded', text }, meta);
+  expect(superseded.blocked.state).toBe('resolved');
+  expect(activeTurnPrompt({ messages: [question, superseded] })?.kind).toBe('question');
+});
+
+test('the connection card offers the same recovery where an agent supports it', () => withDOM(root => {
+  const approved = [];
+  const dock = createTurnDock({ onRecoverNetwork: async id => { approved.push(id); return true; } });
+  root.append(dock.el);
+  for (const [agent, canRetry] of [['claude', false], ['codex', true], ['agy', true]]) {
+    const message = { id: agent, role: 'assistant', status: 'error', error: { message: 'Could not resolve host: example.org' } };
+    applyTurnOutcome(message, { agent, permission: 'ask', prompt: 'Periksa jaringan' });
+    expect(message.networkIssue).toEqual({ canRetry });
+    dock.render({ messages: [message] });
+    expect(dock.el.getAttribute('aria-label')).toBe('Koneksi gagal');
+    const button = dock.el.querySelector('button');
+    expect(Boolean(button)).toBe(canRetry);
+    if (button) click(button);
+  }
+  expect(approved).toEqual(['codex', 'agy']);
+}));

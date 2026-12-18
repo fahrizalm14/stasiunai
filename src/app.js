@@ -519,19 +519,22 @@ function mountChatShell() {
     getQuota: quota.getSnapshot,
     onOpenQuota: showQuotaPopover,
     onSendError: message => toaster.show(message, { tone: 'error' }),
-    onSend(text, attachments) {
+    onSend(text, attachments, options) {
       const conv = store.getActiveConversation();
+      const networkFor = options?.networkAccess
+        ? { agent: conv.activeAgent, permission: conv.activePermission, remote: conv.activeAgent === 'agy' && Boolean(conv.remote) }
+        : undefined;
       if (sideChats.handles(text)) {
         const handled = sideChats.ask(conv, text, Boolean(attachments?.length));
         if (handled) rightPanel?.showSideChat();
         return handled;
       }
       return (async () => {
-        if (!attachments?.length) return tasks.submit(conv, { prompt: text });
+        if (!attachments?.length) return tasks.submit(conv, { prompt: text, networkFor });
         const isDemoOrFake = store.state.platformMode === 'demo' || store.state.platformMode === 'fake';
         const files = [];
         const fullPrompt = await buildPromptWithAttachments(activePlatform, text, attachments, isDemoOrFake, path => files.push(path));
-        return tasks.submit(conv, { prompt: fullPrompt, titleText: text, files });
+        return tasks.submit(conv, { prompt: fullPrompt, titleText: text, files, networkFor });
       })();
     },
     onStop: turns.stop,

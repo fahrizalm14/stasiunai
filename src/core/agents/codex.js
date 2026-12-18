@@ -55,6 +55,9 @@ export function buildArgs(opts) {
     ? ['exec', 'resume', opts.sessionId, '--json', '--skip-git-repo-check', '-c', `sandbox_mode="${sandbox}"`]
     : ['exec', '--json', '--skip-git-repo-check', '-C', opts.cwd, '-s', sandbox];
   args.push('--ignore-user-config', '-c', 'mcp_servers={}', '-c', 'approval_policy="never"');
+  if (opts.networkAccess === true && sandbox === modes.edit && !opts.minimal) {
+    args.push('-c', 'sandbox_workspace_write.network_access=true');
+  }
   if (opts.minimal) args.push('--ephemeral');
   if (opts.model) args.push('-m', opts.model);
   const effort = mapEffort('codex', opts.effort);

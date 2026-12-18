@@ -3,6 +3,7 @@ import {
   absoluteCommand, deniedEvent, failureEvents, limitEvent, parseRecord, permissionPreset, runAgent, attachAgent, sessionEvent,
   snapshotDelta, step, stepState, terminalStatus, unknownStep, usageEvent,
 } from './common.js';
+import { canGrantTurnNetwork } from '../turn-network.js';
 import { agyStepInfo } from '../step-info.js';
 import { agyModel, listModels as catalog, mapEffort } from './models.js';
 
@@ -39,9 +40,13 @@ export function buildArgs(opts) {
   } else if (permission === 'read') {
     args.push('--sandbox', `--settings=${JSON.stringify({ permissions: { allow: allowRules(READ_COMMANDS), deny: READ_ONLY_DENY } })}`);
   } else {
-    const commands = [...READ_COMMANDS, ...DEV_COMMANDS];
+    const allow = allowRules([...READ_COMMANDS, ...DEV_COMMANDS]);
+    if (opts.networkAccess === true && canGrantTurnNetwork({ ...opts, agent: 'agy' })) {
+      args.push('--sandbox');
+      allow.push('read_url(*)');
+    }
     args.push('--mode', 'accept-edits');
-    args.push(`--settings=${JSON.stringify({ permissions: { allow: allowRules(commands) } })}`);
+    args.push(`--settings=${JSON.stringify({ permissions: { allow } })}`);
   }
   if (opts.sessionId) args.push(`--conversation=${opts.sessionId}`);
   const model = agyModel(opts.model, opts.effort, opts.modelVariants);

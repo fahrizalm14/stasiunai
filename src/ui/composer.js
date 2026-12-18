@@ -1,5 +1,6 @@
 // Chat composer with working context above the draft and agent controls below it.
 
+import { canGrantTurnNetwork } from '../core/turn-network.js';
 import { isAgentQuotaExhausted } from '../core/quota.js';
 import { PERMISSIONS } from './agents.js';
 import { openComposerAddMenu } from './composer-add-menu.js';
@@ -33,7 +34,7 @@ const PERMISSION_META = {
  * @param {HTMLElement} container
  * @param {{
  *   popover?: ReturnType<typeof createPopover>,
- *   onSend: (text: string, attachments?: import('./attachments.js').PendingAttachment[]) => boolean | Promise<boolean>,
+ *   onSend: (text: string, attachments?: import('./attachments.js').PendingAttachment[], options?: {networkAccess: boolean}) => boolean | Promise<boolean>,
  *   onStop: () => void,
  *   onAgentChange?: (agent: import('./state.js').AgentId) => void,
  *   onModelChange?: (modelId: string) => void,
@@ -196,10 +197,15 @@ export function createComposer(container, handlers) {
     inputHistory.record(text);
 
     const attachments = [...getAttachments()];
+    const grantNetwork = networkInput.checked && !networkInput.disabled;
+    networkInput.checked = false;
+    const send = () => grantNetwork
+      ? handlers.onSend(text, attachments, { networkAccess: true })
+      : attachments.length ? handlers.onSend(text, attachments) : handlers.onSend(text);
     if (!attachments.length) {
       let result;
       try {
-        result = handlers.onSend(text);
+        result = send();
       } catch (error) {
         setDraftError(origin, sendErrorMessage(error, false));
         return;
@@ -228,7 +234,7 @@ export function createComposer(container, handlers) {
     const sentAttachmentIds = new Set(batch.map(att => att.id));
     let pending;
     try {
-      pending = Promise.resolve(handlers.onSend(text, batch));
+      pending = Promise.resolve(send());
     } catch (error) {
       pending = Promise.reject(error);
     }
@@ -390,7 +396,18 @@ export function createComposer(container, handlers) {
   dockSlot.className = 'composer-dock-slot';
   const draftControls = document.createElement('div');
   draftControls.className = 'composer-draft-controls';
-  draftControls.append(attachBar, attachError, textarea, cardBar, fileInput);
+  const networkControl = document.createElement('label');
+  networkControl.className = 'composer-network';
+  const networkInput = document.createElement('input');
+  networkInput.type = 'checkbox';
+  networkInput.className = 'composer-network-input';
+  networkInput.disabled = true;
+  const networkLabel = document.createElement('span');
+  networkLabel.textContent = 'Izinkan jaringan untuk giliran ini';
+  networkControl.append(networkInput, networkLabel);
+  let lastNetworkScope = '';
+
+  draftControls.append(attachBar, attachError, textarea, networkControl, cardBar, fileInput);
   frame.appendChild(card);
 
   const contextBar = document.createElement('div');
@@ -530,6 +547,20 @@ export function createComposer(container, handlers) {
     isReady = conv.loaded && !conv.archived && !state.storageOpening &&
       !['loading', 'unavailable'].includes(state.platformMode);
     sendEnabled = canSendTurn(state, conv);
+    const networkScope = JSON.stringify([conv.activeAgent, conv.activePermission, conv.remote, conv.worktree?.path, conv.cwd]);
+    if (switched || lastNetworkScope !== networkScope) networkInput.checked = false;
+    lastNetworkScope = networkScope;
+    networkInput.disabled = !isReady || !canGrantTurnNetwork({
+      agent: conv.activeAgent, permission: conv.activePermission, remote: conv.activeAgent === 'agy' && Boolean(conv.remote),
+      protectWrites: Boolean(conv.worktree && conv.cwd === conv.worktree.path),
+    });
+    networkControl.hidden = !isReady;
+    networkControl.title = networkInput.disabled
+      ? 'Akses jaringan mengikuti pengaturan agen atau mode ini.'
+      : 'Akses jaringan berlaku untuk pekerjaan dalam satu giliran.';
+    networkInput.setAttribute('aria-label', networkInput.disabled
+      ? 'Izin jaringan per giliran tidak tersedia untuk agen atau mode ini'
+      : 'Izinkan jaringan untuk giliran ini');
 
     // Saving the draft can change its ID before the first queued message appears.
     const nextChatStart = isReady && conv.messages.length === 0 &&
