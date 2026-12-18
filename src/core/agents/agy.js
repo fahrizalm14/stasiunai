@@ -174,6 +174,7 @@ function stepUpdate(update, state) {
 function resultEvents(record, state) {
   const result = record.result ?? record;
   const stepUsage = [...(state.usageByStep?.values() ?? [])];
+  state.usageByStep?.clear();
   const turnUsage = stepUsage.reduce((total, event) => ({
     input_tokens: total.input_tokens + event.inputTokens,
     output_tokens: total.output_tokens + event.outputTokens,
@@ -186,7 +187,7 @@ function resultEvents(record, state) {
   if (stepUsage.some(event => event.cacheReadTokens === undefined)) delete turnUsage.cache_read_tokens;
   const useStepTotal = Boolean((result.num_turns > 1 && stepUsage.length) || (!result.usage && stepUsage.length));
   const usage = useStepTotal ? turnUsage : result.usage ?? null;
-  const contextTokens = stepUsage.length > 1 ? stepUsage.at(-1)?.inputTokens : undefined;
+  const contextTokens = stepUsage.findLast(event => event.inputTokens > 0)?.inputTokens;
   const events = [
     ...sessionEvent(state, result.conversation_id ?? record.conversation_id),
     ...usageEvent(usage, { inputIncludesCache: useStepTotal, contextTokens }),

@@ -114,6 +114,44 @@ test('process failure uses stderr, flushes final stdout line, and overrides opti
   expect(events.at(-1)).toEqual({ type: 'done', status: 'error' });
 });
 
+test('Codex records the latest request context from the completed rollout turn', async () => {
+  const threadId = '01a28842-8e8c-7ed1-be79-a29f85bde52e';
+  const path = `/Users/dev/.codex/sessions/2026/12/18/rollout-2026-12-18T15-26-33-${threadId}.jsonl`;
+  const platform = createFakePlatform({ delay: 0, loadSample: async () => ({
+    stdout: [
+      { type: 'thread.started', thread_id: threadId },
+      { type: 'turn.completed', usage: { input_tokens: 52_000, output_tokens: 600 } },
+    ].map(record => JSON.stringify(record)).join('\n'),
+    code: 0,
+  }) });
+  platform.fs.home = async () => '/Users/dev';
+  const tokenCount = input_tokens => ({
+    type: 'token_count', info: { last_token_usage: { input_tokens }, model_context_window: 475_000 },
+  });
+  const payloads = [
+    { type: 'task_started' }, tokenCount(15_000), tokenCount(37_000), { type: 'task_complete' },
+    { type: 'token_count', info: null },
+  ];
+  platform.proc.run = async (cmd, args) => {
+    if (cmd === '/usr/bin/find') {
+      expect(args).toContain(`rollout-*-${threadId}.jsonl`);
+      return { code: 0, stdout: `${path}\n` };
+    }
+    expect(cmd).toBe('/usr/bin/tail');
+    expect(args.at(-1)).toBe(path);
+    return { code: 0, stdout: payloads.map(payload => JSON.stringify({ type: 'event_msg', payload })).join('\n') };
+  };
+  const run = () => collect(codex.run(platform, { cwd: '/test', prompt: 'hello' }));
+  const events = await run();
+  expect(events.at(-2)).toMatchObject({
+    type: 'usage', inputTokens: 52_000, outputTokens: 600, contextTokens: 37_000, contextWindow: 475_000,
+  });
+  expect(events.at(-1)).toEqual({ type: 'done', status: 'success' });
+  payloads.push({ type: 'task_started' }, { type: 'task_complete' });
+  const withoutContext = await run();
+  expect(withoutContext.findLast(event => event.type === 'usage').contextTokens).toBeUndefined();
+});
+
 test('Codex shows successful stderr as info while JSON failures remain errors on exit zero', async () => {
   const warning = '[ECLI] This session was recorded with model old but is resuming with new.';
   for (const failure of [null, { type: 'error', message: 'Request failed' },
