@@ -6,6 +6,7 @@ import { createWorkBlock, oneLine } from './work-block.js';
 import { readPlanBlocks } from '../core/plans.js';
 import { questionRanges } from '../core/questions.js';
 import { createIcon } from './icons.js';
+import { createFileIcon } from './language-icons.js';
 
 const kindLabels = {
   get tool() { return t('chat.ui.28'); },
@@ -95,6 +96,9 @@ function createStepRow(onOpen, handlers = {}) {
   const kindText = document.createElement('span');
   kindText.className = 'step-kind-text';
   kind.append(kindIcon, kindText);
+  const fileIcon = document.createElement('span');
+  fileIcon.className = 'step-file-icon';
+  fileIcon.hidden = true;
   const title = document.createElement('span');
   title.className = 'step-title';
   const stats = createStats(0, 0);
@@ -109,7 +113,7 @@ function createStepRow(onOpen, handlers = {}) {
   openLink.className = 'step-open';
   openLink.textContent = t('chat.ui.24');
   openLink.hidden = true;
-  summary.append(kind, title, stats, openLink, background, status);
+  summary.append(kind, fileIcon, title, stats, openLink, background, status);
   el.append(summary);
 
   let step;
@@ -180,6 +184,11 @@ function createStepRow(onOpen, handlers = {}) {
         : step.backgroundInterrupted ? 'Status tidak tersedia' : state === 'done' ? '' : stateLabels[state];
       status.hidden = !status.textContent;
       artifactPath = step.kind === 'file' ? handlers.artifactForStep?.(step) ?? '' : '';
+      if (fileIcon.dataset.file !== artifactPath) {
+        fileIcon.dataset.file = artifactPath;
+        fileIcon.replaceChildren(...(artifactPath ? [createFileIcon(artifactPath)] : []));
+        fileIcon.hidden = !artifactPath;
+      }
       openLink.hidden = !artifactPath || !handlers.onOpenArtifact;
       openLink.setAttribute('aria-label', `Buka ${artifactPath.split('/').pop() || 'artefak'} di panel`);
       const expandable = hasDetail(step);
