@@ -4,6 +4,7 @@ import { createCommandView, createDiffView, createStats, createTodoCard, updateS
 import { createWorkBlock, oneLine } from './work-block.js';
 import { readPlanBlocks } from '../core/plans.js';
 import { questionRanges } from '../core/questions.js';
+import { createIcon } from './icons.js';
 
 const kindLabels = {
   tool: 'Alat',
@@ -23,6 +24,13 @@ const opLabels = {
   todo: 'Rencana',
 };
 const stateLabels = { running: 'Berjalan', error: 'Gagal', done: 'Selesai' };
+const kindIcons = {
+  tool: 'cpu', command: 'terminal', file: 'file', plan: 'list-checks', thinking: 'sparkle', input: 'message',
+};
+const opIcons = {
+  read: 'file', edit: 'pencil', create: 'file', delete: 'trash', search: 'search',
+  command: 'terminal', todo: 'list-checks',
+};
 
 /** @param {import('./state.js').AgentStep} step */
 function hasDetail(step) {
@@ -76,6 +84,12 @@ function createStepRow(onOpen, handlers = {}) {
   const summary = document.createElement('summary');
   const kind = document.createElement('span');
   kind.className = 'step-kind';
+  const kindIcon = document.createElement('span');
+  kindIcon.className = 'step-kind-icon';
+  kindIcon.setAttribute('aria-hidden', 'true');
+  const kindText = document.createElement('span');
+  kindText.className = 'step-kind-text';
+  kind.append(kindIcon, kindText);
   const title = document.createElement('span');
   title.className = 'step-title';
   const stats = createStats(0, 0);
@@ -140,9 +154,15 @@ function createStepRow(onOpen, handlers = {}) {
       const state = Object.hasOwn(stateLabels, step.state) ? step.state : 'done';
       el.dataset.state = state;
       background.hidden = !step.background;
+      background.dataset.state = state;
       el.dataset.kind = step.info?.command ? 'command' : step.kind;
       const op = step.info?.op;
-      kind.textContent = op && Object.hasOwn(opLabels, op) ? opLabels[op]
+      const iconName = op && Object.hasOwn(opIcons, op) ? opIcons[op] : kindIcons[step.kind] ?? 'cpu';
+      if (kindIcon.dataset.icon !== iconName) {
+        kindIcon.dataset.icon = iconName;
+        kindIcon.replaceChildren(createIcon(iconName, { size: 13, strokeWidth: 1.6 }));
+      }
+      kindText.textContent = op && Object.hasOwn(opLabels, op) ? opLabels[op]
         : Object.hasOwn(kindLabels, step.kind) ? kindLabels[step.kind] : 'Langkah';
       title.textContent = stepTitle(step, handlers);
       title.title = step.info?.path ?? step.info?.command ?? step.title;
@@ -258,7 +278,7 @@ function createStepGroup(handlers) {
 }
 
 /** @param {{ artifactForStep?: (step: object) => string, onOpenArtifact?: (path: string) => void }} [handlers] */
-export function createMessageTimeline(handlers = {}) {
+export function createMessageTimeline(handlers = {}, options = {}) {
   const el = document.createElement('div');
   el.className = 'message-timeline';
   const textViews = new Map();
@@ -266,7 +286,7 @@ export function createMessageTimeline(handlers = {}) {
   const answerKey = Symbol('answer');
   /** @type {ReturnType<typeof createTodoCard> | undefined} */
   let todoCard;
-  const work = createWorkBlock();
+  const work = createWorkBlock(options);
   let inlineGroup;
   work.el.addEventListener('toggle', () => inlineGroup?.inline(true, work.el.open));
 
@@ -390,5 +410,12 @@ export function createMessageTimeline(handlers = {}) {
     }
   }
 
-  return { el, update, cleanup() { for (const view of textViews.values()) view.cleanup(); } };
+  return {
+    el,
+    update,
+    cleanup() {
+      for (const view of textViews.values()) view.cleanup();
+      work.cleanup();
+    },
+  };
 }

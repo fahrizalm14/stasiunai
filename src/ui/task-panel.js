@@ -2,6 +2,7 @@
 
 import { getAgentLabel } from './agents.js';
 import { createIcon } from './icons.js';
+import { createSpinner } from './spinner.js';
 import { HOLD_LABELS } from './task-queue.js';
 import { activeTurnPrompt } from './turn-dock.js';
 
@@ -70,16 +71,40 @@ export function sidebarConversationStatus(conv, queue) {
  * @param {TaskControls} [controls] Per-task stop support; without it running rows explain why they cannot be stopped.
  */
 export function createTasksTab(view, revealMessage, getBackgroundWork = null, controls = {}) {
-  const section = el('section', 'panel-launcher');
-  const heading = el('h2', 'panel-launch-heading', 'Background Task');
-  const list = el('div', 'panel-launch-tools');
-  const empty = el('p', 'panel-status-msg', 'Belum ada pekerjaan latar belakang di chat ini.');
-  const limit = el('p', 'panel-status-msg panel-task-limit',
-    'Menutup atau me-reload jendela menghentikan giliran yang sedang berjalan.');
-  const turns = el('div', 'panel-launch-tools');
-  section.append(heading, turns, list, empty, limit);
-  view.append(section);
+  view.className = 'panel-tab-view panel-tasks';
+
+  const toolbar = el('div', 'panel-toolbar');
+  const heading = el('h2', 'panel-toolbar-title', 'Background Task');
+  const counter = el('span', 'panel-tasks-count');
+  toolbar.append(heading, counter);
+
+  const body = el('div', 'panel-tasks-body');
+
+  const turnsSection = el('section', 'panel-tasks-section');
+  const turnsHeading = el('h3', 'panel-tasks-section-title', 'Giliran aktif');
+  const turns = el('div', 'panel-task-list');
+  turnsSection.append(turnsHeading, turns);
+
+  const stepsSection = el('section', 'panel-tasks-section');
+  const stepsHeading = el('h3', 'panel-tasks-section-title', 'Subagen & perintah');
+  const list = el('div', 'panel-task-list');
+  stepsSection.append(stepsHeading, list);
+
+  const empty = el('div', 'panel-empty panel-tasks-empty');
+  empty.append(createIcon('cpu', { size: 22 }),
+    el('p', 'panel-tasks-empty-title', 'Belum ada pekerjaan latar belakang di chat ini.'),
+    el('p', 'panel-tasks-empty-hint', 'Subagen atau perintah yang berjalan di latar belakang muncul di sini.'));
+  empty.hidden = true;
+
+  const limit = el('p', 'panel-task-limit');
+  limit.append(createIcon('info', { size: 13 }),
+    el('span', '', 'Menutup atau me-reload jendela menghentikan giliran yang sedang berjalan.'));
+
+  body.append(turnsSection, stepsSection, empty, limit);
+  view.replaceChildren(toolbar, body);
+
   const rows = new Map();
+  let detailSeq = 0;
   let lastConversation;
   let lastTurnKey;
 
@@ -93,20 +118,76 @@ export function createTasksTab(view, revealMessage, getBackgroundWork = null, co
     return 'Berjalan';
   }
 
+  /** Tone used by the row icon and status text. @param {string} status */
+  function toneFor(status) {
+    if (status === 'Berjalan') return 'running';
+    if (status === 'Selesai') return 'done';
+    if (status === 'Gagal') return 'error';
+    return 'unavailable';
+  }
+
+  /** @param {HTMLElement} slot @param {string} tone */
+  function syncStatusIcon(slot, tone) {
+    if (slot.dataset.state === tone) return;
+    slot.dataset.state = tone;
+    slot.replaceChildren(tone === 'running' ? createSpinner({ size: 12 })
+      : createIcon(tone === 'done' ? 'check-circle' : tone === 'error' ? 'alert-circle' : 'clock', { size: 14 }));
+  }
+
   /** @param {string} id */
   function createRow(id) {
     const node = el('div', 'panel-task-item');
-    const main = button('', () => revealMessage(row.task.messageId, String(row.task.step.id ?? '')), 'panel-launch-row');
-    const title = el('span', 'panel-launch-label');
-    const status = el('span', 'panel-launch-status');
-    main.append(createIcon('file', { size: 16 }), title, status, createIcon('chevron-right', { size: 13 }));
+    node.dataset.state = 'running';
+    const main = button('', () => setExpanded(row, !row.expanded), 'panel-launch-row panel-task-main');
+    main.setAttribute('aria-expanded', 'false');
+    const icon = el('span', 'panel-task-status-icon');
+    const title = el('span', 'panel-launch-label panel-task-title');
+    const status = el('span', 'panel-launch-status panel-task-status');
+    main.append(icon, title, status, createIcon('chevron-right', { size: 13, className: 'panel-task-chevron' }));
     const actions = el('div', 'panel-task-actions');
     const note = el('span', 'panel-task-note', 'Belum dapat dihentikan sendiri.');
     const stop = button('Hentikan', () => stopTask(row), 'panel-task-stop');
     actions.append(note, stop);
+    // The accordion body: latest output of the step plus the way back to its chat message.
+    const detail = el('div', 'panel-task-detail');
+    detail.id = `panel-task-detail-${detailSeq++}`;
+    detail.hidden = true;
+    main.setAttribute('aria-controls', detail.id);
+    const detailText = el('pre', 'panel-task-detail-text');
+    const openChat = el('button', 'panel-task-open-chat');
+    openChat.type = 'button';
+    openChat.append(createIcon('message', { size: 13 }), el('span', '', 'Buka di chat'));
+    openChat.addEventListener('click', () => revealMessage(row.task.messageId, String(row.task.step.id ?? '')));
+    detail.append(detailText, openChat);
     node.append(main, actions);
-    const row = { id, node, main, title, status, actions, note, stop, task: null, conv: null, stopping: false };
+    const row = {
+      id, node, main, icon, title, status, actions, note, stop, detail, detailText, openChat,
+      task: null, conv: null, stopping: false, expanded: false,
+    };
     return row;
+  }
+
+  /** Open or close one row; only one accordion stays open at a time. */
+  function setExpanded(row, expanded) {
+    if (row.expanded === expanded) return;
+    row.expanded = expanded;
+    row.main.setAttribute('aria-expanded', String(expanded));
+    row.detail.hidden = !expanded;
+    if (!expanded) {
+      row.detail.remove();
+      return;
+    }
+    for (const other of rows.values()) if (other !== row) setExpanded(other, false);
+    row.node.append(row.detail);
+    syncDetail(row);
+  }
+
+  /** Latest stored output of the row's step, kept current while the accordion is open. */
+  function syncDetail(row) {
+    const detail = typeof row.task?.step.detail === 'string' ? row.task.step.detail.trim() : '';
+    const text = detail || 'Tidak ada keluaran tersimpan untuk langkah ini.';
+    if (row.detailText.textContent !== text) row.detailText.textContent = text;
+    row.detailText.classList.toggle('is-empty', !detail);
   }
 
   /** Stop exactly the task this row was created for, never another row or the parent turn. */
@@ -136,6 +217,30 @@ export function createTasksTab(view, revealMessage, getBackgroundWork = null, co
     row.stop.setAttribute('aria-label', `${label} ${row.task.step.title}`);
   }
 
+  /**
+   * One row for a live foreground turn. The turn itself stays in the chat; this is only its status
+   * and stop control while it runs.
+   * @param {import('./state.js').Conversation} conv
+   * @param {import('./state.js').ChatMessage} message
+   */
+  function turnRow(conv, message) {
+    const node = el('div', 'panel-task-item panel-task-turn');
+    node.dataset.state = 'running';
+    const main = button('', () => revealMessage(message.id), 'panel-launch-row panel-task-main');
+    const icon = el('span', 'panel-task-status-icon');
+    syncStatusIcon(icon, 'running');
+    const title = el('span', 'panel-launch-label panel-task-title', `Giliran ${getAgentLabel(message.agent)}`);
+    const status = el('span', 'panel-launch-status panel-task-status', 'Berjalan');
+    main.append(icon, title, status, createIcon('chevron-right', { size: 13, className: 'panel-task-chevron' }));
+    node.append(main);
+    if (controls.stopTurn) {
+      const stop = iconButton('square', 'Hentikan giliran', () => controls.stopTurn(conv, message));
+      stop.classList.add('panel-task-stop', 'panel-task-stop-icon');
+      node.append(stop);
+    }
+    return node;
+  }
+
   /** @param {import('./state.js').Conversation | null} conv */
   function render(conv) {
     const tasks = (conv?.messages ?? []).flatMap(message => (message.steps ?? [])
@@ -147,29 +252,20 @@ export function createTasksTab(view, revealMessage, getBackgroundWork = null, co
       row.node.remove();
       rows.delete(id);
     }
-    const backgroundTurns = conv?.messages?.filter(message => message.backgroundTurn) ?? [];
+    const liveTurns = conv?.running ? conv.messages.filter(message => message.role === 'assistant' && message.status === 'streaming') : [];
     const liveTurn = message => conv.running && message.status === 'streaming';
-    const turnKey = JSON.stringify(backgroundTurns.map(message => [message.id, message.status, liveTurn(message)]));
+    const turnKey = JSON.stringify(liveTurns.map(message => [message.id, message.status, liveTurn(message)]));
     if (conv !== lastConversation || turnKey !== lastTurnKey) {
       lastConversation = conv;
       lastTurnKey = turnKey;
-      turns.replaceChildren(...backgroundTurns.map(message => {
-        const node = el('div', 'panel-task-item');
-        const status = liveTurn(message) ? 'Berjalan' : ({
-          stopped: 'Dihentikan', done: 'Selesai', error: 'Gagal',
-        }[message.status] ?? 'Terputus');
-        node.append(button(`Giliran ${getAgentLabel(message.agent)} · ${status}`,
-          () => revealMessage(message.id), 'panel-launch-row'));
-        if (liveTurn(message) && controls.stopTurn) {
-          node.append(button('Hentikan giliran', () => controls.stopTurn(conv, message), 'panel-task-stop'));
-        }
-        return node;
-      }));
+      turns.replaceChildren(...liveTurns.map(message => turnRow(conv, message)));
+      turnsSection.hidden = !liveTurns.length;
     }
-    empty.hidden = tasks.length + backgroundTurns.length > 0;
+    empty.hidden = tasks.length + liveTurns.length > 0;
+    stepsSection.hidden = !tasks.length;
     // Only hosts whose processes outlive the window (the bridge) may omit the limit note.
     limit.hidden = Boolean(controls.survivesClose?.());
-    let running = backgroundTurns.filter(liveTurn).length;
+    let running = liveTurns.filter(liveTurn).length;
     for (const task of tasks) {
       let row = rows.get(task.id);
       if (!row) {
@@ -181,13 +277,19 @@ export function createTasksTab(view, revealMessage, getBackgroundWork = null, co
       row.conv = conv;
       const { title } = task.step;
       const status = statusFor(conv, task.step);
+      const tone = toneFor(status);
+      const previousTone = row.node.dataset.state;
       if (status === 'Berjalan') running += 1;
       else row.stopping = false;
+      if (previousTone !== tone) row.node.dataset.state = tone;
+      syncStatusIcon(row.icon, tone);
       if (row.title.textContent !== title) row.title.textContent = title;
       if (row.status.textContent !== status) row.status.textContent = status;
       row.main.title = `${title}\n${status}`;
       syncActions(row, status);
+      if (row.expanded) syncDetail(row);
     }
+    counter.textContent = running ? `${running} berjalan` : tasks.length ? `${tasks.length} tugas` : '';
     return running;
   }
 
@@ -261,10 +363,12 @@ export function createQueueStrip(handlers) {
     }
     items.forEach((item, index) => {
       const row = el('li', 'composer-queue-item');
-      const text = el('span', 'composer-queue-text', item.kind === 'answer' ? `Jawaban: ${item.titleText}` : item.titleText);
+      const isBackground = item.kind === 'background';
+      const prefix = item.kind === 'answer' ? 'Jawaban: ' : isBackground ? 'Latar belakang: ' : '';
+      const text = el('span', 'composer-queue-text', `${prefix}${item.titleText}`);
       text.title = `${item.titleText}\n${getAgentLabel(item.context.agent)}`;
-      row.append(createIcon('corner-down-right', { size: 13, className: 'composer-queue-icon' }), text);
-      if (handlers.onSendNow) {
+      row.append(createIcon(isBackground ? 'cpu' : 'corner-down-right', { size: 13, className: 'composer-queue-icon' }), text);
+      if (handlers.onSendNow && !isBackground) {
         const label = !conv.running ? 'Kirim sekarang'
           : joinable[index] ? 'Sisipkan ke giliran ini' : 'Hentikan giliran ini dan kirim';
         row.append(iconButton(joinable[index] || !conv.running ? 'arrow-up' : 'square', label,

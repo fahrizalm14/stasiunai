@@ -5,7 +5,7 @@ const TOOLS = [
   { id: 'changes', label: 'Perubahan', icon: 'git-diff', detail: 'Status Git' },
   { id: 'graph', label: 'Git Graph', icon: 'git-branch', detail: 'Riwayat commit Git' },
   { id: 'plan', label: 'Rencana', icon: 'list-checks', detail: 'Langkah agen' },
-  { id: 'tasks', label: 'Background Task', icon: 'list', detail: 'Pekerjaan latar belakang chat ini' },
+  { id: 'tasks', label: 'Background Task', icon: 'cpu', detail: 'Pekerjaan latar belakang chat ini' },
   { id: 'terminal', label: 'Terminal', icon: 'terminal', detail: 'Shell proyek' },
   { id: 'artifacts', label: 'Artefak', icon: 'layers', detail: 'Hasil percakapan' },
   { id: 'memory', label: 'Memori', icon: 'sparkle', detail: 'Sesi, proyek, global' },

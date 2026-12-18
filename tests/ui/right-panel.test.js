@@ -80,6 +80,8 @@ describe('ui/right-panel', () => {
     expect(pane.querySelector('button')).toBe(row);
     expect(row.textContent).toContain('Selesai');
     row.dispatchEvent(new Event('click'));
+    expect(opened).toEqual([]);
+    pane.querySelector('.panel-task-open-chat').dispatchEvent(new Event('click'));
     expect(opened).toEqual(['reply']);
     panel.setConversation({ id: 'other', messages: [] });
     panel.updateTurn({ conversation: active, stepsChanged: true });
@@ -443,6 +445,10 @@ test('rejects unsafe local preview inputs and opens the allowed URL in a restric
   panel.setOpen(true);
   panel.setTab('artifacts');
   const bar = panel.el.querySelector('.artifact-url-bar');
+  // The web preview is behind the toolbar's globe button, not a permanent address bar.
+  expect(bar.hidden).toBe(true);
+  panel.el.querySelector('.artifact-web-toggle').dispatchEvent(new Event('click'));
+  expect(bar.hidden).toBe(false);
   const input = bar.querySelector('input');
   for (const value of ['http://localhost.evil.com:3000', 'https://127.0.0.1:3000', 'http://127.0.0.1@evil.com', 'javascript:alert(1)']) {
     input.value = value;
@@ -600,8 +606,18 @@ test('Background Task reveals the clicked step, explains missing stop, and stops
   expect(rows().length).toBe(2);
   expect(pane.textContent).toContain('Background Task');
   expect(pane.textContent).toContain('Belum dapat dihentikan sendiri');
+  // The row is an accordion: it opens the detail in the panel instead of leaving for the chat.
   rows()[1].dispatchEvent(new Event('click'));
+  expect(revealed).toEqual([]);
+  expect(rows()[1].getAttribute('aria-expanded')).toBe('true');
+  expect(pane.querySelector('.panel-task-detail-text').textContent).toBe('Tidak ada keluaran tersimpan untuk langkah ini.');
+  pane.querySelector('.panel-task-open-chat').dispatchEvent(new Event('click'));
   expect(revealed).toEqual([['reply', 'b']]);
+  // One accordion at a time, and clicking the open row closes it.
+  rows()[0].dispatchEvent(new Event('click'));
+  expect(rows()[1].getAttribute('aria-expanded')).toBe('false');
+  rows()[0].dispatchEvent(new Event('click'));
+  expect(pane.querySelector('.panel-task-open-chat')).toBeNull();
 
   const panel2 = createRightPanel({
     shell,
@@ -643,7 +659,7 @@ test('Background Task explains the window-close limit unless the host keeps sess
   expect(build({ ...makeFakePanelPlatform(), sessions: {} }).hidden).toBe(true);
 }));
 
-test('a background turn stays stoppable during streaming and shows its final status', () => withDOM(root => {
+test('a running turn shows an icon stop button until it ends', () => withDOM(root => {
   const stopped = [];
   const panel = createRightPanel({
     shell: root, getPlatform: () => makeFakePanelPlatform(),
@@ -653,18 +669,17 @@ test('a background turn stays stoppable during streaming and shows its final sta
   panel.setOpen(true);
   panel.setTab('tasks');
   for (const agent of ['codex', 'claude', 'agy']) {
-    const message = { id: agent, agent, status: 'streaming', backgroundTurn: true, steps: [] };
+    const message = { id: agent, role: 'assistant', agent, status: 'streaming', steps: [] };
     const conv = { id: 'chat', messages: [message], running: true };
     panel.setConversation(conv);
-    const stop = panel.el.querySelector('.panel-task-stop');
     panel.updateTurn({ conversation: conv, stepsChanged: true });
-    expect(panel.el.querySelector('.panel-task-stop')).toBe(stop);
+    const stop = panel.el.querySelector('.panel-task-stop');
+    expect(stop).not.toBeNull();
     stop.dispatchEvent(new Event('click'));
     expect(stopped.at(-1)).toEqual(['chat', agent]);
     message.status = 'stopped';
     conv.running = false;
     panel.setConversation(conv);
     expect(panel.el.querySelector('.panel-task-stop')).toBeNull();
-    expect(panel.el.textContent).toContain('Dihentikan');
   }
 }));

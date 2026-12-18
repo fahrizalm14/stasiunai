@@ -105,6 +105,10 @@ const ICON_SHAPES = {
   sparkle: [
     ['path', { d: 'M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2L12 3Z' }],
   ],
+  'cpu': [
+    ['rect', { x: '4', y: '4', width: '16', height: '16', rx: '2' }],
+    ['path', { d: 'M9 4v2M15 4v2M9 20v2M15 20v2M4 9h2M4 15h2M20 9h2M20 15h2' }],
+  ],
   bot: [
     ['rect', { x: '4', y: '7', width: '16', height: '12', rx: '3' }],
     ['path', { d: 'M12 3v4M9 13h.01M15 13h.01' }],
