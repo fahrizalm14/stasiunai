@@ -315,43 +315,16 @@ html[data-platform="desktop"] .app-shell.is-sidebar-collapsed .chat-topbar {
   border-color: var(--border-strong);
 }
 
-.context-ring {
-  flex-shrink: 0;
-  transform: rotate(-90deg);
-}
-
-.context-ring-track {
-  fill: none;
-  stroke: var(--border-strong);
-  stroke-width: 2;
-}
-
-.context-ring-fill {
-  fill: none;
-  stroke: var(--accent);
-  stroke-width: 2;
-  stroke-linecap: round;
-  transition: stroke-dashoffset var(--dur-base) var(--ease-out);
-}
-
 .context-meter-btn[data-level="warn"] {
   background: var(--warning-soft);
   border-color: var(--warning);
   color: var(--warning);
 }
 
-.context-meter-btn[data-level="warn"] .context-ring-fill {
-  stroke: var(--warning);
-}
-
 .context-meter-btn[data-level="high"] {
   background: var(--danger-soft);
   border-color: var(--danger);
   color: var(--danger);
-}
-
-.context-meter-btn[data-level="high"] .context-ring-fill {
-  stroke: var(--danger);
 }
 
 .context-popover {
@@ -393,7 +366,15 @@ html[data-platform="desktop"] .app-shell.is-sidebar-collapsed .chat-topbar {
   overflow: hidden;
 }
 
+.context-progress-bar.context-meter-track {
+  width: 24px;
+  height: 4px;
+  flex-shrink: 0;
+  background: var(--border-strong);
+}
+
 .context-progress-fill {
+  display: block;
   height: 100%;
   border-radius: var(--radius-pill);
   background: var(--accent);
@@ -402,6 +383,12 @@ html[data-platform="desktop"] .app-shell.is-sidebar-collapsed .chat-topbar {
 
 .context-progress-fill[data-level="warn"] { background: var(--warning); }
 .context-progress-fill[data-level="high"] { background: var(--danger); }
+
+.context-compact-bar {
+  width: 100%;
+  height: 6px;
+  accent-color: var(--accent);
+}
 
 .context-popover-stat {
   font-size: var(--text-xs);

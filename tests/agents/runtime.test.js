@@ -1,9 +1,12 @@
 import { expect, test } from 'bun:test';
+import { mkdir } from 'node:fs/promises';
 import * as agy from '../../src/core/agents/agy.js';
 import * as claude from '../../src/core/agents/claude.js';
 import * as codex from '../../src/core/agents/codex.js';
 import { lineBuffer, runAgent, stopProcess, STOP_GRACE_MS } from '../../src/core/agents/common.js';
 import { createFakePlatform } from '../../src/platform/fake.js';
+import { createNodePlatform } from '../../src/platform/node.js';
+import { inTemp } from '../temp.js';
 
 async function collect(events) {
   const result = [];
@@ -113,6 +116,57 @@ test('process failure uses stderr, flushes final stdout line, and overrides opti
   expect(events.map(event => event.type)).toEqual(['usage', 'limit', 'error', 'done']);
   expect(events.at(-1)).toEqual({ type: 'done', status: 'error' });
 });
+
+test('Codex matches completed rollout usage across turns and ignores large tool output', () => inTemp(async home => {
+  const threadId = '01a28842-8e8c-7ed1-be79-a29f85bde52e';
+  const sessions = `${home}/.codex/sessions/2026/12/18`;
+  const path = `${sessions}/rollout-2026-12-18T15-26-33-${threadId}.jsonl`;
+  const usage = { input_tokens: 52_000, cached_input_tokens: 10_000, output_tokens: 600 };
+  const platform = createFakePlatform({ delay: 0, loadSample: async () => ({
+    stdout: [
+      { type: 'thread.started', thread_id: threadId },
+      { type: 'turn.completed', usage },
+    ].map(record => JSON.stringify(record)).join('\n'),
+    code: 0,
+  }) });
+  platform.fs.home = async () => home;
+  platform.proc.run = createNodePlatform().proc.run;
+  const tokenCount = (input_tokens, total_token_usage) => ({
+    type: 'token_count', info: { last_token_usage: { input_tokens }, total_token_usage, model_context_window: 475_000 },
+  });
+  const timestamp = '2026-12-18T08:26:33.000Z';
+  const start = { type: 'task_started' };
+  const done = { type: 'task_complete' };
+  const rollout = payload => ({ timestamp, type: 'event_msg', payload });
+  const write = records => Bun.write(path, records.map(record => JSON.stringify(record)).join('\n') + '\n');
+  const firstTurn = [
+    rollout(start),
+    rollout(tokenCount(15_000, { input_tokens: 15_000, output_tokens: 300 })),
+    { timestamp, type: 'response_item', payload: { output: 'a'.repeat(17 * 1024 * 1024) } },
+    rollout(tokenCount(37_000, usage)),
+    rollout(done),
+  ];
+  const laterTurn = [
+    rollout(start), rollout(tokenCount(90_000, { input_tokens: 142_000, output_tokens: 1000 })), rollout(done),
+  ];
+  await mkdir(sessions, { recursive: true });
+  const run = () => collect(codex.run(platform, { cwd: '/test', prompt: 'hello' }));
+
+  await write([...firstTurn, ...laterTurn]);
+  const events = await run();
+  expect(events.at(-2)).toMatchObject({
+    type: 'usage', inputTokens: 52_000, outputTokens: 600, contextTokens: 37_000, contextWindow: 475_000,
+  });
+  expect(events.at(-1)).toEqual({ type: 'done', status: 'success' });
+
+  await write([...firstTurn, rollout(start), rollout(done)]);
+  const ambiguous = await run();
+  expect(ambiguous.findLast(event => event.type === 'usage').contextTokens).toBeUndefined();
+
+  await write(laterTurn);
+  const mismatched = await run();
+  expect(mismatched.findLast(event => event.type === 'usage').contextTokens).toBeUndefined();
+}));
 
 test('Codex shows successful stderr as info while JSON failures remain errors on exit zero', async () => {
   const warning = '[ECLI] This session was recorded with model old but is resuming with new.';

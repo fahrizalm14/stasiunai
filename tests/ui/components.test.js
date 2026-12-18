@@ -669,7 +669,7 @@ test('topbar context meter shows usage levels, resets after compact divider, and
     const btn = host.querySelector('.context-meter-btn');
     expect(btn.hidden).toBe(false);
     expect(btn.dataset.level).toBe('warn');
-    expect(btn.querySelector('.context-ring')).not.toBeNull();
+    expect(btn.querySelector('.context-meter-track').querySelector('.context-progress-fill').style.width).toBe('7%');
     expect(btn.querySelector('.context-meter-label').textContent).toBe('65K · 7%');
 
     btn.dispatchEvent(new Event('click'));
