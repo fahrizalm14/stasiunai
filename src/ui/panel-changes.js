@@ -7,6 +7,7 @@ import { createSpinner, setButtonBusy } from './spinner.js';
 import { buildChangesView, createDiscardDialog, fillChangeButton, renderDiffLines } from './panel-changes-view.js';
 import { createWorktreeActions } from './panel-worktree-actions.js';
 import { createPopover } from './popover.js';
+import { createPullRequestIndicator } from './panel-pull-request.js';
 import { SCOPES, inScope, scopePaths, turnsWithChanges } from './panel-changes-scope.js';
 
 export { renderDiffLines } from './panel-changes-view.js';
@@ -28,7 +29,7 @@ const EMPTY_TEXT = {
  * }} opts
  */
 export function createChangesTab(container, opts) {
-  const { summaryEl, discardAllBtn, refreshBtn, statusEl, emptyEl, fileList,
+  const { summaryEl, discardAllBtn, refreshBtn, toolbarActions, statusEl, emptyEl, fileList,
     diffWrap, diffTitle, diffBadge, diffContent, worktreeActionsEl, commitForm, commitInput, commitBtn,
     scopePill, scopeLabel, turnPill, turnLabel, scopeNote } = buildChangesView(container);
   const popover = createPopover(opts.dialogHost || container);
@@ -66,6 +67,15 @@ export function createChangesTab(container, opts) {
     getPlatform: opts.getPlatform,
     setStatus,
   });
+  // Creating a PR from the toolbar reuses the worktree dialog, so it is offered only inside a worktree.
+  let inWorktree = false;
+  const pullRequests = createPullRequestIndicator({
+    popover,
+    getPlatform: opts.getPlatform,
+    canCreate: () => inWorktree,
+    onCreate: () => worktreeActions.openPullRequest(),
+  });
+  toolbarActions.insertBefore(pullRequests.el, refreshBtn);
 
   function updateCommitButton() {
     commitBtn.disabled = busy || !isRepo || files.length === 0 || !commitInput.value.trim();
@@ -327,6 +337,8 @@ export function createChangesTab(container, opts) {
       if (seq !== refreshSeq) return;
       isRepo = res.repo;
       hasHead = res.hasHead;
+      if (isRepo) void pullRequests.refresh(currentCwd);
+      else pullRequests.hide();
       files = res.files;
       opts.onCountChange?.(isRepo ? files.length : 0);
 
@@ -381,6 +393,7 @@ export function createChangesTab(container, opts) {
 
   return {
     setWorktree(worktree, title = '') {
+      inWorktree = Boolean(worktree);
       worktreeActions.setWorktree(worktree, title);
     },
     /**
