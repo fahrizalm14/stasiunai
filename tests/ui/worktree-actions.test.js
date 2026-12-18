@@ -49,6 +49,8 @@ function makePlatform({ conflict = false } = {}) {
           }
         }
         if (cmd === '/usr/bin/env' && args[0] === 'gh') {
+          // The toolbar indicator reads status with `gh pr view`; that is not a PR creation.
+          if (args[2] === 'view') return result({ code: 1, stderr: 'no pull requests found for branch "x"' });
           state.ghArgs = args;
           return result({ stdout: 'https://github.com/example/repo/pull/9\n' });
         }
@@ -159,7 +161,7 @@ test('worktree actions appear only for worktree chats and run branch, PR, and ha
   expect(state.pushed).toBe(true);
   expect(state.ghArgs).toEqual([
     'gh', 'pr', 'create', '--base=main', '--head=worktree/perbaiki-login',
-    '--title=Perbaiki Login',
+    '--title=Perbaiki Login', '--body=',
   ]);
   expect(panel.el.querySelector('.panel-changes').querySelector('.panel-status-msg').textContent).toContain('https://github.com/example/repo/pull/9');
 
