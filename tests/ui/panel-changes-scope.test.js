@@ -38,11 +38,12 @@ test('status paths match absolute step paths under the repo root', () => {
   expect(inScope({ path: 'src/c.js' }, { root: '/repo', prefix: '' }, paths)).toBe(false);
 });
 
-test('a working folder inside the repo still matches its root-relative status paths', () => {
-  // Porcelain status reports `app/src/a.js` for a folder /repo/app, the same as the absolute step path.
+test('a working folder inside the repo matches its folder-relative status paths', () => {
+  // git.status() strips the folder prefix, so a folder /repo/app reports `src/a.js` for /repo/app/src/a.js.
   const paths = new Set(['/repo/app/src/a.js']);
-  expect(inScope({ path: 'app/src/a.js' }, { root: '/repo', prefix: 'app/' }, paths)).toBe(true);
-  expect(inScope({ path: 'src/a.js' }, { root: '/repo', prefix: '' }, paths)).toBe(false);
+  expect(inScope({ path: 'src/a.js' }, { root: '/repo', prefix: 'app/' }, paths)).toBe(true);
+  expect(inScope({ path: 'src/b.js' }, { root: '/repo', prefix: 'app/' }, paths)).toBe(false);
+  expect(inScope({ path: 'app/src/a.js' }, { root: '/repo', prefix: '' }, paths)).toBe(true);
 });
 
 test('a same-named file in another folder of the repo does not match', () => {
@@ -50,9 +51,10 @@ test('a same-named file in another folder of the repo does not match', () => {
   expect(inScope({ path: 'src/a.js' }, { root: '/repo', prefix: '' }, paths)).toBe(false);
 });
 
-test('a relative step path matches against the chat folder inside the repo', () => {
+test('a relative step path matches the folder-relative status path inside the repo', () => {
   const paths = new Set(['src/a.js']);
-  expect(inScope({ path: 'app/src/a.js' }, { root: '/repo', prefix: 'app/' }, paths)).toBe(true);
+  expect(inScope({ path: 'src/a.js' }, { root: '/repo', prefix: 'app/' }, paths)).toBe(true);
+  expect(inScope({ path: 'src/b.js' }, { root: '/repo', prefix: 'app/' }, paths)).toBe(false);
   expect(inScope({ path: 'src/a.js' }, { root: '/repo', prefix: '' }, paths)).toBe(true);
 });
 
