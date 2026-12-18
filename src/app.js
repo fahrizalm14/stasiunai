@@ -605,9 +605,9 @@ function mountChatShell() {
     },
   });
   composer.queueSlot.append(tasks.queueStrip.el);
-  tasks.mountTurnDock(composer.dockSlot);
   tasks.mountWorktreePill({ slot: composer.pillSlot, popover: popoverMenu, host: shell });
   tasks.mountResumePill({ slot: composer.pillSlot });
+  tasks.mountTurnDock(composer.dockSlot, composer.pillSlot);
 
   store.subscribe(update => {
     const { state } = store;
