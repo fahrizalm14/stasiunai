@@ -81,6 +81,7 @@ export function clampPanelWidth(width, viewportWidth = window.innerWidth || 1280
  *   createMemoryTab?: (view: HTMLElement, deps: { onCountChange: (count: number) => void }) =>
  *     { setConversation(conv: any): void, onShow(): void, onHide(): void, refresh(): Promise<void> },
  *   onSideChatClose?: () => void,
+ *   onSideChatSend?: (text: string) => void,
  * }} opts
  */
 export function createRightPanel(opts) {
@@ -167,6 +168,7 @@ export function createRightPanel(opts) {
   }) ?? null;
   const sideChatTab = createSideChatTab(navigation.getView('side'), {
     onClose: () => opts.onSideChatClose?.(),
+    onSend: text => opts.onSideChatSend?.(text),
   });
 
   // Restore saved state
