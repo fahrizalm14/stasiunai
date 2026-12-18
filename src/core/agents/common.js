@@ -216,6 +216,42 @@ export function limitEvent(agent, info = {}) {
   };
 }
 
+const TOOL_TITLES = {
+  bash: 'Bash', shell: 'Bash', terminal: 'Bash', run_command: 'Bash', execute_command: 'Bash',
+  read: 'Read', read_file: 'Read', view_file: 'Read',
+  write: 'Write', write_file: 'Write', write_to_file: 'Write',
+  edit: 'Edit', edit_file: 'Edit', multiedit: 'Edit',
+  glob: 'Glob', grep: 'Grep', ls: 'LS',
+  websearch: 'WebSearch', web_search: 'WebSearch', webfetch: 'WebFetch', web_fetch: 'WebFetch',
+  todowrite: 'TodoWrite', todo_write: 'TodoWrite', taskcreate: 'TaskCreate', taskupdate: 'TaskUpdate',
+  task: 'Task', agent: 'Agent',
+};
+
+function titleWord(word) {
+  return word ? word[0].toUpperCase() + word.slice(1) : '';
+}
+
+function humanizeToolSegment(text) {
+  return text.split(/[_\-\s]+/).filter(Boolean).map(titleWord).join(' ');
+}
+
+/**
+ * Display label for a tool name. Known CLI names keep their familiar labels, and
+ * MCP tools such as `mcp__github__create_issue` become "Github · Create Issue".
+ * @param {string} name
+ * @returns {string}
+ */
+export function toolLabel(name) {
+  const raw = typeof name === 'string' ? name.trim() : '';
+  if (!raw) return '';
+  if (raw.includes('__')) {
+    const parts = raw.split('__').filter(Boolean);
+    if (parts[0].toLowerCase() === 'mcp') parts.shift();
+    if (parts.length) return parts.map(humanizeToolSegment).join(' · ');
+  }
+  return TOOL_TITLES[raw.toLowerCase()] ?? raw;
+}
+
 const WRITE_TOOLS = /^(write|edit|multiedit|notebookedit|apply_patch|patch|file_change|create|delete|write_to_file|replace_file_content|multi_replace_file_content)$/i;
 
 /** Whether a tool name writes or changes files. @param {string} name */

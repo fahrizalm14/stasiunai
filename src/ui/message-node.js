@@ -10,6 +10,7 @@ import { createImageStrip, imagePathsFromSteps, splitUploadedImages } from './me
 import { createBlockedCard, createQuestionCard } from './turn-cards.js';
 import { turnBreakdown } from './context-meter.js';
 import { renderUserText } from './user-text.js';
+import { formatDuration, formatRelativeTime } from './time.js';
 
 const statusLabels = {
   streaming: 'Menjalankan',
@@ -54,16 +55,23 @@ function createMessageCopy(getText) {
 }
 
 /**
- * Format elapsed time in whole seconds, with minutes for longer turns.
- * @param {number} ms
- * @returns {string}
+ * Compact message timestamp: a short clock time with a full relative/date tooltip.
+ * @param {number | undefined} timestamp
  */
-function formatWorkDuration(ms) {
-  const seconds = Math.max(1, Math.floor(ms / 1000));
-  const minutes = Math.floor(seconds / 60);
-  const remainder = seconds % 60;
-  if (!minutes) return `${seconds} dtk`;
-  return remainder ? `${minutes} mnt ${remainder} dtk` : `${minutes} mnt`;
+function createMessageTime(timestamp) {
+  const time = document.createElement('time');
+  time.className = 'msg-time';
+  if (!Number.isFinite(timestamp) || timestamp <= 0) {
+    time.hidden = true;
+    return time;
+  }
+  const date = new Date(timestamp);
+  const clock = date.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+  const day = date.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  time.setAttribute('datetime', date.toISOString());
+  time.textContent = clock;
+  time.title = `${formatRelativeTime(timestamp)} · ${day}, ${clock}`;
+  return time;
 }
 
 /**
@@ -113,7 +121,27 @@ export function createMessageNode(msg, handlers) {
       bubble.append(text);
     }
     row.append(bubble);
-    if (plainText) row.append(createMessageCopy(() => plainText));
+    // Time and actions sit under the bubble so the message itself stays uncluttered.
+    const time = createMessageTime(msg.createdAt);
+    const copy = plainText ? createMessageCopy(() => plainText) : null;
+    let edit = null;
+    if (plainText && typeof handlers.onEditMessage === 'function') {
+      edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'msg-copy msg-edit';
+      edit.setAttribute('aria-label', 'Edit pesan');
+      edit.title = 'Edit pesan di kolom kirim';
+      edit.append(createIcon('pencil', { size: 15 }));
+      edit.addEventListener('click', () => handlers.onEditMessage(plainText, msg.id));
+    }
+    if (copy || edit || !time.hidden) {
+      const meta = document.createElement('div');
+      meta.className = 'msg-user-meta';
+      if (!time.hidden) meta.append(time);
+      if (edit) meta.append(edit);
+      if (copy) meta.append(copy);
+      row.append(meta);
+    }
     return { el: row, update: () => {} };
   }
 
@@ -185,11 +213,16 @@ export function createMessageNode(msg, handlers) {
 
   let copyText = '';
   const copy = createMessageCopy(() => copyText);
+  const time = createMessageTime(msg.createdAt ?? msg.startedAt);
+  const headerSide = document.createElement('div');
+  headerSide.className = 'msg-header-side';
+  if (!time.hidden) headerSide.append(time);
+  headerSide.append(copy);
   activity.append(statusBadge, workLabel);
   metadata.append(identity, activity);
-  header.append(metadata, copy);
+  header.append(metadata, headerSide);
 
-  const timeline = createMessageTimeline(handlers);
+  const timeline = createMessageTimeline(handlers, { startedAt: msg.startedAt ?? msg.createdAt });
 
   const notesEl = document.createElement('p');
   notesEl.className = 'msg-notes';
@@ -207,6 +240,17 @@ export function createMessageNode(msg, handlers) {
 
   const errorText = document.createElement('p');
   errorText.className = 'msg-error-text';
+
+  const errorCode = document.createElement('span');
+  errorCode.className = 'msg-error-code';
+  errorCode.hidden = true;
+
+  const errorBody = document.createElement('div');
+  errorBody.className = 'msg-error-body';
+  errorBody.append(errorCode, errorText);
+
+  const errorActions = document.createElement('div');
+  errorActions.className = 'msg-error-actions';
 
   // One action hierarchy per callout: one solid primary, the rest quiet ghosts.
   const retryBtn = document.createElement('button');
@@ -235,7 +279,8 @@ export function createMessageNode(msg, handlers) {
   backgroundBtn.append(createIcon('cpu', { size: 14 }), backgroundLabel);
   backgroundBtn.addEventListener('click', () => handlers.onRunInBackground?.(msg.id));
 
-  errorBox.append(errorText, retryBtn, recoverBtn, backgroundBtn);
+  errorActions.append(retryBtn, recoverBtn, backgroundBtn);
+  errorBox.append(errorBody, errorActions);
 
   // Usage footer
   const usageEl = document.createElement('div');
@@ -346,15 +391,19 @@ export function createMessageNode(msg, handlers) {
     const status = blockedNow ? 'blocked' : Object.hasOwn(statusLabels, nextMsg.status) ? nextMsg.status : '';
     const statusText = (isStreaming && activityLabels[nextMsg.activity]) || statusLabels[status] || '';
     if (statusLabel.textContent !== statusText) statusLabel.textContent = statusText;
-    if (statusBadge.dataset.state !== status) {
+    // While waiting on the CLI, keep the phase label visible; active turns collapse to dots.
+    const badgeActivity = isStreaming
+      ? (['preparing', 'waiting'].includes(nextMsg.activity) ? nextMsg.activity : 'working') : '';
+    if (statusBadge.dataset.state !== status || (statusBadge.dataset.activity ?? '') !== badgeActivity) {
       statusBadge.dataset.state = status;
+      statusBadge.dataset.activity = badgeActivity;
       statusBadge.hidden = !statusText;
-      statusLabel.classList.toggle('sr-only', isStreaming);
+      statusLabel.classList.toggle('sr-only', isStreaming && badgeActivity === 'working');
       statusLoader.hidden = !isStreaming;
     }
 
     workLabel.hidden = isStreaming || typeof nextMsg.durationMs !== 'number';
-    if (!workLabel.hidden) workLabel.textContent = formatWorkDuration(nextMsg.durationMs);
+    if (!workLabel.hidden) workLabel.textContent = formatDuration(nextMsg.durationMs);
 
     const permissionRange = ['read-only', 'read'].includes(nextMsg.blocked?.permission)
       ? planPermissionRange(copyText) : null;
@@ -401,13 +450,19 @@ export function createMessageNode(msg, handlers) {
     if (nextMsg.error && !blockedNow) {
       errorBox.hidden = false;
       if (sessionGone) {
+        errorCode.hidden = true;
+        errorCode.textContent = '';
         errorText.textContent = `Sesi ${getAgentLabel(nextMsg.agent || '')} sudah tidak ada di CLI, jadi percobaan ulang `
           + 'tidak bisa melanjutkannya. Riwayat chat tetap tersimpan. Mulai sesi baru dari ringkasan untuk melanjutkan.';
       } else {
-        const prefix = nextMsg.error.code ? `[${nextMsg.error.code}] ` : '';
-        errorText.textContent = `${prefix}${nextMsg.error.message}`;
+        const code = nextMsg.error.code === undefined || nextMsg.error.code === null ? '' : String(nextMsg.error.code);
+        errorCode.hidden = !code;
+        errorCode.textContent = code;
+        errorText.textContent = nextMsg.error.message || '';
       }
     } else {
+      errorCode.hidden = true;
+      errorCode.textContent = '';
       errorBox.hidden = true;
     }
 

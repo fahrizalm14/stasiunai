@@ -707,9 +707,23 @@ export function createComposer(container, handlers) {
     }
   }
 
+  /**
+   * Put an earlier message's text into the composer so it can be revised and sent again.
+   * @param {string} text
+   */
+  function editText(text) {
+    const conv = lastConv;
+    if (!conv || !isReady || typeof text !== 'string') return false;
+    const attachments = readDraftFor(conv).attachments;
+    inputHistory.reset();
+    writeDraftFor(conv, text, attachments, { focus: true });
+    textarea.setSelectionRange(text.length, text.length);
+    return true;
+  }
+
   function focusInput() {
     textarea.focus();
   }
 
-  return { render, focusInput, handleFiles, pillSlot: contextBar, queueSlot, dockSlot };
+  return { render, focusInput, editText, handleFiles, pillSlot: contextBar, queueSlot, dockSlot };
 }

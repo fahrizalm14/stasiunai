@@ -1,7 +1,7 @@
 import { normalizeTodos, planStep } from '../plans.js';
 import {
   absoluteCommand, deniedEvent, failureEvents, limitEvent, parseRecord, permissionPreset, runAgent, attachAgent, sessionEvent,
-  snapshotDelta, step, stepState, terminalStatus, unknownStep, usageEvent,
+  snapshotDelta, step, stepState, terminalStatus, toolLabel, unknownStep, usageEvent,
 } from './common.js';
 import { codexStepInfo } from '../step-info.js';
 import { listModels as catalog, mapEffort } from './models.js';
@@ -150,8 +150,11 @@ function itemEvents(record, state) {
       return todos ? [planStep(todos, state.sessionId)] : [step('plan', 'Rencana', item.text, status)];
     }
     case 'mcp_tool_call':
-    case 'web_search':
-      return [step('tool', item.tool ?? item.type, item.error ?? item.result ?? item.query ?? item.arguments, status)];
+    case 'web_search': {
+      const title = item.tool ? toolLabel(item.tool)
+        : item.type === 'web_search' ? toolLabel('web_search') : 'Alat MCP';
+      return [step('tool', title, item.error ?? item.result ?? item.query ?? item.arguments, status)];
+    }
     case 'agent_tool_call':
     case 'collab_tool_call':
       return collaborationEvents(item, status, state);

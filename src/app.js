@@ -488,6 +488,7 @@ function mountChatShell() {
 
   const messagesView = createMessagesView(messagesEl, {
     ...tasks.messageHandlers,
+    onEditMessage: text => { composer.editText(text); },
     async loadImage(path) {
       const scope = await imageScope();
       return readImageDataUrl(activePlatform, path, scope);
