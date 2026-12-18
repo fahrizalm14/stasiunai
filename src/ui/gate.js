@@ -124,11 +124,11 @@ export function createPermissionBanner(container, handlers) {
   btn.type = 'button';
   btn.className = 'btn-permission';
   btn.addEventListener('click', async () => {
-    setButtonBusy(btn, true, 'Meminta izin…');
+    setButtonBusy(btn, true, t('permission.requesting'));
     try {
       await handlers.onRequestAccess();
     } catch {
-      text.textContent = 'Gagal membuka izin akses penuh. Coba lagi dari tombol izin.';
+      text.textContent = t('permission.request_failed');
     } finally {
       setButtonBusy(btn, false);
     }
@@ -136,11 +136,16 @@ export function createPermissionBanner(container, handlers) {
 
   container.append(text, btn);
 
+  /** Last arguments passed to render, so a language switch can redraw the banner. */
+  let last = null;
+  onLocaleChange(() => { if (last) render(...last); });
+
   /**
    * @param {'loading'|'desktop'|'bridge'|'fake'|'demo'|'install'|'unavailable'} platformMode
    * @param {'unknown'|'granted'|'prompt'|'denied'|'unavailable'} accessState
    */
   function render(platformMode, accessState) {
+    last = [platformMode, accessState];
     if (platformMode !== 'desktop' || accessState === 'granted' || accessState === 'unknown') {
       container.hidden = true;
       return;
@@ -148,15 +153,15 @@ export function createPermissionBanner(container, handlers) {
 
     container.hidden = false;
     if (accessState === 'denied') {
-      text.textContent = 'Full access permissions denied. Open permission management for StasiunAI to run agents.';
-      btn.textContent = 'Manage permissions';
+      text.textContent = t('permission.denied');
+      btn.textContent = t('permission.manage');
       btn.hidden = false;
     } else if (accessState === 'unavailable') {
-      text.textContent = 'Full access permissions not available in this window.';
+      text.textContent = t('permission.unavailable');
       btn.hidden = true;
     } else {
-      text.textContent = 'StasiunAI requires permission to run CLI agents and read the workspace folder.';
-      btn.textContent = 'Allow StasiunAI to run agents';
+      text.textContent = t('permission.prompt');
+      btn.textContent = t('permission.allow');
       btn.hidden = false;
     }
   }

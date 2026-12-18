@@ -72,6 +72,20 @@ export async function openInstalledApp(desktop) {
 }
 
 /**
+ * Set the macOS dock icon. Best effort: hosts without a dock API are ignored.
+ * @param {any} desktop
+ * @param {string} iconDataUrl PNG data URL
+ */
+export async function setDockIcon(desktop, iconDataUrl) {
+  if (!iconDataUrl || typeof desktop?.app?.dock?.setIcon !== 'function') return;
+  try {
+    await desktop.app.dock.setIcon(iconDataUrl);
+  } catch {
+    // Best-effort dock icon.
+  }
+}
+
+/**
  * Configure desktop window options (once with fixed options), dock icon, and menu.
  * @param {any} desktop
  * @param {string} [iconDataUrl]
@@ -98,13 +112,7 @@ export async function initDesktopWindow(desktop, iconDataUrl) {
     }
   }
 
-  if (iconDataUrl && typeof desktop.app?.dock?.setIcon === 'function') {
-    try {
-      await desktop.app.dock.setIcon(iconDataUrl);
-    } catch {
-      // Best-effort dock icon.
-    }
-  }
+  await setDockIcon(desktop, iconDataUrl);
 
   if (typeof desktop.Menu?.setApplicationMenu === 'function') {
     const baseMenu = [{ role: 'editMenu' }, { role: 'windowMenu' }];

@@ -17,4 +17,11 @@ export const messages = {
   'sidebar.show_less': 'Tampilkan lebih sedikit',
   'sidebar.settings': 'Pengaturan',
   'sidebar.quota': 'Kuota',
+  'permission.prompt': 'StasiunAI memerlukan izin untuk menjalankan agen CLI dan membaca folder kerja.',
+  'permission.allow': 'Izinkan StasiunAI menjalankan agen',
+  'permission.denied': 'Izin akses penuh ditolak. Buka pengelolaan izin agar StasiunAI dapat menjalankan agen.',
+  'permission.manage': 'Kelola izin',
+  'permission.unavailable': 'Izin akses penuh tidak tersedia di jendela ini.',
+  'permission.requesting': 'Meminta izin…',
+  'permission.request_failed': 'Gagal membuka izin akses penuh. Coba lagi dari tombol izin.',
 };

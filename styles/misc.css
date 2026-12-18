@@ -192,5 +192,5 @@
 .side-chat-label { display: block; font-size: 12px; opacity: 0.7; margin-bottom: 2px; }
 .side-chat-text { overflow-wrap: anywhere; }
 .side-chat-user .side-chat-text { white-space: pre-wrap; }
-.side-chat-error .side-chat-text { color: var(--text-danger, #c0392b); white-space: pre-wrap; }
+.side-chat-error .side-chat-text { color: var(--danger); white-space: pre-wrap; }
 .side-chat-empty { margin: 0; opacity: 0.7; font-size: 13px; }
