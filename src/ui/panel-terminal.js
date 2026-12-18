@@ -1,3 +1,5 @@
+import { panelLabel } from './panel-language.js';
+import { t } from '../core/i18n/index.js';
 // Terminal tab: lazy-loaded xterm.js (with SRI) + FitAddon, PTY per folder, up to 4 concurrent terminals.
 
 import { createIcon } from './icons.js';
@@ -36,8 +38,8 @@ export function createTerminalTab(container, opts) {
   const addBtn = document.createElement('button');
   addBtn.type = 'button';
   addBtn.className = 'panel-icon-btn term-add-btn';
-  addBtn.setAttribute('aria-label', 'Terminal baru');
-  addBtn.title = 'Terminal baru';
+  panelLabel(addBtn, 'aria-label', 'panel.static.25');
+  panelLabel(addBtn, 'title', 'panel.static.25');
   addBtn.appendChild(createIcon('plus', { size: 14 }));
 
   tabBar.append(tabList, addBtn);
@@ -76,27 +78,23 @@ export function createTerminalTab(container, opts) {
 
   const loader = opts.loadXtermImpl || loadXterm;
 
-  function showStatus(text, { loading: isSpinner = false, retryCwd } = {}) {
-    statusWrap.hidden = !text;
-    if (!text) {
+  function showStatus(text, { loading: isSpinner = false, retryCwd, key } = {}) {
+    statusWrap.hidden = !text && !key;
+    if (statusWrap.hidden) {
       statusWrap.replaceChildren();
-    } else if (isSpinner) {
-      statusWrap.replaceChildren(
-        createSpinner({ size: 14 }),
-        Object.assign(document.createElement('span'), { textContent: text }),
-      );
-    } else {
-      const message = document.createElement('span');
-      message.textContent = text;
-      statusWrap.replaceChildren(message);
-      if (retryCwd) {
-        const retry = document.createElement('button');
-        retry.type = 'button';
-        retry.className = 'panel-btn-ghost';
-        retry.textContent = 'Coba lagi';
-        retry.addEventListener('click', () => void spawnTerminal(retryCwd));
-        statusWrap.appendChild(retry);
-      }
+      return;
+    }
+    const message = document.createElement('span');
+    if (key) panelLabel(message, 'textContent', key);
+    else message.textContent = text;
+    statusWrap.replaceChildren(...(isSpinner ? [createSpinner({ size: 14 }), message] : [message]));
+    if (retryCwd) {
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'panel-btn-ghost';
+      panelLabel(retry, 'textContent', 'panel.static.26');
+      retry.addEventListener('click', () => void spawnTerminal(retryCwd));
+      statusWrap.appendChild(retry);
     }
   }
 
@@ -125,7 +123,7 @@ export function createTerminalTab(container, opts) {
     addBtn.disabled = sessions.length >= MAX_TERMINALS || loading;
     addBtn.title = sessions.length >= MAX_TERMINALS
       ? `Maksimal ${MAX_TERMINALS} terminal aktif`
-      : 'Terminal baru';
+      : t('panel.static.25');
 
     const frag = document.createDocumentFragment();
     for (const sess of sessions) {
@@ -144,8 +142,8 @@ export function createTerminalTab(container, opts) {
       const closeBtn = document.createElement('button');
       closeBtn.type = 'button';
       closeBtn.className = 'term-tab-close';
-      closeBtn.setAttribute('aria-label', `Tutup terminal ${sess.label}`);
-      closeBtn.title = 'Tutup terminal';
+      panelLabel(closeBtn, 'aria-label', 'terminal.close_named', { name: sess.label });
+      panelLabel(closeBtn, 'title', 'panel.static.27');
       closeBtn.appendChild(createIcon('x', { size: 12 }));
       closeBtn.addEventListener('click', (event) => {
         event.stopPropagation();
@@ -193,7 +191,7 @@ export function createTerminalTab(container, opts) {
       if (next) activateSession(next.id);
     }
     renderTabs();
-    if (!sessions.length) showStatus('Tidak ada terminal aktif. Klik + untuk membuka terminal baru.');
+    if (!sessions.length) showStatus('', { key: 'panel.remaining.15' });
   }
 
   async function spawnTerminal(cwd) {
@@ -234,7 +232,7 @@ export function createTerminalTab(container, opts) {
     failures.delete(cwd);
     loading = true;
     renderTabs();
-    showStatus('Memuat terminal…', { loading: true });
+    showStatus('', { loading: true, key: 'panel.remaining.16' });
     const spawnedAt = performance.now();
     try {
       pty = platform.pty.spawn({ cwd, cols: 80, rows: 24 });
@@ -280,7 +278,7 @@ export function createTerminalTab(container, opts) {
       if (exit) onExit(exit);
       activateSession(id);
     } catch (err) {
-      fail(err?.message || 'Gagal memuat pustaka terminal (xterm.js).');
+      fail(err?.message || t('panel.remaining.17'));
     } finally {
       if (!sess && !exit) {
         discarded = true;

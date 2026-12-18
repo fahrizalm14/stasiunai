@@ -1,3 +1,5 @@
+import { panelLabel } from './panel-language.js';
+import { t } from '../core/i18n/index.js';
 // Changes tab: git status list, safe textContent diff viewer, discard confirmation, and local-only commit.
 // The list can narrow to the files one chat changed, one of its turns, or everything since its first commit.
 // Only the working-folder scope can discard or commit; the other scopes are read-only.
@@ -13,10 +15,10 @@ import { SCOPES, inScope, scopePaths, turnsWithChanges } from './panel-changes-s
 export { renderDiffLines } from './panel-changes-view.js';
 
 const EMPTY_TEXT = {
-  folder: 'Tidak ada perubahan lokal.',
-  chat: 'Chat ini belum mengubah file.',
-  turn: 'Giliran ini belum mengubah file.',
-  branch: 'Belum ada perubahan sejak commit awal chat.',
+  get folder() { return t('panel.remaining.4'); },
+  get chat() { return t('panel.remaining.5'); },
+  get turn() { return t('panel.remaining.6'); },
+  get branch() { return t('panel.remaining.7'); },
 };
 
 /**
@@ -91,14 +93,14 @@ export function createChangesTab(container, opts) {
 
     if (all) {
       const trashCount = entries.filter(file => file.kind === 'untracked').length;
-      dlgDesc.textContent = `Perubahan pada ${entries.length} file akan dibatalkan. ${trashCount} file akan dipindah ke Sampah.`;
-      dlgConfirm.textContent = `Batalkan ${entries.length} perubahan`;
+      dlgDesc.textContent = t('changes.discard_many', { count: entries.length, trash: trashCount });
+      dlgConfirm.textContent = t('changes.discard_count', { count: entries.length });
     } else {
       const f = entries[0];
       dlgDesc.textContent = f.kind === 'untracked'
         ? `File baru "${f.path}" akan dipindah ke Sampah.`
-        : `Perubahan lokal pada "${f.path}" akan dikembalikan ke versi terakhir (HEAD).`;
-      dlgConfirm.textContent = 'Batalkan perubahan';
+        : t('changes.restore_head', { path: f.path });
+      dlgConfirm.textContent = t('changes.discard');
     }
     dlgCtrl.open(dlgCancel);
   }
@@ -120,7 +122,7 @@ export function createChangesTab(container, opts) {
         pendingDiscard.shift();
       }
     } catch (err) {
-      dlgError.textContent = err?.message || 'Gagal membatalkan perubahan.';
+      dlgError.textContent = err?.message || t('panel.remaining.8');
       dlgError.hidden = false;
     } finally {
       busy = false;
@@ -144,7 +146,7 @@ export function createChangesTab(container, opts) {
     diffBadge.hidden = true;
     const loading = document.createElement('div');
     loading.className = 'panel-loading-row';
-    loading.append(createSpinner({ size: 12 }), Object.assign(document.createElement('span'), { textContent: 'Memuat diff…' }));
+    loading.append(createSpinner({ size: 12 }), Object.assign(document.createElement('span'), { textContent: t('panel.remaining.9') }));
     diffContent.replaceChildren(loading);
 
     try {
@@ -163,7 +165,7 @@ export function createChangesTab(container, opts) {
       if (!res.lines.length) {
         const empty = document.createElement('div');
         empty.className = 'panel-diff-empty';
-        empty.textContent = 'Tidak ada perbedaan teks untuk ditampilkan.';
+        empty.textContent = t('panel.remaining.10');
         diffContent.replaceChildren(empty);
       } else {
         renderDiffLines(diffContent, res.lines);
@@ -172,7 +174,7 @@ export function createChangesTab(container, opts) {
       if (seq !== diffSeq) return;
       const errEl = document.createElement('div');
       errEl.className = 'panel-diff-empty is-error';
-      errEl.textContent = err?.message || 'Gagal memuat diff.';
+      errEl.textContent = err?.message || t('panel.remaining.11');
       diffContent.replaceChildren(errEl);
     }
   }
@@ -180,13 +182,13 @@ export function createChangesTab(container, opts) {
   function renderFileList() {
     const editable = scope === 'folder';
     if (!isRepo) {
-      emptyEl.textContent = 'Folder ini bukan repo git';
+      emptyEl.textContent = t('changes.not_repo');
       emptyEl.hidden = false;
       fileList.replaceChildren();
       diffWrap.hidden = true;
       discardAllBtn.hidden = true;
       commitForm.hidden = true;
-      summaryEl.textContent = 'Perubahan';
+      panelLabel(summaryEl, 'textContent', 'panel.static.16');
       updateCommitButton();
       return;
     }
@@ -198,7 +200,7 @@ export function createChangesTab(container, opts) {
       diffWrap.hidden = true;
       discardAllBtn.hidden = true;
       commitForm.hidden = true;
-      summaryEl.textContent = 'Perubahan (0)';
+      panelLabel(summaryEl, 'textContent', 'changes.count', { count: 0 });
       updateCommitButton();
       return;
     }
@@ -208,7 +210,7 @@ export function createChangesTab(container, opts) {
     discardAllBtn.disabled = !hasHead || busy;
     discardAllBtn.title = hasHead ? '' : git.NO_HEAD_DISCARD;
     commitForm.hidden = !editable;
-    summaryEl.textContent = `Perubahan (${files.length})`;
+    panelLabel(summaryEl, 'textContent', 'changes.count', { count: files.length });
 
     const frag = document.createDocumentFragment();
     for (const file of files) {
@@ -233,8 +235,8 @@ export function createChangesTab(container, opts) {
         discardBtn.className = 'change-discard-btn';
         const needsHead = !hasHead && file.kind !== 'untracked';
         discardBtn.disabled = needsHead || busy;
-        discardBtn.title = needsHead ? git.NO_HEAD_DISCARD : `Batalkan ${file.path}`;
-        discardBtn.textContent = 'Batalkan';
+        discardBtn.title = needsHead ? git.NO_HEAD_DISCARD : t('changes.discard_path', { path: file.path });
+        discardBtn.textContent = t('changes.discard_short');
         discardBtn.addEventListener('click', (event) => {
           event.stopPropagation();
           openDiscardConfirm([file]);
@@ -257,16 +259,16 @@ export function createChangesTab(container, opts) {
 
   /** Scope controls follow the chat: pill labels, the turn pill's visibility, and the note. */
   function renderScopeControls() {
-    scopeLabel.textContent = SCOPES.find(item => item.id === scope)?.label ?? '';
+    panelLabel(scopeLabel, 'textContent', `changes.scope.${scope}`);
     const turns = turnsWithChanges(activeConv?.messages ?? []);
     turnPill.hidden = scope !== 'turn';
     if (scope === 'turn') {
       turnId = turns.find(turn => turn.id === turnId)?.id ?? turns[0]?.id ?? '';
       const current = turns.find(turn => turn.id === turnId);
-      turnLabel.textContent = current ? turnText(current) : 'Belum ada giliran dengan perubahan';
+      turnLabel.textContent = current ? turnText(current) : t('panel.remaining.12');
       turnPill.disabled = !turns.length;
     }
-    scopeNote.textContent = SCOPES.find(item => item.id === scope)?.note ?? '';
+    panelLabel(scopeNote, 'textContent', `changes.scope.${scope}.note`);
   }
 
   scopePill.addEventListener('click', () => {
@@ -358,7 +360,7 @@ export function createChangesTab(container, opts) {
       files = [];
       opts.onCountChange?.(0);
       renderFileList();
-      setStatus(err?.message || 'Gagal memeriksa status git.', true);
+      setStatus(err?.message || t('panel.remaining.13'), true);
     } finally {
       if (seq === refreshSeq) refreshBtn.disabled = false;
     }
@@ -383,7 +385,7 @@ export function createChangesTab(container, opts) {
       await refresh();
       if (!statusEl.textContent) setStatus('Commit lokal berhasil dibuat.');
     } catch (err) {
-      setStatus(err?.message || 'Gagal membuat commit lokal.', true);
+      setStatus(err?.message || t('panel.remaining.14'), true);
     } finally {
       busy = false;
       setButtonBusy(commitBtn, false);

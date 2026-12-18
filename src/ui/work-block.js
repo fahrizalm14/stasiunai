@@ -1,3 +1,4 @@
+import { t } from '../core/i18n/index.js';
 // Collapsible "work" block: wraps an agent turn's narration and step groups behind one summary row,
 // so the chat shows the final answer and the process stays one click away.
 import { changedFiles, summarizeSteps, totals } from './step-summary.js';
@@ -84,7 +85,7 @@ export function createWorkBlock(options = {}) {
       if (!label.textContent || steps.length !== lastSteps.length || steps.some((step, index) => step !== lastSteps[index])) {
         lastSteps = steps;
         const files = changedFiles(steps);
-        const summaryText = steps.length ? summarizeSteps(steps, files) : 'Proses kerja';
+        const summaryText = steps.length ? summarizeSteps(steps, files) : t('chat.ui.39');
         if (label.textContent !== summaryText) {
           label.textContent = summaryText;
           label.title = summaryText;

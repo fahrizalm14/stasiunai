@@ -1,3 +1,4 @@
+import { t } from '../core/i18n/index.js';
 // Chat cards for a finished turn: "Butuh jawaban" questions and "Terblokir oleh izin" recovery.
 
 /** @param {string} tag @param {string} [className] @param {string} [text] */
@@ -24,7 +25,7 @@ function button(text, onClick, className = 'panel-btn-primary') {
 export function createQuestionCard(handlers, getMessageId) {
   const card = el('section', 'turn-card question-card');
   card.hidden = true;
-  card.setAttribute('aria-label', 'Butuh jawaban');
+  card.setAttribute('aria-label', t('chat.ui.19'));
   let lastKey = '';
 
   /** @param {any} question */
@@ -36,18 +37,18 @@ export function createQuestionCard(handlers, getMessageId) {
     if (!question) return card.replaceChildren();
     const pending = question.status === 'pending';
     const header = el('div', 'turn-card-header');
-    const title = el('div', 'turn-card-title', pending || question.status === 'answering' ? 'Butuh jawaban'
-      : question.status === 'answered' ? 'Sudah dijawab' : 'Pertanyaan dilewati');
+    const title = el('div', 'turn-card-title', pending || question.status === 'answering' ? t('chat.ui.19')
+      : question.status === 'answered' ? t('chat.ui.40') : t('chat.ui.41'));
     header.append(title);
     const prompt = el('p', 'turn-card-text', question.prompt);
     const children = [header, prompt];
     if (!pending) {
-      if (question.answer) children.push(el('p', 'turn-card-answer', `Jawabanmu: ${question.answer}`));
+      if (question.answer) children.push(el('p', 'turn-card-answer', t('extra.dynamic.6', { answer: question.answer })));
       card.dataset.state = question.status;
       return card.replaceChildren(...children);
     }
     card.dataset.state = 'pending';
-    header.append(button('Lewati', () => handlers.onDismissQuestion?.(getMessageId()), 'turn-card-dismiss'));
+    header.append(button(t('chat.ui.42'), () => handlers.onDismissQuestion?.(getMessageId()), 'turn-card-dismiss'));
     const status = el('p', 'turn-card-status');
     status.setAttribute('role', 'status');
     status.hidden = true;
@@ -56,14 +57,14 @@ export function createQuestionCard(handlers, getMessageId) {
       if (busy || !answer.trim()) return;
       busy = true;
       card.querySelectorAll('button, textarea').forEach(node => { node.disabled = true; });
-      status.textContent = 'Mengirim jawaban…';
+      status.textContent = t('chat.ui.43');
       status.hidden = false;
       try {
         const accepted = await handlers.onAnswerQuestion?.(getMessageId(), answer);
-        status.textContent = accepted === false ? 'Pertanyaan ini sudah dijawab.' : '';
+        status.textContent = accepted === false ? t('chat.ui.44') : '';
         status.hidden = !status.textContent;
       } catch {
-        status.textContent = 'Gagal mengirim jawaban. Coba lagi.';
+        status.textContent = t('chat.ui.45');
         status.hidden = false;
         busy = false;
         card.querySelectorAll('button, textarea').forEach(node => { node.disabled = false; });
@@ -78,9 +79,9 @@ export function createQuestionCard(handlers, getMessageId) {
     const wrap = el('div', 'question-input-wrap');
     const input = /** @type {HTMLTextAreaElement} */ (el('textarea', 'question-input'));
     input.rows = 1;
-    input.placeholder = question.options.length ? 'Atau tulis jawaban lain…' : 'Tulis jawabanmu… (Enter untuk kirim)';
-    input.setAttribute('aria-label', 'Jawaban');
-    const send = el('button', 'question-submit-btn', 'Kirim jawaban');
+    input.placeholder = question.options.length ? t('chat.ui.46') : t('chat.ui.47');
+    input.setAttribute('aria-label', t('chat.ui.48'));
+    const send = el('button', 'question-submit-btn', t('chat.ui.49'));
     send.type = 'submit';
     send.disabled = true;
     const syncInput = () => {
@@ -111,9 +112,9 @@ export function createQuestionCard(handlers, getMessageId) {
 }
 
 const SOURCE_TITLES = {
-  preset: 'Preset izin chat',
-  desktop: 'Izin akses desktop',
-  host: 'Kebijakan sesi atau host',
+  get preset() { return t('chat.ui.60'); },
+  get desktop() { return t('chat.ui.61'); },
+  get host() { return t('chat.ui.62'); },
 };
 
 /**
@@ -137,11 +138,11 @@ export function createBlockedCard(handlers, getMessageId) {
     if (!blocked) return card.replaceChildren();
     // "resolved" means the user changed the permission and a retry started; it is not a refusal anymore.
     const resolved = blocked.state === 'resolved';
-    const title = blocked.state === 'blocked' ? 'Terblokir oleh izin'
-      : resolved ? 'Izin sudah diubah' : 'Izin ditolak pada satu langkah';
+    const title = blocked.state === 'blocked' ? t('chat.ui.5')
+      : resolved ? t('chat.ui.50') : t('chat.ui.51');
     const children = [
       el('div', 'turn-card-title', title),
-      el('p', 'turn-card-text', resolved ? 'Percobaan ulang dengan izin baru sudah dimulai.' : blocked.message),
+      el('p', 'turn-card-text', resolved ? t('chat.ui.52') : blocked.message),
     ];
     if (blocked.state === 'blocked') {
       const actions = el('div', 'turn-card-actions');
@@ -153,45 +154,42 @@ export function createBlockedCard(handlers, getMessageId) {
           children.push(el('p', 'turn-card-text', `Pilih cakupan izin ${permLabel} untuk ${blocked.folder || 'folder kerja chat'}. `
             + 'Prompt dan lampiran yang sama dikirim ulang.'));
           actions.append(
-            button('Untuk giliran ini', () => {
+            button(t('chat.ui.53'), () => {
               confirming = false;
               void handlers.onRecoverPermission?.(getMessageId(), targetPerm, 'turn');
             }),
-            button('Untuk chat ini', () => {
+            button(t('chat.ui.54'), () => {
               confirming = false;
               void handlers.onRecoverPermission?.(getMessageId(), targetPerm, 'chat');
             }, 'panel-btn-ghost'),
-            button('Batal', () => { confirming = false; render(); }, 'panel-btn-ghost'),
+            button(t('chat.ui.55'), () => { confirming = false; render(); }, 'panel-btn-ghost'),
           );
         } else {
-          actions.append(button('Ubah izin dan coba lagi', () => { confirming = true; render(); }));
+          actions.append(button(t('chat.ui.56'), () => { confirming = true; render(); }));
         }
       }
       if (blocked.actions.includes('manage-desktop')) {
-        actions.append(button('Kelola izin', async () => {
+        actions.append(button(t('chat.ui.57'), async () => {
           const state = await handlers.onRecoverPermission?.(getMessageId(), 'manage-desktop');
           desktopReady = state === 'granted';
           render();
         }));
-        if (desktopReady) actions.append(button('Coba lagi', () => handlers.onRetry?.(getMessageId())));
+        if (desktopReady) actions.append(button(t('chat.ui.14'), () => handlers.onRetry?.(getMessageId())));
       }
       if (blocked.actions.includes('open-settings')) {
-        actions.append(button('Buka pengaturan izin', () => void handlers.onRecoverPermission?.(getMessageId(), 'open-settings'), 'panel-btn-ghost'));
+        actions.append(button(t('chat.ui.58'), () => void handlers.onRecoverPermission?.(getMessageId(), 'open-settings'), 'panel-btn-ghost'));
       }
       if (actions.children.length) children.push(actions);
     }
     const details = el('details', 'turn-card-details');
-    details.append(el('summary', '', 'Detail teknis'));
+    details.append(el('summary', '', t('chat.ui.59')));
     const lines = [
-      `Sumber: ${SOURCE_TITLES[blocked.source] ?? blocked.source}`,
-      ...(currentMessage?.denials ?? []).map(item => `Ditolak: ${item.tool}${item.path ? ` · ${item.path}` : ''}`),
+      t('chat.permission_source', { source: SOURCE_TITLES[blocked.source] ?? blocked.source }),
+      ...(currentMessage?.denials ?? []).map(item => t('chat.permission_denied', { tool: item.tool, path: item.path ? ` · ${item.path}` : '' })),
       ...(currentMessage?.notes ?? []),
     ];
     const usage = currentMessage?.usage;
-    if (usage) {
-      const label = usage.usageScope === 'session' ? 'Total token sesi' : 'Token';
-      lines.push(`${label}: ${usage.inputTokens ?? 0} masuk · ${usage.outputTokens ?? 0} keluar`);
-    }
+    if (usage) lines.push(t(usage.usageScope === 'session' ? 'usage.session_tokens' : 'chat.permission_tokens', { input: usage.inputTokens ?? 0, output: usage.outputTokens ?? 0 }));
     details.append(el('pre', 'turn-card-log', lines.join('\n')));
     children.push(details);
     card.dataset.state = blocked.state;
