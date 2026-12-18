@@ -94,9 +94,11 @@ test('ordinary failed turn keeps full retry context and attachment paths across 
   await until(() => reopened.runs.length === 1, 'retry run');
   expect(reopened.runs[0].agent).toBe('claude');
   expect(reopened.runs[0].options).toMatchObject({
-    prompt: `Periksa gambar\n\nLampiran: ${files[0]}`, model: 'sonnet-low', effort: 'low',
+    model: 'sonnet-low', effort: 'low',
     permission: 'read-only', cwd: '/work/a',
   });
+  expect(reopened.runs[0].options.prompt).toStartWith(`Periksa gambar\n\nLampiran: ${files[0]}\n\n`);
+  expect(reopened.runs[0].options.prompt).toContain('stasiunai-permission');
   const [row] = await reopened.repo.listQueue({ conversationId: conv.id, statuses: ['running'] });
   expect(row).toMatchObject({ kind: 'retry', agent: 'claude', model: 'sonnet-low', cwd: '/work/a', files });
   reopened.runs[0].release();
@@ -111,6 +113,68 @@ test('a stream that throws still persists retry context', () => withStoreDir(asy
   const [failed] = (await repo.listMessages(conv.id)).filter(row => row.role === 'assistant').map(mapStoredMessage);
   expect(failed.status).toBe('error');
   expect(failed.retryContext).toMatchObject({ prompt: 'lempar', agent: 'claude', cwd: '/work/a' });
+}));
+
+test('Plan recovery retries the original request with Auto for one turn', () => withStoreDir(async dir => {
+  const { queue, chat, runs } = await setup(dir);
+  const conv = chat({ activeAgent: 'codex', activeModel: 'gpt' });
+  const prompt = 'Buat catatan';
+  const files = ['/p/input.md'];
+  await queue.submit(conv, { prompt, files });
+  await until(() => runs.length === 1, 'plan run');
+  runs[0].release([{ type: 'text', delta: 'Rencana selesai.\n\n\x60\x60\x60stasiunai-permission\nauto\n\x60\x60\x60' }]);
+  await until(() => !conv.running, 'plan done');
+  const blocked = conv.messages.at(-1);
+  expect(blocked.blocked.actions).toEqual(['change-permission']);
+  expect(blocked.retryContext.files).toEqual(files);
+
+  // An older pending question may be restored while the latest Plan result is in view.
+  const olderQuestion = { id: 'older-question', prompt: 'Pilih format', options: ['Markdown'], status: 'pending' };
+  conv.messages.unshift({ id: 'older-assistant', role: 'assistant', question: olderQuestion });
+  queue.onSettled(conv, { question: olderQuestion, status: 'done' });
+  await queue.submit(conv, { prompt: 'Pesan biasa menunggu jawaban' });
+  expect(queue.holdReason(conv)).toBe('question');
+
+  expect(await queue.retry(conv, blocked, { permission: 'edit' })).toBe(true);
+  await until(() => runs.length === 2, 'auto run');
+  expect(runs[1].options).toMatchObject({ prompt, permission: 'edit', cwd: '/work/a' });
+  expect(conv.activePermission).toBe('read-only');
+  runs[1].release();
+  await until(() => !conv.running, 'auto done');
+  expect(olderQuestion.status).toBe('pending');
+  expect(queue.holdReason(conv)).toBe('question');
+}));
+
+test('a DNS failure keeps network recovery after reload and consumes the grant once', () => withStoreDir(async dir => {
+  const { queue, chat, runs, repo } = await setup(dir);
+  const conv = chat({ activeAgent: 'codex', activeModel: 'gpt', activePermission: 'ask' });
+  const prompt = 'Ambil dependensi';
+  const files = ['/work/a/catatan.md'];
+  await queue.submit(conv, { prompt, files });
+  await until(() => runs.length === 1, 'first run');
+  runs[0].release([
+    { type: 'step', kind: 'command', title: 'npm install', state: 'error', detail: 'getaddrinfo EAI_AGAIN registry.example' },
+  ]);
+  await until(() => !conv.running, 'first run done');
+
+  const failed = (await repo.listMessages(conv.id)).map(mapStoredMessage).at(-1);
+  expect(failed.networkIssue).toEqual({ canRetry: true });
+  expect(failed.retryContext.files).toEqual(files);
+  expect(await queue.retry(conv, failed, { networkAccess: true })).toBe(true);
+  await until(() => runs.length === 2, 'approved retry');
+  expect(runs[1].options).toMatchObject({ prompt, permission: 'ask', networkAccess: true });
+  const [queued] = await repo.listQueue({ conversationId: conv.id, statuses: ['running'] });
+  expect(queued).toMatchObject({ networkAccess: true, files });
+  runs[1].release([{ type: 'error', code: 'ECLI', message: 'Could not resolve host: registry.example' }]);
+  await until(() => !conv.running, 'approved retry done');
+  const again = conv.messages.at(-1);
+  expect(again.networkIssue).toEqual({ canRetry: false });
+
+  expect(await queue.retry(conv, again)).toBe(true);
+  await until(() => runs.length === 3, 'ordinary retry');
+  expect(runs[2].options.networkAccess).toBeUndefined();
+  runs[2].release();
+  await until(() => !conv.running, 'ordinary retry done');
 }));
 
 test('a stream that ends without a terminal event still persists retry context', () => withStoreDir(async dir => {
