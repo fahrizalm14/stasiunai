@@ -683,3 +683,26 @@ test('a running turn shows an icon stop button until it ends', () => withDOM(roo
     expect(panel.el.querySelector('.panel-task-stop')).toBeNull();
   }
 }));
+
+test('changing language updates the open Artifacts pane and preserves its URL field', () => withDOM(async root => {
+  const { setLocale } = await import('../../src/core/i18n/index.js');
+  const shell = document.createElement('div');
+  root.append(shell);
+  const panel = createRightPanel({ shell, getPlatform: () => makeFakePanelPlatform() });
+  panel.setOpen(true);
+  panel.setTab('artifacts');
+  const pane = panel.el.querySelectorAll('.panel-tab-pane').find(node => node.id === 'workspace-pane-artifacts');
+  const input = pane.querySelector('input');
+  input.value = 'http://localhost:3000';
+  try {
+    setLocale('en');
+    expect(panel.getTab()).toBe('artifacts');
+    expect(panel.toggleBtn.getAttribute('aria-label')).toBe('Close right panel');
+    expect(pane.textContent).toContain('No artifacts in this conversation yet.');
+    expect(pane.querySelector('input')).toBe(input);
+    expect(input.value).toBe('http://localhost:3000');
+    expect(input.getAttribute('aria-label')).toBe('Local web preview URL');
+  } finally {
+    setLocale('id');
+  }
+}));

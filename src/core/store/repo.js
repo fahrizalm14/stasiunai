@@ -402,10 +402,14 @@ export async function openStore(platform, { dir = '~/.stasiunai', migrations } =
       return asMessage(row);
     },
 
-    /** @param {string} conversationId */
-    async listMessages(conversationId) {
+    /** @param {string} conversationId @param {{includeCodexSessionId?: boolean}} [options] */
+    async listMessages(conversationId, { includeCodexSessionId = false } = {}) {
+      const codexSessionColumn = includeCodexSessionId
+        ? `, (SELECT session_id FROM agent_sessions WHERE id = messages.agent_session_id
+              AND conversation_id = messages.conversation_id AND agent = 'codex') AS codexSessionId`
+        : '';
       const rows = await db.query(`
-        SELECT ${messageColumns} FROM messages WHERE conversation_id = :conversationId
+        SELECT ${messageColumns}${codexSessionColumn} FROM messages WHERE conversation_id = :conversationId
         ORDER BY created_at, rowid;`, { conversationId });
       return rows.map(asMessage);
     },

@@ -240,3 +240,19 @@ test('Terapkan sekarang sends each resumed CLI the memory missing from its own s
   expect(runs).toHaveLength(5);
   expect(spawned).toBe(false);
 })), 15_000);
+
+test('workspace launcher updates labels and counts when the language changes', () => withDOM(async () => {
+  const { setLocale } = await import('../../src/core/i18n/index.js');
+  const nav = createPanelNavigation({
+    active: '', opened: [], onSelect() {}, onClosePanel() {}, openFile() {}, openWeb() {}, openArtifact() {},
+  });
+  const row = nav.body.querySelectorAll('.panel-launch-row').find(b => b.dataset.tool === 'memory');
+  nav.setCount('memory', 3);
+  try {
+    setLocale('en');
+    expect(row.textContent).toContain('Memory');
+    expect(row.textContent).toContain('3 memories');
+  } finally {
+    setLocale('id');
+  }
+}));

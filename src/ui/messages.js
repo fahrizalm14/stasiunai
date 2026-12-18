@@ -1,3 +1,4 @@
+import { t, getLocale } from '../core/i18n/index.js';
 // Chat message stream renderer with incremental Shadow DOM Markdown updates,
 // loading skeleton, thinking/work-duration indicator, collapsible agent steps, and retryable errors.
 
@@ -19,7 +20,7 @@ export function createMessagesView(container, handlers) {
   scroller.className = 'messages-scroll';
   scroller.tabIndex = 0;
   scroller.setAttribute('role', 'region');
-  scroller.setAttribute('aria-label', 'Riwayat percakapan');
+  scroller.setAttribute('aria-label', t('chat.ui.21'));
 
   const inner = document.createElement('div');
   inner.className = 'messages-inner';
@@ -31,13 +32,14 @@ export function createMessagesView(container, handlers) {
   jump.hidden = true;
   const jumpLabel = document.createElement('span');
   jumpLabel.className = 'messages-jump-label';
-  jumpLabel.textContent = 'Pesan terbaru';
+  jumpLabel.textContent = t('chat.ui.22');
   jump.append(createIcon('arrow-down', { size: 16, strokeWidth: 2 }), jumpLabel);
   container.replaceChildren(scroller, jump);
 
   /** @type {Map<string, { el: HTMLElement, update: (msg: any) => void, cleanup?: () => void }>} */
   const renderedNodes = new Map();
   let lastConversation;
+  let renderedLocale = getLocale();
   let lastLoaded = false;
   let userNearBottom = true;
   /** New messages that arrived while the user was reading older parts of the chat. */
@@ -59,8 +61,8 @@ export function createMessagesView(container, handlers) {
     jump.hidden = !hasUnseen || distanceFromBottom() <= 12;
     if (!hasUnseen) return;
     const parts = [];
-    if (unseenNewIds.size) parts.push(`${unseenNewIds.size} pesan baru`);
-    if (unseenUpdatedIds.size) parts.push(`${unseenUpdatedIds.size} pembaruan`);
+    if (unseenNewIds.size) parts.push(t('extra.dynamic.3', { count: unseenNewIds.size }));
+    if (unseenUpdatedIds.size) parts.push(t('extra.dynamic.4', { count: unseenUpdatedIds.size }));
     const label = parts.join(' · ');
     if (jumpLabel.textContent !== label) jumpLabel.textContent = label;
   }
@@ -111,7 +113,7 @@ export function createMessagesView(container, handlers) {
     const wrap = document.createElement('div');
     wrap.className = 'history-skeleton';
     wrap.setAttribute('role', 'status');
-    wrap.setAttribute('aria-label', 'Memuat riwayat percakapan…');
+    wrap.setAttribute('aria-label', t('chat.ui.23'));
     for (const width of ['68%', '92%', '54%']) {
       const line = document.createElement('div');
       line.className = 'skeleton-line';
@@ -126,7 +128,15 @@ export function createMessagesView(container, handlers) {
    * @param {import('./state.js').Conversation} conv
    */
   function render(conv) {
-    const switchedConv = conv !== lastConversation;
+    const localeChanged = renderedLocale !== getLocale();
+    renderedLocale = getLocale();
+    if (localeChanged) {
+      scroller.setAttribute('aria-label', t('chat.ui.21'));
+      jumpLabel.textContent = t('chat.ui.22');
+      clearRenderedNodes();
+      inner.replaceChildren();
+    }
+    const switchedConv = localeChanged || conv !== lastConversation;
     const historyBecameReady = conv.loaded && !lastLoaded;
     lastLoaded = conv.loaded;
     if (switchedConv) {

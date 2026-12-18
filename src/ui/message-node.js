@@ -1,3 +1,4 @@
+import { getLocale, t } from '../core/i18n/index.js';
 import { createMessageTimeline } from './message-timeline.js';
 import { planPermissionRange } from '../core/permission-block.js';
 import { createTurnChanges } from './turn-changes.js';
@@ -13,18 +14,18 @@ import { renderUserText } from './user-text.js';
 import { formatDuration, formatRelativeTime } from './time.js';
 
 const statusLabels = {
-  streaming: 'Menjalankan',
-  done: 'Selesai',
-  stopped: 'Dihentikan',
-  error: 'Gagal',
-  interrupted: 'Terputus',
-  blocked: 'Terblokir oleh izin',
+  get streaming() { return t('chat.ui.0'); },
+  get done() { return t('chat.ui.1'); },
+  get stopped() { return t('chat.ui.2'); },
+  get error() { return t('chat.ui.3'); },
+  get interrupted() { return t('chat.ui.4'); },
+  get blocked() { return t('chat.ui.5'); },
 };
 
 const activityLabels = {
-  preparing: 'Menyiapkan permintaan',
-  waiting: 'Menunggu respons agen',
-  working: statusLabels.streaming,
+  get preparing() { return t('chat.ui.6'); },
+  get waiting() { return t('chat.ui.7'); },
+  get working() { return statusLabels.streaming; },
 };
 
 function createMessageCopy(getText) {
@@ -33,8 +34,8 @@ function createMessageCopy(getText) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'msg-copy';
-  button.setAttribute('aria-label', 'Salin pesan');
-  button.title = 'Salin pesan';
+  button.setAttribute('aria-label', t('chat.ui.8'));
+  button.title = t('chat.ui.8');
   button.append(
     createIcon('copy', { size: 16, className: 'msg-copy-idle' }),
     createIcon('check', { size: 16, className: 'msg-copy-success' }),
@@ -47,8 +48,8 @@ function createMessageCopy(getText) {
   control.append(button, status);
 
   enableCopy(button, getText, result => {
-    status.textContent = result === null ? '' : result === 'success' ? 'Pesan tersalin' : 'Gagal menyalin pesan';
-    button.title = status.textContent || 'Salin pesan';
+    status.textContent = result === null ? '' : result === 'success' ? t('chat.ui.9') : t('chat.ui.10');
+    button.title = status.textContent || t('chat.ui.8');
     button.dataset.result = result ?? '';
   });
   return control;
@@ -66,8 +67,8 @@ function createMessageTime(timestamp) {
     return time;
   }
   const date = new Date(timestamp);
-  const clock = date.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-  const day = date.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const clock = date.toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit' });
+  const day = date.toLocaleDateString(getLocale(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   time.setAttribute('datetime', date.toISOString());
   time.textContent = clock;
   time.title = `${formatRelativeTime(timestamp)} · ${day}, ${clock}`;
@@ -83,18 +84,18 @@ function formatUsage(usage) {
   if (!usage) return '';
   const { totalIn: inTok, output: outTok, cacheWrite, cacheRead, fresh, thinking } = turnBreakdown(usage);
   if (inTok <= 0 && outTok <= 0) return '';
-  const fmt = n => n.toLocaleString('id-ID');
-  let inPart = `${fmt(inTok)} masuk`;
+  const fmt = n => n.toLocaleString(getLocale());
+  let inPart = t('remaining.dynamic.0', { count: fmt(inTok) });
   if (cacheWrite > 0 || cacheRead > 0) {
-    const details = fresh === null ? [] : [`${fmt(fresh)} baru`];
-    if (cacheWrite > 0) details.push(`${fmt(cacheWrite)} tulis cache`);
-    if (cacheRead > 0) details.push(`${fmt(cacheRead)} baca cache`);
+    const details = fresh === null ? [] : [t('remaining.dynamic.1', { count: fmt(fresh) })];
+    if (cacheWrite > 0) details.push(t('remaining.dynamic.2', { count: fmt(cacheWrite) }));
+    if (cacheRead > 0) details.push(t('remaining.dynamic.3', { count: fmt(cacheRead) }));
     inPart = `${inPart} (${details.join(' · ')})`;
   }
   const outPart = thinking > 0
-    ? `${fmt(outTok)} keluar (${fmt(thinking)} penalaran)`
-    : `${fmt(outTok)} keluar`;
-  return `Token: ${inPart} · ${outPart}`;
+    ? t('remaining.dynamic.4', { output: fmt(outTok), thinking: fmt(thinking) })
+    : t('remaining.dynamic.5', { count: fmt(outTok) });
+  return `${usage.usageScope === 'session' ? t('usage.session_label') : 'Token'}: ${inPart} · ${outPart}`;
 }
 
 /**
@@ -129,8 +130,8 @@ export function createMessageNode(msg, handlers) {
       edit = document.createElement('button');
       edit.type = 'button';
       edit.className = 'msg-copy msg-edit';
-      edit.setAttribute('aria-label', 'Edit pesan');
-      edit.title = 'Edit pesan di kolom kirim';
+      edit.setAttribute('aria-label', t('chat.ui.11'));
+      edit.title = t('chat.ui.12');
       edit.append(createIcon('pencil', { size: 15 }));
       edit.addEventListener('click', () => handlers.onEditMessage(plainText, msg.id));
     }
@@ -153,11 +154,11 @@ export function createMessageNode(msg, handlers) {
     const pill = document.createElement('summary');
     pill.className = 'msg-divider-pill';
     if (msg.kind === 'compact') {
-      pill.textContent = 'Konteks dipadatkan';
+      pill.textContent = t('chat.ui.13');
     } else {
       const targetName = getAgentLabel(msg.toAgent || '');
       const modelPart = msg.toModel ? ` · ${msg.toModel}` : '';
-      pill.textContent = `Pindah ke ${targetName}${modelPart}`;
+      pill.textContent = t('extra.dynamic.5', { target: targetName, model: modelPart });
     }
     const body = document.createElement('pre');
     body.className = 'msg-divider-summary';
@@ -256,7 +257,7 @@ export function createMessageNode(msg, handlers) {
   const retryBtn = document.createElement('button');
   retryBtn.type = 'button';
   retryBtn.className = 'btn-retry msg-action-primary';
-  retryBtn.textContent = 'Coba lagi';
+  retryBtn.textContent = t('chat.ui.14');
   retryBtn.addEventListener('click', () => handlers.onRetry(msg.id));
 
   // The CLI no longer has the session: retrying would resume the same stale id, so offer a new one.
@@ -264,7 +265,7 @@ export function createMessageNode(msg, handlers) {
   recoverBtn.type = 'button';
   recoverBtn.className = 'btn-retry msg-action-ghost';
   recoverBtn.hidden = true;
-  recoverBtn.textContent = 'Mulai sesi baru dari ringkasan';
+  recoverBtn.textContent = t('chat.ui.15');
   recoverBtn.addEventListener('click', () => handlers.onRecoverSession?.(msg.id));
 
   // Run in background: retry as a background subtask (non-blocking)
@@ -272,10 +273,10 @@ export function createMessageNode(msg, handlers) {
   backgroundBtn.type = 'button';
   backgroundBtn.className = 'btn-retry btn-background msg-action-ghost';
   backgroundBtn.hidden = true;
-  backgroundBtn.setAttribute('aria-label', 'Jalankan ulang di latar belakang');
-  backgroundBtn.title = 'Jalankan ulang di latar belakang tanpa menunggu di chat';
+  backgroundBtn.setAttribute('aria-label', t('chat.ui.16'));
+  backgroundBtn.title = t('chat.ui.17');
   const backgroundLabel = document.createElement('span');
-  backgroundLabel.textContent = 'Latar belakang';
+  backgroundLabel.textContent = t('chat.ui.18');
   backgroundBtn.append(createIcon('cpu', { size: 14 }), backgroundLabel);
   backgroundBtn.addEventListener('click', () => handlers.onRunInBackground?.(msg.id));
 
@@ -304,7 +305,7 @@ export function createMessageNode(msg, handlers) {
   questionNote.hidden = true;
   const questionNoteLabel = document.createElement('span');
   questionNoteLabel.className = 'msg-question-note-label';
-  questionNoteLabel.textContent = 'Butuh jawaban';
+  questionNoteLabel.textContent = t('chat.ui.19');
   const questionNoteText = document.createElement('span');
   questionNoteText.className = 'msg-question-note-text';
   questionNote.append(questionNoteLabel, questionNoteText);
@@ -370,7 +371,7 @@ export function createMessageNode(msg, handlers) {
       retryContext: nextMsg.retryContext,
     };
     const agentName = getAgentLabel(nextMsg.agent || '');
-    const modelLabel = `${nextMsg.model || 'Model bawaan CLI'} · ${nextMsg.effort || 'bawaan'}`;
+    const modelLabel = `${nextMsg.model || t('remaining.chat.default_model')} · ${nextMsg.effort || t('remaining.chat.default')}`;
     // The identity row matches the agent icons used by the composer and quota views.
     if (identityAgent !== (nextMsg.agent || '')) {
       identityAgent = nextMsg.agent || '';
@@ -420,20 +421,20 @@ export function createMessageNode(msg, handlers) {
     if (limit && ((limit.status && limit.status !== 'allowed') || limit.utilization >= 0.8)) {
       limitBox.hidden = false;
       const resetInfo = nextMsg.limit.resetsAt
-        ? ` Reset sekitar ${new Date(nextMsg.limit.resetsAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}.`
+        ? t('chat.quota_reset', { time: new Date(limit.resetsAt).toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit' }) })
         : '';
       const blocked = isLimitBlocking(limit);
       const suggestion = blocked ? handlers.suggestAgent?.(nextMsg.agent) : null;
-      const head = blocked ? `Kuota ${agentName} habis saat giliran ini.` : `Kuota ${agentName} mendekati batas.`;
+      const head = blocked ? t('remaining.dynamic.6', { agent: agentName }) : t('remaining.dynamic.7', { agent: agentName });
       limitText.textContent = liveQuota
-        ? `${head} Status terkini: ${liveQuota}.${blocked && !suggestion ? ' Ganti agen di kotak pesan untuk melanjutkan.' : ''} `
+        ? `${head} ${t('chat.quota_current', { status: liveQuota })}${blocked && !suggestion ? t('remaining.chat.switch') : ''} `
         : blocked
-          ? `${head}${resetInfo}${suggestion ? '' : ' Ganti agen di kotak pesan untuk melanjutkan.'} `
+          ? `${head}${resetInfo}${suggestion ? '' : t('remaining.chat.switch')} `
           : `${head}${resetInfo} `;
       limitBtn.hidden = !suggestion;
       if (suggestion) {
         limitBtn.dataset.agent = suggestion;
-        limitBtn.textContent = `Lanjutkan dengan ${getAgentLabel(suggestion)}`;
+        limitBtn.textContent = t('remaining.dynamic.8', { agent: getAgentLabel(suggestion) });
       }
     } else {
       limitBox.hidden = true;
@@ -443,7 +444,7 @@ export function createMessageNode(msg, handlers) {
     const sessionGone = nextMsg.error?.code === MISSING_SESSION_CODE;
     const superseded = nextMsg.status === 'superseded';
     retryBtn.hidden = !nextMsg.retryContext || sessionGone || superseded;
-    retryBtn.textContent = nextMsg.status === 'interrupted' ? 'Jalankan ulang' : 'Coba lagi';
+    retryBtn.textContent = nextMsg.status === 'interrupted' ? t('chat.ui.20') : t('chat.ui.14');
     recoverBtn.hidden = !sessionGone || !nextMsg.retryContext;
     // Show background button for failed/interrupted messages that can be retried (not session gone)
     backgroundBtn.hidden = !nextMsg.retryContext || sessionGone || superseded;
@@ -452,8 +453,7 @@ export function createMessageNode(msg, handlers) {
       if (sessionGone) {
         errorCode.hidden = true;
         errorCode.textContent = '';
-        errorText.textContent = `Sesi ${getAgentLabel(nextMsg.agent || '')} sudah tidak ada di CLI, jadi percobaan ulang `
-          + 'tidak bisa melanjutkannya. Riwayat chat tetap tersimpan. Mulai sesi baru dari ringkasan untuk melanjutkan.';
+        errorText.textContent = t('chat.session_missing', { agent: agentName });
       } else {
         const code = nextMsg.error.code === undefined || nextMsg.error.code === null ? '' : String(nextMsg.error.code);
         errorCode.hidden = !code;
