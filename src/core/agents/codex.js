@@ -9,6 +9,8 @@ import { withCodexContext } from './codex-context.js';
 
 const modes = { read: 'read-only', edit: 'workspace-write' };
 
+const READ_ONLY_WRITE_FAILURE = /\bread[- ]only file system\b|^(?:(?:[^\s:]+\/)?(?:touch|mkdir|rmdir|rm|cp|mv|install|tee|truncate):|[^\n]*\b(?:cannot (?:create|write)|failed to (?:create|write))\b)[^\n]*\b(?:permission denied|operation not permitted)\b/im;
+
 /**
  * Auto runs without a sandbox so reads, writes, and commands also work outside the folder. Tanya stays in
  * `workspace-write` because `codex exec` has no approval channel. A worktree chat keeps `workspace-write`
@@ -126,7 +128,7 @@ function itemEvents(record, state) {
       if (key && command.state === 'running') commands.set(key, { ...command });
       else commands.delete(key);
       if (state.readOnly && record.type === 'item.completed' && command.state === 'error'
-        && /\bread[- ]only file system\b/i.test(item.aggregated_output ?? item.output ?? '')) {
+        && READ_ONLY_WRITE_FAILURE.test(item.aggregated_output ?? item.output ?? '')) {
         return [command, deniedEvent({ tool: 'Bash', write: true, key })];
       }
       return [command];

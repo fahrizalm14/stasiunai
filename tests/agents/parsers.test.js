@@ -464,7 +464,20 @@ test('Plan denials survive command failures and Claude permission notifications'
     { type: 'step', kind: 'command', key: 'cmd-1', state: 'error' },
     { type: 'denied', write: true, key: 'cmd-1' },
   ]);
-  expect(feed('touch: test.txt: No such file or directory').some(event => event.type === 'denied')).toBe(false);
+  for (const output of [
+    'touch: test.txt: Operation not permitted',
+    'mkdir: cannot create directory test: Permission denied',
+    'sh: cannot create test.txt: Permission denied',
+  ]) {
+    expect(feed(output).at(-1)).toMatchObject({ type: 'denied', write: true, key: 'cmd-1' });
+  }
+  for (const output of [
+    'touch: test.txt: No such file or directory',
+    'cat: private.txt: Permission denied',
+    'curl: network access denied',
+  ]) {
+    expect(feed(output).some(event => event.type === 'denied')).toBe(false);
+  }
 });
 
 test('Antigravity holds done while queued stdin input is pending and emits input step on the next user_input', () => {
