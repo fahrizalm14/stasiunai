@@ -88,3 +88,20 @@ test('a Plan request without a tool failure offers turn-scoped recovery after re
   expect(superseded.blocked.state).toBe('resolved');
   expect(activeTurnPrompt({ messages: [question, superseded] })?.kind).toBe('question');
 });
+
+test('the connection card offers the same recovery where an agent supports it', () => withDOM(root => {
+  const approved = [];
+  const dock = createTurnDock({ onRecoverNetwork: async id => { approved.push(id); return true; } });
+  root.append(dock.el);
+  for (const [agent, canRetry] of [['claude', false], ['codex', true], ['agy', true]]) {
+    const message = { id: agent, role: 'assistant', status: 'error', error: { message: 'Could not resolve host: example.org' } };
+    applyTurnOutcome(message, { agent, permission: 'ask', prompt: 'Periksa jaringan' });
+    expect(message.networkIssue).toEqual({ canRetry });
+    dock.render({ messages: [message] });
+    expect(dock.el.getAttribute('aria-label')).toBe('Koneksi gagal');
+    const button = dock.el.querySelector('button');
+    expect(Boolean(button)).toBe(canRetry);
+    if (button) click(button);
+  }
+  expect(approved).toEqual(['codex', 'agy']);
+}));

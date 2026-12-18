@@ -145,6 +145,38 @@ test('Plan recovery retries the original request with Auto for one turn', () => 
   expect(queue.holdReason(conv)).toBe('question');
 }));
 
+test('a DNS failure keeps network recovery after reload and consumes the grant once', () => withStoreDir(async dir => {
+  const { queue, chat, runs, repo } = await setup(dir);
+  const conv = chat({ activeAgent: 'codex', activeModel: 'gpt', activePermission: 'ask' });
+  const prompt = 'Ambil dependensi';
+  const files = ['/work/a/catatan.md'];
+  await queue.submit(conv, { prompt, files });
+  await until(() => runs.length === 1, 'first run');
+  runs[0].release([
+    { type: 'step', kind: 'command', title: 'npm install', state: 'error', detail: 'getaddrinfo EAI_AGAIN registry.example' },
+  ]);
+  await until(() => !conv.running, 'first run done');
+
+  const failed = (await repo.listMessages(conv.id)).map(mapStoredMessage).at(-1);
+  expect(failed.networkIssue).toEqual({ canRetry: true });
+  expect(failed.retryContext.files).toEqual(files);
+  expect(await queue.retry(conv, failed, { networkAccess: true })).toBe(true);
+  await until(() => runs.length === 2, 'approved retry');
+  expect(runs[1].options).toMatchObject({ prompt, permission: 'ask', networkAccess: true });
+  const [queued] = await repo.listQueue({ conversationId: conv.id, statuses: ['running'] });
+  expect(queued).toMatchObject({ networkAccess: true, files });
+  runs[1].release([{ type: 'error', code: 'ECLI', message: 'Could not resolve host: registry.example' }]);
+  await until(() => !conv.running, 'approved retry done');
+  const again = conv.messages.at(-1);
+  expect(again.networkIssue).toEqual({ canRetry: false });
+
+  expect(await queue.retry(conv, again)).toBe(true);
+  await until(() => runs.length === 3, 'ordinary retry');
+  expect(runs[2].options.networkAccess).toBeUndefined();
+  runs[2].release();
+  await until(() => !conv.running, 'ordinary retry done');
+}));
+
 test('a stream that ends without a terminal event still persists retry context', () => withStoreDir(async dir => {
   const { repo, queue, chat } = await setup(dir, () => (async function* () { yield { type: 'text', delta: 'sebagian' }; })());
   const conv = chat();

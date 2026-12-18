@@ -51,6 +51,7 @@ export function sidebarConversationStatus(conv, queue) {
   if (prompt?.kind === 'approval') return { label: 'Butuh izin', tone: 'approval', queued: status?.queued ?? 0 };
   if (status?.tone === 'running' || status?.tone === 'question') return status;
   if (prompt?.kind === 'question') return { label: 'Butuh jawaban', tone: 'question', queued: status?.queued ?? 0 };
+  if (prompt?.kind === 'network') return { label: 'Koneksi gagal', tone: 'blocked', queued: status?.queued ?? 0 };
   if (prompt?.kind === 'blocked') return { label: 'Terblokir oleh izin', tone: 'blocked', queued: status?.queued ?? 0 };
   return status;
 }

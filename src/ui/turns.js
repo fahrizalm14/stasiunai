@@ -9,6 +9,7 @@ import { readCliSessionTitle } from '../core/session-title.js';
 import { planStep, readPlanBlocks } from '../core/plans.js';
 import { PLAN_PERMISSION_INSTRUCTION } from '../core/permission-block.js';
 import { attachAgentTurn, startAgentTurn } from './agents.js';
+import { canGrantTurnNetwork } from '../core/turn-network.js';
 import { applyTurnOutcome } from './turn-outcome.js';
 import { nextId, canSend, canSendTurn, selectedModel } from './state.js';
 
@@ -220,6 +221,9 @@ export function createChatTurns({
    */
   async function run(conv, platform, context, controller, isRetry, titleText, queueId = null, adoption = null) {
     const { agent, prompt, model, effort, files, ...options } = context;
+    const protectWrites = Boolean(conv.worktree && options.cwd === conv.worktree.path);
+    const networkAccess = options.networkAccess === true && canGrantTurnNetwork({ ...options, agent, protectWrites });
+    if (!networkAccess) delete options.networkAccess;
     const seededSteps = conv.pendingSteps?.length ? conv.pendingSteps : [];
     if (seededSteps.length) conv.pendingSteps = [];
     const backgroundOwner = nextId('turn');
@@ -253,7 +257,7 @@ export function createChatTurns({
       // The replay delivers the whole turn again, so start from an empty message that keeps its identity.
       Object.assign(message, {
         text: '', steps: [], status: 'streaming', activity: 'waiting', error: null, usage: undefined,
-        answerOffset: undefined, notes: undefined, denials: undefined, approvals: [], retryContext: context,
+        answerOffset: undefined, notes: undefined, denials: undefined, networkIssue: undefined, approvals: [], retryContext: context,
       });
     } else conv.messages.push(message);
     conv.lastMessageAgent = agent;
@@ -407,6 +411,9 @@ export function createChatTurns({
         message.status = 'stopped';
         message.error = null;
       } else {
+        if (!adoption && context.networkAccess === true && !networkAccess) {
+          throw new Error('Izin jaringan tidak lagi tersedia untuk agen, folder, atau mode ini.');
+        }
         const plan = ['read-only', 'read'].includes(options.permission);
         if (plan) agentPrompt = `${agentPrompt}\n\n${PLAN_PERMISSION_INSTRUCTION}`;
         if (persistedTurn && !options.sessionId && !conv.projectId && !plan) {
@@ -457,7 +464,7 @@ export function createChatTurns({
           },
         }) : await startTurn(platform, agent, {
           ...options, ...(sessionKey ? { sessionKey } : {}), prompt: agentPrompt, model, effort, signal: controller.signal, planTasks: previousPlan?.info.todos,
-          protectWrites: Boolean(conv.worktree && options.cwd === conv.worktree.path),
+          protectWrites,
           keepAlive: platform.kind !== 'fake' && store.state.platformMode !== 'demo',
           onBackgroundStep: event => {
             void recordStep(event);
@@ -465,7 +472,7 @@ export function createChatTurns({
           },
           onInput: sendInput => {
             if (controllers.get(conv) !== controller) return;
-            if (sendInput) inputs.set(conv, { agent, send: sendInput });
+            if (sendInput && !networkAccess) inputs.set(conv, { agent, send: sendInput });
             else inputs.delete(conv);
           },
           onApproval: respond => {
@@ -544,7 +551,7 @@ export function createChatTurns({
           }
           if (event?.type === 'done') {
             await attachOutputs();
-            const meta = applyTurnOutcome(message, context, getPermissionEnv());
+            const meta = applyTurnOutcome(message, context, { ...getPermissionEnv(), protectWrites, networkAccess });
             if (meta) await persistEvent({ type: 'meta', meta });
           }
           const write = event?.type === 'step' || event?.type === 'approval' ? undefined : persistEvent(event);
@@ -589,7 +596,7 @@ export function createChatTurns({
       }
       if (!sawDone) {
         // Streams that throw or end without a terminal event still record retry context.
-        const meta = applyTurnOutcome(message, context, getPermissionEnv());
+        const meta = applyTurnOutcome(message, context, { ...getPermissionEnv(), protectWrites, networkAccess });
         if (meta) await persistEvent({ type: 'meta', meta });
         await persistEvent({ type: 'done', status: message.status === 'stopped' ? 'stopped' : 'error' });
       }
@@ -680,7 +687,8 @@ export function createChatTurns({
           notify(FOLDER_BUSY, { tone: 'warning' });
           return false;
         }
-        return send(message.retryContext.prompt, message.retryContext);
+        const { networkAccess: _networkAccess, ...context } = message.retryContext;
+        return send(context.prompt, context);
       }
       return false;
     },

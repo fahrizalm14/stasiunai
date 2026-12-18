@@ -40,6 +40,7 @@ export const migrations = [
     DELETE FROM conversations_fts;
     INSERT INTO conversations_fts (rowid, title) SELECT rowid, title FROM conversations;
   ` },
+  { version: 16, sql: 'ALTER TABLE turn_queue ADD COLUMN network_access INTEGER NOT NULL DEFAULT 0 CHECK(network_access IN (0, 1));' },
 ];
 
 /** @param {Sqlite} db @param {Migration[]} [list] */
