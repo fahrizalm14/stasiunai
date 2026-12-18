@@ -475,6 +475,11 @@ export function createComposer(container, handlers) {
   // Mount the fallback popover after the reset so it stays attached.
   const popover = handlers.popover || createPopover(container);
 
+  // The "+" menu holds Lampirkan file. It opens in both the desktop app and the browser.
+  addBtn.addEventListener('click', () => {
+    if (isReady && lastState && lastConv) openComposerAddMenu(popover, addBtn, fileInput, lastState, lastConv, handlers);
+  });
+
   folderPill.addEventListener('click', () => {
     if (!isReady || !lastConv) return;
     handlers.onOpenFolderPicker?.(lastConv.cwd || '~');
