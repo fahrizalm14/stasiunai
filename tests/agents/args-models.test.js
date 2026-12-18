@@ -38,7 +38,10 @@ test('turn network grants preserve existing sandbox and command permissions', ()
     const args = codex.buildArgs(opts);
     expect(args).toContain(sessionId ? 'sandbox_mode="workspace-write"' : 'workspace-write');
     expect(args).toContain(flag);
-    expect(codex.buildArgs({ ...opts, permission: 'read-only' })).not.toContain(flag);
+    const plan = codex.buildArgs({ ...opts, permission: 'read-only' });
+    expect(plan).toContain(sessionId ? 'sandbox_mode="read-only"' : 'read-only');
+    expect(plan).toContain('web_search="live"');
+    expect(plan).not.toContain(flag);
     expect(codex.buildArgs({ ...opts, networkAccess: false })).not.toContain(flag);
   }
   const opts = { ...base, permission: 'edit' };
@@ -49,7 +52,18 @@ test('turn network grants preserve existing sandbox and command permissions', ()
     ...settings(agy.buildArgs(opts)).permissions.allow, 'read_url(*)',
   ]);
   expect(settings(agy.buildArgs({ ...opts, networkAccess: true, remote: true })).permissions.allow).not.toContain('read_url(*)');
-  expect(claude.buildArgs({ ...opts, networkAccess: true })).toEqual(claude.buildArgs(opts));
+  const agyPlan = { ...opts, permission: 'read-only' };
+  expect(settings(agy.buildArgs({ ...agyPlan, networkAccess: true })).permissions).toEqual({
+    ...settings(agy.buildArgs(agyPlan)).permissions,
+    allow: [...settings(agy.buildArgs(agyPlan)).permissions.allow, 'read_url(*)'],
+  });
+  const claudePlan = claude.buildArgs({ ...opts, permission: 'read-only', protectWrites: true, networkAccess: true });
+  expect(claudePlan).toContain('plan');
+  expect(settings(claudePlan).permissions).toEqual({
+    blockWritesOutsideWorkingDirectories: true, allow: ['WebFetch', 'WebSearch'],
+  });
+  expect(claude.buildArgs({ ...opts, networkAccess: true, minimal: true }))
+    .toEqual(claude.buildArgs({ ...opts, minimal: true }));
 });
 
 test('every prompt is separated from flags and subcommands', () => {

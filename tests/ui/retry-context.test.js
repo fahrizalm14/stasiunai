@@ -5,6 +5,8 @@ import { createConversationService } from '../../src/core/conversations.js';
 import { createConversation, createStore } from '../../src/ui/state.js';
 import { createChatTurns } from '../../src/ui/turns.js';
 import { createTaskQueue } from '../../src/ui/task-queue.js';
+import { chatNetworkContext, hasChatNetwork, setChatNetwork } from '../../src/ui/chat-network.js';
+import { applyTurnOutcome } from '../../src/ui/turn-outcome.js';
 import { mapStoredMessage } from '../../src/ui/stored-chat.js';
 import { withStoreDir } from '../store/fixture.js';
 
@@ -144,6 +146,54 @@ test('Plan recovery retries the original request with Auto for one turn', () => 
   expect(olderQuestion.status).toBe('pending');
   expect(queue.holdReason(conv)).toBe('question');
 }));
+
+test('a chat network grant is scoped to its conversation and execution context', () => {
+  const conv = createConversation({ activeAgent: 'codex', activePermission: 'read-only', cwd: '/work/a' });
+  const other = createConversation({ activeAgent: 'codex', activePermission: 'read-only', cwd: '/work/a' });
+  const context = chatNetworkContext(conv);
+  expect(hasChatNetwork(conv)).toBe(false);
+  setChatNetwork(conv, context);
+  expect(hasChatNetwork(conv)).toBe(true);
+  expect(hasChatNetwork(other)).toBe(false);
+  expect(hasChatNetwork(conv, { ...context, permission: 'edit' })).toBe(false);
+  expect(hasChatNetwork(conv, { ...context, cwd: '/work/b' })).toBe(false);
+  expect(hasChatNetwork(conv, { ...context, agent: 'claude' })).toBe(false);
+  setChatNetwork(conv, null);
+  expect(hasChatNetwork(conv)).toBe(false);
+});
+
+test('revoking chat network access removes the grant from a queued turn', () => withStoreDir(async dir => {
+  const { queue, chat, runs } = await setup(dir);
+  const conv = chat({ activeAgent: 'codex', activeModel: 'gpt', activePermission: 'ask' });
+  setChatNetwork(conv, chatNetworkContext(conv));
+  await queue.submit(conv, { prompt: 'Periksa koneksi' });
+  await until(() => runs.length === 1, 'first run');
+  expect(runs[0].options.networkAccess).toBe(true);
+  await queue.submit(conv, { prompt: 'Periksa lagi' });
+  setChatNetwork(conv, null);
+  runs[0].release();
+  await until(() => runs.length === 2, 'queued run');
+  expect(runs[1].options.networkAccess).toBeUndefined();
+  runs[1].release();
+  await until(() => !conv.running, 'finished');
+}));
+
+test('Codex Auto in a worktree offers network recovery for npm and gh connection failures', () => {
+  const context = { agent: 'codex', permission: 'edit', prompt: 'Ambil dependensi', cwd: '/work/a' };
+  for (const detail of [
+    'npm error connect EPERM 192.0.2.1:443',
+    'npm error connect EACCES 192.0.2.1:443',
+    'error connecting to api.github.com',
+  ]) {
+    for (const networkAccess of [false, true]) {
+      const message = { status: 'error', steps: [{ kind: 'command', state: 'error', detail }] };
+      expect(applyTurnOutcome(message, context, { protectWrites: true, networkAccess }).networkIssue)
+        .toEqual({ canRetry: !networkAccess });
+    }
+  }
+  const message = { status: 'error', steps: [{ kind: 'command', state: 'error', detail: 'npm error EACCES: permission denied, mkdir /work/a/node_modules' }] };
+  expect(applyTurnOutcome(message, context, { protectWrites: true }).networkIssue).toBeUndefined();
+});
 
 test('a DNS failure keeps network recovery after reload and consumes the grant once', () => withStoreDir(async dir => {
   const { queue, chat, runs, repo } = await setup(dir);

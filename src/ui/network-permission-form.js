@@ -1,7 +1,7 @@
-// Shared confirmation for a new message or a retry with network access.
+// Network access choices for a failed turn.
 import { t } from '../core/i18n/index.js';
 
-export function createNetworkPermissionForm({ detail, confirmLabel, onConfirm, onCancel }) {
+export function createNetworkPermissionForm({ detail, onConfirm, onConfirmChat, onDeny }) {
   const form = document.createElement('form');
   form.className = 'network-permission-form';
   form.setAttribute('aria-label', t('composer.network.form_aria'));
@@ -12,36 +12,37 @@ export function createNetworkPermissionForm({ detail, confirmLabel, onConfirm, o
 
   const actions = document.createElement('div');
   actions.className = 'turn-dock-actions';
-  const cancel = document.createElement('button');
-  cancel.type = 'button';
-  cancel.className = 'turn-dock-btn-ghost network-permission-cancel';
-  cancel.textContent = t('composer.network.cancel');
+  const deny = document.createElement('button');
+  deny.type = 'button';
+  deny.className = 'turn-dock-btn-ghost';
+  deny.textContent = t('composer.network.deny');
   const confirm = document.createElement('button');
   confirm.type = 'submit';
   confirm.className = 'turn-dock-btn-primary';
-  confirm.textContent = confirmLabel;
+  confirm.textContent = t('composer.network.allow_turn');
 
-  cancel.addEventListener('click', onCancel);
-  form.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || cancel.disabled) return;
-    event.preventDefault();
-    event.stopPropagation();
-    onCancel();
-  });
+  const chat = document.createElement('button');
+  chat.type = 'submit';
+  chat.className = 'turn-dock-btn-ghost';
+  chat.textContent = t('composer.network.allow_chat');
+
+  deny.addEventListener('click', onDeny);
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (confirm.disabled) return;
     confirm.disabled = true;
-    cancel.disabled = true;
+    deny.disabled = true;
+    chat.disabled = true;
     try {
-      await onConfirm();
+      await (event.submitter === chat ? onConfirmChat() : onConfirm());
     } finally {
       confirm.disabled = false;
-      cancel.disabled = false;
+      deny.disabled = false;
+      chat.disabled = false;
     }
   });
 
-  actions.append(cancel, confirm);
+  actions.append(confirm, chat, deny);
   form.append(description, actions);
-  return { form, cancel };
+  return { form };
 }

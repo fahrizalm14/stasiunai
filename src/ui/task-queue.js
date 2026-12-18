@@ -1,3 +1,4 @@
+import { hasChatNetwork } from './chat-network.js';
 // Background task queue: FIFO per chat, one active turn per chat and per working folder,
 // persisted in SQLite so queued messages survive a reload and run exactly once.
 
@@ -221,7 +222,7 @@ export function createTaskQueue({
 
   /** @param {Conversation} conv @param {TaskItem} item */
   function addToRunningTurn(conv, item) {
-    if (item.context.networkAccess || item.files.length || !turns.input?.(conv, item.prompt, item.id, item.context.agent)) return false;
+    if (item.context.networkAccess || hasChatNetwork(conv, item.context) || item.files.length || !turns.input?.(conv, item.prompt, item.id, item.context.agent)) return false;
     item.status = 'added';
     paused.delete(conv.id);
     store.notify();
@@ -230,7 +231,7 @@ export function createTaskQueue({
 
   /** Whether a queued message of this chat can join the running turn now. @param {Conversation} conv */
   function canAdd(conv, item) {
-    return Boolean(conv.running && !item.context.networkAccess && !item.files.length && turns.canInput?.(conv, item.context.agent));
+    return Boolean(conv.running && !item.context.networkAccess && !hasChatNetwork(conv, item.context) && !item.files.length && turns.canInput?.(conv, item.context.agent));
   }
 
   /**

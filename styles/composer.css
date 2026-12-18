@@ -378,19 +378,7 @@
   }
 }
 
-.composer-context .pill-network[data-approved="true"] {
-  color: var(--accent);
-}
-
-.composer-context .pill-network[hidden] {
-  display: none;
-}
-
 .network-permission-form {
   display: grid;
   gap: 8px;
-}
-
-.popover-network-permission .network-permission-form {
-  padding: 8px;
 }
