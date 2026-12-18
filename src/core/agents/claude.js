@@ -373,7 +373,8 @@ function parseClaudeLine(line, state) {
     if (record.type !== 'user' || !record.isReplay || contentText(record.message?.content) !== state.awaitingPromptEcho) return [];
     delete state.awaitingPromptEcho;
   }
-  if (state.backgroundOnly) return [];
+  // After the reply ended, Claude may answer a finished background task; that answer still belongs to the turn.
+  if (state.backgroundOnly && !['stream_event', 'assistant', 'result'].includes(record.type)) return [];
   switch (record.type) {
     case 'system':
       if (record.subtype === 'init') return sessionEvent(state, record.session_id);
