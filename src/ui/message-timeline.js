@@ -1,3 +1,4 @@
+import { t } from '../core/i18n/index.js';
 import { createMarkdownView } from './markdown.js';
 import { displayPath, summarizeSteps, changedFiles, testResultForStep, totals } from './step-summary.js';
 import { createCommandView, createDiffView, createStats, createTodoCard, updateStats } from './step-views.js';
@@ -7,23 +8,23 @@ import { questionRanges } from '../core/questions.js';
 import { createIcon } from './icons.js';
 
 const kindLabels = {
-  tool: 'Alat',
-  command: 'Perintah',
+  get tool() { return t('chat.ui.28'); },
+  get command() { return t('chat.ui.29'); },
   file: 'File',
-  plan: 'Rencana',
-  thinking: 'Berpikir',
-  input: 'Pesan kamu',
+  get plan() { return t('chat.ui.30'); },
+  get thinking() { return t('chat.ui.31'); },
+  get input() { return t('chat.ui.32'); },
 };
 const opLabels = {
-  read: 'Baca',
-  edit: 'Edit',
-  create: 'Buat',
-  delete: 'Hapus',
-  search: 'Cari',
-  command: 'Perintah',
-  todo: 'Rencana',
+  get read() { return t('chat.ui.33'); },
+  get edit() { return t('chat.ui.34'); },
+  get create() { return t('chat.ui.35'); },
+  get delete() { return t('chat.ui.36'); },
+  get search() { return t('chat.ui.37'); },
+  get command() { return t('chat.ui.29'); },
+  get todo() { return t('chat.ui.30'); },
 };
-const stateLabels = { running: 'Berjalan', error: 'Gagal', done: 'Selesai' };
+const stateLabels = { get running() { return t('chat.ui.38'); }, get error() { return t('chat.ui.3'); }, get done() { return t('chat.ui.1'); } };
 const kindIcons = {
   tool: 'cpu', command: 'terminal', file: 'file', plan: 'list-checks', thinking: 'sparkle', input: 'message',
 };
@@ -97,12 +98,12 @@ function createStepRow(onOpen, handlers = {}) {
   status.className = 'step-status';
   const background = document.createElement('span');
   background.className = 'step-background';
-  background.textContent = 'Latar belakang';
+  background.textContent = t('chat.ui.18');
   background.hidden = true;
   const openLink = document.createElement('button');
   openLink.type = 'button';
   openLink.className = 'step-open';
-  openLink.textContent = 'Buka di panel';
+  openLink.textContent = t('chat.ui.24');
   openLink.hidden = true;
   summary.append(kind, title, stats, openLink, background, status);
   el.append(summary);
@@ -130,7 +131,7 @@ function createStepRow(onOpen, handlers = {}) {
     detail = createDetail(step, handlers);
     if (detail.className === 'step-detail') {
       detail.tabIndex = 0;
-      detail.setAttribute('aria-label', 'Keluaran langkah');
+      detail.setAttribute('aria-label', t('chat.ui.25'));
     }
     el.append(detail);
     detailStep = step;
@@ -163,7 +164,7 @@ function createStepRow(onOpen, handlers = {}) {
         kindIcon.replaceChildren(createIcon(iconName, { size: 13, strokeWidth: 1.6 }));
       }
       kindText.textContent = op && Object.hasOwn(opLabels, op) ? opLabels[op]
-        : Object.hasOwn(kindLabels, step.kind) ? kindLabels[step.kind] : 'Langkah';
+        : Object.hasOwn(kindLabels, step.kind) ? kindLabels[step.kind] : t('chat.ui.27');
       title.textContent = stepTitle(step, handlers);
       title.title = step.info?.path ?? step.info?.command ?? step.title;
       const files = changedFiles([step]);
@@ -203,7 +204,7 @@ function createStepGroup(handlers) {
   list.className = 'step-group-list';
   list.tabIndex = 0;
   list.setAttribute('role', 'group');
-  list.setAttribute('aria-label', 'Daftar langkah agen');
+  list.setAttribute('aria-label', t('chat.ui.26'));
   el.append(list);
 
   const rows = new Map();

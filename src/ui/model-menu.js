@@ -1,3 +1,4 @@
+import { t } from '../core/i18n/index.js';
 // Multi-agent model selector popover with side reasoning submenu.
 
 import { AGENTS, EFFORTS } from './agents.js';
@@ -114,7 +115,7 @@ export function openModelMenu(popover, opts) {
     const sub = document.createElement('div');
     sub.className = 'popover-menu popover-submenu';
     sub.setAttribute('role', 'menu');
-    sub.setAttribute('aria-label', `Tingkat reasoning ${model.label || model.id}`);
+    sub.setAttribute('aria-label', t('extra.dynamic.0', { model: model.label || model.id }));
 
     const title = document.createElement('div');
     title.className = 'popover-title';
@@ -138,7 +139,7 @@ export function openModelMenu(popover, opts) {
         btn.disabled = true;
         btn.setAttribute('aria-disabled', 'true');
         btn.dataset.disabled = 'true';
-        btn.title = `Tingkat ${effort.label} tidak didukung oleh model ini`;
+        btn.title = t('extra.dynamic.1', { effort: effort.label });
       }
 
       const labelEl = document.createElement('span');
@@ -242,14 +243,14 @@ export function openModelMenu(popover, opts) {
 
       const quotaMeta = document.createElement('span');
       quotaMeta.className = 'model-quota-text';
-      quotaMeta.textContent = quotaSnap ? describeModelQuota(quotaSnap, agent.id, agyModelId) : 'Kuota belum diketahui';
+      quotaMeta.textContent = quotaSnap ? describeModelQuota(quotaSnap, agent.id, agyModelId) : t('extra.localization.4');
       sectionTop.appendChild(quotaMeta);
       sectionHeader.appendChild(sectionTop);
 
       if (info?.window) {
         sectionHeader.appendChild(createQuotaBar(info.window, {
           thin: true,
-          label: `Sisa kuota ${agent.label}`,
+          label: t('extra.dynamic.2', { agent: agent.label }),
         }));
       }
       frag.appendChild(sectionHeader);
@@ -265,13 +266,13 @@ export function openModelMenu(popover, opts) {
         const status = document.createElement('div');
         status.className = 'popover-status is-loading';
         const labelSpan = document.createElement('span');
-        labelSpan.textContent = 'Memuat…';
+        labelSpan.textContent = t('extra.localization.17');
         status.append(createSpinner({ size: 13 }), labelSpan);
         frag.appendChild(status);
       } else if (hasError && !list.length) {
         const errWrap = document.createElement('div');
         errWrap.className = 'popover-status is-error';
-        errWrap.textContent = 'Daftar model gagal dimuat.';
+        errWrap.textContent = t('extra.localization.18');
         frag.appendChild(errWrap);
         if (onRequestModels) {
           const retryBtn = document.createElement('button');
@@ -288,7 +289,7 @@ export function openModelMenu(popover, opts) {
       } else if (!list.length) {
         const empty = document.createElement('div');
         empty.className = 'popover-status';
-        empty.textContent = 'Belum ada model.';
+        empty.textContent = t('extra.localization.19');
         frag.appendChild(empty);
       } else {
         for (const model of list) {
@@ -374,7 +375,7 @@ export function openModelMenu(popover, opts) {
     if (activeChosen && !activeChosen.efforts?.length) {
       const note = document.createElement('div');
       note.className = 'popover-status';
-      note.textContent = 'Model ini memakai reasoning bawaan.';
+      note.textContent = t('extra.localization.20');
       frag.appendChild(note);
     }
 
@@ -451,7 +452,7 @@ export function openModelMenu(popover, opts) {
     content: menuBody,
     className: 'popover-model-menu',
     role: 'menu',
-    label: 'Pilih model',
+    label: t('extra.localization.21'),
     align: 'right',
     preferAbove: true,
     minWidth: 290,

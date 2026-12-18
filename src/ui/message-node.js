@@ -1,3 +1,4 @@
+import { t } from '../core/i18n/index.js';
 import { createMessageTimeline } from './message-timeline.js';
 import { planPermissionRange } from '../core/permission-block.js';
 import { createTurnChanges } from './turn-changes.js';
@@ -13,18 +14,18 @@ import { renderUserText } from './user-text.js';
 import { formatDuration, formatRelativeTime } from './time.js';
 
 const statusLabels = {
-  streaming: 'Menjalankan',
-  done: 'Selesai',
-  stopped: 'Dihentikan',
-  error: 'Gagal',
-  interrupted: 'Terputus',
-  blocked: 'Terblokir oleh izin',
+  get streaming() { return t('chat.ui.0'); },
+  get done() { return t('chat.ui.1'); },
+  get stopped() { return t('chat.ui.2'); },
+  get error() { return t('chat.ui.3'); },
+  get interrupted() { return t('chat.ui.4'); },
+  get blocked() { return t('chat.ui.5'); },
 };
 
 const activityLabels = {
-  preparing: 'Menyiapkan permintaan',
-  waiting: 'Menunggu respons agen',
-  working: statusLabels.streaming,
+  get preparing() { return t('chat.ui.6'); },
+  get waiting() { return t('chat.ui.7'); },
+  get working() { return statusLabels.streaming; },
 };
 
 function createMessageCopy(getText) {
@@ -33,8 +34,8 @@ function createMessageCopy(getText) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'msg-copy';
-  button.setAttribute('aria-label', 'Salin pesan');
-  button.title = 'Salin pesan';
+  button.setAttribute('aria-label', t('chat.ui.8'));
+  button.title = t('chat.ui.8');
   button.append(
     createIcon('copy', { size: 16, className: 'msg-copy-idle' }),
     createIcon('check', { size: 16, className: 'msg-copy-success' }),
@@ -47,8 +48,8 @@ function createMessageCopy(getText) {
   control.append(button, status);
 
   enableCopy(button, getText, result => {
-    status.textContent = result === null ? '' : result === 'success' ? 'Pesan tersalin' : 'Gagal menyalin pesan';
-    button.title = status.textContent || 'Salin pesan';
+    status.textContent = result === null ? '' : result === 'success' ? t('chat.ui.9') : t('chat.ui.10');
+    button.title = status.textContent || t('chat.ui.8');
     button.dataset.result = result ?? '';
   });
   return control;
@@ -129,8 +130,8 @@ export function createMessageNode(msg, handlers) {
       edit = document.createElement('button');
       edit.type = 'button';
       edit.className = 'msg-copy msg-edit';
-      edit.setAttribute('aria-label', 'Edit pesan');
-      edit.title = 'Edit pesan di kolom kirim';
+      edit.setAttribute('aria-label', t('chat.ui.11'));
+      edit.title = t('chat.ui.12');
       edit.append(createIcon('pencil', { size: 15 }));
       edit.addEventListener('click', () => handlers.onEditMessage(plainText, msg.id));
     }
@@ -153,11 +154,11 @@ export function createMessageNode(msg, handlers) {
     const pill = document.createElement('summary');
     pill.className = 'msg-divider-pill';
     if (msg.kind === 'compact') {
-      pill.textContent = 'Konteks dipadatkan';
+      pill.textContent = t('chat.ui.13');
     } else {
       const targetName = getAgentLabel(msg.toAgent || '');
       const modelPart = msg.toModel ? ` · ${msg.toModel}` : '';
-      pill.textContent = `Pindah ke ${targetName}${modelPart}`;
+      pill.textContent = t('extra.dynamic.5', { target: targetName, model: modelPart });
     }
     const body = document.createElement('pre');
     body.className = 'msg-divider-summary';
@@ -256,7 +257,7 @@ export function createMessageNode(msg, handlers) {
   const retryBtn = document.createElement('button');
   retryBtn.type = 'button';
   retryBtn.className = 'btn-retry msg-action-primary';
-  retryBtn.textContent = 'Coba lagi';
+  retryBtn.textContent = t('chat.ui.14');
   retryBtn.addEventListener('click', () => handlers.onRetry(msg.id));
 
   // The CLI no longer has the session: retrying would resume the same stale id, so offer a new one.
@@ -264,7 +265,7 @@ export function createMessageNode(msg, handlers) {
   recoverBtn.type = 'button';
   recoverBtn.className = 'btn-retry msg-action-ghost';
   recoverBtn.hidden = true;
-  recoverBtn.textContent = 'Mulai sesi baru dari ringkasan';
+  recoverBtn.textContent = t('chat.ui.15');
   recoverBtn.addEventListener('click', () => handlers.onRecoverSession?.(msg.id));
 
   // Run in background: retry as a background subtask (non-blocking)
@@ -272,10 +273,10 @@ export function createMessageNode(msg, handlers) {
   backgroundBtn.type = 'button';
   backgroundBtn.className = 'btn-retry btn-background msg-action-ghost';
   backgroundBtn.hidden = true;
-  backgroundBtn.setAttribute('aria-label', 'Jalankan ulang di latar belakang');
-  backgroundBtn.title = 'Jalankan ulang di latar belakang tanpa menunggu di chat';
+  backgroundBtn.setAttribute('aria-label', t('chat.ui.16'));
+  backgroundBtn.title = t('chat.ui.17');
   const backgroundLabel = document.createElement('span');
-  backgroundLabel.textContent = 'Latar belakang';
+  backgroundLabel.textContent = t('chat.ui.18');
   backgroundBtn.append(createIcon('cpu', { size: 14 }), backgroundLabel);
   backgroundBtn.addEventListener('click', () => handlers.onRunInBackground?.(msg.id));
 
@@ -304,7 +305,7 @@ export function createMessageNode(msg, handlers) {
   questionNote.hidden = true;
   const questionNoteLabel = document.createElement('span');
   questionNoteLabel.className = 'msg-question-note-label';
-  questionNoteLabel.textContent = 'Butuh jawaban';
+  questionNoteLabel.textContent = t('chat.ui.19');
   const questionNoteText = document.createElement('span');
   questionNoteText.className = 'msg-question-note-text';
   questionNote.append(questionNoteLabel, questionNoteText);
@@ -443,7 +444,7 @@ export function createMessageNode(msg, handlers) {
     const sessionGone = nextMsg.error?.code === MISSING_SESSION_CODE;
     const superseded = nextMsg.status === 'superseded';
     retryBtn.hidden = !nextMsg.retryContext || sessionGone || superseded;
-    retryBtn.textContent = nextMsg.status === 'interrupted' ? 'Jalankan ulang' : 'Coba lagi';
+    retryBtn.textContent = nextMsg.status === 'interrupted' ? t('chat.ui.20') : t('chat.ui.14');
     recoverBtn.hidden = !sessionGone || !nextMsg.retryContext;
     // Show background button for failed/interrupted messages that can be retried (not session gone)
     backgroundBtn.hidden = !nextMsg.retryContext || sessionGone || superseded;

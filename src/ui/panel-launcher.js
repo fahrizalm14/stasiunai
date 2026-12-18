@@ -1,3 +1,4 @@
+import { t } from '../core/i18n/index.js';
 import { createIcon } from './icons.js';
 
 // Each launcher row names its own count; an unknown tool keeps its static detail.
@@ -32,7 +33,7 @@ export function createPanelLauncher({ tools, openTool, openWeb, openFile, openAr
   const heading = document.createElement('h2');
   heading.id = 'workspace-launcher-title';
   heading.className = 'panel-launch-heading';
-  heading.textContent = 'Ruang kerja';
+  heading.textContent = t('ui.extra.38');
   heading.tabIndex = -1;
 
   const list = document.createElement('div');
@@ -44,8 +45,8 @@ export function createPanelLauncher({ tools, openTool, openWeb, openFile, openAr
     rows.set(tool.id, row.status);
     list.appendChild(row.button);
   }
-  const web = makeRow({ label: 'Pratinjau web', icon: 'globe', detail: 'Localhost', action: openWeb });
-  const file = makeRow({ label: 'File proyek', icon: 'folder', detail: 'Buka folder lokal', action: openFile });
+  const web = makeRow({ label: t('ui.extra.39'), icon: 'globe', detail: 'Localhost', action: openWeb });
+  const file = makeRow({ label: t('ui.extra.40'), icon: 'folder', detail: t('ui.extra.41'), action: openFile });
   file.button.dataset.tool = 'files';
   list.append(web.button, file.button);
 
@@ -58,7 +59,7 @@ export function createPanelLauncher({ tools, openTool, openWeb, openFile, openAr
   artifacts.className = 'panel-launch-artifacts';
   artifacts.hidden = true;
   const artifactHeading = document.createElement('h3');
-  artifactHeading.textContent = 'Artefak percakapan';
+  artifactHeading.textContent = t('ui.extra.42');
   const artifactList = document.createElement('div');
   artifactList.className = 'panel-launch-tools';
   let listedArtifacts = [];
@@ -75,7 +76,7 @@ export function createPanelLauncher({ tools, openTool, openWeb, openFile, openAr
       status.textContent = format(count);
     },
     setFolder(cwd) {
-      file.status.textContent = cwd === '~' ? 'Folder utama' : cwd.replace(/\/+$/, '').split('/').pop() || cwd;
+      file.status.textContent = cwd === '~' ? t('ui.extra.43') : cwd.replace(/\/+$/, '').split('/').pop() || cwd;
       file.button.title = cwd;
       error.hidden = true;
     },

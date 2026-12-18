@@ -1,3 +1,4 @@
+import { t } from '../core/i18n/index.js';
 // Shared quota meter UI helpers and sidebar quota details popover for all three agents.
 
 import { isExhaustedStatus, modelQuota, windowLabel } from '../core/quota.js';
@@ -41,9 +42,9 @@ export function formatUpdatedAgo(updatedAt, now = Date.now()) {
   if (!Number.isFinite(ts)) return '';
   const diff = Math.max(0, now - ts);
   if (diff < MINUTE_MS) return 'diperbarui baru saja';
-  if (diff < HOUR_MS) return `diperbarui ${Math.floor(diff / MINUTE_MS)} mnt lalu`;
-  if (diff < DAY_MS) return `diperbarui ${Math.floor(diff / HOUR_MS)} jam lalu`;
-  return `diperbarui ${Math.floor(diff / DAY_MS)} hari lalu`;
+  if (diff < HOUR_MS) return t('extra.dynamic.8', { count: Math.floor(diff / MINUTE_MS) });
+  if (diff < DAY_MS) return t('extra.dynamic.9', { count: Math.floor(diff / HOUR_MS) });
+  return t('extra.dynamic.10', { count: Math.floor(diff / DAY_MS) });
 }
 
 /**
@@ -109,10 +110,10 @@ export function formatCountdown(resetsAt, now = Date.now()) {
   const ms = resetsAt ? Date.parse(resetsAt) - now : NaN;
   if (!Number.isFinite(ms) || ms <= 0) return '';
   const minutes = Math.ceil(ms / MINUTE_MS);
-  if (minutes < 60) return `${minutes} mnt lagi`;
+  if (minutes < 60) return t('extra.dynamic.11', { count: minutes });
   const hours = Math.floor(minutes / 60);
   if (hours < 48) return `${hours} j ${minutes % 60} mnt lagi`;
-  return `${Math.floor(hours / 24)} hari lagi`;
+  return t('extra.dynamic.12', { count: Math.floor(hours / 24) });
 }
 
 /**
@@ -125,10 +126,10 @@ export function describeModelQuota(snap, agentId, modelId = '', now = Date.now()
   if (status.state === 'blocked') {
     const reset = formatResetTime(status.resetsAt, now);
     return reset ? `Kuota habis · reset ${reset} (${formatCountdown(status.resetsAt, now)})`
-      : 'Kuota habis · Waktu reset belum diketahui';
+      : t('extra.localization.6');
   }
-  if (status.state === 'awaiting') return 'Menunggu pembaruan kuota';
-  if (status.state === 'unknown') return 'Kuota belum diketahui';
+  if (status.state === 'awaiting') return t('extra.localization.7');
+  if (status.state === 'unknown') return t('extra.localization.4');
   return formatQuotaSummary(status.window, now);
 }
 
@@ -139,13 +140,13 @@ export function describeModelQuota(snap, agentId, modelId = '', now = Date.now()
  * @returns {string}
  */
 export function formatQuotaSummary(win, now = Date.now()) {
-  if (!win) return 'Kuota belum diketahui';
+  if (!win) return t('extra.localization.4');
   const reset = formatResetTime(win.resetsAt, now);
   if (win.remaining === null) {
     if (isExhaustedStatus(win.status)) {
-      return reset ? `Kuota habis · reset ${reset}` : 'Kuota habis';
+      return reset ? `Kuota habis · reset ${reset}` : t('extra.localization.5');
     }
-    return reset ? `reset ${reset}` : 'Kuota belum diketahui';
+    return reset ? `reset ${reset}` : t('extra.localization.4');
   }
   const pct = Math.max(0, Math.min(100, Math.round(win.remaining * 100)));
   return reset ? `sisa ${pct}% · reset ${reset}` : `sisa ${pct}%`;
@@ -177,13 +178,13 @@ export function openQuotaPopover(popover, opts) {
     header.className = 'quota-popover-header';
     const title = document.createElement('div');
     title.className = 'quota-popover-title';
-    title.textContent = 'Sisa kuota';
+    title.textContent = t('extra.localization.8');
 
     const refreshBtn = document.createElement('button');
     refreshBtn.type = 'button';
     refreshBtn.className = 'quota-refresh-btn';
-    refreshBtn.setAttribute('aria-label', 'Segarkan kuota');
-    refreshBtn.title = 'Segarkan kuota';
+    refreshBtn.setAttribute('aria-label', t('extra.localization.9'));
+    refreshBtn.title = t('extra.localization.9');
     refreshBtn.disabled = isAnyLoading;
     if (isAnyLoading) {
       refreshBtn.appendChild(createSpinner({ size: 13 }));
@@ -229,14 +230,14 @@ export function openQuotaPopover(popover, opts) {
       } else if (quota?.updatedAt) {
         const updatedEl = document.createElement('span');
         updatedEl.className = 'quota-updated';
-        const prefix = snap.stale?.[agent.id] ? 'Data terakhir · ' : '';
+        const prefix = snap.stale?.[agent.id] ? t('extra.localization.10') : '';
         updatedEl.textContent = `${prefix}${formatUpdatedAgo(quota.updatedAt, currentNow)}`;
         agentHead.appendChild(updatedEl);
       }
       section.appendChild(agentHead);
-      const errorText = { auth: 'Gagal sinkron: perlu masuk ulang di CLI.', network: 'Gagal sinkron: koneksi terputus.',
-        error: 'Gagal sinkron kuota.' }[snap.errors?.[agent.id] || ''];
-      const note = errorText || (agent.id === 'claude' ? 'Data Claude diperbarui saat digunakan.' : '');
+      const errorText = { auth: t('extra.localization.11'), network: t('extra.localization.12'),
+        error: t('extra.localization.13') }[snap.errors?.[agent.id] || ''];
+      const note = errorText || (agent.id === 'claude' ? t('extra.localization.14') : '');
       if (note) {
         const noteEl = document.createElement('div');
         noteEl.className = 'quota-note';
@@ -247,7 +248,7 @@ export function openQuotaPopover(popover, opts) {
       if (!quota?.groups?.length) {
         const empty = document.createElement('div');
         empty.className = 'quota-empty';
-        empty.textContent = snap.errors?.[agent.id] ? 'Data kuota belum tersedia' : 'Kuota belum diketahui';
+        empty.textContent = snap.errors?.[agent.id] ? t('extra.localization.15') : t('extra.localization.4');
         section.appendChild(empty);
       } else {
         for (const group of quota.groups) {
@@ -281,7 +282,7 @@ export function openQuotaPopover(popover, opts) {
             const resetText = formatResetTime(win.resetsAt, currentNow);
             const exhaustedWin = isExhaustedStatus(win.status) || (win.remaining !== null && win.remaining <= 0);
             const passed = win.resetsAt && Date.parse(win.resetsAt) <= currentNow;
-            valueEl.textContent = exhaustedWin && passed ? 'Menunggu pembaruan kuota'
+            valueEl.textContent = exhaustedWin && passed ? t('extra.localization.7')
               : resetText ? `${pctText} · reset ${resetText}`
                 : exhaustedWin ? `${pctText} · Waktu reset belum diketahui` : pctText;
             if (exhaustedWin && !passed && win.resetsAt) valueEl.title = formatCountdown(win.resetsAt, currentNow);
@@ -310,7 +311,7 @@ export function openQuotaPopover(popover, opts) {
     content: body,
     className: 'popover-quota',
     role: 'dialog',
-    label: 'Rincian sisa kuota',
+    label: t('extra.localization.16'),
     align: 'left',
     preferAbove: true,
     minWidth: 300,

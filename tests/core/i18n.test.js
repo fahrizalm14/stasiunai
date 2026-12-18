@@ -79,3 +79,11 @@ test('every translated value is a non-empty string', () => {
     }
   }
 });
+
+test('chat step summaries use the active language', async () => {
+  const { summarizeSteps } = await import('../../src/ui/step-summary.js');
+  const steps = [{ id: '1', kind: 'command', state: 'done' }];
+  expect(summarizeSteps(steps)).toBe('Menjalankan 1 perintah');
+  setLocale('en');
+  expect(summarizeSteps(steps)).toBe('Commands run: 1');
+});

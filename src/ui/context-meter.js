@@ -1,3 +1,4 @@
+import { t } from '../core/i18n/index.js';
 // Topbar context usage progress bar and compact popover for the active agent session.
 
 export const CONTEXT_WARN_TOKENS = 60_000;
@@ -142,7 +143,7 @@ export function createContextMeter(container, { popover, onCompact }) {
     header.className = 'context-popover-header';
     const title = document.createElement('div');
     title.className = 'context-popover-title';
-    title.textContent = 'Konteks sesi aktif';
+    title.textContent = t('extra.localization.22');
     const pct = document.createElement('span');
     pct.className = 'context-popover-pct';
     pct.dataset.level = stats.known ? stats.level : 'unknown';
@@ -154,7 +155,7 @@ export function createContextMeter(container, { popover, onCompact }) {
     bar.setAttribute('role', 'progressbar');
     bar.setAttribute('aria-valuemin', '0');
     bar.setAttribute('aria-valuemax', '100');
-    bar.setAttribute('aria-label', 'Pemakaian konteks sesi');
+    bar.setAttribute('aria-label', t('extra.localization.23'));
     if (stats.known) bar.setAttribute('aria-valuenow', String(stats.percent));
     const fill = document.createElement('div');
     fill.className = 'context-progress-fill';
@@ -166,17 +167,17 @@ export function createContextMeter(container, { popover, onCompact }) {
     const summary = document.createElement('div');
     summary.className = 'context-popover-stat';
     summary.textContent = stats.known
-      ? `Konteks aktif: ${fmt(stats.tokens)} / ${fmt(stats.window)} token`
+      ? t('extra.dynamic.7', { tokens: fmt(stats.tokens), window: fmt(stats.window) })
       : stats.previousTokens
         ? `Konteks aktif belum diketahui. Pengukuran giliran sebelumnya: ${fmt(stats.previousTokens)} token; ukuran saat ini dapat berbeda.`
-        : 'Konteks belum diketahui: CLI ini tidak melaporkan ukuran konteks aktif.';
+        : t('extra.localization.24');
 
     const details = document.createElement('div');
     details.className = 'context-popover-details';
     const b = turnBreakdown(stats.usage);
     const lines = [];
     if (b.totalIn > 0) {
-      const display = count => count === null ? 'tidak diketahui' : fmt(count);
+      const display = count => count === null ? t('extra.localization.25') : fmt(count);
       const hitRate = b.cacheRead === null ? '' : ` (${Math.round((b.cacheRead / b.totalIn) * 100)}%)`;
       lines.push(`Total giliran terakhir (semua permintaan): ${fmt(b.totalIn)} masuk`);
       lines.push(`Baru: ${display(b.fresh)} · Baca cache: ${display(b.cacheRead)}${hitRate} · Tulis cache: ${display(b.cacheWrite)}`);
@@ -189,15 +190,15 @@ export function createContextMeter(container, { popover, onCompact }) {
     const hint = document.createElement('p');
     hint.className = 'context-popover-hint';
     hint.textContent = !stats.known
-      ? 'Padatkan manual jika percakapan terasa panjang. Sesi baru menerima ringkasan, status kerja, dan konteks pesan terbaru.'
+      ? t('extra.localization.26')
       : stats.level !== 'normal'
-        ? 'Konteks mulai besar. Pemadatan memakai ringkasan untuk memulai sesi baru.'
-        : 'Padatkan untuk memulai sesi baru dengan ringkasan, status kerja, dan konteks pesan terbaru.';
+        ? t('extra.localization.27')
+        : t('extra.localization.28');
 
     const action = document.createElement('button');
     action.type = 'button';
     action.className = 'context-compact-btn';
-    action.textContent = compacting ? 'Memadatkan…' : 'Padatkan konteks';
+    action.textContent = compacting ? t('extra.localization.29') : t('extra.localization.30');
     action.disabled = compacting || conv.running || !conv.persisted;
     const progress = document.createElement('p');
     progress.className = 'context-compact-progress context-popover-hint';
@@ -205,28 +206,28 @@ export function createContextMeter(container, { popover, onCompact }) {
     progress.hidden = true;
     const compactBar = document.createElement('progress');
     compactBar.className = 'context-compact-bar';
-    compactBar.setAttribute('aria-label', 'Progress pemadatan konteks');
+    compactBar.setAttribute('aria-label', t('extra.localization.31'));
     compactBar.hidden = true;
     const cancel = document.createElement('button');
     cancel.type = 'button';
-    cancel.textContent = 'Batalkan pemadatan';
+    cancel.textContent = t('extra.localization.32');
     cancel.hidden = true;
     let controller;
     cancel.addEventListener('click', () => {
       controller?.abort();
       cancel.disabled = true;
-      progress.textContent = 'Menghentikan pemadatan…';
+      progress.textContent = t('extra.localization.33');
     });
     action.addEventListener('click', async () => {
       if (compacting || conv.running || !conv.persisted) return;
       compacting = true;
       action.disabled = true;
-      action.textContent = 'Memadatkan…';
+      action.textContent = t('extra.localization.29');
       controller = new AbortController();
       progress.hidden = false;
       compactBar.removeAttribute('value');
       compactBar.hidden = false;
-      progress.textContent = 'Menyiapkan riwayat… Tiap bagian dapat memerlukan hingga 90 detik.';
+      progress.textContent = t('extra.localization.34');
       cancel.hidden = false;
       cancel.disabled = false;
       try {
@@ -243,7 +244,7 @@ export function createContextMeter(container, { popover, onCompact }) {
       } finally {
         compacting = false;
         action.disabled = conv.running || !conv.persisted;
-        action.textContent = 'Padatkan konteks';
+        action.textContent = t('extra.localization.30');
         cancel.hidden = true;
         progress.hidden = true;
         compactBar.hidden = true;
@@ -263,7 +264,7 @@ export function createContextMeter(container, { popover, onCompact }) {
       content: buildPopover(currentConv, stats),
       className: 'popover-context',
       role: 'dialog',
-      label: 'Konteks sesi aktif',
+      label: t('extra.localization.22'),
       align: 'right',
       preferAbove: false,
       minWidth: 270,
@@ -287,8 +288,8 @@ export function createContextMeter(container, { popover, onCompact }) {
     if (!stats.known) {
       button.dataset.level = 'unknown';
       if (labelEl.textContent !== '—') labelEl.textContent = '—';
-      button.title = 'Ukuran konteks aktif belum diketahui dari CLI ini — klik untuk rincian atau padatkan';
-      button.setAttribute('aria-label', 'Konteks sesi belum diketahui');
+      button.title = t('extra.localization.35');
+      button.setAttribute('aria-label', t('extra.localization.36'));
       return;
     }
     const label = `${formatCompactTokens(stats.tokens)} · ${stats.percent}%`;

@@ -1,3 +1,4 @@
+import { t } from '../core/i18n/index.js';
 // Agent metadata and access to real or explicitly selected demo streams.
 
 import { listDemoModels, runDemoAgent } from './demo.js';
@@ -21,10 +22,10 @@ export const AGENTS = [
 ];
 
 export const EFFORTS = [
-  { id: /** @type {EffortLevel} */ ('low'), label: 'Rendah', shortLabel: 'Low' },
-  { id: /** @type {EffortLevel} */ ('medium'), label: 'Sedang', shortLabel: 'Med' },
-  { id: /** @type {EffortLevel} */ ('high'), label: 'Tinggi', shortLabel: 'High' },
-  { id: /** @type {EffortLevel} */ ('max'), label: 'Maks', shortLabel: 'Max' },
+  { id: /** @type {EffortLevel} */ ('low'), get label() { return t('extra.localization.0'); }, shortLabel: 'Low' },
+  { id: /** @type {EffortLevel} */ ('medium'), get label() { return t('extra.localization.1'); }, shortLabel: 'Med' },
+  { id: /** @type {EffortLevel} */ ('high'), get label() { return t('extra.localization.2'); }, shortLabel: 'High' },
+  { id: /** @type {EffortLevel} */ ('max'), get label() { return t('extra.localization.3'); }, shortLabel: 'Max' },
 ];
 
 /** Plan only reads; Tanya asks before each action outside the auto-allowed set; Auto has full access.

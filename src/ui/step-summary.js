@@ -1,3 +1,4 @@
+import { t } from '../core/i18n/index.js';
 // Pure helpers that turn recorded agent steps into chat summaries:
 // "Mengedit 3 file, menjalankan 2 perintah, 197 pengujian lulus", +/− totals and changed-file lists.
 
@@ -106,22 +107,22 @@ export function summarizeSteps(steps, files = changedFiles(steps)) {
   }
 
   const parts = [];
-  if (edited) parts.push(`mengedit ${edited} file`);
-  if (created) parts.push(`membuat ${created} file`);
-  if (deleted) parts.push(`menghapus ${deleted} file`);
-  if (read.size) parts.push(`membaca ${read.size} file`);
-  if (searches) parts.push(`mencari ${searches} kali`);
-  if (commands) parts.push(`menjalankan ${commands} perintah`);
+  if (edited) parts.push(t('chat.summary.0', { count: edited }));
+  if (created) parts.push(t('chat.summary.1', { count: created }));
+  if (deleted) parts.push(t('chat.summary.2', { count: deleted }));
+  if (read.size) parts.push(t('chat.summary.3', { count: read.size }));
+  if (searches) parts.push(t('chat.summary.4', { count: searches }));
+  if (commands) parts.push(t('chat.summary.5', { count: commands }));
   if (tests.runs) {
-    parts.push(tests.failed ? `${tests.failed} pengujian gagal` : `${tests.passed} pengujian lulus`);
+    parts.push(tests.failed ? t('chat.summary.6', { count: tests.failed }) : t('chat.summary.7', { count: tests.passed }));
   }
   if (!parts.length) {
-    if (thinking && !other) parts.push('berpikir');
-    else parts.push(`${steps.length} langkah`);
+    if (thinking && !other) parts.push(t('chat.summary.8'));
+    else parts.push(t('chat.summary.9', { count: steps.length }));
   } else if (other) {
-    parts.push(`${other} langkah lain`);
+    parts.push(t('chat.summary.10', { count: other }));
   }
-  if (failedSteps && !tests.failed) parts.push(`${failedSteps} gagal`);
+  if (failedSteps && !tests.failed) parts.push(t('chat.summary.11', { count: failedSteps }));
   const text = parts.join(', ');
   return text[0].toUpperCase() + text.slice(1);
 }

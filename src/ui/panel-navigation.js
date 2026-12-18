@@ -1,15 +1,16 @@
+import { t } from '../core/i18n/index.js';
 import { createIcon } from './icons.js';
 import { createPanelLauncher } from './panel-launcher.js';
 
-const TOOLS = [
-  { id: 'changes', label: 'Perubahan', icon: 'git-diff', detail: 'Status Git' },
-  { id: 'graph', label: 'Git Graph', icon: 'git-branch', detail: 'Riwayat commit Git' },
-  { id: 'plan', label: 'Rencana', icon: 'list-checks', detail: 'Langkah agen' },
-  { id: 'tasks', label: 'Background Task', icon: 'cpu', detail: 'Pekerjaan latar belakang chat ini' },
-  { id: 'terminal', label: 'Terminal', icon: 'terminal', detail: 'Shell proyek' },
-  { id: 'artifacts', label: 'Artefak', icon: 'layers', detail: 'Hasil percakapan' },
-  { id: 'memory', label: 'Memori', icon: 'sparkle', detail: 'Sesi, proyek, global' },
-  { id: 'side', label: 'Side chat', icon: 'message', detail: 'Tanya tanpa masuk riwayat chat' },
+const toolsForLocale = () => [
+  { id: 'changes', label: t('ui.extra.24'), icon: 'git-diff', detail: 'Status Git' },
+  { id: 'graph', label: 'Git Graph', icon: 'git-branch', detail: t('ui.extra.25') },
+  { id: 'plan', label: t('ui.extra.26'), icon: 'list-checks', detail: t('ui.extra.27') },
+  { id: 'tasks', label: 'Background Task', icon: 'cpu', detail: t('ui.extra.28') },
+  { id: 'terminal', label: 'Terminal', icon: 'terminal', detail: t('ui.extra.29') },
+  { id: 'artifacts', label: t('ui.extra.30'), icon: 'layers', detail: t('ui.extra.31') },
+  { id: 'memory', label: t('ui.extra.32'), icon: 'sparkle', detail: t('ui.extra.33') },
+  { id: 'side', label: 'Side chat', icon: 'message', detail: t('ui.extra.34') },
 ];
 
 function iconButton(label, icon, className) {
@@ -23,20 +24,21 @@ function iconButton(label, icon, className) {
 }
 
 export function createPanelNavigation({ active, opened, onSelect, onClosePanel, openFile, openWeb, openArtifact }) {
+  const TOOLS = toolsForLocale();
   const head = document.createElement('div');
   head.className = 'right-panel-head';
   const tabBar = document.createElement('div');
   tabBar.className = 'right-panel-tabs';
   tabBar.setAttribute('role', 'tablist');
-  tabBar.setAttribute('aria-label', 'Tab ruang kerja');
+  tabBar.setAttribute('aria-label', t('ui.extra.35'));
 
-  const add = iconButton('Buka peluncur ruang kerja', 'plus', 'panel-nav-btn panel-launch-btn');
+  const add = iconButton(t('ui.extra.36'), 'plus', 'panel-nav-btn panel-launch-btn');
   add.setAttribute('aria-controls', 'workspace-launcher');
   add.addEventListener('click', () => {
     if (!active && opened.length) select(lastActive);
     else select('', { focus: true });
   });
-  const close = iconButton('Tutup panel', 'x', 'right-panel-close');
+  const close = iconButton(t('ui.extra.37'), 'x', 'right-panel-close');
   close.addEventListener('click', onClosePanel);
   head.append(tabBar, add, close);
 
