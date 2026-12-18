@@ -55,16 +55,35 @@
 .step-item[data-state="running"] .step-title { color: var(--text-secondary); }
 .step-status { flex: none; }
 .step-background {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   flex: none;
   max-width: 35%;
-  padding: 2px 6px;
+  padding: 2px 7px;
   border-radius: var(--radius-pill);
-  background: var(--accent-soft);
-  color: var(--text-secondary);
+  background: var(--surface-pill);
+  color: var(--text-muted);
   font-size: var(--text-2xs);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.step-background::before {
+  content: '';
+  flex-shrink: 0;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.step-background[data-state='running'] { background: var(--accent-soft); color: var(--accent); }
+.step-background[data-state='error'] { background: var(--danger-soft); color: var(--danger); }
+@media (prefers-reduced-motion: no-preference) {
+  .step-background[data-state='running']::before { animation: step-background-pulse 1.2s ease-in-out infinite; }
+}
+@keyframes step-background-pulse {
+  50% { opacity: 0.3; }
 }
 .step-open { margin: 0; }
 

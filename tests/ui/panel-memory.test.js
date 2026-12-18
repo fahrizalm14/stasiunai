@@ -144,6 +144,22 @@ test('memory tool is registered in the right panel launcher with a count', () =>
   expect(nav.getView('memory')).toBeTruthy();
 }));
 
+test('each launcher row names its own count', () => withDOM(() => {
+  const nav = createPanelNavigation({
+    active: '', opened: [], onSelect() {}, onClosePanel() {}, openFile() {}, openWeb() {}, openArtifact() {},
+  });
+  const row = id => nav.body.querySelectorAll('.panel-launch-row').find(b => b.dataset.tool === id);
+  nav.setCount('tasks', 0);
+  expect(row('tasks').textContent).toContain('Tidak ada pekerjaan');
+  nav.setCount('tasks', 2);
+  expect(row('tasks').textContent).toContain('2 berjalan');
+  expect(row('tasks').textContent).not.toContain('artefak');
+  nav.setCount('artifacts', 0);
+  expect(row('artifacts').textContent).toContain('Belum ada artefak');
+  nav.setCount('changes', 1);
+  expect(row('changes').textContent).toContain('1 file berubah');
+}));
+
 test('Terapkan sekarang sends each resumed CLI the memory missing from its own snapshot', () => withDOM(() => withStoreDir(async dir => {
   const nodePlatform = createNodePlatform();
   const repo = await openStore(nodePlatform, { dir });

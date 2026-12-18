@@ -3,12 +3,14 @@
 import { canGrantTurnNetwork } from '../core/turn-network.js';
 import { isAgentQuotaExhausted } from '../core/quota.js';
 import { PERMISSIONS } from './agents.js';
+import { readAttachment } from './attachments.js';
 import { openComposerAddMenu } from './composer-add-menu.js';
 import { createComposerAttachments } from './composer-attachments.js';
 import { createInputHistory } from './composer-history.js';
 import { handleComposerShortcut } from './composer-shortcuts.js';
 import { createAgentIcon, createIcon } from './icons.js';
 import { getEffortLabel, openModelMenu } from './model-menu.js';
+import { createNetworkPermissionForm } from './network-permission-form.js';
 import { createPopover } from './popover.js';
 import { createSpinner } from './spinner.js';
 import { canSendTurn, normalizePermission, selectedModel } from './state.js';
@@ -21,13 +23,19 @@ const PERMISSION_META = {
   },
   ask: {
     icon: /** @type {const} */ ('shield'),
-    description: 'Tanya: Claude meminta izin untuk setiap aksi di luar yang diizinkan otomatis. Codex dan Antigravity hanya bekerja di dalam folder',
+    description: 'Claude meminta izin untuk tindakan yang memerlukan persetujuan',
   },
   edit: {
     icon: /** @type {const} */ ('lock-open'),
     description: 'Auto: agen bebas membaca, mengedit, dan menjalankan perintah, termasuk di luar folder kerja',
   },
 };
+
+function askDescription(agent) {
+  if (agent === 'codex') return 'Codex memakai sandbox folder kerja tanpa meminta persetujuan per tindakan';
+  if (agent === 'agy') return 'Antigravity mengizinkan edit dan perintah yang terdaftar tanpa meminta persetujuan per tindakan';
+  return PERMISSION_META.ask.description;
+}
 
 /**
  * Create the composer control center component.
@@ -100,12 +108,8 @@ export function createComposer(container, handlers) {
   const draftAttachments = new WeakMap();
   const draftErrors = new WeakMap();
 
-  const { attachBar, attachError, fileInput, handleFiles, getAttachments, setAttachments, showAttachError } =
-    createComposerAttachments(card, frame, () => isReady, (message) => {
-      if (!lastConv) return;
-      if (message) draftErrors.set(lastConv, message);
-      else draftErrors.delete(lastConv);
-    });
+  const { attachBar, attachError, fileInput, getAttachments, setAttachments, showAttachError } =
+    createComposerAttachments(card, frame, () => isReady, handleFiles);
 
   /** @param {any} value */
   function isAsync(value) {
@@ -150,6 +154,22 @@ export function createComposer(container, handlers) {
     if (message) draftErrors.set(conv, message);
     else draftErrors.delete(conv);
     if (conv === lastConv) showAttachError(message);
+  }
+
+  /** @param {FileList | Parameters<typeof readAttachment>[0][] | null | undefined} files */
+  async function handleFiles(files, origin = lastConv) {
+    if (!origin || !files?.length) return;
+    setDraftError(origin, '');
+    const attachments = [];
+    let error = '';
+    for (const file of Array.from(files)) {
+      const result = await readAttachment(file);
+      if (result.ok) attachments.push(result.attachment);
+      else error ||= result.error;
+    }
+    const draft = readDraftFor(origin);
+    writeDraftFor(origin, draft.text, [...draft.attachments, ...attachments]);
+    if (error) setDraftError(origin, error);
   }
 
   /**
@@ -197,8 +217,9 @@ export function createComposer(container, handlers) {
     inputHistory.record(text);
 
     const attachments = [...getAttachments()];
-    const grantNetwork = networkInput.checked && !networkInput.disabled;
-    networkInput.checked = false;
+    const grantNetwork = networkApproved && !networkPill.hidden;
+    setNetworkApproval(false);
+    if (popover.isOpen(networkPill)) popover.close();
     const send = () => grantNetwork
       ? handlers.onSend(text, attachments, { networkAccess: true })
       : attachments.length ? handlers.onSend(text, attachments) : handlers.onSend(text);
@@ -396,18 +417,7 @@ export function createComposer(container, handlers) {
   dockSlot.className = 'composer-dock-slot';
   const draftControls = document.createElement('div');
   draftControls.className = 'composer-draft-controls';
-  const networkControl = document.createElement('label');
-  networkControl.className = 'composer-network';
-  const networkInput = document.createElement('input');
-  networkInput.type = 'checkbox';
-  networkInput.className = 'composer-network-input';
-  networkInput.disabled = true;
-  const networkLabel = document.createElement('span');
-  networkLabel.textContent = 'Izinkan jaringan untuk giliran ini';
-  networkControl.append(networkInput, networkLabel);
-  let lastNetworkScope = '';
-
-  draftControls.append(attachBar, attachError, textarea, networkControl, cardBar, fileInput);
+  draftControls.append(attachBar, attachError, textarea, cardBar, fileInput);
   frame.appendChild(card);
 
   const contextBar = document.createElement('div');
@@ -427,7 +437,25 @@ export function createComposer(container, handlers) {
     createIcon('chevron-down', { size: 13, className: 'pill-chevron' }),
   );
 
-  contextBar.append(folderPill);
+  const networkPill = document.createElement('button');
+  networkPill.type = 'button';
+  networkPill.className = 'composer-pill pill-network';
+  networkPill.hidden = true;
+  networkPill.setAttribute('aria-haspopup', 'dialog');
+  const networkLabel = document.createElement('span');
+  networkLabel.className = 'pill-label';
+  networkPill.append(createIcon('globe', { size: 14, className: 'pill-icon' }), networkLabel);
+  let networkApproved = false;
+  let lastNetworkScope = '';
+  setNetworkApproval(false);
+
+  function setNetworkApproval(approved) {
+    networkApproved = approved;
+    networkLabel.textContent = approved ? 'Jaringan diizinkan' : 'Izin jaringan';
+    networkPill.dataset.approved = String(approved);
+  }
+
+  contextBar.append(folderPill, networkPill);
   // Two layers: the card is the outer tray holding the context row; the surface is the raised inner card.
   const surface = document.createElement('div');
   surface.className = 'composer-surface';
@@ -457,6 +485,25 @@ export function createComposer(container, handlers) {
 
   // Mount the fallback popover after the reset so it stays attached.
   const popover = handlers.popover || createPopover(container);
+
+  networkPill.addEventListener('click', () => {
+    if (networkPill.hidden) return;
+    const { form } = createNetworkPermissionForm({
+      detail: networkApproved
+        ? 'Akses jaringan sudah disetujui untuk pesan berikutnya.'
+        : 'Izinkan agen memakai jaringan untuk pesan berikutnya. Preset Plan atau Auto tetap berlaku.',
+      confirmLabel: networkApproved ? 'Cabut izin' : 'Izinkan untuk giliran ini',
+      onConfirm() {
+        setNetworkApproval(!networkApproved);
+        popover.close(true);
+      },
+      onCancel: () => popover.close(true),
+    });
+    popover.openCustom({
+      anchor: networkPill, content: form, role: 'dialog', label: 'Izin jaringan',
+      className: 'popover-network-permission', focusSelector: '.network-permission-cancel',
+    });
+  });
 
   addBtn.addEventListener('click', () => {
     if (isReady && lastState && lastConv) openComposerAddMenu(popover, addBtn, fileInput, lastState, lastConv, handlers);
@@ -498,9 +545,9 @@ export function createComposer(container, handlers) {
       align: 'right',
       preferAbove: true,
       className: 'popover-permission',
-      items: PERMISSIONS.map((perm) => ({
+      items: PERMISSIONS.filter(perm => perm.id !== 'ask' || lastConv.activeAgent === 'claude').map((perm) => ({
         label: perm.label,
-        description: PERMISSION_META[perm.id]?.description || '',
+        description: perm.id === 'ask' ? askDescription(lastConv.activeAgent) : PERMISSION_META[perm.id]?.description || '',
         icon: PERMISSION_META[perm.id]?.icon || 'lock',
         role: 'menuitemradio',
         checked: currentPerm === perm.id && Boolean(lastConv.permissionOverride),
@@ -530,6 +577,7 @@ export function createComposer(container, handlers) {
     lastState = state;
     lastConv = conv;
     isRunning = conv.running;
+    const activeMessage = isRunning && conv.messages?.findLast(message => message.role === 'assistant' && message.status === 'streaming');
 
     const switched = previousConversation !== conv;
     if (switched) {
@@ -548,19 +596,15 @@ export function createComposer(container, handlers) {
       !['loading', 'unavailable'].includes(state.platformMode);
     sendEnabled = canSendTurn(state, conv);
     const networkScope = JSON.stringify([conv.activeAgent, conv.activePermission, conv.remote, conv.worktree?.path, conv.cwd]);
-    if (switched || lastNetworkScope !== networkScope) networkInput.checked = false;
-    lastNetworkScope = networkScope;
-    networkInput.disabled = !isReady || !canGrantTurnNetwork({
+    networkPill.hidden = !isReady || !canGrantTurnNetwork({
       agent: conv.activeAgent, permission: conv.activePermission, remote: conv.activeAgent === 'agy' && Boolean(conv.remote),
       protectWrites: Boolean(conv.worktree && conv.cwd === conv.worktree.path),
     });
-    networkControl.hidden = !isReady;
-    networkControl.title = networkInput.disabled
-      ? 'Akses jaringan mengikuti pengaturan agen atau mode ini.'
-      : 'Akses jaringan berlaku untuk pekerjaan dalam satu giliran.';
-    networkInput.setAttribute('aria-label', networkInput.disabled
-      ? 'Izin jaringan per giliran tidak tersedia untuk agen atau mode ini'
-      : 'Izinkan jaringan untuk giliran ini');
+    if (switched || lastNetworkScope !== networkScope || networkPill.hidden) {
+      setNetworkApproval(false);
+      if (popover.isOpen(networkPill)) popover.close();
+    }
+    lastNetworkScope = networkScope;
 
     // Saving the draft can change its ID before the first queued message appears.
     const nextChatStart = isReady && conv.messages.length === 0 &&
@@ -622,18 +666,21 @@ export function createComposer(container, handlers) {
 
     const permMeta = PERMISSION_META[conv.activePermission] || PERMISSION_META.edit;
     const permInfo = PERMISSIONS.find((p) => p.id === conv.activePermission) || PERMISSIONS[1];
+    // A saved Tanya preset still uses the adapter's restricted behavior when switching agents.
+    const permissionLabel = conv.activePermission === 'ask' && conv.activeAgent !== 'claude'
+      ? 'Terbatas' : permInfo.label;
     if (lastPermIconId !== conv.activePermission) {
       lastPermIconId = conv.activePermission;
       permIconSlot.replaceChildren(createIcon(permMeta.icon, { size: 14, className: 'pill-icon' }));
     }
-    permLabelEl.textContent = permInfo.label;
+    permLabelEl.textContent = permissionLabel;
 
     const modelLabel = [modelNameEl.textContent, modelEffortEl.textContent, modelQuotaBadge.textContent]
       .filter(Boolean).join(' · ');
     modelPill.title = modelLabel;
     modelPill.setAttribute('aria-label', `Pilih model dan reasoning: ${modelLabel}`);
-    permPill.title = permInfo.label;
-    permPill.setAttribute('aria-label', `Izin agen: ${permInfo.label}`);
+    permPill.title = conv.activePermission === 'ask' ? askDescription(conv.activeAgent) : permInfo.label;
+    permPill.setAttribute('aria-label', `Izin agen: ${permissionLabel}`);
     syncAction();
 
     if (activeModelMenu && popover.isOpen(modelPill)) {

@@ -1,5 +1,13 @@
 import { createIcon } from './icons.js';
 
+// Each launcher row names its own count; an unknown tool keeps its static detail.
+const COUNT_LABELS = {
+  changes: count => (count ? `${count} file berubah` : 'Tidak ada perubahan'),
+  tasks: count => (count ? `${count} berjalan` : 'Tidak ada pekerjaan'),
+  memory: count => (count ? `${count} memori` : 'Belum ada memori'),
+  artifacts: count => (count ? `${count} artefak` : 'Belum ada artefak'),
+};
+
 function makeRow({ label, icon, detail, action }) {
   const button = document.createElement('button');
   button.type = 'button';
@@ -62,12 +70,9 @@ export function createPanelLauncher({ tools, openTool, openWeb, openFile, openAr
     focus: () => heading.focus(),
     setCount(id, count) {
       const status = rows.get(id);
-      if (!status) return;
-      status.textContent = id === 'changes'
-        ? (count ? count + ' file berubah' : 'Tidak ada perubahan')
-        : id === 'memory'
-          ? (count ? count + ' memori' : 'Belum ada memori')
-          : (count ? count + ' artefak' : 'Belum ada artefak');
+      const format = COUNT_LABELS[id];
+      if (!status || !format) return;
+      status.textContent = format(count);
     },
     setFolder(cwd) {
       file.status.textContent = cwd === '~' ? 'Folder utama' : cwd.replace(/\/+$/, '').split('/').pop() || cwd;

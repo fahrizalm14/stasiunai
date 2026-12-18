@@ -6,10 +6,22 @@
  * the typed text, focus, and scroll position survive streaming updates.
  */
 
+import { createIcon } from './icons.js';
 import { createMarkdownView } from './markdown.js';
+import { createSpinner } from './spinner.js';
 
 /** Distance from the bottom (px) still treated as "following" the newest message. */
 const PIN_THRESHOLD = 48;
+/** Input grows with its text up to this height, then scrolls. */
+const INPUT_MAX_HEIGHT = 140;
+
+/** @param {string} tag @param {string} [className] @param {string} [text] */
+function el(tag, className = '', text = '') {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text) node.textContent = text;
+  return node;
+}
 
 /**
  * @param {HTMLElement} view Pane element the tab is rendered into.
@@ -18,36 +30,44 @@ const PIN_THRESHOLD = 48;
 export function createSideChatTab(view, { onClose, onSend = () => {} }) {
   view.classList.add('panel-tab-view');
 
-  const root = document.createElement('section');
-  root.className = 'side-chat';
+  const root = el('section', 'side-chat');
   root.setAttribute('aria-label', 'Side chat');
 
-  const header = document.createElement('header');
-  header.className = 'side-chat-header';
-  const title = document.createElement('strong');
-  title.textContent = 'Side chat · tidak masuk ke riwayat chat';
-  const close = document.createElement('button');
+  // Header: identity on the left, close control on the right.
+  const header = el('header', 'side-chat-header');
+  const heading = el('div', 'side-chat-heading');
+  const titleText = el('div', 'side-chat-title-text');
+  const title = el('strong', 'side-chat-title', 'Side chat');
+  const subtitle = el('span', 'side-chat-subtitle', 'Tidak masuk ke riwayat chat');
+  titleText.append(title, subtitle);
+  const busy = createSpinner({ size: 12, className: 'side-chat-busy' });
+  busy.hidden = true;
+  heading.append(createIcon('message', { size: 15, className: 'side-chat-title-icon' }), titleText, busy);
+  const close = el('button', 'side-chat-close');
   close.type = 'button';
-  close.className = 'side-chat-close';
-  close.textContent = 'Tutup side chat';
+  close.title = 'Tutup side chat';
+  close.setAttribute('aria-label', 'Tutup side chat');
+  close.append(createIcon('x', { size: 14 }));
   close.addEventListener('click', onClose);
-  header.append(title, close);
+  header.append(heading, close);
 
-  const scroller = document.createElement('div');
-  scroller.className = 'side-chat-scroll';
+  const scroller = el('div', 'side-chat-scroll');
 
-  const form = document.createElement('form');
-  form.className = 'side-chat-form';
-  const input = document.createElement('textarea');
-  input.className = 'side-chat-input';
-  input.rows = 2;
-  input.placeholder = 'Tanya di side chat… (Enter kirim, Shift+Enter baris baru)';
+  // Composer-style input: one rounded field with an icon send button.
+  const form = el('form', 'side-chat-form');
+  const inputWrap = el('div', 'side-chat-input-wrap');
+  const input = el('textarea', 'side-chat-input');
+  input.rows = 1;
+  input.placeholder = 'Tanya di side chat…';
   input.setAttribute('aria-label', 'Pertanyaan side chat');
-  const send = document.createElement('button');
+  const send = el('button', 'side-chat-send');
   send.type = 'submit';
-  send.className = 'side-chat-send';
-  send.textContent = 'Kirim';
-  form.append(input, send);
+  send.title = 'Kirim (Enter)';
+  send.setAttribute('aria-label', 'Kirim pertanyaan');
+  send.append(createIcon('arrow-up', { size: 15 }));
+  inputWrap.append(input, send);
+  const hint = el('p', 'side-chat-hint', 'Enter kirim · Shift+Enter baris baru');
+  form.append(inputWrap, hint);
 
   root.append(header, scroller, form);
   view.append(root);
@@ -56,18 +76,27 @@ export function createSideChatTab(view, { onClose, onSend = () => {} }) {
   const answerViews = new Map();
   /** Whether the list should follow new text to the bottom. */
   let pinned = true;
-  let busy = false;
+  let isBusy = false;
+  let hasChat = false;
   let shownChatId = null;
 
   scroller.addEventListener('scroll', () => {
     pinned = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < PIN_THRESHOLD;
   });
 
+  function resizeInput() {
+    if (!input.style || typeof input.scrollHeight !== 'number') return;
+    input.style.height = 'auto';
+    input.style.height = `${Math.min(input.scrollHeight, INPUT_MAX_HEIGHT)}px`;
+  }
+  input.addEventListener('input', resizeInput);
+
   function submit() {
     const text = input.value.trim();
-    if (!text || busy) return;
+    if (!text || isBusy || !hasChat) return;
     onSend(text);
     input.value = '';
+    resizeInput();
   }
 
   form.addEventListener('submit', event => {
@@ -83,9 +112,14 @@ export function createSideChatTab(view, { onClose, onSend = () => {} }) {
 
   /** @param {any} chat */
   function render(chat) {
-    busy = Boolean(chat?.busy);
-    send.disabled = busy;
-    header.hidden = !chat;
+    hasChat = Boolean(chat);
+    isBusy = Boolean(chat?.busy);
+    send.disabled = isBusy || !hasChat;
+    input.disabled = !hasChat;
+    input.placeholder = hasChat ? 'Tanya di side chat…' : 'Buka chat untuk memakai side chat';
+    busy.hidden = !isBusy;
+    form.classList.toggle('is-busy', isBusy);
+    root.classList.toggle('is-empty', !hasChat);
     if (!chat) {
       answerViews.clear();
       shownChatId = null;
@@ -103,17 +137,10 @@ export function createSideChatTab(view, { onClose, onSend = () => {} }) {
       return;
     }
 
-    const list = document.createElement('ol');
-    list.className = 'side-chat-list';
+    const list = el('ol', 'side-chat-list');
     const live = new Set();
     for (const message of chat.messages) {
-      const item = document.createElement('li');
-      item.className = `side-chat-message side-chat-${message.role} side-chat-${message.state}`;
-      const label = document.createElement('span');
-      label.className = 'side-chat-label';
-      label.textContent = message.role === 'user' ? 'Kamu' : 'Claude (side)';
-      item.append(label, bodyFor(message));
-      list.append(item);
+      list.append(messageItem(message));
       live.add(message.id);
     }
     for (const id of [...answerViews.keys()]) if (!live.has(id)) answerViews.delete(id);
@@ -122,14 +149,27 @@ export function createSideChatTab(view, { onClose, onSend = () => {} }) {
   }
 
   /** @param {any} message */
-  function bodyFor(message) {
-    const body = document.createElement('div');
-    body.className = 'side-chat-text';
+  function messageItem(message) {
+    const state = ['running', 'error', 'done'].includes(message.state) ? message.state : 'done';
+    const item = el('li', `side-chat-message side-chat-${message.role} side-chat-${state}`);
     if (message.role === 'user') {
-      body.textContent = message.text;
-      return body;
+      const bubble = el('div', 'side-chat-bubble');
+      bubble.append(bodyFor(message));
+      item.append(bubble);
+      return item;
     }
-    if (message.state === 'error') {
+    const meta = el('div', 'side-chat-meta');
+    meta.append(createIcon('bot', { size: 13, className: 'side-chat-avatar' }),
+      el('span', 'side-chat-label', 'Claude · side chat'));
+    if (state === 'running') meta.append(createSpinner({ size: 10 }));
+    item.append(meta, bodyFor(message));
+    return item;
+  }
+
+  /** @param {any} message */
+  function bodyFor(message) {
+    const body = el('div', 'side-chat-text');
+    if (message.role === 'user' || message.state === 'error') {
       body.textContent = message.text;
       return body;
     }
@@ -149,9 +189,11 @@ export function createSideChatTab(view, { onClose, onSend = () => {} }) {
   }
 
   function emptyNote() {
-    const note = document.createElement('p');
-    note.className = 'side-chat-empty';
-    note.textContent = 'Ketik /btw <pertanyaan> di composer atau tulis di kolom bawah untuk bertanya tanpa masuk ke riwayat chat.';
+    const note = el('div', 'side-chat-empty');
+    note.append(createIcon('message', { size: 24, className: 'side-chat-empty-icon' }));
+    note.append(el('p', 'side-chat-empty-title', 'Tanya tanpa menyentuh chat utama'));
+    note.append(el('p', 'side-chat-empty-text',
+      'Ketik /btw <pertanyaan> di composer atau tulis di kolom bawah. Jawaban tidak masuk ke riwayat chat.'));
     return note;
   }
 
