@@ -520,17 +520,6 @@ function mountChatShell() {
     rightPanel?.renderSideChat(conv ? sideChats.get(conv.id) : null);
   });
 
-  function backgroundTurn() {
-    const conv = store.getActiveConversation();
-    const message = conv?.running && conv.messages.findLast(item => item.role === 'assistant' && item.status === 'streaming');
-    if (!message) return false;
-    message.backgroundTurn = true;
-    store.notify();
-    rightPanel?.setOpen(true, true);
-    rightPanel?.setTab('tasks');
-    return true;
-  }
-
   const composer = createComposer(composerEl, {
     popover: popoverMenu,
     onRequestModels: ensureModelsLoaded,
@@ -556,7 +545,6 @@ function mountChatShell() {
       })();
     },
     onStop: turns.stop,
-    onBackground: backgroundTurn,
     onAgentChange(agent) {
       const conv = store.getActiveConversation();
       conv.activeAgent = agent;
@@ -672,7 +660,7 @@ function mountChatShell() {
       searchModal.open();
     } else if (mod && event.key.toLowerCase() === 'b') {
       event.preventDefault();
-      if (!(event.ctrlKey && !event.metaKey && backgroundTurn())) sidebarResize.toggleCollapsed();
+      sidebarResize.toggleCollapsed();
     }
   });
 

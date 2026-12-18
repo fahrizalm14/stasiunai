@@ -221,7 +221,17 @@ export function createMessageNode(msg, handlers) {
   recoverBtn.textContent = 'Mulai sesi baru dari ringkasan';
   recoverBtn.addEventListener('click', () => handlers.onRecoverSession?.(msg.id));
 
-  errorBox.append(errorText, retryBtn, recoverBtn);
+  // Run in background: retry as a background subtask (non-blocking)
+  const backgroundBtn = document.createElement('button');
+  backgroundBtn.type = 'button';
+  backgroundBtn.className = 'btn-retry btn-background';
+  backgroundBtn.hidden = true;
+  backgroundBtn.setAttribute('aria-label', 'Jalankan di latar belakang');
+  backgroundBtn.title = 'Jalankan di latar belakang';
+  backgroundBtn.appendChild(createIcon('cpu', { size: 16 }));
+  backgroundBtn.addEventListener('click', () => handlers.onRunInBackground?.(msg.id));
+
+  errorBox.append(errorText, retryBtn, recoverBtn, backgroundBtn);
 
   // Usage footer
   const usageEl = document.createElement('div');
@@ -359,6 +369,8 @@ export function createMessageNode(msg, handlers) {
     retryBtn.hidden = !nextMsg.retryContext || sessionGone || superseded;
     retryBtn.textContent = nextMsg.status === 'interrupted' ? 'Jalankan ulang' : 'Coba lagi';
     recoverBtn.hidden = !sessionGone || !nextMsg.retryContext;
+    // Show background button for failed/interrupted messages that can be retried (not session gone)
+    backgroundBtn.hidden = !nextMsg.retryContext || sessionGone || superseded;
     if (nextMsg.error && !blockedNow) {
       errorBox.hidden = false;
       if (sessionGone) {
