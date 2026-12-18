@@ -66,6 +66,7 @@ import { createBackgroundWork } from '../core/background-work.js';
  * @property {'preparing'|'waiting'|'working'} [activity] Transient UI phase while a turn is streaming.
  * @property {number} [startedAt]
  * @property {number} [durationMs]
+ * @property {{canRetry: boolean}} [networkIssue]
  * @property {(import('../core/agents/common.js').AgentOptions & {agent: AgentId})} [retryContext]
  * @property {boolean} [retryNeedsConfirmation] Legacy retry context inferred without saved folder or queue row.
  * @property {AgentId} [fromAgent]

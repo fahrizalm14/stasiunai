@@ -730,6 +730,31 @@ function readyComposer(root, onSend) {
   return { store, conv, composer, textarea, chips, attach };
 }
 
+test('composer sends an explicit network grant once as execution options', () => withDOM(root => {
+  const sends = [];
+  const { store, conv, composer, textarea } = readyComposer(root, (...args) => {
+    sends.push(args);
+    return true;
+  });
+  conv.activeAgent = 'codex';
+  conv.activePermission = 'ask';
+  store.state.modelsByAgent.codex = [{ id: 'gpt', label: 'GPT', efforts: [] }];
+  conv.activeModel = 'gpt';
+  composer.render(store.state, conv);
+  const network = root.querySelector('.composer-network-input');
+  expect(network.disabled).toBe(false);
+  network.checked = true;
+  textarea.value = 'Cek koneksi';
+  enter(textarea);
+  expect(network.checked).toBe(false);
+  textarea.value = 'Pesan berikutnya';
+  enter(textarea);
+  expect(sends).toEqual([['Cek koneksi', [], { networkAccess: true }], ['Pesan berikutnya']]);
+  conv.activePermission = 'read-only';
+  composer.render(store.state, conv);
+  expect(network.disabled).toBe(true);
+}));
+
 test('attachment processing keeps the files in the chat where the picker opened', () => withDOM(async root => {
   const { store, conv, composer, chips, attach } = readyComposer(root, () => true);
   composer.render(store.state, conv);
