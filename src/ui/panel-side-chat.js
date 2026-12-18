@@ -160,7 +160,7 @@ export function createSideChatTab(view, { onClose, onSend = () => {} }) {
     }
     const meta = el('div', 'side-chat-meta');
     meta.append(createIcon('bot', { size: 13, className: 'side-chat-avatar' }),
-      el('span', 'side-chat-label', 'Claude · side chat'));
+      el('span', 'side-chat-label', `${message.agent === 'codex' ? 'Codex' : 'Claude'} · side chat`));
     if (state === 'running') meta.append(createSpinner({ size: 10 }));
     item.append(meta, bodyFor(message));
     return item;

@@ -22,8 +22,8 @@ test('a side fork needs a parent session to fork from', () => {
   expect(args).not.toContain('--fork-session');
 });
 
-test('side chat is refused for Codex, Antigravity, unsaved chats, and busy chats', () => {
-  expect(sideChatBlocker({ agent: 'codex', sessionId: 'x' })).toMatch(/Codex/);
+test('side chat supports Codex and refuses unsupported, unsaved, and busy chats', () => {
+  expect(sideChatBlocker({ agent: 'codex', sessionId: 'x' })).toBeNull();
   expect(sideChatBlocker({ agent: 'agy', sessionId: 'x' })).toMatch(/agen ini/);
   expect(sideChatBlocker({ agent: 'claude', sessionId: null })).toMatch(/Kirim satu pesan/);
   expect(sideChatBlocker({ agent: 'claude', sessionId: 'x', busy: true })).toMatch(/masih menjawab/);
