@@ -84,4 +84,20 @@ test('project and history actions use SQLite, with the final reply available to 
   await persistence.archiveProject(destinationId);
   expect(store.state.projects).toEqual([]);
   expect((await chats.open(conv.id)).conversation.projectId).toBe(destinationId);
+
+  const restartedStore = createStore();
+  const restarted = createPersistence({
+    store: restartedStore,
+    openStoreImpl: host => openStore(host, { dir: join(dir, 'db') }),
+  });
+  await restarted.init(platform);
+  expect(restartedStore.state.archivedConversationRows.map(row => row.id)).toEqual([conv.id]);
+  await restarted.openConversation(conv.id);
+  const archived = restartedStore.getActiveConversation();
+  expect(archived).toMatchObject({ id: conv.id, archived: true, loaded: true });
+  expect(archived.messages.at(-1).text).toBe('Here is a unique answer');
+  expect(getVisibleConversations(restartedStore.state).map(chat => chat.id)).not.toContain(conv.id);
+  await restarted.createNewChat();
+  await restarted.openConversation(conv.id);
+  expect(restartedStore.getActiveConversation().id).toBe(conv.id);
 }));
