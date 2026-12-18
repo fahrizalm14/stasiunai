@@ -30,6 +30,7 @@ export function createMessagesView(container, handlers) {
   jump.className = 'messages-jump';
   jump.hidden = true;
   const jumpLabel = document.createElement('span');
+  jumpLabel.className = 'messages-jump-label';
   jumpLabel.textContent = 'Pesan terbaru';
   jump.append(createIcon('arrow-down', { size: 16, strokeWidth: 2 }), jumpLabel);
   container.replaceChildren(scroller, jump);
@@ -39,20 +40,35 @@ export function createMessagesView(container, handlers) {
   let lastConversation;
   let lastLoaded = false;
   let userNearBottom = true;
-  let hasUnseenUpdate = false;
+  /** New messages that arrived while the user was reading older parts of the chat. */
+  const unseenNewIds = new Set();
+  /** Existing messages whose latest text changed while the user was scrolled away. */
+  const unseenUpdatedIds = new Set();
   let latestMessageId;
   let latestMessageText;
 
   const distanceFromBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
 
+  function clearUnseen() {
+    unseenNewIds.clear();
+    unseenUpdatedIds.clear();
+  }
+
   function syncJumpButton() {
-    jump.hidden = !hasUnseenUpdate || distanceFromBottom() <= 12;
+    const hasUnseen = unseenNewIds.size > 0 || unseenUpdatedIds.size > 0;
+    jump.hidden = !hasUnseen || distanceFromBottom() <= 12;
+    if (!hasUnseen) return;
+    const parts = [];
+    if (unseenNewIds.size) parts.push(`${unseenNewIds.size} pesan baru`);
+    if (unseenUpdatedIds.size) parts.push(`${unseenUpdatedIds.size} pembaruan`);
+    const label = parts.join(' · ');
+    if (jumpLabel.textContent !== label) jumpLabel.textContent = label;
   }
 
   scroller.addEventListener('scroll', () => {
     const distance = distanceFromBottom();
     userNearBottom = distance < 96;
-    if (distance <= 12) hasUnseenUpdate = false;
+    if (distance <= 12) clearUnseen();
     syncJumpButton();
   }, { passive: true });
 
@@ -65,7 +81,7 @@ export function createMessagesView(container, handlers) {
     if (force || shouldFollowBottom()) {
       scroller.scrollTop = scroller.scrollHeight;
       userNearBottom = true;
-      hasUnseenUpdate = false;
+      clearUnseen();
     }
     syncJumpButton();
   }
@@ -123,7 +139,7 @@ export function createMessagesView(container, handlers) {
     if (!conv.loaded) {
       latestMessageId = undefined;
       latestMessageText = undefined;
-      hasUnseenUpdate = false;
+      clearUnseen();
       syncJumpButton();
       clearRenderedNodes();
       if (conv.loadError) {
@@ -142,10 +158,12 @@ export function createMessagesView(container, handlers) {
     inner.querySelector('.history-status')?.remove();
 
     const latest = conv.messages.at(-1);
+    const arriving = latest && latest.id !== latestMessageId && !renderedNodes.has(latest.id);
     const latestChanged = latest && (latest.id === latestMessageId
       ? latest.text !== latestMessageText : !renderedNodes.has(latest.id));
     if (!switchedConv && !historyBecameReady && latestChanged && !shouldFollowBottom()) {
-      hasUnseenUpdate = true;
+      if (arriving) unseenNewIds.add(latest.id);
+      else if (latest && !unseenNewIds.has(latest.id)) unseenUpdatedIds.add(latest.id);
     }
     latestMessageId = latest?.id;
     latestMessageText = latest?.text;
@@ -180,7 +198,7 @@ export function createMessagesView(container, handlers) {
     if (!record) return;
     if (message.id === latestMessageId && message.text !== latestMessageText) {
       latestMessageText = message.text;
-      if (!shouldFollowBottom()) hasUnseenUpdate = true;
+      if (!shouldFollowBottom() && !unseenNewIds.has(message.id)) unseenUpdatedIds.add(message.id);
     }
     record.update(message);
     if (observesLayout) syncJumpButton();

@@ -309,13 +309,51 @@ button.is-busy {
   color: var(--warning);
 }
 
+/* Error callout: tinted surface and a leading stripe keep it distinct from the reply text. */
 .msg-error-box {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px 12px;
   flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  box-shadow: inset 3px 0 0 var(--danger);
   color: var(--danger);
+}
+
+.msg-error-body {
+  display: flex;
+  flex: 1 1 220px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.msg-error-code {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, var(--danger) 32%, transparent);
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  color: var(--danger);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: 1.5;
+}
+
+.msg-error-code[hidden] { display: none; }
+
+.msg-error-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-inline-start: auto;
 }
 
 .form-error {
@@ -342,7 +380,7 @@ button.is-busy {
 .msg-error-text {
   margin: 0;
   font-size: var(--text-sm);
-  color: var(--danger);
+  color: var(--text-primary);
 }
 
 /* Chat callout actions: one solid primary, secondary actions as quiet ghosts. */

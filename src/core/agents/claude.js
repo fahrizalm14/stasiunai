@@ -1,6 +1,6 @@
 import {
   deniedEvent, failureEvents, isWriteTool, limitEvent, parseRecord, permissionPreset, runAgent, attachAgent, sessionEvent,
-  step, terminalStatus, unknownStep, usageEvent,
+  step, terminalStatus, toolLabel, unknownStep, usageEvent,
 } from './common.js';
 import { normalizeTodos, planStep } from '../plans.js';
 import { claudeStepInfo } from '../step-info.js';
@@ -203,7 +203,7 @@ function startedTool(block, state) {
   const planTodo = PLAN_TOOLS.test(name);
   state.tools.set(block.id, { kind, name, planTodo, silent: kind === 'plan', complete: false });
   if (planTodo || kind === 'plan') return [];
-  return [{ ...step(kind, name, '', 'running'), key: block.id }];
+  return [{ ...step(kind, toolLabel(name), '', 'running'), key: block.id }];
 }
 
 function claudeTool(block, state) {
@@ -227,12 +227,12 @@ function claudeTool(block, state) {
     return [step('plan', 'Rencana mode baca', block.input.plan, 'done')];
   }
   const detail = block.input?.command ?? block.input?.file_path ?? block.input;
-  const event = step(kind, name, detail, 'running', claudeStepInfo(name, block.input));
+  const event = step(kind, toolLabel(name), detail, 'running', claudeStepInfo(name, block.input));
   return [block.id ? { ...event, key: block.id } : event];
 }
 
 function backgroundStep(key, tool, detail, status) {
-  return { ...step(tool.kind, tool.title || tool.name, detail, status, claudeStepInfo(tool.name, tool.input)), key, background: true };
+  return { ...step(tool.kind, tool.title || toolLabel(tool.name), detail, status, claudeStepInfo(tool.name, tool.input)), key, background: true };
 }
 
 function backgroundNotice(record, state) {
@@ -301,7 +301,7 @@ function messageBlocks(record, state, role) {
         return applyPlanResult(tool, block, state, blocks.length === 1 ? record.tool_use_result : null);
       }
       if (tool?.silent && !block.is_error) return [];
-      const event = step(tool?.kind ?? 'tool', tool?.name ?? 'Hasil alat', block.content,
+      const event = step(tool?.kind ?? 'tool', toolLabel(tool?.name) || 'Hasil alat', block.content,
         block.is_error ? 'error' : 'done');
       const events = [tool && block.tool_use_id ? { ...event, key: block.tool_use_id } : event];
       if (state.readOnly && block.is_error && tool?.name === 'ExitPlanMode') {

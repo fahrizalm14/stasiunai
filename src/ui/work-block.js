@@ -3,6 +3,8 @@
 import { changedFiles, summarizeSteps, totals } from './step-summary.js';
 import { createStats, updateStats } from './step-views.js';
 import { createIcon } from './icons.js';
+import { createSpinner } from './spinner.js';
+import { formatDuration } from './time.js';
 
 /** @param {string} text */
 function oneLine(text, max = 80) {
@@ -10,14 +12,19 @@ function oneLine(text, max = 80) {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
-export function createWorkBlock() {
+/**
+ * @param {{ startedAt?: number }} [options] Turn start time for the live elapsed counter.
+ */
+export function createWorkBlock(options = {}) {
   const el = document.createElement('details');
   el.className = 'work-block';
 
   const summary = document.createElement('summary');
   const indicator = document.createElement('span');
   indicator.className = 'work-block-indicator';
-  indicator.append(createIcon('list', { size: 15 }));
+  const listIcon = createIcon('list', { size: 15, className: 'work-block-icon' });
+  const spinner = createSpinner({ size: 14, className: 'work-block-spinner' });
+  indicator.append(listIcon);
   const content = document.createElement('span');
   content.className = 'work-block-content';
   const headline = document.createElement('span');
@@ -25,10 +32,13 @@ export function createWorkBlock() {
   const label = document.createElement('span');
   label.className = 'work-block-label';
   const stats = createStats(0, 0);
+  const duration = document.createElement('span');
+  duration.className = 'work-block-duration';
+  duration.hidden = true;
   const preview = document.createElement('span');
   preview.className = 'work-block-preview';
   preview.hidden = true;
-  headline.append(label, stats);
+  headline.append(label, stats, duration);
   content.append(headline, preview);
   summary.append(indicator, content, createIcon('chevron-right', { size: 14, className: 'work-block-chevron' }));
 
@@ -37,6 +47,30 @@ export function createWorkBlock() {
   el.append(summary, body);
   let lastSteps = [];
   let failed = false;
+  let indicatorLive = false;
+  let timer = null;
+  const startedAt = Number.isFinite(options.startedAt) && options.startedAt > 0 ? options.startedAt : 0;
+
+  function stopTimer() {
+    if (!timer) return;
+    clearInterval(timer);
+    timer = null;
+  }
+
+  function syncTimer(live) {
+    if (!live || !startedAt) {
+      duration.hidden = true;
+      duration.textContent = '';
+      stopTimer();
+      return;
+    }
+    duration.hidden = false;
+    duration.textContent = formatDuration(Date.now() - startedAt);
+    if (timer) return;
+    timer = setInterval(() => {
+      duration.textContent = formatDuration(Date.now() - startedAt);
+    }, 1_000);
+  }
 
   return {
     el,
@@ -64,8 +98,17 @@ export function createWorkBlock() {
         preview.textContent = latest;
         preview.hidden = !latest;
       }
-      const state = live ? 'running' : failed ? 'error' : 'done';
+      const liveNow = Boolean(live);
+      if (indicatorLive !== liveNow) {
+        indicatorLive = liveNow;
+        indicator.replaceChildren(liveNow ? spinner : listIcon);
+      }
+      syncTimer(liveNow);
+      const state = liveNow ? 'running' : failed ? 'error' : 'done';
       if (el.dataset.state !== state) el.dataset.state = state;
+    },
+    cleanup() {
+      stopTimer();
     },
   };
 }

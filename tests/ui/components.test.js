@@ -160,6 +160,34 @@ test('successful messages hide the retry box and only show actionable quota warn
   expect(error.hidden).toBe(true);
 }));
 
+test('error callouts show the code as a badge and keep retry actions grouped', () => withDOM(root => {
+  const conv = createStore().getActiveConversation();
+  const msg = {
+    id: 'failed', role: 'assistant', agent: 'claude', text: '', status: 'error',
+    error: { code: 'rate_limit', message: 'Terlalu banyak permintaan.' },
+    retryContext: { prompt: 'halo' },
+  };
+  conv.messages.push(msg);
+  const view = createMessagesView(root, {});
+  view.render(conv);
+  const box = root.querySelector('.msg-error-box');
+  const code = root.querySelector('.msg-error-code');
+  const text = root.querySelector('.msg-error-text');
+  expect(box.hidden).toBe(false);
+  expect(root.querySelector('.msg-error-body')).toBeTruthy();
+  expect(code.hidden).toBe(false);
+  expect(code.textContent).toBe('rate_limit');
+  expect(text.textContent).toBe('Terlalu banyak permintaan.');
+  expect(text.textContent).not.toContain('[rate_limit]');
+  expect(root.querySelector('.msg-error-actions').querySelectorAll('button').length).toBe(3);
+
+  msg.error = { message: 'Tanpa kode.' };
+  view.render(conv);
+  expect(code.hidden).toBe(true);
+  expect(code.textContent).toBe('');
+  expect(text.textContent).toBe('Tanpa kode.');
+}));
+
 test('a pending question leaves a transcript marker while the dock owns the form', () => withDOM(root => {
   const store = createStore();
   const conv = store.getActiveConversation();
@@ -320,6 +348,47 @@ test('chat follows the bottom and offers a jump for unseen messages and streamed
     expect(jump.hidden).toBe(true);
   }, { ResizeObserver: MockResizeObserver });
 });
+
+test('the jump button counts new messages and updates while scrolled away', () => withDOM(root => {
+  const conv = createStore().getActiveConversation();
+  conv.loaded = true;
+  conv.messages.push({ id: 'm1', role: 'assistant', agent: 'claude', text: 'Halo', status: 'done' });
+  const view = createMessagesView(root, {});
+  view.render(conv);
+  const scroller = root.querySelector('.messages-scroll');
+  const jump = root.querySelector('.messages-jump');
+  const label = root.querySelector('.messages-jump-label');
+
+  Object.assign(scroller, { clientHeight: 250, scrollHeight: 900, scrollTop: 100 });
+  scroller.dispatchEvent(new Event('scroll'));
+  expect(jump.hidden).toBe(true);
+
+  conv.messages.push({ id: 'm2', role: 'assistant', agent: 'claude', text: 'Dua', status: 'done' });
+  view.render(conv);
+  expect(jump.hidden).toBe(false);
+  expect(label.textContent).toBe('1 pesan baru');
+
+  conv.messages.push({ id: 'm3', role: 'assistant', agent: 'claude', text: 'Tiga', status: 'done' });
+  view.render(conv);
+  expect(label.textContent).toBe('2 pesan baru');
+
+  jump.dispatchEvent(new Event('click'));
+  expect(jump.hidden).toBe(true);
+
+  scroller.scrollTop = 100;
+  scroller.dispatchEvent(new Event('scroll'));
+  view.updateMessage({ ...conv.messages.at(-1), text: 'Tiga diperbarui' });
+  expect(jump.hidden).toBe(false);
+  expect(label.textContent).toBe('1 pembaruan');
+
+  scroller.scrollTop = scroller.scrollHeight;
+  scroller.dispatchEvent(new Event('scroll'));
+  scroller.scrollTop = 100;
+  scroller.dispatchEvent(new Event('scroll'));
+  conv.messages.push({ id: 'm4', role: 'assistant', agent: 'claude', text: 'Empat', status: 'done' });
+  view.render(conv);
+  expect(label.textContent).toBe('1 pesan baru');
+}));
 
 test('failed bridge startup keeps the app disabled and shows an error instead of starting a demo', () => {
   const connecting = Promise.withResolvers();
@@ -551,7 +620,7 @@ test('step groups are lazy, retain their position and focus, and allow one open 
   }, { navigator: { clipboard: { writeText: async text => copied.push(text) } } });
 });
 
-test('the assistant header shows only three dots while streaming and restores terminal labels', () => withDOM(root => {
+test('the assistant header shows the phase while waiting and three dots while working', () => withDOM(root => {
   const message = { id: 'reply', role: 'assistant', status: 'streaming', text: '' };
   const record = createMessageNode(message, {});
   root.append(record.el);
@@ -562,22 +631,31 @@ test('the assistant header shows only three dots while streaming and restores te
     expect(badge.textContent).toBe('Menjalankan');
     expect(badge.getAttribute('role')).toBe('status');
     expect(badge.querySelector('.sr-only').textContent).toBe('Menjalankan');
+    expect(badge.dataset.activity).toBe('working');
     expect(timer.hidden).toBe(true);
     expect(loader.hidden).toBe(false);
     expect(loader.children).toHaveLength(3);
     expect(loader.getAttribute('aria-hidden')).toBe('true');
     record.update({ ...message, activity: 'preparing' });
-    expect(badge.querySelector('.sr-only').textContent).toBe('Menyiapkan permintaan');
+    expect(badge.querySelector('.sr-only')).toBeNull();
+    expect(badge.textContent).toBe('Menyiapkan permintaan');
+    expect(badge.dataset.activity).toBe('preparing');
+    expect(loader.hidden).toBe(false);
     record.update({ ...message, activity: 'waiting' });
-    expect(badge.querySelector('.sr-only').textContent).toBe('Menunggu respons agen');
+    expect(badge.querySelector('.sr-only')).toBeNull();
+    expect(badge.textContent).toBe('Menunggu respons agen');
+    expect(badge.dataset.activity).toBe('waiting');
     record.update({ ...message, activity: 'working', text: 'Balasan mulai tampil' });
     expect(badge.textContent).toBe('Menjalankan');
+    expect(badge.querySelector('.sr-only').textContent).toBe('Menjalankan');
+    expect(badge.dataset.activity).toBe('working');
     expect(badge.querySelector('.msg-status-loader')).toBe(loader);
 
     for (const [status, label] of [['done', 'Selesai'], ['stopped', 'Dihentikan'], ['error', 'Gagal']]) {
       record.update({ ...message, status, durationMs: 3000 });
       expect(badge.textContent).toBe(label);
       expect(badge.querySelector('.sr-only')).toBeNull();
+      expect(badge.dataset.activity).toBe('');
       expect(loader.hidden).toBe(true);
       expect(timer.textContent).toBe('3 dtk');
     }
