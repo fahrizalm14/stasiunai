@@ -59,6 +59,23 @@ test('sidebar labels follow the active language on the next render', () => withD
   expect(getLocale()).toBe('en');
 }));
 
+test('archived chats can be selected from the archive list', () => withDOM(root => {
+  const { state } = createStore();
+  const selected = [];
+  const sidebar = createSidebar(root, { onSelectConversation: id => selected.push(id) });
+  sidebar.render(state);
+  const archive = root.querySelector('details');
+  expect(archive.querySelector('summary').textContent).toBe('Arsip chat');
+  expect(archive.querySelector('li').textContent).toBe('Belum ada chat di arsip.');
+  archive.open = true;
+  state.archivedConversationRows = [{ id: 'archived', title: '<Riwayat lama>' }];
+  sidebar.render(state);
+  const chat = archive.querySelector('button');
+  expect(chat.textContent).toBe('<Riwayat lama>');
+  chat.dispatchEvent(new Event('click'));
+  expect(selected).toEqual(['archived']);
+}));
+
 test('settings dialog language buttons report the chosen locale', () => withDOM(root => {
   const chosen = [];
   createSettingsDialog(root, {
