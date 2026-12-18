@@ -1,21 +1,22 @@
+import { t } from '../core/i18n/index.js';
 import { formatCwdLabel } from './time.js';
 
 export function openComposerAddMenu(popover, addBtn, fileInput, state, conv, handlers) {
   /** @type {import('./popover.js').PopoverMenuItem[]} */
   const items = [
     {
-      label: 'Lampirkan file…',
+      label: t('composer.menu.attach_file'),
       icon: 'paperclip',
       // The installed desktop app picks files in-app; elsewhere the system dialog opens.
       onSelect: () => { if (!handlers.onPickFiles?.()) fileInput.click(); },
     },
     {
-      label: 'Pilih folder kerja…',
+      label: t('composer.menu.choose_folder'),
       icon: 'folder',
       onSelect: () => handlers.onOpenFolderPicker?.(conv.cwd || '~'),
     },
     { separator: true },
-    { sectionLabel: 'Proyek' },
+    { sectionLabel: t('composer.menu.projects') },
   ];
 
   for (const proj of state.projects || []) {
@@ -29,7 +30,7 @@ export function openComposerAddMenu(popover, addBtn, fileInput, state, conv, han
   }
 
   items.push({
-    label: 'Proyek baru…',
+    label: t('composer.menu.new_project'),
     icon: 'plus',
     onSelect: () => handlers.onNewProject?.(),
   });

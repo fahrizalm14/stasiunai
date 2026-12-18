@@ -536,22 +536,19 @@ function mountChatShell() {
     getQuota: quota.getSnapshot,
     onOpenQuota: showQuotaPopover,
     onSendError: message => toaster.show(message, { tone: 'error' }),
-    onSend(text, attachments, options) {
+    onSend(text, attachments) {
       const conv = store.getActiveConversation();
-      const networkFor = options?.networkAccess
-        ? { agent: conv.activeAgent, permission: conv.activePermission, remote: conv.activeAgent === 'agy' && Boolean(conv.remote) }
-        : undefined;
       if (sideChats.handles(text)) {
         const handled = sideChats.ask(conv, text, Boolean(attachments?.length));
         if (handled) rightPanel?.showSideChat();
         return handled;
       }
       return (async () => {
-        if (!attachments?.length) return tasks.submit(conv, { prompt: text, networkFor });
+        if (!attachments?.length) return tasks.submit(conv, { prompt: text });
         const isDemoOrFake = store.state.platformMode === 'demo' || store.state.platformMode === 'fake';
         const files = [];
         const fullPrompt = await buildPromptWithAttachments(activePlatform, text, attachments, isDemoOrFake, path => files.push(path));
-        return tasks.submit(conv, { prompt: fullPrompt, titleText: text, files, networkFor });
+        return tasks.submit(conv, { prompt: fullPrompt, titleText: text, files });
       })();
     },
     onStop: turns.stop,
@@ -617,9 +614,9 @@ function mountChatShell() {
     },
   });
   composer.queueSlot.append(tasks.queueStrip.el);
-  tasks.mountTurnDock(composer.dockSlot);
   tasks.mountWorktreePill({ slot: composer.pillSlot, popover: popoverMenu, host: shell });
   tasks.mountResumePill({ slot: composer.pillSlot });
+  tasks.mountTurnDock(composer.dockSlot, composer.pillSlot);
 
   store.subscribe(update => {
     const { state } = store;

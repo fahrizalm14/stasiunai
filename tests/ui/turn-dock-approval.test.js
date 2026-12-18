@@ -1,3 +1,4 @@
+import { chatNetworkContext, hasChatNetwork, setChatNetwork } from '../../src/ui/chat-network.js';
 import { expect, test } from 'bun:test';
 import { parseLine } from '../../src/core/agents/claude.js';
 import { activeTurnPrompt, createTurnDock } from '../../src/ui/turn-dock.js';
@@ -89,19 +90,59 @@ test('a Plan request without a tool failure offers turn-scoped recovery after re
   expect(activeTurnPrompt({ messages: [question, superseded] })?.kind).toBe('question');
 });
 
-test('the connection card offers the same recovery where an agent supports it', () => withDOM(root => {
+test('the connection card offers the same recovery where an agent supports it', () => withDOM(async root => {
   const approved = [];
-  const dock = createTurnDock({ onRecoverNetwork: async id => { approved.push(id); return true; } });
+  const dock = createTurnDock({ onRecoverNetwork: async (id, scope) => { approved.push([id, scope]); return true; } });
   root.append(dock.el);
-  for (const [agent, canRetry] of [['claude', false], ['codex', true], ['agy', true]]) {
+  for (const [agent, canRetry] of [['claude', true], ['codex', true], ['agy', true]]) {
     const message = { id: agent, role: 'assistant', status: 'error', error: { message: 'Could not resolve host: example.org' } };
     applyTurnOutcome(message, { agent, permission: 'ask', prompt: 'Periksa jaringan' });
     expect(message.networkIssue).toEqual({ canRetry });
     dock.render({ messages: [message] });
     expect(dock.el.getAttribute('aria-label')).toBe('Koneksi gagal');
-    const button = dock.el.querySelector('button');
-    expect(Boolean(button)).toBe(canRetry);
-    if (button) click(button);
+    const form = dock.el.querySelector('.network-permission-form');
+    expect(Boolean(form)).toBe(canRetry);
+    if (form) {
+      expect(form.querySelectorAll('button').map(button => button.textContent))
+        .toEqual(['Untuk giliran ini', 'Untuk chat ini', 'Tolak']);
+      const submitter = agent === 'agy'
+        ? form.querySelectorAll('button').find(button => button.textContent === 'Untuk chat ini')
+        : form.querySelector('.turn-dock-btn-primary');
+      expect(submitter).toBeTruthy();
+      form.dispatchEvent(Object.assign(new Event('submit', { cancelable: true }), { submitter }));
+      await Promise.resolve();
+    }
   }
-  expect(approved).toEqual(['codex', 'agy']);
+  expect(approved).toEqual([['claude', undefined], ['codex', undefined], ['agy', 'chat']]);
+}));
+
+
+test('the turn dock denies a network request and the composer pill revokes a chat grant', () => withDOM(root => {
+  const conv = {
+    activeAgent: 'codex', activePermission: 'ask', cwd: '/work/a',
+    messages: [{ id: 'failed', role: 'assistant', status: 'error', networkIssue: { canRetry: true } }],
+  };
+  const requests = [];
+  const dock = createTurnDock({ onRecoverNetwork: async (...args) => { requests.push(args); return true; } });
+  root.append(dock.el, dock.networkPill);
+  dock.render(conv);
+  click(dock.el.querySelectorAll('button').find(button => button.textContent === 'Tolak'));
+  expect(dock.el.hidden).toBe(true);
+  expect(requests).toEqual([]);
+  dock.render(conv);
+  expect(dock.el.hidden).toBe(true);
+
+  setChatNetwork(conv, chatNetworkContext(conv));
+  dock.render(conv);
+  expect(dock.el.hidden).toBe(true);
+  expect(dock.networkPill.hidden).toBe(false);
+  expect(dock.networkPill.getAttribute('aria-label')).toBe('Jaringan aktif. Cabut izin jaringan chat');
+  const other = { ...conv, messages: [] };
+  setChatNetwork(other, chatNetworkContext(other));
+  dock.render(other);
+  click(dock.networkPill);
+  expect(dock.networkPill.hidden).toBe(true);
+  expect(hasChatNetwork(other)).toBe(false);
+  expect(hasChatNetwork(conv)).toBe(true);
+  expect(dock.el.hidden).toBe(true);
 }));

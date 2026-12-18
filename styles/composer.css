@@ -331,6 +331,19 @@
   padding: 0 6px;
 }
 
+.composer-context .pill-network {
+  margin-inline-start: auto;
+  background: var(--accent-soft);
+}
+
+.composer-context .pill-network[hidden] {
+  display: none;
+}
+
+.pill-network .pill-icon:first-child {
+  color: var(--accent);
+}
+
 .pill-quota-badge {
   font-size: var(--text-2xs);
   font-weight: var(--weight-medium);
@@ -378,19 +391,7 @@
   }
 }
 
-.composer-network {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 12px 5px;
-  color: var(--text-muted);
-  font-size: var(--text-xs);
-}
-
-.composer-network[hidden] {
-  display: none;
-}
-
-.composer-network input {
-  accent-color: var(--accent);
+.network-permission-form {
+  display: grid;
+  gap: 8px;
 }

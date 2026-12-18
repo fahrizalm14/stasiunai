@@ -42,7 +42,10 @@ test('question card submits on Enter and enables submit button only when text is
   expect(answers).toEqual([['m-enter', 'feat/baru']]);
 }));
 
-test('blocked card confirms Auto before retrying and keeps technical details', () => withDOM(async () => {
+test.each([
+  ['Untuk giliran ini', 'turn'],
+  ['Untuk chat ini', 'chat'],
+])('blocked card confirms Auto for %s before retrying and keeps technical details', (label, scope) => withDOM(async () => {
   const calls = [];
   const card = createBlockedCard({ onRecoverPermission: (id, action, scope) => calls.push([id, action, scope]) }, () => 'm2');
   card.update({
@@ -53,8 +56,8 @@ test('blocked card confirms Auto before retrying and keeps technical details', (
   click(card.el.querySelectorAll('button').find(node => node.textContent === 'Ubah izin dan coba lagi'));
   expect(calls).toEqual([]);
   expect(card.el.textContent).toContain('/p');
-  click(card.el.querySelectorAll('button').find(node => node.textContent === 'Untuk giliran ini'));
-  expect(calls).toEqual([['m2', 'edit', 'turn']]);
+  click(card.el.querySelectorAll('button').find(node => node.textContent === label));
+  expect(calls).toEqual([['m2', 'edit', scope]]);
   const log = card.el.querySelector('.turn-card-log').textContent;
   expect(log).toContain('Ditolak: file_change · /p/a.md');
   expect(log).toContain('Token: 5 masuk · 2 keluar');

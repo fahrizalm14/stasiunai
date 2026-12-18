@@ -35,9 +35,10 @@ export function buildArgs(opts) {
   // Without this flag the CLI denies prompts itself and never sends can_use_tool.
   if (preset === 'ask' && !opts.minimal && opts.onApproval) args.push('--permission-prompt-tool', 'stdio');
   // Worktree sessions must not write into the origin checkout outside their working directory.
-  if (opts.protectWrites && !opts.minimal) {
-    args.push(`--settings=${JSON.stringify({ permissions: { blockWritesOutsideWorkingDirectories: true } })}`);
-  }
+  const permissions = {};
+  if (opts.protectWrites && !opts.minimal) permissions.blockWritesOutsideWorkingDirectories = true;
+  if (opts.networkAccess === true && !opts.minimal && !opts.remote) permissions.allow = ['WebFetch', 'WebSearch'];
+  if (Object.keys(permissions).length) args.push(`--settings=${JSON.stringify({ permissions })}`);
   if (opts.sessionId) args.push('--resume', opts.sessionId);
   // A side chat forks the parent session into a new, unsaved session, so the parent transcript is never appended to.
   if (opts.sideChat && opts.sessionId && !opts.minimal) args.push('--fork-session', '--no-session-persistence');
