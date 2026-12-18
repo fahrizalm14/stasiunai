@@ -9,6 +9,7 @@ import {
   validateLocalPreviewUrl,
 } from '../core/artifacts.js';
 import { createIcon } from './icons.js';
+import { createFileIcon } from './language-icons.js';
 import { createArtifactFrame, openArtifact, renderFilePreview } from './artifact-preview.js';
 import { createSpinner } from './spinner.js';
 import { createArtifactViewer } from './artifact-viewer.js';
@@ -264,7 +265,7 @@ export function createArtifactsTab(container, opts) {
       tagEl.className = 'artifact-row-tag';
       tagEl.textContent = item.source === 'antigravity' ? 'Antigravity' : item.source === 'codex' ? 'Codex' : item.kind.toUpperCase();
 
-      btn.append(nameEl, tagEl);
+      btn.append(createFileIcon(item.name), nameEl, tagEl);
       btn.addEventListener('click', () => selectArtifact(item.path));
 
       li.appendChild(btn);

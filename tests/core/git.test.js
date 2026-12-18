@@ -222,3 +222,28 @@ test('surfaces fatal Git errors other than non-repositories', async () => {
   });
   await expect(status(platform, '/tmp/proj')).rejects.toThrow('dubious ownership');
 });
+
+test('binary files preview as a notice, not as bytes, for both untracked and tracked changes', () => inTemp(async root => {
+  const platform = createNodePlatform();
+  const git = args => platform.proc.run('/usr/bin/git', args, { cwd: root });
+  expect((await git(['init', '-q'])).code).toBe(0);
+  await writeFile(`${root}/notes.txt`, 'plain text\n');
+  await writeFile(`${root}/logo.bin`, Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x0d, 0x0a, 0x1a]));
+  expect((await git(['add', 'notes.txt', 'logo.bin'])).code).toBe(0);
+  expect((await git(['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'init'])).code).toBe(0);
+
+  await writeFile(`${root}/logo.bin`, Uint8Array.from([0x00, 0x01, 0x02, 0x03]));
+  const tracked = await diff(platform, root, 'logo.bin');
+  expect(tracked.binary).toBe(true);
+  expect(tracked.lines).toEqual([]);
+
+  await writeFile(`${root}/photo.png`, Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x0d, 0x0a, 0x1a]));
+  const untracked = await diff(platform, root, 'photo.png', { untracked: true });
+  expect(untracked.binary).toBe(true);
+  expect(untracked.lines).toEqual([]);
+
+  await writeFile(`${root}/readme.md`, '# Judul\n');
+  const text = await diff(platform, root, 'readme.md', { untracked: true });
+  expect(text.binary).toBeUndefined();
+  expect(text.lines.map(line => line.text)).toEqual(['# Judul']);
+}));
