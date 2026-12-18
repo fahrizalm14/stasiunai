@@ -542,3 +542,23 @@ test('Antigravity keeps each subagent output separate within one parent step', (
   expect(snapshot[0].detail).toContain('Peneliti 2:\nB1');
   expect(snapshot[0].detail).toContain('Peneliti 1:\nA1A2');
 });
+
+test('Antigravity updates one checklist from a structured call and a JSON result', () => {
+  const pending = { content: 'Periksa kode', status: 'pending' };
+  const updates = parse(agy, [
+    { event: 'init', conversation_id: 'plan-session' },
+    { event: 'step_update', step_update: { step_index: 1, step_type: 'tool', state: 'ACTIVE',
+      tool_info: { name: 'write_todos', parameters: { Todos: [pending] } } } },
+    { event: 'step_update', step_update: { step_index: 1, step_type: 'tool', state: 'DONE',
+      tool_info: { name: 'write_todos', parameters: { Todos: [pending] },
+        output: JSON.stringify({ todos: [{ ...pending, status: 'completed' }] }) } } },
+  ]).filter(event => event.type === 'step');
+  const steps = [];
+  recordAgentStep(steps, updates[0], 0, () => 'first');
+  expect(steps[0].info.todos[0].status).toBe('pending');
+  recordAgentStep(steps, updates[1], 10, () => 'second');
+  expect(JSON.parse(JSON.stringify(steps))).toMatchObject([
+    { id: 'first', textOffset: 0, info: { todos: [{ text: 'Periksa kode', status: 'completed' }] } },
+  ]);
+  expect(steps).toHaveLength(1);
+});
