@@ -82,7 +82,10 @@ export function retryFields(context = {}) {
  */
 export function restoreTurnOutcome(message, meta) {
   if (!meta || typeof meta !== 'object') return message;
-  if (meta.blocked && typeof meta.blocked === 'object') message.blocked = meta.blocked;
+  if (meta.blocked && typeof meta.blocked === 'object') {
+    message.blocked = message.status === 'superseded' && meta.blocked.state === 'blocked'
+      ? { ...meta.blocked, state: 'resolved' } : meta.blocked;
+  }
   if (meta.sessionMissing && typeof meta.sessionMissing === 'object') {
     message.error = { code: MISSING_SESSION_CODE, message: String(meta.sessionMissing.message ?? '') };
   }

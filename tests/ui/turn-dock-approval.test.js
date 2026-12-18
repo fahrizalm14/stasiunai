@@ -82,4 +82,9 @@ test('a Plan request without a tool failure offers turn-scoped recovery after re
   });
   expect(applyTurnOutcome({ status: 'done', text }, { ...context, permission: 'edit' }, env)).toBeNull();
   expect(applyTurnOutcome({ status: 'done', text: text + '\nContoh saja.' }, context, env)).toBeNull();
+  expect(applyTurnOutcome({ status: 'done', text: 'Contoh:\n~~~~markdown\n' + text }, context, env)).toBeNull();
+
+  const superseded = restoreTurnOutcome({ id: 'm1', role: 'assistant', status: 'superseded', text }, meta);
+  expect(superseded.blocked.state).toBe('resolved');
+  expect(activeTurnPrompt({ messages: [question, superseded] })?.kind).toBe('question');
 });

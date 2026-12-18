@@ -25,7 +25,20 @@ export const PLAN_PERMISSION_INSTRUCTION = 'Preset Plan hanya untuk membaca. Jik
 /** @param {string} text */
 export function planPermissionRange(text) {
   const match = PLAN_PERMISSION_REQUEST.exec(text);
-  return match ? /** @type {[number, number]} */ ([match.index, text.length]) : null;
+  if (!match) return null;
+  // The trailing protocol block has to open outside any fenced Markdown example.
+  let openFence = '';
+  for (const line of text.slice(0, match.index).split(/\r?\n/)) {
+    const fence = /^ {0,3}(\x60{3,}(?!\x60)|~{3,})(.*)$/.exec(line);
+    if (!fence) continue;
+    const [, marker, suffix] = fence;
+    if (openFence) {
+      if (marker[0] === openFence[0] && marker.length >= openFence.length && !suffix.trim()) openFence = '';
+    } else if (marker[0] === '~' || !suffix.includes('\x60')) {
+      openFence = marker;
+    }
+  }
+  return openFence ? null : /** @type {[number, number]} */ ([match.index, text.length]);
 }
 
 /** @param {any} step */
@@ -53,7 +66,7 @@ export function reachedByOtherStep(denials, steps) {
  * @returns {PermissionBlock | null}
  */
 export function classifyPermissionBlock({
-  agent, permission, denials, steps = [], status, cwd = '', platformKind = '', accessState = 'granted', requested = false,
+  agent, permission, denials = [], steps = [], status, cwd = '', platformKind = '', accessState = 'granted', requested = false,
 }) {
   if (status === 'stopped') return null;
   let preset = 'edit';
