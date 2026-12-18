@@ -730,6 +730,24 @@ function readyComposer(root, onSend) {
   return { store, conv, composer, textarea, chips, attach };
 }
 
+test('attachment processing keeps the files in the chat where the picker opened', () => withDOM(async root => {
+  const { store, conv, composer, chips, attach } = readyComposer(root, () => true);
+  composer.render(store.state, conv);
+  const second = store.addConversation({ persisted: true, loaded: true });
+  composer.render(store.state, second);
+  const content = Promise.withResolvers();
+  const pending = composer.handleFiles([{
+    name: 'a.txt', size: 3, type: 'text/plain', text: () => content.promise,
+  }], conv);
+  await attach('b.txt');
+  content.resolve('isi');
+  await pending;
+  expect(chips()).toEqual(['b.txt']);
+
+  composer.render(store.state, conv);
+  expect(chips()).toEqual(['a.txt']);
+}));
+
 test('an accepted attachment send only clears its origin chat and keeps another draft intact', () => withDOM(async root => {
   const pending = Promise.withResolvers();
   const { store, conv, composer, textarea, chips, attach } = readyComposer(root, () => pending.promise);
