@@ -382,3 +382,16 @@ for (const [agent, model, rowKind] of [
     expect(renderedMarkdown(timeline.children.at(-1)).trim()).toBe(expectedAnswer);
   }));
 }
+
+test('file steps show the language logo even for code files that are not artifacts', () => withDOM(() => {
+  const timeline = createMessageTimeline();
+  const edit = { id: 'edit-ts', kind: 'file', title: 'Ubah', detail: '', state: 'done', textOffset: 6, info: { op: 'edit', path: 'src/app.ts' } };
+  timeline.update('Awal. Jawaban akhir.', [edit], false);
+  const group = timeline.el.querySelector('.step-group');
+  group.open = true;
+  group.dispatchEvent(new Event('toggle'));
+  const icon = group.querySelector('.step-file-icon');
+  expect(icon.hidden).toBe(false);
+  expect(icon.dataset.file).toBe('src/app.ts');
+  expect(icon.children[0].dataset.lang).toBe('typescript');
+}));

@@ -359,6 +359,7 @@ export const messages = {
   "graph.not_repo": "This folder is not a Git repository.",
   "graph.load_failed": "Failed to load Git history.",
   "changes.not_repo": "This folder is not a Git repository",
+  "changes.binary_preview": "Binary file, no preview available.",
   "changes.discard": "Discard changes",
   "changes.discard_short": "Discard",
   "memory.load_failed": "Failed to load memory.",

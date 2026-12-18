@@ -242,6 +242,8 @@ async function workspaceFile(platform, cwd, relPath, { forTrash = false } = {}) 
 async function addedFileDiff(platform, cwd, relPath) {
   const path = await workspaceFile(platform, cwd, relPath);
   const { base64, truncated } = await readBoundedFile(platform, path, MAX_UNTRACKED_BYTES, { clip: true });
+  // Git's own heuristic: a NUL byte in the first 8 KB marks a binary file. Its bytes are not text to preview.
+  if (atob(base64.slice(0, 11008)).includes('\0')) return { raw: '', lines: [], untracked: true, truncated, binary: true };
   const content = decodeFileText(base64).replace(/\r\n?/g, '\n');
   const rawLines = content ? content.split('\n') : [];
   if (rawLines.at(-1) === '') rawLines.pop();
@@ -266,6 +268,8 @@ export async function diff(platform, cwd, relPath, opts = {}) {
   ]);
   if (res.code !== 0) throw gitError(res, 'diff');
   const raw = res.stdout || '';
+  // git prints this line instead of content for binary files, so there is nothing to preview.
+  if (/^Binary files .* differ$/m.test(raw)) return { raw: '', lines: [], untracked: false, truncated: false, binary: true };
   return { raw, lines: parseDiffLines(raw), untracked: false, truncated: Boolean(res.truncated) };
 }
 

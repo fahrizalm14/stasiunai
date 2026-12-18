@@ -360,6 +360,7 @@ export const messages = {
   "graph.not_repo": "Folder ini bukan repo Git.",
   "graph.load_failed": "Riwayat Git gagal dimuat.",
   "changes.not_repo": "Folder ini bukan repo git",
+  "changes.binary_preview": "File biner, pratinjau tidak tersedia.",
   "changes.discard": "Batalkan perubahan",
   "changes.discard_short": "Batalkan",
   "memory.load_failed": "Memori gagal dimuat.",

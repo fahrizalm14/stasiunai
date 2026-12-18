@@ -184,10 +184,12 @@ function createStepRow(onOpen, handlers = {}) {
         : step.backgroundInterrupted ? 'Status tidak tersedia' : state === 'done' ? '' : stateLabels[state];
       status.hidden = !status.textContent;
       artifactPath = step.kind === 'file' ? handlers.artifactForStep?.(step) ?? '' : '';
-      if (fileIcon.dataset.file !== artifactPath) {
-        fileIcon.dataset.file = artifactPath;
-        fileIcon.replaceChildren(...(artifactPath ? [createFileIcon(artifactPath)] : []));
-        fileIcon.hidden = !artifactPath;
+      // Any file the step touched gets its icon, not only the artifact kinds that can open in the panel.
+      const fileName = step.kind === 'file' && !(step.info?.files?.length > 1) ? step.info?.path || artifactPath : '';
+      if (fileIcon.dataset.file !== fileName) {
+        fileIcon.dataset.file = fileName;
+        fileIcon.replaceChildren(...(fileName ? [createFileIcon(fileName)] : []));
+        fileIcon.hidden = !fileName;
       }
       openLink.hidden = !artifactPath || !handlers.onOpenArtifact;
       openLink.setAttribute('aria-label', `Buka ${artifactPath.split('/').pop() || 'artefak'} di panel`);
