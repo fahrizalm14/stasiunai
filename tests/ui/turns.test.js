@@ -535,3 +535,24 @@ test('Claude answer after a finished background task is appended to its original
   emitLate({ type: 'done', status: 'success' });
   expect(reply.text).toBe('Mulai lanjutan');
 });
+
+test('interrupted checklist is supplied as background to each agent on continuation', async () => {
+  for (const agent of ['claude', 'codex', 'agy']) {
+    const calls = [];
+    const { turns, conv, store, idle } = setup(async function* (_platform, selected, options) {
+      calls.push({ selected, prompt: options.prompt });
+      yield { type: 'done', status: 'success' };
+    });
+    store.state.modelsByAgent[agent] = [{ id: 'model', label: 'Model', efforts: [] }];
+    conv.activeAgent = agent;
+    conv.activeModel = 'model';
+    conv.messages.push({ role: 'assistant', status: 'stopped', steps: [{ kind: 'plan', info: {
+      op: 'todo', todos: [{ text: 'Periksa', status: 'completed' }, { text: 'Perbaiki', status: 'in_progress' }],
+    } }] });
+    expect(turns.send('Lanjutkan')).toBe(true);
+    await idle();
+    expect(calls[0].selected).toBe(agent);
+    expect(calls[0].prompt).toContain('"text":"Perbaiki","status":"in_progress"');
+    expect(calls[0].prompt).toContain('data latar belakang');
+  }
+});
