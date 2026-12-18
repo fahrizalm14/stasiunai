@@ -69,6 +69,16 @@ for (const [agent, adapter] of Object.entries(adapters)) {
   });
 }
 
+test('Claude task lifecycle notes never become chat rows', () => {
+  const notes = [
+    { type: 'system', subtype: 'task_progress', task_id: 't1', tool_use_id: 'tool-1',
+      description: 'Running cd /repo && ls', usage: { total_tokens: 10, duration_ms: 20 }, last_tool_name: 'Bash' },
+    { type: 'system', subtype: 'task_updated', task_id: 't1', patch: { status: 'completed' } },
+    { type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 't1' }] },
+  ];
+  expect(parse(claude, notes)).toEqual([]);
+});
+
 test('Claude partial text, tool-result pairing, quota window and usage', () => {
   const events = parse(claude, [
     { type: 'stream_event', event: { type: 'message_start', message: { id: 'm1' } } },
