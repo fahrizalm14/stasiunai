@@ -212,6 +212,22 @@ html[data-platform="desktop"] .app-shell.is-sidebar-rail .brand-identity,
   gap: 4px;
 }
 
+.panel-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.panel-toolbar-note {
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.panel-toolbar-note:empty { display: none; }
+
 /* Pull request indicator in the Changes toolbar: icon, CI dot, and PR number. */
 .panel-pr-btn {
   display: inline-flex;

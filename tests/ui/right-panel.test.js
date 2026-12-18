@@ -445,6 +445,10 @@ test('rejects unsafe local preview inputs and opens the allowed URL in a restric
   panel.setOpen(true);
   panel.setTab('artifacts');
   const bar = panel.el.querySelector('.artifact-url-bar');
+  // The web preview is behind the toolbar's globe button, not a permanent address bar.
+  expect(bar.hidden).toBe(true);
+  panel.el.querySelector('.artifact-web-toggle').dispatchEvent(new Event('click'));
+  expect(bar.hidden).toBe(false);
   const input = bar.querySelector('input');
   for (const value of ['http://localhost.evil.com:3000', 'https://127.0.0.1:3000', 'http://127.0.0.1@evil.com', 'javascript:alert(1)']) {
     input.value = value;
