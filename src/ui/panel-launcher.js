@@ -1,11 +1,12 @@
+import { t } from '../core/i18n/index.js';
 import { createIcon } from './icons.js';
 
 // Each launcher row names its own count; an unknown tool keeps its static detail.
 const COUNT_LABELS = {
-  changes: count => (count ? `${count} file berubah` : 'Tidak ada perubahan'),
-  tasks: count => (count ? `${count} berjalan` : 'Tidak ada pekerjaan'),
-  memory: count => (count ? `${count} memori` : 'Belum ada memori'),
-  artifacts: count => (count ? `${count} artefak` : 'Belum ada artefak'),
+  changes: count => (count ? t('panel.count.0', { count }) : t('panel.count.1')),
+  tasks: count => (count ? t('panel.count.2', { count }) : t('panel.count.3')),
+  memory: count => (count ? t('panel.count.4', { count }) : t('panel.count.5')),
+  artifacts: count => (count ? t('panel.count.6', { count }) : t('panel.count.7')),
 };
 
 function makeRow({ label, icon, detail, action }) {
@@ -20,7 +21,7 @@ function makeRow({ label, icon, detail, action }) {
   status.textContent = detail || '';
   button.append(createIcon(icon, { size: 17 }), title, status, createIcon('chevron-right', { size: 13 }));
   button.addEventListener('click', action);
-  return { button, status };
+  return { button, status, title };
 }
 
 export function createPanelLauncher({ tools, openTool, openWeb, openFile, openArtifact }) {
@@ -32,20 +33,22 @@ export function createPanelLauncher({ tools, openTool, openWeb, openFile, openAr
   const heading = document.createElement('h2');
   heading.id = 'workspace-launcher-title';
   heading.className = 'panel-launch-heading';
-  heading.textContent = 'Ruang kerja';
+  heading.textContent = t('ui.extra.38');
   heading.tabIndex = -1;
 
   const list = document.createElement('div');
   list.className = 'panel-launch-tools';
   const rows = new Map();
+  const counts = new Map();
+  let currentFolder = '~';
   for (const tool of tools) {
     const row = makeRow({ ...tool, action: () => openTool(tool.id) });
     row.button.dataset.tool = tool.id;
-    rows.set(tool.id, row.status);
+    rows.set(tool.id, row);
     list.appendChild(row.button);
   }
-  const web = makeRow({ label: 'Pratinjau web', icon: 'globe', detail: 'Localhost', action: openWeb });
-  const file = makeRow({ label: 'File proyek', icon: 'folder', detail: 'Buka folder lokal', action: openFile });
+  const web = makeRow({ label: t('ui.extra.39'), icon: 'globe', detail: 'Localhost', action: openWeb });
+  const file = makeRow({ label: t('ui.extra.40'), icon: 'folder', detail: t('ui.extra.41'), action: openFile });
   file.button.dataset.tool = 'files';
   list.append(web.button, file.button);
 
@@ -58,7 +61,7 @@ export function createPanelLauncher({ tools, openTool, openWeb, openFile, openAr
   artifacts.className = 'panel-launch-artifacts';
   artifacts.hidden = true;
   const artifactHeading = document.createElement('h3');
-  artifactHeading.textContent = 'Artefak percakapan';
+  artifactHeading.textContent = t('ui.extra.42');
   const artifactList = document.createElement('div');
   artifactList.className = 'panel-launch-tools';
   let listedArtifacts = [];
@@ -68,14 +71,29 @@ export function createPanelLauncher({ tools, openTool, openWeb, openFile, openAr
   return {
     el,
     focus: () => heading.focus(),
+    translate(tools) {
+      heading.textContent = t('ui.extra.38');
+      artifactHeading.textContent = t('ui.extra.42');
+      web.title.textContent = t('ui.extra.39');
+      file.title.textContent = t('ui.extra.40');
+      if (currentFolder === '~') file.status.textContent = t('ui.extra.43');
+      for (const tool of tools) {
+        const row = rows.get(tool.id);
+        row.title.textContent = tool.label;
+        row.status.textContent = counts.has(tool.id) && COUNT_LABELS[tool.id]
+          ? COUNT_LABELS[tool.id](counts.get(tool.id)) : tool.detail;
+      }
+    },
     setCount(id, count) {
-      const status = rows.get(id);
+      counts.set(id, count);
+      const status = rows.get(id)?.status;
       const format = COUNT_LABELS[id];
       if (!status || !format) return;
       status.textContent = format(count);
     },
     setFolder(cwd) {
-      file.status.textContent = cwd === '~' ? 'Folder utama' : cwd.replace(/\/+$/, '').split('/').pop() || cwd;
+      currentFolder = cwd;
+      file.status.textContent = cwd === '~' ? t('ui.extra.43') : cwd.replace(/\/+$/, '').split('/').pop() || cwd;
       file.button.title = cwd;
       error.hidden = true;
     },

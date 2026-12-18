@@ -1,3 +1,5 @@
+import { refreshPanelLabels } from './panel-language.js';
+import { onLocaleChange, t } from '../core/i18n/index.js';
 // Resizable workspace drawer, visibility and conversation integration.
 
 import { createIcon } from './icons.js';
@@ -221,15 +223,24 @@ export function createRightPanel(opts) {
     resizer.hidden = !open;
     setShellClass('is-panel-open', open);
 
-    const label = open ? 'Tutup panel kanan' : 'Buka panel kanan';
-    toggleBtn.setAttribute('aria-label', label);
+    translateToggle();
     toggleBtn.setAttribute('aria-expanded', String(open));
     toggleBtn.classList.toggle('is-active', open);
-    toggleBtn.title = `${label} (⌘.)`;
 
     if (persist && !(window.innerWidth <= 760)) writeStorage(OPEN_KEY, open ? '1' : '0');
     notifyActiveTabVisibility();
   }
+
+  function translateToggle() {
+    const label = t(open ? 'panel.close' : 'panel.open');
+    toggleBtn.setAttribute('aria-label', label);
+    toggleBtn.title = `${label} (⌘.)`;
+  }
+
+  onLocaleChange(() => {
+    translateToggle();
+    refreshPanelLabels(panelEl);
+  });
 
   toggleBtn.addEventListener('click', () => setOpen(!open, true));
   window.addEventListener('keydown', event => {

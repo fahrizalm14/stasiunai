@@ -1,3 +1,4 @@
+import { t } from '../core/i18n/index.js';
 // Pull request indicator in the Changes toolbar: an icon button with a CI dot and the PR number.
 // Clicking it opens a popover with the PR's status, a copyable link, and "Merge when ready".
 // Everything from gh is written with textContent.
@@ -89,7 +90,7 @@ export function createPullRequestIndicator({ popover, getPlatform, canCreate = (
     const title = el('strong', 'panel-pr-title', `#${pr.number} ${pr.title}`);
     const meta = el('p', 'panel-pr-meta', `${STATE_LABEL[pr.state]} · ${passed} lulus · ${failed} gagal · ${pending} berjalan`);
     const url = el('code', 'panel-pr-url', pr.url);
-    const copy = el('button', 'panel-btn-ghost', 'Salin link');
+    const copy = el('button', 'panel-btn-ghost', t('panel.copy_pr_link'));
     copy.type = 'button';
     enableCopy(copy, () => pr.url);
     const error = el('p', 'panel-status-msg is-error');
@@ -108,7 +109,7 @@ export function createPullRequestIndicator({ popover, getPlatform, canCreate = (
         popover.close(true);
         void refresh();
       } catch (err) {
-        error.textContent = err?.message || 'Gagal mengaktifkan merge otomatis.';
+        error.textContent = err?.message || t('panel.remaining.27');
         error.hidden = false;
         merge.disabled = pr.state !== 'open';
       }

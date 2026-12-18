@@ -1,3 +1,5 @@
+import { panelLabel } from './panel-language.js';
+import { t } from '../core/i18n/index.js';
 // Memori tab: pending approvals, then Session / Project / Global memories with edit, delete
 // (undoable), promote, "Terapkan sekarang" and the estimated token cost of a new session.
 
@@ -22,7 +24,7 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
   toolbar.className = 'panel-toolbar';
   const toolbarTitle = document.createElement('span');
   toolbarTitle.className = 'panel-toolbar-title';
-  toolbarTitle.textContent = 'Memori';
+  panelLabel(toolbarTitle, 'textContent', 'memory.title');
   const toolbarActions = document.createElement('div');
   toolbarActions.className = 'panel-toolbar-actions';
   const refreshBtn = document.createElement('button');
@@ -44,7 +46,7 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
   let seq = 0;
   let relatedId = '';
 
-  const fail = error => toast(error?.message || 'Memori gagal diproses.', { tone: 'error' });
+  const fail = error => toast(error?.message || t('memory.failed'), { tone: 'error' });
 
   /** Load everything the tab shows; null when storage is not ready. */
   async function load() {
@@ -140,7 +142,7 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
       try {
         const result = await memory.services().scopes.session(conv.id).add(text);
         input.value = '';
-        toast(result.action === 'unchanged' ? 'Sudah ada di memori sesi.' : 'Memori sesi ditambahkan.');
+        toast(result.action === 'unchanged' ? t('memory.exists') : t('memory.added'));
         await refresh();
       } catch (error) { fail(error); }
     });
@@ -168,13 +170,13 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
       li.textContent = `${getHome()}/${rel}`;
       files.appendChild(li);
     }
-    const cancel = smallButton('Batal', 'Batal membersihkan', () => { box.hidden = true; open.hidden = false; open.focus(); });
+    const cancel = smallButton('Batal', t('memory.cancel_cleanup'), () => { box.hidden = true; open.hidden = false; open.focus(); });
     const confirm = smallButton('Bersihkan', 'Bersihkan blok lama sekarang', async () => {
       try {
         const results = await memory.cleanLegacy();
         const removed = results.filter(r => r.status === 'removed').length;
         const corrupt = results.filter(r => r.status === 'corrupt').length;
-        toast(removed ? `Blok lama dihapus dari ${removed} file.` : 'Tidak ada blok lama yang perlu dihapus.');
+        toast(removed ? `Blok lama dihapus dari ${removed} file.` : t('panel.remaining.18'));
         if (corrupt) toast(`${corrupt} file punya penanda rusak dan tidak diubah.`, { tone: 'warning' });
       } catch (error) { fail(error); }
       box.hidden = true;
@@ -193,14 +195,14 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
     if (!data || data.error) {
       const empty = document.createElement('div');
       empty.className = 'panel-empty';
-      empty.textContent = data?.error ? 'Memori gagal dimuat.' : 'Memori tersedia setelah penyimpanan siap.';
+      empty.textContent = data?.error ? t('memory.load_failed') : t('memory.storage_pending');
       body.replaceChildren(empty);
       onCountChange(0);
       return;
     }
     if (data.related) {
-      const el = section('Memori terkait', data.related.length);
-      el.append(list(data.related, 'Tidak ada memori bersama dari percakapan ini.'));
+      const el = section(t('memory.related'), data.related.length);
+      el.append(list(data.related, t('panel.remaining.19')));
       el.append(smallButton('Semua memori', 'Kembali ke semua memori', () => { relatedId = ''; void render(); }));
       body.replaceChildren(el);
       return;
@@ -211,22 +213,22 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
     const frag = document.createDocumentFragment();
 
     if (pending.length) {
-      const pend = section('Menunggu persetujuanmu', pending.length, 'Belum dikirim ke agen sampai kamu setujui.');
+      const pend = section(t('panel.remaining.20'), pending.length, t('panel.remaining.21'));
       pend.classList.add('is-pending');
       pend.append(list(pending, ''));
       frag.append(pend);
     }
-    const sessionEl = section('Sesi ini', active('session').length);
-    sessionEl.append(list(active('session'), conv?.persisted ? 'Belum ada memori untuk sesi ini.' : 'Mulai percakapan untuk menambah memori sesi.'));
+    const sessionEl = section(t('memory.session'), active('session').length);
+    sessionEl.append(list(active('session'), conv?.persisted ? t('panel.remaining.22') : t('panel.remaining.23')));
     if (conv?.persisted) sessionEl.append(addForm());
     frag.append(sessionEl);
     if (data.project) {
       const projectEl = section('Proyek', active('project').length);
-      projectEl.append(list(active('project'), 'Belum ada memori proyek.'));
+      projectEl.append(list(active('project'), t('panel.remaining.24')));
       frag.append(projectEl);
     }
     const globalEl = section('Global', active('global').length, 'Berlaku di semua percakapan');
-    globalEl.append(list(active('global'), 'Belum ada memori global.'), legacyCleanup());
+    globalEl.append(list(active('global'), t('panel.remaining.25')), legacyCleanup());
     frag.append(globalEl);
 
     const footer = document.createElement('div');
@@ -266,7 +268,7 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
         const current = await store.get(item.name);
         if (current) await store.put({ ...current, status: undefined, approved: true });
       }
-      toast('Memori disetujui.', { tone: 'success' });
+      toast(t('memory.approved'), { tone: 'success' });
     } catch (error) { fail(error); }
     await refresh();
   }
@@ -275,7 +277,7 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
     try {
       if (item.scope === 'session') await storeFor(item).dismiss(item.id);
       else await storeFor(item).remove(item.name);
-      toast('Memori diabaikan.');
+      toast(t('memory.dismissed'));
     } catch (error) { fail(error); }
     await refresh();
   }
@@ -286,10 +288,10 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
       else {
         const store = storeFor(item);
         const current = await store.get(item.name);
-        if (!current) throw new Error('Memori tidak ditemukan.');
+        if (!current) throw new Error(t('memory.missing'));
         await store.put({ ...current, description: text.slice(0, 140), body: text });
       }
-      toast('Memori disimpan. Berlaku di sesi berikutnya.', { tone: 'success' });
+      toast(t('memory.saved'), { tone: 'success' });
       await refresh();
       return true;
     } catch (error) { fail(error); return false; }
@@ -300,7 +302,7 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
       const store = storeFor(item);
       const result = item.scope === 'session' ? await store.remove(item.id) : await store.remove(item.name);
       await refresh();
-      toast('Memori dihapus.', {
+      toast(t('memory.deleted'), {
         actionLabel: 'Urungkan',
         onAction: async () => {
           try {
@@ -329,9 +331,9 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
   async function onApplyNow() {
     try {
       const result = await memory.applyNow(conv);
-      toast(result.applied ? 'Perubahan memori dikirim bersama pesanmu berikutnya.'
-        : result.reason === 'no-session' ? 'Memori sudah ikut di pesan pertama sesi baru.'
-          : 'Tidak ada perubahan memori untuk diterapkan.');
+      toast(result.applied ? t('memory.applied')
+        : result.reason === 'no-session' ? t('memory.applied_new')
+          : t('panel.remaining.26'));
     } catch (error) { fail(error); }
   }
 

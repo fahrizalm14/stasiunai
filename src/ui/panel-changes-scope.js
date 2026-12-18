@@ -1,3 +1,4 @@
+import { t } from '../core/i18n/index.js';
 // Scopes of the Changes panel: the whole working folder, the files one chat changed, one of its turns,
 // or everything since the chat's first commit. Chat scopes come from the step records of the messages.
 
@@ -6,10 +7,10 @@ import { changedFiles } from './step-summary.js';
 /** @typedef {'folder' | 'chat' | 'turn' | 'branch'} ChangeScope */
 
 export const SCOPES = /** @type {{id: ChangeScope, label: string, note: string}[]} */ ([
-  { id: 'folder', label: 'Folder kerja', note: 'Semua perubahan di folder kerja.' },
-  { id: 'chat', label: 'Dari chat ini', note: 'File yang diubah chat ini. Diff menampilkan kondisi file saat ini.' },
-  { id: 'turn', label: 'Per giliran', note: 'File yang diubah pada giliran terpilih. Diff menampilkan kondisi file saat ini.' },
-  { id: 'branch', label: 'Sejak commit awal', note: 'Semua perubahan sejak commit awal chat. Hanya dilihat; batalkan dan commit dilakukan di Folder kerja.' },
+  { id: 'folder', get label() { return t('changes.scope.folder'); }, get note() { return t('changes.scope.folder.note'); } },
+  { id: 'chat', get label() { return t('changes.scope.chat'); }, get note() { return t('changes.scope.chat.note'); } },
+  { id: 'turn', get label() { return t('changes.scope.turn'); }, get note() { return t('changes.scope.turn.note'); } },
+  { id: 'branch', get label() { return t('changes.scope.branch'); }, get note() { return t('changes.scope.branch.note'); } },
 ]);
 
 /**

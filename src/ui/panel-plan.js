@@ -1,3 +1,5 @@
+import { panelLabel } from './panel-language.js';
+import { t } from '../core/i18n/index.js';
 // Plan tab: displays latest agent plan step (checklist or Markdown) and collapsible previous plans.
 
 import { createIcon } from './icons.js';
@@ -108,7 +110,7 @@ function renderPlanBody(step, isLive = false) {
   if (todos?.length === 0) {
     const empty = document.createElement('p');
     empty.className = 'panel-empty';
-    empty.textContent = 'Daftar tugas kosong.';
+    panelLabel(empty, 'textContent', 'panel.static.0');
     return empty;
   }
   const items = parsePlanItems(todos) ?? parsePlanItems(step.detail);
@@ -172,7 +174,7 @@ export function createPlanTab(container) {
     if (!entries.length) {
       const empty = document.createElement('div');
       empty.className = 'panel-empty';
-      empty.textContent = 'Belum ada rencana. Agen menyusun rencana untuk tugas bertahap, atau pakai izin Plan.';
+      panelLabel(empty, 'textContent', 'panel.static.1');
       body.replaceChildren(empty);
       return;
     }
@@ -190,7 +192,8 @@ export function createPlanTab(container) {
 
     const titleEl = document.createElement('span');
     titleEl.className = 'plan-title';
-    titleEl.textContent = latest.step.title || 'Rencana';
+    if (latest.step.title && latest.step.title !== 'Rencana') titleEl.textContent = latest.step.title;
+    else panelLabel(titleEl, 'textContent', 'ui.extra.26');
 
     header.appendChild(titleEl);
     if (latest.live && latest.step.state === 'running') {
@@ -209,7 +212,7 @@ export function createPlanTab(container) {
 
       const summary = document.createElement('summary');
       summary.className = 'plan-history-summary';
-      summary.textContent = `Rencana sebelumnya (${previous.length})`;
+      panelLabel(summary, 'textContent', 'plan.previous', { count: previous.length });
       details.appendChild(summary);
 
       const list = document.createElement('div');

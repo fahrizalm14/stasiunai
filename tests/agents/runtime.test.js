@@ -122,10 +122,11 @@ test('Codex matches completed rollout usage across turns and ignores large tool 
   const sessions = `${home}/.codex/sessions/2026/12/18`;
   const path = `${sessions}/rollout-2026-12-18T15-26-33-${threadId}.jsonl`;
   const usage = { input_tokens: 52_000, cached_input_tokens: 10_000, output_tokens: 600 };
+  let reportedUsage = usage;
   const platform = createFakePlatform({ delay: 0, loadSample: async () => ({
     stdout: [
       { type: 'thread.started', thread_id: threadId },
-      { type: 'turn.completed', usage },
+      { type: 'turn.completed', usage: reportedUsage },
     ].map(record => JSON.stringify(record)).join('\n'),
     code: 0,
   }) });
@@ -146,18 +147,29 @@ test('Codex matches completed rollout usage across turns and ignores large tool 
     rollout(tokenCount(37_000, usage)),
     rollout(done),
   ];
+  const laterTotal = { input_tokens: 142_000, cached_input_tokens: 80_000, output_tokens: 1_000, reasoning_output_tokens: 50 };
   const laterTurn = [
-    rollout(start), rollout(tokenCount(90_000, { input_tokens: 142_000, output_tokens: 1000 })), rollout(done),
+    rollout(start),
+    rollout(tokenCount(50_000, { input_tokens: 102_000, cached_input_tokens: 50_000, output_tokens: 850 })),
+    rollout(tokenCount(40_000, laterTotal)),
+    rollout(done),
   ];
   await mkdir(sessions, { recursive: true });
-  const run = () => collect(codex.run(platform, { cwd: '/test', prompt: 'hello' }));
+  const run = (sessionId) => collect(codex.run(platform, { cwd: '/test', prompt: 'hello', sessionId }));
 
   await write([...firstTurn, ...laterTurn]);
   const events = await run();
   expect(events.at(-2)).toMatchObject({
-    type: 'usage', inputTokens: 52_000, outputTokens: 600, contextTokens: 37_000, contextWindow: 475_000,
+    type: 'usage', usageScope: 'turn', inputTokens: 52_000, outputTokens: 600, contextTokens: 37_000, contextWindow: 475_000,
   });
   expect(events.at(-1)).toEqual({ type: 'done', status: 'success' });
+
+  reportedUsage = { ...laterTotal, cache_write_input_tokens: 0 };
+  expect((await run(threadId)).at(-2)).toMatchObject({
+    type: 'usage', usageScope: 'turn', inputTokens: 90_000, outputTokens: 400, cacheReadTokens: 70_000,
+    cacheWriteTokens: 0, thinkingTokens: 50, contextTokens: 40_000, contextWindow: 475_000,
+  });
+  reportedUsage = usage;
 
   await write([...firstTurn, ...laterTurn].map(({ timestamp, ...record }, ordinal) => ({
     timestamp, ordinal, ...record,
@@ -168,6 +180,7 @@ test('Codex matches completed rollout usage across turns and ignores large tool 
 
   await write([...firstTurn, rollout(start), rollout(done)]);
   const ambiguous = await run();
+  expect(ambiguous.findLast(event => event.type === 'usage').usageScope).toBe('session');
   expect(ambiguous.findLast(event => event.type === 'usage').contextTokens).toBeUndefined();
 
   await write(laterTurn);
