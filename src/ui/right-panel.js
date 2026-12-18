@@ -8,6 +8,7 @@ import { createArtifactsTab } from './panel-artifacts.js';
 import { createPanelNavigation } from './panel-navigation.js';
 import { createTasksTab } from './task-panel.js';
 import { createSideChatTab } from './panel-side-chat.js';
+import { createGitGraphTab } from './panel-git-graph.js';
 
 export const DEFAULT_PANEL_WIDTH = 420;
 export const MIN_PANEL_WIDTH = 320;
@@ -170,6 +171,7 @@ export function createRightPanel(opts) {
     onClose: () => opts.onSideChatClose?.(),
     onSend: text => opts.onSideChatSend?.(text),
   });
+  const gitGraphTab = createGitGraphTab(navigation.getView('graph'), { getPlatform });
 
   // Restore saved state
   const savedWidth = Number(readStorage(WIDTH_KEY));
@@ -203,6 +205,7 @@ export function createRightPanel(opts) {
     if (activeTab !== 'memory') memoryTab?.onHide();
     if (activeTab === 'changes') changesTab.onShow();
     else if (activeTab === 'plan') planTab.render(currentConv);
+    else if (activeTab === 'graph') gitGraphTab.refresh();
     else if (activeTab === 'terminal') terminalTab.onShow();
     else if (activeTab === 'artifacts') artifactsTab.onShow();
     else if (activeTab === 'memory') memoryTab?.onShow();
@@ -342,6 +345,7 @@ export function createRightPanel(opts) {
   function setConversation(conv) {
     currentConv = conv;
     planTab.render(conv);
+    gitGraphTab.render(conv);
     renderTasks(conv);
     memoryTab?.setConversation(conv);
     changesTab.setWorktree(conv?.worktree ?? null, conv?.title ?? '');
@@ -376,6 +380,7 @@ export function createRightPanel(opts) {
     if (completed === currentConv) {
       planTab.render(currentConv);
       changesTab.onTurnDone({ loadSelected: open && navigation.getActive() === 'changes' });
+      if (open && navigation.getActive() === 'graph') gitGraphTab.refresh();
     }
     void artifactsTab.onTurnDone(completed).catch(() => {});
   }

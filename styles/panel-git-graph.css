@@ -1,0 +1,243 @@
+/* Git Graph tab: lane graph, commit rows, and the selected-commit detail section. */
+
+.panel-git-graph {
+  overflow: hidden;
+}
+
+.git-graph-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-divider);
+  font-size: var(--text-2xs);
+  color: var(--text-muted);
+}
+
+.git-graph-reload {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.git-graph-reload:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.git-graph-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.git-graph-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  min-width: 0;
+  padding: 0 6px 0 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+.git-graph-row:hover,
+.git-graph-row.is-selected {
+  background: var(--surface-hover);
+}
+
+.git-graph-row.is-selected {
+  background: var(--surface-active);
+}
+
+.git-graph-lane {
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
+.git-graph-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.git-graph-node {
+  stroke: var(--surface-raised);
+  stroke-width: 2;
+}
+
+.git-graph-hash {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: var(--text-3xs);
+  color: var(--text-muted);
+}
+
+.git-graph-refs {
+  display: inline-flex;
+  gap: 3px;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.git-graph-pill {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-3xs);
+  font-weight: var(--weight-medium);
+  line-height: 16px;
+  background: var(--surface-pill);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.git-graph-pill.is-branch { background: var(--success-soft); color: var(--success); }
+.git-graph-pill.is-remote { background: var(--surface-pill); color: var(--text-muted); }
+.git-graph-pill.is-tag { background: var(--warning-soft); color: var(--warning); }
+.git-graph-pill.is-head { background: var(--accent-soft); color: var(--accent); }
+
+.git-graph-subject {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.git-graph-detail {
+  flex: 0 0 auto;
+  max-height: 55%;
+  overflow-y: auto;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--border-divider);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: var(--text-xs);
+}
+
+.git-graph-detail[hidden] {
+  display: none;
+}
+
+.git-graph-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.git-graph-detail-hash {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  color: var(--text-muted);
+  word-break: break-all;
+}
+
+.git-graph-detail-close {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.git-graph-detail-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.git-graph-detail-meta,
+.git-graph-detail-status {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.git-graph-detail-status.is-error {
+  color: var(--danger);
+}
+
+.git-graph-detail-refs,
+.git-graph-detail-parents {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-muted);
+}
+
+.git-graph-parent {
+  border: 0;
+  background: none;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  color: var(--accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.git-graph-message {
+  margin: 0;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.git-graph-files-title {
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+}
+
+.git-graph-files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.git-graph-files li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.git-graph-file-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  color: var(--text-secondary);
+}

@@ -221,6 +221,9 @@ function mountChatShell() {
     getPlatform: () => (canSend(store.state) ? activePlatform : null),
     getWorkspace: persistence.getWorkspace,
     getBackgroundWork: () => store.backgroundWork,
+    taskControls: { stopTurn: (conv, message) => {
+      if (conv.running && message.status === 'streaming' && conv.messages.includes(message)) turns.stop(conv);
+    } },
     revealTaskMessage: (id, stepId) => messagesView.revealMessage(id, stepId),
     onSideChatClose: () => sideChats.close(store.getActiveConversation()?.id),
     onSideChatSend: text => {
@@ -517,6 +520,17 @@ function mountChatShell() {
     rightPanel?.renderSideChat(conv ? sideChats.get(conv.id) : null);
   });
 
+  function backgroundTurn() {
+    const conv = store.getActiveConversation();
+    const message = conv?.running && conv.messages.findLast(item => item.role === 'assistant' && item.status === 'streaming');
+    if (!message) return false;
+    message.backgroundTurn = true;
+    store.notify();
+    rightPanel?.setOpen(true, true);
+    rightPanel?.setTab('tasks');
+    return true;
+  }
+
   const composer = createComposer(composerEl, {
     popover: popoverMenu,
     onRequestModels: ensureModelsLoaded,
@@ -542,6 +556,7 @@ function mountChatShell() {
       })();
     },
     onStop: turns.stop,
+    onBackground: backgroundTurn,
     onAgentChange(agent) {
       const conv = store.getActiveConversation();
       conv.activeAgent = agent;
@@ -576,7 +591,7 @@ function mountChatShell() {
         initialPath: conv?.cwd || '~',
         async onPick(paths) {
           const { files, errors } = await pickedFiles(platform, paths);
-          await composer.handleFiles(files);
+          await composer.handleFiles(files, conv);
           if (errors.length) toaster.show(errors[0], { tone: 'error' });
         },
       });
@@ -657,7 +672,7 @@ function mountChatShell() {
       searchModal.open();
     } else if (mod && event.key.toLowerCase() === 'b') {
       event.preventDefault();
-      sidebarResize.toggleCollapsed();
+      if (!(event.ctrlKey && !event.metaKey && backgroundTurn())) sidebarResize.toggleCollapsed();
     }
   });
 

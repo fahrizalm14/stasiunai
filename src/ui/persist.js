@@ -156,12 +156,13 @@ export function createPersistence({
     const seq = ++listSeq;
 
     try {
-      const rows = await chats.list({ archived: false });
+      const rows = await chats.list({ archived: null });
       if (seq !== listSeq) {
         if (initializing) return refreshConversations({ initializing });
         return;
       }
-      syncConversationRows(rows);
+      state.archivedConversationRows = rows.filter(row => row.archived);
+      syncConversationRows(rows.filter(row => !row.archived));
       state.historyError = '';
     } catch (error) {
       if (initializing) throw error;
@@ -240,8 +241,15 @@ export function createPersistence({
 
   /** @param {string} id */
   async function openConversation(id) {
-    const conv = state.conversations.find(item => item.id === id && !item.archived);
-    if (!conv) return;
+    let conv = state.conversations.find(item => item.id === id);
+    if (!conv || conv.archived) {
+      const row = state.archivedConversationRows.find(item => item.id === id);
+      if (!row) return;
+      if (!conv) {
+        conv = mapStoredConversation(row);
+        state.conversations.push(conv);
+      }
+    }
     navigationSeq++;
     store.selectConversation(id);
     if (chats && !conv.loaded) {

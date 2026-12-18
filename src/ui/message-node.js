@@ -1,4 +1,5 @@
 import { createMessageTimeline } from './message-timeline.js';
+import { planPermissionRange } from '../core/permission-block.js';
 import { createTurnChanges } from './turn-changes.js';
 import { enableCopy } from './clipboard.js';
 import { getAgentLabel } from './agents.js';
@@ -318,7 +319,10 @@ export function createMessageNode(msg, handlers) {
     workLabel.hidden = isStreaming || typeof nextMsg.durationMs !== 'number';
     if (!workLabel.hidden) workLabel.textContent = formatWorkDuration(nextMsg.durationMs);
 
-    timeline.update(copyText, nextMsg.steps || [], isStreaming, nextMsg.answerOffset, Boolean(nextMsg.question));
+    const permissionRange = ['read-only', 'read'].includes(nextMsg.blocked?.permission)
+      ? planPermissionRange(copyText) : null;
+    timeline.update(permissionRange ? copyText.slice(0, permissionRange[0]) : copyText, nextMsg.steps || [],
+      isStreaming, nextMsg.answerOffset, Boolean(nextMsg.question));
     turnChanges.update(nextMsg.steps || [], nextMsg.status);
     imageStrip.update(imagePathsFromSteps(nextMsg.steps));
 

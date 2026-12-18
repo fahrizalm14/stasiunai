@@ -153,8 +153,12 @@ function stepUpdate(update, state) {
   if (/think|reasoning/.test(category)) return [step('thinking', 'Penalaran', detail, status)];
   if (/plan|todo/.test(category)) {
     if (status === 'error') return [step('tool', name || 'Rencana', detail, status)];
-    const items = Array.isArray(detail) ? detail : detail?.items ?? detail?.todos ?? detail?.steps
-      ?? params.items ?? params.todos ?? params.Todos;
+    let output = detail;
+    if (typeof output === 'string') {
+      try { output = JSON.parse(output); } catch { /* Plain-text tool output. */ }
+    }
+    const items = Array.isArray(output) ? output : output?.items ?? output?.todos ?? output?.steps ?? output?.Todos
+      ?? update.items ?? update.todos ?? update.steps ?? params.items ?? params.todos ?? params.Todos;
     const todos = normalizeTodos(items);
     return todos ? [planStep(todos, state.sessionId)] : [step('plan', 'Rencana', detail, status)];
   }
@@ -175,6 +179,9 @@ function stepUpdate(update, state) {
 function resultEvents(record, state) {
   const result = record.result ?? record;
   const stepUsage = [...(state.usageByStep?.values() ?? [])];
+  const contextTokens = state.usageByStep?.get(state.latestResponseStep)?.inputTokens;
+  state.usageByStep?.clear();
+  state.latestResponseStep = undefined;
   const turnUsage = stepUsage.reduce((total, event) => ({
     input_tokens: total.input_tokens + event.inputTokens,
     output_tokens: total.output_tokens + event.outputTokens,
@@ -187,7 +194,6 @@ function resultEvents(record, state) {
   if (stepUsage.some(event => event.cacheReadTokens === undefined)) delete turnUsage.cache_read_tokens;
   const useStepTotal = Boolean((result.num_turns > 1 && stepUsage.length) || (!result.usage && stepUsage.length));
   const usage = useStepTotal ? turnUsage : result.usage ?? null;
-  const contextTokens = stepUsage.length > 1 ? stepUsage.at(-1)?.inputTokens : undefined;
   const events = [
     ...sessionEvent(state, result.conversation_id ?? record.conversation_id),
     ...usageEvent(usage, { inputIncludesCache: useStepTotal, contextTokens }),
@@ -265,7 +271,12 @@ export function parseLine(line, state = {}) {
       return sessionEvent(state, record.conversation_id ?? record.init?.conversation_id);
     case 'step_update': {
       const [usage] = usageEvent(update.usage, { inputIncludesCache: false });
-      if (usage) (state.usageByStep ??= new Map()).set(update.step_index ?? 'latest', usage);
+      const key = update.step_index ?? 'latest';
+      if (usage) (state.usageByStep ??= new Map()).set(key, usage);
+      if (update.step_type === 'agent_response') {
+        const latest = state.latestResponseStep;
+        if (!Number.isInteger(latest) || !Number.isInteger(key) || key >= latest) state.latestResponseStep = key;
+      }
       const events = stepUpdate(update, state);
       for (const event of events) {
         const checklist = event.kind === 'plan' && event.info?.op === 'todo';

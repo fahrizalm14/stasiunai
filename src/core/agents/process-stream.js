@@ -36,7 +36,14 @@ export function processEvents(handle, agent, parseLine, opts, release, state, on
         if (!background.size && gotResult) onDone?.();
         continue;
       }
-      if (detached) continue;
+      if (detached) {
+        // The reply has ended; Claude's answer to a finished background task still belongs to this turn.
+        if (agent === 'claude') {
+          if (foregroundConsumed) onBackgroundStep?.(event);
+          else late.push(event);
+        }
+        continue;
+      }
       if (event.type === 'done') {
         status = event.status;
         gotResult = true;

@@ -12,6 +12,8 @@ export const messages = {
   'sidebar.projects': 'Proyek',
   'sidebar.new_project': 'Proyek baru',
   'sidebar.pinned': 'Disematkan',
+  'sidebar.archived_chats': 'Arsip chat',
+  'sidebar.no_archived_chats': 'Belum ada chat di arsip.',
   'sidebar.conversations': 'Percakapan',
   'sidebar.see_all': 'Lihat semua ({count})',
   'sidebar.show_less': 'Tampilkan lebih sedikit',

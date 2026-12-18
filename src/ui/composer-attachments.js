@@ -1,7 +1,6 @@
-import { readAttachment } from './attachments.js';
 import { createIcon } from './icons.js';
 
-export function createComposerAttachments(card, frame, isReady, onError = () => {}) {
+export function createComposerAttachments(card, frame, isReady, onFiles) {
   // Attachment chips bar & inline validation error
   const attachBar = document.createElement('div');
   attachBar.className = 'composer-attachments';
@@ -66,28 +65,10 @@ export function createComposerAttachments(card, frame, isReady, onError = () => 
   function showAttachError(message) {
     attachError.textContent = message;
     attachError.hidden = !message;
-    onError(message);
-  }
-
-  /** @param {FileList | File[] | null | undefined} files */
-  async function handleFiles(files) {
-    if (!files || !files.length) return;
-    showAttachError('');
-    const errors = [];
-    for (const file of Array.from(files)) {
-      const result = await readAttachment(file);
-      if (result.ok) {
-        attachments.push(result.attachment);
-      } else {
-        errors.push(result.error);
-      }
-    }
-    renderAttachments();
-    if (errors.length) showAttachError(errors[0]);
   }
 
   fileInput.addEventListener('change', () => {
-    void handleFiles(fileInput.files);
+    void onFiles(fileInput.files);
     fileInput.value = '';
   });
 
@@ -113,7 +94,7 @@ export function createComposerAttachments(card, frame, isReady, onError = () => 
     frame.classList.remove('is-drag-over');
     if (!isReady()) return;
     const files = event.dataTransfer?.files;
-    if (files?.length) void handleFiles(files);
+    if (files?.length) void onFiles(files);
   });
 
   function setAttachments(next) {
@@ -121,6 +102,6 @@ export function createComposerAttachments(card, frame, isReady, onError = () => 
     renderAttachments();
   }
 
-  return { attachBar, attachError, fileInput, handleFiles, showAttachError, setAttachments,
+  return { attachBar, attachError, fileInput, showAttachError, setAttachments,
     getAttachments: () => attachments };
 }

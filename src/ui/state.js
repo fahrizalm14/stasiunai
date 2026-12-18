@@ -44,6 +44,7 @@ import { createBackgroundWork } from '../core/background-work.js';
  * @property {import('../core/step-info.js').StepInfo} [info] Structured metadata for summaries, diffs and todos.
  *
  * @typedef {Object} ChatMessage
+ * @property {boolean} [backgroundTurn] User moved this turn to the task panel in this window.
  * @property {string} id
  * @property {'user'|'assistant'|'divider'} role
  * @property {number} createdAt
@@ -215,6 +216,7 @@ export function createStore() {
     conversations: [initialConv],
     /** @type {string[] | null} */
     visibleConversationIds: null,
+    archivedConversationRows: [],
     activeConversationId: initialConv.id,
     /** @type {Record<AgentId, import('./agents.js').ModelInfo[]>} */
     modelsByAgent: {
