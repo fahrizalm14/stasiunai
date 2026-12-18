@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import * as agy from '../../src/core/agents/agy.js';
 import * as claude from '../../src/core/agents/claude.js';
 import * as codex from '../../src/core/agents/codex.js';
@@ -176,6 +176,59 @@ test('a streaming turn does not replace the last finished usage', async () => {
   ]);
   expect(activeSessionContext(conv).tokens).toBe(43_040);
 });
+
+test('reopening Codex history corrects legacy totals and labels unmatched usage', () => withStoreDir(async dir => {
+  const platform = { ...createNodePlatform(), kind: 'bridge' };
+  platform.fs.home = async () => dir;
+  const repo = await openStore(platform, { dir });
+  const chat = await repo.createConversation({});
+  const threadId = '01a289b8-a3fd-7342-ba54-6bff7eb958fa';
+  const session = await repo.saveAgentSession({ conversationId: chat.id, agent: 'codex', sessionId: threadId });
+  const rolloutDir = `${dir}/.codex/sessions/2026/12/18`;
+  await mkdir(rolloutDir, { recursive: true });
+  const records = [];
+  for (const [input, cached, output, lastInput] of [[206_612, 183_632, 1540, 34_354], [385_627, 360_402, 2346, 36_584]]) {
+    records.push({ type: 'task_started' }, {
+      type: 'token_count', info: {
+        total_token_usage: { input_tokens: input, cached_input_tokens: cached, output_tokens: output },
+        last_token_usage: { input_tokens: lastInput },
+      },
+    }, { type: 'task_complete' });
+    await repo.addMessage({
+      conversationId: chat.id, role: 'assistant', agent: 'codex', agentSessionId: session.id,
+      usage: { inputTokens: input, cacheReadTokens: cached, outputTokens: output },
+    });
+  }
+  await Bun.write(`${rolloutDir}/rollout-2026-12-18T22-15-09-${threadId}.jsonl`,
+    records.map(payload => JSON.stringify({ type: 'event_msg', payload })).join('\n'));
+  await repo.addMessage({
+    conversationId: chat.id, role: 'assistant', agent: 'codex', agentSessionId: session.id,
+    usage: { inputTokens: 32_000, outputTokens: 200, usageScope: 'turn' },
+  });
+  await repo.addMessage({
+    conversationId: chat.id, role: 'assistant', agent: 'codex', agentSessionId: session.id,
+    usage: { inputTokens: 500_000, outputTokens: 2_900 },
+  });
+
+  const store = createStore();
+  const persistence = createPersistence({ store, openStoreImpl: () => openStore(platform, { dir }) });
+  await persistence.init(platform);
+  await persistence.openConversation(chat.id);
+  const reopened = store.getActiveConversation();
+  expect(reopened.messages.map(message => message.usage?.usageScope)).toEqual(['turn', 'turn', 'turn', 'session']);
+  expect(reopened.messages[1].usage).toMatchObject({
+    inputTokens: 179_015, cacheReadTokens: 176_770, outputTokens: 806, contextTokens: 36_584,
+  });
+  expect(reopened.messages[2].usage.inputTokens).toBe(32_000);
+  expect((await repo.listMessages(chat.id))[1].usage.inputTokens).toBe(385_627);
+  await withDOM(async root => {
+    const { host, meter, opened } = mountMeter(root);
+    meter.render(reopened);
+    host.querySelector('.context-meter-btn').dispatchEvent(new Event('click'));
+    const details = opened().content.querySelector('.context-popover-details').textContent;
+    expect(details).toContain('Total sesi: 500.000 masuk');
+  });
+}));
 
 test('missing context shows the previous measurement as stale only within the active session', async () => {
   const conv = conversation('codex', { inputTokens: 100, contextTokens: 80 }, [

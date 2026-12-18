@@ -178,7 +178,8 @@ export function createContextMeter(container, { popover, onCompact }) {
     if (b.totalIn > 0) {
       const display = count => count === null ? 'tidak diketahui' : fmt(count);
       const hitRate = b.cacheRead === null ? '' : ` (${Math.round((b.cacheRead / b.totalIn) * 100)}%)`;
-      lines.push(`Total giliran terakhir (semua permintaan): ${fmt(b.totalIn)} masuk`);
+      const label = stats.usage.usageScope === 'session' ? 'Total sesi' : 'Total giliran terakhir (semua permintaan)';
+      lines.push(`${label}: ${fmt(b.totalIn)} masuk`);
       lines.push(`Baru: ${display(b.fresh)} · Baca cache: ${display(b.cacheRead)}${hitRate} · Tulis cache: ${display(b.cacheWrite)}`);
     }
     if (b.output > 0) lines.push(`Keluaran: ${fmt(b.output)} token`);

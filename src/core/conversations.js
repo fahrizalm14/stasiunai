@@ -1,6 +1,7 @@
 import { searchTerms } from './store/search.js';
 import { finalizeAgentSteps, recordAgentStep } from './agent-steps.js';
 import { pickUsage } from './agents/common.js';
+import { restoreCodexHistoryUsage } from './agents/codex-context.js';
 import { fileStepDiff, needsGitDiff } from './step-diff.js';
 
 /** @typedef {import('../platform/contract.js').Platform} Platform */
@@ -164,11 +165,11 @@ export function createConversationService(platform, store) {
       const conversation = await store.getConversation(id);
       if (!conversation) return null;
       const [messages, latest, handoffs, compactions] = await Promise.all([
-        store.listMessages(id), store.listLatestAgentSessions(id), store.listHandoffs(id),
+        store.listMessages(id, { includeCodexSessionId: true }), store.listLatestAgentSessions(id), store.listHandoffs(id),
         store.listCompactions(id),
       ]);
       return {
-        conversation, messages, handoffs, compactions,
+        conversation, messages: await restoreCodexHistoryUsage(platform, messages), handoffs, compactions,
         sessions: Object.fromEntries(latest.map(row => [row.agent, row.sessionId])),
       };
     },
