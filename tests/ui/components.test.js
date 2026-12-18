@@ -62,6 +62,30 @@ test('composer is disabled while loading and preserves a draft until send is acc
   expect(send.disabled).toBe(true);
 }));
 
+test('the chat permission picker offers Tanya only for Claude', () => withDOM(root => {
+  const store = createStore();
+  store.state.platformMode = 'demo';
+  const conv = store.getActiveConversation();
+  conv.activePermission = 'ask';
+  conv.permissionOverride = true;
+  const composer = createComposer(root, { onSend: () => true });
+  const pill = root.querySelector('.pill-permission');
+
+  for (const agent of ['claude', 'codex', 'agy', 'claude']) {
+    conv.activeAgent = agent;
+    composer.render(store.state, conv);
+    expect(pill.textContent).toBe(agent === 'claude' ? 'Tanya' : 'Terbatas');
+    pill.dispatchEvent(new Event('click'));
+    const labels = root.querySelectorAll('.popover-item-label').map(item => item.textContent);
+    expect(labels).toContain('Plan');
+    expect(labels).toContain('Auto');
+    expect(labels.includes('Tanya')).toBe(agent === 'claude');
+    expect(conv.activePermission).toBe('ask');
+    const plan = root.querySelectorAll('.popover-item').find(item => item.textContent.startsWith('Plan'));
+    plan.dispatchEvent(new Event('click'));
+  }
+}));
+
 test('the same composer input keeps its draft and focus through the first message', () => withDOM(root => {
   const store = createStore();
   store.state.platformMode = 'demo';
@@ -669,7 +693,7 @@ test('topbar context meter shows usage levels, resets after compact divider, and
     const btn = host.querySelector('.context-meter-btn');
     expect(btn.hidden).toBe(false);
     expect(btn.dataset.level).toBe('warn');
-    expect(btn.querySelector('.context-ring')).not.toBeNull();
+    expect(btn.querySelector('.context-meter-track').querySelector('.context-progress-fill').style.width).toBe('7%');
     expect(btn.querySelector('.context-meter-label').textContent).toBe('65K · 7%');
 
     btn.dispatchEvent(new Event('click'));

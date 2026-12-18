@@ -93,10 +93,11 @@ test('Codex edit recording has no active context size, so the meter shows unknow
   });
 });
 
-test('Antigravity single-step turn without context size is unknown rather than its input total', async () => {
-  const usage = await recordedUsage(agy, 'agy-turn1.jsonl');
-  expect(usage.contextTokens).toBeUndefined();
-  expect(activeSessionContext(conversation('agy', usage)).known).toBe(false);
+test('Antigravity uses the last request even when only one step reports usage', async () => {
+  for (const [file, tokens] of [['agy-turn1.jsonl', 14_043], ['agy-turn2.jsonl', 14_281]]) {
+    const usage = await recordedUsage(agy, file);
+    expect(activeSessionContext(conversation('agy', usage))).toMatchObject({ known: true, tokens });
+  }
 });
 
 test('recorded usage fills the popover with the context figure and separate turn figures for Claude', async () => {
@@ -231,6 +232,8 @@ test('compact reports chunk progress and can be cancelled without leaving the ac
     const panel = opened.content;
     const action = panel.querySelector('.context-compact-btn');
     action.dispatchEvent(new Event('click'));
+    expect(panel.querySelector('progress').getAttribute('value')).toBe('1');
+    expect(panel.querySelector('progress').getAttribute('max')).toBe('4');
     expect(panel.querySelector('.context-compact-progress').textContent).toContain('bagian 2 dari 4');
     const cancel = [...panel.querySelectorAll('button')].find(el => el.textContent === 'Batalkan pemadatan');
     cancel.dispatchEvent(new Event('click'));
@@ -238,5 +241,6 @@ test('compact reports chunk progress and can be cancelled without leaving the ac
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(action.disabled).toBe(false);
     expect(cancel.hidden).toBe(true);
+    expect(panel.querySelector('progress').hidden).toBe(true);
   });
 });

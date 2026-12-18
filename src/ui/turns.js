@@ -7,6 +7,7 @@ import { APP_INSTRUCTION_VERSION, APP_NOTE } from '../core/memory/prefix.js';
 import { pickUsage } from '../core/agents/common.js';
 import { readCliSessionTitle } from '../core/session-title.js';
 import { planStep, readPlanBlocks } from '../core/plans.js';
+import { PLAN_PERMISSION_INSTRUCTION } from '../core/permission-block.js';
 import { attachAgentTurn, startAgentTurn } from './agents.js';
 import { applyTurnOutcome } from './turn-outcome.js';
 import { nextId, canSend, canSendTurn, selectedModel } from './state.js';
@@ -406,7 +407,9 @@ export function createChatTurns({
         message.status = 'stopped';
         message.error = null;
       } else {
-        if (persistedTurn && !options.sessionId && !conv.projectId && !['read-only', 'read'].includes(options.permission)) {
+        const plan = ['read-only', 'read'].includes(options.permission);
+        if (plan) agentPrompt = `${agentPrompt}\n\n${PLAN_PERMISSION_INSTRUCTION}`;
+        if (persistedTurn && !options.sessionId && !conv.projectId && !plan) {
           try {
             const home = normalizePath(await platform.fs.home());
             if (normalizePath(options.cwd || home, home) === home) {
@@ -498,7 +501,7 @@ export function createChatTurns({
               break;
             case 'step':
               message.activity = 'working';
-              nativePlan ||= event.kind === 'plan';
+              nativePlan ||= event.kind === 'plan' && event.info?.op === 'todo';
               void recordStep(event);
               if (event.kind === 'input') onInputRead(conv, event.info?.inputId ?? null);
               break;

@@ -1,11 +1,7 @@
-// Topbar context usage progress ring and compact popover for the active agent session.
+// Topbar context usage progress bar and compact popover for the active agent session.
 
 export const CONTEXT_WARN_TOKENS = 60_000;
 export const CONTEXT_HIGH_TOKENS = 120_000;
-
-const SVG_NS = 'http://www.w3.org/2000/svg';
-const RING_RADIUS = 6;
-const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 /**
  * Fallback context window when the CLI does not report one explicitly.
@@ -104,39 +100,6 @@ export function turnBreakdown(usage) {
   };
 }
 
-function createProgressRing() {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('class', 'context-ring');
-  svg.classList?.add('context-ring');
-  svg.setAttribute('viewBox', '0 0 16 16');
-  svg.setAttribute('width', '14');
-  svg.setAttribute('height', '14');
-  svg.setAttribute('aria-hidden', 'true');
-
-  const track = document.createElementNS(SVG_NS, 'circle');
-  track.setAttribute('class', 'context-ring-track');
-  track.setAttribute('cx', '8');
-  track.setAttribute('cy', '8');
-  track.setAttribute('r', String(RING_RADIUS));
-
-  const fill = document.createElementNS(SVG_NS, 'circle');
-  fill.setAttribute('class', 'context-ring-fill');
-  fill.setAttribute('cx', '8');
-  fill.setAttribute('cy', '8');
-  fill.setAttribute('r', String(RING_RADIUS));
-  fill.setAttribute('stroke-dasharray', RING_CIRCUMFERENCE.toFixed(2));
-  fill.setAttribute('stroke-dashoffset', RING_CIRCUMFERENCE.toFixed(2));
-
-  svg.append(track, fill);
-  return {
-    el: svg,
-    set(ratio) {
-      const offset = RING_CIRCUMFERENCE * (1 - Math.min(1, Math.max(0.02, ratio)));
-      fill.setAttribute('stroke-dashoffset', offset.toFixed(2));
-    },
-  };
-}
-
 /**
  * Mount the topbar context indicator and popover menu.
  * @param {HTMLElement} container
@@ -152,10 +115,15 @@ export function createContextMeter(container, { popover, onCompact }) {
   button.hidden = true;
   button.setAttribute('aria-haspopup', 'dialog');
 
-  const ring = createProgressRing();
+  const track = document.createElement('span');
+  track.className = 'context-progress-bar context-meter-track';
+  track.setAttribute('aria-hidden', 'true');
+  const fill = document.createElement('span');
+  fill.className = 'context-progress-fill';
+  track.append(fill);
   const labelEl = document.createElement('span');
   labelEl.className = 'context-meter-label';
-  button.append(ring.el, labelEl);
+  button.append(track, labelEl);
   container.replaceChildren(button);
 
   /** @type {import('./state.js').Conversation | null} */
@@ -182,7 +150,8 @@ export function createContextMeter(container, { popover, onCompact }) {
     bar.setAttribute('role', 'progressbar');
     bar.setAttribute('aria-valuemin', '0');
     bar.setAttribute('aria-valuemax', '100');
-    bar.setAttribute('aria-valuenow', String(stats.percent));
+    bar.setAttribute('aria-label', 'Pemakaian konteks sesi');
+    if (stats.known) bar.setAttribute('aria-valuenow', String(stats.percent));
     const fill = document.createElement('div');
     fill.className = 'context-progress-fill';
     fill.dataset.level = stats.known ? stats.level : 'unknown';
@@ -228,6 +197,10 @@ export function createContextMeter(container, { popover, onCompact }) {
     progress.className = 'context-compact-progress context-popover-hint';
     progress.setAttribute('role', 'status');
     progress.hidden = true;
+    const compactBar = document.createElement('progress');
+    compactBar.className = 'context-compact-bar';
+    compactBar.setAttribute('aria-label', 'Progress pemadatan konteks');
+    compactBar.hidden = true;
     const cancel = document.createElement('button');
     cancel.type = 'button';
     cancel.textContent = 'Batalkan pemadatan';
@@ -245,6 +218,8 @@ export function createContextMeter(container, { popover, onCompact }) {
       action.textContent = 'Memadatkan…';
       controller = new AbortController();
       progress.hidden = false;
+      compactBar.removeAttribute('value');
+      compactBar.hidden = false;
       progress.textContent = 'Menyiapkan riwayat… Tiap bagian dapat memerlukan hingga 90 detik.';
       cancel.hidden = false;
       cancel.disabled = false;
@@ -252,7 +227,10 @@ export function createContextMeter(container, { popover, onCompact }) {
         await onCompact(conv, {
           signal: controller.signal,
           onProgress({ current, total }) {
-            if (!controller.signal.aborted) progress.textContent = `Merangkum bagian ${current} dari ${total}… Tiap bagian dapat memerlukan hingga 90 detik.`;
+            if (controller.signal.aborted) return;
+            compactBar.setAttribute('max', String(total));
+            compactBar.setAttribute('value', String(current - 1));
+            progress.textContent = `Merangkum bagian ${current} dari ${total}… Tiap bagian dapat memerlukan hingga 90 detik.`;
           },
         });
         popover.close?.();
@@ -262,11 +240,12 @@ export function createContextMeter(container, { popover, onCompact }) {
         action.textContent = 'Padatkan konteks';
         cancel.hidden = true;
         progress.hidden = true;
+        compactBar.hidden = true;
         render(currentConv);
       }
     });
 
-    panel.append(header, bar, summary, details, hint, action, progress, cancel);
+    panel.append(header, bar, summary, details, hint, action, compactBar, progress, cancel);
     return panel;
   }
 
@@ -297,7 +276,8 @@ export function createContextMeter(container, { popover, onCompact }) {
       return;
     }
     button.hidden = false;
-    ring.set(stats.ratio);
+    fill.style.width = `${stats.known ? stats.percent : 0}%`;
+    fill.dataset.level = stats.level;
     if (!stats.known) {
       button.dataset.level = 'unknown';
       if (labelEl.textContent !== '—') labelEl.textContent = '—';

@@ -292,7 +292,7 @@ test('Antigravity uses turn usage and handles tool steps and quota failures', ()
   expect(events.map(event => event.type)).toEqual(['step', 'step', 'text', 'usage', 'done']);
   expect(events[0]).toMatchObject({ kind: 'command', state: 'running', detail: 'ls' });
   expect(events[1]).toMatchObject({ kind: 'file', state: 'done', detail: 'notes.txt' });
-  expect(events[3]).toEqual({ type: 'usage', inputTokens: 4, outputTokens: 5 });
+  expect(events[3]).toEqual({ type: 'usage', inputTokens: 4, outputTokens: 5, contextTokens: 4 });
   const partialUsage = parse(agy, [
     { event: 'step_update', step_update: { step_type: 'agent_response', step_index: 1,
       usage: { input_tokens: 10, output_tokens: 1, cache_read_tokens: 0, cache_write_tokens: 0 } } },
@@ -305,6 +305,18 @@ test('Antigravity uses turn usage and handles tool steps and quota failures', ()
   });
   expect(parse(agy, [{ event: 'result', result: { status: 'RESOURCE_EXHAUSTED' } }])
     .map(event => event.type)).toEqual(['limit', 'error', 'done']);
+});
+
+test('Antigravity keeps context unknown when only an earlier response reports usage', () => {
+  const records = [
+    { event: 'step_update', step_update: { step_type: 'agent_response', step_index: 1,
+      usage: { input_tokens: 12_000, output_tokens: 300 } } },
+    { event: 'step_update', step_update: { step_type: 'agent_response', step_index: 4, text_delta: 'Selesai.' } },
+    { event: 'result', result: { status: 'SUCCESS', num_turns: 1,
+      usage: { input_tokens: 42_000, output_tokens: 500 } } },
+  ];
+  expect(parse(agy, records).find(event => event.type === 'usage'))
+    .toEqual({ type: 'usage', inputTokens: 42_000, outputTokens: 500 });
 });
 
 test('Claude real streaming samples emit the complete answer exactly once', async () => {
@@ -376,6 +388,7 @@ test('all three adapters report full token usage including cache write, cache re
     outputTokens: 27,
     cacheReadTokens: 0,
     thinkingTokens: 25,
+    contextTokens: 14043,
   });
   expect(await readUsage(agy, 'agy-turn2.jsonl')).toEqual({
     type: 'usage',
@@ -383,6 +396,7 @@ test('all three adapters report full token usage including cache write, cache re
     outputTokens: 62,
     cacheReadTokens: 11847,
     thinkingTokens: 48,
+    contextTokens: 14281,
   });
   const agyEdit = await readUsage(agy, 'agy-edit.jsonl');
   expect(agyEdit).toMatchObject({
@@ -412,6 +426,25 @@ test('adapters normalize permission refusals into denied events', async () => {
   expect(codexLine(failedPatch, { readOnly: true }).find(event => event.type === 'denied'))
     .toMatchObject({ tool: 'file_change', write: true, path: '/p/a.md' });
   expect(codexLine(failedPatch, {}).some(event => event.type === 'denied')).toBe(false);
+});
+
+test('Plan denials survive command failures and Claude permission notifications', () => {
+  const state = { readOnly: true };
+  const denial = { tool_name: 'Write', tool_use_id: 'write-1', tool_input: { file_path: '/p/test.txt' } };
+  const notice = claude.parseLine(JSON.stringify({ type: 'system', subtype: 'permission_denied', ...denial }), state);
+  expect(notice).toEqual([{ type: 'denied', tool: 'Write', write: true, path: '/p/test.txt', key: 'write-1' }]);
+  const result = claude.parseLine(JSON.stringify({ type: 'result', permission_denials: [denial] }), state);
+  expect(result.some(event => event.type === 'denied')).toBe(false);
+
+  const command = { id: 'cmd-1', type: 'command_execution', command: 'touch test.txt', exit_code: 1 };
+  const feed = aggregated_output => codex.parseLine(JSON.stringify({
+    type: 'item.completed', item: { ...command, aggregated_output },
+  }), { readOnly: true });
+  expect(feed('touch: test.txt: Read-only file system')).toMatchObject([
+    { type: 'step', kind: 'command', key: 'cmd-1', state: 'error' },
+    { type: 'denied', write: true, key: 'cmd-1' },
+  ]);
+  expect(feed('touch: test.txt: No such file or directory').some(event => event.type === 'denied')).toBe(false);
 });
 
 test('Antigravity holds done while queued stdin input is pending and emits input step on the next user_input', () => {
@@ -541,4 +574,24 @@ test('Antigravity keeps each subagent output separate within one parent step', (
   expect(snapshot[0].key).toBe('1');
   expect(snapshot[0].detail).toContain('Peneliti 2:\nB1');
   expect(snapshot[0].detail).toContain('Peneliti 1:\nA1A2');
+});
+
+test('Antigravity updates one checklist from a structured call and a JSON result', () => {
+  const pending = { content: 'Periksa kode', status: 'pending' };
+  const updates = parse(agy, [
+    { event: 'init', conversation_id: 'plan-session' },
+    { event: 'step_update', step_update: { step_index: 1, step_type: 'tool', state: 'ACTIVE',
+      tool_info: { name: 'write_todos', parameters: { Todos: [pending] } } } },
+    { event: 'step_update', step_update: { step_index: 1, step_type: 'tool', state: 'DONE',
+      tool_info: { name: 'write_todos', parameters: { Todos: [pending] },
+        output: JSON.stringify({ todos: [{ ...pending, status: 'completed' }] }) } } },
+  ]).filter(event => event.type === 'step');
+  const steps = [];
+  recordAgentStep(steps, updates[0], 0, () => 'first');
+  expect(steps[0].info.todos[0].status).toBe('pending');
+  recordAgentStep(steps, updates[1], 10, () => 'second');
+  expect(JSON.parse(JSON.stringify(steps))).toMatchObject([
+    { id: 'first', textOffset: 0, info: { todos: [{ text: 'Periksa kode', status: 'completed' }] } },
+  ]);
+  expect(steps).toHaveLength(1);
 });

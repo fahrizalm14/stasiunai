@@ -32,7 +32,7 @@ export function buildArgs(opts) {
     '--permission-mode', permissionMode(opts)];
   if (opts.minimal) args.push('--tools', '', '--no-session-persistence');
   else if (preset === 'read') args.push('--disallowedTools', 'Edit,Write,NotebookEdit');
-  // Without this flag the CLI denies prompts itself and never sends can_use_tool, so Tanya shows no approval.
+  // Without this flag the CLI denies prompts itself and never sends can_use_tool.
   if (preset === 'ask' && !opts.minimal && opts.onApproval) args.push('--permission-prompt-tool', 'stdio');
   // Worktree sessions must not write into the origin checkout outside their working directory.
   if (opts.protectWrites && !opts.minimal) {
@@ -70,6 +70,21 @@ function controlEvents(record, state) {
     { type: 'approval', id, tool, write: isWriteTool(tool) });
   if (typeof path === 'string' && path) event.path = path;
   if (typeof detail === 'string' && detail) event.detail = detail;
+  return [event];
+}
+
+function claudeDenial(record, state) {
+  if (typeof record.tool_name !== 'string' || !record.tool_name.trim()) return [];
+  const input = record.input ?? record.tool_input ?? {};
+  const event = deniedEvent({
+    tool: record.tool_name, key: record.tool_use_id,
+    path: input.file_path ?? input.notebook_path ?? input.path,
+  });
+  if (event.key) {
+    const seen = state.deniedTools ??= new Set();
+    if (seen.has(event.key)) return [];
+    seen.add(event.key);
+  }
   return [event];
 }
 
@@ -288,7 +303,11 @@ function messageBlocks(record, state, role) {
       if (tool?.silent && !block.is_error) return [];
       const event = step(tool?.kind ?? 'tool', tool?.name ?? 'Hasil alat', block.content,
         block.is_error ? 'error' : 'done');
-      return [tool && block.tool_use_id ? { ...event, key: block.tool_use_id } : event];
+      const events = [tool && block.tool_use_id ? { ...event, key: block.tool_use_id } : event];
+      if (state.readOnly && block.is_error && tool?.name === 'ExitPlanMode') {
+        return [...events, ...claudeDenial({ tool_name: tool.name, tool_use_id: block.tool_use_id }, state)];
+      }
+      return events;
     }
     return [];
   });
@@ -358,6 +377,7 @@ function parseClaudeLine(line, state) {
   switch (record.type) {
     case 'system':
       if (record.subtype === 'init') return sessionEvent(state, record.session_id);
+      if (record.subtype === 'permission_denied') return claudeDenial(record, state);
       if (['commands_changed', 'post_turn_summary', 'status', 'thinking_tokens', 'task_summary',
         'task_updated', 'background_tasks_changed'].includes(record.subtype)) return [];
       return [unknownStep(record)];
@@ -365,7 +385,8 @@ function parseClaudeLine(line, state) {
       return partial(record.event, state);
     case 'assistant':
     case 'user':
-      if (record.type === 'user' && record.isReplay) return replayedInput(record, state);
+      if (record.type === 'user' && record.isReplay
+        && !record.message?.content?.some?.(block => block?.type === 'tool_result')) return replayedInput(record, state);
       return record.error ? failureEvents('claude', {
         code: record.error?.code ?? record.error,
         message: record.error?.message ?? record.message?.content?.[0]?.text,
@@ -409,10 +430,7 @@ function parseClaudeLine(line, state) {
       ];
       for (const denial of Array.isArray(record.permission_denials) ? record.permission_denials : []) {
         if (!denial || typeof denial !== 'object') continue;
-        events.push(deniedEvent({
-          tool: denial.tool_name, key: denial.tool_use_id,
-          path: denial.tool_input?.file_path ?? denial.tool_input?.notebook_path ?? denial.tool_input?.path,
-        }));
+        events.push(...claudeDenial(denial, state));
       }
       if (stopped) return [...events, { type: 'done', status: 'stopped' }];
       if (failed) {

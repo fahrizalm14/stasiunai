@@ -72,22 +72,23 @@ test('streaming batches message updates and flags changed steps for the panel', 
   unsubscribe();
 });
 
-test('publishes a streamed fallback checklist while the turn is still running', async () => {
+test('publishes a streamed fallback checklist after a plain plan step', async () => {
   const finish = Promise.withResolvers();
   const seen = Promise.withResolvers();
   const { turns, conv, store, idle } = setup(async function* () {
+    yield { type: 'step', kind: 'plan', title: 'Rencana mode baca', detail: 'Periksa kode' };
     yield { type: 'text', delta: '`'.repeat(3) + 'stasiunai-plan\n- [~] Periksa\n' };
     yield { type: 'text', delta: '`'.repeat(3) + 'Mulai memeriksa.' };
     await finish.promise;
     yield { type: 'done', status: 'success' };
   });
   const unsubscribe = store.subscribe(update => {
-    if (update?.planChanged) seen.resolve(update);
+    if (update?.planChanged && update.message.steps.some(step => step.info?.op === 'todo')) seen.resolve(update);
   });
   expect(turns.send('Buat rencana')).toBe(true);
   const update = await seen.promise;
   expect(conv.running).toBe(true);
-  expect(update.message.steps[0].info).toMatchObject({ todos: [{ text: 'Periksa', status: 'in_progress' }] });
+  expect(update.message.steps.at(-1).info).toMatchObject({ todos: [{ text: 'Periksa', status: 'in_progress' }] });
   expect(update.artifactsChanged).toBe(false);
   finish.resolve();
   await idle();
@@ -190,7 +191,7 @@ test('switching A to B to A resumes the stored A session', async () => {
 
 test('retry reuses the failed turn context even after selections and session have changed', async () => {
   const calls = [];
-  const { turns, conv, store, idle } = setup((_platform, agent, { signal, onInput, onBackgroundStep, ...options }) => {
+  const { turns, conv, store, idle } = setup((_platform, agent, { signal, onInput, onApproval, onBackgroundStep, ...options }) => {
     calls.push({ agent, ...options });
     return [{ type: 'done', status: calls.length === 1 ? 'error' : 'success' }];
   });
@@ -208,9 +209,11 @@ test('retry reuses the failed turn context even after selections and session hav
   await idle();
   expect(calls[1]).toEqual(calls[0]);
   expect(calls[1]).toMatchObject({
-    agent: 'claude', prompt: 'try this', cwd: '/original', permission: 'read-only',
+    agent: 'claude', cwd: '/original', permission: 'read-only',
     effort: 'low', model: 'haiku', sessionId: 'original-session',
   });
+  expect(calls[1].prompt).toStartWith('try this\n\n');
+  expect(calls[1].prompt).toContain('stasiunai-permission');
   expect(conv.messages.filter(msg => msg.role === 'user')).toHaveLength(1);
 });
 
