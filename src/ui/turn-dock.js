@@ -19,9 +19,13 @@ export function activeTurnPrompt(conv) {
   // A running turn waits on its permission answer, so this comes before any other prompt.
   const waiting = conv.messages.findLast(msg => msg.role === 'assistant' && msg.approvals?.length);
   if (waiting) return { kind: 'approval', message: waiting };
+  const lastAssistant = conv.messages.findLast(msg => msg.role === 'assistant');
+  if (!conv.running && lastAssistant?.blocked?.state === 'blocked'
+    && lastAssistant.blocked.actions?.includes('change-permission')) {
+    return { kind: 'blocked', message: lastAssistant };
+  }
   const pendingQuestion = conv.messages.findLast(msg => msg.role === 'assistant' && msg.question?.status === 'pending');
   if (pendingQuestion) return { kind: 'question', message: pendingQuestion };
-  const lastAssistant = conv.messages.findLast(msg => msg.role === 'assistant');
   if (lastAssistant && !conv.running && lastAssistant.blocked?.state === 'blocked') {
     return { kind: 'blocked', message: lastAssistant };
   }

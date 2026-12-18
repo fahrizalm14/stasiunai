@@ -1,6 +1,6 @@
 // Turn outcome after the agent finishes: permission block recovery and end-of-turn questions.
 
-import { classifyPermissionBlock } from '../core/permission-block.js';
+import { classifyPermissionBlock, planPermissionRange } from '../core/permission-block.js';
 import { readQuestion } from '../core/questions.js';
 import { MISSING_SESSION_CODE } from '../core/agents/missing-session.js';
 
@@ -22,6 +22,7 @@ export function applyTurnOutcome(message, context, env = {}) {
     agent: context.agent, permission: context.permission ?? 'edit', denials: message.denials ?? [],
     steps: message.steps ?? [], status: message.status ?? 'done', cwd: context.cwd,
     platformKind: env.platformKind, accessState: env.accessState,
+    requested: message.status === 'done' && Boolean(planPermissionRange(message.text ?? '')),
   });
   if (blocked) message.blocked = blocked;
   // A question counts only when the turn ended normally; a failed turn keeps its block as text.

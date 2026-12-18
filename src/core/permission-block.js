@@ -15,6 +15,18 @@ import { permissionPreset } from './agents/common.js';
 
 const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' };
 const WRITE_OPS = new Set(['edit', 'create', 'delete']);
+const PLAN_PERMISSION_REQUEST = /(?:^|\n)\x60{3}stasiunai-permission[ \t]*\r?\n[ \t]*auto[ \t]*\r?\n\x60{3}[ \t]*\s*$/;
+
+export const PLAN_PERMISSION_INSTRUCTION = 'Preset Plan hanya untuk membaca. Jika permintaan pengguna memerlukan perubahan, '
+  + 'jelaskan rencananya lalu akhiri jawaban dengan blok berikut agar StasiunAI bisa meminta persetujuan pengguna. '
+  + 'Gunakan blok ini hanya jika pekerjaan memang perlu dilanjutkan dengan izin Auto.\n\n'
+  + '\x60\x60\x60stasiunai-permission\nauto\n\x60\x60\x60';
+
+/** @param {string} text */
+export function planPermissionRange(text) {
+  const match = PLAN_PERMISSION_REQUEST.exec(text);
+  return match ? /** @type {[number, number]} */ ([match.index, text.length]) : null;
+}
 
 /** @param {any} step */
 function writtenPaths(step) {
@@ -36,19 +48,22 @@ export function reachedByOtherStep(denials, steps) {
 /**
  * @param {{
  *   agent: string, permission: string, denials: Denial[], steps?: any[], status: string,
- *   cwd?: string, platformKind?: string, accessState?: string,
+ *   cwd?: string, platformKind?: string, accessState?: string, requested?: boolean,
  * }} input
  * @returns {PermissionBlock | null}
  */
 export function classifyPermissionBlock({
-  agent, permission, denials, steps = [], status, cwd = '', platformKind = '', accessState = 'granted',
+  agent, permission, denials, steps = [], status, cwd = '', platformKind = '', accessState = 'granted', requested = false,
 }) {
-  if (!denials?.length || status === 'stopped') return null;
-  const first = denials.find(item => item.write) ?? denials[0];
-  const name = AGENT_NAMES[agent] ?? agent;
-  const target = first.path ? `file ${first.path.split('/').pop()}` : first.write ? 'file ini' : `${first.tool}`;
+  if (status === 'stopped') return null;
   let preset = 'edit';
   try { preset = permissionPreset(permission); } catch { /* Unknown presets are treated as editable. */ }
+  const requestsAuto = requested && preset === 'read';
+  const first = denials.find(item => item.write) ?? denials[0]
+    ?? (requestsAuto ? { tool: 'Plan', write: true } : null);
+  if (!first) return null;
+  const name = AGENT_NAMES[agent] ?? agent;
+  const target = first.path ? `file ${first.path.split('/').pop()}` : first.write ? 'file ini' : `${first.tool}`;
   const desktopLocked = platformKind === 'desktop' && accessState !== 'granted';
   const presetBlocked = preset === 'read' || (preset === 'edit' && !first.write);
   /** @type {BlockSource} */
@@ -56,7 +71,7 @@ export function classifyPermissionBlock({
   const base = {
     agent, permission, tool: first.tool, path: first.path ?? null, write: first.write, source,
   };
-  if (reachedByOtherStep(denials, steps)) {
+  if (!requestsAuto && reachedByOtherStep(denials, steps)) {
     return { ...base, state: 'noted', actions: [], message: `${name} memakai langkah lain setelah ${first.tool} ditolak.` };
   }
   const verb = first.write ? 'menyimpan' : 'menjalankan';
@@ -66,9 +81,11 @@ export function classifyPermissionBlock({
     const canWrite = platformKind === 'bridge' || platformKind === 'node' || platformKind === 'fake'
       || (platformKind === 'desktop' && accessState === 'granted');
     const canEscalate = canWrite && preset === 'read';
+    const exitPlan = preset === 'read' && (requestsAuto || first.tool === 'ExitPlanMode');
     return {
       ...base, state: 'blocked',
-      message: preset === 'read'
+      message: exitPlan ? `${name} meminta persetujuan untuk keluar dari Plan dan menjalankan rencana.`
+        : preset === 'read'
         ? `${name} tidak bisa ${verb} ${target} karena izin Plan hanya membaca. Ubah ke Auto untuk mengizinkannya.`
         : `${name} tidak bisa ${verb} ${target} dengan izin Auto karena perintah ini tidak termasuk yang diizinkan Auto.`,
       actions: canEscalate ? ['change-permission'] : [],

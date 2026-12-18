@@ -414,6 +414,25 @@ test('adapters normalize permission refusals into denied events', async () => {
   expect(codexLine(failedPatch, {}).some(event => event.type === 'denied')).toBe(false);
 });
 
+test('Plan denials survive command failures and Claude permission notifications', () => {
+  const state = { readOnly: true };
+  const denial = { tool_name: 'Write', tool_use_id: 'write-1', tool_input: { file_path: '/p/test.txt' } };
+  const notice = claude.parseLine(JSON.stringify({ type: 'system', subtype: 'permission_denied', ...denial }), state);
+  expect(notice).toEqual([{ type: 'denied', tool: 'Write', write: true, path: '/p/test.txt', key: 'write-1' }]);
+  const result = claude.parseLine(JSON.stringify({ type: 'result', permission_denials: [denial] }), state);
+  expect(result.some(event => event.type === 'denied')).toBe(false);
+
+  const command = { id: 'cmd-1', type: 'command_execution', command: 'touch test.txt', exit_code: 1 };
+  const feed = aggregated_output => codex.parseLine(JSON.stringify({
+    type: 'item.completed', item: { ...command, aggregated_output },
+  }), { readOnly: true });
+  expect(feed('touch: test.txt: Read-only file system')).toMatchObject([
+    { type: 'step', kind: 'command', key: 'cmd-1', state: 'error' },
+    { type: 'denied', write: true, key: 'cmd-1' },
+  ]);
+  expect(feed('touch: test.txt: No such file or directory').some(event => event.type === 'denied')).toBe(false);
+});
+
 test('Antigravity holds done while queued stdin input is pending and emits input step on the next user_input', () => {
   const state = { pendingInput: [{ id: 'q-agy-1', text: 'Tambahan' }] };
   const feed = record => agy.parseLine(JSON.stringify(record), state);
