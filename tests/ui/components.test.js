@@ -730,7 +730,7 @@ function readyComposer(root, onSend) {
   return { store, conv, composer, textarea, chips, attach };
 }
 
-test('composer sends an explicit network grant once as execution options', () => withDOM(root => {
+test('composer sends an explicit network grant once as execution options', () => withDOM(async root => {
   const sends = [];
   const { store, conv, composer, textarea } = readyComposer(root, (...args) => {
     sends.push(args);
@@ -741,18 +741,23 @@ test('composer sends an explicit network grant once as execution options', () =>
   store.state.modelsByAgent.codex = [{ id: 'gpt', label: 'GPT', efforts: [] }];
   conv.activeModel = 'gpt';
   composer.render(store.state, conv);
-  const network = root.querySelector('.composer-network-input');
-  expect(network.disabled).toBe(false);
-  network.checked = true;
+  const pill = root.querySelector('.pill-network');
+  expect(pill.hidden).toBe(false);
+  expect(pill.dataset.approved).toBe('false');
+  pill.dispatchEvent(new Event('click'));
+  const form = root.querySelector('.network-permission-form');
+  form.dispatchEvent(new Event('submit', { cancelable: true }));
+  await Promise.resolve();
+  expect(pill.dataset.approved).toBe('true');
   textarea.value = 'Cek koneksi';
   enter(textarea);
-  expect(network.checked).toBe(false);
+  expect(pill.dataset.approved).toBe('false');
   textarea.value = 'Pesan berikutnya';
   enter(textarea);
   expect(sends).toEqual([['Cek koneksi', [], { networkAccess: true }], ['Pesan berikutnya']]);
   conv.activePermission = 'read-only';
   composer.render(store.state, conv);
-  expect(network.disabled).toBe(true);
+  expect(pill.hidden).toBe(true);
 }));
 
 test('attachment processing keeps the files in the chat where the picker opened', () => withDOM(async root => {
