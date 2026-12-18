@@ -5,6 +5,7 @@ import {
 } from './common.js';
 import { codexStepInfo } from '../step-info.js';
 import { listModels as catalog, mapEffort } from './models.js';
+import { withCodexContext } from './codex-context.js';
 
 const modes = { read: 'read-only', edit: 'workspace-write' };
 
@@ -210,17 +211,18 @@ export function parseLine(line, state = {}) {
 }
 
 export function run(platform, opts) {
-  return runAgent(platform, opts, 'codex', async (host, options) => {
+  const events = runAgent(platform, opts, 'codex', async (host, options) => {
     const home = await host.fs.home();
     const cmd = options.command ?? options.bunPath ?? `${home}/.bun/bin/bun`;
     const launcher = options.codexPath ?? `${home}/.bun/install/global/node_modules/@openai/codex/bin/codex.js`;
     return [cmd, [absoluteCommand(launcher), ...buildArgs(options)]];
   }, parseLine, opts.prompt === '-' ? '-' : undefined);
+  return withCodexContext(platform, opts, events);
 }
 
 /** Re-attach to a persistent turn started with `opts.sessionKey`. */
 export function attach(platform, opts) {
-  return attachAgent(platform, opts, 'codex', parseLine);
+  return withCodexContext(platform, opts, attachAgent(platform, opts, 'codex', parseLine));
 }
 
 export function listModels(platform, options) {
