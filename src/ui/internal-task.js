@@ -54,6 +54,7 @@ export function createInternalTask({
       return text;
     } catch (error) {
       record.status = signal?.aborted ? 'cancelled' : timedOut ? 'timeout' : 'error';
+      if (record.status === 'timeout') throw new DOMException('Tugas internal dihentikan karena batas waktu.', 'TimeoutError');
       throw error;
     } finally {
       clearTimeout(timer);
