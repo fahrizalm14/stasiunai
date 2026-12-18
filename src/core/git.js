@@ -47,7 +47,7 @@ export function validateRelPath(relPath) {
  * @param {string} cwd
  * @returns {Promise<string>}
  */
-async function resolveCwd(platform, cwd) {
+export async function resolveCwd(platform, cwd) {
   const home = !cwd || cwd === '~' || cwd.startsWith('~/') ? await platform.fs.home() : '';
   const absPath = normalizeAbsolutePath(!cwd || cwd === '~' ? home : home ? `${home}/${cwd.slice(2)}` : cwd);
   if (!absPath) throw new Error('Folder kerja harus berupa path absolut.');
