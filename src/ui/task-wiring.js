@@ -398,10 +398,11 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
       slot.append(resumePill.el);
       return resumePill;
     },
-    /** Put the Antigravity-style interactive turn prompt dock above the composer card. @param {HTMLElement} slot */
-    mountTurnDock(slot) {
+    /** @param {HTMLElement} slot @param {HTMLElement} pillSlot */
+    mountTurnDock(slot, pillSlot) {
       turnDock = createTurnDock(messageHandlers);
       slot.append(turnDock.el);
+      pillSlot.append(turnDock.networkPill);
       return turnDock;
     },
     /** @param {(message: string, options?: object) => void} fn */

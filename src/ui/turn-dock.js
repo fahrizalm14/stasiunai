@@ -61,6 +61,18 @@ export function createTurnDock(handlers) {
   /** @type {import('./state.js').Conversation | null} */
   let currentConv = null;
 
+  const networkPill = el('button', 'composer-pill pill-network');
+  networkPill.type = 'button';
+  networkPill.hidden = true;
+  const networkLabel = el('span', 'pill-label');
+  networkPill.append(createIcon('globe', { size: 14, className: 'pill-icon' }),
+    networkLabel, createIcon('x', { size: 12, className: 'pill-icon' }));
+  networkPill.addEventListener('click', () => {
+    if (!currentConv) return;
+    setChatNetwork(currentConv, null);
+    render(currentConv);
+  });
+
   /** Interactive permission request of a running turn: allow or deny each action the CLI asks for. @param {any} message */
   function renderApproval(message) {
     dock.dataset.kind = 'approval';
@@ -408,7 +420,12 @@ export function createTurnDock(handlers) {
   function render(conv) {
     currentConv = conv;
     const active = activeTurnPrompt(conv, deniedNetwork);
-    const canRevoke = Boolean(conv && canRevokeChatNetwork(conv));
+    networkPill.hidden = !conv || !canRevokeChatNetwork(conv);
+    if (!networkPill.hidden) {
+      networkLabel.textContent = t('composer.network.active_label');
+      networkPill.title = t('composer.network.revoke_chat');
+      networkPill.setAttribute('aria-label', `${networkLabel.textContent}. ${networkPill.title}`);
+    }
     const promptKey = !active ? 'none'
       : active.kind === 'approval'
         ? JSON.stringify(['a', active.message.id, active.message.approvals.map(request => [request.id, request.tool, request.path ?? '', request.detail ?? ''])])
@@ -416,7 +433,7 @@ export function createTurnDock(handlers) {
         ? JSON.stringify(['q', active.message.id, active.message.question.status, active.message.question.prompt, active.message.question.options])
         : active.kind === 'network' ? JSON.stringify(['n', active.message.id, active.message.networkIssue])
         : JSON.stringify(['b', active.message.id, active.message.blocked, confirmingId === active.message.id, desktopReady]);
-    const key = JSON.stringify([promptKey, canRevoke, active?.kind === 'question' ? '' : getLocale()]);
+    const key = JSON.stringify([promptKey, active?.kind === 'question' ? '' : getLocale()]);
     if (key === lastKey) {
       if (active?.kind === 'question') {
         dock.setAttribute('aria-label', t('ui.extra.3'));
@@ -425,30 +442,15 @@ export function createTurnDock(handlers) {
       return;
     }
     lastKey = key;
-    dock.hidden = !active && !canRevoke;
+    dock.hidden = !active;
     if (!active) {
       confirmingId = '';
-      dock.dataset.kind = 'network';
-      dock.setAttribute('aria-label', t('composer.network.chat_active'));
       dock.replaceChildren();
-      if (canRevoke) dock.append(el('p', 'turn-dock-prompt', t('composer.network.chat_active')));
     } else if (active.kind === 'approval') renderApproval(active.message);
     else if (active.kind === 'question') renderQuestion(active.message);
     else if (active.kind === 'network') renderNetwork(active.message);
     else renderBlocked(active.message);
-    if (canRevoke) {
-      const revoke = el('button', 'turn-dock-btn-ghost', t('composer.network.revoke_chat'));
-      revoke.type = 'button';
-      revoke.addEventListener('click', () => {
-        if (!currentConv) return;
-        setChatNetwork(currentConv, null);
-        render(currentConv);
-      });
-      const actions = el('div', 'turn-dock-actions');
-      actions.append(revoke);
-      dock.append(actions);
-    }
   }
 
-  return { el: dock, render };
+  return { el: dock, networkPill, render };
 }

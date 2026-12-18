@@ -95,7 +95,7 @@ function formatUsage(usage) {
   const outPart = thinking > 0
     ? t('remaining.dynamic.4', { output: fmt(outTok), thinking: fmt(thinking) })
     : t('remaining.dynamic.5', { count: fmt(outTok) });
-  return `Token: ${inPart} · ${outPart}`;
+  return `${usage.usageScope === 'session' ? t('usage.session_label') : 'Token'}: ${inPart} · ${outPart}`;
 }
 
 /**

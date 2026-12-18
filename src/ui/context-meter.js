@@ -183,7 +183,7 @@ export function createContextMeter(container, { popover, onCompact }) {
       if (b.totalIn > 0) {
         const display = count => count === null ? t('extra.localization.25') : fmt(count);
         const hitRate = b.cacheRead === null ? '' : ` (${Math.round((b.cacheRead / b.totalIn) * 100)}%)`;
-        lines.push(t('followup.dynamic.7', { count: fmt(b.totalIn) }));
+        lines.push(t(stats.usage.usageScope === 'session' ? 'usage.session_input' : 'followup.dynamic.7', { count: fmt(b.totalIn) }));
         lines.push(t('context.cache', { fresh: display(b.fresh), read: display(b.cacheRead), hitRate, write: display(b.cacheWrite) }));
       }
       if (b.output > 0) lines.push(t('followup.dynamic.8', { count: fmt(b.output) }));

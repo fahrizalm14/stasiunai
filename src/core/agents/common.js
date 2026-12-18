@@ -14,7 +14,8 @@ import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.j
  *     background?: boolean, backgroundInterrupted?: boolean,
  *     info?: import('../step-info.js').StepInfo} |
  *   {type: 'usage', inputTokens: number, outputTokens: number, cacheWriteTokens?: number,
- *     cacheReadTokens?: number, thinkingTokens?: number, contextTokens?: number, contextWindow?: number} |
+ *     cacheReadTokens?: number, thinkingTokens?: number, contextTokens?: number, contextWindow?: number,
+ *     usageScope?: 'turn'|'session'} |
  *   {type: 'limit', agent: 'claude'|'codex'|'agy', resetsAt: string|null, utilization: number|null,
  *     status: string|null} |
  *   {type: 'info', message: string} |
@@ -198,6 +199,7 @@ export function pickUsage(usage) {
     ...(Number.isFinite(thinkingTokens) && thinkingTokens > 0 ? { thinkingTokens } : {}),
     ...(Number.isFinite(contextTokens) && contextTokens > 0 ? { contextTokens } : {}),
     ...(Number.isFinite(contextWindow) && contextWindow > 0 ? { contextWindow } : {}),
+    ...(usage.usageScope === 'turn' || usage.usageScope === 'session' ? { usageScope: usage.usageScope } : {}),
   };
 }
 

@@ -36,7 +36,7 @@ export const messages = {
   'composer.network.detail': 'Pilih cakupan akses jaringan. Preset Plan atau Auto tetap berlaku.',
   'composer.network.allow_turn': 'Untuk giliran ini',
   'composer.network.deny': 'Tolak',
-  'composer.network.chat_active': 'Jaringan diizinkan untuk chat ini',
+  'composer.network.active_label': 'Jaringan aktif',
   'composer.network.revoke_chat': 'Cabut izin jaringan chat',
   'composer.network.allow_chat': 'Untuk chat ini',
   'composer.network.web_detail': 'Pilih cakupan izin alat web agen. Aturan jaringan perintah shell dan preset izin tetap berlaku.',
@@ -402,4 +402,7 @@ export const messages = {
   "changes.scope.branch.note": "Semua perubahan sejak commit awal chat. Hanya dilihat; batalkan dan commit dilakukan di Folder kerja.",
   "quota.reset_at": "reset {reset}",
   "quota.percent_reset_at": "{percent} · reset {reset}",
+  "usage.session_label": "Total token sesi",
+  "usage.session_input": "Total sesi: {count} masuk",
+  "usage.session_tokens": "Total token sesi: {input} masuk \u00b7 {output} keluar",
 };

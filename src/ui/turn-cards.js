@@ -189,7 +189,7 @@ export function createBlockedCard(handlers, getMessageId) {
       ...(currentMessage?.notes ?? []),
     ];
     const usage = currentMessage?.usage;
-    if (usage) lines.push(t('chat.permission_tokens', { input: usage.inputTokens ?? 0, output: usage.outputTokens ?? 0 }));
+    if (usage) lines.push(t(usage.usageScope === 'session' ? 'usage.session_tokens' : 'chat.permission_tokens', { input: usage.inputTokens ?? 0, output: usage.outputTokens ?? 0 }));
     details.append(el('pre', 'turn-card-log', lines.join('\n')));
     children.push(details);
     card.dataset.state = blocked.state;

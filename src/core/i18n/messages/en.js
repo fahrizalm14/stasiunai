@@ -35,7 +35,7 @@ export const messages = {
   'composer.network.detail': 'Choose the scope of network access. The Plan or Auto preset still applies.',
   'composer.network.allow_turn': 'For this turn',
   'composer.network.deny': 'Deny',
-  'composer.network.chat_active': 'Network allowed for this chat',
+  'composer.network.active_label': 'Network on',
   'composer.network.revoke_chat': 'Revoke chat network permission',
   'composer.network.allow_chat': 'For this chat',
   'composer.network.web_detail': 'Choose a scope for the agent’s web tools. Shell network rules and the permission preset still apply.',
@@ -401,4 +401,7 @@ export const messages = {
   "changes.scope.branch.note": "All changes since the initial chat commit. Switch to Working folder to discard or commit changes.",
   "quota.reset_at": "resets {reset}",
   "quota.percent_reset_at": "{percent} · resets {reset}",
+  "usage.session_label": "Session token total",
+  "usage.session_input": "Session total: {count} input",
+  "usage.session_tokens": "Session token total: {input} input \u00b7 {output} output",
 };
