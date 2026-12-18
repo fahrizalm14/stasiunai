@@ -1,3 +1,4 @@
+import { t } from './i18n/index.js';
 // Quota availability per model: which window blocks it, when it resets, and what the indicator shows.
 
 import { isExhaustedStatus, selectAgyGroup } from './quota-parse.js';
@@ -21,13 +22,14 @@ import { isExhaustedStatus, selectAgyGroup } from './quota-parse.js';
  */
 
 export const AGENT_LABELS = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' };
-const WINDOW_LABELS = { '5h': '5 jam', week: 'Mingguan' };
 
 /** @param {string} kind */
 export function windowLabel(kind) {
-  if (WINDOW_LABELS[kind]) return WINDOW_LABELS[kind];
+  if (kind === '5h') return t('quota.hours', { count: 5 });
+  if (kind === 'week') return t('quota.weekly');
   const minutes = /^(\d+)m$/.exec(kind)?.[1];
-  if (minutes) return Number(minutes) % 1440 === 0 ? `${Number(minutes) / 1440} hari` : `${Math.round(Number(minutes) / 60)} jam`;
+  if (minutes) return Number(minutes) % 1440 === 0 ? t('quota.days', { count: Number(minutes) / 1440 })
+    : t('quota.hours', { count: Math.round(Number(minutes) / 60) });
   return kind.replace(/_/g, ' ');
 }
 
@@ -93,16 +95,16 @@ export function quotaLevel(snapshot, agent, modelId = '') {
   const name = `${AGENT_LABELS[agent] || agent}${scope}`;
   if (status.state === 'blocked') {
     return { remaining: win?.remaining ?? 0, tone: 'danger', state: 'blocked',
-      title: `${name} · kuota habis${win ? ` (${windowLabel(win.kind)})` : ''}` };
+      title: `${name} · ${t('quota.exhausted_short')}${win ? ` (${windowLabel(win.kind)})` : ''}` };
   }
   if (status.state === 'awaiting') {
-    return { remaining: null, tone: 'normal', state: 'awaiting', title: `${name} · Menunggu pembaruan kuota` };
+    return { remaining: null, tone: 'normal', state: 'awaiting', title: `${name} · ${t('extra.localization.7')}` };
   }
   if (!win || typeof win.remaining !== 'number') return null;
-  const stale = snapshot?.stale?.[agent] ? ' · Data terakhir' : '';
+  const stale = snapshot?.stale?.[agent] ? ' · ' + t('quota.stale') : '';
   return {
     remaining: win.remaining, tone: win.remaining < 0.2 ? 'warning' : 'normal', state: 'available',
-    title: `${name} · sisa ${Math.round(win.remaining * 100)}% (${windowLabel(win.kind)})${stale}`,
+    title: `${name} · ${t('remaining.dynamic.12', { pct: Math.round(win.remaining * 100) })} (${windowLabel(win.kind)})${stale}`,
   };
 }
 

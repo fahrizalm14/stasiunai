@@ -1,3 +1,5 @@
+import { panelLabel } from './panel-language.js';
+import { t } from '../core/i18n/index.js';
 /**
  * Side chat tab in the right panel. Questions are plain text (textContent); answers are Markdown
  * rendered by the same sanitized view as the chat timeline. Nothing here touches the chat history.
@@ -38,15 +40,16 @@ export function createSideChatTab(view, { onClose, onSend = () => {} }) {
   const heading = el('div', 'side-chat-heading');
   const titleText = el('div', 'side-chat-title-text');
   const title = el('strong', 'side-chat-title', 'Side chat');
-  const subtitle = el('span', 'side-chat-subtitle', 'Tidak masuk ke riwayat chat');
+  const subtitle = el('span', 'side-chat-subtitle');
+  panelLabel(subtitle, 'textContent', 'side.history');
   titleText.append(title, subtitle);
   const busy = createSpinner({ size: 12, className: 'side-chat-busy' });
   busy.hidden = true;
   heading.append(createIcon('message', { size: 15, className: 'side-chat-title-icon' }), titleText, busy);
   const close = el('button', 'side-chat-close');
   close.type = 'button';
-  close.title = 'Tutup side chat';
-  close.setAttribute('aria-label', 'Tutup side chat');
+  panelLabel(close, 'title', 'panel.static.28');
+  panelLabel(close, 'aria-label', 'panel.static.28');
   close.append(createIcon('x', { size: 14 }));
   close.addEventListener('click', onClose);
   header.append(heading, close);
@@ -58,12 +61,12 @@ export function createSideChatTab(view, { onClose, onSend = () => {} }) {
   const inputWrap = el('div', 'side-chat-input-wrap');
   const input = el('textarea', 'side-chat-input');
   input.rows = 1;
-  input.placeholder = 'Tanya di side chat…';
-  input.setAttribute('aria-label', 'Pertanyaan side chat');
+  input.placeholder = t('side.prompt');
+  panelLabel(input, 'aria-label', 'panel.static.29');
   const send = el('button', 'side-chat-send');
   send.type = 'submit';
-  send.title = 'Kirim (Enter)';
-  send.setAttribute('aria-label', 'Kirim pertanyaan');
+  panelLabel(send, 'title', 'panel.static.30');
+  panelLabel(send, 'aria-label', 'panel.static.31');
   send.append(createIcon('arrow-up', { size: 15 }));
   inputWrap.append(input, send);
   const hint = el('p', 'side-chat-hint', 'Enter kirim · Shift+Enter baris baru');
@@ -116,7 +119,7 @@ export function createSideChatTab(view, { onClose, onSend = () => {} }) {
     isBusy = Boolean(chat?.busy);
     send.disabled = isBusy || !hasChat;
     input.disabled = !hasChat;
-    input.placeholder = hasChat ? 'Tanya di side chat…' : 'Buka chat untuk memakai side chat';
+    panelLabel(input, 'placeholder', hasChat ? 'side.prompt' : 'side.no_chat');
     busy.hidden = !isBusy;
     form.classList.toggle('is-busy', isBusy);
     root.classList.toggle('is-empty', !hasChat);
@@ -191,9 +194,12 @@ export function createSideChatTab(view, { onClose, onSend = () => {} }) {
   function emptyNote() {
     const note = el('div', 'side-chat-empty');
     note.append(createIcon('message', { size: 24, className: 'side-chat-empty-icon' }));
-    note.append(el('p', 'side-chat-empty-title', 'Tanya tanpa menyentuh chat utama'));
-    note.append(el('p', 'side-chat-empty-text',
-      'Ketik /btw <pertanyaan> di composer atau tulis di kolom bawah. Jawaban tidak masuk ke riwayat chat.'));
+    const title = el('p', 'side-chat-empty-title');
+    panelLabel(title, 'textContent', 'side.empty_heading');
+    note.append(title);
+    const help = el('p', 'side-chat-empty-text');
+    panelLabel(help, 'textContent', 'side.help');
+    note.append(help);
     return note;
   }
 

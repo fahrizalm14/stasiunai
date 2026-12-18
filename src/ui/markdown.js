@@ -181,6 +181,7 @@ export function createMarkdownView({ resolveImage } = {}) {
   contentEl.className = 'markdown-content';
   shadow.append(styleEl, contentEl);
 
+  const ownerDocument = document;
   let lastRendered = '';
   let lastPaint = -Infinity;
   let pending = '';
@@ -194,8 +195,8 @@ export function createMarkdownView({ resolveImage } = {}) {
       const alt = span.textContent || '';
       let dataUrl = null;
       try { dataUrl = await resolveImage(src, alt); } catch { dataUrl = null; }
-      if (!dataUrl || version !== lastRendered || !span.isConnected) continue;
-      const img = document.createElement('img');
+      if (!dataUrl || globalThis.document !== ownerDocument || version !== lastRendered || !span.isConnected) continue;
+      const img = ownerDocument.createElement('img');
       img.className = 'md-img';
       img.alt = alt;
       img.src = dataUrl;
@@ -208,7 +209,7 @@ export function createMarkdownView({ resolveImage } = {}) {
    * @param {string} markdown
    */
   function render(next) {
-    if (next === lastRendered) return;
+    if (globalThis.document !== ownerDocument || next === lastRendered) return;
     lastPaint = performance.now();
 
     try {
@@ -242,7 +243,7 @@ export function createMarkdownView({ resolveImage } = {}) {
       // Keep the reply readable when Markdown rendering is unavailable.
     }
 
-    const plain = document.createElement('div');
+    const plain = ownerDocument.createElement('div');
     plain.className = 'plain-fallback';
     plain.textContent = next;
     contentEl.replaceChildren(plain);
