@@ -223,6 +223,10 @@ function mountChatShell() {
     getBackgroundWork: () => store.backgroundWork,
     revealTaskMessage: (id, stepId) => messagesView.revealMessage(id, stepId),
     onSideChatClose: () => sideChats.close(store.getActiveConversation()?.id),
+    onSideChatSend: text => {
+      const conv = store.getActiveConversation();
+      if (conv) sideChats.ask(conv, `/btw ${text}`);
+    },
     createMemoryTab: (view, deps) => createMemoryTab(view, {
       ...deps, memory, getHome: () => homeDir || '~', toast: (message, options) => toaster.show(message, options),
     }),
