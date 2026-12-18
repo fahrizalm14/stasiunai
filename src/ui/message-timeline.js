@@ -191,6 +191,8 @@ function createStepRow(onOpen, handlers = {}) {
         fileIcon.replaceChildren(...(fileName ? [createFileIcon(fileName)] : []));
         fileIcon.hidden = !fileName;
       }
+      // A file step shows its file-type icon in place of the operation icon; the kind label still names the operation.
+      kindIcon.hidden = Boolean(fileName);
       openLink.hidden = !artifactPath || !handlers.onOpenArtifact;
       openLink.setAttribute('aria-label', `Buka ${artifactPath.split('/').pop() || 'artefak'} di panel`);
       const expandable = hasDetail(step);
