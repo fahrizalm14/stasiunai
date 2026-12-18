@@ -150,9 +150,11 @@ function itemEvents(record, state) {
       return todos ? [planStep(todos, state.sessionId)] : [step('plan', 'Rencana', item.text, status)];
     }
     case 'mcp_tool_call':
+    case 'tool_call':
     case 'web_search': {
-      const title = item.tool ? toolLabel(item.tool)
-        : item.type === 'web_search' ? toolLabel('web_search') : 'Alat MCP';
+      const fallback = item.type === 'web_search' ? toolLabel('web_search')
+        : item.type === 'tool_call' ? 'Alat' : 'Alat MCP';
+      const title = item.tool ? toolLabel(item.tool) : fallback;
       return [step('tool', title, item.error ?? item.result ?? item.query ?? item.arguments, status)];
     }
     case 'agent_tool_call':

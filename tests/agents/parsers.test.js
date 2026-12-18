@@ -155,6 +155,15 @@ test('Codex item snapshots, reasoning, commands, files and plan', () => {
     .toEqual([['command', 'running'], ['file', 'done'], ['thinking', 'done'], ['plan', 'running']]);
 });
 
+test('Codex tool_call items become named tool rows instead of raw JSON', () => {
+  const events = parse(codex, [
+    { type: 'item.completed', item: { id: 'item_4', type: 'tool_call', tool: 'exec' } },
+    { type: 'item.completed', item: { id: 'item_5', type: 'tool_call' } },
+  ]);
+  expect(events.filter(event => event.type === 'step').map(event => [event.kind, event.title, event.detail, event.state]))
+    .toEqual([['tool', 'exec', '', 'done'], ['tool', 'Alat', '', 'done']]);
+});
+
 const textPlanCases = [
   {
     agent: 'codex',

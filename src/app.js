@@ -24,6 +24,7 @@ import { createFilePicker } from './ui/file-picker.js';
 import { pickedFiles } from './ui/picked-files.js';
 import { createProjectDialog } from './ui/projects.js';
 import { createDeleteChatDialog } from './ui/delete-chat-dialog.js';
+import { createImageLightbox } from './ui/image-lightbox.js';
 import { createSearchModal } from './ui/search-modal.js';
 import { createSidebar } from './ui/sidebar.js';
 import { createSidebarResize } from './ui/sidebar-resize.js';
@@ -335,6 +336,9 @@ function mountChatShell() {
     },
     onRetryCleanup: persistence.retryCleanup,
   });
+  const imageLightbox = createImageLightbox(shell, {
+    onOpenPanel: path => void rightPanel?.openArtifact(path).catch(() => {}),
+  });
   const projectDialog = createProjectDialog(shell, {
     getModelsByAgent: () => store.state.modelsByAgent,
     onBrowseFolder(currentPath, onPicked) {
@@ -494,7 +498,12 @@ function mountChatShell() {
       return readImageDataUrl(activePlatform, path, scope);
     },
     // Chat links show the artifact in the right panel; only fall back to the system viewer when it cannot.
+    // Chat thumbnails preview in the lightbox; if the image cannot be read, fall back to the panel and then the system viewer.
     async onOpenImage(path) {
+      try {
+        imageLightbox.open(path, await readImageDataUrl(activePlatform, path, await imageScope()));
+        return;
+      } catch { /* Fall through to the panel. */ }
       if (await rightPanel?.openArtifact(path).catch(() => false)) return;
       await openArtifact(activePlatform, path, await imageScope(), false).catch(() => {});
     },

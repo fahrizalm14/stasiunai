@@ -4,7 +4,7 @@ import { t } from '../core/i18n/index.js';
 import { changedFiles, summarizeSteps, totals } from './step-summary.js';
 import { createStats, updateStats } from './step-views.js';
 import { createIcon } from './icons.js';
-import { createSpinner } from './spinner.js';
+import { createDotMatrix } from './spinner.js';
 import { formatDuration } from './time.js';
 
 /** @param {string} text */
@@ -24,7 +24,7 @@ export function createWorkBlock(options = {}) {
   const indicator = document.createElement('span');
   indicator.className = 'work-block-indicator';
   const listIcon = createIcon('list', { size: 15, className: 'work-block-icon' });
-  const spinner = createSpinner({ size: 14, className: 'work-block-spinner' });
+  const spinner = createDotMatrix({ className: 'work-block-spinner' });
   indicator.append(listIcon);
   const content = document.createElement('span');
   content.className = 'work-block-content';

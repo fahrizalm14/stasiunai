@@ -1,6 +1,7 @@
 import { panelLabel } from './panel-language.js';
 import { t } from '../core/i18n/index.js';
 import { createIcon } from './icons.js';
+import { createFileIcon } from './language-icons.js';
 import { manageDialog } from './dialog-lifecycle.js';
 
 const STATUS_BADGE = {
@@ -78,7 +79,7 @@ export function fillChangeButton(selectBtn, file) {
     nameWrap.appendChild(dirEl);
   }
 
-  selectBtn.append(badge, nameWrap);
+  selectBtn.append(badge, createFileIcon(file.path), nameWrap);
 }
 
 export function buildChangesView(container) {
