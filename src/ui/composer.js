@@ -10,6 +10,7 @@ import { createInputHistory } from './composer-history.js';
 import { handleComposerShortcut } from './composer-shortcuts.js';
 import { createAgentIcon, createIcon } from './icons.js';
 import { getEffortLabel, openModelMenu } from './model-menu.js';
+import { createNetworkPermissionForm } from './network-permission-form.js';
 import { createPopover } from './popover.js';
 import { createSpinner } from './spinner.js';
 import { canSendTurn, normalizePermission, selectedModel } from './state.js';
@@ -217,8 +218,9 @@ export function createComposer(container, handlers) {
     inputHistory.record(text);
 
     const attachments = [...getAttachments()];
-    const grantNetwork = networkInput.checked && !networkInput.disabled;
-    networkInput.checked = false;
+    const grantNetwork = networkApproved && !networkPill.hidden;
+    setNetworkApproval(false);
+    if (popover.isOpen(networkPill)) popover.close();
     const send = () => grantNetwork
       ? handlers.onSend(text, attachments, { networkAccess: true })
       : attachments.length ? handlers.onSend(text, attachments) : handlers.onSend(text);
@@ -429,18 +431,7 @@ export function createComposer(container, handlers) {
   dockSlot.className = 'composer-dock-slot';
   const draftControls = document.createElement('div');
   draftControls.className = 'composer-draft-controls';
-  const networkControl = document.createElement('label');
-  networkControl.className = 'composer-network';
-  const networkInput = document.createElement('input');
-  networkInput.type = 'checkbox';
-  networkInput.className = 'composer-network-input';
-  networkInput.disabled = true;
-  const networkLabel = document.createElement('span');
-  networkLabel.textContent = 'Izinkan jaringan untuk giliran ini';
-  networkControl.append(networkInput, networkLabel);
-  let lastNetworkScope = '';
-
-  draftControls.append(attachBar, attachError, textarea, networkControl, cardBar, fileInput);
+  draftControls.append(attachBar, attachError, textarea, cardBar, fileInput);
   frame.appendChild(card);
 
   const contextBar = document.createElement('div');
@@ -460,7 +451,25 @@ export function createComposer(container, handlers) {
     createIcon('chevron-down', { size: 13, className: 'pill-chevron' }),
   );
 
-  contextBar.append(folderPill);
+  const networkPill = document.createElement('button');
+  networkPill.type = 'button';
+  networkPill.className = 'composer-pill pill-network';
+  networkPill.hidden = true;
+  networkPill.setAttribute('aria-haspopup', 'dialog');
+  const networkLabel = document.createElement('span');
+  networkLabel.className = 'pill-label';
+  networkPill.append(createIcon('globe', { size: 14, className: 'pill-icon' }), networkLabel);
+  let networkApproved = false;
+  let lastNetworkScope = '';
+  setNetworkApproval(false);
+
+  function setNetworkApproval(approved) {
+    networkApproved = approved;
+    networkLabel.textContent = approved ? 'Jaringan diizinkan' : 'Izin jaringan';
+    networkPill.dataset.approved = String(approved);
+  }
+
+  contextBar.append(folderPill, networkPill);
   // Two layers: the card is the outer tray holding the context row; the surface is the raised inner card.
   const surface = document.createElement('div');
   surface.className = 'composer-surface';
@@ -490,6 +499,25 @@ export function createComposer(container, handlers) {
 
   // Mount the fallback popover after the reset so it stays attached.
   const popover = handlers.popover || createPopover(container);
+
+  networkPill.addEventListener('click', () => {
+    if (networkPill.hidden) return;
+    const { form } = createNetworkPermissionForm({
+      detail: networkApproved
+        ? 'Akses jaringan sudah disetujui untuk pesan berikutnya.'
+        : 'Izinkan agen memakai jaringan untuk pesan berikutnya. Preset Plan atau Auto tetap berlaku.',
+      confirmLabel: networkApproved ? 'Cabut izin' : 'Izinkan untuk giliran ini',
+      onConfirm() {
+        setNetworkApproval(!networkApproved);
+        popover.close(true);
+      },
+      onCancel: () => popover.close(true),
+    });
+    popover.openCustom({
+      anchor: networkPill, content: form, role: 'dialog', label: 'Izin jaringan',
+      className: 'popover-network-permission', focusSelector: '.network-permission-cancel',
+    });
+  });
 
   addBtn.addEventListener('click', () => {
     if (isReady && lastState && lastConv) openComposerAddMenu(popover, addBtn, fileInput, lastState, lastConv, handlers);
@@ -583,19 +611,15 @@ export function createComposer(container, handlers) {
       !['loading', 'unavailable'].includes(state.platformMode);
     sendEnabled = canSendTurn(state, conv);
     const networkScope = JSON.stringify([conv.activeAgent, conv.activePermission, conv.remote, conv.worktree?.path, conv.cwd]);
-    if (switched || lastNetworkScope !== networkScope) networkInput.checked = false;
-    lastNetworkScope = networkScope;
-    networkInput.disabled = !isReady || !canGrantTurnNetwork({
+    networkPill.hidden = !isReady || !canGrantTurnNetwork({
       agent: conv.activeAgent, permission: conv.activePermission, remote: conv.activeAgent === 'agy' && Boolean(conv.remote),
       protectWrites: Boolean(conv.worktree && conv.cwd === conv.worktree.path),
     });
-    networkControl.hidden = !isReady;
-    networkControl.title = networkInput.disabled
-      ? 'Akses jaringan mengikuti pengaturan agen atau mode ini.'
-      : 'Akses jaringan berlaku untuk pekerjaan dalam satu giliran.';
-    networkInput.setAttribute('aria-label', networkInput.disabled
-      ? 'Izin jaringan per giliran tidak tersedia untuk agen atau mode ini'
-      : 'Izinkan jaringan untuk giliran ini');
+    if (switched || lastNetworkScope !== networkScope || networkPill.hidden) {
+      setNetworkApproval(false);
+      if (popover.isOpen(networkPill)) popover.close();
+    }
+    lastNetworkScope = networkScope;
 
     // Saving the draft can change its ID before the first queued message appears.
     const nextChatStart = isReady && conv.messages.length === 0 &&
