@@ -6,7 +6,8 @@ export function openComposerAddMenu(popover, addBtn, fileInput, state, conv, han
     {
       label: 'Lampirkan file…',
       icon: 'paperclip',
-      onSelect: () => fileInput.click(),
+      // The installed desktop app picks files in-app; elsewhere the system dialog opens.
+      onSelect: () => { if (!handlers.onPickFiles?.()) fileInput.click(); },
     },
     {
       label: 'Pilih folder kerja…',
