@@ -356,6 +356,15 @@ export function createPersistence({
     }
   }
 
+  /**
+   * Save the commit a chat started from. Chats saved later get it from ensureStoredConversation.
+   * @param {import('./state.js').Conversation} conv
+   */
+  function setChatBaseHead(conv) {
+    if (!conv.persisted || !repo || !conv.chatBaseHead) return Promise.resolve();
+    return repo.updateConversation(conv.id, { gitBaseHead: conv.chatBaseHead }).catch(() => {});
+  }
+
   /** Remember a chat's working folder so it survives a reload. @param {string} id @param {string} folderPath */
   function setConversationFolder(id, folderPath) {
     const conv = state.conversations.find(item => item.id === id);
@@ -540,7 +549,7 @@ export function createPersistence({
   return {
     init, refreshConversations, searchConversations, openConversation, createNewChat, ensureLoaded,
     applyProjectToActive, renameConversation, moveConversation, togglePinConversation, archiveConversation, deleteConversation,
-    importCliSession, setConversationFolder, setConversationPermission,
+    importCliSession, setConversationFolder, setConversationPermission, setChatBaseHead,
     createProject, updateProject, archiveProject, saveGlobalDefaults,
     getChatsService: () => state.storageReady ? chats : null,
     getRepo: () => state.storageReady ? repo : null,

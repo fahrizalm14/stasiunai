@@ -78,6 +78,7 @@ export async function ensureStoredConversation(store, chats, conv) {
       const created = await chats.create({
         projectId: conv.projectId, ...(keepTitle ? { title: conv.title } : {}),
         ...(conv.pinned ? { pinned: true } : {}),
+        ...(conv.chatBaseHead ? { gitBaseHead: conv.chatBaseHead } : {}),
       });
       const oldId = conv.id;
       conv.id = created.id;

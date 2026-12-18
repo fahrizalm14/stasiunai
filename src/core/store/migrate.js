@@ -12,6 +12,7 @@ import init011 from './migrations/011_project_worktree.js';
 import init012 from './migrations/012_project_worktree_setup.js';
 import init013 from './migrations/013_conversation_permission.js';
 import init014 from './migrations/014_permission_ask.js';
+import init017 from './migrations/017_chat_git_base.js';
 
 /** @typedef {ReturnType<typeof import('./sqlite.js').createSqlite>} Sqlite */
 /**
@@ -41,6 +42,7 @@ export const migrations = [
     INSERT INTO conversations_fts (rowid, title) SELECT rowid, title FROM conversations;
   ` },
   { version: 16, sql: 'ALTER TABLE turn_queue ADD COLUMN network_access INTEGER NOT NULL DEFAULT 0 CHECK(network_access IN (0, 1));' },
+  { version: 17, sql: init017 },
 ];
 
 /** @param {Sqlite} db @param {Migration[]} [list] */

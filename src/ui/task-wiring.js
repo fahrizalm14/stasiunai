@@ -208,6 +208,14 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
    * @param {Conversation} conv @param {{prompt: string, titleText?: string, files?: string[]}} input
    */
   async function submit(conv, input) {
+    // The commit the chat starts from is taken before any worktree is made, and kept with the chat.
+    if (!conv.messages.length && !conv.chatBaseHead) {
+      const start = await worktrees.startCommit(conv);
+      if (start) {
+        conv.chatBaseHead = start.head;
+        await persistence.setChatBaseHead?.(conv);
+      }
+    }
     const prepared = await worktrees.prepare(conv);
     if (prepared) announceWorktree(prepared, 'Chat sekarang bekerja di worktree baru.');
     await worktrees.check(conv);

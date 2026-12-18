@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { inScope, scopePaths, turnsWithChanges } from '../../src/ui/panel-changes-scope.js';
+import { changesSince, inScope, scopePaths, turnsWithChanges } from '../../src/ui/panel-changes-scope.js';
 
 const edit = (path, op = 'edit') => ({ state: 'done', info: { op, path, added: 1, removed: 0 } });
 const failed = path => ({ state: 'error', info: { op: 'edit', path, added: 1, removed: 0 } });
@@ -61,4 +61,21 @@ test('a relative step path matches the folder-relative status path inside the re
 test('a renamed file matches when either its new or original path was touched', () => {
   const paths = new Set(['/repo/old/name.js']);
   expect(inScope({ path: 'new/name.js', origPath: 'old/name.js' }, { root: '/repo', prefix: '' }, paths)).toBe(true);
+});
+
+test('with a base commit, the chat scope keeps committed files and adds untracked ones only once', () => {
+  const status = [
+    { path: 'src/a.js', x: ' ', y: 'M', kind: 'modified' },
+    { path: 'notes/new.md', x: '?', y: '?', kind: 'untracked' },
+  ];
+  const sinceBase = [
+    { path: 'src/a.js', x: ' ', y: ' ', kind: 'modified' },
+    { path: 'src/b.js', x: 'A', y: ' ', kind: 'added' },
+  ];
+  expect(changesSince(status, sinceBase).map(file => file.path)).toEqual(['src/a.js', 'src/b.js', 'notes/new.md']);
+});
+
+test('without a base commit, the chat scope keeps the folder status as it is', () => {
+  const status = [{ path: 'src/a.js', x: ' ', y: 'M', kind: 'modified' }];
+  expect(changesSince(status, null)).toBe(status);
 });

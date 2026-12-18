@@ -82,6 +82,7 @@ export function mapStoredConversation(row, existing) {
     existing.createdAt = Number(row.createdAt ?? existing.createdAt);
     existing.updatedAt = Math.max(existing.updatedAt, Number(row.updatedAt ?? 0));
     existing.persisted = true;
+    existing.chatBaseHead = row.gitBaseHead ?? existing.chatBaseHead ?? null;
     applyWorktree(existing, row);
     return existing;
   }
@@ -92,6 +93,7 @@ export function mapStoredConversation(row, existing) {
     title: row.title || 'Percakapan baru',
     pinned: Boolean(row.pinned),
     archived: Boolean(row.archived),
+    chatBaseHead: row.gitBaseHead ?? null,
     persisted: true,
     loaded: false,
     createdAt: Number(row.createdAt ?? Date.now()),

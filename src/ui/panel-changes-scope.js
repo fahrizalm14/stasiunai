@@ -49,6 +49,20 @@ export function scopePaths(scope, messages, turnId) {
 }
 
 /**
+ * Files a chat scope can list. With the chat's base commit, that is every file changed since the commit, committed
+ * or not, plus untracked files from the folder status (a commit comparison leaves those out). Without a base,
+ * the folder status is the only record, so only uncommitted files show.
+ * @param {import('../core/git.js').GitStatusEntry[]} status
+ * @param {import('../core/git.js').GitStatusEntry[] | null} sinceBase
+ * @returns {import('../core/git.js').GitStatusEntry[]}
+ */
+export function changesSince(status, sinceBase) {
+  if (!sinceBase) return status;
+  const listed = new Set(sinceBase.map(file => file.path));
+  return [...sinceBase, ...status.filter(file => file.kind === 'untracked' && !listed.has(file.path))];
+}
+
+/**
  * Whether one git status entry belongs to the scope. `git.status()` returns paths relative to the chat folder
  * (it already strips `prefix`, the folder's place inside the repo), so an absolute step path is compared with
  * `root/prefix/path`, and a relative step path is compared with the entry path as is.
