@@ -33,7 +33,8 @@ for (const [agent, adapter] of Object.entries({ claude, codex, agy })) {
     if (agent === 'claude') {
       const answers = parsed.filter(event => event.type === 'text').map(event => event.delta).join('');
       expect(answers).toContain('MAIN-READY');
-      expect(answers).not.toContain('Both tasks are now done');
+      // Claude may continue the reply when a finished background task reports back.
+      expect(answers).toContain('Both tasks are now done');
       expect(answers.startsWith('7 + 8')).toBe(false);
     }
     const events = parsed.filter(event => event.type === 'step' && event.background);

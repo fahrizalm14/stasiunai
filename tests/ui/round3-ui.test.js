@@ -268,8 +268,7 @@ test('sidebar groups project conversations under projects without filter mode an
   expect(projectConvList.textContent).toContain('Chat proyek');
   expect(projectConvList.textContent).not.toContain('Chat umum');
 
-  const recentLists = root.querySelectorAll('.conv-list');
-  const recentList = recentLists.at(-1);
+  const recentList = root.querySelector('.recent-conv-list');
   expect(recentList.textContent).toContain('Chat umum');
   expect(recentList.textContent).not.toContain('Chat proyek');
 
