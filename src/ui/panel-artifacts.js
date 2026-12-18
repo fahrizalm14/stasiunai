@@ -23,9 +23,28 @@ export function createArtifactsTab(container, opts) {
   const doc = container.ownerDocument ?? document;
   container.className = 'panel-tab-view panel-artifacts';
 
-  // Local web preview bar
+  // Toolbar: the local web preview is opt-in, so the artifact list owns the tab by default.
+  const toolbar = doc.createElement('div');
+  toolbar.className = 'panel-toolbar';
+  const toolbarTitle = doc.createElement('span');
+  toolbarTitle.className = 'panel-toolbar-title';
+  toolbarTitle.textContent = 'Artefak';
+  const toolbarActions = doc.createElement('div');
+  toolbarActions.className = 'panel-toolbar-actions';
+  const webToggle = doc.createElement('button');
+  webToggle.type = 'button';
+  webToggle.className = 'panel-icon-btn artifact-web-toggle';
+  webToggle.title = 'Pratinjau web lokal';
+  webToggle.setAttribute('aria-label', 'Pratinjau web lokal');
+  webToggle.setAttribute('aria-expanded', 'false');
+  webToggle.append(createIcon('globe', { size: 14 }));
+  toolbarActions.append(webToggle);
+  toolbar.append(toolbarTitle, toolbarActions);
+
+  // Local web preview bar (only http://localhost / http://127.0.0.1, see validateLocalPreviewUrl)
   const previewBar = doc.createElement('form');
   previewBar.className = 'artifact-url-bar';
+  previewBar.hidden = true;
 
   const urlIcon = createIcon('globe', { size: 14, className: 'artifact-url-icon' });
 
@@ -48,7 +67,14 @@ export function createArtifactsTab(container, opts) {
   urlReloadBtn.hidden = true;
   urlReloadBtn.appendChild(createIcon('refresh', { size: 14 }));
 
-  previewBar.append(urlIcon, urlInput, urlGoBtn);
+  const urlCloseBtn = doc.createElement('button');
+  urlCloseBtn.type = 'button';
+  urlCloseBtn.className = 'panel-icon-btn';
+  urlCloseBtn.title = 'Tutup pratinjau web';
+  urlCloseBtn.setAttribute('aria-label', 'Tutup pratinjau web');
+  urlCloseBtn.appendChild(createIcon('x', { size: 14 }));
+
+  previewBar.append(urlIcon, urlInput, urlGoBtn, urlCloseBtn);
 
   const urlError = doc.createElement('p');
   urlError.className = 'panel-status-msg is-error';
@@ -64,13 +90,13 @@ export function createArtifactsTab(container, opts) {
 
   const emptyEl = doc.createElement('div');
   emptyEl.className = 'panel-empty';
-  emptyEl.textContent = 'Belum ada artifact di percakapan ini.';
+  emptyEl.textContent = 'Belum ada artefak di percakapan ini.';
 
   listWrap.appendChild(listEl);
 
   const viewer = createArtifactViewer(urlReloadBtn);
   const { pane: previewPane, title: previewTitle, versionSelect, openAppBtn, finderBtn, body: previewBody } = viewer;
-  container.replaceChildren(previewBar, urlError, listWrap, emptyEl, previewPane);
+  container.replaceChildren(toolbar, previewBar, urlError, listWrap, emptyEl, previewPane);
 
   /** @type {import('./state.js').Conversation | null} */
   let activeConv = null;
@@ -335,6 +361,27 @@ export function createArtifactsTab(container, opts) {
     if (current && (versionSelect.hidden || versionSelect.value === 'latest')) void renderArtifactPreview(current);
   }
 
+  /** Show or hide the web preview bar; showing it puts the cursor in the URL field. */
+  function setWebBar(visible) {
+    previewBar.hidden = !visible;
+    webToggle.setAttribute('aria-expanded', String(visible));
+    if (visible) urlInput.focus();
+  }
+
+  webToggle.addEventListener('click', () => setWebBar(previewBar.hidden));
+
+  urlCloseBtn.addEventListener('click', () => {
+    setWebBar(false);
+    if (!activeLocalUrl) return;
+    // Closing the bar also drops its preview; a selected artifact stays where it is.
+    activeLocalUrl = '';
+    urlReloadBtn.hidden = true;
+    previewSeq++;
+    previewBody.replaceChildren();
+    if (!selectedPath) viewer.hide();
+    renderList();
+  });
+
   previewBar.addEventListener('submit', (event) => {
     event.preventDefault();
     const valid = validateLocalPreviewUrl(urlInput.value);
@@ -368,7 +415,7 @@ export function createArtifactsTab(container, opts) {
       selectArtifact(path);
       return true;
     },
-    focusWebPreview: () => urlInput.focus(),
+    focusWebPreview: () => setWebBar(true),
     setConversation(conv, { refreshNow = true } = {}) {
       const switched = conv?.id !== activeConv?.id;
       activeConv = conv;

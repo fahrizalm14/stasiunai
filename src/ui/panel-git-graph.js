@@ -2,6 +2,7 @@
 // Every value from git is written with textContent, never innerHTML. Loading is read-only.
 
 import { commitDetail, graphLog } from '../core/git-log.js';
+import { createIcon } from './icons.js';
 import { layoutGraph } from './git-graph-layout.js';
 
 const ROW_H = 26;
@@ -128,14 +129,22 @@ export function createGitGraphTab(container, { getPlatform }) {
   container.className = 'panel-tab-view panel-git-graph';
 
   const toolbar = document.createElement('div');
-  toolbar.className = 'git-graph-toolbar';
+  toolbar.className = 'panel-toolbar';
+  const toolbarGroup = document.createElement('div');
+  toolbarGroup.className = 'panel-toolbar-group';
+  const toolbarTitle = document.createElement('span');
+  toolbarTitle.className = 'panel-toolbar-title';
+  toolbarTitle.textContent = 'Git Graph';
   const count = document.createElement('span');
-  count.className = 'git-graph-count';
+  count.className = 'panel-toolbar-note git-graph-count';
+  toolbarGroup.append(toolbarTitle, count);
   const reload = document.createElement('button');
   reload.type = 'button';
-  reload.className = 'git-graph-reload';
-  reload.textContent = 'Muat ulang';
-  toolbar.append(count, reload);
+  reload.className = 'panel-icon-btn';
+  reload.title = 'Muat ulang';
+  reload.setAttribute('aria-label', 'Muat ulang riwayat Git');
+  reload.append(createIcon('refresh', { size: 14 }));
+  toolbar.append(toolbarGroup, reload);
 
   const status = document.createElement('div');
   status.className = 'panel-empty';
@@ -269,9 +278,10 @@ export function createGitGraphTab(container, { getPlatform }) {
     hash.textContent = info.hash;
     const close = document.createElement('button');
     close.type = 'button';
-    close.className = 'git-graph-detail-close';
-    close.textContent = 'Tutup';
+    close.className = 'panel-icon-btn git-graph-detail-close';
+    close.title = 'Tutup detail';
     close.setAttribute('aria-label', 'Tutup detail commit');
+    close.append(createIcon('x', { size: 14 }));
     close.addEventListener('click', () => {
       detailToken++;
       state.selected = null;

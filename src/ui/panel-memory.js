@@ -2,6 +2,7 @@
 // (undoable), promote, "Terapkan sekarang" and the estimated token cost of a new session.
 
 import { createMemoryCard, smallButton } from './memory-card.js';
+import { createIcon } from './icons.js';
 import { LEGACY_FILES } from '../core/memory/sync.js';
 
 /** @typedef {import('./memory-card.js').MemoryItem} MemoryItem */
@@ -17,9 +18,25 @@ import { LEGACY_FILES } from '../core/memory/sync.js';
  */
 export function createMemoryTab(container, { memory, toast, onCountChange = () => {}, getHome = () => '~' }) {
   container.className = 'panel-tab-view panel-memory';
+  const toolbar = document.createElement('div');
+  toolbar.className = 'panel-toolbar';
+  const toolbarTitle = document.createElement('span');
+  toolbarTitle.className = 'panel-toolbar-title';
+  toolbarTitle.textContent = 'Memori';
+  const toolbarActions = document.createElement('div');
+  toolbarActions.className = 'panel-toolbar-actions';
+  const refreshBtn = document.createElement('button');
+  refreshBtn.type = 'button';
+  refreshBtn.className = 'panel-icon-btn';
+  refreshBtn.title = 'Segarkan memori';
+  refreshBtn.setAttribute('aria-label', 'Segarkan memori');
+  refreshBtn.append(createIcon('refresh', { size: 14 }));
+  refreshBtn.addEventListener('click', () => { void (visible ? render() : refresh()); });
+  toolbarActions.append(refreshBtn);
+  toolbar.append(toolbarTitle, toolbarActions);
   const body = document.createElement('div');
   body.className = 'panel-memory-body';
-  container.replaceChildren(body);
+  container.replaceChildren(toolbar, body);
 
   /** @type {any} */
   let conv = null;
