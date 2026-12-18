@@ -2,6 +2,7 @@
 
 import { isAgentQuotaExhausted } from '../core/quota.js';
 import { PERMISSIONS } from './agents.js';
+import { readAttachment } from './attachments.js';
 import { openComposerAddMenu } from './composer-add-menu.js';
 import { createComposerAttachments } from './composer-attachments.js';
 import { createInputHistory } from './composer-history.js';
@@ -46,6 +47,7 @@ function askDescription(agent) {
  *   onEffortChange?: (effort: import('./state.js').EffortLevel) => void,
  *   onPermissionChange?: (perm: import('./state.js').PermissionPreset | null) => void,
  *   onOpenFolderPicker?: (currentCwd: string) => void,
+ *   onPickFiles?: () => boolean,
  *   onSelectProject?: (projectId: string) => void,
  *   onNewProject?: () => void,
  *   onRequestModels?: (agent: import('./state.js').AgentId) => void,
@@ -104,12 +106,8 @@ export function createComposer(container, handlers) {
   const draftAttachments = new WeakMap();
   const draftErrors = new WeakMap();
 
-  const { attachBar, attachError, fileInput, handleFiles, getAttachments, setAttachments, showAttachError } =
-    createComposerAttachments(card, frame, () => isReady, (message) => {
-      if (!lastConv) return;
-      if (message) draftErrors.set(lastConv, message);
-      else draftErrors.delete(lastConv);
-    });
+  const { attachBar, attachError, fileInput, getAttachments, setAttachments, showAttachError } =
+    createComposerAttachments(card, frame, () => isReady, handleFiles);
 
   /** @param {any} value */
   function isAsync(value) {
@@ -154,6 +152,22 @@ export function createComposer(container, handlers) {
     if (message) draftErrors.set(conv, message);
     else draftErrors.delete(conv);
     if (conv === lastConv) showAttachError(message);
+  }
+
+  /** @param {FileList | Parameters<typeof readAttachment>[0][] | null | undefined} files */
+  async function handleFiles(files, origin = lastConv) {
+    if (!origin || !files?.length) return;
+    setDraftError(origin, '');
+    const attachments = [];
+    let error = '';
+    for (const file of Array.from(files)) {
+      const result = await readAttachment(file);
+      if (result.ok) attachments.push(result.attachment);
+      else error ||= result.error;
+    }
+    const draft = readDraftFor(origin);
+    writeDraftFor(origin, draft.text, [...draft.attachments, ...attachments]);
+    if (error) setDraftError(origin, error);
   }
 
   /**

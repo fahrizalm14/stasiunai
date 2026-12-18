@@ -20,6 +20,8 @@ import { artifactPathForStep, normalizePath, readImageDataUrl } from './core/art
 import { openArtifact } from './ui/artifact-preview.js';
 import { createPopoverMenu } from './ui/conv-menu.js';
 import { createFolderPicker } from './ui/folder-picker.js';
+import { createFilePicker } from './ui/file-picker.js';
+import { pickedFiles } from './ui/picked-files.js';
 import { createProjectDialog } from './ui/projects.js';
 import { createDeleteChatDialog } from './ui/delete-chat-dialog.js';
 import { createSearchModal } from './ui/search-modal.js';
@@ -306,6 +308,9 @@ function mountChatShell() {
   const folderPicker = createFolderPicker(shell, {
     getPlatform: () => activePlatform,
   });
+  const filePicker = createFilePicker(shell, {
+    getPlatform: () => activePlatform,
+  });
   const searchModal = createSearchModal(shell, {
     getState: () => store.state,
     searchStored: persistence.searchConversations,
@@ -554,6 +559,21 @@ function mountChatShell() {
     },
     onPermissionChange(perm) {
       void persistence.setConversationPermission(store.getActiveConversation(), perm);
+    },
+    onPickFiles() {
+      // The installed app's window may not open the system file dialog, so pick files in-app.
+      if (store.state.platformMode !== 'desktop' || !activePlatform?.fs?.list) return false;
+      const conv = store.getActiveConversation();
+      const platform = activePlatform;
+      void filePicker.open({
+        initialPath: conv?.cwd || '~',
+        async onPick(paths) {
+          const { files, errors } = await pickedFiles(platform, paths);
+          await composer.handleFiles(files, conv);
+          if (errors.length) toaster.show(errors[0], { tone: 'error' });
+        },
+      });
+      return true;
     },
     onOpenFolderPicker(currentCwd) {
       const conv = store.getActiveConversation();
