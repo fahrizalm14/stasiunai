@@ -1,0 +1,82 @@
+import { expect, test } from 'bun:test';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { readAttachment } from '../../src/ui/attachments.js';
+import { createFilePicker } from '../../src/ui/file-picker.js';
+import { pickedFiles } from '../../src/ui/picked-files.js';
+import { createNodePlatform } from '../../src/platform/node.js';
+import { withDOM, waitFor } from './dom-fixture.js';
+
+const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8z8BQz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC'), c => c.charCodeAt(0));
+
+test('picked paths read text and image files through the platform, and report unreadable ones', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'stasiun-pick-'));
+  try {
+    await writeFile(join(dir, 'catatan.md'), '# Halo');
+    await writeFile(join(dir, 'foto.png'), PNG);
+    const platform = createNodePlatform();
+    const { files, errors } = await pickedFiles(platform, [join(dir, 'catatan.md'), join(dir, 'foto.png'), join(dir, 'hilang.txt')]);
+    expect(files.map(f => f.name)).toEqual(['catatan.md', 'foto.png']);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('hilang.txt');
+
+    const text = await readAttachment(files[0]);
+    expect(text.ok && text.attachment.content).toBe('# Halo');
+    const image = await readAttachment(files[1]);
+    expect(image.ok && image.attachment.kind).toBe('image');
+    expect(image.ok && image.attachment.size).toBe(PNG.length);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('the file picker lists folders before files, toggles picks and hands back their paths', () => withDOM(async root => {
+  const listing = {
+    '/home/u': [
+      { name: 'b.txt', isFile: true, isDirectory: false },
+      { name: 'proyek', isFile: false, isDirectory: true },
+      { name: '.rahasia', isFile: true, isDirectory: false },
+      { name: 'a.md', isFile: true, isDirectory: false },
+    ],
+    '/home/u/proyek': [{ name: 'c.js', isFile: true, isDirectory: false }],
+  };
+  const platform = { fs: { home: async () => '/home/u', list: async path => listing[path] ?? [] } };
+  const picker = createFilePicker(root, { getPlatform: () => platform });
+  let picked = null;
+  await picker.open({ onPick: paths => { picked = paths; } });
+
+  const names = () => root.querySelectorAll('.folder-entry').map(btn => btn.dataset.name);
+  await waitFor(() => names().join(','), 'proyek,a.md,b.txt');
+  const select = root.querySelector('.btn-primary');
+  expect(select.disabled).toBe(true);
+
+  const entry = name => root.querySelectorAll('.folder-entry').find(btn => btn.dataset.name === name);
+  entry('a.md').dispatchEvent(new Event('click'));
+  expect(select.textContent).toBe('Lampirkan (1)');
+  entry('proyek').dispatchEvent(new Event('click'));
+  await waitFor(() => names().join(','), 'c.js');
+  entry('c.js').dispatchEvent(new Event('click'));
+  expect(select.textContent).toBe('Lampirkan (2)');
+
+  select.dispatchEvent(new Event('click'));
+  await waitFor(() => picker.isOpen(), false);
+  expect(picked).toEqual(['/home/u/a.md', '/home/u/proyek/c.js']);
+}));
+
+test('attach menu uses the in-app picker when it handles the pick, else the system file input', async () => {
+  const { openComposerAddMenu } = await import('../../src/ui/composer-add-menu.js');
+  const run = (handlers) => {
+    let items = [];
+    let clicks = 0;
+    const popover = { openMenu: opts => { items = opts.items; } };
+    openComposerAddMenu(popover, {}, { click: () => { clicks++; } }, { projects: [] }, {}, handlers);
+    items[0].onSelect();
+    return clicks;
+  };
+  let inApp = 0;
+  expect(run({ onPickFiles: () => { inApp++; return true; } })).toBe(0);
+  expect(inApp).toBe(1);
+  expect(run({ onPickFiles: () => false })).toBe(1);
+  expect(run({})).toBe(1);
+});

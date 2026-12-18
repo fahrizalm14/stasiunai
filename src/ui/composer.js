@@ -40,6 +40,7 @@ const PERMISSION_META = {
  *   onEffortChange?: (effort: import('./state.js').EffortLevel) => void,
  *   onPermissionChange?: (perm: import('./state.js').PermissionPreset | null) => void,
  *   onOpenFolderPicker?: (currentCwd: string) => void,
+ *   onPickFiles?: () => boolean,
  *   onSelectProject?: (projectId: string) => void,
  *   onNewProject?: () => void,
  *   onRequestModels?: (agent: import('./state.js').AgentId) => void,
