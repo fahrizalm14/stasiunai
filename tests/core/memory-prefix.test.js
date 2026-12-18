@@ -160,3 +160,17 @@ test('stage E: pending memories stay out of both modes and index bytes do not de
   expect(first.text).not.toContain('RAHASIA_CALON');
   expect(buildStablePrefix({ global: shuffle(memories, 7), projectId: 'p1' }).text).toBe(first.text);
 });
+
+test('global and project indexes share the budget while rules stay intact', () => {
+  const facts = Array.from({ length: 10 }, (_, i) =>
+    mem(`fact-${i}`, { type: 'reference', body: 'detail '.repeat(100) }));
+  const rule = mem('rule', { type: 'feedback', body: 'Selalu pertahankan koreksi pengguna.' });
+  const options = { global: [...facts, rule], project: facts, projectId: 'p1', includeAppNote: false };
+  const { text } = buildStablePrefix({ ...options, threshold: 150 });
+  expect(estimateTokens(text)).toBeLessThanOrEqual(150);
+  expect(text).toContain(rule.body);
+  expect(text).toContain('projects/p1/');
+  const narrow = buildStablePrefix({ ...options, threshold: 1 }).text;
+  expect(narrow).toContain(rule.body);
+  expect(narrow).not.toContain('fact-');
+});
