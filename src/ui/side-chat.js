@@ -25,7 +25,7 @@ export function createSideChats({ store, getPlatform, notify = () => {} }) {
     const question = parseBtw(text);
     if (question === null) return false;
     if (hasAttachments) {
-      notify('Side chat has not received attachment. Send attachment as regular message.', { tone: 'warning' });
+      notify('Side chat belum menerima lampiran. Kirim lampiran sebagai pesan biasa.', { tone: 'warning' });
       return false;
     }
     if (!question) {

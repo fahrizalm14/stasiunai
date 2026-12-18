@@ -8,6 +8,8 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  max-height: min(20vh, 150px);
+  overflow-y: auto;
   padding-bottom: 6px;
   border-bottom: 1px solid var(--border-subtle);
 }
@@ -152,6 +154,35 @@
   box-shadow: var(--shadow-composer);
 }
 
+/* Pending questions are answered in the dock above the composer; the transcript keeps a marker. */
+.msg-question-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border-subtle);
+  border-inline-start: 3px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+
+.msg-question-note[hidden] { display: none; }
+
+.msg-question-note-label {
+  flex-shrink: 0;
+  color: var(--accent);
+  font-weight: var(--weight-medium);
+}
+
+.msg-question-note-text {
+  min-width: 0;
+  color: var(--text-secondary);
+}
+
 .blocked-card[data-state='blocked'] {
   border-color: var(--border-strong);
   border-left: 3px solid var(--warning);
@@ -183,14 +214,15 @@
 
 .turn-card-dismiss {
   padding: 2px 8px;
-  border: 0;
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font: inherit;
   font-size: var(--text-xs);
   cursor: pointer;
-  transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
+  transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard);
 }
 
 .turn-card-dismiss:hover:not(:disabled) {
@@ -349,9 +381,10 @@
   gap: 8px;
   padding: 4px 0;
   min-height: 0;
-  /* Capped so the prompt never pushes the message list out of the window; it scrolls instead. */
-  max-height: min(38vh, 260px);
+  /* Capped so the prompt plus the queue never push the message list out of the window. */
+  max-height: min(32vh, 240px);
   overflow: auto;
+  scrollbar-gutter: stable;
 }
 
 .turn-dock[data-kind="blocked"] {
@@ -564,3 +597,224 @@
   background: var(--surface-hover);
   color: var(--text-primary);
 }
+
+/* ---------- Background Task panel ---------- */
+.panel-tasks { background: var(--bg-surface); }
+
+.panel-tasks-count {
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.panel-tasks-count:empty { display: none; }
+
+.panel-tasks-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: auto;
+  padding: 10px 10px 16px;
+}
+
+.panel-tasks-section { display: flex; flex-direction: column; gap: 4px; }
+
+.panel-tasks-section[hidden] { display: none; }
+
+.panel-tasks-section-title {
+  margin: 0;
+  padding: 0 4px;
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.panel-task-list { display: flex; flex-direction: column; gap: 2px; }
+
+.panel-task-item {
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  transition: background var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard);
+}
+
+.panel-task-item:hover,
+.panel-task-item:focus-within {
+  border-color: var(--border-subtle);
+  background: var(--surface-subtle);
+}
+
+.panel-task-main { width: 100%; min-height: 34px; }
+
+.panel-task-status-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  color: var(--text-muted);
+}
+
+.panel-task-status-icon[data-state='running'] { color: var(--accent); }
+.panel-task-status-icon[data-state='done'] { color: var(--success); }
+.panel-task-status-icon[data-state='error'] { color: var(--danger); }
+
+.panel-task-title { font-size: var(--text-sm); }
+
+.panel-task-status { color: var(--text-muted); font-size: var(--text-2xs); }
+
+.panel-task-item[data-state='running'] .panel-task-status { color: var(--accent); }
+.panel-task-item[data-state='done'] .panel-task-status { color: var(--success); }
+.panel-task-item[data-state='error'] .panel-task-status { color: var(--danger); }
+
+.panel-task-chevron {
+  color: var(--text-muted);
+  opacity: 0.6;
+  transition: transform var(--dur-fast) var(--ease-standard), opacity var(--dur-fast) var(--ease-standard);
+}
+
+.panel-task-main[aria-expanded='true'] .panel-task-chevron {
+  transform: rotate(90deg);
+  opacity: 1;
+}
+
+.panel-task-item:hover .panel-task-chevron,
+.panel-task-item:focus-within .panel-task-chevron { opacity: 1; }
+
+.panel-task-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 0 8px 6px 34px;
+}
+
+.panel-task-actions[hidden],
+.panel-task-note[hidden],
+.panel-task-stop[hidden] { display: none; }
+
+.panel-task-note { color: var(--text-muted); font-size: var(--text-2xs); }
+
+.panel-task-stop {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border-divider);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-2xs);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
+}
+
+.panel-task-stop:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.panel-task-stop:disabled { opacity: 0.6; cursor: default; }
+
+.panel-task-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 8px 8px 34px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+}
+
+.panel-task-detail[hidden] { display: none; }
+
+.panel-task-detail-text {
+  max-height: min(14rem, 30vh);
+  margin: 0;
+  overflow: auto;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-normal);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.panel-task-detail-text.is-empty {
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-style: italic;
+}
+
+.panel-task-open-chat {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border-divider);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-2xs);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
+}
+
+.panel-task-open-chat:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+/* The turn stop is an icon beside its row, not the text button under a task. */
+.panel-task-turn {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding-right: 4px;
+}
+
+.panel-task-stop-icon {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  opacity: 1;
+}
+
+.panel-tasks-empty {
+  flex: 1;
+  justify-content: center;
+  gap: 6px;
+  padding: 28px 20px;
+}
+
+.panel-tasks-empty[hidden] { display: none; }
+
+.panel-tasks-empty .ui-icon { color: var(--text-muted); }
+.panel-tasks-empty p { margin: 0; }
+.panel-tasks-empty-title { color: var(--text-secondary); font-size: var(--text-sm); }
+.panel-tasks-empty-hint { max-width: 34ch; color: var(--text-muted); font-size: var(--text-xs); }
+
+.panel-task-limit {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-normal);
+}
+
+.panel-task-limit[hidden] { display: none; }
+.panel-task-limit .ui-icon { flex-shrink: 0; margin-top: 1px; }

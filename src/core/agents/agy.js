@@ -1,7 +1,7 @@
 import { normalizeTodos, planStep } from '../plans.js';
 import {
   absoluteCommand, deniedEvent, failureEvents, limitEvent, parseRecord, permissionPreset, runAgent, attachAgent, sessionEvent,
-  snapshotDelta, step, stepState, terminalStatus, unknownStep, usageEvent,
+  snapshotDelta, step, stepState, terminalStatus, toolLabel, unknownStep, usageEvent,
 } from './common.js';
 import { canGrantTurnNetwork } from '../turn-network.js';
 import { agyStepInfo } from '../step-info.js';
@@ -13,10 +13,6 @@ const READ_COMMANDS = ['ls', 'cat', 'head', 'tail', 'wc', 'find', 'rg', 'grep', 
   'git status', 'git diff', 'git log', 'git show', 'git remote', 'git branch', 'git rev-parse',
   'gh issue list', 'gh issue view', 'gh pr list', 'gh pr view', 'gh repo view'];
 const DEV_COMMANDS = ['bun test', 'node --check', 'npm test'];
-
-// Titles shown in the Work Block, matching the labels Claude Code uses for the same actions.
-const TOOL_TITLES = { read_file: 'Read', write_file: 'Write', edit_file: 'Edit', run_command: 'Bash' };
-const toolTitle = name => TOOL_TITLES[name] ?? name;
 
 const READ_ONLY_DENY = ['write_to_file', 'replace_file_content', 'multi_replace_file_content', 'write_file', 'edit_file'];
 
@@ -152,7 +148,7 @@ function stepUpdate(update, state) {
     ?? params.AbsolutePath ?? params.Path ?? update.content ?? params;
   if (/think|reasoning/.test(category)) return [step('thinking', 'Penalaran', detail, status)];
   if (/plan|todo/.test(category)) {
-    if (status === 'error') return [step('tool', name || 'Rencana', detail, status)];
+    if (status === 'error') return [step('tool', toolLabel(name) || 'Rencana', detail, status)];
     let output = detail;
     if (typeof output === 'string') {
       try { output = JSON.parse(output); } catch { /* Plain-text tool output. */ }
@@ -169,10 +165,10 @@ function stepUpdate(update, state) {
     if (Number.isInteger(index) && (Number(params.WaitMsBeforeAsync) > 0 || params.IsDaemon === true)) backgroundCommands.add(index);
     const background = backgroundCommands.has(index);
     if (status !== 'running') backgroundCommands.delete(index);
-    return [{ ...step('command', toolTitle(name) || 'Perintah', detail, status, info), ...(background ? { background: true } : {}) }];
+    return [{ ...step('command', toolLabel(name) || 'Perintah', detail, status, info), ...(background ? { background: true } : {}) }];
   }
-  if (/file|patch|directory|grep/.test(category)) return [step('file', toolTitle(name) || 'File', detail, status, info)];
-  if (/tool|search|browser/.test(category)) return [step('tool', name || 'Alat', detail, status)];
+  if (/file|patch|directory|grep/.test(category)) return [step('file', toolLabel(name) || 'File', detail, status, info)];
+  if (/tool|search|browser/.test(category)) return [step('tool', toolLabel(name) || 'Alat', detail, status)];
   return [unknownStep(update)];
 }
 

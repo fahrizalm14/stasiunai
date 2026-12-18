@@ -25,6 +25,20 @@ export function formatRelativeTime(timestamp, now = Date.now()) {
 }
 
 /**
+ * Format an elapsed duration in whole seconds, with minutes for longer turns.
+ * Examples: "3 dtk", "1 mnt", "1 mnt 30 dtk".
+ * @param {number} ms
+ * @returns {string}
+ */
+export function formatDuration(ms) {
+  const seconds = Math.max(1, Math.floor((Number.isFinite(ms) ? ms : 0) / 1000));
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+  if (!minutes) return `${seconds} dtk`;
+  return remainder ? `${minutes} mnt ${remainder} dtk` : `${minutes} mnt`;
+}
+
+/**
  * Extract the short display label (last path segment) from a working directory path.
  * Examples: "~/Developer/stasiunai" -> "stasiunai", "~" -> "~", "/" -> "/".
  * @param {string} cwd

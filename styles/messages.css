@@ -109,10 +109,14 @@
 
 .msg-agent-identity, .msg-activity {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   min-width: 0;
   max-width: 100%;
+}
+
+.msg-agent-identity .agent-icon {
+  flex-shrink: 0;
 }
 
 .msg-activity:has([hidden] + [hidden]) { display: none; }
@@ -182,7 +186,13 @@
 .msg-status-badge[data-state="streaming"] {
   padding-inline: 0;
   background: transparent;
-  color: var(--accent-hover);
+  color: var(--accent);
+}
+
+.msg-status-badge[data-state="streaming"][data-activity="preparing"],
+.msg-status-badge[data-state="streaming"][data-activity="waiting"] {
+  gap: 6px;
+  font-weight: var(--weight-medium);
 }
 
 .msg-status-badge[data-state="error"] {
@@ -198,6 +208,33 @@
 }
 
 .msg-copy-control { margin-inline-start: auto; }
+
+.msg-header-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  justify-self: end;
+}
+
+.msg-header-side .msg-copy-control { margin-inline-start: 0; }
+
+.msg-user-meta {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-inline-end: 4px;
+}
+
+.msg-user-meta .msg-copy-control { margin-inline-start: 0; }
+
+.msg-edit { margin-inline-start: 0; }
+
+.msg-time {
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 
 .msg-copy {
   appearance: none;

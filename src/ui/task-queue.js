@@ -12,7 +12,7 @@ import { ensureStoredConversation, titleFromPrompt } from './turns.js';
 /**
  * @typedef {{agent: import('./state.js').AgentId, model?: string, modelVariants?: object, effort?: string,
  *   permission: string, cwd: string, remote?: boolean, networkAccess?: boolean}} TaskContext
- * @typedef {{id: string, conversationId: string, kind: 'message'|'answer'|'retry', priority: number,
+ * @typedef {{id: string, conversationId: string, kind: 'message'|'answer'|'retry'|'background', priority: number,
  *   prompt: string, titleText: string, files: string[], context: TaskContext,
  *   status: 'queued'|'running'|'interrupted'|'added', assistantMessageId?: string | null, createdAt: number,
  *   persisted: boolean, clientKey?: string | null}} TaskItem
@@ -195,6 +195,7 @@ export function createTaskQueue({
     if (kind === 'message') clearInterrupted(conv.id);
     if (kind !== 'message') paused.delete(conv.id);
     // While Claude works, a new message joins the running turn instead of waiting for it to end.
+    // Background tasks never join the running turn; they run independently.
     if (kind === 'message' && conv.running && !holdsBehind(item) && addToRunningTurn(conv, item)) return true;
     void pump();
     return true;
@@ -514,14 +515,14 @@ export function createTaskQueue({
 
   /**
    * Run a turn again on explicit user action (error, interrupted, or blocked with new permission).
-   * @param {Conversation} conv @param {ChatMessage} message @param {{permission?: string, networkAccess?: boolean}} [override]
+   * @param {Conversation} conv @param {ChatMessage} message @param {{permission?: string, networkAccess?: boolean, background?: boolean}} [override]
    */
   async function retry(conv, message, override = {}) {
     const pendingKey = `${conv.id}:${message.id}`;
     if (pendingRetries.has(pendingKey)) return false;
     pendingRetries.add(pendingKey);
     try {
-      const { confirmContext = false, ...overrides } = override ?? {};
+      const { confirmContext = false, background = false, ...overrides } = override ?? {};
       let retryContext = retryFields(message.retryContext);
       if (!retryContext) retryContext = await linkedQueueRetryContext(conv, message);
       if (!retryContext && message.retryNeedsConfirmation) {
@@ -546,7 +547,7 @@ export function createTaskQueue({
       const approvedRetry = permissionRetry || overrides.networkAccess === true;
       const keyPrefix = approvedRetry ? PERMISSION_RETRY_KEY : 'retry:';
       const accepted = await submit(conv, {
-        prompt: retryContext.prompt, files: retryContext.files ?? [], kind: 'retry', context,
+        prompt: retryContext.prompt, files: retryContext.files ?? [], kind: background ? 'background' : 'retry', context,
         priority: approvedRetry ? PERMISSION_RETRY_PRIORITY : 1,
         // Unique per attempt: a finished or lost earlier retry must not silently block a new one.
         clientKey: `${keyPrefix}${message.id}:${crypto.randomUUID()}`,

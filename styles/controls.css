@@ -112,9 +112,22 @@
   color: var(--danger);
 }
 
+/* Background: accent outline for background tasks */
+.btn-background {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: transparent;
+  color: var(--accent);
+}
+
+.btn-background:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 /* Sizes */
 .btn-permission,
-.btn-retry {
+.btn-retry,
+.btn-background {
   min-height: var(--control-sm);
   padding: 0 12px;
   font-size: var(--text-xs);
@@ -139,7 +152,7 @@
 }
 
 /* States */
-:is(.btn-primary, .btn-secondary, .btn-permission, .btn-retry, .btn-cwd-save,
+:is(.btn-primary, .btn-secondary, .btn-permission, .btn-retry, .btn-background, .btn-cwd-save,
   .btn-browse-folder, .folder-tool-btn, .panel-btn-primary, .panel-btn-ghost):disabled {
   opacity: 0.5;
   cursor: not-allowed;
@@ -156,7 +169,7 @@ button.is-busy {
 }
 
 /* Tactile click feedback */
-:is(.btn-primary, .btn-secondary, .btn-permission, .btn-retry, .btn-cwd-save,
+:is(.btn-primary, .btn-secondary, .btn-permission, .btn-retry, .btn-background, .btn-cwd-save,
   .btn-browse-folder, .folder-tool-btn, .panel-btn-primary, .panel-btn-ghost,
   .sidebar-nav-btn, .sidebar-footer-btn, .sidebar-footer-icon-btn, .topbar-sidebar-btn,
   .btn-section-action, .item-action-btn, .popover-item, .composer-icon-btn,
@@ -296,13 +309,51 @@ button.is-busy {
   color: var(--warning);
 }
 
+/* Error callout: tinted surface and a leading stripe keep it distinct from the reply text. */
 .msg-error-box {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px 12px;
   flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  box-shadow: inset 3px 0 0 var(--danger);
   color: var(--danger);
+}
+
+.msg-error-body {
+  display: flex;
+  flex: 1 1 220px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.msg-error-code {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, var(--danger) 32%, transparent);
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  color: var(--danger);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: 1.5;
+}
+
+.msg-error-code[hidden] { display: none; }
+
+.msg-error-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-inline-start: auto;
 }
 
 .form-error {
@@ -329,5 +380,38 @@ button.is-busy {
 .msg-error-text {
   margin: 0;
   font-size: var(--text-sm);
-  color: var(--danger);
+  color: var(--text-primary);
+}
+
+/* Chat callout actions: one solid primary, secondary actions as quiet ghosts. */
+.msg-error-box .msg-action-primary,
+.msg-limit-box .btn-retry {
+  border-color: transparent;
+  background: var(--send-bg);
+  color: var(--send-fg);
+  box-shadow: var(--shadow-xs);
+}
+
+.msg-error-box .msg-action-primary:hover:not(:disabled),
+.msg-limit-box .btn-retry:hover:not(:disabled) {
+  background: var(--send-hover);
+}
+
+.msg-error-box .msg-action-ghost {
+  border-color: var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.msg-error-box .msg-action-ghost:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.msg-error-box .btn-background {
+  gap: 6px;
+}
+
+.msg-error-box .btn-background .ui-icon {
+  color: var(--accent);
 }

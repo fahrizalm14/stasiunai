@@ -296,6 +296,21 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
         return false;
       }
     },
+    /** @param {string} messageId */
+    async onRunInBackground(messageId) {
+      const { conv, message } = findMessage(messageId);
+      if (!message?.retryContext || message.status === 'superseded' || conv.running) return;
+      try {
+        // Retry with a flag to run in background (non-blocking)
+        const accepted = await queue.retry(conv, message, { permission: conv.activePermission, background: true });
+        if (accepted) {
+          toast('Dikirim ke antrean latar belakang.', { tone: 'success' });
+          store.notify();
+        }
+      } catch {
+        toast('Gagal mengantrekan ke latar belakang.', { tone: 'error' });
+      }
+    },
     /**
      * @param {string} messageId @param {string} action
      * @param {'turn' | 'chat'} [scope] "turn" retries with the new permission only; "chat" keeps it for the chat.
