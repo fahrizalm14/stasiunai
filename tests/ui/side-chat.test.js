@@ -111,17 +111,36 @@ test('only one side question runs at a time', async () => {
   expect(side.get(conv.id)).toBeNull();
 });
 
-test('Codex never starts a process for a side question, and its session stays unchanged', () => {
-  const conv = makeConv({ activeAgent: 'codex', sessions: { codex: 'thread-9' } });
-  const { fake, side, notices } = makeEnv(conv);
-  let spawned = 0;
-  fake.proc.spawn = () => { spawned += 1; throw new Error('must not spawn'); };
-
+test('Codex uses an ephemeral read-only session and leaves the parent unchanged', async () => {
+  const conv = makeConv({ activeAgent: 'codex', sessions: { codex: 'thread-9' }, messages: [
+    { role: 'user', text: 'Konteks utama' }, { role: 'assistant', text: 'Jawaban utama' },
+  ] });
+  const { fake, side } = makeEnv(conv);
+  const spawned = [];
+  fake.proc.spawn = (cmd, args) => {
+    spawned.push({ cmd, args });
+    let output, exit;
+    return {
+      onOutput(type, fn) { if (type === 'stdout') output = fn; },
+      onExit(fn) { exit = fn; queueMicrotask(() => {
+        output(JSON.stringify({ type: 'thread.started', thread_id: 'side-thread' }) + '\n');
+        output(JSON.stringify({ type: 'item.completed', item: { id: 'a', type: 'agent_message', text: 'Jawaban' } }) + '\n');
+        output(JSON.stringify({ type: 'turn.completed' }) + '\n');
+        exit(0, null);
+      }); },
+      onError() {}, async end() {}, async kill() {},
+    };
+  };
   expect(side.ask(conv, '/btw apa?')).toBe(true);
-  expect(spawned).toBe(0);
-  expect(notices[0].message).toMatch(/Codex/);
-  expect(conv.sessions).toEqual({ codex: 'thread-9' });
-  expect(side.get(conv.id)?.messages ?? []).toHaveLength(0);
+  await until(() => side.get(conv.id)?.busy === false, 'Codex answer');
+  const args = spawned[0].args;
+  expect(args).toContain('--ephemeral');
+  expect(args).toContain('read-only');
+  expect(args).not.toContain('thread-9');
+  expect(args.at(-1)).toContain('Konteks utama');
+  expect(args.at(-1)).toContain('data latar belakang');
+  expect(conv.sessions.codex).toBe('thread-9');
+  expect(side.get(conv.id).messages.at(-1)).toMatchObject({ agent: 'codex', text: 'Jawaban', state: 'done' });
 });
 
 test('a side question runs at once even while the chat\'s Claude turn is still running', async () => {
