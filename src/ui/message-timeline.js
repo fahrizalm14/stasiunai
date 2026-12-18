@@ -38,10 +38,14 @@ function hasDetail(step) {
   return Boolean(step.detail || step.info?.diff?.length || step.info?.command);
 }
 
-/** Steps with nothing to show (bare reasoning markers, unnamed tool activity) are not rendered as rows. */
+/**
+ * Steps with nothing to show are not rendered as rows. Unrecognized CLI events keep their raw JSON
+ * as detail, so they stay hidden unless they failed; a failure is still shown for diagnosis.
+ */
 function isNoise(step) {
+  if (step.kind === 'tool' && step.title === 'Aktivitas agen') return step.state !== 'error';
   if (step.state === 'running' || step.state === 'error' || hasDetail(step)) return false;
-  return step.kind === 'thinking' || (step.kind === 'tool' && step.title === 'Aktivitas agen');
+  return step.kind === 'thinking';
 }
 
 function isDeliveredFile(step) {

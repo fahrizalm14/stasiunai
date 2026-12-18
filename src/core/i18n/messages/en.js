@@ -174,6 +174,8 @@ export const messages = {
   "chat.ui.60": "Chat permission preset",
   "chat.ui.61": "Desktop access permission",
   "chat.ui.62": "Session or host policy",
+  "chat.ui.63": "Close",
+  "chat.ui.64": "Image preview",
   "chat.summary.0": "edited {count} files",
   "chat.summary.1": "created {count} files",
   "chat.summary.2": "deleted {count} files",

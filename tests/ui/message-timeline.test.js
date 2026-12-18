@@ -221,6 +221,23 @@ test('empty reasoning and unnamed tool rows are not rendered; long commands get 
   expect(titles[0]).not.toContain('echo two');
 }));
 
+test('unrecognized CLI events with raw JSON stay hidden unless they failed', () => withDOM(() => {
+  const raw = JSON.stringify({ id: 'item_4', type: 'tool_call', tool: 'exec' });
+  const unknown = state => ({ id: `unknown-${state}`, kind: 'tool', title: 'Aktivitas agen', detail: raw, state, textOffset: 6 });
+  const titlesFor = list => {
+    const timeline = createMessageTimeline();
+    timeline.update('Awal. Jawaban akhir.', list, false);
+    const group = timeline.el.querySelector('.step-group');
+    if (!group) return [];
+    group.open = true;
+    group.dispatchEvent(new Event('toggle'));
+    return group.querySelectorAll('.step-title').map(el => el.textContent);
+  };
+  expect(titlesFor([unknown('done')])).toEqual([]);
+  expect(titlesFor([unknown('running')])).toEqual([]);
+  expect(titlesFor([unknown('error')])).toEqual(['Aktivitas agen']);
+}));
+
 test('while live the work block shows the running step', () => withDOM(() => {
   const timeline = createMessageTimeline();
   const running = [...steps, { id: 'c', kind: 'command', title: 'Build', detail: '', state: 'running', textOffset: 20,

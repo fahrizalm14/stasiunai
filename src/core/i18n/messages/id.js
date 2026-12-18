@@ -175,6 +175,8 @@ export const messages = {
   "chat.ui.60": "Preset izin chat",
   "chat.ui.61": "Izin akses desktop",
   "chat.ui.62": "Kebijakan sesi atau host",
+  "chat.ui.63": "Tutup",
+  "chat.ui.64": "Pratinjau gambar",
   "chat.summary.0": "mengedit {count} file",
   "chat.summary.1": "membuat {count} file",
   "chat.summary.2": "menghapus {count} file",
