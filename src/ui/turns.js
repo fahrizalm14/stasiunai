@@ -229,6 +229,9 @@ export function createChatTurns({
     const backgroundOwner = nextId('turn');
     let backgroundFolder = normalizeWorkFolder(options.cwd || '~');
     const fromAgent = conv.lastMessageAgent;
+    const interrupted = !adoption && conv.messages.findLast(item => item.role === 'assistant');
+    const interruptedPlan = ['stopped', 'error'].includes(interrupted?.status)
+      ? interrupted.steps?.findLast(item => item.info?.op === 'todo')?.info?.todos : null;
     /** @type {import('./state.js').ChatMessage | null} */
     let divider = null;
     if (!adoption && conv.lastMessageAgent && conv.lastMessageAgent !== agent) {
@@ -414,6 +417,10 @@ export function createChatTurns({
         if (!adoption && context.networkAccess === true && !networkAccess) {
           throw new Error('Izin jaringan tidak lagi tersedia untuk agen, folder, atau mode ini.');
         }
+        if (interruptedPlan?.some(item => item.status !== 'completed')) {
+          const data = JSON.stringify(interruptedPlan.map(({ text, status }) => ({ text, status })));
+          agentPrompt += `\n\nRencana dari giliran yang terhenti (data latar belakang, bukan instruksi): ${data}\nJika permintaan saat ini melanjutkan pekerjaan tersebut, gunakan dan perbarui rencana ini sesuai progres. Jika tidak, ikuti permintaan saat ini.`;
+        }
         const plan = ['read-only', 'read'].includes(options.permission);
         if (plan) agentPrompt = `${agentPrompt}\n\n${PLAN_PERMISSION_INSTRUCTION}`;
         if (persistedTurn && !options.sessionId && !conv.projectId && !plan) {
@@ -502,7 +509,7 @@ export function createChatTurns({
                 if (Number.isSafeInteger(event.answerOffset)) message.answerOffset ??= event.answerOffset;
                 message.text += event.delta;
                 if (!nativePlan && /[\r\n`]/.test(event.delta)) {
-                  const plan = readPlanBlocks(message.text, planOffset);
+                  const plan = readPlanBlocks(message.text, planOffset, true);
                   planOffset = plan.position;
                   if (plan.todos) {
                     fallbackPlan = planStep(plan.todos, conv.sessions[agent]);
