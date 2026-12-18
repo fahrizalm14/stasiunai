@@ -159,6 +159,13 @@ test('Codex matches completed rollout usage across turns and ignores large tool 
   });
   expect(events.at(-1)).toEqual({ type: 'done', status: 'success' });
 
+  await write([...firstTurn, ...laterTurn].map(({ timestamp, ...record }, ordinal) => ({
+    timestamp, ordinal, ...record,
+  })));
+  expect((await run()).at(-2)).toMatchObject({
+    type: 'usage', contextTokens: 37_000, contextWindow: 475_000,
+  });
+
   await write([...firstTurn, rollout(start), rollout(done)]);
   const ambiguous = await run();
   expect(ambiguous.findLast(event => event.type === 'usage').contextTokens).toBeUndefined();
