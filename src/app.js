@@ -569,7 +569,7 @@ function mountChatShell() {
         initialPath: conv?.cwd || '~',
         async onPick(paths) {
           const { files, errors } = await pickedFiles(platform, paths);
-          await composer.handleFiles(files);
+          await composer.handleFiles(files, conv);
           if (errors.length) toaster.show(errors[0], { tone: 'error' });
         },
       });
