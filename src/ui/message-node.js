@@ -1,4 +1,4 @@
-import { t } from '../core/i18n/index.js';
+import { getLocale, t } from '../core/i18n/index.js';
 import { createMessageTimeline } from './message-timeline.js';
 import { planPermissionRange } from '../core/permission-block.js';
 import { createTurnChanges } from './turn-changes.js';
@@ -67,8 +67,8 @@ function createMessageTime(timestamp) {
     return time;
   }
   const date = new Date(timestamp);
-  const clock = date.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-  const day = date.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const clock = date.toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit' });
+  const day = date.toLocaleDateString(getLocale(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   time.setAttribute('datetime', date.toISOString());
   time.textContent = clock;
   time.title = `${formatRelativeTime(timestamp)} · ${day}, ${clock}`;
@@ -84,17 +84,17 @@ function formatUsage(usage) {
   if (!usage) return '';
   const { totalIn: inTok, output: outTok, cacheWrite, cacheRead, fresh, thinking } = turnBreakdown(usage);
   if (inTok <= 0 && outTok <= 0) return '';
-  const fmt = n => n.toLocaleString('id-ID');
-  let inPart = `${fmt(inTok)} masuk`;
+  const fmt = n => n.toLocaleString(getLocale());
+  let inPart = t('remaining.dynamic.0', { count: fmt(inTok) });
   if (cacheWrite > 0 || cacheRead > 0) {
-    const details = fresh === null ? [] : [`${fmt(fresh)} baru`];
-    if (cacheWrite > 0) details.push(`${fmt(cacheWrite)} tulis cache`);
-    if (cacheRead > 0) details.push(`${fmt(cacheRead)} baca cache`);
+    const details = fresh === null ? [] : [t('remaining.dynamic.1', { count: fmt(fresh) })];
+    if (cacheWrite > 0) details.push(t('remaining.dynamic.2', { count: fmt(cacheWrite) }));
+    if (cacheRead > 0) details.push(t('remaining.dynamic.3', { count: fmt(cacheRead) }));
     inPart = `${inPart} (${details.join(' · ')})`;
   }
   const outPart = thinking > 0
-    ? `${fmt(outTok)} keluar (${fmt(thinking)} penalaran)`
-    : `${fmt(outTok)} keluar`;
+    ? t('remaining.dynamic.4', { output: fmt(outTok), thinking: fmt(thinking) })
+    : t('remaining.dynamic.5', { count: fmt(outTok) });
   return `Token: ${inPart} · ${outPart}`;
 }
 
@@ -371,7 +371,7 @@ export function createMessageNode(msg, handlers) {
       retryContext: nextMsg.retryContext,
     };
     const agentName = getAgentLabel(nextMsg.agent || '');
-    const modelLabel = `${nextMsg.model || 'Model bawaan CLI'} · ${nextMsg.effort || 'bawaan'}`;
+    const modelLabel = `${nextMsg.model || t('remaining.chat.default_model')} · ${nextMsg.effort || t('remaining.chat.default')}`;
     // The identity row matches the agent icons used by the composer and quota views.
     if (identityAgent !== (nextMsg.agent || '')) {
       identityAgent = nextMsg.agent || '';
@@ -421,20 +421,20 @@ export function createMessageNode(msg, handlers) {
     if (limit && ((limit.status && limit.status !== 'allowed') || limit.utilization >= 0.8)) {
       limitBox.hidden = false;
       const resetInfo = nextMsg.limit.resetsAt
-        ? ` Reset sekitar ${new Date(nextMsg.limit.resetsAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}.`
+        ? t('chat.quota_reset', { time: new Date(limit.resetsAt).toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit' }) })
         : '';
       const blocked = isLimitBlocking(limit);
       const suggestion = blocked ? handlers.suggestAgent?.(nextMsg.agent) : null;
-      const head = blocked ? `Kuota ${agentName} habis saat giliran ini.` : `Kuota ${agentName} mendekati batas.`;
+      const head = blocked ? t('remaining.dynamic.6', { agent: agentName }) : t('remaining.dynamic.7', { agent: agentName });
       limitText.textContent = liveQuota
-        ? `${head} Status terkini: ${liveQuota}.${blocked && !suggestion ? ' Ganti agen di kotak pesan untuk melanjutkan.' : ''} `
+        ? `${head} ${t('chat.quota_current', { status: liveQuota })}${blocked && !suggestion ? t('remaining.chat.switch') : ''} `
         : blocked
-          ? `${head}${resetInfo}${suggestion ? '' : ' Ganti agen di kotak pesan untuk melanjutkan.'} `
+          ? `${head}${resetInfo}${suggestion ? '' : t('remaining.chat.switch')} `
           : `${head}${resetInfo} `;
       limitBtn.hidden = !suggestion;
       if (suggestion) {
         limitBtn.dataset.agent = suggestion;
-        limitBtn.textContent = `Lanjutkan dengan ${getAgentLabel(suggestion)}`;
+        limitBtn.textContent = t('remaining.dynamic.8', { agent: getAgentLabel(suggestion) });
       }
     } else {
       limitBox.hidden = true;
@@ -453,8 +453,7 @@ export function createMessageNode(msg, handlers) {
       if (sessionGone) {
         errorCode.hidden = true;
         errorCode.textContent = '';
-        errorText.textContent = `Sesi ${getAgentLabel(nextMsg.agent || '')} sudah tidak ada di CLI, jadi percobaan ulang `
-          + 'tidak bisa melanjutkannya. Riwayat chat tetap tersimpan. Mulai sesi baru dari ringkasan untuk melanjutkan.';
+        errorText.textContent = t('chat.session_missing', { agent: agentName });
       } else {
         const code = nextMsg.error.code === undefined || nextMsg.error.code === null ? '' : String(nextMsg.error.code);
         errorCode.hidden = !code;

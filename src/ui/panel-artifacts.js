@@ -1,3 +1,5 @@
+import { panelLabel } from './panel-language.js';
+import { t } from '../core/i18n/index.js';
 // Artifacts tab: step & Antigravity artifact discovery, version history, sandboxed previews, and local web preview.
 
 import {
@@ -28,14 +30,14 @@ export function createArtifactsTab(container, opts) {
   toolbar.className = 'panel-toolbar';
   const toolbarTitle = doc.createElement('span');
   toolbarTitle.className = 'panel-toolbar-title';
-  toolbarTitle.textContent = 'Artefak';
+  panelLabel(toolbarTitle, 'textContent', 'panel.static.7');
   const toolbarActions = doc.createElement('div');
   toolbarActions.className = 'panel-toolbar-actions';
   const webToggle = doc.createElement('button');
   webToggle.type = 'button';
   webToggle.className = 'panel-icon-btn artifact-web-toggle';
-  webToggle.title = 'Pratinjau web lokal';
-  webToggle.setAttribute('aria-label', 'Pratinjau web lokal');
+  panelLabel(webToggle, 'title', 'panel.static.8');
+  panelLabel(webToggle, 'aria-label', 'panel.static.8');
   webToggle.setAttribute('aria-expanded', 'false');
   webToggle.append(createIcon('globe', { size: 14 }));
   toolbarActions.append(webToggle);
@@ -52,26 +54,26 @@ export function createArtifactsTab(container, opts) {
   urlInput.type = 'text';
   urlInput.className = 'panel-input artifact-url-input';
   urlInput.placeholder = 'http://localhost:3000';
-  urlInput.setAttribute('aria-label', 'URL pratinjau web lokal');
+  panelLabel(urlInput, 'aria-label', 'panel.static.9');
 
   const urlGoBtn = doc.createElement('button');
   urlGoBtn.type = 'submit';
   urlGoBtn.className = 'panel-btn-ghost';
-  urlGoBtn.textContent = 'Buka';
+  panelLabel(urlGoBtn, 'textContent', 'panel.static.10');
 
   const urlReloadBtn = doc.createElement('button');
   urlReloadBtn.type = 'button';
   urlReloadBtn.className = 'panel-icon-btn';
-  urlReloadBtn.setAttribute('aria-label', 'Muat ulang pratinjau');
-  urlReloadBtn.title = 'Muat ulang';
+  panelLabel(urlReloadBtn, 'aria-label', 'panel.static.11');
+  panelLabel(urlReloadBtn, 'title', 'panel.static.2');
   urlReloadBtn.hidden = true;
   urlReloadBtn.appendChild(createIcon('refresh', { size: 14 }));
 
   const urlCloseBtn = doc.createElement('button');
   urlCloseBtn.type = 'button';
   urlCloseBtn.className = 'panel-icon-btn';
-  urlCloseBtn.title = 'Tutup pratinjau web';
-  urlCloseBtn.setAttribute('aria-label', 'Tutup pratinjau web');
+  panelLabel(urlCloseBtn, 'title', 'panel.static.12');
+  panelLabel(urlCloseBtn, 'aria-label', 'panel.static.12');
   urlCloseBtn.appendChild(createIcon('x', { size: 14 }));
 
   previewBar.append(urlIcon, urlInput, urlGoBtn, urlCloseBtn);
@@ -90,7 +92,7 @@ export function createArtifactsTab(container, opts) {
 
   const emptyEl = doc.createElement('div');
   emptyEl.className = 'panel-empty';
-  emptyEl.textContent = 'Belum ada artefak di percakapan ini.';
+  panelLabel(emptyEl, 'textContent', 'panel.static.13');
 
   listWrap.appendChild(listEl);
 
@@ -154,7 +156,7 @@ export function createArtifactsTab(container, opts) {
     const frag = doc.createDocumentFragment();
     const latestOpt = doc.createElement('option');
     latestOpt.value = 'latest';
-    latestOpt.textContent = 'Terbaru';
+    panelLabel(latestOpt, 'textContent', 'panel.static.14');
     frag.appendChild(latestOpt);
 
     for (let i = versions.length - 1; i >= 0; i -= 1) {
@@ -191,7 +193,7 @@ export function createArtifactsTab(container, opts) {
     const seq = ++previewSeq;
     const loading = doc.createElement('div');
     loading.className = 'panel-loading-row';
-    loading.append(createSpinner({ size: 13 }), Object.assign(doc.createElement('span'), { textContent: 'Memuat pratinjau…' }));
+    loading.append(createSpinner({ size: 13 }), Object.assign(doc.createElement('span'), { textContent: t('panel.remaining.0') }));
     previewBody.replaceChildren(loading);
 
     try {
@@ -207,7 +209,7 @@ export function createArtifactsTab(container, opts) {
   function showPreviewError(err) {
     const message = doc.createElement('div');
     message.className = 'panel-empty is-error';
-    message.textContent = err?.message || 'Gagal memuat pratinjau artifact.';
+    message.textContent = err?.message || t('panel.remaining.1');
     previewBody.replaceChildren(message);
   }
 
@@ -386,7 +388,7 @@ export function createArtifactsTab(container, opts) {
     event.preventDefault();
     const valid = validateLocalPreviewUrl(urlInput.value);
     if (!valid) {
-      urlError.textContent = 'Hanya URL http://localhost:<port> atau http://127.0.0.1:<port> yang diizinkan.';
+      urlError.textContent = t('panel.static.15');
       urlError.hidden = false;
       return;
     }

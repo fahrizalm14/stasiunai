@@ -1,4 +1,5 @@
-import { t } from '../core/i18n/index.js';
+import { panelLabel, refreshPanelLabels } from './panel-language.js';
+import { getLocale, onLocaleChange, t } from '../core/i18n/index.js';
 // Topbar context usage progress bar and compact popover for the active agent session.
 
 export const CONTEXT_WARN_TOKENS = 60_000;
@@ -26,13 +27,13 @@ export function formatCompactTokens(count) {
   if (!Number.isFinite(count) || count <= 0) return '0';
   if (count >= 1_000_000) {
     const m = count / 1_000_000;
-    return `${(m >= 10 ? Math.round(m) : Math.round(m * 10) / 10).toLocaleString('id-ID')}M`;
+    return `${(m >= 10 ? Math.round(m) : Math.round(m * 10) / 10).toLocaleString(getLocale())}M`;
   }
   if (count >= 1_000) {
     const k = count / 1_000;
-    return `${(k >= 10 ? Math.round(k) : Math.round(k * 10) / 10).toLocaleString('id-ID')}K`;
+    return `${(k >= 10 ? Math.round(k) : Math.round(k * 10) / 10).toLocaleString(getLocale())}K`;
   }
-  return count.toLocaleString('id-ID');
+  return count.toLocaleString(getLocale());
 }
 
 /** A usage record that carries any token count, so the meter can show something for it. */
@@ -143,7 +144,7 @@ export function createContextMeter(container, { popover, onCompact }) {
     header.className = 'context-popover-header';
     const title = document.createElement('div');
     title.className = 'context-popover-title';
-    title.textContent = t('extra.localization.22');
+    panelLabel(title, 'textContent', 'extra.localization.22');
     const pct = document.createElement('span');
     pct.className = 'context-popover-pct';
     pct.dataset.level = stats.known ? stats.level : 'unknown';
@@ -155,7 +156,7 @@ export function createContextMeter(container, { popover, onCompact }) {
     bar.setAttribute('role', 'progressbar');
     bar.setAttribute('aria-valuemin', '0');
     bar.setAttribute('aria-valuemax', '100');
-    bar.setAttribute('aria-label', t('extra.localization.23'));
+    panelLabel(bar, 'aria-label', 'extra.localization.23');
     if (stats.known) bar.setAttribute('aria-valuenow', String(stats.percent));
     const fill = document.createElement('div');
     fill.className = 'context-progress-fill';
@@ -163,42 +164,44 @@ export function createContextMeter(container, { popover, onCompact }) {
     fill.style.width = `${stats.known ? Math.max(2, stats.percent) : 0}%`;
     bar.append(fill);
 
-    const fmt = n => n.toLocaleString('id-ID');
+    const fmt = n => n.toLocaleString(getLocale());
     const summary = document.createElement('div');
     summary.className = 'context-popover-stat';
-    summary.textContent = stats.known
-      ? t('extra.dynamic.7', { tokens: fmt(stats.tokens), window: fmt(stats.window) })
-      : stats.previousTokens
-        ? `Konteks aktif belum diketahui. Pengukuran giliran sebelumnya: ${fmt(stats.previousTokens)} token; ukuran saat ini dapat berbeda.`
-        : t('extra.localization.24');
-
     const details = document.createElement('div');
     details.className = 'context-popover-details';
-    const b = turnBreakdown(stats.usage);
-    const lines = [];
-    if (b.totalIn > 0) {
-      const display = count => count === null ? t('extra.localization.25') : fmt(count);
-      const hitRate = b.cacheRead === null ? '' : ` (${Math.round((b.cacheRead / b.totalIn) * 100)}%)`;
-      lines.push(`Total giliran terakhir (semua permintaan): ${fmt(b.totalIn)} masuk`);
-      lines.push(`Baru: ${display(b.fresh)} · Baca cache: ${display(b.cacheRead)}${hitRate} · Tulis cache: ${display(b.cacheWrite)}`);
-    }
-    if (b.output > 0) lines.push(`Keluaran: ${fmt(b.output)} token`);
-    if (b.thinking > 0) lines.push(`Penalaran: ${fmt(b.thinking)} token (sudah termasuk keluaran)`);
-    details.textContent = lines.join('\n');
-    details.hidden = !lines.length;
-
     const hint = document.createElement('p');
     hint.className = 'context-popover-hint';
-    hint.textContent = !stats.known
-      ? t('extra.localization.26')
-      : stats.level !== 'normal'
-        ? t('extra.localization.27')
-        : t('extra.localization.28');
+
+    function translateDetails() {
+      summary.textContent = stats.known
+        ? t('extra.dynamic.7', { tokens: fmt(stats.tokens), window: fmt(stats.window) })
+        : stats.previousTokens
+          ? t('followup.dynamic.6', { count: fmt(stats.previousTokens) })
+          : t('extra.localization.24');
+      const b = turnBreakdown(stats.usage);
+      const lines = [];
+      if (b.totalIn > 0) {
+        const display = count => count === null ? t('extra.localization.25') : fmt(count);
+        const hitRate = b.cacheRead === null ? '' : ` (${Math.round((b.cacheRead / b.totalIn) * 100)}%)`;
+        lines.push(t('followup.dynamic.7', { count: fmt(b.totalIn) }));
+        lines.push(t('context.cache', { fresh: display(b.fresh), read: display(b.cacheRead), hitRate, write: display(b.cacheWrite) }));
+      }
+      if (b.output > 0) lines.push(t('followup.dynamic.8', { count: fmt(b.output) }));
+      if (b.thinking > 0) lines.push(t('followup.dynamic.9', { count: fmt(b.thinking) }));
+      details.textContent = lines.join('\n');
+      details.hidden = !lines.length;
+      hint.textContent = !stats.known
+        ? t('extra.localization.26')
+        : stats.level !== 'normal'
+          ? t('extra.localization.27')
+          : t('extra.localization.28');
+    }
+    translateDetails();
 
     const action = document.createElement('button');
     action.type = 'button';
     action.className = 'context-compact-btn';
-    action.textContent = compacting ? t('extra.localization.29') : t('extra.localization.30');
+    panelLabel(action, 'textContent', compacting ? 'extra.localization.29' : 'extra.localization.30');
     action.disabled = compacting || conv.running || !conv.persisted;
     const progress = document.createElement('p');
     progress.className = 'context-compact-progress context-popover-hint';
@@ -206,28 +209,28 @@ export function createContextMeter(container, { popover, onCompact }) {
     progress.hidden = true;
     const compactBar = document.createElement('progress');
     compactBar.className = 'context-compact-bar';
-    compactBar.setAttribute('aria-label', t('extra.localization.31'));
+    panelLabel(compactBar, 'aria-label', 'extra.localization.31');
     compactBar.hidden = true;
     const cancel = document.createElement('button');
     cancel.type = 'button';
-    cancel.textContent = t('extra.localization.32');
+    panelLabel(cancel, 'textContent', 'extra.localization.32');
     cancel.hidden = true;
     let controller;
     cancel.addEventListener('click', () => {
       controller?.abort();
       cancel.disabled = true;
-      progress.textContent = t('extra.localization.33');
+      panelLabel(progress, 'textContent', 'extra.localization.33');
     });
     action.addEventListener('click', async () => {
       if (compacting || conv.running || !conv.persisted) return;
       compacting = true;
       action.disabled = true;
-      action.textContent = t('extra.localization.29');
+      panelLabel(action, 'textContent', 'extra.localization.29');
       controller = new AbortController();
       progress.hidden = false;
       compactBar.removeAttribute('value');
       compactBar.hidden = false;
-      progress.textContent = t('extra.localization.34');
+      panelLabel(progress, 'textContent', 'extra.localization.34');
       cancel.hidden = false;
       cancel.disabled = false;
       try {
@@ -237,14 +240,14 @@ export function createContextMeter(container, { popover, onCompact }) {
             if (controller.signal.aborted) return;
             compactBar.setAttribute('max', String(total));
             compactBar.setAttribute('value', String(current - 1));
-            progress.textContent = `Merangkum bagian ${current} dari ${total}… Tiap bagian dapat memerlukan hingga 90 detik.`;
+            panelLabel(progress, 'textContent', 'followup.dynamic.10', { current, total });
           },
         });
         popover.close?.();
       } finally {
         compacting = false;
         action.disabled = conv.running || !conv.persisted;
-        action.textContent = t('extra.localization.30');
+        panelLabel(action, 'textContent', 'extra.localization.30');
         cancel.hidden = true;
         progress.hidden = true;
         compactBar.hidden = true;
@@ -253,22 +256,40 @@ export function createContextMeter(container, { popover, onCompact }) {
     });
 
     panel.append(header, bar, summary, details, hint, action, compactBar, progress, cancel);
-    return panel;
+    return {
+      panel,
+      translate() {
+        translateDetails();
+        refreshPanelLabels(panel);
+      },
+    };
   }
 
   button.addEventListener('click', () => {
     const stats = activeSessionContext(currentConv);
     if (!currentConv || !stats) return;
-    popover.openCustom({
+    const { panel, translate } = buildPopover(currentConv, stats);
+    const ownerDocument = document;
+    let stopTranslation;
+    const opened = popover.openCustom({
       anchor: button,
-      content: buildPopover(currentConv, stats),
+      content: panel,
       className: 'popover-context',
       role: 'dialog',
       label: t('extra.localization.22'),
+      onClose: () => stopTranslation?.(),
       align: 'right',
       preferAbove: false,
       minWidth: 270,
       estimatedHeight: 210,
+    });
+    if (opened) stopTranslation = onLocaleChange(() => {
+      if (globalThis.document !== ownerDocument) {
+        stopTranslation();
+        return;
+      }
+      translate();
+      popover.panel?.setAttribute('aria-label', t('extra.localization.22'));
     });
   });
 
@@ -295,8 +316,8 @@ export function createContextMeter(container, { popover, onCompact }) {
     const label = `${formatCompactTokens(stats.tokens)} · ${stats.percent}%`;
     button.dataset.level = stats.level;
     if (labelEl.textContent !== label) labelEl.textContent = label;
-    button.title = `Konteks sesi: ${stats.tokens.toLocaleString('id-ID')} / ${stats.window.toLocaleString('id-ID')} token (${stats.percent}%) — klik untuk rincian atau padatkan`;
-    button.setAttribute('aria-label', `Konteks sesi ${label}`);
+    button.title = t('context.tooltip', { used: stats.tokens.toLocaleString(getLocale()), window: stats.window.toLocaleString(getLocale()), percent: stats.percent });
+    button.setAttribute('aria-label', t('context.summary_aria', { label }));
   }
 
   return { render };

@@ -1,4 +1,4 @@
-import { t } from '../core/i18n/index.js';
+import { onLocaleChange, t } from '../core/i18n/index.js';
 import { createIcon } from './icons.js';
 import { createPanelLauncher } from './panel-launcher.js';
 
@@ -76,7 +76,7 @@ export function createPanelNavigation({ active, opened, onSelect, onClosePanel, 
     button.append(createIcon(tool.icon, { size: 14 }), label, badge);
     button.addEventListener('click', () => select(tool.id));
 
-    const closeTab = iconButton('Tutup tab ' + tool.label, 'x', 'panel-tab-close');
+    const closeTab = iconButton(t('panel.close_tab', { name: tool.label }), 'x', 'panel-tab-close');
     closeTab.addEventListener('click', () => remove(tool.id));
     wrapper.append(button, closeTab);
 
@@ -89,7 +89,7 @@ export function createPanelNavigation({ active, opened, onSelect, onClosePanel, 
     pane.tabIndex = 0;
     pane.appendChild(view);
     body.appendChild(pane);
-    refs.set(tool.id, { wrapper, button, badge, pane, view });
+    refs.set(tool.id, { wrapper, button, badge, pane, view, label, closeTab });
 
     button.addEventListener('keydown', event => {
       if (event.key === 'Delete') {
@@ -162,6 +162,24 @@ export function createPanelNavigation({ active, opened, onSelect, onClosePanel, 
     select(lastActive, { focus: true });
   });
   render();
+
+  onLocaleChange(() => {
+    tabBar.setAttribute('aria-label', t('ui.extra.35'));
+    for (const [button, key] of [[add, 'ui.extra.36'], [close, 'ui.extra.37']]) {
+      button.title = t(key);
+      button.setAttribute('aria-label', t(key));
+    }
+    const tools = toolsForLocale();
+    for (const tool of tools) {
+      const ref = refs.get(tool.id);
+      ref.label.textContent = tool.label;
+      ref.button.title = tool.label;
+      const closeLabel = t('panel.close_tab', { name: tool.label });
+      ref.closeTab.title = closeLabel;
+      ref.closeTab.setAttribute('aria-label', closeLabel);
+    }
+    launcher.translate(tools);
+  });
 
   function setCount(id, count) {
     const badge = refs.get(id).badge;

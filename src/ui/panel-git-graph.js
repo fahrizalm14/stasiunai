@@ -1,3 +1,5 @@
+import { panelLabel } from './panel-language.js';
+import { t } from '../core/i18n/index.js';
 // Git Graph tab: commit history with lane graph, plus a detail section for the selected commit.
 // Every value from git is written with textContent, never innerHTML. Loading is read-only.
 
@@ -141,8 +143,8 @@ export function createGitGraphTab(container, { getPlatform }) {
   const reload = document.createElement('button');
   reload.type = 'button';
   reload.className = 'panel-icon-btn';
-  reload.title = 'Muat ulang';
-  reload.setAttribute('aria-label', 'Muat ulang riwayat Git');
+  panelLabel(reload, 'title', 'panel.static.2');
+  panelLabel(reload, 'aria-label', 'panel.static.3');
   reload.append(createIcon('refresh', { size: 14 }));
   toolbar.append(toolbarGroup, reload);
 
@@ -156,7 +158,7 @@ export function createGitGraphTab(container, { getPlatform }) {
 
   const detail = document.createElement('section');
   detail.className = 'git-graph-detail';
-  detail.setAttribute('aria-label', 'Detail commit');
+  panelLabel(detail, 'aria-label', 'panel.static.4');
   detail.hidden = true;
 
   container.replaceChildren(toolbar, status, list, detail);
@@ -191,7 +193,7 @@ export function createGitGraphTab(container, { getPlatform }) {
       reload.disabled = false;
       return;
     }
-    setStatus('Memuat riwayat Git…');
+    setStatus(t('panel.remaining.2'));
     try {
       const data = await graphLog(platform, conv?.cwd || '~');
       if (token !== loadToken) return;
@@ -202,7 +204,7 @@ export function createGitGraphTab(container, { getPlatform }) {
       if (token !== loadToken) return;
       state.data = null;
       state.layout = null;
-      setStatus(error?.message || 'Riwayat Git gagal dimuat.', true);
+      setStatus(error?.message || t('graph.load_failed'), true);
     } finally {
       if (token === loadToken) reload.disabled = false;
     }
@@ -214,7 +216,7 @@ export function createGitGraphTab(container, { getPlatform }) {
     if (!data) return;
     if (!data.repo) {
       count.textContent = '';
-      setStatus('Folder ini bukan repo Git.');
+      setStatus(t('graph.not_repo'));
       return;
     }
     if (!layout) {
@@ -251,7 +253,7 @@ export function createGitGraphTab(container, { getPlatform }) {
     const platform = getPlatform();
     if (!platform || platform.kind === 'fake') return;
     detail.hidden = false;
-    detail.replaceChildren(detailStatus('Memuat detail commit…'));
+    detail.replaceChildren(detailStatus(t('panel.remaining.3')));
     try {
       const info = await commitDetail(platform, conv?.cwd || '~', hash);
       if (token !== detailToken) return;
@@ -279,8 +281,8 @@ export function createGitGraphTab(container, { getPlatform }) {
     const close = document.createElement('button');
     close.type = 'button';
     close.className = 'panel-icon-btn git-graph-detail-close';
-    close.title = 'Tutup detail';
-    close.setAttribute('aria-label', 'Tutup detail commit');
+    panelLabel(close, 'title', 'panel.static.5');
+    panelLabel(close, 'aria-label', 'panel.static.6');
     close.append(createIcon('x', { size: 14 }));
     close.addEventListener('click', () => {
       detailToken++;

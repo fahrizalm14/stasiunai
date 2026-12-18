@@ -1,7 +1,8 @@
+import { panelLabel, refreshPanelLabels } from './panel-language.js';
 // Inline composer prompts for pending questions and blocked permissions.
 
 import { canRevokeChatNetwork, setChatNetwork } from './chat-network.js';
-import { t } from '../core/i18n/index.js';
+import { getLocale, t } from '../core/i18n/index.js';
 import { createNetworkPermissionForm } from './network-permission-form.js';
 import { createIcon } from './icons.js';
 
@@ -68,14 +69,14 @@ export function createTurnDock(handlers) {
     const header = el('div', 'turn-dock-header');
     const titleWrap = el('div', 'turn-dock-title-wrap');
     titleWrap.append(el('span', 'turn-dock-title', t('ui.extra.0')));
-    if (pending.length > 1) titleWrap.append(el('span', 'turn-dock-step', `${pending.length} permintaan`));
+    if (pending.length > 1) titleWrap.append(el('span', 'turn-dock-step', t('followup.dynamic.0', { count: pending.length })));
     header.append(titleWrap);
     const children = [header];
 
     for (const request of pending) {
-      let text = `Agen ingin memakai ${request.tool}.`;
-      if (request.path) text = `Agen ingin ${request.write ? 'mengubah' : 'membaca'} ${request.path} lewat ${request.tool}.`;
-      else if (request.detail) text = `Agen ingin menjalankan perintah ${request.detail}.`;
+      let text = t('followup.dynamic.1', { tool: request.tool });
+      if (request.path) text = t('followup.dynamic.2', { action: t(request.write ? 'dock.dynamic.write' : 'dock.dynamic.read'), path: request.path, tool: request.tool });
+      else if (request.detail) text = t('followup.dynamic.3', { detail: request.detail });
       children.push(el('p', 'turn-dock-prompt', text));
       const actions = el('div', 'turn-dock-actions');
       const allowBtn = el('button', 'turn-dock-btn-primary', t('ui.extra.1'));
@@ -157,10 +158,17 @@ export function createTurnDock(handlers) {
 
       const header = el('div', 'turn-dock-header');
       const titleWrap = el('div', 'turn-dock-title-wrap');
-      titleWrap.append(el('span', 'turn-dock-title', t('ui.extra.3')));
+      const heading = el('span', 'turn-dock-title');
+      panelLabel(heading, 'textContent', 'ui.extra.3');
+      titleWrap.append(heading);
       if (totalSteps > 1) titleWrap.append(el('span', 'turn-dock-step', `${stepIndex + 1} / ${totalSteps}`));
-      if (isMulti) titleWrap.append(el('span', 'turn-dock-badge', t('ui.extra.7')));
-      const dismiss = el('button', 'turn-dock-dismiss', t('ui.extra.8'));
+      if (isMulti) {
+        const badge = el('span', 'turn-dock-badge');
+        panelLabel(badge, 'textContent', 'ui.extra.7');
+        titleWrap.append(badge);
+      }
+      const dismiss = el('button', 'turn-dock-dismiss');
+      panelLabel(dismiss, 'textContent', 'ui.extra.8');
       dismiss.type = 'button';
       dismiss.disabled = busy;
       dismiss.addEventListener('click', () => handlers.onDismissQuestion?.(message.id));
@@ -171,10 +179,9 @@ export function createTurnDock(handlers) {
       input.rows = 1;
       input.value = st.typed;
       input.disabled = busy;
-      input.placeholder = step.options?.length
-        ? (isMulti ? t('ui.extra.9') : t('ui.extra.10'))
-        : t('ui.extra.11');
-      input.setAttribute('aria-label', t('ui.extra.12'));
+      panelLabel(input, 'placeholder', step.options?.length
+        ? (isMulti ? 'ui.extra.9' : 'ui.extra.10') : 'ui.extra.11');
+      panelLabel(input, 'aria-label', 'ui.extra.12');
 
       const primaryBtn = el('button', 'turn-dock-btn-primary turn-dock-submit', isLast ? t('ui.extra.13') : t('ui.extra.14'));
       primaryBtn.type = 'submit';
@@ -182,9 +189,9 @@ export function createTurnDock(handlers) {
       const syncPrimary = () => {
         const ans = formatStepAnswer(stepIndex);
         if (isLast && isMulti && st.selected.size > 1) {
-          primaryBtn.textContent = `${t('ui.extra.13')} (${st.selected.size})`;
+          panelLabel(primaryBtn, 'textContent', 'dock.send_selected', { count: st.selected.size });
         } else {
-          primaryBtn.textContent = isLast ? t('ui.extra.13') : t('ui.extra.14');
+          panelLabel(primaryBtn, 'textContent', isLast ? 'ui.extra.13' : 'ui.extra.14');
         }
         primaryBtn.disabled = busy || !ans;
       };
@@ -275,7 +282,8 @@ export function createTurnDock(handlers) {
 
       const footer = el('div', 'turn-dock-footer');
       if (totalSteps > 1 && stepIndex > 0) {
-        const prevBtn = el('button', 'turn-dock-btn-ghost turn-dock-prev', t('ui.extra.15'));
+        const prevBtn = el('button', 'turn-dock-btn-ghost turn-dock-prev');
+        panelLabel(prevBtn, 'textContent', 'ui.extra.15');
         prevBtn.type = 'button';
         prevBtn.disabled = busy;
         prevBtn.addEventListener('click', () => {
@@ -340,7 +348,7 @@ export function createTurnDock(handlers) {
       const permLabel = 'Auto';
       if (confirming) {
         children.push(el('p', 'turn-dock-subtext',
-          `Pilih cakupan izin ${permLabel} untuk ${blocked.folder || 'folder kerja chat'}. Percobaan diulang dengan prompt yang sama.`));
+          t('followup.dynamic.4', { permission: permLabel, folder: blocked.folder || t('dock.dynamic.folder') })));
         // "Untuk giliran ini" leaves the chat's permission alone; "Untuk chat ini" keeps it for later messages too.
         const confirmBtn = el('button', 'turn-dock-btn-primary', t('ui.extra.19'));
         confirmBtn.type = 'button';
@@ -363,7 +371,7 @@ export function createTurnDock(handlers) {
         });
         actions.append(confirmBtn, chatBtn, cancelBtn);
       } else {
-        const allowBtn = el('button', 'turn-dock-btn-primary', `Izinkan ${permLabel} & coba lagi`);
+        const allowBtn = el('button', 'turn-dock-btn-primary', t('followup.dynamic.5', { permission: permLabel }));
         allowBtn.type = 'button';
         allowBtn.addEventListener('click', () => {
           confirmingId = message.id;
@@ -408,8 +416,14 @@ export function createTurnDock(handlers) {
         ? JSON.stringify(['q', active.message.id, active.message.question.status, active.message.question.prompt, active.message.question.options])
         : active.kind === 'network' ? JSON.stringify(['n', active.message.id, active.message.networkIssue])
         : JSON.stringify(['b', active.message.id, active.message.blocked, confirmingId === active.message.id, desktopReady]);
-    const key = JSON.stringify([promptKey, canRevoke]);
-    if (key === lastKey) return;
+    const key = JSON.stringify([promptKey, canRevoke, active?.kind === 'question' ? '' : getLocale()]);
+    if (key === lastKey) {
+      if (active?.kind === 'question') {
+        dock.setAttribute('aria-label', t('ui.extra.3'));
+        refreshPanelLabels(dock);
+      }
+      return;
+    }
     lastKey = key;
     dock.hidden = !active && !canRevoke;
     if (!active) {

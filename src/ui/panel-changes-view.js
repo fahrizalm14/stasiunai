@@ -1,3 +1,5 @@
+import { panelLabel } from './panel-language.js';
+import { t } from '../core/i18n/index.js';
 import { createIcon } from './icons.js';
 import { manageDialog } from './dialog-lifecycle.js';
 
@@ -88,7 +90,7 @@ export function buildChangesView(container) {
 
   const summaryEl = document.createElement('span');
   summaryEl.className = 'panel-toolbar-title';
-  summaryEl.textContent = 'Perubahan';
+  panelLabel(summaryEl, 'textContent', 'panel.static.16');
 
   const toolbarActions = document.createElement('div');
   toolbarActions.className = 'panel-toolbar-actions';
@@ -97,14 +99,14 @@ export function buildChangesView(container) {
   discardAllBtn.type = 'button';
   discardAllBtn.className = 'panel-btn-ghost is-danger';
   discardAllBtn.hidden = true;
-  discardAllBtn.textContent = 'Batalkan semua';
+  panelLabel(discardAllBtn, 'textContent', 'panel.static.17');
   discardAllBtn.hidden = true;
 
   const refreshBtn = document.createElement('button');
   refreshBtn.type = 'button';
   refreshBtn.className = 'panel-icon-btn';
-  refreshBtn.setAttribute('aria-label', 'Segarkan perubahan');
-  refreshBtn.title = 'Segarkan';
+  panelLabel(refreshBtn, 'aria-label', 'panel.static.18');
+  panelLabel(refreshBtn, 'title', 'panel.static.19');
   refreshBtn.appendChild(createIcon('refresh', { size: 14 }));
 
   toolbarActions.append(discardAllBtn, refreshBtn);
@@ -167,7 +169,7 @@ export function buildChangesView(container) {
   commitInput.type = 'text';
   commitInput.className = 'panel-input panel-commit-input';
   commitInput.placeholder = 'Pesan commit…';
-  commitInput.setAttribute('aria-label', 'Pesan commit');
+  panelLabel(commitInput, 'aria-label', 'panel.static.20');
 
   const commitBtn = document.createElement('button');
   commitBtn.type = 'submit';
@@ -179,7 +181,7 @@ export function buildChangesView(container) {
 
   const commitNote = document.createElement('div');
   commitNote.className = 'panel-commit-note';
-  commitNote.textContent = 'Commit hanya lokal; push dilakukan lewat Buat PR.';
+  panelLabel(commitNote, 'textContent', 'panel.static.21');
 
   commitForm.append(commitRow, commitNote);
 
@@ -228,7 +230,7 @@ export function createDiscardDialog(host) {
 
   const dlgTitle = document.createElement('h2');
   dlgTitle.className = 'dialog-title';
-  dlgTitle.textContent = 'Batalkan perubahan?';
+  panelLabel(dlgTitle, 'textContent', 'panel.static.22');
 
   const dlgDesc = document.createElement('p');
   dlgDesc.className = 'dialog-body';
@@ -243,12 +245,12 @@ export function createDiscardDialog(host) {
   const dlgCancel = document.createElement('button');
   dlgCancel.type = 'button';
   dlgCancel.className = 'btn-secondary';
-  dlgCancel.textContent = 'Batal';
+  panelLabel(dlgCancel, 'textContent', 'panel.static.23');
 
   const dlgConfirm = document.createElement('button');
   dlgConfirm.type = 'button';
   dlgConfirm.className = 'btn-primary is-danger';
-  dlgConfirm.textContent = 'Batalkan';
+  dlgConfirm.textContent = t('panel.static.24');
 
   dlgActions.append(dlgCancel, dlgConfirm);
   dialog.append(dlgTitle, dlgDesc, dlgError, dlgActions);

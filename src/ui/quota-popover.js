@@ -1,4 +1,4 @@
-import { t } from '../core/i18n/index.js';
+import { getLocale, onLocaleChange, t } from '../core/i18n/index.js';
 // Shared quota meter UI helpers and sidebar quota details popover for all three agents.
 
 import { isExhaustedStatus, modelQuota, windowLabel } from '../core/quota.js';
@@ -25,7 +25,8 @@ export function formatResetTime(resetsAt, now = Date.now()) {
   const hh = String(date.getHours()).padStart(2, '0');
   const mm = String(date.getMinutes()).padStart(2, '0');
   if (ms - now > DAY_MS) {
-    return `${SHORT_DAYS[date.getDay()]} ${hh}:${mm}`;
+    const day = getLocale() === 'id' ? SHORT_DAYS[date.getDay()] : date.toLocaleDateString('en', { weekday: 'short' });
+    return `${day} ${hh}:${mm}`;
   }
   return `${hh}:${mm}`;
 }
@@ -41,7 +42,7 @@ export function formatUpdatedAgo(updatedAt, now = Date.now()) {
   const ts = typeof updatedAt === 'number' ? updatedAt : Date.parse(updatedAt);
   if (!Number.isFinite(ts)) return '';
   const diff = Math.max(0, now - ts);
-  if (diff < MINUTE_MS) return 'diperbarui baru saja';
+  if (diff < MINUTE_MS) return t('remaining.quota.just_now');
   if (diff < HOUR_MS) return t('extra.dynamic.8', { count: Math.floor(diff / MINUTE_MS) });
   if (diff < DAY_MS) return t('extra.dynamic.9', { count: Math.floor(diff / HOUR_MS) });
   return t('extra.dynamic.10', { count: Math.floor(diff / DAY_MS) });
@@ -112,7 +113,7 @@ export function formatCountdown(resetsAt, now = Date.now()) {
   const minutes = Math.ceil(ms / MINUTE_MS);
   if (minutes < 60) return t('extra.dynamic.11', { count: minutes });
   const hours = Math.floor(minutes / 60);
-  if (hours < 48) return `${hours} j ${minutes % 60} mnt lagi`;
+  if (hours < 48) return t('remaining.dynamic.9', { hours, minutes: minutes % 60 });
   return t('extra.dynamic.12', { count: Math.floor(hours / 24) });
 }
 
@@ -125,7 +126,7 @@ export function describeModelQuota(snap, agentId, modelId = '', now = Date.now()
   const status = modelQuota(snap, agentId, modelId, now);
   if (status.state === 'blocked') {
     const reset = formatResetTime(status.resetsAt, now);
-    return reset ? `Kuota habis · reset ${reset} (${formatCountdown(status.resetsAt, now)})`
+    return reset ? t('quota.exhausted_reset_countdown', { reset, countdown: formatCountdown(status.resetsAt, now) })
       : t('extra.localization.6');
   }
   if (status.state === 'awaiting') return t('extra.localization.7');
@@ -144,12 +145,12 @@ export function formatQuotaSummary(win, now = Date.now()) {
   const reset = formatResetTime(win.resetsAt, now);
   if (win.remaining === null) {
     if (isExhaustedStatus(win.status)) {
-      return reset ? `Kuota habis · reset ${reset}` : t('extra.localization.5');
+      return reset ? t('remaining.dynamic.10', { reset }) : t('extra.localization.5');
     }
-    return reset ? `reset ${reset}` : t('extra.localization.4');
+    return reset ? t('quota.reset_at', { reset }) : t('extra.localization.4');
   }
   const pct = Math.max(0, Math.min(100, Math.round(win.remaining * 100)));
-  return reset ? `sisa ${pct}% · reset ${reset}` : `sisa ${pct}%`;
+  return reset ? t('remaining.dynamic.11', { pct, reset }) : t('remaining.dynamic.12', { pct });
 }
 
 /**
@@ -283,8 +284,8 @@ export function openQuotaPopover(popover, opts) {
             const exhaustedWin = isExhaustedStatus(win.status) || (win.remaining !== null && win.remaining <= 0);
             const passed = win.resetsAt && Date.parse(win.resetsAt) <= currentNow;
             valueEl.textContent = exhaustedWin && passed ? t('extra.localization.7')
-              : resetText ? `${pctText} · reset ${resetText}`
-                : exhaustedWin ? `${pctText} · Waktu reset belum diketahui` : pctText;
+              : resetText ? t('quota.percent_reset_at', { percent: pctText, reset: resetText })
+                : exhaustedWin ? t('quota.reset_unknown_percent', { percent: pctText }) : pctText;
             if (exhaustedWin && !passed && win.resetsAt) valueEl.title = formatCountdown(win.resetsAt, currentNow);
 
             rowTop.append(kindEl, valueEl);
@@ -306,12 +307,15 @@ export function openQuotaPopover(popover, opts) {
 
   renderContent();
 
+  const ownerDocument = document;
+  let stopTranslation;
   const opened = popover.openCustom({
     anchor,
     content: body,
     className: 'popover-quota',
     role: 'dialog',
     label: t('extra.localization.16'),
+    onClose: () => stopTranslation?.(),
     align: 'left',
     preferAbove: true,
     minWidth: 300,
@@ -319,6 +323,14 @@ export function openQuotaPopover(popover, opts) {
   });
 
   if (!opened) return null;
+  stopTranslation = onLocaleChange(() => {
+    if (globalThis.document !== ownerDocument) {
+      stopTranslation();
+      return;
+    }
+    renderContent();
+    popover.panel?.setAttribute('aria-label', t('extra.localization.16'));
+  });
 
   return {
     refresh() {

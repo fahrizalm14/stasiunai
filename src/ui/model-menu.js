@@ -1,4 +1,4 @@
-import { t } from '../core/i18n/index.js';
+import { onLocaleChange, t } from '../core/i18n/index.js';
 // Multi-agent model selector popover with side reasoning submenu.
 
 import { AGENTS, EFFORTS } from './agents.js';
@@ -279,7 +279,7 @@ export function openModelMenu(popover, opts) {
           retryBtn.type = 'button';
           retryBtn.className = 'popover-item popover-retry-item';
           retryBtn.setAttribute('role', 'menuitem');
-          retryBtn.textContent = `Coba muat ulang ${agent.label}`;
+          retryBtn.textContent = t('model.retry_catalog', { agent: agent.label });
           retryBtn.addEventListener('click', (event) => {
             event.stopPropagation();
             onRequestModels(agent.id);
@@ -396,7 +396,7 @@ export function openModelMenu(popover, opts) {
     quotaRow.appendChild(createIcon('gauge', { size: 15, className: 'popover-item-icon' }));
     const quotaLabel = document.createElement('span');
     quotaLabel.className = 'popover-item-label';
-    quotaLabel.textContent = 'Lihat kuota';
+    quotaLabel.textContent = t('model.view_quota');
     quotaRow.appendChild(quotaLabel);
     if (onOpenQuota) {
       quotaRow.addEventListener('click', (event) => {
@@ -447,6 +447,8 @@ export function openModelMenu(popover, opts) {
     return false;
   }
 
+  const ownerDocument = document;
+  let stopTranslation;
   const opened = popover.openCustom({
     anchor,
     content: menuBody,
@@ -458,6 +460,7 @@ export function openModelMenu(popover, opts) {
     minWidth: 290,
     estimatedHeight: 340,
     onClose: () => {
+      stopTranslation?.();
       document.removeEventListener('pointermove', onDocumentPointerMove, true);
       popover.panel.removeEventListener('scroll', onPanelScroll);
       closeSubmenu(false);
@@ -466,6 +469,14 @@ export function openModelMenu(popover, opts) {
   });
 
   if (!opened) return null;
+  stopTranslation = onLocaleChange(() => {
+    if (globalThis.document !== ownerDocument) {
+      stopTranslation();
+      return;
+    }
+    renderContent();
+    popover.panel.setAttribute('aria-label', t('extra.localization.21'));
+  });
 
   document.addEventListener('pointermove', onDocumentPointerMove, true);
   popover.panel.addEventListener('scroll', onPanelScroll);

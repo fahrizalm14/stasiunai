@@ -184,12 +184,12 @@ export function createBlockedCard(handlers, getMessageId) {
     const details = el('details', 'turn-card-details');
     details.append(el('summary', '', t('chat.ui.59')));
     const lines = [
-      `Sumber: ${SOURCE_TITLES[blocked.source] ?? blocked.source}`,
-      ...(currentMessage?.denials ?? []).map(item => `Ditolak: ${item.tool}${item.path ? ` · ${item.path}` : ''}`),
+      t('chat.permission_source', { source: SOURCE_TITLES[blocked.source] ?? blocked.source }),
+      ...(currentMessage?.denials ?? []).map(item => t('chat.permission_denied', { tool: item.tool, path: item.path ? ` · ${item.path}` : '' })),
       ...(currentMessage?.notes ?? []),
     ];
     const usage = currentMessage?.usage;
-    if (usage) lines.push(`Token: ${usage.inputTokens ?? 0} masuk · ${usage.outputTokens ?? 0} keluar`);
+    if (usage) lines.push(t('chat.permission_tokens', { input: usage.inputTokens ?? 0, output: usage.outputTokens ?? 0 }));
     details.append(el('pre', 'turn-card-log', lines.join('\n')));
     children.push(details);
     card.dataset.state = blocked.state;
