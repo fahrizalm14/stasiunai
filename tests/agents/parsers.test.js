@@ -307,6 +307,18 @@ test('Antigravity uses turn usage and handles tool steps and quota failures', ()
     .map(event => event.type)).toEqual(['limit', 'error', 'done']);
 });
 
+test('Antigravity keeps context unknown when only an earlier response reports usage', () => {
+  const records = [
+    { event: 'step_update', step_update: { step_type: 'agent_response', step_index: 1,
+      usage: { input_tokens: 12_000, output_tokens: 300 } } },
+    { event: 'step_update', step_update: { step_type: 'agent_response', step_index: 4, text_delta: 'Selesai.' } },
+    { event: 'result', result: { status: 'SUCCESS', num_turns: 1,
+      usage: { input_tokens: 42_000, output_tokens: 500 } } },
+  ];
+  expect(parse(agy, records).find(event => event.type === 'usage'))
+    .toEqual({ type: 'usage', inputTokens: 42_000, outputTokens: 500 });
+});
+
 test('Claude real streaming samples emit the complete answer exactly once', async () => {
   for (const scenario of ['read', 'ls', 'edit']) {
     const source = await readFile(new URL(`claude-${scenario}.jsonl`, samples), 'utf8');
