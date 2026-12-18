@@ -955,3 +955,27 @@ test('text-only sends do not block the next message and rejections raise onSendE
   await Promise.resolve();
   expect(errors).toEqual(['gagal satu']);
 }));
+
+test('composer offers background action only for an active foreground turn', () => withDOM(root => {
+  const store = createStore();
+  const conv = store.getActiveConversation();
+  const message = { role: 'assistant', agent: 'codex', status: 'streaming', steps: [] };
+  const composer = createComposer(root, { onBackground: () => { message.backgroundTurn = true; } });
+  composer.render(store.state, conv);
+  const button = root.querySelector('.composer-queue-link');
+  expect(button.hidden).toBe(true);
+  conv.running = true;
+  conv.messages.push(message);
+  composer.render(store.state, conv);
+  expect(button.hidden).toBe(false);
+  button.dispatchEvent(new Event('click'));
+  composer.render(store.state, conv);
+  expect(button.hidden).toBe(true);
+  message.backgroundTurn = false;
+  composer.render(store.state, conv);
+  const shortcut = Object.assign(new Event('keydown', { cancelable: true }), { key: 'b', ctrlKey: true });
+  root.querySelector('.composer-textarea').dispatchEvent(shortcut);
+  expect(shortcut.defaultPrevented).toBe(true);
+  expect(message.backgroundTurn).toBe(true);
+  expect(conv.running).toBe(true);
+}));

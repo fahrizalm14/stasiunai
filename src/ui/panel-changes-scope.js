@@ -48,9 +48,9 @@ export function scopePaths(scope, messages, turnId) {
 }
 
 /**
- * Whether one git status entry belongs to the scope. Status paths are relative to the repo root (`git status
- * --porcelain` ignores the working folder), so an absolute step path is compared with `root/path`. Relative step
- * paths are relative to the chat folder, which is `prefix` inside the repo.
+ * Whether one git status entry belongs to the scope. `git.status()` returns paths relative to the chat folder
+ * (it already strips `prefix`, the folder's place inside the repo), so an absolute step path is compared with
+ * `root/prefix/path`, and a relative step path is compared with the entry path as is.
  * @param {{path: string, origPath?: string}} entry
  * @param {{root?: string, prefix?: string}} repo
  * @param {Set<string>} paths
@@ -60,8 +60,8 @@ export function inScope(entry, repo, paths) {
   const folder = repo.prefix ?? '';
   const names = entry.origPath ? [entry.path, entry.origPath] : [entry.path];
   for (const name of names) {
-    if (root && paths.has(`${root}/${name}`)) return true;
-    if (name.startsWith(folder) && paths.has(name.slice(folder.length))) return true;
+    if (root && paths.has(`${root}/${folder}${name}`)) return true;
+    if (paths.has(name)) return true;
   }
   return false;
 }

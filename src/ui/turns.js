@@ -467,7 +467,12 @@ export function createChatTurns({
           protectWrites,
           keepAlive: platform.kind !== 'fake' && store.state.platformMode !== 'demo',
           onBackgroundStep: event => {
-            void recordStep(event);
+            // Claude's answer to a finished background task continues this reply in the chat.
+            if (event.type === 'text') {
+              if (event.delta) message.text += event.delta;
+            } else if (event.type === 'step') {
+              void recordStep(event);
+            }
             scheduleNotify();
           },
           onInput: sendInput => {

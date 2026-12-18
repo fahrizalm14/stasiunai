@@ -324,8 +324,6 @@ for (const keepAlive of [false, true]) {
           io.emit({ type: 'result', subtype: 'success', result: 'Mulai tes' });
           return;
         }
-        io.emit({ type: 'assistant', message: { content: [{ type: 'text', text: 'Pesan otomatis' }] } });
-        io.emit({ type: 'result', subtype: 'success', result: 'Hasil otomatis' });
         io.emit(replay(line.message.content));
         io.emit({ type: 'result', subtype: 'success', result: 'Balasan pengguna' });
       },
@@ -337,7 +335,11 @@ for (const keepAlive of [false, true]) {
     expect(first.at(-1)).toEqual({ type: 'done', status: 'success' });
     expect(io.ended).toBe(false);
     io.emit({ type: 'system', subtype: 'task_notification', tool_use_id: 'test-task', status: 'completed', summary: 'Tes selesai' });
-    expect(late).toEqual([expect.objectContaining({ key: 'test-task', detail: 'Tes selesai', state: 'done' })]);
+    io.emit({ type: 'assistant', message: { content: [{ type: 'text', text: 'Pesan otomatis' }] } });
+    io.emit({ type: 'result', subtype: 'success', result: 'Hasil otomatis' });
+    expect(late).toContainEqual(expect.objectContaining({ key: 'test-task', detail: 'Tes selesai', state: 'done' }));
+    expect(late.filter(event => event.type === 'text').map(event => event.delta).join('')).toBe('Pesan otomatis');
+    expect(late.filter(event => event.type === 'done')).toEqual([{ type: 'done', status: 'success' }]);
     if (keepAlive) {
       const next = await collect(claude.run(fake, { cwd: '/test', prompt: 'Lanjut', sessionId: 'background-session', keepAlive, warmIdleMs: 20 }));
       expect(text(next)).toBe('Balasan pengguna');

@@ -503,3 +503,35 @@ test('a finished turn keeps background subtask ownership until the late terminal
   emitBackground({ type: 'step', kind: 'tool', title: 'Subagen', detail: 'selesai', key: 'sub-1', background: true, state: 'done' });
   expect(store.hasBackgroundWork()).toBe(false);
 });
+
+test('Claude answer after a finished background task is appended to its original reply', async () => {
+  const store = createStore();
+  store.state.platformMode = 'bridge';
+  store.state.modelsByAgent.claude = [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }];
+  let emitLate = null;
+  const turns = createChatTurns({
+    store,
+    getPlatform: () => ({ kind: 'bridge' }),
+    scheduleFrame: queueMicrotask,
+    startTurn: async function* (_platform, _agent, options) {
+      emitLate = options.onBackgroundStep;
+      yield { type: 'text', delta: 'Mulai' };
+      yield { type: 'done', status: 'success' };
+    },
+  });
+  const conv = store.getActiveConversation();
+  Object.assign(conv, { activeModel: 'sonnet', cwd: '/work/a' });
+  const idle = () => new Promise(resolve => {
+    if (!conv.running) return resolve();
+    const off = store.subscribe(() => { if (!conv.running) { off(); resolve(); } });
+  });
+
+  expect(turns.send('mulai')).toBe(true);
+  await idle();
+  const reply = conv.messages.findLast(message => message.role === 'assistant');
+  expect(reply.text).toBe('Mulai');
+
+  emitLate({ type: 'text', delta: ' lanjutan' });
+  emitLate({ type: 'done', status: 'success' });
+  expect(reply.text).toBe('Mulai lanjutan');
+});

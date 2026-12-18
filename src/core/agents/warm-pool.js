@@ -256,6 +256,11 @@ export function runWarmTurn(platform, entry, parseLine, opts, release, state, in
     }
   }
 
+  function deliverLate(event) {
+    if (foregroundConsumed) opts.onBackgroundStep?.(event);
+    else late.push(event);
+  }
+
   function finishTurn(keepWarm) {
     if (finished) return;
     finished = true;
@@ -270,7 +275,9 @@ export function runWarmTurn(platform, entry, parseLine, opts, release, state, in
       entry.onIdleLine = line => {
         const hadBackground = Boolean(entry.background.size);
         try {
-          for (const event of parseLine(line, state)) entry.background.handle(event);
+          for (const event of parseLine(line, state)) {
+            if (!entry.background.handle(event) && entry.agent === 'claude') deliverLate(event);
+          }
         } catch { /* An idle diagnostic must not affect the next user turn. */ }
         if (!entry.closed && hadBackground && !entry.background.size) {
           parkWarmEntry(platform, entry, opts.warmIdleMs ?? DEFAULT_WARM_IDLE_MS);
