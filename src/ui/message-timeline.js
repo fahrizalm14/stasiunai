@@ -6,6 +6,7 @@ import { createWorkBlock, oneLine } from './work-block.js';
 import { readPlanBlocks } from '../core/plans.js';
 import { questionRanges } from '../core/questions.js';
 import { createIcon } from './icons.js';
+import { createFileIcon } from './language-icons.js';
 
 const kindLabels = {
   get tool() { return t('chat.ui.28'); },
@@ -38,10 +39,14 @@ function hasDetail(step) {
   return Boolean(step.detail || step.info?.diff?.length || step.info?.command);
 }
 
-/** Steps with nothing to show (bare reasoning markers, unnamed tool activity) are not rendered as rows. */
+/**
+ * Steps with nothing to show are not rendered as rows. Unrecognized CLI events keep their raw JSON
+ * as detail, so they stay hidden unless they failed; a failure is still shown for diagnosis.
+ */
 function isNoise(step) {
+  if (step.kind === 'tool' && step.title === 'Aktivitas agen') return step.state !== 'error';
   if (step.state === 'running' || step.state === 'error' || hasDetail(step)) return false;
-  return step.kind === 'thinking' || (step.kind === 'tool' && step.title === 'Aktivitas agen');
+  return step.kind === 'thinking';
 }
 
 function isDeliveredFile(step) {
@@ -91,6 +96,9 @@ function createStepRow(onOpen, handlers = {}) {
   const kindText = document.createElement('span');
   kindText.className = 'step-kind-text';
   kind.append(kindIcon, kindText);
+  const fileIcon = document.createElement('span');
+  fileIcon.className = 'step-file-icon';
+  fileIcon.hidden = true;
   const title = document.createElement('span');
   title.className = 'step-title';
   const stats = createStats(0, 0);
@@ -105,7 +113,7 @@ function createStepRow(onOpen, handlers = {}) {
   openLink.className = 'step-open';
   openLink.textContent = t('chat.ui.24');
   openLink.hidden = true;
-  summary.append(kind, title, stats, openLink, background, status);
+  summary.append(kind, fileIcon, title, stats, openLink, background, status);
   el.append(summary);
 
   let step;
@@ -176,6 +184,13 @@ function createStepRow(onOpen, handlers = {}) {
         : step.backgroundInterrupted ? 'Status tidak tersedia' : state === 'done' ? '' : stateLabels[state];
       status.hidden = !status.textContent;
       artifactPath = step.kind === 'file' ? handlers.artifactForStep?.(step) ?? '' : '';
+      // Any file the step touched gets its icon, not only the artifact kinds that can open in the panel.
+      const fileName = step.kind === 'file' && !(step.info?.files?.length > 1) ? step.info?.path || artifactPath : '';
+      if (fileIcon.dataset.file !== fileName) {
+        fileIcon.dataset.file = fileName;
+        fileIcon.replaceChildren(...(fileName ? [createFileIcon(fileName)] : []));
+        fileIcon.hidden = !fileName;
+      }
       openLink.hidden = !artifactPath || !handlers.onOpenArtifact;
       openLink.setAttribute('aria-label', `Buka ${artifactPath.split('/').pop() || 'artefak'} di panel`);
       const expandable = hasDetail(step);

@@ -52,6 +52,16 @@
 .step-item > summary::before { order: 10; margin-inline-start: 2px; }
 .step-kind { flex: none; display: inline-flex; align-items: center; gap: 5px; min-width: 4.5em; }
 .step-kind-icon { display: inline-flex; flex: none; }
+/* Language logo or generic file glyph beside a file name (see language-icons.js). */
+.step-file-icon { display: inline-flex; flex: none; }
+.step-file-icon[hidden] { display: none; }
+.file-type-icon { display: inline-flex; flex: none; align-items: center; color: var(--text-secondary); }
+/* Office documents: neutral letter badge (W, X, P), no vendor logo. */
+.file-type-icon.is-office {
+  justify-content: center; width: 14px; height: 14px; box-sizing: border-box;
+  font-size: 9px; font-weight: 700; line-height: 1; letter-spacing: 0;
+  border: 1px solid var(--border-strong); border-radius: 3px;
+}
 .step-title { flex: 1 1 auto; min-width: 0; font-size: var(--text-base); color: var(--text-primary); overflow-wrap: anywhere; }
 .step-item[data-state="running"] .step-title { color: var(--text-secondary); }
 .step-status { flex: none; }
