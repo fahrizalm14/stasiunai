@@ -1,6 +1,7 @@
 // Artifact discovery, path validation, version snapshotting, and safe image loading.
 
-import { BRAIN_DIR, CODEX_IMAGES_DIR, LEGACY_BRAIN_DIR, UPLOADS_DIR, checkedArtifactPath, isAllowedArtifactPath, normalizePath, resolveArtifactPath, snapshotDirectory } from './artifact-paths.js';
+import { BRAIN_DIR, CODEX_IMAGES_DIR, LEGACY_BRAIN_DIR, SNAPSHOT_DIR, UPLOADS_DIR, checkedArtifactPath, isAllowedArtifactPath, normalizePath, resolveArtifactPath, snapshotDirectory } from './artifact-paths.js';
+import { hideDuplicateImageCopies } from './artifact-copies.js';
 import { decodeFileText, isInsidePath, readBoundedFile } from './scoped-files.js';
 import { splitUploadedImages } from './uploaded-images.js';
 
@@ -340,7 +341,21 @@ export async function collectConversationArtifacts(platform, conv, { projectRoot
     seen.add(item.path);
     items.push(item);
   }
-  return { home, cwd, items };
+  const scope = { cwd, home, projectRoot: project };
+  const copyRoots = [`${home}/${CODEX_IMAGES_DIR}`, `${home}/${SNAPSHOT_DIR}`];
+  return { home, cwd, items: await hideDuplicateImageCopies(items, { copyRoots, digestOf: path => imageDigest(platform, path, scope) }) };
+}
+
+/** SHA-256 of a supported image's base64 bytes; '' when the file is not a readable image. */
+async function imageDigest(platform, filePath, scope) {
+  try {
+    const url = await readImageDataUrl(platform, filePath, scope);
+    const base64 = url.slice(url.indexOf(',') + 1);
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(base64));
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return '';
+  }
 }
 
 /**

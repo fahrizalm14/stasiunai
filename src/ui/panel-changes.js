@@ -155,6 +155,13 @@ export function createChangesTab(container, opts) {
         ...(scope === 'branch' ? { base: baseHead } : {}),
       });
       if (seq !== diffSeq) return;
+      if (res.binary) {
+        const note = document.createElement('div');
+        note.className = 'panel-diff-empty';
+        note.textContent = t('changes.binary_preview');
+        diffContent.replaceChildren(note);
+        return;
+      }
       if (res.truncated) {
         diffBadge.textContent = res.untracked ? 'Dipotong (>256 KB)' : 'Diff dipotong';
         diffBadge.hidden = false;
