@@ -177,6 +177,21 @@ test('a streaming turn does not replace the last finished usage', async () => {
   expect(activeSessionContext(conv).tokens).toBe(43_040);
 });
 
+test('missing context shows the previous measurement as stale only within the active session', async () => {
+  const conv = conversation('codex', { inputTokens: 100, contextTokens: 80 }, [
+    { role: 'assistant', agent: 'codex', status: 'done', usage: { inputTokens: 500 } },
+  ]);
+  expect(activeSessionContext(conv)).toMatchObject({ known: false, previousTokens: 80 });
+  await withDOM(async root => {
+    const { host, meter, opened } = mountMeter(root);
+    meter.render(conv);
+    host.querySelector('button').dispatchEvent(new Event('click'));
+    expect(opened().content.querySelector('.context-popover-stat').textContent).toContain('giliran sebelumnya: 80 token');
+  });
+  conv.messages.splice(2, 0, { role: 'divider', kind: 'compact', toAgent: 'codex' });
+  expect(activeSessionContext(conv).previousTokens).toBeUndefined();
+});
+
 test('missing cache data stays unknown and explicit zero survives persistence normalization', async () => {
   expect(turnBreakdown({ inputTokens: 500, outputTokens: 20 })).toEqual({
     totalIn: 500, fresh: null, cacheRead: null, cacheWrite: null, output: 20, thinking: 0,

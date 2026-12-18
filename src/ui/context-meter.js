@@ -68,7 +68,11 @@ export function activeSessionContext(conv) {
   const { usage } = last;
   const window = usage.contextWindow > 0 ? usage.contextWindow : defaultContextWindow(conv.activeAgent, last.model || conv.activeModel);
   if (!(usage.contextTokens > 0)) {
-    return { known: false, tokens: null, window, ratio: 0, percent: 0, level: 'normal', usage };
+    const previous = slice.slice(0, slice.indexOf(last)).findLast(msg =>
+      msg.role === 'assistant' && msg.agent === conv.activeAgent && msg.status !== 'streaming'
+      && msg.usage?.contextTokens > 0);
+    return { known: false, tokens: null, window, ratio: 0, percent: 0, level: 'normal', usage,
+      previousTokens: previous?.usage.contextTokens };
   }
   const tokens = usage.contextTokens;
   const ratio = Math.min(1, Math.max(0, tokens / window));
@@ -163,7 +167,9 @@ export function createContextMeter(container, { popover, onCompact }) {
     summary.className = 'context-popover-stat';
     summary.textContent = stats.known
       ? `Konteks aktif: ${fmt(stats.tokens)} / ${fmt(stats.window)} token`
-      : 'Konteks belum diketahui: CLI ini tidak melaporkan ukuran konteks aktif.';
+      : stats.previousTokens
+        ? `Konteks aktif belum diketahui. Pengukuran giliran sebelumnya: ${fmt(stats.previousTokens)} token; ukuran saat ini dapat berbeda.`
+        : 'Konteks belum diketahui: CLI ini tidak melaporkan ukuran konteks aktif.';
 
     const details = document.createElement('div');
     details.className = 'context-popover-details';
