@@ -20,13 +20,19 @@ const PERMISSION_META = {
   },
   ask: {
     icon: /** @type {const} */ ('shield'),
-    description: 'Tanya: Claude meminta izin untuk setiap aksi di luar yang diizinkan otomatis. Codex dan Antigravity hanya bekerja di dalam folder',
+    description: 'Claude meminta izin untuk tindakan yang memerlukan persetujuan',
   },
   edit: {
     icon: /** @type {const} */ ('lock-open'),
     description: 'Auto: agen bebas membaca, mengedit, dan menjalankan perintah, termasuk di luar folder kerja',
   },
 };
+
+function askDescription(agent) {
+  if (agent === 'codex') return 'Codex memakai sandbox folder kerja tanpa meminta persetujuan per tindakan';
+  if (agent === 'agy') return 'Antigravity mengizinkan edit dan perintah yang terdaftar tanpa meminta persetujuan per tindakan';
+  return PERMISSION_META.ask.description;
+}
 
 /**
  * Create the composer control center component.
@@ -480,9 +486,9 @@ export function createComposer(container, handlers) {
       align: 'right',
       preferAbove: true,
       className: 'popover-permission',
-      items: PERMISSIONS.map((perm) => ({
+      items: PERMISSIONS.filter(perm => perm.id !== 'ask' || lastConv.activeAgent === 'claude').map((perm) => ({
         label: perm.label,
-        description: PERMISSION_META[perm.id]?.description || '',
+        description: perm.id === 'ask' ? askDescription(lastConv.activeAgent) : PERMISSION_META[perm.id]?.description || '',
         icon: PERMISSION_META[perm.id]?.icon || 'lock',
         role: 'menuitemradio',
         checked: currentPerm === perm.id && Boolean(lastConv.permissionOverride),
@@ -590,18 +596,21 @@ export function createComposer(container, handlers) {
 
     const permMeta = PERMISSION_META[conv.activePermission] || PERMISSION_META.edit;
     const permInfo = PERMISSIONS.find((p) => p.id === conv.activePermission) || PERMISSIONS[1];
+    // A saved Tanya preset still uses the adapter's restricted behavior when switching agents.
+    const permissionLabel = conv.activePermission === 'ask' && conv.activeAgent !== 'claude'
+      ? 'Terbatas' : permInfo.label;
     if (lastPermIconId !== conv.activePermission) {
       lastPermIconId = conv.activePermission;
       permIconSlot.replaceChildren(createIcon(permMeta.icon, { size: 14, className: 'pill-icon' }));
     }
-    permLabelEl.textContent = permInfo.label;
+    permLabelEl.textContent = permissionLabel;
 
     const modelLabel = [modelNameEl.textContent, modelEffortEl.textContent, modelQuotaBadge.textContent]
       .filter(Boolean).join(' · ');
     modelPill.title = modelLabel;
     modelPill.setAttribute('aria-label', `Pilih model dan reasoning: ${modelLabel}`);
-    permPill.title = permInfo.label;
-    permPill.setAttribute('aria-label', `Izin agen: ${permInfo.label}`);
+    permPill.title = conv.activePermission === 'ask' ? askDescription(conv.activeAgent) : permInfo.label;
+    permPill.setAttribute('aria-label', `Izin agen: ${permissionLabel}`);
     syncAction();
 
     if (activeModelMenu && popover.isOpen(modelPill)) {
