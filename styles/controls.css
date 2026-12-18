@@ -344,3 +344,36 @@ button.is-busy {
   font-size: var(--text-sm);
   color: var(--danger);
 }
+
+/* Chat callout actions: one solid primary, secondary actions as quiet ghosts. */
+.msg-error-box .msg-action-primary,
+.msg-limit-box .btn-retry {
+  border-color: transparent;
+  background: var(--send-bg);
+  color: var(--send-fg);
+  box-shadow: var(--shadow-xs);
+}
+
+.msg-error-box .msg-action-primary:hover:not(:disabled),
+.msg-limit-box .btn-retry:hover:not(:disabled) {
+  background: var(--send-hover);
+}
+
+.msg-error-box .msg-action-ghost {
+  border-color: var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.msg-error-box .msg-action-ghost:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.msg-error-box .btn-background {
+  gap: 6px;
+}
+
+.msg-error-box .btn-background .ui-icon {
+  color: var(--accent);
+}

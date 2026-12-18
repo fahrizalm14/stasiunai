@@ -109,10 +109,14 @@
 
 .msg-agent-identity, .msg-activity {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   min-width: 0;
   max-width: 100%;
+}
+
+.msg-agent-identity .agent-icon {
+  flex-shrink: 0;
 }
 
 .msg-activity:has([hidden] + [hidden]) { display: none; }
@@ -182,7 +186,7 @@
 .msg-status-badge[data-state="streaming"] {
   padding-inline: 0;
   background: transparent;
-  color: var(--accent-hover);
+  color: var(--accent);
 }
 
 .msg-status-badge[data-state="error"] {

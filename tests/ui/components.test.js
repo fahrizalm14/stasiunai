@@ -160,6 +160,27 @@ test('successful messages hide the retry box and only show actionable quota warn
   expect(error.hidden).toBe(true);
 }));
 
+test('a pending question leaves a transcript marker while the dock owns the form', () => withDOM(root => {
+  const store = createStore();
+  const conv = store.getActiveConversation();
+  const msg = { id: 'q', role: 'assistant', agent: 'claude', text: '', status: 'done',
+    question: { id: 'q1', prompt: 'Warna?', options: ['Merah'], status: 'pending' } };
+  conv.messages.push(msg);
+  const view = createMessagesView(root, {});
+  view.render(conv);
+  const note = root.querySelector('.msg-question-note');
+  expect(note.hidden).toBe(false);
+  expect(note.querySelector('.msg-question-note-label').textContent).toBe('Butuh jawaban');
+  expect(note.querySelector('.msg-question-note-text').textContent).toBe('Warna?');
+  // The inline card waits until the question is answered; the dock is the only form.
+  expect(root.querySelector('.question-card').hidden).toBe(true);
+
+  msg.question = { ...msg.question, status: 'answered', answer: 'Merah' };
+  view.render(conv);
+  expect(root.querySelector('.msg-question-note').hidden).toBe(true);
+  expect(root.querySelector('.question-card').hidden).toBe(false);
+}));
+
 test('metadata-only updates leave the rendered text of an earlier reply in place', () => withDOM(root => {
   const conv = createStore().getActiveConversation();
   const first = { id: 'first', role: 'assistant', agent: 'codex', text: 'SPEC.md, STAGES.md, cli-protocols.md.' };

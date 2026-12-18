@@ -4,7 +4,7 @@ import { createTurnChanges } from './turn-changes.js';
 import { enableCopy } from './clipboard.js';
 import { getAgentLabel } from './agents.js';
 import { MISSING_SESSION_CODE } from '../core/agents/missing-session.js';
-import { createIcon } from './icons.js';
+import { createAgentIcon, createIcon } from './icons.js';
 import { isLimitBlocking } from '../core/limit-switch.js';
 import { createImageStrip, imagePathsFromSteps, splitUploadedImages } from './message-images.js';
 import { createBlockedCard, createQuestionCard } from './turn-cards.js';
@@ -160,6 +160,7 @@ export function createMessageNode(msg, handlers) {
   label.className = 'msg-agent-label';
   const model = document.createElement('span');
   model.className = 'msg-agent-model';
+  let identityAgent = null;
   identity.append(label, model);
 
   const activity = document.createElement('span');
@@ -207,16 +208,17 @@ export function createMessageNode(msg, handlers) {
   const errorText = document.createElement('p');
   errorText.className = 'msg-error-text';
 
+  // One action hierarchy per callout: one solid primary, the rest quiet ghosts.
   const retryBtn = document.createElement('button');
   retryBtn.type = 'button';
-  retryBtn.className = 'btn-retry';
+  retryBtn.className = 'btn-retry msg-action-primary';
   retryBtn.textContent = 'Coba lagi';
   retryBtn.addEventListener('click', () => handlers.onRetry(msg.id));
 
   // The CLI no longer has the session: retrying would resume the same stale id, so offer a new one.
   const recoverBtn = document.createElement('button');
   recoverBtn.type = 'button';
-  recoverBtn.className = 'btn-retry';
+  recoverBtn.className = 'btn-retry msg-action-ghost';
   recoverBtn.hidden = true;
   recoverBtn.textContent = 'Mulai sesi baru dari ringkasan';
   recoverBtn.addEventListener('click', () => handlers.onRecoverSession?.(msg.id));
@@ -224,11 +226,13 @@ export function createMessageNode(msg, handlers) {
   // Run in background: retry as a background subtask (non-blocking)
   const backgroundBtn = document.createElement('button');
   backgroundBtn.type = 'button';
-  backgroundBtn.className = 'btn-retry btn-background';
+  backgroundBtn.className = 'btn-retry btn-background msg-action-ghost';
   backgroundBtn.hidden = true;
-  backgroundBtn.setAttribute('aria-label', 'Jalankan di latar belakang');
-  backgroundBtn.title = 'Jalankan di latar belakang';
-  backgroundBtn.appendChild(createIcon('cpu', { size: 16 }));
+  backgroundBtn.setAttribute('aria-label', 'Jalankan ulang di latar belakang');
+  backgroundBtn.title = 'Jalankan ulang di latar belakang tanpa menunggu di chat';
+  const backgroundLabel = document.createElement('span');
+  backgroundLabel.textContent = 'Latar belakang';
+  backgroundBtn.append(createIcon('cpu', { size: 14 }), backgroundLabel);
   backgroundBtn.addEventListener('click', () => handlers.onRunInBackground?.(msg.id));
 
   errorBox.append(errorText, retryBtn, recoverBtn, backgroundBtn);
@@ -249,8 +253,18 @@ export function createMessageNode(msg, handlers) {
   const imageStrip = createImageStrip(handlers);
   const turnChanges = createTurnChanges(handlers);
   const questionCard = createQuestionCard(handlers, () => msg.id);
+  // Pending questions are answered in the dock above the composer; the transcript keeps a marker.
+  const questionNote = document.createElement('p');
+  questionNote.className = 'msg-question-note';
+  questionNote.hidden = true;
+  const questionNoteLabel = document.createElement('span');
+  questionNoteLabel.className = 'msg-question-note-label';
+  questionNoteLabel.textContent = 'Butuh jawaban';
+  const questionNoteText = document.createElement('span');
+  questionNoteText.className = 'msg-question-note-text';
+  questionNote.append(questionNoteLabel, questionNoteText);
   const blockedCard = createBlockedCard(handlers, () => msg.id);
-  article.append(header, timeline.el, imageStrip.el, turnChanges.el, questionCard.el, blockedCard.el,
+  article.append(header, timeline.el, imageStrip.el, turnChanges.el, questionCard.el, questionNote, blockedCard.el,
     notesEl, limitBox, errorBox, usageEl);
 
   let lastSnap = null;
@@ -258,8 +272,14 @@ export function createMessageNode(msg, handlers) {
   /** @param {import('./state.js').ChatMessage} nextMsg */
   function update(nextMsg) {
     msg = nextMsg;
-    // Active pending questions live in the above-composer turn dock; keep only answered/dismissed summaries inline.
-    questionCard.update(nextMsg.question?.status === 'pending' ? null : (nextMsg.question ?? null));
+    // Active pending questions live in the above-composer turn dock; the transcript keeps a marker
+    // and only answered/dismissed summaries render as a card.
+    const pendingQuestion = nextMsg.question?.status === 'pending' ? nextMsg.question : null;
+    const questionKey = nextMsg.question
+      ? JSON.stringify([nextMsg.question.id, nextMsg.question.status, nextMsg.question.answer, nextMsg.question.prompt]) : '';
+    questionCard.update(pendingQuestion ? null : (nextMsg.question ?? null));
+    questionNote.hidden = !pendingQuestion;
+    if (pendingQuestion) questionNoteText.textContent = pendingQuestion.prompt;
     blockedCard.update(nextMsg.blocked?.state === 'blocked' ? { ...nextMsg, blocked: null } : nextMsg);
     const steps = nextMsg.steps || [];
     const notesLen = nextMsg.notes?.length ?? 0;
@@ -283,6 +303,7 @@ export function createMessageNode(msg, handlers) {
       lastSnap.agent === nextMsg.agent &&
       lastSnap.model === nextMsg.model &&
       lastSnap.effort === nextMsg.effort &&
+      lastSnap.questionKey === questionKey &&
       lastSnap.retryContext === nextMsg.retryContext
     ) {
       return;
@@ -300,10 +321,16 @@ export function createMessageNode(msg, handlers) {
       agent: nextMsg.agent,
       model: nextMsg.model,
       effort: nextMsg.effort,
+      questionKey,
       retryContext: nextMsg.retryContext,
     };
     const agentName = getAgentLabel(nextMsg.agent || '');
     const modelLabel = `${nextMsg.model || 'Model bawaan CLI'} · ${nextMsg.effort || 'bawaan'}`;
+    // The identity row matches the agent icons used by the composer and quota views.
+    if (identityAgent !== (nextMsg.agent || '')) {
+      identityAgent = nextMsg.agent || '';
+      identity.replaceChildren(createAgentIcon(identityAgent || 'claude', 14), label, model);
+    }
     if (label.textContent !== agentName) label.textContent = agentName;
     if (model.textContent !== modelLabel) {
       model.textContent = modelLabel;
