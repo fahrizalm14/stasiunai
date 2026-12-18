@@ -672,7 +672,7 @@ function mountChatShell() {
       searchModal.open();
     } else if (mod && event.key.toLowerCase() === 'b') {
       event.preventDefault();
-      if (!(event.ctrlKey && !event.metaKey && backgroundTurn())) sidebarResize.toggleCollapsed();
+      sidebarResize.toggleCollapsed();
     }
   });
 

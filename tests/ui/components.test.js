@@ -973,9 +973,6 @@ test('composer offers background action only for an active foreground turn', () 
   expect(button.hidden).toBe(true);
   message.backgroundTurn = false;
   composer.render(store.state, conv);
-  const shortcut = Object.assign(new Event('keydown', { cancelable: true }), { key: 'b', ctrlKey: true });
-  root.querySelector('.composer-textarea').dispatchEvent(shortcut);
-  expect(shortcut.defaultPrevented).toBe(true);
-  expect(message.backgroundTurn).toBe(true);
+  expect(message.backgroundTurn).toBe(false);
   expect(conv.running).toBe(true);
 }));

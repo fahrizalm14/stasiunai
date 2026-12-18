@@ -315,12 +315,6 @@ export function createComposer(container, handlers) {
     syncAction();
   });
   textarea.addEventListener('keydown', (event) => {
-    if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey &&
-        event.key.toLowerCase() === 'b' && !backgroundBtn.hidden) {
-      event.preventDefault();
-      handlers.onBackground?.();
-      return;
-    }
     if (handleHistoryArrow(event)) return;
     if (handleComposerShortcut(textarea, event)) return;
     // Plain Enter sends; ⌘/Ctrl+Enter and Shift+Enter add a line (handled above).
@@ -419,7 +413,7 @@ export function createComposer(container, handlers) {
   backgroundBtn.type = 'button';
   backgroundBtn.className = 'composer-queue-link';
   backgroundBtn.textContent = 'Jalankan di latar belakang';
-  backgroundBtn.title = 'Jalankan giliran ini di latar belakang (Ctrl+B)';
+  backgroundBtn.title = 'Jalankan giliran ini di latar belakang';
   backgroundBtn.hidden = true;
   backgroundBtn.addEventListener('click', () => handlers.onBackground?.());
   barRight.append(permPill, backgroundBtn, actionBtn);
