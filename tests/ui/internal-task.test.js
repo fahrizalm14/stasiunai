@@ -82,7 +82,7 @@ test('a cancelled attempt is recorded as cancelled and keeps the usage it report
 
 test('a timed out attempt is recorded as timeout without waiting for the production limit', async () => {
   const { task, ledger } = taskWith([[signal => waitForAbort(signal)]], { timeoutMs: 10 });
-  await expect(task('prompt', undefined, { kind: 'handoff', conversationId: 'chat-5' })).rejects.toThrow('dihentikan');
+  await expect(task('prompt', undefined, { kind: 'handoff', conversationId: 'chat-5' })).rejects.toMatchObject({ name: 'TimeoutError' });
   expect(ledger.list('chat-5')[0].status).toBe('timeout');
 });
 

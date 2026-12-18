@@ -404,9 +404,9 @@ test('stage B: a failing middle chunk falls back for that range without dropping
 }));
 
 test('failed chunks stay outside saved compaction coverage and are retried', async () => {
-  const messages = Array.from({ length: 24 }, (_, index) => ({
+  const messages = Array.from({ length: 80 }, (_, index) => ({
     id: `m${index}`, role: index % 2 ? 'assistant' : 'user',
-    text: (index === 8 ? 'WAJIB-V1 ' : '') + longDetail,
+    text: (index === 30 ? 'WAJIB-V1 ' : '') + longDetail,
   }));
   let calls = 0;
   const service = createHandoffService({
@@ -421,12 +421,12 @@ test('failed chunks stay outside saved compaction coverage and are retried', asy
   expect(calls).toBeGreaterThan(2);
   expect(first.summary).toContain('WAJIB-V1');
   expect(first.body).not.toContain('WAJIB-V1');
-  expect(Number(first.uptoMessageId.slice(1))).toBeLessThan(8);
+  expect(Number(first.uptoMessageId.slice(1))).toBeLessThan(30);
   const retry = await service.compact({
     conversationId: 'chat', tailCount: 1, previousSummary: first.body, previousUptoId: first.uptoMessageId,
   });
   expect(retry.body).toContain('WAJIB-V1');
-  expect(retry.uptoMessageId).toBe('m23');
+  expect(retry.uptoMessageId).toBe('m79');
 });
 
 test('long messages reach handoff and compaction in full, including messages in the compacted tail', async () => {
@@ -471,7 +471,7 @@ test('long messages reach handoff and compaction in full, including messages in 
 });
 
 test('a failed fragment never marks an incomplete message as covered', async () => {
-  const message = { id: 'm1', role: 'user', text: 'Wajib pertahankan v1. '.repeat(800) };
+  const message = { id: 'm1', role: 'user', text: 'Wajib pertahankan v1. '.repeat(3000) };
   let calls = 0;
   const service = createHandoffService({
     store: { listMessages: async () => [message] },
@@ -548,7 +548,7 @@ test('stage F: repeated command output never changes the handoff prompt, while s
     const chat = await store.createConversation({});
     await store.addMessage({ conversationId: chat.id, role: 'user', text: 'Perbaiki tes' });
     await store.addMessage({
-      conversationId: chat.id, role: 'assistant', agent: 'claude', text: 'Sudah dicoba.',
+      conversationId: chat.id, role: 'assistant', agent: 'claude', text: `Sudah dicoba. ${longDetail}`,
       steps: [
         { kind: 'command', state: 'error', title: 'Perintah', detail, info: { op: 'command', command: 'bun test' } },
         { kind: 'file', state: 'done', title: 'Edit', detail: 'src/ui/save.js', info: { op: 'edit', path: 'src/ui/save.js' } },
@@ -563,6 +563,8 @@ test('stage F: repeated command output never changes the handoff prompt, while s
   const withLog = await service.prepare({ conversationId: noisyChat.id, toAgent: 'codex', prompt: 'lanjut' });
   const withoutLog = await service.prepare({ conversationId: quietChat.id, toAgent: 'codex', prompt: 'lanjut' });
 
+  expect(prompts).toHaveLength(2);
+  expect(prompts[0]).toBe(prompts[1]);
   for (const prompt of prompts) expect(prompt).not.toContain('LOG ulang');
   expect(withLog.prompt).toBe(withoutLog.prompt);
   expect(withLog.handoff.summary).not.toContain('FAIL_DI_TENGAH');
@@ -605,4 +607,57 @@ test('compact cancellation stops remaining chunks and reports progress', async (
   expect(calls).toBe(1);
   expect(progress[0].current).toBe(1);
   expect(progress[0].total).toBeGreaterThan(1);
+});
+
+test('compact packs a 32-message sample into three bounded prompts in source order', async () => {
+  const messages = Array.from({ length: 32 }, (_, i) => ({
+    id: `m${i}`, role: i % 2 ? 'assistant' : 'user',
+    text: `Pesan ${i}: ${'Catatan sintetis dengan "kutipan" dan hasil pengujian.\n'.repeat(33).trimEnd()}`,
+  }));
+  const prompts = [];
+  const progress = [];
+  const service = createHandoffService({
+    store: { listMessages: async () => messages },
+    async runTask(prompt) { prompts.push(prompt); return 'Ringkasan.'; },
+  });
+  const result = await service.compact({ conversationId: 'sample', onProgress: event => progress.push(event) });
+  const transcripts = prompts.map(prompt => prompt.split('New messages:\n').at(-1));
+  expect(prompts).toHaveLength(3);
+  expect(transcripts[0].length).toBeGreaterThan(20_000);
+  expect(transcripts.every(transcript => transcript.length <= MAX_TRANSCRIPT_CHARS)).toBe(true);
+  expect(prompts.every(prompt => prompt.length < 36_000)).toBe(true);
+  expect(transcripts.flatMap(transcript => transcript.split('\n').map(line => JSON.parse(line).isi)))
+    .toEqual(messages.map(message => message.text));
+  expect(progress).toEqual([1, 2, 3].map(current => ({ current, total: 3 })));
+  expect(result.uptoMessageId).toBe('m31');
+  expect(result.summary).toContain('Pesan 31:');
+});
+
+test('compact timeout skips remaining model calls and still carries explicit user rules and work state', async () => {
+  const messages = Array.from({ length: 80 }, (_, i) => ({
+    id: `m${i}`, role: i % 2 ? 'assistant' : 'user', text: longDetail,
+  }));
+  messages[0].text = `Gunakan TARGET-V1. Jangan hapus cadangan TARGET-V1. ${longDetail}`;
+  messages[10].text += ` WAJIB-JAGA-FORMAT selama migrasi. ${longDetail}`;
+  messages[60].text = `Batalkan TARGET-V1. Versi aktif sekarang TARGET-V2. ${longDetail}`;
+  messages[79].text = `Hasil terakhir: tes gagal. ${longDetail}`;
+  messages[79].steps = [{ kind: 'command', state: 'error', info: { command: 'bun test' } }];
+  const progress = [];
+  let calls = 0;
+  const service = createHandoffService({
+    store: { listMessages: async () => messages },
+    async runTask() { calls += 1; throw new DOMException('Timeout', 'TimeoutError'); },
+  });
+  const result = await service.compact({ conversationId: 'sample', onProgress: event => progress.push(event) });
+  expect(calls).toBe(1);
+  expect(progress.at(-1).current).toBe(progress[0].total);
+  expect(progress[0].total).toBeGreaterThan(2);
+  expect(result.uptoMessageId).toBeNull();
+  const rules = result.summary.split('Aturan dan keputusan eksplisit pengguna').at(-1);
+  expect(rules).toContain('WAJIB-JAGA-FORMAT');
+  expect(rules).toContain('Gunakan TARGET-V2.');
+  expect(rules).not.toContain('Gunakan TARGET-V1.');
+  expect(rules).toContain('Jangan hapus cadangan TARGET-V1.');
+  expect(result.summary).toContain('Hasil terakhir: tes gagal.');
+  expect(result.summary).toContain('[gagal] bun test');
 });
