@@ -379,9 +379,10 @@ function parseClaudeLine(line, state) {
     case 'system':
       if (record.subtype === 'init') return sessionEvent(state, record.session_id);
       if (record.subtype === 'permission_denied') return claudeDenial(record, state);
-      // Task lifecycle notes are status for the Background Task panel, not chat rows.
-      if (['background_tasks_changed', 'commands_changed', 'post_turn_summary', 'status',
-        'task_progress', 'task_summary', 'task_updated', 'thinking_tokens'].includes(record.subtype)) return [];
+      // Task lifecycle notes and startup hook chatter are status for the panel, not chat rows.
+      if (['background_tasks_changed', 'commands_changed', 'plugin_install', 'post_turn_summary',
+        'status', 'task_progress', 'task_summary', 'task_updated', 'thinking_tokens'].includes(record.subtype)
+        || String(record.subtype ?? '').startsWith('hook_')) return [];
       return [unknownStep(record)];
     case 'stream_event':
       return partial(record.event, state);
