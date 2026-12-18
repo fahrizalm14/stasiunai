@@ -54,7 +54,8 @@ export function parseGraphLog(stdout) {
 export async function graphLog(platform, cwd, { limit = GRAPH_LIMIT } = {}) {
   const absCwd = await resolveCwd(platform, cwd);
   const res = await runGit(platform, absCwd, [
-    '--no-optional-locks', 'log', '--all', '--topo-order', `-n${limit + 1}`, `--format=${LOG_FORMAT}`,
+    // Only the refs a user works with. `--all` also reads refs/original (left by history rewrites) and stashes.
+    '--no-optional-locks', 'log', '--branches', '--remotes', '--tags', 'HEAD', '--topo-order', `-n${limit + 1}`, `--format=${LOG_FORMAT}`,
   ]);
   if (res.code !== 0) {
     const stderr = res.stderr || '';
