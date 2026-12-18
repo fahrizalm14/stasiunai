@@ -1,5 +1,6 @@
 // Connect the task queue, worktrees, interactive questions, and permission recovery to the app shell.
 
+import { setChatNetwork } from './chat-network.js';
 import { canGrantTurnNetwork } from '../core/turn-network.js';
 import { getAgentLabel } from './agents.js';
 import { createQueueStrip } from './task-panel.js';
@@ -204,7 +205,7 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
   /**
    * Composer send: create the chosen worktree first, then queue the message for this chat.
    * A project with "auto" policy starts a draft chat in a new worktree when its folder is busy.
-   * @param {Conversation} conv @param {{prompt: string, titleText?: string, files?: string[], networkFor?: {agent: string, permission: string, remote?: boolean}}} input
+   * @param {Conversation} conv @param {{prompt: string, titleText?: string, files?: string[]}} input
    */
   async function submit(conv, input) {
     const prepared = await worktrees.prepare(conv);
@@ -222,17 +223,7 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
         }
       }
     }
-    const { networkFor, ...draft } = input;
-    if (!networkFor) return queue.submit(conv, draft);
-    const { activeAgent: agent, activePermission: permission } = conv;
-    const remote = agent === 'agy' && Boolean(conv.remote);
-    const protectWrites = Boolean(conv.worktree && conv.cwd === conv.worktree.path);
-    if (agent !== networkFor.agent || permission !== networkFor.permission || remote !== networkFor.remote
-      || !canGrantTurnNetwork({ agent, permission, remote, protectWrites })) {
-      toast('Agen atau izin chat berubah. Pilih ulang izin jaringan sebelum mengirim.', { tone: 'error' });
-      return false;
-    }
-    return queue.submit(conv, { ...draft, networkAccess: true });
+    return queue.submit(conv, input);
   }
 
   const messageHandlers = {
@@ -278,7 +269,7 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
       }
     },
     /** @param {string} messageId */
-    async onRecoverNetwork(messageId) {
+    async onRecoverNetwork(messageId, scope = 'turn') {
       const { conv, message } = findMessage(messageId);
       if (!message?.networkIssue?.canRetry || message.status === 'superseded' || conv.running) return false;
       const context = message.retryContext;
@@ -289,7 +280,10 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
       }
       try {
         const accepted = await queue.retry(conv, message, { networkAccess: true });
-        if (accepted) store.notify();
+        if (accepted) {
+          if (scope === 'chat') setChatNetwork(conv, context);
+          store.notify();
+        }
         return accepted;
       } catch {
         toast('Gagal mengantrekan percobaan ulang dengan jaringan.', { tone: 'error' });
