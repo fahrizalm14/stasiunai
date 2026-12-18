@@ -13,7 +13,8 @@ import { createQuotaSnapshotStore } from './quota-snapshots.js';
 /** @typedef {import('./sqlite.js').SqlParameters} SqlParameters */
 /** @typedef {{name: string, path: string, remote?: boolean, archived?: boolean, defaultAgent?: string | null, defaultModel?: string | null, defaultEffort?: string | null, permission?: string | null, worktreePolicy?: 'ask'|'auto', worktreeCarryChanges?: boolean, setupCommand?: string | null}} ProjectFields */
 /** @typedef {{projectId?: string | null, title?: string, pinned?: boolean, archived?: boolean,
- *   worktreePath?: string | null, worktreeBase?: string | null, worktreeRepo?: string | null}} ConversationFields */
+ *   worktreePath?: string | null, worktreeBase?: string | null, worktreeRepo?: string | null,
+ *   gitBaseHead?: string | null}} ConversationFields */
 /** @typedef {import('./search.js').ConversationFilter} ConversationFilter */
 /** @typedef {{conversationId: string, agent: string, sessionId: string, model?: string | null, effort?: string | null, remote?: boolean, startedAt?: number, endedAt?: number | null, id?: string}} SessionInput */
 /** @typedef {{agentSessionId?: string | null, agent?: string | null, model?: string | null, effort?: string | null, text?: string, steps?: unknown[] | null, usage?: object | null, status?: string, meta?: object | null}} MessageFields */
@@ -25,7 +26,7 @@ const projectColumns = `id, name, path, remote, archived, default_agent AS defau
 const conversationColumns = `id, project_id AS projectId, title, pinned, archived,
   created_at AS createdAt, updated_at AS updatedAt, worktree_path AS worktreePath,
   worktree_base AS worktreeBase, worktree_repo AS worktreeRepo, folder_path AS folderPath,
-  permission`;
+  permission, git_base_head AS gitBaseHead`;
 const sessionColumns = `id, conversation_id AS conversationId, agent, session_id AS sessionId,
   model, effort, remote, started_at AS startedAt, ended_at AS endedAt`;
 const messageColumns = `id, conversation_id AS conversationId, agent_session_id AS agentSessionId,
@@ -42,7 +43,7 @@ const projectFields = {
 const conversationFields = {
   projectId: 'project_id', title: 'title', pinned: 'pinned', archived: 'archived',
   worktreePath: 'worktree_path', worktreeBase: 'worktree_base', worktreeRepo: 'worktree_repo',
-  folderPath: 'folder_path', permission: 'permission',
+  folderPath: 'folder_path', permission: 'permission', gitBaseHead: 'git_base_head',
 };
 const sessionFields = { model: 'model', effort: 'effort', remote: 'remote', endedAt: 'ended_at' };
 const messageFields = {
@@ -163,16 +164,16 @@ export async function openStore(platform, { dir = '~/.stasiunai', migrations } =
 
     /** @param {ConversationFields & {id?: string, createdAt?: number, updatedAt?: number}} [input] */
     async createConversation({
-      projectId = null, title, pinned = false, archived = false,
+      projectId = null, title, pinned = false, archived = false, gitBaseHead = null,
       id = crypto.randomUUID(), createdAt = Date.now(), updatedAt = createdAt,
     } = {}) {
       const [row] = await db.transaction(`
-        INSERT INTO conversations (id, project_id, title, auto_title, pinned, archived, created_at, updated_at)
-        VALUES (:id, :projectId, :title, :autoTitle, :pinned, :archived, :createdAt, :updatedAt)
+        INSERT INTO conversations (id, project_id, title, auto_title, pinned, archived, created_at, updated_at, git_base_head)
+        VALUES (:id, :projectId, :title, :autoTitle, :pinned, :archived, :createdAt, :updatedAt, :gitBaseHead)
         RETURNING ${conversationColumns};
         INSERT INTO conversations_fts (rowid, title) SELECT rowid, title FROM conversations WHERE id = :id;`,
       { id, projectId, title: title ?? 'Percakapan baru', autoTitle: title === undefined,
-        pinned, archived, createdAt, updatedAt });
+        pinned, archived, createdAt, updatedAt, gitBaseHead });
       return asConversation(row);
     },
 

@@ -107,6 +107,7 @@ import { createBackgroundWork } from '../core/background-work.js';
  * @property {'project'|'worktree'} [workdirMode] Choice for a draft chat in a Git project.
  * @property {{root: string, head: string, label: string} | null} [gitBase] Base commit offered for a new worktree.
  * @property {string} [gitBaseFor] Working folder that gitBase was looked up for.
+ * @property {string | null} [chatBaseHead] Commit the chat started from (set at its first message, saved with the chat).
  * @property {AgentStep[]} [pendingSteps] Work steps prepended to the chat's next turn (e.g. worktree setup).
  */
 
@@ -173,6 +174,7 @@ export function createConversation(defaults = {}) {
     activePermission: normalizePermission(defaults.activePermission),
     permissionOverride: Boolean(defaults.permissionOverride),
     lastMessageAgent: defaults.lastMessageAgent ?? null,
+    chatBaseHead: defaults.chatBaseHead ?? null,
     sessions: defaults.sessions ? { ...defaults.sessions } : {},
     messages: defaults.messages ? [...defaults.messages] : [],
     running: Boolean(defaults.running),
