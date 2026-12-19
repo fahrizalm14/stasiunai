@@ -41,8 +41,8 @@
 .btn-permission,
 .btn-cwd-save,
 .panel-btn-primary {
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--send-bg);
+  color: var(--send-fg);
   box-shadow: var(--shadow-xs);
 }
 
@@ -50,7 +50,7 @@
 .btn-permission:hover:not(:disabled),
 .btn-cwd-save:hover:not(:disabled),
 .panel-btn-primary:hover:not(:disabled) {
-  background: var(--accent-hover);
+  background: var(--send-hover);
 }
 
 /* Secondary / ghost: quiet outline */

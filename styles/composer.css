@@ -228,18 +228,6 @@
   cursor: default;
 }
 
-.btn-send.is-stop {
-  border: 1px solid color-mix(in srgb, var(--danger) 26%, transparent);
-  background: var(--danger-soft);
-  color: var(--danger);
-  box-shadow: none;
-}
-
-.btn-send.is-stop:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 20%, var(--bg-surface));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 10%, transparent);
-}
-
 /* ---------- Pills (model, permission, folder) ---------- */
 .composer-pill {
   display: inline-flex;
