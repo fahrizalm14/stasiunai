@@ -7,6 +7,8 @@
   .app-shell.is-sidebar-collapsed.is-panel-open,
   .app-shell.is-panel-open.is-sidebar-rail:not(.is-sidebar-collapsed) {
     grid-template-columns: minmax(0, 1fr);
+    /* Sidebars are drawers here, so the chat column already spans the window. */
+    --chat-shift: 0px;
   }
 
   .sidebar-resizer,
