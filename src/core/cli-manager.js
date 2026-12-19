@@ -6,12 +6,23 @@ const actions = {
 };
 
 export function cliActions(agent, section) {
+  if (section === 'marketplace' && ['claude', 'codex'].includes(agent)) return ['list', 'add', 'update', 'remove'];
   return Object.hasOwn(actions, agent) && ['mcp', 'plugin'].includes(section) ? actions[agent][section] : [];
 }
 
 const identifier = /^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}$/;
 export function commandArgs({ agent, section, action, name = '', target = '', args = [], project = false }) {
   if (!cliActions(agent, section).includes(action)) throw new Error('Operasi tidak didukung.');
+  if (section === 'marketplace') {
+    const prefix = ['plugin', 'marketplace'];
+    if (action === 'list') return [...prefix, 'list', '--json'];
+    if (action === 'add') {
+      if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*\/[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(name)) {
+        throw new Error('Isi sumber GitHub dengan format pemilik/repositori.');
+      }
+    } else if (!identifier.test(name)) throw new Error('Isi nama marketplace.');
+    return [...prefix, agent === 'codex' && action === 'update' ? 'upgrade' : action, name];
+  }
   if (action === 'list' || action === 'available') {
     if (section === 'mcp') return ['mcp', 'list', ...(agent === 'codex' ? ['--json'] : [])];
     return ['plugin', 'list', '--json', ...(action === 'available' ? ['--available'] : [])];

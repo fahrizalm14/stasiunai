@@ -103,3 +103,51 @@ test('Claude checks one server without displaying its private configuration', as
   } } };
   expect(await runManagement(platform, { ...server, action: 'get', agent: 'claude', project: true }, '/project')).toBe('demo · Connected');
 });
+
+test('marketplace commands distinguish catalog updates from plugin installs', () => {
+  for (const agent of ['claude', 'codex']) {
+    const request = { agent, section: 'marketplace', name: 'sample' };
+    expect(commandArgs({ ...request, action: 'list' })).toEqual(['plugin', 'marketplace', 'list', '--json']);
+    expect(commandArgs({ ...request, action: 'update' })).toEqual(['plugin', 'marketplace', agent === 'claude' ? 'update' : 'upgrade', 'sample']);
+    expect(commandArgs({ ...request, action: 'remove' })).toEqual(['plugin', 'marketplace', 'remove', 'sample']);
+    expect(commandArgs({ ...request, action: 'add', name: 'owner/sample' })).toEqual(['plugin', 'marketplace', 'add', 'owner/sample']);
+    expect(() => commandArgs({ ...request, action: 'add', name: '--flag/path' })).toThrow();
+  }
+});
+
+test('chat MCP settings keep new servers inactive until confirmed and reload edited arguments', () => withDOM(async () => {
+  const db = new Map();
+  const repo = { getSetting: async (key, value) => db.get(key) ?? value, setSetting: async (key, value) => db.set(key, value) };
+  const panel = createCliManager({ repo, cwd: '/work', activeAgent: 'claude' });
+  function select(index, value) {
+    const item = panel.querySelectorAll('select')[index];
+    item.value = value;
+    item.dispatchEvent(new Event('change'));
+  }
+  select(1, 'mcp');
+  select(2, 'chat');
+  const [name, target, args] = panel.querySelectorAll('input');
+  name.value = 'docs';
+  target.value = '/bin/test';
+  args.value = '["--test"]';
+  async function click(label) {
+    panel.querySelectorAll('button').find(node => node.textContent === label).dispatchEvent(new Event('click'));
+    await Bun.sleep(1);
+  }
+  await click('Simpan');
+  expect(db.size).toBe(0);
+  await click('Konfirmasi simpan docs');
+  expect([...db.values()][0][0].enabled).toBe(false);
+  await click('Aktif / nonaktif');
+  await click('Konfirmasi aktifkan docs');
+  expect([...db.values()][0][0].enabled).toBe(true);
+  target.value = '';
+  args.value = '';
+  await click('Buka');
+  expect(target.value).toBe('/bin/test');
+  expect(args.value).toBe('["--test"]');
+  args.value = '[]';
+  await click('Simpan');
+  await click('Konfirmasi ubah dan nonaktifkan docs');
+  expect([...db.values()][0][0].enabled).toBe(false);
+}));

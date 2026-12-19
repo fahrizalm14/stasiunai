@@ -1,3 +1,4 @@
+import { chatExtensions } from '../core/chat-extensions.js';
 import { hasChatNetwork } from './chat-network.js';
 import { finalizeAgentSteps, recordAgentStep } from '../core/agent-steps.js';
 import { backgroundWorkFor, normalizeWorkFolder } from '../core/background-work.js';
@@ -111,7 +112,7 @@ function resolveBackgroundFolder(platform, cwd) {
 }
 
 export function createChatTurns({
-  store, getPlatform, getChats = () => null, onRunningChange = () => {},
+  store, getPlatform, getChats = () => null, getExtensionRepo = () => null, onRunningChange = () => {},
   onTurnSettled = () => {}, onLimit = () => {}, prepareContext = null, scheduleFrame = requestAnimationFrame,
   startTurn = startAgentTurn, attachTurn = attachAgentTurn, ensureModelsLoaded = async () => {}, alignModel = () => {},
   getPermissionEnv = () => ({}), onInputRead = () => {}, onBackgroundSettled = () => {},
@@ -466,6 +467,10 @@ export function createChatTurns({
         scheduleNotify();
         const resolvedFolder = resolveBackgroundFolder(platform, options.cwd);
         backgroundFolder = typeof resolvedFolder === 'string' ? resolvedFolder : await resolvedFolder;
+        const repo = adoption ? null : getExtensionRepo();
+        const extensions = repo ? await chatExtensions(repo, agent, backgroundFolder, prompt,
+          { ...options, protectWrites }) : null;
+        if (extensions?.suffix) agentPrompt = extensions.suffix.trim() + '\n\n' + agentPrompt;
         const sessionKey = platform.sessions && queueId ? queueId : undefined;
         const stream = adoption ? attachTurn(platform, agent, {
           sessionKey, fromSeq: 0, permission: options.permission, signal: controller.signal,
@@ -477,8 +482,8 @@ export function createChatTurns({
           },
         }) : await startTurn(platform, agent, {
           ...options, ...(sessionKey ? { sessionKey } : {}), prompt: agentPrompt, model, effort, signal: controller.signal, planTasks: previousPlan?.info.todos,
-          protectWrites,
-          keepAlive: platform.kind !== 'fake' && store.state.platformMode !== 'demo',
+          protectWrites, mcpServers: extensions?.mcpServers ?? [],
+          keepAlive: !extensions?.mcpServers.length && platform.kind !== 'fake' && store.state.platformMode !== 'demo',
           onBackgroundStep: event => {
             // Claude's answer to a finished background task continues this reply in the chat.
             if (event.type === 'text') {

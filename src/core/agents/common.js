@@ -1,7 +1,7 @@
 /** @typedef {import('../../platform/contract.js').Platform} Platform */
 /** @typedef {import('../../platform/contract.js').ProcessHandle} ProcessHandle */
 
-import { createWarmEntry, runWarmTurn, takeWarmEntry, warmPoolKey } from './warm-pool.js';
+import { closeWarmProcesses, createWarmEntry, runWarmTurn, takeWarmEntry, warmPoolKey } from './warm-pool.js';
 import { processEvents, streamingTurn } from './process-stream.js';
 import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.js';
 
@@ -35,6 +35,7 @@ import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.j
  * @property {'low'|'medium'|'high'|'max'} [effort]
  * @property {'read-only'|'workspace-write'|'full'|'read'|'edit'} [permission] "full" is retired and runs as "edit".
  * @property {string} [sessionId]
+ * @property {Array<{name:string,target:string,args:string[],enabled:boolean}>} [mcpServers]
  * @property {boolean} [minimal] Disable tools and session persistence for lightweight internal tasks.
  * @property {string} [sessionKey] Persistent turn ID. On a host with `platform.sessions` the process is owned by the
  *   host under this ID, so it survives a closed UI and can be re-attached with `attachAgent`. Disables the warm pool.
@@ -390,6 +391,9 @@ export async function* runAgent(platform, opts, agent, buildCommand, parseLine, 
       throw Object.assign(new Error('Mode remote hanya tersedia untuk Antigravity.'), { code: 'ENOSYS' });
     }
     const cwd = await workingDirectory(platform, opts.cwd);
+    if (opts.mcpServers?.length && opts.sessionId) {
+      closeWarmProcesses(platform, entry => entry.agent === agent && entry.sessionId === opts.sessionId && !entry.background.size);
+    }
     const poolKey = useWarm ? warmPoolKey(agent, cwd, opts) : '';
     if (useWarm) warmEntry = takeWarmEntry(platform, poolKey, opts.sessionId);
     const [cmd, args] = warmEntry ? [null, null] : await buildCommand(platform, { ...opts, cwd });

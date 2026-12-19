@@ -203,3 +203,4 @@ html[data-platform="desktop"] .panel-confirm-dialog {
 .cli-manager small { line-height: 1.5; color: var(--text-secondary); }
 .cli-output { white-space: pre-wrap; max-height: 240px; overflow: auto; font-size: 12px; }
 .cli-output:empty, .cli-stack:empty { display: none; }
+.cli-manager [hidden] { display: none; }

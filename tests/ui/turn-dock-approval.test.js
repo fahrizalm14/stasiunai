@@ -182,3 +182,14 @@ test('a pending question retains its selection when submission returns false', (
   expect(dock.el.querySelector('.turn-dock-submit').disabled).toBe(false);
   expect(dock.el.querySelector('.turn-dock-option').getAttribute('aria-pressed')).toBe('true');
 }));
+
+test('MCP permission previews show tool arguments while masking nested credentials', () => {
+  const [event] = parseLine(JSON.stringify({ type: 'control_request', request_id: 'm1',
+    request: { subtype: 'can_use_tool', tool_name: 'mcp__docs__write', input: {
+      destination: 'manual', nested: { api_key: 'private' }, url: 'https://name:private@example.org/path?q=private',
+    } },
+  }), { interactive: true, respondControl() {} });
+  expect(event.detail).toContain('manual');
+  expect(event.detail).toContain('https://example.org/path');
+  expect(event.detail).not.toContain('private');
+});

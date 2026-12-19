@@ -12,8 +12,12 @@ Centang pekerjaan setelah hasilnya diverifikasi. Kriteria per tahap ada di [STAG
 - [ ] Uji build terbaru sebagai aplikasi desktop terpasang. Cek izin saat startup, tombol panel dan sidebar pada jendela sempit, Terminal, dan perilaku saat jaringan atau kuota Claude habis.
 - [ ] Verifikasi kartu izin Claude di desktop. Kaji kanal persetujuan per aksi untuk Codex dan Antigravity yang saat ini memakai mode terbatas.
 - [x] Tambahkan Pengaturan → Pengelolaan CLI untuk izin, MCP, skill, dan plugin. Tes terarah mencakup argumen, konfirmasi, penyaringan keluaran dan penyimpanan skill proyek.
-- [ ] Uji operasi pengelola di desktop dengan konfigurasi uji ketiga CLI. Periksa format daftar, status, marketplace, dan penggunaan dari chat. Chat Claude masih mengisolasi MCP dan ekspansi perintah garis miring tetap dibatasi di Claude dan Antigravity.
-- [ ] Lengkapi pengeditan dan aktivasi MCP lintas agen, inventaris alat MCP, penyimpanan skill global, serta operasi plugin yang belum tersedia lewat subperintah CLI.
+- [x] Konfigurasi MCP khusus chat per agen dan folder. Claude mendukung Auto dan Tanya, Codex mendukung Auto. Simpan dan edit mengharuskan aktivasi terpisah. Plan, tugas internal, chat samping, remote, dan worktree terproteksi tidak menerima konfigurasi ini.
+- [x] Periksa koneksi dan daftar alat MCP untuk alamat HTTP atau program lokal yang dikonfirmasi. Tes mencakup server stdio lokal, paginasi, dan respons HTTP simulasi.
+- [x] Pustaka skill global StasiunAI di SQLite mendukung simpan, edit, hapus, dan pemanggilan lewat `/skill nama-skill` pada awal giliran lokal ketiga agen. Folder global bawaan CLI tetap hanya dibaca.
+- [x] Kelola sumber marketplace GitHub Claude dan Codex lewat CLI. Uji argumen mencakup daftar, tambah, perbarui katalog, dan hapus.
+- [ ] Uji pengelola pada aplikasi terpasang dengan konfigurasi uji ketiga CLI. Periksa status, pemuatan MCP pada sesi baru dan resume, serta marketplace. Verifikasi izin, ekspansi skill, dan operasi plugin lewat CLI asli.
+- [ ] Kaji dukungan MCP per folder untuk Antigravity, aktivasi dan pembaruan plugin Codex, serta katalog dan pembaruan plugin Antigravity. Pembaruan katalog berbeda dari pembaruan plugin terpasang.
 - [ ] Tentukan kebijakan pemulihan snapshot lama yang belum tercatat di SQLite. Versi lama yang namanya bertabrakan perlu ditangani sebagai data ambigu.
 - [ ] Uji live ketiga CLI (`STASIUN_LIVE=1`) untuk sesi di worktree serta alur Handoff, Buat branch, Commit, dan Buat PR.
 

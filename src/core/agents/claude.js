@@ -1,3 +1,4 @@
+import { serverConfig } from '../chat-extensions.js';
 import {
   deniedEvent, failureEvents, isWriteTool, limitEvent, parseRecord, permissionPreset, runAgent, attachAgent, sessionEvent,
   step, terminalStatus, toolLabel, unknownStep, usageEvent,
@@ -30,6 +31,8 @@ export function buildArgs(opts) {
     '--include-partial-messages', '--replay-user-messages',
     '--strict-mcp-config', '--disable-slash-commands',
     '--permission-mode', permissionMode(opts)];
+  const mcpServers = serverConfig(opts, 'claude');
+  if (Object.keys(mcpServers).length) args.push('--mcp-config', JSON.stringify({ mcpServers }));
   if (opts.minimal) args.push('--tools', '', '--no-session-persistence');
   else if (preset === 'read') args.push('--disallowedTools', 'Edit,Write,NotebookEdit');
   // Without this flag the CLI denies prompts itself and never sends can_use_tool.
@@ -65,8 +68,19 @@ function controlEvents(record, state) {
   }
   const input = request.input ?? request.tool_input ?? {};
   const tool = typeof request.tool_name === 'string' && request.tool_name ? request.tool_name : 'Alat';
-  const path = input.file_path ?? input.path ?? input.notebook_path;
-  const detail = input.command ?? input.url ?? input.query ?? path ?? '';
+  const mcp = tool.startsWith('mcp__');
+  const path = mcp ? undefined : input.file_path ?? input.path ?? input.notebook_path;
+  // MCP tools have arbitrary argument shapes. Keep their preview transient and mask credential fields.
+  const detail = mcp ? JSON.stringify(input, (key, value) => {
+    if (/token|authorization|secret|passw|api.?key|cookie|credential|headers?/i.test(key)) return '[disembunyikan]';
+    if (typeof value === 'string' && /^https?:/i.test(value)) {
+      try {
+        const url = new URL(value);
+        return url.origin + url.pathname;
+      } catch { return '[URL disembunyikan]'; }
+    }
+    return value;
+  }, 2) : input.command ?? input.url ?? input.query ?? path ?? '';
   const event = /** @type {import('./common.js').AgentEvent} */ (
     { type: 'approval', id, tool, write: isWriteTool(tool) });
   if (typeof path === 'string' && path) event.path = path;
