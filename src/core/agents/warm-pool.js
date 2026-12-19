@@ -50,6 +50,7 @@ export function warmPoolKey(agent, cwd, opts) {
     opts.project ?? '',
     Boolean(opts.protectWrites),
     opts.mcpServers ?? [],
+    opts.artifactOutput ?? '',
     agent === 'claude' && permissionPreset(opts.permission) === 'ask' && Boolean(opts.onApproval),
   ]);
 }

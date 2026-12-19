@@ -17,6 +17,48 @@ function button(text, onClick, className = 'panel-btn-primary') {
   return node;
 }
 
+export function createMemoryActionCard(handlers, getMessageId) {
+  const card = el('section', 'turn-card');
+  card.hidden = true;
+  card.setAttribute('aria-label', 'Permintaan memori');
+  let lastKey = '';
+  function update(action, error) {
+    const key = JSON.stringify([action, error]);
+    if (key === lastKey) return;
+    lastKey = key;
+    card.hidden = !action && !error;
+    const title = { add: 'Tambah memori', edit: 'Ubah memori', remove: 'Hapus memori' }[action?.action];
+    const scope = { session: 'Sesi', project: 'Proyek', global: 'Global' }[action?.scope];
+    const status = el('p', 'turn-card-status', error || ({ applied: 'Perubahan disimpan.', dismissed: 'Dibatalkan.',
+      applying: 'Status belum dikonfirmasi. Periksa panel Memori.', failed: 'Perubahan gagal.' }[action?.status] ?? ''));
+    status.setAttribute('role', 'status');
+    status.hidden = !status.textContent;
+    const children = [el('div', 'turn-card-title', title && scope ? `${title} · ${scope}` : 'Aksi StasiunAI')];
+    if (action?.previous) children.push(el('p', 'turn-card-text', action.previous));
+    if (action?.text) children.push(el('p', 'turn-card-text', action.text));
+    if (action?.status === 'pending' && handlers.onMemoryAction) {
+      const controls = el('div', 'turn-card-actions');
+      async function submit(approve) {
+        for (const node of controls.children) node.disabled = true;
+        status.textContent = 'Memproses…';
+        status.hidden = false;
+        try { await handlers.onMemoryAction(getMessageId(), approve); }
+        catch (failure) {
+          if (card.contains(status)) {
+            status.textContent = failure?.message || 'Aksi memori gagal.';
+            for (const node of controls.children) node.disabled = false;
+          }
+        }
+      }
+      controls.append(button(action.action === 'remove' ? 'Hapus' : 'Simpan', () => void submit(true)),
+        button('Batal', () => void submit(false), 'panel-btn-ghost'));
+      children.push(controls);
+    }
+    card.replaceChildren(...children, status);
+  }
+  return { el: card, update };
+}
+
 /**
  * @param {{ onAnswerQuestion?: (messageId: string, answer: string) => Promise<boolean> | boolean,
  *   onDismissQuestion?: (messageId: string) => void }} handlers

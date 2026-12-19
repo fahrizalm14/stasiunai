@@ -16,8 +16,7 @@ import { listModels as catalog, mapEffort } from './models.js';
  */
 function permissionMode(opts) {
   const preset = permissionPreset(opts.permission);
-  if (preset === 'read') return 'plan';
-  if (preset === 'ask') return 'default';
+  if (preset === 'read' || preset === 'ask') return 'default';
   return 'bypassPermissions';
 }
 
@@ -30,18 +29,24 @@ export function buildArgs(opts) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--include-partial-messages', '--replay-user-messages',
     '--strict-mcp-config', '--disable-slash-commands',
+    '--setting-sources', 'project',
     '--permission-mode', permissionMode(opts)];
   const mcpServers = serverConfig(opts, 'claude');
   if (Object.keys(mcpServers).length) args.push('--mcp-config', JSON.stringify({ mcpServers }));
   if (opts.minimal) args.push('--tools', '', '--no-session-persistence');
-  else if (preset === 'read') args.push('--disallowedTools', 'Edit,Write,NotebookEdit');
+  else if (preset === 'read') {
+    const tools = ['Read', 'Glob', 'Grep', ...(opts.networkAccess === true && !opts.remote ? ['WebFetch', 'WebSearch'] : [])];
+    args.push('--restricted', '--tools', tools.join(','));
+  }
+  args.push('--disallowedTools', preset === 'read' || opts.minimal ? 'Artifact,Skill,mcp__*' : 'Artifact,Skill');
+  if (opts.artifactOutput && preset !== 'read') args.push('--add-dir', opts.artifactOutput);
   // Without this flag the CLI denies prompts itself and never sends can_use_tool.
   if (preset === 'ask' && !opts.minimal && opts.onApproval) args.push('--permission-prompt-tool', 'stdio');
   // Worktree sessions must not write into the origin checkout outside their working directory.
   const permissions = {};
   if (opts.protectWrites && !opts.minimal) permissions.blockWritesOutsideWorkingDirectories = true;
   if (opts.networkAccess === true && !opts.minimal && !opts.remote) permissions.allow = ['WebFetch', 'WebSearch'];
-  if (Object.keys(permissions).length) args.push(`--settings=${JSON.stringify({ permissions })}`);
+  args.push(`--settings=${JSON.stringify({ disableArtifact: true, permissions })}`);
   if (opts.sessionId) args.push('--resume', opts.sessionId);
   // A side chat forks the parent session into a new, unsaved session, so the parent transcript is never appended to.
   if (opts.sideChat && opts.sessionId && !opts.minimal) args.push('--fork-session', '--no-session-persistence');

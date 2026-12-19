@@ -17,7 +17,7 @@ export function buildWorktreeContext({ worktree, setupCommand } = {}) {
   if (!path || !repo) return '';
   const lines = [
     'Konteks worktree:',
-    `- Edit hanya di ${path}.`,
+    `- Edit file proyek hanya di ${path}.`,
     `- Jangan ubah folder asal ${repo}${base ? ` (basis ${base.slice(0, 7)})` : ''}.`,
   ];
   const command = clean(setupCommand);

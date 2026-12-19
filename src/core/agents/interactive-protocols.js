@@ -43,7 +43,7 @@ export function interactiveProtocol(options, send, emit, finish) {
     if (codex) {
       call('run', 'turn/start', {
         threadId: session, cwd, ...policy, model, effort, input: [{ type: 'text', text: prompt }],
-        sandboxPolicy: { type: 'workspaceWrite', writableRoots: [cwd], networkAccess: options.networkAccess === true },
+        sandboxPolicy: { type: 'workspaceWrite', writableRoots: [cwd, options.artifactOutput].filter(Boolean), networkAccess: options.networkAccess === true },
       });
     } else call('run', 'session/prompt', { sessionId: session, prompt: [{ type: 'text', text: prompt }] });
   }

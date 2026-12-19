@@ -1,5 +1,6 @@
 import { getLocale, t } from '../core/i18n/index.js';
 import { createMessageTimeline } from './message-timeline.js';
+import { readChatAction } from '../core/chat-actions.js';
 import { planPermissionRange } from '../core/permission-block.js';
 import { createTurnChanges } from './turn-changes.js';
 import { enableCopy } from './clipboard.js';
@@ -8,7 +9,8 @@ import { MISSING_SESSION_CODE } from '../core/agents/missing-session.js';
 import { createAgentIcon, createIcon } from './icons.js';
 import { isLimitBlocking } from '../core/limit-switch.js';
 import { createImageStrip, imagePathsFromSteps, splitUploadedImages } from './message-images.js';
-import { createBlockedCard, createQuestionCard } from './turn-cards.js';
+import { createBlockedCard, createMemoryActionCard, createQuestionCard } from './turn-cards.js';
+import { createAnswerFiles } from './answer-files.js';
 import { turnBreakdown } from './context-meter.js';
 import { renderUserText } from './user-text.js';
 import { formatDuration, formatRelativeTime } from './time.js';
@@ -223,7 +225,9 @@ export function createMessageNode(msg, handlers) {
   metadata.append(identity, activity);
   header.append(metadata, headerSide);
 
-  const timeline = createMessageTimeline(handlers, { startedAt: msg.startedAt ?? msg.createdAt });
+  const timeline = createMessageTimeline({ ...handlers,
+    artifactForStep: step => msg.managedArtifacts && !step.output ? '' : handlers.artifactForStep?.(step),
+  }, { startedAt: msg.startedAt ?? msg.createdAt });
 
   const notesEl = document.createElement('p');
   notesEl.className = 'msg-notes';
@@ -310,7 +314,10 @@ export function createMessageNode(msg, handlers) {
   questionNoteText.className = 'msg-question-note-text';
   questionNote.append(questionNoteLabel, questionNoteText);
   const blockedCard = createBlockedCard(handlers, () => msg.id);
-  article.append(header, timeline.el, imageStrip.el, turnChanges.el, questionCard.el, questionNote, blockedCard.el,
+  const memoryCard = createMemoryActionCard(handlers, () => msg.id);
+  const deliveries = createAnswerFiles({ onOpenArtifact: handlers.onOpenArtifact, displayPath: handlers.displayPath });
+  deliveries.el.hidden = true;
+  article.append(header, timeline.el, imageStrip.el, deliveries.el, turnChanges.el, questionCard.el, questionNote, blockedCard.el, memoryCard.el,
     notesEl, limitBox, errorBox, usageEl);
 
   let lastSnap = null;
@@ -318,6 +325,7 @@ export function createMessageNode(msg, handlers) {
   /** @param {import('./state.js').ChatMessage} nextMsg */
   function update(nextMsg) {
     msg = nextMsg;
+    memoryCard.update(nextMsg.memoryAction, nextMsg.appActionError);
     // Active pending questions live in the above-composer turn dock; the transcript keeps a marker
     // and only answered/dismissed summaries render as a card.
     const pendingQuestion = nextMsg.question?.status === 'pending' ? nextMsg.question : null;
@@ -386,6 +394,9 @@ export function createMessageNode(msg, handlers) {
     const isStreaming = nextMsg.status === 'streaming';
 
     copyText = nextMsg.text || '';
+    const appActionStart = nextMsg.appActionStart ?? (nextMsg.managedArtifacts && nextMsg.status === 'streaming'
+      ? readChatAction(copyText, true)?.start : undefined);
+    if (Number.isSafeInteger(appActionStart)) copyText = copyText.slice(0, appActionStart);
     copy.hidden = !copyText;
 
     const blockedNow = nextMsg.blocked?.state === 'blocked' && !isStreaming;
@@ -408,10 +419,14 @@ export function createMessageNode(msg, handlers) {
 
     const permissionRange = ['read-only', 'read'].includes(nextMsg.blocked?.permission)
       ? planPermissionRange(copyText) : null;
+    const paths = nextMsg.managedArtifacts && !isStreaming
+      ? [...new Set(steps.filter(step => step.output && step.kind === 'file').map(step => step.detail))] : [];
     timeline.update(permissionRange ? copyText.slice(0, permissionRange[0]) : copyText, nextMsg.steps || [],
-      isStreaming, nextMsg.answerOffset, Boolean(nextMsg.question));
+      isStreaming, nextMsg.answerOffset, Boolean(nextMsg.question), nextMsg.managedArtifacts ? paths : null);
+    deliveries.el.hidden = !paths.length;
+    if (paths.length) deliveries.update(paths.map(path => `Artefak: ${path}`).join('\n'));
     turnChanges.update(nextMsg.steps || [], nextMsg.status);
-    imageStrip.update(imagePathsFromSteps(nextMsg.steps));
+    imageStrip.update(imagePathsFromSteps(nextMsg.managedArtifacts ? steps.filter(step => step.output) : steps));
 
     const notes = nextMsg.notes?.join('\n') ?? '';
     notesEl.hidden = !notes;

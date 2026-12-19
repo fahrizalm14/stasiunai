@@ -6,6 +6,7 @@ import { createCommandView, createDiffView, createStats, createTodoCard, updateS
 import { createWorkBlock, oneLine } from './work-block.js';
 import { readPlanBlocks } from '../core/plans.js';
 import { pendingQuestionRanges, questionRanges } from '../core/questions.js';
+import { artifactReportLines } from '../core/turn-artifacts.js';
 import { createIcon } from './icons.js';
 import { createFileIcon } from './language-icons.js';
 
@@ -317,7 +318,7 @@ export function createMessageTimeline(handlers = {}, options = {}) {
    * @param {number} [answerOffset] Explicit final-answer boundary when the CLI provides one.
    * @param {boolean} [hideQuestion] The question block is shown as an answer card instead.
    */
-  function update(text, steps, live = false, answerOffset, hideQuestion = false) {
+  function update(text, steps, live = false, answerOffset, hideQuestion = false, deliveries = null) {
     const lastTodo = steps.findLast(step => step.info?.op === 'todo' && Array.isArray(step.info.todos));
     // While streaming, question blocks stay hidden: unfinished ones, and finished ones that will become
     // the dock question once the turn settles. Otherwise the block flashes as markdown and shifts layout.
@@ -325,6 +326,8 @@ export function createMessageTimeline(handlers = {}, options = {}) {
       ...(lastTodo ? readPlanBlocks(text).ranges : []),
       ...(hideQuestion || live ? questionRanges(text) : []),
       ...(live ? pendingQuestionRanges(text) : []),
+      ...(deliveries?.length ? artifactReportLines(text).filter(item => deliveries.includes(item.path))
+        .map(({ start, end }) => [start, end]) : []),
     ]
       .sort((a, b) => a[0] - b[0]);
     const finalStart = Number.isSafeInteger(answerOffset) ? Math.max(0, Math.min(text.length, answerOffset)) : null;
@@ -364,8 +367,8 @@ export function createMessageTimeline(handlers = {}, options = {}) {
 
     function addText(end) {
       let segment = visibleText(offset, end);
-      if (precedingStep === answerKey && !live && /^Artefak:[ \t]+/im.test(segment)) {
-        files ??= createAnswerFiles(handlers);
+      if (deliveries === null && precedingStep === answerKey && !live && /^Artefak:[ \t]+/im.test(segment)) {
+        files ??= createAnswerFiles({ onOpenChanges: handlers.onOpenChanges, displayPath: handlers.displayPath });
         const body = files.update(segment);
         showFiles = body !== segment;
         segment = body;
@@ -384,7 +387,8 @@ export function createMessageTimeline(handlers = {}, options = {}) {
       nodes.push(view.host);
     }
 
-    const workSteps = steps.filter(step => step.info?.op !== 'todo' && !isNoise(step));
+    const workSteps = steps.filter(step => step.info?.op !== 'todo' && !isNoise(step)
+      && !(step.output && deliveries?.includes(step.detail)));
     for (const step of workSteps) {
       const end = Number.isSafeInteger(step.textOffset)
         ? Math.max(offset, Math.min(finalStart ?? text.length, step.textOffset))

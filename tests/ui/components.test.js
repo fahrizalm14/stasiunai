@@ -601,7 +601,8 @@ test('bridge Codex keeps both replies, sends composer choices and resumes with a
       await waitFor(() => send.attrs.get('aria-label'), 'Kirim');
       expect(calls[0].slice(-6, -1)).toEqual(['-m', 'gpt-6.2-sol', '-c', 'model_reasoning_effort=low', '--']);
       expect(calls[0].at(-1)).toContain('StasiunAI');
-      expect(calls[0].at(-1).endsWith(`${firstPrompt}\n\n${PLAN_PERMISSION_INSTRUCTION}`)).toBe(true);
+      expect(calls[0].at(-1)).toContain(`${firstPrompt}\n\n${PLAN_PERMISSION_INSTRUCTION}`);
+      expect(calls[0].at(-1)).toContain('"preset":"Plan"');
       expect(calls[0]).toContain('read-only');
       const first = root.querySelector('.msg-row-assistant');
       expect(first.querySelector('.msg-agent-label').textContent).toBe('Codex');
@@ -631,7 +632,8 @@ test('bridge Codex keeps both replies, sends composer choices and resumes with a
       await waitFor(() => send.attrs.get('aria-label'), 'Kirim');
       expect(calls[1].slice(1, 4)).toEqual(['exec', 'resume', 'codex-history']);
       expect(calls[1].slice(-6, -1)).toEqual(['-m', 'gpt-6.1-terra', '-c', 'model_reasoning_effort=low', '--']);
-      expect(calls[1].at(-1)).toBe(`${secondPrompt}\n\n${PLAN_PERMISSION_INSTRUCTION}`);
+      expect(calls[1].at(-1).startsWith(`${secondPrompt}\n\n${PLAN_PERMISSION_INSTRUCTION}`)).toBe(true);
+      expect(calls[1].at(-1)).toContain('"model":"gpt-6.1-terra"');
       const second = root.querySelector('.messages-inner').children.at(-1);
       expect(text(first)).toBe(`${comment}\n${answer}`);
       expect(text(second)).toBe('4721');

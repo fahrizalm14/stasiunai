@@ -291,6 +291,12 @@
   padding-top: 16px;
 }
 
+.artifact-plain-text {
+  padding-top: 16px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .artifact-preview-pane:modal .artifact-md-wrap {
   --markdown-font-size: var(--text-lg);
   font-size: var(--text-lg);

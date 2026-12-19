@@ -5,6 +5,7 @@
 import { closeWarmProcesses } from '../core/agents/warm-pool.js';
 import { COMPACT_PREAMBLE, COMPACT_TAIL_MESSAGES, createHandoffService } from '../core/handoff.js';
 import { createExtractor } from '../core/memory/extract.js';
+import { applyMemoryAction, prepareMemoryAction } from '../core/memory/chat-actions.js';
 import { contextData } from '../core/memory/secrets.js';
 import { estimateTokens } from '../core/memory/limits.js';
 import {
@@ -69,6 +70,35 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
 
   return {
     services,
+
+    async prepareMemoryAction(conversation, request) {
+      const parts = services();
+      if (!parts) throw new Error('Penyimpanan memori belum siap.');
+      const action = await prepareMemoryAction(parts.scopes, conversation, request);
+      return { ...action, ...(action.scope === 'project' ? { projectId: conversation.projectId } : {}) };
+    },
+
+    async resolveMemoryAction(conversation, messageId, approve) {
+      const parts = services();
+      if (!parts) throw new Error('Penyimpanan memori belum siap.');
+      const { repo, scopes } = parts;
+      const change = (from, to) => repo.setMemoryActionStatus(conversation.id, messageId, from, to);
+      const action = await change('pending', approve ? 'applying' : 'dismissed');
+      if (!action) throw new Error('Permintaan ini sudah ditangani.');
+      if (!approve) return action;
+      try {
+        if (action.scope === 'project' && action.projectId !== conversation.projectId) {
+          throw new Error('Proyek chat telah berubah. Buat permintaan baru.');
+        }
+        await applyMemoryAction(scopes, conversation, action);
+      } catch (error) {
+        await change('applying', 'failed');
+        throw error;
+      }
+      const settled = await change('applying', 'applied');
+      await this.applyNow(conversation).catch(() => {});
+      return settled ?? { ...action, status: 'applied' };
+    },
 
     /** Totals for internal tasks (handoff, compaction, extraction) in this conversation, this app run. */
     internalUsage(conversationId) {

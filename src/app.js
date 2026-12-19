@@ -68,6 +68,7 @@ const memory = createMemoryServices({
 const turns = createChatTurns({
   store,
   prepareContext: input => memory.prepareContext(input),
+  prepareMemoryAction: (conv, request) => memory.prepareMemoryAction(conv, request),
   getPlatform: () => activePlatform,
   getChats: persistence.getChatsService,
   getExtensionRepo: () => persistence.getRepo(),
@@ -498,6 +499,19 @@ function mountChatShell() {
 
   const messagesView = createMessagesView(messagesEl, {
     ...tasks.messageHandlers,
+    async onMemoryAction(id, approve) {
+      const conv = store.getActiveConversation();
+      const message = conv?.messages.find(item => item.id === id);
+      if (!message?.memoryAction) return;
+      try {
+        message.memoryAction = await memory.resolveMemoryAction(conv, message.storedId ?? message.id, approve);
+        if (approve && conv === store.getActiveConversation()) rightPanel?.refreshMemory();
+      } catch (error) {
+        const row = await persistence.getRepo()?.getMessage(message.storedId ?? message.id).catch(() => null);
+        if (row?.meta?.memoryAction) message.memoryAction = row.meta.memoryAction;
+        throw error;
+      } finally { store.notify(); }
+    },
     onEditMessage: text => { composer.editText(text); },
     async loadImage(path) {
       const scope = await imageScope();

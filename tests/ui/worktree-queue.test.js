@@ -119,7 +119,7 @@ test('a queued draft in a busy Git folder runs in a new worktree after one click
     await until(() => env.agent.runs.length === 2, 'worktree run');
     const worktreePath = env.agent.runs[1].options.cwd;
     expect(worktreePath.startsWith(`${env.home}/.stasiunai/worktrees/`)).toBe(true);
-    expect(env.agent.runs[1].options.prompt).toBe('paralel');
+    expect(env.agent.runs[1].options.prompt.startsWith('paralel\n\nStasiunAI session:')).toBe(true);
     expect(b.worktree).toMatchObject({ path: worktreePath, repo: env.repoDir });
     expect(b.cwd).toBe(worktreePath);
     expect(a.cwd).toBe(env.repoDir);
@@ -132,7 +132,7 @@ test('a queued draft in a busy Git folder runs in a new worktree after one click
     env.agent.runs[1].release([{ type: 'text', delta: 'ok b' }]);
     env.agent.runs[0].release([{ type: 'text', delta: 'ok a' }]);
     await until(() => !a.running && !b.running && !env.features.queue.all().length, 'idle');
-    expect(env.agent.runs.filter(run => run.options.prompt === 'paralel').map(run => run.options.cwd)).toEqual([worktreePath]);
+    expect(env.agent.runs.filter(run => run.options.prompt.startsWith('paralel\n')).map(run => run.options.cwd)).toEqual([worktreePath]);
   });
 }), 15_000);
 
@@ -164,7 +164,8 @@ test('Tunggu keeps the message queued in the origin folder until the folder is f
 
     env.agent.runs[0].release([{ type: 'text', delta: 'ok a' }]);
     await until(() => env.agent.runs.length === 2, 'run after folder frees');
-    expect(env.agent.runs[1].options).toMatchObject({ prompt: 'tunggu dulu', cwd: env.repoDir });
+    expect(env.agent.runs[1].options.cwd).toBe(env.repoDir);
+    expect(env.agent.runs[1].options.prompt.startsWith('tunggu dulu\n\nStasiunAI session:')).toBe(true);
     env.agent.runs[1].release([{ type: 'text', delta: 'ok b' }]);
     await until(() => !a.running && !b.running && !env.features.queue.all().length, 'idle');
   });
@@ -179,7 +180,7 @@ test('a project with auto policy starts a draft in a worktree when another chat 
     await until(() => env.agent.runs.length === 1, 'first run');
     await env.features.submit(b, { prompt: 'otomatis' });
     await until(() => env.agent.runs.length === 2, 'auto worktree run');
-    const run = env.agent.runs.find(entry => entry.options.prompt === 'otomatis');
+    const run = env.agent.runs.find(entry => entry.options.prompt.startsWith('otomatis\n'));
     const worktreePath = `${env.home}/.stasiunai/worktrees/${worktreeName(b.id, env.repoDir)}`;
     expect(run.options.cwd).toBe(worktreePath);
     expect(b.cwd).toBe(worktreePath);
