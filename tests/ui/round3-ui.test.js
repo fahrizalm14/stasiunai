@@ -58,13 +58,51 @@ test('search modal opens, navigates results, Enter opens conversation, and Esc c
   expect(modal.isOpen()).toBe(false);
   expect(document.activeElement).toBe(trigger);
 
-  // Reopen, ArrowDown to second item, Enter opens it
+  // Reopen: the clear button appears while typing and resets back to recent chats.
   modal.open();
+  const input = root.querySelector('.search-modal-input');
+  const clear = root.querySelector('.search-modal-clear');
+  expect(clear.hidden).toBe(true);
+  input.value = 'rencana';
+  input.dispatchEvent(new Event('input'));
+  expect(clear.hidden).toBe(false);
+  clear.dispatchEvent(new Event('click'));
+  expect(input.value).toBe('');
+  expect(clear.hidden).toBe(true);
+  expect(root.querySelectorAll('.search-modal-item')).toHaveLength(2);
+
+  // ArrowDown to second item, Enter opens it.
   dispatchKey('ArrowDown', dialog);
   expect(root.querySelectorAll('.search-modal-item')[1].className).toContain('is-selected');
+  expect(input.getAttribute('aria-activedescendant')).toBe(root.querySelectorAll('.search-modal-item')[1].id);
   dispatchKey('Enter', dialog);
   expect(modal.isOpen()).toBe(false);
   expect(opened).toEqual(['c2']);
+}));
+
+test('search modal matches every keyword across titles and messages in memory', () => withDOM(async root => {
+  const store = createStore();
+  store.state.conversations = [
+    createConversation({ id: 'c1', title: 'Rilis Alpha', messages: [{ role: 'user', text: 'catatan beta' }], persisted: true, updatedAt: 2000 }),
+    createConversation({ id: 'c2', title: 'Rilis Gamma', messages: [{ role: 'user', text: 'catatan alpha' }], persisted: true, updatedAt: 1000 }),
+  ];
+  const modal = createSearchModal(root, {
+    getState: () => store.state,
+    onSelectConversation: () => {},
+  });
+  modal.open();
+  const input = root.querySelector('.search-modal-input');
+  input.value = 'alpha beta';
+  input.dispatchEvent(new Event('input'));
+  await waitFor(
+    () => root.querySelectorAll('.search-modal-item').map(el => el.dataset.id).join(','),
+    'c1',
+  );
+  expect(root.querySelector('.search-modal-section').textContent).toBe('Hasil pencarian');
+
+  input.value = 'tidak-ada';
+  input.dispatchEvent(new Event('input'));
+  await waitFor(() => root.querySelector('.search-modal-status')?.textContent, 'Tidak ada hasil');
 }));
 
 test('folder picker lists only directories, hides dotfiles by default, navigates in/out, and selects folder', () => withDOM(async root => {
