@@ -5,10 +5,6 @@
   --dialog-inset: 16px;
   --radius-control: var(--radius-xs);
   --control-md: 30px;
-  --accent: var(--send-bg);
-  --accent-hover: var(--send-hover);
-  --on-accent: var(--send-fg);
-  --focus-ring-color: var(--border-strong);
   max-width: 440px;
   width: calc(100% - 32px);
   padding: var(--dialog-inset);

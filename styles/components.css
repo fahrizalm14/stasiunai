@@ -35,8 +35,8 @@
   font-weight: var(--weight-regular);
   padding: 2px 7px;
   border-radius: var(--radius-pill);
-  background: var(--brand-soft);
-  color: var(--brand);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 /* Topbar sidebar toggle */
@@ -114,10 +114,6 @@
 
 .sidebar-nav-lead .ui-icon {
   color: var(--text-secondary);
-}
-
-.btn-new-chat .ui-icon {
-  color: var(--brand);
 }
 
 .sidebar-kbd {
@@ -371,7 +367,7 @@
   left: 2px;
   width: 3px;
   height: 14px;
-  background: var(--brand);
+  background: var(--accent);
   border-radius: var(--radius-pill);
   pointer-events: none;
 }

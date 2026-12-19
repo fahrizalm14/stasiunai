@@ -14,7 +14,7 @@ const NODE_R = 4;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 // Lane colors come from the design tokens so both themes stay consistent.
-const LANE_TOKENS = ['--accent', '--success', '--warning', '--danger', '--brand', '--brand-terracotta', '--info', '--syntax-title'];
+const LANE_TOKENS = ['--accent', '--success', '--warning', '--danger', '--agent-claude', '--agent-codex', '--agent-agy', '--syntax-title'];
 
 /** @param {number} lane */
 const laneX = (lane) => PAD_X + lane * LANE_W + LANE_W / 2;

@@ -177,7 +177,7 @@
 }
 
 .panel-launch-row:is(:hover, :focus-visible) > svg {
-  color: var(--brand);
+  color: var(--accent);
   opacity: 1;
 }
 
