@@ -12,6 +12,31 @@ function escapeHtml(text) {
     .replace(/'/g, '&#39;');
 }
 
+const SAFE_DISCLOSURE_TAG = /<details(?:\s+open)?\s*>|<\/details\s*>|<summary\s*>|<\/summary\s*>/gi;
+
+/**
+ * Escape all raw HTML except bare <details>, <details open>, </details>, <summary>, and </summary> tags.
+ * Attributes such as onclick or style never match and remain escaped as text.
+ * @param {string} text
+ * @returns {string}
+ */
+function renderSafeHtml(text) {
+  let out = '';
+  let lastIndex = 0;
+  for (const match of text.matchAll(SAFE_DISCLOSURE_TAG)) {
+    const raw = match[0];
+    const index = match.index ?? 0;
+    out += escapeHtml(text.slice(lastIndex, index));
+    const lower = raw.toLowerCase();
+    if (lower.startsWith('</details')) out += '</details>';
+    else if (lower.startsWith('<details')) out += /\s+open\b/.test(lower) ? '<details open>' : '<details>';
+    else if (lower.startsWith('</summary')) out += '</summary>';
+    else out += '<summary>';
+    lastIndex = index + raw.length;
+  }
+  return out + escapeHtml(text.slice(lastIndex));
+}
+
 /**
  * Format inline Markdown elements on already-escaped text.
  * @param {string} text
@@ -156,6 +181,13 @@ function renderBasicMarkdown(markdown) {
       continue;
     }
 
+    // Safe disclosure lines (<details>, <summary>...</summary>, </details>)
+    if (/^\s*(?:<details(?:\s+open)?\s*>|<\/details\s*>|<summary\s*>[\s\S]*<\/summary\s*>|<details(?:\s+open)?\s*>\s*<summary\s*>[\s\S]*<\/summary\s*>)\s*$/i.test(line)) {
+      html.push(renderSafeHtml(line.trim()));
+      i += 1;
+      continue;
+    }
+
     // Paragraph
     /** @type {string[]} */
     const para = [lines[i++]];
@@ -166,7 +198,8 @@ function renderBasicMarkdown(markdown) {
       !/^(#{1,4})\s+(.+)$/.test(lines[i]) &&
       !lines[i].startsWith('>') &&
       !/^\s*[-*+]\s+/.test(lines[i]) &&
-      !/^\s*\d+\.\s+/.test(lines[i])
+      !/^\s*\d+\.\s+/.test(lines[i]) &&
+      !/^\s*(?:<details(?:\s+open)?\s*>|<\/details\s*>|<summary\s*>)/i.test(lines[i])
     ) {
       para.push(lines[i]);
       i += 1;
@@ -203,7 +236,7 @@ export function markdownToHtml(markdown) {
     gfm: true,
     breaks: true,
     renderer: {
-      html: ({ text }) => escapeHtml(text),
+      html: ({ text }) => renderSafeHtml(text),
       // Images never load from Markdown itself. The span carries the source so a caller that can
       // validate local paths (artifact preview) may upgrade it to a real <img> afterwards.
       image: ({ href, text }) => `<span class="md-image" title="${escapeHtml(href)}">${escapeHtml(text)}</span>`,

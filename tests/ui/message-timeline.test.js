@@ -450,3 +450,15 @@ test('reports preserve fenced examples and prose and support a file-only answer'
   expect(timeline.el.children.length).toBe(1);
   expect(timeline.el.querySelector('code').textContent).toBe('/repo/<demo>.txt');
 }));
+
+test('legacy Artefak lines already listed in changed files are hidden without duplicating', () => withDOM(root => {
+  const timeline = createMessageTimeline({ displayPath: path => path.replace('/r/', '') });
+  root.append(timeline.el);
+  const edit = {
+    id: 'e1', kind: 'file', title: 'Edit', detail: '', state: 'done', textOffset: 0,
+    info: { op: 'edit', path: '/r/styles/layout.css', added: 1, removed: 0 },
+  };
+  timeline.update('Selesai.\n\nArtefak: /r/styles/layout.css', [edit], false);
+  expect(timeline.el.querySelector('.answer-files')).toBeNull();
+  expect(renderedMarkdown(timeline.el.children.at(-1)).trim()).toBe('Selesai.');
+}));

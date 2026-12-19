@@ -8,7 +8,9 @@ import { MISSING_SESSION_CODE } from '../core/agents/missing-session.js';
 import { createAgentIcon, createIcon } from './icons.js';
 import { isLimitBlocking } from '../core/limit-switch.js';
 import { createImageStrip, imagePathsFromSteps, splitUploadedImages } from './message-images.js';
-import { createBlockedCard, createQuestionCard } from './turn-cards.js';
+import { createBlockedCard, createMemoryActionCard, createQuestionCard } from './turn-cards.js';
+import { createAnswerFiles } from './answer-files.js';
+import { changedFiles } from './step-summary.js';
 import { turnBreakdown } from './context-meter.js';
 import { renderUserText } from './user-text.js';
 import { formatDuration, formatRelativeTime } from './time.js';
@@ -310,7 +312,10 @@ export function createMessageNode(msg, handlers) {
   questionNoteText.className = 'msg-question-note-text';
   questionNote.append(questionNoteLabel, questionNoteText);
   const blockedCard = createBlockedCard(handlers, () => msg.id);
-  article.append(header, timeline.el, imageStrip.el, turnChanges.el, questionCard.el, questionNote, blockedCard.el,
+  const memoryCard = createMemoryActionCard(handlers, () => msg.id);
+  const deliveries = createAnswerFiles({ onOpenArtifact: handlers.onOpenArtifact, displayPath: handlers.displayPath });
+  deliveries.el.hidden = true;
+  article.append(header, timeline.el, imageStrip.el, deliveries.el, turnChanges.el, questionCard.el, questionNote, blockedCard.el, memoryCard.el,
     notesEl, limitBox, errorBox, usageEl);
 
   let lastSnap = null;
@@ -318,6 +323,7 @@ export function createMessageNode(msg, handlers) {
   /** @param {import('./state.js').ChatMessage} nextMsg */
   function update(nextMsg) {
     msg = nextMsg;
+    memoryCard.update(nextMsg.memoryAction, nextMsg.appActionError);
     // Active pending questions live in the above-composer turn dock; the transcript keeps a marker
     // and only answered/dismissed summaries render as a card.
     const pendingQuestion = nextMsg.question?.status === 'pending' ? nextMsg.question : null;
@@ -386,6 +392,9 @@ export function createMessageNode(msg, handlers) {
     const isStreaming = nextMsg.status === 'streaming';
 
     copyText = nextMsg.text || '';
+    const visibleEnd = Math.min(nextMsg.appActionStart ?? copyText.length,
+      planPermissionRange(copyText)?.[0] ?? copyText.length);
+    if (Number.isSafeInteger(nextMsg.appActionStart)) copyText = copyText.slice(0, visibleEnd);
     copy.hidden = !copyText;
 
     const blockedNow = nextMsg.blocked?.state === 'blocked' && !isStreaming;
@@ -408,8 +417,16 @@ export function createMessageNode(msg, handlers) {
 
     const permissionRange = ['read-only', 'read'].includes(nextMsg.blocked?.permission)
       ? planPermissionRange(copyText) : null;
+    const paths = nextMsg.managedArtifacts && !isStreaming
+      ? [...new Set(steps.filter(step => step.output && step.kind === 'file').map(step => step.detail))] : [];
+    const showPath = handlers.displayPath ?? (path => path);
+    const changed = changedFiles(steps);
+    const changedKeys = new Set(changed.flatMap(file => [file.path, showPath(file.path)]));
+    const deliveryPaths = paths.filter(path => !changedKeys.has(path) && !changedKeys.has(showPath(path)));
     timeline.update(permissionRange ? copyText.slice(0, permissionRange[0]) : copyText, nextMsg.steps || [],
-      isStreaming, nextMsg.answerOffset, Boolean(nextMsg.question));
+      isStreaming, nextMsg.answerOffset, Boolean(nextMsg.question), nextMsg.managedArtifacts ? paths : null);
+    deliveries.el.hidden = !deliveryPaths.length;
+    if (deliveryPaths.length) deliveries.update(deliveryPaths.map(path => `Artefak: ${path}`).join('\n'));
     turnChanges.update(nextMsg.steps || [], nextMsg.status);
     imageStrip.update(imagePathsFromSteps(nextMsg.steps));
 
