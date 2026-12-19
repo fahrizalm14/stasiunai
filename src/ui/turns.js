@@ -550,6 +550,9 @@ export function createChatTurns({
               (message.notes ??= []).push('Izin ditolak untuk ' + event.tool + (event.path ? ' · ' + event.path : ''));
               (message.denials ??= []).push({ tool: event.tool, path: event.path, write: event.write, key: event.key });
               break;
+            case 'approval-resolved':
+              message.approvals = (message.approvals ?? []).filter(request => request.id !== event.id);
+              break;
             case 'approval':
               // Transient: the CLI waits for the answer, so this is not stored with the chat history.
               if (message.approvals?.some(request => request.id === event.id)) break;

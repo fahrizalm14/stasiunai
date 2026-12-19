@@ -65,7 +65,7 @@ test('composer is disabled while loading and preserves a draft until send is acc
   expect(send.disabled).toBe(true);
 }));
 
-test('the chat permission picker offers Tanya only for Claude', () => withDOM(root => {
+test('the demo permission picker offers Tanya only for Claude', () => withDOM(root => {
   const store = createStore();
   store.state.platformMode = 'demo';
   const conv = store.getActiveConversation();
@@ -1123,3 +1123,25 @@ test('text-only sends do not block the next message and rejections raise onSendE
   expect(errors).toEqual(['gagal satu']);
 }));
 
+
+test('Tanya is available for local Codex and ACP chats but stays limited in protected worktrees', () => withDOM(root => {
+  const store = createStore();
+  store.state.platformMode = 'bridge';
+  const conv = store.getActiveConversation();
+  conv.activePermission = 'ask';
+  const composer = createComposer(root, { onSend: () => true });
+  const pill = root.querySelector('.pill-permission');
+  for (const agent of ['codex', 'agy']) {
+    conv.activeAgent = agent;
+    conv.worktree = null;
+    composer.render(store.state, conv);
+    expect(pill.textContent).toBe('Tanya');
+    pill.dispatchEvent(new Event('click'));
+    const item = root.querySelectorAll('.popover-item').find(node => node.textContent.startsWith('Tanya'));
+    expect(item).toBeTruthy();
+    item.dispatchEvent(new Event('click'));
+    conv.worktree = { path: '/work' };
+    composer.render(store.state, conv);
+    expect(pill.textContent).toBe('Terbatas');
+  }
+}));

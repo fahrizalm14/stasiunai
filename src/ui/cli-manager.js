@@ -142,7 +142,7 @@ export function createCliManager({ platform, projectRoot, activeAgent, repo, cwd
       body.append(el('small', 'CLI Antigravity tidak menyediakan daftar sumber marketplace. Untuk memasang plugin yang dikenal, pilih Plugin dan isi nama@marketplace.'));
       return;
     }
-    const canConfigure = repo && cwd?.startsWith('/') && id !== 'agy';
+    const canConfigure = repo && cwd?.startsWith('/');
     const scope = select([['global', 'Pengguna'], ...(mcp && canConfigure ? [['chat', 'Chat di folder ini']] : []), ...(mcp && id === 'claude' && projectRoot ? [['project', 'Proyek']] : [])]);
     const name = input(mcp ? 'nama-server' : market ? 'pemilik/repositori atau nama' : 'plugin@marketplace');
     const target = input('https://contoh.id/mcp atau /path/program');
@@ -166,7 +166,7 @@ export function createCliManager({ platform, projectRoot, activeAgent, repo, cwd
       const local = scope.value === 'chat';
       native.hidden = local;
       app.hidden = !local;
-      hint.textContent = local ? 'Berlaku di ' + cwd + ' untuk ' + (id === 'claude' ? 'Auto dan Tanya' : 'Auto') +
+      hint.textContent = local ? 'Berlaku di ' + cwd + ' untuk ' + (id === 'agy' ? 'Tanya lokal (ACP)' : 'Auto dan Tanya') +
         '. Server tepercaya dapat menjalankan program dan mengakses jaringan. Tidak aktif di worktree terproteksi. Jangan masukkan rahasia.' : nativeHelp;
     };
     scope.addEventListener('change', update);
@@ -255,7 +255,7 @@ export function createCliManager({ platform, projectRoot, activeAgent, repo, cwd
     if (section.value === 'permissions') {
       body.append(el('small', 'Pilih preset di kolom pesan atau pengaturan default. Plan hanya membaca. ' +
         (id === 'claude' ? 'Tanya menampilkan kartu Izinkan atau Tolak sebelum tindakan yang memerlukan izin.'
-          : 'Tanya memakai mode terbatas tanpa kartu per aksi.') +
+          : 'Tanya menampilkan permintaan izin agen lokal untuk satu tindakan. Di worktree terproteksi atau sesi remote, mode terbatas tetap berlaku.') +
         ' Auto dapat menjalankan tindakan tanpa konfirmasi. Batas akses mengikuti agen dan folder kerja.'));
     } else if (section.value === 'skills') renderSkills(id);
     else renderCommands(id, section.value);

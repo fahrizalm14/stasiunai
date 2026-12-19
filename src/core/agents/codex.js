@@ -1,4 +1,5 @@
 import { codexServers } from '../chat-extensions.js';
+import { canAsk } from './interactive-process.js';
 import { normalizeTodos, planStep } from '../plans.js';
 import {
   absoluteCommand, deniedEvent, failureEvents, limitEvent, parseRecord, permissionPreset, runAgent, attachAgent, sessionEvent,
@@ -225,11 +226,15 @@ export function parseLine(line, state = {}) {
 }
 
 export function run(platform, opts) {
-  const events = runAgent(platform, opts, 'codex', async (host, options) => {
+  const interactiveRpc = Boolean(canAsk(opts));
+  const settings = interactiveRpc ? { ...opts, interactiveRpc, effort: mapEffort('codex', opts.effort) } : { ...opts, interactiveRpc };
+  const events = runAgent(platform, settings, 'codex', async (host, options) => {
     const home = await host.fs.home();
     const cmd = options.command ?? options.bunPath ?? `${home}/.bun/bin/bun`;
     const launcher = options.codexPath ?? `${home}/.bun/install/global/node_modules/@openai/codex/bin/codex.js`;
-    return [cmd, [absoluteCommand(launcher), ...buildArgs(options)]];
+    const args = interactiveRpc ? ['app-server', '--stdio', '-c', codexServers(opts), '-c', 'approval_policy="on-request"']
+      : buildArgs(options);
+    return [cmd, [absoluteCommand(launcher), ...args]];
   }, parseLine, opts.prompt === '-' ? '-' : undefined);
   return withCodexContext(platform, opts, events);
 }

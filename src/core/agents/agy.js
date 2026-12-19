@@ -1,3 +1,4 @@
+import { canAsk } from './interactive-process.js';
 import { normalizeTodos, planStep } from '../plans.js';
 import {
   absoluteCommand, deniedEvent, failureEvents, limitEvent, parseRecord, permissionPreset, runAgent, attachAgent, sessionEvent,
@@ -302,7 +303,12 @@ async function command(platform, opts) {
 }
 
 export function run(platform, opts) {
-  return runAgent(platform, opts, 'agy', async (host, options) => [
+  if (canAsk(opts)) {
+    const model = agyModel(opts.model, opts.effort, opts.modelVariants);
+    return runAgent(platform, { ...opts, model, interactiveRpc: true }, 'agy', async (host, options) =>
+      [await command(host, options), ['acp', '--sandbox', '--add-dir=' + options.cwd]], parseLine);
+  }
+  return runAgent(platform, { ...opts, interactiveRpc: false }, 'agy', async (host, options) => [
     await command(host, options), buildArgs(options),
   ], parseLine, opts.minimal ? undefined : { initial: userLine(opts.prompt), encode: userLine });
 }

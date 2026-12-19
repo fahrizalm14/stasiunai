@@ -1,0 +1,219 @@
+// Single-turn RPC clients. The process owner runs the handshake exactly once, including across UI reloads.
+import { normalizeTodos, planStep } from '../plans.js';
+
+const text = value => typeof value === 'string' ? value : '';
+const lines = (...items) => items.map(text).filter(Boolean).join('\n');
+const done = status => ({ type: 'done', status });
+const keyOf = id => typeof id + ':' + id;
+
+export function interactiveProtocol(options, send, emit, finish) {
+  const codex = options.agent === 'codex';
+  const { sessionId, cwd, prompt, model, effort } = options;
+  const pending = new Map();
+  const tools = new Map();
+  let active = false;
+  let session;
+  let turn;
+  let stage = 'init';
+  let outputLength = 0;
+  const seenRequests = new Set();
+  function append(delta) {
+    if (!delta) return;
+    outputLength += delta.length;
+    emit({ type: 'text', delta });
+  }
+  const call = (id, method, params) => send({ id, method, params });
+  const reply = (id, result) => send({ id, result });
+  const fail = message => {
+    emit({ type: 'error', code: 'EPROTO', message: message || 'Agen tidak dapat memulai mode Tanya.' });
+    finish(done('error'));
+  };
+  const policy = { approvalPolicy: 'on-request', approvalsReviewer: 'user' };
+
+  function start() {
+    call('init', 'initialize', codex
+      ? { clientInfo: { name: 'stasiunai', title: 'StasiunAI', version: '0.1.0' } }
+      : { protocolVersion: 1, clientCapabilities: {} });
+  }
+
+  function begin() {
+    stage = 'run';
+    active = true;
+    emit({ type: 'session', sessionId: session });
+    if (codex) {
+      call('run', 'turn/start', {
+        threadId: session, cwd, ...policy, model, effort, input: [{ type: 'text', text: prompt }],
+        sandboxPolicy: { type: 'workspaceWrite', writableRoots: [cwd], networkAccess: options.networkAccess === true },
+      });
+    } else call('run', 'session/prompt', { sessionId: session, prompt: [{ type: 'text', text: prompt }] });
+  }
+
+  function response({ id, error, result }) {
+    if (id !== stage) return;
+    if (error || !result) return fail(/authentication required/i.test(error?.message)
+      ? 'Masuk ke akun CLI terlebih dahulu untuk menggunakan mode Tanya.' : text(error?.message));
+    if (id === 'init') {
+      stage = 'open';
+      if (codex) {
+        send({ method: 'initialized' });
+        call('open', sessionId ? 'thread/resume' : 'thread/start', {
+          ...policy, cwd, model, sandbox: 'workspace-write', ...(sessionId ? { threadId: sessionId } : {}),
+        });
+      } else {
+        const mcpServers = options.servers ?? [];
+        if (mcpServers.some(server => server.type === 'http') && !result.agentCapabilities?.mcpCapabilities?.http) {
+          return fail('ACP tidak mendukung server MCP HTTP yang aktif. Nonaktifkan server tersebut dahulu.');
+        }
+        call('open', sessionId ? 'session/load' : 'session/new', { cwd, mcpServers, sessionId });
+      }
+    } else if (id === 'open') {
+      session = codex ? result.thread?.id : sessionId || result.sessionId;
+      if (!text(session) || (sessionId && session !== sessionId)) return fail('ID sesi agen tidak cocok.');
+      if (!codex && model) {
+        const config = result.configOptions?.find(item => item.category === 'model' || item.id === 'model');
+        if (config && config.currentValue !== model) {
+          stage = 'model';
+          return call('model', 'session/set_config_option', { sessionId: session, configId: config.id, value: model });
+        }
+        if (!config && result.models?.currentModelId !== model && result.models?.availableModels?.length) {
+          stage = 'model';
+          return call('model', 'session/set_model', { sessionId: session, modelId: model });
+        }
+        if (!config && result.models?.currentModelId !== model) emit({ type: 'info', message: 'ACP memakai model bawaan sesi.' });
+      }
+      begin();
+    } else if (id === 'model') begin();
+    else if (id === 'run' && codex) {
+      turn = result.turn?.id;
+      stage = 'running';
+    } else if (id === 'run') {
+      if (result.usage) emit({ type: 'usage', inputTokens: result.usage.inputTokens ?? 0, outputTokens: result.usage.outputTokens ?? 0 });
+      finish(done(result.stopReason === 'cancelled' ? 'stopped' : 'success'));
+    }
+  }
+
+  function request({ method, id, params: p = {} }) {
+    const key = keyOf(id);
+    if (seenRequests.has(key)) return;
+    seenRequests.add(key);
+    let card;
+    let decide;
+    const relevant = active && (codex ? p.threadId === session && (!turn || p.turnId === turn) : p.sessionId === session);
+    if (codex && ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'].includes(method)) {
+      const file = method.includes('fileChange');
+      const item = tools.get(p.itemId);
+      const command = text(p.command) || text(item?.command);
+      const paths = item?.changes?.map(change => text(change.path)).filter(Boolean).join('\n');
+      const host = text(p.networkApprovalContext?.host);
+      if (!relevant || !(file ? paths || p.grantRoot : command || host)) return reply(id, { decision: 'decline' });
+      card = { tool: file ? 'Perubahan file' : 'Perintah Codex', write: file,
+        detail: lines(file ? paths : command, host, p.cwd, p.grantRoot, p.reason, 'Izin ini dapat melampaui sandbox folder kerja.') };
+      decide = allow => ({ decision: allow ? 'accept' : 'decline' });
+    } else if (codex && method === 'item/permissions/requestApproval') {
+      // A turn-wide grant outlives a single action. Never translate it into a one-click action.
+      emit({ type: 'info', message: 'Izin tambahan untuk seluruh giliran ditolak. Tanya hanya menyetujui satu tindakan.' });
+      return reply(id, { permissions: {}, scope: 'turn' });
+    } else if (!codex && method === 'session/request_permission') {
+      const tool = p.toolCall ?? {};
+      const option = kind => p.options?.find(item => item.kind === kind)?.optionId;
+      const yes = option('allow_once');
+      const no = option('reject_once');
+      decide = allow => {
+        const optionId = allow ? yes : no;
+        return { outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' } };
+      };
+      if (!relevant || !yes || !text(tool.title)) return reply(id, decide(false));
+      card = { tool: tool.title, write: ['edit', 'delete', 'move'].includes(tool.kind),
+        detail: lines(tool.rawInput?.command, tool.locations?.map(loc => loc.path).join('\n')) };
+    } else {
+      return send({ id, error: { code: -32601, message: 'Permintaan tidak didukung.' } });
+    }
+    pending.set(key, allow => reply(id, decide(allow)));
+    emit({ type: 'approval', id: key, ...card });
+  }
+
+  function notify(method, p) {
+    if (!active) return; // ACP session/load replays earlier messages before its response.
+    if (!codex) {
+      if (method !== 'session/update' || p.sessionId !== session) return;
+      const u = p.update ?? {};
+      if (u.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text') append(text(u.content.text));
+      if (u.sessionUpdate === 'plan') publishPlan(u.entries);
+      if (['tool_call', 'tool_call_update'].includes(u.sessionUpdate) && u.toolCallId) {
+        const item = { ...tools.get(u.toolCallId), ...u };
+        tools.set(item.toolCallId, item);
+        const state = ({ completed: 'done', failed: 'error' })[item.status] || 'running';
+        const kind = item.kind === 'execute' ? 'command' : ['edit', 'delete', 'move'].includes(item.kind) ? 'file' : 'tool';
+        emit({ type: 'step', key: item.toolCallId, kind, state, title: text(item.title) || 'Alat',
+          detail: lines(item.rawInput?.command, item.content?.map(part => text(part.content?.text)).join('\n')) });
+      }
+      return;
+    }
+    if (p.threadId !== session || (turn && p.turnId && p.turnId !== turn)) return;
+    if (method === 'turn/started' && !turn) turn = p.turn?.id;
+    if (method === 'serverRequest/resolved') {
+      const id = keyOf(p.requestId);
+      if (pending.delete(id)) emit({ type: 'approval-resolved', id });
+    }
+    if (method === 'turn/plan/updated') publishPlan(p.plan);
+    if (method === 'thread/tokenUsage/updated' && p.tokenUsage?.total) {
+      const usage = p.tokenUsage.total;
+      emit({ type: 'usage', inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, cacheReadTokens: usage.cachedInputTokens });
+    }
+    if (method === 'item/agentMessage/delta') {
+      const item = tools.get(p.itemId) ?? {};
+      item.streamed = (item.streamed ?? '') + text(p.delta);
+      tools.set(p.itemId, item);
+      append(text(p.delta));
+    }
+    if (method === 'item/started' || method === 'item/completed') {
+      const item = p.item;
+      if (!item?.id) return;
+      const complete = method === 'item/completed';
+      const previous = tools.get(item.id);
+      tools.set(item.id, item);
+      if (item.type === 'agentMessage') {
+        if (!complete && outputLength) append('\n');
+        item.offset = previous?.offset ?? outputLength;
+        if (item.phase === 'final_answer') emit({ type: 'text', delta: '', answerOffset: item.offset });
+        if (complete && item.text && item.text.startsWith(previous?.streamed || '')) {
+          const delta = item.text.slice(previous?.streamed?.length || 0);
+          append(delta);
+        }
+        return;
+      }
+      const kind = ({ commandExecution: 'command', fileChange: 'file', mcpToolCall: 'tool', webSearch: 'tool', reasoning: 'thinking' })[item.type];
+      if (!kind) return;
+      const failed = ['failed', 'declined'].includes(item.status) || Boolean(item.exitCode);
+      emit({ type: 'step', kind, key: item.id, state: complete ? failed ? 'error' : 'done' : 'running',
+        title: text(item.command || item.tool) || (kind === 'file' ? 'Perubahan file' : kind === 'thinking' ? 'Penalaran' : 'Alat'),
+        detail: lines(item.aggregatedOutput, item.query, item.changes?.map(change => change.path).join('\n')) });
+    }
+    if (method === 'turn/completed' && (!turn || p.turn?.id === turn)) {
+      if (p.turn?.status === 'failed') return fail(text(p.turn.error?.message));
+      finish(done(p.turn?.status === 'interrupted' ? 'stopped' : 'success'));
+    }
+  }
+
+  function publishPlan(items) {
+    const todos = normalizeTodos(items);
+    if (todos?.length) emit(planStep(todos, session));
+  }
+
+  return {
+    start,
+    receive(message) {
+      if (!message.method) response(message);
+      else if (message.id != null) request(message);
+      else notify(message.method, message.params ?? {});
+    },
+    answer(id, allow) {
+      const decide = pending.get(id);
+      if (!decide) return false;
+      pending.delete(id);
+      decide(allow === true);
+      return true;
+    },
+
+  };
+}

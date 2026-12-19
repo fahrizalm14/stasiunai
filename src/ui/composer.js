@@ -30,6 +30,11 @@ const PERMISSION_META = {
   },
 };
 
+function supportsAsk(conv, state) {
+  return conv.activeAgent === 'claude' ||
+    (!conv.worktree && !(conv.activeAgent === 'agy' && conv.remote) && ['desktop', 'bridge'].includes(state?.platformMode));
+}
+
 function askDescription(agent) {
   if (agent === 'codex') return t('composer.permissions.ask_codex');
   if (agent === 'agy') return t('composer.permissions.ask_agy');
@@ -516,7 +521,7 @@ export function createComposer(container, handlers) {
       align: 'right',
       preferAbove: true,
       className: 'popover-permission',
-      items: PERMISSIONS.filter(perm => perm.id !== 'ask' || lastConv.activeAgent === 'claude').map((perm) => ({
+      items: PERMISSIONS.filter(perm => perm.id !== 'ask' || supportsAsk(lastConv, lastState)).map((perm) => ({
         label: perm.label,
         description: perm.id === 'ask'
           ? askDescription(lastConv.activeAgent)
@@ -630,8 +635,7 @@ export function createComposer(container, handlers) {
 
     const permMeta = PERMISSION_META[conv.activePermission] || PERMISSION_META.edit;
     const permInfo = PERMISSIONS.find((p) => p.id === conv.activePermission) || PERMISSIONS[1];
-    // A saved Tanya preset still uses the adapter's restricted behavior when switching agents.
-    const permissionLabel = conv.activePermission === 'ask' && conv.activeAgent !== 'claude'
+    const permissionLabel = conv.activePermission === 'ask' && !supportsAsk(conv, state)
       ? t('composer.permissions.limited') : permInfo.label;
     if (lastPermIconId !== conv.activePermission) {
       lastPermIconId = conv.activePermission;
@@ -643,7 +647,7 @@ export function createComposer(container, handlers) {
       .filter(Boolean).join(' · ');
     modelPill.title = modelLabel;
     modelPill.setAttribute('aria-label', t('composer.model.aria_named', { model: modelLabel }));
-    permPill.title = conv.activePermission === 'ask' ? askDescription(conv.activeAgent) : permInfo.label;
+    permPill.title = conv.activePermission === 'ask' ? supportsAsk(conv, state) ? askDescription(conv.activeAgent) : permissionLabel : permInfo.label;
     permPill.setAttribute('aria-label', t('composer.permission.aria_named', { permission: permissionLabel }));
     syncAction();
 

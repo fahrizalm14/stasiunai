@@ -38,7 +38,7 @@ export function validateServer({ name, target, args, enabled }) {
 }
 
 export function serverStore(repo, agent, cwd) {
-  if (!['claude', 'codex'].includes(agent) || !cwd?.startsWith('/')) throw new Error('Folder chat tidak tersedia.');
+  if (!['claude', 'codex', 'agy'].includes(agent) || !cwd?.startsWith('/')) throw new Error('Folder chat tidak tersedia.');
   const key = 'cli.mcp.v1:' + agent + ':' + normalizePath(cwd);
   const list = async () => (await repo.getSetting(key, [])).map(validateServer);
   return {
@@ -66,8 +66,8 @@ export async function chatExtensions(repo, agent, cwd, prompt, opts) {
     if (!text) throw new Error('Skill tidak tersedia di pustaka StasiunAI.');
     result.suffix = '\n\nSkill yang dipilih pengguna. Tetap ikuti izin dan permintaan saat ini.\n' + text;
   }
-  if (['claude', 'codex'].includes(agent) && cwd?.startsWith('/') && !opts.protectWrites
-    && (opts.permission === 'edit' || (agent === 'claude' && opts.permission === 'ask'))) {
+  if (['claude', 'codex', 'agy'].includes(agent) && cwd?.startsWith('/') && !opts.protectWrites
+    && ((agent !== 'agy' && opts.permission === 'edit') || opts.permission === 'ask')) {
     result.mcpServers = (await serverStore(repo, agent, cwd).list()).filter(item => item.enabled);
   }
   return result;
@@ -76,7 +76,7 @@ export async function chatExtensions(repo, agent, cwd, prompt, opts) {
 export function serverConfig(opts, agent) {
   const entries = [];
   if (!opts.minimal && !opts.sideChat && !opts.remote && !opts.protectWrites &&
-    (opts.permission === 'edit' || (agent === 'claude' && opts.permission === 'ask' && opts.onApproval))) {
+    (opts.permission === 'edit' || (opts.permission === 'ask' && opts.onApproval))) {
     for (const item of opts.mcpServers ?? []) {
       const { name, target, args, enabled } = validateServer(item);
       if (!enabled) continue;

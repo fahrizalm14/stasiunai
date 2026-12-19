@@ -1,6 +1,7 @@
 /** @typedef {import('../../platform/contract.js').Platform} Platform */
 /** @typedef {import('../../platform/contract.js').ProcessHandle} ProcessHandle */
 
+import { interactiveProcess, interactiveOptions } from './interactive-process.js';
 import { closeWarmProcesses, createWarmEntry, runWarmTurn, takeWarmEntry, warmPoolKey } from './warm-pool.js';
 import { processEvents, streamingTurn } from './process-stream.js';
 import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.js';
@@ -20,6 +21,7 @@ import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.j
  *     status: string|null} |
  *   {type: 'info', message: string} |
  *   {type: 'denied', tool: string, path?: string, write: boolean, key?: string} |
+ *   {type: 'approval-resolved', id: string} |
  *   {type: 'approval', id: string, tool: string, path?: string, detail?: string, write: boolean} |
  *   {type: 'error', code: string, message: string} |
  *   {type: 'done', status: 'success'|'error'|'stopped'}
@@ -33,9 +35,10 @@ import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.j
  * @property {string} [model]
  * @property {Partial<Record<'low'|'medium'|'high'|'max', string>>} [modelVariants]
  * @property {'low'|'medium'|'high'|'max'} [effort]
- * @property {'read-only'|'workspace-write'|'full'|'read'|'edit'} [permission] "full" is retired and runs as "edit".
+ * @property {'read-only'|'workspace-write'|'ask'|'full'|'read'|'edit'} [permission] "full" is retired and runs as "edit".
  * @property {string} [sessionId]
  * @property {Array<{name:string,target:string,args:string[],enabled:boolean}>} [mcpServers]
+ * @property {boolean} [interactiveRpc] Run a single approval-aware RPC turn.
  * @property {boolean} [minimal] Disable tools and session persistence for lightweight internal tasks.
  * @property {string} [sessionKey] Persistent turn ID. On a host with `platform.sessions` the process is owned by the
  *   host under this ID, so it survives a closed UI and can be re-attached with `attachAgent`. Disables the warm pool.
@@ -339,9 +342,43 @@ export async function* attachAgent(platform, opts, agent, parseLine) {
   // The replay starts at the first buffered line, so the plan carried over from earlier turns must be restored.
   seedClaudeContext(state, agent, opts);
   if (meta.truncated) yield { type: 'info', message: 'Sebagian keluaran awal sudah terpotong dari buffer host.' };
+  if (meta.interactive) {
+    yield* interactiveEvents(handle, agent, opts, () => {});
+    return;
+  }
   // A Claude process keeps stdin open after its final result; a live turn closes it there, so a replay must too.
   const closeInput = agent === 'claude' ? () => { void Promise.resolve().then(() => handle.end()).catch(() => {}); } : null;
   yield* processEvents(handle, agent, parseLine, opts, () => {}, state, closeInput);
+}
+
+function interactiveEvents(handle, agent, opts, release) {
+  const pending = new Set();
+  let open = true;
+  const close = () => {
+    if (!open) return;
+    open = false;
+    pending.clear();
+    opts.onApproval?.(null);
+  };
+  const answer = (id, allow) => {
+    if (!open || opts.signal?.aborted || !pending.delete(id)) return false;
+    void handle.write(JSON.stringify({ id, allow: allow === true })).catch(() => {
+      if (open) void handle.kill('SIGTERM').catch(() => {});
+    });
+    return true;
+  };
+  opts.onApproval?.(answer);
+  const parse = line => {
+    const event = parseRecord(line);
+    if (!event) return [];
+    if (event.type === 'approval') {
+      pending.add(event.id);
+      if (!opts.onApproval) { answer(event.id, false); return []; }
+    }
+    if (event.type === 'approval-resolved') pending.delete(event.id);
+    return [event];
+  };
+  return processEvents(handle, agent, parse, opts, () => { close(); release(); }, {}, close);
 }
 
 /** Attach before output consumption so stopping also works while the iterator is paused. */
@@ -383,6 +420,7 @@ export async function* runAgent(platform, opts, agent, buildCommand, parseLine, 
   let handle;
   let warmEntry = null;
   let release;
+  const rpc = opts.interactiveRpc;
   const isStreamInput = stdin !== null && typeof stdin === 'object';
   const persistent = Boolean(opts.sessionKey && platform.sessions);
   const useWarm = Boolean(opts.keepAlive && isStreamInput && !opts.minimal && !opts.networkAccess && !opts.sideChat && !persistent);
@@ -408,9 +446,11 @@ export async function* runAgent(platform, opts, agent, buildCommand, parseLine, 
     activeAgents.set(platform, count + 1);
     release = () => activeAgents.set(platform, activeAgents.get(platform) - 1);
     if (!warmEntry) {
+      const interactive = rpc ? interactiveOptions(agent, opts, cwd) : null;
       handle = persistent
-        ? platform.sessions.start(opts.sessionKey, absoluteCommand(cmd), args, { cwd })
+        ? platform.sessions.start(opts.sessionKey, absoluteCommand(cmd), args, interactive ? { cwd, interactive } : { cwd })
         : platform.proc.spawn(absoluteCommand(cmd), args, { cwd });
+      if (interactive && !persistent) handle = interactiveProcess(handle, interactive);
       if (useWarm) warmEntry = createWarmEntry(platform, handle, agent, poolKey, opts.sessionId ?? null);
     }
   } catch (error) {
@@ -421,6 +461,10 @@ export async function* runAgent(platform, opts, agent, buildCommand, parseLine, 
   }
   const state = {};
   if (opts.permission && permissionPreset(opts.permission) === 'read') state.readOnly = true;
+  if (rpc) {
+    yield* interactiveEvents(handle, agent, opts, release);
+    return;
+  }
   // Only a turn whose host answers permission prompts may ask; the rest deny so the CLI never waits.
   state.interactive = Boolean(opts.onApproval) && !opts.minimal;
   seedClaudeContext(state, agent, opts);

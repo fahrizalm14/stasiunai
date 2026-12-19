@@ -75,7 +75,7 @@ function methods(socket, platform, sessions) {
     const info = sessions.attach(turnId, fromSeq, (event, args) => send(socket, { handle: callId, event, args }));
     attached.set(callId, info);
     socket.data.detachSessions.add(info.detach);
-    return { firstSeq: info.firstSeq, lastSeq: info.lastSeq, truncated: info.truncated };
+    return { ...(info.interactive ? { interactive: true } : {}), firstSeq: info.firstSeq, lastSeq: info.lastSeq, truncated: info.truncated };
   }
 
   const calls = {
