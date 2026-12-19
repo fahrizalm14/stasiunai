@@ -1,3 +1,4 @@
+import { createCliManager } from './cli-manager.js';
 // Install/Open desktop app gate, desktop permission banner, and Settings dialog.
 
 import { createExtractModeField } from './memory-setting.js';
@@ -175,6 +176,7 @@ export function createPermissionBanner(container, handlers) {
  * @param {{
  *   getModelsByAgent?: () => Record<string, import('./agents.js').ModelInfo[]>,
  *   onSaveDefaults?: (defaults: import('./state.js').GlobalDefaults) => Promise<void>,
+ *   getCliContext?: () => any,
  *   getTheme?: () => string,
  *   onSetTheme?: (theme: string) => void,
  *   getLocale?: () => import('../core/i18n/index.js').Locale,
@@ -433,7 +435,9 @@ export function createSettingsDialog(mountPoint, handlers = {}) {
   const lifecycle = manageDialog(dialog, title, saveBtn, 'stasiun-gate-title');
   const { close } = lifecycle;
   const autoExtract = createExtractModeField(handlers);
-  dialog.append(header, languageField, themeField, autoExtract.el, unavailableBox, form);
+  const manager = document.createElement('div');
+  dialog.append(header, languageField, themeField, autoExtract.el, manager, unavailableBox, form);
+  dialog.addEventListener('close', () => manager.replaceChildren());
 
   mountPoint.appendChild(dialog);
 
@@ -449,6 +453,10 @@ export function createSettingsDialog(mountPoint, handlers = {}) {
       errorEl.hidden = true;
       errorEl.textContent = '';
 
+      if (storageReady && handlers.getCliContext) {
+        const context = handlers.getCliContext();
+        if (context.platform) manager.replaceChildren(createCliManager(context));
+      }
       if (storageReady) {
         agentSelect.value = defaults?.agent || 'claude';
         modelInput.value = defaults?.model || '';

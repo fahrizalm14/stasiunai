@@ -70,6 +70,7 @@ const turns = createChatTurns({
   prepareContext: input => memory.prepareContext(input),
   getPlatform: () => activePlatform,
   getChats: persistence.getChatsService,
+  getExtensionRepo: () => persistence.getRepo(),
   ensureModelsLoaded,
   alignModel,
   onRunningChange: syncDockBadge,
@@ -348,6 +349,11 @@ function mountChatShell() {
     onUpdate: persistence.updateProject,
   });
   const settingsDialog = createSettingsDialog(shell, {
+    getCliContext: () => ({
+      repo: persistence.getRepo(), cwd: normalizePath(artifactScope(homeDir).cwd, homeDir),
+      platform: activePlatform, projectRoot: artifactScope(homeDir).projectRoot,
+      activeAgent: store.getActiveConversation()?.activeAgent,
+    }),
     getTheme: () => store.state.theme,
     onSetTheme(next) {
       store.setTheme(next);

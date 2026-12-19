@@ -32,7 +32,7 @@ export const EFFORTS = [
  * The retired "full" preset is not offered. */
 export const PERMISSIONS = [
   { id: /** @type {PermissionPreset} */ ('read-only'), label: 'Plan' },
-  { id: /** @type {PermissionPreset} */ ('ask'), label: 'Tanya', settingsLabel: 'Tanya (Claude Code) / Terbatas (agen lain)' },
+  { id: /** @type {PermissionPreset} */ ('ask'), label: 'Tanya', settingsLabel: 'Tanya (terbatas pada worktree Codex dan Antigravity serta agen remote)' },
   { id: /** @type {PermissionPreset} */ ('edit'), label: 'Auto' },
 ];
 

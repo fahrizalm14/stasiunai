@@ -1,0 +1,166 @@
+import { expect, test } from 'bun:test';
+import * as codex from '../../src/core/agents/codex.js';
+import * as agy from '../../src/core/agents/agy.js';
+import { interactiveProtocol } from '../../src/core/agents/interactive-protocols.js';
+import { canAsk } from '../../src/core/agents/interactive-process.js';
+import { createNodePlatform } from '../../src/platform/node.js';
+import { createBridgePlatform } from '../../src/platform/bridge.js';
+import { startBridge } from '../../dev/bridge.js';
+import { memoryTransport } from './bridge-transport.js';
+
+// Run only a fixture child. Its stdout deliberately contains history during ACP load.
+const fixture = `
+const send = msg => console.log(JSON.stringify(msg));
+const emit = (method, params) => send({method, params});
+for await (const line of console) {
+  if (!line.trim()) continue;
+  const { id, method, params, result } = JSON.parse(line);
+  if (method === 'initialize') send({ id, result: { protocolVersion: 1 } });
+  if (method === 'session/load') {
+    emit('session/update', { sessionId:'s', update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'old'}} });
+    send({id,result:{}});
+  }
+  if (method === 'session/prompt') {
+    send({id:0,method:'session/request_permission',params:{sessionId:'s', toolCall:{title:'Run test',kind:'execute',rawInput:{command:'test'}},
+      options:[{kind:'allow_always',optionId:'always'}, {kind:'reject_once',optionId:'no'}, {kind:'allow_once',optionId:'yes'}]}});
+  }
+  if (method === 'thread/start' || method === 'thread/resume') {
+    if (params.approvalPolicy !== 'on-request' || params.approvalsReviewer !== 'user' || params.sandbox !== 'workspace-write') process.exit(2);
+    send({id,result:{thread:{id:'s'}}});
+  }
+  if (method === 'turn/start') {
+    send({id,result:{turn:{id:'t'}}});
+    const base = {threadId:'s',turnId:'t'};
+    emit('turn/plan/updated',{...base,plan:[{step:'Test',status:'inProgress'}]});
+    emit('item/started',{...base,item:{id:'c',type:'commandExecution',command:'ls'}});
+    send({id:2,method:'item/commandExecution/requestApproval',params:{...base,itemId:'c',command:'ls'}});
+  }
+  if (id === 2 && result) {
+    const base = {threadId:'s',turnId:'t'};
+    emit('item/completed',{...base,item:{id:'c',type:'commandExecution',command:'ls',status:'completed'}});
+    emit('item/started',{...base,item:{id:'a',type:'agentMessage',phase:'final_answer'}});
+    emit('item/agentMessage/delta',{...base,itemId:'a',delta:result.decision});
+    emit('item/completed',{...base,item:{id:'a',type:'agentMessage',text:result.decision}});
+    emit('turn/completed',{threadId:'s',turn:{id:'t',status:'completed'}});
+  }
+  if (id === 0 && result) {
+    emit('session/update',{sessionId:'s',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:result.outcome.optionId}}});
+    send({id:'run',result:{stopReason:'end_turn'}});
+  }
+}
+`;
+
+function localFixture() {
+  const platform = createNodePlatform();
+  const spawn = platform.proc.spawn;
+  const calls = [];
+  platform.proc.spawn = (cmd, args, opts) => {
+    calls.push(args);
+    return spawn(process.execPath, ['-e', fixture], opts);
+  };
+  return { platform, calls };
+}
+
+for (const [agent, adapter] of [['codex', codex], ['agy', agy]]) {
+  for (const allow of [true, false]) test(agent + ' answers once and streams the result, allow=' + allow, async () => {
+    const { platform, calls } = localFixture();
+    let answer;
+    const events = [];
+    const options = { cwd: process.cwd(), prompt: 'test', permission: 'ask', sessionId: 's', keepAlive: true,
+      onApproval: fn => { answer = fn; } };
+    for await (const event of adapter.run(platform, options)) {
+      events.push(event);
+      if (event.type === 'approval') {
+        expect(answer(event.id, allow)).toBe(true);
+        expect(answer(event.id, !allow)).toBe(false);
+      }
+    }
+    expect(calls[0]).toContain(agent === 'agy' ? 'acp' : 'app-server');
+    expect(events.filter(e => e.type === 'approval')).toHaveLength(1);
+    expect(events.filter(e => e.type === 'text').map(e => e.delta).join('')).toBe(
+      agent === 'agy' ? allow ? 'yes' : 'no' : allow ? 'accept' : 'decline');
+    if (agent === 'codex') {
+      expect(events.filter(e => e.key === 'c').map(e => e.state)).toEqual(['running', 'done']);
+      expect(events.find(e => e.kind === 'plan').info.todos[0].text).toBe('Test');
+    }
+    expect(events.at(-1)).toEqual({ type: 'done', status: 'success' });
+    expect(answer).toBeNull();
+  });
+
+  test(agent + ' Stop cancels a pending approval', async () => {
+    const { platform } = localFixture();
+    const controller = new AbortController();
+    let answer;
+    const events = [];
+    for await (const event of adapter.run(platform, { permission:'ask', prompt:'test', sessionId:'s',
+      cwd: process.cwd(), signal: controller.signal, onApproval: fn => { answer = fn; } })) {
+      events.push(event);
+      if (event.type === 'approval') {
+        controller.abort();
+        expect(answer(event.id, true)).toBe(false);
+      }
+    }
+    expect(events.at(-1).status).toBe('stopped');
+  });
+}
+
+test('interactive requests stay local to eligible chat turns', () => {
+  const base = { permission: 'ask', onApproval() {} };
+  expect(canAsk(base)).toBe(true);
+  for (const flags of [{ minimal: true }, { protectWrites: true }, { sideChat: true }, { remote: true },
+    { onApproval: null }, { permission: 'read-only' }, { permission: 'edit' }]) expect(canAsk({ ...base, ...flags })).toBeFalsy();
+});
+
+test('ACP never selects a persistent grant and rejects an unsupported HTTP transport', () => {
+  const sent = [];
+  const events = [];
+  const client = interactiveProtocol({ agent:'agy', cwd:'/tmp', prompt:'test' }, data => sent.push(data), e => events.push(e), e => events.push(e));
+  client.start();
+  client.receive({ id:'init', result:{} });
+  client.receive({ id:'open', result:{sessionId:'s'} });
+  client.receive({ method:'session/request_permission', id:3, params:{ sessionId:'s', toolCall:{title:'write'},
+    options:[{kind:'allow_always', optionId:'always'}] } });
+  expect(sent.at(-1).result.outcome.outcome).toBe('cancelled');
+  const http = interactiveProtocol({agent:'agy', servers:[{type:'http'}]}, () => {}, () => {}, e => events.push(e));
+  http.receive({id:'init',result:{}});
+  expect(events.at(-1).status).toBe('error');
+});
+
+test('bridge replays a pending card once, never the resolved card or a new prompt', async () => {
+  const transport = memoryTransport();
+  const sockets = [];
+  class Socket extends transport.WebSocket {
+    constructor(url) { super(url); sockets.push(this); }
+  }
+  const { url, server, sessions } = await startBridge({ serve: options => transport.serve(options) });
+  const connect = () => createBridgePlatform({ url, WebSocket: Socket });
+  try {
+    const first = connect();
+    const running = first.sessions.start('rpc', process.execPath, ['-e', fixture], { cwd: process.cwd(),
+      interactive: { agent:'codex', cwd:process.cwd(), prompt:'test' } });
+    const ready = Promise.withResolvers();
+    running.onOutput('stdout', chunk => { if (chunk.includes('"approval"')) ready.resolve(); });
+    await ready.promise;
+    sockets[0].close();
+    const platform = connect();
+    async function replay() {
+      const events = [];
+      let answer;
+      for await (const event of codex.attach(platform, { sessionKey:'rpc', permission:'ask', onApproval: fn => { answer = fn; } })) {
+        events.push(event);
+        if (event.type === 'approval') answer(event.id, true);
+      }
+      return events;
+    }
+    const pending = await replay();
+    expect(pending.filter(e => e.type === 'approval')).toHaveLength(1);
+    expect(pending.at(-1).status).toBe('success');
+    const completed = await replay();
+    expect(completed.some(e => e.type === 'approval')).toBe(false);
+    expect(completed.filter(e => e.type === 'text' && e.delta).map(e => e.delta)).toEqual(['accept']);
+    expect(sessions.list()).toHaveLength(1);
+  } finally {
+    sessions.dispose();
+    await server.stop(true);
+  }
+});

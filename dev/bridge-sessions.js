@@ -4,13 +4,15 @@
 
 /** @typedef {import('../src/platform/contract.js').Platform} Platform */
 /**
- * @typedef {{ seq: number, channel: 'stdout' | 'stderr', data: string }} OutputEvent
+ * @typedef {{ seq: number, channel: 'stdout' | 'stderr', data: string, approvalId?: string }} OutputEvent
  * @typedef {{
  *   id: string, handle: any, pid: number | null, events: OutputEvent[], bytes: number, nextSeq: number,
  *   dropped: boolean, exit: [number | null, string | null] | null, error: {message: string, code?: string} | null,
  *   listeners: Set<(event: string, args: any[]) => void>, timer: any,
  * }} Session
  */
+
+import { interactiveProcess } from '../src/core/agents/interactive-process.js';
 
 const DEFAULT_LIMITS = { bufferBytes: 4 * 1024 * 1024, retainMs: 10 * 60_000, maxSessions: 16 };
 
@@ -32,7 +34,10 @@ export function createSessionHost({ platform, limits = {} }) {
 
   function trim(session) {
     while (session.bytes > bufferBytes && session.events.length > 1) {
-      session.bytes -= session.events.shift().data.length;
+      // Pending cards must survive truncation so a reattached UI can still answer.
+      const index = session.events.findIndex(item => !item.approvalId);
+      if (index < 0) break;
+      session.bytes -= session.events.splice(index, 1)[0].data.length;
       session.dropped = true;
     }
   }
@@ -60,7 +65,9 @@ export function createSessionHost({ platform, limits = {} }) {
       if (sessions.has(key)) throw rpcError('EEXIST', 'Giliran ini sudah berjalan atau sudah selesai.');
       const running = [...sessions.values()].filter(item => !item.exit && !item.error).length;
       if (running >= maxSessions) throw rpcError('EAGAIN', 'Terlalu banyak sesi yang berjalan.');
-      const handle = platform.proc.spawn(cmd, args, opts);
+      const { interactive, ...spawnOptions } = opts;
+      const raw = platform.proc.spawn(cmd, args, spawnOptions);
+      const handle = interactive ? interactiveProcess(raw, interactive) : raw;
       /** @type {Session} */
       const session = {
         id: key, handle, pid: null, events: [], bytes: 0, nextSeq: 0, dropped: false,
@@ -70,8 +77,20 @@ export function createSessionHost({ platform, limits = {} }) {
       void Promise.resolve(handle.pid).then(pid => { session.pid = pid ?? null; }, () => {});
       for (const channel of /** @type {const} */ (['stdout', 'stderr'])) {
         handle.onOutput(channel, data => {
+          const event = interactive && channel === 'stdout' ? JSON.parse(data) : null;
+          if (event?.type === 'approval-resolved') {
+              // A resolved card is transient, including in the replay buffer.
+              const previous = session.events.find(item => item.approvalId === event.id);
+              if (previous) {
+                session.bytes -= previous.data.length;
+                previous.data = '';
+                delete previous.approvalId;
+              }
+          }
           const seq = session.nextSeq++;
-          session.events.push({ seq, channel, data });
+          const row = { seq, channel, data };
+          if (event?.type === 'approval') row.approvalId = event.id;
+          session.events.push(row);
           session.bytes += data.length;
           trim(session);
           emit(session, channel, [data, seq]);
@@ -101,16 +120,20 @@ export function createSessionHost({ platform, limits = {} }) {
       const session = get(id);
       const from = Number.isSafeInteger(fromSeq) && fromSeq > 0 ? fromSeq : 0;
       const firstSeq = session.events[0]?.seq ?? session.nextSeq;
-      for (const item of session.events) if (item.seq >= from) listener(item.channel, [item.data, item.seq]);
+      for (const item of session.events) {
+        if (item.approvalId && (session.exit || session.error)) continue;
+        if (item.seq >= from) listener(item.channel, [item.data, item.seq]);
+      }
       // An already finished session reports its terminal event once; it has nothing live to follow.
       if (session.error) listener('error', [session.error]);
       else if (session.exit) listener('exit', session.exit);
       else session.listeners.add(listener);
       return {
         detach: () => session.listeners.delete(listener),
+        ...(session.handle.interactive ? { interactive: true } : {}),
         firstSeq, lastSeq: session.nextSeq - 1,
         // Output the UI asked for was already evicted from the ring buffer.
-        truncated: session.dropped && from < firstSeq,
+        truncated: session.dropped && (from < firstSeq || session.handle.interactive === true),
       };
     },
 

@@ -89,7 +89,8 @@ export function createTurnDock(handlers) {
     for (const request of pending) {
       let text = t('followup.dynamic.1', { tool: request.tool });
       if (request.path) text = t('followup.dynamic.2', { action: t(request.write ? 'dock.dynamic.write' : 'dock.dynamic.read'), path: request.path, tool: request.tool });
-      else if (request.detail) text = request.tool === 'Bash'
+      if (request.path && request.detail && request.detail !== request.path) text += '\n' + request.detail;
+      else if (!request.path && request.detail) text = request.tool === 'Bash'
         ? t('followup.dynamic.3', { detail: request.detail })
         : [text, request.detail].join('\n');
       children.push(el('p', 'turn-dock-prompt', text));

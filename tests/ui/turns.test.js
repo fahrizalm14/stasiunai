@@ -11,13 +11,13 @@ import { runDemoAgent } from '../../src/ui/demo.js';
 import { createFakePlatform } from '../../src/platform/fake.js';
 import { createHandoffService } from '../../src/core/handoff.js';
 
-function setup(startTurn, scheduleFrame = queueMicrotask) {
+function setup(startTurn, scheduleFrame = queueMicrotask, getExtensionRepo = () => null) {
   const store = createStore();
   store.state.platformMode = 'bridge';
   store.state.modelsByAgent.claude = [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }];
   const platform = { kind: 'bridge' };
   const turns = createChatTurns({
-    store, startTurn, getPlatform: () => platform, scheduleFrame,
+    store, startTurn, getPlatform: () => platform, scheduleFrame, getExtensionRepo,
   });
   const conv = store.getActiveConversation();
   conv.activeModel = 'sonnet';
@@ -650,8 +650,52 @@ test('replayed approval events are answered only once for a pending request', as
   expect(conv.messages.at(-1).approvals).toHaveLength(1);
   expect(turns.answerApproval(conv, 'unknown', true)).toBe(false);
   expect(turns.answerApproval(conv, 'a', false)).toBe(true);
+  expect(conv.messages.at(-1).notes).toContain('Anda menolak tindakan Bash.');
   expect(turns.answerApproval(conv, 'a', true)).toBe(false);
   expect(replies).toEqual([['a', false]]);
   finish.resolve();
   await idle();
+});
+
+test('a denied tool is visible while the agent is still streaming', async () => {
+  const ready = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const { turns, conv, idle } = setup(async function* () {
+    yield { type: 'denied', tool: 'Write', path: '/p/demo.md', write: true };
+    ready.resolve();
+    await finish.promise;
+    yield { type: 'done', status: 'success' };
+  });
+  turns.send('Simpan catatan');
+  await ready.promise;
+  try {
+    expect(conv.messages.at(-1).notes).toContain('Izin ditolak untuk Write · /p/demo.md');
+  } finally {
+    finish.resolve();
+    await idle();
+  }
+});
+
+test('a chat turn loads folder MCP settings and expands a selected skill without changing the user message', async () => {
+  const server = { name: 'demo', args: [], target: '/bin/test', enabled: true };
+  const repo = { getSetting: async (key, fallback) => {
+    if (key === 'cli.skills.v1') return [{ name: 'demo', text: 'Instruksi dari pustaka' }];
+    if (key === 'cli.mcp.v1:claude:/project') return [server];
+    return fallback;
+  } };
+  let options;
+  const { turns, conv, idle } = setup(async function* (_platform, _agent, input) {
+    options = input;
+    yield { type: 'done', status: 'success' };
+  }, queueMicrotask, () => repo);
+  conv.cwd = '/project';
+  conv.activePermission = 'edit';
+  const prompt = '/skill demo tinjau proyek';
+  turns.send(prompt);
+  await idle();
+  expect(options.prompt).toContain('Instruksi dari pustaka');
+  expect(options.prompt).toContain(prompt);
+  expect(options.mcpServers).toEqual([server]);
+  expect(options.keepAlive).toBe(false);
+  expect(conv.messages.find(item => item.role === 'user').text).toBe(prompt);
 });

@@ -1,3 +1,5 @@
+import { codexServers } from '../chat-extensions.js';
+import { canAsk } from './interactive-process.js';
 import { normalizeTodos, planStep } from '../plans.js';
 import {
   absoluteCommand, deniedEvent, failureEvents, limitEvent, parseRecord, permissionPreset, runAgent, attachAgent, sessionEvent,
@@ -52,7 +54,7 @@ export function buildArgs(opts) {
   const args = opts.sessionId
     ? ['exec', 'resume', opts.sessionId, '--json', '--skip-git-repo-check', '-c', `sandbox_mode="${sandbox}"`]
     : ['exec', '--json', '--skip-git-repo-check', '-C', opts.cwd, '-s', sandbox];
-  args.push('--ignore-user-config', '-c', 'mcp_servers={}', '-c', 'approval_policy="never"');
+  args.push('--ignore-user-config', '-c', codexServers(opts), '-c', 'approval_policy="never"');
   if (opts.networkAccess === true && sandbox === modes.edit && !opts.minimal && !opts.remote) {
     args.push('-c', 'sandbox_workspace_write.network_access=true');
   }
@@ -219,11 +221,15 @@ export function parseLine(line, state = {}) {
 }
 
 export function run(platform, opts) {
-  const events = runAgent(platform, opts, 'codex', async (host, options) => {
+  const interactiveRpc = Boolean(canAsk(opts));
+  const settings = interactiveRpc ? { ...opts, interactiveRpc, effort: mapEffort('codex', opts.effort) } : { ...opts, interactiveRpc };
+  const events = runAgent(platform, settings, 'codex', async (host, options) => {
     const home = await host.fs.home();
     const cmd = options.command ?? options.bunPath ?? `${home}/.bun/bin/bun`;
     const launcher = options.codexPath ?? `${home}/.bun/install/global/node_modules/@openai/codex/bin/codex.js`;
-    return [cmd, [absoluteCommand(launcher), ...buildArgs(options)]];
+    const args = interactiveRpc ? ['app-server', '--stdio', '-c', codexServers(opts), '-c', 'approval_policy="on-request"']
+      : buildArgs(options);
+    return [cmd, [absoluteCommand(launcher), ...args]];
   }, parseLine, opts.prompt === '-' ? '-' : undefined);
   return withCodexContext(platform, opts, events);
 }

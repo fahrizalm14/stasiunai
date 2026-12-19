@@ -1,0 +1,89 @@
+import { serverConfig } from '../chat-extensions.js';
+import { interactiveProtocol } from './interactive-protocols.js';
+
+// The bridge retains the RPC state when a browser disconnects. Only normalized events enter replay.
+export function interactiveProcess(raw, options) {
+  let buffer = '';
+  let ended = false;
+  let startup;
+  let shutdown;
+  let exited = false;
+  const output = new Set();
+  const emit = event => {
+    for (const listener of output) listener(JSON.stringify(event) + '\n');
+  };
+  const kill = () => { if (!exited) void raw.kill('SIGKILL').catch(() => {}); };
+  const finish = event => {
+    if (ended) return;
+    ended = true;
+    clearTimeout(startup);
+    emit(event);
+    shutdown = setTimeout(kill, 3000);
+    void raw.end().catch(kill);
+  };
+  const fail = () => {
+    if (ended) return;
+    emit({ type: 'error', message: 'Komunikasi izin dengan CLI terputus.', code: 'EPROTO' });
+    finish({ type: 'done', status: 'error' });
+  };
+  const client = interactiveProtocol(options, message => {
+    if (ended) return;
+    const wire = options.agent === 'agy' ? { jsonrpc: '2.0', ...message } : message;
+    void raw.write(JSON.stringify(wire) + '\n').catch(fail);
+  }, event => {
+    if (event.type === 'session') clearTimeout(startup);
+    emit(event);
+  }, finish);
+
+  raw.onOutput('stdout', chunk => {
+    if (ended) return;
+    buffer += chunk;
+    const records = buffer.split('\n');
+    buffer = records.pop();
+    if (buffer.length > 16 * 1024 * 1024) return fail();
+    for (const line of records) {
+      if (ended || !line.trim()) continue;
+      try { client.receive(JSON.parse(line)); } catch { fail(); }
+    }
+  });
+  function cleanup() {
+    exited = true;
+    clearTimeout(startup);
+    clearTimeout(shutdown);
+    if (!ended) emit({ type: 'error', code: 'EPROTO', message: 'CLI berhenti sebelum giliran selesai.' });
+    ended = true;
+  }
+  raw.onExit(cleanup);
+  raw.onError(cleanup);
+  startup = setTimeout(fail, 60000);
+  queueMicrotask(() => { if (!ended) client.start(); });
+  return {
+    pid: raw.pid,
+    onOutput(channel, listener) {
+      if (channel === 'stdout') output.add(listener);
+      else raw.onOutput(channel, listener);
+    },
+    onExit: listener => raw.onExit(listener),
+    onError: listener => raw.onError(listener),
+    kill: signal => raw.kill(signal),
+    end: () => ended ? Promise.resolve() : raw.end(),
+    interactive: true,
+    async write(data) {
+      if (ended) return;
+      const { id, allow } = JSON.parse(data);
+      if (client.answer(id, allow)) emit({ type: 'approval-resolved', id });
+    },
+  };
+}
+
+export function interactiveOptions(agent, opts, cwd) {
+  const servers = agent === 'agy' ? Object.entries(serverConfig(opts, agent)).map(([name, entry]) =>
+    entry.url ? { name, type: 'http', url: entry.url, headers: [] } : { name, ...entry, env: [] }) : [];
+  return { agent, cwd, servers, prompt: opts.prompt, sessionId: opts.sessionId, model: opts.model,
+    effort: opts.effort, networkAccess: opts.networkAccess === true };
+}
+
+export function canAsk(opts) {
+  return opts.permission === 'ask' && opts.onApproval && !opts.minimal && !opts.sideChat
+    && !opts.remote && !opts.protectWrites;
+}
