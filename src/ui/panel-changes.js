@@ -230,6 +230,7 @@ export function createChangesTab(container, opts) {
 
       fillChangeButton(selectBtn, file);
       selectBtn.addEventListener('click', () => {
+        setStatus('');
         selectedPath = file.path;
         renderFileList();
         void loadDiff(file);
@@ -335,7 +336,7 @@ export function createChangesTab(container, opts) {
     return { ...res, files: changesSince(res.files, since).filter(file => inScope(file, res, paths)) };
   }
 
-  async function refresh({ loadSelected = true } = {}) {
+  async function refresh({ loadSelected = true, targetPath = '' } = {}) {
     const platform = opts.getPlatform();
     if (!platform) return;
     const seq = ++refreshSeq;
@@ -352,11 +353,15 @@ export function createChangesTab(container, opts) {
       files = res.files;
       opts.onCountChange?.(isRepo ? files.length : 0);
 
-      const stillSelected = files.find((f) => f.path === selectedPath);
-      if (!stillSelected) {
+      if (targetPath) {
+        const paths = new Set([targetPath]);
+        selectedPath = files.find(file => inScope(file, res, paths))?.path ?? '';
+        if (!selectedPath && isRepo) setStatus(`${targetPath.split('/').at(-1)} · ${t('panel.count.1')}`);
+      } else if (!files.some(file => file.path === selectedPath)) {
         selectedPath = files[0]?.path || '';
       }
       renderFileList();
+      if (targetPath) fileList.querySelector('.is-selected')?.scrollIntoView?.({ block: 'nearest' });
       if (loadSelected && selectedPath) {
         const entry = files.find((f) => f.path === selectedPath);
         if (entry) void loadDiff(entry);
@@ -433,8 +438,16 @@ export function createChangesTab(container, opts) {
       }
     },
     refresh,
-    onShow() {
-      void refresh();
+    onShow(targetPath = '') {
+      if (targetPath) {
+        // Include committed changes when this conversation has a Git baseline.
+        scope = baseHead ? 'branch' : 'folder';
+        renderScopeControls();
+        diffSeq++;
+        diffWrap.hidden = true;
+        diffContent.replaceChildren();
+      }
+      return refresh({ targetPath });
     },
     onTurnDone(options) {
       void refresh(options);

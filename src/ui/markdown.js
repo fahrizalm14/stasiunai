@@ -116,6 +116,7 @@ pre {
   overscroll-behavior-x: contain;
   overflow-wrap: normal;
   tab-size: 2;
+  box-sizing: border-box;
   max-width: 100%;
 }
 pre code {
@@ -124,7 +125,7 @@ pre code {
   font-size: 0.85rem;
   line-height: 1.55;
 }
-.table-scroll { margin: 0.8em 0; overflow-x: auto; }
+.table-scroll { margin: 0.8em 0; overflow-x: auto; overscroll-behavior-x: contain; }
 table {
   width: 100%;
   border-collapse: collapse;

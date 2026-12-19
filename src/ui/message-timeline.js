@@ -1,4 +1,5 @@
 import { t } from '../core/i18n/index.js';
+import { createAnswerFiles } from './answer-files.js';
 import { createMarkdownView } from './markdown.js';
 import { displayPath, summarizeSteps, changedFiles, testResultForStep, totals } from './step-summary.js';
 import { createCommandView, createDiffView, createStats, createTodoCard, updateStats } from './step-views.js';
@@ -295,13 +296,14 @@ function createStepGroup(handlers) {
   };
 }
 
-/** @param {{ artifactForStep?: (step: object) => string, onOpenArtifact?: (path: string) => void }} [handlers] */
+/** @param {{ artifactForStep?: (step: object) => string, onOpenArtifact?: (path: string) => void, onOpenChanges?: (path: string) => void }} [handlers] */
 export function createMessageTimeline(handlers = {}, options = {}) {
   const el = document.createElement('div');
   el.className = 'message-timeline';
   const textViews = new Map();
   const stepGroups = new Map();
   const answerKey = Symbol('answer');
+  let files;
   /** @type {ReturnType<typeof createTodoCard> | undefined} */
   let todoCard;
   const work = createWorkBlock(options);
@@ -327,6 +329,7 @@ export function createMessageTimeline(handlers = {}, options = {}) {
     let precedingStep = null;
     let groupSteps = [];
     let latestNarration = '';
+    let showFiles = false;
 
     function visibleText(start, end) {
       let visible = '';
@@ -354,7 +357,13 @@ export function createMessageTimeline(handlers = {}, options = {}) {
     }
 
     function addText(end) {
-      const segment = visibleText(offset, end);
+      let segment = visibleText(offset, end);
+      if (precedingStep === answerKey && !live && /^Artefak:[ \t]+/im.test(segment)) {
+        files ??= createAnswerFiles(handlers);
+        const body = files.update(segment);
+        showFiles = body !== segment;
+        segment = body;
+      }
       offset = end;
       if (!segment.trim()) return;
       flushGroup();
@@ -411,6 +420,8 @@ export function createMessageTimeline(handlers = {}, options = {}) {
       todoCard = undefined;
     }
     top.push(...nodes);
+    if (showFiles) top.push(files.el);
+    else if (files?.el.isConnected) files.el.remove();
     top.forEach((node, index) => {
       const current = el.children[index];
       if (current !== node) el.insertBefore(node, current ?? null);

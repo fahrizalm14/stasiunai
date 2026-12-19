@@ -47,6 +47,8 @@ test('composer is disabled while loading and preserves a draft until send is acc
   enter(textarea);
   expect(textarea.value).toBe('keep the draft');
   accept = true;
+  textarea.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Enter', repeat: true }));
+  expect(textarea.value).toBe('keep the draft');
   enter(textarea);
   expect(textarea.value).toBe('');
   expect(sent).toEqual(['keep the draft', 'keep the draft']);
@@ -317,7 +319,7 @@ test('chat follows the bottom and offers a jump for unseen messages and streamed
     scroller.scrollHeight = 1300;
     onResize();
     expect(scroller.scrollTop).toBe(100);
-    expect(jump.hidden).toBe(true);
+    expect(jump.hidden).toBe(false);
 
     const latest = { id: 'latest', role: 'assistant', text: 'Pesan baru', status: 'streaming' };
     conv.messages.push(latest);
@@ -332,9 +334,9 @@ test('chat follows the bottom and offers a jump for unseen messages and streamed
     view.updateMessage({ ...latest, text: 'Pesan sudah terlihat' });
     scroller.scrollTop = 100;
     scroller.dispatchEvent(new Event('scroll'));
-    expect(jump.hidden).toBe(true);
+    expect(jump.hidden).toBe(false);
     view.updateMessage({ ...latest, text: 'Pesan sudah terlihat', activity: 'working' });
-    expect(jump.hidden).toBe(true);
+    expect(jump.hidden).toBe(false);
     view.updateMessage({ ...latest, text: 'Pesan baru disambung' });
     expect(jump.hidden).toBe(false);
     scroller.scrollTop = 1050;
@@ -350,6 +352,37 @@ test('chat follows the bottom and offers a jump for unseen messages and streamed
   }, { ResizeObserver: MockResizeObserver });
 });
 
+test('short upward scroll pauses streaming and survives a round trip between chats', () => withDOM(root => {
+  const store = createStore();
+  const first = store.getActiveConversation();
+  first.loaded = true;
+  const reply = { id: 'reply', role: 'assistant', agent: 'claude', text: 'Halo', status: 'streaming' };
+  first.messages.push(reply);
+  const view = createMessagesView(root, {});
+  const scroll = root.querySelector('.messages-scroll');
+  Object.assign(scroll, { clientHeight: 300, scrollHeight: 900 });
+  view.render(first);
+  scroll.scrollTop = 560;
+  scroll.dispatchEvent(new Event('scroll'));
+  reply.text += ' dunia';
+  view.updateMessage(reply);
+  expect(scroll.scrollTop).toBe(560);
+  const second = store.addConversation();
+  second.loaded = true;
+  Object.assign(scroll, { clientHeight: 0, scrollTop: 0 });
+  scroll.dispatchEvent(new Event('scroll'));
+  view.render(second);
+  scroll.clientHeight = 300;
+  expect(root.querySelector('.messages-jump').hidden).toBe(true);
+  view.render(first);
+  expect(scroll.scrollTop).toBe(560);
+  expect(root.querySelector('.messages-jump-label').textContent).toBe('Pesan terbaru');
+  root.querySelector('.messages-jump').dispatchEvent(new Event('click'));
+  view.render(second);
+  view.render(first);
+  expect(scroll.scrollTop).toBe(900);
+}));
+
 test('the jump button counts new messages and updates while scrolled away', () => withDOM(root => {
   const conv = createStore().getActiveConversation();
   conv.loaded = true;
@@ -362,7 +395,8 @@ test('the jump button counts new messages and updates while scrolled away', () =
 
   Object.assign(scroller, { clientHeight: 250, scrollHeight: 900, scrollTop: 100 });
   scroller.dispatchEvent(new Event('scroll'));
-  expect(jump.hidden).toBe(true);
+  expect(jump.hidden).toBe(false);
+  expect(label.textContent).toBe('Pesan terbaru');
 
   conv.messages.push({ id: 'm2', role: 'assistant', agent: 'claude', text: 'Dua', status: 'done' });
   view.render(conv);
@@ -372,9 +406,15 @@ test('the jump button counts new messages and updates while scrolled away', () =
   conv.messages.push({ id: 'm3', role: 'assistant', agent: 'claude', text: 'Tiga', status: 'done' });
   view.render(conv);
   expect(label.textContent).toBe('2 pesan baru');
+  const badge = root.querySelector('.messages-jump-count');
+  expect(badge.hidden).toBe(false);
+  expect(badge.textContent).toBe('2');
+  expect(jump.getAttribute('aria-label')).toBe('Pesan terbaru, 2 pesan baru');
 
   jump.dispatchEvent(new Event('click'));
   expect(jump.hidden).toBe(true);
+  expect(badge.hidden).toBe(true);
+  expect(jump.getAttribute('aria-label')).toBe('Pesan terbaru');
 
   scroller.scrollTop = 100;
   scroller.dispatchEvent(new Event('scroll'));
@@ -390,6 +430,54 @@ test('the jump button counts new messages and updates while scrolled away', () =
   view.render(conv);
   expect(label.textContent).toBe('1 pesan baru');
 }));
+
+test('jump follows a growing reply, respects reduced motion and yields to navigation', () => {
+  let frame;
+  let reduced = false;
+  return withDOM(root => {
+    const store = createStore();
+    const conv = store.getActiveConversation();
+    conv.loaded = true;
+    const view = createMessagesView(root, {});
+    view.render(conv);
+    const scroll = root.querySelector('.messages-scroll');
+    const jump = root.querySelector('.messages-jump');
+    function startJump() {
+      Object.assign(scroll, { clientHeight: 300, scrollHeight: 900, scrollTop: 0 });
+      scroll.dispatchEvent(new Event('scroll'));
+      jump.dispatchEvent(new Event('click'));
+    }
+    startJump();
+    expect(jump.className).toContain('is-jumping');
+    frame(0);
+    frame(130);
+    expect(scroll.scrollTop).toBeGreaterThan(0);
+    expect(scroll.scrollTop).toBeLessThan(600);
+    scroll.scrollHeight = 1100;
+    frame(260);
+    expect(jump.className).not.toContain('is-jumping');
+    expect(scroll.scrollTop).toBe(1100);
+    expect(jump.hidden).toBe(true);
+
+    startJump();
+    scroll.dispatchEvent(new Event('wheel'));
+    expect(jump.className).not.toContain('is-jumping');
+    expect(frame).toBeUndefined();
+    startJump();
+    view.render(store.addConversation());
+    expect(frame).toBeUndefined();
+
+    view.render(conv);
+    reduced = true;
+    startJump();
+    expect(frame).toBeUndefined();
+    expect(scroll.scrollTop).toBe(900);
+  }, {
+    matchMedia: query => ({ matches: !reduced && query.includes('no-preference') }),
+    requestAnimationFrame(callback) { frame = callback; return 1; },
+    cancelAnimationFrame() { frame = undefined; },
+  });
+});
 
 test('failed bridge startup keeps the app disabled and shows an error instead of starting a demo', () => {
   const connecting = Promise.withResolvers();

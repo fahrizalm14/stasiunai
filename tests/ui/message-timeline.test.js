@@ -395,3 +395,39 @@ test('file steps show the language logo even for code files that are not artifac
   expect(icon.dataset.file).toBe('src/app.ts');
   expect(icon.children[0].dataset.lang).toBe('typescript');
 }));
+
+test('final file reports fold into one row without changing the streamed text or history', () => withDOM(root => {
+  const reply = '69 tes lulus, 0 gagal.';
+  const text = reply + '\n\nArtefak: /repo/src/messages.js  \nArtefak: `/repo/styles/my theme.css`';
+  const timeline = createMessageTimeline();
+  root.append(timeline.el);
+  timeline.update(text, [], true);
+  expect(renderedMarkdown(timeline.el.children[0])).toBe(text);
+  timeline.update(text, []);
+  expect(renderedMarkdown(timeline.el.children[0])).toBe(reply);
+  const files = timeline.el.children[1];
+  expect(files.className).toBe('answer-files');
+  expect(files.querySelector('.answer-files-preview').textContent).toBe('messages.js, my theme.css');
+  expect(files.querySelectorAll('code').map(node => node.textContent)).toEqual(['/repo/src/messages.js', '/repo/styles/my theme.css']);
+  files.open = true;
+  timeline.update(text, []);
+  expect(timeline.el.children[1].open).toBe(true);
+  const history = createMessageTimeline();
+  history.update(text, []);
+  expect(history.el.children[1].textContent).toBe(files.textContent);
+  timeline.update(reply, []);
+  expect(timeline.el.children.length).toBe(1);
+}));
+
+test('reports preserve fenced examples and prose and support a file-only answer', () => withDOM(root => {
+  const timeline = createMessageTimeline();
+  root.append(timeline.el);
+  const line = 'Artefak: /repo/<demo>.txt';
+  for (const text of ['~~~js\n' + line, '```\n' + line + '\n```', line + '\nPenutup']) {
+    timeline.update(text, []);
+    expect(renderedMarkdown(timeline.el.children[0])).toBe(text);
+  }
+  timeline.update(line, []);
+  expect(timeline.el.children.length).toBe(1);
+  expect(timeline.el.querySelector('code').textContent).toBe('/repo/<demo>.txt');
+}));

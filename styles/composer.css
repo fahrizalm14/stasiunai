@@ -81,6 +81,7 @@
   min-height: 44px;
   max-height: min(240px, 36vh);
   resize: none;
+  overscroll-behavior-y: contain;
   border: 0;
   background: transparent;
   font-size: var(--text-lg);
@@ -119,7 +120,7 @@
 
 .composer-shell:not(.is-chat-start) .composer-surface {
   gap: 4px;
-  padding: 8px 8px 4px 10px;
+  padding: 10px 10px 8px 12px;
 }
 
 .composer-shell:not(.is-chat-start) :is(.composer-pill, .composer-icon-btn) {
@@ -129,12 +130,6 @@
 .composer-shell:not(.is-chat-start) .composer-icon-btn {
   flex-basis: 30px;
   width: 30px;
-}
-
-.composer-shell:not(.is-chat-start) .btn-send {
-  flex-basis: 32px;
-  width: 32px;
-  height: 32px;
 }
 
 .composer-textarea::placeholder {

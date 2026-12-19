@@ -503,7 +503,9 @@ html[data-platform="desktop"] .app-shell.is-sidebar-collapsed .chat-topbar {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior-y: contain;
-  padding: 16px 24px 28px;
+  scrollbar-gutter: stable both-edges;
+  scroll-padding-block: 16px 64px;
+  padding: 20px 24px 32px;
 }
 
 .messages-inner {
@@ -511,7 +513,7 @@ html[data-platform="desktop"] .app-shell.is-sidebar-collapsed .chat-topbar {
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
 }
 
 .composer-shell {
