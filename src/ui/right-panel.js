@@ -200,13 +200,16 @@ export function createRightPanel(opts) {
     if (persist) writeStorage(WIDTH_KEY, String(width));
   }
 
+  let requestedChange = '';
   function notifyActiveTabVisibility() {
     const activeTab = open ? navigation.getActive() : null;
     if (activeTab !== 'terminal') terminalTab.onHide();
     if (activeTab !== 'artifacts') artifactsTab.onHide();
     if (activeTab !== 'memory') memoryTab?.onHide();
-    if (activeTab === 'changes') changesTab.onShow();
-    else if (activeTab === 'plan') planTab.render(currentConv);
+    if (activeTab === 'changes') {
+      changesTab.onShow(requestedChange);
+      requestedChange = '';
+    } else if (activeTab === 'plan') planTab.render(currentConv);
     else if (activeTab === 'graph') gitGraphTab.refresh();
     else if (activeTab === 'terminal') terminalTab.onShow();
     else if (activeTab === 'artifacts') artifactsTab.onShow();
@@ -405,6 +408,11 @@ export function createRightPanel(opts) {
 
   return {
     openArtifact: openArtifactPreview,
+    openChanges(path = '') {
+      requestedChange = path;
+      navigation.select('changes');
+      if (!open) setOpen(true, true);
+    },
     el: panelEl,
     resizer,
     toggleBtn,

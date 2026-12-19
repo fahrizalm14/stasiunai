@@ -33,7 +33,15 @@ export function createMessagesView(container, handlers) {
   const jumpLabel = document.createElement('span');
   jumpLabel.className = 'messages-jump-label';
   jumpLabel.textContent = t('chat.ui.22');
-  jump.append(createIcon('arrow-down', { size: 16, strokeWidth: 2 }), jumpLabel);
+  const badge = document.createElement('span');
+  badge.className = 'messages-jump-count';
+  badge.setAttribute('aria-hidden', 'true');
+  badge.hidden = true;
+  const arrows = document.createElement('span');
+  arrows.className = 'messages-jump-arrows';
+  arrows.append(createIcon('chevron-down', { size: 20, strokeWidth: 2.2 }),
+    createIcon('chevron-down', { size: 20, strokeWidth: 2.2 }));
+  jump.append(arrows, jumpLabel, badge);
   container.replaceChildren(scroller, jump);
 
   /** @type {Map<string, { el: HTMLElement, update: (msg: any) => void, cleanup?: () => void }>} */
@@ -41,6 +49,8 @@ export function createMessagesView(container, handlers) {
   let lastConversation;
   let renderedLocale = getLocale();
   let lastLoaded = false;
+  const readingPositions = new WeakMap();
+  const bottomTolerance = 12;
   let userNearBottom = true;
   /** New messages that arrived while the user was reading older parts of the chat. */
   const unseenNewIds = new Set();
@@ -57,22 +67,37 @@ export function createMessagesView(container, handlers) {
   }
 
   function syncJumpButton() {
-    const hasUnseen = unseenNewIds.size > 0 || unseenUpdatedIds.size > 0;
-    jump.hidden = !hasUnseen || distanceFromBottom() <= 12;
-    if (!hasUnseen) return;
+    const count = unseenNewIds.size + unseenUpdatedIds.size;
+    const hasUnseen = count > 0;
+    const hidden = userNearBottom && !hasUnseen;
+    if (jump.hidden !== hidden) jump.hidden = hidden;
     const parts = [];
     if (unseenNewIds.size) parts.push(t('extra.dynamic.3', { count: unseenNewIds.size }));
     if (unseenUpdatedIds.size) parts.push(t('extra.dynamic.4', { count: unseenUpdatedIds.size }));
-    const label = parts.join(' · ');
-    if (jumpLabel.textContent !== label) jumpLabel.textContent = label;
+    const label = parts.join(' · ') || t('chat.ui.22');
+    const accessibleLabel = hasUnseen ? `${t('chat.ui.22')}, ${label}` : label;
+    if (jump.getAttribute('aria-label') === accessibleLabel) return;
+    jump.setAttribute('aria-label', accessibleLabel);
+    jumpLabel.textContent = label;
+    jump.dataset.unseen = String(hasUnseen);
+    badge.hidden = !hasUnseen;
+    badge.textContent = count > 99 ? '99+' : String(count);
   }
 
-  scroller.addEventListener('scroll', () => {
-    const distance = distanceFromBottom();
-    userNearBottom = distance < 96;
-    if (distance <= 12) clearUnseen();
+  // The composer can hide the pane before the next conversation renders.
+  // Remember the last visible position while the scroll metrics are still valid.
+  function trackPosition() {
+    if (!scroller.clientHeight) return;
+    userNearBottom = distanceFromBottom() <= bottomTolerance;
+    if (userNearBottom) clearUnseen();
+    if (lastLoaded) {
+      if (userNearBottom) readingPositions.delete(lastConversation);
+      else readingPositions.set(lastConversation, scroller.scrollTop);
+    }
     syncJumpButton();
-  }, { passive: true });
+  }
+
+  scroller.addEventListener('scroll', trackPosition, { passive: true });
 
   function shouldFollowBottom() {
     const readingSteps = document.activeElement?.closest?.('.work-block[open]');
@@ -83,14 +108,49 @@ export function createMessagesView(container, handlers) {
     if (force || shouldFollowBottom()) {
       scroller.scrollTop = scroller.scrollHeight;
       userNearBottom = true;
+      readingPositions.delete(lastConversation);
       clearUnseen();
-    }
-    syncJumpButton();
+      syncJumpButton();
+    } else trackPosition();
+  }
+
+  let jumpFrame;
+  function cancelJump() {
+    if (jumpFrame !== undefined) cancelAnimationFrame(jumpFrame);
+    jumpFrame = undefined;
+    jump.classList.remove('is-jumping');
+  }
+
+  for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+    scroller.addEventListener(event, cancelJump, { passive: true });
   }
 
   jump.addEventListener('click', () => {
-    scrollToBottom(true);
+    cancelJump();
     scroller.focus({ preventScroll: true });
+    if (!globalThis.matchMedia?.('(prefers-reduced-motion: no-preference)').matches) {
+      scrollToBottom(true);
+      return;
+    }
+    jump.classList.add('is-jumping');
+    const start = scroller.scrollTop;
+    const duration = Math.min(540, 200 + Math.max(0, distanceFromBottom()) / 10);
+    let startedAt;
+    // Recalculate the destination as streamed text and images change the height.
+    function advance(now) {
+      startedAt ??= now;
+      const progress = Math.min(1, (now - startedAt) / duration);
+      if (progress === 1) {
+        cancelJump();
+        scrollToBottom(true);
+        return;
+      }
+      const end = scroller.scrollHeight - scroller.clientHeight;
+      const eased = progress < 0.5 ? 4 * progress ** 3 : 1 - 4 * (1 - progress) ** 3;
+      scroller.scrollTop = start + (end - start) * eased;
+      jumpFrame = requestAnimationFrame(advance);
+    }
+    jumpFrame = requestAnimationFrame(advance);
   });
 
   // Content can grow after rendering, for example when an image finishes loading.
@@ -132,14 +192,13 @@ export function createMessagesView(container, handlers) {
     renderedLocale = getLocale();
     if (localeChanged) {
       scroller.setAttribute('aria-label', t('chat.ui.21'));
-      jumpLabel.textContent = t('chat.ui.22');
-      clearRenderedNodes();
-      inner.replaceChildren();
     }
     const switchedConv = localeChanged || conv !== lastConversation;
     const historyBecameReady = conv.loaded && !lastLoaded;
     lastLoaded = conv.loaded;
+    if (switchedConv || !conv.loaded) cancelJump();
     if (switchedConv) {
+      clearUnseen();
       lastConversation = conv;
       userNearBottom = true;
       clearRenderedNodes();
@@ -147,6 +206,7 @@ export function createMessagesView(container, handlers) {
     }
 
     if (!conv.loaded) {
+      userNearBottom = true;
       latestMessageId = undefined;
       latestMessageText = undefined;
       clearUnseen();
@@ -184,6 +244,8 @@ export function createMessagesView(container, handlers) {
         record.cleanup?.();
         record.el.remove();
         renderedNodes.delete(id);
+        unseenNewIds.delete(id);
+        unseenUpdatedIds.delete(id);
       }
     }
 
@@ -199,7 +261,14 @@ export function createMessagesView(container, handlers) {
       if (current !== record.el) inner.insertBefore(record.el, current);
     });
 
-    scrollToBottom(switchedConv || historyBecameReady);
+    const entering = switchedConv || historyBecameReady;
+    const savedTop = entering ? readingPositions.get(conv) : undefined;
+    if (savedTop !== undefined) {
+      scroller.scrollTop = savedTop;
+      trackPosition();
+    } else {
+      scrollToBottom(entering);
+    }
   }
 
   /** @param {import('./state.js').ChatMessage} message */
@@ -211,8 +280,9 @@ export function createMessagesView(container, handlers) {
       if (!shouldFollowBottom() && !unseenNewIds.has(message.id)) unseenUpdatedIds.add(message.id);
     }
     record.update(message);
-    if (observesLayout) syncJumpButton();
-    else scrollToBottom();
+    if (observesLayout) {
+      if (!userNearBottom || unseenUpdatedIds.size) syncJumpButton();
+    } else scrollToBottom();
   }
 
   /**
@@ -222,10 +292,13 @@ export function createMessagesView(container, handlers) {
    */
   function revealMessage(messageId, stepId) {
     const row = renderedNodes.get(messageId)?.el;
-    const work = row?.querySelector('.work-block');
+    if (!row) return;
+    cancelJump();
+    const work = row.querySelector('.work-block');
     if (work) work.open = true;
-    row?.scrollIntoView?.({ block: 'start' });
-    if (!row || stepId === undefined || stepId === '') return;
+    row.scrollIntoView?.({ block: 'start' });
+    trackPosition();
+    if (stepId === undefined || stepId === '') return;
     const findStep = () => [...row.querySelectorAll('[data-step-id]')]
       .find(node => node.dataset.stepId === String(stepId));
     const scrollToStep = () => findStep()?.scrollIntoView?.({ block: 'center' });

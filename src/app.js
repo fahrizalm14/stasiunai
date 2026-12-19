@@ -508,10 +508,7 @@ function mountChatShell() {
       await openArtifact(activePlatform, path, await imageScope(), false).catch(() => {});
     },
     onOpenArtifact: path => void rightPanel?.openArtifact(path).catch(() => {}),
-    onOpenChanges() {
-      rightPanel?.setOpen(true, true);
-      rightPanel?.setTab('changes');
-    },
+    onOpenChanges: path => rightPanel?.openChanges(path),
     displayPath: path => displayPath(path, store.getActiveConversation().cwd || ''),
     describeQuota: (agent, model) => describeModelQuota(quota.getSnapshot(), agent, model ?? ''),
     artifactForStep: step => artifactPathForStep(step, artifactScope(homeDir)),

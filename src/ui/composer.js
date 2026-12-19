@@ -313,7 +313,7 @@ export function createComposer(container, handlers) {
     // Plain Enter sends; ⌘/Ctrl+Enter and Shift+Enter add a line (handled above).
     if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.isComposing) {
       event.preventDefault();
-      submitCurrent();
+      if (!event.repeat) submitCurrent();
     }
   });
 

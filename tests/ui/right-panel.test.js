@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { waitFor, withDOM } from './dom-fixture.js';
+import { createMessageTimeline } from '../../src/ui/message-timeline.js';
 import { createRightPanel, isInModalDialog } from '../../src/ui/right-panel.js';
 import { renderDiffLines } from '../../src/ui/panel-changes.js';
 import { createTerminalTab } from '../../src/ui/panel-terminal.js';
@@ -22,6 +23,7 @@ function makeFakePanelPlatform({ files = {}, gitStatus = '', gitDiff = '', hasHe
         if (cmd === '/usr/bin/git' && args.includes('status')) {
           return { stdout: gitStatus, stderr: gitError, code: gitError ? 128 : 0, signal: null, truncated: false };
         }
+        if (args.includes('--show-toplevel')) return { stdout: '/Users/dev/proj\n', code: 0 };
         if (args.includes('--verify') && !hasHead) return { stdout: '', stderr: '', code: 1 };
         if (cmd === '/usr/bin/git' && args.includes('diff')) {
           return { stdout: gitDiff, stderr: '', code: 0, signal: null, truncated: false };
@@ -706,3 +708,28 @@ test('changing language updates the open Artifacts pane and preserves its URL fi
     setLocale('id');
   }
 }));
+
+test('a reported file opens its own diff and a missing path never shows a different diff', () => withDOM(async root => {
+  const panel = setupPanel(root, makeFakePanelPlatform({
+    gitStatus: ' M other/a.js\0 M src/a.js\0',
+    gitDiff: '@@ -1 +1 @@\n-before\n+after\n',
+  }));
+  panel.setOpen(false);
+  const timeline = createMessageTimeline({
+    onOpenChanges: path => panel.openChanges(path),
+    displayPath: path => path.replace('/Users/dev/proj/', ''),
+  });
+  root.append(timeline.el);
+  timeline.update('Artefak: /Users/dev/proj/src/a.js\nArtefak: /outside/a.js', []);
+  const [file, missing] = timeline.el.querySelectorAll('.answer-file');
+  expect(file.textContent).toBe('src/a.js');
+  file.dispatchEvent(new Event('click'));
+  expect(panel.isOpen()).toBe(true);
+  expect(panel.getTab()).toBe('changes');
+  await waitFor(() => root.querySelector('.panel-diff-title')?.textContent, 'src/a.js');
+  await waitFor(() => root.querySelector('.diff-line-add')?.querySelector('.diff-code')?.textContent, 'after');
+  missing.dispatchEvent(new Event('click'));
+  await waitFor(() => panel.el.textContent.includes('a.js · Tidak ada perubahan'), true);
+  expect(root.querySelector('.panel-diff-wrap').hidden).toBe(true);
+  expect(root.querySelector('.diff-code')).toBeNull();
+}, { localStorage: makeLocalStorage() }));
