@@ -95,6 +95,30 @@ test('publishes a streamed fallback checklist after a plain plan step', async ()
   unsubscribe();
 });
 
+test('a stopped fallback update retains the remaining tasks and step identity', async () => {
+  const snapshots = [];
+  const { turns, conv, idle } = setup(async function* () {
+    yield { type: 'text', delta: '```stasiunai-plan\n- [~] A\n- [ ] B\n- [ ] C\n```\n' };
+    snapshots.push(structuredClone(conv.messages.at(-1).steps[0]));
+    yield { type: 'text', delta: '```stasiunai-plan\n- [x] A\n- [~] B\n- [ ]' };
+    snapshots.push(structuredClone(conv.messages.at(-1).steps[0]));
+    yield { type: 'done', status: 'stopped' };
+  });
+  turns.send('Perbarui rencana');
+  await idle();
+  const steps = conv.messages.at(-1).steps;
+  expect(steps).toHaveLength(1);
+  for (const step of [snapshots[1], steps[0]]) {
+    expect(step.id).toBe(snapshots[0].id);
+    expect(step.info.todos).toEqual([
+      { text: 'A', status: 'completed' },
+      { text: 'B', status: 'in_progress' },
+      { text: 'C', status: 'pending' },
+    ]);
+    expect(JSON.parse(step.detail).todos).toEqual(step.info.todos);
+  }
+});
+
 test('a second send during pending startup cannot replace the running controller', async () => {
   const startup = Promise.withResolvers();
   const calls = [];
