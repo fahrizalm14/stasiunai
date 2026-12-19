@@ -3,6 +3,7 @@ import { DEFAULT_LOCALE, getLocale, setLocale } from '../../src/core/i18n/index.
 import { createSettingsDialog } from '../../src/ui/gate.js';
 import { createComposer } from '../../src/ui/composer.js';
 import { createSidebar } from '../../src/ui/sidebar.js';
+import { createSearchModal } from '../../src/ui/search-modal.js';
 import { createStore } from '../../src/ui/state.js';
 import { LOCALE_STORAGE_KEY, readSavedLocale, saveLocale } from '../../src/ui/locale.js';
 import { withDOM } from './dom-fixture.js';
@@ -61,6 +62,33 @@ test('sidebar labels follow the active language on the next render', () => withD
   expect(root.querySelector('.btn-settings').title).toBe('Settings');
   expect(empties().slice(0, 2)).toEqual(['No projects yet.', 'No conversations yet.']);
   expect(getLocale()).toBe('en');
+}));
+
+test('search modal labels follow the active language', () => withDOM(root => {
+  const store = createStore();
+  store.state.conversations[0].title = '';
+  const modal = createSearchModal(root, {
+    getState: () => store.state,
+    onSelectConversation: () => {},
+  });
+  const dialog = () => root.querySelector('.search-modal');
+  const input = () => root.querySelector('.search-modal-input');
+  const section = () => root.querySelector('.search-modal-section');
+  const title = () => root.querySelector('.search-modal-item-title');
+
+  modal.open();
+  expect(dialog().getAttribute('aria-label')).toBe('Cari percakapan');
+  expect(input().placeholder).toBe('Cari percakapan…');
+  expect(section().textContent).toBe('Terbaru');
+  expect(title().textContent).toBe('Percakapan baru');
+  modal.close();
+
+  setLocale('en');
+  modal.open();
+  expect(dialog().getAttribute('aria-label')).toBe('Search conversations');
+  expect(input().placeholder).toBe('Search conversations…');
+  expect(section().textContent).toBe('Recent');
+  expect(title().textContent).toBe('New conversation');
 }));
 
 test('archived chats can be selected from the archive list', () => withDOM(root => {

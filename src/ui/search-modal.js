@@ -5,6 +5,7 @@ import { bindLightDismiss } from './dialog-lifecycle.js';
 import { createIcon } from './icons.js';
 import { createSpinner } from './spinner.js';
 import { formatRelativeTime } from './time.js';
+import { getLocale, t } from '../core/i18n/index.js';
 
 const RECENT_LIMIT = 8;
 
@@ -20,7 +21,6 @@ const RECENT_LIMIT = 8;
 export function createSearchModal(mountPoint, handlers) {
   const dialog = document.createElement('dialog');
   dialog.className = 'stasiun-dialog search-modal';
-  dialog.setAttribute('aria-label', 'Cari percakapan');
 
   const inputRow = document.createElement('div');
   inputRow.className = 'search-modal-header';
@@ -29,19 +29,26 @@ export function createSearchModal(mountPoint, handlers) {
   const input = document.createElement('input');
   input.type = 'search';
   input.className = 'search-modal-input';
-  input.placeholder = 'Cari percakapan…';
-  input.setAttribute('aria-label', 'Cari percakapan');
   input.setAttribute('autocomplete', 'off');
+  input.setAttribute('role', 'combobox');
+  input.setAttribute('aria-autocomplete', 'list');
+  input.setAttribute('aria-controls', 'search-modal-list');
+  input.setAttribute('aria-expanded', 'true');
+
+  const clearBtn = document.createElement('button');
+  clearBtn.type = 'button';
+  clearBtn.className = 'search-modal-clear';
+  clearBtn.hidden = true;
+  clearBtn.appendChild(createIcon('x', { size: 14 }));
 
   const escHint = document.createElement('kbd');
   escHint.className = 'search-modal-esc';
   escHint.textContent = 'Esc';
 
-  inputRow.append(inputIcon, input, escHint);
+  inputRow.append(inputIcon, input, clearBtn, escHint);
 
   const sectionLabel = document.createElement('div');
   sectionLabel.className = 'search-modal-section';
-  sectionLabel.textContent = 'Terbaru';
 
   const statusRow = document.createElement('div');
   statusRow.className = 'search-modal-status';
@@ -49,6 +56,7 @@ export function createSearchModal(mountPoint, handlers) {
   statusRow.hidden = true;
 
   const listEl = document.createElement('ul');
+  listEl.id = 'search-modal-list';
   listEl.className = 'search-modal-list';
   listEl.setAttribute('role', 'listbox');
 
@@ -59,6 +67,9 @@ export function createSearchModal(mountPoint, handlers) {
   let triggerEl = null;
   let searchSeq = 0;
   let selectedIndex = 0;
+  /** @type {'search.recent' | 'search.results'} */
+  let sectionKey = 'search.recent';
+  let appliedLocale = null;
   /** @type {HTMLButtonElement | null} */
   let selectedBtn = null;
   /** @type {Array<{ id: string, title: string, projectId?: string | null, updatedAt: number }>} */
@@ -67,6 +78,16 @@ export function createSearchModal(mountPoint, handlers) {
   const debouncedSearch = createDebouncer(() => {
     void runQuery(input.value);
   }, 200);
+
+  function applyStaticLabels() {
+    dialog.setAttribute('aria-label', t('search.aria'));
+    input.placeholder = t('search.placeholder');
+    input.setAttribute('aria-label', t('search.placeholder'));
+    clearBtn.setAttribute('aria-label', t('search.clear'));
+    clearBtn.title = t('search.clear');
+    sectionLabel.textContent = t(sectionKey);
+    appliedLocale = getLocale();
+  }
 
   function getProjectNameMap() {
     const state = handlers.getState();
@@ -84,13 +105,16 @@ export function createSearchModal(mountPoint, handlers) {
 
   /** @param {string} query */
   function searchInMemory(query) {
-    const q = query.trim().toLowerCase();
+    const terms = query.trim().toLowerCase().split(/\s+/u).filter(Boolean);
+    if (!terms.length) return [];
     const state = handlers.getState();
     return (state.conversations || [])
-      .filter((c) => !c.archived && (
-        c.title.toLowerCase().includes(q) ||
-        (c.messages || []).some((m) => m.text?.toLowerCase().includes(q))
-      ))
+      .filter((c) => {
+        if (c.archived) return false;
+        const text = [c.title || '', ...(c.messages || []).map((m) => m.text || '')]
+          .join('\n').toLowerCase();
+        return terms.every((term) => text.includes(term));
+      })
       .slice()
       .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt);
   }
@@ -115,7 +139,9 @@ export function createSearchModal(mountPoint, handlers) {
     const projectNames = getProjectNameMap();
     if (!currentResults.length) {
       listEl.replaceChildren();
-      showStatus('Tidak ada hasil', false);
+      selectedBtn = null;
+      input.removeAttribute('aria-activedescendant');
+      showStatus(t('search.empty'), false);
       return;
     }
 
@@ -131,6 +157,8 @@ export function createSearchModal(mountPoint, handlers) {
 
       const btn = document.createElement('button');
       btn.type = 'button';
+      btn.id = `search-modal-option-${index}`;
+      btn.tabIndex = -1;
       btn.className = index === selectedIndex ? 'search-modal-item is-selected' : 'search-modal-item';
       btn.setAttribute('role', 'option');
       btn.setAttribute('aria-selected', String(index === selectedIndex));
@@ -141,7 +169,7 @@ export function createSearchModal(mountPoint, handlers) {
 
       const titleEl = document.createElement('span');
       titleEl.className = 'search-modal-item-title';
-      titleEl.textContent = item.title || 'Percakapan baru';
+      titleEl.textContent = item.title || t('search.untitled');
       main.appendChild(titleEl);
 
       const projName = item.projectId ? projectNames.get(item.projectId) : '';
@@ -171,6 +199,8 @@ export function createSearchModal(mountPoint, handlers) {
 
     listEl.replaceChildren(frag);
     selectedBtn = /** @type {HTMLButtonElement | null} */ (listEl.children[selectedIndex]?.children[0] ?? null);
+    if (selectedBtn) input.setAttribute('aria-activedescendant', selectedBtn.id);
+    else input.removeAttribute('aria-activedescendant');
   }
 
   function syncSelection() {
@@ -179,10 +209,14 @@ export function createSearchModal(mountPoint, handlers) {
       selectedBtn.setAttribute('aria-selected', 'false');
     }
     selectedBtn = /** @type {HTMLButtonElement | null} */ (listEl.children[selectedIndex]?.children[0] ?? null);
-    if (selectedBtn) {
-      selectedBtn.classList.add('is-selected');
-      selectedBtn.setAttribute('aria-selected', 'true');
+    if (!selectedBtn) {
+      input.removeAttribute('aria-activedescendant');
+      return;
     }
+    selectedBtn.classList.add('is-selected');
+    selectedBtn.setAttribute('aria-selected', 'true');
+    input.setAttribute('aria-activedescendant', selectedBtn.id);
+    selectedBtn.scrollIntoView?.({ block: 'nearest' });
   }
 
   function selectItem(item) {
@@ -193,22 +227,27 @@ export function createSearchModal(mountPoint, handlers) {
 
   /** @param {string} rawQuery */
   async function runQuery(rawQuery) {
+    if (appliedLocale !== getLocale()) applyStaticLabels();
     const seq = ++searchSeq;
     const trimmed = rawQuery.trim();
     selectedIndex = 0;
 
     if (!trimmed) {
-      sectionLabel.textContent = 'Terbaru';
+      sectionKey = 'search.recent';
+      sectionLabel.textContent = t(sectionKey);
       currentResults = getRecentConversations();
       renderResults();
       return;
     }
 
-    sectionLabel.textContent = 'Hasil pencarian';
+    sectionKey = 'search.results';
+    sectionLabel.textContent = t(sectionKey);
     const state = handlers.getState();
     if (state.storageReady && handlers.searchStored) {
       listEl.replaceChildren();
-      showStatus('Mencari…', true);
+      selectedBtn = null;
+      input.removeAttribute('aria-activedescendant');
+      showStatus(t('search.searching'), true);
       try {
         const rows = await handlers.searchStored(trimmed);
         if (seq !== searchSeq || !dialog.open) return;
@@ -226,6 +265,7 @@ export function createSearchModal(mountPoint, handlers) {
   }
 
   input.addEventListener('input', () => {
+    clearBtn.hidden = !input.value;
     const trimmed = input.value.trim();
     if (!trimmed) {
       debouncedSearch.cancel();
@@ -233,6 +273,16 @@ export function createSearchModal(mountPoint, handlers) {
       return;
     }
     debouncedSearch.run();
+  });
+
+  clearBtn.addEventListener('mousedown', (event) => event.preventDefault());
+  clearBtn.addEventListener('click', () => {
+    if (!input.value) return;
+    input.value = '';
+    clearBtn.hidden = true;
+    debouncedSearch.cancel();
+    void runQuery('');
+    input.focus();
   });
 
   dialog.addEventListener('keydown', (event) => {
@@ -276,7 +326,9 @@ export function createSearchModal(mountPoint, handlers) {
     if (dialog.open) return;
     triggerEl = /** @type {HTMLElement | null} */ (document.activeElement);
     input.value = '';
+    clearBtn.hidden = true;
     selectedIndex = 0;
+    applyStaticLabels();
     dialog.showModal();
     input.focus();
     void runQuery('');
