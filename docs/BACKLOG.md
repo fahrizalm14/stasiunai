@@ -6,12 +6,14 @@ Centang pekerjaan setelah hasilnya diverifikasi. Kriteria per tahap ada di [STAG
 
 - [x] **Claude: Tanya tidak pernah meminta izin.** (Diperbaiki: flag stdio, `input`, dan `subtype` di `controlEvents`. Terverifikasi end-to-end lewat CLI; belum di aplikasi terpasang.) Tambahkan `--permission-prompt-tool stdio` untuk turn yang punya `onApproval` di `src/core/agents/claude.js`, dan baca `request.input` (bukan `tool_input`) di `controlEvents`. Uji terverifikasi: dengan flag ini CLI mengirim `control_request` `can_use_tool`.
 - [x] **Claude: Auto di worktree memblokir `gh`/`npm`.** (Diperbaiki: `bypassPermissions` dengan `blockWritesOutsideWorkingDirectories`. Terverifikasi di CLI bahwa penulisan di luar folder tetap ditolak dan `gh` berjalan; belum diuji di chat worktree aplikasi.)
-- [ ] **Claude: penolakan di tengah turn tidak tampil.** Aplikasi hanya membaca `permission_denials` di event hasil akhir dan mengabaikan `system/permission_denied`.
+- [x] **Claude menampilkan penolakan saat streaming.** Adapter membaca `system/permission_denied` dan menyaring duplikat berdasarkan ID. Chat menampilkan catatan penolakan. Uji parser dan alur giliran lulus, tampilan desktop belum diuji.
 - [ ] **Codex: jaringan kemungkinan diblokir di `workspace-write`.** Perintah lokal (`gh --version`) berjalan, tetapi uji `curl` ke registry npm tidak menghasilkan keluaran. Perlu konfirmasi sebelum menyimpulkan `npm install` dan `gh pr` gagal di worktree atau Tanya.
 - [ ] **Antigravity: Auto hanya mengizinkan daftar perintah baca dan dev** (`agy.js`), jadi `gh` dan `npm` ditolak. Uji langsung belum bisa dilakukan karena kredit akun habis (429).
 - [ ] Uji build terbaru sebagai aplikasi desktop terpasang. Cek izin saat startup, tombol panel dan sidebar pada jendela sempit, Terminal, dan perilaku saat jaringan atau kuota Claude habis.
-- [ ] Rancang persetujuan per aksi untuk ketiga CLI. Tentukan dukungan protokol dan cara menampilkan permintaan izin di chat.
-- [ ] Rancang pengelola MCP, skill, dan plugin yang membaca konfigurasi CLI masing-masing.
+- [ ] Verifikasi kartu izin Claude di desktop. Kaji kanal persetujuan per aksi untuk Codex dan Antigravity yang saat ini memakai mode terbatas.
+- [x] Tambahkan Pengaturan → Pengelolaan CLI untuk izin, MCP, skill, dan plugin. Tes terarah mencakup argumen, konfirmasi, penyaringan keluaran dan penyimpanan skill proyek.
+- [ ] Uji operasi pengelola di desktop dengan konfigurasi uji ketiga CLI. Periksa format daftar, status, marketplace, dan penggunaan dari chat. Chat Claude masih mengisolasi MCP dan ekspansi perintah garis miring tetap dibatasi di Claude dan Antigravity.
+- [ ] Lengkapi pengeditan dan aktivasi MCP lintas agen, inventaris alat MCP, penyimpanan skill global, serta operasi plugin yang belum tersedia lewat subperintah CLI.
 - [ ] Tentukan kebijakan pemulihan snapshot lama yang belum tercatat di SQLite. Versi lama yang namanya bertabrakan perlu ditangani sebagai data ambigu.
 - [ ] Uji live ketiga CLI (`STASIUN_LIVE=1`) untuk sesi di worktree serta alur Handoff, Buat branch, Commit, dan Buat PR.
 

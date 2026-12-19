@@ -599,8 +599,28 @@ test('replayed approval events are answered only once for a pending request', as
   expect(conv.messages.at(-1).approvals).toHaveLength(1);
   expect(turns.answerApproval(conv, 'unknown', true)).toBe(false);
   expect(turns.answerApproval(conv, 'a', false)).toBe(true);
+  expect(conv.messages.at(-1).notes).toContain('Anda menolak tindakan Bash.');
   expect(turns.answerApproval(conv, 'a', true)).toBe(false);
   expect(replies).toEqual([['a', false]]);
   finish.resolve();
   await idle();
+});
+
+test('a denied tool is visible while the agent is still streaming', async () => {
+  const ready = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const { turns, conv, idle } = setup(async function* () {
+    yield { type: 'denied', tool: 'Write', path: '/p/demo.md', write: true };
+    ready.resolve();
+    await finish.promise;
+    yield { type: 'done', status: 'success' };
+  });
+  turns.send('Simpan catatan');
+  await ready.promise;
+  try {
+    expect(conv.messages.at(-1).notes).toContain('Izin ditolak untuk Write · /p/demo.md');
+  } finally {
+    finish.resolve();
+    await idle();
+  }
 });

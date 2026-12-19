@@ -542,6 +542,7 @@ export function createChatTurns({
               (message.notes ??= []).push(event.message);
               break;
             case 'denied':
+              (message.notes ??= []).push('Izin ditolak untuk ' + event.tool + (event.path ? ' · ' + event.path : ''));
               (message.denials ??= []).push({ tool: event.tool, path: event.path, write: event.write, key: event.key });
               break;
             case 'approval':
@@ -696,7 +697,12 @@ export function createChatTurns({
       const message = conv.messages.find(item => item.approvals?.some(request => request.id === approvalId));
       if (!message) return false;
       const accepted = respond(approvalId, allow === true, allow ? undefined : 'Ditolak dari StasiunAI.');
-      if (accepted) message.approvals = message.approvals.filter(request => request.id !== approvalId);
+      if (accepted) {
+        const request = message.approvals.find(item => item.id === approvalId);
+        if (!allow && request) (message.notes ??= []).push('Anda menolak tindakan ' + request.tool + '.');
+        message.approvals = message.approvals.filter(item => item.id !== approvalId);
+        store.notify();
+      }
       return accepted;
     },
     retry(messageId) {

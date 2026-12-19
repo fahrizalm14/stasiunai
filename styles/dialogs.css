@@ -187,3 +187,19 @@ html[data-platform="desktop"] .panel-confirm-dialog {
   align-items: center;
   gap: 6px;
 }
+
+.cli-manager {
+  margin-block: 12px;
+  padding-block: 10px;
+  border-block: 1px solid var(--border-subtle);
+  overflow-wrap: anywhere;
+}
+.cli-manager summary { cursor: pointer; font-weight: var(--weight-medium); }
+.cli-stack { display: grid; gap: 10px; min-width: 0; border: 0; padding: 0; margin: 0; }
+.cli-manager fieldset { margin-top: 12px; }
+.cli-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.cli-row .form-field { flex: 1 1 125px; min-width: 0; }
+.cli-manager textarea { height: auto; resize: vertical; font-family: monospace; }
+.cli-manager small { line-height: 1.5; color: var(--text-secondary); }
+.cli-output { white-space: pre-wrap; max-height: 240px; overflow: auto; font-size: 12px; }
+.cli-output:empty, .cli-stack:empty { display: none; }

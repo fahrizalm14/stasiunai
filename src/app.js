@@ -348,6 +348,10 @@ function mountChatShell() {
     onUpdate: persistence.updateProject,
   });
   const settingsDialog = createSettingsDialog(shell, {
+    getCliContext: () => ({
+      platform: activePlatform, projectRoot: artifactScope(homeDir).projectRoot,
+      activeAgent: store.getActiveConversation()?.activeAgent,
+    }),
     getTheme: () => store.state.theme,
     onSetTheme(next) {
       store.setTheme(next);

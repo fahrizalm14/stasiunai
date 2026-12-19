@@ -34,13 +34,14 @@ test('the approval card shows the action and answers allow or deny once for that
     },
   });
   const conv = runningChat([
-    { id: 'r1', tool: 'Write', path: '/tmp/a.md', write: true },
+    { id: 'r1', tool: 'Write', path: '/tmp/a.md', write: true, detail: 'detail tambahan' },
     { id: 'r2', tool: 'Bash', detail: 'rm -rf cache', write: false },
   ]);
   dock.render(conv);
   expect(dock.el.hidden).toBe(false);
   expect(dock.el.dataset.kind).toBe('approval');
   expect(dock.el.textContent).toContain('Agen ingin mengubah /tmp/a.md lewat Write.');
+  expect(dock.el.textContent).toContain('detail tambahan');
   expect(dock.el.textContent).toContain('Agen ingin menjalankan perintah rm -rf cache.');
   click(dock.el.querySelectorAll('button').find(node => node.textContent === 'Tolak'));
   expect(calls).toEqual([['m1', 'r1', false]]);
