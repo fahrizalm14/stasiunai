@@ -193,7 +193,7 @@ export function createSidebarResize({ shell, toggleBtn, topbarToggleBtn }) {
     if (dragging) return;
     const classes = shell.className.split(/\s+/).filter(Boolean);
     const panelOpen = classes.includes('is-panel-open');
-    const panelWidth = parseFloat(shell.style?.getPropertyValue?.('--panel-width') || shell.style?.['--panel-width']) || 420;
+    const panelWidth = parseFloat(shell.style?.getPropertyValue?.('--panel-width') || shell.style?.['--panel-width']) || 260;
     const viewport = typeof window.innerWidth === 'number' ? window.innerWidth : Infinity;
     const rail = viewport > 760 && panelOpen && !collapsed && viewport - width - panelWidth - 2 < MIN_CHAT_WIDTH;
     if (rail === classes.includes('is-sidebar-rail')) return;

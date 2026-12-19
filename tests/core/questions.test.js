@@ -1,8 +1,25 @@
 import { expect, test } from 'bun:test';
-import { answerPrompt, parseQuestionBody, questionRanges, readQuestion } from '../../src/core/questions.js';
+import { answerPrompt, parseQuestionBody, pendingQuestionRanges, questionRanges, readQuestion } from '../../src/core/questions.js';
 import { classifyPermissionBlock, reachedByOtherStep } from '../../src/core/permission-block.js';
 
 const F = '`'.repeat(3);
+
+test('hides an unclosed question fence while streaming, but not a closed one', () => {
+  const open = `Sebentar.\n${F}stasiunai-question\nPertanyaan: Pakai warna apa?\n- Merah`;
+  expect(pendingQuestionRanges(open)).toEqual([[open.indexOf(F), open.length]]);
+  const closed = `${open}\n${F}\n`;
+  expect(pendingQuestionRanges(closed)).toEqual([]);
+  expect(pendingQuestionRanges('Tidak ada blok pertanyaan.')).toEqual([]);
+});
+
+test('hides a partially streamed opening fence line', () => {
+  const partial = `Sebentar.\n${F}stasiunai-qu`;
+  expect(pendingQuestionRanges(partial)).toEqual([[partial.indexOf(F), partial.length]]);
+  expect(pendingQuestionRanges(`Sebentar.\n${F}`)).toEqual([]);
+  expect(pendingQuestionRanges(`Pakai \`kode\` ini`)).toEqual([]);
+  const second = `${F}stasiunai-question\nA?\n- Ya\n${F}\nLanjut.\n${F}stasiunai-ques`;
+  expect(pendingQuestionRanges(second)).toEqual([[second.lastIndexOf(F), second.length]]);
+});
 
 test('reads a valid end-of-turn question and keeps invalid blocks as text', () => {
   const text = `Saya perlu tahu satu hal.\n${F}stasiunai-question\nPertanyaan: Pakai warna apa?\n- Merah\n- Biru\n${F}\n`;

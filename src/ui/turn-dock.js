@@ -6,6 +6,9 @@ import { getLocale, t } from '../core/i18n/index.js';
 import { createNetworkPermissionForm } from './network-permission-form.js';
 import { createIcon } from './icons.js';
 
+// Answer sent to the agent for a skipped step, so the turn continues instead of stalling.
+const SKIPPED_ANSWER = 'Dilewati';
+
 /** @param {string} tag @param {string} [className] @param {string} [text] */
 function el(tag, className = '', text = '') {
   const node = document.createElement(tag);
@@ -123,7 +126,7 @@ export function createTurnDock(handlers) {
       ? question.items
       : [{ prompt: question.prompt, options: question.options ?? [], multi: Boolean(question.multi) }];
     const totalSteps = steps.length;
-    const stepStates = steps.map(() => ({ selected: new Set(), typed: '' }));
+    const stepStates = steps.map(() => ({ selected: new Set(), typed: '', skipped: false }));
     let stepIndex = 0;
     let busy = false;
 
@@ -138,7 +141,7 @@ export function createTurnDock(handlers) {
       const step = steps[index];
       const st = stepStates[index];
       const typed = st.typed.trim();
-      if (!st.selected.size) return typed;
+      if (!st.selected.size) return typed || (st.skipped ? SKIPPED_ANSWER : '');
       const chosen = (step.options ?? []).filter(opt => st.selected.has(opt)).join(', ');
       return typed ? `${chosen} — ${typed}` : chosen;
     }
@@ -189,11 +192,27 @@ export function createTurnDock(handlers) {
         panelLabel(badge, 'textContent', 'ui.extra.7');
         titleWrap.append(badge);
       }
+      // Skip answers only this step. On the last step the answers are sent, unless every step was
+      // skipped: then nothing new reaches the agent, so the question just closes.
+      const skipStep = () => {
+        if (busy) return;
+        st.selected.clear();
+        st.typed = '';
+        st.skipped = true;
+        if (isLast) {
+          const allSkipped = stepStates.every(state => !state.selected.size && !state.typed.trim());
+          if (allSkipped) handlers.onDismissQuestion?.(message.id);
+          else void submitAll();
+        } else {
+          stepIndex += 1;
+          renderStep(true);
+        }
+      };
       const dismiss = el('button', 'turn-dock-dismiss');
       panelLabel(dismiss, 'textContent', 'ui.extra.8');
       dismiss.type = 'button';
       dismiss.disabled = busy;
-      dismiss.addEventListener('click', () => handlers.onDismissQuestion?.(message.id));
+      dismiss.addEventListener('click', skipStep);
       header.append(titleWrap, dismiss);
 
       const prompt = el('p', 'turn-dock-prompt', step.prompt);
@@ -237,6 +256,7 @@ export function createTurnDock(handlers) {
           );
           row.addEventListener('click', () => {
             if (busy) return;
+            st.skipped = false;
             if (isMulti) {
               if (st.selected.has(option)) st.selected.delete(option);
               else st.selected.add(option);
@@ -277,6 +297,7 @@ export function createTurnDock(handlers) {
       const inputWrap = el('div', 'turn-dock-input-wrap');
       input.addEventListener('input', () => {
         st.typed = input.value;
+        if (input.value.trim()) st.skipped = false;
         if (!isMulti && input.value.trim() && st.selected.size) {
           st.selected.clear();
           optionButtons.forEach(btn => {

@@ -1,17 +1,17 @@
 /* Right workspace panel: dense Antigravity-inspired styling, thin dividers, compact tabs, diff, plan, terminal, artifacts. */
 
 .app-shell.is-panel-open {
-  grid-template-columns: var(--sidebar-width) 1px minmax(0, 1fr) 1px var(--panel-width, 420px);
+  grid-template-columns: var(--sidebar-width) 1px minmax(0, 1fr) 1px var(--panel-width, 260px);
 }
 
 .app-shell.is-sidebar-collapsed.is-panel-open {
-  grid-template-columns: minmax(0, 1fr) 1px var(--panel-width, 420px);
+  grid-template-columns: minmax(0, 1fr) 1px var(--panel-width, 260px);
 }
 
 /* Both sidebars stay fully open; only when the chat column would get too narrow does
    the left sidebar fall back to a ~52px icon rail (is-sidebar-rail, set by sidebar-resize.js). */
 .app-shell.is-panel-open.is-sidebar-rail:not(.is-sidebar-collapsed) {
-  grid-template-columns: 52px 1px minmax(0, 1fr) 1px var(--panel-width, 420px);
+  grid-template-columns: 52px 1px minmax(0, 1fr) 1px var(--panel-width, 260px);
 }
 
 /* The 52px rail only covers part of the 80px traffic-light inset. */

@@ -487,9 +487,26 @@ html[data-platform="desktop"] .app-shell.is-sidebar-collapsed .chat-topbar {
   padding: 20px 24px 32px;
 }
 
+/* Center the chat on the window, not on its column, when only one side is open.
+   --chat-shift is half the width difference between the right and left columns; the shift is
+   clamped to the free space beside the 720px column, so narrow windows fall back to plain centering. */
+.app-shell { --chat-shift: calc((var(--sidebar-width) + 1px) / -2); }
+.app-shell.is-sidebar-collapsed { --chat-shift: 0px; }
+.app-shell.is-panel-open { --chat-shift: calc((var(--panel-width, 260px) - var(--sidebar-width)) / 2); }
+.app-shell.is-sidebar-collapsed.is-panel-open { --chat-shift: calc((var(--panel-width, 260px) + 1px) / 2); }
+.app-shell.is-panel-open.is-sidebar-rail:not(.is-sidebar-collapsed) {
+  --chat-shift: calc((var(--panel-width, 260px) - 52px) / 2);
+}
+
+.messages-inner,
+.composer-inner {
+  --chat-slack: max(0px, (100% - 720px) / 2);
+  --chat-offset: clamp(-1 * var(--chat-slack), var(--chat-shift, 0px), var(--chat-slack));
+  margin-inline: calc(var(--chat-slack) + var(--chat-offset)) calc(var(--chat-slack) - var(--chat-offset));
+}
+
 .messages-inner {
   max-width: 720px;
-  margin: 0 auto;
   display: flex;
   flex-direction: column;
   gap: 20px;

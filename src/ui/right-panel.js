@@ -12,8 +12,8 @@ import { createTasksTab } from './task-panel.js';
 import { createSideChatTab } from './panel-side-chat.js';
 import { createGitGraphTab } from './panel-git-graph.js';
 
-export const DEFAULT_PANEL_WIDTH = 420;
-export const MIN_PANEL_WIDTH = 320;
+export const DEFAULT_PANEL_WIDTH = 260;
+export const MIN_PANEL_WIDTH = 220;
 export const KEYBOARD_STEP = 16;
 
 const WIDTH_KEY = 'stasiunai:panel-width';
@@ -62,7 +62,7 @@ function writeStorage(key, value) {
 }
 
 /**
- * Clamp panel width between 320px and 60% of the viewport width.
+ * Clamp panel width between 220px (same as the left sidebar) and 60% of the viewport width.
  * @param {number} width
  * @param {number} [viewportWidth]
  * @returns {number}

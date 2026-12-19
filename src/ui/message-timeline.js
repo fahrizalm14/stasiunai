@@ -5,7 +5,7 @@ import { displayPath, summarizeSteps, changedFiles, testResultForStep, totals } 
 import { createCommandView, createDiffView, createStats, createTodoCard, updateStats } from './step-views.js';
 import { createWorkBlock, oneLine } from './work-block.js';
 import { readPlanBlocks } from '../core/plans.js';
-import { questionRanges } from '../core/questions.js';
+import { pendingQuestionRanges, questionRanges } from '../core/questions.js';
 import { createIcon } from './icons.js';
 import { createFileIcon } from './language-icons.js';
 
@@ -319,7 +319,13 @@ export function createMessageTimeline(handlers = {}, options = {}) {
    */
   function update(text, steps, live = false, answerOffset, hideQuestion = false) {
     const lastTodo = steps.findLast(step => step.info?.op === 'todo' && Array.isArray(step.info.todos));
-    const ranges = [...(lastTodo ? readPlanBlocks(text).ranges : []), ...(hideQuestion ? questionRanges(text) : [])]
+    // While streaming, question blocks stay hidden: unfinished ones, and finished ones that will become
+    // the dock question once the turn settles. Otherwise the block flashes as markdown and shifts layout.
+    const ranges = [
+      ...(lastTodo ? readPlanBlocks(text).ranges : []),
+      ...(hideQuestion || live ? questionRanges(text) : []),
+      ...(live ? pendingQuestionRanges(text) : []),
+    ]
       .sort((a, b) => a[0] - b[0]);
     const finalStart = Number.isSafeInteger(answerOffset) ? Math.max(0, Math.min(text.length, answerOffset)) : null;
     const keys = new Set();

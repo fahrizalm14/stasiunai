@@ -18,7 +18,7 @@
 
 .composer-inner {
   max-width: 720px;
-  margin-inline: auto;
+  /* margin-inline is set in layout.css so the composer follows the chat shift. */
 }
 
 .composer-frame {
