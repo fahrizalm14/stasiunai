@@ -40,6 +40,11 @@
   margin-inline: 6px 4px;
   opacity: 1;
 }
+.messages-jump[data-unseen="true"] {
+  background: var(--send-bg);
+  border-color: transparent;
+  color: var(--send-fg);
+}
 /* Keep the count readable when the chat pane cannot fit the full label. */
 .messages-pane { container-name: chat-pane; container-type: inline-size; }
 .messages-jump-count { display: none; }

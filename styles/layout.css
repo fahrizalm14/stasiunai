@@ -356,7 +356,7 @@ html[data-platform="desktop"] .app-shell.is-sidebar-collapsed .chat-topbar {
   gap: 6px;
   height: var(--control-xs);
   padding: 0 9px 0 6px;
-  border: 1px solid var(--border-subtle);
+  border: 0;
   border-radius: var(--radius-pill);
   background: transparent;
   color: var(--text-secondary);
@@ -364,12 +364,11 @@ html[data-platform="desktop"] .app-shell.is-sidebar-collapsed .chat-topbar {
   font-size: var(--text-3xs);
   line-height: 1;
   cursor: pointer;
-  transition: background var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard);
+  transition: background var(--dur-fast) var(--ease-standard);
 }
 
 .context-meter-btn:hover {
   background: var(--surface-hover);
-  border-color: var(--border-strong);
 }
 
 .context-meter-btn[data-level="warn"] {
@@ -403,9 +402,11 @@ html[data-platform="desktop"] .app-shell.is-sidebar-collapsed .chat-topbar {
 }
 
 .context-progress-bar.context-meter-track {
+  box-sizing: border-box;
   width: 24px;
-  height: 4px;
+  height: 6px;
   flex-shrink: 0;
+  border: 1px solid var(--border-strong);
 }
 
 .context-progress-fill {
