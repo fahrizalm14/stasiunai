@@ -86,6 +86,26 @@ function editInfo(path, pairs, op = 'edit') {
   return { op, path, added, removed, diff: capDiff(diff) };
 }
 
+/**
+ * Extract line stats and capped diff lines from a unified diff string when a CLI provides one.
+ * @param {string} text
+ * @returns {{added: number, removed: number, diff: string[]} | null}
+ */
+function parseUnifiedDiff(text) {
+  if (typeof text !== 'string' || !text.trim()) return null;
+  const lines = [];
+  let added = 0;
+  let removed = 0;
+  for (const raw of text.replace(/\n$/, '').split('\n')) {
+    if (raw.startsWith('+++') || raw.startsWith('---') || raw.startsWith('diff --git') || raw.startsWith('index ')) continue;
+    if (raw.startsWith('@@')) lines.push(raw);
+    else if (raw.startsWith('+')) { added += 1; lines.push(raw); }
+    else if (raw.startsWith('-')) { removed += 1; lines.push(raw); }
+    else if (raw.startsWith(' ')) lines.push(raw);
+  }
+  return lines.length ? { added, removed, diff: capDiff(lines) } : null;
+}
+
 export function normalizeTodos(items, { inferCurrent = false } = {}) {
   if (!Array.isArray(items)) return undefined;
   const todos = items.flatMap(item => {
@@ -156,7 +176,16 @@ export function codexStepInfo(item) {
         op: /** @type {'edit'|'create'|'delete'} */ (change.kind === 'add' ? 'create'
           : change.kind === 'delete' ? 'delete' : 'edit'),
       }));
-      return files.length ? { op: files.length === 1 ? files[0].op : 'edit', path: files[0].path, files } : undefined;
+      if (!files.length) return undefined;
+      const diffParts = changes.map(change => str(change?.diff) || str(change?.patch)).filter(Boolean);
+      const rawDiff = diffParts.length ? diffParts.join('\n') : str(item.diff) || str(item.patch);
+      const parsed = parseUnifiedDiff(rawDiff);
+      return {
+        op: files.length === 1 ? files[0].op : 'edit',
+        path: files[0].path,
+        files,
+        ...(parsed ? { added: parsed.added, removed: parsed.removed, diff: parsed.diff } : {}),
+      };
     }
     case 'todo_list':
     case 'plan': {
@@ -181,10 +210,17 @@ export function agyStepInfo(name, params) {
   const path = str(params.TargetFile) || str(params.AbsolutePath) || str(params.Path);
   if (str(params.CommandLine)) return { op: 'command', command: clip(params.CommandLine) };
   if (!path) return undefined;
-  if (/write|create/.test(lower)) return editInfo(path, [['', str(params.CodeContent)]], 'create');
+  if (/write|create/.test(lower)) {
+    const content = str(params.CodeContent) || str(params.Content);
+    return editInfo(path, [['', content]], 'create');
+  }
   if (/replace|edit|patch/.test(lower)) {
-    const chunks = Array.isArray(params.ReplacementChunks) ? params.ReplacementChunks : [params];
-    return editInfo(path, chunks.map(chunk => [str(chunk?.TargetContent), str(chunk?.ReplacementContent)]));
+    const chunks = Array.isArray(params.ReplacementChunks) ? params.ReplacementChunks
+      : Array.isArray(params.Edits) ? params.Edits : [params];
+    return editInfo(path, chunks.map(chunk => [
+      str(chunk?.TargetContent) || str(chunk?.Target),
+      str(chunk?.ReplacementContent) || str(chunk?.Replacement),
+    ]));
   }
   if (/view|read/.test(lower)) return { op: 'read', path };
   return undefined;

@@ -28,7 +28,7 @@ function splitFiles(text) {
 }
 
 /** Display reported paths as text only. The artifact registry handles validation separately. */
-export function createAnswerFiles({ onOpenChanges, displayPath } = {}) {
+export function createAnswerFiles({ onOpenChanges, onOpenArtifact, displayPath } = {}) {
   const el = document.createElement('details');
   el.className = 'answer-files';
   let lastList;
@@ -42,7 +42,7 @@ export function createAnswerFiles({ onOpenChanges, displayPath } = {}) {
     lastList = key;
     const summary = document.createElement('summary');
     const label = document.createElement('span');
-    label.textContent = t('panel.static.7');
+    label.textContent = `${t('panel.static.7')} `;
     const count = document.createElement('span');
     count.className = 'answer-files-count';
     count.textContent = String(paths.length);
@@ -52,15 +52,16 @@ export function createAnswerFiles({ onOpenChanges, displayPath } = {}) {
     summary.append(createIcon('file', { size: 16 }), label, count, preview,
       createIcon('chevron-right', { size: 14 }));
     el.replaceChildren(summary);
+    const openFile = onOpenArtifact ?? onOpenChanges;
     for (const path of paths) {
-      const row = document.createElement(onOpenChanges ? 'button' : 'div');
+      const row = document.createElement(openFile ? 'button' : 'div');
       row.className = 'answer-file';
       const shown = displayPath?.(path) || path;
       row.title = path;
-      if (onOpenChanges) {
+      if (openFile) {
         row.type = 'button';
-        row.setAttribute('aria-label', `${t('panel.static.16')} · ${shown}`);
-        row.addEventListener('click', () => onOpenChanges(path));
+        row.setAttribute('aria-label', onOpenArtifact ? `Buka artefak · ${shown}` : `${t('panel.static.16')} · ${shown}`);
+        row.addEventListener('click', () => openFile(path));
       }
       const value = document.createElement('code');
       const split = shown.lastIndexOf('/') + 1;
@@ -70,7 +71,7 @@ export function createAnswerFiles({ onOpenChanges, displayPath } = {}) {
       name.textContent = shown.slice(split);
       value.append(folder, document.createElement('wbr'), name);
       row.append(createFileIcon(path), value);
-      if (onOpenChanges) row.append(createIcon('chevron-right', { size: 14 }));
+      if (openFile) row.append(createIcon('chevron-right', { size: 14 }));
       el.append(row);
     }
     return body;

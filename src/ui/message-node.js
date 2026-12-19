@@ -9,6 +9,8 @@ import { createAgentIcon, createIcon } from './icons.js';
 import { isLimitBlocking } from '../core/limit-switch.js';
 import { createImageStrip, imagePathsFromSteps, splitUploadedImages } from './message-images.js';
 import { createBlockedCard, createQuestionCard } from './turn-cards.js';
+import { createAnswerFiles } from './answer-files.js';
+import { changedFiles } from './step-summary.js';
 import { turnBreakdown } from './context-meter.js';
 import { renderUserText } from './user-text.js';
 import { formatDuration, formatRelativeTime } from './time.js';
@@ -310,7 +312,9 @@ export function createMessageNode(msg, handlers) {
   questionNoteText.className = 'msg-question-note-text';
   questionNote.append(questionNoteLabel, questionNoteText);
   const blockedCard = createBlockedCard(handlers, () => msg.id);
-  article.append(header, timeline.el, imageStrip.el, turnChanges.el, questionCard.el, questionNote, blockedCard.el,
+  const deliveries = createAnswerFiles({ onOpenArtifact: handlers.onOpenArtifact, displayPath: handlers.displayPath });
+  deliveries.el.hidden = true;
+  article.append(header, timeline.el, imageStrip.el, deliveries.el, turnChanges.el, questionCard.el, questionNote, blockedCard.el,
     notesEl, limitBox, errorBox, usageEl);
 
   let lastSnap = null;
@@ -408,8 +412,16 @@ export function createMessageNode(msg, handlers) {
 
     const permissionRange = ['read-only', 'read'].includes(nextMsg.blocked?.permission)
       ? planPermissionRange(copyText) : null;
+    const paths = nextMsg.managedArtifacts && !isStreaming
+      ? [...new Set(steps.filter(step => step.output && step.kind === 'file').map(step => step.detail))] : [];
+    const showPath = handlers.displayPath ?? (path => path);
+    const changed = changedFiles(steps);
+    const changedKeys = new Set(changed.flatMap(file => [file.path, showPath(file.path)]));
+    const deliveryPaths = paths.filter(path => !changedKeys.has(path) && !changedKeys.has(showPath(path)));
     timeline.update(permissionRange ? copyText.slice(0, permissionRange[0]) : copyText, nextMsg.steps || [],
-      isStreaming, nextMsg.answerOffset, Boolean(nextMsg.question));
+      isStreaming, nextMsg.answerOffset, Boolean(nextMsg.question), nextMsg.managedArtifacts ? paths : null);
+    deliveries.el.hidden = !deliveryPaths.length;
+    if (deliveryPaths.length) deliveries.update(deliveryPaths.map(path => `Artefak: ${path}`).join('\n'));
     turnChanges.update(nextMsg.steps || [], nextMsg.status);
     imageStrip.update(imagePathsFromSteps(nextMsg.steps));
 
