@@ -11,6 +11,7 @@ import { isLimitBlocking } from '../core/limit-switch.js';
 import { createImageStrip, imagePathsFromSteps, splitUploadedImages } from './message-images.js';
 import { createBlockedCard, createMemoryActionCard, createQuestionCard } from './turn-cards.js';
 import { createAnswerFiles } from './answer-files.js';
+import { changedFiles } from './step-summary.js';
 import { turnBreakdown } from './context-meter.js';
 import { renderUserText } from './user-text.js';
 import { formatDuration, formatRelativeTime } from './time.js';
@@ -421,10 +422,14 @@ export function createMessageNode(msg, handlers) {
       ? planPermissionRange(copyText) : null;
     const paths = nextMsg.managedArtifacts && !isStreaming
       ? [...new Set(steps.filter(step => step.output && step.kind === 'file').map(step => step.detail))] : [];
+    const showPath = handlers.displayPath ?? (path => path);
+    const changed = changedFiles(steps);
+    const changedKeys = new Set(changed.flatMap(file => [file.path, showPath(file.path)]));
+    const deliveryPaths = paths.filter(path => !changedKeys.has(path) && !changedKeys.has(showPath(path)));
     timeline.update(permissionRange ? copyText.slice(0, permissionRange[0]) : copyText, nextMsg.steps || [],
       isStreaming, nextMsg.answerOffset, Boolean(nextMsg.question), nextMsg.managedArtifacts ? paths : null);
-    deliveries.el.hidden = !paths.length;
-    if (paths.length) deliveries.update(paths.map(path => `Artefak: ${path}`).join('\n'));
+    deliveries.el.hidden = !deliveryPaths.length;
+    if (deliveryPaths.length) deliveries.update(deliveryPaths.map(path => `Artefak: ${path}`).join('\n'));
     turnChanges.update(nextMsg.steps || [], nextMsg.status);
     imageStrip.update(imagePathsFromSteps(nextMsg.managedArtifacts ? steps.filter(step => step.output) : steps));
 

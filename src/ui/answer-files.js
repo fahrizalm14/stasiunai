@@ -42,7 +42,7 @@ export function createAnswerFiles({ onOpenChanges, onOpenArtifact, displayPath }
     lastList = key;
     const summary = document.createElement('summary');
     const label = document.createElement('span');
-    label.textContent = t('panel.static.7');
+    label.textContent = `${t('panel.static.7')} `;
     const count = document.createElement('span');
     count.className = 'answer-files-count';
     count.textContent = String(paths.length);

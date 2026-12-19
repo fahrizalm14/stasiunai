@@ -368,10 +368,26 @@ export function createMessageTimeline(handlers = {}, options = {}) {
     function addText(end) {
       let segment = visibleText(offset, end);
       if (deliveries === null && precedingStep === answerKey && !live && /^Artefak:[ \t]+/im.test(segment)) {
-        files ??= createAnswerFiles({ onOpenChanges: handlers.onOpenChanges, displayPath: handlers.displayPath });
+        files ??= createAnswerFiles({
+          onOpenArtifact: handlers.onOpenArtifact,
+          onOpenChanges: handlers.onOpenChanges,
+          displayPath: handlers.displayPath,
+        });
         const body = files.update(segment);
-        showFiles = body !== segment;
-        segment = body;
+        if (body !== segment) {
+          const showPath = handlers.displayPath ?? displayPath;
+          const changedKeys = new Set(changedFiles(steps).flatMap(file => [file.path, showPath(file.path)]));
+          const reported = artifactReportLines(segment)
+            .map(item => item.path)
+            .filter(path => !changedKeys.has(path) && !changedKeys.has(showPath(path)));
+          if (reported.length) {
+            files.update(reported.map(path => `Artefak: ${path}`).join('\n'));
+            showFiles = true;
+          } else {
+            showFiles = false;
+          }
+          segment = body;
+        }
       }
       offset = end;
       if (!segment.trim()) return;
@@ -458,3 +474,4 @@ export function createMessageTimeline(handlers = {}, options = {}) {
     },
   };
 }
+import { artifactReportLines } from '../core/turn-artifacts.js';

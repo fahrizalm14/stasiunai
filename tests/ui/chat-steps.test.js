@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import * as claude from '../../src/core/agents/claude.js';
 import { recordAgentStep } from '../../src/core/agent-steps.js';
-import { claudeStepInfo, codexStepInfo, lineDiff, sanitizeStepInfo } from '../../src/core/step-info.js';
+import { claudeStepInfo, codexStepInfo, agyStepInfo, lineDiff, sanitizeStepInfo } from '../../src/core/step-info.js';
 import { createMessageNode } from '../../src/ui/message-node.js';
 import { mapStoredMessage } from '../../src/ui/stored-chat.js';
 import { changedFiles, displayPath, parseTestResult, summarizeSteps } from '../../src/ui/step-summary.js';
@@ -197,3 +197,54 @@ test('diff and command lines are syntax-coloured through DOMPurify, plain withou
     expect(plain.querySelector('.step-diff-code').textContent).toBe('x');
   }, { hljs, DOMPurify });
 });
+
+test('Codex diffs and Antigravity write_file/edit_file schemas produce consistent stats', () => {
+  const codex = codexStepInfo({
+    type: 'file_change',
+    changes: [{
+      path: '/r/styles/layout.css',
+      kind: 'update',
+      diff: '--- a/styles/layout.css\n+++ b/styles/layout.css\n@@ -1 +1,2 @@\n-color: red;\n+color: blue;\n+margin: 0;',
+    }],
+  });
+  expect(codex).toMatchObject({ op: 'edit', path: '/r/styles/layout.css', added: 2, removed: 1 });
+  expect(changedFiles([{ id: 'cx', kind: 'file', title: 'Perubahan file', state: 'done', info: codex }]))
+    .toEqual([{ path: '/r/styles/layout.css', op: 'edit', added: 2, removed: 1 }]);
+
+  expect(agyStepInfo('write_file', { Path: '/r/a.js', Content: 'const a = 1;\n' }))
+    .toMatchObject({ op: 'create', path: '/r/a.js', added: 1, removed: 0 });
+  expect(agyStepInfo('edit_file', { Path: '/r/a.js', Target: 'const a = 1;', Replacement: 'const a = 2;' }))
+    .toMatchObject({ op: 'edit', path: '/r/a.js', added: 1, removed: 1 });
+  expect(agyStepInfo('edit_file', {
+    Path: '/r/a.js',
+    Edits: [{ Target: 'a', Replacement: 'b' }, { Target: 'c', Replacement: 'd\ne' }],
+  })).toMatchObject({ op: 'edit', path: '/r/a.js', added: 3, removed: 2 });
+});
+
+test('changed workspace files are not duplicated in the Artefak card, and Artefak summary keeps a space', () => withDOM(root => {
+  const message = mapStoredMessage({
+    id: 'dup', role: 'assistant', status: 'done', managedArtifacts: true,
+    text: 'Selesai.\n\nArtefak: /r/styles/layout.css\nArtefak: /out/report.html',
+    steps: [
+      { id: 'e', kind: 'file', title: 'Edit', detail: 'ok', state: 'done', textOffset: 0,
+        info: { op: 'edit', path: '/r/styles/layout.css', added: 1, removed: 0, diff: ['+a'] } },
+      { id: 'o1', kind: 'file', title: 'Artefak dihasilkan', detail: '/r/styles/layout.css', state: 'done', output: true },
+      { id: 'o2', kind: 'file', title: 'Artefak dihasilkan', detail: '/out/report.html', state: 'done', output: true },
+    ],
+  });
+  const record = createMessageNode(message, {
+    onRetry() {},
+    onOpenChanges() {},
+    onOpenArtifact() {},
+    displayPath: path => path.replace('/r/', ''),
+  });
+  root.append(record.el);
+  const deliveries = record.el.querySelector('.answer-files');
+  const changes = record.el.querySelector('.turn-changes');
+  expect(deliveries.hidden).toBe(false);
+  expect(deliveries.querySelector('summary').textContent).toContain('Artefak 1');
+  expect(deliveries.querySelectorAll('code').map(node => node.textContent)).toEqual(['/out/report.html']);
+  expect(changes.hidden).toBe(false);
+  expect(changes.querySelector('.turn-changes-title').textContent).toBe('1 file diubah');
+  expect(changes.querySelector('.turn-changes-name').textContent).toBe('styles/layout.css');
+}));
