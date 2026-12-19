@@ -145,11 +145,7 @@ export function createContextMeter(container, { popover, onCompact }) {
     const title = document.createElement('div');
     title.className = 'context-popover-title';
     panelLabel(title, 'textContent', 'extra.localization.22');
-    const pct = document.createElement('span');
-    pct.className = 'context-popover-pct';
-    pct.dataset.level = stats.known ? stats.level : 'unknown';
-    pct.textContent = stats.known ? `${stats.percent}%` : '—';
-    header.append(title, pct);
+    header.append(title);
 
     const bar = document.createElement('div');
     bar.className = 'context-progress-bar';
@@ -161,7 +157,7 @@ export function createContextMeter(container, { popover, onCompact }) {
     const fill = document.createElement('div');
     fill.className = 'context-progress-fill';
     fill.dataset.level = stats.known ? stats.level : 'unknown';
-    fill.style.width = `${stats.known ? Math.max(2, stats.percent) : 0}%`;
+    fill.style.width = `${stats.known ? stats.percent : 0}%`;
     bar.append(fill);
 
     const fmt = n => n.toLocaleString(getLocale());
@@ -255,7 +251,7 @@ export function createContextMeter(container, { popover, onCompact }) {
       }
     });
 
-    panel.append(header, bar, summary, details, hint, action, compactBar, progress, cancel);
+    panel.append(header, summary, bar, details, hint, action, compactBar, progress, cancel);
     return {
       panel,
       translate() {
@@ -281,7 +277,7 @@ export function createContextMeter(container, { popover, onCompact }) {
       align: 'right',
       preferAbove: false,
       minWidth: 270,
-      estimatedHeight: 210,
+      estimatedHeight: 250,
     });
     if (opened) stopTranslation = onLocaleChange(() => {
       if (globalThis.document !== ownerDocument) {
@@ -313,10 +309,10 @@ export function createContextMeter(container, { popover, onCompact }) {
       button.setAttribute('aria-label', t('extra.localization.36'));
       return;
     }
-    const label = `${formatCompactTokens(stats.tokens)} · ${stats.percent}%`;
+    const label = formatCompactTokens(stats.tokens);
     button.dataset.level = stats.level;
     if (labelEl.textContent !== label) labelEl.textContent = label;
-    button.title = t('context.tooltip', { used: stats.tokens.toLocaleString(getLocale()), window: stats.window.toLocaleString(getLocale()), percent: stats.percent });
+    button.title = t('context.tooltip', { used: stats.tokens.toLocaleString(getLocale()), window: stats.window.toLocaleString(getLocale()) });
     button.setAttribute('aria-label', t('context.summary_aria', { label }));
   }
 

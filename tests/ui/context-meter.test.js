@@ -84,7 +84,7 @@ test('Codex edit recording has no active context size, so the meter shows unknow
     btn.dispatchEvent(new Event('click'));
     const content = opened().content;
     expect(content.querySelector('.context-popover-stat').textContent).toContain('Konteks belum diketahui');
-    expect(content.querySelector('.context-popover-pct').textContent).toBe('—');
+    expect(content.querySelector('.context-popover-pct')).toBeNull();
     const details = content.querySelector('.context-popover-details').textContent;
     expect(details).toContain(`Total giliran terakhir (semua permintaan): ${fmt(67_216)} masuk`);
     expect(details).toContain(`Baca cache: ${fmt(58_368)}`);
@@ -105,7 +105,8 @@ test('recorded usage fills the popover with the context figure and separate turn
   await withDOM(async root => {
     const { host, meter, opened } = mountMeter(root);
     meter.render(conversation('claude', usage));
-    expect(host.querySelector('.context-meter-label').textContent).toBe('43K · 4%');
+    expect(host.querySelector('.context-meter-label').textContent).toBe('43K');
+    expect(host.querySelector('.context-meter-btn').title).not.toContain('%');
     host.querySelector('.context-meter-btn').dispatchEvent(new Event('click'));
     const details = opened().content.querySelector('.context-popover-details').textContent;
     expect(details).toContain(`Total giliran terakhir (semua permintaan): ${fmt(124_803)} masuk`);
