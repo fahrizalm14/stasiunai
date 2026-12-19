@@ -8,14 +8,14 @@ import { canGrantTurnNetwork } from '../turn-network.js';
 import { agyStepInfo } from '../step-info.js';
 import { agyModel, listModels as catalog, mapEffort } from './models.js';
 
-// Headless agy auto-denies shell commands that no rule allows, and `--mode plan`
-// only writes a plan, so presets grant commands through session settings (SPEC §4).
+// Headless agy uses session permissions. Plan uses the built-in file readers.
 const READ_COMMANDS = ['ls', 'cat', 'head', 'tail', 'wc', 'find', 'rg', 'grep', 'pwd',
   'git status', 'git diff', 'git log', 'git show', 'git remote', 'git branch', 'git rev-parse',
   'gh issue list', 'gh issue view', 'gh pr list', 'gh pr view', 'gh repo view'];
 const DEV_COMMANDS = ['bun test', 'node --check', 'npm test'];
 
 const READ_ONLY_DENY = ['write_to_file', 'replace_file_content', 'multi_replace_file_content', 'write_file', 'edit_file'];
+const PLAN_DENY = [...READ_ONLY_DENY, 'write_file(*)', 'command(*)', 'mcp(*)', 'execute_url(*)'];
 
 /** @param {string[]} commands */
 export function allowRules(commands) {
@@ -32,13 +32,13 @@ export function buildArgs(opts) {
     ? [`-p=${opts.prompt}`, '--output-format', 'stream-json', '--disable-slash-commands', `--add-dir=${opts.cwd}`]
     : ['--input-format', 'stream-json', '--output-format', 'stream-json', '--disable-slash-commands', `--add-dir=${opts.cwd}`];
   const permission = permissionPreset(opts.permission);
+  if (opts.artifactOutput && permission !== 'read') args.push(`--add-dir=${opts.artifactOutput}`);
   const network = opts.networkAccess === true && canGrantTurnNetwork({ ...opts, agent: 'agy' });
   if (opts.minimal) {
-    args.push(`--settings=${JSON.stringify({ permissions: { allow: [], deny: READ_ONLY_DENY } })}`);
+    args.push(`--settings=${JSON.stringify({ agentMode: '', permissions: { allow: [], deny: PLAN_DENY } })}`);
   } else if (permission === 'read') {
-    const allow = allowRules(READ_COMMANDS);
-    if (network) allow.push('read_url(*)');
-    args.push('--sandbox', `--settings=${JSON.stringify({ permissions: { allow, deny: READ_ONLY_DENY } })}`);
+    const allow = network ? ['read_url(*)'] : [];
+    args.push('--sandbox', `--settings=${JSON.stringify({ agentMode: '', permissions: { allow, deny: PLAN_DENY } })}`);
   } else {
     const allow = allowRules([...READ_COMMANDS, ...DEV_COMMANDS]);
     if (network) {
@@ -46,7 +46,7 @@ export function buildArgs(opts) {
       allow.push('read_url(*)');
     }
     args.push('--mode', 'accept-edits');
-    args.push(`--settings=${JSON.stringify({ permissions: { allow } })}`);
+    args.push(`--settings=${JSON.stringify({ permissions: { allow, deny: ['mcp(*)'] } })}`);
   }
   if (opts.sessionId) args.push(`--conversation=${opts.sessionId}`);
   const model = agyModel(opts.model, opts.effort, opts.modelVariants);
@@ -306,7 +306,8 @@ export function run(platform, opts) {
   if (canAsk(opts)) {
     const model = agyModel(opts.model, opts.effort, opts.modelVariants);
     return runAgent(platform, { ...opts, model, interactiveRpc: true }, 'agy', async (host, options) =>
-      [await command(host, options), ['acp', '--sandbox', '--add-dir=' + options.cwd]], parseLine);
+      [await command(host, options), ['acp', '--sandbox', '--include-default-customizations=false', '--add-dir=' + options.cwd,
+        ...(options.artifactOutput ? ['--add-dir=' + options.artifactOutput] : [])]], parseLine);
   }
   return runAgent(platform, { ...opts, interactiveRpc: false }, 'agy', async (host, options) => [
     await command(host, options), buildArgs(options),

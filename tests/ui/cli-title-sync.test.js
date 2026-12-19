@@ -41,6 +41,17 @@ test('a manual rename is never overwritten by the CLI title', async () => {
   expect(conversation.title).toBe('Judul saya');
 });
 
+test('an augmented CLI prompt cannot replace the title from the original user request', async () => {
+  const { run, renames, conversation } = harness({
+    files: { '~/.codex/session_index.jsonl': `${JSON.stringify({ id: SID, thread_name: 'Follow StasiunAI agent rules' })}\n` },
+    conv: { title: 'Perbaiki judul chat' },
+  });
+  run({ hasAppContext: true });
+  await flush();
+  expect(renames).toEqual([]);
+  expect(conversation.title).toBe('Perbaiki judul chat');
+});
+
 test('keeps the local title when the CLI has not written one', async () => {
   const { run, renames, conversation } = harness({});
   run();

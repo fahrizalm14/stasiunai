@@ -62,6 +62,11 @@ import { createBackgroundWork } from '../core/background-work.js';
  * @property {Array<{tool: string, path?: string, write: boolean}>} [denials] Permission refusals reported by the CLI.
  * @property {import('../core/permission-block.js').PermissionBlock} [blocked]
  * @property {import('./turn-outcome.js').MessageQuestion} [question]
+ * @property {boolean} [managedArtifacts] Use the chat output folder for this turn's deliverables.
+ * @property {number} [appActionStart] Start of a structured action in the raw answer.
+ * @property {string} [appActionError]
+ * @property {{action: 'add'|'edit'|'remove', scope: 'session'|'project'|'global', status: string,
+ *   target?: string, previous?: string, text?: string, projectId?: string}} [memoryAction]
  * @property {string} [interruptedTaskId] Queue row of a turn cut off by a reload.
  * @property {'preparing'|'waiting'|'working'} [activity] Transient UI phase while a turn is streaming.
  * @property {number} [startedAt]

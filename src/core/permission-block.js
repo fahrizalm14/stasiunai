@@ -17,9 +17,8 @@ const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' 
 const WRITE_OPS = new Set(['edit', 'create', 'delete']);
 const PLAN_PERMISSION_REQUEST = /(?:^|\n)\x60{3}stasiunai-permission[ \t]*\r?\n[ \t]*auto[ \t]*\r?\n\x60{3}[ \t]*\s*$/;
 
-export const PLAN_PERMISSION_INSTRUCTION = 'Preset Plan hanya untuk membaca. Jika permintaan pengguna memerlukan perubahan, '
-  + 'jelaskan rencananya lalu akhiri jawaban dengan blok berikut agar StasiunAI bisa meminta persetujuan pengguna. '
-  + 'Gunakan blok ini hanya jika pekerjaan memang perlu dilanjutkan dengan izin Auto.\n\n'
+export const PLAN_PERMISSION_INSTRUCTION = 'StasiunAI Plan is read-only. Analyze and write the plan in chat. '
+  + 'If the user asks you to carry out a change, explain the plan and end the turn with this approval block before any edit:\n\n'
   + '\x60\x60\x60stasiunai-permission\nauto\n\x60\x60\x60';
 
 /** @param {string} text */

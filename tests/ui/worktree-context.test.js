@@ -94,7 +94,8 @@ test('every adapter starts a new worktree session with the context note once and
       expect(turns.send('lanjut')).toBe(true);
       await until(() => runs.length > before, 'resume run');
       await until(() => !conv.running, 'resume done');
-      expect(runs.at(-1).options.prompt).toBe('lanjut');
+      expect(runs.at(-1).options.prompt.startsWith('lanjut\n\nStasiunAI session:')).toBe(true);
+      expect(runs.at(-1).options.prompt).toContain('"worktree":true');
       expect(runs.at(-1).options.prompt).not.toContain('Konteks worktree:');
     }
   }

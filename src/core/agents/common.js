@@ -32,6 +32,7 @@ import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.j
  * @typedef {Object} AgentOptions
  * @property {string} prompt
  * @property {string} cwd
+ * @property {string} [artifactOutput] Additional writable folder assigned by StasiunAI.
  * @property {string} [model]
  * @property {Partial<Record<'low'|'medium'|'high'|'max', string>>} [modelVariants]
  * @property {'low'|'medium'|'high'|'max'} [effort]

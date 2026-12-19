@@ -14,7 +14,8 @@ test('Claude reads the prompt from stdin as stream-json and configures resume, m
     '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--include-partial-messages', '--replay-user-messages',
     '--strict-mcp-config', '--disable-slash-commands',
-    '--permission-mode', 'bypassPermissions', '--resume', base.sessionId,
+    '--setting-sources', 'project', '--permission-mode', 'bypassPermissions',
+    '--disallowedTools', 'Artifact,Skill', '--settings={"disableArtifact":true,"permissions":{}}', '--resume', base.sessionId,
     '--model', 'haiku', '--effort', 'max',
   ]);
   expect(args).not.toContain(prompt);
@@ -59,7 +60,8 @@ test('turn network grants preserve existing sandbox and command permissions', ()
     allow: [...settings(agy.buildArgs(agyPlan)).permissions.allow, 'read_url(*)'],
   });
   const claudePlan = claude.buildArgs({ ...opts, permission: 'read-only', protectWrites: true, networkAccess: true });
-  expect(claudePlan).toContain('plan');
+  expect(claudePlan).toContain('default');
+  expect(claudePlan).toContain('Read,Glob,Grep,WebFetch,WebSearch');
   expect(settings(claudePlan).permissions).toEqual({
     blockWritesOutsideWorkingDirectories: true, allow: ['WebFetch', 'WebSearch'],
   });
@@ -81,7 +83,7 @@ test('Antigravity arguments map model variant and include remote project only in
   const opts = { ...base, model: 'gemini-4-neon-low', effort: 'max', project: 'my-project' };
   expect(agy.buildArgs({ ...opts, remote: true })).toEqual([
     '--input-format', 'stream-json', '--output-format', 'stream-json', '--disable-slash-commands', `--add-dir=${base.cwd}`, '--mode', 'accept-edits',
-    `--settings=${JSON.stringify({ permissions: { allow: agy.allowRules(['ls', 'cat', 'head', 'tail', 'wc', 'find', 'rg', 'grep', 'pwd', 'git status', 'git diff', 'git log', 'git show', 'git remote', 'git branch', 'git rev-parse', 'gh issue list', 'gh issue view', 'gh pr list', 'gh pr view', 'gh repo view', 'bun test', 'node --check', 'npm test']) } })}`,
+    `--settings=${JSON.stringify({ permissions: { allow: agy.allowRules(['ls', 'cat', 'head', 'tail', 'wc', 'find', 'rg', 'grep', 'pwd', 'git status', 'git diff', 'git log', 'git show', 'git remote', 'git branch', 'git rev-parse', 'gh issue list', 'gh issue view', 'gh pr list', 'gh pr view', 'gh repo view', 'bun test', 'node --check', 'npm test']), deny: ['mcp(*)'] } })}`,
     `--conversation=${base.sessionId}`, '--model=gemini-4-neon-xhigh', '--remote-agent', '--project=my-project',
   ]);
   const line = agy.userLine(prompt);
@@ -96,7 +98,7 @@ test('Antigravity arguments map model variant and include remote project only in
 
 test('permission presets for all adapters', () => {
   const matrix = [
-    ['read-only', 'plan', 'read-only', '--sandbox'],
+    ['read-only', 'default', 'read-only', '--sandbox'],
     // Tanya asks per action in Claude Code; Codex exec has no approval channel, so it stays in the folder.
     ['ask', 'default', 'workspace-write', 'accept-edits'],
     // Auto has no permission prompts for Claude Code and no sandbox for Codex.
@@ -192,9 +194,11 @@ test('agy presets never use plan mode and grant commands via settings', () => {
   const read = agy.buildArgs({ ...base, permission: 'read-only' });
   expect(read).not.toContain('plan');
   expect(read).not.toContain('accept-edits');
-  const readRules = JSON.parse(read.find((a) => a.startsWith('--settings=')).slice(11)).permissions.allow;
-  expect(readRules).toContain('command(ls *)');
-  expect(readRules).not.toContain('command(bun test)');
+  const readSettings = JSON.parse(read.find((a) => a.startsWith('--settings=')).slice(11));
+  expect(readSettings.agentMode).toBe('');
+  expect(readSettings.permissions.allow).toEqual([]);
+  expect(readSettings.permissions.deny).toContain('command(*)');
+  expect(readSettings.permissions.deny).toContain('write_file(*)');
   const edit = agy.buildArgs({ ...base, permission: 'workspace-write' });
   const editRules = JSON.parse(edit.find((a) => a.startsWith('--settings=')).slice(11)).permissions.allow;
   expect(edit).toContain('accept-edits');
@@ -218,7 +222,9 @@ test('worktree protection blocks writes outside the working directory where supp
   expect(claudeArgs).not.toContain('acceptEdits');
   const settings = JSON.parse(claudeArgs.find(arg => arg.startsWith('--settings=')).slice(11));
   expect(settings.permissions.blockWritesOutsideWorkingDirectories).toBe(true);
-  expect(claude.buildArgs(base).some(arg => arg.startsWith('--settings='))).toBe(false);
+  const normal = JSON.parse(claude.buildArgs(base).find(arg => arg.startsWith('--settings=')).slice(11));
+  expect(normal.permissions.blockWritesOutsideWorkingDirectories).toBeUndefined();
+  expect(normal.disableArtifact).toBe(true);
 
   const codexResume = codex.buildArgs({ ...base, protectWrites: true });
   expect(codexResume).toContain('sandbox_mode="workspace-write"');
@@ -250,7 +256,9 @@ test('minimal mode disables tools and session persistence across adapters', () =
 
   const claudeRead = claude.buildArgs({ cwd: base.cwd, prompt: 'baca', permission: 'read-only' });
   expect(claudeRead).toContain('--disallowedTools');
-  expect(claudeRead).toContain('Edit,Write,NotebookEdit');
+  expect(claudeRead).toContain('Artifact,Skill,mcp__*');
+  expect(claudeRead).toContain('Read,Glob,Grep');
+  expect(claudeRead).not.toContain('plan');
 });
 
 test('Claude approval requests read the CLI input field and reach the host', () => {

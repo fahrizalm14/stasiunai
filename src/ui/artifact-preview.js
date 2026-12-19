@@ -109,6 +109,12 @@ export async function renderFilePreview(platform, item, snapshotPath, scope, onO
   }
 
   const content = await readArtifactText(platform, snapshotPath || item.path, scope);
+  if (item.kind === 'text') {
+    const preview = document.createElement('pre');
+    preview.className = 'artifact-md-wrap artifact-plain-text';
+    preview.textContent = content;
+    return preview;
+  }
   if (item.kind === 'markdown') {
     // Relative image paths resolve next to the document and go through the same path checks as image artifacts.
     const folder = normalizePath(item.path).replace(/\/[^/]*$/, '') || '/';

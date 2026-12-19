@@ -86,13 +86,13 @@ export function createMemoryStore(platform, options = {}) {
     return memories.find(m => m.name !== next.name && key(m.description) === key(next.description));
   }
 
-  async function putMemory(input, { keepExisting = false } = {}) {
+  async function putMemory(input, { keepExisting = false, matchNameOnly = false } = {}) {
     if (containsSecret(input?.description) || containsSecret(input?.body)) {
       throw new Error('Memori mengandung data sensitif.');
     }
     const memory = normalizeMemory(input);
     const all = await readAll();
-    const duplicate = findDuplicate(all, memory);
+    const duplicate = matchNameOnly ? null : findDuplicate(all, memory);
     const previous = all.find(m => m.name === (duplicate?.name ?? memory.name)) ?? null;
     if (keepExisting && previous) return { action: 'unchanged', memory: previous, previous };
     // Keep provenance of the existing fact when an update does not carry its own.

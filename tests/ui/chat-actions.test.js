@@ -1,0 +1,136 @@
+import { expect, test } from 'bun:test';
+import { createConversationService } from '../../src/core/conversations.js';
+import { collectConversationArtifacts } from '../../src/core/artifacts.js';
+import { createWorkspaceFiles } from '../../src/core/workspace-files.js';
+import { openStore } from '../../src/core/store/repo.js';
+import { createNodePlatform } from '../../src/platform/node.js';
+import { createChatTurns } from '../../src/ui/turns.js';
+import { createMemoryServices } from '../../src/ui/memory-services.js';
+import { createMessageNode } from '../../src/ui/message-node.js';
+import { createStore } from '../../src/ui/state.js';
+import { mapStoredMessage } from '../../src/ui/stored-chat.js';
+import { withStoreDir } from '../store/fixture.js';
+import { waitFor, withDOM } from './dom-fixture.js';
+
+const fence = (name, body) => `\`\`\`${name}\n${body}\n\`\`\``;
+
+async function setup(home, respond) {
+  const platform = createNodePlatform();
+  platform.fs.home = async () => home;
+  const repo = await openStore(platform, { dir: `${home}/.stasiunai` });
+  const chats = createConversationService(platform, repo);
+  const store = createStore();
+  store.state.platformMode = 'bridge';
+  for (const agent of ['claude', 'codex', 'agy']) {
+    store.state.modelsByAgent[agent] = [{ id: `model-${agent}`, label: agent, efforts: [] }];
+  }
+  const memory = createMemoryServices({ getPlatform: () => platform, getRepo: () => repo });
+  const conv = store.getActiveConversation();
+  conv.cwd = `${home}/project`;
+  await platform.fs.mkdirp(conv.cwd);
+  let settled;
+  const turns = createChatTurns({
+    store, getPlatform: () => platform, getChats: () => chats, scheduleFrame: queueMicrotask,
+    prepareContext: input => memory.prepareContext(input),
+    prepareMemoryAction: (conversation, request) => memory.prepareMemoryAction(conversation, request),
+    onTurnSettled: (_, __, message) => settled?.resolve(message),
+    async *startTurn(_, agent, options) {
+      yield { type: 'text', delta: await respond({ agent, options, conv, platform }) };
+      yield { type: 'done', status: 'success' };
+    },
+  });
+  async function send(agent, prompt, permission = 'edit') {
+    conv.activeAgent = agent;
+    conv.activeModel = `model-${agent}`;
+    conv.activePermission = permission;
+    settled = Promise.withResolvers();
+    expect(turns.send(prompt)).toBe(true);
+    const message = await settled.promise;
+    expect(message.status).toBe('done');
+    return mapStoredMessage(await repo.getMessage(message.storedId));
+  }
+  return { send, platform, conv, memory, repo };
+}
+
+test('an optional Plan document stays in the chat output, separate from project files and CLI artifacts', () => withStoreDir(async home => {
+  const seen = [];
+  const { send, platform, conv, repo } = await setup(home, async ({ options, conv, platform }) => {
+    seen.push(options);
+    const output = `${home}/.stasiunai/artifacts/${conv.id}/output`;
+    if (options.permission === 'read-only') {
+      expect(options.artifactOutput).toBeUndefined();
+      if (!options.prompt.includes('Simpan rencana sebagai dokumen')) return 'Baca sumber, lalu uji.';
+      return `Rencana sudah siap.\n\n${fence('stasiunai-plan-document', '# Rencana\n\nBaca sumber.')}`;
+    }
+    expect(options.artifactOutput).toBe(output);
+    await platform.fs.writeText(`${output}/plan.md`, '# Rencana revisi');
+    const example = fence('text', `Artefak: ${output}/contoh.md`);
+    await platform.fs.writeText(`${output}/contoh.md`, 'Tidak didaftarkan');
+    const projectFile = `${conv.cwd}/notes.md`;
+    await platform.fs.writeText(projectFile, 'File proyek');
+    return `Revisi selesai.\n\n${example}\n\nArtefak: ${projectFile}\nArtefak: ${output}/plan.md`;
+  });
+  await send('claude', 'Rencanakan saja', 'read-only');
+  const output = `${home}/.stasiunai/artifacts/${conv.id}/output`;
+  const planPath = `${output}/plan.md`;
+  expect(await platform.fs.exists(planPath)).toBe(false);
+  const plan = await send('claude', 'Simpan rencana sebagai dokumen', 'read-only');
+  expect(plan.steps).toContainEqual(expect.objectContaining({ output: true, detail: planPath }));
+  expect(await platform.fs.readText(planPath)).toContain('# Rencana');
+  const workspace = createWorkspaceFiles(platform, repo);
+  await workspace.capture(conv);
+  await send('codex', 'Revisi dokumen');
+  await send('agy', 'Perbarui dokumen');
+  await workspace.capture(conv);
+  expect(seen.map(options => options.prompt).every(prompt => prompt.includes(output))).toBe(true);
+  expect((await collectConversationArtifacts(platform, conv)).items.map(item => item.path)).toEqual([planPath]);
+  expect((await workspace.list(conv.id, home)).map(row => row.path)).toEqual([planPath, planPath]);
+  expect(await platform.fs.readText(planPath)).toBe('# Rencana revisi');
+  await withDOM(root => {
+    const opened = [];
+    const reopened = createMessageNode(plan, { onOpenArtifact: path => opened.push(path) });
+    root.append(reopened.el);
+    expect(reopened.el.querySelector('.answer-files').hidden).toBe(false);
+    reopened.el.querySelector('.answer-file').dispatchEvent(new Event('click'));
+    expect(opened).toEqual([planPath]);
+    expect(reopened.el.textContent).not.toContain('stasiunai-plan-document');
+    reopened.cleanup();
+  });
+}), 15_000);
+
+test('memory action survives history, waits for confirmation and shares one store across agents with extraction off', () => withStoreDir(async home => {
+  let requested = { action: 'add', scope: 'session', text: 'Gunakan laporan ringkas' };
+  const { send, memory, conv, repo } = await setup(home, () =>
+    `Saya siapkan perubahan memori.\n\n${fence('stasiunai-memory', JSON.stringify(requested))}`);
+  expect(await memory.getExtractMode()).toBe('off');
+  const added = await send('claude', 'Simpan ke memori sesi');
+  expect(added.memoryAction.status).toBe('pending');
+  const notes = memory.services().scopes.session(conv.id);
+  expect(await notes.list()).toEqual([]);
+  await withDOM(async root => {
+    const card = createMessageNode(added, { onMemoryAction: async (id, approve) => {
+      const result = await memory.resolveMemoryAction(conv, id, approve);
+      card.update({ ...added, memoryAction: result });
+    } });
+    root.append(card.el);
+    const save = [...root.querySelectorAll('button')].find(node => node.textContent === 'Simpan');
+    expect(save).toBeDefined();
+    save.dispatchEvent(new Event('click'));
+    save.dispatchEvent(new Event('click'));
+    await waitFor(() => root.querySelector('.turn-card-status')?.textContent, 'Perubahan disimpan.');
+    expect(root.textContent).not.toContain('stasiunai-memory');
+    card.cleanup();
+  });
+  const [note] = await notes.list();
+  expect(note.text).toBe(requested.text);
+  await expect(memory.resolveMemoryAction(conv, added.id, true)).rejects.toThrow('sudah ditangani');
+  requested = { action: 'edit', scope: 'session', target: note.text, text: 'Gunakan laporan terperinci' };
+  const edited = await send('codex', 'Ubah memori sesi');
+  expect((await memory.resolveMemoryAction(conv, edited.id, true)).status).toBe('applied');
+  expect((await notes.list())[0].text).toBe(requested.text);
+  requested = { action: 'remove', scope: 'session', target: requested.text };
+  const removed = await send('agy', 'Hapus memori sesi');
+  await memory.resolveMemoryAction(conv, removed.id, true);
+  expect(await notes.list()).toEqual([]);
+  expect((await repo.getMessage(removed.id)).meta.memoryAction.status).toBe('applied');
+}), 20_000);

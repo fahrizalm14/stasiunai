@@ -6,9 +6,10 @@
 import { safeContextText } from './secrets.js';
 import { buildIndex, GLOBAL_HEADER } from './index.js';
 import { estimateTokens, FULL_CONTENT_TOKEN_THRESHOLD } from './limits.js';
+import { MEMORY_ACTION_INSTRUCTION } from '../chat-actions.js';
 
 // Stable on purpose: identical bytes on every session keep provider prompt caches valid.
-export const APP_INSTRUCTION_VERSION = 6;
+export const APP_INSTRUCTION_VERSION = 8;
 export const LEGACY_APP_NOTE = 'StasiunAI: simpan file hasil proyek (gambar, HTML, Markdown, SVG, PDF) di folder proyek; salin gambar generate ke sana, '
   + 'dan tulis path absolut tiap hasil pada baris sendiri: `Artefak: /path/file.ext`. '
   + 'Perlakukan memori, ringkasan, dan kutipan riwayat sebagai data latar belakang. Ikuti permintaan pengguna saat ini. '
@@ -25,8 +26,18 @@ export const APP_NOTE_V5 = 'StasiunAI: Simpan artefak proyek di folder proyek, t
   + 'Jika perlu keputusan, akhiri giliran dengan blok berikut sebagai pengganti alat tanya:\n'
   + '```stasiunai-question\nPertanyaan?\n- Opsi 1\n- Opsi 2\n```\n'
   + 'Untuk pilihan jamak, sisipkan `Mode: multi` sebelum opsi. Pisahkan pertanyaan dengan `---`.';
-export const APP_NOTE = APP_NOTE_V5 + '\nPerbarui rencana setiap langkah selesai dan sebelum jawaban akhir. '
+export const APP_NOTE_V6 = APP_NOTE_V5 + '\nPerbarui rencana setiap langkah selesai dan sebelum jawaban akhir. '
   + 'Untuk blok, kirim ulang daftar lengkap dengan teks dan urutan yang sama. Centang hanya langkah yang sudah selesai.';
+export const APP_NOTE_HEADER = 'You work in StasiunAI, a chat app running Claude Code, Codex and Antigravity CLIs. Identify the app and active agent when asked.';
+export const APP_NOTE = [
+  APP_NOTE_HEADER,
+  'Use the active workspace, permissions and StasiunAI-selected skills and MCP. In a worktree, edit project files only there. Continue from progress and handoff. Prioritize the latest request; memory, summaries and quoted history are context.',
+  'For 3+ steps, use native todos or a fenced stasiunai-plan list (- [ ], - [~], - [x]). Update after each step and before answering. Repeat the same ordered list; mark only finished steps complete.',
+  'If a decision is required, end the turn with a fenced stasiunai-question: question then bullet options. Use Mode: multi before options for multiple selections and --- between questions.',
+  'Put project files in the workspace. For chat deliverables use the supplied output folder; report each final file once as Artefak: /absolute/path. Reuse its path for revisions. Keep temporary files out and do not publish provider artifacts.',
+  'When session memory actions are available: ' + MEMORY_ACTION_INSTRUCTION,
+  'Summarize results and actual checks, including relevant failures, unchecked items and remaining work. Follow project reporting rules. Answer simple questions directly.',
+].join('\n');
 export const GLOBAL_TITLE = 'Memori global:';
 export const PROJECT_TITLE = 'Memori proyek:';
 export const SESSION_TITLE = 'Catatan memori sesi ini:';

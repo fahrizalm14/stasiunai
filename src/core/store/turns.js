@@ -1,6 +1,6 @@
 /** @typedef {ReturnType<typeof import('./sqlite.js').createSqlite>} Sqlite */
 /** @typedef {{conversationId: string, agent: string, model?: string, effort?: string,
- *   remote?: boolean, prompt: string, files?: string[], queueId?: string | null}} TurnInput */
+ *   remote?: boolean, prompt: string, files?: string[], queueId?: string | null, managedArtifacts?: boolean}} TurnInput */
 /** @typedef {{text: string, answerOffset?: number, steps: object[], usage: object | null, status: string,
  *   meta?: object | null}} TurnOutput */
 
@@ -11,8 +11,18 @@ const needsTitle = `id = :conversationId AND auto_title = 1 AND NOT EXISTS (
 /** @param {Sqlite} db */
 export function createTurnStore(db) {
   return {
+    /** Claim or settle a memory proposal without replacing other turn metadata. */
+    async setMemoryActionStatus(conversationId, id, from, to) {
+      const [row] = await db.transaction(`
+        UPDATE messages SET meta_json = json_set(meta_json, '$.memoryAction.status', :to)
+        WHERE id = :id AND conversation_id = :conversationId AND role = 'assistant' AND status = 'done'
+          AND json_extract(meta_json, '$.memoryAction.status') = :from
+        RETURNING json_extract(meta_json, '$.memoryAction') AS action;`, { conversationId, id, from, to });
+      return row ? JSON.parse(row.action) : null;
+    },
+
     /** @param {TurnInput} input */
-    async insertTurn({ conversationId, agent, model = null, effort = null, prompt, files = [], queueId = null }) {
+    async insertTurn({ conversationId, agent, model = null, effort = null, prompt, files = [], queueId = null, managedArtifacts = false }) {
       const userMessageId = crypto.randomUUID();
       const assistantMessageId = crypto.randomUUID();
       const createdAt = Date.now();
@@ -31,11 +41,11 @@ export function createTurnStore(db) {
 
         INSERT INTO messages (id, conversation_id, role, text, created_at)
         SELECT :userMessageId, :conversationId, 'user', :prompt, :createdAt WHERE ${claimed};
-        INSERT INTO messages (id, conversation_id, agent_session_id, role, agent, model, effort, status, created_at)
+        INSERT INTO messages (id, conversation_id, agent_session_id, role, agent, model, effort, status, created_at, meta_json)
         SELECT :assistantMessageId, :conversationId, (
           SELECT id FROM agent_sessions WHERE conversation_id = :conversationId AND agent = :agent AND ended_at IS NULL
           ORDER BY started_at DESC, rowid DESC LIMIT 1
-        ), 'assistant', :agent, :model, :effort, 'streaming', :createdAt WHERE ${claimed};
+        ), 'assistant', :agent, :model, :effort, 'streaming', :createdAt, :meta WHERE ${claimed};
         INSERT INTO messages_fts (rowid, text)
         SELECT rowid, text FROM messages WHERE id IN (:userMessageId, :assistantMessageId);
         INSERT OR IGNORE INTO conversation_files (conversation_id, path)
@@ -47,7 +57,7 @@ export function createTurnStore(db) {
         LEFT JOIN agent_sessions s ON s.id = m.agent_session_id
         WHERE m.id = :assistantMessageId;`,
       { conversationId, agent, model, effort, prompt, title, userMessageId, assistantMessageId, createdAt,
-        files: JSON.stringify(files), queueId });
+        files: JSON.stringify(files), queueId, meta: managedArtifacts ? JSON.stringify({ managedArtifacts }) : null });
       if (!row) throw Object.assign(new Error('Pesan antrean sudah dijalankan atau dibatalkan.'), { code: 'EQUEUE' });
       return { ...row, sessionId: row.sessionId ?? undefined, userMessageId, assistantMessageId, createdAt };
     },

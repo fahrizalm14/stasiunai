@@ -57,7 +57,7 @@ export const messages = {
   'composer.permissions.title': 'Izin agen',
   'composer.permissions.from_settings': 'Dari pengaturan',
   'composer.permissions.from_settings_desc': 'Ikuti izin default project atau global',
-  'composer.permissions.plan_desc': 'Plan: agen hanya membaca file dan tidak mengubahnya',
+  'composer.permissions.plan_desc': 'Plan StasiunAI: baca dan susun rencana di chat. Perubahan file memerlukan izin Auto.',
   'composer.permissions.auto_desc': 'Auto: agen bebas membaca, mengedit, dan menjalankan perintah, termasuk di luar folder kerja',
   'composer.permissions.ask_claude': 'Claude meminta izin untuk tindakan yang memerlukan persetujuan',
   'composer.permissions.ask_codex': 'Codex meminta persetujuan sekali untuk tindakan yang memerlukan izin',

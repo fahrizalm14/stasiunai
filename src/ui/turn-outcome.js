@@ -19,6 +19,12 @@ import { MISSING_SESSION_CODE } from '../core/agents/missing-session.js';
  * @param {{platformKind?: string, accessState?: string, protectWrites?: boolean, networkAccess?: boolean}} [env]
  */
 export function applyTurnOutcome(message, context, env = {}) {
+  const app = {
+    ...(message.managedArtifacts ? { managedArtifacts: true } : {}),
+    ...(Number.isSafeInteger(message.appActionStart) ? { appActionStart: message.appActionStart } : {}),
+    ...(message.appActionError ? { appActionError: message.appActionError } : {}),
+    ...(message.memoryAction ? { memoryAction: message.memoryAction } : {}),
+  };
   // A web tool grant never requires raising the filesystem preset.
   const denials = message.denials ?? [];
   const otherDenials = denials.filter(item => !/^(?:WebFetch|WebSearch|read_url)$/i.test(item.tool));
@@ -47,9 +53,11 @@ export function applyTurnOutcome(message, context, env = {}) {
   // A stale session id must survive a reload, or the recovery action would disappear with it.
   const sessionMissing = message.error?.code === MISSING_SESSION_CODE;
   const retryableFailure = ['error', 'stopped', 'interrupted'].includes(message.status ?? '');
-  if (!blocked && !networkIssue && !parsed && !sessionMissing && !retryableFailure) return null;
-  const retry = retryFields(context);
+  const needsRetry = blocked || networkIssue || parsed || sessionMissing || retryableFailure;
+  if (!needsRetry && !Object.keys(app).length) return null;
+  const retry = needsRetry ? retryFields(context) : null;
   return {
+    ...app,
     ...(blocked ? { blocked } : {}),
     ...(denials.length ? { denials } : {}),
     ...(networkIssue ? { networkIssue } : {}),
@@ -93,6 +101,10 @@ export function retryFields(context = {}) {
  */
 export function restoreTurnOutcome(message, meta) {
   if (!meta || typeof meta !== 'object') return message;
+  if (meta.managedArtifacts === true) message.managedArtifacts = true;
+  if (Number.isSafeInteger(meta.appActionStart)) message.appActionStart = meta.appActionStart;
+  if (typeof meta.appActionError === 'string') message.appActionError = meta.appActionError;
+  if (meta.memoryAction?.status) message.memoryAction = meta.memoryAction;
   if (meta.blocked && typeof meta.blocked === 'object') {
     message.blocked = message.status === 'superseded' && meta.blocked.state === 'blocked'
       ? { ...meta.blocked, state: 'resolved' } : meta.blocked;

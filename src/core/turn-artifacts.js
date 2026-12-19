@@ -1,6 +1,7 @@
 import { normalizePath, snapshotDirectory } from './artifact-paths.js';
 import { collectReportedArtifacts, safeArtifactName } from './artifacts.js';
 import { realPath } from './scoped-files.js';
+import { parseMemoryRequest, readChatAction } from './chat-actions.js';
 
 /** Delivery lines in answer prose, with offsets for rendering the resulting links. */
 export function artifactReportLines(text) {
@@ -25,7 +26,7 @@ export async function chatOutputFolder(platform, id) {
   return snapshotDirectory(platform, home, safeArtifactName(id), 'output');
 }
 
-export async function savePlanDocument(platform, folder, body) {
+async function savePlanDocument(platform, folder, body) {
   if (!body || new TextEncoder().encode(body).length > 65536) throw new Error('Dokumen rencana kosong atau terlalu panjang.');
   if (await realPath(platform, folder) !== folder) throw new Error('Folder keluaran tidak valid.');
   // Write then replace the directory entry. An existing symlink is never followed.
@@ -40,9 +41,34 @@ export async function savePlanDocument(platform, folder, body) {
   return target;
 }
 
-export async function turnDeliveries(platform, outputRoot, text) {
-  if (!outputRoot || !/^Artefak:[ \t]+/im.test(text)) return [];
+async function turnDeliveries(platform, outputRoot, reports) {
+  if (!outputRoot || !reports.length) return [];
   const home = normalizePath(await platform.fs.home());
-  const reports = artifactReportLines(text).map(item => `Artefak: ${item.path}`).join('\n');
-  return (await collectReportedArtifacts(platform, reports, { home, outputRoot })).map(item => item.path);
+  const lines = reports.map(item => `Artefak: ${item.path}`).join('\n');
+  return (await collectReportedArtifacts(platform, lines, { home, outputRoot })).map(item => item.path);
+}
+
+/** Translate successful assistant output into app actions and verified delivery paths. */
+export async function finishChatOutputs(platform, message, { outputRoot, plan, prepareMemory }) {
+  if (message.status !== 'done') return [];
+  const action = readChatAction(message.text);
+  const paths = new Set();
+  if (action) {
+    message.appActionStart = action.start;
+    try {
+      if (action.kind === 'stasiunai-memory' && prepareMemory) {
+        message.memoryAction = await prepareMemory(parseMemoryRequest(action.body));
+      } else if (action.kind === 'stasiunai-plan-document' && plan && outputRoot) {
+        paths.add(await savePlanDocument(platform, outputRoot, action.body));
+      } else throw new Error('Aksi StasiunAI tidak tersedia pada giliran ini.');
+    } catch (error) { message.appActionError = error?.message || 'Aksi StasiunAI gagal.'; }
+  }
+  const answer = message.text.slice(message.answerOffset ?? 0, message.appActionStart ?? message.text.length);
+  const reported = artifactReportLines(answer);
+  if (!reported.length) return [...paths];
+  for (const path of await turnDeliveries(platform, outputRoot, reported).catch(() => [])) paths.add(path);
+  if (reported.some(report => !paths.has(report.path))) {
+    message.appActionError ??= 'Ada file yang belum bisa didaftarkan sebagai artefak. Periksa folder keluaran chat.';
+  }
+  return [...paths];
 }

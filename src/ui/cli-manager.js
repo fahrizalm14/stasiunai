@@ -253,7 +253,7 @@ export function createCliManager({ platform, projectRoot, activeAgent, repo, cwd
     status.textContent = '';
     const id = agent.value;
     if (section.value === 'permissions') {
-      body.append(el('small', 'Pilih preset di kolom pesan atau pengaturan default. Plan hanya membaca. ' +
+      body.append(el('small', 'Pilih preset di kolom pesan atau pengaturan default. Plan StasiunAI membaca dan menyusun rencana di chat. ' +
         (id === 'claude' ? 'Tanya menampilkan kartu Izinkan atau Tolak sebelum tindakan yang memerlukan izin.'
           : 'Tanya menampilkan permintaan izin agen lokal untuk satu tindakan. Di worktree terproteksi atau sesi remote, mode terbatas tetap berlaku.') +
         ' Auto dapat menjalankan tindakan tanpa konfirmasi. Batas akses mengikuti agen dan folder kerja.'));

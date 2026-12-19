@@ -236,7 +236,10 @@ test('Terapkan sekarang sends each resumed CLI the memory missing from its own s
   expect(recent.prompt).not.toContain('Preferensi Alpha');
   expect(recent.prompt).toContain('Preferensi Beta');
 
-  expect((await send('codex', 'Kirim lagi.')).prompt).toBe(`Kirim lagi.\n\n${PLAN_PERMISSION_INSTRUCTION}`);
+  const resumed = (await send('codex', 'Kirim lagi.')).prompt;
+  expect(resumed.startsWith(`Kirim lagi.\n\n${PLAN_PERMISSION_INSTRUCTION}`)).toBe(true);
+  expect(resumed).toContain('"preset":"Plan"');
+  expect(resumed).not.toContain('Preferensi Beta');
   expect(runs).toHaveLength(5);
   expect(spawned).toBe(false);
 })), 15_000);

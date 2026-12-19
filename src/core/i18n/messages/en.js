@@ -56,7 +56,7 @@ export const messages = {
   'composer.permissions.title': 'Agent permissions',
   'composer.permissions.from_settings': 'From settings',
   'composer.permissions.from_settings_desc': 'Follow default project or global permissions',
-  'composer.permissions.plan_desc': 'Plan: the agent can only read files and cannot change them',
+  'composer.permissions.plan_desc': 'StasiunAI Plan: read and outline in chat. File changes require Auto approval.',
   'composer.permissions.auto_desc': 'Auto: the agent can freely read, edit, and run commands, including outside the workspace folder',
   'composer.permissions.ask_claude': 'Claude asks for approval before actions that need consent',
   'composer.permissions.ask_codex': 'Codex asks for one-time approval when an action requires permission',

@@ -10,7 +10,7 @@ export { checkedArtifactPath, isAllowedArtifactPath, normalizePath, resolveArtif
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
 
-/** @typedef {'html'|'markdown'|'svg'|'image'|'pdf'} ArtifactKind */
+/** @typedef {'html'|'markdown'|'text'|'svg'|'image'|'pdf'} ArtifactKind */
 /** @typedef {{ path: string, name: string, kind: ArtifactKind, source: 'step'|'antigravity'|'codex'|'upload' }} ArtifactItem */
 
 /** @type {Record<string, ArtifactKind>} */
@@ -18,6 +18,8 @@ export const ARTIFACT_EXTENSIONS = {
   '.html': 'html',
   '.htm': 'html',
   '.md': 'markdown',
+  '.txt': 'text',
+  '.csv': 'text',
   '.svg': 'svg',
   '.png': 'image',
   '.jpg': 'image',
@@ -43,7 +45,7 @@ const IMAGE_SIGNATURES = {
   'image/webp': header => header.startsWith('RIFF') && header.slice(8, 12) === 'WEBP',
 };
 
-const TEXT_KINDS = new Set(['html', 'markdown', 'svg']);
+const TEXT_KINDS = new Set(['html', 'markdown', 'text', 'svg']);
 
 /**
  * Extract lowercase file extension including leading dot.
@@ -162,7 +164,7 @@ function extractPathsFromDetail(detail) {
 /**
  * Absolute path of the artifact a single file step refers to (first allowed one), or ''.
  * @param {{ kind?: string, detail?: unknown, title?: unknown }} step
- * @param {{ cwd?: string, home?: string, projectRoot?: string }} scope
+ * @param {{ cwd?: string, home?: string, projectRoot?: string, outputRoot?: string }} scope
  * @returns {string}
  */
 export function artifactPathForStep(step, scope) {
@@ -235,7 +237,7 @@ async function listAgentFolder(platform, dir, home, source, { imagesOnly = false
     if (!entry?.isFile || entry.isSymbolicLink) continue;
     if (!entry.name || entry.name.startsWith('.') || /[/\0\r\n]/.test(entry.name) || entry.name === 'scratch') continue;
     const kind = getArtifactKind(entry.name);
-    if (!kind || (imagesOnly && kind !== 'image')) continue;
+    if (!kind || kind === 'text' || (imagesOnly && kind !== 'image')) continue;
     items.push({ path: `${dir}/${entry.name}`, name: entry.name, kind, source });
   }
   return items;
@@ -290,14 +292,16 @@ export async function listSessionImages(platform, { agent, sessionId, home }) {
  * @param {string} text
  * @param {{ cwd?: string, home?: string, projectRoot?: string }} scope
  */
-export async function collectReportedArtifacts(platform, text, { cwd, home, projectRoot = '' }) {
+export async function collectReportedArtifacts(platform, text, { cwd, home, projectRoot = '', outputRoot = '' }) {
   const reported = [];
   const scope = { cwd, home, projectRoot };
   for (const path of new Set(reportedArtifactPaths(text).slice(-100))) {
-    if (!getArtifactKind(path) || !isAllowedArtifactPath(path, scope)) continue;
+    if (!getArtifactKind(path) || !isAllowedArtifactPath(path, scope)
+      || (outputRoot && !isInsidePath(outputRoot, normalizePath(path)))) continue;
     try {
       if (!await platform.fs.exists(path)) continue;
       const canonical = await checkedArtifactPath(platform, path, scope, { file: true });
+      if (outputRoot && canonical !== normalizePath(path)) continue;
       if (getArtifactKind(canonical) === getArtifactKind(path)) {
         reported.push({ path: normalizePath(path), name: path.split('/').at(-1), kind: getArtifactKind(path), source: 'step' });
       }
@@ -318,25 +322,32 @@ export async function collectConversationArtifacts(platform, conv, { projectRoot
   const cwd = normalizePath(conv?.cwd || home, home);
   const project = normalizePath(projectRoot, home);
   const messages = conv?.messages || [];
-  const stepItems = extractStepArtifacts(messages, { cwd, home, projectRoot: project });
+  const legacy = messages.filter(message => !message.managedArtifacts);
+  const hasManagedTurns = legacy.length !== messages.length;
+  const stepItems = extractStepArtifacts(legacy, { cwd, home, projectRoot: project });
+  const outputRoot = `${home}/${SNAPSHOT_DIR}/${safeArtifactName(conv?.id)}/output`;
+  const outputs = messages.filter(message => message.managedArtifacts).flatMap(message =>
+    (message.steps ?? []).filter(step => step.output && step.kind === 'file' && typeof step.detail === 'string')
+      .map(step => `Artefak: ${step.detail}`)).join('\n');
+  const managed = outputs ? await collectReportedArtifacts(platform, outputs, { home, outputRoot }) : [];
   const reported = await collectReportedArtifacts(platform,
-    messages.filter(message => message.role === 'assistant').map(message => message.text).join('\n'), { cwd, home, projectRoot: project });
+    legacy.filter(message => message.role === 'assistant').map(message => message.text).join('\n'), { cwd, home, projectRoot: project });
   const uploadsRoot = `${home}/${UPLOADS_DIR}`;
   const uploads = messages.filter(message => message.role === 'user')
     .flatMap(message => splitUploadedImages(message.text).paths)
     .filter(path => normalizePath(path) === path && isInsidePath(uploadsRoot, path))
     .map(path => ({ path, name: path.split('/').at(-1), kind: 'image', source: 'upload' }));
-  const agySession = conv?.sessions?.agy;
+  const agySession = !hasManagedTurns && conv?.sessions?.agy;
   const agyItems = agySession
     ? await listAntigravityArtifacts(platform, { sessionId: agySession, home })
     : [];
-  const codexSession = conv?.sessions?.codex;
+  const codexSession = !hasManagedTurns && conv?.sessions?.codex;
   const codexItems = codexSession ? await listCodexImages(platform, { sessionId: codexSession, home }) : [];
 
   const seen = new Set();
   /** @type {ArtifactItem[]} */
   const items = [];
-  for (const item of [...stepItems, ...reported, ...uploads, ...agyItems, ...codexItems]) {
+  for (const item of [...managed, ...stepItems, ...reported, ...uploads, ...agyItems, ...codexItems]) {
     if (seen.has(item.path)) continue;
     seen.add(item.path);
     items.push(item);

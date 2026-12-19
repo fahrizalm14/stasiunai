@@ -6,6 +6,7 @@ import { createCommandView, createDiffView, createStats, createTodoCard, updateS
 import { createWorkBlock, oneLine } from './work-block.js';
 import { readPlanBlocks } from '../core/plans.js';
 import { pendingQuestionRanges, questionRanges } from '../core/questions.js';
+import { artifactReportLines } from '../core/turn-artifacts.js';
 import { createIcon } from './icons.js';
 import { createFileIcon } from './language-icons.js';
 

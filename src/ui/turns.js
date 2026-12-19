@@ -3,14 +3,16 @@ import { hasChatNetwork } from './chat-network.js';
 import { finalizeAgentSteps, recordAgentStep } from '../core/agent-steps.js';
 import { backgroundWorkFor, normalizeWorkFolder } from '../core/background-work.js';
 import { trackGeneratedImages } from '../core/generated-images.js';
-import { collectReportedArtifacts, safeArtifactName } from '../core/artifacts.js';
-import { normalizePath, snapshotDirectory } from '../core/artifact-paths.js';
+import { collectReportedArtifacts } from '../core/artifacts.js';
+import { normalizePath } from '../core/artifact-paths.js';
+import { PLAN_DOCUMENT_INSTRUCTION } from '../core/chat-actions.js';
+import { chatOutputFolder, finishChatOutputs } from '../core/turn-artifacts.js';
 import { APP_INSTRUCTION_VERSION, APP_NOTE } from '../core/memory/prefix.js';
 import { pickUsage } from '../core/agents/common.js';
 import { readCliSessionTitle } from '../core/session-title.js';
 import { planStep, readPlanBlocks } from '../core/plans.js';
 import { PLAN_PERMISSION_INSTRUCTION } from '../core/permission-block.js';
-import { attachAgentTurn, startAgentTurn } from './agents.js';
+import { attachAgentTurn, getAgentLabel, startAgentTurn } from './agents.js';
 import { canGrantTurnNetwork } from '../core/turn-network.js';
 import { applyTurnOutcome } from './turn-outcome.js';
 import { nextId, canSend, canSendTurn, selectedModel } from './state.js';
@@ -35,19 +37,19 @@ export function titleFromPrompt(text) {
 const genericError = () => ({ message: 'Agen gagal menyelesaikan permintaan.' });
 
 /**
- * Adopt the title the CLI gives its session, so the chat matches `claude`/`codex` naming.
+ * Adopt a CLI title only when it saw the user's own request as the prompt.
  * Manual renames (`customTitle`) always win. Runs in the background; failures keep the local title.
  * @param {any} store
  * @param {any} platform
  * @param {{ conv: import('./state.js').Conversation, chats: any, agent: string, sessionId: string, cwd?: string | null,
- *   delaysMs?: number[], sleep?: (ms: number) => Promise<void> }} input
+ *   hasAppContext?: boolean, delaysMs?: number[], sleep?: (ms: number) => Promise<void> }} input
  */
 export function syncCliSessionTitle(store, platform, {
-  conv, chats, agent, sessionId, cwd,
+  conv, chats, agent, sessionId, cwd, hasAppContext = false,
   delaysMs = CLI_TITLE_SYNC_DELAYS_MS,
   sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
 }) {
-  if (!platform || !chats || !sessionId || !conv.persisted) return;
+  if (hasAppContext || !platform || !chats || !sessionId || !conv.persisted) return;
   void (async () => {
     for (const wait of delaysMs) {
       await sleep(wait);
@@ -117,6 +119,7 @@ export function createChatTurns({
   startTurn = startAgentTurn, attachTurn = attachAgentTurn, ensureModelsLoaded = async () => {}, alignModel = () => {},
   getPermissionEnv = () => ({}), onInputRead = () => {}, onBackgroundSettled = () => {},
   backgroundWork = null, notify = () => {}, onApprovalRequested = () => {},
+  prepareMemoryAction = null,
 }) {
   /** @type {Map<import('./state.js').Conversation, AbortController>} */
   const controllers = new Map();
@@ -399,6 +402,7 @@ export function createChatTurns({
             permission: options.permission,
             cwd: options.cwd,
             remote: Boolean(options.remote),
+            managedArtifacts: store.state.platformMode !== 'demo',
             prompt, ...(files?.length ? { files } : {}), ...(queueId ? { queueId } : {}),
             ...(seededSteps.length ? { initialSteps: seededSteps } : {}),
           });
@@ -430,19 +434,37 @@ export function createChatTurns({
         }
         const plan = ['read-only', 'read'].includes(options.permission);
         if (plan) agentPrompt = `${agentPrompt}\n\n${PLAN_PERMISSION_INSTRUCTION}`;
-        if (persistedTurn && !options.sessionId && !conv.projectId && !plan) {
-          try {
-            const home = normalizePath(await platform.fs.home());
-            if (normalizePath(options.cwd || home, home) === home) {
-              const dir = await snapshotDirectory(platform, home, safeArtifactName(conv.id), 'output');
-              agentPrompt = `${agentPrompt}\n\nFolder keluaran percakapan: ${dir}`;
-            }
-          } catch { /* Chat remains available if the optional output folder cannot be made. */ }
+        const managed = adoption ? message.managedArtifacts === true
+          : Boolean(persistedTurn || prepareContext) && store.state.platformMode !== 'demo';
+        const local = managed && Boolean(persistedTurn || adoption) && !options.remote;
+        message.managedArtifacts = managed;
+        let outputRoot = '';
+        if (local) {
+          try { outputRoot = await chatOutputFolder(platform, conv.id); }
+          catch { /* A turn can still answer when the output folder is unavailable. */ }
         }
-        const generatedImages = platform.fs?.home && (agent === 'codex' || agent === 'agy')
+        const canChangeMemory = local && Boolean(prepareMemoryAction);
+        if (managed && !adoption && (prepareContext || outputRoot)) {
+          const preset = plan ? 'Plan' : options.permission === 'ask' ? 'Tanya' : 'Auto';
+          const session = { agent: getAgentLabel(agent), ...(model ? { model } : {}), preset,
+            workspace: options.cwd, project: Boolean(conv.projectId), worktree: protectWrites,
+            remote: Boolean(options.remote), memoryActions: canChangeMemory, ...(outputRoot ? { output: outputRoot } : {}) };
+          agentPrompt += `\n\nStasiunAI session: ${JSON.stringify(session)}`;
+          if (plan && outputRoot) agentPrompt += '\n' + PLAN_DOCUMENT_INSTRUCTION;
+        }
+        const generatedImages = !managed && platform.fs?.home && (agent === 'codex' || agent === 'agy')
           ? await trackGeneratedImages(platform, { agent, conversationId: conv.id, sessionId: options.sessionId })
           : null;
+        const recordDelivery = path => recordStep({ type: 'step', kind: 'file', title: 'Artefak dihasilkan',
+          key: `artifact:${path}`, detail: path, state: 'done', output: true });
         const attachOutputs = async () => {
+          if (managed) {
+            const paths = await finishChatOutputs(platform, message, {
+              outputRoot, plan, prepareMemory: canChangeMemory ? request => prepareMemoryAction(conv, request) : null,
+            });
+            for (const path of paths) await recordDelivery(path);
+            return;
+          }
           if (generatedImages) for await (const path of generatedImages(conv.sessions[agent])) {
             const stepEvent = { type: 'step', kind: 'file', title: 'Gambar dihasilkan', detail: path, state: 'done', output: true };
             await recordStep(stepEvent);
@@ -482,7 +504,7 @@ export function createChatTurns({
           },
         }) : await startTurn(platform, agent, {
           ...options, ...(sessionKey ? { sessionKey } : {}), prompt: agentPrompt, model, effort, signal: controller.signal, planTasks: previousPlan?.info.todos,
-          protectWrites, mcpServers: extensions?.mcpServers ?? [],
+          protectWrites, mcpServers: extensions?.mcpServers ?? [], ...(outputRoot && !plan ? { artifactOutput: outputRoot } : {}),
           keepAlive: !extensions?.mcpServers.length && platform.kind !== 'fake' && store.state.platformMode !== 'demo',
           onBackgroundStep: event => {
             // Claude's answer to a finished background task continues this reply in the chat.
@@ -655,6 +677,8 @@ export function createChatTurns({
         if (message.status === 'done' && conv.sessions[agent]) {
           syncCliSessionTitle(store, platform, {
             conv, chats: getChats(), agent, sessionId: conv.sessions[agent], cwd: options.cwd,
+            // A resumed or replayed session can still have app context in its opening prompt.
+            hasAppContext: message.managedArtifacts || agentPrompt !== prompt,
           });
         }
       }

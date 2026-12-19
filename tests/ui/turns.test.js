@@ -397,7 +397,9 @@ test('agent receives the prepared prompt while history keeps what the user typed
   await new Promise(resolve => {
     const off = store.subscribe(() => { if (!conv.running) { off(); resolve(); } });
   });
-  expect(received).toEqual(['KONTEKS\nhalo']);
+  expect(received).toHaveLength(1);
+  expect(received[0].startsWith('KONTEKS\nhalo\n\nStasiunAI session:')).toBe(true);
+  expect(received[0]).toContain('"agent":"Claude Code"');
   expect(begun).toEqual(['halo']);
   expect(prepared[0]).toMatchObject({ conversationId: 'c1', toAgent: 'claude', fromAgent: 'codex', prompt: 'halo' });
   expect(conv.messages.find(m => m.role === 'user').text).toBe('halo');
@@ -535,14 +537,14 @@ test('retry preserves a newly created sessionId and stop acknowledges an accepte
   expect(turns.send('mulai')).toBe(true);
   await waitIdle();
   expect(calls).toEqual([undefined]);
-  expect(prompts[0]).toContain('Folder keluaran percakapan:');
+  expect(prompts[0]).toContain('"output":"/h/.stasiunai/artifacts/c-output/output"');
   expect(acked).toEqual(['created-s1']);
 
   const failed = conv.messages.at(-1);
   expect(turns.retry(failed.id)).toBe(true);
   await waitIdle();
   expect(calls).toEqual([undefined, 'created-s1']);
-  expect(prompts[1]).not.toContain('Folder keluaran percakapan:');
+  expect(prompts[1]).toContain('"output":"/h/.stasiunai/artifacts/c-output/output"');
   expect(acked).toEqual(['created-s1', 'created-s1']);
 });
 
