@@ -216,6 +216,65 @@ html[data-platform="desktop"] .app-shell.is-sidebar-collapsed .chat-topbar {
   color: var(--text-secondary);
 }
 
+/* Collapsible archive section: separated from active chats and only shown when it has entries. */
+.sidebar-archive {
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-divider);
+}
+
+.sidebar-group > summary.sidebar-section-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 10px 4px;
+  list-style: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: color var(--dur-fast) ease;
+}
+
+.sidebar-group > summary.sidebar-section-label::-webkit-details-marker {
+  display: none;
+}
+
+.sidebar-group > summary.sidebar-section-label::after {
+  content: "";
+  flex: 0 0 auto;
+  width: 5px;
+  height: 5px;
+  margin-left: auto;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  opacity: 0.7;
+  transform: rotate(-45deg) translate(-1px, -1px);
+  transition: transform var(--dur-fast) ease;
+}
+
+.sidebar-group[open] > summary.sidebar-section-label::after {
+  transform: rotate(45deg) translate(-1px, -1px);
+}
+
+.sidebar-group > summary.sidebar-section-label:hover {
+  color: var(--text-primary);
+}
+
+.sidebar-section-count {
+  flex: 0 0 auto;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-pill);
+  color: var(--text-muted);
+  font-size: var(--text-3xs);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  letter-spacing: 0;
+  text-align: center;
+}
+
 .conv-list, .project-list {
   list-style: none;
   margin: 0;

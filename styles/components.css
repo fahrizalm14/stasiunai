@@ -274,6 +274,20 @@
   padding-left: 16px;
 }
 
+/* Archived rows have no menu button, so titles use the full row width. */
+.archive-list .conv-item {
+  padding-right: 10px;
+}
+
+.archive-list .conv-title {
+  color: var(--text-muted);
+}
+
+.archive-list .sidebar-item-row:hover .conv-title,
+.archive-list .sidebar-item-row.is-active .conv-title {
+  color: var(--text-primary);
+}
+
 .project-conv-list[hidden] {
   display: none;
 }

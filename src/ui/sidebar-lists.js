@@ -399,7 +399,7 @@ function syncList(list, nodes, focusFallback) {
   }
 }
 
-export function createSidebarLists({ projectListEl, pinnedSection, pinnedListEl, recentListEl, recentMoreBtn, archiveListEl, archiveLabel, focusFallback }, handlers) {
+export function createSidebarLists({ projectListEl, pinnedSection, pinnedListEl, recentListEl, recentMoreBtn, archiveSection, archiveListEl, archiveLabel, archiveCount, focusFallback }, handlers) {
   const projectRows = new Map();
   let showAllRecent = false;
   const conversationRows = new WeakMap();
@@ -408,16 +408,25 @@ export function createSidebarLists({ projectListEl, pinnedSection, pinnedListEl,
 
   const archiveRows = new Map();
   const noArchivedChats = emptyItem('');
-  const noProjects = emptyItem('No projects yet.');
-  const noConversations = emptyItem('No conversations yet.');
-  const onlyPinned = emptyItem('All conversations pinned.');
+  const noProjects = emptyItem('');
+  const noConversations = emptyItem('');
+  const onlyPinned = emptyItem('');
 
   let lastState = null;
 
   function render(state) {
     lastState = state;
+    noProjects.textContent = t('sidebar.no_projects');
+    noConversations.textContent = t('sidebar.no_conversations');
+    onlyPinned.textContent = t('sidebar.all_pinned');
     if (archiveListEl) {
       const archived = state.archivedConversationRows ?? [];
+      if (archiveSection) archiveSection.hidden = !archived.length;
+      if (!archived.length && archiveSection?.open) archiveSection.open = false;
+      if (archiveCount) {
+        archiveCount.hidden = !archived.length;
+        archiveCount.textContent = archived.length ? String(archived.length) : '';
+      }
       const archiveIds = new Set(archived.map(conv => conv.id));
       for (const id of archiveRows.keys()) {
         if (!archiveIds.has(id)) archiveRows.delete(id);
