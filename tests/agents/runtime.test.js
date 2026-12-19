@@ -188,6 +188,31 @@ test('Codex matches completed rollout usage across turns and ignores large tool 
   expect(mismatched.findLast(event => event.type === 'usage').contextTokens).toBeUndefined();
 }));
 
+test('Codex keeps stdin prompts and tool traces out of chat on success and failure', async () => {
+  const noise = [
+    'Reading additional input from stdin. Close stdin to start the turn.',
+    '\x1b[31m2026-12-19T13:00:40.235169Z ERROR\x1b[0m codex_core::tools::router: error=exec_command failed: CreateProcess {',
+    '  message: Rejected("private command with quota in its text")',
+    '}',
+  ].join('\r\n');
+  for (const [code, stderr, expected] of [
+    [0, noise, null],
+    [1, noise, 'Proses keluar dengan kode 1.'],
+    [1, noise + '\nerror: Invalid model', 'error: Invalid model'],
+    [1, noise + '\n429 Usage limit reached', '429 Usage limit reached'],
+    [1, noise.split('\r\n')[1] + 'x'.repeat(33000) + 'private command\nmore private text', 'Proses keluar dengan kode 1.'],
+  ]) {
+    const platform = createFakePlatform({ delay: 0, chunkSize: 128, loadSample: async () => ({
+      stdout: '{"type":"turn.completed"}', stderr, code,
+    }) });
+    const events = await collect(codex.run(platform, { cwd: '/test', prompt: 'answer' }));
+    expect(events.filter(event => event.type === 'info')).toEqual([]);
+    expect(events.find(event => event.type === 'error')?.message ?? null).toBe(expected);
+    expect(events.some(event => event.type === 'limit')).toBe(expected?.startsWith('429') ?? false);
+    expect(events.at(-1).status).toBe(code ? 'error' : 'success');
+  }
+});
+
 test('Codex shows successful stderr as info while JSON failures remain errors on exit zero', async () => {
   const warning = '[ECLI] This session was recorded with model old but is resuming with new.';
   for (const failure of [null, { type: 'error', message: 'Request failed' },

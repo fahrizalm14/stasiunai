@@ -2,18 +2,21 @@
 
 /* ---------- Shell ---------- */
 .stasiun-dialog {
+  --dialog-inset: 16px;
+  --radius-control: var(--radius-xs);
+  --control-md: 30px;
   --accent: var(--send-bg);
   --accent-hover: var(--send-hover);
   --on-accent: var(--send-fg);
   --focus-ring-color: var(--border-strong);
   max-width: 440px;
   width: calc(100% - 32px);
-  padding: 20px 22px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
+  padding: var(--dialog-inset);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
   background: var(--bg-surface);
   color: var(--text-primary);
-  box-shadow: var(--shadow-dialog-sm);
+  box-shadow: var(--shadow-dialog);
   contain: layout style paint;
 }
 
@@ -27,7 +30,13 @@ dialog::backdrop {
 }
 
 .stasiun-dialog::backdrop {
-  background: var(--modal-backdrop);
+  background: color-mix(in srgb, var(--modal-backdrop) 65%, transparent);
+}
+
+@media (pointer: coarse) {
+  .stasiun-dialog {
+    --control-md: 40px;
+  }
 }
 
 .panel-confirm-dialog {
@@ -59,17 +68,34 @@ html[data-platform="desktop"] .panel-confirm-dialog {
 }
 
 /* ---------- Header / body / footer ---------- */
+.stasiun-dialog > .dialog-header,
+.panel-confirm-dialog > .dialog-title {
+  margin: calc(-1 * var(--dialog-inset)) calc(-1 * var(--dialog-inset)) 14px;
+  padding: 0 var(--dialog-inset);
+  min-height: 40px;
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border-divider);
+}
+
+.panel-confirm-dialog > .dialog-title {
+  padding-block: 11px;
+}
+
+.folder-picker-dialog > .dialog-header {
+  margin-bottom: 0;
+}
+
 .dialog-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 14px;
+  flex-shrink: 0;
 }
 
 .dialog-title {
   margin: 0 0 8px;
-  font-size: var(--text-lg);
+  font-size: var(--text-base);
   font-weight: var(--weight-strong);
   line-height: var(--leading-tight);
   letter-spacing: -0.01em;
@@ -85,7 +111,8 @@ html[data-platform="desktop"] .panel-confirm-dialog {
   justify-content: center;
   width: var(--control-sm);
   height: var(--control-sm);
-  margin: -4px -6px -4px 0;
+  margin-right: -8px;
+  flex-shrink: 0;
   padding: 0;
   border: 0;
   border-radius: var(--radius-control);
@@ -96,12 +123,12 @@ html[data-platform="desktop"] .panel-confirm-dialog {
 }
 
 .dialog-close:hover {
-  background: var(--surface-hover);
+  background: var(--surface-active);
   color: var(--text-primary);
 }
 
 .dialog-body {
-  margin: 0 0 20px;
+  margin: 0 0 14px;
   font-size: var(--text-sm);
   line-height: var(--leading-normal);
   color: var(--text-secondary);
@@ -109,15 +136,35 @@ html[data-platform="desktop"] .panel-confirm-dialog {
 
 .dialog-footer {
   display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
   justify-content: flex-end;
   align-items: center;
   gap: 8px;
-  margin-top: 8px;
+  margin: 0 calc(-1 * var(--dialog-inset)) calc(-1 * var(--dialog-inset));
+  padding: 10px var(--dialog-inset);
+  border-top: 1px solid var(--border-divider);
+  background: var(--bg-sidebar);
+}
+
+.dialog-footer :is(.btn-primary, .btn-secondary) {
+  min-width: 76px;
+  padding-inline: 12px;
+}
+
+.stasiun-dialog .theme-segment-btn {
+  border-radius: var(--radius-xs);
+}
+
+.stasiun-dialog .theme-segment-btn[aria-pressed="true"] {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
 }
 
 .stasiun-dialog :is(.btn-secondary, .btn-browse-folder, .folder-tool-btn):not(.is-danger, :disabled) {
-  background: var(--surface-subtle);
-  border-color: var(--text-muted);
+  background: var(--bg-surface);
+  border-color: var(--border-strong);
   color: var(--text-primary);
 }
 
@@ -142,7 +189,7 @@ html[data-platform="desktop"] .panel-confirm-dialog {
 .dialog-form {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .dialog-form[hidden] {
