@@ -146,3 +146,38 @@ test('the turn dock denies a network request and the composer pill revokes a cha
   expect(hasChatNetwork(conv)).toBe(true);
   expect(dock.el.hidden).toBe(true);
 }));
+
+test('web denials offer network recovery without escalating Plan to Auto', () => {
+  for (const [agent, tool] of [['claude', 'WebFetch'], ['claude', 'WebSearch'], ['agy', 'read_url']]) {
+    const message = { status: 'done', denials: [{ tool, write: false }] };
+    const meta = applyTurnOutcome(message, { agent, permission: 'read-only', prompt: 'Cari' }, { platformKind: 'bridge' });
+    expect(meta.blocked).toBeUndefined();
+    expect(meta.networkIssue.canRetry).toBe(true);
+    expect(meta.denials).toEqual(message.denials);
+  }
+});
+
+test('network decisions disable duplicate submits and recover from rejection', () => withDOM(async root => {
+  let calls = 0;
+  const dock = createTurnDock({ onRecoverNetwork: async () => { calls++; return false; } });
+  root.append(dock.el);
+  dock.render({ messages: [{ id: 'm', role: 'assistant', networkIssue: { canRetry: true } }] });
+  const form = dock.el.querySelector('form');
+  for (let i = 0; i < 2; i++) form.dispatchEvent(new Event('submit', { cancelable: true }));
+  expect(calls).toBe(1);
+  expect(form.querySelector('button').disabled).toBe(true);
+  await Bun.sleep(0);
+  expect(form.querySelector('button').disabled).toBe(false);
+  expect(form.querySelector('.turn-dock-status').hidden).toBe(false);
+}));
+
+test('a pending question retains its selection when submission returns false', () => withDOM(async root => {
+  const dock = createTurnDock({ onAnswerQuestion: async () => false });
+  root.append(dock.el);
+  dock.render({ messages: [{ id: 'q', role: 'assistant', question: { prompt: 'Pilih', status: 'pending', options: ['A', 'B'] } }] });
+  click(dock.el.querySelector('.turn-dock-option'));
+  dock.el.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }));
+  await Bun.sleep(0);
+  expect(dock.el.querySelector('.turn-dock-submit').disabled).toBe(false);
+  expect(dock.el.querySelector('.turn-dock-option').getAttribute('aria-pressed')).toBe('true');
+}));

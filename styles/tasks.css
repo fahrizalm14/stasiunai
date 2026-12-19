@@ -818,3 +818,33 @@
 
 .panel-task-limit[hidden] { display: none; }
 .panel-task-limit .ui-icon { flex-shrink: 0; margin-top: 1px; }
+
+.turn-dock,
+.turn-card-text {
+  overflow-wrap: anywhere;
+}
+
+.turn-dock-header,
+.turn-dock-title-wrap,
+.turn-dock-footer {
+  flex-wrap: wrap;
+}
+
+.turn-dock-actions > button,
+.turn-dock-footer > button {
+  height: auto;
+  min-height: var(--control-sm);
+  max-width: 100%;
+  padding-block: 5px;
+  white-space: normal;
+}
+
+.turn-dock-actions > button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.turn-dock-actions > button:focus-visible {
+  outline: 2px solid var(--text-secondary);
+  outline-offset: -2px;
+}

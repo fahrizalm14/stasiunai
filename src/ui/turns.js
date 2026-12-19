@@ -401,6 +401,7 @@ export function createChatTurns({
             prompt, ...(files?.length ? { files } : {}), ...(queueId ? { queueId } : {}),
             ...(seededSteps.length ? { initialSteps: seededSteps } : {}),
           });
+          if (persistedTurn?.assistantMessageId) message.storedId = persistedTurn.assistantMessageId;
         } catch (error) {
           // Another window or a double submit already started this queued turn: show nothing twice.
           if (error?.code === 'EQUEUE') {
@@ -545,6 +546,7 @@ export function createChatTurns({
               break;
             case 'approval':
               // Transient: the CLI waits for the answer, so this is not stored with the chat history.
+              if (message.approvals?.some(request => request.id === event.id)) break;
               message.approvals = [...(message.approvals ?? []), {
                 id: event.id, tool: event.tool, path: event.path, detail: event.detail, write: event.write,
               }];
@@ -691,11 +693,10 @@ export function createChatTurns({
     answerApproval(conv, approvalId, allow) {
       const respond = approvals.get(conv);
       if (!respond || typeof approvalId !== 'string' || !approvalId) return false;
+      const message = conv.messages.find(item => item.approvals?.some(request => request.id === approvalId));
+      if (!message) return false;
       const accepted = respond(approvalId, allow === true, allow ? undefined : 'Ditolak dari StasiunAI.');
-      if (accepted) {
-        const message = conv.messages.find(item => item.approvals?.some(request => request.id === approvalId));
-        if (message) message.approvals = message.approvals.filter(request => request.id !== approvalId);
-      }
+      if (accepted) message.approvals = message.approvals.filter(request => request.id !== approvalId);
       return accepted;
     },
     retry(messageId) {

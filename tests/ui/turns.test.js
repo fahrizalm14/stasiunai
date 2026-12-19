@@ -580,3 +580,27 @@ test('interrupted checklist is supplied as background to each agent on continuat
     expect(calls[0].prompt).toContain('data latar belakang');
   }
 });
+
+test('replayed approval events are answered only once for a pending request', async () => {
+  const ready = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const replies = [];
+  const { turns, conv, idle } = setup(async function* (_platform, _agent, options) {
+    options.onApproval((id, allow) => { replies.push([id, allow]); return true; });
+    const request = { type: 'approval', id: 'a', tool: 'Bash', detail: 'ls' };
+    yield request;
+    yield request;
+    ready.resolve();
+    await finish.promise;
+    yield { type: 'done', status: 'success' };
+  });
+  turns.send('Periksa folder');
+  await ready.promise;
+  expect(conv.messages.at(-1).approvals).toHaveLength(1);
+  expect(turns.answerApproval(conv, 'unknown', true)).toBe(false);
+  expect(turns.answerApproval(conv, 'a', false)).toBe(true);
+  expect(turns.answerApproval(conv, 'a', true)).toBe(false);
+  expect(replies).toEqual([['a', false]]);
+  finish.resolve();
+  await idle();
+});

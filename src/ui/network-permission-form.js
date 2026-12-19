@@ -26,23 +26,38 @@ export function createNetworkPermissionForm({ detail, onConfirm, onConfirmChat, 
   chat.className = 'turn-dock-btn-ghost';
   chat.textContent = t('composer.network.allow_chat');
 
-  deny.addEventListener('click', onDeny);
+  const status = document.createElement('p');
+  status.className = 'turn-dock-status';
+  status.setAttribute('role', 'status');
+  status.hidden = true;
+
+  async function decide(action) {
+    if (confirm.disabled) return;
+    confirm.disabled = deny.disabled = chat.disabled = true;
+    form.setAttribute('aria-busy', 'true');
+    status.textContent = t('composer.network.pending');
+    status.hidden = false;
+    try {
+      if (await action() !== false) {
+        status.hidden = true;
+        return;
+      }
+    } catch {
+      // Keep the original choices available if persistence or enqueueing failed.
+    } finally {
+      form.setAttribute('aria-busy', 'false');
+    }
+    status.textContent = t('composer.network.failed');
+    confirm.disabled = deny.disabled = chat.disabled = false;
+  }
+
+  deny.addEventListener('click', () => decide(onDeny));
   form.addEventListener('submit', async event => {
     event.preventDefault();
-    if (confirm.disabled) return;
-    confirm.disabled = true;
-    deny.disabled = true;
-    chat.disabled = true;
-    try {
-      await (event.submitter === chat ? onConfirmChat() : onConfirm());
-    } finally {
-      confirm.disabled = false;
-      deny.disabled = false;
-      chat.disabled = false;
-    }
+    await decide(event.submitter === chat ? onConfirmChat : onConfirm);
   });
 
   actions.append(confirm, chat, deny);
-  form.append(description, actions);
+  form.append(description, actions, status);
   return { form };
 }

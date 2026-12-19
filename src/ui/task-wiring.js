@@ -277,6 +277,14 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
       }
     },
     /** @param {string} messageId */
+    async onDenyNetwork(messageId) {
+      const { conv, message } = findMessage(messageId);
+      if (!message?.networkIssue || conv.running) return false;
+      await persistence.getRepo()?.dismissNetworkIssue(message.storedId ?? messageId);
+      delete message.networkIssue;
+      store.notify();
+      return true;
+    },
     async onRecoverNetwork(messageId, scope = 'turn') {
       const { conv, message } = findMessage(messageId);
       if (!message?.networkIssue?.canRetry || message.status === 'superseded' || conv.running) return false;
@@ -321,7 +329,8 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
       const { conv, message } = findMessage(messageId);
       if (!message) return;
       if (action === 'edit') {
-        if (message.blocked?.state !== 'blocked') return;
+        if (conv.running || message.status === 'superseded' || message.blocked?.state !== 'blocked'
+          || !message.blocked.actions?.includes('change-permission')) return;
         const previousBlocked = message.blocked;
         const forChat = scope === 'chat';
         message.blocked = { ...previousBlocked, state: 'resolved' };
@@ -334,6 +343,7 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
             if (forChat) await persistence.setConversationPermission(conv, action);
             toast(`Izin ${forChat ? 'chat ini' : 'giliran ini'} diubah ke ${label} dan percobaan ulang dimulai.`);
           } else {
+            toast('Percobaan ulang belum bisa dimulai. Coba lagi.', { tone: 'error' });
             message.blocked = previousBlocked;
             store.notify();
           }
@@ -346,7 +356,12 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
       }
       const platform = getPlatform();
       if (!platform) return;
-      const next = await platform.requestAccess();
+      if (action !== 'manage-desktop' || !message.blocked?.actions?.includes(action)) return;
+      const next = await platform.requestAccess().catch(() => {
+        toast('Gagal meminta akses desktop. Coba lagi.', { tone: 'error' });
+        return null;
+      });
+      if (!next) return;
       store.state.accessState = next;
       store.notify();
       return next;

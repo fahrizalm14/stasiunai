@@ -4,6 +4,8 @@ import { openStore } from '../../src/core/store/repo.js';
 import { createConversationService } from '../../src/core/conversations.js';
 import { createConversation, createStore } from '../../src/ui/state.js';
 import { createChatTurns } from '../../src/ui/turns.js';
+import { withDOM } from './dom-fixture.js';
+import { createTaskFeatures } from '../../src/ui/task-wiring.js';
 import { createTaskQueue } from '../../src/ui/task-queue.js';
 import { chatNetworkContext, hasChatNetwork, setChatNetwork } from '../../src/ui/chat-network.js';
 import { applyTurnOutcome } from '../../src/ui/turn-outcome.js';
@@ -300,6 +302,7 @@ test('one retry inserts and spawns once even when clicked twice', () => withStor
   const failed = conv.messages.findLast(message => message.role === 'assistant');
   const [first, second] = await Promise.all([queue.retry(conv, failed), queue.retry(conv, failed)]);
   expect([first, second].filter(Boolean)).toHaveLength(1);
+  expect((await repo.getMessage(failed.storedId)).status).toBe('superseded');
   await until(() => runs.length === 2, 'one retry');
   expect(runs).toHaveLength(2);
   runs[1].release();
@@ -341,4 +344,41 @@ test('successful retry clears the interrupted alert after a reload', () => withS
   const again = await setup(dir);
   await again.queue.restore();
   expect(again.queue.interruptedFor(conv.id)).toHaveLength(0);
+}));
+
+test('declining network access survives reload without losing retry data', () => withStoreDir(async dir => {
+  const { queue, chat, runs, repo, store } = await setup(dir);
+  const conv = chat();
+  await queue.submit(conv, { prompt: 'Periksa situs' });
+  await until(() => runs.length === 1);
+  runs[0].release([{ type: 'error', code: 'EHOSTUNREACH', message: 'offline' }]);
+  await until(() => !conv.running);
+  const message = conv.messages.at(-1);
+  const id = message.storedId;
+  expect(mapStoredMessage(await repo.getMessage(id)).networkIssue?.canRetry).toBe(true);
+  store.state.activeConversationId = conv.id;
+  await withDOM(async () => {
+    const tasks = createTaskFeatures({ store, persistence: { getRepo: () => repo } });
+    expect(await tasks.messageHandlers.onDenyNetwork(message.id)).toBe(true);
+  });
+  expect(message.networkIssue).toBeUndefined();
+  const restored = mapStoredMessage(await repo.getMessage(id));
+  expect(restored.networkIssue).toBeUndefined();
+  expect(restored.retryContext.prompt).toBe('Periksa situs');
+  expect(await queue.retry(conv, restored, { networkAccess: true })).toBe(false);
+}));
+
+test('a question after a network retry does not extend a one-turn grant', () => withStoreDir(async dir => {
+  const { queue, chat, runs } = await setup(dir);
+  const conv = chat();
+  await queue.submit(conv, { prompt: 'Periksa situs', networkAccess: true });
+  await until(() => runs.length === 1);
+  expect(runs[0].options.networkAccess).toBe(true);
+  runs[0].release([{ type: 'text', delta: '\x60\x60\x60stasiunai-question\nWarna?\n- Merah\n- Biru\n\x60\x60\x60' }]);
+  await until(() => !conv.running);
+  expect(await queue.answer(conv, conv.messages.at(-1), 'Merah')).toBe(true);
+  await until(() => runs.length === 2);
+  expect(runs[1].options.networkAccess).toBeUndefined();
+  runs[1].release();
+  await until(() => !conv.running);
 }));
