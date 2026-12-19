@@ -84,6 +84,40 @@ export function readQuestion(text) {
 }
 
 /**
+ * The opening line may still be arriving (e.g. "```stasiunai-qu"). Hide that partial line too,
+ * so it never flashes as markdown and shifts the layout. Needs three backticks to avoid prose.
+ * @param {string} text
+ * @returns {Array<[number, number]>}
+ */
+function partialFenceRanges(text) {
+  const lineStart = text.lastIndexOf('\n') + 1;
+  const tail = text.slice(lineStart);
+  const trimmed = tail.trim();
+  // A bare fence may open an ordinary code block, so require at least one keyword letter.
+  if (trimmed.length <= FENCE.length || !trimmed.startsWith(FENCE)) return [];
+  if (!`${FENCE}stasiunai-question`.startsWith(trimmed)) return [];
+  return [[lineStart + tail.indexOf(trimmed), text.length]];
+}
+
+/**
+ * Range from the last question fence that has not closed yet to the end of the text.
+ * Used while streaming so a half-written block never shows as raw markdown.
+ * @param {string} text
+ * @returns {Array<[number, number]>}
+ */
+export function pendingQuestionRanges(text) {
+  if (typeof text !== 'string' || !text.includes(FENCE)) return [];
+  const opening = new RegExp(`(?<!\\x60)${FENCE}stasiunai-question[ \\t]*\\r?\\n`, 'g');
+  let last = null;
+  for (const match of text.matchAll(opening)) last = match;
+  if (!last) return partialFenceRanges(text);
+  const body = text.slice(last.index + last[0].length);
+  // The last block already closed; a new one may still be starting on the final line.
+  if (new RegExp(`^${FENCE}(?!\\x60)[ \\t]*$`, 'm').test(body)) return partialFenceRanges(text);
+  return [[last.index, text.length]];
+}
+
+/**
  * Ranges of valid question blocks, so the chat can hide them behind the answer card.
  * @param {string} text
  * @returns {Array<[number, number]>}

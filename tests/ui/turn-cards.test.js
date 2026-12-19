@@ -286,3 +286,52 @@ test('worktree dialog supports a secondary cancel action and closes after it suc
   expect(calls).toEqual(['cancel']);
   expect(element.open).toBe(false);
 }));
+
+test('skip answers only the current step; skipping everything closes the question', () => withDOM(async () => {
+  const answers = [];
+  const dismissed = [];
+  const dock = createTurnDock({
+    onAnswerQuestion: (id, text) => { answers.push([id, text]); return true; },
+    onDismissQuestion: id => { dismissed.push(id); },
+  });
+  const conv = createConversation({ id: 'c-skip' });
+  const items = [
+    { prompt: 'Warna?', options: ['Merah', 'Biru'] },
+    { prompt: 'Bahasa?', options: ['Indonesia', 'Inggris'] },
+  ];
+  conv.messages.push({
+    id: 'm-s', role: 'assistant', status: 'done',
+    question: { id: 'q-s', prompt: items[0].prompt, options: items[0].options, items, status: 'pending' },
+  });
+  dock.render(conv);
+  expect(dock.el.querySelector('.turn-dock-step').textContent).toBe('1 / 2');
+  click(dock.el.querySelector('.turn-dock-dismiss'));
+  expect(dock.el.querySelector('.turn-dock-step').textContent).toBe('2 / 2');
+  expect(answers).toEqual([]);
+  click(dock.el.querySelectorAll('.turn-dock-option')[1]);
+  dock.el.querySelector('.turn-dock-form').dispatchEvent(new Event('submit', { cancelable: true }));
+  await Bun.sleep(0);
+  expect(answers).toEqual([['m-s', '1. Warna?: Dilewati\n2. Bahasa?: Inggris']]);
+  expect(dismissed).toEqual([]);
+
+  // A skipped single question closes without starting a new turn.
+  const single = createConversation({ id: 'c-skip-1' });
+  single.messages.push({ id: 'm-1', role: 'assistant', status: 'done',
+    question: { id: 'q-1', prompt: 'Lanjut?', options: ['Ya', 'Tidak'], status: 'pending' } });
+  dock.render(single);
+  click(dock.el.querySelector('.turn-dock-dismiss'));
+  await Bun.sleep(0);
+  expect(dismissed).toEqual(['m-1']);
+  expect(answers).toHaveLength(1);
+
+  // Skipping every step of a multi-question closes it the same way.
+  const all = createConversation({ id: 'c-skip-all' });
+  all.messages.push({ id: 'm-all', role: 'assistant', status: 'done',
+    question: { id: 'q-all', prompt: items[0].prompt, options: items[0].options, items, status: 'pending' } });
+  dock.render(all);
+  click(dock.el.querySelector('.turn-dock-dismiss'));
+  click(dock.el.querySelector('.turn-dock-dismiss'));
+  await Bun.sleep(0);
+  expect(dismissed).toEqual(['m-1', 'm-all']);
+  expect(answers).toHaveLength(1);
+}));

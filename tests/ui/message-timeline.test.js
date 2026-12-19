@@ -248,6 +248,25 @@ test('while live the work block shows the running step', () => withDOM(() => {
   expect(work.querySelector('.work-block-preview').textContent).toBe('bun run build');
 }));
 
+test('while live a question block never renders as markdown, partial or closed', () => withDOM(() => {
+  const F = '`'.repeat(3);
+  const block = `${F}stasiunai-question\nPakai warna apa?\n- Merah\n- Biru\n${F}\n`;
+  const shown = timeline => timeline.el.querySelectorAll('.markdown-host')
+    .map(host => host.shadowRoot.querySelector('.plain-fallback')?.textContent ?? '').join('');
+  // Fresh timeline per cut: live markdown updates may be batched.
+  for (const cut of [block.indexOf('-qu'), block.indexOf('Pakai'), block.indexOf('- Biru'), block.length]) {
+    const timeline = createMessageTimeline();
+    timeline.update(`Sebentar.\n${block.slice(0, cut)}`, [], true);
+    expect(shown(timeline)).toContain('Sebentar.');
+    expect(shown(timeline)).not.toContain('stasiunai');
+    expect(shown(timeline)).not.toContain('Merah');
+  }
+  // A stopped turn keeps the block as text, so nothing is lost.
+  const stopped = createMessageTimeline();
+  stopped.update(`Sebentar.\n${block.slice(0, block.indexOf('- Biru'))}`, [], false);
+  expect(shown(stopped)).toContain('Merah');
+}));
+
 test('updating a checklist keeps the current row and its status in place', () => withDOM(() => {
   const timeline = createMessageTimeline();
   const todos = [{ text: 'Tinjau', status: 'pending' }, { text: 'Uji', status: 'in_progress' }];
