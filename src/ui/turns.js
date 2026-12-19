@@ -317,6 +317,7 @@ export function createChatTurns({
       };
     }
     let planOffset = 0;
+    let fallbackTodos = [];
     let nativePlan = false;
     const recordStep = event => {
       const running = (event?.state || 'done') === 'running';
@@ -513,9 +514,10 @@ export function createChatTurns({
                 if (Number.isSafeInteger(event.answerOffset)) message.answerOffset ??= event.answerOffset;
                 message.text += event.delta;
                 if (!nativePlan && /[\r\n`]/.test(event.delta)) {
-                  const plan = readPlanBlocks(message.text, planOffset, true);
+                  const plan = readPlanBlocks(message.text, planOffset, true, fallbackTodos);
                   planOffset = plan.position;
                   if (plan.todos) {
+                    fallbackTodos = plan.todos;
                     fallbackPlan = planStep(plan.todos, conv.sessions[agent]);
                     fallbackPlan.info.fallback = true;
                   }
