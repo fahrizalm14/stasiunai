@@ -152,11 +152,19 @@ export function createSidebar(container, handlers) {
   recentSection.append(recentLabel, recentListEl, recentMoreBtn);
 
   const archiveSection = document.createElement('details');
-  archiveSection.className = 'sidebar-group';
+  archiveSection.className = 'sidebar-group sidebar-archive';
+  archiveSection.hidden = true;
   const archiveLabel = document.createElement('summary');
   archiveLabel.className = 'sidebar-section-label';
+  const archiveLabelText = document.createElement('span');
+  archiveLabelText.className = 'sidebar-section-label-text';
+  const archiveCount = document.createElement('span');
+  archiveCount.className = 'sidebar-section-count';
+  archiveCount.hidden = true;
+  archiveLabel.append(archiveLabelText, archiveCount);
   const archiveListEl = document.createElement('ul');
-  archiveListEl.className = 'conv-list';
+  archiveListEl.className = 'conv-list archive-list';
+  archiveListEl.setAttribute('role', 'list');
   archiveSection.append(archiveLabel, archiveListEl);
 
   scrollBody.append(projectSection, pinnedSection, recentSection, archiveSection);
@@ -226,7 +234,7 @@ export function createSidebar(container, handlers) {
     newProjectBtn.title = t('sidebar.new_project');
     pinnedLabel.textContent = t('sidebar.pinned');
     recentLabel.textContent = t('sidebar.conversations');
-    archiveLabel.textContent = t('sidebar.archived_chats');
+    archiveLabelText.textContent = t('sidebar.archived_chats');
     settingsBtn.title = t('sidebar.settings');
     settingsLabel.textContent = t('sidebar.settings');
     appliedLocale = getLocale();
@@ -239,8 +247,10 @@ export function createSidebar(container, handlers) {
     pinnedListEl,
     recentListEl,
     recentMoreBtn,
+    archiveSection,
     archiveListEl,
     archiveLabel,
+    archiveCount,
     focusFallback: () => newChatBtn.focus(),
   }, handlers);
 

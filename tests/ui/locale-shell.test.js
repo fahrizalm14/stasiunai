@@ -50,6 +50,8 @@ test('sidebar labels follow the active language on the next render', () => withD
   const sidebar = createSidebar(root, {});
   sidebar.render(store.state);
   expect(root.querySelector('.sidebar-nav-lead').textContent).toBe('Chat baru');
+  const empties = () => root.querySelectorAll('.conv-empty').map(el => el.textContent);
+  expect(empties().slice(0, 2)).toEqual(['Belum ada proyek.', 'Belum ada percakapan.']);
 
   setLocale('en');
   sidebar.render(store.state);
@@ -57,6 +59,7 @@ test('sidebar labels follow the active language on the next render', () => withD
   expect(root.querySelector('.btn-new-chat').title).toBe('New chat (⌘N)');
   expect(root.querySelector('.btn-search-toggle').title).toBe('Search (⌘K)');
   expect(root.querySelector('.btn-settings').title).toBe('Settings');
+  expect(empties().slice(0, 2)).toEqual(['No projects yet.', 'No conversations yet.']);
   expect(getLocale()).toBe('en');
 }));
 
@@ -66,11 +69,13 @@ test('archived chats can be selected from the archive list', () => withDOM(root 
   const sidebar = createSidebar(root, { onSelectConversation: id => selected.push(id) });
   sidebar.render(state);
   const archive = root.querySelector('details');
-  expect(archive.querySelector('summary').textContent).toBe('Arsip chat');
-  expect(archive.querySelector('li').textContent).toBe('Belum ada chat di arsip.');
-  archive.open = true;
+  expect(archive.hidden).toBe(true);
+  expect(archive.querySelector('.sidebar-section-label-text').textContent).toBe('Arsip chat');
   state.archivedConversationRows = [{ id: 'archived', title: '<Riwayat lama>' }];
   sidebar.render(state);
+  expect(archive.hidden).toBe(false);
+  expect(archive.querySelector('.sidebar-section-count').textContent).toBe('1');
+  archive.open = true;
   const chat = archive.querySelector('button');
   expect(chat.textContent).toBe('<Riwayat lama>');
   chat.dispatchEvent(new Event('click'));
