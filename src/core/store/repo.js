@@ -415,6 +415,13 @@ export async function openStore(platform, { dir = '~/.stasiunai', migrations } =
       return rows.map(asMessage);
     },
 
+    /** Remove only this prompt, preserving retry data and other outcomes. @param {string} id */
+    async dismissNetworkIssue(id) {
+      await db.transaction(`
+        UPDATE messages SET meta_json = json_remove(meta_json, '$.networkIssue')
+        WHERE id = :id AND meta_json IS NOT NULL;`, { id });
+    },
+
     /** @param {string} id @param {MessageFields} patch */
     async updateMessage(id, { steps, usage, meta, ...patch }) {
       const { assignments, params } = updateFields(messageFields, {

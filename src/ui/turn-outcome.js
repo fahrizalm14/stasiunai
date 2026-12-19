@@ -19,14 +19,18 @@ import { MISSING_SESSION_CODE } from '../core/agents/missing-session.js';
  * @param {{platformKind?: string, accessState?: string, protectWrites?: boolean, networkAccess?: boolean}} [env]
  */
 export function applyTurnOutcome(message, context, env = {}) {
+  // A web tool grant never requires raising the filesystem preset.
+  const denials = message.denials ?? [];
+  const otherDenials = denials.filter(item => !/^(?:WebFetch|WebSearch|read_url)$/i.test(item.tool));
+  const webDenied = otherDenials.length !== denials.length;
   const blocked = classifyPermissionBlock({
-    agent: context.agent, permission: context.permission ?? 'edit', denials: message.denials ?? [],
+    agent: context.agent, permission: context.permission ?? 'edit', denials: otherDenials,
     steps: message.steps ?? [], status: message.status ?? 'done', cwd: context.cwd,
     platformKind: env.platformKind, accessState: env.accessState,
     requested: message.status === 'done' && Boolean(planPermissionRange(message.text ?? '')),
   });
   if (blocked) message.blocked = blocked;
-  const networkIssue = ['done', 'error'].includes(message.status) && hasTurnConnectionFailure(message)
+  const networkIssue = ['done', 'error'].includes(message.status) && (webDenied || hasTurnConnectionFailure(message))
     ? { canRetry: !env.networkAccess && canGrantTurnNetwork({ ...context, protectWrites: env.protectWrites }) }
     : null;
   if (networkIssue) message.networkIssue = networkIssue;
@@ -46,7 +50,8 @@ export function applyTurnOutcome(message, context, env = {}) {
   if (!blocked && !networkIssue && !parsed && !sessionMissing && !retryableFailure) return null;
   const retry = retryFields(context);
   return {
-    ...(blocked ? { blocked, denials: message.denials } : {}),
+    ...(blocked ? { blocked } : {}),
+    ...(denials.length ? { denials } : {}),
     ...(networkIssue ? { networkIssue } : {}),
     ...(sessionMissing ? { sessionMissing: { message: String(message.error.message ?? '') } } : {}),
     ...(parsed ? {

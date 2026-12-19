@@ -45,6 +45,7 @@ import { createBackgroundWork } from '../core/background-work.js';
  *
  * @typedef {Object} ChatMessage
  * @property {string} id
+ * @property {string} [storedId] SQLite id while the streaming view keeps its local id.
  * @property {'user'|'assistant'|'divider'} role
  * @property {number} createdAt
  * @property {string} [text]
@@ -57,7 +58,7 @@ import { createBackgroundWork } from '../core/background-work.js';
  * @property {{ agent?: string, resetsAt?: string|null, utilization?: number|null, status?: string|null } | null} [limit]
  * @property {{ code?: string, message: string } | null} [error]
  * @property {string[]} [notes]
- * @property {'streaming'|'done'|'stopped'|'error'|'interrupted'} [status]
+ * @property {'streaming'|'done'|'stopped'|'error'|'interrupted'|'superseded'} [status]
  * @property {Array<{tool: string, path?: string, write: boolean}>} [denials] Permission refusals reported by the CLI.
  * @property {import('../core/permission-block.js').PermissionBlock} [blocked]
  * @property {import('./turn-outcome.js').MessageQuestion} [question]

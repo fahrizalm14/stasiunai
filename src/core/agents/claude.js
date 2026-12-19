@@ -66,7 +66,7 @@ function controlEvents(record, state) {
   const input = request.input ?? request.tool_input ?? {};
   const tool = typeof request.tool_name === 'string' && request.tool_name ? request.tool_name : 'Alat';
   const path = input.file_path ?? input.path ?? input.notebook_path;
-  const detail = input.command ?? path ?? '';
+  const detail = input.command ?? input.url ?? input.query ?? path ?? '';
   const event = /** @type {import('./common.js').AgentEvent} */ (
     { type: 'approval', id, tool, write: isWriteTool(tool) });
   if (typeof path === 'string' && path) event.path = path;

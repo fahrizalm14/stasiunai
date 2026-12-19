@@ -373,7 +373,7 @@ export function createTaskQueue({
   }
 
   /** @param {any} retry */
-  function strip({ prompt: _p, files: _f, sessionId: _s, signal: _sig, planTasks: _t, ...context }) {
+  function strip({ prompt: _p, files: _f, sessionId: _s, signal: _sig, planTasks: _t, networkAccess: _network, ...context }) {
     return context;
   }
 
@@ -458,12 +458,12 @@ export function createTaskQueue({
     const repo = getRepo();
     if (!repo || !message?.id) return null;
     try {
-      let row = await repo.getQueueForMessage?.(message.id);
+      let row = await repo.getQueueForMessage?.(message.storedId ?? message.id);
       if (!row && repo.listQueue) {
         const rows = await repo.listQueue({
           conversationId: conv.id, statuses: ['done', 'error', 'stopped', 'interrupted'],
         });
-        row = rows?.find(entry => entry.assistantMessageId === message.id);
+        row = rows?.find(entry => entry.assistantMessageId === (message.storedId ?? message.id));
       }
       if (!row || row.conversationId !== conv.id || typeof row.prompt !== 'string') return null;
       const item = fromRow(row);
@@ -521,6 +521,7 @@ export function createTaskQueue({
   async function retry(conv, message, override = {}) {
     const pendingKey = `${conv.id}:${message.id}`;
     if (pendingRetries.has(pendingKey)) return false;
+    if (override?.networkAccess && !message.networkIssue?.canRetry) return false;
     pendingRetries.add(pendingKey);
     try {
       const { confirmContext = false, background = false, ...overrides } = override ?? {};
@@ -558,11 +559,13 @@ export function createTaskQueue({
         // The failed attempt is superseded by this retry, so its error must not come back after a reload.
         message.error = null;
         message.status = 'superseded';
-        void getRepo()?.updateMessage(message.id, { status: 'superseded' }).catch(() => {});
+        delete message.networkIssue;
+        if (message.blocked?.state === 'blocked') message.blocked = { ...message.blocked, state: 'resolved' };
+        await getRepo()?.updateMessage(message.storedId ?? message.id, { status: 'superseded' }).catch(() => {});
         // Clear every interrupted entry of this turn, matched by task id or assistant message id, so the
         // "Terputus" alert goes away even when the entry was found without a message link.
         const settled = interrupted.filter(entry => entry.conversationId === conv.id
-          && (entry.id === message.interruptedTaskId || entry.assistantMessageId === message.id));
+          && (entry.id === message.interruptedTaskId || entry.assistantMessageId === (message.storedId ?? message.id)));
         if (settled.length) {
           const ids = new Set(settled.map(entry => entry.id));
           interrupted = interrupted.filter(entry => !ids.has(entry.id));
@@ -718,7 +721,7 @@ export function createTaskQueue({
         conversationId: conv.id, statuses: ['done', 'error', 'stopped', 'interrupted'],
       }).catch(() => []) ?? [];
       for (const message of failed) {
-        const row = rows.find(entry => entry.assistantMessageId === message.id);
+        const row = rows.find(entry => entry.assistantMessageId === (message.storedId ?? message.id));
         if (row) {
           const item = fromRow(row);
           const variants = modelVariantsFor(item.context.agent, item.context.model);

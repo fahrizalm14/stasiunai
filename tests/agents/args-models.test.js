@@ -43,6 +43,7 @@ test('turn network grants preserve existing sandbox and command permissions', ()
     expect(plan).toContain('web_search="live"');
     expect(plan).not.toContain(flag);
     expect(codex.buildArgs({ ...opts, networkAccess: false })).not.toContain(flag);
+    expect(codex.buildArgs({ ...opts, remote: true })).not.toContain(flag);
   }
   const opts = { ...base, permission: 'edit' };
   const settings = args => JSON.parse(args.find(arg => arg.startsWith('--settings=')).slice('--settings='.length));

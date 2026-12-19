@@ -45,6 +45,7 @@ export function activeTurnPrompt(conv, deniedNetwork) {
  *   onAnswerQuestion?: (messageId: string, answer: string) => Promise<boolean> | boolean,
  *   onDismissQuestion?: (messageId: string) => void,
  *   onRecoverPermission?: (messageId: string, action: string, scope?: 'turn' | 'chat') => Promise<string | void> | void,
+ *   onDenyNetwork?: (messageId: string) => Promise<boolean>,
  *   onRecoverNetwork?: (messageId: string, scope?: 'chat') => Promise<boolean>,
  *   onRetry?: (messageId: string) => void,
  *   onAnswerApproval?: (messageId: string, approvalId: string, allow: boolean) => boolean,
@@ -56,7 +57,7 @@ export function createTurnDock(handlers) {
   /** @type {string | null} */
   let lastKey = null;
   let confirmingId = '';
-  let desktopReady = false;
+  const desktopGrants = new WeakSet();
   const deniedNetwork = new WeakSet();
   /** @type {import('./state.js').Conversation | null} */
   let currentConv = null;
@@ -88,7 +89,9 @@ export function createTurnDock(handlers) {
     for (const request of pending) {
       let text = t('followup.dynamic.1', { tool: request.tool });
       if (request.path) text = t('followup.dynamic.2', { action: t(request.write ? 'dock.dynamic.write' : 'dock.dynamic.read'), path: request.path, tool: request.tool });
-      else if (request.detail) text = t('followup.dynamic.3', { detail: request.detail });
+      else if (request.detail) text = request.tool === 'Bash'
+        ? t('followup.dynamic.3', { detail: request.detail })
+        : [text, request.detail].join('\n');
       children.push(el('p', 'turn-dock-prompt', text));
       const actions = el('div', 'turn-dock-actions');
       const allowBtn = el('button', 'turn-dock-btn-primary', t('ui.extra.1'));
@@ -96,6 +99,7 @@ export function createTurnDock(handlers) {
       const denyBtn = el('button', 'turn-dock-btn-ghost', t('ui.extra.2'));
       denyBtn.type = 'button';
       const answer = allow => {
+        if (allowBtn.disabled) return;
         allowBtn.disabled = true;
         denyBtn.disabled = true;
         // An accepted answer drops the request from the message; a refused one means the turn already ended.
@@ -154,11 +158,16 @@ export function createTurnDock(handlers) {
         const accepted = await handlers.onAnswerQuestion?.(message.id, finalAnswer);
         status.textContent = accepted === false ? t('ui.extra.5') : '';
         status.hidden = !status.textContent;
+        if (accepted === false && question.status === 'pending' && dock.contains(status)) {
+          busy = false;
+          status.textContent = t('ui.extra.6');
+          renderStep();
+        }
       } catch {
         status.textContent = t('ui.extra.6');
         status.hidden = false;
         busy = false;
-        renderStep();
+        if (dock.contains(status)) renderStep();
       }
     }
 
@@ -327,10 +336,12 @@ export function createTurnDock(handlers) {
     const { agent, permission } = message.retryContext ?? {};
     const webOnly = agent && (agent !== 'codex' || ['read', 'read-only'].includes(permission));
     const { form } = createNetworkPermissionForm({
-      detail: t(webOnly ? 'composer.network.web_detail' : 'composer.network.detail'),
+      detail: [agent, message.retryContext?.cwd].filter(Boolean).join(' · ')
+        + '\n' + t(webOnly ? 'composer.network.web_detail' : 'composer.network.detail'),
       onConfirm: () => handlers.onRecoverNetwork?.(message.id),
       onConfirmChat: () => handlers.onRecoverNetwork?.(message.id, 'chat'),
-      onDeny() {
+      async onDeny() {
+        if (handlers.onDenyNetwork && !await handlers.onDenyNetwork(message.id)) return false;
         deniedNetwork.add(message);
         render(currentConv);
       },
@@ -398,13 +409,16 @@ export function createTurnDock(handlers) {
       const manageBtn = el('button', 'turn-dock-btn-primary', t('ui.extra.22'));
       manageBtn.type = 'button';
       manageBtn.addEventListener('click', async () => {
+        if (manageBtn.disabled) return;
+        manageBtn.disabled = true;
         const state = await handlers.onRecoverPermission?.(message.id, 'manage-desktop');
-        desktopReady = state === 'granted';
+        if (state === 'granted') desktopGrants.add(message);
+        else desktopGrants.delete(message);
         lastKey = null;
         render(currentConv);
       });
       actions.append(manageBtn);
-      if (desktopReady) {
+      if (desktopGrants.has(message)) {
         const retryBtn = el('button', 'turn-dock-btn-ghost', t('ui.extra.23'));
         retryBtn.type = 'button';
         retryBtn.addEventListener('click', () => handlers.onRetry?.(message.id));
@@ -432,8 +446,8 @@ export function createTurnDock(handlers) {
       : active.kind === 'question'
         ? JSON.stringify(['q', active.message.id, active.message.question.status, active.message.question.prompt, active.message.question.options])
         : active.kind === 'network' ? JSON.stringify(['n', active.message.id, active.message.networkIssue])
-        : JSON.stringify(['b', active.message.id, active.message.blocked, confirmingId === active.message.id, desktopReady]);
-    const key = JSON.stringify([promptKey, active?.kind === 'question' ? '' : getLocale()]);
+        : JSON.stringify(['b', active.message.id, active.message.blocked, confirmingId === active.message.id, desktopGrants.has(active.message)]);
+    const key = JSON.stringify([conv?.id, promptKey, active?.kind === 'question' ? '' : getLocale()]);
     if (key === lastKey) {
       if (active?.kind === 'question') {
         dock.setAttribute('aria-label', t('ui.extra.3'));
