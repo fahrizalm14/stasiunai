@@ -35,6 +35,7 @@ export function positionFloatingPanel(panel, opts) {
   let left = typeof opts.x === 'number' ? opts.x : 12;
   let top = typeof opts.y === 'number' ? opts.y : 12;
 
+  let openAbove = false;
   if (opts.anchor && opts.x === undefined && opts.y === undefined) {
     const rect = opts.anchor.getBoundingClientRect();
     const rRight = rect.right ?? 190;
@@ -46,7 +47,7 @@ export function positionFloatingPanel(panel, opts) {
 
     const spaceBelow = vh - rBottom - 8;
     const spaceAbove = rTop - 8;
-    const openAbove = opts.preferAbove
+    openAbove = opts.preferAbove
       ? spaceAbove >= Math.min(height, 120) || spaceAbove > spaceBelow
       : spaceBelow < height && spaceAbove > spaceBelow;
 
@@ -55,6 +56,7 @@ export function positionFloatingPanel(panel, opts) {
 
   const maxLeft = Math.max(8, vw - width - 8);
   const maxTop = Math.max(8, vh - height - 8);
+  panel.style.transformOrigin = `${opts.align === 'right' ? 'right' : 'left'} ${openAbove ? 'bottom' : 'top'}`;
   panel.style.left = `${Math.max(8, Math.min(left, maxLeft))}px`;
   panel.style.top = `${Math.max(8, Math.min(top, maxTop))}px`;
 }

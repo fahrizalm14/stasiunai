@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { createPopover } from '../../src/ui/popover.js';
+import { createPopover, positionFloatingPanel } from '../../src/ui/popover.js';
 import { createSidebarResize, clampSidebarWidth, DEFAULT_SIDEBAR_WIDTH } from '../../src/ui/sidebar-resize.js';
 import { formatCwdLabel, formatRelativeTime } from '../../src/ui/time.js';
 import { withDOM } from './dom-fixture.js';
@@ -27,6 +27,21 @@ test('formatCwdLabel extracts the last path segment cleanly', () => {
   expect(formatCwdLabel('~/Developer/stasiunai')).toBe('stasiunai');
   expect(formatCwdLabel('/Users/demo/project/')).toBe('project');
 });
+
+test('floating menu motion follows the anchor and resets on pointer placement', () => withDOM(() => {
+  const panel = document.createElement('div');
+  const anchor = document.createElement('button');
+  anchor.getBoundingClientRect = () => ({ left: 140, right: 340, top: 280, bottom: 310 });
+  positionFloatingPanel(panel, { anchor, align: 'right', preferAbove: true });
+  expect(panel.style.transformOrigin).toBe('right bottom');
+  positionFloatingPanel(panel, { anchor });
+  expect(panel.style.transformOrigin).toBe('left top');
+  anchor.getBoundingClientRect = () => ({ left: 140, right: 340, top: 710, bottom: 740 });
+  positionFloatingPanel(panel, { anchor });
+  expect(panel.style.transformOrigin).toBe('left bottom');
+  positionFloatingPanel(panel, { x: 80, y: 120 });
+  expect(panel.style.transformOrigin).toBe('left top');
+}));
 
 test('popover opens, handles keyboard navigation, Esc restores focus, and selection calls handler', () => withDOM(root => {
   const trigger = document.createElement('button');

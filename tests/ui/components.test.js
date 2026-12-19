@@ -534,7 +534,12 @@ test('bridge Codex keeps both replies, sends composer choices and resumes with a
       ]),
     } : {
       stdout: records([{ type: 'agent_message', phase: 'final_answer', id: 'm0', text: '4721' }], warning),
-      stderr: 'Reading additional input from stdin...\n' + warning + '\n', code: 0,
+      stderr: [
+        'Reading additional input from stdin...',
+        'Reading additional input from stdin. Close stdin to start the turn.',
+        '2026-12-19T13:00:40.235169Z ERROR codex_core::tools::router: error=exec_command failed: CreateProcess { message: "Rejected" }',
+        warning,
+      ].join('\n'), code: 0,
     },
   });
   const readText = platform.fs.readText;

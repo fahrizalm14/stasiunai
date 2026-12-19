@@ -193,17 +193,15 @@ html[data-platform="desktop"] .app-shell.is-sidebar-rail .brand-identity,
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--border-divider);
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
 }
 
 .panel-toolbar-title {
-  font-size: var(--text-2xs);
-  font-weight: var(--weight-medium);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-strong);
   color: var(--text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.02em;
 }
 
 .panel-toolbar-actions {

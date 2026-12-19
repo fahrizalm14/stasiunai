@@ -63,6 +63,7 @@ test('model menu ignores initial pointerenter before pointer moves, and opens su
   sonnetRow.dispatchEvent(new Event('pointermove'));
   const sub = root.querySelector('.popover-submenu');
   expect(sub).not.toBeNull();
+  expect(sub.style.transformOrigin).toBe('left top');
   expect(sub.style.left).toBe('706px');
   expect(sub.style.top).toBe('180px');
 
@@ -83,6 +84,7 @@ test('model menu ignores initial pointerenter before pointer moves, and opens su
   chev.dispatchEvent(new Event('click'));
   const leftSub = root.querySelector('.popover-submenu');
   expect(leftSub).not.toBeNull();
+  expect(leftSub.style.transformOrigin).toBe('right top');
   expect(Number.parseInt(leftSub.style.left, 10)).toBeLessThan(680);
   expect(Number.parseInt(leftSub.style.top, 10)).toBeLessThanOrEqual(768 - 180 - 8);
 

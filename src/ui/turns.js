@@ -317,8 +317,8 @@ export function createChatTurns({
       };
     }
     let planOffset = 0;
-    let fallbackTodos = [];
-    let nativePlan = false;
+    let planTodos = [];
+    let nativePlan = null;
     const recordStep = event => {
       const running = (event?.state || 'done') === 'running';
       if (event?.background && running) {
@@ -514,20 +514,28 @@ export function createChatTurns({
                 if (event.delta) message.activity = 'working';
                 if (Number.isSafeInteger(event.answerOffset)) message.answerOffset ??= event.answerOffset;
                 message.text += event.delta;
-                if (!nativePlan && /[\r\n`]/.test(event.delta)) {
-                  const plan = readPlanBlocks(message.text, planOffset, true, fallbackTodos);
+                if (/[\r\n`]/.test(event.delta)) {
+                  const plan = readPlanBlocks(message.text, planOffset, !nativePlan, planTodos);
                   planOffset = plan.position;
-                  if (plan.todos) {
-                    fallbackTodos = plan.todos;
-                    fallbackPlan = planStep(plan.todos, conv.sessions[agent]);
-                    fallbackPlan.info.fallback = true;
+                  // A native list owns task identities. Only accept status updates for the same list.
+                  if (plan.todos && (!nativePlan || (plan.todos.length === planTodos.length
+                    && plan.todos.every((item, i) => item.text === planTodos[i].text)))) {
+                    planTodos = nativePlan
+                      ? planTodos.map((item, i) => ({ ...item, status: plan.todos[i].status }))
+                      : plan.todos;
+                    fallbackPlan = planStep(planTodos, nativePlan?.planSessionId ?? conv.sessions[agent]);
+                    if (!nativePlan) fallbackPlan.info.fallback = true;
                   }
                 }
               }
               break;
             case 'step':
               message.activity = 'working';
-              nativePlan ||= event.kind === 'plan' && event.info?.op === 'todo';
+              if (event.kind === 'plan' && event.info?.op === 'todo') {
+                nativePlan = event.info;
+                planTodos = event.info.todos ?? [];
+                planOffset = message.text.length;
+              }
               void recordStep(event);
               if (event.kind === 'input') onInputRead(conv, event.info?.inputId ?? null);
               break;

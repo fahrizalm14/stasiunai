@@ -5,7 +5,7 @@
 /** @typedef {{ id: string, agent: 'claude' | 'codex', cwd: string, title: string, updatedAt: number,
  *   messageCount: number, messages: SessionMessage[] }} ParsedSession */
 
-import { APP_NOTE, LEGACY_APP_NOTE } from '../memory/prefix.js';
+import { APP_NOTE_V5, LEGACY_APP_NOTE } from '../memory/prefix.js';
 
 export const MAX_IMPORT_MESSAGES = 200;
 const NOTE_SEPARATOR = '\n\n---\n';
@@ -43,7 +43,8 @@ function timestampOf(value) {
  * @param {string} text
  */
 export function stripAppNote(text) {
-  if (!text.startsWith(APP_NOTE) && !text.startsWith(LEGACY_APP_NOTE)) return text;
+  // Version 6 extends the version 5 prefix. Both occur in saved sessions.
+  if (!text.startsWith(APP_NOTE_V5) && !text.startsWith(LEGACY_APP_NOTE)) return text;
   const at = text.indexOf(NOTE_SEPARATOR);
   return at >= 0 ? text.slice(at + NOTE_SEPARATOR.length) : '';
 }

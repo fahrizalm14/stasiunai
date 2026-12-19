@@ -1,4 +1,9 @@
 import { expect, test } from 'bun:test';
+import { planStep } from '../../src/core/plans.js';
+import { withDOM } from './dom-fixture.js';
+import { createMessageTimeline } from '../../src/ui/message-timeline.js';
+import { createPlanTab } from '../../src/ui/panel-plan.js';
+import { mapStoredMessage } from '../../src/ui/stored-chat.js';
 import { createStore } from '../../src/ui/state.js';
 import { createChatTurns } from '../../src/ui/turns.js';
 import { loadAgentModels } from '../../src/ui/agents.js';
@@ -93,6 +98,52 @@ test('publishes a streamed fallback checklist after a plain plan step', async ()
   finish.resolve();
   await idle();
   unsubscribe();
+});
+
+test('matching streamed blocks update native task status in place and survive reopening', async () => {
+  const snapshots = [];
+  const { turns, conv, idle } = setup(async function* () {
+    yield planStep([{ taskId: '7', text: 'Baca', status: 'in_progress' },
+      { taskId: '8', text: 'Uji', status: 'pending' }], 'session');
+    const snapshot = () => snapshots.push(structuredClone(conv.messages.at(-1).steps[0]));
+    snapshot();
+    yield { type: 'text', delta: '```stasiunai-plan\n- [x] Baca\n' };
+    snapshot();
+    yield { type: 'text', delta: '- [x] Contoh\n```\n' };
+    snapshot();
+    yield { type: 'text', delta: '```stasiunai-plan\n- [x] Baca\n- [~] U' };
+    yield { type: 'text', delta: 'ji\n```\n' };
+    snapshot();
+    yield { type: 'text', delta: '```stasiunai-plan\n- [x] Baca\n- [x] Uji\n```\nSelesai.' };
+    yield { type: 'done', status: 'success' };
+  });
+  turns.send('Uji rencana');
+  await idle();
+  expect(snapshots[1]).toEqual(snapshots[0]);
+  expect(snapshots[2]).toEqual(snapshots[0]);
+  expect(snapshots[3].info.todos.map(item => item.status)).toEqual(['completed', 'in_progress']);
+  const reopened = mapStoredMessage(JSON.parse(JSON.stringify(conv.messages.at(-1))));
+  expect(reopened.steps).toHaveLength(1);
+  const [plan] = reopened.steps;
+  expect(plan.id).toBe(snapshots[0].id);
+  expect(plan.info.planSessionId).toBe('session');
+  expect(plan.info.todos).toEqual([
+    { taskId: '7', text: 'Baca', status: 'completed' },
+    { taskId: '8', text: 'Uji', status: 'completed' },
+  ]);
+  expect(JSON.parse(plan.detail).todos).toEqual(plan.info.todos);
+  await withDOM(root => {
+    const timeline = createMessageTimeline();
+    const panel = createPlanTab(root);
+    for (const [index, step] of [snapshots[0], snapshots[3], plan].entries()) {
+      const live = index < 2;
+      timeline.update(live ? '' : reopened.text, [step], live);
+      panel.render({ id: 'chat', messages: [{ status: live ? 'streaming' : 'done', steps: [step] }] });
+      expect(timeline.el.querySelector('.todo-card-title').textContent).toBe(`Rencana · ${index}/2 selesai`);
+      expect(root.querySelectorAll('.plan-item').filter(row => row.className.includes('is-done'))).toHaveLength(index);
+    }
+    timeline.cleanup();
+  });
 });
 
 test('a stopped fallback update retains the remaining tasks and step identity', async () => {

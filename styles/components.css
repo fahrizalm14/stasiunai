@@ -76,10 +76,10 @@
   justify-content: space-between;
   gap: 8px;
   width: 100%;
-  height: 30px;
+  height: var(--control-md);
   padding: 0 10px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-secondary);
   font-size: var(--text-base);
@@ -94,17 +94,15 @@
 }
 
 .btn-new-chat {
-  background: var(--surface-active);
+  background: var(--bg-surface);
+  font-weight: var(--weight-medium);
   color: var(--text-primary);
   border: 1px solid var(--border-subtle);
 }
 
 .btn-new-chat:hover {
-  background: var(--surface-pill);
-}
-
-.btn-new-chat .ui-icon {
-  color: var(--text-primary);
+  background: var(--surface-active);
+  border-color: var(--border-strong);
 }
 
 .sidebar-nav-lead {
@@ -116,6 +114,10 @@
 
 .sidebar-nav-lead .ui-icon {
   color: var(--text-secondary);
+}
+
+.btn-new-chat .ui-icon {
+  color: var(--brand);
 }
 
 .sidebar-kbd {
@@ -189,7 +191,7 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   transition: background var(--dur-fast) ease;
 }
 
@@ -212,7 +214,7 @@
   align-items: center;
   justify-content: center;
   width: 24px;
-  height: 30px;
+  height: var(--control-md);
   padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
@@ -229,15 +231,15 @@
 .project-item {
   flex: 1;
   min-width: 0;
-  height: 30px;
+  height: var(--control-md);
   text-align: left;
   padding: 0 8px 0 2px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-secondary);
   font-size: var(--text-base);
-  font-weight: var(--weight-regular);
+  font-weight: var(--weight-medium);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -271,7 +273,9 @@
 }
 
 .project-conv-list {
-  padding-left: 16px;
+  margin-left: 12px;
+  padding-left: 7px;
+  border-left: 1px solid var(--border-strong);
 }
 
 /* Archived rows have no menu button, so titles use the full row width. */
@@ -328,12 +332,12 @@
 .conv-item {
   flex: 1;
   min-width: 0;
-  height: 30px;
+  height: var(--control-md);
   text-align: left;
   /* Reserve room for the absolute ⋯ button so the title ellipsis never collides with it. */
   padding: 0 32px 0 10px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: transparent;
   cursor: pointer;
   display: flex;
@@ -355,6 +359,21 @@
 .sidebar-item-row:hover .conv-title,
 .sidebar-item-row.is-active .conv-title {
   color: var(--text-primary);
+}
+
+.conv-row.is-active .conv-title {
+  font-weight: var(--weight-medium);
+}
+
+.conv-row.is-active::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  width: 3px;
+  height: 14px;
+  background: var(--brand);
+  border-radius: var(--radius-pill);
+  pointer-events: none;
 }
 
 .conv-status {

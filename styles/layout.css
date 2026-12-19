@@ -174,8 +174,8 @@ html[data-platform="desktop"] .app-shell.is-sidebar-collapsed .chat-topbar {
 .sidebar-actions {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 0 8px 10px;
+  gap: 4px;
+  padding: 6px 10px 14px;
 }
 
 .sidebar-scroll {
@@ -185,8 +185,8 @@ html[data-platform="desktop"] .app-shell.is-sidebar-collapsed .chat-topbar {
   overscroll-behavior-y: contain;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 2px 8px 12px;
+  gap: 18px;
+  padding: 2px 10px 12px;
 }
 
 .sidebar-group {
@@ -210,10 +210,8 @@ html[data-platform="desktop"] .app-shell.is-sidebar-collapsed .chat-topbar {
 .sidebar-section-label {
   padding: 6px 10px 4px;
   font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--text-secondary);
+  font-weight: var(--weight-strong);
+  color: var(--text-muted);
 }
 
 /* Collapsible archive section: separated from active chats and only shown when it has entries. */
@@ -289,8 +287,8 @@ html[data-platform="desktop"] .app-shell.is-sidebar-collapsed .chat-topbar {
   align-items: center;
   justify-content: space-between;
   gap: 4px;
-  padding: 8px;
-  border-top: 1px solid var(--border-divider);
+  padding: 10px;
+  border-top: 1px solid var(--border-subtle);
 }
 
 /* Main chat column */

@@ -4,17 +4,6 @@
   to { transform: rotate(360deg); }
 }
 
-@keyframes stasiun-pop-in {
-  from {
-    opacity: 0;
-    transform: translateY(4px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
 @keyframes stasiun-shimmer {
   0% { background-position: 200% 0; }
   100% { background-position: -200% 0; }
@@ -52,9 +41,120 @@
   50% { opacity: 1; }
 }
 
-/* Popover entrance animation */
-.popover-menu:not([hidden]) {
-  animation: stasiun-pop-in 120ms ease-out;
+/* Motion is visual only. Focus and visibility remain under native dialog
+   and menu control, even if the user interrupts an entrance. */
+@keyframes surface-enter {
+  from {
+    opacity: 0;
+    transform: var(--enter-from, none);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .stasiun-dialog {
+    --enter-from: translateY(7px) scale(0.985);
+  }
+
+  .search-modal {
+    --enter-from: translateY(-6px) scale(0.99);
+    transform-origin: top;
+  }
+
+  html[data-platform="desktop"] .panel-confirm-dialog {
+    --enter-from: translateY(-12px);
+  }
+
+  .stasiun-dialog[open] {
+    animation: surface-enter var(--dur-base) var(--ease-out);
+  }
+
+  .stasiun-dialog[open]::backdrop,
+  .artifact-preview-pane:modal {
+    --enter-from: none;
+    animation: surface-enter var(--dur-fast) var(--ease-out);
+  }
+
+  /* Keep dialogs in the top layer for their short exit where supported. */
+  @supports (overlay: auto) and (transition-behavior: allow-discrete) {
+    .stasiun-dialog {
+      transition: opacity var(--dur-fast) ease-in,
+        transform var(--dur-fast) ease-in,
+        overlay var(--dur-fast) allow-discrete,
+        display var(--dur-fast) allow-discrete;
+    }
+
+    .stasiun-dialog:not([open]) {
+      opacity: 0;
+      transform: var(--enter-from);
+      pointer-events: none;
+    }
+
+    .stasiun-dialog[open] {
+      animation: none;
+      transition-duration: var(--dur-base);
+      transition-timing-function: var(--ease-out);
+    }
+
+    .stasiun-dialog::backdrop {
+      transition: opacity var(--dur-fast) ease-in,
+        overlay var(--dur-fast) allow-discrete,
+        display var(--dur-fast) allow-discrete;
+    }
+
+    .stasiun-dialog:not([open])::backdrop {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    @starting-style {
+      .stasiun-dialog[open] {
+        opacity: 0;
+        transform: var(--enter-from);
+      }
+    }
+  }
+
+  .popover-menu:not([hidden]),
+  .resume-panel {
+    --enter-from: scale(0.975);
+    animation: surface-enter var(--dur-fast) var(--ease-out);
+  }
+
+  .toast:not([hidden]) {
+    --enter-from: translateY(-6px);
+    animation: surface-enter var(--dur-base) var(--ease-out);
+  }
+
+  /* Keep the chat and terminal at their final widths throughout the reveal. */
+  .app-shell:not(.is-sidebar-collapsed) .sidebar {
+    --enter-from: translateX(-12px);
+    animation: surface-enter var(--dur-base) var(--ease-out);
+  }
+
+  .app-shell.is-panel-open .right-panel {
+    --enter-from: translateX(12px);
+    animation: surface-enter var(--dur-base) var(--ease-out);
+  }
+
+  .panel-tab-pane:not([hidden]),
+  .panel-launcher:not([hidden]) {
+    --enter-from: none;
+    animation: surface-enter var(--dur-fast) var(--ease-out);
+  }
+
+  @media (max-width: 760px) {
+    .app-shell:not(.is-sidebar-collapsed) .sidebar {
+      --enter-from: translateX(-32px);
+    }
+
+    .app-shell.is-panel-open .right-panel {
+      --enter-from: translateX(32px);
+    }
+
+    .app-shell::before {
+      animation: surface-enter var(--dur-base) var(--ease-out);
+    }
+  }
 }
 
 /* Pause decorative background animations while a modal dialog is open to avoid idle compositor repaints. */

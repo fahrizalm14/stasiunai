@@ -1,5 +1,6 @@
 // Drain one-shot and stream-input CLI processes, including work that outlives the reply.
 import { failureEvents, lineBuffer, limitEvent, quotaError, STOP_GRACE_MS, stopProcess } from './common.js';
+import { codexDiagnostics } from './codex-diagnostics.js';
 import { createBackgroundSteps } from './background-steps.js';
 
 /** @typedef {import('./common.js').StreamInput} StreamInput */
@@ -12,6 +13,7 @@ export function processEvents(handle, agent, parseLine, opts, release, state, on
   const background = createBackgroundSteps();
   const stopper = stopProcess(handle, signal, STOP_GRACE_MS, () => finish(null, null, null, true));
   let stderr = '';
+  let truncated = false;
   let closed = false;
   let detached = false;
   let foregroundConsumed = false;
@@ -97,15 +99,16 @@ export function processEvents(handle, agent, parseLine, opts, release, state, on
     else if (error || code !== 0 || exitSignal) {
       if (status !== 'stopped') {
         status = 'error';
-        const message = stderr.trim() || (exitSignal ? `Proses berhenti karena ${exitSignal}.`
+        const diagnostic = agent === 'codex' ? codexDiagnostics(stderr, { failed: true, truncated }).join('\n') : stderr.trim();
+        const message = diagnostic || (exitSignal ? `Proses berhenti karena ${exitSignal}.`
           : `Proses keluar dengan kode ${code}.`);
         if (!reportedError) queue(failureEvents(agent, error ?? { message }));
         else if (!hasLimit && quotaError('', message)) queue([limitEvent(agent, { status: 'blocked' })]);
       }
     } else if (!reportedError && (status === undefined || status === 'success')) {
-      const diagnostics = stderr.split(/\r?\n/).map(line => line.trim());
-      queue(diagnostics.filter(line => line && !(agent === 'codex' && line === 'Reading additional input from stdin...'))
-        .map(line => ({ type: 'info', message: line })));
+      const diagnostics = agent === 'codex' ? codexDiagnostics(stderr, { truncated })
+        : stderr.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+      queue(diagnostics.map(message => ({ type: 'info', message })));
     }
     pending.push({ type: 'done', status: status === 'stopped' ? status
       : reportedError ? 'error' : status ?? 'success' });
@@ -115,7 +118,11 @@ export function processEvents(handle, agent, parseLine, opts, release, state, on
   handle.onOutput('stdout', chunk => {
     if (!closed) for (const line of lines.push(chunk)) parse(line);
   });
-  handle.onOutput('stderr', chunk => { stderr = (stderr + chunk).slice(-32_768); });
+  handle.onOutput('stderr', chunk => {
+    const output = stderr + chunk;
+    if (output.length > 32_768) truncated = true;
+    stderr = output.slice(-32_768);
+  });
   handle.onExit((code, exitSignal) => finish(code, exitSignal));
   handle.onError(error => finish(null, null, error));
 

@@ -193,6 +193,7 @@ export function openModelMenu(popover, opts) {
     const rawLeft = openRight ? rightEdge + gap : leftEdge - subWidth - gap;
     const maxLeft = Math.max(margin, vw - subWidth - margin);
     const maxTop = Math.max(margin, vh - subHeight - margin);
+    sub.style.transformOrigin = openRight ? 'left top' : 'right top';
     sub.style.left = `${Math.max(margin, Math.min(rawLeft, maxLeft))}px`;
     sub.style.top = `${Math.max(margin, Math.min(rTop, maxTop))}px`;
 

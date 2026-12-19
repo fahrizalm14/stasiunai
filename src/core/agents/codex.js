@@ -5,6 +5,7 @@ import {
 } from './common.js';
 import { codexStepInfo } from '../step-info.js';
 import { listModels as catalog, mapEffort } from './models.js';
+import { resumeWarning } from './codex-diagnostics.js';
 import { withCodexContext } from './codex-context.js';
 
 const modes = { read: 'read-only', edit: 'workspace-write' };
@@ -22,12 +23,6 @@ function sandboxMode(opts) {
   if (preset === 'read') return modes.read;
   if (preset === 'ask' || opts.protectWrites) return modes.edit;
   return 'danger-full-access';
-}
-
-function resumeWarning(error) {
-  const message = typeof error === 'string' ? error : error?.message;
-  return typeof message === 'string' && /^(?:\[ECLI\]\s*)?This session was recorded with model .+ but is resuming with /i.test(message.trim())
-    ? { type: 'info', message: message.trim() } : null;
 }
 
 function messageEvents(item, state) {
