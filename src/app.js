@@ -652,6 +652,8 @@ function mountChatShell() {
     if (update) {
       messagesView.updateMessage(update.message);
       if (update.stepsChanged) rightPanel?.updateTurn(update);
+      // Streamed updates skip the full render, so the permission card needs its own refresh.
+      if (update.approvalsChanged) tasks.render(conv);
       return;
     }
 
