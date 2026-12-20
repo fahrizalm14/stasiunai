@@ -87,7 +87,8 @@ export function interactiveOptions(agent, opts, cwd) {
     entry.url ? { name, type: 'http', url: entry.url, headers: Object.entries(entry.headers ?? {}).map(([name, value]) => ({ name, value })) } : { name, ...entry, env: [] }) : [];
   return { agent, cwd, servers, prompt: opts.prompt, sessionId: opts.minimal ? undefined : opts.sessionId, model: opts.model,
     effort: opts.effort, permission: opts.minimal ? 'read-only' : opts.permission, sideChat: Boolean(opts.sideChat),
-    networkAccess: opts.networkAccess === true, artifactOutput: opts.minimal ? undefined : opts.artifactOutput,
+    networkAccess: opts.networkAccess === true, mcpAccess: opts.mcpAccess === true,
+    artifactOutput: opts.minimal ? undefined : opts.artifactOutput,
     protectWrites: Boolean(opts.protectWrites) };
 }
 

@@ -528,3 +528,51 @@ test('interactiveProcess masks teardown SIGTERM/SIGKILL after a completed turn s
   expect(events).toContainEqual({ type: 'text', delta: 'Halo' });
   expect(events.at(-1)).toEqual({ type: 'done', status: 'success' });
 });
+
+test('agy ACP Plan mode enforces web and MCP grants while keeping edits and commands denied', () => {
+  const options = [{ kind: 'reject_once', optionId: 'no' }, { kind: 'allow_once', optionId: 'yes' }];
+  const startPlan = extra => {
+    const sent = [];
+    const events = [];
+    const client = interactiveProtocol(
+      { agent: 'agy', cwd: '/proj', prompt: 'cek', permission: 'read-only', ...extra },
+      data => sent.push(data),
+      e => events.push(e),
+      e => events.push(e),
+    );
+    client.start();
+    client.receive({ id: 'init', result: { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } } });
+    client.receive({ id: 'open', result: { sessionId: 'acp-plan' } });
+    const ask = (id, toolCall) => {
+      client.receive({ id, method: 'session/request_permission', params: { sessionId: 'acp-plan', toolCall, options } });
+      return sent.at(-1)?.result?.outcome?.optionId;
+    };
+    return { ask, events };
+  };
+
+  // Ungranted Plan denies web tools with web: true so UI offers network grant instead of Auto.
+  const plain = startPlan({});
+  expect(plain.ask(1, { title: 'search_web', kind: 'search' })).toBe('no');
+  expect(plain.events.at(-1)).toMatchObject({ type: 'denied', tool: 'search_web', write: false, web: true });
+  expect(plain.ask(2, { title: 'Fetch URL', kind: 'fetch' })).toBe('no');
+  expect(plain.events.at(-1)).toMatchObject({ type: 'denied', tool: 'Fetch URL', write: false, web: true });
+  expect(plain.ask(3, { title: 'mcp__crm__list', kind: 'other' })).toBe('no');
+  expect(plain.events.at(-1)).toMatchObject({ type: 'denied', tool: 'mcp__crm__list' });
+  expect(plain.events.at(-1).web).toBeUndefined();
+
+  // networkAccess approves web tools only; writes and commands stay denied.
+  const net = startPlan({ networkAccess: true });
+  expect(net.ask(1, { title: 'search_web', kind: 'search' })).toBe('yes');
+  expect(net.ask(2, { title: 'Fetch URL', kind: 'fetch' })).toBe('yes');
+  expect(net.ask(3, { title: 'Edit file', kind: 'edit', rawInput: { Path: '/proj/a.js' } })).toBe('no');
+  expect(net.ask(4, { title: 'run_command', kind: 'execute', rawInput: { CommandLine: 'ls' } })).toBe('no');
+
+  // mcpAccess approves MCP tools for configured servers; edits, commands, file reads, and ungranted web stay denied.
+  const mcp = startPlan({ mcpAccess: true, servers: [{ name: 'crm', type: 'http', url: 'https://example.org/mcp', headers: [] }] });
+  expect(mcp.ask(1, { title: 'mcp__crm__list', kind: 'other' })).toBe('yes');
+  expect(mcp.ask(2, { title: 'crm_get_deal', kind: 'other' })).toBe('yes');
+  expect(mcp.ask(3, { title: 'Edit file', kind: 'edit', rawInput: { Path: '/proj/a.js' } })).toBe('no');
+  expect(mcp.ask(4, { title: 'run_command', kind: 'execute', rawInput: { CommandLine: 'ls' } })).toBe('no');
+  expect(mcp.ask(5, { title: 'read_file', kind: 'read', rawInput: { Path: '/other/secret.txt' } })).toBe('no');
+  expect(mcp.ask(6, { title: 'search_web', kind: 'search' })).toBe('no');
+});

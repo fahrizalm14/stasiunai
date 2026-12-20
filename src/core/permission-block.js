@@ -15,11 +15,11 @@ import { permissionPreset } from './agents/common.js';
 
 const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' };
 const WRITE_OPS = new Set(['edit', 'create', 'delete']);
-const PLAN_PERMISSION_REQUEST = /(?:^|\n)(`{3,}|~{3,})stasiunai-permission[ \t]*\r?\n[ \t]*(auto|edit|mcp)[ \t]*\r?\n\1[ \t]*(?=\r?\n|$)/gi;
+const PLAN_PERMISSION_REQUEST = /(?:^|\n)(`{3,}|~{3,})stasiunai-permission[ \t]*\r?\n[ \t]*(auto|edit|mcp|network)[ \t]*\r?\n\1[ \t]*(?=\r?\n|$)/gi;
 const TRAILING_PLAN_BLOCKS = /^(?:(`{3,}|~{3,})stasiunai-plan(?:-document)?[ \t]*\r?\n[\s\S]*?\r?\n\1[ \t]*(?:\r?\n|$)\s*)+$/;
 
-export const PLAN_PERMISSION_INSTRUCTION = 'StasiunAI Plan is read-only. Analyze and write the plan in chat. '
-  + 'If the user asks you to edit files or run commands, end your reply with this exact block as the very last lines (no text after it) so StasiunAI shows the Auto approval button:\n\n'
+export const PLAN_PERMISSION_INSTRUCTION = 'Plan mode is read-only. If asked to edit files/run commands (use `auto`) or search/fetch the web (use `network`), '
+  + 'end with this exact final block (no trailing text):\n\n'
   + '\x60\x60\x60stasiunai-permission\nauto\n\x60\x60\x60';
 
 /**
@@ -30,10 +30,11 @@ export function planPermissionRange(text) {
   return planPermissionRequest(text)?.range ?? null;
 }
 
-/** @param {string} text @returns {'auto'|'mcp'|null} */
+/** @param {string} text @returns {'auto'|'mcp'|'network'|null} */
 export function planPermissionKind(text) {
   const kind = planPermissionRequest(text)?.kind;
-  return kind === 'mcp' ? 'mcp' : kind ? 'auto' : null;
+  if (kind === 'mcp' || kind === 'network') return kind;
+  return kind ? 'auto' : null;
 }
 
 /** @param {string} text */

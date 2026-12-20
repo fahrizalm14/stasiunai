@@ -3,6 +3,7 @@ import { canGrantTurnMcp, planMcpInstruction } from '../../src/core/turn-mcp.js'
 import { planPermissionKind, planPermissionRange } from '../../src/core/permission-block.js';
 import { buildArgs as claude } from '../../src/core/agents/claude.js';
 import { buildArgs as codex } from '../../src/core/agents/codex.js';
+import { interactiveOptions } from '../../src/core/agents/interactive-process.js';
 import { applyTurnOutcome, restoreTurnOutcome } from '../../src/ui/turn-outcome.js';
 import { activeTurnPrompt } from '../../src/ui/turn-dock.js';
 
@@ -17,11 +18,20 @@ test('Plan MCP requests are told apart from Auto requests and stay hideable', ()
   expect(planMcpInstruction(['crm'])).toContain('```stasiunai-permission\nmcp\n```');
 });
 
-test('MCP grants exist only for Claude and Codex Plan turns', () => {
+test('MCP grants exist for local Claude, Codex, and Antigravity Plan turns', () => {
   expect(canGrantTurnMcp({ agent: 'claude', permission: 'read' })).toBe(true);
   expect(canGrantTurnMcp({ agent: 'codex', permission: 'read-only' })).toBe(true);
-  for (const context of [{ agent: 'agy', permission: 'read' }, { agent: 'claude', permission: 'edit' },
-    { agent: 'claude', permission: 'read', remote: true }, { agent: 'claude', permission: 'read', minimal: true }]) {
+  expect(canGrantTurnMcp({ agent: 'agy', permission: 'read' })).toBe(true);
+  expect(canGrantTurnMcp({ agent: 'agy', permission: 'read-only' })).toBe(true);
+  for (const context of [
+    { agent: 'agy', permission: 'edit' },
+    { agent: 'agy', permission: 'ask' },
+    { agent: 'agy', permission: 'read', remote: true },
+    { agent: 'claude', permission: 'edit' },
+    { agent: 'claude', permission: 'read', remote: true },
+    { agent: 'claude', permission: 'read', minimal: true },
+    { agent: 'codex', permission: 'read', sideChat: true },
+  ]) {
     expect(canGrantTurnMcp(context)).toBe(false);
   }
 });
@@ -76,4 +86,45 @@ test('a Plan turn that withheld enabled MCP offers the grant even when the model
     expect(other.mcpIssue).toBeUndefined();
   }
   expect(planMcpInstruction(['crm'])).toContain('Never ask in prose');
+});
+
+test('interactiveOptions forwards agy Plan MCP and network grants and omits servers when ungranted', () => {
+  const ungranted = interactiveOptions('agy', { permission: 'read-only', mcpServers: [server] }, '/work');
+  expect(ungranted.servers).toEqual([]);
+  expect(ungranted.mcpAccess).toBe(false);
+  expect(ungranted.networkAccess).toBe(false);
+
+  const granted = interactiveOptions('agy', {
+    permission: 'read-only', mcpServers: [server], mcpAccess: true, networkAccess: true,
+  }, '/work');
+  expect(granted.servers.map(s => s.name)).toEqual(['crm']);
+  expect(granted.mcpAccess).toBe(true);
+  expect(granted.networkAccess).toBe(true);
+});
+
+test('Plan network permission blocks and Antigravity web denials trigger the network grant dock', () => {
+  expect(planPermissionKind(block('network'))).toBe('network');
+  expect(block('network').slice(0, planPermissionRange(block('network'))[0]).trim()).toBe('Saya butuh data CRM.');
+
+  for (const agent of ['claude', 'codex', 'agy']) {
+    const context = { agent, prompt: 'cari berita', permission: 'read', cwd: '/work' };
+    const message = { id: `net-${agent}`, role: 'assistant', status: 'done', text: block('network'), steps: [] };
+    applyTurnOutcome(message, context);
+    expect(message.networkIssue).toEqual({ canRetry: true });
+    expect(message.blocked).toBeUndefined();
+    expect(activeTurnPrompt({ running: false, messages: [message] })).toMatchObject({ kind: 'network' });
+  }
+
+  for (const denial of [
+    { tool: 'search_web', write: false },
+    { tool: 'read_url_content', write: false },
+    { tool: 'Fetch', write: false, web: true },
+  ]) {
+    const context = { agent: 'agy', prompt: 'cari web', permission: 'read-only', cwd: '/work' };
+    const message = { id: 'web-deny', role: 'assistant', status: 'done', text: 'Gagal akses web.', steps: [], denials: [denial] };
+    applyTurnOutcome(message, context);
+    expect(message.networkIssue).toEqual({ canRetry: true });
+    expect(message.blocked).toBeUndefined();
+    expect(activeTurnPrompt({ running: false, messages: [message] })).toMatchObject({ kind: 'network' });
+  }
 });

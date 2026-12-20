@@ -5,10 +5,27 @@
 /** @typedef {{ id: string, agent: 'claude' | 'codex', cwd: string, title: string, updatedAt: number,
  *   messageCount: number, messages: SessionMessage[] }} ParsedSession */
 
+import { CATALOG_HEADER, SELECTED_SKILL_HEADER } from '../extensions.js';
 import { APP_NOTE_HEADER, APP_NOTE_V5, LEGACY_APP_NOTE } from '../memory/prefix.js';
+import { PLAN_MCP_HEADER } from '../turn-mcp.js';
 
 export const MAX_IMPORT_MESSAGES = 200;
 const NOTE_SEPARATOR = '\n\n---\n';
+const LEGACY_CATALOG_HEADER = 'Only use the current StasiunAI catalog.';
+const LEGACY_MCP_BLOCK = '\x60\x60\x60stasiunai-permission\nmcp\n\x60\x60\x60';
+const CONTEXT_PREFIXES = [
+  `${APP_NOTE_HEADER}\n`,
+  APP_NOTE_V5,
+  LEGACY_APP_NOTE,
+  '{"sumber":"memori tersimpan",',
+  '{"sumber":"pembaruan memori",',
+  '[Pembaruan memori dari pengguna.',
+  '[Konteks percakapan sebelumnya',
+  '[Yang terjadi selama kamu tidak aktif',
+  CATALOG_HEADER,
+  SELECTED_SKILL_HEADER,
+  PLAN_MCP_HEADER,
+];
 export const MAX_MESSAGE_CHARS = 8000;
 const TITLE_CHARS = 80;
 
@@ -38,15 +55,33 @@ function timestampOf(value) {
   return Number.isFinite(time) ? time : 0;
 }
 
+function stripLegacyCatalog(text) {
+  if (!text.startsWith(LEGACY_CATALOG_HEADER)) return text;
+  const appNoteAt = text.indexOf(`\n\n${APP_NOTE_HEADER}\n`);
+  if (appNoteAt >= 0) return text.slice(appNoteAt + 2);
+  const sep = text.indexOf('\n\n');
+  if (sep < 0) return '';
+  let rest = text.slice(sep + 2);
+  if (rest.startsWith(LEGACY_MCP_BLOCK)) {
+    const afterMcp = rest.indexOf('\n\n');
+    rest = afterMcp >= 0 ? rest.slice(afterMcp + 2) : '';
+  }
+  return rest;
+}
+
 /**
- * The app prepends its note to the first prompt of a session. That note is not something the user typed.
+ * The app prepends its note and context blocks to the prompt. Those are not what the user typed.
  * @param {string} text
  */
 export function stripAppNote(text) {
-  // Version 6 extends the version 5 prefix. Both occur in saved sessions.
-  if (!text.startsWith(`${APP_NOTE_HEADER}\n`) && !text.startsWith(APP_NOTE_V5) && !text.startsWith(LEGACY_APP_NOTE)) return text;
-  const at = text.indexOf(NOTE_SEPARATOR);
-  return at >= 0 ? text.slice(at + NOTE_SEPARATOR.length) : '';
+  // Version 6 extends the version 5 prefix; later turns chain memory/catalog blocks before the prompt.
+  let rest = stripLegacyCatalog(text);
+  while (CONTEXT_PREFIXES.some(prefix => rest.startsWith(prefix))) {
+    const at = rest.indexOf(NOTE_SEPARATOR);
+    if (at < 0) return '';
+    rest = rest.slice(at + NOTE_SEPARATOR.length);
+  }
+  return rest;
 }
 
 /**

@@ -68,7 +68,7 @@ export async function chatExtensions(repo, agent, cwd, prompt, opts) {
     result.suffix = '\n\nSkill yang dipilih pengguna. Tetap ikuti izin dan permintaan saat ini.\n' + text;
   }
   if (['claude', 'codex', 'agy'].includes(agent) && cwd?.startsWith('/')
-    && ((agent !== 'agy' && opts.permission === 'edit') || opts.permission === 'ask')) {
+    && (opts.permission === 'edit' || opts.permission === 'ask')) {
     result.mcpServers = (await serverStore(repo, agent, cwd).list()).filter(item => item.enabled);
   }
   return result;

@@ -6,6 +6,10 @@ import { canGrantTurnNetwork, hasTurnConnectionFailure } from '../core/turn-netw
 import { readQuestion } from '../core/questions.js';
 import { MISSING_SESSION_CODE } from '../core/agents/missing-session.js';
 
+const WEB_DENIAL_RE = /^(?:web_?fetch|web_?search|read_url(?:_content)?|search_web|fetch_?url|http_?get)$/i;
+const WEB_DENIAL_TITLE_RE = /\b(?:search[ _-]web|web[ _-]search|web[ _-]fetch|read[ _-]url|fetch[ _-]url)\b/i;
+const isWebDenial = item => item?.web === true || WEB_DENIAL_RE.test(item?.tool ?? '') || WEB_DENIAL_TITLE_RE.test(item?.tool ?? '');
+
 /**
  * @typedef {{ prompt: string, options: string[], status: 'pending'|'answered'|'dismissed',
  *   id?: string, answer?: string | null }} MessageQuestion
@@ -29,7 +33,7 @@ export function applyTurnOutcome(message, context, env = {}) {
   };
   // A web tool grant never requires raising the filesystem preset.
   const denials = message.denials ?? [];
-  const otherDenials = denials.filter(item => !/^(?:WebFetch|WebSearch|read_url)$/i.test(item.tool));
+  const otherDenials = denials.filter(item => !isWebDenial(item));
   const webDenied = otherDenials.length !== denials.length;
   const requestKind = message.status === 'done' ? planPermissionKind(message.text ?? '') : null;
   const blocked = classifyPermissionBlock({
@@ -39,7 +43,8 @@ export function applyTurnOutcome(message, context, env = {}) {
     requested: requestKind === 'auto',
   });
   if (blocked) message.blocked = blocked;
-  const networkIssue = ['done', 'error'].includes(message.status) && (webDenied || hasTurnConnectionFailure(message))
+  const networkIssue = ['done', 'error'].includes(message.status)
+    && (webDenied || requestKind === 'network' || hasTurnConnectionFailure(message))
     ? { canRetry: !env.networkAccess && canGrantTurnNetwork({ ...context, protectWrites: env.protectWrites }) }
     : null;
   if (networkIssue) message.networkIssue = networkIssue;

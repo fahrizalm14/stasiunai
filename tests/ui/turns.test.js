@@ -1,4 +1,10 @@
 import { expect, test } from 'bun:test';
+import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { CATALOG_HEADER, SELECTED_SKILL_HEADER } from '../../src/core/extensions.js';
+import { APP_NOTE } from '../../src/core/memory/prefix.js';
+import { createNodePlatform } from '../../src/platform/node.js';
 import { planStep } from '../../src/core/plans.js';
 import { withDOM } from './dom-fixture.js';
 import { createMessageTimeline } from '../../src/ui/message-timeline.js';
@@ -820,4 +826,107 @@ test('a chat turn loads folder MCP settings and expands a selected skill without
   expect(options.mcpServers).toEqual([server]);
   expect(options.keepAlive).toBe(false);
   expect(conv.messages.find(item => item.role === 'user').text).toBe(prompt);
+});
+
+test('turns keep APP_NOTE first, deduplicate unchanged catalogs, expand create_skills once, and resend on retry or toggle', async () => {
+  const home = realpathSync(await mkdtemp(tmpdir() + '/turns-ext-'));
+  const folder = home + '/project';
+  await mkdir(folder);
+  const settings = new Map();
+  const repo = {
+    getSetting: async (k, fallback) => settings.get(k) ?? fallback,
+    setSetting: async (k, v) => settings.set(k, v),
+  };
+  const platform = createNodePlatform();
+  platform.fs.home = async () => home;
+  const prompts = [];
+  let nextStatus = 'success';
+  const store = createStore();
+  store.state.platformMode = 'bridge';
+  store.state.modelsByAgent.claude = [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }];
+  const turns = createChatTurns({
+    store,
+    getPlatform: () => platform,
+    getExtensionRepo: () => repo,
+    scheduleFrame: queueMicrotask,
+    prepareContext: async ({ prompt, sessionId }) => ({
+      prompt: sessionId ? prompt : `${APP_NOTE}\n\n---\n${prompt}`,
+      resume: Boolean(sessionId),
+    }),
+    startTurn: async function* (_platform, _agent, input) {
+      prompts.push(input.prompt);
+      if (!input.sessionId) yield { type: 'session', sessionId: 'sess-1' };
+      yield { type: 'done', status: nextStatus };
+    },
+  });
+  const conv = store.getActiveConversation();
+  Object.assign(conv, { activeModel: 'sonnet', activePermission: 'edit', cwd: folder });
+  const idle = () => new Promise(resolve => {
+    if (!conv.running) return resolve();
+    const off = store.subscribe(() => { if (!conv.running) { off(); resolve(); } });
+  });
+
+  try {
+    // Turn 1: APP_NOTE stays at byte 0; catalog sits after APP_NOTE; create_skills stays compact.
+    expect(turns.send('halo')).toBe(true);
+    await idle();
+    expect(prompts[0].startsWith(APP_NOTE + '\n\n---\n' + CATALOG_HEADER)).toBe(true);
+    expect(prompts[0]).toContain('\n\n---\nhalo\n\nStasiunAI session: ');
+    expect(prompts[0]).not.toContain('stasiunai-skill');
+
+    // Turn 2: resumed with unchanged catalog -> only the user prompt.
+    expect(turns.send('lanjut')).toBe(true);
+    await idle();
+    expect(prompts[1]).toBe('lanjut');
+
+    // Turn 3: skill request expands create_skills only (no repeated catalog).
+    expect(turns.send('buatkan skillnya')).toBe(true);
+    await idle();
+    expect(prompts[2].startsWith(SELECTED_SKILL_HEADER + '\n')).toBe(true);
+    expect(prompts[2]).toContain('Akhiri jawaban dengan satu blok berpagar stasiunai-skill');
+    expect(prompts[2]).not.toContain(CATALOG_HEADER);
+    expect(prompts[2].endsWith('\n\n---\nbuatkan skillnya')).toBe(true);
+
+    // Turn 4: follow-up skill request does not repeat already delivered create_skills.
+    expect(turns.send('ubah deskripsi skillnya')).toBe(true);
+    await idle();
+    expect(prompts[3]).toBe('ubah deskripsi skillnya');
+
+    // Turn 5: failed turn clears delivered extension state so retry resends the catalog.
+    nextStatus = 'error';
+    expect(turns.send('coba gagal')).toBe(true);
+    await idle();
+    expect(prompts[4]).toBe('coba gagal');
+    const failed = conv.messages.at(-1);
+    nextStatus = 'success';
+    expect(turns.retry(failed.id)).toBe(true);
+    await idle();
+    expect(prompts[5].startsWith(CATALOG_HEADER)).toBe(true);
+    expect(prompts[5]).toContain('\n\n---\ncoba gagal\n\nStasiunAI session: ');
+
+    // Turn 6: switching to Plan with withheld MCP sends only the compact MCP request instruction (no repeated catalog).
+    const { catalog } = await import('../../src/core/extensions.js');
+    const loaded = await catalog(platform, repo, folder, conv.id);
+    await loaded.scopes[1].mcp.save('demo', 'https://example.com/mcp');
+    const server = (await catalog(platform, repo, folder, conv.id)).items.find(i => i.name === 'demo');
+    await server.toggle(true);
+    conv.activePermission = 'read';
+    expect(turns.send('cek plan')).toBe(true);
+    await idle();
+    expect(prompts[6]).not.toContain(CATALOG_HEADER);
+    expect(prompts[6]).toContain('not loaded in StasiunAI Plan: ["demo"]');
+    expect(prompts[6]).toContain('\n\n---\ncek plan\n\nStasiunAI session: ');
+    expect(prompts[6].endsWith('\n\n' + (await import('../../src/core/permission-block.js')).PLAN_PERMISSION_INSTRUCTION)).toBe(true);
+
+    // Turn 7: switching back to Auto with demo enabled changes catalogKey and resends the full catalog with ToolSearch.
+    conv.activePermission = 'edit';
+    expect(turns.send('pakai mcp')).toBe(true);
+    await idle();
+    expect(prompts[7].startsWith(CATALOG_HEADER)).toBe(true);
+    expect(prompts[7]).toContain('ToolSearch');
+    expect(prompts[7]).toContain('Allowed MCP: ["demo"]');
+    expect(prompts[7]).toContain('\n\n---\npakai mcp\n\nStasiunAI session: ');
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
 });
