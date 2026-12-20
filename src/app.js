@@ -34,6 +34,7 @@ import { createComposer } from './ui/composer.js';
 import { describeModelQuota, openQuotaPopover } from './ui/quota-popover.js';
 import { createContextMeter } from './ui/context-meter.js';
 import { createRightPanel } from './ui/right-panel.js';
+import { createCodeEditorWindow } from './ui/code-editor-window.js';
 import { createSideChats } from './ui/side-chat.js';
 import { displayPath } from './ui/step-summary.js';
 import { wireNarrowDrawers } from './ui/drawers.js';
@@ -50,6 +51,8 @@ let activePlatform = null;
 let platformError = '';
 /** @type {ReturnType<typeof createRightPanel> | null} */
 let rightPanel = null;
+/** @type {ReturnType<typeof createCodeEditorWindow> | null} */
+let codeEditor = null;
 /** Home folder, resolved once the platform is active; needed to resolve artifact paths in steps. */
 let homeDir = '';
 let toaster = null;
@@ -82,7 +85,10 @@ const turns = createChatTurns({
   onTurnSettled: (conv, agent, message, info) => {
     if (store.state.storageReady) void persistence.refreshConversations();
     if (agent === 'codex' || agent === 'agy') void quota.refresh(agent);
-    if (message) rightPanel?.onTurnDone(conv);
+    if (message) {
+      rightPanel?.onTurnDone(conv);
+      void codeEditor?.onTurnDone(conv);
+    }
     tasks.onTurnSettled(conv, message, info);
   },
   onInputRead: (conv, id) => tasks.queue.onInputRead(conv, id),
@@ -93,7 +99,12 @@ const turns = createChatTurns({
 const tasks = createTaskFeatures({
   store, getTurns: () => turns, persistence, quota,
   getPlatform: () => (canSend(store.state) ? activePlatform : null),
-  onWorkdirChange: conv => { if (conv === store.getActiveConversation()) rightPanel?.setConversation(conv); },
+  onWorkdirChange: conv => {
+    if (conv === store.getActiveConversation()) {
+      rightPanel?.setConversation(conv);
+      codeEditor?.setConversation(conv);
+    }
+  },
 });
 const prewarmer = createAgentPrewarmer({
   store,
@@ -244,7 +255,15 @@ function mountChatShell() {
       ...deps, memory, getHome: () => homeDir || '~', toast: (message, options) => toaster.show(message, options),
     }),
   });
-  topbarRight.append(topbarSession, topbarContext, rightPanel.toggleBtn);
+  codeEditor = createCodeEditorWindow({
+    shell,
+    getPlatform: () => (canSend(store.state) ? activePlatform : null),
+    openMenu: menuOpts => popoverMenu.open(menuOpts),
+    toast: (message, options) => toaster?.show(message, options),
+    onFilesChanged: () => rightPanel?.refreshChanges(),
+    onOpenInArtifacts: path => rightPanel?.openWorkspaceArtifact(path),
+  });
+  topbarRight.append(topbarSession, topbarContext, codeEditor.toggleBtn, rightPanel.toggleBtn);
   topbar.append(topbarLeft, topbarRight);
 
   const sidebarResize = createSidebarResize({ shell, toggleBtn: sidebarToggleBtn, topbarToggleBtn: topbarSidebarBtn });
@@ -367,6 +386,7 @@ function mountChatShell() {
       store.setTheme(next);
       applyTheme(next);
       rightPanel?.refreshTheme();
+      codeEditor?.refreshTheme();
     },
     getLocale,
     onSetLocale(next) {
@@ -680,6 +700,7 @@ function mountChatShell() {
     messagesView.render(conv);
     tasks.render(conv);
     rightPanel?.setConversation(conv);
+    codeEditor?.setConversation(conv);
   });
   store.notify();
 
@@ -701,7 +722,7 @@ function mountChatShell() {
 
   // Warn before reload/close if any agent or background subtask is still running (SPEC §4).
   window.addEventListener('beforeunload', (event) => {
-    if (store.countRunning() > 0 || store.hasBackgroundWork() || tasks.queue.all().length > 0) {
+    if (store.countRunning() > 0 || store.hasBackgroundWork() || tasks.queue.all().length > 0 || codeEditor?.hasDirtyFiles()) {
       event.preventDefault();
       event.returnValue = '';
     }

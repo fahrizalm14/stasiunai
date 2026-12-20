@@ -406,8 +406,16 @@ export function createRightPanel(opts) {
     return artifactsTab.openPath(path);
   }
 
+  /** Open the panel on the Artefak tab and preview a validated workspace file. */
+  async function openWorkspaceArtifact(path) {
+    if (!open) setOpen(true, true);
+    navigation.select('artifacts');
+    return artifactsTab.openWorkspaceFile(path);
+  }
+
   return {
     openArtifact: openArtifactPreview,
+    openWorkspaceArtifact,
     openChanges(path = '') {
       requestedChange = path;
       navigation.select('changes');
