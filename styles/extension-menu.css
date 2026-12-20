@@ -1,0 +1,150 @@
+/* Composer Skills/MCP popover, switch control, MCP tool list and info dialog. */
+
+/* ---------- Composer popover ---------- */
+.ext-menu.popover-menu {
+  position: absolute;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  border-radius: var(--radius-lg);
+}
+.ext-menu > * { flex-shrink: 0; }
+.ext-menu-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
+  padding: 12px 10px 8px 14px;
+}
+.ext-menu-titles { display: grid; gap: 1px; min-width: 0; }
+.ext-menu-title { margin: 0; font-size: var(--text-base); font-weight: var(--weight-medium); color: var(--text-primary); }
+.ext-menu-sub { font-size: var(--text-xs); color: var(--text-muted); }
+.ext-menu-head .panel-icon-btn { flex: none; margin-top: -2px; }
+.ext-menu-notice {
+  display: flex; align-items: flex-start; gap: 6px;
+  margin: 0 10px 8px; padding: 7px 10px;
+  border-radius: var(--radius-md);
+  background: var(--warning-soft); color: var(--text-primary);
+  font-size: var(--text-xs); line-height: var(--leading-normal);
+}
+.ext-menu-notice svg { flex: none; margin-top: 1px; color: var(--warning); }
+.ext-menu .ext-menu-search { flex: none; height: 30px; margin: 0 10px 6px; }
+.ext-menu-search input::-webkit-search-cancel-button { display: none; }
+.ext-menu-list {
+  display: flex; flex-direction: column; gap: 1px;
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  padding: 2px 6px 6px;
+}
+.ext-menu .ext-menu-row {
+  display: flex; align-items: center; gap: 10px;
+  min-height: 44px; padding: 6px 8px;
+  border: 0; border-radius: var(--radius-md);
+  background: transparent;
+}
+.ext-menu .ext-menu-row:hover, .ext-menu .ext-menu-row:focus-within { background: var(--surface-hover); }
+.ext-menu-row > svg { flex: none; color: var(--text-secondary); }
+.ext-menu-copy { display: grid; gap: 1px; flex: 1; min-width: 0; }
+.ext-menu-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ext-menu-name strong {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--text-primary);
+}
+.ext-menu-name .ext-badge { font-size: var(--text-2xs); padding: 0 5px; }
+.ext-menu-desc {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--text-xs); color: var(--text-muted);
+}
+.ext-menu-desc:empty { display: none; }
+.ext-menu .ext-menu-info { opacity: 1; width: var(--control-xs); height: var(--control-xs); color: var(--text-muted); }
+.ext-menu .ext-menu-info:hover { color: var(--text-primary); }
+.ext-menu-empty { margin: 0; padding: 18px 10px; text-align: center; font-size: var(--text-sm); color: var(--text-muted); }
+.ext-menu-error { margin: 0 14px 6px; font-size: var(--text-xs); color: var(--danger); white-space: pre-line; }
+.ext-menu-foot { padding: 6px; border-top: 1px solid var(--border-divider); background: var(--bg-sidebar); }
+.ext-menu-manage {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  min-height: 30px; padding: 0 8px;
+  border: 0; border-radius: var(--radius-sm);
+  background: transparent; color: var(--text-secondary);
+  font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer;
+}
+.ext-menu-manage:hover { background: var(--surface-hover); color: var(--text-primary); }
+
+/* Skill mention autocomplete */
+.ext-menu.is-suggest { padding: 4px; border-radius: var(--radius-md); overflow-y: auto; }
+.ext-suggest > svg { flex: none; color: var(--text-muted); }
+.ext-suggest .ext-badge { margin-left: auto; font-size: var(--text-2xs); }
+.ext-suggest .popover-item-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- Switch (checkbox with role=switch) ---------- */
+.form-checkbox.ext-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex: none;
+  width: 30px; height: 18px; margin: 0;
+  border-radius: var(--radius-pill);
+  background: var(--border-strong);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-standard);
+}
+.form-checkbox.ext-switch::after {
+  content: '';
+  position: absolute; top: 2px; left: 2px;
+  width: 14px; height: 14px; border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
+  transition: transform var(--dur-fast) var(--ease-standard);
+}
+.form-checkbox.ext-switch:checked { background: var(--accent); }
+.form-checkbox.ext-switch:checked::after { transform: translateX(12px); }
+.form-checkbox.ext-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.form-checkbox.ext-switch:disabled { opacity: 0.5; cursor: not-allowed; }
+@media (prefers-reduced-motion: reduce) {
+  .form-checkbox.ext-switch, .form-checkbox.ext-switch::after { transition: none; }
+}
+
+/* ---------- MCP tool list ---------- */
+.ext-info-tools { display: grid; gap: 6px; }
+.ext-info-tools .ext-section-head { margin: 0; }
+.ext-info-heading { margin: 0; font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--text-primary); }
+.ext-tools {
+  overflow: hidden;
+  border: 1px solid var(--border-divider);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+.ext-tools-head {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 9px 12px;
+  font-size: var(--text-sm); color: var(--text-secondary);
+}
+.ext-tools-head svg { flex: none; color: var(--text-muted); }
+.ext-tools[data-state='ok'] .ext-tools-head svg { color: var(--success); }
+.ext-tools[data-state='error'] { border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
+.ext-tools[data-state='error'] .ext-tools-head { color: var(--danger); }
+.ext-tools[data-state='error'] .ext-tools-head svg { color: var(--danger); }
+.ext-tools[data-state='loading'] .ext-tools-head svg { animation: ext-spin 0.9s linear infinite; }
+.ext-tools-time { margin-left: auto; font-size: var(--text-xs); color: var(--text-muted); }
+.ext-tools-list {
+  list-style: none; margin: 0; padding: 0;
+  max-height: 30vh; overflow-y: auto;
+  border-top: 1px solid var(--border-divider);
+}
+.ext-tool { display: grid; gap: 2px; padding: 7px 12px; }
+.ext-tool + .ext-tool { border-top: 1px solid var(--border-divider); }
+.ext-tool-name { justify-self: start; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-primary); }
+.ext-tool-desc {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+  overflow: hidden; font-size: var(--text-xs); line-height: var(--leading-normal); color: var(--text-muted);
+}
+@keyframes ext-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ext-tools[data-state='loading'] .ext-tools-head svg { animation: none; } }
+
+/* ---------- MCP info dialog ---------- */
+.ext-facts {
+  display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px;
+  margin: 0; padding: 12px 14px;
+  border-radius: var(--radius-md); background: var(--surface-subtle);
+  font-size: var(--text-sm);
+}
+.ext-facts dt { color: var(--text-muted); }
+.ext-facts dd { margin: 0; min-width: 0; color: var(--text-primary); overflow-wrap: anywhere; }
+.ext-facts dd.is-mono { font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.6; }

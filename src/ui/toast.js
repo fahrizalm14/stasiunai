@@ -100,6 +100,8 @@ export function createToaster(mountPoint) {
       icon.textContent = '';
       icon.append(createIcon(TONE_ICONS[kind], { size: 16 }));
       text.textContent = message;
+      // Long messages are clamped to three lines; the full text stays available on hover.
+      text.title = message;
       handler = onAction;
       action.hidden = !(actionLabel && onAction);
       action.textContent = actionLabel;

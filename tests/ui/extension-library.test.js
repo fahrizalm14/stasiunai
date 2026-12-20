@@ -30,7 +30,7 @@ test('one plugin library filters MCP, global and project skills and searches des
   page.querySelector('.btn-primary').onclick();
   expect(items.map(i => i.label)).toEqual(['Konektor MCP', 'Buat skill', 'Buat skill dengan AI']);
   page.querySelector('.ext-location-trigger').onclick();
-  expect(items.filter(i => i.label).map(i => [i.label, Boolean(i.checked)])).toEqual([['Global', false], ['Proyek', true]]);
+  expect(items.filter(i => i.label).map(i => [i.label, Boolean(i.checked)])).toEqual([['Semua lokasi', false], ['Global', false], ['Proyek', true]]);
 }));
 
 test('long sections preview five rows and expand with Tampilkan semua', () => withDOM(page => {

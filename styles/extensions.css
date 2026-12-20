@@ -46,6 +46,11 @@
 .ext-section { margin-top: 24px; }
 .ext-section-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
 .ext-section-head h2 { margin: 0; font-size: var(--text-base); font-weight: var(--weight-medium); color: var(--text-primary); }
+.ext-section-head h2 { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.ext-section-path {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--font-mono); font-size: var(--text-xs); font-weight: var(--weight-regular); color: var(--text-muted);
+}
 .ext-show-all {
   display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px;
   border: 0; background: none; color: var(--text-secondary);
@@ -108,8 +113,6 @@
 
 .ext-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: space-between; }
 .ext-menu .form-field { min-width: 0; }
-.ext-menu.popover-menu { position: absolute; padding: 12px; gap: 8px; overflow-wrap: anywhere; }
-.ext-menu > * { flex-shrink: 0; }
 
 @container (max-width: 640px) {
   .ext-library { padding-top: 24px; }

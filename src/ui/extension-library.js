@@ -1,4 +1,4 @@
-import { locationMenu } from './extension-location.js';
+import { ALL, locationMenu } from './extension-location.js';
 import { createIcon } from './icons.js';
 
 export function el(tag, text = '', cls = '') {
@@ -100,6 +100,7 @@ function pluginRow(item, handlers, render) {
         render();
       } },
     ];
+    if (!skill && handlers.info) items.unshift({ label: 'Info dan alat', icon: 'info', onSelect: () => handlers.info(item) });
     if (skill) items.push({ label: 'Duplikat', icon: 'copy', onSelect: () => handlers.edit('Skills', null, {
       name: item.name + '-salinan', text: item.text.replace(/^name:.*$/m, 'name: ' + item.name + '-salinan'),
     }) });
@@ -108,6 +109,26 @@ function pluginRow(item, handlers, render) {
   more.setAttribute('aria-haspopup', 'menu');
   row.append(open, more);
   return row;
+}
+
+/**
+ * Sections shown on the Plugin page: [key, heading, item predicate, optional path].
+ * The "Semua lokasi" view lists Global first, then one section per project or folder.
+ */
+function sectionsFor(data, group) {
+  const bundled = ['Bawaan', 'Bawaan StasiunAI', i => i.scope === 'Bawaan'];
+  if (!data.all) {
+    const groups = [[group.scope, 'Plugin Anda', i => i.scope === group.scope]];
+    if (group.root) groups.push(['Global', 'Global', i => i.scope === 'Global']);
+    return [...groups, bundled];
+  }
+  const paths = data.paths ?? new Map();
+  const roots = data.scopes.map(g => g.root).filter(r => r && r !== ALL);
+  return [
+    ['', 'Global', i => i.scope === 'Global'],
+    ...roots.map(r => [r, (paths.get(r) ?? r).replace(/^(Proyek|Folder) · /, ''), i => i.scope !== 'Bawaan' && i.root === r, r]),
+    bundled,
+  ];
 }
 
 export function libraryPage(page, data, group, handlers) {
@@ -132,7 +153,7 @@ export function libraryPage(page, data, group, handlers) {
   for (const [key, label] of filters) {
     tabs.append(button(label, () => { filter = key; render(); }, 'theme-segment-btn'));
   }
-  const location = locationMenu(data, group, handlers.switchScope, handlers.openMenu);
+  const location = locationMenu(data, group, handlers.switchScope, handlers.openMenu, undefined, { allowAll: true });
   const add = button('', () => handlers.openMenu({ anchor: add, align: 'right', items: [
     { label: 'Konektor MCP', icon: 'globe', disabled: !group.mcp, onSelect: () => handlers.edit('MCP') },
     { label: 'Buat skill', icon: 'layers', onSelect: () => handlers.edit('Skills') },
@@ -150,16 +171,17 @@ export function libraryPage(page, data, group, handlers) {
     filters.forEach(([key], index) => tabs.children[index].setAttribute('aria-pressed', String(key === filter)));
     sections.replaceChildren();
     const query = search.value.toLowerCase().trim();
-    const groups = [[group.scope, 'Plugin Anda']];
-    if (group.root) groups.push(['Global', 'Global']);
-    groups.push(['Bawaan', 'Bawaan StasiunAI']);
-    for (const [scope, label] of groups) {
-      const items = data.items.filter(i => i.scope === scope && (!filter || i.kind === filter) &&
+    const groups = sectionsFor(data, group);
+    for (const [scope, label, owns, path] of groups) {
+      const items = data.items.filter(i => owns(i) && (!filter || i.kind === filter) &&
         [i.name, i.description, i.target].some(value => value?.toLowerCase().includes(query)));
       if (!items.length) continue;
       const section = el('section', '', 'ext-section');
       const head = el('div', '', 'ext-section-head');
-      head.append(el('h2', label));
+      const title = el('h2');
+      title.append(el('span', label));
+      if (path) title.append(el('span', path, 'ext-section-path'));
+      head.append(title);
       const all = expanded.has(scope) || query;
       if (items.length > PREVIEW && !query) {
         const more = button('', () => {
