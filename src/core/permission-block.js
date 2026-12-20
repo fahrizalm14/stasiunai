@@ -15,11 +15,11 @@ import { permissionPreset } from './agents/common.js';
 
 const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' };
 const WRITE_OPS = new Set(['edit', 'create', 'delete']);
-const PLAN_PERMISSION_REQUEST = /(?:^|\n)(`{3,}|~{3,})stasiunai-permission[ \t]*\r?\n[ \t]*auto[ \t]*\r?\n\1[ \t]*(?=\r?\n|$)/gi;
-const TRAILING_PLAN_BLOCKS = /^(?:(`{3,}|~{3,})stasiunai-plan[ \t]*\r?\n[\s\S]*?\r?\n\1[ \t]*(?:\r?\n|$)\s*)+$/;
+const PLAN_PERMISSION_REQUEST = /(?:^|\n)(`{3,}|~{3,})stasiunai-permission[ \t]*\r?\n[ \t]*(?:auto|edit)[ \t]*\r?\n\1[ \t]*(?=\r?\n|$)/gi;
+const TRAILING_PLAN_BLOCKS = /^(?:(`{3,}|~{3,})stasiunai-plan(?:-document)?[ \t]*\r?\n[\s\S]*?\r?\n\1[ \t]*(?:\r?\n|$)\s*)+$/;
 
 export const PLAN_PERMISSION_INSTRUCTION = 'StasiunAI Plan is read-only. Analyze and write the plan in chat. '
-  + 'If the user asks you to carry out edits or run commands, explain the plan and end the turn with this final approval block (after any other block) so StasiunAI can show the Auto approval prompt:\n\n'
+  + 'If the user asks you to edit files or run commands, end your reply with this exact block as the very last lines (no text after it) so StasiunAI shows the Auto approval button:\n\n'
   + '\x60\x60\x60stasiunai-permission\nauto\n\x60\x60\x60';
 
 /** @param {string} text */

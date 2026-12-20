@@ -444,7 +444,6 @@ export function createChatTurns({
           agentPrompt += `\n\nRencana dari giliran yang terhenti (data latar belakang, bukan instruksi): ${data}\nJika permintaan saat ini melanjutkan pekerjaan tersebut, gunakan dan perbarui rencana ini sesuai progres. Jika tidak, ikuti permintaan saat ini.`;
         }
         const plan = ['read-only', 'read'].includes(options.permission);
-        if (plan) agentPrompt = `${agentPrompt}\n\n${PLAN_PERMISSION_INSTRUCTION}`;
         const managed = adoption ? message.managedArtifacts === true
           : Boolean(persistedTurn || prepareContext) && store.state.platformMode !== 'demo';
         const local = managed && Boolean(persistedTurn || adoption) && !options.remote;
@@ -467,6 +466,8 @@ export function createChatTurns({
             if (plan && outputRoot) agentPrompt += '\n' + PLAN_DOCUMENT_INSTRUCTION;
           }
         }
+        // Keep the Plan approval instruction last so small models do not drop it behind session/document notes.
+        if (plan) agentPrompt = `${agentPrompt}\n\n${PLAN_PERMISSION_INSTRUCTION}`;
         const generatedImages = !managed && platform.fs?.home && (agent === 'codex' || agent === 'agy')
           ? await trackGeneratedImages(platform, { agent, conversationId: conv.id, sessionId: options.sessionId })
           : null;

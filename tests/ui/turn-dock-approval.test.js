@@ -86,11 +86,13 @@ test('a Plan request without a tool failure offers turn-scoped recovery after re
   expect(applyTurnOutcome({ status: 'done', text: text + '\nContoh saja.' }, context, env)).toBeNull();
   expect(applyTurnOutcome({ status: 'done', text: 'Contoh:\n~~~~markdown\n' + text }, context, env)).toBeNull();
 
-  // Capitalized Auto, tilde fences, and trailing stasiunai-plan blocks still trigger recovery.
+  // Capitalized Auto, edit alias, tilde fences, and trailing stasiunai-plan(-document) blocks still trigger recovery.
   for (const variant of [
     'Saya akan membuat catatan.\n\n\x60\x60\x60stasiunai-permission\nAuto\n\x60\x60\x60',
+    'Saya akan membuat catatan.\n\n\x60\x60\x60stasiunai-permission\nedit\n\x60\x60\x60',
     'Saya akan membuat catatan.\n\n~~~stasiunai-permission\nauto\n~~~',
     'Saya akan membuat catatan.\n\n\x60\x60\x60stasiunai-permission\nauto\n\x60\x60\x60\n\x60\x60\x60stasiunai-plan\n- [ ] Ubah file\n\x60\x60\x60',
+    'Saya akan membuat catatan.\n\n\x60\x60\x60stasiunai-permission\nauto\n\x60\x60\x60\n\x60\x60\x60stasiunai-plan-document\n# Plan\n\x60\x60\x60',
   ]) {
     expect(applyTurnOutcome({ status: 'done', text: variant }, context, env)?.blocked?.actions).toEqual(['change-permission']);
   }
