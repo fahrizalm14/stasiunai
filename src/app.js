@@ -10,6 +10,7 @@ import { loadAgentModels } from './ui/agents.js';
 import { buildPromptWithAttachments } from './ui/attachments.js';
 import { createPersistence } from './ui/persist.js';
 import { createChatTurns } from './ui/turns.js';
+import { createAgentPrewarmer } from './ui/prewarm.js';
 import { createTaskFeatures } from './ui/task-wiring.js';
 import { sidebarConversationStatus } from './ui/task-panel.js';
 import { createMemoryServices } from './ui/memory-services.js';
@@ -94,6 +95,11 @@ const tasks = createTaskFeatures({
   getPlatform: () => (canSend(store.state) ? activePlatform : null),
   onWorkdirChange: conv => { if (conv === store.getActiveConversation()) rightPanel?.setConversation(conv); },
 });
+const prewarmer = createAgentPrewarmer({
+  store,
+  getPlatform: () => (canSend(store.state) ? activePlatform : null),
+});
+store.subscribe(() => prewarmer.schedule());
 quota.onChange(() => void tasks.queue.pump());
 
 /** Resolve the home folder once file access exists (desktop must not touch fs before permission is granted). */

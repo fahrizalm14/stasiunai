@@ -574,6 +574,71 @@ test('keepAlive reuses the warm agy process across turns and retires it when set
   expect(processes[1].ended).toBe(true);
 });
 
+test('agy.prewarm boots an idle process before Turn 1, replays early init, and retires on config change', async () => {
+  const fake = createFakePlatform({ delay: 0 });
+  const processes = [];
+  fake.proc.spawn = () => {
+    const io = { stdout: [], exit: [], written: [], ended: false };
+    processes.push(io);
+    const emit = record => io.stdout.forEach(fn => fn(`${JSON.stringify(record)}\n`));
+    // Real agy emits init during startup before receiving any user stdin line.
+    queueMicrotask(() => {
+      if (!io.ended) emit({ event: 'init', conversation_id: `agy-prewarm-${processes.length}` });
+    });
+    return {
+      onOutput(type, fn) { if (type === 'stdout') io.stdout.push(fn); },
+      onExit(fn) { io.exit.push(fn); },
+      onError() {},
+      async write(data) {
+        const msg = JSON.parse(data);
+        io.written.push(msg.message.content);
+        const id = `agy-prewarm-${processes.indexOf(io) + 1}`;
+        emit({ event: 'step_update', step_update: { step_index: 1, step_type: 'user_input', state: 'DONE' } });
+        emit({ event: 'step_update', step_update: { step_index: 2, step_type: 'agent_response', text_delta: 'cepat' } });
+        emit({ event: 'result', result: { conversation_id: id, status: 'SUCCESS', response: 'cepat' } });
+      },
+      async end() {
+        io.ended = true;
+        queueMicrotask(() => io.exit.forEach(fn => fn(0, null)));
+      },
+      async kill() {
+        io.ended = true;
+        io.exit.forEach(fn => fn(null, 'SIGINT'));
+      },
+    };
+  };
+
+  expect(await agy.prewarm(fake, { cwd: '/test', permission: 'read-only', model: 'gemini-4-neon-medium', warmIdleMs: 200 })).toBe(true);
+  // Duplicate prewarm for the same config is a no-op.
+  expect(await agy.prewarm(fake, { cwd: '/test', permission: 'read-only', model: 'gemini-4-neon-medium', warmIdleMs: 200 })).toBe(false);
+  expect(processes).toHaveLength(1);
+  // Wait for early init to arrive while idle.
+  await Bun.sleep(10);
+
+  // Turn 1 reuses the pre-warmed process with zero respawn and still receives the session event.
+  const turn1 = await collect(agy.run(fake, {
+    cwd: '/test', prompt: 'halo', permission: 'read-only', model: 'gemini-4-neon-medium', keepAlive: true, warmIdleMs: 30,
+  }));
+  expect(processes).toHaveLength(1);
+  expect(processes[0].written).toEqual(['halo']);
+  expect(turn1.find(event => event.type === 'session')).toEqual({ type: 'session', sessionId: 'agy-prewarm-1' });
+  expect(text(turn1)).toBe('cepat');
+  await Bun.sleep(50);
+  expect(processes[0].ended).toBe(true);
+
+  // Changing config retires the old unused pre-warmed process instead of leaking it.
+  expect(await agy.prewarm(fake, { cwd: '/test', permission: 'read-only', model: 'gemini-4-neon-low', warmIdleMs: 200 })).toBe(true);
+  expect(await agy.prewarm(fake, { cwd: '/test', permission: 'read-only', model: 'gemini-4-neon-high', warmIdleMs: 30 })).toBe(true);
+  expect(processes[1].ended).toBe(true);
+  expect(processes[2].ended).toBe(false);
+  await Bun.sleep(50);
+  expect(processes[2].ended).toBe(true);
+
+  // Hosts with persistent sessions (browser bridge) skip prewarm because warm pool is disabled there.
+  const bridgeLike = { ...fake, sessions: { start() {}, attach() {}, list: async () => [], kill: async () => {} } };
+  expect(await agy.prewarm(bridgeLike, { cwd: '/test', permission: 'read-only' })).toBe(false);
+});
+
 test('Codex one-shot releases the main answer at turn.completed and keeps subtask updates until exit', async () => {
   const platform = createFakePlatform({ delay: 0 });
   const listeners = { stdout: [], stderr: [], exit: [], error: [] };

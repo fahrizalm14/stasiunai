@@ -85,6 +85,16 @@ export function startAgentTurn(platform, agent, params, isDemo = false) {
 }
 
 /**
+ * Pre-warm an idle CLI process ahead of the next turn when the adapter supports it.
+ * @param {import('../platform/contract.js').Platform} platform @param {AgentId} agent
+ * @param {Partial<import('../core/agents/common.js').AgentOptions>} params @param {boolean} [isDemo]
+ */
+export function prewarmAgentTurn(platform, agent, params, isDemo = false) {
+  if (isDemo || !adapters[agent]?.prewarm) return Promise.resolve(false);
+  return adapters[agent].prewarm(platform, params);
+}
+
+/**
  * Follow a turn the host still owns (replaying its buffered output first). Never spawns a process.
  * @param {import('../platform/contract.js').Platform} platform @param {AgentId} agent
  * @param {import('../core/agents/common.js').AgentOptions} params
