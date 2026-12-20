@@ -6,20 +6,25 @@ export function interactiveProcess(raw, options) {
   let buffer = '';
   let ended = false;
   let startup;
+  let termTimer;
   let shutdown;
   let exited = false;
+  let finishedNormally = false;
   const output = new Set();
   const emit = event => {
     for (const listener of output) listener(JSON.stringify(event) + '\n');
   };
   const kill = () => { if (!exited) void raw.kill('SIGKILL').catch(() => {}); };
+  const term = () => { if (!exited) void raw.kill('SIGTERM').catch(kill); };
   const finish = event => {
     if (ended) return;
     ended = true;
+    finishedNormally = true;
     clearTimeout(startup);
     emit(event);
-    shutdown = setTimeout(kill, 3000);
-    void raw.end().catch(kill);
+    termTimer = setTimeout(term, 200);
+    shutdown = setTimeout(kill, 1500);
+    void raw.end().catch(term);
   };
   const fail = () => {
     if (ended) return;
@@ -49,6 +54,7 @@ export function interactiveProcess(raw, options) {
   function cleanup() {
     exited = true;
     clearTimeout(startup);
+    clearTimeout(termTimer);
     clearTimeout(shutdown);
     if (!ended) emit({ type: 'error', code: 'EPROTO', message: 'CLI berhenti sebelum giliran selesai.' });
     ended = true;
@@ -63,7 +69,7 @@ export function interactiveProcess(raw, options) {
       if (channel === 'stdout') output.add(listener);
       else raw.onOutput(channel, listener);
     },
-    onExit: listener => raw.onExit(listener),
+    onExit: listener => raw.onExit((code, signal) => listener(finishedNormally ? 0 : code, finishedNormally ? null : signal)),
     onError: listener => raw.onError(listener),
     kill: signal => raw.kill(signal),
     end: () => ended ? Promise.resolve() : raw.end(),

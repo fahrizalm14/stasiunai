@@ -490,3 +490,41 @@ test('agy ACP emits thinking steps, file/command step info, and ESESSIONMISSING 
   expect(missingEvents).toContainEqual({ type: 'error', code: 'ESESSIONMISSING', message: 'Session not found: gone-1' });
   expect(missingEvents.at(-1)).toEqual({ type: 'done', status: 'error' });
 });
+
+test('interactiveProcess masks teardown SIGTERM/SIGKILL after a completed turn so ECLI is never emitted', async () => {
+  const platform = {
+    fs: { home: async () => '/home/test' },
+    proc: {
+      spawn() {
+        const listeners = [];
+        let exitFn;
+        const emit = record => listeners.forEach(cb => cb(`${JSON.stringify(record)}\n`));
+        return {
+          pid: 4242,
+          onOutput(type, fn) { if (type === 'stdout') listeners.push(fn); },
+          onExit(fn) { exitFn = fn; },
+          onError() {},
+          async write(chunk) {
+            for (const line of chunk.split('\n').filter(Boolean)) {
+              const msg = JSON.parse(line);
+              if (msg.method === 'initialize') emit({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1 } });
+              else if (msg.method === 'session/new') emit({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'acp-teardown' } });
+              else if (msg.method === 'session/prompt') {
+                emit({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'acp-teardown', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Halo' } } } });
+                emit({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn', usage: { inputTokens: 100, outputTokens: 5 } } });
+              }
+            }
+          },
+          // Simulate agy acp ignoring stdin EOF until killed by teardown timer.
+          async end() {},
+          async kill(sig) { queueMicrotask(() => exitFn?.(null, sig)); },
+        };
+      },
+    },
+  };
+  const events = [];
+  for await (const event of agy.run(platform, { cwd: '/proj', prompt: 'hi', permission: 'edit' })) events.push(event);
+  expect(events.some(e => e.type === 'error')).toBe(false);
+  expect(events).toContainEqual({ type: 'text', delta: 'Halo' });
+  expect(events.at(-1)).toEqual({ type: 'done', status: 'success' });
+});
