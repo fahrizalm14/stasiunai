@@ -53,6 +53,7 @@
   --z-scrim: 45;
   --z-drawer: 50;
   --z-drawer-right: 51;
+  --z-floating: 55;
   --z-popover: 60;
   --z-popover-nested: 65;
   --z-toast: 80;

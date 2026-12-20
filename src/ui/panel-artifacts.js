@@ -3,11 +3,15 @@ import { t } from '../core/i18n/index.js';
 // Artifacts tab: step & Antigravity artifact discovery, version history, sandboxed previews, and local web preview.
 
 import {
+  checkedArtifactPath,
   collectConversationArtifacts,
+  getArtifactKind,
   isTextArtifactKind,
+  normalizePath,
   snapshotArtifactVersion,
   validateLocalPreviewUrl,
 } from '../core/artifacts.js';
+import { isCredentialPath } from '../core/workspace-editor.js';
 import { createIcon } from './icons.js';
 import { createFileIcon } from './language-icons.js';
 import { createArtifactFrame, openArtifact, renderFilePreview } from './artifact-preview.js';
@@ -106,6 +110,8 @@ export function createArtifactsTab(container, opts) {
   let scope = { cwd: '~', home: '' };
   /** @type {import('../core/artifacts.js').ArtifactItem[]} */
   let items = [];
+  /** @type {Map<string, import('../core/artifacts.js').ArtifactItem>} */
+  const openedWorkspace = new Map();
   let selectedPath = '';
   let activeLocalUrl = '';
   let previewSeq = 0;
@@ -300,6 +306,12 @@ export function createArtifactsTab(container, opts) {
         }
         items = [...combined.values()];
       } else items = collected.items;
+      if (openedWorkspace.size) {
+        const present = new Set(items.map(item => item.path));
+        for (const extra of openedWorkspace.values()) {
+          if (!present.has(extra.path)) items = [...items, extra];
+        }
+      }
       opts.onItemsChange?.(items);
       renderList();
 
@@ -413,6 +425,31 @@ export function createArtifactsTab(container, opts) {
       selectArtifact(path);
       return true;
     },
+    /** Open a validated workspace file directly in the Artifacts viewer (e.g. from Code Editor Lite). */
+    async openWorkspaceFile(filePath) {
+      const platform = opts.getPlatform();
+      if (!platform || !filePath || isCredentialPath(filePath)) return false;
+      const kind = getArtifactKind(filePath);
+      if (!kind) return false;
+      try {
+        const home = normalizePath(await platform.fs.home());
+        const cwd = normalizePath(activeConv?.cwd || home, home);
+        const nextScope = { cwd, home };
+        const canonical = await checkedArtifactPath(platform, filePath, nextScope, { file: true });
+        if (getArtifactKind(canonical) !== kind || isCredentialPath(canonical)) return false;
+        scope = nextScope;
+        const item = { path: canonical, name: canonical.split('/').pop() || canonical, kind, source: 'workspace' };
+        openedWorkspace.set(canonical, item);
+        if (!items.some(existing => existing.path === canonical)) {
+          items = [...items, item];
+          opts.onItemsChange?.(items);
+        }
+        selectArtifact(canonical);
+        return true;
+      } catch {
+        return false;
+      }
+    },
     focusWebPreview: () => setWebBar(true),
     setConversation(conv, { refreshNow = true } = {}) {
       const switched = conv?.id !== activeConv?.id;
@@ -420,6 +457,7 @@ export function createArtifactsTab(container, opts) {
       if (switched) {
         previewSeq++;
         refreshSeq++;
+        openedWorkspace.clear();
         items = [];
         opts.onItemsChange?.(items);
         selectedPath = '';

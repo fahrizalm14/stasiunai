@@ -733,3 +733,24 @@ test('a reported file opens its own diff and a missing path never shows a differ
   expect(root.querySelector('.panel-diff-wrap').hidden).toBe(true);
   expect(root.querySelector('.diff-code')).toBeNull();
 }, { localStorage: makeLocalStorage() }));
+
+test('openWorkspaceArtifact previews allowed workspace files and rejects outside or credential paths', () => withDOM(async root => {
+  const panel = setupPanel(root, makeFakePanelPlatform({
+    files: {
+      '/Users/dev/proj/README.md': '# Workspace Doc',
+      '/Users/dev/proj/.env': 'SECRET=1',
+      '/outside/secret.md': '# Nope',
+    },
+  }));
+  panel.setConversation({ id: 'conv-ws', cwd: '/Users/dev/proj', messages: [] });
+  panel.setOpen(false);
+
+  expect(await panel.openWorkspaceArtifact('/outside/secret.md')).toBe(false);
+  expect(await panel.openWorkspaceArtifact('/Users/dev/proj/.env')).toBe(false);
+
+  expect(await panel.openWorkspaceArtifact('/Users/dev/proj/README.md')).toBe(true);
+  expect(panel.isOpen()).toBe(true);
+  expect(panel.getTab()).toBe('artifacts');
+  await waitFor(() => root.querySelector('.markdown-host')?.shadowRoot?.textContent?.includes('# Workspace Doc'), true);
+  expect(panel.el.querySelector('.artifact-row-name')?.textContent).toBe('README.md');
+}, { localStorage: makeLocalStorage() }));
