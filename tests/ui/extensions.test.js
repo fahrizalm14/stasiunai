@@ -234,3 +234,60 @@ test('Plugin is the only current sidebar page from click through catalog load an
   expect(plugin.getAttribute('aria-current')).toBeNull();
   expect(chat.getAttribute('aria-current')).toBe('page');
 }));
+
+test('MCP tool list renders names and descriptions as text and reports failures', () => withDOM(async main => {
+  const { renderTools } = await import('../../src/ui/extension-tools.js');
+  const box = document.createElement('div');
+  main.append(box);
+  renderTools(box, { state: 'ok', tools: [{ name: 'list_leads', description: '<b>Daftar</b> lead' }], at: 1 });
+  expect(box.dataset.state).toBe('ok');
+  expect(box.textContent).toContain('1 alat tersedia');
+  expect(box.querySelector('.ext-tool-name').textContent).toBe('list_leads');
+  expect(box.querySelector('.ext-tool-desc').textContent).toBe('<b>Daftar</b> lead');
+  renderTools(box, { state: 'error' });
+  expect(box.querySelector('.ext-tools-list')).toBeNull();
+  expect(box.textContent).toContain('Koneksi gagal');
+}));
+
+test('composer popover uses styled switches and keeps the chat search', () => withDOM(async main => {
+  const { sync, menu } = setup(main);
+  await sync.open('Skills');
+  expect(menu.querySelector('.ext-menu-title').textContent).toBe('Skills');
+  expect(menu.querySelector('.ext-card').querySelector('input').className).toContain('ext-switch');
+  expect(menu.querySelector('.ext-menu-manage').textContent).toBe('Kelola plugin');
+}));
+
+test('Semua lokasi lists Global and every project in their own sections', () => withDOM(async main => {
+  const projects = [{ name: 'Studio', path: '/studio' }, { name: 'Toko', path: '/toko' }];
+  const { location, sidebar, platform } = setup(main, { projects });
+  for (const root of ['/studio', '/toko']) await platform.fs.mkdirp(root);
+  const write = async (dir, name) => {
+    await platform.fs.mkdirp(dir + '/' + name);
+    await platform.fs.writeText(dir + '/' + name + '/SKILL.md', '---\nname: ' + name + '\ndescription: d\n---\nIsi');
+  };
+  await write('/home/.stasiunai/skills', 'umum');
+  await write('/home/' + appProjectFolder('/studio') + '/skills', 'studio-skill');
+  await write('/home/' + appProjectFolder('/toko') + '/skills', 'toko-skill');
+  await sidebar.children[0].onclick();
+  await location('Semua lokasi').onSelect();
+  const page = main.querySelector('.ext-page');
+  await waitFor(() => page.querySelectorAll('.ext-section').length, 4);
+  const sections = page.querySelectorAll('.ext-section').map(s => s.textContent);
+  expect(sections[0]).toContain('Global');
+  expect(sections[0]).toContain('umum');
+  expect(sections[1]).toContain('Studio');
+  expect(sections[1]).toContain('studio-skill');
+  expect(sections[1]).not.toContain('toko-skill');
+  expect(sections[2]).toContain('toko-skill');
+  expect(page.querySelector('.ext-location-trigger').textContent).toBe('Semua lokasi');
+  const editor = main.querySelector('.ext-editor');
+  const entry = page.querySelectorAll('.ext-entry').find(e => e.textContent.includes('toko-skill'));
+  await entry.onclick();
+  await waitFor(() => editor.open, true);
+  expect(editor.querySelector('.ext-location-path').textContent).toBe('~/' + appProjectFolder('/toko') + '/skills/');
+  const area = editor.querySelector('textarea');
+  area.value = area.value.replace('Isi', 'Baru');
+  await editor.querySelectorAll('button').find(b => b.textContent === 'Perbarui skill').onclick();
+  expect(await platform.fs.readText('/home/' + appProjectFolder('/toko') + '/skills/toko-skill/SKILL.md')).toContain('Baru');
+  await waitFor(() => page.querySelector('.ext-location-trigger').textContent, 'Semua lokasi');
+}));

@@ -9,16 +9,21 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  width: max-content;
-  max-width: min(460px, calc(100vw - 32px));
+  /* Fixed footprint: one width, one minimum height, never taller than three lines of text. */
+  --toast-line: 18px;
+  box-sizing: border-box;
+  width: min(400px, calc(100vw - 32px));
+  min-height: 48px;
+  max-height: calc(var(--toast-line) * 3 + 22px);
   padding: 10px 8px 10px 14px;
+  overflow: hidden;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--surface-raised);
   color: var(--text-primary);
   box-shadow: var(--shadow-toast-sm);
   font-size: var(--text-sm);
-  line-height: var(--leading-tight);
+  line-height: var(--toast-line);
 }
 
 .toast :focus-visible {
@@ -41,6 +46,12 @@
 .toast-text {
   flex: 1;
   min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  max-height: calc(var(--toast-line) * 3);
+  overflow: hidden;
   overflow-wrap: anywhere;
 }
 

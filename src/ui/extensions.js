@@ -1,12 +1,13 @@
-import { destinations, locationField } from './extension-location.js';
+import { ALL, destinations, locationField } from './extension-location.js';
 import { catalog, httpServer, parseSkill } from '../core/extensions.js';
-import { probeMcp } from '../core/mcp-probe.js';
 import { lineDiff } from '../core/step-info.js';
 import { setButtonBusy } from './spinner.js';
 import { createPopover } from './popover.js';
 import { createIcon } from './icons.js';
 
 import { el, button, input, libraryPage, librarySkeleton } from './extension-library.js';
+import { renderChatMenu, renderSkillSuggestions } from './extension-chat-menu.js';
+import { loadTools, openMcpInfo, renderTools, showCachedTools, toolsKey } from './extension-tools.js';
 
 export function skillCard() {
   const node = el('section', '', 'memory-card ext-card');
@@ -58,7 +59,7 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
     menu.hidden = true;
     if (page.hidden) generation++;
   });
-  let generation = 0, owner, restorePanel = false;
+  let generation = 0, owner, restorePanel = false, libraryRoot = '';
   function setLibraryOpen(open) {
     if (page.hidden === !open) return;
     page.hidden = !open;
@@ -98,6 +99,7 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
     if (!platform || !repo) throw Error('Penyimpanan belum siap.');
     owner = conv;
     const home = await platform.fs.home();
+    if (root === ALL) return loadAll(platform, repo, conv, destinations(projects, folder, '', home), kind, folder);
     const paths = destinations(projects, folder, root, home);
     const selected = root ?? (paths.has(folder) ? folder : '');
     if (!paths.has(selected)) throw Error('Pilih folder proyek selain folder utama pengguna.');
@@ -106,6 +108,27 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
     if (!group) throw Error(result.errors[0] || 'Lokasi tidak tersedia.');
     return { platform, repo, conv, paths, kind, pickFolder, folder, group, ...result };
   };
+
+  // Every location at once: Global plus each known project or folder, read-only merge of their catalogs.
+  async function loadAll(platform, repo, conv, paths, kind, folder) {
+    const roots = [...paths.keys()];
+    const results = await Promise.all(roots.map(r => catalog(platform, repo, r, null, kind)
+      .catch(error => ({ items: [], scopes: [], errors: [error.message] }))));
+    const items = [], scopes = [], errors = [];
+    results.forEach((result, index) => {
+      const r = roots[index];
+      const label = r ? (paths.get(r) ?? r).replace(/^(Proyek|Folder) · /, '') + ' · ' : '';
+      if (!r) items.push(...result.items.filter(i => i.scope === 'Bawaan'));
+      items.push(...result.items.filter(i => i.scope !== 'Bawaan' && (i.root ?? '') === r));
+      scopes.push(...result.scopes.filter(g => g.root === r));
+      errors.push(...result.errors.map(e => label + e));
+    });
+    const group = scopes.find(g => g.root === '');
+    if (!group) throw Error(errors[0] || 'Lokasi tidak tersedia.');
+    return { platform, repo, conv, paths, kind, pickFolder, folder, group, items, scopes, errors: [...new Set(errors)], all: true };
+  }
+  /** Storage group that owns a catalog item; built-ins fall back to the current group. */
+  const groupOf = (data, item, fallback) => data.scopes.find(g => item?.base && g.root === (item.root ?? '')) ?? fallback;
 
   function edit(data, kind, group, item, draft) {
     data = { ...data, kind };
@@ -168,7 +191,7 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
     name.disabled = Boolean(item || draft?.text && draft.review);
     const finish = async () => {
       editor.close();
-      if (!page.hidden) await show('', false, group.root);
+      if (!page.hidden) await show('', false, libraryRoot === ALL ? ALL : group.root);
       else if (!menu.hidden) await show(kind, true);
       notify('Perubahan tersimpan di ' + (group.root || 'Global') + '.');
     };
@@ -196,7 +219,7 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
         await finish();
       }), 'btn-primary');
       function refresh() {
-        previous = item ?? (draft?.review && data.items.find(i => i.scope === group.scope && i.name === name.value));
+        previous = item ?? (draft?.review && data.items.find(i => i.scope === group.scope && (i.root ?? '') === group.root && i.name === name.value));
         save.textContent = previous ? 'Perbarui skill' : 'Simpan skill';
         preview.textContent = previous && previous.text !== content.value
           ? lineDiff(previous.text, content.value).diff.join('\n') : '';
@@ -251,18 +274,21 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
         }
         return httpServer(name.value, url.value, values());
       };
-      const tools = el('pre', '', 'ext-output form-input-mono');
-      authFields.append(el('span', 'Rahasia disimpan di SQLite lokal. Parameter URL dapat tercatat di log server.', 'ext-hint'));
+      const tools = el('div');
       tools.setAttribute('role', 'status');
-      form.append(tools);
+      authFields.append(el('span', 'Rahasia disimpan di SQLite lokal. Parameter URL dapat tercatat di log server.', 'ext-hint'));
+      const toolsSection = el('section', '', 'ext-info-tools');
+      const toolsHead = el('div', '', 'ext-section-head');
+      toolsHead.append(el('h3', 'Daftar alat', 'ext-info-heading'));
+      toolsSection.append(toolsHead, tools);
+      form.append(toolsSection);
+      if (item) void showCachedTools(data.repo, toolsKey(group.keyBase ?? group.base, item.name, item.target), tools,
+        'Pilih Tes koneksi untuk membaca alat dari server.');
+      else renderTools(tools, { state: 'idle', message: 'Pilih Tes koneksi untuk memeriksa server dan melihat alatnya.' });
       actions.append(button('Tes koneksi', run(async () => {
         const cfg = server();
-        tools.textContent = 'Memeriksa…';
-        try {
-          const names = await probeMcp(data.platform, cfg, group.root || await data.platform.fs.home(), { details: true });
-          tools.textContent = names.length + ' alat tersedia\n' + names.map(tool =>
-            tool.name + (tool.description ? ' · ' + tool.description : '')).join('\n');
-        } catch { tools.textContent = 'Koneksi gagal. Periksa URL dan autentikasi.'; }
+        const cwd = group.root || await data.platform.fs.home();
+        await loadTools(data, cfg, cwd, tools, toolsKey(group.keyBase ?? group.base, cfg.name, cfg.target));
       })), button('Simpan MCP', run(async () => {
         const cfg = server(), g = group;
         if (!item && g.mcp.items.some(i => i.name === cfg.name)) throw Error('Nama MCP sudah dipakai.');
@@ -311,6 +337,7 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
     const group = data.group;
     menu.hidden = !chat;
     setLibraryOpen(!chat);
+    if (!chat) libraryRoot = root ?? group.root;
     function makeToggle(item) {
       const toggle = el('input', '', 'form-checkbox');
       toggle.type = 'checkbox';
@@ -344,44 +371,31 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
         }),
         edit: (kind, item, draft) => guard(async () => {
           if (item && kind === 'MCP') item.auth = await data.repo.getSetting(item.authKey, {});
-          if (context().conv === data.conv && !page.hidden) edit(data, kind, item?.scope === 'Global' ? data.scopes[0] : group, item, draft);
+          if (context().conv === data.conv && !page.hidden) edit(data, kind, groupOf(data, item, group), item, draft);
+        })(),
+        info: item => guard(async () => {
+          const owner = groupOf(data, item, group);
+          await openMcpInfo(main, data, item, {
+            cwd: owner.root || await data.platform.fs.home(),
+            onEdit: guard(async () => {
+              item.auth = await data.repo.getSetting(item.authKey, {});
+              if (context().conv === data.conv && !page.hidden) edit(data, 'MCP', owner, item);
+            }),
+          });
         })(),
       });
       return;
     }
-    const target = menu;
-    const top = el('div', '', 'ext-row');
-    top.append(el('h2', kind, 'dialog-title'), button('Tutup', close, 'panel-btn-ghost'));
-    const controls = el('div', '', 'ext-row');
-    if (chat) {
-      controls.append(button('Kelola plugin', guard(() => show(''))));
-      if (kind === 'MCP') {
-        const c = data.conv;
-        if (c.activePermission === 'read' || c.activePermission === 'read-only' || c.remote) {
-          controls.append(el('small', 'MCP tidak dimuat dalam mode ini.'));
-        } else if (c.activeAgent === 'agy' && c.activePermission !== 'ask') {
-          controls.append(el('small', 'MCP Antigravity tersedia dalam mode Tanya.'));
-        }
-      }
-    }
-    const list = el('div', '', 'memory-list');
-    target.replaceChildren(top, controls, el('small', 'Pilihan untuk chat ini'));
-    const search = input(target, 'Cari ' + kind, '', 'search');
-    target.append(list, el('small', data.errors.join('\n')));
-    function render() {
-      list.replaceChildren();
-      for (const item of data.items) {
-        if (!item.name.toLowerCase().includes(search.value.toLowerCase())) continue;
-        const card = el('div', '', 'memory-card ext-card'), row = el('div', '', 'ext-row');
-        row.append(el('strong', item.name, 'memory-card-text'), el('small', item.scope, 'memory-card-meta'), makeToggle(item));
-        card.append(row, el('p', item.description || item.target, 'memory-card-text'));
-        list.append(card);
-      }
-      if (!list.children.length) list.append(el('p', 'Belum ada hasil.'));
-    }
-    search.oninput = render;
-    render();
-    target.hidden = false;
+    menu.classList.remove('is-suggest');
+    const search = renderChatMenu(menu, data, kind, {
+      close, makeToggle,
+      manage: guard(() => show('')),
+      info: item => guard(async () => {
+        menu.hidden = true;
+        await openMcpInfo(main, data, item, { cwd: group.root || await data.platform.fs.home() });
+      })(),
+    });
+    menu.hidden = false;
     positionMenu();
     search.focus();
   }
@@ -413,19 +427,12 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
     if (!match) return;
     const data = await load('Skills', true);
     if (id !== generation) return;
-    menu.replaceChildren();
-    const names = new Set();
-    for (const i of data.items.reverse()) {
-      if (names.has(i.name) || !i.name.startsWith(match[2])) continue;
-      names.add(i.name);
-      if (!i.enabled) continue;
-      menu.append(button(i.name + ' · ' + i.scope, () => {
-        textarea.setRangeText(i.name + ' ', end - match[2].length, end, 'end');
-        textarea.dispatchEvent(new Event('input', { bubbles: true }));
-        textarea.focus();
-      }, 'popover-item'));
-    }
-    menu.hidden = !menu.children.length;
+    const found = renderSkillSuggestions(menu, data.items, match[2], name => {
+      textarea.setRangeText(name + ' ', end - match[2].length, end, 'end');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+      textarea.focus();
+    });
+    menu.hidden = !found;
     positionMenu();
   }));
   textarea.addEventListener('keydown', event => {

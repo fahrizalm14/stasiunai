@@ -104,7 +104,7 @@ export async function catalog(platform, repo, folder, chatId, kind = '') {
       if (kind !== 'Skills') {
         try {
           group.mcp = await servers(platform, base);
-          for (const server of group.mcp.items) items.push({ ...server, scope, base, keyBase, kind: 'MCP' });
+          for (const server of group.mcp.items) items.push({ ...server, scope, root, base, keyBase, kind: 'MCP' });
         } catch (error) { errors.push(error.message); }
       }
       if (kind === 'MCP') continue;
@@ -115,7 +115,7 @@ export async function catalog(platform, repo, folder, chatId, kind = '') {
           if (!text) continue;
           const skill = parseSkill(text);
           if (skill.name !== name) throw Error('Nama skill berbeda dari folder.');
-          items.push({ ...skill, kind: 'Skills', scope, base, keyBase });
+          items.push({ ...skill, kind: 'Skills', scope, root, base, keyBase });
         } catch (error) { errors.push(name + ' · ' + error.message); }
       }
     } catch (error) { errors.push(error.message); }

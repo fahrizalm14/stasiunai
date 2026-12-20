@@ -168,11 +168,24 @@ export function createProjectDialog(mountPoint, handlers) {
   setupInput.className = 'form-input form-input-mono';
   setupInput.placeholder = 'Mis. bun install';
   setupInput.spellcheck = false;
-  const setupField = makeField('proj-setup', 'Perintah setup worktree (opsional)', setupInput);
+  const setupField = makeField('proj-setup', 'Perintah setup (opsional)', setupInput);
   const setupHint = document.createElement('p');
   setupHint.className = 'form-hint';
-  setupHint.textContent = 'Dijalankan tanpa shell di worktree baru sebelum pesan pertama. Hasilnya tampil sebagai langkah kerja.';
+  setupHint.id = 'proj-setup-hint';
+  setupHint.textContent = 'Dijalankan sekali di worktree baru sebelum pesan pertama. Hanya satu perintah, tanpa && atau |. Hasilnya tampil sebagai langkah kerja.';
+  setupInput.setAttribute('aria-describedby', setupHint.id);
   setupField.append(setupHint);
+
+  // Worktree options share one card so the setup hint reads as part of that group.
+  const worktreeGroup = document.createElement('section');
+  worktreeGroup.className = 'settings-section project-worktree-group';
+  const worktreeTitle = document.createElement('h3');
+  worktreeTitle.className = 'settings-section-title';
+  worktreeTitle.textContent = 'Worktree';
+  const worktreeCard = document.createElement('div');
+  worktreeCard.className = 'settings-card';
+  worktreeCard.append(worktreeRow, carryRow, setupField);
+  worktreeGroup.append(worktreeTitle, worktreeCard);
 
   const errorEl = document.createElement('p');
   errorEl.className = 'form-error';
@@ -212,9 +225,7 @@ export function createProjectDialog(mountPoint, handlers) {
     makeField('proj-effort', 'Reasoning default', effortSelect),
     makeField('proj-perm', 'Preset izin', permSelect),
     remoteRow,
-    worktreeRow,
-    carryRow,
-    setupField,
+    worktreeGroup,
     errorEl,
     footer,
   );
