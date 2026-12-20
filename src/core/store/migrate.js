@@ -43,6 +43,7 @@ export const migrations = [
   ` },
   { version: 16, sql: 'ALTER TABLE turn_queue ADD COLUMN network_access INTEGER NOT NULL DEFAULT 0 CHECK(network_access IN (0, 1));' },
   { version: 17, sql: init017 },
+  { version: 18, sql: 'ALTER TABLE turn_queue ADD COLUMN mcp_access INTEGER NOT NULL DEFAULT 0 CHECK(mcp_access IN (0, 1));' },
 ];
 
 /** @param {Sqlite} db @param {Migration[]} [list] */

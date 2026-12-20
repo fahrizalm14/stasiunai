@@ -72,6 +72,7 @@ import { createBackgroundWork } from '../core/background-work.js';
  * @property {number} [startedAt]
  * @property {number} [durationMs]
  * @property {{canRetry: boolean}} [networkIssue]
+ * @property {{canRetry: boolean}} [mcpIssue] Plan asked to load MCP; offers a retry like networkIssue.
  * @property {(import('../core/agents/common.js').AgentOptions & {agent: AgentId})} [retryContext]
  * @property {boolean} [retryNeedsConfirmation] Legacy retry context inferred without saved folder or queue row.
  * @property {AgentId} [fromAgent]

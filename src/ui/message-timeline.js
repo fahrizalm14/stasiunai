@@ -13,7 +13,8 @@ function isDeliveredFile(step) {
   return step.kind === 'file' && (step.output || ['Gambar dihasilkan', 'Artefak dihasilkan'].includes(step.title));
 }
 
-/** @param {{ artifactForStep?: (step: object) => string, onOpenArtifact?: (path: string) => void, onOpenChanges?: (path: string) => void }} [handlers] */
+/** @param {{ artifactForStep?: (step: object) => string, onOpenArtifact?: (path: string) => void, onOpenChanges?: (path: string) => void,
+ *   onOpenLocalLink?: (href: string) => void }} [handlers] */
 export function createMessageTimeline(handlers = {}, options = {}) {
   const el = document.createElement('div');
   el.className = 'message-timeline';
@@ -110,7 +111,7 @@ export function createMessageTimeline(handlers = {}, options = {}) {
       flushGroup();
       let view = textViews.get(precedingStep);
       if (!view) {
-        view = createMarkdownView();
+        view = createMarkdownView({ onOpenLink: handlers.onOpenLocalLink });
         textViews.set(precedingStep, view);
       }
       view.update(segment, live && precedingStep === answerKey);

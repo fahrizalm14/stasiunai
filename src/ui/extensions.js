@@ -1,32 +1,15 @@
+import { destinations, locationField } from './extension-location.js';
 import { catalog, httpServer, parseSkill } from '../core/extensions.js';
 import { probeMcp } from '../core/mcp-probe.js';
 import { lineDiff } from '../core/step-info.js';
+import { setButtonBusy } from './spinner.js';
+import { createPopover } from './popover.js';
 import { createIcon } from './icons.js';
 
-function el(tag, text = '', cls = '') {
-  const node = document.createElement(tag);
-  node.className = cls;
-  node.textContent = text;
-  return node;
-}
-function button(label, run, cls = 'ext-btn') {
-  const node = el('button', label, cls);
-  node.type = 'button';
-  node.onclick = run;
-  return node;
-}
-function input(parent, title, value = '', type = 'text') {
-  const label = el('label', title);
-  const field = el(type === 'area' ? 'textarea' : 'input', '', 'form-input');
-  if (type !== 'area') field.type = type;
-  field.value = value;
-  label.append(field);
-  parent.append(label);
-  return field;
-}
+import { el, button, input, libraryPage, librarySkeleton } from './extension-library.js';
 
 export function skillCard() {
-  const node = el('section', '', 'ext-card');
+  const node = el('section', '', 'memory-card ext-card');
   node.hidden = true;
   return { node, update(text) {
     const match = text.match(/(?:^|\n)`{3}stasiunai-skill\r?\n([\s\S]*?)\r?\n`{3}\s*$/);
@@ -34,7 +17,7 @@ export function skillCard() {
     if (!match) return text;
     try {
       const skill = parseSkill(match[1]);
-      node.replaceChildren(el('strong', skill.name), el('p', skill.description),
+      node.replaceChildren(el('strong', skill.name, 'memory-card-text'), el('p', skill.description, 'memory-card-text'),
         button('Tinjau skill', () => node.dispatchEvent(new CustomEvent('review-skill', { bubbles: true, detail: skill }))));
       node.hidden = false;
       return text.slice(0, match.index);
@@ -42,14 +25,22 @@ export function skillCard() {
   } };
 }
 
-export function mountExtensions({ main, sidebar, composer, context, start, closeDrawer, notify, persist }) {
+export function mountExtensions({ main, sidebar, composer, context, start, closeDrawer, notify, persist, pickFolder, popover, rightPanel, onPageChange }) {
   const page = el('section', '', 'ext-page');
-  const menu = el('div', '', 'ext-menu');
-  const editor = el('dialog', '', 'ext-editor');
+  const menu = el('div', '', 'popover-menu ext-menu');
+  const editor = el('dialog', '', 'stasiun-dialog ext-editor');
   const textarea = composer.querySelector('.composer-textarea');
   main.append(page, editor, menu);
-  const chips = el('div', '', 'ext-chips');
-  const controls = composer.querySelector('.composer-draft-controls');
+  const actionsMenu = popover ?? createPopover(main);
+  const creationRoots = new WeakMap();
+  // A modal dialog sits in the top layer, so its dropdowns must render inside it.
+  function restoreMenu() {
+    if (actionsMenu.panel?.parentNode === editor) actionsMenu.mountPoint.append(actionsMenu.panel);
+  }
+  function editorMenu(opts) {
+    if (actionsMenu.panel && actionsMenu.panel.parentNode !== editor) editor.append(actionsMenu.panel);
+    return actionsMenu.openMenu(opts);
+  }
   function positionMenu() {
     if (menu.hidden) return;
     const box = main.getBoundingClientRect();
@@ -63,38 +54,35 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
   main.addEventListener('pointerdown', e => {
     if (!menu.hidden && !menu.contains(e.target) && !editor.open) menu.hidden = true;
   });
-  controls.insertBefore(chips, textarea);
-  function refreshChips() {
-    chips.replaceChildren();
-    for (const match of textarea.value.matchAll(/(?:^|\s)([$/][a-z0-9_-]+)(?=\s|$)/g)) {
-      if (!selected.has(match[1])) continue;
-      chips.append(button(match[1] + ' ×', () => {
-        const end = match.index + match[0].length;
-        textarea.setRangeText('', end - match[1].length, end);
-        textarea.dispatchEvent(new Event('input', { bubbles: true }));
-        textarea.focus();
-      }));
-    }
-  }
-  const selected = new Set();
   textarea.addEventListener('draft-change', () => {
-    if (!textarea.value) selected.clear();
     menu.hidden = true;
-    generation++;
-    refreshChips();
+    if (page.hidden) generation++;
   });
-  let generation = 0, owner;
+  let generation = 0, owner, restorePanel = false;
+  function setLibraryOpen(open) {
+    if (page.hidden === !open) return;
+    page.hidden = !open;
+    if (open) nav.setAttribute('aria-current', 'page');
+    else nav.removeAttribute('aria-current');
+    onPageChange?.(open);
+  }
   function close() {
     generation++;
-    page.hidden = menu.hidden = true;
+    setLibraryOpen(false);
+    menu.hidden = true;
     if (editor.open) editor.close();
+    if (restorePanel) rightPanel.setOpen(true, false);
+    restorePanel = false;
   }
-  close();
+  page.hidden = menu.hidden = true;
   function confirmAction(message) {
     return new Promise(resolve => {
-      const dialog = el('dialog', '', 'ext-editor');
-      dialog.append(el('p', message), button('Batal', () => dialog.close()),
-        button('Lanjutkan', () => dialog.close('yes')));
+      const dialog = el('dialog', '', 'stasiun-dialog panel-confirm-dialog');
+      const footer = el('div', '', 'dialog-footer');
+      const deleting = message.startsWith('Hapus ');
+      footer.append(button('Batal', () => dialog.close()),
+        button(deleting ? 'Hapus' : 'Izinkan', () => dialog.close('yes'), deleting ? 'btn-primary is-danger' : 'btn-primary'));
+      dialog.append(el('p', message, 'dialog-body'), footer);
       dialog.onclose = () => { dialog.remove(); resolve(dialog.returnValue === 'yes'); };
       main.append(dialog);
       dialog.showModal();
@@ -105,90 +93,156 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
       try { await fn(); } catch (e) { notify(e.message); }
     };
   }
-  const load = async (kind, chat = false) => {
-    const { platform, repo, folder, conv } = context();
+  const load = async (kind, chat = false, root) => {
+    const { platform, repo, folder, conv, projects } = context();
     if (!platform || !repo) throw Error('Penyimpanan belum siap.');
     owner = conv;
-    return { platform, repo, conv, ...(await catalog(platform, repo, folder, chat ? conv.id : null, kind)) };
+    const home = await platform.fs.home();
+    const paths = destinations(projects, folder, root, home);
+    const selected = root ?? (paths.has(folder) ? folder : '');
+    if (!paths.has(selected)) throw Error('Pilih folder proyek selain folder utama pengguna.');
+    const result = await catalog(platform, repo, selected, chat ? conv.id : null, kind);
+    const group = result.scopes.find(g => g.root === selected);
+    if (!group) throw Error(result.errors[0] || 'Lokasi tidak tersedia.');
+    return { platform, repo, conv, paths, kind, pickFolder, folder, group, ...result };
   };
 
   function edit(data, kind, group, item, draft) {
+    data = { ...data, kind };
     const skill = kind === 'Skills';
     const locked = item?.scope === 'Bawaan';
-    const form = el('div', '', 'ext-form');
-    const error = el('div');
+    const form = el('div', '', 'dialog-form ext-form');
+    const error = el('div', '', 'form-error');
     error.setAttribute('role', 'alert');
-    const actions = el('div', '', 'ext-row');
-    editor.replaceChildren(form, error, actions);
-    editor.onclose = () => { if (!editor.open) editor.replaceChildren(); };
-    form.append(el('h2', (locked ? 'Lihat ' : item ? 'Edit ' : 'Tambah ') + (skill ? 'skill' : 'MCP')));
-    const run = fn => async () => {
+    const actions = el('div', '', 'dialog-footer ext-actions');
+    const heading = el('header', '', 'ext-editor-head');
+    restoreMenu();
+    editor.replaceChildren(heading, form, error, actions);
+    editor.onclose = () => { restoreMenu(); if (!editor.open) editor.replaceChildren(); };
+    const title = locked ? 'Skill bawaan' : (draft?.review ? 'Tinjau ' : item ? 'Edit ' : 'Tambah ') + (skill ? 'skill' : 'server MCP');
+    editor.setAttribute('aria-label', title);
+    const dismiss = button('', () => editor.close(), 'dialog-close');
+    dismiss.setAttribute('aria-label', 'Tutup');
+    dismiss.append(createIcon('x', { size: 16 }));
+    const headCopy = el('div', '', 'ext-editor-copy');
+    headCopy.append(el('h2', title, 'ext-editor-title'), el('p', locked
+      ? 'Skill bawaan StasiunAI hanya dapat dibaca.'
+      : skill ? 'Instruksi yang dapat dipanggil agen saat tugasnya cocok.'
+        : 'Hubungkan server MCP lewat HTTP agar alatnya tersedia di chat.', 'ext-editor-desc'));
+    heading.append(headCopy, dismiss);
+    const fields = el('div', '', 'dialog-form');
+    form.append(fields);
+    let pending = false;
+    const run = fn => async event => {
+      if (pending || changing) return;
+      pending = true;
+      const trigger = event?.currentTarget;
+      if (trigger) setButtonBusy(trigger, true);
       error.textContent = '';
       try { await fn(); } catch (e) { error.textContent = e.message; }
+      finally {
+        if (trigger) setButtonBusy(trigger, false);
+        pending = false;
+      }
     };
-    const scope = el('select', '', 'form-select');
-    scope.setAttribute('aria-label', 'Cakupan');
-    for (const g of data.scopes) {
-      const option = el('option', g.scope + (g.root ? ' · ' + g.root : ''));
-      option.value = g.scope;
-      scope.append(option);
+    let refreshDraft = () => {};
+    let changing = false;
+    async function switchLocation(root) {
+      if (pending || changing) return false;
+      changing = true;
+      try {
+        const next = await load(kind, false, root);
+        if (!editor.open || context().conv !== data.conv) return false;
+        if (!skill && !next.group.mcp) throw Error(next.errors[0] || 'MCP tidak tersedia.');
+        data = next;
+        group = next.group;
+        error.textContent = '';
+        refreshDraft();
+        return true;
+      } catch (e) { error.textContent = e.message; return false; }
+      finally { changing = false; }
     }
-    scope.value = group?.scope || 'Global';
-    scope.disabled = Boolean(item);
-    if (!locked) form.append(scope);
-    const current = () => data.scopes.find(g => g.scope === scope.value);
-    const name = input(form, 'Nama', item?.name ?? draft?.name ?? '');
+    if (!locked) fields.append(locationField(data, group, item ? null : switchLocation, editorMenu));
+    const name = input(fields, skill ? 'Nama skill' : 'Nama server', item?.name ?? draft?.name ?? '');
+    name.placeholder = skill ? 'contoh-skill' : 'nama-server';
     name.disabled = Boolean(item || draft?.text && draft.review);
     const finish = async () => {
       editor.close();
-      if (!page.hidden) await show(kind, false, scope.value);
+      if (!page.hidden) await show('', false, group.root);
       else if (!menu.hidden) await show(kind, true);
-      notify('Perubahan tersimpan.');
+      notify('Perubahan tersimpan di ' + (group.root || 'Global') + '.');
     };
-    actions.append(button('Tutup', () => editor.close()));
+    actions.append(button(locked ? 'Tutup' : 'Batal', () => editor.close()));
     if (skill) {
-      const content = input(form, 'SKILL.md', draft?.text ?? item?.text ?? '---\nname: \ndescription: \n---\n\n', 'area');
+      const source = draft?.text ?? item?.text;
+      const description = source ? null : input(form, 'Kapan skill ini digunakan?');
+      if (description) description.placeholder = 'Misalnya, saat meninjau perubahan kode sebelum commit';
+      const content = input(form, source ? 'SKILL.md' : 'Instruksi', source ?? '', 'area');
+      content.placeholder = 'Tulis langkah yang perlu diikuti agen…';
       content.readOnly = locked;
-      const preview = el('pre');
+      content.rows = source ? 14 : 8;
+      content.spellcheck = false;
+      const documentText = () => description
+        ? ['---', 'name: ' + name.value, 'description: ' + description.value.trim(), '---', '', content.value].join('\n')
+        : content.value;
+      const preview = el('pre', '', 'ext-output form-input-mono');
       form.append(preview);
       let previous;
       const save = button('Simpan skill', run(async () => {
-        const parsed = parseSkill(content.value);
+        const text = documentText();
+        const parsed = parseSkill(text);
         if (parsed.name !== name.value || parsed.name === 'create_skills') throw Error('Nama harus sesuai metadata dan bukan nama bawaan.');
-        await current().skills.save(name.value, content.value, previous?.text ?? null);
+        await group.skills.save(name.value, text, previous?.text ?? null);
         await finish();
-      }), 'ext-btn primary');
+      }), 'btn-primary');
       function refresh() {
-        previous = item ?? (draft?.review && data.items.find(i => i.scope === scope.value && i.name === name.value));
+        previous = item ?? (draft?.review && data.items.find(i => i.scope === group.scope && i.name === name.value));
         save.textContent = previous ? 'Perbarui skill' : 'Simpan skill';
         preview.textContent = previous && previous.text !== content.value
           ? lineDiff(previous.text, content.value).diff.join('\n') : '';
       }
-      name.oninput = () => { content.value = content.value.replace(/^name:.*$/m, 'name: ' + name.value); };
-      scope.onchange = content.oninput = refresh;
+      if (source) name.oninput = () => { content.value = content.value.replace(/^name:.*$/m, 'name: ' + name.value); };
+      refreshDraft = content.oninput = refresh;
       refresh();
       if (!locked) actions.append(save);
     } else {
       const url = input(form, 'URL HTTP', item?.target, 'url');
-      const bearer = input(form, 'Bearer token (opsional)', '', 'password');
+      url.placeholder = 'https://example.com/mcp';
+      const authBox = el('details', '', 'ext-auth');
+      const authTitle = el('summary', '', 'ext-auth-summary');
+      authTitle.append(createIcon('chevron-right', { size: 14 }), el('span', 'Autentikasi dan parameter'), el('span', 'Opsional', 'ext-badge'));
+      authBox.append(authTitle);
+      const authFields = el('div', '', 'dialog-form');
+      authBox.append(authFields);
+      form.append(authBox);
+      const bearer = input(authFields, 'Bearer token', '', 'password');
       bearer.autocomplete = 'off';
       const pairs = (title, entries) => {
         const list = el('div');
         const rows = new Set();
         function add(key = '', value = '') {
-          const row = el('div', '', 'ext-row');
+          const row = el('div', '', 'form-path-row');
           const k = input(row, 'Kunci', key), v = input(row, 'Nilai', value, 'password');
           const pair = [k, v];
           rows.add(pair);
-          row.append(button('Hapus', () => { rows.delete(pair); row.remove(); }));
+          const remove = button('', () => { rows.delete(pair); row.remove(); }, 'panel-icon-btn ext-pair-remove');
+          remove.title = 'Hapus';
+          remove.setAttribute('aria-label', 'Hapus ' + title.toLowerCase());
+          remove.append(createIcon('trash', { size: 14 }));
+          row.append(remove);
           list.append(row);
         }
         for (const [k, v] of Object.entries(entries ?? {})) add(k, v);
-        form.append(list, button('+ ' + title, () => add()));
+        const block = el('div', '', 'ext-pairs');
+        const more = button('', () => add(), 'ext-pair-add');
+        more.append(createIcon('plus', { size: 14 }), el('span', title));
+        block.append(list, more);
+        authFields.append(block);
         return () => Object.fromEntries([...rows].map(([k, v]) => [k.value.trim(), v.value]));
       };
       const auth = item?.auth ?? {};
       bearer.value = auth.bearer ?? '';
+      authBox.open = Boolean(bearer.value || Object.keys(auth.headers ?? {}).length || Object.keys(auth.query ?? {}).length);
       const headers = pairs('Header', auth.headers), query = pairs('Parameter URL', auth.query);
       const values = () => ({ bearer: bearer.value, headers: headers(), query: query() });
       const server = () => {
@@ -197,29 +251,31 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
         }
         return httpServer(name.value, url.value, values());
       };
-      const tools = el('pre');
-      form.append(el('small', 'Rahasia disimpan di SQLite lokal. Parameter URL dapat tercatat di log server.'), tools);
+      const tools = el('pre', '', 'ext-output form-input-mono');
+      authFields.append(el('span', 'Rahasia disimpan di SQLite lokal. Parameter URL dapat tercatat di log server.', 'ext-hint'));
+      tools.setAttribute('role', 'status');
+      form.append(tools);
       actions.append(button('Tes koneksi', run(async () => {
         const cfg = server();
         tools.textContent = 'Memeriksa…';
         try {
-          const names = await probeMcp(data.platform, cfg, current().root || await data.platform.fs.home(), { details: true });
+          const names = await probeMcp(data.platform, cfg, group.root || await data.platform.fs.home(), { details: true });
           tools.textContent = names.length + ' alat tersedia\n' + names.map(tool =>
             tool.name + (tool.description ? ' · ' + tool.description : '')).join('\n');
         } catch { tools.textContent = 'Koneksi gagal. Periksa URL dan autentikasi.'; }
       })), button('Simpan MCP', run(async () => {
-        const cfg = server(), g = current();
+        const cfg = server(), g = group;
         if (!item && g.mcp.items.some(i => i.name === cfg.name)) throw Error('Nama MCP sudah dipakai.');
-        const key = JSON.stringify([g.base, 'MCP', cfg.name, cfg.target]);
+        const key = JSON.stringify([g.keyBase ?? g.base, 'MCP', cfg.name, cfg.target]);
         await data.repo.setSetting('ext.trust.' + key, false);
         await g.mcp.save(cfg.name, cfg.target);
         await data.repo.setSetting('ext.default.' + key, false);
         await data.repo.setSetting('ext.auth.' + key, values());
         if (item && item.target !== cfg.target) await data.repo.setSetting(item.authKey, {});
         await finish();
-      }), 'ext-btn primary'));
+      }), 'btn-primary'));
     }
-    if (item && !locked) actions.prepend(button('Hapus', run(async () => {
+    if (item && !locked) actions.insertBefore(button('Hapus', run(async () => {
       if (!await confirmAction('Hapus ' + item.name + '?')) return;
       if (skill) await group.skills.save(item.name, null, item.text);
       else {
@@ -227,79 +283,98 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
         await data.repo.setSetting(item.authKey, {});
       }
       await finish();
-    })));
+    }), 'btn-secondary is-danger ext-delete'), actions.children[0]);
     editor.showModal();
   }
 
-  async function show(kind, chat = false, scope = 'Global') {
+  async function show(kind, chat = false, root) {
     const id = ++generation;
-    const data = await load(kind, chat);
+    const entering = !chat && page.hidden;
+    if (entering) {
+      if (rightPanel?.isOpen()) {
+        restorePanel = true;
+        rightPanel.setOpen(false, false);
+      }
+      menu.hidden = true;
+      page.replaceChildren(librarySkeleton());
+      setLibraryOpen(true);
+    }
+    let data;
+    try {
+      data = await load(kind, chat, root);
+    } catch (error) {
+      if (generation !== id) return;
+      if (entering) close();
+      throw error;
+    }
     if (generation !== id) return;
-    const target = chat ? menu : page;
+    const group = data.group;
     menu.hidden = !chat;
-    page.hidden = chat;
-    const group = data.scopes.find(g => g.scope === scope);
+    setLibraryOpen(!chat);
+    function makeToggle(item) {
+      const toggle = el('input', '', 'form-checkbox');
+      toggle.type = 'checkbox';
+      toggle.setAttribute('role', 'switch');
+      toggle.setAttribute('aria-label', 'Aktifkan ' + item.name);
+      toggle.checked = item.enabled;
+      toggle.onchange = guard(async () => {
+        if (toggle.checked && !item.trusted && !await confirmAction('Izinkan koneksi ke ' + item.target + '?')) {
+          toggle.checked = false;
+          return;
+        }
+        try {
+          if (chat && !data.conv.persisted) await persist(data.conv);
+          await item.toggle(toggle.checked, chat ? data.conv.id : null);
+        } catch (error) { toggle.checked = item.enabled; throw error; }
+      });
+      return toggle;
+    }
+    if (!chat) {
+      libraryPage(page, data, group, {
+        openMenu: opts => actionsMenu.openMenu(opts),
+        close, makeToggle,
+        switchScope: async next => {
+          try { await show(kind, false, next); return true; }
+          catch (e) { notify(e.message); return false; }
+        },
+        start: guard(async () => {
+          close();
+          const conv = await start(group.root);
+          if (conv) creationRoots.set(conv, group.root);
+        }),
+        edit: (kind, item, draft) => guard(async () => {
+          if (item && kind === 'MCP') item.auth = await data.repo.getSetting(item.authKey, {});
+          if (context().conv === data.conv && !page.hidden) edit(data, kind, item?.scope === 'Global' ? data.scopes[0] : group, item, draft);
+        })(),
+      });
+      return;
+    }
+    const target = menu;
     const top = el('div', '', 'ext-row');
-    top.append(el('h2', kind), button('Tutup', close));
+    top.append(el('h2', kind, 'dialog-title'), button('Tutup', close, 'panel-btn-ghost'));
     const controls = el('div', '', 'ext-row');
     if (chat) {
-      controls.append(button('Kelola ' + kind, guard(() => show(kind))));
+      controls.append(button('Kelola plugin', guard(() => show(''))));
       if (kind === 'MCP') {
         const c = data.conv;
-        if (c.worktree || c.activePermission === 'read' || c.activePermission === 'read-only' || c.remote) {
+        if (c.activePermission === 'read' || c.activePermission === 'read-only' || c.remote) {
           controls.append(el('small', 'MCP tidak dimuat dalam mode ini.'));
         } else if (c.activeAgent === 'agy' && c.activePermission !== 'ask') {
           controls.append(el('small', 'MCP Antigravity tersedia dalam mode Tanya.'));
         }
       }
     }
-    else {
-      for (const g of data.scopes) {
-        const tab = button(g.scope, guard(() => show(kind, false, g.scope)));
-        tab.setAttribute('aria-pressed', String(g === group));
-        controls.append(tab);
-      }
-      if (group && (kind === 'Skills' || group.mcp)) {
-        controls.append(button(kind === 'Skills' ? '+ Tulis skill' : '+ Tambah MCP', () => edit(data, kind, group)));
-      }
-      if (kind === 'Skills') controls.append(button('Buat dengan AI', guard(async () => { close(); await start(); }), 'ext-btn primary'));
-    }
-    const list = el('div', '', 'ext-list');
-    target.replaceChildren(top, controls, el('small', chat ? 'Pilihan untuk chat ini' : group?.root || 'Berlaku di semua proyek'));
+    const list = el('div', '', 'memory-list');
+    target.replaceChildren(top, controls, el('small', 'Pilihan untuk chat ini'));
     const search = input(target, 'Cari ' + kind, '', 'search');
     target.append(list, el('small', data.errors.join('\n')));
     function render() {
       list.replaceChildren();
       for (const item of data.items) {
-        if (!chat && item.scope !== scope && !(item.scope === 'Bawaan' && scope === 'Global')) continue;
         if (!item.name.toLowerCase().includes(search.value.toLowerCase())) continue;
-        const card = el('div', '', 'ext-card'), row = el('div', '', 'ext-row');
-        const toggle = el('input');
-        toggle.type = 'checkbox';
-        toggle.setAttribute('role', 'switch');
-        toggle.setAttribute('aria-label', 'Aktifkan ' + item.name);
-        toggle.checked = item.enabled;
-        toggle.onchange = guard(async () => {
-          if (toggle.checked && !item.trusted && !await confirmAction('Izinkan koneksi ke ' + item.target + '?')) {
-            toggle.checked = false;
-            return;
-          }
-          try {
-            if (chat && !data.conv.persisted) await persist(data.conv);
-            await item.toggle(toggle.checked, chat ? data.conv.id : null);
-          } catch (error) { toggle.checked = item.enabled; throw error; }
-        });
-        row.append(el('strong', item.name), el('small', item.scope), toggle);
-        card.append(row, el('p', item.description || item.target));
-        if (!chat) {
-          card.append(button(item.scope === 'Bawaan' ? 'Lihat' : 'Edit', guard(async () => {
-            if (kind === 'MCP') item.auth = await data.repo.getSetting(item.authKey, {});
-            edit(data, kind, group, item);
-          })));
-          if (kind === 'Skills') card.append(button('Duplikat', () => edit(data, kind, group, null, {
-            name: item.name + '-salinan', text: item.text.replace(/^name:.*$/m, 'name: ' + item.name + '-salinan'),
-          })));
-        }
+        const card = el('div', '', 'memory-card ext-card'), row = el('div', '', 'ext-row');
+        row.append(el('strong', item.name, 'memory-card-text'), el('small', item.scope, 'memory-card-meta'), makeToggle(item));
+        card.append(row, el('p', item.description || item.target, 'memory-card-text'));
         list.append(card);
       }
       if (!list.children.length) list.append(el('p', 'Belum ada hasil.'));
@@ -311,25 +386,28 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
     search.focus();
   }
 
-  for (const kind of ['Skills', 'MCP']) {
-    const nav = button('', guard(() => { closeDrawer(); return show(kind); }), 'sidebar-nav-btn');
-    const lead = el('span', '', 'sidebar-nav-lead');
-    lead.append(createIcon(kind === 'Skills' ? 'layers' : 'code', { size: 16 }), el('span', kind));
-    nav.append(lead);
-    sidebar.querySelector('.sidebar-actions').append(nav);
-    composer.querySelector('.composer-context').append(button(kind, guard(() => show(kind, true)), 'composer-pill'));
-  }
+  const nav = button('', guard(() => {
+    closeDrawer();
+    if (!page.hidden) return;
+    return show('');
+  }), 'sidebar-nav-btn');
+  nav.title = 'Plugin';
+  nav.setAttribute('aria-label', 'Plugin');
+  const lead = el('span', '', 'sidebar-nav-lead');
+  lead.append(createIcon('plug', { size: 16 }), el('span', 'Plugin'));
+  nav.append(lead);
+  sidebar.querySelector('.sidebar-actions').append(nav);
   main.addEventListener('review-skill', event => guard(async () => {
-    const data = await load('Skills');
+    const data = await load('Skills', false, creationRoots.get(context().conv));
     if (context().conv !== data.conv) return;
     const draft = event.detail;
-    const old = data.items.findLast(i => i.name === draft.name && i.base);
-    edit(data, 'Skills', data.scopes.find(g => g.scope === old?.scope), null, { ...draft, review: true });
+    const old = data.items.findLast(i => i.name === draft.name && i.base &&
+      (!creationRoots.has(data.conv) || i.scope === data.group.scope));
+    edit(data, 'Skills', data.scopes.find(g => g.scope === old?.scope) ?? data.group, null, { ...draft, review: true });
   })());
   textarea.addEventListener('input', guard(async () => {
     const id = ++generation;
     menu.hidden = true;
-    refreshChips();
     const end = textarea.selectionStart;
     const match = textarea.value.slice(0, end).match(/(?:^|\s)([$/])([a-z0-9_-]*)$/);
     if (!match) return;
@@ -342,13 +420,12 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
       names.add(i.name);
       if (!i.enabled) continue;
       menu.append(button(i.name + ' · ' + i.scope, () => {
-        selected.add(match[1] + i.name);
         textarea.setRangeText(i.name + ' ', end - match[2].length, end, 'end');
         textarea.dispatchEvent(new Event('input', { bubbles: true }));
         textarea.focus();
-      }));
+      }, 'popover-item'));
     }
-    menu.hidden = !names.size;
+    menu.hidden = !menu.children.length;
     positionMenu();
   }));
   textarea.addEventListener('keydown', event => {
@@ -363,7 +440,10 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
   main.addEventListener('keydown', event => {
     if (event.key === 'Escape' && !editor.open) close();
   });
-  return conv => {
-    if (owner && conv !== owner) { close(); selected.clear(); chips.replaceChildren(); owner = conv; }
+  const sync = conv => {
+    if (owner && conv !== owner) { close(); owner = conv; }
   };
+  sync.close = close;
+  sync.open = kind => guard(() => show(kind, true))();
+  return sync;
 }

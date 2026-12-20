@@ -422,6 +422,13 @@ export async function openStore(platform, { dir = '~/.stasiunai', migrations } =
         WHERE id = :id AND meta_json IS NOT NULL;`, { id });
     },
 
+    /** Remove only the Plan MCP prompt. @param {string} id */
+    async dismissMcpIssue(id) {
+      await db.transaction(`
+        UPDATE messages SET meta_json = json_remove(meta_json, '$.mcpIssue')
+        WHERE id = :id AND meta_json IS NOT NULL;`, { id });
+    },
+
     /** @param {string} id @param {MessageFields} patch */
     async updateMessage(id, { steps, usage, meta, ...patch }) {
       const { assignments, params } = updateFields(messageFields, {

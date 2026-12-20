@@ -1,4 +1,5 @@
 import { hasChatNetwork } from './chat-network.js';
+import { hasChatMcp } from './chat-mcp.js';
 // Background task queue: FIFO per chat, one active turn per chat and per working folder,
 // persisted in SQLite so queued messages survive a reload and run exactly once.
 
@@ -12,7 +13,7 @@ import { ensureStoredConversation, titleFromPrompt } from './turns.js';
 /** @typedef {import('./state.js').ChatMessage} ChatMessage */
 /**
  * @typedef {{agent: import('./state.js').AgentId, model?: string, modelVariants?: object, effort?: string,
- *   permission: string, cwd: string, remote?: boolean, networkAccess?: boolean}} TaskContext
+ *   permission: string, cwd: string, remote?: boolean, networkAccess?: boolean, mcpAccess?: boolean}} TaskContext
  * @typedef {{id: string, conversationId: string, kind: 'message'|'answer'|'retry'|'background', priority: number,
  *   prompt: string, titleText: string, files: string[], context: TaskContext,
  *   status: 'queued'|'running'|'interrupted'|'added', assistantMessageId?: string | null, createdAt: number,
@@ -60,7 +61,7 @@ function fromRow(row) {
     prompt: row.prompt, titleText: row.titleText ?? row.prompt, files: row.files,
     context: {
       agent: row.agent, ...(row.model ? { model: row.model } : {}), ...(row.effort ? { effort: row.effort } : {}),
-      permission: row.permission ?? 'edit', cwd: row.cwd, ...(row.networkAccess ? { networkAccess: true } : {}), ...(row.remote ? { remote: true } : {}),
+      permission: row.permission ?? 'edit', cwd: row.cwd, ...(row.networkAccess ? { networkAccess: true } : {}), ...(row.mcpAccess ? { mcpAccess: true } : {}), ...(row.remote ? { remote: true } : {}),
     },
     status: row.status, assistantMessageId: row.assistantMessageId, createdAt: row.createdAt, persisted: true,
   };
@@ -188,7 +189,7 @@ export function createTaskQueue({
       const { item: row, created } = await repo.enqueueTurn({
         conversationId: conv.id, prompt, titleText, files, kind, priority, clientKey: clientKey ?? null,
         agent: captured.agent, model: captured.model ?? null, effort: captured.effort ?? null,
-        permission: captured.permission, cwd: captured.cwd, remote: Boolean(captured.remote), networkAccess: captured.networkAccess === true,
+        permission: captured.permission, cwd: captured.cwd, remote: Boolean(captured.remote), networkAccess: captured.networkAccess === true, mcpAccess: captured.mcpAccess === true,
       });
       if (!created) return true;
       item = { ...fromRow(row), context: { ...captured, cwd: row.cwd } };
@@ -224,7 +225,7 @@ export function createTaskQueue({
 
   /** @param {Conversation} conv @param {TaskItem} item */
   function addToRunningTurn(conv, item) {
-    if (item.context.networkAccess || hasChatNetwork(conv, item.context) || item.files.length || !turns.input?.(conv, item.prompt, item.id, item.context.agent, item.context.permission)) return false;
+    if (item.context.networkAccess || item.context.mcpAccess || hasChatNetwork(conv, item.context) || hasChatMcp(conv, item.context) || item.files.length || !turns.input?.(conv, item.prompt, item.id, item.context.agent, item.context.permission)) return false;
     item.status = 'added';
     paused.delete(conv.id);
     store.notify();
@@ -233,7 +234,7 @@ export function createTaskQueue({
 
   /** Whether a queued message of this chat can join the running turn now. @param {Conversation} conv */
   function canAdd(conv, item) {
-    return Boolean(conv.running && !item.context.networkAccess && !hasChatNetwork(conv, item.context) && !item.files.length && turns.canInput?.(conv, item.context.agent, item.context.permission));
+    return Boolean(conv.running && !item.context.networkAccess && !item.context.mcpAccess && !hasChatNetwork(conv, item.context) && !hasChatMcp(conv, item.context) && !item.files.length && turns.canInput?.(conv, item.context.agent, item.context.permission));
   }
 
   /**
@@ -375,7 +376,7 @@ export function createTaskQueue({
   }
 
   /** @param {any} retry */
-  function strip({ prompt: _p, files: _f, sessionId: _s, signal: _sig, planTasks: _t, networkAccess: _network, ...context }) {
+  function strip({ prompt: _p, files: _f, sessionId: _s, signal: _sig, planTasks: _t, networkAccess: _network, mcpAccess: _mcp, ...context }) {
     return context;
   }
 
@@ -518,12 +519,13 @@ export function createTaskQueue({
 
   /**
    * Run a turn again on explicit user action (error, interrupted, or blocked with new permission).
-   * @param {Conversation} conv @param {ChatMessage} message @param {{permission?: string, networkAccess?: boolean, background?: boolean}} [override]
+   * @param {Conversation} conv @param {ChatMessage} message @param {{permission?: string, networkAccess?: boolean, mcpAccess?: boolean, background?: boolean}} [override]
    */
   async function retry(conv, message, override = {}) {
     const pendingKey = `${conv.id}:${message.id}`;
     if (pendingRetries.has(pendingKey)) return false;
     if (override?.networkAccess && !message.networkIssue?.canRetry) return false;
+    if (override?.mcpAccess && !message.mcpIssue?.canRetry) return false;
     pendingRetries.add(pendingKey);
     try {
       const { confirmContext = false, background = false, ...overrides } = override ?? {};
@@ -548,7 +550,7 @@ export function createTaskQueue({
       const context = { ...strip(retryContext), ...overrides };
       const permissionRetry = overrides.permission === 'edit' && ['read-only', 'read'].includes(retryContext.permission)
         && message.blocked?.actions?.includes('change-permission');
-      const approvedRetry = permissionRetry || overrides.networkAccess === true;
+      const approvedRetry = permissionRetry || overrides.networkAccess === true || overrides.mcpAccess === true;
       const keyPrefix = approvedRetry ? PERMISSION_RETRY_KEY : 'retry:';
       const accepted = await submit(conv, {
         prompt: retryContext.prompt, files: retryContext.files ?? [], kind: background ? 'background' : 'retry', context,
@@ -562,6 +564,7 @@ export function createTaskQueue({
         message.error = null;
         message.status = 'superseded';
         delete message.networkIssue;
+        delete message.mcpIssue;
         if (message.blocked?.state === 'blocked') message.blocked = { ...message.blocked, state: 'resolved' };
         await getRepo()?.updateMessage(message.storedId ?? message.id, { status: 'superseded' }).catch(() => {});
         // Clear every interrupted entry of this turn, matched by task id or assistant message id, so the

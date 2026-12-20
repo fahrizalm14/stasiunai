@@ -421,7 +421,8 @@ export function createMessageNode(msg, handlers) {
     workLabel.hidden = isStreaming || typeof nextMsg.durationMs !== 'number';
     if (!workLabel.hidden) workLabel.textContent = formatDuration(nextMsg.durationMs);
 
-    const permissionRange = ['read-only', 'read'].includes(nextMsg.blocked?.permission)
+    // Plan replies (Auto or MCP requests) hide their trailing permission block; the dock shows the choice.
+    const permissionRange = ['read-only', 'read'].includes(nextMsg.blocked?.permission ?? nextMsg.retryContext?.permission)
       ? planPermissionRange(copyText) : null;
     const paths = nextMsg.managedArtifacts && !isStreaming
       ? [...new Set(steps.filter(step => step.output && step.kind === 'file').map(step => step.detail))] : [];

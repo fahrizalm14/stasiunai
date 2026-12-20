@@ -1,10 +1,10 @@
 // Network access choices for a failed turn.
 import { t } from '../core/i18n/index.js';
 
-export function createNetworkPermissionForm({ detail, onConfirm, onConfirmChat, onDeny }) {
+export function createNetworkPermissionForm({ detail, onConfirm, onConfirmChat, onDeny, aria = t('composer.network.form_aria') }) {
   const form = document.createElement('form');
   form.className = 'network-permission-form';
-  form.setAttribute('aria-label', t('composer.network.form_aria'));
+  form.setAttribute('aria-label', aria);
 
   const description = document.createElement('p');
   description.className = 'turn-dock-prompt';

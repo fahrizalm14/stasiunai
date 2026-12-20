@@ -18,6 +18,8 @@
   box-shadow: var(--shadow-popover);
   cursor: pointer;
 }
+/* Hidden while another page (Plugin) covers the chat: the pane is inert, so the button is unusable. */
+.messages-pane[inert] > .messages-jump { display: none; }
 .messages-jump-arrows {
   display: grid;
   flex: none;

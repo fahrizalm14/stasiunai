@@ -25,7 +25,9 @@ test('MCP settings are isolated by folder and agent and edits require a fresh sn
   expect((await load('claude', '/work/project/')).mcpServers).toEqual([server]);
   expect((await load('claude', '/work/other')).mcpServers).toEqual([]);
   expect((await load('codex', '/work/project')).mcpServers).toEqual([]);
-  for (const opts of [{ remote: true }, { protectWrites: true }, { permission: 'read-only' }]) {
+  // Worktree chats keep MCP; only file writes are confined to the worktree.
+  expect((await load('claude', '/work/project', { protectWrites: true })).mcpServers).toEqual([server]);
+  for (const opts of [{ remote: true }, { permission: 'read-only' }]) {
     expect((await load('claude', '/work/project', opts)).mcpServers).toEqual([]);
   }
   await store.save('demo', { ...url, enabled: false }, server);
@@ -46,11 +48,13 @@ test('only explicitly enabled servers reach isolated Claude and Codex commands',
   expect(Bun.TOML.parse(config).mcp_servers.demo.args).toEqual(server.args);
   expect(Bun.TOML.parse(config).mcp_servers.web.url).toBe(url.target);
   for (const flags of [{ minimal: true }, { sideChat: true }, { permission: 'read-only' },
-    { protectWrites: true }, { remote: true }, { permission: 'ask' }]) {
+    { remote: true }, { permission: 'ask' }]) {
     expect(claude({ ...opts, ...flags })).not.toContain('--mcp-config');
     expect(codex({ ...opts, ...flags })).toContain('mcp_servers={}');
   }
   expect(claude({ ...opts, permission: 'ask', onApproval() {} })).toContain('--mcp-config');
+  expect(claude({ ...opts, protectWrites: true })).toContain('--mcp-config');
+  expect(codex({ ...opts, protectWrites: true })).not.toContain('mcp_servers={}');
   expect(warmPoolKey('claude', opts.cwd, opts)).not.toBe(warmPoolKey('claude', opts.cwd, { ...opts, mcpServers: [] }));
 });
 

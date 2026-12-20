@@ -15,6 +15,8 @@ import { planStep, readPlanBlocks } from '../core/plans.js';
 import { PLAN_PERMISSION_INSTRUCTION } from '../core/permission-block.js';
 import { attachAgentTurn, getAgentLabel, startAgentTurn } from './agents.js';
 import { canGrantTurnNetwork } from '../core/turn-network.js';
+import { canGrantTurnMcp } from '../core/turn-mcp.js';
+import { hasChatMcp } from './chat-mcp.js';
 import { applyTurnOutcome } from './turn-outcome.js';
 import { nextId, canSend, canSendTurn, selectedModel } from './state.js';
 
@@ -238,6 +240,9 @@ export function createChatTurns({
       && canGrantTurnNetwork({ ...options, agent, protectWrites });
     if (networkAccess) options.networkAccess = true;
     else delete options.networkAccess;
+    const mcpAccess = (options.mcpAccess === true || hasChatMcp(conv, context)) && canGrantTurnMcp({ ...options, agent });
+    if (mcpAccess) options.mcpAccess = true;
+    else delete options.mcpAccess;
     const seededSteps = conv.pendingSteps?.length ? conv.pendingSteps : [];
     if (seededSteps.length) conv.pendingSteps = [];
     const backgroundOwner = nextId('turn');
@@ -274,7 +279,7 @@ export function createChatTurns({
       // The replay delivers the whole turn again, so start from an empty message that keeps its identity.
       Object.assign(message, {
         text: '', steps: [], status: 'streaming', activity: 'waiting', error: null, usage: undefined,
-        answerOffset: undefined, notes: undefined, denials: undefined, networkIssue: undefined, approvals: [], retryContext: context,
+        answerOffset: undefined, notes: undefined, denials: undefined, networkIssue: undefined, mcpIssue: undefined, approvals: [], retryContext: context,
       });
     } else conv.messages.push(message);
     conv.lastMessageAgent = agent;
@@ -641,7 +646,7 @@ export function createChatTurns({
           }
           if (event?.type === 'done') {
             await attachOutputs();
-            const meta = applyTurnOutcome(message, context, { ...getPermissionEnv(), protectWrites, networkAccess });
+            const meta = applyTurnOutcome(message, context, { ...getPermissionEnv(), protectWrites, networkAccess, mcpAccess });
             if (meta) await persistEvent({ type: 'meta', meta });
           }
           if (event?.type === 'approval' || event?.type === 'approval-resolved') approvalsChanged = true;
@@ -691,7 +696,7 @@ export function createChatTurns({
       }
       if (!sawDone) {
         // Streams that throw or end without a terminal event still record retry context.
-        const meta = applyTurnOutcome(message, context, { ...getPermissionEnv(), protectWrites, networkAccess });
+        const meta = applyTurnOutcome(message, context, { ...getPermissionEnv(), protectWrites, networkAccess, mcpAccess });
         if (meta) await persistEvent({ type: 'meta', meta });
         await persistEvent({ type: 'done', status: message.status === 'stopped' ? 'stopped' : 'error' });
       }
@@ -788,7 +793,7 @@ export function createChatTurns({
           notify(FOLDER_BUSY, { tone: 'warning' });
           return false;
         }
-        const { networkAccess: _networkAccess, ...context } = message.retryContext;
+        const { networkAccess: _networkAccess, mcpAccess: _mcpAccess, ...context } = message.retryContext;
         return send(context.prompt, context);
       }
       return false;

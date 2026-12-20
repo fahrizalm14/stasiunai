@@ -1,5 +1,5 @@
-// End-of-turn card listing the files an agent changed: "7 file diubah", per-file +/−,
-// "Tampilkan N lagi" and a "Lihat perubahan" link to the Changes tab.
+// End-of-turn card listing the files an agent changed: "7 file diubah +52 −1", per-file +/−
+// and "Tampilkan N lagi". Clicking a file opens its diff in the Changes tab.
 import { createIcon } from './icons.js';
 import { changedFiles, displayPath, totals } from './step-summary.js';
 import { createStats, updateStats } from './step-views.js';
@@ -7,8 +7,7 @@ import { createStats, updateStats } from './step-views.js';
 const VISIBLE_FILES = 3;
 
 /**
- * @param {{ onOpenChanges?: () => void, displayPath?: (path: string) => string,
- *   onOpenFile?: (path: string) => void }} handlers
+ * @param {{ onOpenChanges?: (path?: string) => void, displayPath?: (path: string) => string }} handlers
  */
 export function createTurnChanges(handlers = {}) {
   const el = document.createElement('section');
@@ -18,20 +17,16 @@ export function createTurnChanges(handlers = {}) {
 
   const heading = document.createElement('p');
   heading.className = 'turn-changes-title';
+  const headingLabel = document.createElement('span');
+  headingLabel.className = 'turn-changes-label';
+  const headingStats = createStats(0, 0);
+  heading.append(headingLabel, headingStats);
   const list = document.createElement('ul');
   list.className = 'turn-changes-list';
   const more = document.createElement('button');
   more.type = 'button';
   more.className = 'turn-changes-more';
-  const footer = document.createElement('button');
-  footer.type = 'button';
-  footer.className = 'turn-changes-open';
-  const footerLabel = document.createElement('span');
-  footerLabel.textContent = 'Lihat perubahan';
-  const footerStats = createStats(0, 0);
-  footer.append(footerLabel, footerStats);
-  footer.addEventListener('click', () => handlers.onOpenChanges?.());
-  el.append(heading, list, more, footer);
+  el.append(heading, list, more);
 
   let expanded = false;
   let key = '';
@@ -47,10 +42,10 @@ export function createTurnChanges(handlers = {}) {
       const name = (handlers.displayPath ?? displayPath)(file.path);
       const icon = createIcon('code', { size: 14 });
       let label;
-      if (handlers.onOpenFile && file.op !== 'delete') {
+      if (handlers.onOpenChanges) {
         label = document.createElement('button');
         label.type = 'button';
-        label.addEventListener('click', () => handlers.onOpenFile?.(file.path));
+        label.addEventListener('click', () => handlers.onOpenChanges?.(file.path));
       } else {
         label = document.createElement('span');
       }
@@ -85,10 +80,9 @@ export function createTurnChanges(handlers = {}) {
       files = next;
       el.hidden = !files.length;
       if (!files.length) return;
-      heading.textContent = `${files.length} file diubah`;
+      headingLabel.textContent = `${files.length} file diubah`;
       const sum = totals(files);
-      updateStats(footerStats, sum.added, sum.removed);
-      footer.hidden = !handlers.onOpenChanges;
+      updateStats(headingStats, sum.added, sum.removed);
       renderList();
     },
   };

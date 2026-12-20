@@ -10,7 +10,7 @@
  * @property {number} [removed]
  * @property {string[]} [diff] Lines prefixed with '+', '-', ' ' or '@'.
  * @property {string} [command]
- * @property {{path: string, op: 'edit'|'create'|'delete'}[]} [files]
+ * @property {{path: string, op: 'edit'|'create'|'delete', added?: number, removed?: number}[]} [files]
  * @property {{text: string, status: TodoStatus, taskId?: string}[]} [todos]
  * @property {string} [planSessionId]
  * @property {boolean} [fallback]
@@ -177,6 +177,12 @@ export function codexStepInfo(item) {
           : change.kind === 'delete' ? 'delete' : 'edit'),
       }));
       if (!files.length) return undefined;
+      // Per-file counts keep multi-file patches from showing +0 −0 in summaries.
+      const withPath = changes.filter(change => str(change?.path));
+      const pieces = withPath.map(change => parseUnifiedDiff(str(change?.diff) || str(change?.patch)));
+      pieces.forEach((piece, index) => {
+        if (piece) Object.assign(files[index], { added: piece.added, removed: piece.removed });
+      });
       const diffParts = changes.map(change => str(change?.diff) || str(change?.patch)).filter(Boolean);
       const rawDiff = diffParts.length ? diffParts.join('\n') : str(item.diff) || str(item.patch);
       const parsed = parseUnifiedDiff(rawDiff);
@@ -196,6 +202,27 @@ export function codexStepInfo(item) {
     default:
       return undefined;
   }
+}
+
+/**
+ * Codex app-server (v2) item → info, by mapping it onto the exec JSON shape.
+ * Change kinds arrive as `{type: 'add'|'delete'|'update'}`; an added file's `diff` may be raw
+ * content, so it is dropped unless it is a unified diff (Git fills it in later).
+ * @param {any} item
+ * @returns {StepInfo | undefined}
+ */
+export function codexAppItemInfo(item) {
+  if (item?.type === 'commandExecution') {
+    const command = Array.isArray(item.command) ? item.command.join(' ') : str(item.command);
+    return codexStepInfo({ type: 'command_execution', command });
+  }
+  if (item?.type !== 'fileChange' || !Array.isArray(item.changes)) return undefined;
+  const changes = item.changes.map(change => {
+    const kind = typeof change?.kind === 'string' ? change.kind : str(change?.kind?.type);
+    const diff = str(change?.diff);
+    return { path: str(change?.path), kind, diff: /^@@/m.test(diff) ? diff : '' };
+  });
+  return codexStepInfo({ type: 'file_change', changes });
 }
 
 /**
@@ -246,7 +273,9 @@ export function sanitizeStepInfo(value) {
   if (str(raw.command)) info.command = clip(raw.command);
   if (Array.isArray(raw.files)) {
     info.files = raw.files.filter(file => str(file?.path) && FILE_OPS.has(file.op))
-      .map(file => ({ path: file.path, op: file.op }));
+      .map(file => ({ path: file.path, op: file.op,
+        ...(Number.isSafeInteger(file.added) && file.added >= 0 ? { added: file.added } : {}),
+        ...(Number.isSafeInteger(file.removed) && file.removed >= 0 ? { removed: file.removed } : {}) }));
   }
   if (Array.isArray(raw.todos)) {
     info.todos = raw.todos.filter(todo => str(todo?.text) && TODO_STATUS.has(todo.status)).slice(0, 100)

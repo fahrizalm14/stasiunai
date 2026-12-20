@@ -39,7 +39,12 @@ li:has(> .md-check) { list-style: none; margin-left: -1.2em; }
 .md-check { margin-inline-end: 0.45em; color: var(--accent); }
 .md-image { color: var(--text-secondary); font-style: italic; }
 .md-image::before { content: "🖼 "; font-style: normal; }
-.md-link-local { border-bottom: 1px dotted var(--text-muted, #6b6f76); cursor: help; }
+.md-link-local { border-bottom: 1px dotted var(--text-muted, #6b6f76); }
+.md-link-local[role="link"] { color: var(--accent, #1a73e8); border-bottom-color: currentColor; cursor: pointer; }
+.md-link-local[role="link"]:hover { border-bottom-style: solid; }
+code.md-link-local { border-bottom: 0; }
+code.md-link-local[role="link"]:hover { text-decoration: underline; }
+.md-link-local[role="link"]:focus-visible { outline: 2px solid var(--accent, #1a73e8); outline-offset: 2px; border-radius: 2px; }
 img.md-img { display: block; max-width: 100%; height: auto; margin: 0.8em 0; border-radius: 8px; border: 1px solid var(--border-subtle, rgba(0,0,0,0.08)); }
 blockquote {
   margin: 0.75em 0;
@@ -203,11 +208,18 @@ const STREAM_RENDER_INTERVAL = 50;
 
 /**
  * Create a Shadow DOM host element for safely rendering agent Markdown output.
- * @param {{ resolveImage?: (src: string, alt: string) => Promise<string|null> }} [options]
- *   Optional loader that turns a local image path into a validated data URL.
+ * @param {{ resolveImage?: (src: string, alt: string) => Promise<string|null>,
+ *   onOpenLink?: (href: string) => void }} [options]
+ *   Optional loader that turns a local image path into a validated data URL, and an opener for
+ *   local (non-https) links; without it they stay plain text.
  * @returns {{ host: HTMLDivElement, update: (markdown: string, streaming?: boolean) => void, cleanup: () => void }}
  */
-export function createMarkdownView({ resolveImage } = {}) {
+// A bare relative or absolute file path with an extension, optionally followed by :line.
+const FILE_CODE = /^((?:\/|\.{1,2}\/|[\w@-][\w.@-]*\/)?(?:[\w.@-]+\/)*[\w@-][\w.@-]*\.[A-Za-z][A-Za-z0-9]{0,7})(?::(\d+))?$/;
+
+const FILE_EXT = /\.(?:m?[jt]sx?|cjs|json|md|txt|css|scss|html?|svg|py|rb|go|rs|java|kt|swift|c|h|cpp|sh|ya?ml|toml|sql|png|jpe?g|gif|webp|pdf|csv|lock)$/i;
+
+export function createMarkdownView({ resolveImage, onOpenLink } = {}) {
   const host = document.createElement('div');
   host.className = 'markdown-host';
   const shadow = host.attachShadow({ mode: 'open' });
@@ -271,6 +283,29 @@ export function createMarkdownView({ resolveImage } = {}) {
             button.title = result === 'success' ? 'Tersalin' : result === 'error' ? 'Gagal menyalin' : 'Salin kode';
             button.setAttribute('aria-label', button.title);
           });
+        }
+        if (onOpenLink) {
+          // Inline code that names a file (`src/a.js`, `a.css:12`) opens like a local link.
+          for (const code of contentEl.querySelectorAll('code')) {
+            if (code.parentElement?.tagName === 'PRE') continue;
+            const match = FILE_CODE.exec(code.textContent?.trim() ?? '');
+            // Without a folder, only well-known extensions count (`info.path` is code, `README.md` a file).
+            if (!match || (!match[1].includes('/') && !FILE_EXT.test(match[1]))) continue;
+            code.classList.add('md-link-local');
+            code.setAttribute('title', match[2] ? `${match[1]}#L${match[2]}` : match[1]);
+          }
+          // Rendered nodes are replaced on every update, so per-link listeners do not accumulate.
+          for (const link of contentEl.querySelectorAll('.md-link-local')) {
+            const open = () => onOpenLink(link.getAttribute('title') || '');
+            link.setAttribute('role', 'link');
+            link.tabIndex = 0;
+            link.addEventListener('click', open);
+            link.addEventListener('keydown', event => {
+              if (event.key !== 'Enter' && event.key !== ' ') return;
+              event.preventDefault();
+              open();
+            });
+          }
         }
         lastRendered = next;
         if (resolveImage) void hydrateImages(next);
