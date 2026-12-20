@@ -8,6 +8,28 @@ const text = value => typeof value === 'string' ? value : '';
 const lines = (...items) => items.map(text).filter(Boolean).join('\n');
 const done = status => ({ type: 'done', status });
 const keyOf = id => typeof id + ':' + id;
+const ACP_WEB_TOOL_RE = /^(?:web_?fetch|web_?search|read_url(?:_content)?|search_web|fetch_?url|http_?get)$/i;
+const ACP_WEB_TITLE_RE = /\b(?:search[ _-]web|web[ _-]search|web[ _-]fetch|read[ _-]url|fetch[ _-]url)\b/i;
+const ACP_BUILTIN_NON_MCP_RE = /^(?:read_file|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|run_command|manage_task|update_steps|send_message|schedule|invoke_subagent|define_subagent|manage_subagents|run_workflow|swarm|ask_question|exit_plan_mode|search_web|read_url(?:_content)?)$/i;
+
+function isAcpWebTool(tool, write, command) {
+  if (write || command || tool.kind === 'execute') return false;
+  if (tool.kind === 'fetch') return true;
+  const title = text(tool.title).trim();
+  return ACP_WEB_TOOL_RE.test(title) || ACP_WEB_TITLE_RE.test(title);
+}
+
+function isAcpMcpTool(tool, write, command, allPaths, servers) {
+  if (!servers?.length || write || command || tool.kind === 'execute' || allPaths.length) return false;
+  const title = text(tool.title).trim();
+  if (!title || ACP_BUILTIN_NON_MCP_RE.test(title)) return false;
+  if (/^mcp[_:/-]/i.test(title) || tool._meta?.mcp || tool._meta?.serverName) return true;
+  const names = servers.map(s => text(s?.name)).filter(Boolean);
+  if (names.some(name => new RegExp(`(?:^|[\\s(:/])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:$|[\\s):/._-])`, 'i').test(title))) {
+    return true;
+  }
+  return !tool.kind || tool.kind === 'other' || tool.kind === 'tool';
+}
 
 function acpToolKind(kind) {
   if (kind === 'execute') return 'command';
@@ -250,6 +272,14 @@ export function interactiveProtocol(options, send, emit, finish) {
         }
       }
       if (preset === 'read') {
+        if (isAcpWebTool(tool, write, command)) {
+          if (options.networkAccess === true) return reply(id, decide(true));
+          emit({ type: 'denied', tool: tool.title, path: allPaths[0], write: false, web: true });
+          return reply(id, decide(false));
+        }
+        if (options.mcpAccess === true && isAcpMcpTool(tool, write, command, allPaths, options.servers)) {
+          return reply(id, decide(true));
+        }
         emit({ type: 'denied', tool: tool.title, path: allPaths[0], write });
         return reply(id, decide(false));
       }

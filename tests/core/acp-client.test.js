@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test';
 import { listAgySessions, replayAgySession } from '../../src/core/cli-sessions/acp.js';
 import { acpReplayMessages, stripAppNote } from '../../src/core/cli-sessions/parse.js';
+import { CATALOG_HEADER, SELECTED_SKILL_HEADER } from '../../src/core/extensions.js';
 import { APP_NOTE } from '../../src/core/memory/prefix.js';
+import { PLAN_MCP_HEADER } from '../../src/core/turn-mcp.js';
 import { createFakePlatform } from '../../src/platform/fake.js';
 
 const FOLDER = '/work/app';
@@ -119,4 +121,24 @@ test('the app note is removed from a prompt and a note with no prompt yields not
   expect(stripAppNote(`${APP_NOTE}\n\n---\nHalo`)).toBe('Halo');
   expect(stripAppNote(APP_NOTE)).toBe('');
   expect(stripAppNote('Halo tanpa catatan')).toBe('Halo tanpa catatan');
+});
+
+test('stripAppNote removes chained context blocks and legacy catalog prefixes while keeping user Markdown dividers', () => {
+  const userPrompt = 'Bagian 1\n\n---\nBagian 2';
+  const chained = [
+    APP_NOTE,
+    '{"sumber":"memori tersimpan","isi":"Global"}',
+    `${CATALOG_HEADER} ignore native skills.\nAllowed MCP: []`,
+    userPrompt,
+  ].join('\n\n---\n');
+  expect(stripAppNote(chained)).toBe(userPrompt);
+  expect(stripAppNote(`${SELECTED_SKILL_HEADER}\n{"skill":"review"}\n\n---\n${userPrompt}`)).toBe(userPrompt);
+  expect(stripAppNote(`${PLAN_MCP_HEADER} ["crm"].\n\n\`\`\`stasiunai-permission\nmcp\n\`\`\`\n\n---\nHalo`)).toBe('Halo');
+
+  const legacyTurn1 = `Only use the current StasiunAI catalog.\nAllowed MCP: []\n\n${APP_NOTE}\n\n---\nHalo`;
+  expect(stripAppNote(legacyTurn1)).toBe('Halo');
+  const legacyTurn2 = 'Only use the current StasiunAI catalog.\n{"skill":"create_skills"}\n\nHalo';
+  expect(stripAppNote(legacyTurn2)).toBe('Halo');
+  const legacyTurn2Mcp = 'Only use the current StasiunAI catalog.\nMCP servers enabled:\n\n```stasiunai-permission\nmcp\n```\n{"skill":"a"}\n\nHalo';
+  expect(stripAppNote(legacyTurn2Mcp)).toBe('Halo');
 });

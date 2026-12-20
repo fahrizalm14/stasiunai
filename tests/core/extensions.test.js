@@ -5,7 +5,7 @@ const exists = path => access(path).then(() => true, () => false);
 import { tmpdir } from 'node:os';
 import { realpathSync } from 'node:fs';
 import { probeMcp } from '../../src/core/mcp-probe.js';
-import { diagnosticFilter, catalog, extensionsForTurn, httpServer, parseSkill, creator } from '../../src/core/extensions.js';
+import { CATALOG_HEADER, SELECTED_SKILL_HEADER, diagnosticFilter, catalog, extensionsForTurn, httpServer, parseSkill, creator } from '../../src/core/extensions.js';
 import { codexServers, serverConfig } from '../../src/core/chat-extensions.js';
 import { interactiveOptions } from '../../src/core/agents/interactive-process.js';
 import { createNodePlatform } from '../../src/platform/node.js';
@@ -71,7 +71,17 @@ test('server activation, local secrets, adapters and existing permission boundar
   }
   const plan = await turn('', 'claude', { permission: 'read' });
   expect(plan.suffix).toContain('not loaded in StasiunAI Plan: ["demo"]');
-  expect((await turn('', 'agy', { permission: 'read' })).suffix).not.toContain('StasiunAI Plan');
+  const agyPlan = await turn('', 'agy', { permission: 'read' });
+  expect(agyPlan.mcpServers).toEqual([]);
+  expect(agyPlan.suffix).toContain('not loaded in StasiunAI Plan: ["demo"]');
+  const agyAllowed = await turn('', 'agy', { permission: 'read', mcpAccess: true });
+  expect(agyAllowed.mcpServers.map(s => s.name)).toEqual(['demo']);
+  expect(agyAllowed.suffix).not.toContain('not loaded in StasiunAI Plan');
+  const agyAuto = await turn('', 'agy', { permission: 'edit' });
+  expect(agyAuto.mcpServers.map(s => s.name)).toEqual(['demo']);
+  const agyRemote = await turn('', 'agy', { permission: 'read', remote: true });
+  expect(agyRemote.mcpServers).toEqual([]);
+  expect(agyRemote.suffix).toBe('');
   const allowed = await turn('', 'claude', { permission: 'read', mcpAccess: true });
   expect(allowed.mcpServers.map(s => s.name)).toEqual(['demo']);
   expect(allowed.suffix).not.toContain('not loaded in StasiunAI Plan');
@@ -128,3 +138,75 @@ test('authenticated probe and diagnostics keep header and query values private',
   } } };
   expect(await probeMcp(platform, cfg, '/work')).toEqual([]);
 });
+
+test('create_skills stays compact on ordinary prompts and expands on demand or explicit mention', () => fixture(async ({ turn }) => {
+  const ordinary = await turn('perbaiki tombol simpan');
+  expect(ordinary.suffix).toContain(CATALOG_HEADER);
+  expect(ordinary.suffix).toContain('"skill":"create_skills"');
+  expect(ordinary.suffix).not.toContain('stasiunai-skill');
+  expect(ordinary.expandedBuiltins).toEqual([]);
+
+  const indonesian = await turn('buatkan skillnya dari diskusi ini');
+  expect(indonesian.suffix).toContain('Akhiri jawaban dengan satu blok berpagar stasiunai-skill');
+  expect(indonesian.expandedBuiltins).toEqual(['create_skills']);
+  expect(indonesian.catalogKey).toBe(ordinary.catalogKey);
+
+  const explicit = await turn('$create_skills');
+  expect(explicit.suffix).toContain('Akhiri jawaban dengan satu blok berpagar stasiunai-skill');
+  expect(explicit.expandedBuiltins).toEqual(['create_skills']);
+  expect(explicit.catalogKey).toBe(ordinary.catalogKey);
+}));
+
+test('delivered catalog skips repeats, sends deltas, and invalidates on edits or toggles', () => fixture(async ({ load, turn }) => {
+  await (await load()).scopes[1].skills.save('review', skill);
+  await (await load()).scopes[1].mcp.save('demo', 'https://example.com/mcp');
+  const first = await turn('halo');
+  expect(first.suffix).toContain(CATALOG_HEADER);
+  expect(first.suffix).toContain('SKILL.md');
+  expect(first.suffix).not.toContain('ToolSearch');
+
+  // Unchanged catalog + ordinary prompt -> zero extension bytes.
+  const second = await turn('lanjut', 'claude', { delivered: { catalogKey: first.catalogKey, builtins: [] } });
+  expect(second.suffix).toBe('');
+  expect(second.catalogKey).toBe(first.catalogKey);
+
+  // Explicit skill on resumed turn -> only selected skill payload, no repeated policy/Allowed MCP.
+  const selected = await turn('$review cek', 'claude', { delivered: { catalogKey: first.catalogKey, builtins: [] } });
+  expect(selected.suffix.startsWith(SELECTED_SKILL_HEADER + '\n')).toBe(true);
+  expect(selected.suffix).toContain('Periksa regresi');
+  expect(selected.suffix).not.toContain(CATALOG_HEADER);
+  expect(selected.suffix).not.toContain('Allowed MCP:');
+
+  // Built-in skill expands once per session, then stays quiet.
+  const skillTurn = await turn('buatkan skillnya', 'claude', { delivered: { catalogKey: first.catalogKey, builtins: [] } });
+  expect(skillTurn.suffix.startsWith(SELECTED_SKILL_HEADER + '\n')).toBe(true);
+  expect(skillTurn.suffix).toContain('stasiunai-skill');
+  expect(skillTurn.suffix).not.toContain(CATALOG_HEADER);
+  expect(skillTurn.expandedBuiltins).toEqual(['create_skills']);
+  const skillRepeat = await turn('ubah deskripsi skillnya', 'claude', {
+    delivered: { catalogKey: first.catalogKey, builtins: skillTurn.expandedBuiltins },
+  });
+  expect(skillRepeat.suffix).toBe('');
+
+  // Editing SKILL.md body changes catalogKey and resends the full catalog.
+  await (await load()).scopes[1].skills.save('review', skill + ' diperbarui', skill);
+  const edited = await turn('halo', 'claude', { delivered: { catalogKey: first.catalogKey, builtins: ['create_skills'] } });
+  expect(edited.catalogKey).not.toBe(first.catalogKey);
+  expect(edited.suffix).toContain(CATALOG_HEADER);
+
+  // Toggling MCP on changes catalogKey and emits the ToolSearch hint.
+  const server = (await load('chat')).items.find(i => i.name === 'demo');
+  await server.toggle(true);
+  const withMcp = await turn('halo', 'claude', { delivered: { catalogKey: edited.catalogKey, builtins: [] } });
+  expect(withMcp.catalogKey).not.toBe(edited.catalogKey);
+  expect(withMcp.suffix).toContain(CATALOG_HEADER);
+  expect(withMcp.suffix).toContain('ToolSearch');
+  expect(withMcp.suffix).toContain('Allowed MCP: ["demo"]');
+
+  // Resumed Plan turn with withheld MCP sends only the compact MCP request instruction.
+  const planFirst = await turn('cek', 'claude', { permission: 'read' });
+  const planNext = await turn('cek lagi', 'claude', { permission: 'read', delivered: { catalogKey: planFirst.catalogKey, builtins: [] } });
+  expect(planNext.suffix).toContain('not loaded in StasiunAI Plan: ["demo"]');
+  expect(planNext.suffix).toContain('```stasiunai-permission\nmcp\n```');
+  expect(planNext.suffix).not.toContain(CATALOG_HEADER);
+}));

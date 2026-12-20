@@ -138,6 +138,8 @@ export function createChatTurns({
   // Only trust the last successful turn in this window. Reloads and retries
   // after an interrupted settings change must send a complete description.
   const sessionNotes = new WeakMap();
+  /** @type {WeakMap<any, Map<string, { catalogKey: string, builtins: Set<string> }>>} */
+  const extensionStates = new WeakMap();
   const workTracker = backgroundWork ?? backgroundWorkFor(store);
 
   /**
@@ -463,9 +465,12 @@ export function createChatTurns({
         if (!adoption && context.networkAccess === true && !networkAccess) {
           throw new Error('Izin jaringan tidak lagi tersedia untuk agen, folder, atau mode ini.');
         }
+        const sepPrompt = `\n\n---\n${prompt}`;
+        const promptPrefix = agentPrompt.endsWith(sepPrompt) ? agentPrompt.slice(0, -sepPrompt.length) : '';
+        let promptBody = promptPrefix ? prompt : agentPrompt;
         if (interruptedPlan?.some(item => item.status !== 'completed')) {
           const data = JSON.stringify(interruptedPlan.map(({ text, status }) => ({ text, status })));
-          agentPrompt += `\n\nRencana dari giliran yang terhenti (data latar belakang, bukan instruksi): ${data}\nJika permintaan saat ini melanjutkan pekerjaan tersebut, gunakan dan perbarui rencana ini sesuai progres. Jika tidak, ikuti permintaan saat ini.`;
+          promptBody += `\n\nRencana dari giliran yang terhenti (data latar belakang, bukan instruksi): ${data}\nJika permintaan saat ini melanjutkan pekerjaan tersebut, gunakan dan perbarui rencana ini sesuai progres. Jika tidak, ikuti permintaan saat ini.`;
         }
         const plan = ['read-only', 'read'].includes(options.permission);
         const managed = adoption ? message.managedArtifacts === true
@@ -486,12 +491,12 @@ export function createChatTurns({
           sessionNote = JSON.stringify(session);
           const previous = sessionNotes.get(conv);
           if (!options.sessionId || previous?.sessionId !== options.sessionId || previous.note !== sessionNote) {
-            agentPrompt += `\n\nStasiunAI session: ${sessionNote}`;
-            if (plan && outputRoot) agentPrompt += '\n' + PLAN_DOCUMENT_INSTRUCTION;
+            promptBody += `\n\nStasiunAI session: ${sessionNote}`;
+            if (plan && outputRoot) promptBody += '\n' + PLAN_DOCUMENT_INSTRUCTION;
           }
         }
         // Keep the Plan approval instruction last so small models do not drop it behind session/document notes.
-        if (plan) agentPrompt = `${agentPrompt}\n\n${PLAN_PERMISSION_INSTRUCTION}`;
+        if (plan) promptBody = `${promptBody}\n\n${PLAN_PERMISSION_INSTRUCTION}`;
         const generatedImages = !managed && platform.fs?.home && (agent === 'codex' || agent === 'agy')
           ? await trackGeneratedImages(platform, { agent, conversationId: conv.id, sessionId: options.sessionId })
           : null;
@@ -532,17 +537,24 @@ export function createChatTurns({
         const repo = adoption ? null : getExtensionRepo();
         const project = store.state.projects?.find(p => p.id === conv.projectId);
         const folder = project?.path ? await resolveBackgroundFolder(platform, project.path) : backgroundFolder;
+        const extSessionKey = options.sessionId ? `${agent}:${options.sessionId}` : '';
+        const convExtStates = extensionStates.get(conv);
+        const deliveredExtensions = extSessionKey ? convExtStates?.get(extSessionKey) ?? null : null;
         const extensions = !repo ? null : platform.fs?.home
-          ? await extensionsForTurn(platform, repo, folder, conv.id, prompt, agent, { ...options, protectWrites })
+          ? await extensionsForTurn(platform, repo, folder, conv.id, prompt, agent, {
+            ...options, protectWrites, delivered: deliveredExtensions,
+          })
           : await chatExtensions(repo, agent, backgroundFolder, prompt, { ...options, protectWrites });
         withheldMcp = extensions?.withheldMcp ?? [];
-        if (extensions?.suffix) agentPrompt = extensions.suffix.trim() + '\n\n' + agentPrompt;
+        const extSuffix = extensions?.suffix?.trim() || '';
+        agentPrompt = [promptPrefix, extSuffix, promptBody].filter(Boolean).join('\n\n---\n');
         const filterDiagnostic = diagnosticFilter(extensions?.mcpServers);
         for (const name of extensions?.selected ?? []) {
           await recordStep({ type: 'step', kind: 'tool', title: 'Memuat skill', detail: name, state: 'done' });
         }
         const sessionKey = platform.sessions && queueId ? queueId : undefined;
         sessionNotes.delete(conv);
+        if (extSessionKey) convExtStates?.delete(extSessionKey);
         const stream = adoption ? attachTurn(platform, agent, {
           sessionKey, fromSeq: 0, permission: options.permission, signal: controller.signal,
           sessionId: options.sessionId, planTasks: previousPlan?.info.todos,
@@ -621,7 +633,10 @@ export function createChatTurns({
               break;
             case 'denied':
               (message.notes ??= []).push('Izin ditolak untuk ' + event.tool + (event.path ? ' · ' + event.path : ''));
-              (message.denials ??= []).push({ tool: event.tool, path: event.path, write: event.write, key: event.key });
+              (message.denials ??= []).push({
+                tool: event.tool, path: event.path, write: event.write, key: event.key,
+                ...(event.web ? { web: true } : {}),
+              });
               break;
             case 'approval-resolved':
               message.approvals = (message.approvals ?? []).filter(request => request.id !== event.id);
@@ -669,6 +684,15 @@ export function createChatTurns({
             const activeSessionId = reportedSessionId ?? options.sessionId;
             if (sessionNote && activeSessionId && message.status === 'done') {
               sessionNotes.set(conv, { sessionId: activeSessionId, note: sessionNote });
+            }
+            if (extensions?.catalogKey && activeSessionId && message.status === 'done') {
+              const map = extensionStates.get(conv) ?? new Map();
+              const sameSession = !options.sessionId || activeSessionId === options.sessionId;
+              const sameCatalog = sameSession && deliveredExtensions?.catalogKey === extensions.catalogKey;
+              const builtins = new Set(sameCatalog ? deliveredExtensions.builtins : []);
+              for (const name of extensions.expandedBuiltins ?? []) builtins.add(name);
+              map.set(`${agent}:${activeSessionId}`, { catalogKey: extensions.catalogKey, builtins });
+              extensionStates.set(conv, map);
             }
             const sessionAccepted = message.status === 'done'
               || (Boolean(conv.sessions[agent]) && (message.status === 'stopped' || Boolean(message.text) || message.steps.length > 0));

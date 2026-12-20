@@ -80,8 +80,10 @@ export function renderChatMenu(target, data, kind, handlers) {
 function mcpNotice(conv, mcp) {
   if (!mcp) return null;
   let text = '';
-  if (conv.activePermission === 'read' || conv.activePermission === 'read-only' || conv.remote) text = 'MCP tidak dimuat dalam mode ini.';
-  else if (conv.activeAgent === 'agy' && conv.activePermission !== 'ask') text = 'MCP Antigravity tersedia dalam mode Tanya.';
+  if (conv.remote) text = 'MCP tidak dimuat dalam mode ini.';
+  else if (conv.activePermission === 'read' || conv.activePermission === 'read-only') {
+    text = 'Di mode Plan, MCP dimuat setelah Anda mengizinkannya.';
+  }
   if (!text) return null;
   const note = el('p', '', 'ext-menu-notice');
   note.append(createIcon('info', { size: 14 }), el('span', text));
