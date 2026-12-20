@@ -143,6 +143,7 @@ export function createComposer(container, handlers) {
     draftAttachments.set(conv, [...attachments]);
     if (conv !== lastConv) return;
     textarea.value = text;
+    textarea.dispatchEvent(new Event('draft-change'));
     setAttachments([...attachments]);
     autoResize();
     syncAction();
@@ -565,6 +566,7 @@ export function createComposer(container, handlers) {
         draftAttachments.set(previousConversation, [...getAttachments()]);
       }
       textarea.value = drafts.get(conv) ?? '';
+      textarea.dispatchEvent(new Event('draft-change'));
       setAttachments([...(draftAttachments.get(conv) ?? [])]);
       showAttachError(draftErrors.get(conv) ?? '');
       previousConversation = conv;

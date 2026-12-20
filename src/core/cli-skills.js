@@ -1,14 +1,14 @@
 import { decodeFileText, readBoundedFile, realPath } from './scoped-files.js';
 
 const limit = 128 * 1024;
-const names = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const names = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/;
 
 /** @param {import('../platform/contract.js').Platform} platform */
 export async function skillStore(platform, agent, projectRoot = '') {
-  if (!['claude', 'codex', 'agy'].includes(agent)) throw new Error('Agen tidak valid.');
+  if (!['claude', 'codex', 'agy', 'app'].includes(agent)) throw new Error('Agen tidak valid.');
   const home = await platform.fs.home();
   const root = await realPath(platform, projectRoot || home);
-  const folder = agent === 'claude' ? '.claude' : agent === 'agy' && !projectRoot ? '.gemini/config' : '.agents';
+  const folder = agent === 'app' ? '.stasiunai' : agent === 'claude' ? '.claude' : agent === 'agy' && !projectRoot ? '.gemini/config' : '.agents';
   const base = root + '/' + folder + '/skills';
   async function resolve(name = '', create = false) {
     if (name && (!names.test(name) || name.length > 64)) throw new Error('Nama skill harus berupa huruf kecil, angka, dan tanda hubung.');
@@ -41,7 +41,12 @@ export async function skillStore(platform, agent, projectRoot = '') {
       return (await platform.fs.list(base)).filter(item => item.isDirectory && !item.isSymbolicLink && names.test(item.name)).map(item => item.name).sort();
     },
     async save(name, text, previous = null) {
-      if (!projectRoot || root === home || root === '/') throw new Error('Pilih folder proyek khusus untuk menyimpan skill.');
+      if (root === '/' || (agent !== 'app' && (!projectRoot || root === home))) throw new Error('Pilih folder proyek khusus untuk menyimpan skill.');
+      if (agent === 'app' && name === 'create_skills') throw Error('Skill bawaan tidak dapat diubah.');
+      if (agent === 'app' && text === null) {
+        if (!previous || await read(name) !== previous) throw Error('Skill berubah. Buka ulang.');
+        return platform.fs.trash(base + '/' + name + '/SKILL.md');
+      }
       const header = text.replace(/\r\n/g, '\n').match(/^---\n([\s\S]*?)\n---(?:\n|$)/)?.[1] || '';
       if (header.match(/^name:[ \t]*(.+)$/m)?.[1].trim() !== name || !/^description:[ \t]*\S/m.test(header)) {
         throw new Error('Lengkapi name sesuai nama folder dan description di awal SKILL.md.');

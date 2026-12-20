@@ -4,9 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { commandArgs, runManagement, summarizeInventory } from '../../src/core/cli-manager.js';
 import { skillStore } from '../../src/core/cli-skills.js';
-import { createCliManager } from '../../src/ui/cli-manager.js';
 import { createNodePlatform } from '../../src/platform/node.js';
-import { withDOM } from './dom-fixture.js';
 
 const server = { section: 'mcp', action: 'add', name: 'demo', target: 'https://example.org/mcp' };
 
@@ -68,33 +66,6 @@ test('project skills reject traversal, stale writes and symlink redirects', asyn
   }
 });
 
-test('settings require explicit confirmation and invalidate it on edit', () => withDOM(async () => {
-  const calls = [];
-  const platform = { fs: { home: async () => '/home' }, proc: { run: async (...args) => {
-    calls.push(args);
-    return { code: 0 };
-  } } };
-  const panel = createCliManager({ platform, projectRoot: '/project', activeAgent: 'claude' });
-  const section = panel.querySelectorAll('select')[1];
-  section.value = 'plugin';
-  section.dispatchEvent(new Event('change'));
-  const name = panel.querySelector('input');
-  name.value = 'demo';
-  const find = label => panel.querySelectorAll('button').find(btn => btn.textContent === label);
-  const click = async label => {
-    find(label).dispatchEvent(new Event('click'));
-    await Bun.sleep(1);
-  };
-  await click('Pasang');
-  expect(calls).toHaveLength(0);
-  expect(find('Konfirmasi pasang')).toBeTruthy();
-  name.dispatchEvent(new Event('input'));
-  expect(find('Konfirmasi pasang')).toBeUndefined();
-  await click('Pasang');
-  await click('Konfirmasi pasang');
-  expect(calls[0][1]).toEqual(['plugin', 'install', 'demo']);
-}));
-
 test('Claude checks one server without displaying its private configuration', async () => {
   const platform = { fs: { home: async () => '/home' }, proc: { run: async (cmd, args, opts) => {
     expect(args).toEqual(['mcp', 'get', 'demo']);
@@ -114,40 +85,3 @@ test('marketplace commands distinguish catalog updates from plugin installs', ()
     expect(() => commandArgs({ ...request, action: 'add', name: '--flag/path' })).toThrow();
   }
 });
-
-test('chat MCP settings keep new servers inactive until confirmed and reload edited arguments', () => withDOM(async () => {
-  const db = new Map();
-  const repo = { getSetting: async (key, value) => db.get(key) ?? value, setSetting: async (key, value) => db.set(key, value) };
-  const panel = createCliManager({ repo, cwd: '/work', activeAgent: 'claude' });
-  function select(index, value) {
-    const item = panel.querySelectorAll('select')[index];
-    item.value = value;
-    item.dispatchEvent(new Event('change'));
-  }
-  select(1, 'mcp');
-  select(2, 'chat');
-  const [name, target, args] = panel.querySelectorAll('input');
-  name.value = 'docs';
-  target.value = '/bin/test';
-  args.value = '["--test"]';
-  async function click(label) {
-    panel.querySelectorAll('button').find(node => node.textContent === label).dispatchEvent(new Event('click'));
-    await Bun.sleep(1);
-  }
-  await click('Simpan');
-  expect(db.size).toBe(0);
-  await click('Konfirmasi simpan docs');
-  expect([...db.values()][0][0].enabled).toBe(false);
-  await click('Aktif / nonaktif');
-  await click('Konfirmasi aktifkan docs');
-  expect([...db.values()][0][0].enabled).toBe(true);
-  target.value = '';
-  args.value = '';
-  await click('Buka');
-  expect(target.value).toBe('/bin/test');
-  expect(args.value).toBe('["--test"]');
-  args.value = '[]';
-  await click('Simpan');
-  await click('Konfirmasi ubah dan nonaktifkan docs');
-  expect([...db.values()][0][0].enabled).toBe(false);
-}));

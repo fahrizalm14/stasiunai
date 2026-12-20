@@ -1,3 +1,4 @@
+import { diagnosticFilter, extensionsForTurn } from '../core/extensions.js';
 import { chatExtensions } from '../core/chat-extensions.js';
 import { hasChatNetwork } from './chat-network.js';
 import { finalizeAgentSteps, recordAgentStep } from '../core/agent-steps.js';
@@ -506,9 +507,16 @@ export function createChatTurns({
         const resolvedFolder = resolveBackgroundFolder(platform, options.cwd);
         backgroundFolder = typeof resolvedFolder === 'string' ? resolvedFolder : await resolvedFolder;
         const repo = adoption ? null : getExtensionRepo();
-        const extensions = repo ? await chatExtensions(repo, agent, backgroundFolder, prompt,
-          { ...options, protectWrites }) : null;
+        const project = store.state.projects?.find(p => p.id === conv.projectId);
+        const folder = project?.path ? await resolveBackgroundFolder(platform, project.path) : backgroundFolder;
+        const extensions = !repo ? null : platform.fs?.home
+          ? await extensionsForTurn(platform, repo, folder, conv.id, prompt, agent, { ...options, protectWrites })
+          : await chatExtensions(repo, agent, backgroundFolder, prompt, { ...options, protectWrites });
         if (extensions?.suffix) agentPrompt = extensions.suffix.trim() + '\n\n' + agentPrompt;
+        const filterDiagnostic = diagnosticFilter(extensions?.mcpServers);
+        for (const name of extensions?.selected ?? []) {
+          await recordStep({ type: 'step', kind: 'tool', title: 'Memuat skill', detail: name, state: 'done' });
+        }
         const sessionKey = platform.sessions && queueId ? queueId : undefined;
         sessionNotes.delete(conv);
         const stream = adoption ? attachTurn(platform, agent, {
@@ -523,7 +531,8 @@ export function createChatTurns({
           ...options, ...(sessionKey ? { sessionKey } : {}), prompt: agentPrompt, model, effort, signal: controller.signal, planTasks: previousPlan?.info.todos,
           protectWrites, mcpServers: extensions?.mcpServers ?? [], ...(outputRoot && !plan ? { artifactOutput: outputRoot } : {}),
           keepAlive: !extensions?.mcpServers.length && platform.kind !== 'fake' && store.state.platformMode !== 'demo',
-          onBackgroundStep: event => {
+          onBackgroundStep: raw => {
+            const event = filterDiagnostic(raw);
             // Claude's answer to a finished background task continues this reply in the chat.
             if (event.type === 'text') {
               if (event.delta) {
@@ -546,7 +555,8 @@ export function createChatTurns({
             else approvals.delete(conv);
           },
         }, store.state.platformMode === 'demo');
-        for await (const event of stream) {
+        for await (const raw of stream) {
+          const event = filterDiagnostic(raw);
           let fallbackPlan;
           switch (event?.type) {
             case 'session':

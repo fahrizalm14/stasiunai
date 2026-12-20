@@ -1,0 +1,50 @@
+.chat-main { position: relative; }
+.ext-page, .ext-menu, .ext-editor, .ext-card {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.ext-page {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  padding: 40px max(20px, (100% - 820px) / 2);
+  overflow: auto;
+}
+.ext-menu, .ext-editor, .ext-card {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: 16px;
+}
+.ext-menu {
+  position: absolute;
+  z-index: 9;
+  bottom: 100%;
+  width: min(380px, 100%);
+  max-height: 52vh;
+  overflow: auto;
+  box-shadow: var(--shadow-popover);
+}
+.ext-menu > button { display: block; width: 100%; text-align: left; }
+.ext-editor { width: min(640px, 94vw); max-height: 90vh; overflow: auto; margin: auto; }
+.ext-editor::backdrop { background: var(--modal-backdrop); }
+.ext-form, .ext-list { display: grid; gap: 12px; margin-block: 14px; }
+.ext-list { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+.ext-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-block: 8px; }
+.ext-row :is(h2,strong) { flex: 1; }
+.ext-row label { flex: 1 1 120px; min-width: 0; }
+:is(.ext-form,.ext-page,.ext-menu) label { display: grid; gap: 6px; margin-top: 10px; }
+.ext-form textarea.form-input { height: 32vh; resize: vertical; font: var(--text-sm)/1.55 var(--font-mono); }
+.ext-form pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30vh; overflow: auto; }
+.ext-form pre:empty { display: none; }
+.ext-card p, :is(.ext-page,.ext-menu,.ext-editor) small { color: var(--text-secondary); line-height: 1.55; }
+.ext-card p { margin: 8px 0 14px; }
+.ext-btn { padding: 7px 12px; border-radius: var(--radius-control); color: inherit; background: var(--surface-subtle); cursor: pointer; }
+.ext-btn:hover { background: var(--surface-hover); }
+.ext-btn[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); }
+.ext-btn.primary { background: var(--accent-fill); color: var(--accent-contrast); }
+.ext-editor [role=alert] { color: var(--text-primary); }
+.ext-card [role=switch] { accent-color: var(--accent); cursor: pointer; }
+.ext-chips:not(:empty) { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.ext-chips button { border-radius: var(--radius-pill); color: var(--accent); background: var(--accent-soft); }
