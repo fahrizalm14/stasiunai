@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { createFakePlatform } from '../../src/platform/fake.js';
 import {
   MAX_ATTACHMENT_BYTES,
   buildPromptWithAttachments,
@@ -161,6 +162,43 @@ test('folder picker lists only directories, hides dotfiles by default, navigates
   await waitFor(() => picker.isOpen(), false);
   expect(picked).toEqual(['/Users/demo/Developer']);
   expect(JSON.parse(localStorage.getItem(RECENT_FOLDERS_KEY))).toContain('/Users/demo/Developer');
+}, { localStorage: memoryStorage() }));
+
+test('folder picker creates a child folder and waits for explicit selection', () => withDOM(async root => {
+  const platform = createFakePlatform({ home: '/projects' });
+  await platform.fs.mkdirp('/projects/existing');
+  const picked = [];
+  const picker = createFolderPicker(root, { getPlatform: () => platform });
+  await picker.open({ onSelect: path => { picked.push(path); } });
+
+  const create = root.querySelector('.folder-create-btn');
+  expect(create.disabled).toBe(false);
+  create.dispatchEvent(new Event('click'));
+  const prompt = root.querySelector('.editor-modal-dialog');
+  const form = prompt.querySelector('form');
+  const input = prompt.querySelector('input');
+  const error = prompt.querySelector('.panel-status-msg');
+  const submit = name => {
+    input.value = name;
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+  };
+
+  submit('../outside');
+  await waitFor(() => error.hidden, false);
+  expect(await platform.fs.exists('/outside')).toBe(false);
+  submit('existing');
+  await waitFor(() => error.textContent, 'File atau folder sudah ada.');
+  expect(prompt.open).toBe(true);
+
+  submit('Proyek Baru');
+  await waitFor(() => prompt.open, false);
+  expect(await platform.fs.exists('/projects/Proyek Baru')).toBe(true);
+  expect(root.querySelector('.folder-manual-input').value).toBe('/projects/Proyek Baru');
+  expect(picked).toEqual([]);
+
+  root.querySelector('.folder-picker-dialog').querySelector('.btn-primary').dispatchEvent(new Event('click'));
+  await waitFor(() => picker.isOpen(), false);
+  expect(picked).toEqual(['/projects/Proyek Baru']);
 }, { localStorage: memoryStorage() }));
 
 test('folder picker opens during home lookup and ignores a lookup after dismissal', () => withDOM(async root => {

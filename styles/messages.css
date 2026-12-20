@@ -63,6 +63,17 @@
 .messages-jump:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
 @media (prefers-reduced-motion: no-preference) {
+  .messages-pane:has(+ .composer-shell.is-chat-opening) .msg-row-user:nth-child(1 of .msg-row-user) {
+    --enter-from: translateY(20px) scale(0.92);
+    transform-origin: top right;
+    animation: surface-enter 340ms var(--ease-out);
+  }
+
+  .messages-pane:has(+ .composer-shell.is-chat-opening) .msg-row-assistant:nth-child(1 of .msg-row-assistant) {
+    --enter-from: translateY(12px);
+    animation: surface-enter 280ms var(--ease-out) 55ms both;
+  }
+
   .messages-jump {
     --enter-from: translateY(6px) scale(0.98);
     animation: surface-enter var(--dur-base) var(--ease-out);

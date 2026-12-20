@@ -136,6 +136,15 @@
     animation: surface-enter var(--dur-base) var(--ease-out);
   }
 
+  .app-shell.is-panel-open:has(> .chat-main > .composer-shell.is-chat-opening)
+    > .right-panel > :is(.right-panel-head, .right-panel-body) {
+    animation: chat-opening-panel 340ms var(--ease-out);
+  }
+
+  @keyframes chat-opening-panel {
+    from { opacity: 0; transform: translateX(20px); }
+  }
+
   .panel-tab-pane:not([hidden]),
   .panel-launcher:not([hidden]) {
     --enter-from: none;

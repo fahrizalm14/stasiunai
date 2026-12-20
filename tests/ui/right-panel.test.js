@@ -220,6 +220,61 @@ describe('ui/right-panel', () => {
     }, { localStorage: storage });
   });
 
+  test('starts new chats with the panel closed and restores its preference on the first send', () => {
+    const storage = makeLocalStorage();
+    storage.setItem('stasiunai:panel-open', '1');
+    return withDOM(root => {
+      const shell = document.createElement('div');
+      root.append(shell);
+      const panel = createRightPanel({ shell, getPlatform: () => makeFakePanelPlatform() });
+      shell.append(panel.toggleBtn, panel.resizer, panel.el);
+      const history = { id: 'history', persisted: true, messages: [] };
+      const draft = { id: 'draft', messages: [] };
+      const projectDraft = { id: 'project-draft', projectId: 'project', messages: [] };
+
+      panel.setConversation(draft);
+      expect(panel.el.hidden).toBe(true);
+      expect(panel.resizer.hidden).toBe(true);
+      expect(panel.toggleBtn.getAttribute('aria-expanded')).toBe('false');
+      expect(shell.className).not.toContain('is-panel-open');
+
+      panel.setConversation(history);
+      expect(panel.isOpen()).toBe(true);
+      panel.setConversation(projectDraft);
+      expect(panel.isOpen()).toBe(false);
+      panel.toggle();
+      panel.setConversation(projectDraft);
+      expect(panel.isOpen()).toBe(true);
+      panel.toggle();
+      expect(storage.getItem('stasiunai:panel-open')).toBe('1');
+
+      panel.setConversation(history);
+      expect(panel.isOpen()).toBe(true);
+      panel.setConversation(draft);
+      draft.messages.push({ role: 'user', text: 'Halo' });
+      panel.setConversation(draft);
+      expect(panel.isOpen()).toBe(true);
+      expect(panel.resizer.hidden).toBe(false);
+      expect(panel.toggleBtn.getAttribute('aria-expanded')).toBe('true');
+
+      panel.toggle();
+      const closedDraft = { id: 'closed-draft', messages: [] };
+      panel.setConversation(closedDraft);
+      closedDraft.messages.push({ role: 'user', text: 'Halo' });
+      panel.setConversation(closedDraft);
+      expect(panel.isOpen()).toBe(false);
+      expect(storage.getItem('stasiunai:panel-open')).toBe('0');
+
+      const manualDraft = { id: 'manual-draft', messages: [] };
+      panel.setConversation(manualDraft);
+      panel.toggle();
+      manualDraft.messages.push({ role: 'user', text: 'Halo' });
+      panel.setConversation(manualDraft);
+      expect(panel.isOpen()).toBe(true);
+      expect(storage.getItem('stasiunai:panel-open')).toBe('0');
+    }, { localStorage: storage });
+  });
+
   test('renders diff strictly via textContent without innerHTML injection', async () => {
     await withDOM(async (root) => {
       const container = document.createElement('div');

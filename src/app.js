@@ -346,6 +346,7 @@ function mountChatShell() {
 
   const folderPicker = createFolderPicker(shell, {
     getPlatform: () => activePlatform,
+    canCreateFolder: () => canSend(store.state) && store.state.platformMode !== 'demo',
   });
   const filePicker = createFilePicker(shell, {
     getPlatform: () => activePlatform,

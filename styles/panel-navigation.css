@@ -152,7 +152,7 @@
 .panel-launch-tools {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
+  row-gap: 0;
 }
 
 .panel-launch-row {
@@ -160,7 +160,7 @@
   grid-template-columns: 18px minmax(0, 1fr) minmax(0, max-content) 14px;
   align-items: center;
   gap: 10px;
-  min-height: var(--control-lg);
+  min-height: var(--control-md);
   padding: 0 10px;
   border: 0;
   border-radius: var(--radius-control);
