@@ -22,9 +22,10 @@ test('a side fork needs a parent session to fork from', () => {
   expect(args).not.toContain('--fork-session');
 });
 
-test('side chat supports Codex and refuses unsupported, unsaved, and busy chats', () => {
+test('side chat supports Codex and Antigravity and refuses unsupported, unsaved, and busy chats', () => {
   expect(sideChatBlocker({ agent: 'codex', sessionId: 'x' })).toBeNull();
-  expect(sideChatBlocker({ agent: 'agy', sessionId: 'x' })).toMatch(/agen ini/);
+  expect(sideChatBlocker({ agent: 'agy', sessionId: 'x' })).toBeNull();
+  expect(sideChatBlocker({ agent: 'unknown', sessionId: 'x' })).toMatch(/agen ini/);
   expect(sideChatBlocker({ agent: 'claude', sessionId: null })).toMatch(/Kirim satu pesan/);
   expect(sideChatBlocker({ agent: 'claude', sessionId: 'x', busy: true })).toMatch(/masih menjawab/);
   expect(sideChatBlocker({ agent: 'claude', sessionId: 'x' })).toBeNull();
@@ -100,4 +101,48 @@ test('an aborted side question starts no process', async () => {
   for await (const event of askSideChat(fake, { sessionId: 'parent-1', cwd: '/test', question: 'Apa?', history: [], signal: controller.signal })) events.push(event);
   expect(events).toEqual([{ type: 'done', status: 'stopped' }]);
   expect(spawned).toBe(0);
+});
+
+test('askSideChat runs Antigravity in minimal read-only mode without parent session', async () => {
+  const seen = [];
+  const fake = {
+    fs: { home: async () => '/home/test' },
+    proc: {
+      spawn(command, args) {
+        seen.push({ command, args });
+        const listeners = [];
+        return {
+          onOutput(type, fn) { if (type === 'stdout') listeners.push(fn); },
+          onExit(fn) {
+            queueMicrotask(() => {
+              const emit = record => listeners.forEach(cb => cb(`${JSON.stringify(record)}\n`));
+              emit({ event: 'step_update', step_update: { step_index: 0, step_type: 'agent_response', state: 'DONE', text_delta: 'Singkat saja.' } });
+              emit({ event: 'result', result: { status: 'SUCCESS', conversation_id: 'agy-side-1' } });
+              fn(0, null);
+            });
+          },
+          onError() {},
+          async write() {},
+          async end() {},
+          async kill() {},
+        };
+      },
+    },
+  };
+  const events = [];
+  for await (const event of askSideChat(fake, {
+    agent: 'agy',
+    sessionId: 'parent-agy-1',
+    cwd: '/test',
+    question: 'Apa?',
+    history: [],
+    context: [{ role: 'user', text: 'Konteks utama' }],
+  })) events.push(event);
+
+  expect(seen).toHaveLength(1);
+  expect(seen[0].command).toBe('/home/test/.local/bin/agy');
+  expect(seen[0].args.some(arg => arg.startsWith('--conversation='))).toBe(false);
+  expect(seen[0].args[0]).toContain('Konteks utama');
+  expect(seen[0].args).toContain('--output-format');
+  expect(events.some(event => event.type === 'text' && event.delta === 'Singkat saja.')).toBe(true);
 });

@@ -105,3 +105,16 @@ test('side chat keeps the typed draft when messages re-render while streaming', 
   expect(view.querySelector('.side-chat-input')).toBe(input);
   expect(input.value).toBe('draf pertanyaan');
 }));
+
+test('side chat tab shows the matching agent label', () => withDOM(root => {
+  const view = document.createElement('div');
+  root.append(view);
+  const tab = createSideChatTab(view, { onClose() {} });
+  tab.render(makeChat([
+    { id: 'a1', role: 'assistant', agent: 'claude', text: 'Satu', state: 'done' },
+    { id: 'a2', role: 'assistant', agent: 'codex', text: 'Dua', state: 'done' },
+    { id: 'a3', role: 'assistant', agent: 'agy', text: 'Tiga', state: 'done' },
+  ]));
+  const labels = [...view.querySelectorAll('.side-chat-label')].map(node => node.textContent);
+  expect(labels).toEqual(['Claude · side chat', 'Codex · side chat', 'Antigravity · side chat']);
+}));
