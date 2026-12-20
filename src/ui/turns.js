@@ -278,15 +278,18 @@ export function createChatTurns({
     let stepsChanged = false;
     let planChanged = false;
     let artifactsChanged = false;
+    // Permission cards sit above the composer, so the chat must re-render them even mid-stream.
+    let approvalsChanged = false;
     function scheduleNotify() {
       if (framePending) return;
       framePending = true;
       scheduleFrame(() => {
         framePending = false;
-        const update = { conversation: conv, message, stepsChanged, planChanged, artifactsChanged };
+        const update = { conversation: conv, message, stepsChanged, planChanged, artifactsChanged, approvalsChanged };
         stepsChanged = false;
         planChanged = false;
         artifactsChanged = false;
+        approvalsChanged = false;
         store.notify(update);
       });
     }
@@ -613,6 +616,7 @@ export function createChatTurns({
             const meta = applyTurnOutcome(message, context, { ...getPermissionEnv(), protectWrites, networkAccess });
             if (meta) await persistEvent({ type: 'meta', meta });
           }
+          if (event?.type === 'approval' || event?.type === 'approval-resolved') approvalsChanged = true;
           const write = event?.type === 'step' || event?.type === 'approval' ? undefined : persistEvent(event);
           if (fallbackPlan) void recordStep(fallbackPlan);
           scheduleNotify();

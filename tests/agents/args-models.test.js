@@ -83,7 +83,7 @@ test('Antigravity arguments map model variant and include remote project only in
   const opts = { ...base, model: 'gemini-4-neon-low', effort: 'max', project: 'my-project' };
   expect(agy.buildArgs({ ...opts, remote: true })).toEqual([
     '--input-format', 'stream-json', '--output-format', 'stream-json', '--disable-slash-commands', `--add-dir=${base.cwd}`, '--mode', 'accept-edits',
-    `--settings=${JSON.stringify({ permissions: { allow: agy.allowRules(['ls', 'cat', 'head', 'tail', 'wc', 'find', 'rg', 'grep', 'pwd', 'git status', 'git diff', 'git log', 'git show', 'git remote', 'git branch', 'git rev-parse', 'gh issue list', 'gh issue view', 'gh pr list', 'gh pr view', 'gh repo view', 'bun test', 'node --check', 'npm test']), deny: ['mcp(*)'] } })}`,
+    `--settings=${JSON.stringify({ permissions: { allow: ['command(*)', 'command(**)'], deny: ['mcp(*)'] } })}`,
     `--conversation=${base.sessionId}`, '--model=gemini-4-neon-xhigh', '--remote-agent', '--project=my-project',
   ]);
   const line = agy.userLine(prompt);
@@ -202,7 +202,8 @@ test('agy presets never use plan mode and grant commands via settings', () => {
   const edit = agy.buildArgs({ ...base, permission: 'workspace-write' });
   const editRules = JSON.parse(edit.find((a) => a.startsWith('--settings=')).slice(11)).permissions.allow;
   expect(edit).toContain('accept-edits');
-  expect(editRules).toContain('command(bun test *)');
+  // Auto runs every command, so Bash is not limited to a read/dev allow-list.
+  expect(editRules).toEqual(['command(*)', 'command(**)']);
   const legacyFull = agy.buildArgs({ ...base, permission: 'full' });
   expect(legacyFull).toContain('accept-edits');
   expect(legacyFull).not.toContain('--dangerously-skip-permissions');

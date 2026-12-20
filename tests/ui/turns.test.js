@@ -659,6 +659,30 @@ test('replayed approval events are answered only once for a pending request', as
   await idle();
 });
 
+test('a permission request mid-stream notifies the chat so its card can render before the turn ends', async () => {
+  const frames = [];
+  const ready = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const { turns, store, conv, idle } = setup(async function* () {
+    yield { type: 'text', delta: 'Saya cek dulu.' };
+    yield { type: 'approval', id: 'a', tool: 'Bash', detail: 'ls' };
+    ready.resolve();
+    await finish.promise;
+    yield { type: 'done', status: 'success' };
+  }, frame => frames.push(frame));
+  const updates = [];
+  const unsubscribe = store.subscribe(update => updates.push(update));
+  turns.send('Periksa folder');
+  await ready.promise;
+  expect(frames).toHaveLength(1);
+  frames.shift()();
+  expect(updates.at(-1)).toMatchObject({ conversation: conv, message: conv.messages.at(-1), approvalsChanged: true });
+  expect(conv.messages.at(-1).approvals).toHaveLength(1);
+  finish.resolve();
+  await idle();
+  unsubscribe();
+});
+
 test('a denied tool is visible while the agent is still streaming', async () => {
   const ready = Promise.withResolvers();
   const finish = Promise.withResolvers();

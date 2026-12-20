@@ -9,19 +9,11 @@ import { agyStepInfo } from '../step-info.js';
 import { agyModel, listModels as catalog, mapEffort } from './models.js';
 
 // Headless agy uses session permissions. Plan uses the built-in file readers.
-const READ_COMMANDS = ['ls', 'cat', 'head', 'tail', 'wc', 'find', 'rg', 'grep', 'pwd',
-  'git status', 'git diff', 'git log', 'git show', 'git remote', 'git branch', 'git rev-parse',
-  'gh issue list', 'gh issue view', 'gh pr list', 'gh pr view', 'gh repo view'];
-const DEV_COMMANDS = ['bun test', 'node --check', 'npm test'];
-
 const READ_ONLY_DENY = ['write_to_file', 'replace_file_content', 'multi_replace_file_content', 'write_file', 'edit_file'];
 const PLAN_DENY = [...READ_ONLY_DENY, 'write_file(*)', 'command(*)', 'mcp(*)', 'execute_url(*)'];
-
-/** @param {string[]} commands */
-export function allowRules(commands) {
-  // `*` alone misses some multi-argument paths in agy 1.5.30; `**` matches them (verified by probe).
-  return commands.flatMap((cmd) => [`command(${cmd})`, `command(${cmd} *)`, `command(${cmd} **)`]);
-}
+// Auto runs every command, like Claude Code's bypass mode and Codex's full access. `**` matches
+// multi-argument commands, which `*` alone misses in agy 1.5.30 (verified by probe).
+const AUTO_COMMAND_RULES = ['command(*)', 'command(**)'];
 
 export function userLine(text) {
   return `${JSON.stringify({ event: 'user', message: { role: 'user', content: text } })}\n`;
@@ -40,7 +32,7 @@ export function buildArgs(opts) {
     const allow = network ? ['read_url(*)'] : [];
     args.push('--sandbox', `--settings=${JSON.stringify({ agentMode: '', permissions: { allow, deny: PLAN_DENY } })}`);
   } else {
-    const allow = allowRules([...READ_COMMANDS, ...DEV_COMMANDS]);
+    const allow = [...AUTO_COMMAND_RULES];
     if (network) {
       args.push('--sandbox');
       allow.push('read_url(*)');
