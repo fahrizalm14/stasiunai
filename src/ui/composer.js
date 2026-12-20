@@ -545,9 +545,27 @@ export function createComposer(container, handlers) {
 
   let previousConversation;
   let showChatStart = false;
+  /** @type {Animation | undefined} */
+  let chatOpening;
   let lastAgentIconKey = '';
   let lastPermIconId = '';
   let lastMenuSignature = '';
+
+  /** @param {DOMRect} from */
+  function playChatOpening(from) {
+    const to = frame.getBoundingClientRect();
+    const x = from.left - to.left;
+    const y = from.top - to.top;
+    container.classList.add('is-chat-opening');
+    chatOpening = frame.animate([
+      { transform: `translate(${x}px, ${y}px)` },
+      { transform: 'none' },
+    ], { duration: 360, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
+    chatOpening.onfinish = () => {
+      chatOpening = undefined;
+      container.classList.remove('is-chat-opening');
+    };
+  }
   /**
    * Sync composer controls with active conversation and loaded models.
    * @param {ReturnType<import('./state.js').createStore>['state']} state
@@ -562,6 +580,9 @@ export function createComposer(container, handlers) {
 
     const switched = previousConversation !== conv;
     if (switched) {
+      chatOpening?.cancel();
+      chatOpening = undefined;
+      container.classList.remove('is-chat-opening');
       if (previousConversation) {
         drafts.set(previousConversation, textarea.value);
         draftAttachments.set(previousConversation, [...getAttachments()]);
@@ -582,10 +603,20 @@ export function createComposer(container, handlers) {
     const nextChatStart = isReady && conv.messages.length === 0 &&
       (!conv.persisted || (!switched && showChatStart));
     if (nextChatStart !== showChatStart) {
+      const from = showChatStart && !switched && conv.messages.some(message => message.role === 'user') &&
+        typeof frame.animate === 'function' &&
+        globalThis.matchMedia?.('(prefers-reduced-motion: no-preference)').matches
+        ? frame.getBoundingClientRect() : null;
       showChatStart = nextChatStart;
       container.classList.toggle('is-chat-start', showChatStart);
       startHeader.hidden = !showChatStart;
       autoResize();
+      if (from) {
+        // Measure the destination after the message list and turn controls have rendered too.
+        queueMicrotask(() => {
+          if (previousConversation === conv && !showChatStart) playChatOpening(from);
+        });
+      }
     }
 
     textarea.disabled = !isReady;

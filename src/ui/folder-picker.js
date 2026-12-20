@@ -1,8 +1,12 @@
 // Modal folder browser using platform.fs.list/home with breadcrumbs, recent folders, and hidden toggle.
 
+import { t } from '../core/i18n/index.js';
+import { normalizeAbsolutePath } from '../core/scoped-files.js';
+import { createFolder } from '../core/workspace-editor.js';
 import { createIcon } from './icons.js';
 import { bindLightDismiss } from './dialog-lifecycle.js';
 import { buildFolderPicker } from './folder-picker-view.js';
+import { createPromptModal } from './prompt-modal.js';
 import { createSpinner, setButtonBusy } from './spinner.js';
 
 export const RECENT_FOLDERS_KEY = 'stasiunai:recent-folders';
@@ -81,11 +85,21 @@ function parentPath(path) {
  * @param {HTMLElement} mountPoint
  * @param {{
  *   getPlatform: () => import('../platform/contract.js').Platform | null,
+ *   canCreateFolder?: () => boolean,
  * }} deps
  */
 export function createFolderPicker(mountPoint, deps) {
-  const { dialog, closeBtn, homeBtn, upBtn, hiddenCheck, breadcrumbs, recentSection, recentList,
+  const { dialog, closeBtn, toolbar, homeBtn, upBtn, hiddenLabel, hiddenCheck, breadcrumbs, recentSection, recentList,
     statusEl, listEl, manualForm, manualInput, cancelBtn, selectBtn } = buildFolderPicker(mountPoint);
+  const newFolderBtn = document.createElement('button');
+  newFolderBtn.type = 'button';
+  newFolderBtn.className = 'folder-tool-btn folder-create-btn';
+  newFolderBtn.title = t('editor.new_folder');
+  newFolderBtn.setAttribute('aria-label', newFolderBtn.title);
+  newFolderBtn.append(createIcon('folder-plus', { size: 16 }));
+  toolbar.insertBefore(newFolderBtn, hiddenLabel);
+  /** @type {ReturnType<typeof createPromptModal> | undefined} */
+  let prompt;
   closeBtn.addEventListener('click', () => close());
   cancelBtn.addEventListener('click', () => close());
 
@@ -261,6 +275,7 @@ export function createFolderPicker(mountPoint, deps) {
   async function navigate(targetPath, { focusList = false } = {}) {
     const seq = ++loadSeq;
     const platform = deps.getPlatform?.();
+    newFolderBtn.disabled = true;
     currentPath = normalizePath(targetPath, homeDir);
     selectedIndex = -1;
     entries = null;
@@ -281,6 +296,8 @@ export function createFolderPicker(mountPoint, deps) {
       entries = Array.isArray(result)
         ? result.filter((entry) => entry.isDirectory).sort((a, b) => a.name.localeCompare(b.name, 'id'))
         : [];
+      newFolderBtn.disabled = !platform.fs.mkdirp || !platform.fs.exists ||
+        normalizeAbsolutePath(currentPath) !== currentPath || deps.canCreateFolder?.() === false;
       renderEntries();
       if (focusList) (listEl.querySelector('.folder-entry') || selectBtn).focus();
     } catch (err) {
@@ -293,6 +310,25 @@ export function createFolderPicker(mountPoint, deps) {
 
   homeBtn.addEventListener('click', () => void navigate(homeDir));
   upBtn.addEventListener('click', () => void navigate(parentPath(currentPath)));
+  newFolderBtn.addEventListener('click', () => {
+    const platform = deps.getPlatform();
+    if (newFolderBtn.disabled || busy || !platform || deps.canCreateFolder?.() === false) return;
+    const parent = currentPath;
+    const seq = loadSeq;
+    prompt ??= createPromptModal(mountPoint, 'folder-create');
+    prompt({
+      title: t('editor.new_folder'),
+      label: t('editor.name_label'),
+      confirmLabel: t('editor.create'),
+      async onSubmit(name) {
+        if (seq !== loadSeq || !dialog.open || platform !== deps.getPlatform() || deps.canCreateFolder?.() === false) {
+          throw new Error('Folder tujuan sudah berubah. Buka kembali dialog folder baru.');
+        }
+        const created = await createFolder(platform, parent, '', name);
+        if (seq === loadSeq && dialog.open) await navigate(created.path);
+      },
+    });
+  });
   hiddenCheck.addEventListener('change', () => {
     showHidden = hiddenCheck.checked;
     selectedIndex = -1;
@@ -368,6 +404,7 @@ export function createFolderPicker(mountPoint, deps) {
     showHidden = false;
     hiddenCheck.checked = false;
     initializing = true;
+    newFolderBtn.disabled = true;
     entries = null;
     homeBtn.disabled = upBtn.disabled = hiddenCheck.disabled = manualInput.disabled = selectBtn.disabled = true;
     recentSection.hidden = true;

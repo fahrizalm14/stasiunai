@@ -11,6 +11,7 @@ import { createPanelNavigation } from './panel-navigation.js';
 import { createTasksTab } from './task-panel.js';
 import { createSideChatTab } from './panel-side-chat.js';
 import { createGitGraphTab } from './panel-git-graph.js';
+import { isEmptyDraft } from './state.js';
 
 export const DEFAULT_PANEL_WIDTH = 260;
 export const MIN_PANEL_WIDTH = 220;
@@ -113,6 +114,7 @@ export function createRightPanel(opts) {
 
   /** @type {import('./state.js').Conversation | null} */
   let currentConv = null;
+  let draftView = false;
   let tabConversationId = '';
   const conversationTabs = new WeakMap();
   function saveConversationTabs(conv) {
@@ -200,8 +202,7 @@ export function createRightPanel(opts) {
   let width = Number.isFinite(savedWidth) && savedWidth >= MIN_PANEL_WIDTH
     ? clampPanelWidth(savedWidth)
     : clampPanelWidth(DEFAULT_PANEL_WIDTH);
-  const narrow = typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 760px)').matches;
-  let open = !narrow && readStorage(OPEN_KEY) === '1';
+  let open = false;
 
   function setShellClass(name, active) {
     const parts = shell.className.split(/\s+/).filter((c) => c && c !== name);
@@ -250,7 +251,7 @@ export function createRightPanel(opts) {
     toggleBtn.setAttribute('aria-expanded', String(open));
     toggleBtn.classList.toggle('is-active', open);
 
-    if (persist && !(window.innerWidth <= 760)) writeStorage(OPEN_KEY, open ? '1' : '0');
+    if (persist && !draftView && !(window.innerWidth <= 760)) writeStorage(OPEN_KEY, open ? '1' : '0');
     notifyActiveTabVisibility();
   }
 
@@ -378,15 +379,19 @@ export function createRightPanel(opts) {
 
   function setConversation(conv) {
     const switched = conv !== currentConv;
+    const restoreOpen = (!currentConv && !open) || draftView;
+    const draftSent = !switched && draftView && conv?.messages.some(message => message.role === 'user');
     if (switched && currentConv) saveConversationTabs(currentConv);
     currentConv = conv;
     if (switched) {
+      draftView = Boolean(conv && isEmptyDraft(conv));
       navigation.restoreTabs(conv ? readConversationTabs(conv) : {});
       requestedChange = '';
       if (navigation.getActive() !== 'terminal') terminalTab.onHide();
     } else if (conv && conv.id !== tabConversationId) {
       saveConversationTabs(conv);
     }
+    if (conv?.messages.length) draftView = false;
     tabConversationId = conv?.id ?? '';
     planTab.render(conv);
     gitGraphTab.render(conv);
@@ -410,7 +415,11 @@ export function createRightPanel(opts) {
         void changesTab.refresh({ loadSelected: activeTab === 'changes' });
       }
     }
-    if (switched) notifyActiveTabVisibility();
+    if (switched || draftSent) {
+      if (draftView || !conv) setOpen(false, false);
+      else if (restoreOpen && (switched || !open)) setOpen(!(window.innerWidth <= 760) && readStorage(OPEN_KEY) === '1', false);
+      else notifyActiveTabVisibility();
+    }
   }
 
   function updateTurn({ conversation, stepsChanged, planChanged, artifactsChanged }) {

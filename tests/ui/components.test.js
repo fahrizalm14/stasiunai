@@ -928,6 +928,48 @@ function readyComposer(root, onSend) {
   return { store, conv, composer, textarea, chips, attach };
 }
 
+for (const method of ['Kirim', 'Enter', 'Enter dengan reduced motion']) {
+  test(`first message sent via ${method} moves the composer only when motion is enabled`, () => {
+    const reduced = method.includes('reduced motion');
+    return withDOM(async root => {
+      const { store, conv, composer, textarea } = readyComposer(root, text => {
+        conv.messages.push({ id: 'first', role: 'user', text });
+        composer.render(store.state, conv);
+        return true;
+      });
+      const frame = root.querySelector('.composer-frame');
+      frame.getBoundingClientRect = () => ({
+        left: 100,
+        top: root.className.includes('is-chat-start') ? 300 : 600,
+      });
+      const played = [];
+      let cancelled = false;
+      frame.animate = keyframes => {
+        played.push(keyframes);
+        return { cancel() { cancelled = true; } };
+      };
+
+      composer.render(store.state, conv);
+      textarea.value = 'Pesan pertama';
+      if (method === 'Kirim') root.querySelector('.btn-send').dispatchEvent(new Event('click'));
+      else enter(textarea);
+      await Promise.resolve();
+
+      expect(root.className.includes('is-chat-start')).toBe(false);
+      expect(played).toEqual(reduced ? [] : [[
+        { transform: 'translate(0px, -300px)' },
+        { transform: 'none' },
+      ]]);
+      composer.render(store.state, store.addConversation());
+      composer.render(store.state, conv);
+      await Promise.resolve();
+      expect(cancelled).toBe(!reduced);
+      expect(played).toHaveLength(reduced ? 0 : 1);
+      expect(root.className.includes('is-chat-opening')).toBe(false);
+    }, { matchMedia: query => ({ matches: !reduced && query.includes('no-preference') }) });
+  });
+}
+
 test('composer keeps network approval in the turn card', () => withDOM(async root => {
   const { store, conv, composer } = readyComposer(root, () => true);
   conv.activeAgent = 'codex';

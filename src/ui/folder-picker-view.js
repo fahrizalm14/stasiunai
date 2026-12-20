@@ -111,6 +111,6 @@ export function buildFolderPicker(mountPoint) {
 
   dialog.append(header, toolbar, breadcrumbs, recentSection, listWrap, manualForm, footer);
   mountPoint.appendChild(dialog);
-  return { dialog, closeBtn, homeBtn, upBtn, hiddenCheck, breadcrumbs, recentSection, recentList,
+  return { dialog, closeBtn, toolbar, homeBtn, upBtn, hiddenLabel, hiddenCheck, breadcrumbs, recentSection, recentList,
     statusEl, listEl, manualForm, manualInput, cancelBtn, selectBtn };
 }

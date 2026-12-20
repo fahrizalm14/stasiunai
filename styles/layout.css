@@ -530,6 +530,10 @@ html[data-platform="desktop"] .app-shell.is-sidebar-collapsed .chat-topbar {
   padding-block: 24px;
 }
 
+.composer-shell.is-chat-start .composer-inner {
+  margin-inline: auto;
+}
+
 /* Responsive narrow layout */
 @media (max-width: 760px) {
   .app-shell {
