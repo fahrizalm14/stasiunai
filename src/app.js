@@ -5,11 +5,12 @@ import { getLocale, setLocale } from './core/i18n/index.js';
 import { readSavedLocale, saveLocale } from './ui/locale.js';
 import { createQuotaStore, quotaLevel } from './core/quota.js';
 import { canSend, createStore, nextId, selectedModel } from './ui/state.js';
+import { mountExtensions } from './ui/extensions.js';
 import { createIcon } from './ui/icons.js';
 import { loadAgentModels } from './ui/agents.js';
 import { buildPromptWithAttachments } from './ui/attachments.js';
 import { createPersistence } from './ui/persist.js';
-import { createChatTurns } from './ui/turns.js';
+import { createChatTurns, ensureStoredConversation } from './ui/turns.js';
 import { createAgentPrewarmer } from './ui/prewarm.js';
 import { createTaskFeatures } from './ui/task-wiring.js';
 import { sidebarConversationStatus } from './ui/task-panel.js';
@@ -376,11 +377,6 @@ function mountChatShell() {
     onUpdate: persistence.updateProject,
   });
   const settingsDialog = createSettingsDialog(shell, {
-    getCliContext: () => ({
-      repo: persistence.getRepo(), cwd: normalizePath(artifactScope(homeDir).cwd, homeDir),
-      platform: activePlatform, projectRoot: artifactScope(homeDir).projectRoot,
-      activeAgent: store.getActiveConversation()?.activeAgent,
-    }),
     getTheme: () => store.state.theme,
     onSetTheme(next) {
       store.setTheme(next);
@@ -657,6 +653,19 @@ function mountChatShell() {
       projectDialog.open({ project: null, storageReady: store.state.storageReady, globalAgent: store.state.globalDefaults?.agent });
     },
   });
+  const syncExtensions = mountExtensions({
+    main: mainEl, sidebar: sidebarEl, composer: composerEl, closeDrawer: closeDrawerIfNarrow,
+    notify: message => toaster.show(message),
+    persist: conv => ensureStoredConversation(store, persistence.getChatsService(), conv),
+    context: () => {
+      const scope = artifactScope(homeDir);
+      return { platform: activePlatform, repo: persistence.getRepo(), conv: store.getActiveConversation(),
+        folder: scope.projectRoot || normalizePath(scope.cwd, homeDir) };
+    },
+    async start() {
+      if (await persistence.createNewChat(store.getActiveConversation()?.projectId ?? null)) composer.editText('$create_skills ');
+    },
+  });
   composer.queueSlot.append(tasks.queueStrip.el);
   tasks.mountWorktreePill({ slot: composer.pillSlot, popover: popoverMenu, host: shell });
   tasks.mountResumePill({ slot: composer.pillSlot });
@@ -665,6 +674,7 @@ function mountChatShell() {
   store.subscribe(update => {
     const { state } = store;
     const conv = store.getActiveConversation();
+    syncExtensions(conv);
     if (update?.scope === 'quota') {
       sidebar.render(state);
       composer.render(state, conv);

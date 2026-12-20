@@ -1,3 +1,4 @@
+import { skillCard } from './extensions.js';
 import { getLocale, t } from '../core/i18n/index.js';
 import { createMessageTimeline } from './message-timeline.js';
 import { readChatAction } from '../core/chat-actions.js';
@@ -318,7 +319,8 @@ export function createMessageNode(msg, handlers) {
   const memoryCard = createMemoryActionCard(handlers, () => msg.id);
   const deliveries = createAnswerFiles({ onOpenArtifact: handlers.onOpenArtifact, displayPath: handlers.displayPath });
   deliveries.el.hidden = true;
-  article.append(header, timeline.el, imageStrip.el, deliveries.el, turnChanges.el, questionCard.el, questionNote, blockedCard.el, memoryCard.el,
+  const proposal = skillCard();
+  article.append(header, timeline.el, proposal.node, imageStrip.el, deliveries.el, turnChanges.el, questionCard.el, questionNote, blockedCard.el, memoryCard.el,
     notesEl, limitBox, errorBox, usageEl);
 
   let lastSnap = null;
@@ -398,6 +400,7 @@ export function createMessageNode(msg, handlers) {
     const appActionStart = nextMsg.appActionStart ?? (nextMsg.managedArtifacts && nextMsg.status === 'streaming'
       ? readChatAction(copyText, true)?.start : undefined);
     if (Number.isSafeInteger(appActionStart)) copyText = copyText.slice(0, appActionStart);
+    const visibleText = proposal.update(isStreaming ? '' : copyText);
     copy.hidden = !copyText;
 
     const blockedNow = nextMsg.blocked?.state === 'blocked' && !isStreaming;
@@ -426,7 +429,7 @@ export function createMessageNode(msg, handlers) {
     const changed = changedFiles(steps);
     const changedKeys = new Set(changed.flatMap(file => [file.path, showPath(file.path)]));
     const deliveryPaths = paths.filter(path => !changedKeys.has(path) && !changedKeys.has(showPath(path)));
-    timeline.update(permissionRange ? copyText.slice(0, permissionRange[0]) : copyText, nextMsg.steps || [],
+    timeline.update(permissionRange ? copyText.slice(0, permissionRange[0]) : isStreaming ? copyText : visibleText, nextMsg.steps || [],
       isStreaming, nextMsg.answerOffset, Boolean(nextMsg.question), nextMsg.managedArtifacts ? paths : null);
     deliveries.el.hidden = !deliveryPaths.length;
     if (deliveryPaths.length) deliveries.update(deliveryPaths.map(path => `Artefak: ${path}`).join('\n'));

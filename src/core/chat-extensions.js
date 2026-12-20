@@ -73,6 +73,11 @@ export async function chatExtensions(repo, agent, cwd, prompt, opts) {
   return result;
 }
 
+export function endpoint(server) {
+  const url = server.target + (server.query ? '?' + new URLSearchParams(server.query).toString() : '');
+  return { url, headers: server.headers ?? {} };
+}
+
 export function serverConfig(opts, agent) {
   const entries = [];
   if (!opts.minimal && !opts.sideChat && !opts.remote && !opts.protectWrites &&
@@ -81,7 +86,9 @@ export function serverConfig(opts, agent) {
       const { name, target, args, enabled } = validateServer(item);
       if (!enabled) continue;
       const local = target.startsWith('/');
-      const config = local ? { command: target, args } : { url: target };
+      const { url, headers } = endpoint(item);
+      const config = local ? { command: target, args } : { url };
+      if (!local && Object.keys(headers).length) config[agent === 'codex' ? 'http_headers' : 'headers'] = headers;
       if (agent === 'claude') config.type = local ? 'stdio' : 'http';
       entries.push([name, config]);
     }
@@ -92,7 +99,9 @@ export function serverConfig(opts, agent) {
 // Codex accepts a TOML inline table, not JSON object syntax.
 export function codexServers(opts) {
   const entries = Object.entries(serverConfig(opts, 'codex')).map(([name, value]) => {
-    const fields = Object.entries(value).map(([key, field]) => key + '=' + JSON.stringify(field));
+    const fields = Object.entries(value).map(([key, field]) => key + '=' + (key === 'http_headers'
+      ? '{' + Object.entries(field).map(([k, v]) => JSON.stringify(k) + '=' + JSON.stringify(v)).join(',') + '}'
+      : JSON.stringify(field)));
     return name + '={' + fields.join(',') + '}';
   });
   return 'mcp_servers={' + entries.join(',') + '}';

@@ -1,5 +1,5 @@
 // Probe a user-confirmed endpoint. Only initialize and tools/list are sent, never tools/call.
-import { validateServer } from './chat-extensions.js';
+import { endpoint, validateServer } from './chat-extensions.js';
 
 const protocolVersion = '2025-06-18';
 const failure = () => new Error('Server MCP tidak menjawab dengan benar. Periksa alamat, program, dan izin.');
@@ -51,10 +51,22 @@ function http(platform, server, cwd) {
       if (closed) throw failure();
       const args = ['-q', '--silent', '--fail', '--include', '--max-time', '8', '--max-filesize', String(limit),
         '--proto', '=http,https', '-H', 'Content-Type: application/json', '-H', 'Accept: application/json, text/event-stream'];
+      const headersIn = Object.entries(server.headers);
+      // Keep the authenticated URL and header values off the curl command line.
+      let input = JSON.stringify(message);
+      args.push('--globoff');
+      if (headersIn.length || server.target.includes('?')) {
+        args.push('--config', '-');
+        input = [
+          'url = ' + JSON.stringify(server.target),
+          ...headersIn.map(([k, v]) => 'header = ' + JSON.stringify(k + ': ' + v)),
+          'data-binary = ' + JSON.stringify(input),
+        ].join('\n') + '\n';
+      }
       if (session) args.push('-H', 'Mcp-Session-Id: ' + session);
       if (message.method !== 'initialize') args.push('-H', 'MCP-Protocol-Version: ' + version);
-      const result = await platform.proc.run('/usr/bin/curl', [...args, '--data-binary', '@-', '--', server.target],
-        { cwd, input: JSON.stringify(message), timeout: 9500 });
+      if (!args.includes('--config')) args.push('--data-binary', '@-', '--', server.target);
+      const result = await platform.proc.run('/usr/bin/curl', args, { cwd, input, timeout: 9500 });
       if (result.code !== 0 || result.truncated) throw failure();
       const [headers, ...parts] = result.stdout.split(/\r?\n\r?\n/);
       if (!/^HTTP\/\S+ 2\d\d/.test(headers)) throw failure();
@@ -79,8 +91,13 @@ function http(platform, server, cwd) {
 }
 
 /** @param {import('../platform/contract.js').Platform} platform */
-export async function probeMcp(platform, config, cwd) {
+export async function probeMcp(platform, config, cwd, { details = false } = {}) {
   const server = validateServer(config);
+  if (!server.target.startsWith('/')) {
+    const { url, headers } = endpoint(config);
+    server.target = url;
+    server.headers = headers;
+  }
   const client = (server.target.startsWith('/') ? stdio : http)(platform, server, cwd);
   let timer;
   async function inspect() {
@@ -93,17 +110,21 @@ export async function probeMcp(platform, config, cwd) {
     const init = await call('initialize', { protocolVersion, capabilities: {}, clientInfo: { name: 'StasiunAI', version: '1' } });
     if (!init.protocolVersion) throw failure();
     await client.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
-    const names = new Set();
+    const names = new Map();
     if (!init.capabilities?.tools) return [];
     let cursor;
     for (let page = 0; page < 10; page++) {
       const result = await call('tools/list', cursor ? { cursor } : {});
       if (!Array.isArray(result.tools)) throw failure();
       for (const tool of result.tools) {
-        if (typeof tool?.name === 'string') names.add(tool.name.slice(0, 128));
+        if (typeof tool?.name === 'string') names.set(tool.name.slice(0, 128),
+          typeof tool.description === 'string' ? tool.description.slice(0, 512) : '');
       }
       cursor = result.nextCursor;
-      if (!cursor) return [...names].sort();
+      if (!cursor) {
+        const sorted = [...names.keys()].sort();
+        return details ? sorted.map(name => ({ name, description: names.get(name) })) : sorted;
+      }
       if (typeof cursor !== 'string' || cursor.length > 2048) throw failure();
     }
     throw new Error('Daftar alat melampaui batas 10 halaman.');
