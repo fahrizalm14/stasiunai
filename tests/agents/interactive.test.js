@@ -325,3 +325,63 @@ for (const keepAlive of [false, true]) {
     expect(events.at(-1)).toEqual({ type: 'done', status: 'success' });
   });
 }
+
+test('agy uses ACP with --include-default-customizations=false for local Plan and Auto turns', async () => {
+  expect(agy.buildAcpArgs({ cwd: '/proj', permission: 'read-only', artifactOutput: '/out' }))
+    .toEqual(['acp', '--include-default-customizations=false', '--sandbox', '--add-dir=/proj']);
+  expect(agy.buildAcpArgs({ cwd: '/proj', permission: 'edit', artifactOutput: '/out' }))
+    .toEqual(['acp', '--include-default-customizations=false', '--dangerously-skip-permissions', '--add-dir=/proj', '--add-dir=/out']);
+  expect(agy.buildAcpArgs({ cwd: '/wt', permission: 'edit', protectWrites: true, artifactOutput: '/out' }))
+    .toEqual(['acp', '--include-default-customizations=false', '--sandbox', '--add-dir=/wt', '--add-dir=/out']);
+  expect(agy.useAcp({ cwd: '/proj', permission: 'read-only' }, { kind: 'desktop' })).toBe(true);
+  expect(agy.useAcp({ cwd: '/proj', permission: 'edit' }, { kind: 'bridge' })).toBe(true);
+  expect(agy.useAcp({ cwd: '/proj', permission: 'edit', remote: true }, { kind: 'desktop' })).toBe(false);
+  expect(agy.useAcp({ cwd: '/proj', permission: 'edit', minimal: true }, { kind: 'desktop' })).toBe(false);
+
+  // Plan auto-denies permission requests; Auto auto-approves them; both configure base model, thought_level, and mode.
+  for (const [permission, expectedMode, expectedOption, expectDenied] of [
+    ['read-only', 'plan', 'no', true],
+    ['edit', 'auto', 'yes', false],
+  ]) {
+    const sent = [];
+    const events = [];
+    const client = interactiveProtocol(
+      { agent: 'agy', cwd: '/proj', prompt: 'halo', model: 'gemini-4-neon-medium', effort: 'medium', permission },
+      data => sent.push(data),
+      e => events.push(e),
+      e => events.push(e),
+    );
+    client.start();
+    client.receive({ id: 'init', result: { protocolVersion: 1 } });
+    client.receive({
+      id: 'open',
+      result: {
+        sessionId: 'acp-1',
+        configOptions: [
+          { id: 'model', category: 'model', currentValue: 'gemini-4-carbon', options: [{ value: 'gemini-4-neon' }, { value: 'gemini-4-carbon' }] },
+          { id: 'thought_level', category: 'thought_level', currentValue: 'high', options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }] },
+          { id: 'mode', category: 'mode', currentValue: 'default', options: [{ value: 'default' }, { value: 'auto' }, { value: 'plan' }] },
+        ],
+      },
+    });
+    expect(sent.at(-1)).toEqual({ id: 'config', method: 'session/set_config_option', params: { sessionId: 'acp-1', configId: 'model', value: 'gemini-4-neon' } });
+    client.receive({ id: 'config', result: {} });
+    expect(sent.at(-1)).toEqual({ id: 'config', method: 'session/set_config_option', params: { sessionId: 'acp-1', configId: 'thought_level', value: 'medium' } });
+    client.receive({ id: 'config', result: {} });
+    expect(sent.at(-1)).toEqual({ id: 'config', method: 'session/set_config_option', params: { sessionId: 'acp-1', configId: 'mode', value: expectedMode } });
+    client.receive({ id: 'config', result: {} });
+    expect(sent.at(-1)).toEqual({ id: 'run', method: 'session/prompt', params: { sessionId: 'acp-1', prompt: [{ type: 'text', text: 'halo' }] } });
+
+    client.receive({
+      id: 9, method: 'session/request_permission',
+      params: {
+        sessionId: 'acp-1',
+        toolCall: { title: 'Edit file', kind: 'edit', rawInput: { Path: '/proj/a.js' } },
+        options: [{ kind: 'reject_once', optionId: 'no' }, { kind: 'allow_once', optionId: 'yes' }],
+      },
+    });
+    expect(events.filter(e => e.type === 'approval')).toHaveLength(0);
+    expect(sent.at(-1)).toEqual({ id: 9, result: { outcome: { outcome: 'selected', optionId: expectedOption } } });
+    expect(events.some(e => e.type === 'denied')).toBe(expectDenied);
+  }
+});

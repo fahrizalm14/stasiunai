@@ -39,7 +39,8 @@ export function createAgentPrewarmer({
     if (platform.sessions) return null;
     const conv = store.getActiveConversation();
     if (!conv || !conv.loaded || conv.running || conv.archived || conv.deleting) return null;
-    if (conv.activeAgent !== 'agy' || conv.activePermission === 'ask') return null;
+    // Local agy turns run via ACP (--include-default-customizations=false); only remote agy uses stream-json warm pool.
+    if (conv.activeAgent !== 'agy' || conv.activePermission === 'ask' || !conv.remote) return null;
     if (!state.modelsByAgent.agy?.length) return null;
     const plan = ['read-only', 'read'].includes(conv.activePermission);
     // Unpersisted drafts in Auto mode do not have their final chat ID for artifactOutput yet.

@@ -10,6 +10,9 @@ const keyOf = id => typeof id + ':' + id;
 export function interactiveProtocol(options, send, emit, finish) {
   const codex = options.agent === 'codex';
   const { sessionId, cwd, prompt, model, effort } = options;
+  const preset = options.permission === 'read-only' || options.permission === 'read' ? 'read'
+    : options.permission === 'workspace-write' || options.permission === 'edit' || options.permission === 'full' ? 'edit'
+      : 'ask';
   const baseRoot = normalizeAbsolutePath(cwd);
   const writableRoots = [cwd, options.artifactOutput].map(normalizeAbsolutePath).filter(Boolean);
   function outsideWritable(target) {
@@ -25,6 +28,7 @@ export function interactiveProtocol(options, send, emit, finish) {
   let session;
   let turn;
   let stage = 'init';
+  let configQueue = [];
   let outputLength = 0;
   const seenRequests = new Set();
   function append(delta) {
@@ -79,18 +83,42 @@ export function interactiveProtocol(options, send, emit, finish) {
     } else if (id === 'open') {
       session = codex ? result.thread?.id : sessionId || result.sessionId;
       if (!text(session) || (sessionId && session !== sessionId)) return fail('ID sesi agen tidak cocok.');
-      if (!codex && model) {
-        const config = result.configOptions?.find(item => item.category === 'model' || item.id === 'model');
-        if (config && config.currentValue !== model) {
-          stage = 'model';
-          return call('model', 'session/set_config_option', { sessionId: session, configId: config.id, value: model });
+      if (!codex) {
+        const optionsList = Array.isArray(result.configOptions) ? result.configOptions : [];
+        const findOpt = (idOrCat) => optionsList.find(item => item.category === idOrCat || item.id === idOrCat);
+        const hasVal = (cfg, val) => !Array.isArray(cfg?.options) || cfg.options.some(opt => opt.value === val);
+        const modelCfg = findOpt('model');
+        if (model && modelCfg) {
+          const base = model.replace(/-(?:low|medium|high|xhigh|max)$/i, '');
+          const desired = hasVal(modelCfg, model) ? model : hasVal(modelCfg, base) ? base : '';
+          if (desired && modelCfg.currentValue !== desired) configQueue.push({ configId: modelCfg.id, value: desired });
         }
-        if (!config && result.models?.currentModelId !== model && result.models?.availableModels?.length) {
+        const thoughtCfg = findOpt('thought_level');
+        if (thoughtCfg) {
+          const rawEffort = effort === 'max' ? 'xhigh' : effort || model?.match(/-(low|medium|high|xhigh|max)$/i)?.[1]?.toLowerCase();
+          const desiredThought = rawEffort === 'max' ? 'xhigh' : rawEffort;
+          if (desiredThought && hasVal(thoughtCfg, desiredThought) && thoughtCfg.currentValue !== desiredThought) {
+            configQueue.push({ configId: thoughtCfg.id, value: desiredThought });
+          }
+        }
+        const modeCfg = findOpt('mode');
+        const desiredMode = preset === 'read' ? 'plan' : preset === 'edit' ? 'auto' : '';
+        if (modeCfg && desiredMode && hasVal(modeCfg, desiredMode) && modeCfg.currentValue !== desiredMode) {
+          configQueue.push({ configId: modeCfg.id, value: desiredMode });
+        }
+        if (configQueue.length) {
+          stage = 'config';
+          return call('config', 'session/set_config_option', { sessionId: session, ...configQueue.shift() });
+        }
+        if (model && !modelCfg && result.models?.currentModelId !== model && result.models?.availableModels?.length) {
           stage = 'model';
           return call('model', 'session/set_model', { sessionId: session, modelId: model });
         }
-        if (!config && result.models?.currentModelId !== model) emit({ type: 'info', message: 'ACP memakai model bawaan sesi.' });
+        if (model && !modelCfg && result.models?.currentModelId !== model) emit({ type: 'info', message: 'ACP memakai model bawaan sesi.' });
       }
+      begin();
+    } else if (id === 'config') {
+      if (configQueue.length) return call('config', 'session/set_config_option', { sessionId: session, ...configQueue.shift() });
       begin();
     } else if (id === 'model') begin();
     else if (id === 'run' && codex) {
@@ -156,6 +184,11 @@ export function interactiveProtocol(options, send, emit, finish) {
           return reply(id, decide(false));
         }
       }
+      if (preset === 'read') {
+        emit({ type: 'denied', tool: tool.title, path: allPaths[0], write });
+        return reply(id, decide(false));
+      }
+      if (preset === 'edit') return reply(id, decide(true));
       card = { tool: tool.title, write, detail: lines(command, allPaths.join('\n')) };
     } else {
       return send({ id, error: { code: -32601, message: 'Permintaan tidak didukung.' } });

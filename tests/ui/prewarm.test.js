@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { createStore } from '../../src/ui/state.js';
 import { createAgentPrewarmer } from '../../src/ui/prewarm.js';
 
-function setup({ agent = 'agy', permission = 'read-only', persisted = false, platformMode = 'desktop', sessions = undefined } = {}) {
+function setup({ agent = 'agy', permission = 'read-only', persisted = false, remote = false, platformMode = 'desktop', sessions = undefined } = {}) {
   const store = createStore();
   store.state.platformMode = platformMode;
   store.state.accessState = 'granted';
@@ -13,6 +13,7 @@ function setup({ agent = 'agy', permission = 'read-only', persisted = false, pla
   conv.activeModel = 'gemini-4-neon-medium';
   conv.activeEffort = 'medium';
   conv.persisted = persisted;
+  conv.remote = remote;
   conv.cwd = '/proj';
   const calls = [];
   const platform = { kind: platformMode, ...(sessions ? { sessions } : {}), fs: { home: async () => '/home/u' }, proc: { spawn() {} } };
@@ -26,35 +27,30 @@ function setup({ agent = 'agy', permission = 'read-only', persisted = false, pla
   return { store, conv, calls, prewarmer };
 }
 
-test('prewarms agy for a Plan draft and debounces rapid state updates', async () => {
-  const { prewarmer, calls } = setup({ permission: 'read-only', persisted: false });
+test('prewarms remote agy stream-json turns and debounces rapid state updates', async () => {
+  const { prewarmer, calls } = setup({ permission: 'edit', remote: true });
   prewarmer.schedule();
   prewarmer.schedule();
   await Bun.sleep(30);
   expect(calls).toHaveLength(1);
   expect(calls[0]).toEqual({
     agent: 'agy',
-    opts: expect.objectContaining({ cwd: '/proj', model: 'gemini-4-neon-medium', effort: 'medium', permission: 'read-only' }),
+    opts: expect.objectContaining({ cwd: '/proj', model: 'gemini-4-neon-medium', effort: 'medium', permission: 'edit', remote: true }),
   });
   expect(calls[0].opts.artifactOutput).toBeUndefined();
 });
 
-test('skips unpersisted Auto draft, ask preset, non-agy agents, and bridge sessions; prewarms persisted Auto chat with artifactOutput', async () => {
+test('skips local agy (ACP), ask preset, non-agy agents, and bridge sessions', async () => {
   for (const cfg of [
-    { permission: 'edit', persisted: false },
-    { permission: 'ask', persisted: true },
-    { agent: 'claude', permission: 'read-only', persisted: true },
-    { permission: 'read-only', persisted: true, sessions: {} },
+    { permission: 'read-only', persisted: false, remote: false },
+    { permission: 'edit', persisted: true, remote: false },
+    { permission: 'ask', persisted: true, remote: true },
+    { agent: 'claude', permission: 'read-only', persisted: true, remote: true },
+    { permission: 'edit', persisted: true, remote: true, sessions: {} },
   ]) {
     const { prewarmer, calls } = setup(cfg);
     prewarmer.schedule();
     await Bun.sleep(25);
     expect(calls).toHaveLength(0);
   }
-
-  const persisted = setup({ permission: 'edit', persisted: true });
-  persisted.prewarmer.schedule();
-  await Bun.sleep(30);
-  expect(persisted.calls).toHaveLength(1);
-  expect(persisted.calls[0].opts.artifactOutput).toBe(`/home/u/.stasiunai/artifacts/${persisted.conv.id}/output`);
 });
