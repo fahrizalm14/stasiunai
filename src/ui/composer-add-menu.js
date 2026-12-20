@@ -15,6 +15,10 @@ export function openComposerAddMenu(popover, addBtn, fileInput, state, conv, han
       icon: 'folder',
       onSelect: () => handlers.onOpenFolderPicker?.(conv.cwd || '~'),
     },
+    ...(handlers.onExtensions ? [
+      { label: 'Skills', icon: 'layers', onSelect: () => handlers.onExtensions('Skills') },
+      { label: 'MCP', icon: 'code', onSelect: () => handlers.onExtensions('MCP') },
+    ] : []),
     { separator: true },
     { sectionLabel: t('composer.menu.projects') },
   ];

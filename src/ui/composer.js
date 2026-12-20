@@ -46,6 +46,7 @@ function askDescription(agent) {
  * @param {HTMLElement} container
  * @param {{
  *   popover?: ReturnType<typeof createPopover>,
+ *   onExtensions?: (kind: string) => void,
  *   onSend: (text: string, attachments?: import('./attachments.js').PendingAttachment[]) => boolean | Promise<boolean>,
  *   onStop: () => void,
  *   onAgentChange?: (agent: import('./state.js').AgentId) => void,

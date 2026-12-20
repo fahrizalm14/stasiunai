@@ -1,61 +1,75 @@
 import { test, expect } from 'bun:test';
 import { createFakePlatform } from '../../src/platform/fake.js';
+import { openComposerAddMenu } from '../../src/ui/composer-add-menu.js';
+import { createSidebar } from '../../src/ui/sidebar.js';
+import { createStore, createConversation } from '../../src/ui/state.js';
 import { mountExtensions } from '../../src/ui/extensions.js';
 import { withDOM, waitFor } from './dom-fixture.js';
 
-function setup(main) {
+function setup(main, options = {}) {
   const platform = createFakePlatform({ home: '/home' });
   const settings = new Map();
   const repo = { getSetting: async (key, fallback) => settings.get(key) ?? fallback,
     setSetting: async (key, value) => settings.set(key, value) };
   const conv = { id: 'draft' };
-  const add = (parent, cls) => {
+  const appendNode = (parent, cls) => {
     const node = document.createElement('div');
     node.className = cls;
     parent.append(node);
     return node;
   };
-  const sidebar = add(main, 'sidebar-actions');
-  const composer = add(main, 'composer-context');
-  const draft = add(main, 'composer-draft-controls');
-  add(draft, 'composer-textarea');
+  const sidebar = main.querySelector('.sidebar-actions') ?? appendNode(main, 'sidebar-actions');
+  const composer = appendNode(main, 'composer-context');
+  const draft = appendNode(main, 'composer-draft-controls');
+  appendNode(draft, 'composer-textarea');
   const notes = [];
-  mountExtensions({ sidebar: main, main, composer: main, closeDrawer() {}, notify: msg => notes.push(msg),
+  let items;
+  const popover = { openMenu: opts => { items = opts.items; } };
+  const location = (name, scope = main.querySelector('.ext-page')) => {
+    scope.querySelector('.ext-location-trigger').onclick();
+    return items.find(i => i.label === name);
+  };
+  const add = label => {
+    main.querySelector('.ext-page').querySelector('.btn-primary').onclick();
+    return items.find(i => i.label === label).onSelect();
+  };
+  const sync = mountExtensions({ onPageChange: options.onPageChange, popover, rightPanel: options.rightPanel, pickFolder: options.pickFolder, sidebar: main, main, composer: main, closeDrawer() {}, notify: msg => notes.push(msg),
     persist: async c => { c.id = 'saved'; c.persisted = true; },
-    context: () => ({ repo, conv, platform, folder: '/home' }) });
-  return { sidebar, composer, notes, platform, settings, page: main.querySelector('.ext-page'),
+    context: () => ({ repo, conv, platform, folder: '/home', ...options }) });
+  return { add, location, sync, sidebar, composer, notes, platform, settings, page: main.querySelector('.ext-page'),
     menu: main.querySelector('.ext-menu'), editor: main.querySelector('.ext-editor') };
 }
 
 test('sidebar editor locks bundled skill and saves an authored skill to the global directory', () => withDOM(async main => {
-  const { sidebar, page, editor, platform, notes } = setup(main);
+  const { add, sidebar, page, editor, platform, notes } = setup(main);
   await sidebar.children[0].onclick();
   expect(page.hidden).toBe(false);
   const find = (node, text) => node.querySelectorAll('button').find(b => b.textContent === text);
-  await find(page, 'Lihat').onclick();
+  await page.querySelector('.ext-entry').onclick();
   expect(editor.querySelector('textarea').readOnly).toBe(true);
   expect(find(editor, 'Hapus')).toBeUndefined();
   editor.close();
-  find(page, '+ Tulis skill').onclick();
+  await add('Buat skill');
   const name = editor.querySelector('input');
   name.value = 'demo';
-  name.oninput();
+  editor.querySelectorAll('input')[1].value = 'contoh';
   const area = editor.querySelector('textarea');
-  area.value = area.value.replace('description: ', 'description: contoh') + 'Baca data';
+  area.value = 'Baca data';
   await find(editor, 'Simpan skill').onclick();
-  expect(notes).toContain('Perubahan tersimpan.');
+  expect(notes).toContain('Perubahan tersimpan di Global.');
   expect(await platform.fs.readText('/home/.stasiunai/skills/demo/SKILL.md')).toContain('Baca data');
   expect(page.textContent).toContain('demo');
 }));
 
 test('composer switch follows stored chat ID and leaves global default intact', () => withDOM(async main => {
-  const { composer, menu, settings } = setup(main);
-  await composer.children[0].onclick();
+  const { sync, composer, menu, settings } = setup(main);
+  expect(composer.children.length).toBe(0);
+  await sync.open('Skills');
   const toggle = menu.querySelector('.ext-card').querySelector('input');
   toggle.checked = false;
   await toggle.onchange();
   expect([...settings.keys()][0]).toStartWith('ext.chat.saved.');
-  await composer.children[0].onclick();
+  await sync.open('Skills');
   expect(menu.querySelector('.ext-card').querySelector('input').checked).toBe(false);
 }));
 
@@ -75,9 +89,9 @@ test('chat proposal previews the saved text before applying the replacement', ()
 }));
 
 test('MCP sidebar writes only the HTTP endpoint and keeps a new server off', () => withDOM(async main => {
-  const { sidebar, page, editor, platform, settings } = setup(main);
-  await sidebar.children[1].onclick();
-  page.querySelectorAll('button').find(b => b.textContent === '+ Tambah MCP').onclick();
+  const { add, sidebar, page, editor, platform, settings } = setup(main);
+  await sidebar.children[0].onclick();
+  await add('Konektor MCP');
   const [name, url, bearer] = editor.querySelectorAll('input');
   name.value = 'test';
   url.value = 'https://example.org/mcp';
@@ -87,5 +101,132 @@ test('MCP sidebar writes only the HTTP endpoint and keeps a new server off', () 
     mcpServers: { test: { type: 'http', url: url.value } },
   });
   expect([...settings.values()].some(v => v?.bearer === 'local-only')).toBe(true);
-  expect(page.querySelector('.ext-card').querySelector('input').checked).toBe(false);
+  expect(page.querySelector('.ext-card').textContent).toContain('Nonaktif');
+}));
+
+test('select another project from a global chat and save skill without changing chat folder', () => withDOM(async main => {
+  const { add, location, sidebar, editor, platform } = setup(main, { projects: [{ name: 'Studio', path: '/studio' }] });
+  await platform.fs.mkdirp('/studio');
+  await sidebar.children[0].onclick();
+  await add('Buat skill');
+  expect(editor.querySelector('select')).toBeNull();
+  await location('Studio', editor).onSelect();
+  await waitFor(() => location('Studio', editor).checked, true);
+  expect(editor.querySelector('.ext-location-path').textContent).toBe('/studio/.stasiunai/skills/');
+  const [name, description] = editor.querySelectorAll('input');
+  name.value = 'demo';
+  description.value = 'Saat meninjau kode';
+  editor.querySelector('textarea').value = 'Baca kode';
+  await editor.querySelector('.btn-primary').onclick();
+  expect(await platform.fs.exists('/studio/.stasiunai/skills/demo/SKILL.md')).toBe(true);
+  expect(await platform.fs.exists('/home/.stasiunai/skills/demo/SKILL.md')).toBe(false);
+  expect(location('Studio').checked).toBe(true);
+}));
+
+test('folder picker targets MCP in a standalone folder without registering a project', () => withDOM(async main => {
+  const { add, location, sidebar, editor, platform } = setup(main, { pickFolder: (_, select) => select('/folder') });
+  await platform.fs.mkdirp('/folder');
+  await sidebar.children[0].onclick();
+  location('Pilih folder…').onSelect();
+  await waitFor(() => location('folder')?.checked, true);
+  await add('Konektor MCP');
+  expect(location('folder', editor).checked).toBe(true);
+  const [name, url] = editor.querySelectorAll('input');
+  name.value = 'demo';
+  url.value = 'https://example.org/mcp';
+  await editor.querySelector('.btn-primary').onclick();
+  expect(await platform.fs.exists('/folder/.stasiunai/mcp.json')).toBe(true);
+  expect(await platform.fs.exists('/home/.stasiunai/mcp.json')).toBe(false);
+}));
+
+test('plus menu exposes both chat choices without dedicated composer buttons', () => {
+  const opened = [];
+  const popover = { openMenu({ items }) {
+    for (const name of ['Skills', 'MCP']) items.find(i => i.label === name).onSelect();
+  } };
+  openComposerAddMenu(popover, {}, {}, {}, {}, { onExtensions: kind => opened.push(kind) });
+  expect(opened).toEqual(['Skills', 'MCP']);
+});
+
+test('active project is preselected, switching to Global loads built-ins', () => withDOM(async main => {
+  const { location, sidebar, page, platform } = setup(main, { folder: '/work', projects: [{ name: 'Studio', path: '/work' }] });
+  await platform.fs.mkdirp('/work');
+  await sidebar.children[0].onclick();
+  expect(page.querySelector('select')).toBeNull();
+  expect(page.querySelector('.ext-location-trigger').textContent).toBe('Studio');
+  expect(location('Studio').checked).toBe(true);
+  await location('Global').onSelect();
+  expect(location('Global').checked).toBe(true);
+  expect(location('Studio').checked).toBe(false);
+  expect(page.textContent).toContain('create_skills');
+}));
+
+test('single Plugin entry temporarily hides the open workspace panel', () => withDOM(async main => {
+  const calls = [];
+  const rightPanel = { isOpen: () => true, setOpen: (...args) => calls.push(args) };
+  const { sidebar, sync, page } = setup(main, { rightPanel });
+  expect(sidebar.children.length).toBe(1);
+  expect(sidebar.textContent).toBe('Plugin');
+  await sidebar.children[0].onclick();
+  await sidebar.children[0].onclick();
+  expect(page.hidden).toBe(false);
+  sync.close();
+  expect(calls).toEqual([[false, false], [true, false]]);
+}));
+
+test('returning to the same chat exits Plugin and cancels pending navigation', () => withDOM(async main => {
+  const changes = [];
+  const conv = { id: 'current' };
+  const { sidebar, sync, page } = setup(main, { conv, onPageChange: open => changes.push(open) });
+  const plugin = sidebar.children[0];
+  await plugin.onclick();
+  expect(plugin.getAttribute('aria-current')).toBe('page');
+  sync(conv);
+  expect(page.hidden).toBe(false);
+  sync.close();
+  sync(conv);
+  expect(page.hidden).toBe(true);
+  expect(plugin.getAttribute('aria-current')).toBeNull();
+  const loading = plugin.onclick();
+  sync.close();
+  await loading;
+  expect(page.hidden).toBe(true);
+  expect(changes).toEqual([true, false, true, false]);
+  await plugin.onclick();
+  sync({ id: 'other' });
+  expect(page.hidden).toBe(true);
+  expect(changes).toEqual([true, false, true, false, true, false]);
+}));
+
+test('Plugin is the only current sidebar page from click through catalog load and refresh', () => withDOM(async main => {
+  const { state } = createStore();
+  const conv = createConversation({ id: 'chat', title: 'Chat', persisted: true, projectId: 'p' });
+  state.projects = [{ id: 'p', name: 'Project' }];
+  state.conversations = [conv];
+  state.activeConversationId = conv.id;
+  const sidebar = createSidebar(main, {
+    onSelectConversation(id) {
+      expect(id).toBe(conv.id);
+      sync.close();
+    },
+  });
+  sidebar.render(state);
+  const { sync, page } = setup(main, { conv, onPageChange: sidebar.setPluginOpen });
+  const plugin = main.querySelector('.sidebar-actions').children.at(-1);
+  const chat = main.querySelector('.conv-item');
+  expect(chat.getAttribute('aria-current')).toBe('page');
+  const loading = plugin.onclick();
+  function checkSelection() {
+    expect(plugin.getAttribute('aria-current')).toBe('page');
+    expect(chat.getAttribute('aria-current')).toBeNull();
+    expect(main.querySelectorAll('.is-active')).toHaveLength(0);
+  }
+  checkSelection();
+  await loading;
+  sidebar.render(state);
+  checkSelection();
+  chat.dispatchEvent(new Event('click'));
+  expect(page.hidden).toBe(true);
+  expect(plugin.getAttribute('aria-current')).toBeNull();
+  expect(chat.getAttribute('aria-current')).toBe('page');
 }));

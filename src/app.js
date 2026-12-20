@@ -348,12 +348,15 @@ function mountChatShell() {
   const filePicker = createFilePicker(shell, {
     getPlatform: () => activePlatform,
   });
+  function selectChat(id) {
+    // Selecting the current chat does not change the conversation identity.
+    syncExtensions.close();
+    void persistence.openConversation(id);
+  }
   const searchModal = createSearchModal(shell, {
     getState: () => store.state,
     searchStored: persistence.searchConversations,
-    onSelectConversation(id) {
-      void persistence.openConversation(id);
-    },
+    onSelectConversation: selectChat,
   });
   const deleteChatDialog = createDeleteChatDialog(shell, {
     async onConfirm(id) {
@@ -461,6 +464,7 @@ function mountChatShell() {
   });
 
   async function newChat(projectId = null) {
+    syncExtensions.close();
     if (await persistence.createNewChat(projectId)) composer.focusInput();
   }
 
@@ -476,7 +480,7 @@ function mountChatShell() {
     onOpenSearch: () => { closeDrawerIfNarrow(); searchModal.open(); },
     onSelectConversation(id) {
       closeDrawerIfNarrow();
-      void persistence.openConversation(id);
+      selectChat(id);
     },
     onRenameConversation: (id, title) => persistence.renameConversation(id, title),
     onMoveConversation: (id, projectId) => persistence.moveConversation(id, projectId),
@@ -571,6 +575,7 @@ function mountChatShell() {
   });
 
   const composer = createComposer(composerEl, {
+    onExtensions: kind => syncExtensions.open(kind),
     popover: popoverMenu,
     onRequestModels: ensureModelsLoaded,
     getQuota: quota.getSnapshot,
@@ -654,16 +659,27 @@ function mountChatShell() {
     },
   });
   const syncExtensions = mountExtensions({
-    main: mainEl, sidebar: sidebarEl, composer: composerEl, closeDrawer: closeDrawerIfNarrow,
+    onPageChange(open) {
+      sidebar.setPluginOpen(open);
+      for (const node of [topbar, platformStatus, permBannerEl, storageStatus, messagesEl, composerEl]) {
+        node.inert = open;
+      }
+    },
+    main: mainEl, sidebar: sidebarEl, composer: composerEl, rightPanel, popover: popoverMenu, closeDrawer: closeDrawerIfNarrow,
     notify: message => toaster.show(message),
     persist: conv => ensureStoredConversation(store, persistence.getChatsService(), conv),
+    pickFolder: (initialPath, onSelect) => folderPicker.open({ initialPath: initialPath || '~', onSelect }),
     context: () => {
       const scope = artifactScope(homeDir);
       return { platform: activePlatform, repo: persistence.getRepo(), conv: store.getActiveConversation(),
+        projects: store.state.projects.map(p => ({ ...p, path: normalizePath(p.path, homeDir) })),
         folder: scope.projectRoot || normalizePath(scope.cwd, homeDir) };
     },
-    async start() {
-      if (await persistence.createNewChat(store.getActiveConversation()?.projectId ?? null)) composer.editText('$create_skills ');
+    async start(root) {
+      const project = store.state.projects.find(p => normalizePath(p.path, homeDir) === root);
+      const conv = await persistence.createNewChat(project?.id ?? null);
+      if (conv) composer.editText('$create_skills ');
+      return conv;
     },
   });
   composer.queueSlot.append(tasks.queueStrip.el);

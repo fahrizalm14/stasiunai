@@ -8,6 +8,9 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
  * @type {Record<string, Array<[string, Record<string, string>]>>}
  */
 const ICON_SHAPES = {
+  plug: [
+    ['path', { d: 'M14 4l-3 3m9 3-3 3M9 5l10 10M10 6l-4 4a5.66 5.66 0 0 0 8 8l4-4M6 18l-4 4' }],
+  ],
   plus: [
     ['path', { d: 'M12 5v14' }],
     ['path', { d: 'M5 12h14' }],

@@ -241,6 +241,8 @@ export function createSidebar(container, handlers) {
   }
   applyStaticLabels();
 
+  let pluginOpen = false;
+  let latestState;
   const renderLists = createSidebarLists({
     projectListEl,
     pinnedSection,
@@ -284,8 +286,14 @@ export function createSidebar(container, handlers) {
     quotaBtn.title = quotaTitle;
     quotaBtn.setAttribute('aria-label', `Kuota: ${quotaTitle}`);
 
-    renderLists(state);
+    latestState = state;
+    renderLists(pluginOpen ? { ...state, activeConversationId: null } : state);
   }
 
-  return { render };
+  function setPluginOpen(open) {
+    pluginOpen = open;
+    if (latestState) render(latestState);
+  }
+
+  return { render, setPluginOpen };
 }
