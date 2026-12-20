@@ -294,12 +294,26 @@ async function command(platform, opts) {
   return absoluteCommand(opts.command ?? `${await platform.fs.home()}/.local/bin/agy`);
 }
 
+export function buildAcpArgs(opts) {
+  const permission = permissionPreset(opts.permission);
+  const args = ['acp', '--include-default-customizations=false'];
+  if (permission === 'edit' && !opts.protectWrites) args.push('--dangerously-skip-permissions');
+  else args.push('--sandbox');
+  args.push('--add-dir=' + opts.cwd);
+  if (opts.artifactOutput && permission !== 'read') args.push('--add-dir=' + opts.artifactOutput);
+  return args;
+}
+
+export function useAcp(opts, platform) {
+  if (canAsk(opts)) return true;
+  return !opts.minimal && !opts.remote && !opts.sideChat && platform?.kind !== 'fake';
+}
+
 export function run(platform, opts) {
-  if (canAsk(opts)) {
+  if (useAcp(opts, platform)) {
     const model = agyModel(opts.model, opts.effort, opts.modelVariants);
     return runAgent(platform, { ...opts, model, interactiveRpc: true }, 'agy', async (host, options) =>
-      [await command(host, options), ['acp', '--sandbox', '--include-default-customizations=false', '--add-dir=' + options.cwd,
-        ...(options.artifactOutput ? ['--add-dir=' + options.artifactOutput] : [])]], parseLine);
+      [await command(host, options), buildAcpArgs(options)], parseLine);
   }
   return runAgent(platform, { ...opts, interactiveRpc: false }, 'agy', async (host, options) => [
     await command(host, options), buildArgs(options),
@@ -308,6 +322,7 @@ export function run(platform, opts) {
 
 /** Pre-warm an idle agy stream-json process before the user sends a prompt. */
 export function prewarm(platform, opts) {
+  if (useAcp(opts, platform)) return Promise.resolve(false);
   return prewarmAgent(platform, opts, 'agy', async (host, options) => [
     await command(host, options), buildArgs(options),
   ], parseLine);

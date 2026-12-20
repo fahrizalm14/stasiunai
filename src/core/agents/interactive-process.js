@@ -80,8 +80,8 @@ export function interactiveOptions(agent, opts, cwd) {
   const servers = agent === 'agy' ? Object.entries(serverConfig(opts, agent)).map(([name, entry]) =>
     entry.url ? { name, type: 'http', url: entry.url, headers: [] } : { name, ...entry, env: [] }) : [];
   return { agent, cwd, servers, prompt: opts.prompt, sessionId: opts.sessionId, model: opts.model,
-    effort: opts.effort, networkAccess: opts.networkAccess === true, artifactOutput: opts.artifactOutput,
-    protectWrites: Boolean(opts.protectWrites) };
+    effort: opts.effort, permission: opts.permission, networkAccess: opts.networkAccess === true,
+    artifactOutput: opts.artifactOutput, protectWrites: Boolean(opts.protectWrites) };
 }
 
 export function canAsk(opts) {
