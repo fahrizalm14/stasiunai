@@ -1,8 +1,8 @@
 import { canAsk } from './interactive-process.js';
 import { normalizeTodos, planStep } from '../plans.js';
 import {
-  absoluteCommand, deniedEvent, failureEvents, limitEvent, parseRecord, permissionPreset, runAgent, attachAgent, sessionEvent,
-  snapshotDelta, step, stepState, terminalStatus, toolLabel, unknownStep, usageEvent,
+  absoluteCommand, deniedEvent, failureEvents, limitEvent, parseRecord, permissionPreset, prewarmAgent, runAgent,
+  attachAgent, sessionEvent, snapshotDelta, step, stepState, terminalStatus, toolLabel, unknownStep, usageEvent,
 } from './common.js';
 import { canGrantTurnNetwork } from '../turn-network.js';
 import { agyStepInfo } from '../step-info.js';
@@ -304,6 +304,13 @@ export function run(platform, opts) {
   return runAgent(platform, { ...opts, interactiveRpc: false }, 'agy', async (host, options) => [
     await command(host, options), buildArgs(options),
   ], parseLine, opts.minimal ? undefined : { initial: userLine(opts.prompt), encode: userLine });
+}
+
+/** Pre-warm an idle agy stream-json process before the user sends a prompt. */
+export function prewarm(platform, opts) {
+  return prewarmAgent(platform, opts, 'agy', async (host, options) => [
+    await command(host, options), buildArgs(options),
+  ], parseLine);
 }
 
 /** Re-attach to a persistent turn started with `opts.sessionKey`. */

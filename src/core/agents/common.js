@@ -3,7 +3,10 @@ import { bindClaudeControl } from './claude-control.js';
 /** @typedef {import('../../platform/contract.js').ProcessHandle} ProcessHandle */
 
 import { interactiveProcess, interactiveOptions } from './interactive-process.js';
-import { closeWarmProcesses, createWarmEntry, runWarmTurn, takeWarmEntry, warmPoolKey } from './warm-pool.js';
+import {
+  closeWarmProcesses, createWarmEntry, DEFAULT_PREWARM_IDLE_MS, hasWarmEntry, parkPrewarmEntry, runWarmTurn,
+  takeWarmEntry, warmPoolKey,
+} from './warm-pool.js';
 import { processEvents, streamingTurn } from './process-stream.js';
 import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.js';
 
@@ -306,6 +309,41 @@ export const STOP_GRACE_MS = 5_000;
 const STOP_CONFIRM_MS = 1_000;
 const MAX_ACTIVE_AGENTS = 8;
 const activeAgents = new WeakMap();
+const prewarmingKeys = new WeakMap();
+
+/**
+ * Spawn an idle stream-json process ahead of the next turn so CLI boot finishes before the user sends.
+ * Never writes a prompt to stdin, so it consumes no model quota.
+ * @param {Platform} platform @param {AgentOptions} opts @param {string} agent
+ * @param {(platform: Platform, opts: any) => Promise<[string, string[]]>} buildCommand
+ * @param {(line: string, state: object) => any[]} parseLine
+ * @returns {Promise<boolean>}
+ */
+export async function prewarmAgent(platform, opts, agent, buildCommand, parseLine) {
+  if (!platform?.proc?.spawn || platform.sessions) return false;
+  if (opts.minimal || opts.networkAccess || opts.sideChat || opts.mcpServers?.length) return false;
+  if (permissionPreset(opts.permission) === 'ask') return false;
+  if ((activeAgents.get(platform) ?? 0) >= MAX_ACTIVE_AGENTS - 1) return false;
+  const cwd = await workingDirectory(platform, opts.cwd);
+  const poolKey = warmPoolKey(agent, cwd, opts);
+  const inFlight = prewarmingKeys.get(platform) ?? new Set();
+  prewarmingKeys.set(platform, inFlight);
+  if (inFlight.has(poolKey) || hasWarmEntry(platform, poolKey, opts.sessionId)) return false;
+  inFlight.add(poolKey);
+  try {
+    closeWarmProcesses(platform, entry => entry.prewarmed && entry.key !== poolKey);
+    const [cmd, args] = await buildCommand(platform, { ...opts, cwd, prompt: '' });
+    if (hasWarmEntry(platform, poolKey, opts.sessionId)) return false;
+    const handle = platform.proc.spawn(absoluteCommand(cmd), args, { cwd });
+    const entry = createWarmEntry(platform, handle, agent, poolKey, opts.sessionId ?? null);
+    parkPrewarmEntry(platform, entry, parseLine, opts.warmIdleMs ?? DEFAULT_PREWARM_IDLE_MS);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    inFlight.delete(poolKey);
+  }
+}
 
 /**
  * Restore what a resumed Claude session needs to keep its checklist correct: the session ID and the

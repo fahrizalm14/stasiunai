@@ -6,6 +6,7 @@ import { failureEvents, lineBuffer, limitEvent, permissionPreset, quotaError, ST
 import { createBackgroundSteps } from './background-steps.js';
 
 export const DEFAULT_WARM_IDLE_MS = 5 * 60_000;
+export const DEFAULT_PREWARM_IDLE_MS = 60_000;
 const MAX_WARM_PER_PLATFORM = 2;
 
 /**
@@ -14,6 +15,7 @@ const MAX_WARM_PER_PLATFORM = 2;
  *   agent: string,
  *   key: string,
  *   sessionId: string | null,
+ *   prewarmed?: boolean,
  *   lines: ReturnType<typeof lineBuffer>,
  *   closed: boolean,
  *   stderr: string,
@@ -84,17 +86,42 @@ export function closeWarmProcesses(platform, predicate = () => true) {
 }
 
 /**
- * Take a matching warm idle process for the given config + sessionId, if available.
+ * Whether an alive idle entry already matches the given config + sessionId (or pre-warmed key).
+ * @param {object} platform @param {string} key @param {string | undefined} sessionId
+ * @returns {boolean}
+ */
+export function hasWarmEntry(platform, key, sessionId) {
+  const set = pools.get(platform);
+  if (!set) return false;
+  for (const entry of set) {
+    if (entry.closed || entry.active || entry.key !== key) continue;
+    if (sessionId ? entry.sessionId === sessionId : entry.prewarmed) return true;
+  }
+  return false;
+}
+
+/**
+ * Take a matching warm idle process for the given config + sessionId (or a pre-warmed fresh process), if available.
  * @param {object} platform @param {string} key @param {string | undefined} sessionId
  * @returns {WarmEntry | null}
  */
 export function takeWarmEntry(platform, key, sessionId) {
-  if (!sessionId) return null;
   const set = pools.get(platform);
   if (!set) return null;
   for (const entry of [...set]) {
     if (entry.closed || entry.active) continue;
-    if (entry.key === key && entry.sessionId === sessionId) {
+    if (sessionId) {
+      if (entry.key === key && entry.sessionId === sessionId) {
+        if (entry.idleTimer !== null) {
+          clearTimeout(entry.idleTimer);
+          entry.idleTimer = null;
+        }
+        set.delete(entry);
+        return entry;
+      }
+      // Same session with changed settings (model/effort/permission/cwd): retire the stale process.
+      if (entry.sessionId === sessionId && !entry.background.size) disposeEntry(platform, entry);
+    } else if (entry.prewarmed && entry.key === key) {
       if (entry.idleTimer !== null) {
         clearTimeout(entry.idleTimer);
         entry.idleTimer = null;
@@ -102,10 +129,47 @@ export function takeWarmEntry(platform, key, sessionId) {
       set.delete(entry);
       return entry;
     }
-    // Same session with changed settings (model/effort/permission/cwd): retire the stale process.
-    if (entry.sessionId === sessionId && !entry.background.size) disposeEntry(platform, entry);
   }
   return null;
+}
+
+/**
+ * Park a pre-warmed process before its first turn. Captures any early `init` session ID while idle
+ * and keeps at most one pre-warmed slot per platform.
+ * @param {object} platform @param {WarmEntry} entry @param {Function} parseLine @param {number} [idleMs]
+ */
+export function parkPrewarmEntry(platform, entry, parseLine, idleMs = DEFAULT_PREWARM_IDLE_MS) {
+  if (entry.closed) {
+    disposeEntry(platform, entry);
+    return;
+  }
+  entry.prewarmed = true;
+  const idleState = {};
+  entry.onIdleLine = line => {
+    try {
+      for (const event of parseLine(line, idleState)) {
+        if (event.type === 'session' && event.sessionId) entry.sessionId = event.sessionId;
+      }
+    } catch { /* Ignore diagnostics while pre-warming. */ }
+  };
+  const set = poolOf(platform);
+  for (const existing of [...set]) {
+    if (existing !== entry && existing.prewarmed && !existing.active && !existing.background.size) {
+      disposeEntry(platform, existing);
+    }
+  }
+  if (entry.idleTimer !== null) clearTimeout(entry.idleTimer);
+  entry.lastUsed = Date.now();
+  entry.stderr = '';
+  set.add(entry);
+  while (set.size > MAX_WARM_PER_PLATFORM) {
+    const oldest = [...set].filter(candidate => !candidate.background.size && candidate !== entry)
+      .sort((a, b) => a.lastUsed - b.lastUsed)[0];
+    if (!oldest) break;
+    disposeEntry(platform, oldest);
+  }
+  entry.idleTimer = setTimeout(() => disposeEntry(platform, entry), idleMs);
+  entry.idleTimer.unref?.();
 }
 
 /**
@@ -213,10 +277,16 @@ export function runWarmTurn(platform, entry, parseLine, opts, release, state, in
   const notes = new Set();
   const late = [];
   let foregroundConsumed = false;
+  const wasPrewarmed = Boolean(entry.prewarmed);
+  entry.prewarmed = false;
   state.pendingInput = [];
   Object.assign(state, entry.parserTasks);
-  if (entry.agent === 'claude' && entry.onIdleLine) state.awaitingPromptEcho = opts.prompt;
-  if (entry.agent === 'agy' && entry.onIdleLine) {
+  if (wasPrewarmed && entry.sessionId) {
+    state.sessionId = entry.sessionId;
+    pending.push({ type: 'session', sessionId: entry.sessionId });
+  }
+  if (!wasPrewarmed && entry.agent === 'claude' && entry.onIdleLine) state.awaitingPromptEcho = opts.prompt;
+  if (!wasPrewarmed && entry.agent === 'agy' && entry.onIdleLine) {
     state.awaitingUserInput = true;
     state.parentConversation = entry.sessionId;
   }
