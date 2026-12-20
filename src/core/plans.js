@@ -7,42 +7,82 @@ export function planStep(todos, sessionId) {
   return { type: 'step', kind: 'plan', title: 'Rencana', detail: JSON.stringify({ todos: info.todos }), state: 'running', info };
 }
 
-function parseChecklist(body) {
-  const lines = body.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  const parsed = lines.map(line => /^- \[([ xX~])\]\s+(.+)$/.exec(line));
-  if (parsed.some(item => !item)) return undefined;
-  return normalizeTodos(parsed.map(([, status, content]) => ({
-    text: content, status: status.toLowerCase() === 'x' ? 'completed' : status === '~' ? 'in_progress' : 'pending',
-  })));
+const PLAN_HEADER = /(`{3,}|~{3,})[ \t]*stasiunai-plan[ \t]*(?:\r?\n|$)/gi;
+const TODO_LINE = /^(?:[-*+]|\d+[.)])[ \t]+\[([ xX~✓✔])\][ \t]+(.+)$/;
+const PARTIAL_TODO = /^(?:[-*+]|\d+[.)])(?:[ \t]+(?:\[(?:[ xX~✓✔]\]?)?)?)?$/;
+
+function checklistItem(match) {
+  const [, status, content] = match;
+  return {
+    text: content.trim(),
+    status: /[x✓✔]/i.test(status) ? 'completed' : status === '~' ? 'in_progress' : 'pending',
+  };
 }
 
-/** Parse complete, explicitly marked checklist blocks from streamed assistant text. */
-export function readPlanBlocks(text, offset = 0, includePartial = false, previousTodos = []) {
-  // Some CLI streams concatenate adjacent assistant blocks without a newline.
-  const blocks = /(?<!\x60)\x60\x60\x60stasiunai-plan[ \t]*\r?\n([\s\S]*?)^\x60\x60\x60(?!\x60)/gm;
-  blocks.lastIndex = offset;
+/** Read checklist updates and the exact ranges to hide from Markdown. */
+export function readPlanBlocks(text, offset = 0, includePartial = false, previousTodos = [], settled = false) {
+  const headers = new RegExp(PLAN_HEADER);
+  headers.lastIndex = offset;
   let position = offset;
   let todos;
   const ranges = [];
-  for (const match of text.matchAll(blocks)) {
-    position = match.index + match[0].length;
-    const complete = parseChecklist(match[1]);
-    if (!complete) continue;
-    ranges.push([match.index, position]);
-    todos = complete;
-  }
-  if (includePartial) {
-    const tail = text.slice(position);
-    const opening = /(?<!\x60)\x60\x60\x60stasiunai-plan[ \t]*\r?\n/.exec(tail);
-    if (opening) {
-      // Only consume complete lines: the final line may still be streaming.
-      const body = tail.slice(opening.index + opening[0].length);
-      const partial = parseChecklist(body.slice(0, body.lastIndexOf('\n') + 1));
-      const previous = todos ?? previousTodos;
-      // Only overlay a matching prefix. Renames, reordering and removals need a closed block.
-      if (partial?.length && previous.every((item, i) => i >= partial.length || item.text === partial[i].text)) {
-        todos = [...partial, ...previous.slice(partial.length)];
+  let header;
+  while ((header = headers.exec(text))) {
+    let end = header.index + header[0].length;
+    const fence = header[1][0] === '~' ? '~' : '\\x60';
+    // Adjacent CLI messages can put the next opening fence directly after this one.
+    const closing = new RegExp('^[ \\t]*' + fence + '{' + header[1].length + ',}?'
+      + '(?=(?:\\x60{3,}|~{3,})[ \\t]*stasiunai-plan\\b|(?!' + fence
+      + '|[ \\t]*stasiunai-plan\\b))', 'i');
+    const items = [];
+    let closed = false;
+    let interrupted = false;
+    while (end < text.length) {
+      const remaining = text.slice(end);
+      const close = closing.exec(remaining);
+      if (close) {
+        end += close[0].length;
+        closed = true;
+        break;
       }
+      const newline = remaining.indexOf('\n');
+      const line = (newline === -1 ? remaining : remaining.slice(0, newline)).trim();
+      const item = TODO_LINE.exec(line);
+      if (line && !item && !(newline === -1 && (PARTIAL_TODO.test(line) || /^[`~]+$/.test(line)))) {
+        const nextFence = /^[ \t]*(?:`{3,}|~{3,})[^\n]*/m.exec(remaining);
+        if (nextFence && /^[ \t]*[`~]+[ \t]*\r?$/.test(nextFence[0]) && closing.test(nextFence[0])) {
+          // A closed control block is hidden even if the model included invalid lines.
+          end += nextFence.index + nextFence[0].length;
+        }
+        // Recover from a missing closing fence without swallowing the answer.
+        interrupted = true;
+        break;
+      }
+      if (item && (newline !== -1 || settled)) items.push(checklistItem(item));
+      end += newline === -1 ? remaining.length : newline + 1;
+    }
+    ranges.push([header.index, end]);
+    if (closed || interrupted) {
+      position = end;
+      headers.lastIndex = end;
+    }
+    if (closed) {
+      todos = items;
+    } else if (interrupted && !includePartial && items.length) {
+      todos = items;
+    } else if (includePartial && items.length) {
+      const previous = todos ?? previousTodos;
+      // Overlay a matching prefix so an interrupted update retains the rest of the list.
+      if (previous.every((item, i) => i >= items.length || item.text === items[i].text)) {
+        todos = [...items, ...previous.slice(items.length)];
+      }
+    }
+  }
+  if (ranges.at(-1)?.[1] !== text.length) {
+    const partial = /(?:`{3,}|~{3,})[ \t]*([a-z-]+)$/i.exec(text.slice(position));
+    const label = partial?.[1].toLowerCase();
+    if (label && 'stasiunai-plan'.startsWith(label) && (includePartial || label.startsWith('stasiunai-'))) {
+      ranges.push([position + partial.index, text.length]);
     }
   }
   return { position, todos, ranges };

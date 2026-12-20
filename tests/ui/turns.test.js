@@ -170,6 +170,45 @@ test('a stopped fallback update retains the remaining tasks and step identity', 
   }
 });
 
+test('a successful turn saves the last checkbox even without a closing fence or newline', async () => {
+  const { turns, conv, idle } = setup(async function* () {
+    yield { type: 'text', delta: '~~~~stasiunai-plan\n- [~] Baca\n- [ ] Uji\n~~~~' };
+    yield { type: 'text', delta: '~~~ stasiunai-plan\n- [x] Baca\n- [x] Uji' };
+    yield { type: 'done', status: 'success' };
+  });
+  turns.send('Uji pembaruan rencana');
+  await idle();
+  const reopened = mapStoredMessage(JSON.parse(JSON.stringify(conv.messages.at(-1))));
+  expect(reopened.steps).toHaveLength(1);
+  expect(reopened.steps[0].info.todos.map(item => item.status)).toEqual(['completed', 'completed']);
+  await withDOM(root => {
+    const timeline = createMessageTimeline();
+    const panel = createPlanTab(root);
+    timeline.update(reopened.text, reopened.steps);
+    panel.render({ id: 'chat', messages: [reopened] });
+    expect(timeline.el.querySelector('.todo-card-title').textContent).toBe('Rencana · 2/2 selesai');
+    expect(timeline.el.querySelector('.markdown-host')).toBeNull();
+    expect(root.querySelectorAll('.plan-item').filter(row => row.className.includes('is-done'))).toHaveLength(2);
+    timeline.cleanup();
+  });
+});
+
+test('a saved chat recovers completion from its later textual update', () => {
+  const text = 'Awal.\n~~~~stasiunai-plan\n- [x] Baca\n- [x] Uji\n~~~~';
+  const step = {
+    ...planStep([{ taskId: '1', text: 'Baca', status: 'completed' },
+      { taskId: '2', text: 'Uji', status: 'pending' }], 'session'),
+    id: 'plan', state: 'done', textOffset: 'Awal.\n'.length,
+  };
+  const [reopened] = mapStoredMessage({ status: 'done', text, steps: [step] }).steps;
+  expect(reopened.id).toBe(step.id);
+  expect(reopened.info.todos).toEqual([
+    { taskId: '1', text: 'Baca', status: 'completed' },
+    { taskId: '2', text: 'Uji', status: 'completed' },
+  ]);
+  expect(step.info.todos[1].status).toBe('pending');
+});
+
 test('a second send during pending startup cannot replace the running controller', async () => {
   const startup = Promise.withResolvers();
   const calls = [];

@@ -334,6 +334,19 @@ test('a late artifact and a fallback plan leave the final answer outside the wor
   expect(renderedMarkdown(timeline.el.children[0].querySelector('.markdown-host')).trim()).toBe(narration.trim());
 }));
 
+test('plan fences stay hidden even before a checklist step exists', () => withDOM(() => {
+  const timeline = createMessageTimeline();
+  for (const text of ['~~~ stasiunai-pl', '~~~ stasiunai-plan\n- [', '~~~ stasiunai-plan\n* [X] Uji\n  ~~~']) {
+    timeline.update(text, [], true);
+    expect(timeline.el.querySelector('.markdown-host')).toBeNull();
+  }
+  timeline.update('~~~ stasiunai-pl', []);
+  expect(timeline.el.querySelector('.markdown-host')).toBeNull();
+  timeline.update('~~~ stasiunai-plan\n* [X] Uji\nJawaban akhir.', []);
+  expect(renderedMarkdown(timeline.el.querySelector('.markdown-host'))).toBe('Jawaban akhir.');
+  timeline.cleanup();
+}));
+
 test('the explicit final boundary separates trailing narration from the answer', () => withDOM(() => {
   const timeline = createMessageTimeline();
   const intro = 'Saya baca file.\n';

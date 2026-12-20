@@ -1,6 +1,7 @@
 import { createConversation, isEmptyDraft, nextId } from './state.js';
 import { pickUsage } from '../core/agents/common.js';
 import { sanitizeStepInfo } from '../core/step-info.js';
+import { readPlanBlocks } from '../core/plans.js';
 import { restoreTurnOutcome } from './turn-outcome.js';
 
 /** @typedef {import('./state.js').AgentId} AgentId */
@@ -48,12 +49,27 @@ export function mapStoredMessage(row) {
   });
 
   const usage = pickUsage(row.usage);
+  const text = typeof row.text === 'string' ? row.text : '';
+
+  // Older versions could save a final textual update while leaving the checklist stale.
+  const checklist = steps.findLast(step => step.info?.op === 'todo' && step.info.todos?.length);
+  if (status === 'done' && checklist && text.length > (checklist.textOffset ?? 0)) {
+    const previous = checklist.info.todos;
+    const { todos } = readPlanBlocks(text, checklist.textOffset ?? 0);
+    if (todos?.length === previous.length && todos.every((item, i) => item.text === previous[i].text
+      && (previous[i].status !== 'completed' || item.status === 'completed'))
+      && todos.some((item, i) => item.status === 'completed' && previous[i].status !== 'completed')) {
+      checklist.info.todos = previous.map((item, i) => todos[i].status === 'completed'
+        ? { ...item, status: 'completed' } : item);
+      checklist.detail = JSON.stringify({ todos: checklist.info.todos });
+    }
+  }
 
   return restoreTurnOutcome({
     id: String(row.id || nextId('ast')),
     role: 'assistant',
     createdAt: Number(row.createdAt ?? Date.now()),
-    text: typeof row.text === 'string' ? row.text : '',
+    text,
     ...(Number.isSafeInteger(row.answerOffset) ? { answerOffset: row.answerOffset } : {}),
     agent: /** @type {AgentId} */ (row.agent || 'claude'),
     model: row.model || '',
