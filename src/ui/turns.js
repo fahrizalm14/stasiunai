@@ -232,7 +232,7 @@ export function createChatTurns({
    */
   async function run(conv, platform, context, controller, isRetry, titleText, queueId = null, adoption = null) {
     const { agent, prompt, model, effort, files, ...options } = context;
-    const protectWrites = Boolean(conv.worktree && options.cwd === conv.worktree.path);
+    const protectWrites = Boolean(conv.worktree && normalizeWorkFolder(options.cwd) === normalizeWorkFolder(conv.worktree.path));
     const networkAccess = (options.networkAccess === true || hasChatNetwork(conv, context))
       && canGrantTurnNetwork({ ...options, agent, protectWrites });
     if (networkAccess) options.networkAccess = true;

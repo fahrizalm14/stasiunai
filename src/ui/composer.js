@@ -32,7 +32,7 @@ const PERMISSION_META = {
 
 function supportsAsk(conv, state) {
   return conv.activeAgent === 'claude' ||
-    (!conv.worktree && !(conv.activeAgent === 'agy' && conv.remote) && ['desktop', 'bridge'].includes(state?.platformMode));
+    (!(conv.activeAgent === 'agy' && conv.remote) && ['desktop', 'bridge'].includes(state?.platformMode));
 }
 
 function askDescription(agent) {

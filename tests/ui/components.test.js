@@ -1131,7 +1131,7 @@ test('text-only sends do not block the next message and rejections raise onSendE
 }));
 
 
-test('Tanya is available for local Codex and ACP chats but stays limited in protected worktrees', () => withDOM(root => {
+test('Tanya is available for local and worktree Codex and ACP chats, but stays limited for remote ACP', () => withDOM(root => {
   const store = createStore();
   store.state.platformMode = 'bridge';
   const conv = store.getActiveConversation();
@@ -1140,6 +1140,7 @@ test('Tanya is available for local Codex and ACP chats but stays limited in prot
   const pill = root.querySelector('.pill-permission');
   for (const agent of ['codex', 'agy']) {
     conv.activeAgent = agent;
+    conv.remote = false;
     conv.worktree = null;
     composer.render(store.state, conv);
     expect(pill.textContent).toBe('Tanya');
@@ -1149,6 +1150,16 @@ test('Tanya is available for local Codex and ACP chats but stays limited in prot
     item.dispatchEvent(new Event('click'));
     conv.worktree = { path: '/work' };
     composer.render(store.state, conv);
-    expect(pill.textContent).toBe('Terbatas');
+    expect(pill.textContent).toBe('Tanya');
+    pill.dispatchEvent(new Event('click'));
+    const wtItem = root.querySelectorAll('.popover-item').find(node => node.textContent.startsWith('Tanya'));
+    expect(wtItem).toBeTruthy();
+    wtItem.dispatchEvent(new Event('click'));
   }
+  conv.activeAgent = 'agy';
+  conv.remote = true;
+  composer.render(store.state, conv);
+  expect(pill.textContent).toBe('Terbatas');
+  pill.dispatchEvent(new Event('click'));
+  expect(root.querySelectorAll('.popover-item').find(node => node.textContent.startsWith('Tanya'))).toBeUndefined();
 }));

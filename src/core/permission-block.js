@@ -15,16 +15,21 @@ import { permissionPreset } from './agents/common.js';
 
 const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' };
 const WRITE_OPS = new Set(['edit', 'create', 'delete']);
-const PLAN_PERMISSION_REQUEST = /(?:^|\n)\x60{3}stasiunai-permission[ \t]*\r?\n[ \t]*auto[ \t]*\r?\n\x60{3}[ \t]*\s*$/;
+const PLAN_PERMISSION_REQUEST = /(?:^|\n)(`{3,}|~{3,})stasiunai-permission[ \t]*\r?\n[ \t]*auto[ \t]*\r?\n\1[ \t]*(?=\r?\n|$)/gi;
+const TRAILING_PLAN_BLOCKS = /^(?:(`{3,}|~{3,})stasiunai-plan[ \t]*\r?\n[\s\S]*?\r?\n\1[ \t]*(?:\r?\n|$)\s*)+$/;
 
 export const PLAN_PERMISSION_INSTRUCTION = 'StasiunAI Plan is read-only. Analyze and write the plan in chat. '
-  + 'If the user asks you to carry out a change, explain the plan and end the turn with this approval block before any edit:\n\n'
+  + 'If the user asks you to carry out edits or run commands, explain the plan and end the turn with this final approval block (after any other block) so StasiunAI can show the Auto approval prompt:\n\n'
   + '\x60\x60\x60stasiunai-permission\nauto\n\x60\x60\x60';
 
 /** @param {string} text */
 export function planPermissionRange(text) {
-  const match = PLAN_PERMISSION_REQUEST.exec(text);
+  let match = null;
+  for (const candidate of text.matchAll(PLAN_PERMISSION_REQUEST)) match = candidate;
   if (!match) return null;
+  const end = match.index + match[0].length;
+  const trailing = text.slice(end).trim();
+  if (trailing && !TRAILING_PLAN_BLOCKS.test(trailing)) return null;
   // The trailing protocol block has to open outside any fenced Markdown example.
   let openFence = '';
   for (const line of text.slice(0, match.index).split(/\r?\n/)) {

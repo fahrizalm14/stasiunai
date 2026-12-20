@@ -98,3 +98,26 @@ test('every adapter starts a new worktree session with the context note once and
     });
   }
 }), 15_000);
+
+test('protectWrites stays enabled when chat cwd differs only by a trailing slash', async () => {
+  const store = createStore();
+  store.state.platformMode = 'bridge';
+  store.state.modelsByAgent.codex = [{ id: 'model', label: 'Model', efforts: ['medium'] }];
+  const conv = createConversation({
+    cwd: '/tmp/wt/', activeAgent: 'codex', activeModel: 'model', activePermission: 'ask',
+  });
+  conv.worktree = { path: '/tmp/wt', repo: '/tmp/repo', base: 'abcdef1234567890' };
+  store.state.conversations.push(conv);
+  store.state.activeConversationId = conv.id;
+  let captured = null;
+  const turns = createChatTurns({
+    store, getPlatform: () => ({ kind: 'bridge' }), scheduleFrame: queueMicrotask,
+    startTurn: async function* (_platform, _agent, options) {
+      captured = options;
+      yield { type: 'done', status: 'success' };
+    },
+  });
+  expect(turns.send('cek izin')).toBe(true);
+  await until(() => !conv.running, 'trailing slash turn');
+  expect(captured.protectWrites).toBe(true);
+});
