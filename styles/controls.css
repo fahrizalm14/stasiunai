@@ -267,7 +267,7 @@ button.is-busy {
   line-height: var(--leading-normal);
 }
 
-.storage-banner {
+.storage-banner:not(.is-loading) {
   --callout-tone: var(--warning);
   --callout-bg: var(--warning-soft);
 }

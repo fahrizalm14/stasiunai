@@ -16,6 +16,22 @@ function seed(store, count) {
   }
 }
 
+test('sidebar shows skeletons until storage finishes opening', () => withDOM(root => {
+  const store = createStore();
+  const sidebar = createSidebar(root, {
+    onOpenMenu() {},
+    onSelectConversation() {},
+  });
+  store.state.storageOpening = true;
+  sidebar.render(store.state);
+  expect(root.querySelectorAll('.sidebar-list-loading')).toHaveLength(2);
+  store.state.storageOpening = false;
+  seed(store, 1);
+  sidebar.render(store.state);
+  expect(root.querySelectorAll('.sidebar-list-loading')).toHaveLength(0);
+  expect(root.textContent).toContain('Chat 0');
+}));
+
 test('sidebar shows a limited list of conversations and toggles the full list', () => withDOM(root => {
   const store = createStore();
   seed(store, 12);

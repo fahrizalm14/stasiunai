@@ -48,6 +48,7 @@ export function createSideChatTab(view, { onClose, onSend = () => {} }) {
   heading.append(createIcon('message', { size: 15, className: 'side-chat-title-icon' }), titleText, busy);
   const close = el('button', 'side-chat-close');
   close.type = 'button';
+  close.hidden = true;
   panelLabel(close, 'title', 'panel.static.28');
   panelLabel(close, 'aria-label', 'panel.static.28');
   close.append(createIcon('x', { size: 14 }));
@@ -121,6 +122,7 @@ export function createSideChatTab(view, { onClose, onSend = () => {} }) {
     input.disabled = !hasChat;
     panelLabel(input, 'placeholder', hasChat ? 'side.prompt' : 'side.no_chat');
     busy.hidden = !isBusy;
+    close.hidden = !chat?.messages.length;
     form.classList.toggle('is-busy', isBusy);
     root.classList.toggle('is-empty', !hasChat);
     if (!chat) {

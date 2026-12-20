@@ -411,11 +411,22 @@ export function createSidebarLists({ projectListEl, pinnedSection, pinnedListEl,
   const noProjects = emptyItem('');
   const noConversations = emptyItem('');
   const onlyPinned = emptyItem('');
+  const loadingProjects = emptyItem('');
+  const loadingChats = emptyItem('');
+  for (const item of [loadingProjects, loadingChats]) {
+    item.classList.add('sidebar-list-loading');
+    item.setAttribute('aria-hidden', 'true');
+    const line = document.createElement('span');
+    line.className = 'skeleton-line';
+    item.appendChild(line);
+  }
 
   let lastState = null;
 
   function render(state) {
     lastState = state;
+    projectListEl.setAttribute('aria-busy', String(state.storageOpening));
+    recentListEl.setAttribute('aria-busy', String(state.storageOpening));
     noProjects.textContent = t('sidebar.no_projects');
     noConversations.textContent = t('sidebar.no_conversations');
     onlyPinned.textContent = t('sidebar.all_pinned');
@@ -500,12 +511,12 @@ export function createSidebarLists({ projectListEl, pinnedSection, pinnedListEl,
       return group.li;
     });
 
-    if (!projects.length) projects.push(noProjects);
+    if (!projects.length) projects.push(state.storageOpening ? loadingProjects : noProjects);
     syncList(projectListEl, projects, () => {});
 
     const hasProjectConvs = byProject.size > 0;
     if (!recent.length && !hasProjectConvs) {
-      recent.push(pinned.length ? onlyPinned : noConversations);
+      recent.push(state.storageOpening ? loadingChats : pinned.length ? onlyPinned : noConversations);
     }
 
     pinnedSection.hidden = !pinned.length;

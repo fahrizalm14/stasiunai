@@ -341,7 +341,8 @@ export function createChangesTab(container, opts) {
     if (!platform) return;
     const seq = ++refreshSeq;
     refreshBtn.disabled = true;
-    setStatus('');
+    setStatus(t('changes.loading'));
+    if (!files.length) emptyEl.hidden = true;
 
     try {
       const res = await loadEntries(platform);
@@ -351,6 +352,7 @@ export function createChangesTab(container, opts) {
       if (isRepo) void pullRequests.refresh(currentCwd);
       else pullRequests.hide();
       files = res.files;
+      setStatus('');
       opts.onCountChange?.(isRepo ? files.length : 0);
 
       if (targetPath) {
@@ -417,9 +419,21 @@ export function createChangesTab(container, opts) {
      * @param {import('./state.js').Conversation | null} conv
      */
     setActivity(conv) {
+      const resetScope = activeConv !== conv && scope !== 'folder';
       activeConv = conv;
       baseHead = conv?.chatBaseHead ?? '';
       if (scope === 'branch' && !baseHead) scope = 'folder';
+      if (resetScope) {
+        refreshSeq++;
+        diffSeq++;
+        turnId = '';
+        selectedPath = '';
+        files = [];
+        refreshBtn.disabled = false;
+        setStatus('');
+        opts.onCountChange?.(0);
+        renderFileList();
+      }
       renderScopeControls();
     },
     setCwd(cwd) {
@@ -430,6 +444,8 @@ export function createChangesTab(container, opts) {
         refreshSeq++;
         diffSeq++;
         files = [];
+        refreshBtn.disabled = false;
+        setStatus('');
         opts.onCountChange?.(0);
         hasHead = false;
         dlgCtrl.close();

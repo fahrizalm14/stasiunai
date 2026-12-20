@@ -57,3 +57,30 @@ test('the timer hides the toast and pauses while hovered', () => withDOM(async r
   await new Promise(resolve => setTimeout(resolve, 50));
   expect(el.hidden).toBe(true);
 }));
+
+test('only Turn Dock request toasts play the chime after a user gesture', () => {
+  let played = 0;
+  const param = { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} };
+  const gain = { gain: param, connect() {} };
+  class TestAudioContext {
+    state = 'suspended';
+    currentTime = 0;
+    async resume() { this.state = 'running'; }
+    createGain() { return gain; }
+    createOscillator() {
+      return { frequency: param, connect: () => gain, start: () => { played++; }, stop() {} };
+    }
+  }
+  return withDOM(root => {
+    const toaster = createToaster(root);
+    toaster.show('Butuh izin', { turnRequest: true });
+    expect(played).toBe(0);
+    expect(find(root, 'toast').hidden).toBe(false);
+    document.dispatchEvent(new Event('click'));
+    toaster.show('Selesai');
+    expect(played).toBe(0);
+    toaster.show('Butuh izin', { turnRequest: true });
+    expect(played).toBe(1);
+    toaster.hide();
+  }, { AudioContext: TestAudioContext });
+});

@@ -18,6 +18,9 @@ test('side chat tab shows a hint when the chat has no side chat yet', () => with
   tab.render(null);
   expect(view.textContent).toContain('/btw');
   expect(view.querySelector('.side-chat-list')).toBeNull();
+  expect(view.querySelector('.side-chat-close').hidden).toBe(true);
+  tab.render(makeChat([]));
+  expect(view.querySelector('.side-chat-close').hidden).toBe(true);
 }));
 
 test('side chat tab keeps questions as plain text and renders answers through Markdown', () => withDOM(root => {

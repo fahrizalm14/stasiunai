@@ -141,6 +141,7 @@ export function createPersistence({
       // Keep the composer locked until recovery has reserved the running chats.
       state.restoringQueue = true;
       state.storageOpening = false;
+      store.notify();
       try { await onStorageReady(db); }
       catch { state.historyError = 'Gagal memulihkan antrean. Muat ulang untuk mencoba lagi.'; }
       finally { state.restoringQueue = false; }

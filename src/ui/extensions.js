@@ -4,6 +4,7 @@ import { lineDiff } from '../core/step-info.js';
 import { setButtonBusy } from './spinner.js';
 import { createPopover } from './popover.js';
 import { createIcon } from './icons.js';
+import { t } from '../core/i18n/index.js';
 
 import { el, button, input, libraryPage, librarySkeleton } from './extension-library.js';
 import { renderChatMenu, renderSkillSuggestions } from './extension-chat-menu.js';
@@ -48,12 +49,19 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
     const anchor = textarea.getBoundingClientRect();
     menu.style.left = Math.max(0, anchor.left - box.left) + 'px';
     menu.style.width = Math.min(380, anchor.width) + 'px';
-    menu.style.bottom = Math.max(0, box.bottom - anchor.top + 12) + 'px';
-    menu.style.maxHeight = Math.max(90, anchor.top - box.top - 24) + 'px';
+    const above = anchor.top - box.top;
+    const below = box.bottom - anchor.bottom;
+    const openBelow = menu.classList.contains('is-suggest') && above < 180 && below > above;
+    menu.style.top = openBelow ? Math.max(0, anchor.bottom - box.top + 4) + 'px' : '';
+    menu.style.bottom = openBelow ? '' : Math.max(0, box.bottom - anchor.top + 4) + 'px';
+    menu.style.maxHeight = Math.max(0, (openBelow ? below : above) - 8) + 'px';
   }
   if (typeof ResizeObserver === 'function') new ResizeObserver(positionMenu).observe(main);
   main.addEventListener('pointerdown', e => {
-    if (!menu.hidden && !menu.contains(e.target) && !editor.open) menu.hidden = true;
+    if (!menu.contains(e.target) && !editor.open) {
+      menu.hidden = true;
+      if (page.hidden) generation++;
+    }
   });
   textarea.addEventListener('draft-change', () => {
     menu.hidden = true;
@@ -90,8 +98,8 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
     });
   }
   function guard(fn) {
-    return async () => {
-      try { await fn(); } catch (e) { notify(e.message); }
+    return async (...args) => {
+      try { await fn(...args); } catch (e) { notify(e.message); }
     };
   }
   const load = async (kind, chat = false, root) => {
@@ -419,29 +427,47 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
       (!creationRoots.has(data.conv) || i.scope === data.group.scope));
     edit(data, 'Skills', data.scopes.find(g => g.scope === old?.scope) ?? data.group, null, { ...draft, review: true });
   })());
-  textarea.addEventListener('input', guard(async () => {
+  textarea.addEventListener('input', guard(async event => {
     const id = ++generation;
     menu.hidden = true;
+    if (event.isComposing) return;
     const end = textarea.selectionStart;
-    const match = textarea.value.slice(0, end).match(/(?:^|\s)([$/])([a-z0-9_-]*)$/);
-    if (!match) return;
-    const data = await load('Skills', true);
-    if (id !== generation) return;
-    const found = renderSkillSuggestions(menu, data.items, match[2], name => {
-      textarea.setRangeText(name + ' ', end - match[2].length, end, 'end');
-      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    const value = textarea.value;
+    if (end !== textarea.selectionEnd || /\S/.test(value.charAt(end))) return;
+    const prefix = value.slice(0, end);
+    const command = /^\/([a-z-]*)$/i.exec(prefix);
+    const skill = /^(?:\$|\/skill[ \t]+)([a-z0-9_-]*)$/i.exec(prefix);
+    if (!command && !skill) return;
+    const pick = text => {
+      if (textarea.value !== value) return;
+      textarea.setRangeText(text + ' ', 0, end, 'end');
       textarea.focus();
-    });
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    if (command) {
+      const commands = [
+        { name: 'btw', label: '/btw', description: t('composer.command.btw'), enabled: true },
+        { name: 'skill', label: '/skill', description: t('composer.command.skill'), enabled: true },
+      ];
+      menu.hidden = !renderSkillSuggestions(menu, commands, command[1].toLowerCase(), name => pick('/' + name));
+      positionMenu();
+      return;
+    }
+    const data = await load('Skills', true);
+    if (id !== generation || textarea.selectionStart !== end || textarea.selectionEnd !== end) return;
+    const found = renderSkillSuggestions(menu, data.items, skill[1].toLowerCase(), name =>
+      pick(prefix.startsWith('$') ? '$' + name : '/skill ' + name));
     menu.hidden = !found;
     positionMenu();
   }));
   textarea.addEventListener('keydown', event => {
-    if (menu.hidden || !menu.firstElementChild?.matches('button')) return;
-    if (event.key === 'Tab' || event.key === 'ArrowDown') {
+    if (event.isComposing || menu.hidden || !menu.classList.contains('is-suggest') || !menu.firstElementChild?.matches('button')) return;
+    if (event.key === 'Tab' || event.key === 'ArrowDown' ||
+        (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey)) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (event.key === 'Tab') menu.firstElementChild.click();
-      else menu.firstElementChild.focus();
+      if (event.key === 'ArrowDown') menu.firstElementChild.focus();
+      else menu.firstElementChild.click();
     }
   }, true);
   main.addEventListener('keydown', event => {

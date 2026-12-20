@@ -385,6 +385,32 @@ function setupPanel(root, platform, loadXtermImpl) {
 
 const terminalUnavailable = 'Terminal tidak tersedia di mode ini (butuh app desktop atau node-pty).';
 
+test('open and active workspace tabs follow each conversation and restore after reload', () => withDOM(root => {
+  const makePanel = () => createRightPanel({ shell: document.createElement('div'), getPlatform: () => null });
+  const panel = makePanel();
+  const first = { id: 'first', persisted: true, messages: [] };
+  const second = { id: 'second', persisted: true, messages: [] };
+  const tabs = panel => panel.el.querySelectorAll('.panel-tab-btn').map(btn => btn.dataset.tab);
+  panel.setConversation(first);
+  panel.setTab('plan');
+  panel.setTab('changes');
+  panel.setConversation(second);
+  expect(tabs(panel)).toEqual([]);
+  panel.setTab('memory');
+  panel.setConversation(first);
+  expect(tabs(panel)).toEqual(['plan', 'changes']);
+  expect(panel.getTab()).toBe('changes');
+  panel.showSideChat();
+  panel.setConversation(second);
+  expect(tabs(panel)).toEqual(['memory']);
+  const reloaded = makePanel();
+  reloaded.setConversation({ ...first });
+  expect(tabs(reloaded)).toEqual(['plan', 'changes']);
+  expect(reloaded.getTab()).toBe('changes');
+  reloaded.setConversation({ ...second });
+  expect(reloaded.getTab()).toBe('memory');
+}, { localStorage: makeLocalStorage() }));
+
 test('opens and closes the right panel with Cmd+. and Ctrl+., and updates its tooltip', () => withDOM(async root => {
   const panel = setupPanel(root, makeFakePanelPlatform());
   for (const modifier of [{ metaKey: true }, { ctrlKey: true }]) {

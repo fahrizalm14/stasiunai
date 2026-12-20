@@ -20,6 +20,7 @@ const WIDTH_KEY = 'stasiunai:panel-width';
 const OPEN_KEY = 'stasiunai:panel-open';
 const TAB_KEY = 'stasiunai:panel-tab';
 const TABS_KEY = 'stasiunai:panel-tabs';
+const CHAT_TABS_PREFIX = 'stasiunai:panel-tabs:';
 
 /**
  * True when the event target sits inside a modal dialog. The artifact viewer is a
@@ -112,11 +113,30 @@ export function createRightPanel(opts) {
 
   /** @type {import('./state.js').Conversation | null} */
   let currentConv = null;
+  let tabConversationId = '';
+  const conversationTabs = new WeakMap();
+  function saveConversationTabs(conv) {
+    const tabs = navigation.getTabs();
+    conversationTabs.set(conv, tabs);
+    if (conv.persisted) writeStorage(CHAT_TABS_PREFIX + conv.id, JSON.stringify(tabs));
+  }
+  function readConversationTabs(conv) {
+    if (conversationTabs.has(conv)) return conversationTabs.get(conv);
+    try {
+      const tabs = conv.persisted ? JSON.parse(readStorage(CHAT_TABS_PREFIX + conv.id)) : null;
+      // Side chats live in memory and cannot be restored after app restart.
+      const opened = Array.isArray(tabs?.opened) ? tabs.opened.filter(id => id !== 'side') : [];
+      return { ...tabs, opened, active: tabs?.active === 'side' ? opened.at(-1) : tabs?.active };
+    } catch {
+      return {};
+    }
+  }
   const navigation = createPanelNavigation({
     active: readStorage(TAB_KEY),
     opened: readOpenTabs(),
     onSelect(active, opened, persist) {
-      if (persist) {
+      if (persist && currentConv) saveConversationTabs(currentConv);
+      else if (persist) {
         writeStorage(TAB_KEY, active);
         writeStorage(TABS_KEY, JSON.stringify(opened));
       }
@@ -357,7 +377,17 @@ export function createRightPanel(opts) {
   let lastConvKey = '';
 
   function setConversation(conv) {
+    const switched = conv !== currentConv;
+    if (switched && currentConv) saveConversationTabs(currentConv);
     currentConv = conv;
+    if (switched) {
+      navigation.restoreTabs(conv ? readConversationTabs(conv) : {});
+      requestedChange = '';
+      if (navigation.getActive() !== 'terminal') terminalTab.onHide();
+    } else if (conv && conv.id !== tabConversationId) {
+      saveConversationTabs(conv);
+    }
+    tabConversationId = conv?.id ?? '';
     planTab.render(conv);
     gitGraphTab.render(conv);
     renderTasks(conv);
@@ -371,13 +401,16 @@ export function createRightPanel(opts) {
       lastConvKey = convKey;
       changesTab.setCwd(cwd);
       terminalTab.setCwd(cwd);
-      artifactsTab.setConversation(conv, { refreshNow: open });
+      artifactsTab.setConversation(conv, {
+        refreshNow: !switched && open && ['', 'artifacts'].includes(navigation.getActive()),
+      });
       navigation.setFolder(cwd);
       const activeTab = navigation.getActive();
-      if (open && (activeTab === 'changes' || activeTab === '')) {
+      if (!switched && open && (activeTab === 'changes' || activeTab === '')) {
         void changesTab.refresh({ loadSelected: activeTab === 'changes' });
       }
     }
+    if (switched) notifyActiveTabVisibility();
   }
 
   function updateTurn({ conversation, stepsChanged, planChanged, artifactsChanged }) {
