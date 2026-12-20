@@ -44,7 +44,7 @@ export function createMessagesView(container, handlers) {
   jump.append(arrows, jumpLabel, badge);
   container.replaceChildren(scroller, jump);
 
-  /** @type {Map<string, { el: HTMLElement, update: (msg: any) => void, cleanup?: () => void }>} */
+  /** @type {Map<string, { el: HTMLElement, update: (msg: any) => void, revealWork?: (id?: string) => HTMLElement | undefined, cleanup?: () => void }>} */
   const renderedNodes = new Map();
   let lastConversation;
   let renderedLocale = getLocale();
@@ -291,20 +291,14 @@ export function createMessagesView(container, handlers) {
    * @param {string} messageId @param {string} [stepId]
    */
   function revealMessage(messageId, stepId) {
-    const row = renderedNodes.get(messageId)?.el;
-    if (!row) return;
+    const record = renderedNodes.get(messageId);
+    if (!record) return;
     cancelJump();
-    const work = row.querySelector('.work-block');
-    if (work) work.open = true;
-    row.scrollIntoView?.({ block: 'start' });
+    const target = record.revealWork?.(stepId);
+    target?.querySelector('summary')?.focus({ preventScroll: true });
+    if (target?.dataset.stepId !== undefined) target.scrollIntoView?.({ block: 'center' });
+    else record.el.scrollIntoView?.({ block: 'start' });
     trackPosition();
-    if (stepId === undefined || stepId === '') return;
-    const findStep = () => [...row.querySelectorAll('[data-step-id]')]
-      .find(node => node.dataset.stepId === String(stepId));
-    const scrollToStep = () => findStep()?.scrollIntoView?.({ block: 'center' });
-    if (findStep()) scrollToStep();
-    // The details `toggle` event fires asynchronously, so rows may appear a tick later.
-    else setTimeout(scrollToStep, 0);
   }
 
   return { render, updateMessage, scrollToBottom, revealMessage };

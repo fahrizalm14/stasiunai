@@ -86,10 +86,12 @@ export async function ensureStoredConversation(store, chats, conv) {
       const oldId = conv.id;
       conv.id = created.id;
       conv.persisted = true;
-      // A permission chosen before the first save belongs to the new row too.
-      if (conv.permissionOverride) await chats.setPermission?.(created.id, conv.activePermission).catch(() => {});
       store.state.conversations = store.state.conversations.filter(item => item === conv || item.id !== created.id);
       if (store.state.activeConversationId === oldId) store.state.activeConversationId = conv.id;
+      if (conv.permissionOverride) {
+        try { await chats.setPermission?.(created.id, conv.activePermission); }
+        catch { store.state.historyError = 'Gagal menyimpan izin chat. Periksa izin saat membuka ulang chat.'; }
+      }
       store.notify();
     })().finally(() => { conv.creating = undefined; });
   }
@@ -347,9 +349,10 @@ export function createChatTurns({
         ? message.steps.findLast(step => step.kind === 'file' && (event.key === undefined || step.key === event.key))
         : null;
       return persistEvent(event, target ? info => {
-        const step = message.steps.find(candidate => candidate.id === target.id);
-        if (!step || step.info?.diff?.length) return;
-        step.info = info;
+        const index = message.steps.findIndex(step => step.id === target.id);
+        if (index < 0 || message.steps[index].info?.diff?.length) return;
+        // The timeline compares step references and keeps the existing row by id.
+        message.steps[index] = { ...message.steps[index], info };
         stepsChanged = true;
         scheduleNotify();
       } : undefined);
@@ -512,7 +515,10 @@ export function createChatTurns({
           onBackgroundStep: event => {
             // Claude's answer to a finished background task continues this reply in the chat.
             if (event.type === 'text') {
-              if (event.delta) message.text += event.delta;
+              if (event.delta) {
+                message.text += event.delta;
+                void persistEvent(event);
+              }
             } else if (event.type === 'step') {
               void recordStep(event);
             }
@@ -520,7 +526,7 @@ export function createChatTurns({
           },
           onInput: sendInput => {
             if (controllers.get(conv) !== controller) return;
-            if (sendInput && !networkAccess) inputs.set(conv, { agent, send: sendInput });
+            if (sendInput && !networkAccess) inputs.set(conv, { agent, permission: options.permission, send: sendInput });
             else inputs.delete(conv);
           },
           onApproval: respond => {
@@ -717,17 +723,17 @@ export function createChatTurns({
     },
     folderOwner,
     /** Whether the running turn of this chat can take an added message for this agent. */
-    canInput(conv, agent) {
+    canInput(conv, agent, permission) {
       const input = inputs.get(conv);
-      return Boolean(input && (!agent || input.agent === agent));
+      return Boolean(input && (!agent || input.agent === agent) && (!permission || input.permission === permission));
     },
     /**
      * Add a user message to the running turn without stopping it; the agent reads it after its current
      * tool calls. Returns false when the turn cannot take input (other agents, demo, or already ending).
      */
-    input(conv, text, id, agent) {
+    input(conv, text, id, agent, permission) {
       const input = inputs.get(conv);
-      if (!input || (agent && input.agent !== agent)) return false;
+      if (!input || (agent && input.agent !== agent) || (permission && input.permission !== permission)) return false;
       return input.send(text, id);
     },
     /**

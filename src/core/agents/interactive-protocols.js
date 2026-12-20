@@ -158,7 +158,12 @@ export function interactiveProtocol(options, send, emit, finish) {
     if (method === 'turn/plan/updated') publishPlan(p.plan);
     if (method === 'thread/tokenUsage/updated' && p.tokenUsage?.total) {
       const usage = p.tokenUsage.total;
-      emit({ type: 'usage', inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, cacheReadTokens: usage.cachedInputTokens });
+      const { last, modelContextWindow } = p.tokenUsage;
+      emit({ type: 'usage', inputTokens: usage.inputTokens, outputTokens: usage.outputTokens,
+        cacheReadTokens: usage.cachedInputTokens,
+        ...(last?.inputTokens > 0 ? { contextTokens: last.inputTokens } : {}),
+        ...(modelContextWindow > 0 ? { contextWindow: modelContextWindow } : {}),
+      });
     }
     if (method === 'item/agentMessage/delta') {
       const item = tools.get(p.itemId) ?? {};

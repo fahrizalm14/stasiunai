@@ -6,12 +6,13 @@
 /**
  * @typedef {{ seq: number, channel: 'stdout' | 'stderr', data: string, approvalId?: string }} OutputEvent
  * @typedef {{
- *   id: string, handle: any, pid: number | null, events: OutputEvent[], bytes: number, nextSeq: number,
+ *   id: string, handle: any, write: (data: string) => Promise<void>, pid: number | null, events: OutputEvent[], bytes: number, nextSeq: number,
  *   dropped: boolean, exit: [number | null, string | null] | null, error: {message: string, code?: string} | null,
  *   listeners: Set<(event: string, args: any[]) => void>, timer: any,
  * }} Session
  */
 
+import { lineBuffer, parseRecord } from '../src/core/agents/common.js';
 import { interactiveProcess } from '../src/core/agents/interactive-process.js';
 
 const DEFAULT_LIMITS = { bufferBytes: 4 * 1024 * 1024, retainMs: 10 * 60_000, maxSessions: 16 };
@@ -65,38 +66,63 @@ export function createSessionHost({ platform, limits = {} }) {
       if (sessions.has(key)) throw rpcError('EEXIST', 'Giliran ini sudah berjalan atau sudah selesai.');
       const running = [...sessions.values()].filter(item => !item.exit && !item.error).length;
       if (running >= maxSessions) throw rpcError('EAGAIN', 'Terlalu banyak sesi yang berjalan.');
-      const { interactive, ...spawnOptions } = opts;
+      const { interactive, claudeControl, ...spawnOptions } = opts;
       const raw = platform.proc.spawn(cmd, args, spawnOptions);
       const handle = interactive ? interactiveProcess(raw, interactive) : raw;
       /** @type {Session} */
       const session = {
-        id: key, handle, pid: null, events: [], bytes: 0, nextSeq: 0, dropped: false,
+        id: key, handle, write: data => handle.write(data), pid: null, events: [], bytes: 0, nextSeq: 0, dropped: false,
         exit: null, error: null, listeners: new Set(), timer: null,
       };
       sessions.set(key, session);
       void Promise.resolve(handle.pid).then(pid => { session.pid = pid ?? null; }, () => {});
-      for (const channel of /** @type {const} */ (['stdout', 'stderr'])) {
-        handle.onOutput(channel, data => {
-          const event = interactive && channel === 'stdout' ? JSON.parse(data) : null;
-          if (event?.type === 'approval-resolved') {
-              // A resolved card is transient, including in the replay buffer.
-              const previous = session.events.find(item => item.approvalId === event.id);
-              if (previous) {
-                session.bytes -= previous.data.length;
-                previous.data = '';
-                delete previous.approvalId;
-              }
+      function publish(channel, data, event) {
+        if (event?.type === 'approval-resolved') {
+          const previous = session.events.find(item => item.approvalId === event.id);
+          if (previous) {
+            session.bytes -= previous.data.length;
+            previous.data = '';
+            delete previous.approvalId;
           }
-          const seq = session.nextSeq++;
-          const row = { seq, channel, data };
-          if (event?.type === 'approval') row.approvalId = event.id;
-          session.events.push(row);
-          session.bytes += data.length;
-          trim(session);
-          emit(session, channel, [data, seq]);
-        });
+        }
+        const seq = session.nextSeq++;
+        const row = { seq, channel, data };
+        if (event?.type === 'approval') row.approvalId = event.id;
+        session.events.push(row);
+        session.bytes += data.length;
+        trim(session);
+        emit(session, channel, [data, seq]);
       }
+      const lines = claudeControl ? lineBuffer() : null;
+      function claudeLine(line) {
+        const record = parseRecord(line);
+        const id = record?.request_id;
+        const type = record?.type === 'control_request' ? 'approval'
+          : record?.type === 'control_cancel_request' ? 'approval-resolved' : null;
+        publish('stdout', line + '\n', type && id ? { type, id } : null);
+      }
+      if (lines) {
+        // Retain only unanswered Claude requests, including when another tab replies.
+        const answering = new Set();
+        session.write = async data => {
+          const record = parseRecord(data);
+          if (record?.type !== 'control_response') return handle.write(data);
+          const id = record.response?.request_id;
+          if (!id || answering.has(id) || !session.events.some(row => row.approvalId === id)) return;
+          answering.add(id);
+          try {
+            await handle.write(data);
+            claudeLine(JSON.stringify({ type: 'control_cancel_request', request_id: id }));
+          } finally { answering.delete(id); }
+        };
+      }
+      handle.onOutput('stdout', data => {
+        if (lines) lines.push(data).forEach(claudeLine);
+        else publish('stdout', data, interactive ? JSON.parse(data) : null);
+      });
+      handle.onOutput('stderr', data => publish('stderr', data));
       handle.onExit((code, signal) => {
+        lines?.flush().forEach(claudeLine);
         session.exit = [code, signal];
         emit(session, 'exit', session.exit);
         scheduleRemoval(session);
@@ -150,7 +176,7 @@ export function createSessionHost({ platform, limits = {} }) {
     },
 
     /** @param {string} id @param {string} data */
-    write: (id, data) => get(id).handle.write(data),
+    write: (id, data) => get(id).write(data),
     /** @param {string} id */
     end: id => get(id).handle.end(),
     /** Stop exactly this turn; other sessions are untouched. @param {string} id @param {string} [signal] */

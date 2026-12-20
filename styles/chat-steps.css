@@ -367,3 +367,22 @@ button.turn-changes-name:hover { text-decoration: underline; }
   from { opacity: 0; transform: translateY(-3px); }
   to { opacity: 1; transform: translateY(0); }
 }
+
+/* Leave room for step titles and status when the side panel narrows the chat. */
+.step-item > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@container chat-pane (max-width: 540px) {
+  .work-block-body { margin-inline-start: 7px; padding-inline-start: 6px; }
+  .work-block-headline { flex-wrap: wrap; gap: 4px 8px; }
+  .work-block-label { max-width: 100%; }
+  .step-item > summary,
+  .step-item[data-kind="command"] > summary {
+    position: relative;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    padding: 7px 24px 7px 8px;
+  }
+  .step-item > summary::before { position: absolute; inset-inline-end: 9px; }
+  .step-title { flex-basis: 12ch; white-space: normal; }
+  .step-background, .step-status { max-width: 100%; }
+  .step-status { overflow-wrap: anywhere; }
+}

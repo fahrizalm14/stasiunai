@@ -14,7 +14,7 @@ import { fileStepDiff, needsGitDiff } from './step-diff.js';
  *   status: 'streaming' | 'done' | 'error' | 'stopped', meta?: object | null}} Output */
 /** @typedef {{output: Output, sessionId: string | null, dirty: boolean, failed: boolean,
  *   timer: ReturnType<typeof setTimeout> | null, write: Promise<void> | null,
- *   finalWrite: Promise<void> | null}} PendingTurn */
+ *   finalWrite: Promise<void> | null, acceptsFollowup?: boolean, textQueued?: boolean}} PendingTurn */
 
 const batchDelay = 500;
 
@@ -76,19 +76,27 @@ export function createConversationService(platform, store) {
     const state = pendingTurns.get(turn);
     if (!state) return;
     const { output } = state;
-    const hasBackground = () => output.steps.some(step => step.background && step.state === 'running');
+    function releaseIfFinished() {
+      if (!state.acceptsFollowup && !output.steps.some(step => step.background && step.state === 'running')) {
+        pendingTurns.delete(turn);
+      }
+    }
     if (event.type === 'done') {
       if (state.finalWrite) return state.finalWrite;
       output.status = event.status === 'stopped' ? 'stopped'
         : event.status === 'success' && !state.failed ? 'done' : 'error';
       finalizeAgentSteps(output.steps, output.status);
+      // Claude can send more text after the last task finishes. Keep the weakly
+      // keyed state while the process still holds the original turn.
+      state.acceptsFollowup = turn.agent === 'claude' && output.status === 'done'
+        && output.steps.some(step => step.background);
       clearTimeout(state.timer);
       state.timer = null;
       state.finalWrite = (async () => {
         await Promise.all(state.diffWork ?? []);
         await state.write?.catch(() => {});
         await persist(turn, state);
-        if (!hasBackground()) pendingTurns.delete(turn);
+        releaseIfFinished();
       })().catch(error => {
         state.finalWrite = null;
         throw error;
@@ -97,12 +105,24 @@ export function createConversationService(platform, store) {
     }
 
     if (output.status !== 'streaming') {
+      if (event.type === 'text' && event.delta && state.acceptsFollowup) {
+        output.text += event.delta;
+        // Coalesce chunks that arrive while the previous SQLite write is pending.
+        if (!state.textQueued) {
+          state.textQueued = true;
+          state.finalWrite = Promise.resolve(state.finalWrite).catch(() => {}).then(async () => {
+            state.textQueued = false;
+            await store.updateMessage(turn.assistantMessageId, { text: output.text });
+          });
+        }
+        return state.finalWrite;
+      }
       if (event.type !== 'step' || !event.background) return;
       recordAgentStep(output.steps, event, output.text.length, () => crypto.randomUUID());
       const snapshot = [...output.steps];
       state.finalWrite = Promise.resolve(state.finalWrite).catch(() => {}).then(async () => {
         await store.updateMessage(turn.assistantMessageId, { steps: snapshot });
-        if (!hasBackground()) pendingTurns.delete(turn);
+        releaseIfFinished();
       });
       return state.finalWrite;
     }

@@ -791,3 +791,28 @@ test('a question whose row never reached SQLite stays on hold after a reload (is
   expect(after.agent.runs).toHaveLength(0);
   expect(after.queue.holdReason(reopened)).toBe('question');
 }));
+
+test('a changed permission never joins a running Claude turn with the previous preset', async () => {
+  const store = createStore();
+  store.state.platformMode = 'bridge';
+  const conv = store.getActiveConversation();
+  conv.activePermission = 'edit';
+  const agent = inputAgent();
+  const turns = createChatTurns({
+    store, getPlatform: () => ({ kind: 'bridge' }), scheduleFrame: queueMicrotask, startTurn: agent.startTurn,
+    onTurnSettled: (conv, _agent, message, info) => queue.onSettled(conv, message, info),
+  });
+  const queue = createTaskQueue({ store, turns, getChats: () => null, getRepo: () => null });
+  await queue.submit(conv, { prompt: 'awal' });
+  await until(() => turns.canInput(conv, 'claude'));
+  conv.activePermission = 'ask';
+  await queue.submit(conv, { prompt: 'tanya dulu' });
+  expect(agent.runs[0].added).toHaveLength(0);
+  expect(queue.queued(conv.id)).toHaveLength(1);
+  expect(queue.canAdd(conv, queue.queued(conv.id)[0])).toBe(false);
+  agent.runs[0].finish();
+  await until(() => agent.runs.length === 2);
+  expect(agent.runs[1].options.permission).toBe('ask');
+  agent.runs[1].finish();
+  await until(() => !conv.running);
+});

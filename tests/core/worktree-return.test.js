@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { realpath, writeFile } from 'node:fs/promises';
+import { realpath, unlink, writeFile } from 'node:fs/promises';
 import { createNodePlatform } from '../../src/platform/node.js';
 import { createWorktree, inspectRepo } from '../../src/core/worktree.js';
 import {
@@ -87,7 +87,7 @@ test('handoffToProject detects tracked and untracked conflicts before touching t
   expect(await handoffToProject(platform, worktree)).toEqual({ applied: false, copied: 0 });
 
   // Setelah semua perbedaan hilang, worktree kosong ditolak.
-  await platform.fs.trash(`${worktree.path}/baru.txt`);
+  await unlink(`${worktree.path}/baru.txt`);
   await expect(handoffToProject(platform, worktree)).rejects.toThrow('Tidak ada perubahan worktree');
 }));
 

@@ -100,6 +100,7 @@ export function createTaskQueue({
   const pendingRetries = new Set();
   /** Chats whose next turn may try despite quota data (event-based providers, user's "Coba lagi"). */
   const quotaOverride = new Set();
+  let adopting = false;
   let pumping = false;
   let again = false;
 
@@ -135,6 +136,7 @@ export function createTaskQueue({
 
   /** Start every queue head that may run now. Re-entrant calls collapse into one more pass. */
   async function pump() {
+    if (adopting) return;
     if (pumping) { again = true; return; }
     pumping = true;
     try {
@@ -171,7 +173,7 @@ export function createTaskQueue({
    *   kind?: TaskItem['kind'], priority?: number, context?: TaskContext}} input
    */
   async function submit(conv, { prompt, titleText = prompt, files = [], clientKey, kind = 'message', priority = 0, context, networkAccess = false }) {
-    if (!prompt.trim() || !conv.loaded || conv.archived || conv.deleting) return false;
+    if (state.restoringQueue || !prompt.trim() || !conv.loaded || conv.archived || conv.deleting) return false;
     const captured = context ?? { ...captureContext(state, conv), ...(networkAccess ? { networkAccess: true } : {}) };
     const repo = getRepo();
     const chats = getChats();
@@ -222,7 +224,7 @@ export function createTaskQueue({
 
   /** @param {Conversation} conv @param {TaskItem} item */
   function addToRunningTurn(conv, item) {
-    if (item.context.networkAccess || hasChatNetwork(conv, item.context) || item.files.length || !turns.input?.(conv, item.prompt, item.id, item.context.agent)) return false;
+    if (item.context.networkAccess || hasChatNetwork(conv, item.context) || item.files.length || !turns.input?.(conv, item.prompt, item.id, item.context.agent, item.context.permission)) return false;
     item.status = 'added';
     paused.delete(conv.id);
     store.notify();
@@ -231,7 +233,7 @@ export function createTaskQueue({
 
   /** Whether a queued message of this chat can join the running turn now. @param {Conversation} conv */
   function canAdd(conv, item) {
-    return Boolean(conv.running && !item.context.networkAccess && !hasChatNetwork(conv, item.context) && !item.files.length && turns.canInput?.(conv, item.context.agent));
+    return Boolean(conv.running && !item.context.networkAccess && !hasChatNetwork(conv, item.context) && !item.files.length && turns.canInput?.(conv, item.context.agent, item.context.permission));
   }
 
   /**
@@ -665,13 +667,18 @@ export function createTaskQueue({
     await repo.recoverQueue({ keep: [...live] });
     const rows = await repo.listQueue({ statuses: ['queued', 'interrupted', 'running'] });
     const running = rows.filter(row => row.status === 'running' && live.has(row.id)).map(fromRow);
+    const pendingQuestions = await repo.listPendingQuestionChats();
     items = [...rows.filter(row => row.status === 'queued').map(fromRow), ...running];
     interrupted = rows.filter(row => row.status === 'interrupted').map(fromRow);
     for (const item of items) if (item.kind === 'message' && item.status === 'queued') paused.add(item.conversationId);
-    for (const id of await repo.listPendingQuestionChats()) questionChats.add(id);
-    store.notify();
+    for (const id of pendingQuestions) questionChats.add(id);
+    // Reserve active chats and folders before any follow-up can start.
+    adopting = true;
+    try {
+      store.notify();
+      await Promise.all(running.map(adopt));
+    } finally { adopting = false; }
     void pump();
-    for (const item of running) void adopt(item);
   }
 
   /**

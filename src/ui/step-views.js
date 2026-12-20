@@ -117,17 +117,22 @@ export function createDiffView(lines, path) {
   return el;
 }
 
-function collapsible(className, text, label, previewLines, language = '') {
-  const wrap = document.createElement('div');
-  wrap.className = className;
-  const lines = text.replace(/\n+$/, '').split('\n');
+function collapsible(className, label, previewLines, language = '') {
+  const el = document.createElement('div');
+  el.className = className;
   const body = document.createElement('pre');
   body.className = `${className}-text`;
-  const full = lines.join('\n');
-  const long = lines.length > previewLines;
-  const render = value => {
+  body.tabIndex = 0;
+  body.setAttribute('aria-label', label);
+  const more = document.createElement('button');
+  more.type = 'button';
+  more.className = 'step-more';
+  el.append(body);
+  let full;
+  let expanded = false;
+  function render(value) {
     if (!language) {
-      body.textContent = value;
+      if (body.textContent !== value) body.textContent = value;
       return;
     }
     const prompt = document.createElement('span');
@@ -136,50 +141,71 @@ function collapsible(className, text, label, previewLines, language = '') {
     const code = document.createElement('span');
     highlightInto(code, value, language);
     body.replaceChildren(prompt, code);
-  };
-  render(long ? lines.slice(0, previewLines).join('\n') : full);
-  wrap.append(body);
-  if (long) {
-    const more = document.createElement('button');
-    more.type = 'button';
-    more.className = 'step-more';
+  }
+  more.addEventListener('click', () => {
+    expanded = true;
+    render(full);
+    body.focus({ preventScroll: true });
+    more.remove();
+  });
+  function update(text) {
+    const next = text.replace(/\n+$/, '');
+    if (next === full) return;
+    full = next;
+    const lines = expanded ? [] : full.split('\n');
+    if (lines.length <= previewLines) {
+      render(full);
+      if (el.contains(more)) more.remove();
+      return;
+    }
+    render(lines.slice(0, previewLines).join('\n'));
     more.textContent = `Tampilkan semua (${lines.length} baris)`;
     more.setAttribute('aria-label', `${label}: tampilkan semua ${lines.length} baris`);
-    more.addEventListener('click', () => {
-      render(full);
-      body.tabIndex = 0;
-      body.setAttribute('aria-label', label);
-      body.focus();
-      more.remove();
-    });
-    wrap.append(more);
+    if (!el.contains(more)) el.append(more);
   }
-  return wrap;
+  return { el, update };
 }
 
-/**
- * Command block: "$ command" followed by its output (or "Tidak ada output").
- * @param {string} command
- * @param {string} output
- * @param {string} state
- */
-export function createCommandView(command, output, state) {
+/** Keep the prompt and output nodes mounted while the command is running. */
+export function createCommandDetail(command) {
   const el = document.createElement('div');
   el.className = 'step-command';
   el.tabIndex = 0;
   el.setAttribute('aria-label', 'Perintah dan keluarannya');
-  const prompt = collapsible('step-command-line', command, 'Perintah', COMMAND_PREVIEW_LINES, 'bash');
-  el.append(prompt);
-  const trimmed = output && output !== command ? output : '';
-  if (trimmed.trim()) {
-    el.append(collapsible('step-command-output', trimmed, 'Keluaran', OUTPUT_PREVIEW_LINES));
-  } else if (state !== 'running') {
-    const empty = document.createElement('p');
-    empty.className = 'step-command-empty';
-    empty.textContent = 'Tidak ada output';
-    el.append(empty);
+  const prompt = collapsible('step-command-line', 'Perintah', COMMAND_PREVIEW_LINES, 'bash');
+  prompt.update(command);
+  el.append(prompt.el);
+  let result;
+  let empty;
+  function update(output, state) {
+    if (output && output !== command && output.trim()) {
+      if (empty) {
+        empty.remove();
+        empty = undefined;
+      }
+      if (!result) {
+        result = collapsible('step-command-output', 'Keluaran', OUTPUT_PREVIEW_LINES);
+        el.append(result.el);
+      }
+      result.update(output);
+      return;
+    }
+    result?.el.remove();
+    result = undefined;
+    if (state !== 'running' && !empty) {
+      empty = document.createElement('p');
+      empty.className = 'step-command-empty';
+      empty.textContent = 'Tidak ada output';
+      el.append(empty);
+    }
   }
-  return el;
+  return { el, update };
+}
+
+export function createCommandView(command, output, state) {
+  const view = createCommandDetail(command);
+  view.update(output, state);
+  return view.el;
 }
 
 const todoLabels = { pending: 'Belum', in_progress: 'Sedang dikerjakan', completed: 'Selesai' };

@@ -132,7 +132,10 @@ export async function* withCodexContext(platform, opts, events) {
     if (event.type === 'done' && event.status === 'success' && usage && !opts.signal?.aborted) {
       const index = await readRolloutUsage(platform, sessionId);
       const normalized = matchedUsage(index, usage);
-      if (normalized && !opts.signal?.aborted) yield normalized;
+      if (normalized && !opts.signal?.aborted) {
+        yield { ...normalized, contextTokens: normalized.contextTokens ?? usage.contextTokens,
+          contextWindow: normalized.contextWindow ?? usage.contextWindow };
+      }
     }
     yield event;
   }

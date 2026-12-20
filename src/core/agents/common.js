@@ -1,3 +1,4 @@
+import { bindClaudeControl } from './claude-control.js';
 /** @typedef {import('../../platform/contract.js').Platform} Platform */
 /** @typedef {import('../../platform/contract.js').ProcessHandle} ProcessHandle */
 
@@ -348,7 +349,16 @@ export async function* attachAgent(platform, opts, agent, parseLine) {
     return;
   }
   // A Claude process keeps stdin open after its final result; a live turn closes it there, so a replay must too.
-  const closeInput = agent === 'claude' ? () => { void Promise.resolve().then(() => handle.end()).catch(() => {}); } : null;
+  let closed = false;
+  const closeInput = agent === 'claude' ? () => {
+    if (closed) return;
+    closed = true;
+    opts.onApproval?.(null);
+    void Promise.resolve().then(() => handle.end()).catch(() => {});
+  } : null;
+  if (agent === 'claude' && opts.permission === 'ask') {
+    bindClaudeControl(state, opts, data => handle.write(data), () => closed, closeInput);
+  }
   yield* processEvents(handle, agent, parseLine, opts, () => {}, state, closeInput);
 }
 
@@ -449,7 +459,8 @@ export async function* runAgent(platform, opts, agent, buildCommand, parseLine, 
     if (!warmEntry) {
       const interactive = rpc ? interactiveOptions(agent, opts, cwd) : null;
       handle = persistent
-        ? platform.sessions.start(opts.sessionKey, absoluteCommand(cmd), args, interactive ? { cwd, interactive } : { cwd })
+        ? platform.sessions.start(opts.sessionKey, absoluteCommand(cmd), args, interactive ? { cwd, interactive }
+          : agent === 'claude' && opts.permission === 'ask' && opts.onApproval ? { cwd, claudeControl: true } : { cwd })
         : platform.proc.spawn(absoluteCommand(cmd), args, { cwd });
       if (interactive && !persistent) handle = interactiveProcess(handle, interactive);
       if (useWarm) warmEntry = createWarmEntry(platform, handle, agent, poolKey, opts.sessionId ?? null);

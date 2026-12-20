@@ -22,8 +22,12 @@ test('a late task update is persisted in its original reply after the main turn 
   const running = await store.getMessage(turn.assistantMessageId);
   expect(running.steps).toMatchObject([{ title: 'Subagen', background: true, state: 'running' }]);
   await chats.recordEvent(turn, { ...background, state: 'done', detail: 'Hasil subtugas' });
+  await Promise.all([
+    chats.recordEvent(turn, { type: 'text', delta: '\nHasil' }),
+    chats.recordEvent(turn, { type: 'text', delta: ' lanjutan' }),
+  ]);
   const reopened = await createConversationService(platform, await openStore(platform, { dir })).open(chat.id);
-  expect(reopened.messages[1]).toMatchObject({ text: 'Jawaban utama', status: 'done', steps: [
+  expect(reopened.messages[1]).toMatchObject({ text: 'Jawaban utama\nHasil lanjutan', status: 'done', steps: [
     { id: running.steps[0].id, background: true, state: 'done', detail: 'Hasil subtugas' },
   ] });
 }));

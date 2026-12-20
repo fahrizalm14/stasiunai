@@ -7,7 +7,8 @@ import { parseBtw } from '../../src/ui/side-chat.js';
 test('a side chat forks the parent Claude session without saving the fork', () => {
   const side = buildArgs({ cwd: '/test', sessionId: 'parent-1', sideChat: true, permission: 'read-only' });
   expect(side).toEqual(expect.arrayContaining(['--resume', 'parent-1', '--fork-session', '--no-session-persistence']));
-  expect(side).toContain('plan');
+  expect(side).toContain('--restricted');
+  expect(side[side.indexOf('--tools') + 1]).toBe('Read,Glob,Grep');
 });
 
 test('ordinary Claude turns never fork or drop persistence', () => {
@@ -87,7 +88,7 @@ test('askSideChat sends the fork as read-only and returns adapter events', async
   for await (const event of askSideChat(fake, { sessionId: 'parent-1', cwd: '/test', question: 'Apa?', history: [] })) events.push(event);
 
   expect(seen).toHaveLength(1);
-  expect(seen[0].args).toEqual(expect.arrayContaining(['--resume', 'parent-1', '--fork-session', '--no-session-persistence', '--permission-mode', 'plan']));
+  expect(seen[0].args).toEqual(expect.arrayContaining(['--resume', 'parent-1', '--fork-session', '--no-session-persistence', '--restricted', '--tools', 'Read,Glob,Grep']));
   expect(events).toContainEqual({ type: 'text', delta: 'Jawab' });
   expect(events.at(-1)).toEqual({ type: 'done', status: 'success' });
 });
