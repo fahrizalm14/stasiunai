@@ -141,7 +141,7 @@ export async function catalog(platform, repo, folder, chatId, kind = '') {
 }
 
 export async function extensionsForTurn(platform, repo, folder, chatId, prompt, agent, opts) {
-  const result = { suffix: '', mcpServers: [], selected: [] };
+  const result = { suffix: '', mcpServers: [], selected: [], withheldMcp: /** @type {string[]} */ ([]) };
   if (opts.remote || opts.minimal || opts.sideChat) return result;
   const plan = canGrantTurnMcp({ ...opts, agent });
   const allow = opts.permission === 'ask' || (agent !== 'agy' && opts.permission === 'edit') || (plan && opts.mcpAccess === true);
@@ -179,6 +179,7 @@ export async function extensionsForTurn(platform, repo, folder, chatId, prompt, 
     : '') + 'When a listed skill matches the request, read its SKILL.md before answering.';
   result.suffix = [policy, hint, 'Allowed MCP: ' + JSON.stringify(result.mcpServers.map(s => s.name)),
     ...(withheld.length ? [planMcpInstruction(withheld)] : []), ...lines].join('\n');
+  result.withheldMcp = withheld;
   return result;
 }
 

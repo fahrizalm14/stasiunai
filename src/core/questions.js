@@ -5,7 +5,8 @@ const BLOCK = new RegExp(`(?<!\\x60)${FENCE}stasiunai-question[ \\t]*\\r?\\n([\\
 export const MAX_OPTIONS = 8;
 export const MAX_QUESTIONS = 6;
 const MAX_QUESTION_LENGTH = 2_000;
-const MAX_OPTION_LENGTH = 200;
+// Generous so one wordy option does not turn the whole block back into raw code.
+const MAX_OPTION_LENGTH = 500;
 const MAX_CLOSING_LENGTH = 300;
 
 /**

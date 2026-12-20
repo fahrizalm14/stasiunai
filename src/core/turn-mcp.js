@@ -12,6 +12,8 @@ export function canGrantTurnMcp({ agent, permission, remote, minimal, sideChat }
 /** @param {string[]} names enabled MCP servers that were not loaded for this Plan turn */
 export function planMcpInstruction(names) {
   return 'MCP servers enabled but not loaded in StasiunAI Plan: ' + JSON.stringify(names) + '. '
-    + 'If the request needs one of them, end your reply with this exact block as the very last lines (no text after it) '
-    + 'so StasiunAI asks the user to allow MCP:\n\n\x60\x60\x60stasiunai-permission\nmcp\n\x60\x60\x60';
+    + 'If the request needs one of them, names one, asks about MCP, or you would offer to use or request it, '
+    + 'end your reply with this exact block as the very last lines (no text after it) so StasiunAI asks the user to allow MCP. '
+    + 'Never ask in prose (for example "tell me and I will request permission"); the block is the only way to request it:'
+    + '\n\n\x60\x60\x60stasiunai-permission\nmcp\n\x60\x60\x60';
 }

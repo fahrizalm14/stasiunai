@@ -54,3 +54,26 @@ test('a Plan MCP request becomes a retryable dock prompt that survives a reload'
   expect(applyTurnOutcome(granted, context, { mcpAccess: true }).mcpIssue).toEqual({ canRetry: false });
   expect(activeTurnPrompt({ running: false, messages: [granted] })).toBeNull();
 });
+
+test('a Plan turn that withheld enabled MCP offers the grant even when the model asked in prose', () => {
+  const context = { agent: 'claude', prompt: 'cek mcp aktif', permission: 'read', cwd: '/work' };
+  const prose = 'nexwage-crm belum dimuat. Beri tahu saya dan saya akan meminta izinnya.';
+  const message = { id: 'a2', role: 'assistant', status: 'done', text: prose, steps: [] };
+  const meta = applyTurnOutcome(message, context, { withheldMcp: ['nexwage-crm'] });
+  expect(meta.mcpIssue).toEqual({ canRetry: true, auto: true });
+  expect(activeTurnPrompt({ running: false, messages: [message] })).toMatchObject({ kind: 'mcp' });
+  const restored = { id: 'a2', role: 'assistant', status: 'done' };
+  restoreTurnOutcome(restored, meta);
+  expect(restored.mcpIssue).toEqual({ canRetry: true, auto: true });
+  // The agent's own question comes first; the offer waits behind it.
+  const asking = { ...message, question: { prompt: 'Lanjut?', options: [], status: 'pending' } };
+  expect(activeTurnPrompt({ running: false, messages: [asking] })).toMatchObject({ kind: 'question' });
+  // No offer without withheld servers, after a grant, outside Plan, or for a failed turn.
+  for (const [ctx, env, status] of [[context, {}, 'done'], [context, { withheldMcp: ['x'], mcpAccess: true }, 'done'],
+    [{ ...context, permission: 'edit' }, { withheldMcp: ['x'] }, 'done'], [context, { withheldMcp: ['x'] }, 'error']]) {
+    const other = { id: 'a3', role: 'assistant', status, text: prose, steps: [] };
+    applyTurnOutcome(other, ctx, env);
+    expect(other.mcpIssue).toBeUndefined();
+  }
+  expect(planMcpInstruction(['crm'])).toContain('Never ask in prose');
+});

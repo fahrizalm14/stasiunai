@@ -17,7 +17,8 @@ import { MISSING_SESSION_CODE } from '../core/agents/missing-session.js';
  * @param {import('./state.js').ChatMessage & {denials?: any[], blocked?: any, question?: MessageQuestion}} message
  * @param {{agent: string, prompt?: string, files?: string[], model?: string, effort?: string,
  *   permission?: string, cwd?: string, remote?: boolean}} context
- * @param {{platformKind?: string, accessState?: string, protectWrites?: boolean, networkAccess?: boolean, mcpAccess?: boolean}} [env]
+ * @param {{platformKind?: string, accessState?: string, protectWrites?: boolean, networkAccess?: boolean, mcpAccess?: boolean,
+ *   withheldMcp?: string[]}} [env]
  */
 export function applyTurnOutcome(message, context, env = {}) {
   const app = {
@@ -42,8 +43,12 @@ export function applyTurnOutcome(message, context, env = {}) {
     ? { canRetry: !env.networkAccess && canGrantTurnNetwork({ ...context, protectWrites: env.protectWrites }) }
     : null;
   if (networkIssue) message.networkIssue = networkIssue;
-  // Plan asked for MCP: offer a retry with the enabled servers loaded, like the network grant.
-  const mcpIssue = requestKind === 'mcp' ? { canRetry: !env.mcpAccess && canGrantTurnMcp(context) } : null;
+  // Plan asked for MCP: offer a retry with the enabled servers loaded, like the network grant. Models
+  // often offer MCP in prose instead of the block, so a finished Plan turn that withheld enabled servers
+  // also offers it (`auto`), ranked below a pending question in the dock.
+  const canRetryMcp = !env.mcpAccess && canGrantTurnMcp(context);
+  const mcpIssue = requestKind === 'mcp' ? { canRetry: canRetryMcp }
+    : message.status === 'done' && canRetryMcp && env.withheldMcp?.length ? { canRetry: true, auto: true } : null;
   if (mcpIssue) message.mcpIssue = mcpIssue;
   // A question counts only when the turn ended normally; a failed turn keeps its block as text.
   const parsed = message.status === 'done' ? readQuestion(message.text ?? '') : null;
@@ -119,7 +124,7 @@ export function restoreTurnOutcome(message, meta) {
     message.networkIssue = { canRetry: meta.networkIssue.canRetry === true };
   }
   if (meta.mcpIssue && message.status !== 'superseded') {
-    message.mcpIssue = { canRetry: meta.mcpIssue.canRetry === true };
+    message.mcpIssue = { canRetry: meta.mcpIssue.canRetry === true, ...(meta.mcpIssue.auto === true ? { auto: true } : {}) };
   }
   if (meta.sessionMissing && typeof meta.sessionMissing === 'object') {
     message.error = { code: MISSING_SESSION_CODE, message: String(meta.sessionMissing.message ?? '') };

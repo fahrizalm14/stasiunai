@@ -243,6 +243,8 @@ export function createChatTurns({
     const mcpAccess = (options.mcpAccess === true || hasChatMcp(conv, context)) && canGrantTurnMcp({ ...options, agent });
     if (mcpAccess) options.mcpAccess = true;
     else delete options.mcpAccess;
+    /** @type {string[]} Enabled MCP servers this Plan turn did not load. */
+    let withheldMcp = [];
     const seededSteps = conv.pendingSteps?.length ? conv.pendingSteps : [];
     if (seededSteps.length) conv.pendingSteps = [];
     const backgroundOwner = nextId('turn');
@@ -533,6 +535,7 @@ export function createChatTurns({
         const extensions = !repo ? null : platform.fs?.home
           ? await extensionsForTurn(platform, repo, folder, conv.id, prompt, agent, { ...options, protectWrites })
           : await chatExtensions(repo, agent, backgroundFolder, prompt, { ...options, protectWrites });
+        withheldMcp = extensions?.withheldMcp ?? [];
         if (extensions?.suffix) agentPrompt = extensions.suffix.trim() + '\n\n' + agentPrompt;
         const filterDiagnostic = diagnosticFilter(extensions?.mcpServers);
         for (const name of extensions?.selected ?? []) {
@@ -653,7 +656,7 @@ export function createChatTurns({
             if (fallbackPlan) await recordStep(fallbackPlan);
             fallbackPlan = undefined;
             await attachOutputs();
-            const meta = applyTurnOutcome(message, context, { ...getPermissionEnv(), protectWrites, networkAccess, mcpAccess });
+            const meta = applyTurnOutcome(message, context, { ...getPermissionEnv(), protectWrites, networkAccess, mcpAccess, withheldMcp });
             if (meta) await persistEvent({ type: 'meta', meta });
           }
           if (event?.type === 'approval' || event?.type === 'approval-resolved') approvalsChanged = true;
@@ -703,7 +706,7 @@ export function createChatTurns({
       }
       if (!sawDone) {
         // Streams that throw or end without a terminal event still record retry context.
-        const meta = applyTurnOutcome(message, context, { ...getPermissionEnv(), protectWrites, networkAccess, mcpAccess });
+        const meta = applyTurnOutcome(message, context, { ...getPermissionEnv(), protectWrites, networkAccess, mcpAccess, withheldMcp });
         if (meta) await persistEvent({ type: 'meta', meta });
         await persistEvent({ type: 'done', status: message.status === 'stopped' ? 'stopped' : 'error' });
       }

@@ -38,6 +38,10 @@ test('reads a valid end-of-turn question and keeps invalid blocks as text', () =
   expect(parseQuestionBody('Pilih?\n- A\n- A')).toBeNull();
   expect(parseQuestionBody('- A')).toBeNull();
   expect(readQuestion(`${F}stasiunai-question\n- A\n${F}`)).toBeNull();
+  // A wordy option (over 200 chars) still parses instead of leaking the block as raw code.
+  const wordy = 'Perjelas instruksi: ' + 'kirim blok izin saat pengguna menanyakan server MCP. '.repeat(4);
+  expect(parseQuestionBody(`Mau diperbaiki dengan cara apa?\n- ${wordy}\n- Biarkan`)).toMatchObject({ options: [wordy.trim(), 'Biarkan'] });
+  expect(parseQuestionBody(`Pilih?\n- ${'x'.repeat(501)}`)).toBeNull();
   expect(parseQuestionBody('Isian bebas saja?')).toEqual({ prompt: 'Isian bebas saja?', options: [] });
   expect(parseQuestionBody('Pilih?\n1. Satu\n2. Dua')).toEqual({ prompt: 'Pilih?', options: ['Satu', 'Dua'] });
   expect(parseQuestionBody('Fitur apa?\nMode: multi\n- Login\n- Dark mode')).toEqual({ prompt: 'Fitur apa?', options: ['Login', 'Dark mode'], multi: true });
