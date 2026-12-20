@@ -1,15 +1,42 @@
 // Single-turn RPC clients. The process owner runs the handshake exactly once, including across UI reloads.
 import { normalizeTodos, planStep } from '../plans.js';
 import { isInsidePath, normalizeAbsolutePath } from '../scoped-files.js';
+import { agyStepInfo } from '../step-info.js';
+import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.js';
 
 const text = value => typeof value === 'string' ? value : '';
 const lines = (...items) => items.map(text).filter(Boolean).join('\n');
 const done = status => ({ type: 'done', status });
 const keyOf = id => typeof id + ':' + id;
 
+function acpToolKind(kind) {
+  if (kind === 'execute') return 'command';
+  if (['edit', 'delete', 'move', 'read', 'search'].includes(kind)) return 'file';
+  if (kind === 'think') return 'thinking';
+  return 'tool';
+}
+
+function acpStepInfo(item) {
+  const fromRaw = agyStepInfo(text(item.title) || text(item.kind), item.rawInput);
+  if (fromRaw) return fromRaw;
+  const command = text(item.rawInput?.CommandLine) || text(item.rawInput?.command);
+  if (item.kind === 'execute' && command) return { op: 'command', command: command.slice(0, 400) };
+  const path = (Array.isArray(item.locations) ? item.locations.map(loc => text(loc?.path)).find(Boolean) : '')
+    || text(item.rawInput?.TargetFile) || text(item.rawInput?.AbsolutePath)
+    || text(item.rawInput?.Path) || text(item.rawInput?.path) || text(item.rawInput?.file_path);
+  if (!path) return undefined;
+  const op = ['edit', 'move'].includes(item.kind) ? 'edit'
+    : item.kind === 'delete' ? 'delete'
+      : item.kind === 'read' ? 'read'
+        : item.kind === 'search' ? 'search'
+          : undefined;
+  return op ? { op, path } : undefined;
+}
+
 export function interactiveProtocol(options, send, emit, finish) {
   const codex = options.agent === 'codex';
   const { sessionId, cwd, prompt, model, effort } = options;
+  const fork = !codex && Boolean(options.sideChat && sessionId);
   const preset = options.permission === 'read-only' || options.permission === 'read' ? 'read'
     : options.permission === 'workspace-write' || options.permission === 'edit' || options.permission === 'full' ? 'edit'
       : 'ask';
@@ -30,7 +57,37 @@ export function interactiveProtocol(options, send, emit, finish) {
   let stage = 'init';
   let configQueue = [];
   let outputLength = 0;
+  let acpContextTokens = 0;
+  let acpContextWindow = 0;
+  let thoughtIndex = 0;
+  let thoughtActive = false;
+  let thoughtText = '';
   const seenRequests = new Set();
+  function finishThought() {
+    if (!thoughtActive) return;
+    emit({ type: 'step', key: `thought-${thoughtIndex}`, kind: 'thinking', state: 'done', title: 'Penalaran', detail: thoughtText });
+    thoughtActive = false;
+    thoughtText = '';
+    thoughtIndex += 1;
+  }
+  function emitAcpUsage(usage) {
+    if (!usage && !(acpContextTokens > 0)) return;
+    const inputTokens = Number(usage?.inputTokens ?? 0);
+    const outputTokens = Number(usage?.outputTokens ?? 0);
+    const cacheReadTokens = usage?.cachedReadTokens ?? usage?.cacheReadTokens;
+    const cacheWriteTokens = usage?.cachedWriteTokens ?? usage?.cacheWriteTokens;
+    const thinkingTokens = Number(usage?.thoughtTokens ?? usage?.thinkingTokens ?? 0);
+    emit({
+      type: 'usage',
+      inputTokens: Number.isFinite(inputTokens) ? inputTokens : 0,
+      outputTokens: Number.isFinite(outputTokens) ? outputTokens : 0,
+      ...(Number.isFinite(cacheReadTokens) && cacheReadTokens >= 0 ? { cacheReadTokens } : {}),
+      ...(Number.isFinite(cacheWriteTokens) && cacheWriteTokens >= 0 ? { cacheWriteTokens } : {}),
+      ...(Number.isFinite(thinkingTokens) && thinkingTokens > 0 ? { thinkingTokens } : {}),
+      ...(acpContextTokens > 0 ? { contextTokens: acpContextTokens } : {}),
+      ...(acpContextWindow > 0 ? { contextWindow: acpContextWindow } : {}),
+    });
+  }
   function append(delta) {
     if (!delta) return;
     outputLength += delta.length;
@@ -39,7 +96,9 @@ export function interactiveProtocol(options, send, emit, finish) {
   const call = (id, method, params) => send({ id, method, params });
   const reply = (id, result) => send({ id, result });
   const fail = message => {
-    emit({ type: 'error', code: 'EPROTO', message: message || 'Agen tidak dapat memulai mode Tanya.' });
+    const textMessage = message || (preset === 'ask' ? 'Agen tidak dapat memulai mode Tanya.' : 'Agen tidak dapat memulai sesi.');
+    const code = isMissingSessionError(options.agent, textMessage) ? MISSING_SESSION_CODE : 'EPROTO';
+    emit({ type: 'error', code, message: textMessage });
     finish(done('error'));
   };
   const policy = { approvalPolicy: 'on-request', approvalsReviewer: 'user' };
@@ -65,7 +124,7 @@ export function interactiveProtocol(options, send, emit, finish) {
   function response({ id, error, result }) {
     if (id !== stage) return;
     if (error || !result) return fail(/authentication required/i.test(error?.message)
-      ? 'Masuk ke akun CLI terlebih dahulu untuk menggunakan mode Tanya.' : text(error?.message));
+      ? 'Masuk ke akun CLI terlebih dahulu untuk melanjutkan.' : text(error?.message));
     if (id === 'init') {
       stage = 'open';
       if (codex) {
@@ -78,11 +137,16 @@ export function interactiveProtocol(options, send, emit, finish) {
         if (mcpServers.some(server => server.type === 'http') && !result.agentCapabilities?.mcpCapabilities?.http) {
           return fail('ACP tidak mendukung server MCP HTTP yang aktif. Nonaktifkan server tersebut dahulu.');
         }
-        call('open', sessionId ? 'session/load' : 'session/new', { cwd, mcpServers, sessionId });
+        if (fork && !result.agentCapabilities?.sessionCapabilities?.fork && !result.agentCapabilities?.session_capabilities?.fork) {
+          return fail('Versi CLI Antigravity ini belum mendukung fork sesi untuk /btw.');
+        }
+        const method = fork ? 'session/fork' : sessionId ? 'session/load' : 'session/new';
+        call('open', method, { cwd, mcpServers, sessionId });
       }
     } else if (id === 'open') {
-      session = codex ? result.thread?.id : sessionId || result.sessionId;
-      if (!text(session) || (sessionId && session !== sessionId)) return fail('ID sesi agen tidak cocok.');
+      session = codex ? result.thread?.id : fork ? result.sessionId : sessionId || result.sessionId;
+      if (!text(session) || (!fork && sessionId && session !== sessionId)) return fail('ID sesi agen tidak cocok.');
+      if (fork && session === sessionId) return fail('ACP gagal membuat fork sesi terpisah.');
       if (!codex) {
         const optionsList = Array.isArray(result.configOptions) ? result.configOptions : [];
         const findOpt = (idOrCat) => optionsList.find(item => item.category === idOrCat || item.id === idOrCat);
@@ -125,7 +189,8 @@ export function interactiveProtocol(options, send, emit, finish) {
       turn = result.turn?.id;
       stage = 'running';
     } else if (id === 'run') {
-      if (result.usage) emit({ type: 'usage', inputTokens: result.usage.inputTokens ?? 0, outputTokens: result.usage.outputTokens ?? 0 });
+      finishThought();
+      if (result.usage || acpContextTokens > 0) emitAcpUsage(result.usage);
       finish(done(result.stopReason === 'cancelled' ? 'stopped' : 'success'));
     }
   }
@@ -202,15 +267,35 @@ export function interactiveProtocol(options, send, emit, finish) {
     if (!codex) {
       if (method !== 'session/update' || p.sessionId !== session) return;
       const u = p.update ?? {};
-      if (u.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text') append(text(u.content.text));
+      if (u.sessionUpdate === 'agent_thought_chunk' && u.content?.type === 'text') {
+        const chunk = text(u.content.text);
+        if (chunk) {
+          thoughtActive = true;
+          thoughtText += chunk;
+          emit({ type: 'step', key: `thought-${thoughtIndex}`, kind: 'thinking', state: 'running', title: 'Penalaran', detail: thoughtText });
+        }
+      }
+      if (u.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text') {
+        finishThought();
+        append(text(u.content.text));
+      }
       if (u.sessionUpdate === 'plan') publishPlan(u.entries);
+      if (u.sessionUpdate === 'usage_update') {
+        if (Number.isFinite(u.used) && u.used > 0) acpContextTokens = u.used;
+        if (Number.isFinite(u.size) && u.size > 0) acpContextWindow = u.size;
+        if (u._meta?.antigravity?.turnUsage || acpContextTokens > 0) emitAcpUsage(u._meta?.antigravity?.turnUsage);
+      }
       if (['tool_call', 'tool_call_update'].includes(u.sessionUpdate) && u.toolCallId) {
+        finishThought();
         const item = { ...tools.get(u.toolCallId), ...u };
         tools.set(item.toolCallId, item);
         const state = ({ completed: 'done', failed: 'error' })[item.status] || 'running';
-        const kind = item.kind === 'execute' ? 'command' : ['edit', 'delete', 'move'].includes(item.kind) ? 'file' : 'tool';
+        const kind = acpToolKind(item.kind);
+        const info = acpStepInfo(item);
+        const commandDetail = text(item.rawInput?.CommandLine) || text(item.rawInput?.command);
         emit({ type: 'step', key: item.toolCallId, kind, state, title: text(item.title) || 'Alat',
-          detail: lines(item.rawInput?.command, item.content?.map(part => text(part.content?.text)).join('\n')) });
+          detail: lines(commandDetail, item.content?.map(part => text(part.content?.text)).join('\n')),
+          ...(info ? { info } : {}) });
       }
       return;
     }

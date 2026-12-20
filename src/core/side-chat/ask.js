@@ -1,7 +1,7 @@
 /**
- * Side-chat questions for Claude Code. A question forks the chat's Claude session with
- * `--fork-session --no-session-persistence`: the parent transcript is never resumed in place or appended to.
- * Codex and Antigravity use separate sessions with a bounded transcript as background.
+ * Side-chat questions. Claude Code forks via `--fork-session --no-session-persistence`, and Antigravity
+ * forks via `agy acp` `session/fork`: the parent transcript is never resumed in place or appended to.
+ * Codex uses a separate session with a bounded transcript as background.
  */
 
 import * as claude from '../agents/claude.js';
@@ -82,9 +82,8 @@ export function sideChatPrompt(question, history, context = []) {
  * @returns {AsyncGenerator<import('../agents/common.js').AgentEvent>}
  */
 export function askSideChat(platform, { agent = 'claude', sessionId, cwd, model, effort, question, history, context = [], signal }) {
-  if (agent === 'codex' || agent === 'agy') {
-    const runner = agent === 'agy' ? agy : codex;
-    return runner.run(platform, {
+  if (agent === 'codex') {
+    return codex.run(platform, {
       cwd,
       prompt: sideChatPrompt(question, history, context),
       model,
@@ -94,7 +93,8 @@ export function askSideChat(platform, { agent = 'claude', sessionId, cwd, model,
       signal,
     });
   }
-  return claude.run(platform, {
+  const runner = agent === 'agy' ? agy : claude;
+  return runner.run(platform, {
     cwd,
     prompt: sideChatPrompt(question, history),
     sessionId,
