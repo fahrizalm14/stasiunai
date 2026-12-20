@@ -336,7 +336,9 @@ test('agy uses ACP with --include-default-customizations=false for local Plan an
   expect(agy.useAcp({ cwd: '/proj', permission: 'read-only' }, { kind: 'desktop' })).toBe(true);
   expect(agy.useAcp({ cwd: '/proj', permission: 'edit' }, { kind: 'bridge' })).toBe(true);
   expect(agy.useAcp({ cwd: '/proj', permission: 'edit', remote: true }, { kind: 'desktop' })).toBe(false);
-  expect(agy.useAcp({ cwd: '/proj', permission: 'edit', minimal: true }, { kind: 'desktop' })).toBe(false);
+  expect(agy.useAcp({ cwd: '/proj', permission: 'edit', minimal: true }, { kind: 'desktop' })).toBe(true);
+  expect(agy.buildAcpArgs({ cwd: '/proj', permission: 'edit', artifactOutput: '/out', minimal: true }))
+    .toEqual(['acp', '--include-default-customizations=false', '--sandbox', '--add-dir=/proj']);
 
   // Plan auto-denies permission requests; Auto auto-approves them; both configure base model, thought_level, and mode.
   for (const [permission, expectedMode, expectedOption, expectDenied] of [
@@ -435,4 +437,56 @@ test('agy ACP sideChat forks the parent session and guards against missing fork 
   sameIdClient.receive({ id: 'open', result: { sessionId: 'parent-1' } });
   expect(sameIdEvents.some(e => e.type === 'error' && /fork sesi terpisah/i.test(e.message))).toBe(true);
   expect(sameIdEvents.at(-1)).toEqual({ type: 'done', status: 'error' });
+});
+
+test('agy ACP emits thinking steps, file/command step info, and ESESSIONMISSING on missing sessions', () => {
+  const events = [];
+  const client = interactiveProtocol(
+    { agent: 'agy', cwd: '/proj', prompt: 'cek', permission: 'edit' },
+    () => {},
+    e => events.push(e),
+    e => events.push(e),
+  );
+  client.start();
+  client.receive({ id: 'init', result: { protocolVersion: 1 } });
+  client.receive({ id: 'open', result: { sessionId: 'acp-work' } });
+  client.receive({ method: 'session/update', params: { sessionId: 'acp-work', update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Langkah 1. ' } } } });
+  client.receive({ method: 'session/update', params: { sessionId: 'acp-work', update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Baca file.' } } } });
+  expect(events.at(-1)).toEqual({ type: 'step', key: 'thought-0', kind: 'thinking', state: 'running', title: 'Penalaran', detail: 'Langkah 1. Baca file.' });
+
+  client.receive({
+    method: 'session/update',
+    params: {
+      sessionId: 'acp-work',
+      update: { sessionUpdate: 'tool_call', toolCallId: 't1', kind: 'read', status: 'completed', title: 'read_file', locations: [{ path: '/proj/a.js' }] },
+    },
+  });
+  expect(events).toContainEqual({ type: 'step', key: 'thought-0', kind: 'thinking', state: 'done', title: 'Penalaran', detail: 'Langkah 1. Baca file.' });
+  expect(events.at(-1)).toMatchObject({ type: 'step', key: 't1', kind: 'file', state: 'done', info: { op: 'read', path: '/proj/a.js' } });
+
+  client.receive({
+    method: 'session/update',
+    params: {
+      sessionId: 'acp-work',
+      update: { sessionUpdate: 'tool_call', toolCallId: 't2', kind: 'execute', status: 'in_progress', title: 'run_command', rawInput: { CommandLine: 'git status' } },
+    },
+  });
+  expect(events.at(-1)).toMatchObject({ type: 'step', key: 't2', kind: 'command', state: 'running', detail: 'git status', info: { op: 'command', command: 'git status' } });
+
+  client.receive({ method: 'session/update', params: { sessionId: 'acp-work', update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Siap jawab.' } } } });
+  client.receive({ method: 'session/update', params: { sessionId: 'acp-work', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Selesai.' } } } });
+  expect(events).toContainEqual({ type: 'step', key: 'thought-1', kind: 'thinking', state: 'done', title: 'Penalaran', detail: 'Siap jawab.' });
+
+  const missingEvents = [];
+  const missingClient = interactiveProtocol(
+    { agent: 'agy', cwd: '/proj', prompt: 'lanjut', sessionId: 'gone-1', permission: 'edit' },
+    () => {},
+    e => missingEvents.push(e),
+    e => missingEvents.push(e),
+  );
+  missingClient.start();
+  missingClient.receive({ id: 'init', result: { protocolVersion: 1 } });
+  missingClient.receive({ id: 'open', error: { code: -32002, message: 'Session not found: gone-1' } });
+  expect(missingEvents).toContainEqual({ type: 'error', code: 'ESESSIONMISSING', message: 'Session not found: gone-1' });
+  expect(missingEvents.at(-1)).toEqual({ type: 'done', status: 'error' });
 });

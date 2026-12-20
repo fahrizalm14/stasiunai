@@ -166,7 +166,7 @@ export function createCliManager({ platform, projectRoot, activeAgent, repo, cwd
       const local = scope.value === 'chat';
       native.hidden = local;
       app.hidden = !local;
-      hint.textContent = local ? 'Berlaku di ' + cwd + ' untuk ' + (id === 'agy' ? 'Tanya lokal (ACP)' : 'Auto dan Tanya') +
+      hint.textContent = local ? 'Berlaku di ' + cwd + ' untuk ' + (id === 'agy' ? 'sesi lokal (ACP)' : 'Auto dan Tanya') +
         '. Server tepercaya dapat menjalankan program dan mengakses jaringan. Tidak aktif di worktree terproteksi. Jangan masukkan rahasia.' : nativeHelp;
     };
     scope.addEventListener('change', update);

@@ -295,7 +295,7 @@ async function command(platform, opts) {
 }
 
 export function buildAcpArgs(opts) {
-  const permission = permissionPreset(opts.permission);
+  const permission = opts.minimal ? 'read' : permissionPreset(opts.permission);
   const args = ['acp', '--include-default-customizations=false'];
   if (permission === 'edit' && !opts.protectWrites) args.push('--dangerously-skip-permissions');
   else args.push('--sandbox');
@@ -306,7 +306,7 @@ export function buildAcpArgs(opts) {
 
 export function useAcp(opts, platform) {
   if (canAsk(opts)) return true;
-  return !opts.minimal && !opts.remote && platform?.kind !== 'fake';
+  return !opts.remote && platform?.kind !== 'fake';
 }
 
 export function run(platform, opts) {

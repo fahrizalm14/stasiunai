@@ -77,11 +77,11 @@ export function interactiveProcess(raw, options) {
 }
 
 export function interactiveOptions(agent, opts, cwd) {
-  const servers = agent === 'agy' && !opts.sideChat ? Object.entries(serverConfig(opts, agent)).map(([name, entry]) =>
+  const servers = agent === 'agy' && !opts.sideChat && !opts.minimal ? Object.entries(serverConfig(opts, agent)).map(([name, entry]) =>
     entry.url ? { name, type: 'http', url: entry.url, headers: [] } : { name, ...entry, env: [] }) : [];
-  return { agent, cwd, servers, prompt: opts.prompt, sessionId: opts.sessionId, model: opts.model,
-    effort: opts.effort, permission: opts.permission, sideChat: Boolean(opts.sideChat),
-    networkAccess: opts.networkAccess === true, artifactOutput: opts.artifactOutput,
+  return { agent, cwd, servers, prompt: opts.prompt, sessionId: opts.minimal ? undefined : opts.sessionId, model: opts.model,
+    effort: opts.effort, permission: opts.minimal ? 'read-only' : opts.permission, sideChat: Boolean(opts.sideChat),
+    networkAccess: opts.networkAccess === true, artifactOutput: opts.minimal ? undefined : opts.artifactOutput,
     protectWrites: Boolean(opts.protectWrites) };
 }
 

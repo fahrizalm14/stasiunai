@@ -46,6 +46,7 @@ test('the Antigravity resume failure is recognized as a missing session', () => 
   const events = parseAgy(AGY_RESULT, {});
   expect(errorCodes(events)).toEqual([MISSING_SESSION_CODE]);
   expect(events.at(-1)).toEqual({ type: 'done', status: 'error' });
+  expect(isMissingSessionError('agy', `Session not found: ${SID}`)).toBe(true);
 });
 
 test('patterns are agent-specific', () => {
