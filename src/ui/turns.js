@@ -369,6 +369,22 @@ export function createChatTurns({
       } : undefined);
     };
 
+    function readPlanUpdate(settled = false) {
+      const plan = readPlanBlocks(message.text, planOffset, !nativePlan || settled, planTodos, settled);
+      planOffset = plan.position;
+      if (!plan.todos) return;
+      // A native list owns task identities. Only apply status updates for that list.
+      const next = plan.todos;
+      if (nativePlan && (next.length !== planTodos.length
+        || next.some((item, i) => item.text !== planTodos[i].text))) return;
+      if (next.length === planTodos.length
+        && next.every((item, i) => item.text === planTodos[i].text && item.status === planTodos[i].status)) return;
+      planTodos = nativePlan ? planTodos.map((item, i) => ({ ...item, status: next[i].status })) : next;
+      const update = planStep(planTodos, nativePlan?.planSessionId ?? conv.sessions[agent]);
+      if (!nativePlan) update.info.fallback = true;
+      return update;
+    }
+
     /** @param {any} event @param {(info: import('../core/step-info.js').StepInfo) => void} [onStepInfo] */
     function persistEvent(event, onStepInfo) {
       if (!persistedTurn || !event) return;
@@ -577,19 +593,7 @@ export function createChatTurns({
                 if (event.delta) message.activity = 'working';
                 if (Number.isSafeInteger(event.answerOffset)) message.answerOffset ??= event.answerOffset;
                 message.text += event.delta;
-                if (/[\r\n`]/.test(event.delta)) {
-                  const plan = readPlanBlocks(message.text, planOffset, !nativePlan, planTodos);
-                  planOffset = plan.position;
-                  // A native list owns task identities. Only accept status updates for the same list.
-                  if (plan.todos && (!nativePlan || (plan.todos.length === planTodos.length
-                    && plan.todos.every((item, i) => item.text === planTodos[i].text)))) {
-                    planTodos = nativePlan
-                      ? planTodos.map((item, i) => ({ ...item, status: plan.todos[i].status }))
-                      : plan.todos;
-                    fallbackPlan = planStep(planTodos, nativePlan?.planSessionId ?? conv.sessions[agent]);
-                    if (!nativePlan) fallbackPlan.info.fallback = true;
-                  }
-                }
+                if (/[\r\n`~]/.test(event.delta)) fallbackPlan = readPlanUpdate();
               }
               break;
             case 'step':
@@ -638,6 +642,7 @@ export function createChatTurns({
                 message.error = null;
               } else if (event.status === 'success' && !message.error) {
                 message.status = 'done';
+                fallbackPlan = readPlanUpdate(true);
               } else {
                 message.status = 'error';
                 message.error ??= genericError();
@@ -645,6 +650,8 @@ export function createChatTurns({
               break;
           }
           if (event?.type === 'done') {
+            if (fallbackPlan) await recordStep(fallbackPlan);
+            fallbackPlan = undefined;
             await attachOutputs();
             const meta = applyTurnOutcome(message, context, { ...getPermissionEnv(), protectWrites, networkAccess, mcpAccess });
             if (meta) await persistEvent({ type: 'meta', meta });

@@ -30,3 +30,31 @@ test('a reordered checklist replaces the old order only once complete', () => {
   const closed = readPlanBlocks(update + '- [ ] A\n```', 0, true, previous);
   expect(closed.todos.map(item => item.text)).toEqual(['B', 'A']);
 });
+
+test('accepts longer, indented and adjacent fences without skipping the last update', () => {
+  const first = '  ~~~~ Stasiunai-Plan\r\n1. [~] Baca\r\n  ~~~~';
+  const last = '````stasiunai-plan\n* [✓] Baca\n  ````';
+  const text = first + last + '\nJawaban akhir.';
+  const plan = readPlanBlocks(text);
+  expect(plan.todos).toEqual([{ text: 'Baca', status: 'completed' }]);
+  expect(plan.ranges.map(([start, end]) => text.slice(start, end))).toEqual([first.trimStart(), last]);
+  expect(readPlanBlocks(text, readPlanBlocks(first).position).todos).toEqual(plan.todos);
+});
+
+test('recovers from a missing fence and preserves the following answer', () => {
+  const block = '~~~stasiunai-plan\n- [x] Baca\n';
+  const text = block + '\nJawaban akhir.\n\n~~~js\nconst answer = 1;\n~~~';
+  expect(readPlanBlocks(text, 0, true)).toMatchObject({
+    position: block.length + 1,
+    todos: [{ text: 'Baca', status: 'completed' }],
+    ranges: [[0, block.length + 1]],
+  });
+  expect(readPlanBlocks('~~~stasiunai-plan-document\n# Rencana\n~~~').ranges).toEqual([]);
+});
+
+test('hides invalid lines inside an explicitly closed plan without inventing task statuses', () => {
+  const block = '~~~stasiunai-plan\nIni rencananya.\n- [x] Baca\n~~~';
+  const plan = readPlanBlocks(block + '\nJawaban akhir.', 0, true);
+  expect(plan.todos).toBeUndefined();
+  expect(plan.ranges).toEqual([[0, block.length]]);
+});

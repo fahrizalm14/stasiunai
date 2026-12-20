@@ -40,7 +40,7 @@ export function createMessageTimeline(handlers = {}, options = {}) {
     // While streaming, question blocks stay hidden: unfinished ones, and finished ones that will become
     // the dock question once the turn settles. Otherwise the block flashes as markdown and shifts layout.
     const ranges = [
-      ...(lastTodo ? readPlanBlocks(text).ranges : []),
+      ...readPlanBlocks(text, 0, live).ranges,
       ...(hideQuestion || live ? questionRanges(text) : []),
       ...(live ? pendingQuestionRanges(text) : []),
       ...(deliveries?.length ? artifactReportLines(text).filter(item => deliveries.includes(item.path))
