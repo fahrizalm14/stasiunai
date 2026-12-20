@@ -28,9 +28,11 @@ test('reads a valid end-of-turn question and keeps invalid blocks as text', () =
   expect(text.slice(...question.range).startsWith(F)).toBe(true);
   expect(questionRanges(text)).toEqual([question.range]);
 
-  // A trailing plan block is allowed; other prose after the block means the agent kept going.
+  // A trailing plan block or a short closing sentence is allowed; long prose means the agent kept going.
   expect(readQuestion(`${text}${F}stasiunai-plan\n- [x] Selesai\n${F}`)).not.toBeNull();
-  expect(readQuestion(`${text}Lanjut bekerja.`)).toBeNull();
+  expect(readQuestion(`${text}Tunggu jawabanmu ya.`)).not.toBeNull();
+  expect(readQuestion(`${text}${'Lanjut bekerja. '.repeat(30)}`)).toBeNull();
+  expect(readQuestion(`${text}Lanjut ${F}kode${F} di sini`)).toBeNull();
   // Options before the question, duplicates, or no question are invalid and stay visible as code.
   expect(parseQuestionBody('- A\nPertanyaan?')).toBeNull();
   expect(parseQuestionBody('Pilih?\n- A\n- A')).toBeNull();
