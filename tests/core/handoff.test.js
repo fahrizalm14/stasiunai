@@ -78,6 +78,55 @@ test('short missed transcripts skip the LLM and use extractive handoff directly'
   expect(result.handoff.summary).toContain('File diubah: src/ui/save.js');
 }));
 
+test('switch reuses the newest covered prefix and adds a short tail locally', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const chat = await store.createConversation({});
+  const conversationId = chat.id;
+  await seed(store, conversationId);
+  const [first, last] = await store.listMessages(conversationId);
+  await store.addHandoff({ conversationId, kind: 'switch', toAgent: 'agy',
+    summary: 'Ringkasan usang', uptoMessageId: first.id });
+  await store.addMessage({ conversationId, role: 'user', text: 'Wajib tes pada macOS.' });
+  const tail = (await store.listMessages(conversationId)).at(-1);
+  await store.saveCompaction(conversationId, 'claude', {
+    summary: 'Paket penuh beserta kutipan lama', body: 'Tombol sudah siap.', uptoMessageId: last.id,
+    lastMessageId: tail.id, createdAt: Date.now(), pending: false,
+  });
+  await store.saveCompaction(conversationId, 'agy', {
+    summary: 'Belum tercakup', body: '', uptoMessageId: tail.id, lastMessageId: tail.id,
+  });
+  let calls = 0;
+  const service = createHandoffService({ store, runTask: async () => { calls++; return 'Ringkasan'; } });
+  const result = await service.prepare({ conversationId, toAgent: 'codex', prompt: 'lanjut' });
+  expect(calls).toBe(0);
+  expect(result.prompt).toContain('Tombol sudah siap.');
+  expect(result.prompt).toContain('Wajib tes pada macOS.');
+  expect(result.prompt).toContain('src/ui/save.js');
+  expect(result.prompt).not.toContain('Ringkasan usang');
+  expect(result.prompt).not.toContain('Paket penuh');
+  expect(result.handoff.uptoMessageId).toBe(tail.id);
+}));
+
+test('a short addition that exceeds the summary budget is merged without replaying covered messages', async () => {
+  const prompts = [];
+  const store = {
+    listMessages: async () => [
+      { id: 'a', role: 'user', text: 'Jangan diproses ulang.' },
+      { id: 'b', role: 'user', text: 'Aturan baru '.repeat(20) },
+    ],
+    getLastAgentSession: async () => null,
+    getLatestHandoff: async () => ({ summary: 'x'.repeat(1750), uptoMessageId: 'a' }),
+    listCompactions: async () => [{ body: 'Ringkasan tanpa acuan', uptoMessageId: 'hilang' }],
+    addHandoff: async row => row,
+  };
+  const service = createHandoffService({ store, runTask: async prompt => { prompts.push(prompt); return 'Gabungan'; } });
+  await service.prepare({ conversationId: 'chat', toAgent: 'codex', prompt: 'lanjut' });
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0]).toContain('Aturan baru');
+  expect(prompts[0]).not.toContain('Jangan diproses ulang');
+  expect(prompts[0]).not.toContain('Ringkasan tanpa acuan');
+});
+
 test('model failure falls back to an extractive summary; empty chat adds no context', () => withStoreDir(async dir => {
   const store = await openStore(platform, { dir });
   const chat = await store.createConversation({});

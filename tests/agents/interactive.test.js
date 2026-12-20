@@ -3,6 +3,7 @@ import * as claude from '../../src/core/agents/claude.js';
 import * as codex from '../../src/core/agents/codex.js';
 import * as agy from '../../src/core/agents/agy.js';
 import { interactiveProtocol } from '../../src/core/agents/interactive-protocols.js';
+import { withCodexContext } from '../../src/core/agents/codex-context.js';
 import { canAsk } from '../../src/core/agents/interactive-process.js';
 import { createNodePlatform } from '../../src/platform/node.js';
 import { createBridgePlatform } from '../../src/platform/bridge.js';
@@ -166,16 +167,36 @@ test('bridge replays a pending card once, never the resolved card or a new promp
   }
 });
 
-test('Codex Tanya reports the latest request size separately from cumulative usage', () => {
+test('Codex Tanya matches cumulative reasoning counts to the resumed turn and its latest request', async () => {
+  const sessionId = '01a28842-8e8c-7ed1-be79-a29f85bde52e';
   const events = [];
   const client = interactiveProtocol({ agent: 'codex', prompt: 'test' }, () => {}, event => events.push(event), () => {});
   client.start();
   client.receive({ id: 'init', result: {} });
-  client.receive({ id: 'open', result: { thread: { id: 's' } } });
-  client.receive({ method: 'thread/tokenUsage/updated', params: { threadId: 's', tokenUsage: {
-    total: { inputTokens: 125000, outputTokens: 5300 }, last: { inputTokens: 31000 }, modelContextWindow: 475000,
+  client.receive({ id: 'open', result: { thread: { id: sessionId } } });
+  client.receive({ method: 'thread/tokenUsage/updated', params: { threadId: sessionId, tokenUsage: {
+    total: { inputTokens: 125000, outputTokens: 5300, cachedInputTokens: 90000, reasoningOutputTokens: 400 },
+    last: { inputTokens: 31000 }, modelContextWindow: 475000,
   } } });
   expect(events.at(-1)).toMatchObject({ type: 'usage', inputTokens: 125000, contextTokens: 31000, contextWindow: 475000 });
+  const records = [];
+  for (const [input_tokens, output_tokens, cached_input_tokens, reasoning_output_tokens] of [
+    [80000, 5000, 60000, 350], [125000, 5300, 90000, 400],
+  ]) {
+    const total_token_usage = { input_tokens, output_tokens, cached_input_tokens, reasoning_output_tokens };
+    records.push({ type: 'task_started' }, { type: 'token_count', info: { total_token_usage } }, { type: 'task_complete' });
+  }
+  const stdout = records.map(payload => JSON.stringify({ type: 'event_msg', payload })).join('\n');
+  const platform = {
+    fs: { home: async () => '/fixture' },
+    proc: { run: async cmd => ({ code: 0, stdout: cmd.endsWith('/find') ? '/fixture/log' : stdout }) },
+  };
+  events.push({ type: 'done', status: 'success' });
+  const normalized = await Array.fromAsync(withCodexContext(platform, { sessionId }, events));
+  expect(normalized.at(-2)).toMatchObject({
+    usageScope: 'turn', inputTokens: 45000, outputTokens: 300, cacheReadTokens: 30000, thinkingTokens: 50,
+    contextTokens: 31000, contextWindow: 475000,
+  });
 });
 
 for (const keepAlive of [false, true]) {

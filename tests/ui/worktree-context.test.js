@@ -88,15 +88,13 @@ test('every adapter starts a new worktree session with the context note once and
     expect(options.prompt).toContain('/bin/echo siap-setup');
     expect(options.prompt.match(/Konteks worktree:/g)).toHaveLength(1);
 
-    if (agent === 'claude') {
-      // A resumed session already holds the note, so it is not sent again.
-      const before = runs.length;
-      expect(turns.send('lanjut')).toBe(true);
-      await until(() => runs.length > before, 'resume run');
-      await until(() => !conv.running, 'resume done');
-      expect(runs.at(-1).options.prompt.startsWith('lanjut\n\nStasiunAI session:')).toBe(true);
-      expect(runs.at(-1).options.prompt).toContain('"worktree":true');
-      expect(runs.at(-1).options.prompt).not.toContain('Konteks worktree:');
-    }
+    expect(options.prompt).toContain('"worktree":true');
+    const before = runs.length;
+    expect(turns.send('lanjut')).toBe(true);
+    await until(() => runs.length > before, 'resume run');
+    await until(() => !conv.running, 'resume done');
+    expect(runs.at(-1).options).toMatchObject({
+      prompt: 'lanjut', sessionId: conv.sessions[agent], cwd: worktree.path, protectWrites: true,
+    });
   }
-}));
+}), 15_000);

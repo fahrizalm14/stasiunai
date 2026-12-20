@@ -161,6 +161,8 @@ export function interactiveProtocol(options, send, emit, finish) {
       const { last, modelContextWindow } = p.tokenUsage;
       emit({ type: 'usage', inputTokens: usage.inputTokens, outputTokens: usage.outputTokens,
         cacheReadTokens: usage.cachedInputTokens,
+        // Reasoning is part of the cumulative key used to locate this turn in the rollout.
+        ...(usage.reasoningOutputTokens > 0 ? { thinkingTokens: usage.reasoningOutputTokens } : {}),
         ...(last?.inputTokens > 0 ? { contextTokens: last.inputTokens } : {}),
         ...(modelContextWindow > 0 ? { contextWindow: modelContextWindow } : {}),
       });
