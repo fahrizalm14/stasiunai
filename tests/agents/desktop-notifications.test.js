@@ -120,6 +120,31 @@ test('visibility is the fallback when the host has no focus check', () => withDO
   expect(shown).toEqual(['Claude Code selesai: Tanpa fokus API']);
 }));
 
+test('Turn Dock decisions request an audible toast in focused and background chats', () => withDOM(async () => {
+  const shown = [];
+  const { store, features, notices } = notificationFeatures({ notify: async text => { shown.push(text); return true; } });
+  const conv = store.getActiveConversation();
+  conv.title = 'Tugas';
+  setWindowState(document, { focus: true });
+  const assistant = { role: 'assistant', agent: 'claude', status: 'done', question: { status: 'pending' } };
+  conv.messages.push(assistant);
+  features.queue.onSettled(conv, assistant, {});
+  features.notifyApproval(conv, { tool: 'Edit' });
+  expect(shown).toEqual([]);
+  expect(notices).toEqual([
+    { text: 'Claude Code butuh jawaban: Tugas', options: { turnRequest: true } },
+    { text: 'Claude Code butuh izin (Edit): Tugas', options: { turnRequest: true } },
+  ]);
+
+  setWindowState(document, { focus: false });
+  assistant.question.status = 'answered';
+  assistant.blocked = { state: 'blocked', actions: ['change-permission'] };
+  features.queue.onSettled(conv, assistant, {});
+  await Bun.sleep(0);
+  expect(shown).toEqual(['Claude Code butuh izin: Tugas']);
+  expect(notices.at(-1)).toEqual({ text: shown[0], options: { turnRequest: true } });
+}));
+
 test('unfocused results report outcomes and fall back to a toast with a one-time permission offer', () => withDOM(async () => {
   setWindowState(document, { visibility: 'visible', focus: false });
   let requested = 0;

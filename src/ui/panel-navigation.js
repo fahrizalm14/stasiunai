@@ -192,6 +192,14 @@ export function createPanelNavigation({ active, opened, onSelect, onClosePanel, 
     head,
     body,
     select,
+    getTabs: () => ({ active, opened: [...opened], lastActive }),
+    restoreTabs(tabs) {
+      opened = [...new Set((tabs.opened ?? []).filter(valid))];
+      active = opened.includes(tabs.active) ? tabs.active : '';
+      lastActive = opened.includes(tabs.lastActive) ? tabs.lastActive : active || opened.at(-1);
+      tabBar.replaceChildren(...opened.map(id => refs.get(id).wrapper));
+      render();
+    },
     getActive: () => active,
     getView: id => refs.get(id).view,
     setFolder: launcher.setFolder,

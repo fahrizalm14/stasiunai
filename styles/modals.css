@@ -181,6 +181,16 @@ body:has(dialog:modal) .skeleton-line {
   padding: 24px 0;
 }
 
+.sidebar-list-loading .skeleton-line {
+  display: block;
+  width: 72%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .history-skeleton .skeleton-line,
+  .sidebar-list-loading .skeleton-line { animation: none; }
+}
+
 .skeleton-line {
   height: 14px;
   border-radius: var(--radius-pill);

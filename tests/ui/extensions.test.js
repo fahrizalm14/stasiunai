@@ -62,6 +62,34 @@ test('sidebar editor locks bundled skill and saves an authored skill to the glob
   expect(page.textContent).toContain('demo');
 }));
 
+test('composer offers slash commands and skill mentions only at the start of the draft', () => withDOM(async main => {
+  const { menu } = setup(main);
+  const textarea = main.querySelector('.composer-textarea');
+  textarea.setRangeText = (replacement, start, end) => {
+    textarea.value = textarea.value.slice(0, start) + replacement + textarea.value.slice(end);
+    textarea.selectionStart = textarea.selectionEnd = start + replacement.length;
+  };
+  function type(value) {
+    textarea.value = value;
+    textarea.selectionStart = textarea.selectionEnd = value.length;
+    textarea.dispatchEvent(new Event('input'));
+  }
+  type('/');
+  expect(menu.hidden).toBe(false);
+  expect(menu.textContent).toContain('/btw');
+  menu.children.find(row => row.textContent.startsWith('/skill')).onclick();
+  expect(textarea.value).toBe('/skill ');
+  await waitFor(() => !menu.hidden, true);
+  menu.children.find(row => row.textContent.startsWith('create_skills')).onclick();
+  expect(textarea.value).toBe('/skill create_skills ');
+
+  type('$');
+  await waitFor(() => !menu.hidden, true);
+  expect(menu.textContent).toContain('create_skills');
+  type('Tolong pakai $');
+  expect(menu.hidden).toBe(true);
+}));
+
 test('composer switch follows stored chat ID and leaves global default intact', () => withDOM(async main => {
   const { sync, composer, menu, settings } = setup(main);
   expect(composer.children.length).toBe(0);

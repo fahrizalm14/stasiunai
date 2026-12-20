@@ -8,7 +8,7 @@ import { canGrantTurnNetwork } from '../core/turn-network.js';
 import { getAgentLabel } from './agents.js';
 import { createQueueStrip } from './task-panel.js';
 import { createTaskQueue } from './task-queue.js';
-import { createTurnDock } from './turn-dock.js';
+import { activeTurnPrompt, createTurnDock } from './turn-dock.js';
 import { createWorktreeDialog } from './worktree-dialog.js';
 import { createWorktreePill } from './worktree-pill.js';
 import { createWorktrees } from './worktrees.js';
@@ -56,31 +56,47 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     return true;
   }
 
-  /** Desktop notification when a chat result is not being looked at: finished, question, or blocked. */
+  /** Notify when a turn needs a decision, or when a result arrives outside the chat in view. */
   function notifyDone(conv, message) {
-    if (isChatSeen(conv)) return;
+    if (conv.deleting) return;
+    const prompt = activeTurnPrompt(conv);
+    const turnRequest = prompt?.message === message && (
+      prompt.kind === 'question' || prompt.kind === 'mcp' ||
+      (prompt.kind === 'network' && message.networkIssue?.canRetry) ||
+      (prompt.kind === 'blocked' && message.blocked.actions?.some(action =>
+        action === 'change-permission' || action === 'manage-desktop'))
+    );
+    const seen = isChatSeen(conv);
+    if (seen && !turnRequest) return;
     const agent = getAgentLabel(message.agent ?? conv.activeAgent);
     const outcome = message.question?.status === 'pending' ? 'butuh jawaban'
+      : turnRequest ? 'butuh izin'
       : message.blocked?.state === 'blocked' ? 'terblokir oleh izin'
         : message.status === 'done' ? 'selesai' : message.status === 'stopped' ? 'dihentikan' : 'gagal';
-    notify(`${agent} ${outcome}: ${conv.title}`);
+    const text = `${agent} ${outcome}: ${conv.title}`;
+    if (seen) toast(text, { turnRequest });
+    else notify(text, turnRequest);
   }
 
-  function notify(text) {
+  function notify(text, turnRequest = false) {
     const platform = getPlatform();
+    const options = turnRequest ? { turnRequest } : undefined;
     void (async () => {
       let shown = false;
       try { shown = (await platform?.app?.notify?.(text)) === true; } catch { /* Use the in-app fallback. */ }
-      if (shown) return;
+      if (shown) {
+        if (turnRequest) toast(text, { turnRequest });
+        return;
+      }
       const app = /** @type {any} */ (platform?.app);
       let access = 'unavailable';
       try { access = await app?.notificationAccessState?.() ?? 'unavailable'; } catch { /* Use a plain toast. */ }
       if (!notificationOffered && access === 'prompt' && app?.requestNotificationAccess) {
         notificationOffered = true;
         toast(`${text}. Izinkan notifikasi agar kabar tugas tampil saat aplikasi di latar belakang.`, {
-          actionLabel: 'Izinkan', onAction: () => { void app.requestNotificationAccess(); },
+          ...options, actionLabel: 'Izinkan', onAction: () => { void app.requestNotificationAccess(); },
         });
-      } else toast(text);
+      } else toast(text, options);
     })();
   }
 
@@ -422,12 +438,14 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
       void worktrees.cleanupAfterTurn(conv);
     },
     /**
-     * A permission request waits for the user until answered; tell them when the chat is not on screen.
+     * A permission request waits for the user until answered.
      * @param {Conversation} conv @param {{ tool: string }} request
      */
     notifyApproval(conv, request) {
-      if (conv.deleting || isChatSeen(conv)) return;
-      notify(`${getAgentLabel(conv.activeAgent)} butuh izin (${request.tool}): ${conv.title}`);
+      if (conv.deleting) return;
+      const text = `${getAgentLabel(conv.activeAgent)} butuh izin (${request.tool}): ${conv.title}`;
+      if (isChatSeen(conv)) toast(text, { turnRequest: true });
+      else notify(text, true);
     },
     /**
      * Put the worktree pill next to the composer's folder pill.

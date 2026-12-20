@@ -106,8 +106,9 @@ export function renderSkillSuggestions(menu, items, prefix, pick) {
     if (!item.enabled) continue;
     const row = button('', () => pick(item.name), 'popover-item has-desc ext-suggest');
     const text = el('span', '', 'popover-item-text');
-    text.append(el('span', item.name, 'popover-item-label'), el('span', item.description || item.scope, 'popover-item-desc'));
-    row.append(createIcon(item.scope === 'Bawaan' ? 'sparkle' : 'layers', { size: 14 }), text, el('span', item.scope, 'ext-badge'));
+    text.append(el('span', item.label ?? item.name, 'popover-item-label'), el('span', item.description || item.scope, 'popover-item-desc'));
+    row.append(createIcon(item.scope === 'Bawaan' ? 'sparkle' : 'layers', { size: 14 }), text);
+    if (item.scope) row.append(el('span', item.scope, 'ext-badge'));
     menu.append(row);
   }
   menu.classList.toggle('is-suggest', true);

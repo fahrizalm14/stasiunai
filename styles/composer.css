@@ -84,8 +84,8 @@
   overscroll-behavior-y: contain;
   border: 0;
   background: transparent;
-  font-size: var(--text-lg);
-  line-height: 24px;
+  font-size: var(--text-base);
+  line-height: 20px;
   padding: 0 4px;
   color: var(--text-primary);
   caret-color: var(--accent);
@@ -97,11 +97,11 @@
 
 /* Inside an ongoing chat the draft starts at one line so the conversation keeps the space. */
 .composer-shell:not(.is-chat-start) .composer-textarea {
-  min-height: 24px;
+  min-height: 20px;
 }
 
 .composer-shell:not(.is-chat-start) {
-  padding-bottom: 10px;
+  padding-bottom: 6px;
 }
 
 .composer-shell:not(.is-chat-start) .composer-card {
@@ -110,7 +110,7 @@
 }
 
 .composer-shell:not(.is-chat-start) .composer-context {
-  padding: 2px 4px;
+  padding: 0 4px;
 }
 
 .composer-shell:not(.is-chat-start) .composer-context .composer-pill {
@@ -119,8 +119,8 @@
 }
 
 .composer-shell:not(.is-chat-start) .composer-surface {
-  gap: 4px;
-  padding: 10px 10px 8px 12px;
+  gap: 2px;
+  padding: 6px 10px 4px 12px;
 }
 
 .composer-shell:not(.is-chat-start) :is(.composer-pill, .composer-icon-btn) {

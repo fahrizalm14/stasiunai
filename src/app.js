@@ -1,7 +1,7 @@
 // StasiunAI entry point: platform detection, persistent store, shell rendering, and chat orchestration.
 
 import { detectPlatform } from './startup.js';
-import { getLocale, setLocale } from './core/i18n/index.js';
+import { getLocale, setLocale, t } from './core/i18n/index.js';
 import { readSavedLocale, saveLocale } from './ui/locale.js';
 import { createQuotaStore, quotaLevel } from './core/quota.js';
 import { canSend, createStore, nextId, selectedModel } from './ui/state.js';
@@ -608,7 +608,7 @@ function mountChatShell() {
       const conv = store.getActiveConversation();
       if (sideChats.handles(text)) {
         const handled = sideChats.ask(conv, text, Boolean(attachments?.length));
-        if (handled) rightPanel?.showSideChat();
+        if (handled && sideChats.get(conv.id)?.messages.length) rightPanel?.showSideChat();
         return handled;
       }
       return (async () => {
@@ -742,8 +742,9 @@ function mountChatShell() {
     permBanner.render(state.platformMode, state.accessState);
     platformStatus.hidden = !platformError && state.platformMode !== 'loading';
     platformStatus.textContent = platformError || 'Menyiapkan StasiunAI…';
-    // Warning banner is for failures only; loading states stay silent.
-    storageStatus.textContent = state.storageError || state.historyError || '';
+    storageStatus.textContent = state.storageError || state.historyError ||
+      (state.restoringQueue ? t('composer.restoring_queue') : '');
+    storageStatus.classList.toggle('is-loading', state.restoringQueue && !state.storageError && !state.historyError);
     storageStatus.hidden = !storageStatus.textContent;
     composer.render(state, conv);
     messagesView.render(conv);
