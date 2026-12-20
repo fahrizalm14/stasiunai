@@ -56,6 +56,7 @@ export const messages = {
   'composer.network.form_aria': 'Persetujuan akses jaringan',
   'composer.mcp.title': 'Izinkan MCP',
   'composer.mcp.detail': 'Agen meminta MCP yang aktif. Coba ulang dengan MCP dimuat di mode Plan; semua alatnya dapat dipakai tanpa ditanya lagi. Izin chat berlaku selama sesi aplikasi ini.',
+  'composer.mcp.detail_auto': 'Server MCP yang aktif belum dimuat di giliran Plan ini. Coba ulang dengan MCP dimuat; semua alatnya dapat dipakai tanpa ditanya lagi. Izin chat berlaku selama sesi aplikasi ini.',
   'composer.mcp.form_aria': 'Persetujuan akses MCP',
   'composer.permissions.title': 'Izin agen',
   'composer.permissions.from_settings': 'Dari pengaturan',

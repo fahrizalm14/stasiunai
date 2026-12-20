@@ -55,6 +55,7 @@ export const messages = {
   'composer.network.form_aria': 'Network access approval',
   'composer.mcp.title': 'Allow MCP',
   'composer.mcp.detail': 'The agent asked for enabled MCP servers. Retry with MCP loaded in Plan mode; all of their tools can run without further prompts. Chat access lasts for this app session.',
+  'composer.mcp.detail_auto': 'Enabled MCP servers were not loaded for this Plan turn. Retry with MCP loaded; all of their tools can run without further prompts. Chat access lasts for this app session.',
   'composer.mcp.form_aria': 'MCP access approval',
   'composer.permissions.title': 'Agent permissions',
   'composer.permissions.from_settings': 'From settings',
