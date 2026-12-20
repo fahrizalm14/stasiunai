@@ -196,6 +196,7 @@ export function tailTranscript(messages, limit = COMPACT_TAIL_MESSAGES) {
  * @param {{
  *   store: { listMessages(id: string): Promise<Msg[]>, getLastAgentSession(id: string, agent: string): Promise<object|null>,
  *            getLatestHandoff(id: string, kind: Handoff['kind'], options?: {reusableOnly?: boolean}): Promise<Handoff|null>,
+ *            listCompactions?(id: string): Promise<{body?: string, uptoMessageId?: string}[]>,
  *            addHandoff(input: object): Promise<Handoff> },
  *   memoryContext?: (conversationId: string, projectId: string|null) => Promise<string>,
  *   runTask: (prompt: string, signal?: AbortSignal, meta?: {kind: string, conversationId: string|null}) => Promise<string>,
@@ -234,9 +235,12 @@ export function createHandoffService({ store, memoryContext, runTask }) {
     const items = transcriptItems(fresh);
     if (!items.length) return { summary: base, body: base, coveredTo, complete: true };
     const totalLength = items.reduce((sum, item) => sum + item.line.length, 0);
-    if (!base && totalLength < MIN_SUMMARY_CHARS) {
-      const summary = conversationExcerpt(items.map(item => item.message));
-      return { summary, body: summary, coveredTo: items.at(-1).message.id, complete: true };
+    if (totalLength < MIN_SUMMARY_CHARS && (!base || meta.kind === 'handoff')) {
+      const excerpt = conversationExcerpt(items.map(item => item.message));
+      const summary = [base, excerpt].filter(Boolean).join('\n\n');
+      if (summary.length <= MAX_SUMMARY_CHARS) {
+        return { summary, body: summary, coveredTo: items.at(-1).message.id, complete: true };
+      }
     }
     let summary = base;
     let body = base;
@@ -309,10 +313,23 @@ export function createHandoffService({ store, memoryContext, runTask }) {
       signal?.throwIfAborted();
       if (!lastId) return { prompt: memory ? `${memory}${SEPARATOR}${prompt}` : prompt, resume: false, handoff: null };
 
-      const base = await store.getLatestHandoff(conversationId, 'switch', { reusableOnly: true });
-      const at = base ? messages.findIndex(m => m.id === base.uptoMessageId) : -1;
-      const fresh = at >= 0 ? messages.slice(at + 1) : messages;
-      const priorBody = at >= 0 ? base.summary.split('\n\nStatus kerja:')[0].split(FILES_LINE)[0] : '';
+      const [base, compactions] = await Promise.all([
+        store.getLatestHandoff(conversationId, 'switch', { reusableOnly: true }),
+        store.listCompactions?.(conversationId) ?? [],
+      ]);
+      let at = base ? messages.findIndex(m => m.id === base.uptoMessageId) : -1;
+      let priorBody = at >= 0 ? base.summary.split('\n\nStatus kerja:')[0].split(FILES_LINE)[0] : '';
+      // A compact packet also contains excerpts and work state. Only its rolling
+      // body covers a contiguous prefix, which can end before lastMessageId.
+      for (const { body, uptoMessageId } of compactions) {
+        if (!uptoMessageId || typeof body !== 'string' || !body.trim() || body.length > MAX_SUMMARY_CHARS) continue;
+        const index = messages.findIndex(message => message.id === uptoMessageId);
+        if (index > at) {
+          at = index;
+          priorBody = body;
+        }
+      }
+      const fresh = messages.slice(at + 1);
       const result = await summarize(fresh, priorBody, null, { kind: 'handoff', conversationId }, signal);
       signal?.throwIfAborted();
       const summary = [result.summary, workState(messages)].filter(Boolean).join('\n\n');

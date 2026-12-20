@@ -237,8 +237,8 @@ test('Terapkan sekarang sends each resumed CLI the memory missing from its own s
   expect(recent.prompt).toContain('Preferensi Beta');
 
   const resumed = (await send('codex', 'Kirim lagi.')).prompt;
-  expect(resumed.startsWith(`Kirim lagi.\n\n${PLAN_PERMISSION_INSTRUCTION}`)).toBe(true);
-  expect(resumed).toContain('"preset":"Plan"');
+  expect(recent.prompt).toContain('"preset":"Plan"');
+  expect(resumed).toBe(`Kirim lagi.\n\n${PLAN_PERMISSION_INSTRUCTION}`);
   expect(resumed).not.toContain('Preferensi Beta');
   expect(runs).toHaveLength(5);
   expect(spawned).toBe(false);

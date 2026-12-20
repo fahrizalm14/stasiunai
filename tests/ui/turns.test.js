@@ -491,6 +491,56 @@ test('quota continuation stays with the originating chat while models are loadin
   expect(received[0]).toMatchObject({ agent: 'codex', cwd: '/first-project', prompt: 'prompt pertama' });
 });
 
+test('session details are reused only after success with the same CLI session and settings', async () => {
+  const store = createStore();
+  store.state.platformMode = 'bridge';
+  store.state.modelsByAgent.claude = [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }];
+  const conv = store.getActiveConversation();
+  conv.activeModel = 'sonnet';
+  conv.activePermission = 'edit';
+  const platform = createFakePlatform({ home: '/h' });
+  const prompts = [];
+  let settled;
+  let status = 'success';
+  const turns = createChatTurns({
+    store, getPlatform: () => platform, scheduleFrame: queueMicrotask,
+    prepareContext: async ({ prompt }) => ({ prompt }),
+    onTurnSettled: () => settled.resolve(),
+    async *startTurn(_, agent, options) {
+      prompts.push(options.prompt);
+      if (!options.sessionId) yield { type: 'session', sessionId: 'one' };
+      yield { type: 'done', status };
+    },
+  });
+  async function send() {
+    settled = Promise.withResolvers();
+    expect(turns.send('Lanjut')).toBe(true);
+    await settled.promise;
+    return prompts.at(-1);
+  }
+  expect(await send()).toContain('"preset":"Auto"');
+  expect(await send()).toBe('Lanjut');
+  conv.activePermission = 'ask';
+  status = 'error';
+  expect(await send()).toContain('"preset":"Tanya"');
+  status = 'success';
+  expect(await send()).toContain('"preset":"Tanya"');
+  expect(await send()).toBe('Lanjut');
+  conv.sessions.claude = 'two';
+  expect(await send()).toContain('"preset":"Tanya"');
+  conv.cwd = '/h/new';
+  expect(await send()).toContain('"workspace":"/h/new"');
+  status = 'error';
+  await send();
+  const failed = conv.messages.at(-1);
+  conv.sessions.claude = 'three';
+  status = 'success';
+  settled = Promise.withResolvers();
+  expect(turns.retry(failed.id)).toBe(true);
+  await settled.promise;
+  expect(await send()).toContain('"workspace":"/h/new"');
+});
+
 test('retry preserves a newly created sessionId and stop acknowledges an accepted session', async () => {
   const store = createStore();
   store.state.platformMode = 'bridge';

@@ -42,6 +42,30 @@ test('side questions carry only the recent side history as background text', () 
   expect(sideChatPrompt('Halo', [])).not.toContain('Riwayat');
 });
 
+test('side chat bounds both histories after escaping and keeps the current question intact', () => {
+  const context = Array.from({ length: 20 }, (_, i) => ({
+    role: i % 2 ? 'assistant' : 'user', text: `awal-${i} ${'"\n😀'.repeat(3000)} akhir-${i}`,
+  }));
+  const question = 'Pertanyaan sekarang '.repeat(1000);
+  const prompt = sideChatPrompt(question, context.slice(-6), context);
+  expect(prompt.length - question.length).toBeLessThan(16_300);
+  expect(prompt.endsWith(question)).toBe(true);
+  expect(prompt).not.toContain('awal-0 ');
+  const main = JSON.parse(prompt.split('\n').find(line => line.startsWith('[{')));
+  expect(main.at(-1).text).toStartWith('awal-19 ');
+  expect(main.at(-1).text).toEndWith(' akhir-19');
+  expect(prompt).toContain('Jawaban side chat: awal-19 ');
+  expect(prompt.isWellFormed()).toBe(true);
+});
+
+test('side chat redacts sensitive background before excerpting it', () => {
+  const message = { role: 'user', text: 'password=synthetic ' + 'sensitive'.repeat(900) };
+  const prompt = sideChatPrompt('Apa?', [message], [message]);
+  expect(prompt).not.toContain('synthetic');
+  expect(prompt).not.toContain('sensitive');
+  expect(prompt).toContain('Isi sensitif disembunyikan');
+});
+
 test('/btw parsing only matches the command word', () => {
   expect(parseBtw('/btw apa itu?')).toBe('apa itu?');
   expect(parseBtw('/BTW   spasi')).toBe('spasi');

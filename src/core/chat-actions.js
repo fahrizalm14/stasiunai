@@ -1,9 +1,8 @@
 import { planPermissionRange } from './permission-block.js';
 import { containsSecret } from './memory/secrets.js';
 
-export const MEMORY_ACTION_INSTRUCTION = 'For an explicit memory request only, ask if the target or scope is unclear. '
-  + 'Otherwise end with a fenced stasiunai-memory block containing JSON {action,scope,target?,text?}. '
-  + 'Actions: add, edit, remove. Scopes: session, project, global. Use exact name or existing text as target; use text for add/edit. Await the app result before claiming success.';
+export const MEMORY_ACTION_INSTRUCTION = 'Only on explicit request, end with fenced stasiunai-memory JSON {action,scope,target?,text?}. '
+  + 'Use add/edit/remove, session/project/global, exact name or text for target, text for add/edit. Clarify ambiguity. Await app confirmation.';
 
 export const PLAN_DOCUMENT_INSTRUCTION = 'Only if asked to save a plan document, end with its Markdown in a fenced '
   + 'stasiunai-plan-document block. The app saves plan.md. Use a longer fence if the document contains code fences.';

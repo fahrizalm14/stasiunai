@@ -351,8 +351,8 @@ export async function openStore(platform, { dir = '~/.stasiunai', migrations } =
         SELECT substr(key, length(:prefix) + 1) AS agent, value_json AS packet
         FROM settings WHERE instr(key, :prefix) = 1;`, { prefix });
       return rows.map(({ agent, packet }) => {
-        const { lastMessageId, summary, createdAt } = JSON.parse(packet);
-        return { agent, lastMessageId, summary, createdAt };
+        const { lastMessageId, summary, createdAt, body, uptoMessageId } = JSON.parse(packet);
+        return { agent, lastMessageId, summary, createdAt, body, uptoMessageId };
       });
     },
 

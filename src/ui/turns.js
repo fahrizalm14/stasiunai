@@ -132,6 +132,9 @@ export function createChatTurns({
   /** Folder each running chat really works in, held until its own turn ends. @type {Map<any, {controller: AbortController, folder: string, raw: string}>} */
   const claims = new Map();
   const fallbackContexts = new WeakMap();
+  // Only trust the last successful turn in this window. Reloads and retries
+  // after an interrupted settings change must send a complete description.
+  const sessionNotes = new WeakMap();
   const workTracker = backgroundWork ?? backgroundWorkFor(store);
 
   /**
@@ -311,6 +314,8 @@ export function createChatTurns({
     let skipped = false;
     // What the agent actually receives; the visible/persisted prompt stays what the user typed.
     let agentPrompt = prompt;
+    let sessionNote;
+    let reportedSessionId;
     let acknowledgeContext;
     function useFallbackInstructions() {
       const sent = fallbackContexts.get(conv);
@@ -455,8 +460,12 @@ export function createChatTurns({
           const session = { agent: getAgentLabel(agent), ...(model ? { model } : {}), preset,
             workspace: options.cwd, project: Boolean(conv.projectId), worktree: protectWrites,
             remote: Boolean(options.remote), memoryActions: canChangeMemory, ...(outputRoot ? { output: outputRoot } : {}) };
-          agentPrompt += `\n\nStasiunAI session: ${JSON.stringify(session)}`;
-          if (plan && outputRoot) agentPrompt += '\n' + PLAN_DOCUMENT_INSTRUCTION;
+          sessionNote = JSON.stringify(session);
+          const previous = sessionNotes.get(conv);
+          if (!options.sessionId || previous?.sessionId !== options.sessionId || previous.note !== sessionNote) {
+            agentPrompt += `\n\nStasiunAI session: ${sessionNote}`;
+            if (plan && outputRoot) agentPrompt += '\n' + PLAN_DOCUMENT_INSTRUCTION;
+          }
         }
         const generatedImages = !managed && platform.fs?.home && (agent === 'codex' || agent === 'agy')
           ? await trackGeneratedImages(platform, { agent, conversationId: conv.id, sessionId: options.sessionId })
@@ -500,6 +509,7 @@ export function createChatTurns({
           { ...options, protectWrites }) : null;
         if (extensions?.suffix) agentPrompt = extensions.suffix.trim() + '\n\n' + agentPrompt;
         const sessionKey = platform.sessions && queueId ? queueId : undefined;
+        sessionNotes.delete(conv);
         const stream = adoption ? attachTurn(platform, agent, {
           sessionKey, fromSeq: 0, permission: options.permission, signal: controller.signal,
           sessionId: options.sessionId, planTasks: previousPlan?.info.todos,
@@ -541,6 +551,7 @@ export function createChatTurns({
             case 'session':
               if (event.sessionId) {
                 const sid = String(event.sessionId);
+                reportedSessionId = sid;
                 conv.sessions[agent] = sid;
                 if (!context.sessionId) context.sessionId = sid;
               }
@@ -628,7 +639,11 @@ export function createChatTurns({
           scheduleNotify();
           if (event?.type === 'done') {
             await write;
-            const activeSessionId = conv.sessions[agent] ?? options.sessionId;
+            // A retry may target an older session than the one selected in the UI.
+            const activeSessionId = reportedSessionId ?? options.sessionId;
+            if (sessionNote && activeSessionId && message.status === 'done') {
+              sessionNotes.set(conv, { sessionId: activeSessionId, note: sessionNote });
+            }
             const sessionAccepted = message.status === 'done'
               || (Boolean(conv.sessions[agent]) && (message.status === 'stopped' || Boolean(message.text) || message.steps.length > 0));
             if (sessionAccepted && activeSessionId) {
