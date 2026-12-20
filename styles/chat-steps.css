@@ -276,7 +276,7 @@
   overflow: hidden;
 }
 .turn-changes[hidden] { display: none; }
-.turn-changes-title { margin: 0; padding: 10px 16px; border-bottom: 1px solid var(--border-divider); font-size: var(--text-base); }
+.turn-changes-title { display: flex; align-items: center; gap: 10px; margin: 0; padding: 10px 16px; border-bottom: 1px solid var(--border-divider); font-size: var(--text-base); }
 .turn-changes-list { margin: 0; padding: 4px 0; list-style: none; }
 .turn-changes-file { display: flex; align-items: center; gap: 10px; min-height: 32px; padding-inline: 16px; color: var(--text-muted); }
 .turn-changes-name {
@@ -288,28 +288,28 @@ button.turn-changes-name { cursor: pointer; }
 button.turn-changes-name:hover { text-decoration: underline; }
 .turn-changes-file[data-op="create"] .turn-changes-name { color: var(--diff-add); }
 .turn-changes-file[data-op="delete"] .turn-changes-name { color: var(--diff-del); text-decoration: line-through; }
-.turn-changes-more, .turn-changes-open {
+.turn-changes-more {
   display: flex; align-items: center; gap: 10px; width: 100%;
   min-height: 34px; padding: 0 16px 0 42px; border: 0; background: none;
   font: inherit; font-size: var(--text-base); text-align: start; cursor: pointer;
 }
 .turn-changes-more { color: var(--text-muted); }
-.turn-changes-more[hidden], .turn-changes-open[hidden] { display: none; }
-.turn-changes-open { padding-inline-start: 16px; border-top: 1px solid var(--border-divider); color: var(--text-primary); }
-.turn-changes-more:hover, .turn-changes-open:hover { background: var(--surface-hover); }
+.turn-changes-more[hidden] { display: none; }
+.turn-changes-more:hover { background: var(--surface-hover); }
 
 @media (pointer: coarse) {
-  .step-item > summary, .turn-changes-open, .turn-changes-more { min-height: 44px; }
+  .step-item > summary, .turn-changes-more { min-height: 44px; }
 }
 
 /* Syntax colours (same mapping as Markdown code blocks in src/ui/markdown.js) */
 .step-command-prompt { color: var(--text-muted); user-select: none; }
-:is(.step-diff, .step-command) :is(.hljs-keyword, .hljs-selector-tag, .hljs-meta) { color: var(--accent); }
-:is(.step-diff, .step-command) :is(.hljs-string, .hljs-regexp, .hljs-addition) { color: var(--syntax-string); }
-:is(.step-diff, .step-command) :is(.hljs-number, .hljs-literal, .hljs-attr, .hljs-built_in, .hljs-variable) { color: var(--syntax-value); }
-:is(.step-diff, .step-command) :is(.hljs-title, .hljs-section, .hljs-name) { color: var(--syntax-title); }
-:is(.step-diff, .step-command) .hljs-comment { color: var(--text-muted); font-style: italic; }
-:is(.step-diff, .step-command) .hljs-deletion { color: var(--diff-del); }
+.step-code-gutter { color: var(--text-muted); }
+:is(.step-diff, .step-command, .step-detail) :is(.hljs-keyword, .hljs-selector-tag, .hljs-meta) { color: var(--accent); }
+:is(.step-diff, .step-command, .step-detail) :is(.hljs-string, .hljs-regexp, .hljs-addition) { color: var(--syntax-string); }
+:is(.step-diff, .step-command, .step-detail) :is(.hljs-number, .hljs-literal, .hljs-attr, .hljs-built_in, .hljs-variable) { color: var(--syntax-value); }
+:is(.step-diff, .step-command, .step-detail) :is(.hljs-title, .hljs-section, .hljs-name) { color: var(--syntax-title); }
+:is(.step-diff, .step-command, .step-detail) .hljs-comment { color: var(--text-muted); font-style: italic; }
+:is(.step-diff, .step-command, .step-detail) .hljs-deletion { color: var(--diff-del); }
 
 /* One collapsible block for the whole agent process; the final answer stays outside it. */
 .work-block { min-width: 0; max-width: 100%; }

@@ -18,7 +18,9 @@ import { createMemoryServices } from './ui/memory-services.js';
 import { createMemoryTab } from './ui/panel-memory.js';
 import { createToaster } from './ui/toast.js';
 import { suggestAgent } from './core/limit-switch.js';
-import { artifactPathForStep, normalizePath, readImageDataUrl } from './core/artifacts.js';
+import { artifactPathForStep, getArtifactKind, normalizePath, readImageDataUrl } from './core/artifacts.js';
+import { openLocalLink } from './ui/local-link.js';
+import { isCredentialPath, resolveSafePath } from './core/workspace-editor.js';
 import { openArtifact } from './ui/artifact-preview.js';
 import { createPopoverMenu } from './ui/conv-menu.js';
 import { createFolderPicker } from './ui/folder-picker.js';
@@ -556,6 +558,27 @@ function mountChatShell() {
     },
     onOpenArtifact: path => void rightPanel?.openArtifact(path).catch(() => {}),
     onOpenChanges: path => rightPanel?.openChanges(path),
+    // Local links in replies: previewable files open in the Artefak tab, other workspace files in the editor.
+    onOpenLocalLink(href) {
+      const cwd = store.getActiveConversation()?.cwd || '';
+      return openLocalLink(href, {
+        cwd,
+        exists: async relPath => {
+          if (!activePlatform || !canSend(store.state)) return false;
+          await resolveSafePath(activePlatform, cwd, relPath, { mustExist: true, file: true });
+          return true;
+        },
+        isCredential: isCredentialPath,
+        isPreviewable: path => Boolean(getArtifactKind(path)),
+        openPreview: async path => Boolean(await rightPanel?.openWorkspaceArtifact(path)),
+        openEditor: async relPath => {
+          if (!codeEditor) return false;
+          if (!codeEditor.isOpen()) codeEditor.setOpen(true);
+          return codeEditor.openFile(relPath);
+        },
+        toast: (message, options) => toaster?.show(message, options),
+      });
+    },
     displayPath: path => displayPath(path, store.getActiveConversation().cwd || ''),
     describeQuota: (agent, model) => describeModelQuota(quota.getSnapshot(), agent, model ?? ''),
     artifactForStep: step => artifactPathForStep(step, artifactScope(homeDir)),

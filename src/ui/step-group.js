@@ -1,6 +1,7 @@
 import { t } from '../core/i18n/index.js';
 import { displayPath, summarizeSteps, changedFiles, testResultForStep, totals } from './step-summary.js';
-import { createCommandDetail, createDiffView, createStats, updateStats } from './step-views.js';
+import { createCommandDetail, createDiffView, createStats, languageForPath, updateStats } from './step-views.js';
+import { renderCodeOutput } from './code-output.js';
 import { oneLine } from './work-block.js';
 import { createIcon } from './icons.js';
 import { createFileIcon } from './language-icons.js';
@@ -31,9 +32,24 @@ const opIcons = {
   command: 'terminal', todo: 'list-checks',
 };
 
+const IMAGE_PATH = /\.(png|jpe?g|gif|webp|bmp|ico|tiff?|heic|avif)$/i;
+const IMAGE_DATA = /"type"\s*:\s*"image"|"media_type"\s*:\s*"image\/|data:image\/|^\s*(iVBORw0KGgo|\/9j\/|R0lGOD)/;
+
+/**
+ * Raw output that cannot be shown as text: an image file read (base64/JSON blocks) or binary bytes.
+ * @param {import('./state.js').AgentStep} step
+ */
+export function isUnreadableDetail(step) {
+  const detail = typeof step.detail === 'string' ? step.detail : '';
+  if (!detail || step.info?.command) return false;
+  if (step.info?.op === 'read' && IMAGE_PATH.test(step.info.path ?? '')) return true;
+  return IMAGE_DATA.test(detail.slice(0, 2000)) || /[\u0000\uFFFD]/.test(detail.slice(0, 2000));
+}
+
 /** @param {import('./state.js').AgentStep} step */
 function hasDetail(step) {
-  return Boolean(step.detail || step.info?.diff?.length || step.info?.files?.length > 1 || step.info?.command);
+  return Boolean((step.detail && !isUnreadableDetail(step)) || step.info?.diff?.length
+    || step.info?.files?.length > 1 || step.info?.command);
 }
 
 /**
@@ -135,7 +151,12 @@ function createStepRow(onOpen, handlers = {}) {
       next.tabIndex = 0;
       next.setAttribute('aria-label', t('chat.ui.25'));
       const text = detailText(step, handlers);
-      if (next.textContent !== text) next.textContent = text;
+      // File reads are coloured by the file's language (Claude Read, agy view_file).
+      const language = step.info?.op === 'read' ? languageForPath(step.info.path) : '';
+      if (next.textContent !== text || next.dataset.language !== language) {
+        next.dataset.language = language;
+        renderCodeOutput(next, text, language ? { language, search: false } : null);
+      }
     }
     if (next !== detail) {
       detail?.remove();

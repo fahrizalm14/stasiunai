@@ -1,5 +1,7 @@
 // DOM pieces for rich agent steps: +/− stats, inline diffs, command blocks and the todo checklist.
 // All agent data goes in through textContent only.
+import { outputMode, renderCodeOutput } from './code-output.js';
+
 const COMMAND_PREVIEW_LINES = 4;
 const OUTPUT_PREVIEW_LINES = 6;
 
@@ -117,7 +119,13 @@ export function createDiffView(lines, path) {
   return el;
 }
 
-function collapsible(className, label, previewLines, language = '') {
+/**
+ * @param {string} className
+ * @param {string} label
+ * @param {number} previewLines
+ * @param {(body: HTMLElement, value: string) => void} [paint] Defaults to plain text.
+ */
+function collapsible(className, label, previewLines, paint) {
   const el = document.createElement('div');
   el.className = className;
   const body = document.createElement('pre');
@@ -131,16 +139,8 @@ function collapsible(className, label, previewLines, language = '') {
   let full;
   let expanded = false;
   function render(value) {
-    if (!language) {
-      if (body.textContent !== value) body.textContent = value;
-      return;
-    }
-    const prompt = document.createElement('span');
-    prompt.className = 'step-command-prompt';
-    prompt.textContent = '$ ';
-    const code = document.createElement('span');
-    highlightInto(code, value, language);
-    body.replaceChildren(prompt, code);
+    if (paint) paint(body, value);
+    else if (body.textContent !== value) body.textContent = value;
   }
   more.addEventListener('click', () => {
     expanded = true;
@@ -172,7 +172,16 @@ export function createCommandDetail(command) {
   el.className = 'step-command';
   el.tabIndex = 0;
   el.setAttribute('aria-label', 'Perintah dan keluarannya');
-  const prompt = collapsible('step-command-line', 'Perintah', COMMAND_PREVIEW_LINES, 'bash');
+  const prompt = collapsible('step-command-line', 'Perintah', COMMAND_PREVIEW_LINES, (body, value) => {
+    const sign = document.createElement('span');
+    sign.className = 'step-command-prompt';
+    sign.textContent = '$ ';
+    const code = document.createElement('span');
+    highlightInto(code, value, 'bash');
+    body.replaceChildren(sign, code);
+  });
+  // Output of file reads and searches is coloured by the file's language.
+  const mode = outputMode(command);
   prompt.update(command);
   el.append(prompt.el);
   let result;
@@ -184,7 +193,8 @@ export function createCommandDetail(command) {
         empty = undefined;
       }
       if (!result) {
-        result = collapsible('step-command-output', 'Keluaran', OUTPUT_PREVIEW_LINES);
+        result = collapsible('step-command-output', 'Keluaran', OUTPUT_PREVIEW_LINES,
+          mode ? (body, value) => renderCodeOutput(body, value, mode) : undefined);
         el.append(result.el);
       }
       result.update(output);

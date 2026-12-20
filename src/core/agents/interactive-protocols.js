@@ -1,7 +1,7 @@
 // Single-turn RPC clients. The process owner runs the handshake exactly once, including across UI reloads.
 import { normalizeTodos, planStep } from '../plans.js';
 import { isInsidePath, normalizeAbsolutePath } from '../scoped-files.js';
-import { agyStepInfo } from '../step-info.js';
+import { agyStepInfo, codexAppItemInfo } from '../step-info.js';
 import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.js';
 
 const text = value => typeof value === 'string' ? value : '';
@@ -342,9 +342,11 @@ export function interactiveProtocol(options, send, emit, finish) {
       const kind = ({ commandExecution: 'command', fileChange: 'file', mcpToolCall: 'tool', webSearch: 'tool', reasoning: 'thinking' })[item.type];
       if (!kind) return;
       const failed = ['failed', 'declined'].includes(item.status) || Boolean(item.exitCode);
+      const info = codex ? codexAppItemInfo(item) : undefined;
       emit({ type: 'step', kind, key: item.id, state: complete ? failed ? 'error' : 'done' : 'running',
         title: text(item.command || item.tool) || (kind === 'file' ? 'Perubahan file' : kind === 'thinking' ? 'Penalaran' : 'Alat'),
-        detail: lines(item.aggregatedOutput, item.query, item.changes?.map(change => change.path).join('\n')) });
+        detail: lines(item.aggregatedOutput, item.query, item.changes?.map(change => change.path).join('\n')),
+        ...(info ? { info } : {}) });
     }
     if (method === 'turn/completed' && (!turn || p.turn?.id === turn)) {
       if (p.turn?.status === 'failed') return fail(text(p.turn.error?.message));

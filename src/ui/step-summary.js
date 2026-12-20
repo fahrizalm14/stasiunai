@@ -50,7 +50,7 @@ export function changedFiles(steps) {
     if (!info) continue;
     const entries = info.files?.length === 1
       ? [{ ...info.files[0], added: info.added ?? 0, removed: info.removed ?? 0 }]
-      : info.files?.length ? info.files.map(file => ({ ...file, added: 0, removed: 0 }))
+      : info.files?.length ? info.files.map(file => ({ ...file, added: file.added ?? 0, removed: file.removed ?? 0 }))
       : info.path && ['edit', 'create', 'delete'].includes(info.op)
         ? [{ path: info.path, op: info.op, added: info.added ?? 0, removed: info.removed ?? 0 }] : [];
     for (const entry of entries) {

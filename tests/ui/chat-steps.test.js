@@ -114,7 +114,7 @@ test('assistant messages render diffs, command blocks, a todo card and the chang
     ],
   });
   const record = createMessageNode(message, {
-    onRetry() {}, onOpenChanges: () => opened.push('changes'), displayPath: path => path.replace('/r/', ''),
+    onRetry() {}, onOpenChanges: path => opened.push(path), displayPath: path => path.replace('/r/', ''),
   });
   root.append(record.el);
 
@@ -149,15 +149,18 @@ test('assistant messages render diffs, command blocks, a todo card and the chang
 
   const card = record.el.querySelector('.turn-changes');
   expect(card.hidden).toBe(false);
-  expect(card.querySelector('.turn-changes-title').textContent).toBe('5 file diubah');
+  expect(card.querySelector('.turn-changes-label').textContent).toBe('5 file diubah');
+  expect(card.querySelector('.turn-changes-title').querySelector('.step-stats')).toBeTruthy();
+  expect(card.querySelector('.turn-changes-open')).toBeNull();
   expect(card.querySelectorAll('.turn-changes-file')).toHaveLength(3);
   const showMore = card.querySelector('.turn-changes-more');
   expect(showMore.textContent).toBe('Tampilkan 2 lagi');
   showMore.dispatchEvent(new Event('click'));
   expect(card.querySelectorAll('.turn-changes-file')).toHaveLength(5);
   expect(showMore.hidden).toBe(true);
-  card.querySelector('.turn-changes-open').dispatchEvent(new Event('click'));
-  expect(opened).toEqual(['changes']);
+  const firstFile = card.querySelector('.turn-changes-name');
+  firstFile.dispatchEvent(new Event('click'));
+  expect(opened).toEqual([firstFile.title]);
 
   record.update({ ...message, status: 'streaming' });
   expect(card.hidden).toBe(true);
@@ -245,6 +248,6 @@ test('changed workspace files are not duplicated in the Artefak card, and Artefa
   expect(deliveries.querySelector('summary').textContent).toContain('Artefak 1');
   expect(deliveries.querySelectorAll('code').map(node => node.textContent)).toEqual(['/out/report.html']);
   expect(changes.hidden).toBe(false);
-  expect(changes.querySelector('.turn-changes-title').textContent).toBe('1 file diubah');
+  expect(changes.querySelector('.turn-changes-label').textContent).toBe('1 file diubah');
   expect(changes.querySelector('.turn-changes-name').textContent).toBe('styles/layout.css');
 }));

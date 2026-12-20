@@ -67,6 +67,8 @@ export async function fileStepDiff(platform, cwd, info) {
   if (!workspace.repo) return undefined;
   const changed = new Map(workspace.files.map(file => [file.path, file.kind]));
   const pieces = [];
+  /** @type {Map<string, {added: number, removed: number}>} */
+  const counts = new Map();
   for (const file of files) {
     const relPath = relativeTo(cwd, file.path);
     const kind = changed.get(relPath);
@@ -81,7 +83,10 @@ export async function fileStepDiff(platform, cwd, info) {
       }
       const result = await gitDiff(platform, cwd, relPath, { untracked });
       const piece = toStepDiff(result.lines ?? []);
-      if (piece.diff.length) pieces.push(piece);
+      if (piece.diff.length) {
+        pieces.push(piece);
+        counts.set(file.path, { added: piece.added, removed: piece.removed });
+      }
     } catch {
       // Not a repository or unreadable file: keep the step without a diff.
     }
@@ -90,5 +95,6 @@ export async function fileStepDiff(platform, cwd, info) {
   const added = pieces.reduce((sum, piece) => sum + piece.added, 0);
   const removed = pieces.reduce((sum, piece) => sum + piece.removed, 0);
   const diff = pieces.flatMap((piece, index) => (index ? ['@…', ...piece.diff] : piece.diff));
-  return sanitizeStepInfo({ ...info, added, removed, diff });
+  const withCounts = info.files?.map(file => (counts.has(file.path) ? { ...file, ...counts.get(file.path) } : file));
+  return sanitizeStepInfo({ ...info, ...(withCounts ? { files: withCounts } : {}), added, removed, diff });
 }
