@@ -34,6 +34,8 @@ export function activeTurnPrompt(conv, deniedNetwork) {
   const networkIssue = !conv.running && lastAssistant?.status !== 'superseded'
     && !deniedNetwork?.has(lastAssistant) && lastAssistant?.networkIssue;
   if (networkIssue?.canRetry) return { kind: 'network', message: lastAssistant };
+  if (!conv.running && lastAssistant?.status !== 'superseded' && lastAssistant?.mcpIssue?.canRetry
+    && !deniedNetwork?.has(lastAssistant)) return { kind: 'mcp', message: lastAssistant };
   const pendingQuestion = conv.messages.findLast(msg => msg.role === 'assistant' && msg.question?.status === 'pending');
   if (pendingQuestion) return { kind: 'question', message: pendingQuestion };
   if (lastAssistant && !conv.running && lastAssistant.blocked?.state === 'blocked') {
@@ -50,6 +52,8 @@ export function activeTurnPrompt(conv, deniedNetwork) {
  *   onRecoverPermission?: (messageId: string, action: string, scope?: 'turn' | 'chat') => Promise<string | void> | void,
  *   onDenyNetwork?: (messageId: string) => Promise<boolean>,
  *   onRecoverNetwork?: (messageId: string, scope?: 'chat') => Promise<boolean>,
+ *   onDenyMcp?: (messageId: string) => Promise<boolean>,
+ *   onRecoverMcp?: (messageId: string, scope?: 'chat') => Promise<boolean>,
  *   onRetry?: (messageId: string) => void,
  *   onAnswerApproval?: (messageId: string, approvalId: string, allow: boolean) => boolean,
  * }} handlers
@@ -371,6 +375,26 @@ export function createTurnDock(handlers) {
     dock.replaceChildren(title, form);
   }
 
+  /** Plan asked for MCP: same choices as the network grant, retrying with the enabled servers loaded. @param {any} message */
+  function renderMcp(message) {
+    dock.dataset.kind = 'mcp';
+    dock.setAttribute('aria-label', t('composer.mcp.title'));
+    const title = el('div', 'turn-dock-title', t('composer.mcp.title'));
+    const { agent, cwd } = message.retryContext ?? {};
+    const { form } = createNetworkPermissionForm({
+      aria: t('composer.mcp.form_aria'),
+      detail: [agent, cwd].filter(Boolean).join(' · ') + '\n' + t('composer.mcp.detail'),
+      onConfirm: () => handlers.onRecoverMcp?.(message.id),
+      onConfirmChat: () => handlers.onRecoverMcp?.(message.id, 'chat'),
+      async onDeny() {
+        if (handlers.onDenyMcp && !await handlers.onDenyMcp(message.id)) return false;
+        deniedNetwork.add(message);
+        render(currentConv);
+      },
+    });
+    dock.replaceChildren(title, form);
+  }
+
   /** @param {any} message */
   function renderBlocked(message) {
     const { blocked } = message;
@@ -468,6 +492,7 @@ export function createTurnDock(handlers) {
       : active.kind === 'question'
         ? JSON.stringify(['q', active.message.id, active.message.question.status, active.message.question.prompt, active.message.question.options])
         : active.kind === 'network' ? JSON.stringify(['n', active.message.id, active.message.networkIssue])
+        : active.kind === 'mcp' ? JSON.stringify(['m', active.message.id, active.message.mcpIssue])
         : JSON.stringify(['b', active.message.id, active.message.blocked, confirmingId === active.message.id, desktopGrants.has(active.message)]);
     const key = JSON.stringify([conv?.id, promptKey, active?.kind === 'question' ? '' : getLocale()]);
     if (key === lastKey) {
@@ -485,6 +510,7 @@ export function createTurnDock(handlers) {
     } else if (active.kind === 'approval') renderApproval(active.message);
     else if (active.kind === 'question') renderQuestion(active.message);
     else if (active.kind === 'network') renderNetwork(active.message);
+    else if (active.kind === 'mcp') renderMcp(active.message);
     else renderBlocked(active.message);
   }
 

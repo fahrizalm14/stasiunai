@@ -83,6 +83,7 @@
   background: var(--surface-subtle); color: var(--text-secondary);
   font-size: var(--text-xs); line-height: 1.5;
 }
+.ext-status[data-state='on'] { background: var(--success-soft); color: var(--success); }
 .ext-card .panel-icon-btn { flex: none; opacity: 0; }
 .ext-card:hover .panel-icon-btn, .ext-card:focus-within .panel-icon-btn, .ext-card .panel-icon-btn[aria-expanded=true] { opacity: 1; }
 @media (hover: none) { .ext-card .panel-icon-btn { opacity: 1; } }

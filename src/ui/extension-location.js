@@ -1,4 +1,5 @@
 import { createIcon } from './icons.js';
+import { appProjectFolder } from '../core/cli-skills.js';
 
 export function destinations(projects, folder, selected, home) {
   const paths = new Map();
@@ -23,7 +24,9 @@ function caption(paths, root) {
 
 /** @param {any} data @param {string} root */
 export function storagePath(data, root) {
-  return (root || '~') + '/.stasiunai/' + (data.kind === 'MCP' ? 'mcp.json' : data.kind === 'Skills' ? 'skills/' : '');
+  // Project entries are stored under ~/.stasiunai/projects/<id>, never inside the repo.
+  return '~/' + (root ? appProjectFolder(root) : '.stasiunai') + '/'
+    + (data.kind === 'MCP' ? 'mcp.json' : data.kind === 'Skills' ? 'skills/' : '');
 }
 
 /**

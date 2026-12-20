@@ -1,6 +1,7 @@
 // User-selected extensions stay in the application's settings database.
 import { commandArgs } from './cli-manager.js';
 import { normalizePath } from './artifact-paths.js';
+import { canGrantTurnMcp } from './turn-mcp.js';
 
 const libraryKey = 'cli.skills.v1';
 const skillName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -66,7 +67,7 @@ export async function chatExtensions(repo, agent, cwd, prompt, opts) {
     if (!text) throw new Error('Skill tidak tersedia di pustaka StasiunAI.');
     result.suffix = '\n\nSkill yang dipilih pengguna. Tetap ikuti izin dan permintaan saat ini.\n' + text;
   }
-  if (['claude', 'codex', 'agy'].includes(agent) && cwd?.startsWith('/') && !opts.protectWrites
+  if (['claude', 'codex', 'agy'].includes(agent) && cwd?.startsWith('/')
     && ((agent !== 'agy' && opts.permission === 'edit') || opts.permission === 'ask')) {
     result.mcpServers = (await serverStore(repo, agent, cwd).list()).filter(item => item.enabled);
   }
@@ -80,8 +81,9 @@ export function endpoint(server) {
 
 export function serverConfig(opts, agent) {
   const entries = [];
-  if (!opts.minimal && !opts.sideChat && !opts.remote && !opts.protectWrites &&
-    (opts.permission === 'edit' || (opts.permission === 'ask' && opts.onApproval))) {
+  if (!opts.minimal && !opts.sideChat && !opts.remote &&
+    (opts.permission === 'edit' || (opts.permission === 'ask' && opts.onApproval)
+      || (opts.mcpAccess === true && canGrantTurnMcp({ ...opts, agent })))) {
     for (const item of opts.mcpServers ?? []) {
       const { name, target, args, enabled } = validateServer(item);
       if (!enabled) continue;

@@ -32,13 +32,15 @@ export function buildArgs(opts) {
     '--setting-sources', 'project',
     '--permission-mode', permissionMode(opts)];
   const mcpServers = serverConfig(opts, 'claude');
+  // A Plan turn reaches MCP only after the user allowed it (opts.mcpAccess), then without per-call prompts.
+  const planMcp = preset === 'read' && Object.keys(mcpServers).length > 0;
   if (Object.keys(mcpServers).length) args.push('--mcp-config', JSON.stringify({ mcpServers }));
   if (opts.minimal) args.push('--tools', '', '--no-session-persistence');
   else if (preset === 'read') {
     const tools = ['Read', 'Glob', 'Grep', ...(opts.networkAccess === true && !opts.remote ? ['WebFetch', 'WebSearch'] : [])];
     args.push('--restricted', '--tools', tools.join(','));
   }
-  args.push('--disallowedTools', preset === 'read' || opts.minimal ? 'Artifact,Skill,mcp__*' : 'Artifact,Skill');
+  args.push('--disallowedTools', (preset === 'read' && !planMcp) || opts.minimal ? 'Artifact,Skill,mcp__*' : 'Artifact,Skill');
   if (opts.artifactOutput && preset !== 'read') args.push('--add-dir', opts.artifactOutput);
   // Without this flag the CLI denies prompts itself and never sends can_use_tool.
   if (preset === 'ask' && !opts.minimal && opts.onApproval) args.push('--permission-prompt-tool', 'stdio');
@@ -46,6 +48,7 @@ export function buildArgs(opts) {
   const permissions = {};
   if (opts.protectWrites && !opts.minimal) permissions.blockWritesOutsideWorkingDirectories = true;
   if (opts.networkAccess === true && !opts.minimal && !opts.remote) permissions.allow = ['WebFetch', 'WebSearch'];
+  if (planMcp) permissions.allow = [...permissions.allow ?? [], ...Object.keys(mcpServers).map(name => 'mcp__' + name)];
   args.push(`--settings=${JSON.stringify({ disableArtifact: true, permissions })}`);
   if (opts.sessionId) args.push('--resume', opts.sessionId);
   // A side chat forks the parent session into a new, unsaved session, so the parent transcript is never appended to.

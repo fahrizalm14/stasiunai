@@ -266,7 +266,7 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
       })), button('Simpan MCP', run(async () => {
         const cfg = server(), g = group;
         if (!item && g.mcp.items.some(i => i.name === cfg.name)) throw Error('Nama MCP sudah dipakai.');
-        const key = JSON.stringify([g.base, 'MCP', cfg.name, cfg.target]);
+        const key = JSON.stringify([g.keyBase ?? g.base, 'MCP', cfg.name, cfg.target]);
         await data.repo.setSetting('ext.trust.' + key, false);
         await g.mcp.save(cfg.name, cfg.target);
         await data.repo.setSetting('ext.default.' + key, false);
@@ -357,7 +357,7 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
       controls.append(button('Kelola plugin', guard(() => show(''))));
       if (kind === 'MCP') {
         const c = data.conv;
-        if (c.worktree || c.activePermission === 'read' || c.activePermission === 'read-only' || c.remote) {
+        if (c.activePermission === 'read' || c.activePermission === 'read-only' || c.remote) {
           controls.append(el('small', 'MCP tidak dimuat dalam mode ini.'));
         } else if (c.activeAgent === 'agy' && c.activePermission !== 'ask') {
           controls.append(el('small', 'MCP Antigravity tersedia dalam mode Tanya.'));

@@ -1,0 +1,56 @@
+import { test, expect } from 'bun:test';
+import { canGrantTurnMcp, planMcpInstruction } from '../../src/core/turn-mcp.js';
+import { planPermissionKind, planPermissionRange } from '../../src/core/permission-block.js';
+import { buildArgs as claude } from '../../src/core/agents/claude.js';
+import { buildArgs as codex } from '../../src/core/agents/codex.js';
+import { applyTurnOutcome, restoreTurnOutcome } from '../../src/ui/turn-outcome.js';
+import { activeTurnPrompt } from '../../src/ui/turn-dock.js';
+
+const block = kind => 'Saya butuh data CRM.\n\n```stasiunai-permission\n' + kind + '\n```';
+const server = { name: 'crm', target: 'https://example.org/mcp', args: [], enabled: true };
+
+test('Plan MCP requests are told apart from Auto requests and stay hideable', () => {
+  expect(planPermissionKind(block('mcp'))).toBe('mcp');
+  expect(planPermissionKind(block('auto'))).toBe('auto');
+  expect(planPermissionKind('```\n```stasiunai-permission\nmcp\n```\n```')).toBeNull();
+  expect(block('mcp').slice(0, planPermissionRange(block('mcp'))[0]).trim()).toBe('Saya butuh data CRM.');
+  expect(planMcpInstruction(['crm'])).toContain('```stasiunai-permission\nmcp\n```');
+});
+
+test('MCP grants exist only for Claude and Codex Plan turns', () => {
+  expect(canGrantTurnMcp({ agent: 'claude', permission: 'read' })).toBe(true);
+  expect(canGrantTurnMcp({ agent: 'codex', permission: 'read-only' })).toBe(true);
+  for (const context of [{ agent: 'agy', permission: 'read' }, { agent: 'claude', permission: 'edit' },
+    { agent: 'claude', permission: 'read', remote: true }, { agent: 'claude', permission: 'read', minimal: true }]) {
+    expect(canGrantTurnMcp(context)).toBe(false);
+  }
+});
+
+test('an allowed Plan turn loads MCP without per-call prompts; otherwise MCP stays off', () => {
+  const opts = { cwd: '/work', prompt: 'x', permission: 'read', mcpServers: [server] };
+  expect(claude(opts)).not.toContain('--mcp-config');
+  expect(claude(opts)[claude(opts).indexOf('--disallowedTools') + 1]).toContain('mcp__*');
+  const args = claude({ ...opts, mcpAccess: true });
+  expect(JSON.parse(args[args.indexOf('--mcp-config') + 1]).mcpServers.crm.url).toBe(server.target);
+  expect(args[args.indexOf('--disallowedTools') + 1]).toBe('Artifact,Skill');
+  const settings = JSON.parse(args.find(arg => arg.startsWith('--settings=')).slice(11));
+  expect(settings.permissions.allow).toEqual(['mcp__crm']);
+  expect(codex({ ...opts, permission: 'read-only' })).toContain('mcp_servers={}');
+  expect(codex({ ...opts, permission: 'read-only', mcpAccess: true })).not.toContain('mcp_servers={}');
+});
+
+test('a Plan MCP request becomes a retryable dock prompt that survives a reload', () => {
+  const context = { agent: 'claude', prompt: 'cek crm', permission: 'read', cwd: '/work' };
+  const message = { id: 'a1', role: 'assistant', status: 'done', text: block('mcp'), steps: [] };
+  const meta = applyTurnOutcome(message, context);
+  expect(message.mcpIssue).toEqual({ canRetry: true });
+  expect(message.blocked).toBeUndefined();
+  expect(meta.mcpIssue).toEqual({ canRetry: true });
+  expect(activeTurnPrompt({ running: false, messages: [message] })).toMatchObject({ kind: 'mcp' });
+  const restored = { id: 'a1', role: 'assistant', status: 'done' };
+  restoreTurnOutcome(restored, meta);
+  expect(restored.mcpIssue).toEqual({ canRetry: true });
+  const granted = { ...message, mcpIssue: undefined };
+  expect(applyTurnOutcome(granted, context, { mcpAccess: true }).mcpIssue).toEqual({ canRetry: false });
+  expect(activeTurnPrompt({ running: false, messages: [granted] })).toBeNull();
+});

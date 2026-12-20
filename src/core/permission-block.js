@@ -15,15 +15,29 @@ import { permissionPreset } from './agents/common.js';
 
 const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' };
 const WRITE_OPS = new Set(['edit', 'create', 'delete']);
-const PLAN_PERMISSION_REQUEST = /(?:^|\n)(`{3,}|~{3,})stasiunai-permission[ \t]*\r?\n[ \t]*(?:auto|edit)[ \t]*\r?\n\1[ \t]*(?=\r?\n|$)/gi;
+const PLAN_PERMISSION_REQUEST = /(?:^|\n)(`{3,}|~{3,})stasiunai-permission[ \t]*\r?\n[ \t]*(auto|edit|mcp)[ \t]*\r?\n\1[ \t]*(?=\r?\n|$)/gi;
 const TRAILING_PLAN_BLOCKS = /^(?:(`{3,}|~{3,})stasiunai-plan(?:-document)?[ \t]*\r?\n[\s\S]*?\r?\n\1[ \t]*(?:\r?\n|$)\s*)+$/;
 
 export const PLAN_PERMISSION_INSTRUCTION = 'StasiunAI Plan is read-only. Analyze and write the plan in chat. '
   + 'If the user asks you to edit files or run commands, end your reply with this exact block as the very last lines (no text after it) so StasiunAI shows the Auto approval button:\n\n'
   + '\x60\x60\x60stasiunai-permission\nauto\n\x60\x60\x60';
 
-/** @param {string} text */
+/**
+ * Range of the trailing Plan permission block (`auto`/`edit` raise the preset, `mcp` asks for MCP).
+ * @param {string} text
+ */
 export function planPermissionRange(text) {
+  return planPermissionRequest(text)?.range ?? null;
+}
+
+/** @param {string} text @returns {'auto'|'mcp'|null} */
+export function planPermissionKind(text) {
+  const kind = planPermissionRequest(text)?.kind;
+  return kind === 'mcp' ? 'mcp' : kind ? 'auto' : null;
+}
+
+/** @param {string} text */
+function planPermissionRequest(text) {
   let match = null;
   for (const candidate of text.matchAll(PLAN_PERMISSION_REQUEST)) match = candidate;
   if (!match) return null;
@@ -42,7 +56,9 @@ export function planPermissionRange(text) {
       openFence = marker;
     }
   }
-  return openFence ? null : /** @type {[number, number]} */ ([match.index, text.length]);
+  return openFence ? null : {
+    kind: match[2].toLowerCase(), range: /** @type {[number, number]} */ ([match.index, text.length]),
+  };
 }
 
 /** @param {any} step */

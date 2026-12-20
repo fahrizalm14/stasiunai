@@ -38,7 +38,8 @@ test('long sections preview five rows and expand with Tampilkan semua', () => wi
   const items = Array.from({ length: 7 }, (_, n) => ({ name: 'skill-' + n, scope: 'Global', kind: 'Skills', enabled: n > 0 }));
   libraryPage(page, { scopes: [group], errors: [], items }, group, { openMenu() {} });
   expect(page.querySelectorAll('.ext-entry')).toHaveLength(5);
-  expect(page.querySelector('.ext-badge').textContent).toBe('Nonaktif');
+  expect([...page.querySelectorAll('.ext-status')].slice(0, 2).map(b => [b.textContent, b.dataset.state]))
+    .toEqual([['Nonaktif', 'off'], ['Aktif', 'on']]);
   page.querySelector('.ext-show-all').onclick();
   expect(page.querySelectorAll('.ext-entry')).toHaveLength(7);
   expect(page.querySelector('.ext-show-all').textContent).toBe('Tampilkan lebih sedikit');
@@ -49,4 +50,14 @@ test('loading skeleton mirrors the page and announces progress', () => withDOM(p
   expect(page.querySelector('.ext-skeleton').getAttribute('aria-busy')).toBe('true');
   expect(page.querySelectorAll('.ext-bone-row')).toHaveLength(5);
   expect(page.querySelector('.sr-only').textContent).toBe('Memuat plugin…');
+}));
+
+test('MCP status shows whether the connection is allowed', () => withDOM(page => {
+  const group = { scope: 'Global', root: '' };
+  const items = [
+    { name: 'crm', scope: 'Global', kind: 'MCP', target: 'https://example.com/mcp', trusted: false, enabled: false },
+    { name: 'docs', scope: 'Global', kind: 'MCP', target: 'https://example.org/mcp', trusted: true, enabled: true },
+  ];
+  libraryPage(page, { scopes: [group], errors: [], items }, group, { openMenu() {} });
+  expect([...page.querySelectorAll('.ext-status')].map(b => b.textContent)).toEqual(['Belum diizinkan', 'Aktif']);
 }));

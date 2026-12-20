@@ -1,6 +1,7 @@
 // Turn outcome after the agent finishes: permission block recovery and end-of-turn questions.
 
-import { classifyPermissionBlock, planPermissionRange } from '../core/permission-block.js';
+import { classifyPermissionBlock, planPermissionKind } from '../core/permission-block.js';
+import { canGrantTurnMcp } from '../core/turn-mcp.js';
 import { canGrantTurnNetwork, hasTurnConnectionFailure } from '../core/turn-network.js';
 import { readQuestion } from '../core/questions.js';
 import { MISSING_SESSION_CODE } from '../core/agents/missing-session.js';
@@ -16,7 +17,7 @@ import { MISSING_SESSION_CODE } from '../core/agents/missing-session.js';
  * @param {import('./state.js').ChatMessage & {denials?: any[], blocked?: any, question?: MessageQuestion}} message
  * @param {{agent: string, prompt?: string, files?: string[], model?: string, effort?: string,
  *   permission?: string, cwd?: string, remote?: boolean}} context
- * @param {{platformKind?: string, accessState?: string, protectWrites?: boolean, networkAccess?: boolean}} [env]
+ * @param {{platformKind?: string, accessState?: string, protectWrites?: boolean, networkAccess?: boolean, mcpAccess?: boolean}} [env]
  */
 export function applyTurnOutcome(message, context, env = {}) {
   const app = {
@@ -29,17 +30,21 @@ export function applyTurnOutcome(message, context, env = {}) {
   const denials = message.denials ?? [];
   const otherDenials = denials.filter(item => !/^(?:WebFetch|WebSearch|read_url)$/i.test(item.tool));
   const webDenied = otherDenials.length !== denials.length;
+  const requestKind = message.status === 'done' ? planPermissionKind(message.text ?? '') : null;
   const blocked = classifyPermissionBlock({
     agent: context.agent, permission: context.permission ?? 'edit', denials: otherDenials,
     steps: message.steps ?? [], status: message.status ?? 'done', cwd: context.cwd,
     platformKind: env.platformKind, accessState: env.accessState,
-    requested: message.status === 'done' && Boolean(planPermissionRange(message.text ?? '')),
+    requested: requestKind === 'auto',
   });
   if (blocked) message.blocked = blocked;
   const networkIssue = ['done', 'error'].includes(message.status) && (webDenied || hasTurnConnectionFailure(message))
     ? { canRetry: !env.networkAccess && canGrantTurnNetwork({ ...context, protectWrites: env.protectWrites }) }
     : null;
   if (networkIssue) message.networkIssue = networkIssue;
+  // Plan asked for MCP: offer a retry with the enabled servers loaded, like the network grant.
+  const mcpIssue = requestKind === 'mcp' ? { canRetry: !env.mcpAccess && canGrantTurnMcp(context) } : null;
+  if (mcpIssue) message.mcpIssue = mcpIssue;
   // A question counts only when the turn ended normally; a failed turn keeps its block as text.
   const parsed = message.status === 'done' ? readQuestion(message.text ?? '') : null;
   if (parsed) {
@@ -53,7 +58,7 @@ export function applyTurnOutcome(message, context, env = {}) {
   // A stale session id must survive a reload, or the recovery action would disappear with it.
   const sessionMissing = message.error?.code === MISSING_SESSION_CODE;
   const retryableFailure = ['error', 'stopped', 'interrupted'].includes(message.status ?? '');
-  const needsRetry = blocked || networkIssue || parsed || sessionMissing || retryableFailure;
+  const needsRetry = blocked || networkIssue || mcpIssue || parsed || sessionMissing || retryableFailure;
   if (!needsRetry && !Object.keys(app).length) return null;
   const retry = needsRetry ? retryFields(context) : null;
   return {
@@ -61,6 +66,7 @@ export function applyTurnOutcome(message, context, env = {}) {
     ...(blocked ? { blocked } : {}),
     ...(denials.length ? { denials } : {}),
     ...(networkIssue ? { networkIssue } : {}),
+    ...(mcpIssue ? { mcpIssue } : {}),
     ...(sessionMissing ? { sessionMissing: { message: String(message.error.message ?? '') } } : {}),
     ...(parsed ? {
       question: {
@@ -111,6 +117,9 @@ export function restoreTurnOutcome(message, meta) {
   }
   if (meta.networkIssue && message.status !== 'superseded') {
     message.networkIssue = { canRetry: meta.networkIssue.canRetry === true };
+  }
+  if (meta.mcpIssue && message.status !== 'superseded') {
+    message.mcpIssue = { canRetry: meta.mcpIssue.canRetry === true };
   }
   if (meta.sessionMissing && typeof meta.sessionMissing === 'object') {
     message.error = { code: MISSING_SESSION_CODE, message: String(meta.sessionMissing.message ?? '') };

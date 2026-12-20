@@ -59,6 +59,20 @@ export function librarySkeleton() {
   return body;
 }
 
+/**
+ * Library-wide status: the default every chat starts with (a chat can still override it from its own menu).
+ * @param {any} item
+ */
+export function statusBadge(item) {
+  const [label, title, state] = item.kind === 'MCP' && !item.trusted
+    ? ['Belum diizinkan', 'Aktifkan untuk mengizinkan koneksi ke server ini', 'pending']
+    : item.enabled ? ['Aktif', 'Aktif untuk semua chat baru', 'on'] : ['Nonaktif', 'Tidak dimuat di chat baru', 'off'];
+  const badge = el('span', label, 'ext-badge ext-status');
+  badge.dataset.state = state;
+  badge.title = title;
+  return badge;
+}
+
 function pluginRow(item, handlers, render) {
   const builtin = item.scope === 'Bawaan';
   const skill = item.kind === 'Skills';
@@ -68,7 +82,7 @@ function pluginRow(item, handlers, render) {
   const copy = el('span', '', 'ext-copy');
   const name = el('span', '', 'ext-name');
   name.append(el('strong', item.name));
-  if (!item.enabled && !builtin) name.append(el('span', 'Nonaktif', 'ext-badge'));
+  if (!builtin) name.append(statusBadge(item));
   const meta = el('span', '', 'ext-meta');
   if (builtin) meta.append(el('span', 'Bawaan', 'ext-badge'));
   const type = builtin ? '' : skill ? 'Skill' : 'Konektor MCP';

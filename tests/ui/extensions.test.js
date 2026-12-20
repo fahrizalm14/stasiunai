@@ -5,6 +5,7 @@ import { createSidebar } from '../../src/ui/sidebar.js';
 import { createStore, createConversation } from '../../src/ui/state.js';
 import { mountExtensions } from '../../src/ui/extensions.js';
 import { withDOM, waitFor } from './dom-fixture.js';
+import { appProjectFolder } from '../../src/core/cli-skills.js';
 
 function setup(main, options = {}) {
   const platform = createFakePlatform({ home: '/home' });
@@ -101,7 +102,7 @@ test('MCP sidebar writes only the HTTP endpoint and keeps a new server off', () 
     mcpServers: { test: { type: 'http', url: url.value } },
   });
   expect([...settings.values()].some(v => v?.bearer === 'local-only')).toBe(true);
-  expect(page.querySelector('.ext-card').textContent).toContain('Nonaktif');
+  expect(page.querySelector('.ext-card').textContent).toContain('Belum diizinkan');
 }));
 
 test('select another project from a global chat and save skill without changing chat folder', () => withDOM(async main => {
@@ -112,13 +113,15 @@ test('select another project from a global chat and save skill without changing 
   expect(editor.querySelector('select')).toBeNull();
   await location('Studio', editor).onSelect();
   await waitFor(() => location('Studio', editor).checked, true);
-  expect(editor.querySelector('.ext-location-path').textContent).toBe('/studio/.stasiunai/skills/');
+  const studio = appProjectFolder('/studio');
+  expect(editor.querySelector('.ext-location-path').textContent).toBe('~/' + studio + '/skills/');
   const [name, description] = editor.querySelectorAll('input');
   name.value = 'demo';
   description.value = 'Saat meninjau kode';
   editor.querySelector('textarea').value = 'Baca kode';
   await editor.querySelector('.btn-primary').onclick();
-  expect(await platform.fs.exists('/studio/.stasiunai/skills/demo/SKILL.md')).toBe(true);
+  expect(await platform.fs.exists('/home/' + studio + '/skills/demo/SKILL.md')).toBe(true);
+  expect(await platform.fs.exists('/studio/.stasiunai')).toBe(false);
   expect(await platform.fs.exists('/home/.stasiunai/skills/demo/SKILL.md')).toBe(false);
   expect(location('Studio').checked).toBe(true);
 }));
@@ -135,7 +138,8 @@ test('folder picker targets MCP in a standalone folder without registering a pro
   name.value = 'demo';
   url.value = 'https://example.org/mcp';
   await editor.querySelector('.btn-primary').onclick();
-  expect(await platform.fs.exists('/folder/.stasiunai/mcp.json')).toBe(true);
+  expect(await platform.fs.exists('/home/' + appProjectFolder('/folder') + '/mcp.json')).toBe(true);
+  expect(await platform.fs.exists('/folder/.stasiunai')).toBe(false);
   expect(await platform.fs.exists('/home/.stasiunai/mcp.json')).toBe(false);
 }));
 

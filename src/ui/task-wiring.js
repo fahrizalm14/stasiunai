@@ -1,6 +1,8 @@
 // Connect the task queue, worktrees, interactive questions, and permission recovery to the app shell.
 
 import { setChatNetwork } from './chat-network.js';
+import { setChatMcp } from './chat-mcp.js';
+import { canGrantTurnMcp } from '../core/turn-mcp.js';
 import { normalizeWorkFolder } from '../core/background-work.js';
 import { canGrantTurnNetwork } from '../core/turn-network.js';
 import { getAgentLabel } from './agents.js';
@@ -285,6 +287,35 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
       delete message.networkIssue;
       store.notify();
       return true;
+    },
+    /** @param {string} messageId */
+    async onDenyMcp(messageId) {
+      const { conv, message } = findMessage(messageId);
+      if (!message?.mcpIssue || conv.running) return false;
+      await persistence.getRepo()?.dismissMcpIssue(message.storedId ?? messageId);
+      delete message.mcpIssue;
+      store.notify();
+      return true;
+    },
+    async onRecoverMcp(messageId, scope = 'turn') {
+      const { conv, message } = findMessage(messageId);
+      if (!message?.mcpIssue?.canRetry || message.status === 'superseded' || conv.running) return false;
+      const context = message.retryContext;
+      if (!context || !canGrantTurnMcp(context)) {
+        toast('Izin MCP tidak tersedia untuk agen atau mode giliran ini.', { tone: 'error' });
+        return false;
+      }
+      try {
+        const accepted = await queue.retry(conv, message, { mcpAccess: true });
+        if (accepted) {
+          if (scope === 'chat') setChatMcp(conv, context);
+          store.notify();
+        }
+        return accepted;
+      } catch {
+        toast('Gagal mengantrekan percobaan ulang dengan MCP.', { tone: 'error' });
+        return false;
+      }
     },
     async onRecoverNetwork(messageId, scope = 'turn') {
       const { conv, message } = findMessage(messageId);
