@@ -1,5 +1,6 @@
 // Single-turn RPC clients. The process owner runs the handshake exactly once, including across UI reloads.
 import { normalizeTodos, planStep } from '../plans.js';
+import { isInsidePath, normalizeAbsolutePath } from '../scoped-files.js';
 
 const text = value => typeof value === 'string' ? value : '';
 const lines = (...items) => items.map(text).filter(Boolean).join('\n');
@@ -9,6 +10,15 @@ const keyOf = id => typeof id + ':' + id;
 export function interactiveProtocol(options, send, emit, finish) {
   const codex = options.agent === 'codex';
   const { sessionId, cwd, prompt, model, effort } = options;
+  const baseRoot = normalizeAbsolutePath(cwd);
+  const writableRoots = [cwd, options.artifactOutput].map(normalizeAbsolutePath).filter(Boolean);
+  function outsideWritable(target) {
+    const raw = text(target).trim();
+    if (!raw || !writableRoots.length) return false;
+    const resolved = normalizeAbsolutePath(raw.startsWith('/') ? raw : baseRoot ? `${baseRoot}/${raw}` : '');
+    if (!resolved) return true;
+    return !writableRoots.some(root => resolved === root || isInsidePath(root, resolved));
+  }
   const pending = new Map();
   const tools = new Map();
   let active = false;
@@ -103,9 +113,19 @@ export function interactiveProtocol(options, send, emit, finish) {
       const file = method.includes('fileChange');
       const item = tools.get(p.itemId);
       const command = text(p.command) || text(item?.command);
-      const paths = item?.changes?.map(change => text(change.path)).filter(Boolean).join('\n');
+      const changes = item?.changes ?? p.changes;
+      const changePaths = Array.isArray(changes) ? changes.map(change => text(change.path)).filter(Boolean) : [];
+      const paths = changePaths.join('\n');
       const host = text(p.networkApprovalContext?.host);
       if (!relevant || !(file ? paths || p.grantRoot : command || host)) return reply(id, { decision: 'decline' });
+      if (options.protectWrites) {
+        const targets = file ? [...changePaths, text(p.grantRoot)].filter(Boolean) : [text(p.cwd), text(p.grantRoot)].filter(Boolean);
+        const blockedPath = targets.find(outsideWritable);
+        if (blockedPath) {
+          emit({ type: 'denied', tool: file ? 'Perubahan file' : 'Perintah Codex', path: blockedPath, write: file });
+          return reply(id, { decision: 'decline' });
+        }
+      }
       card = { tool: file ? 'Perubahan file' : 'Perintah Codex', write: file,
         detail: lines(file ? paths : command, host, p.cwd, p.grantRoot, p.reason, 'Izin ini dapat melampaui sandbox folder kerja.') };
       decide = allow => ({ decision: allow ? 'accept' : 'decline' });
@@ -123,8 +143,20 @@ export function interactiveProtocol(options, send, emit, finish) {
         return { outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' } };
       };
       if (!relevant || !yes || !text(tool.title)) return reply(id, decide(false));
-      card = { tool: tool.title, write: ['edit', 'delete', 'move'].includes(tool.kind),
-        detail: lines(tool.rawInput?.command, tool.locations?.map(loc => loc.path).join('\n')) };
+      const write = ['edit', 'delete', 'move'].includes(tool.kind);
+      const command = text(tool.rawInput?.command) || text(tool.rawInput?.CommandLine);
+      const locations = Array.isArray(tool.locations) ? tool.locations.map(loc => text(loc?.path)).filter(Boolean) : [];
+      const inputPaths = [tool.rawInput?.path, tool.rawInput?.file_path, tool.rawInput?.Path, tool.rawInput?.TargetFile, tool.rawInput?.AbsolutePath].map(text).filter(Boolean);
+      const allPaths = [...new Set([...locations, ...inputPaths])];
+      const execCwd = text(tool.rawInput?.cwd) || text(tool.rawInput?.Cwd);
+      if (options.protectWrites) {
+        const blockedPath = (write ? allPaths : [execCwd].filter(Boolean)).find(outsideWritable);
+        if (blockedPath) {
+          emit({ type: 'denied', tool: tool.title, path: blockedPath, write });
+          return reply(id, decide(false));
+        }
+      }
+      card = { tool: tool.title, write, detail: lines(command, allPaths.join('\n')) };
     } else {
       return send({ id, error: { code: -32601, message: 'Permintaan tidak didukung.' } });
     }

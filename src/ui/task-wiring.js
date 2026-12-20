@@ -1,6 +1,7 @@
 // Connect the task queue, worktrees, interactive questions, and permission recovery to the app shell.
 
 import { setChatNetwork } from './chat-network.js';
+import { normalizeWorkFolder } from '../core/background-work.js';
 import { canGrantTurnNetwork } from '../core/turn-network.js';
 import { getAgentLabel } from './agents.js';
 import { createQueueStrip } from './task-panel.js';
@@ -289,7 +290,7 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
       const { conv, message } = findMessage(messageId);
       if (!message?.networkIssue?.canRetry || message.status === 'superseded' || conv.running) return false;
       const context = message.retryContext;
-      const protectWrites = Boolean(conv.worktree && context?.cwd === conv.worktree.path);
+      const protectWrites = Boolean(conv.worktree && normalizeWorkFolder(context?.cwd) === normalizeWorkFolder(conv.worktree.path));
       if (!context || !canGrantTurnNetwork({ ...context, protectWrites })) {
         toast('Izin jaringan tidak tersedia untuk folder atau mode giliran ini.', { tone: 'error' });
         return false;

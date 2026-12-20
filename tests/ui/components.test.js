@@ -601,7 +601,8 @@ test('bridge Codex keeps both replies, sends composer choices and resumes with a
       await waitFor(() => send.attrs.get('aria-label'), 'Kirim');
       expect(calls[0].slice(-6, -1)).toEqual(['-m', 'gpt-6.2-sol', '-c', 'model_reasoning_effort=low', '--']);
       expect(calls[0].at(-1)).toContain('StasiunAI');
-      expect(calls[0].at(-1)).toContain(`${firstPrompt}\n\n${PLAN_PERMISSION_INSTRUCTION}`);
+      expect(calls[0].at(-1)).toContain(firstPrompt);
+      expect(calls[0].at(-1).endsWith(PLAN_PERMISSION_INSTRUCTION)).toBe(true);
       expect(calls[0].at(-1)).toContain('"preset":"Plan"');
       expect(calls[0]).toContain('read-only');
       const first = root.querySelector('.msg-row-assistant');
@@ -632,7 +633,8 @@ test('bridge Codex keeps both replies, sends composer choices and resumes with a
       await waitFor(() => send.attrs.get('aria-label'), 'Kirim');
       expect(calls[1].slice(1, 4)).toEqual(['exec', 'resume', 'codex-history']);
       expect(calls[1].slice(-6, -1)).toEqual(['-m', 'gpt-6.1-terra', '-c', 'model_reasoning_effort=low', '--']);
-      expect(calls[1].at(-1).startsWith(`${secondPrompt}\n\n${PLAN_PERMISSION_INSTRUCTION}`)).toBe(true);
+      expect(calls[1].at(-1).startsWith(secondPrompt)).toBe(true);
+      expect(calls[1].at(-1).endsWith(PLAN_PERMISSION_INSTRUCTION)).toBe(true);
       expect(calls[1].at(-1)).toContain('"model":"gpt-6.1-terra"');
       const second = root.querySelector('.messages-inner').children.at(-1);
       expect(text(first)).toBe(`${comment}\n${answer}`);
@@ -1131,7 +1133,7 @@ test('text-only sends do not block the next message and rejections raise onSendE
 }));
 
 
-test('Tanya is available for local Codex and ACP chats but stays limited in protected worktrees', () => withDOM(root => {
+test('Tanya is available for local and worktree Codex and ACP chats, but stays limited for remote ACP', () => withDOM(root => {
   const store = createStore();
   store.state.platformMode = 'bridge';
   const conv = store.getActiveConversation();
@@ -1140,6 +1142,7 @@ test('Tanya is available for local Codex and ACP chats but stays limited in prot
   const pill = root.querySelector('.pill-permission');
   for (const agent of ['codex', 'agy']) {
     conv.activeAgent = agent;
+    conv.remote = false;
     conv.worktree = null;
     composer.render(store.state, conv);
     expect(pill.textContent).toBe('Tanya');
@@ -1149,6 +1152,16 @@ test('Tanya is available for local Codex and ACP chats but stays limited in prot
     item.dispatchEvent(new Event('click'));
     conv.worktree = { path: '/work' };
     composer.render(store.state, conv);
-    expect(pill.textContent).toBe('Terbatas');
+    expect(pill.textContent).toBe('Tanya');
+    pill.dispatchEvent(new Event('click'));
+    const wtItem = root.querySelectorAll('.popover-item').find(node => node.textContent.startsWith('Tanya'));
+    expect(wtItem).toBeTruthy();
+    wtItem.dispatchEvent(new Event('click'));
   }
+  conv.activeAgent = 'agy';
+  conv.remote = true;
+  composer.render(store.state, conv);
+  expect(pill.textContent).toBe('Terbatas');
+  pill.dispatchEvent(new Event('click'));
+  expect(root.querySelectorAll('.popover-item').find(node => node.textContent.startsWith('Tanya'))).toBeUndefined();
 }));

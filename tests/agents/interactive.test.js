@@ -109,8 +109,94 @@ for (const [agent, adapter] of [['codex', codex], ['agy', agy]]) {
 test('interactive requests stay local to eligible chat turns', () => {
   const base = { permission: 'ask', onApproval() {} };
   expect(canAsk(base)).toBe(true);
-  for (const flags of [{ minimal: true }, { protectWrites: true }, { sideChat: true }, { remote: true },
+  expect(canAsk({ ...base, protectWrites: true })).toBe(true);
+  for (const flags of [{ minimal: true }, { sideChat: true }, { remote: true },
     { onApproval: null }, { permission: 'read-only' }, { permission: 'edit' }]) expect(canAsk({ ...base, ...flags })).toBeFalsy();
+});
+
+test('interactiveProtocol enforces worktree write boundaries when protectWrites is enabled', () => {
+  const runCodex = (cwd, artifactOutput) => {
+    const sent = [];
+    const events = [];
+    const client = interactiveProtocol(
+      { agent: 'codex', cwd, artifactOutput, protectWrites: true, prompt: 'test' },
+      data => sent.push(data),
+      e => events.push(e),
+      e => events.push(e),
+    );
+    client.start();
+    client.receive({ id: 'init', result: {} });
+    client.receive({ id: 'open', result: { thread: { id: 's' } } });
+    client.receive({ id: 'run', result: { turn: { id: 't' } } });
+    return { client, sent, events };
+  };
+
+  // Codex: allow changes inside cwd and artifactOutput; deny outside & relative ../ escape.
+  const cx = runCodex('/wt', '/out');
+  cx.client.receive({
+    method: 'item/started',
+    params: { threadId: 's', turnId: 't', item: { id: 'f1', type: 'fileChange', changes: [{ path: '/wt/src/a.js' }] } },
+  });
+  cx.client.receive({ id: 1, method: 'item/fileChange/requestApproval', params: { threadId: 's', turnId: 't', itemId: 'f1' } });
+  expect(cx.events.filter(e => e.type === 'approval')).toHaveLength(1);
+  cx.client.receive({
+    method: 'item/started',
+    params: { threadId: 's', turnId: 't', item: { id: 'f2', type: 'fileChange', changes: [{ path: '/out/plan.md' }] } },
+  });
+  cx.client.receive({ id: 2, method: 'item/fileChange/requestApproval', params: { threadId: 's', turnId: 't', itemId: 'f2' } });
+  expect(cx.events.filter(e => e.type === 'approval')).toHaveLength(2);
+  cx.client.receive({
+    method: 'item/started',
+    params: { threadId: 's', turnId: 't', item: { id: 'f3', type: 'fileChange', changes: [{ path: '../repo/a.js' }] } },
+  });
+  cx.client.receive({ id: 3, method: 'item/fileChange/requestApproval', params: { threadId: 's', turnId: 't', itemId: 'f3' } });
+  expect(cx.sent.at(-1)).toEqual({ id: 3, result: { decision: 'decline' } });
+  expect(cx.events.at(-1)).toMatchObject({ type: 'denied', write: true, path: '../repo/a.js' });
+  cx.client.receive({
+    id: 4, method: 'item/fileChange/requestApproval',
+    params: { threadId: 's', turnId: 't', grantRoot: '/repo', changes: [{ path: '/wt/a.js' }] },
+  });
+  expect(cx.sent.at(-1)).toEqual({ id: 4, result: { decision: 'decline' } });
+  expect(cx.events.at(-1)).toMatchObject({ type: 'denied', write: true, path: '/repo' });
+  cx.client.receive({
+    id: 5, method: 'item/commandExecution/requestApproval',
+    params: { threadId: 's', turnId: 't', command: 'rm -rf x', cwd: '/repo' },
+  });
+  expect(cx.sent.at(-1)).toEqual({ id: 5, result: { decision: 'decline' } });
+  expect(cx.events.at(-1)).toMatchObject({ type: 'denied', write: false, path: '/repo' });
+  expect(cx.events.filter(e => e.type === 'approval')).toHaveLength(2);
+
+  // Antigravity ACP: allow inside cwd (formatting CommandLine/Path); deny write or cwd outside.
+  const sent = [];
+  const events = [];
+  const agyClient = interactiveProtocol(
+    { agent: 'agy', cwd: '/wt', artifactOutput: '/out', protectWrites: true, prompt: 'test' },
+    data => sent.push(data),
+    e => events.push(e),
+    e => events.push(e),
+  );
+  agyClient.start();
+  agyClient.receive({ id: 'init', result: {} });
+  agyClient.receive({ id: 'open', result: { sessionId: 's' } });
+  const options = [{ kind: 'allow_once', optionId: 'yes' }, { kind: 'reject_once', optionId: 'no' }];
+  agyClient.receive({
+    id: 10, method: 'session/request_permission',
+    params: { sessionId: 's', options, toolCall: { title: 'Edit file', kind: 'edit', rawInput: { Path: '/wt/a.js', CommandLine: 'sed -i' } } },
+  });
+  expect(events.at(-1)).toMatchObject({ type: 'approval', tool: 'Edit file', write: true, detail: 'sed -i\n/wt/a.js' });
+  agyClient.receive({
+    id: 11, method: 'session/request_permission',
+    params: { sessionId: 's', options, toolCall: { title: 'Edit outside', kind: 'edit', rawInput: { TargetFile: '/repo/secret.js' } } },
+  });
+  expect(sent.at(-1)).toEqual({ id: 11, result: { outcome: { outcome: 'selected', optionId: 'no' } } });
+  expect(events.at(-1)).toMatchObject({ type: 'denied', tool: 'Edit outside', path: '/repo/secret.js', write: true });
+  agyClient.receive({
+    id: 12, method: 'session/request_permission',
+    params: { sessionId: 's', options, toolCall: { title: 'Run outside', kind: 'execute', rawInput: { CommandLine: 'ls', Cwd: '/repo' } } },
+  });
+  expect(sent.at(-1)).toEqual({ id: 12, result: { outcome: { outcome: 'selected', optionId: 'no' } } });
+  expect(events.at(-1)).toMatchObject({ type: 'denied', tool: 'Run outside', path: '/repo', write: false });
+  expect(events.filter(e => e.type === 'approval')).toHaveLength(1);
 });
 
 test('ACP never selects a persistent grant and rejects an unsupported HTTP transport', () => {
