@@ -6,6 +6,7 @@ export const MAX_OPTIONS = 8;
 export const MAX_QUESTIONS = 6;
 const MAX_QUESTION_LENGTH = 2_000;
 const MAX_OPTION_LENGTH = 200;
+const MAX_CLOSING_LENGTH = 300;
 
 /**
  * @typedef {{prompt: string, options: string[], multi?: boolean}} QuestionItem
@@ -78,8 +79,9 @@ export function readQuestion(text) {
   }
   if (!found) return null;
   const trailing = text.slice(found.range[1]).trim();
-  // A stasiunai-plan block may follow; any other prose means the agent kept going.
-  if (trailing && !/^(?:\x60\x60\x60stasiunai-plan[\s\S]*\x60\x60\x60\s*)+$/.test(trailing)) return null;
+  // A stasiunai-plan block or one short closing sentence may follow. Longer prose means the agent kept going.
+  const closing = trailing.replace(/^(?:\x60\x60\x60stasiunai-plan[\s\S]*\x60\x60\x60\s*)+/, '').trim();
+  if (closing.length > MAX_CLOSING_LENGTH || closing.includes('\x60\x60\x60')) return null;
   return found;
 }
 
