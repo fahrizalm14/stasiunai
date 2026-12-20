@@ -306,7 +306,7 @@ export function buildAcpArgs(opts) {
 
 export function useAcp(opts, platform) {
   if (canAsk(opts)) return true;
-  return !opts.minimal && !opts.remote && !opts.sideChat && platform?.kind !== 'fake';
+  return !opts.minimal && !opts.remote && platform?.kind !== 'fake';
 }
 
 export function run(platform, opts) {

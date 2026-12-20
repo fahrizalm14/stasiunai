@@ -10,6 +10,7 @@ const keyOf = id => typeof id + ':' + id;
 export function interactiveProtocol(options, send, emit, finish) {
   const codex = options.agent === 'codex';
   const { sessionId, cwd, prompt, model, effort } = options;
+  const fork = !codex && Boolean(options.sideChat && sessionId);
   const preset = options.permission === 'read-only' || options.permission === 'read' ? 'read'
     : options.permission === 'workspace-write' || options.permission === 'edit' || options.permission === 'full' ? 'edit'
       : 'ask';
@@ -30,7 +31,27 @@ export function interactiveProtocol(options, send, emit, finish) {
   let stage = 'init';
   let configQueue = [];
   let outputLength = 0;
+  let acpContextTokens = 0;
+  let acpContextWindow = 0;
   const seenRequests = new Set();
+  function emitAcpUsage(usage) {
+    if (!usage && !(acpContextTokens > 0)) return;
+    const inputTokens = Number(usage?.inputTokens ?? 0);
+    const outputTokens = Number(usage?.outputTokens ?? 0);
+    const cacheReadTokens = usage?.cachedReadTokens ?? usage?.cacheReadTokens;
+    const cacheWriteTokens = usage?.cachedWriteTokens ?? usage?.cacheWriteTokens;
+    const thinkingTokens = Number(usage?.thoughtTokens ?? usage?.thinkingTokens ?? 0);
+    emit({
+      type: 'usage',
+      inputTokens: Number.isFinite(inputTokens) ? inputTokens : 0,
+      outputTokens: Number.isFinite(outputTokens) ? outputTokens : 0,
+      ...(Number.isFinite(cacheReadTokens) && cacheReadTokens >= 0 ? { cacheReadTokens } : {}),
+      ...(Number.isFinite(cacheWriteTokens) && cacheWriteTokens >= 0 ? { cacheWriteTokens } : {}),
+      ...(Number.isFinite(thinkingTokens) && thinkingTokens > 0 ? { thinkingTokens } : {}),
+      ...(acpContextTokens > 0 ? { contextTokens: acpContextTokens } : {}),
+      ...(acpContextWindow > 0 ? { contextWindow: acpContextWindow } : {}),
+    });
+  }
   function append(delta) {
     if (!delta) return;
     outputLength += delta.length;
@@ -78,11 +99,16 @@ export function interactiveProtocol(options, send, emit, finish) {
         if (mcpServers.some(server => server.type === 'http') && !result.agentCapabilities?.mcpCapabilities?.http) {
           return fail('ACP tidak mendukung server MCP HTTP yang aktif. Nonaktifkan server tersebut dahulu.');
         }
-        call('open', sessionId ? 'session/load' : 'session/new', { cwd, mcpServers, sessionId });
+        if (fork && !result.agentCapabilities?.sessionCapabilities?.fork && !result.agentCapabilities?.session_capabilities?.fork) {
+          return fail('Versi CLI Antigravity ini belum mendukung fork sesi untuk /btw.');
+        }
+        const method = fork ? 'session/fork' : sessionId ? 'session/load' : 'session/new';
+        call('open', method, { cwd, mcpServers, sessionId });
       }
     } else if (id === 'open') {
-      session = codex ? result.thread?.id : sessionId || result.sessionId;
-      if (!text(session) || (sessionId && session !== sessionId)) return fail('ID sesi agen tidak cocok.');
+      session = codex ? result.thread?.id : fork ? result.sessionId : sessionId || result.sessionId;
+      if (!text(session) || (!fork && sessionId && session !== sessionId)) return fail('ID sesi agen tidak cocok.');
+      if (fork && session === sessionId) return fail('ACP gagal membuat fork sesi terpisah.');
       if (!codex) {
         const optionsList = Array.isArray(result.configOptions) ? result.configOptions : [];
         const findOpt = (idOrCat) => optionsList.find(item => item.category === idOrCat || item.id === idOrCat);
@@ -125,7 +151,7 @@ export function interactiveProtocol(options, send, emit, finish) {
       turn = result.turn?.id;
       stage = 'running';
     } else if (id === 'run') {
-      if (result.usage) emit({ type: 'usage', inputTokens: result.usage.inputTokens ?? 0, outputTokens: result.usage.outputTokens ?? 0 });
+      if (result.usage || acpContextTokens > 0) emitAcpUsage(result.usage);
       finish(done(result.stopReason === 'cancelled' ? 'stopped' : 'success'));
     }
   }
@@ -204,6 +230,11 @@ export function interactiveProtocol(options, send, emit, finish) {
       const u = p.update ?? {};
       if (u.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text') append(text(u.content.text));
       if (u.sessionUpdate === 'plan') publishPlan(u.entries);
+      if (u.sessionUpdate === 'usage_update') {
+        if (Number.isFinite(u.used) && u.used > 0) acpContextTokens = u.used;
+        if (Number.isFinite(u.size) && u.size > 0) acpContextWindow = u.size;
+        if (u._meta?.antigravity?.turnUsage || acpContextTokens > 0) emitAcpUsage(u._meta?.antigravity?.turnUsage);
+      }
       if (['tool_call', 'tool_call_update'].includes(u.sessionUpdate) && u.toolCallId) {
         const item = { ...tools.get(u.toolCallId), ...u };
         tools.set(item.toolCallId, item);

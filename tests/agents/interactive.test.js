@@ -383,5 +383,56 @@ test('agy uses ACP with --include-default-customizations=false for local Plan an
     expect(events.filter(e => e.type === 'approval')).toHaveLength(0);
     expect(sent.at(-1)).toEqual({ id: 9, result: { outcome: { outcome: 'selected', optionId: expectedOption } } });
     expect(events.some(e => e.type === 'denied')).toBe(expectDenied);
+
+    client.receive({
+      method: 'session/update',
+      params: {
+        sessionId: 'acp-1',
+        update: {
+          sessionUpdate: 'usage_update',
+          used: 17005,
+          size: 1048576,
+          _meta: { antigravity: { turnUsage: { inputTokens: 16969, outputTokens: 36, cachedReadTokens: 1200, cachedWriteTokens: 0, thoughtTokens: 34 } } },
+        },
+      },
+    });
+    client.receive({
+      id: 'run',
+      result: { stopReason: 'end_turn', usage: { inputTokens: 16969, outputTokens: 36, cachedReadTokens: 1200, cachedWriteTokens: 0, thoughtTokens: 34 } },
+    });
+    const usages = events.filter(e => e.type === 'usage');
+    expect(usages.at(-1)).toEqual({
+      type: 'usage', inputTokens: 16969, outputTokens: 36, cacheReadTokens: 1200, cacheWriteTokens: 0,
+      thinkingTokens: 34, contextTokens: 17005, contextWindow: 1048576,
+    });
   }
+});
+
+test('agy ACP sideChat forks the parent session and guards against missing fork support or unchanged session ID', () => {
+  expect(agy.useAcp({ cwd: '/proj', permission: 'read-only', sideChat: true }, { kind: 'desktop' })).toBe(true);
+
+  const missingEvents = [];
+  const missingClient = interactiveProtocol(
+    { agent: 'agy', cwd: '/proj', prompt: 'tanya', sessionId: 'parent-1', permission: 'read-only', sideChat: true },
+    () => {},
+    e => missingEvents.push(e),
+    e => missingEvents.push(e),
+  );
+  missingClient.start();
+  missingClient.receive({ id: 'init', result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: {} } } });
+  expect(missingEvents.some(e => e.type === 'error' && /fork/i.test(e.message))).toBe(true);
+  expect(missingEvents.at(-1)).toEqual({ type: 'done', status: 'error' });
+
+  const sameIdEvents = [];
+  const sameIdClient = interactiveProtocol(
+    { agent: 'agy', cwd: '/proj', prompt: 'tanya', sessionId: 'parent-1', permission: 'read-only', sideChat: true },
+    () => {},
+    e => sameIdEvents.push(e),
+    e => sameIdEvents.push(e),
+  );
+  sameIdClient.start();
+  sameIdClient.receive({ id: 'init', result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { fork: {} } } } });
+  sameIdClient.receive({ id: 'open', result: { sessionId: 'parent-1' } });
+  expect(sameIdEvents.some(e => e.type === 'error' && /fork sesi terpisah/i.test(e.message))).toBe(true);
+  expect(sameIdEvents.at(-1)).toEqual({ type: 'done', status: 'error' });
 });

@@ -128,28 +128,38 @@ test('an aborted side question starts no process', async () => {
   expect(spawned).toBe(0);
 });
 
-test('askSideChat runs Antigravity in minimal read-only mode without parent session', async () => {
+test('askSideChat forks Antigravity via clean read-only ACP session', async () => {
   const seen = [];
+  const sent = [];
   const fake = {
     fs: { home: async () => '/home/test' },
     proc: {
       spawn(command, args) {
         seen.push({ command, args });
         const listeners = [];
+        let exitFn;
+        const emit = record => listeners.forEach(cb => cb(`${JSON.stringify(record)}\n`));
         return {
           onOutput(type, fn) { if (type === 'stdout') listeners.push(fn); },
-          onExit(fn) {
-            queueMicrotask(() => {
-              const emit = record => listeners.forEach(cb => cb(`${JSON.stringify(record)}\n`));
-              emit({ event: 'step_update', step_update: { step_index: 0, step_type: 'agent_response', state: 'DONE', text_delta: 'Singkat saja.' } });
-              emit({ event: 'result', result: { status: 'SUCCESS', conversation_id: 'agy-side-1' } });
-              fn(0, null);
-            });
-          },
+          onExit(fn) { exitFn = fn; },
           onError() {},
-          async write() {},
+          async write(chunk) {
+            for (const line of chunk.split('\n').filter(Boolean)) {
+              const msg = JSON.parse(line);
+              sent.push(msg);
+              if (msg.method === 'initialize') {
+                emit({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { fork: {} } } } });
+              } else if (msg.method === 'session/fork') {
+                emit({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'agy-fork-1' } });
+              } else if (msg.method === 'session/prompt') {
+                emit({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'agy-fork-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Singkat saja.' } } } });
+                emit({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+                queueMicrotask(() => exitFn?.(0, null));
+              }
+            }
+          },
           async end() {},
-          async kill() {},
+          async kill() { queueMicrotask(() => exitFn?.(0, null)); },
         };
       },
     },
@@ -166,8 +176,13 @@ test('askSideChat runs Antigravity in minimal read-only mode without parent sess
 
   expect(seen).toHaveLength(1);
   expect(seen[0].command).toBe('/home/test/.local/bin/agy');
-  expect(seen[0].args.some(arg => arg.startsWith('--conversation='))).toBe(false);
-  expect(seen[0].args[0]).toContain('Konteks utama');
-  expect(seen[0].args).toContain('--output-format');
-  expect(events.some(event => event.type === 'text' && event.delta === 'Singkat saja.')).toBe(true);
+  expect(seen[0].args).toEqual(['acp', '--include-default-customizations=false', '--sandbox', '--add-dir=/test']);
+  const forkReq = sent.find(msg => msg.method === 'session/fork');
+  expect(forkReq?.params).toEqual({ cwd: '/test', mcpServers: [], sessionId: 'parent-agy-1' });
+  const promptReq = sent.find(msg => msg.method === 'session/prompt');
+  expect(promptReq?.params.sessionId).toBe('agy-fork-1');
+  expect(promptReq?.params.prompt[0].text).not.toContain('Konteks utama');
+  expect(promptReq?.params.prompt[0].text).toContain('Pertanyaan: Apa?');
+  expect(events).toContainEqual({ type: 'text', delta: 'Singkat saja.' });
+  expect(events.at(-1)).toEqual({ type: 'done', status: 'success' });
 });
