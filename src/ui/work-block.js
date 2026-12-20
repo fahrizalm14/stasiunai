@@ -80,8 +80,9 @@ export function createWorkBlock(options = {}) {
      * @param {import('./state.js').AgentStep[]} steps All steps inside the block.
      * @param {string} current Latest activity (running step or narration), shown while live.
      * @param {boolean} live
+     * @param {boolean} [background] A task is still running after the reply finished.
      */
-    update(steps, current, live) {
+    update(steps, current, live, background = false) {
       if (!label.textContent || steps.length !== lastSteps.length || steps.some((step, index) => step !== lastSteps[index])) {
         lastSteps = steps;
         const files = changedFiles(steps);
@@ -94,17 +95,17 @@ export function createWorkBlock(options = {}) {
         updateStats(stats, sum.added, sum.removed);
         failed = steps.some(step => step.state === 'error');
       }
-      const latest = live && current ? oneLine(current) : '';
+      const liveNow = Boolean(live || background);
+      const latest = liveNow && current ? oneLine(current) : '';
       if (preview.textContent !== latest) {
         preview.textContent = latest;
         preview.hidden = !latest;
       }
-      const liveNow = Boolean(live);
       if (indicatorLive !== liveNow) {
         indicatorLive = liveNow;
         indicator.replaceChildren(liveNow ? spinner : listIcon);
       }
-      syncTimer(liveNow);
+      syncTimer(live);
       const state = liveNow ? 'running' : failed ? 'error' : 'done';
       if (el.dataset.state !== state) el.dataset.state = state;
     },

@@ -253,3 +253,44 @@ test('a replayed Claude turn ends after its result even though the CLI waits for
     expect(sessions.status('claude-1').state).toBe('exited');
   });
 });
+
+test('Claude Tanya after a reload can answer a pending request exactly once and does not replay the card', async () => {
+  const claude = await import('../../src/core/agents/claude.js');
+  const script = `
+    console.log(JSON.stringify({type:'control_request',request_id:'r1',request:{
+      subtype:'can_use_tool',tool_name:'Bash',input:{command:'pwd'}}}));
+    for await (const line of console) {
+      if (!line.trim()) continue;
+      const { response } = JSON.parse(line);
+      if (response?.subtype !== 'success' || response.request_id !== 'r1'
+        || response.response.behavior !== 'allow' || response.response.updatedInput.command !== 'pwd') process.exit(2);
+      console.log(JSON.stringify({type:'result',subtype:'success',result:'selesai'}));
+    }
+  `;
+  await withBridge(async ({ connect, sockets }) => {
+    const first = connect();
+    const run = first.sessions.start('ask', process.execPath, ['-e', script], { claudeControl: true });
+    const before = collect(run);
+    await waitFor(() => before.stdout.includes('control_request'), 'request');
+    sockets[0].close();
+    const next = connect();
+    async function replay() {
+      let answer;
+      const events = [];
+      for await (const event of claude.attach(next, {
+        sessionKey: 'ask', permission: 'ask', onApproval: fn => { answer = fn; },
+      })) {
+        events.push(event);
+        if (event.type === 'approval') {
+          expect(answer(event.id, true)).toBe(true);
+          expect(answer(event.id, true)).toBe(false);
+        }
+      }
+      return events;
+    }
+    const events = await replay();
+    expect(events.filter(event => event.type === 'approval')).toHaveLength(1);
+    expect(events.at(-1)).toMatchObject({ type: 'done', status: 'success' });
+    expect((await replay()).some(event => event.type === 'approval')).toBe(false);
+  });
+});

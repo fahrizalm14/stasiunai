@@ -95,7 +95,7 @@ test('auto worktree copies ignored includes, carries uncommitted changes, and sh
     await until(() => env.agent.runs.length === 1, 'first run');
     await env.features.submit(b, { prompt: 'paralel' });
     await until(() => env.agent.runs.length === 2, 'auto worktree run');
-    const run = env.agent.runs.find(entry => entry.options.prompt === 'paralel');
+    const run = env.agent.runs.find(entry => entry.options.prompt.startsWith('paralel\n\nStasiunAI session: '));
     const worktreePath = run.options.cwd;
     expect(await env.platform.fs.readText(`${worktreePath}/.env`)).toBe(secret);
     expect(await env.platform.fs.readText(`${worktreePath}/note.md`)).toBe('ubah-lokal\n');
@@ -148,7 +148,7 @@ test('without the carry option the dirty origin warning stays and local changes 
     await until(() => env.agent.runs.length === 1, 'first run');
     await env.features.submit(b, { prompt: 'paralel' });
     await until(() => env.agent.runs.length === 2, 'worktree run');
-    const worktreePath = env.agent.runs.find(entry => entry.options.prompt === 'paralel').options.cwd;
+    const worktreePath = env.agent.runs.find(entry => entry.options.prompt.startsWith('paralel\n\nStasiunAI session: ')).options.cwd;
     expect(await env.platform.fs.readText(`${worktreePath}/note.md`)).toBe('awal\n');
     expect(env.toasts.at(-1).message).toContain('tetap di folder asal');
     env.agent.runs[1].release([{ type: 'text', delta: 'ok b' }]);

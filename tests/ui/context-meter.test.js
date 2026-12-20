@@ -313,3 +313,13 @@ test('compact reports chunk progress and can be cancelled without leaving the ac
     expect(panel.querySelector('progress').hidden).toBe(true);
   });
 });
+
+test('switching chats dismisses the previous context and its compact action', () => withDOM(root => {
+  const { host, meter, opened } = mountMeter(root);
+  meter.render(conversation('claude', { contextTokens: 23000 }));
+  host.querySelector('.context-meter-btn').dispatchEvent(new Event('click'));
+  expect(opened()).toBeTruthy();
+  meter.render(conversation('codex', { contextTokens: 9000 }));
+  expect(opened()).toBeNull();
+  expect(host.querySelector('.context-meter-btn').textContent).toBe('9K');
+}));

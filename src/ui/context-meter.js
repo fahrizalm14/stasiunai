@@ -135,6 +135,7 @@ export function createContextMeter(container, { popover, onCompact }) {
   /** @type {import('./state.js').Conversation | null} */
   let currentConv = null;
   let compacting = false;
+  let openContext = null;
 
   function buildPopover(conv, stats) {
     const panel = document.createElement('div');
@@ -239,7 +240,7 @@ export function createContextMeter(container, { popover, onCompact }) {
             panelLabel(progress, 'textContent', 'followup.dynamic.10', { current, total });
           },
         });
-        popover.close?.();
+        if (openContext?.panel === panel) popover.close?.();
       } finally {
         compacting = false;
         action.disabled = conv.running || !conv.persisted;
@@ -273,12 +274,16 @@ export function createContextMeter(container, { popover, onCompact }) {
       className: 'popover-context',
       role: 'dialog',
       label: t('extra.localization.22'),
-      onClose: () => stopTranslation?.(),
+      onClose: () => {
+        if (openContext?.panel === panel) openContext = null;
+        stopTranslation?.();
+      },
       align: 'right',
       preferAbove: false,
       minWidth: 270,
       estimatedHeight: 250,
     });
+    if (opened) openContext = { panel, conv: currentConv, agent: currentConv.activeAgent, usage: stats.usage };
     if (opened) stopTranslation = onLocaleChange(() => {
       if (globalThis.document !== ownerDocument) {
         stopTranslation();
@@ -293,6 +298,8 @@ export function createContextMeter(container, { popover, onCompact }) {
   function render(conv) {
     currentConv = conv;
     const stats = activeSessionContext(conv);
+    if (openContext && (openContext.conv !== conv || openContext.agent !== conv?.activeAgent
+      || openContext.usage !== stats?.usage)) popover.close?.();
     if (!stats) {
       button.hidden = true;
       labelEl.textContent = '';

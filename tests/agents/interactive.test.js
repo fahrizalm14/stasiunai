@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import * as claude from '../../src/core/agents/claude.js';
 import * as codex from '../../src/core/agents/codex.js';
 import * as agy from '../../src/core/agents/agy.js';
 import { interactiveProtocol } from '../../src/core/agents/interactive-protocols.js';
@@ -164,3 +165,56 @@ test('bridge replays a pending card once, never the resolved card or a new promp
     await server.stop(true);
   }
 });
+
+test('Codex Tanya reports the latest request size separately from cumulative usage', () => {
+  const events = [];
+  const client = interactiveProtocol({ agent: 'codex', prompt: 'test' }, () => {}, event => events.push(event), () => {});
+  client.start();
+  client.receive({ id: 'init', result: {} });
+  client.receive({ id: 'open', result: { thread: { id: 's' } } });
+  client.receive({ method: 'thread/tokenUsage/updated', params: { threadId: 's', tokenUsage: {
+    total: { inputTokens: 125000, outputTokens: 5300 }, last: { inputTokens: 31000 }, modelContextWindow: 475000,
+  } } });
+  expect(events.at(-1)).toMatchObject({ type: 'usage', inputTokens: 125000, contextTokens: 31000, contextWindow: 475000 });
+});
+
+for (const keepAlive of [false, true]) {
+  test(`Claude withdraws cancelled requests and accepts a single response (warm: ${keepAlive})`, async () => {
+    const platform = createNodePlatform();
+    const spawn = platform.proc.spawn;
+    platform.proc.spawn = (_cmd, _args, opts) => spawn(process.execPath, ['-e', `
+      const emit = value => console.log(JSON.stringify(value));
+      for await (const line of console) {
+        if (!line.trim()) continue;
+        const record = JSON.parse(line);
+        if (record.type === 'user') {
+          emit({type:'system',subtype:'init',session_id:'warm-ask'});
+          const request = {subtype:'can_use_tool',tool_name:'Bash',input:{command:'pwd'}};
+          emit({type:'control_request',request_id:'a',request});
+          emit({type:'control_cancel_request',request_id:'a'});
+          emit({type:'control_request',request_id:'b',request});
+        } else {
+          const {response} = record;
+          if (response.request_id !== 'b' || response.subtype !== 'success'
+            || response.response.behavior !== 'deny') process.exit(2);
+          emit({type:'result',subtype:'success',result:'ok'});
+        }
+      }
+    `], opts);
+    let answer;
+    const events = [];
+    for await (const event of claude.run(platform, {
+      prompt: 'test', cwd: process.cwd(), permission: 'ask', keepAlive, warmIdleMs: 10,
+      onApproval: fn => { answer = fn; },
+    })) {
+      events.push(event);
+      if (event.type === 'approval' && event.id === 'b') {
+        expect(answer('a', true)).toBe(false);
+        expect(answer('b', false)).toBe(true);
+        expect(answer('b', true)).toBe(false);
+      }
+    }
+    expect(events).toContainEqual({ type: 'approval-resolved', id: 'a' });
+    expect(events.at(-1)).toEqual({ type: 'done', status: 'success' });
+  });
+}

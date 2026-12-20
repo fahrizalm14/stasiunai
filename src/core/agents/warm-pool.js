@@ -1,3 +1,4 @@
+import { bindClaudeControl } from './claude-control.js';
 // Warm process pool for stream-json agents (agy, claude): keeps an idle process alive between
 // turns of the same session so turn 2+ skips CLI startup completely.
 
@@ -341,16 +342,9 @@ export function runWarmTurn(platform, entry, parseLine, opts, release, state, in
 
   const write = text => Promise.resolve().then(() => entry.handle.write(text));
   void write(input.initial).catch(error => complete(null, null, error));
-  // Permission prompts are answered on the same stdin, so the CLI never waits on a silent host.
-  state.respondControl = (requestId, allow, message) => {
-    if (finished || entry.closed || typeof requestId !== 'string' || !requestId) return false;
-    const response = allow ? { behavior: 'allow' }
-      : { behavior: 'deny', message: typeof message === 'string' && message ? message : 'Tindakan ditolak dari StasiunAI.' };
-    void write(`${JSON.stringify({ type: 'control_response', response: { request_id: requestId, response } })}\n`)
-      .catch(() => finishTurn(false));
-    return true;
-  };
-  opts.onApproval?.(state.respondControl);
+  if (entry.agent === 'claude') {
+    bindClaudeControl(state, opts, write, () => finished || entry.closed, error => complete(null, null, error));
+  }
   opts.onInput?.((text, id) => {
     if (finished || entry.closed || opts.signal?.aborted || typeof text !== 'string' || !text.trim()) return false;
     state.pendingInput.push({ id, text });

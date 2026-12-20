@@ -36,7 +36,9 @@ function readPersisted(storage) {
     const parsed = JSON.parse(storage.getItem(STORAGE_KEY) || 'null');
     for (const agent of AGENTS) {
       const entry = parsed?.[agent];
-      if (entry && entry.agent === agent && Array.isArray(entry.groups)) empty[agent] = entry;
+      if (entry?.agent === agent && Array.isArray(entry.groups) && entry.groups.length &&
+        entry.groups.every(group => typeof group?.label === 'string' && Array.isArray(group.windows)
+          && group.windows.every(win => typeof win?.kind === 'string'))) empty[agent] = entry;
     }
   } catch { /* Ignore malformed or restricted storage. */ }
   return empty;
@@ -98,7 +100,10 @@ function mergeWindows(previous, next) {
  *   setTimer?: typeof setTimeout, clearTimer?: typeof clearTimeout }} [opts]
  */
 export function createQuotaStore(platformOrGetter, opts = {}) {
-  const storage = opts.storage !== undefined ? opts.storage : (globalThis.localStorage ?? null);
+  let storage = opts.storage;
+  if (storage === undefined) {
+    try { storage = globalThis.localStorage; } catch { storage = null; }
+  }
   const nowFn = opts.now ?? Date.now;
   const pollMs = opts.pollMs ?? AGY_POLL_MS;
   const setTimer = opts.setTimer ?? setTimeout;
@@ -110,6 +115,7 @@ export function createQuotaStore(platformOrGetter, opts = {}) {
   const exhausted = { claude: false, codex: false, agy: false };
   /** @type {Record<AgentId, string|null>} */
   const exhaustedUntil = { claude: null, codex: null, agy: null };
+  let codexBlockedAt = 0;
   const stale = { claude: false, codex: false, agy: false };
   /** @type {Record<AgentId, ''|'network'|'auth'|'error'>} */
   const errors = { claude: '', codex: '', agy: '' };
@@ -150,6 +156,8 @@ export function createQuotaStore(platformOrGetter, opts = {}) {
       && JSON.stringify(current.groups) === JSON.stringify(next.groups)) {
       next = { ...next, updatedAt: current.updatedAt };
     }
+    // A cached Codex rollout can predate the rejection that triggered this refresh.
+    if (agent === 'codex' && exhausted.codex && observedAt(next) < codexBlockedAt) return false;
     const { observed: _observed, ...clean } = next;
     data[agent] = mergeWindows(current, clean);
     exhausted[agent] = false;
@@ -173,6 +181,7 @@ export function createQuotaStore(platformOrGetter, opts = {}) {
       }
     }
     if (isExhaustedStatus(event.status)) {
+      if (agent === 'codex') codexBlockedAt = nowFn();
       exhausted[agent] = true;
       exhaustedUntil[agent] = event.resetsAt ?? null;
       notify();

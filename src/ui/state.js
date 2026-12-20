@@ -213,6 +213,7 @@ export function createStore() {
     theme: readSavedTheme(),
     storageReady: false,
     storageOpening: false,
+    restoringQueue: false,
     historyError: '',
     storageError: '',
     /** @type {GlobalDefaults | null} */
@@ -242,7 +243,7 @@ export function createStore() {
   };
 
   /** @typedef {{ conversation: Conversation, message: ChatMessage, stepsChanged: boolean,
-   *   planChanged?: boolean, artifactsChanged?: boolean }} TurnUpdate */
+   *   planChanged?: boolean, artifactsChanged?: boolean, approvalsChanged?: boolean }} TurnUpdate */
   /** @type {Set<(update?: TurnUpdate) => void>} */
   const listeners = new Set();
 
@@ -358,6 +359,6 @@ export function selectedModel(state, conv) {
  * @param {Conversation} conv */
 export function canSendTurn(state, conv) {
   const model = selectedModel(state, conv);
-  return conv.loaded && !conv.archived && !conv.deleting && canSend(state) && !state.loadingModels[conv.activeAgent] && Boolean(model &&
+  return conv.loaded && !conv.archived && !conv.deleting && !state.restoringQueue && canSend(state) && !state.loadingModels[conv.activeAgent] && Boolean(model &&
     (!model.efforts.length || model.efforts.includes(conv.activeEffort)));
 }

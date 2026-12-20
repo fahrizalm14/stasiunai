@@ -29,7 +29,7 @@ export function toIso(value) {
   const ms = typeof numeric === 'number' && Number.isFinite(numeric)
     ? (numeric > 1e12 ? numeric : numeric * 1000)
     : typeof value === 'string' ? Date.parse(value.trim()) : NaN;
-  if (!Number.isFinite(ms)) return null;
+  if (!Number.isFinite(ms) || !Number.isFinite(new Date(ms).getTime())) return null;
   return new Date(ms).toISOString();
 }
 
@@ -166,7 +166,7 @@ export function parseCodexRateLimits(jsonlTail, now = Date.now()) {
     for (const key of ['primary', 'secondary']) {
       const entry = rl[key];
       if (!entry || typeof entry !== 'object') continue;
-      const used = Number(entry.used_percent);
+      const used = entry.used_percent == null || entry.used_percent === '' ? NaN : Number(entry.used_percent);
       const remaining = Number.isFinite(used) ? clamp01(1 - used / 100) : null;
       const resetsAt = toIso(entry.resets_at ?? entry.resetsAt);
       if (remaining === null && resetsAt === null) continue;

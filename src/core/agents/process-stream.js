@@ -1,3 +1,4 @@
+import { bindClaudeControl } from './claude-control.js';
 // Drain one-shot and stream-input CLI processes, including work that outlives the reply.
 import { failureEvents, lineBuffer, limitEvent, quotaError, STOP_GRACE_MS, stopProcess } from './common.js';
 import { codexDiagnostics } from './codex-diagnostics.js';
@@ -163,15 +164,7 @@ export function streamingTurn(handle, agent, parseLine, opts, release, state, in
   const events = processEvents(handle, agent, parseLine, opts, release, state, close);
   const write = text => Promise.resolve().then(() => handle.write(text));
   void write(input.initial).catch(close);
-  // Permission prompts are answered on the same stdin, so the CLI never waits on a silent host.
-  state.respondControl = (requestId, allow, message) => {
-    if (!open || typeof requestId !== 'string' || !requestId) return false;
-    const response = allow ? { behavior: 'allow' }
-      : { behavior: 'deny', message: typeof message === 'string' && message ? message : 'Tindakan ditolak dari StasiunAI.' };
-    void write(`${JSON.stringify({ type: 'control_response', response: { request_id: requestId, response } })}\n`).catch(close);
-    return true;
-  };
-  opts.onApproval?.(state.respondControl);
+  if (agent === 'claude') bindClaudeControl(state, opts, write, () => !open, close);
   opts.onInput?.((text, id) => {
     if (!open || state.backgroundOnly || opts.signal?.aborted || typeof text !== 'string' || !text.trim()) return false;
     state.pendingInput.push({ id, text });

@@ -1,5 +1,9 @@
 import { expect, test } from 'bun:test';
 import { sidebarConversationStatus } from '../../src/ui/task-panel.js';
+import { createFakePlatform } from '../../src/platform/fake.js';
+import { startBridge } from '../../dev/bridge.js';
+import { memoryTransport } from '../agents/bridge-transport.js';
+import { enter, waitFor, withDOM } from './dom-fixture.js';
 
 const queue = { queued: () => [], hasQuestion: () => false, interruptedFor: () => [], holdReason: () => null };
 
@@ -12,4 +16,64 @@ test('a pending permission request shows the approval tone even while the turn r
 
   const answered = { ...pending, messages: [{ role: 'assistant', agent: 'claude', approvals: [] }] };
   expect(sidebarConversationStatus(answered, queue)).toMatchObject({ tone: 'running' });
+});
+
+test('the app flags a background chat during streaming and clears the permission after denial', async () => {
+  const platform = createFakePlatform({ delay: 0 });
+  const spawn = platform.proc.spawn;
+  const writes = [];
+  let emit;
+  platform.proc.spawn = (cmd, args) => {
+    if (!cmd.endsWith('/claude')) return spawn(cmd, args);
+    const exits = [];
+    return {
+      pid: Promise.resolve(1),
+      onOutput(channel, listener) {
+        if (channel === 'stdout') emit = record => listener(JSON.stringify(record) + '\n');
+      },
+      onExit(listener) { exits.push(listener); }, onError() {},
+      async write(data) {
+        const record = JSON.parse(data);
+        writes.push(record);
+        if (record.type === 'user') emit({ type: 'system', subtype: 'init', session_id: 's' });
+        else emit({ type: 'result', subtype: 'success', result: 'Selesai', usage: {
+          input_tokens: 33000, output_tokens: 7, iterations: [{ input_tokens: 12000 }],
+        } });
+      },
+      async end() { for (const exit of exits) exit(0, null); },
+      async kill() { for (const exit of exits) exit(null, 'SIGINT'); },
+    };
+  };
+  const transport = memoryTransport();
+  const { server, url } = await startBridge({ platform, serve: transport.serve });
+  try {
+    await withDOM(async root => {
+      await import('../../src/app.js?background-permission');
+      const click = el => el.dispatchEvent(new Event('click'));
+      const input = root.querySelector('.composer-textarea');
+      await waitFor(() => root.querySelector('.pill-model').textContent, 'SonnetSedang');
+      click(root.querySelector('.pill-permission'));
+      click(root.querySelectorAll('.popover-item').find(btn => btn.textContent.includes('Tanya')));
+      input.value = 'Cek folder';
+      enter(input);
+      await waitFor(() => writes.length, 1);
+      click(root.querySelector('.btn-new-chat'));
+      await waitFor(() => root.querySelector('.msg-row-assistant') === null, true);
+      emit({ type: 'control_request', request_id: 'r', request: {
+        subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'pwd' },
+      } });
+      await waitFor(() => root.querySelector('.conv-status')?.dataset.tone, 'approval');
+      expect(root.querySelector('.turn-dock').hidden).toBe(true);
+      click(root.querySelector('.conv-item'));
+      await waitFor(() => root.querySelector('.turn-dock').hidden, false);
+      const dock = root.querySelector('.turn-dock');
+      expect(dock.textContent).toContain('pwd');
+      click(dock.querySelectorAll('button').find(btn => btn.textContent === 'Tolak'));
+      await waitFor(() => writes.length, 2);
+      expect(writes[1].response).toMatchObject({ subtype: 'success', request_id: 'r', response: { behavior: 'deny' } });
+      await waitFor(() => root.querySelector('.context-meter-btn').textContent, '12K');
+      expect(root.querySelector('.conv-status').hidden).toBe(true);
+      expect(dock.hidden).toBe(true);
+    }, { location: new URL(url), WebSocket: transport.WebSocket });
+  } finally { server.stop(); }
 });

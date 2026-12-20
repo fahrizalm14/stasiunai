@@ -66,12 +66,14 @@ function controlEvents(record, state) {
   const id = typeof record.request_id === 'string' ? record.request_id : '';
   // The CLI names the request kind in `subtype`; `type` is accepted for older builds.
   const kind = request.subtype ?? request.type;
+  const input = request.input ?? request.tool_input ?? {};
+  if (state.controlInputs?.has(id)) return [];
+  if (id) state.controlInputs?.set(id, input);
   const interactive = id && kind === 'can_use_tool' && state.interactive && state.respondControl;
   if (!interactive) {
     if (id) state.respondControl?.(id, false, 'Izin untuk tindakan ini tidak tersedia di aplikasi.');
     return [];
   }
-  const input = request.input ?? request.tool_input ?? {};
   const tool = typeof request.tool_name === 'string' && request.tool_name ? request.tool_name : 'Alat';
   const mcp = tool.startsWith('mcp__');
   const path = mcp ? undefined : input.file_path ?? input.path ?? input.notebook_path;
@@ -372,6 +374,10 @@ export function parseLine(line, state = {}) {
 function parseClaudeLine(line, state) {
   const record = parseRecord(line);
   if (!record) return [];
+  if (record.type === 'control_cancel_request') {
+    const id = record.request_id;
+    return state.controlInputs?.delete(id) ? [{ type: 'approval-resolved', id }] : [];
+  }
   if (record.type === 'control_request') return controlEvents(record, state);
   if (record.type === 'system' && ['task_started', 'task_notification'].includes(record.subtype)) {
     return backgroundNotice(record, state);
@@ -430,6 +436,10 @@ function parseClaudeLine(line, state) {
           };
         }
         if (Object.keys(windows).length) event.windows = windows;
+      }
+      if (!event.windows && info.rateLimitType === 'seven_day') {
+        const { utilization, resetsAt, status } = event;
+        event.windows = { seven_day: { utilization, resetsAt, status } };
       }
       return [event];
     }

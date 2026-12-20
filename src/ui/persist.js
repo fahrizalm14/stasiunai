@@ -137,7 +137,13 @@ export function createPersistence({
       await refreshConversations({ initializing: true });
       state.storageReady = true;
       void retryCleanup();
-      void Promise.resolve().then(() => onStorageReady(db)).catch(() => {});
+      // The platform must be accessible to inspect worktrees and reattach bridge sessions.
+      // Keep the composer locked until recovery has reserved the running chats.
+      state.restoringQueue = true;
+      state.storageOpening = false;
+      try { await onStorageReady(db); }
+      catch { state.historyError = 'Gagal memulihkan antrean. Muat ulang untuk mencoba lagi.'; }
+      finally { state.restoringQueue = false; }
     } catch {
       repo = chats = projects = workspace = null;
       state.projects = [];
@@ -335,24 +341,35 @@ export function createPersistence({
     return true;
   }
 
+  function inheritedPermission(conv) {
+    const project = state.projects.find(item => item.id === conv.projectId);
+    return normalizePermission(project?.permission ?? state.globalDefaults?.permission);
+  }
+
+  function refreshInheritedPermissions(projectId = null) {
+    for (const conv of state.conversations) {
+      if (!conv.loaded || conv.permissionOverride || (projectId && conv.projectId !== projectId)) continue;
+      conv.activePermission = inheritedPermission(conv);
+    }
+  }
+
   /**
    * Save the chat's own permission. `null` hands the chat back to the project or global default.
    * @param {import('./state.js').Conversation} conv
    * @param {import('./state.js').PermissionPreset | null} permission
    */
   async function setConversationPermission(conv, permission) {
-    if (permission) {
-      conv.activePermission = permission;
-      conv.permissionOverride = true;
-    } else {
-      const defaults = await resolveDefaults(conv.projectId);
-      conv.activePermission = normalizePermission(defaults.activePermission);
-      conv.permissionOverride = false;
-    }
+    // Resolve synchronously so a send immediately after the click uses the selected preset.
+    conv.activePermission = permission ? normalizePermission(permission) : inheritedPermission(conv);
+    conv.permissionOverride = Boolean(permission);
     store.notify();
     if (conv.persisted && repo) {
-      await repo.updateConversation(conv.id, { permission: conv.permissionOverride ? conv.activePermission : null })
-        .catch(() => {});
+      try {
+        await repo.updateConversation(conv.id, { permission: conv.permissionOverride ? conv.activePermission : null });
+      } catch {
+        state.historyError = 'Gagal menyimpan izin chat. Pilihan ini hanya berlaku sampai aplikasi dimuat ulang.';
+        store.notify();
+      }
     }
   }
 
@@ -406,10 +423,12 @@ export function createPersistence({
       if (!result) return;
       conv.projectId = projectId;
       if (result.defaults && !conv.messages.length && !conv.running) {
+        if (conv.permissionOverride) delete result.defaults.activePermission;
         Object.assign(conv, result.defaults);
         onAlignModel(conv);
         void ensureModelsLoaded(conv.activeAgent);
       }
+      if (result.row && !conv.permissionOverride) conv.activePermission = inheritedPermission(conv);
       if (result.row) conv.updatedAt = Math.max(conv.updatedAt, result.row.updatedAt);
     });
   }
@@ -515,6 +534,7 @@ export function createPersistence({
     const rows = state.projects.filter(row => row.id !== project.id);
     if (!project.archived) rows.push(project);
     state.projects = rows.sort((a, b) => a.name.localeCompare(b.name, 'id') || a.id.localeCompare(b.id));
+    if (!project.archived) refreshInheritedPermissions(project.id);
     store.notify();
   }
 
@@ -543,6 +563,7 @@ export function createPersistence({
     if (!state.storageReady) throw new Error('Penyimpanan pengaturan tidak tersedia.');
     await repo.setSetting(DEFAULTS_SETTING, defaults);
     state.globalDefaults = { ...defaults };
+    refreshInheritedPermissions();
     store.notify();
   }
 

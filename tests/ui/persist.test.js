@@ -132,9 +132,10 @@ test('turns with persistent chats service calls create, beginTurn, and recordEve
     permission: 'read-only',
     cwd: '/tmp/proj',
     remote: true,
+    managedArtifacts: true,
     prompt: 'Tolong cek proyek ini',
   }]);
-  expect(calls.events.map((e) => e.event.type)).toEqual(['session', 'text', 'text', 'usage', 'done']);
+  expect(calls.events.map((e) => e.event.type)).toEqual(['session', 'text', 'text', 'usage', 'meta', 'done']);
   expect(conv.messages.at(-1).text).toBe('Halo dunia');
   expect(conv.messages.at(-1).notes).toBeUndefined();
 });

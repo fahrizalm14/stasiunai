@@ -138,3 +138,33 @@ test('snapshot rows round-trip and failure kinds separate sign-in and network pr
   expect(failureKind('ETIMEDOUT')).toBe('network');
   expect(failureKind('boom')).toBe('error');
 });
+
+test('a cached rollout cannot lift a newer Codex rejection until a fresh reading arrives', async () => {
+  let timestamp = iso(T0 - HOUR);
+  const platform = {
+    fs: { home: async () => '/tmp', list: async path => path.endsWith('sessions')
+      ? [{ name: '2026', isDirectory: true }] : path.endsWith('/01/01')
+        ? [{ name: 'rollout-a.jsonl', isFile: true }] : [{ name: '01', isDirectory: true }] },
+    proc: { run: async () => ({ code: 0, stdout: JSON.stringify({ timestamp, rate_limits: { primary: { used_percent: 20 } } }) }) },
+  };
+  const store = createQuotaStore(platform, { storage: null, now: () => T0 });
+  store.recordLimit({ agent: 'codex', status: 'blocked', resetsAt: iso(T0 + HOUR) });
+  await store.refresh('codex');
+  expect(store.status('codex').state).toBe('blocked');
+  timestamp = iso(T0 + 1000);
+  await store.refresh('codex');
+  expect(store.status('codex').state).toBe('available');
+});
+
+test('malformed cached windows cannot prevent startup or hide a valid provider', () => {
+  const storage = memoryStorage();
+  storage.setItem('stasiunai:quota', JSON.stringify({
+    claude: { agent: 'claude', groups: [null] },
+    codex: quota('codex', [{ kind: '5h', remaining: 0.2 }]),
+  }));
+  const store = createQuotaStore(null, { storage });
+  store.start();
+  expect(store.status('claude').state).toBe('unknown');
+  expect(store.status('codex').window.remaining).toBe(0.2);
+  store.stop();
+});

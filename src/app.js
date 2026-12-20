@@ -51,6 +51,7 @@ let platformError = '';
 let rightPanel = null;
 /** Home folder, resolved once the platform is active; needed to resolve artifact paths in steps. */
 let homeDir = '';
+let toaster = null;
 const quota = createQuotaStore(() => (canSend(store.state) ? activePlatform : null));
 const persistence = createPersistence({
   store,
@@ -85,7 +86,7 @@ const turns = createChatTurns({
   },
   onInputRead: (conv, id) => tasks.queue.onInputRead(conv, id),
   onBackgroundSettled: (conv, step) => tasks.notifyBackgroundSettled(conv, step),
-  notify: (message, options) => toaster.show(message, options),
+  notify: (message, options) => toaster?.show(message, options),
   onApprovalRequested: (conv, request) => tasks.notifyApproval(conv, request),
 });
 const tasks = createTaskFeatures({
@@ -374,7 +375,7 @@ function mountChatShell() {
     onSetExtractMode: mode => memory.setExtractMode(mode),
   });
 
-  const toaster = createToaster(shell);
+  toaster = createToaster(shell);
   const contextMeter = createContextMeter(topbarContext, {
     popover: popoverMenu,
     async onCompact(conv, options) {
@@ -645,6 +646,8 @@ function mountChatShell() {
       messagesView.render(conv);
       return;
     }
+    // Background chats also need a visible indicator while the agent waits for permission.
+    if (update?.approvalsChanged) sidebar.render(state);
     if (update && update.conversation !== conv) return;
     const sid = conv.sessions[conv.activeAgent];
     const sessionLabel = sid ? `Sesi: ${sid.slice(0, 14)}` : '';

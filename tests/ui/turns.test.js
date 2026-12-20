@@ -586,8 +586,14 @@ test('Claude answer after a finished background task is appended to its original
   store.state.platformMode = 'bridge';
   store.state.modelsByAgent.claude = [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }];
   let emitLate = null;
+  const recorded = [];
   const turns = createChatTurns({
     store,
+    getChats: () => ({
+      create: async () => ({ id: 'chat' }),
+      beginTurn: async () => ({ assistantMessageId: 'original' }),
+      recordEvent: (turn, event) => recorded.push([turn.assistantMessageId, event]),
+    }),
     getPlatform: () => ({ kind: 'bridge' }),
     scheduleFrame: queueMicrotask,
     startTurn: async function* (_platform, _agent, options) {
@@ -611,6 +617,7 @@ test('Claude answer after a finished background task is appended to its original
   emitLate({ type: 'text', delta: ' lanjutan' });
   emitLate({ type: 'done', status: 'success' });
   expect(reply.text).toBe('Mulai lanjutan');
+  expect(recorded.at(-1)).toEqual(['original', { type: 'text', delta: ' lanjutan' }]);
 });
 
 test('interrupted checklist is supplied as background to each agent on continuation', async () => {

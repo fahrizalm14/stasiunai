@@ -288,3 +288,13 @@ describe('createQuotaStore', () => {
     expect(isAgentQuotaExhausted(store.getSnapshot(), 'claude')).toBe(false);
   });
 });
+
+test('Claude weekly updates without unified windows never replace the five-hour window', () => {
+  const store = createQuotaStore(null, { storage: null, now: () => NOW });
+  store.recordLimit({ agent: 'claude', utilization: 0.25, status: 'allowed' });
+  const [event] = claude.parseLine(JSON.stringify({ type: 'rate_limit_event',
+    rate_limit_info: { rateLimitType: 'seven_day', status: 'rejected', utilization: 1 } }));
+  store.recordLimit(event);
+  expect(store.status('claude').window.kind).toBe('week');
+  expect(store.status('claude').group.windows.find(win => win.kind === '5h').remaining).toBe(0.75);
+});

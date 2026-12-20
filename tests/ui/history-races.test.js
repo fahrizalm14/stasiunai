@@ -186,7 +186,7 @@ test('first send locks immediately, archive waits for the new ID, and an archive
   finalWrite.resolve();
   await settled(store, conv);
   expect(store.countRunning()).toBe(0);
-  expect(events).toEqual([['db-id', 'text'], ['db-id', 'done']]);
+  expect(events).toEqual([['db-id', 'text'], ['db-id', 'meta'], ['db-id', 'done']]);
 });
 
 test.each(['stop while inserting', 'adapter throws', 'stream ends without done'])('persists terminal event when %s', async scenario => {
@@ -319,4 +319,66 @@ test('persistent retry keeps the visible prompt sequence aligned and reports a f
   expect(conv.messages.filter(message => message.role === 'user').map(message => message.text)).toEqual(prompts);
   expect(prompts).toEqual(['retry this', 'retry this']);
   expect(conv.messages.at(-1)).toMatchObject({ status: 'done', notes: ['Gagal menyimpan'] });
+});
+
+test('resetting a permission immediately inherits the project or global preset, including without storage', async () => {
+  const { persistence, store, platform } = setup();
+  const chat = store.getActiveConversation();
+  await persistence.setConversationPermission(chat, 'ask');
+  await persistence.setConversationPermission(chat, null);
+  expect(chat.permissionOverride).toBe(false);
+  await persistence.init(platform);
+  await persistence.setConversationPermission(chat, 'edit');
+  const reset = persistence.setConversationPermission(chat, null);
+  expect(chat.activePermission).toBe('read-only');
+  await reset;
+  store.state.projects.push({ id: 'p', permission: 'ask' });
+  chat.projectId = 'p';
+  await persistence.setConversationPermission(chat, null);
+  expect(chat).toMatchObject({ activePermission: 'ask', permissionOverride: false });
+});
+
+test('sending waits for queue recovery and can resume even if restoration reports an error', async () => {
+  const store = createStore();
+  store.state.platformMode = 'bridge';
+  const gate = Promise.withResolvers();
+  const entered = Promise.withResolvers();
+  const persistence = createPersistence({
+    store, openStoreImpl: async () => ({ getSetting: async () => globalDefaults }),
+    createChats: () => ({ list: async () => [] }),
+    createProjects: () => ({ list: async () => [], resolveDefaults: async () => globalDefaults }),
+    onStorageReady: async () => { entered.resolve(); await gate.promise; throw new Error('unavailable'); },
+  });
+  const init = persistence.init({ kind: 'bridge' });
+  await entered.promise;
+  expect(canSendTurn(store.state, store.getActiveConversation())).toBe(false);
+  gate.resolve();
+  await init;
+  expect(canSendTurn(store.state, store.getActiveConversation())).toBe(true);
+  expect(store.state.storageReady).toBe(true);
+  expect(store.state.historyError).toContain('antrean');
+});
+
+test('open chats follow saved permissions while an explicit override survives a project move', async () => {
+  const project = { id: 'p', name: 'Example', permission: 'ask' };
+  const { store, platform, persistence } = setup({
+    openStoreImpl: async () => ({ getSetting: async () => globalDefaults, setSetting: async () => {} }),
+    projects: {
+      list: async () => [project],
+      update: async (_id, patch) => ({ ...project, ...patch }),
+      resolveDefaults: async id => id ? project : globalDefaults,
+    },
+  });
+  await persistence.init(platform);
+  const first = store.getActiveConversation();
+  const other = await persistence.createNewChat('p');
+  await persistence.saveGlobalDefaults({ permission: 'edit' });
+  expect(first.activePermission).toBe('edit');
+  expect(other.activePermission).toBe('ask');
+  await persistence.setConversationPermission(first, 'read-only');
+  await persistence.moveConversation(first.id, 'p');
+  expect(first.activePermission).toBe('read-only');
+  await persistence.updateProject('p', { permission: 'edit' });
+  expect(other.activePermission).toBe('edit');
+  expect(first.activePermission).toBe('read-only');
 });

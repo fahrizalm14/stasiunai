@@ -497,6 +497,6 @@ export function createMessageNode(msg, handlers) {
   }
 
   update(msg);
-  return { el: article, update, cleanup() { timeline.cleanup(); } };
+  return { el: article, update, revealWork: timeline.revealWork, cleanup: timeline.cleanup };
 }
 
