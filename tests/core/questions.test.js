@@ -53,6 +53,16 @@ test('reads a valid end-of-turn question and keeps invalid blocks as text', () =
       { prompt: 'Fitur?', options: ['Chat', 'Export'], multi: true },
     ],
   });
+  expect(parseQuestionBody(
+    '1. Pertanyaan tambahan berlaku untuk siapa?\n- A. Semua peserta.\n- B. Kategori tertentu.\n---\n2. Siapa yang mengisi?\n- A. Setiap peserta.\n- B. Pendaftar.'
+  )).toMatchObject({
+    prompt: 'Pertanyaan tambahan berlaku untuk siapa?',
+    options: ['A. Semua peserta.', 'B. Kategori tertentu.'],
+    items: [
+      { prompt: 'Pertanyaan tambahan berlaku untuk siapa?', options: ['A. Semua peserta.', 'B. Kategori tertentu.'] },
+      { prompt: 'Siapa yang mengisi?', options: ['A. Setiap peserta.', 'B. Pendaftar.'] },
+    ],
+  });
   expect(answerPrompt('Warna?', 'Biru')).toContain('Biru');
 });
 

@@ -30,14 +30,15 @@ function parseSingleQuestion(section) {
       multi = true;
       continue;
     }
-    const option = /^(?:[-*]|\d+[.)])\s+(.+)$/.exec(line);
+    const option = (question.length ? /^(?:[-*]|\d+[.)])\s+(.+)$/ : /^[-*]\s+(.+)$/).exec(line);
     if (option) {
       options.push(option[1].trim());
       continue;
     }
     // Question text must come before the options.
     if (options.length) return null;
-    question.push(line.replace(/^(?:pertanyaan|question)\s*:\s*/i, ''));
+    const cleaned = question.length ? line : line.replace(/^\d+[.)]\s+/, '');
+    question.push(cleaned.replace(/^(?:pertanyaan|question)\s*:\s*/i, ''));
   }
   const prompt = question.join('\n').trim();
   if (!prompt || prompt.length > MAX_QUESTION_LENGTH) return null;
