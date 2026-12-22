@@ -50,3 +50,11 @@ test('both dark theme blocks declare the same tokens with the same values', () =
   };
   expect(block(':root:not([data-theme="light"])')).toEqual(block(':root[data-theme="dark"]'));
 });
+
+test('index.html loads no remote scripts, so startup never waits on a CDN', () => {
+  const html = readFileSync(join(import.meta.dir, '../../index.html'), 'utf8');
+  expect(html).not.toMatch(/<script[^>]+src="https?:/i);
+  for (const [, src] of html.matchAll(/<script[^>]+src="\.\/(src\/vendor\/[^"]+)"/g)) {
+    expect(readFileSync(join(import.meta.dir, '../..', src), 'utf8').length).toBeGreaterThan(1000);
+  }
+});

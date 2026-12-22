@@ -55,6 +55,7 @@ export function createMessageTimeline(handlers = {}, options = {}) {
     let precedingStep = null;
     let groupSteps = [];
     let latestNarration = '';
+    let latestNarrationView;
     let showFiles = false;
 
     function visibleText(start, end) {
@@ -117,6 +118,7 @@ export function createMessageTimeline(handlers = {}, options = {}) {
       view.update(segment, live && precedingStep === answerKey);
       activeText.add(view.host);
       latestNarration = segment;
+      latestNarrationView = view;
       nodes.push(view.host);
     }
 
@@ -134,6 +136,10 @@ export function createMessageTimeline(handlers = {}, options = {}) {
     flushGroup();
     const process = nodes.splice(0);
     const narration = latestNarration;
+    // While the turn runs, the newest narration stays visible beside the closed Work Block
+    // instead of disappearing into it; it joins the block once the turn settles.
+    const kept = live && latestNarrationView ? process.indexOf(latestNarrationView.host) : -1;
+    if (kept >= 0) nodes.push(...process.splice(kept, 1));
     // Keep the answer in its own view even when it starts at the last step's offset.
     precedingStep = answerKey;
     addText(text.length);

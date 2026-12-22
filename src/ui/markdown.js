@@ -31,6 +31,44 @@ const FILE_CODE = /^((?:\/|\.{1,2}\/|[\w@-][\w.@-]*\/)?(?:[\w.@-]+\/)*[\w@-][\w.
 
 const FILE_EXT = /\.(?:m?[jt]sx?|cjs|json|md|txt|css|scss|html?|svg|py|rb|go|rs|java|kt|swift|c|h|cpp|sh|ya?ml|toml|sql|png|jpe?g|gif|webp|pdf|csv|tsv|xlsx?|docx|pptx|lock)$/i;
 
+/** Markup identity of a sanitized top-level node, taken before any enhancement mutates it. */
+function nodeSignature(node) {
+  return node.nodeType === 1 ? node.outerHTML : `#${node.textContent}`;
+}
+
+function countCodeBlocks(nodes) {
+  let count = 0;
+  for (const node of nodes) {
+    if (node.nodeType !== 1) continue;
+    if (node.matches?.('.code-block')) count += 1;
+    count += node.querySelectorAll('.code-block').length;
+  }
+  return count;
+}
+
+/** Inline code that names a file (`src/a.js`, `a.css:12`) opens like a local link. */
+function markLocalLinks(root, onOpenLink) {
+  for (const code of root.querySelectorAll('code')) {
+    if (code.parentElement?.tagName === 'PRE') continue;
+    const match = FILE_CODE.exec(code.textContent?.trim() ?? '');
+    // Without a folder, only well-known extensions count (`info.path` is code, `README.md` a file).
+    if (!match || (!match[1].includes('/') && !FILE_EXT.test(match[1]))) continue;
+    code.classList.add('md-link-local');
+    code.setAttribute('title', match[2] ? `${match[1]}#L${match[2]}` : match[1]);
+  }
+  for (const link of root.querySelectorAll('.md-link-local')) {
+    const open = () => onOpenLink(link.getAttribute('title') || '');
+    link.setAttribute('role', 'link');
+    link.tabIndex = 0;
+    link.addEventListener('click', open);
+    link.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      open();
+    });
+  }
+}
+
 export function createMarkdownView({ resolveImage, onOpenLink } = {}) {
   const host = document.createElement('div');
   host.className = 'markdown-host';
@@ -49,6 +87,8 @@ export function createMarkdownView({ resolveImage, onOpenLink } = {}) {
   let timer = null;
   // Code blocks the reader folded, by position; kept across re-renders so streaming never reopens them.
   const foldedBlocks = new Set();
+  /** Top-level blocks currently shown, with the sanitized markup each was built from. */
+  let stable = [];
 
   /** Typeset diagrams and formulas in place; both run again once their library or result is ready. */
   const renderEmbedsAgain = () => { if (globalThis.document === ownerDocument) renderEmbeds(); };
@@ -91,35 +131,26 @@ export function createMarkdownView({ resolveImage, onOpenLink } = {}) {
         RETURN_DOM_FRAGMENT: true,
       });
       if (cleanFragment?.nodeType === 11 && (cleanFragment.childNodes.length || !next.trim())) {
-        contentEl.replaceChildren(cleanFragment);
-        enhanceCodeCopy(contentEl);
-        enhanceCodeFolding(contentEl, foldedBlocks);
-        enhanceTables(contentEl);
-        enhanceCallouts(contentEl);
+        // Streaming only changes the tail: keep unchanged leading blocks so a reader's selection,
+        // table/code scroll and fold state survive, and enhance just the blocks that are new.
+        const incoming = [...cleanFragment.childNodes];
+        const signatures = incoming.map(nodeSignature);
+        let keep = 0;
+        while (keep < signatures.length && keep < stable.length
+          && stable[keep].signature === signatures[keep] && contentEl.contains(stable[keep].node)) keep += 1;
+        for (const old of stable.splice(keep)) old.node.remove();
+        if (!keep) contentEl.replaceChildren();
+        const staging = ownerDocument.createElement('div');
+        const added = incoming.slice(keep);
+        staging.append(...added);
+        enhanceCodeCopy(staging);
+        enhanceCodeFolding(staging, foldedBlocks, countCodeBlocks(stable.map(item => item.node)));
+        enhanceTables(staging);
+        enhanceCallouts(staging);
+        if (onOpenLink) markLocalLinks(staging, onOpenLink);
+        added.forEach((node, index) => stable.push({ node, signature: signatures[keep + index] }));
+        contentEl.append(...added);
         renderEmbeds();
-        if (onOpenLink) {
-          // Inline code that names a file (`src/a.js`, `a.css:12`) opens like a local link.
-          for (const code of contentEl.querySelectorAll('code')) {
-            if (code.parentElement?.tagName === 'PRE') continue;
-            const match = FILE_CODE.exec(code.textContent?.trim() ?? '');
-            // Without a folder, only well-known extensions count (`info.path` is code, `README.md` a file).
-            if (!match || (!match[1].includes('/') && !FILE_EXT.test(match[1]))) continue;
-            code.classList.add('md-link-local');
-            code.setAttribute('title', match[2] ? `${match[1]}#L${match[2]}` : match[1]);
-          }
-          // Rendered nodes are replaced on every update, so per-link listeners do not accumulate.
-          for (const link of contentEl.querySelectorAll('.md-link-local')) {
-            const open = () => onOpenLink(link.getAttribute('title') || '');
-            link.setAttribute('role', 'link');
-            link.tabIndex = 0;
-            link.addEventListener('click', open);
-            link.addEventListener('keydown', event => {
-              if (event.key !== 'Enter' && event.key !== ' ') return;
-              event.preventDefault();
-              open();
-            });
-          }
-        }
         lastRendered = next;
         if (resolveImage) void hydrateImages(next);
         return;
@@ -128,6 +159,7 @@ export function createMarkdownView({ resolveImage, onOpenLink } = {}) {
       // Keep the reply readable when Markdown rendering is unavailable.
     }
 
+    stable = [];
     const plain = ownerDocument.createElement('div');
     plain.className = 'plain-fallback';
     plain.textContent = next;
