@@ -3,6 +3,7 @@ import { finalizeAgentSteps, recordAgentStep } from './agent-steps.js';
 import { pickUsage } from './agents/common.js';
 import { restoreCodexHistoryUsage } from './agents/codex-context.js';
 import { fileStepDiff, needsGitDiff } from './step-diff.js';
+import { waitForStorageRetry } from './storage-retry.js';
 
 /** @typedef {import('../platform/contract.js').Platform} Platform */
 /** @typedef {Awaited<ReturnType<typeof import('./store/repo.js').openStore>>} Store */
@@ -12,11 +13,16 @@ import { fileStepDiff, needsGitDiff } from './step-diff.js';
 /** @typedef {{text: string, answerOffset?: number, steps: import('./agent-steps.js').RecordedStep[],
  *   usage: {inputTokens: number, outputTokens: number} | null,
  *   status: 'streaming' | 'done' | 'error' | 'stopped', meta?: object | null}} Output */
-/** @typedef {{output: Output, sessionId: string | null, dirty: boolean, failed: boolean,
+/** @typedef {{output: Output, savedSteps?: Output['steps'], savedStatus?: Output['status'],
+ *   sessionId: string | null, dirty: boolean, failed: boolean,
  *   timer: ReturnType<typeof setTimeout> | null, write: Promise<void> | null,
  *   finalWrite: Promise<void> | null, acceptsFollowup?: boolean, textQueued?: boolean}} PendingTurn */
 
 const batchDelay = 500;
+
+function changedSteps(steps, savedSteps) {
+  return Object.fromEntries(steps.flatMap((step, index) => step === savedSteps[index] ? [] : [[index, step]]));
+}
 
 /** @param {Platform} platform @param {Store} store */
 export function createConversationService(platform, store) {
@@ -29,26 +35,30 @@ export function createConversationService(platform, store) {
     state.dirty = false;
     // Snapshot the array because step events can arrive during an asynchronous write.
     const snapshot = { ...output, steps: [...output.steps] };
-    const write = store.saveTurn(turn, snapshot, sessionId);
+    const stepChanges = state.savedSteps && changedSteps(snapshot.steps, state.savedSteps);
+    const write = Promise.resolve().then(() => store.saveTurn(turn, snapshot, sessionId, stepChanges));
     state.write = write;
     void write.then(() => {
+      state.savedSteps = snapshot.steps;
+      state.savedStatus = snapshot.status;
       if (state.sessionId === sessionId) state.sessionId = null;
       state.write = null;
       if (state.dirty && state.output.status === 'streaming') schedule(turn, state);
     }, () => {
       state.dirty = true;
       state.write = null;
+      if (state.output.status === 'streaming') schedule(turn, state, batchDelay * 4);
     });
     return write;
   }
 
   /** @param {Turn} turn @param {PendingTurn} state */
-  function schedule(turn, state) {
+  function schedule(turn, state, delay = batchDelay) {
     if (state.timer !== null || state.write) return;
     state.timer = setTimeout(() => {
       state.timer = null;
       persist(turn, state);
-    }, batchDelay);
+    }, delay);
   }
 
   /**
@@ -62,8 +72,7 @@ export function createConversationService(platform, store) {
     void fileStepDiff(platform, turn.cwd, info).then(next => {
       const step = state.output.steps.find(candidate => candidate.id === stepId);
       if (!next || !step || step.info?.diff?.length) return;
-      step.info = next;
-      onStepInfo?.(next);
+      state.output.steps[state.output.steps.indexOf(step)] = { ...step, info: next };
       state.dirty = true;
       if (state.output.status === 'streaming') {
         schedule(turn, state);
@@ -73,6 +82,7 @@ export function createConversationService(platform, store) {
           await store.updateMessage(turn.assistantMessageId, { steps: snapshot });
         }).catch(() => {});
       }
+      onStepInfo?.(next);
     }, () => {});
   }
 
@@ -100,7 +110,15 @@ export function createConversationService(platform, store) {
       state.timer = null;
       state.finalWrite = (async () => {
         await state.write?.catch(() => {});
-        await persist(turn, state);
+        for (const delay of [250, 1000, null]) {
+          try {
+            await persist(turn, state);
+            break;
+          } catch (error) {
+            if (delay === null) throw error;
+            await waitForStorageRetry(delay, { waitForVisible: error?.code === 'ENOTSUP' });
+          }
+        }
         releaseIfFinished();
       })().catch(error => {
         state.finalWrite = null;
@@ -117,16 +135,21 @@ export function createConversationService(platform, store) {
           state.textQueued = true;
           state.finalWrite = Promise.resolve(state.finalWrite).catch(() => {}).then(async () => {
             state.textQueued = false;
-            await store.updateMessage(turn.assistantMessageId, { text: output.text });
+            if (state.savedStatus === output.status) {
+              await store.updateMessage(turn.assistantMessageId, { text: output.text });
+            } else await persist(turn, state);
           });
         }
         return state.finalWrite;
       }
       if (event.type !== 'step' || !event.background) return;
       recordAgentStep(output.steps, event, output.text.length, () => crypto.randomUUID());
-      const snapshot = [...output.steps];
       state.finalWrite = Promise.resolve(state.finalWrite).catch(() => {}).then(async () => {
-        await store.updateMessage(turn.assistantMessageId, { steps: snapshot });
+        const steps = [...output.steps];
+        if (state.savedSteps && state.savedStatus === output.status) {
+          await store.saveTurnStepChanges(turn.assistantMessageId, changedSteps(steps, state.savedSteps));
+          state.savedSteps = steps;
+        } else await persist(turn, state);
         releaseIfFinished();
       });
       return state.finalWrite;

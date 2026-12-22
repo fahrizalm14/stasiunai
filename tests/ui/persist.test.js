@@ -286,13 +286,30 @@ test('persistence resolves project defaults for new chat and restores sessions o
 
 test('persistence failure sets storageError banner and keeps in-memory mode', async () => {
   const store = createStore();
+  let attempts = 0;
   const persistence = createPersistence({
     store,
-    openStoreImpl: async () => { throw new Error('sqlite unavailable'); },
+    openStoreImpl: async () => {
+      if (++attempts <= 4) throw new Error('sqlite unavailable');
+      return { getSetting: async () => null };
+    },
+    createChats: () => ({ list: async () => [] }),
+    createProjects: () => ({ list: async () => [], resolveDefaults: async () => ({}) }),
   });
 
   await persistence.init({ kind: 'bridge' });
   expect(store.state.storageReady).toBe(false);
   expect(store.state.storageError).toContain('Penyimpanan riwayat tidak tersedia');
   expect(persistence.getChatsService()).toBeNull();
+  expect(attempts).toBe(3);
+  const draft = store.getActiveConversation();
+  draft.messages.push({ id: 'local', role: 'user', text: 'Disimpan di memori' });
+  const retry = persistence.init({ kind: 'bridge' });
+  expect(persistence.init({ kind: 'bridge' })).toBe(retry);
+  await retry;
+  expect(store.state.storageReady).toBe(true);
+  expect(attempts).toBe(5);
+  expect(store.state.storageError).toBe('');
+  expect(store.getActiveConversation()).toBe(draft);
+  expect(draft.messages).toHaveLength(1);
 });

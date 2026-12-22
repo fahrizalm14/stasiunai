@@ -5,7 +5,8 @@ import { createWorkspaceFiles } from '../core/workspace-files.js';
 import { applyWorktree, getVisibleConversations, mapStoredConversation, mapStoredMessage } from './stored-chat.js';
 import { ensureStoredConversation } from './turns.js';
 import { backgroundWorkFor } from '../core/background-work.js';
-import { isEmptyDraft, normalizePermission } from './state.js';
+import { createConversation, isEmptyDraft, normalizePermission } from './state.js';
+import { waitForStorageRetry } from '../core/storage-retry.js';
 
 /** @typedef {import('./state.js').Conversation} Conversation */
 /** @typedef {import('./state.js').GlobalDefaults} GlobalDefaults */
@@ -105,9 +106,25 @@ export function createPersistence({
   function init(platform) {
     if (platform?.kind !== 'bridge' &&
         !(platform?.kind === 'desktop' && state.accessState === 'granted')) return;
-    if (initialization) return initialization;
+    if (initialization || state.storageReady) return initialization;
     state.storageOpening = true;
-    initialization = initialize(platform);
+    state.storageError = '';
+    initialization = (async () => {
+      for (const delay of [500, 1500, null]) {
+        try {
+          await initialize(platform);
+          return;
+        } catch {
+          if (delay !== null) await waitForStorageRetry(delay);
+        }
+      }
+      state.storageError = 'Penyimpanan riwayat tidak tersedia. Percakapan berjalan di memori sementara.';
+    })().finally(() => {
+      initialization = null;
+      state.storageOpening = false;
+      store.notify();
+      void ensureModelsLoaded(store.getActiveConversation().activeAgent);
+    });
     store.notify();
     return initialization;
   }
@@ -145,17 +162,14 @@ export function createPersistence({
       try { await onStorageReady(db); }
       catch { state.historyError = 'Gagal memulihkan antrean. Muat ulang untuk mencoba lagi.'; }
       finally { state.restoringQueue = false; }
-    } catch {
+    } catch (error) {
       repo = chats = projects = workspace = null;
+      state.storageReady = false;
       state.projects = [];
       state.globalDefaults = null;
       state.visibleConversationIds = null;
-      state.storageError = 'Penyimpanan riwayat tidak tersedia. Percakapan berjalan di memori sementara.';
-    } finally {
-      state.storageOpening = false;
-      store.notify();
+      throw error;
     }
-    void ensureModelsLoaded(store.getActiveConversation().activeAgent);
   }
 
   async function refreshConversations({ initializing = false } = {}) {
@@ -302,7 +316,7 @@ export function createPersistence({
   function mutateConversation(id, save, apply, { propagate = false } = {}) {
     const conv = state.conversations.find(item => item.id === id && !item.archived);
     if (!conv) return;
-    const change = (mutations.get(conv) ?? Promise.resolve()).then(async () => {
+    const change = (mutations.get(conv)?.catch(() => {}) ?? Promise.resolve()).then(async () => {
       if (conv.archived) {
         if (propagate) throw new Error('Percakapan sudah diarsipkan.');
         return;
@@ -435,10 +449,19 @@ export function createPersistence({
   }
 
   /** Open the next visible chat (or a new one) when the active chat leaves the sidebar. */
-  function openNextAfterRemoval() {
+  function openNextAfterRemoval(preparedDraft) {
     const next = getVisibleConversations(state)[0];
-    if (next) void openConversation(next.id);
-    else void createNewChat();
+    if (next) {
+      void openConversation(next.id);
+      return;
+    }
+    navigationSeq++;
+    const draft = state.conversations.find(conv => !conv.archived && conv.projectId === null && isEmptyDraft(conv));
+    const conv = draft ?? preparedDraft ?? createConversation(conversationDefaults(state.globalDefaults ?? {}));
+    if (!draft) state.conversations.unshift(conv);
+    store.selectConversation(conv.id);
+    onAlignModel(conv);
+    void ensureModelsLoaded(conv.activeAgent);
   }
 
   function archiveConversation(id) {
@@ -472,6 +495,8 @@ export function createPersistence({
     const conv = state.conversations.find(item => item.id === id && !item.archived);
     if (!conv || conv.deleting) throw new Error('Percakapan sudah tidak tersedia.');
     ensureDeletable(conv);
+    const preparedDraft = state.activeConversationId === id
+      ? createConversation(conversationDefaults(state.globalDefaults ?? {})) : undefined;
     conv.deleting = true;
     store.notify();
     try {
@@ -484,7 +509,7 @@ export function createPersistence({
       }, conv => {
         conv.archived = true;
         state.conversations = state.conversations.filter(item => item !== conv);
-        if (state.activeConversationId === conv.id) openNextAfterRemoval();
+        if (state.activeConversationId === conv.id) openNextAfterRemoval(preparedDraft);
       }, { propagate: true });
     } finally {
       conv.deleting = false;

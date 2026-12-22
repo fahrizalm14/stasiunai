@@ -1,5 +1,5 @@
 import { createConversation, isEmptyDraft, nextId } from './state.js';
-import { pickUsage } from '../core/agents/common.js';
+import { limitStepDetail, pickUsage } from '../core/agents/common.js';
 import { sanitizeStepInfo } from '../core/step-info.js';
 import { readPlanBlocks } from '../core/plans.js';
 import { restoreTurnOutcome } from './turn-outcome.js';
@@ -37,7 +37,7 @@ export function mapStoredMessage(row) {
       id: String(step?.id || nextId('step')),
       kind: step?.kind || 'tool',
       title: String(step?.title || 'Langkah'),
-      detail: String(step?.detail || ''),
+      detail: limitStepDetail(step?.kind || 'tool', String(step?.detail || '')),
       state: String(backgroundInterrupted || (step?.state === 'running' && ['stopped', 'error', 'interrupted'].includes(status))
         ? 'error' : step?.state || 'done'),
       textOffset: Number.isSafeInteger(step?.textOffset) ? step.textOffset : undefined,

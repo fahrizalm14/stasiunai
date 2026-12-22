@@ -1,3 +1,5 @@
+import { limitStepDetail } from './agents/common.js';
+
 /** @typedef {Extract<import('./agents/common.js').AgentEvent, {type: 'step'}>} StepEvent */
 /** @typedef {Omit<StepEvent, 'type'> & {id: string, textOffset?: number}} RecordedStep */
 
@@ -11,7 +13,7 @@
 export function recordAgentStep(steps, event, textOffset, createId) {
   const kind = event.kind || 'tool';
   const title = String(event.title || 'Langkah');
-  const detail = String(event.detail || '');
+  const detail = limitStepDetail(kind, String(event.detail || ''));
   const state = event.state || 'done';
   const { key, output, info, background, backgroundInterrupted } = event;
   const index = steps.findLastIndex(step =>
@@ -29,10 +31,12 @@ export function recordAgentStep(steps, event, textOffset, createId) {
     const previous = steps[index];
     if (previous.state !== 'running' && state === 'running') return;
     const nextInfo = info ?? previous.info;
-    steps[index] = { ...previous, detail: detail || previous.detail, state,
+    const next = { ...previous, detail: detail || previous.detail, state,
+      ...(output ? { output } : {}),
       ...(background ? { background } : {}), ...(background && !previous.background ? { title } : {}),
       ...(backgroundInterrupted ? { backgroundInterrupted } : {}),
       ...(nextInfo ? { info: nextInfo } : {}) };
+    if (Object.keys(next).some(field => next[field] !== previous[field])) steps[index] = next;
   }
 }
 

@@ -150,3 +150,35 @@ test('the chat menu offers Hapus after Arsipkan and passes the chat id and title
   menus[0].items.at(-1).onSelect();
   expect(deletes).toEqual([[conv.id, 'Rapat awal']]);
 }));
+
+test('deleting the only active chat selects a draft before notifying views', async () => {
+  const store = createStore();
+  const original = store.getActiveConversation();
+  original.persisted = true;
+  original.title = 'Chat terakhir';
+  const observed = [];
+  let deleted = false;
+  const persistence = createPersistence({
+    store,
+    openStoreImpl: async () => ({ getSetting: async () => globalDefaults }),
+    createChats: () => ({
+      list: async () => deleted ? [] : [row(original.id)],
+      delete: async () => { deleted = true; return true; },
+    }),
+    createProjects: () => ({
+      list: async () => [],
+      resolveDefaults: async () => {
+        if (deleted) throw new Error('SQLite unavailable');
+        return globalDefaults;
+      },
+    }),
+  });
+  await persistence.init({ kind: 'bridge' });
+  store.subscribe(() => observed.push(store.getActiveConversation()?.id));
+  await persistence.deleteConversation(original.id);
+  const draft = store.getActiveConversation();
+  expect(draft.id).not.toBe(original.id);
+  expect(draft.messages).toEqual([]);
+  expect(observed).toContain(draft.id);
+  expect(observed).not.toContain(undefined);
+});

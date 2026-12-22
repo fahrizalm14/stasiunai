@@ -5,6 +5,7 @@ import { getLocale, setLocale, t } from './core/i18n/index.js';
 import { readSavedLocale, saveLocale } from './ui/locale.js';
 import { createQuotaStore, quotaLevel } from './core/quota.js';
 import { canSend, createStore, nextId, selectedModel } from './ui/state.js';
+import { runUiUpdate } from './ui/ui-update.js';
 import { mountExtensions } from './ui/extensions.js';
 import { createIcon } from './ui/icons.js';
 import { loadAgentModels } from './ui/agents.js';
@@ -309,9 +310,19 @@ function mountChatShell() {
   const platformStatus = document.createElement('p');
   platformStatus.className = 'permission-banner';
   platformStatus.setAttribute('role', 'status');
-  const storageStatus = document.createElement('p');
+  const storageStatus = document.createElement('div');
   storageStatus.className = 'storage-banner';
-  storageStatus.setAttribute('role', 'status');
+  const storageMessage = document.createElement('span');
+  storageMessage.setAttribute('role', 'status');
+  const retryStorage = document.createElement('button');
+  retryStorage.type = 'button';
+  retryStorage.className = 'btn btn-secondary';
+  retryStorage.textContent = 'Coba lagi';
+  retryStorage.addEventListener('click', async () => {
+    await persistence.init(activePlatform);
+    if (store.state.storageReady) { quota.start(); loadHomeDir(); }
+  });
+  storageStatus.append(storageMessage, ' ', retryStorage);
   storageStatus.hidden = true;
   const messagesEl = document.createElement('section');
   const composerEl = document.createElement('footer');
@@ -749,44 +760,45 @@ function mountChatShell() {
   store.subscribe(update => {
     const { state } = store;
     const conv = store.getActiveConversation();
-    syncExtensions(conv);
+    runUiUpdate('extensions', () => syncExtensions(conv));
     if (update?.scope === 'quota') {
-      sidebar.render(state);
-      composer.render(state, conv);
-      tasks.render(conv);
-      messagesView.render(conv);
+      runUiUpdate('sidebar', () => sidebar.render(state));
+      runUiUpdate('composer', () => composer.render(state, conv));
+      runUiUpdate('tasks', () => tasks.render(conv));
+      runUiUpdate('messages', () => messagesView.render(conv));
       return;
     }
     // Background chats also need a visible indicator while the agent waits for permission.
-    if (update?.approvalsChanged) sidebar.render(state);
+    if (update?.approvalsChanged) runUiUpdate('sidebar', () => sidebar.render(state));
     if (update && update.conversation !== conv) return;
     const sid = conv.sessions[conv.activeAgent];
     const sessionLabel = sid ? `Sesi: ${sid.slice(0, 14)}` : '';
     if (topbarSession.textContent !== sessionLabel) topbarSession.textContent = sessionLabel;
     if (update) {
-      messagesView.updateMessage(update.message);
-      if (update.stepsChanged) rightPanel?.updateTurn(update);
+      runUiUpdate('message', () => messagesView.updateMessage(update.message));
+      if (update.stepsChanged) runUiUpdate('right panel', () => rightPanel?.updateTurn(update));
       // Streamed updates skip the full render, so the permission card needs its own refresh.
-      if (update.approvalsChanged) tasks.render(conv);
+      if (update.approvalsChanged) runUiUpdate('tasks', () => tasks.render(conv));
       return;
     }
 
     topbarTitle.textContent = conv.title;
     topbarTitle.title = conv.title;
-    contextMeter.render(conv);
-    sidebar.render(state);
-    permBanner.render(state.platformMode, state.accessState);
+    runUiUpdate('context meter', () => contextMeter.render(conv));
+    runUiUpdate('sidebar', () => sidebar.render(state));
+    runUiUpdate('permission banner', () => permBanner.render(state.platformMode, state.accessState));
     platformStatus.hidden = !platformError && state.platformMode !== 'loading';
     platformStatus.textContent = platformError || 'Menyiapkan StasiunAI…';
-    storageStatus.textContent = state.storageError || state.historyError ||
+    storageMessage.textContent = state.storageError || state.historyError ||
       (state.restoringQueue ? t('composer.restoring_queue') : '');
+    retryStorage.hidden = !state.storageError;
     storageStatus.classList.toggle('is-loading', state.restoringQueue && !state.storageError && !state.historyError);
-    storageStatus.hidden = !storageStatus.textContent;
-    composer.render(state, conv);
-    messagesView.render(conv);
-    tasks.render(conv);
-    rightPanel?.setConversation(conv);
-    codeEditor?.setConversation(conv);
+    storageStatus.hidden = !storageMessage.textContent;
+    runUiUpdate('composer', () => composer.render(state, conv));
+    runUiUpdate('messages', () => messagesView.render(conv));
+    runUiUpdate('tasks', () => tasks.render(conv));
+    runUiUpdate('right panel', () => rightPanel?.setConversation(conv));
+    runUiUpdate('code editor', () => codeEditor?.setConversation(conv));
   });
   store.notify();
 
@@ -831,6 +843,8 @@ async function activate(mode, platform) {
 }
 
 // Language is applied before the first render so the shell never flashes the wrong language.
+window.addEventListener('error', () => console.error('Galat UI StasiunAI.'));
+window.addEventListener('unhandledrejection', () => console.error('Operasi asinkron StasiunAI gagal.'));
 setLocale(readSavedLocale());
 document.documentElement.lang = getLocale();
 
