@@ -41,6 +41,7 @@ import { createCodeEditorWindow } from './ui/code-editor-window.js';
 import { createSideChats } from './ui/side-chat.js';
 import { displayPath } from './ui/step-summary.js';
 import { wireNarrowDrawers } from './ui/drawers.js';
+import { bindCloseGuard, shouldConfirmBeforeUnload } from './ui/close-guard.js';
 import {
   createPermissionBanner,
   createSettingsDialog,
@@ -771,13 +772,14 @@ function mountChatShell() {
     }
   });
 
-  // Warn before reload/close if any agent or background subtask is still running (SPEC §4).
-  window.addEventListener('beforeunload', (event) => {
-    if (store.countRunning() > 0 || store.hasBackgroundWork() || tasks.queue.all().length > 0 || codeEditor?.hasDirtyFiles()) {
-      event.preventDefault();
-      event.returnValue = '';
-    }
-  });
+  // Always confirm before closing/reloading in desktop mode; otherwise warn only when busy or dirty (SPEC §4).
+  bindCloseGuard(window, () => shouldConfirmBeforeUnload({
+    platformMode: store.state.platformMode,
+    runningCount: store.countRunning(),
+    hasBackgroundWork: store.hasBackgroundWork(),
+    queuedCount: tasks.queue.all().length,
+    hasDirtyFiles: Boolean(codeEditor?.hasDirtyFiles()),
+  }));
 }
 
 async function activate(mode, platform) {
