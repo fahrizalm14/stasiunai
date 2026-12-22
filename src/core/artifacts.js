@@ -6,7 +6,7 @@ import { documentKindForPath } from './documents/document-kinds.js';
 import { decodeFileText, isInsidePath, readBoundedFile, realPath } from './scoped-files.js';
 import { splitUploadedImages } from './uploaded-images.js';
 
-export { checkedArtifactPath, isAllowedArtifactPath, normalizePath, resolveArtifactPath, validateLocalPreviewUrl } from './artifact-paths.js';
+export { checkedArtifactPath, isAllowedArtifactPath, normalizePath, resolveArtifactPath } from './artifact-paths.js';
 
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 

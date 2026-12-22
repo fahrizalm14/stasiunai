@@ -1,3 +1,4 @@
+import { createExpandablePane } from './expandable-pane.js';
 import { createIcon } from './icons.js';
 
 function viewerButton(icon, label, className = '') {
@@ -10,11 +11,10 @@ function viewerButton(icon, label, className = '') {
   return button;
 }
 
-export function createArtifactViewer(reloadBtn) {
+export function createArtifactViewer() {
   const pane = document.createElement('dialog');
   pane.className = 'artifact-preview-pane';
   pane.setAttribute('aria-labelledby', 'artifact-preview-title');
-  pane.setAttribute('role', 'region');
   pane.hidden = true;
 
   const header = document.createElement('div');
@@ -35,49 +35,22 @@ export function createArtifactViewer(reloadBtn) {
   const resizeBtn = viewerButton('maximize', 'Perbesar pratinjau', 'artifact-resize-btn');
   const body = document.createElement('div');
   body.className = 'artifact-preview-body';
-  controls.append(versionSelect, reloadBtn, openAppBtn, finderBtn, resizeBtn);
+  controls.append(versionSelect, openAppBtn, finderBtn, resizeBtn);
   header.append(title, controls);
   pane.append(header, body);
 
-  let expanded = false;
-
-  function updateResizeButton() {
+  const { restore, isExpanded } = createExpandablePane(pane, resizeBtn, expanded => {
     const label = expanded ? 'Kembali ke panel' : 'Perbesar pratinjau';
     resizeBtn.title = label;
     resizeBtn.setAttribute('aria-label', label);
     resizeBtn.replaceChildren(createIcon(expanded ? 'minimize' : 'maximize', { size: 16 }));
-  }
-
-  function restore(focus = false) {
-    if (!expanded) return;
-    expanded = false;
-    pane.close();
-    pane.open = true;
-    pane.setAttribute('role', 'region');
-    updateResizeButton();
-    if (focus) resizeBtn.focus();
-  }
-
-  function expand() {
-    pane.open = false;
-    pane.removeAttribute('role');
-    pane.showModal();
-    expanded = true;
-    updateResizeButton();
-    resizeBtn.focus();
-  }
-
-  resizeBtn.addEventListener('click', () => expanded ? restore(true) : expand());
-  pane.addEventListener('cancel', event => {
-    event.preventDefault();
-    restore(true);
   });
 
   return {
     pane, title, versionSelect, openAppBtn, finderBtn, body, restore,
     show() {
       pane.hidden = false;
-      if (!expanded) pane.open = true;
+      if (!isExpanded()) pane.open = true;
     },
     hide() {
       restore();

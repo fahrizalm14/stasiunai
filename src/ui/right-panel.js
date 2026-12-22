@@ -9,6 +9,7 @@ import { createChangesTab } from './panel-changes.js';
 import { createPlanTab } from './panel-plan.js';
 import { createTerminalTab } from './panel-terminal.js';
 import { createArtifactsTab } from './panel-artifacts.js';
+import { createBrowserTab } from './panel-browser.js';
 import { createPanelNavigation } from './panel-navigation.js';
 import { createTasksTab } from './task-panel.js';
 import { createSideChatTab } from './panel-side-chat.js';
@@ -180,7 +181,6 @@ export function createRightPanel(opts) {
         if (cwd === currentCwd) navigation.showFileError('Folder proyek gagal dibuka.');
       }
     },
-    openWeb: () => artifactsTab.focusWebPreview(),
     openArtifact: path => artifactsTab.selectArtifact(path),
   });
   panelEl.append(navigation.head, navigation.body);
@@ -206,6 +206,7 @@ export function createRightPanel(opts) {
     onOpenDocument: opts.onOpenDocument,
     onItemsChange: items => navigation.setArtifacts(items),
   });
+  const browserTab = createBrowserTab(navigation.getView('browser'));
   const memoryTab = opts.createMemoryTab?.(navigation.getView('memory'), {
     onCountChange: count => navigation.setCount('memory', count),
   }) ?? null;
@@ -244,6 +245,7 @@ export function createRightPanel(opts) {
     const activeTab = open ? navigation.getActive() : null;
     if (activeTab !== 'terminal') terminalTab.onHide();
     if (activeTab !== 'artifacts') artifactsTab.onHide();
+    if (activeTab !== 'browser') browserTab.onHide();
     if (activeTab !== 'memory') memoryTab?.onHide();
     if (activeTab === 'changes') {
       changesTab.onShow(requestedChange);
@@ -252,6 +254,7 @@ export function createRightPanel(opts) {
     else if (activeTab === 'graph') gitGraphTab.refresh();
     else if (activeTab === 'terminal') terminalTab.onShow();
     else if (activeTab === 'artifacts') artifactsTab.onShow();
+    else if (activeTab === 'browser') browserTab.onShow();
     else if (activeTab === 'memory') memoryTab?.onShow();
     else if (activeTab === '') {
       void changesTab.refresh({ loadSelected: false });
@@ -424,6 +427,7 @@ export function createRightPanel(opts) {
     gitGraphTab.render(conv);
     renderTasks(conv);
     memoryTab?.setConversation(conv);
+    browserTab.setConversation(conv);
     changesTab.setWorktree(conv?.worktree ?? null, conv?.title ?? '');
     changesTab.setActivity(conv);
 

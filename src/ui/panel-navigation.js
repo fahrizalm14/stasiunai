@@ -10,6 +10,7 @@ const toolsForLocale = () => [
   { id: 'tasks', label: 'Background Task', icon: 'cpu', detail: t('ui.extra.28') },
   { id: 'terminal', label: 'Terminal', icon: 'terminal', detail: t('ui.extra.29') },
   { id: 'artifacts', label: t('ui.extra.30'), icon: 'layers', detail: t('ui.extra.31') },
+  { id: 'browser', label: t('ui.extra.39'), icon: 'globe', detail: t('panel.browser.detail') },
   { id: 'memory', label: t('ui.extra.32'), icon: 'sparkle', detail: t('ui.extra.33') },
   { id: 'side', label: 'Side chat', icon: 'message', detail: t('ui.extra.34') },
 ];
@@ -24,7 +25,7 @@ function iconButton(label, icon, className) {
   return button;
 }
 
-export function createPanelNavigation({ shell, active, opened, onSelect, onClosePanel, openFile, openWeb, openArtifact }) {
+export function createPanelNavigation({ shell, active, opened, onSelect, onClosePanel, openFile, openArtifact }) {
   const TOOLS = toolsForLocale();
   const head = document.createElement('div');
   head.className = 'right-panel-head';
@@ -52,7 +53,6 @@ export function createPanelNavigation({ shell, active, opened, onSelect, onClose
           },
         })),
         { separator: true },
-        { label: t('ui.extra.39'), icon: 'globe', onSelect: openWebTool },
         { label: t('ui.extra.40'), icon: 'folder', onSelect: openFile },
       ],
     });
@@ -72,17 +72,12 @@ export function createPanelNavigation({ shell, active, opened, onSelect, onClose
     fileError.textContent = message;
     fileError.hidden = !message;
   }
-  function openWebTool() {
-    if (active !== 'artifacts') select('artifacts');
-    openWeb();
-  }
   const refs = new Map();
   const valid = id => refs.has(id);
   const launcher = createPanelLauncher({
     tools: TOOLS,
     openTool: id => select(id, { focus: true }),
     openFile,
-    openWeb: openWebTool,
     openArtifact: path => { select('artifacts'); openArtifact(path); },
   });
   body.appendChild(launcher.el);

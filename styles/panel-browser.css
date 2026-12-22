@@ -1,0 +1,49 @@
+/* Browser tab: address bar and the page frame. */
+.panel-browser { overflow: hidden; }
+
+.browser-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-divider);
+  background: var(--bg-surface);
+  flex-shrink: 0;
+}
+
+.browser-bar .panel-icon-btn { flex: none; }
+.browser-address { flex: 1; min-width: 0; margin-inline: 4px; }
+.browser-note { margin: 0; white-space: normal; padding: 6px 10px; border-bottom: 1px solid var(--border-divider); }
+
+.browser-pane:modal .browser-bar {
+  min-height: 52px;
+  padding-inline: clamp(8px, 2vw, 24px);
+  app-region: no-drag;
+  -webkit-app-region: no-drag;
+}
+
+/* The macOS window buttons float over the top-left corner. */
+html[data-platform="desktop"] .browser-pane:modal .browser-bar { padding-left: 84px; }
+
+.browser-pane:modal .browser-bar .panel-icon-btn { width: 44px; height: 44px; }
+
+.browser-stage {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.browser-frame {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  background: var(--artifact-paper);
+}
+
+.panel-browser [hidden] { display: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .browser-bar .is-loading > svg { animation: stasiun-spin 0.9s linear infinite; }
+}
+
