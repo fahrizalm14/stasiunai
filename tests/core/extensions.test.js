@@ -31,8 +31,8 @@ const skill = '---\nname: review\ndescription: Tinjau kode\n---\nPeriksa regresi
 test('scope resolution, manual selection, per-chat switches and protected creator', () => fixture(async ({ load, turn, folder }) => {
   const { scopes, errors } = await load();
   expect(errors).toEqual([]);
-  expect(parseSkill(creator).name).toBe('create_skills');
-  await expect(scopes[0].skills.save('create_skills', creator)).rejects.toThrow();
+  expect(parseSkill(creator).name).toBe('stasiunai-create-skills');
+  await expect(scopes[0].skills.save('stasiunai-create-skills', creator)).rejects.toThrow();
   await scopes[0].skills.save('review', skill);
   await scopes[1].skills.save('review', skill + ' proyek');
   expect((await turn('tinjau')).suffix).toContain(appProjectFolder(folder) + '/skills/review/SKILL.md');
@@ -139,22 +139,41 @@ test('authenticated probe and diagnostics keep header and query values private',
   expect(await probeMcp(platform, cfg, '/work')).toEqual([]);
 });
 
-test('create_skills stays compact on ordinary prompts and expands on demand or explicit mention', () => fixture(async ({ turn }) => {
+test('stasiunai-create-skills stays compact on ordinary prompts and expands on demand or explicit mention', () => fixture(async ({ turn }) => {
   const ordinary = await turn('perbaiki tombol simpan');
   expect(ordinary.suffix).toContain(CATALOG_HEADER);
-  expect(ordinary.suffix).toContain('"skill":"create_skills"');
-  expect(ordinary.suffix).not.toContain('stasiunai-skill');
+  expect(ordinary.suffix).toContain('"skill":"stasiunai-create-skills"');
+  expect(ordinary.suffix).not.toContain('fenced stasiunai-skill');
   expect(ordinary.expandedBuiltins).toEqual([]);
 
   const indonesian = await turn('buatkan skillnya dari diskusi ini');
-  expect(indonesian.suffix).toContain('Akhiri jawaban dengan satu blok berpagar stasiunai-skill');
-  expect(indonesian.expandedBuiltins).toEqual(['create_skills']);
+  expect(indonesian.suffix).toContain('End the reply with one fenced stasiunai-skill block');
+  expect(indonesian.expandedBuiltins).toEqual(['stasiunai-create-skills']);
   expect(indonesian.catalogKey).toBe(ordinary.catalogKey);
 
-  const explicit = await turn('$create_skills');
-  expect(explicit.suffix).toContain('Akhiri jawaban dengan satu blok berpagar stasiunai-skill');
-  expect(explicit.expandedBuiltins).toEqual(['create_skills']);
+  const explicit = await turn('$stasiunai-create-skills');
+  expect(explicit.suffix).toContain('End the reply with one fenced stasiunai-skill block');
+  expect(explicit.expandedBuiltins).toEqual(['stasiunai-create-skills']);
   expect(explicit.catalogKey).toBe(ordinary.catalogKey);
+}));
+
+test('StasiunAI skills are bundled, replace on-disk copies and expand only for matching prompts', () => fixture(async ({ load, turn, home }) => {
+  const names = ['stasiunai-create-skills', 'stasiunai-customizations', 'stasiunai-guide', 'stasiunai-conversations', 'stasiunai-plugins'];
+  const dir = home + '/.stasiunai/skills/stasiunai-guide';
+  await mkdir(dir, { recursive: true });
+  await writeFile(dir + '/SKILL.md', skill.replace('review', 'stasiunai-guide'));
+  const { items, scopes, errors } = await load();
+  expect(errors).toEqual([]);
+  expect(items.map(i => [i.name, i.scope])).toEqual(names.map(name => [name, 'Bawaan']));
+  expect(items.every(i => i.enabled)).toBe(true);
+  await expect(scopes[0].skills.save('stasiunai-guide', null, 'x')).rejects.toThrow('bawaan');
+
+  expect((await turn('perbaiki tombol simpan')).expandedBuiltins).toEqual([]);
+  expect((await turn('bagaimana cara memakai worktree?')).expandedBuiltins).toEqual(['stasiunai-guide']);
+  expect((await turn('pasang konektor')).expandedBuiltins).toEqual(['stasiunai-plugins']);
+  expect((await turn('ringkas progres')).expandedBuiltins).toEqual(['stasiunai-conversations']);
+  expect((await turn('ganti preset')).expandedBuiltins).toEqual(['stasiunai-customizations']);
+  expect((await turn('/skill stasiunai-guide')).suffix).toContain('# StasiunAI guide');
 }));
 
 test('delivered catalog skips repeats, sends deltas, and invalidates on edits or toggles', () => fixture(async ({ load, turn }) => {
@@ -182,7 +201,7 @@ test('delivered catalog skips repeats, sends deltas, and invalidates on edits or
   expect(skillTurn.suffix.startsWith(SELECTED_SKILL_HEADER + '\n')).toBe(true);
   expect(skillTurn.suffix).toContain('stasiunai-skill');
   expect(skillTurn.suffix).not.toContain(CATALOG_HEADER);
-  expect(skillTurn.expandedBuiltins).toEqual(['create_skills']);
+  expect(skillTurn.expandedBuiltins).toEqual(['stasiunai-create-skills']);
   const skillRepeat = await turn('ubah deskripsi skillnya', 'claude', {
     delivered: { catalogKey: first.catalogKey, builtins: skillTurn.expandedBuiltins },
   });
@@ -190,7 +209,7 @@ test('delivered catalog skips repeats, sends deltas, and invalidates on edits or
 
   // Editing SKILL.md body changes catalogKey and resends the full catalog.
   await (await load()).scopes[1].skills.save('review', skill + ' diperbarui', skill);
-  const edited = await turn('halo', 'claude', { delivered: { catalogKey: first.catalogKey, builtins: ['create_skills'] } });
+  const edited = await turn('halo', 'claude', { delivered: { catalogKey: first.catalogKey, builtins: ['stasiunai-create-skills'] } });
   expect(edited.catalogKey).not.toBe(first.catalogKey);
   expect(edited.suffix).toContain(CATALOG_HEADER);
 

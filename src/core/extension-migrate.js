@@ -1,5 +1,6 @@
 // One-time copy of project skills/MCP from the old in-repo `<project>/.stasiunai` into ~/.stasiunai/projects/<id>.
 // The old folder is left untouched (the user decides whether to delete it); only regular files are copied.
+import { isBuiltinSkill } from './builtin-skills.js';
 import { decodeFileText, readBoundedFile, realPath } from './scoped-files.js';
 
 const limit = 128 * 1024;
@@ -40,7 +41,7 @@ export async function migrateLegacyExtensions(platform, legacy, target) {
   const skills = top.find(f => f.name === 'skills');
   if (skills?.isDirectory && !skills.isSymbolicLink) {
     for (const dir of await entries(platform, legacy + '/skills')) {
-      if (!dir.isDirectory || dir.isSymbolicLink || !names.test(dir.name) || dir.name === 'create_skills') continue;
+      if (!dir.isDirectory || dir.isSymbolicLink || !names.test(dir.name) || isBuiltinSkill(dir.name)) continue;
       const file = (await entries(platform, legacy + '/skills/' + dir.name)).find(f => f.name === 'SKILL.md');
       if (!file?.isFile || file.isSymbolicLink) continue;
       const text = await readSmall(platform, legacy + '/skills/' + dir.name + '/SKILL.md');

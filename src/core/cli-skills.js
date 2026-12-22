@@ -1,3 +1,4 @@
+import { isBuiltinSkill } from './builtin-skills.js';
 import { decodeFileText, readBoundedFile, realPath } from './scoped-files.js';
 
 const limit = 128 * 1024;
@@ -60,7 +61,7 @@ export async function skillStore(platform, agent, projectRoot = '') {
     },
     async save(name, text, previous = null) {
       if (root === '/' || (agent !== 'app' && (!projectRoot || root === home))) throw new Error('Pilih folder proyek khusus untuk menyimpan skill.');
-      if (agent === 'app' && name === 'create_skills') throw Error('Skill bawaan tidak dapat diubah.');
+      if (agent === 'app' && isBuiltinSkill(name)) throw Error('Skill bawaan tidak dapat diubah.');
       if (agent === 'app' && text === null) {
         if (!previous || await read(name) !== previous) throw Error('Skill berubah. Buka ulang.');
         return platform.fs.trash(base + '/' + name + '/SKILL.md');

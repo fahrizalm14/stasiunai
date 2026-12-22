@@ -770,7 +770,7 @@ function mountChatShell() {
     async start(root) {
       const project = store.state.projects.find(p => normalizePath(p.path, homeDir) === root);
       const conv = await persistence.createNewChat(project?.id ?? null);
-      if (conv) composer.editText('$create_skills ');
+      if (conv) composer.editText('$stasiunai-create-skills ');
       return conv;
     },
   });
