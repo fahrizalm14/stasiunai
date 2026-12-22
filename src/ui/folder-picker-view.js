@@ -1,4 +1,29 @@
 import { createIcon } from './icons.js';
+import { createFileIcon } from './language-icons.js';
+import { t } from '../core/i18n/index.js';
+
+/**
+ * @param {import('../platform/contract.js').DirEntry[]} entries
+ * @param {boolean} showHidden
+ * @param {string} order
+ */
+export function orderedPickerEntries(entries, showHidden, order) {
+  const direction = order === 'desc' ? -1 : 1;
+  return entries.filter(entry => showHidden || !entry.name.startsWith('.')).sort((a, b) =>
+    Number(b.isDirectory) - Number(a.isDirectory) || direction * a.name.localeCompare(b.name, 'id'));
+}
+
+/** @param {import('../platform/contract.js').DirEntry} entry @param {boolean} thumbnail */
+export function pickerEntryIcon(entry, thumbnail) {
+  if (thumbnail && !entry.isDirectory) {
+    const icon = createFileIcon(entry.name);
+    icon.classList.add('folder-entry-icon');
+    return icon;
+  }
+  return createIcon(entry.isDirectory ? 'folder' : 'file', {
+    size: thumbnail ? 28 : 15, className: 'folder-entry-icon',
+  });
+}
 
 export function buildFolderPicker(mountPoint) {
   const dialog = document.createElement('dialog');
@@ -77,6 +102,50 @@ export function buildFolderPicker(mountPoint) {
 
   listWrap.append(statusEl, listEl);
 
+  const display = document.createElement('div');
+  display.className = 'folder-display';
+  const sortLabel = document.createElement('label');
+  sortLabel.className = 'folder-sort-label';
+  const sortText = document.createElement('span');
+  const sort = document.createElement('select');
+  sort.className = 'folder-sort';
+  const orders = ['asc', 'desc'].map(value => {
+    const option = document.createElement('option');
+    option.value = value;
+    sort.appendChild(option);
+    return option;
+  });
+  sort.value = 'asc';
+  sortLabel.append(sortText, sort);
+  const modes = document.createElement('div');
+  modes.className = 'folder-view-modes';
+  modes.setAttribute('role', 'group');
+  const listButton = document.createElement('button');
+  const thumbnailButton = document.createElement('button');
+  for (const button of [listButton, thumbnailButton]) {
+    button.type = 'button';
+    button.className = 'folder-tool-btn folder-view-btn';
+    modes.appendChild(button);
+  }
+  display.append(sortLabel, modes);
+
+  let thumbnail = false;
+  function syncMode() {
+    listEl.classList.toggle('is-thumbnail', thumbnail);
+    listButton.setAttribute('aria-pressed', String(!thumbnail));
+    thumbnailButton.setAttribute('aria-pressed', String(thumbnail));
+  }
+  syncMode();
+  function translateDisplay() {
+    sortText.textContent = t('picker.sort');
+    orders[0].textContent = t('picker.name_asc');
+    orders[1].textContent = t('picker.name_desc');
+    modes.setAttribute('aria-label', t('picker.view'));
+    listButton.textContent = t('picker.list');
+    thumbnailButton.textContent = t('picker.thumbnails');
+  }
+  translateDisplay();
+
   // Secondary manual path input
   const manualForm = document.createElement('form');
   manualForm.className = 'folder-manual-form';
@@ -109,8 +178,21 @@ export function buildFolderPicker(mountPoint) {
 
   footer.append(cancelBtn, selectBtn);
 
-  dialog.append(header, toolbar, breadcrumbs, recentSection, listWrap, manualForm, footer);
+  dialog.append(header, toolbar, breadcrumbs, recentSection, display, listWrap, manualForm, footer);
   mountPoint.appendChild(dialog);
   return { dialog, closeBtn, toolbar, homeBtn, upBtn, hiddenLabel, hiddenCheck, breadcrumbs, recentSection, recentList,
-    statusEl, listEl, manualForm, manualInput, cancelBtn, selectBtn };
+    statusEl, listEl, listWrap, manualForm, manualInput, cancelBtn, selectBtn,
+    sort, isThumbnail: () => thumbnail, translateDisplay,
+    onDisplayChange(render) {
+      sort.addEventListener('change', render);
+      for (const [button, next] of [[listButton, false], [thumbnailButton, true]]) {
+        button.addEventListener('click', () => {
+          if (thumbnail === next) return;
+          thumbnail = next;
+          syncMode();
+          render();
+        });
+      }
+    },
+  };
 }

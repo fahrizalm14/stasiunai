@@ -543,6 +543,7 @@ test('bridge Codex keeps both replies, sends composer choices and resumes with a
     },
   });
   const readText = platform.fs.readText;
+  await platform.fs.mkdirp('~/Developer/stasiunai');
   platform.fs.readText = path => path === '~/.codex/config.toml' ? configRead.promise : readText(path);
   const transport = memoryTransport();
   const { server, url } = await startBridge({ platform, serve: transport.serve });

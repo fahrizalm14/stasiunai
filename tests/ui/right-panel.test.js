@@ -196,12 +196,35 @@ describe('ui/right-panel', () => {
       expect(storage.getItem('stasiunai:panel-tab')).toBe('plan');
 
       const launcher = panel.el.querySelector('.panel-launcher');
-      panel.el.querySelector('.panel-launch-btn').dispatchEvent(new Event('click'));
-      expect(launcher.hidden).toBe(false);
-      launcher.querySelectorAll('.panel-launch-row').find((b) => b.dataset.tool === 'changes')
+      const trigger = panel.el.querySelector('.panel-tools-btn');
+      const menu = shell.querySelector('.popover-menu');
+      const openMenu = () => trigger.dispatchEvent(new Event('click'));
+      const chooseTool = label => menu.querySelectorAll('button').find(button => button.textContent === label)
         .dispatchEvent(new Event('click'));
+      expect(trigger.title).toBe('Buka menu alat');
+      expect(trigger.getAttribute('aria-label')).toBe('Buka menu alat');
+      openMenu();
+      expect(trigger.getAttribute('aria-expanded')).toBe('true');
+      expect(launcher.hidden).toBe(true);
+      expect(panel.getTab()).toBe('plan');
+      expect(panel.el.querySelectorAll('.panel-tab-pane').find(pane => pane.id === 'workspace-pane-plan').hidden).toBe(false);
+      document.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' }));
+      expect(menu.hidden).toBe(true);
+      expect(document.activeElement).toBe(trigger);
+      openMenu();
+      openMenu();
+      expect(menu.hidden).toBe(true);
+      expect(document.activeElement).toBe(trigger);
+      openMenu();
+      chooseTool('Perubahan');
       expect(panel.el.querySelectorAll('.panel-tab-btn').map(btn => btn.dataset.tab)).toEqual(['plan', 'changes']);
       expect(JSON.parse(storage.getItem('stasiunai:panel-tabs'))).toEqual(['plan', 'changes']);
+      openMenu();
+      chooseTool('Rencana');
+      expect(panel.getTab()).toBe('plan');
+      expect(panel.el.querySelectorAll('.panel-tab-btn')).toHaveLength(2);
+      openMenu();
+      chooseTool('Perubahan');
 
       document.activeElement.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'ArrowLeft' }));
       expect(panel.getTab()).toBe('plan');
@@ -464,6 +487,59 @@ test('open and active workspace tabs follow each conversation and restore after 
   expect(reloaded.getTab()).toBe('changes');
   reloaded.setConversation({ ...second });
   expect(reloaded.getTab()).toBe('memory');
+}, { localStorage: makeLocalStorage() }));
+
+test('a chat switching to a worktree gets its own tabs and Terminal opens in the destination folder', () => withDOM(async root => {
+  const platform = makeFakePanelPlatform();
+  const started = [];
+  platform.pty.spawn = ({ cwd }) => {
+    started.push(cwd);
+    return { onData() {}, onExit() {}, async resize() {}, async kill() {} };
+  };
+  const createPanel = shell => createRightPanel({
+    shell, getPlatform: () => platform,
+    loadXtermImpl: async () => ({ Terminal: class { open() {} onData() {} }, FitAddon: class { fit() {} } }),
+  });
+  const panel = createPanel(root);
+  root.append(panel.el);
+  const conv = { id: 'moving-chat', cwd: '/Users/dev/proj', persisted: true, messages: [] };
+  const tabs = target => target.el.querySelectorAll('.panel-tab-btn').map(btn => btn.dataset.tab);
+  const selectedTerminal = () => panel.el.querySelectorAll('.term-tab-btn')
+    .find(btn => btn.getAttribute('aria-selected') === 'true')?.textContent;
+  panel.setConversation(conv);
+  panel.setOpen(true);
+  panel.setTab('terminal');
+  await waitFor(selectedTerminal, 'proj');
+  panel.setTab('changes');
+  panel.el.querySelector('.panel-tools-btn').dispatchEvent(new Event('click'));
+
+  conv.cwd = '/Users/dev/worktrees/chat-worktree';
+  panel.setConversation(conv);
+  expect(root.querySelector('.popover-menu').hidden).toBe(true);
+  expect(tabs(panel)).toEqual([]);
+  panel.setTab('terminal');
+  await waitFor(selectedTerminal, 'chat-worktree');
+  panel.el.querySelector('.term-add-btn').dispatchEvent(new Event('click'));
+  await waitFor(selectedTerminal, 'chat-worktree (2)');
+  expect(started).toEqual(['/Users/dev/proj', conv.cwd, conv.cwd]);
+
+  conv.cwd = '/Users/dev/proj';
+  panel.setConversation(conv);
+  expect(tabs(panel)).toEqual(['terminal', 'changes']);
+  expect(panel.getTab()).toBe('changes');
+
+  conv.cwd = '/Users/dev/worktrees/chat-worktree';
+  panel.setConversation(conv);
+  expect(tabs(panel)).toEqual(['terminal']);
+  expect(panel.getTab()).toBe('terminal');
+  expect(selectedTerminal()).toBe('chat-worktree (2)');
+
+  panel.setOpen(false);
+  const reloaded = createPanel(document.createElement('div'));
+  reloaded.setConversation({ ...conv });
+  expect(tabs(reloaded)).toEqual(['terminal']);
+  reloaded.setConversation({ ...conv, cwd: '/Users/dev/proj' });
+  expect(reloaded.getTab()).toBe('changes');
 }, { localStorage: makeLocalStorage() }));
 
 test('opens and closes the right panel with Cmd+. and Ctrl+., and updates its tooltip', () => withDOM(async root => {

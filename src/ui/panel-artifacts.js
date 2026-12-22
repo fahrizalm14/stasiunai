@@ -107,6 +107,8 @@ export function createArtifactsTab(container, opts) {
 
   /** @type {import('./state.js').Conversation | null} */
   let activeConv = null;
+  let activeConversationId = '';
+  let activeCwd = '~';
   let scope = { cwd: '~', home: '' };
   /** @type {import('../core/artifacts.js').ArtifactItem[]} */
   let items = [];
@@ -431,11 +433,15 @@ export function createArtifactsTab(container, opts) {
       if (!platform || !filePath || isCredentialPath(filePath)) return false;
       const kind = getArtifactKind(filePath);
       if (!kind) return false;
+      const conv = activeConv;
+      const conversationId = activeConversationId;
+      const folder = activeCwd;
       try {
         const home = normalizePath(await platform.fs.home());
-        const cwd = normalizePath(activeConv?.cwd || home, home);
+        const cwd = normalizePath(folder, home);
         const nextScope = { cwd, home };
         const canonical = await checkedArtifactPath(platform, filePath, nextScope, { file: true });
+        if (conv !== activeConv || conversationId !== activeConversationId || folder !== activeCwd) return false;
         if (getArtifactKind(canonical) !== kind || isCredentialPath(canonical)) return false;
         scope = nextScope;
         const item = { path: canonical, name: canonical.split('/').pop() || canonical, kind, source: 'workspace' };
@@ -452,8 +458,12 @@ export function createArtifactsTab(container, opts) {
     },
     focusWebPreview: () => setWebBar(true),
     setConversation(conv, { refreshNow = true } = {}) {
-      const switched = conv?.id !== activeConv?.id;
+      const id = conv?.id ?? '';
+      const cwd = conv?.cwd || '~';
+      const switched = id !== activeConversationId || cwd !== activeCwd;
       activeConv = conv;
+      activeConversationId = id;
+      activeCwd = cwd;
       if (switched) {
         previewSeq++;
         refreshSeq++;

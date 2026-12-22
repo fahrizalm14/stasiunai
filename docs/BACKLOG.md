@@ -61,3 +61,5 @@ Centang pekerjaan setelah hasilnya diverifikasi. Kriteria per tahap ada di [STAG
 - [x] **Sidebar (#1, #5, #7, #9).** Perbaiki tata letak jendela sempit, tombol chat baru, seret chat ke proyek, dan elipsis judul.
 - [x] **Ruang chat (#3, #8, #10).** Sesuaikan tipografi, pewarnaan sintaks, tombol salin, dan kelompok langkah dalam Work Block. Rincian langkah dimuat saat pengguna membukanya.
 - [x] **Panel kanan (#11, #12, #13).** Tambahkan peluncur ruang kerja dan tab yang bisa ditutup, perbaiki pergantian folder Terminal, dan penuhi lebar diff.
+- [x] **Pemilih file dan folder (#140).** Urutan nama A–Z atau Z–A, tampilan Daftar atau Thumbnail, dan pilihan yang tetap aktif saat tampilan berubah. Tes mencakup navigasi folder dan pemilihan beberapa lampiran.
+- [x] **Menu alat panel kanan (#141).** Menu terbuka di atas tab aktif. Tab terbuka dan tab aktif dipulihkan per chat dan folder kerja. Tes mencakup perpindahan ke worktree dan Terminal tambahan di folder tujuan.

@@ -70,6 +70,7 @@ export function createTerminalTab(container, opts) {
   const sessions = [];
   let nextTermId = 1;
   let activeId = null;
+  const lastActiveByCwd = new Map();
   let currentCwd = '~';
   let visible = false;
   let xtermMod = null;
@@ -78,14 +79,14 @@ export function createTerminalTab(container, opts) {
 
   const loader = opts.loadXtermImpl || loadXterm;
 
-  function showStatus(text, { loading: isSpinner = false, retryCwd, key } = {}) {
+  function showStatus(text, { loading: isSpinner = false, retryCwd, key, params } = {}) {
     statusWrap.hidden = !text && !key;
     if (statusWrap.hidden) {
       statusWrap.replaceChildren();
       return;
     }
     const message = document.createElement('span');
-    if (key) panelLabel(message, 'textContent', key);
+    if (key) panelLabel(message, 'textContent', key, params);
     else message.textContent = text;
     statusWrap.replaceChildren(...(isSpinner ? [createSpinner({ size: 14 }), message] : [message]));
     if (retryCwd) {
@@ -164,6 +165,7 @@ export function createTerminalTab(container, opts) {
     renderTabs();
     const active = sessions.find((s) => s.id === id);
     if (active) {
+      lastActiveByCwd.set(active.cwd, id);
       showStatus('');
       fitActive();
       if (visible) active.term.focus?.();
@@ -174,6 +176,7 @@ export function createTerminalTab(container, opts) {
     const idx = sessions.findIndex(s => s.id === id);
     if (idx === -1) return;
     const [sess] = sessions.splice(idx, 1);
+    if (lastActiveByCwd.get(sess.cwd) === id) lastActiveByCwd.delete(sess.cwd);
     const shouldKill = !sess.exited;
     sess.exited = true;
     if (shouldKill) void sess.pty.kill().catch(() => {});
@@ -186,12 +189,12 @@ export function createTerminalTab(container, opts) {
     }
 
     if (activeId === id) {
-      const next = sessions[Math.min(idx, sessions.length - 1)];
+      const next = sessions.find(session => session.cwd === currentCwd);
       activeId = next?.id ?? null;
       if (next) activateSession(next.id);
     }
     renderTabs();
-    if (!sessions.length) showStatus('', { key: 'panel.remaining.15' });
+    if (activeId === null && !loading) showStatus('', { key: 'panel.remaining.15' });
   }
 
   async function spawnTerminal(cwd) {
@@ -297,7 +300,7 @@ export function createTerminalTab(container, opts) {
   function ensureForCurrentCwd() {
     if (!visible || loading) return;
     const matchesCwd = (session) => session.cwd === currentCwd && !session.exited;
-    const existing = sessions.find((session) => session.id === activeId && matchesCwd(session))
+    const existing = sessions.find((session) => session.id === lastActiveByCwd.get(currentCwd) && matchesCwd(session))
       ?? sessions.find(matchesCwd);
     if (existing) {
       activateSession(existing.id);
@@ -308,8 +311,8 @@ export function createTerminalTab(container, opts) {
       showStatus(failure, { retryCwd: currentCwd });
     } else if (sessions.length < MAX_TERMINALS) {
       void spawnTerminal(currentCwd);
-    } else if (sessions.length && activeId === null) {
-      activateSession(sessions[0].id);
+    } else {
+      showStatus('', { key: 'terminal.limit', params: { count: MAX_TERMINALS } });
     }
   }
 
@@ -318,6 +321,7 @@ export function createTerminalTab(container, opts) {
       const next = cwd || '~';
       if (next === currentCwd) return;
       currentCwd = next;
+      activateSession(null);
       ensureForCurrentCwd();
     },
     onShow() {

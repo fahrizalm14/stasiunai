@@ -12,6 +12,7 @@ import { createTasksTab } from './task-panel.js';
 import { createSideChatTab } from './panel-side-chat.js';
 import { createGitGraphTab } from './panel-git-graph.js';
 import { isEmptyDraft } from './state.js';
+import { normalizeWorkFolder } from '../core/background-work.js';
 
 export const DEFAULT_PANEL_WIDTH = 260;
 export const MIN_PANEL_WIDTH = 220;
@@ -114,30 +115,44 @@ export function createRightPanel(opts) {
 
   /** @type {import('./state.js').Conversation | null} */
   let currentConv = null;
+  let currentCwd = '~';
   let draftView = false;
   let tabConversationId = '';
   const conversationTabs = new WeakMap();
-  function saveConversationTabs(conv) {
-    const tabs = navigation.getTabs();
-    conversationTabs.set(conv, tabs);
-    if (conv.persisted) writeStorage(CHAT_TABS_PREFIX + conv.id, JSON.stringify(tabs));
-  }
-  function readConversationTabs(conv) {
-    if (conversationTabs.has(conv)) return conversationTabs.get(conv);
+  function readStoredTabs(id) {
     try {
-      const tabs = conv.persisted ? JSON.parse(readStorage(CHAT_TABS_PREFIX + conv.id)) : null;
-      // Side chats live in memory and cannot be restored after app restart.
-      const opened = Array.isArray(tabs?.opened) ? tabs.opened.filter(id => id !== 'side') : [];
-      return { ...tabs, opened, active: tabs?.active === 'side' ? opened.at(-1) : tabs?.active };
+      return JSON.parse(readStorage(CHAT_TABS_PREFIX + id)) ?? {};
     } catch {
       return {};
     }
   }
+  function saveConversationTabs(conv, cwd) {
+    const tabs = navigation.getTabs();
+    if (!conversationTabs.has(conv)) conversationTabs.set(conv, new Map());
+    conversationTabs.get(conv).set(cwd, tabs);
+    if (conv.persisted) {
+      const folders = { ...readStoredTabs(conv.id).folders, [cwd]: tabs };
+      writeStorage(CHAT_TABS_PREFIX + conv.id, JSON.stringify({ folders }));
+    }
+  }
+  function readConversationTabs(conv, cwd) {
+    const cached = conversationTabs.get(conv)?.get(cwd);
+    if (cached) return cached;
+    const stored = conv.persisted ? readStoredTabs(conv.id) : {};
+    const tabs = stored.folders ? stored.folders[cwd] : stored;
+    if (!stored.folders && Array.isArray(stored.opened)) {
+      writeStorage(CHAT_TABS_PREFIX + conv.id, JSON.stringify({ folders: { [cwd]: stored } }));
+    }
+    // Side chats live in memory and cannot be restored after app restart.
+    const opened = Array.isArray(tabs?.opened) ? tabs.opened.filter(id => id !== 'side') : [];
+    return { ...tabs, opened };
+  }
   const navigation = createPanelNavigation({
+    shell,
     active: readStorage(TAB_KEY),
     opened: readOpenTabs(),
     onSelect(active, opened, persist) {
-      if (persist && currentConv) saveConversationTabs(currentConv);
+      if (persist && currentConv) saveConversationTabs(currentConv, currentCwd);
       else if (persist) {
         writeStorage(TAB_KEY, active);
         writeStorage(TABS_KEY, JSON.stringify(opened));
@@ -149,7 +164,7 @@ export function createRightPanel(opts) {
       toggleBtn.focus();
     },
     async openFile() {
-      const cwd = currentConv?.cwd || '~';
+      const cwd = currentCwd;
       const platform = getPlatform();
       if (!platform || platform.kind === 'fake') {
         navigation.showFileError('Folder lokal tersedia di app desktop atau mode bridge.');
@@ -160,7 +175,7 @@ export function createRightPanel(opts) {
         const path = cwd === '~' || cwd.startsWith('~/') ? (await platform.fs.home()) + cwd.slice(1) : cwd;
         await platform.app.openPath(path);
       } catch {
-        if (cwd === (currentConv?.cwd || '~')) navigation.showFileError('Folder proyek gagal dibuka.');
+        if (cwd === currentCwd) navigation.showFileError('Folder proyek gagal dibuka.');
       }
     },
     openWeb: () => artifactsTab.focusWebPreview(),
@@ -243,6 +258,7 @@ export function createRightPanel(opts) {
 
   function setOpen(next, persist = true) {
     open = Boolean(next);
+    if (!open) navigation.closeMenu();
     panelEl.hidden = !open;
     resizer.hidden = !open;
     setShellClass('is-panel-open', open);
@@ -375,21 +391,23 @@ export function createRightPanel(opts) {
   navigation.setFolder('~');
   setOpen(open, false);
 
-  let lastConvKey = '';
-
   function setConversation(conv) {
     const switched = conv !== currentConv;
+    const cwd = normalizeWorkFolder(conv?.cwd) || '~';
+    const contextChanged = switched || cwd !== currentCwd;
+    const idChanged = (conv?.id ?? '') !== tabConversationId;
     const restoreOpen = (!currentConv && !open) || draftView;
     const draftSent = !switched && draftView && conv?.messages.some(message => message.role === 'user');
-    if (switched && currentConv) saveConversationTabs(currentConv);
+    if (contextChanged && currentConv) saveConversationTabs(currentConv, currentCwd);
     currentConv = conv;
-    if (switched) {
-      draftView = Boolean(conv && isEmptyDraft(conv));
-      navigation.restoreTabs(conv ? readConversationTabs(conv) : {});
+    currentCwd = cwd;
+    if (switched) draftView = Boolean(conv && isEmptyDraft(conv));
+    if (contextChanged) {
+      terminalTab.onHide();
+      navigation.restoreTabs(conv ? readConversationTabs(conv, cwd) : {});
       requestedChange = '';
-      if (navigation.getActive() !== 'terminal') terminalTab.onHide();
-    } else if (conv && conv.id !== tabConversationId) {
-      saveConversationTabs(conv);
+    } else if (conv && idChanged) {
+      saveConversationTabs(conv, cwd);
     }
     if (conv?.messages.length) draftView = false;
     tabConversationId = conv?.id ?? '';
@@ -400,23 +418,20 @@ export function createRightPanel(opts) {
     changesTab.setWorktree(conv?.worktree ?? null, conv?.title ?? '');
     changesTab.setActivity(conv);
 
-    const cwd = conv?.cwd || '~';
-    const convKey = `${conv?.id || ''}|${cwd}`;
-    if (convKey !== lastConvKey) {
-      lastConvKey = convKey;
+    if (contextChanged || idChanged) {
       changesTab.setCwd(cwd);
       terminalTab.setCwd(cwd);
       artifactsTab.setConversation(conv, {
-        refreshNow: !switched && open && ['', 'artifacts'].includes(navigation.getActive()),
+        refreshNow: !contextChanged && open && ['', 'artifacts'].includes(navigation.getActive()),
       });
       navigation.setFolder(cwd);
       const activeTab = navigation.getActive();
-      if (!switched && open && (activeTab === 'changes' || activeTab === '')) {
+      if (!contextChanged && open && (activeTab === 'changes' || activeTab === '')) {
         void changesTab.refresh({ loadSelected: activeTab === 'changes' });
       }
     }
-    if (switched || draftSent) {
-      if (draftView || !conv) setOpen(false, false);
+    if (contextChanged || draftSent) {
+      if ((switched && draftView) || !conv) setOpen(false, false);
       else if (restoreOpen && (switched || !open)) setOpen(!(window.innerWidth <= 760) && readStorage(OPEN_KEY) === '1', false);
       else notifyActiveTabVisibility();
     }
