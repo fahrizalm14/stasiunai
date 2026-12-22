@@ -35,10 +35,15 @@ export function createConfirmModal(host) {
   const ctrl = manageDialog(dialog, titleEl, confirmBtn, 'editor-confirm-title');
   /** @type {(() => Promise<void>) | null} */
   let handler = null;
+  /** @type {(() => void) | null} */
+  let dismissed = null;
 
   dialog.addEventListener('close', () => {
     dialog.returnValue = '';
     handler = null;
+    const done = dismissed;
+    dismissed = null;
+    done?.();
   });
   cancelBtn.addEventListener('click', () => ctrl.close());
   confirmBtn.addEventListener('click', async () => {
@@ -57,7 +62,9 @@ export function createConfirmModal(host) {
     }
   });
 
-  const open = ({ title, body, confirmLabel, danger = false, onConfirm }) => {
+  const open = ({ title, body, confirmLabel, danger = false, onConfirm, onClose = null }) => {
+    dismissed?.();
+    dismissed = onClose;
     titleEl.textContent = title;
     bodyEl.textContent = body;
     cancelBtn.textContent = t('editor.cancel');
@@ -69,6 +76,22 @@ export function createConfirmModal(host) {
   };
   open.destroy = () => dialog.remove();
   return open;
+}
+
+/**
+ * Ask before the editor opens a folder outside the chat. Dismissing the dialog in any way is a refusal.
+ * @param {HTMLElement} host
+ * @returns {(request: { name: string, folder: string }) => Promise<boolean>}
+ */
+export function createAccessDialog(host) {
+  const confirm = createConfirmModal(host);
+  return ({ name, folder }) => new Promise(resolve => confirm({
+    title: t('editor.access_title', { name }),
+    body: t('editor.access_body', { folder }),
+    confirmLabel: t('editor.access_allow'),
+    onConfirm: async () => resolve(true),
+    onClose: () => resolve(false),
+  }));
 }
 
 /**

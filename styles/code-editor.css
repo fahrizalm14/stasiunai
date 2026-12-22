@@ -19,6 +19,8 @@
   -webkit-app-region: no-drag;
 }
 
+.code-editor-window.is-front { z-index: calc(var(--z-floating) + 1); }
+
 .code-editor-window[open] {
   display: flex;
   flex-direction: column;

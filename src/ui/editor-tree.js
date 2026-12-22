@@ -1,6 +1,7 @@
 // Accordion File Explorer tree for Code Editor Lite with lazy folder loading and basic file actions.
 
 import { getArtifactKind } from '../core/artifacts.js';
+import { documentKindForPath } from '../core/documents/document-kinds.js';
 import { t } from '../core/i18n/index.js';
 import {
   copyEntry,
@@ -338,7 +339,7 @@ export function createEditorTree(container, opts) {
         { label: t('editor.new_folder_here'), icon: 'folder-plus', onSelect: () => handleNewFolder(entry.relPath) },
         { separator: true },
       );
-    } else if (!entry.credential && opts.onOpenInArtifacts && getArtifactKind(entry.name)) {
+    } else if (!entry.credential && opts.onOpenInArtifacts && getArtifactKind(entry.name) && !documentKindForPath(entry.name)) {
       items.push(
         { label: t('editor.open_in_artifacts'), icon: 'layers', onSelect: () => void opts.onOpenInArtifacts(entry.path) },
         { separator: true },

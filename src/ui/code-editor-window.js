@@ -3,6 +3,8 @@
 // at once (see code-editor-manager.js); a window never changes folder after it is bound.
 
 import { getArtifactKind, getImageMime } from '../core/artifacts.js';
+import { isChatOutputFolder } from '../core/documents/document-location.js';
+import { documentKindForPath } from '../core/documents/document-kinds.js';
 import { onLocaleChange, t } from '../core/i18n/index.js';
 import {
   isCredentialPath,
@@ -33,6 +35,7 @@ const DEFAULT_EXPLORER_WIDTH = 220;
 function folderLabel(cwd) {
   const clean = String(cwd || '~').replace(/\/+$/, '');
   if (!clean || clean === '~') return '~';
+  if (isChatOutputFolder(clean)) return t('editor.chat_files');
   return clean.split('/').pop() || clean;
 }
 
@@ -407,7 +410,7 @@ export function createCodeEditorWindow(opts) {
     }
     syncDocButtons(tab);
     const name = tab.relPath.split('/').pop() || tab.relPath;
-    const canOpenArtifact = Boolean(opts.onOpenInArtifacts && getArtifactKind(tab.relPath));
+    const canOpenArtifact = Boolean(opts.onOpenInArtifacts && getArtifactKind(tab.relPath) && !documentKindForPath(tab.relPath));
     fileBar.hidden = false;
     breadcrumb.textContent = tab.relPath;
     breadcrumb.title = tab.relPath;
@@ -622,6 +625,8 @@ export function createCodeEditorWindow(opts) {
   async function openFile(relPath) {
     const existing = tabs.find(tab => tab.relPath === relPath);
     if (existing) {
+      // The file may have changed while this window was closed, when finished turns do not refresh it.
+      if (existing.doc) await docs.checkExternal(existing).catch(() => {});
       activateTab(relPath);
       return true;
     }

@@ -29,7 +29,7 @@ const STREAM_RENDER_INTERVAL = 50;
 // A bare relative or absolute file path with an extension, optionally followed by :line.
 const FILE_CODE = /^((?:\/|\.{1,2}\/|[\w@-][\w.@-]*\/)?(?:[\w.@-]+\/)*[\w@-][\w.@-]*\.[A-Za-z][A-Za-z0-9]{0,7})(?::(\d+))?$/;
 
-const FILE_EXT = /\.(?:m?[jt]sx?|cjs|json|md|txt|css|scss|html?|svg|py|rb|go|rs|java|kt|swift|c|h|cpp|sh|ya?ml|toml|sql|png|jpe?g|gif|webp|pdf|csv|lock)$/i;
+const FILE_EXT = /\.(?:m?[jt]sx?|cjs|json|md|txt|css|scss|html?|svg|py|rb|go|rs|java|kt|swift|c|h|cpp|sh|ya?ml|toml|sql|png|jpe?g|gif|webp|pdf|csv|tsv|xlsx?|docx|pptx|lock)$/i;
 
 export function createMarkdownView({ resolveImage, onOpenLink } = {}) {
   const host = document.createElement('div');

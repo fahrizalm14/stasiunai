@@ -1,3 +1,4 @@
+import { documentKindForPath } from '../core/documents/document-kinds.js';
 import { refreshPanelLabels } from './panel-language.js';
 import { onLocaleChange, t } from '../core/i18n/index.js';
 // Resizable workspace drawer, visibility and conversation integration.
@@ -201,7 +202,7 @@ export function createRightPanel(opts) {
   const artifactsTab = createArtifactsTab(navigation.getView('artifacts'), {
     getPlatform,
     getWorkspace: opts.getWorkspace,
-    onEditDocument: opts.onEditDocument,
+    onOpenDocument: opts.onOpenDocument,
     onItemsChange: items => navigation.setArtifacts(items),
   });
   const memoryTab = opts.createMemoryTab?.(navigation.getView('memory'), {
@@ -457,8 +458,16 @@ export function createRightPanel(opts) {
     void artifactsTab.onTurnDone(completed).catch(() => {});
   }
 
-  /** Open the panel on the Artefak tab and preview one artifact (used by links in the chat). */
+  /** Documents go straight to their editor; the panel is only the fallback when that is not possible.
+   * A refused permission counts as handled: the user already answered. */
+  async function openedAsDocument(path) {
+    if (!opts.onOpenDocument || !documentKindForPath(path)) return false;
+    return Boolean(await Promise.resolve(opts.onOpenDocument(path)).catch(() => false));
+  }
+
+  /** Open one artifact: a document in its editor, anything else in the Artefak tab (used by links in the chat). */
   async function openArtifactPreview(path) {
+    if (await openedAsDocument(path)) return true;
     if (!open) setOpen(true, true);
     navigation.select('artifacts');
     return artifactsTab.openPath(path);
@@ -466,6 +475,7 @@ export function createRightPanel(opts) {
 
   /** Open the panel on the Artefak tab and preview a validated workspace file. */
   async function openWorkspaceArtifact(path) {
+    if (await openedAsDocument(path)) return true;
     if (!open) setOpen(true, true);
     navigation.select('artifacts');
     return artifactsTab.openWorkspaceFile(path);
