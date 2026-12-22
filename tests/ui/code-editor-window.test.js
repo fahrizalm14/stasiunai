@@ -42,6 +42,8 @@ describe('ui/code-editor-window', () => {
     expect(showCalls).toBe(1);
     expect(showModalCalls).toBe(0);
     expect(editor.el.hidden).toBe(false);
+    // The Claude host must not offer its comment composer on text selected in the editor.
+    expect(editor.el.getAttribute('data-uncommentable')).toBe('');
 
     composerInput.focus();
     expect(document.activeElement).toBe(composerInput);
