@@ -23,9 +23,9 @@ function compareCells(a, b) {
 
 /**
  * @param {string} text
- * @param {{ kind?: 'csv'|'tsv', onChange?: () => void }} [opts]
+ * @param {{ kind?: 'csv'|'tsv', onChange?: () => void, onViewChange?: () => void }} [opts]
  */
-export function createGridModel(text, { kind = 'csv', onChange } = {}) {
+export function createGridModel(text, { kind = 'csv', onChange, onViewChange = onChange } = {}) {
   let doc = parseDelimited(text, { kind });
   // Literal TSV (no quoting) when quote-aware parsing cannot reproduce the file exactly.
   if (kind === 'tsv' && serializeDelimited(doc) !== text) {
@@ -38,9 +38,18 @@ export function createGridModel(text, { kind = 'csv', onChange } = {}) {
   /** @type {GridSort} */
   let sort = null;
   let filter = '';
-  const history = createHistory({ onChange });
+  /** @type {number[] | null} */
+  let cachedView = null;
+  /** @type {number | null} */
+  let cachedCols = null;
+  const invalidateData = () => { cachedView = null; cachedCols = null; };
+  const invalidateView = () => { cachedView = null; };
+  const history = createHistory({ onChange: () => { invalidateData(); onChange?.(); } });
 
-  const columnCount = () => doc.rows.reduce((max, row) => Math.max(max, row.length), 0);
+  const columnCount = () => {
+    if (cachedCols === null) cachedCols = doc.rows.reduce((max, row) => Math.max(max, row.length), 0);
+    return cachedCols;
+  };
   const cell = (row, col) => doc.rows[row]?.[col] ?? '';
 
   function writeCell(row, col, value) {
@@ -61,19 +70,20 @@ export function createGridModel(text, { kind = 'csv', onChange } = {}) {
     columnCount,
     cell,
     get hasHeader() { return hasHeader; },
-    setHasHeader(next) { hasHeader = Boolean(next); onChange?.(); },
+    setHasHeader(next) { hasHeader = Boolean(next); invalidateView(); onViewChange?.(); },
     get sort() { return sort; },
     get filter() { return filter; },
     /** @param {GridSort} next */
-    setSort(next) { sort = next; onChange?.(); },
+    setSort(next) { sort = next; invalidateView(); onViewChange?.(); },
     /** @param {string} next */
-    setFilter(next) { filter = String(next ?? ''); onChange?.(); },
+    setFilter(next) { filter = String(next ?? ''); invalidateView(); onViewChange?.(); },
 
     /**
      * Source row indices in display order (header excluded), after filter and sort.
      * @returns {number[]}
      */
     viewRows() {
+      if (cachedView) return cachedView;
       const start = hasHeader ? 1 : 0;
       const query = filter.trim().toLocaleLowerCase();
       const out = [];
@@ -85,6 +95,7 @@ export function createGridModel(text, { kind = 'csv', onChange } = {}) {
         const sign = direction === 'desc' ? -1 : 1;
         out.sort((a, b) => sign * compareCells(cell(a, column), cell(b, column)) || a - b);
       }
+      cachedView = out;
       return out;
     },
 
@@ -143,8 +154,14 @@ export function createGridModel(text, { kind = 'csv', onChange } = {}) {
       return true;
     },
 
-    /** Append an empty column to every row. */
+    /** Append an empty column to every row (creates a first row when the grid is empty). */
     addColumn() {
+      if (doc.rows.length === 0) {
+        const applyFirst = () => { doc.rows.push(['']); doc.quoted.push([false]); };
+        applyFirst();
+        history.push({ label: 'add-column', undo: () => { doc.rows.pop(); doc.quoted.pop(); }, redo: applyFirst });
+        return;
+      }
       const width = columnCount();
       const lengths = doc.rows.map(row => row.length);
       const apply = () => doc.rows.forEach((row, r) => {

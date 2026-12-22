@@ -16,6 +16,8 @@ const SRI = {
   pdfLib: 'sha384-weMABwrltA6jWR8DDe9Jp5blk+tZQh7ugpCsF3JwSA53WZM9/14PjS5LAJNHNjAI',
 };
 
+const LOAD_TIMEOUT_MS = 20_000;
+
 /** @type {Map<string, Promise<any>>} */
 const pending = new Map();
 
@@ -24,12 +26,29 @@ function loadScript(key, globalName) {
   if (pending.has(key)) return pending.get(key);
   const promise = new Promise((resolve, reject) => {
     const script = document.createElement('script');
+    let settled = false;
+    const finish = (err, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) {
+        script.remove?.();
+        reject(err);
+      } else {
+        resolve(value);
+      }
+    };
+    const timer = setTimeout(() => {
+      finish(new Error('Waktu memuat pustaka dokumen habis. Periksa koneksi internet lalu coba lagi.'));
+    }, LOAD_TIMEOUT_MS);
     script.src = LIB_URLS[key];
     script.integrity = SRI[key];
     script.crossOrigin = 'anonymous';
     script.async = true;
-    script.onload = () => (globalThis[globalName] ? resolve(globalThis[globalName]) : reject(new Error('Pustaka dokumen gagal dimuat.')));
-    script.onerror = () => reject(new Error('Pustaka dokumen gagal dimuat. Periksa koneksi internet lalu coba lagi.'));
+    script.onload = () => (globalThis[globalName]
+      ? finish(null, globalThis[globalName])
+      : finish(new Error('Pustaka dokumen gagal dimuat.')));
+    script.onerror = () => finish(new Error('Pustaka dokumen gagal dimuat. Periksa koneksi internet lalu coba lagi.'));
     document.head.appendChild(script);
   });
   pending.set(key, promise.catch(error => { pending.delete(key); throw error; }));
@@ -61,10 +80,23 @@ export function loadSheetJS() {
 export function loadPdfJs() {
   if (!pending.has('pdfjs')) {
     const promise = (async () => {
-      const [lib, worker] = await Promise.all([import(LIB_URLS.pdfjs), import(LIB_URLS.pdfjsWorker)]);
-      globalThis.pdfjsWorker = worker;
-      lib.GlobalWorkerOptions.workerSrc = LIB_URLS.pdfjsWorker;
-      return lib;
+      let timer;
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error('Waktu memuat pustaka dokumen habis. Periksa koneksi internet lalu coba lagi.'));
+        }, LOAD_TIMEOUT_MS);
+      });
+      try {
+        const [lib, worker] = await Promise.race([
+          Promise.all([import(LIB_URLS.pdfjs), import(LIB_URLS.pdfjsWorker)]),
+          timeout,
+        ]);
+        globalThis.pdfjsWorker = worker;
+        lib.GlobalWorkerOptions.workerSrc = LIB_URLS.pdfjsWorker;
+        return lib;
+      } finally {
+        clearTimeout(timer);
+      }
     })();
     pending.set('pdfjs', promise.catch(error => { pending.delete('pdfjs'); throw new Error(`Pembaca PDF gagal dimuat: ${error.message}`); }));
   }

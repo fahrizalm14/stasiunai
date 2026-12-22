@@ -2,7 +2,7 @@
 // reload, external-change checks, and explicit Save As conversions.
 
 import { documentKindForPath } from '../../core/documents/document-kinds.js';
-import { readDocumentFile, saveDocumentFile } from '../../core/documents/document-files.js';
+import { readDocumentDigest, readDocumentFile, saveDocumentFile } from '../../core/documents/document-files.js';
 import { libsFor } from './doc-libs.js';
 import { createGridEditor } from './grid-editor.js';
 import { isTypingTarget } from './doc-ui.js';
@@ -12,10 +12,11 @@ import { isTypingTarget } from './doc-ui.js';
  *   el: HTMLElement, isDirty: () => boolean, canUndo: () => boolean, canRedo: () => boolean,
  *   undo: () => void, redo: () => void, saveBlockedReason: () => string|null,
  *   serialize: () => Promise<Uint8Array>, afterSave: (bytes?: Uint8Array) => void|Promise<void>,
+ *   commitPending?: () => void, statusText?: () => string,
  *   saveAs?: { label: string, ext: string, run: () => Promise<Uint8Array> } | null,
  *   focus: () => void, destroy: () => void,
  * }} DocumentEditor
- * @typedef {{ kind: import('../../core/documents/document-kinds.js').DocumentKind, editor: DocumentEditor|null, problem: string, baseDigest: string }} DocState
+ * @typedef {{ kind: import('../../core/documents/document-kinds.js').DocumentKind, editor: DocumentEditor|null, problem: string, baseDigest: string, scroll?: { left: number, top: number } }} DocState
  */
 
 /**
@@ -33,11 +34,12 @@ export async function createDocumentEditor({ kind, bytes, onChange, toast, pickI
   throw new Error('Jenis dokumen tidak dikenal.');
 }
 
-/** Commit an in-progress cell/paragraph edit by blurring it (editors commit on blur). */
+/** Commit an in-progress cell/paragraph edit (model hook first, then blur fallback). */
 export function flushEdits(editor) {
+  editor?.commitPending?.();
   if (typeof document === 'undefined') return;
   const focused = /** @type {HTMLElement|null} */ (document.activeElement);
-  if (editor?.el && focused && editor.el.contains(focused) && isTypingTarget(focused)) focused.blur();
+  if (editor?.el && focused && editor.el.contains(focused) && isTypingTarget(focused)) focused.blur?.();
 }
 
 /**
@@ -116,16 +118,18 @@ export function createDocumentTabs(deps) {
     },
 
     /**
-     * React to a possible external change: reload clean tabs after a full read, flag
-     * conflicts for tabs with local edits.
+     * React to a possible external change: check disk digest first, reload clean tabs
+     * after a full read, flag conflicts for tabs with local edits.
      * @returns {Promise<'unchanged'|'reloaded'|'conflict'>}
      */
     async checkExternal(tab) {
       const platform = deps.getPlatform();
       if (!platform) return 'unchanged';
+      const info = await readDocumentDigest(platform, deps.getCwd(), tab.relPath);
+      if (!info.tooLarge && info.digest && info.digest === tab.doc.baseDigest) return 'unchanged';
+      if (tab.doc.editor?.isDirty()) { tab.conflict = true; return 'conflict'; }
       const data = await readDocumentFile(platform, deps.getCwd(), tab.relPath);
       if (data.digest && data.digest === tab.doc.baseDigest) return 'unchanged';
-      if (tab.doc.editor?.isDirty()) { tab.conflict = true; return 'conflict'; }
       await buildEditor(tab, data);
       tab.conflict = false;
       return 'reloaded';

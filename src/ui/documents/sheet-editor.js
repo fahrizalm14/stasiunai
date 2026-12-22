@@ -1,13 +1,14 @@
-// Spreadsheet editor for .xlsx (lossless save) and .xls (read + Save As .xlsx): sheet
-// picker, formula bar, basic formatting, range selection, and live charts.
+// Spreadsheet editor for .xlsx (lossless save) and .xls (read + Save As .xlsx): bounded
+// grid rendering, delegated events, formula bar, formatting, range selection, and charts.
 
 import { openXlsx } from '../../core/documents/xlsx-model.js';
 import { openXls } from '../../core/documents/xls-model.js';
 import { cellRef, columnName } from '../../core/documents/cell-refs.js';
 import { renderChart } from './sheet-chart.js';
-import { el, notice, separator, toolButton, toolbar } from './doc-ui.js';
+import { el, findAncestor, notice, separator, toolButton, toolbar } from './doc-ui.js';
 
-const PAGE_ROWS = 200;
+const PAGE_ROWS = 100;
+const PAGE_COLS = 40;
 const FILLS = [['', 'Tanpa isian'], ['#FFF2CC', 'Kuning'], ['#E2EFDA', 'Hijau'], ['#DDEBF7', 'Biru'], ['#FCE4D6', 'Oranye'], ['#EDEDED', 'Abu-abu']];
 const HEX = /^#[0-9A-F]{6}$/i;
 
@@ -15,16 +16,47 @@ const HEX = /^#[0-9A-F]{6}$/i;
  * @param {{ bytes: Uint8Array, kind: 'xlsx'|'xls', libs: any, onChange: () => void, toast?: (m: string, o?: any) => void }} opts
  */
 export async function createSheetEditor({ bytes, kind, libs, onChange, toast }) {
-  const notify = () => { renderGrid(); renderCharts(); syncBar(); onChange(); };
+  let pendingDirty = false;
+  let lastReportedDirty = false;
+  const emitChange = () => {
+    lastReportedDirty = model.isDirty() || pendingDirty;
+    onChange();
+  };
+  const setPendingDirty = next => {
+    pendingDirty = Boolean(next);
+    const nowDirty = model.isDirty() || pendingDirty;
+    if (nowDirty !== lastReportedDirty) emitChange();
+  };
+
+  const notify = () => {
+    syncGrid();
+    renderCharts();
+    syncBar();
+    emitChange();
+  };
   const model = kind === 'xls'
     ? openXls(bytes, { XLSX: libs.XLSX, onChange: notify })
     : await openXlsx(bytes, { JSZip: libs.JSZip, xml: libs.xml, onChange: notify });
 
-  let sheet = Math.max(0, model.sheets.findIndex(s => s.kind === 'worksheet' && !s.hidden));
+  const firstVisible = model.sheets.findIndex(s => s.kind === 'worksheet' && !s.hidden);
+  const firstWorksheet = model.sheets.findIndex(s => s.kind === 'worksheet');
+  let sheet = firstVisible >= 0 ? firstVisible : firstWorksheet >= 0 ? firstWorksheet : 0;
   let anchor = { col: 0, row: 0 };
   let active = { col: 0, row: 0 };
-  let limit = PAGE_ROWS;
+  let rowLimit = PAGE_ROWS;
+  let colLimit = PAGE_COLS;
   let editing = null;
+  /** @type {{ sheet: number, row: number, col: number, original: string } | null} */
+  let formulaEdit = null;
+  let dragging = false;
+  /** @type {Map<string, HTMLElement>} */
+  const cellNodes = new Map();
+  /** @type {Set<HTMLElement>} */
+  const selectedNodes = new Set();
+  let renderedRows = 0;
+  let renderedCols = 0;
+  let activeCellNode = null;
+  let lastChartsHidden = true;
 
   const root = el('div', 'doc-editor doc-sheet-editor');
   for (const w of model.warnings) root.appendChild(notice(w, kind === 'xls' ? 'warning' : 'info'));
@@ -38,9 +70,21 @@ export async function createSheetEditor({ bytes, kind, libs, onChange, toast }) 
     sheetSelect.appendChild(opt);
   });
   sheetSelect.value = String(sheet);
-  sheetSelect.addEventListener('change', () => { sheet = Number(sheetSelect.value); anchor = active = { col: 0, row: 0 }; limit = PAGE_ROWS; renderGrid(); renderCharts(); syncBar(); });
+  sheetSelect.addEventListener('change', () => {
+    commitPending();
+    sheet = Number(sheetSelect.value);
+    anchor = { col: 0, row: 0 };
+    active = { col: 0, row: 0 };
+    rowLimit = PAGE_ROWS;
+    colLimit = PAGE_COLS;
+    renderGrid();
+    renderCharts();
+    syncBar();
+    emitChange();
+  });
 
   const fmt = change => () => {
+    commitPending();
     try { model.applyFormat(sheet, selectedRefs(), change); } catch (error) { toast?.(error.message, { tone: 'error' }); }
   };
   const boldBtn = toolButton({ label: 'Tebal', onClick: () => fmt({ bold: !currentLook().bold })(), pressed: false, className: 'is-bold' });
@@ -66,9 +110,43 @@ export async function createSheetEditor({ bytes, kind, libs, onChange, toast }) 
   const refLabel = el('span', 'doc-formula-ref');
   const formulaInput = /** @type {HTMLInputElement} */ (el('input', 'doc-input doc-formula-input'));
   formulaInput.setAttribute('aria-label', 'Isi atau formula sel aktif (awali formula dengan =)');
+  formulaInput.addEventListener('focus', () => {
+    const info = model.cell(sheet, cellRef(active.col, active.row));
+    if (info.locked) return;
+    formulaEdit = { sheet, row: active.row, col: active.col, original: formulaInput.value };
+  });
+  formulaInput.addEventListener('input', () => {
+    if (!formulaEdit) {
+      const info = model.cell(sheet, cellRef(active.col, active.row));
+      if (info.locked) return;
+      formulaEdit = { sheet, row: active.row, col: active.col, original: info.input };
+    }
+    setPendingDirty(formulaInput.value !== formulaEdit.original);
+  });
   formulaInput.addEventListener('keydown', event => {
-    if (event.key === 'Enter') { event.preventDefault(); commit(active, formulaInput.value); focusActive(); }
-    if (event.key === 'Escape') { event.preventDefault(); syncBar(); focusActive(); }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      const target = formulaEdit;
+      formulaEdit = null;
+      pendingDirty = false;
+      if (target) commitAt(target.sheet, target, formulaInput.value);
+      moveBy(1, 0);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      formulaEdit = null;
+      setPendingDirty(false);
+      syncBar();
+      focusActive();
+    }
+  });
+  formulaInput.addEventListener('blur', () => {
+    if (!formulaEdit) return;
+    const target = formulaEdit;
+    const value = formulaInput.value;
+    formulaEdit = null;
+    pendingDirty = false;
+    if (value !== target.original) commitAt(target.sheet, target, value);
+    else emitChange();
   });
   const formulaBar = el('div', 'doc-formula-bar');
   formulaBar.append(refLabel, el('span', 'doc-formula-fx', 'fx'), formulaInput);
@@ -96,57 +174,141 @@ export async function createSheetEditor({ bytes, kind, libs, onChange, toast }) 
     return out;
   }
 
-  function commit(at, value) {
-    try { model.setCellInput(sheet, cellRef(at.col, at.row), value); } catch (error) { toast?.(error.message, { tone: 'error' }); }
+  function commitAt(targetSheet, at, value) {
+    try { model.setCellInput(targetSheet, cellRef(at.col, at.row), value); }
+    catch (error) { toast?.(error.message, { tone: 'error' }); }
+  }
+
+  function commitPending() {
+    if (editing) {
+      editing.finish(true);
+      return;
+    }
+    if (formulaEdit) {
+      const target = formulaEdit;
+      const value = formulaInput.value;
+      formulaEdit = null;
+      pendingDirty = false;
+      if (value !== target.original) commitAt(target.sheet, target, value);
+    }
+  }
+
+  function applyCellVisual(td, r, c) {
+    if (editing && editing.row === r && editing.col === c) return;
+    const info = model.cell(sheet, cellRef(c, r));
+    if (td.textContent !== info.text) td.textContent = info.text;
+    td.style.fontWeight = info.look.bold ? '700' : '';
+    td.style.fontStyle = info.look.italic ? 'italic' : '';
+    td.style.textDecoration = info.look.underline ? 'underline' : '';
+    if (HEX.test(info.look.fill)) {
+      td.style.backgroundColor = info.look.fill;
+      td.classList.add('has-fill');
+    } else {
+      td.style.backgroundColor = '';
+      td.classList.remove('has-fill');
+    }
+    const align = info.look.align || (typeof info.value === 'number' ? 'right' : '');
+    td.style.textAlign = ['left', 'center', 'right'].includes(align) ? align : '';
+    td.classList.toggle('is-locked', Boolean(info.locked));
+    const title = info.input.startsWith('=') ? info.input : '';
+    if (title) td.title = title;
+    else if (td.title) td.title = '';
+  }
+
+  function syncSelection() {
+    for (const node of selectedNodes) node.classList.remove('is-selected');
+    selectedNodes.clear();
+    if (activeCellNode) activeCellNode.tabIndex = -1;
+    const sel = selection();
+    const r2 = Math.min(sel.r2, renderedRows - 1);
+    const c2 = Math.min(sel.c2, renderedCols - 1);
+    for (let r = sel.r1; r <= r2; r += 1) {
+      for (let c = sel.c1; c <= c2; c += 1) {
+        const td = cellNodes.get(`${r}:${c}`);
+        if (!td) continue;
+        td.classList.add('is-selected');
+        selectedNodes.add(td);
+      }
+    }
+    activeCellNode = cellNodes.get(`${active.row}:${active.col}`) ?? null;
+    if (activeCellNode) activeCellNode.tabIndex = 0;
+  }
+
+  function renderMore(rows, cols) {
+    moreHost.replaceChildren();
+    if (rows > renderedRows) {
+      moreHost.appendChild(toolButton({
+        label: `Tampilkan ${Math.min(PAGE_ROWS, rows - renderedRows)} baris lagi`,
+        onClick: () => { rowLimit += PAGE_ROWS; renderGrid(); },
+      }));
+    }
+    if (cols > renderedCols) {
+      moreHost.appendChild(toolButton({
+        label: `Tampilkan ${Math.min(PAGE_COLS, cols - renderedCols)} kolom lagi`,
+        onClick: () => { colLimit += PAGE_COLS; renderGrid(); },
+      }));
+    }
   }
 
   function renderGrid() {
     const { rows, cols } = model.dims(sheet);
-    const sel = selection();
+    const visibleRows = Math.min(rows, rowLimit);
+    const visibleCols = Math.min(cols, colLimit);
+    cellNodes.clear();
+    selectedNodes.clear();
+    activeCellNode = null;
     const head = el('thead');
     const hr = el('tr');
     hr.appendChild(el('th', 'doc-grid-corner'));
-    for (let c = 0; c < cols; c += 1) hr.appendChild(el('th', 'doc-grid-colhead', columnName(c)));
+    for (let c = 0; c < visibleCols; c += 1) hr.appendChild(el('th', 'doc-grid-colhead', columnName(c)));
     head.appendChild(hr);
     const body = el('tbody');
-    for (let r = 0; r < Math.min(rows, limit); r += 1) {
+    for (let r = 0; r < visibleRows; r += 1) {
       const tr = el('tr');
       tr.appendChild(el('th', 'doc-grid-rownum', String(r + 1)));
-      for (let c = 0; c < cols; c += 1) {
-        const info = model.cell(sheet, cellRef(c, r));
-        const td = el('td', 'doc-grid-cell', info.text);
+      for (let c = 0; c < visibleCols; c += 1) {
+        const td = el('td', 'doc-grid-cell');
         td.setAttribute('role', 'gridcell');
         td.dataset.row = String(r);
         td.dataset.col = String(c);
-        td.tabIndex = r === active.row && c === active.col ? 0 : -1;
-        if (r >= sel.r1 && r <= sel.r2 && c >= sel.c1 && c <= sel.c2) td.classList.add('is-selected');
-        if (info.look.bold) td.style.fontWeight = '700';
-        if (info.look.italic) td.style.fontStyle = 'italic';
-        if (info.look.underline) td.style.textDecoration = 'underline';
-        if (HEX.test(info.look.fill)) { td.style.backgroundColor = info.look.fill; td.classList.add('has-fill'); }
-        const align = info.look.align || (typeof info.value === 'number' ? 'right' : '');
-        if (['left', 'center', 'right'].includes(align)) td.style.textAlign = align;
-        if (info.locked) td.classList.add('is-locked');
-        if (info.input.startsWith('=')) td.title = info.input;
-        td.addEventListener('mousedown', event => {
-          if (event.shiftKey) active = { col: c, row: r }; else anchor = active = { col: c, row: r };
-          renderGrid(); syncBar(); focusActive();
-          event.preventDefault();
-        });
-        td.addEventListener('dblclick', () => startEdit());
+        td.tabIndex = -1;
+        applyCellVisual(td, r, c);
+        cellNodes.set(`${r}:${c}`, td);
         tr.appendChild(td);
       }
       body.appendChild(tr);
     }
+    renderedRows = visibleRows;
+    renderedCols = visibleCols;
     table.replaceChildren(head, body);
-    moreHost.replaceChildren();
-    if (rows > limit) moreHost.appendChild(toolButton({ label: `Tampilkan ${Math.min(PAGE_ROWS, rows - limit)} baris lagi`, onClick: () => { limit += PAGE_ROWS; renderGrid(); } }));
+    syncSelection();
+    renderMore(rows, cols);
+  }
+
+  function syncGrid() {
+    const { rows, cols } = model.dims(sheet);
+    const targetRows = Math.min(rows, rowLimit);
+    const targetCols = Math.min(cols, colLimit);
+    if (targetRows !== renderedRows || targetCols !== renderedCols) {
+      renderGrid();
+      return;
+    }
+    for (let r = 0; r < renderedRows; r += 1) {
+      for (let c = 0; c < renderedCols; c += 1) {
+        const td = cellNodes.get(`${r}:${c}`);
+        if (td) applyCellVisual(td, r, c);
+      }
+    }
+    syncSelection();
+    renderMore(rows, cols);
   }
 
   function renderCharts() {
     const charts = model.charts(sheet);
+    if (!charts.length && lastChartsHidden) return;
     chartsHost.replaceChildren(...charts.map(renderChart));
-    chartsHost.hidden = charts.length === 0;
+    lastChartsHidden = charts.length === 0;
+    chartsHost.hidden = lastChartsHidden;
   }
 
   function syncBar() {
@@ -154,7 +316,7 @@ export async function createSheetEditor({ bytes, kind, libs, onChange, toast }) 
     const info = model.cell(sheet, ref);
     const sel = selection();
     refLabel.textContent = sel.c1 === sel.c2 && sel.r1 === sel.r2 ? ref : `${cellRef(sel.c1, sel.r1)}:${cellRef(sel.c2, sel.r2)}`;
-    formulaInput.value = info.input;
+    if (!formulaEdit) formulaInput.value = info.input;
     formulaInput.readOnly = Boolean(info.locked);
     lockNote.hidden = !info.locked;
     lockNote.textContent = info.locked;
@@ -165,8 +327,9 @@ export async function createSheetEditor({ bytes, kind, libs, onChange, toast }) 
     fillSelect.value = FILLS.some(([v]) => v === info.look.fill) ? info.look.fill : '';
   }
 
-  const cellEl = (r, c) => /** @type {HTMLElement|null} */ (table.querySelector(`[data-row="${r}"][data-col="${c}"]`));
+  const cellEl = (r, c) => cellNodes.get(`${r}:${c}`) ?? null;
   function focusActive() { cellEl(active.row, active.col)?.focus(); }
+  const findCell = target => findAncestor(target, n => n.dataset?.row !== undefined && n.dataset?.col !== undefined, table);
 
   function startEdit(initial) {
     const td = cellEl(active.row, active.col);
@@ -174,47 +337,117 @@ export async function createSheetEditor({ bytes, kind, libs, onChange, toast }) 
     if (!td || editing) return;
     if (info.locked) { toast?.(info.locked, { tone: 'info' }); return; }
     const input = /** @type {HTMLInputElement} */ (el('input', 'doc-cell-input'));
-    input.value = initial ?? info.input;
+    const original = info.input;
+    input.value = initial ?? original;
     input.setAttribute('aria-label', `Sunting sel ${cellRef(active.col, active.row)}`);
     const at = { ...active };
-    editing = input;
+    const targetSheet = sheet;
+    let done = false;
+    const finish = (save, move = null) => {
+      if (done) return;
+      done = true;
+      editing = null;
+      const val = input.value;
+      pendingDirty = false;
+      if (save && val !== original) {
+        commitAt(targetSheet, at, val);
+      }
+      const host = cellEl(at.row, at.col);
+      if (host && targetSheet === sheet) applyCellVisual(host, at.row, at.col);
+      if (!save) syncBar();
+      emitChange();
+      if (move) moveBy(move[0], move[1]);
+    };
+    editing = { row: at.row, col: at.col, input, finish };
     td.replaceChildren(input);
+    if (initial !== undefined) {
+      formulaInput.value = initial;
+      setPendingDirty(initial !== original);
+    }
     input.focus();
     if (initial === undefined) input.select();
-    const finish = (save, dRow = 0, dCol = 0) => {
-      if (editing !== input) return;
-      editing = null;
-      if (save) commit(at, input.value);
-      renderGrid();
-      moveBy(dRow, dCol);
-    };
+    input.addEventListener('input', () => {
+      formulaInput.value = input.value;
+      setPendingDirty(input.value !== original);
+    });
     input.addEventListener('keydown', event => {
-      if (event.key === 'Enter') { event.preventDefault(); finish(true, 1, 0); }
-      else if (event.key === 'Tab') { event.preventDefault(); finish(true, 0, event.shiftKey ? -1 : 1); }
-      else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finish(false); }
+      if (event.key === 'Enter') { event.preventDefault(); finish(true, [event.shiftKey ? -1 : 1, 0]); }
+      else if (event.key === 'Tab') { event.preventDefault(); finish(true, [0, event.shiftKey ? -1 : 1]); }
+      else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finish(false); focusActive(); }
     });
     input.addEventListener('blur', () => finish(true));
   }
 
   function moveBy(dRow, dCol, extend = false) {
     const { rows, cols } = model.dims(sheet);
-    active = { row: Math.min(Math.min(rows, limit) - 1, Math.max(0, active.row + dRow)), col: Math.min(cols - 1, Math.max(0, active.col + dCol)) };
+    const nextRow = Math.min(rows - 1, Math.max(0, active.row + dRow));
+    const nextCol = Math.min(cols - 1, Math.max(0, active.col + dCol));
+    active = { row: nextRow, col: nextCol };
     if (!extend) anchor = { ...active };
-    renderGrid();
+    let grew = false;
+    if (nextRow >= renderedRows && renderedRows < rows) { rowLimit = Math.max(rowLimit + PAGE_ROWS, nextRow + 1); grew = true; }
+    if (nextCol >= renderedCols && renderedCols < cols) { colLimit = Math.max(colLimit + PAGE_COLS, nextCol + 1); grew = true; }
+    if (grew) renderGrid();
+    else syncSelection();
     syncBar();
     focusActive();
+    emitChange();
   }
 
+  const endDrag = () => { dragging = false; };
+  window.addEventListener('mouseup', endDrag);
+  window.addEventListener('blur', endDrag);
+
+  table.addEventListener('mousedown', event => {
+    const td = findCell(event.target);
+    if (!td) return;
+    if (editing && editing.input === event.target) return;
+    commitPending();
+    const r = Number(td.dataset.row);
+    const c = Number(td.dataset.col);
+    if (event.shiftKey) active = { col: c, row: r };
+    else { anchor = { col: c, row: r }; active = { col: c, row: r }; }
+    dragging = true;
+    syncSelection();
+    syncBar();
+    focusActive();
+    event.preventDefault();
+  });
+
+  table.addEventListener('mouseover', event => {
+    if (!dragging) return;
+    const td = findCell(event.target);
+    if (!td) return;
+    const r = Number(td.dataset.row);
+    const c = Number(td.dataset.col);
+    if (r === active.row && c === active.col) return;
+    active = { col: c, row: r };
+    syncSelection();
+    syncBar();
+  });
+
+  table.addEventListener('dblclick', event => {
+    const td = findCell(event.target);
+    if (!td) return;
+    const r = Number(td.dataset.row);
+    const c = Number(td.dataset.col);
+    anchor = { col: c, row: r };
+    active = { col: c, row: r };
+    syncSelection();
+    syncBar();
+    startEdit();
+  });
+
   table.addEventListener('keydown', event => {
-    if (editing) return;
+    if (editing || event.isComposing) return;
     const keys = { ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowRight: [0, 1], ArrowLeft: [0, -1] };
     if (keys[event.key]) { event.preventDefault(); moveBy(...keys[event.key], event.shiftKey); return; }
     if (event.key === 'Enter' || event.key === 'F2') { event.preventDefault(); startEdit(); return; }
     if (event.key === 'Delete' || event.key === 'Backspace') {
       event.preventDefault();
-      for (const ref of selectedRefs()) {
-        try { model.setCellInput(sheet, ref, ''); } catch (error) { toast?.(error.message, { tone: 'error' }); break; }
-      }
+      const refs = selectedRefs();
+      try { model.setCells(sheet, refs.map(ref => [ref, ''])); }
+      catch (error) { toast?.(error.message, { tone: 'error' }); }
       focusActive();
       return;
     }
@@ -226,7 +459,10 @@ export async function createSheetEditor({ bytes, kind, libs, onChange, toast }) 
         return;
       }
     }
-    if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) { event.preventDefault(); startEdit(event.key); }
+    if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      event.preventDefault();
+      startEdit(event.key);
+    }
   });
 
   renderGrid();
@@ -235,17 +471,26 @@ export async function createSheetEditor({ bytes, kind, libs, onChange, toast }) 
 
   return {
     el: root,
-    isDirty: () => model.isDirty(),
+    isDirty: () => model.isDirty() || pendingDirty,
     canUndo: () => model.history.canUndo(),
     canRedo: () => model.history.canRedo(),
-    undo: () => model.history.undo(),
-    redo: () => model.history.redo(),
+    undo: () => { commitPending(); model.history.undo(); },
+    redo: () => { commitPending(); model.history.redo(); },
+    commitPending,
     saveBlockedReason: () => model.saveBlockedReason ?? null,
     serialize: () => model.save(),
     afterSave: () => model.markSaved?.(),
     saveAs: kind === 'xls' ? { label: 'Simpan Sebagai .xlsx', ext: 'xlsx', run: async () => model.saveAsXlsx() } : null,
+    statusText: () => {
+      const name = model.sheets[sheet]?.name || '';
+      const ref = refLabel.textContent || cellRef(active.col, active.row);
+      return name ? `${name}!${ref}` : ref;
+    },
     focus: focusActive,
-    destroy() {},
+    destroy() {
+      window.removeEventListener('mouseup', endDrag);
+      window.removeEventListener('blur', endDrag);
+    },
     model,
   };
 }

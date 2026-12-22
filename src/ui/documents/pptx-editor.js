@@ -1,5 +1,5 @@
-// PowerPoint (.pptx) editor: slide navigation, editable text paragraphs, picture
-// replacement, and a keyboard-driven presentation mode.
+// PowerPoint (.pptx) editor: slide navigation, in-place editable text paragraphs,
+// picture replacement, focus preservation, and keyboard-driven presentation mode.
 
 import { openPptx } from '../../core/documents/pptx-model.js';
 import { el, notice, separator, toolButton, toolbar } from './doc-ui.js';
@@ -7,16 +7,55 @@ import { el, notice, separator, toolButton, toolbar } from './doc-ui.js';
 const EMU_PER_PX = 9525;
 const STAGE_WIDTH = 720;
 
+function readParaText(node) {
+  return String(node.innerText ?? node.textContent ?? '').replace(/\r\n?/g, '\n').replace(/\n$/, '');
+}
+
 /**
  * @param {{ bytes: Uint8Array, libs: any, onChange: () => void, toast?: (m: string, o?: any) => void, pickImage?: () => Promise<Uint8Array|null> }} opts
  */
 export async function createPptxEditor({ bytes, libs, onChange, toast, pickImage }) {
   let renderToken = 0;
-  const model = await openPptx(bytes, { JSZip: libs.JSZip, xml: libs.xml, onChange: () => { void render(); onChange(); } });
+  let suppressRender = false;
+  let pendingDirty = false;
+  let lastReportedDirty = false;
+  /** @type {{ node: HTMLElement, commit: () => void } | null} */
+  let activeEdit = null;
+  let selectedImgBox = null;
+  let destroyed = false;
+
+  const emitChange = () => {
+    lastReportedDirty = model.isDirty() || pendingDirty;
+    onChange();
+  };
+  const setPendingDirty = next => {
+    pendingDirty = Boolean(next);
+    const nowDirty = model.isDirty() || pendingDirty;
+    if (nowDirty !== lastReportedDirty) emitChange();
+  };
+
+  const model = await openPptx(bytes, {
+    JSZip: libs.JSZip,
+    xml: libs.xml,
+    onChange: () => {
+      if (!suppressRender) {
+        if (model.lastChangedSlide >= 0 && model.lastChangedSlide < model.slideCount) {
+          index = model.lastChangedSlide;
+        }
+        void render();
+      }
+      emitChange();
+    },
+  });
   let index = 0;
-  /** @type {{ type: 'text'|'image', id: string } | null} */
+  /** @type {{ type: 'text'|'image', id: string, key: string } | null} */
   let active = null;
   let presenting = null;
+  let resizeFrame = 0;
+
+  const commitPending = () => {
+    activeEdit?.commit();
+  };
 
   const root = el('div', 'doc-editor doc-pptx-editor');
   for (const w of model.warnings) root.appendChild(notice(w, 'info'));
@@ -25,11 +64,12 @@ export async function createPptxEditor({ bytes, libs, onChange, toast, pickImage
   counter.setAttribute('aria-live', 'polite');
   const nextBtn = toolButton({ label: 'Slide berikutnya', icon: 'chevron-right', onClick: () => go(index + 1) });
   const replaceBtn = toolButton({ label: 'Ganti gambar', icon: 'image', showLabel: true, onClick: async () => {
+    commitPending();
     if (active?.type !== 'image' || !pickImage) return;
     try { const data = await pickImage(); if (data) await model.replaceImage(index, active.id, data); }
     catch (error) { toast?.(error.message, { tone: 'error' }); }
   } });
-  const presentBtn = toolButton({ label: 'Presentasi', icon: 'play', showLabel: true, onClick: () => startPresentation() });
+  const presentBtn = toolButton({ label: 'Presentasi', icon: 'play', showLabel: true, onClick: () => { commitPending(); startPresentation(); } });
   root.appendChild(toolbar('Alat presentasi', prevBtn, counter, nextBtn, separator(), replaceBtn, separator(), presentBtn));
 
   const body = el('div', 'doc-pptx-body');
@@ -41,26 +81,42 @@ export async function createPptxEditor({ bytes, libs, onChange, toast, pickImage
   body.append(thumbs, stageWrap);
   root.appendChild(body);
 
+  const stageWidth = () => {
+    const cw = stageWrap.clientWidth || 0;
+    return cw > 0 ? Math.min(STAGE_WIDTH, Math.max(320, cw - 32)) : STAGE_WIDTH;
+  };
   const scaleFor = width => width / (model.size.cx / EMU_PER_PX);
+
+  function clearImgSelection() {
+    selectedImgBox?.classList.remove('is-selected');
+    selectedImgBox = null;
+  }
 
   /**
    * Draw one slide into a container at a given pixel width.
    * @param {HTMLElement} host
    * @param {number} width
    * @param {boolean} editable
+   * @param {string} [selectedKey]
    */
-  async function drawSlide(host, width, editable) {
+  async function drawSlide(host, width, editable, selectedKey = '') {
     const { shapes } = await model.slide(index);
+    if (destroyed || typeof document === 'undefined') return { focusEl: null, restoredActive: null, restoredImg: null };
     const scale = scaleFor(width);
     host.style.width = `${width}px`;
     host.style.height = `${(model.size.cy / EMU_PER_PX) * scale}px`;
-    const nodes = shapes.map(shape => {
+    let focusEl = null;
+    let restoredActive = null;
+    let restoredImg = null;
+    const nodes = shapes.map((shape, si) => {
       const box = el('div', `doc-shape is-${shape.kind}`);
       box.style.left = `${(shape.x / EMU_PER_PX) * scale}px`;
       box.style.top = `${(shape.y / EMU_PER_PX) * scale}px`;
       box.style.width = `${(shape.w / EMU_PER_PX) * scale}px`;
       if (shape.h) box.style.height = `${(shape.h / EMU_PER_PX) * scale}px`;
       if (shape.kind === 'image') {
+        const key = `img:${si}`;
+        box.dataset.targetKey = key;
         if (shape.src) {
           const img = /** @type {HTMLImageElement} */ (el('img'));
           img.src = shape.src;
@@ -71,20 +127,44 @@ export async function createPptxEditor({ bytes, libs, onChange, toast, pickImage
           box.tabIndex = 0;
           box.setAttribute('role', 'button');
           box.setAttribute('aria-label', `Gambar ${shape.name}. Pilih lalu tekan Ganti gambar.`);
-          box.addEventListener('focus', () => { active = { type: 'image', id: shape.id }; sync(); });
+          const select = () => {
+            clearImgSelection();
+            box.classList.add('is-selected');
+            selectedImgBox = box;
+            active = { type: 'image', id: shape.id, key };
+            sync();
+          };
+          box.addEventListener('focus', select);
+          box.addEventListener('click', () => { box.focus(); select(); });
+          if (selectedKey === key) {
+            box.classList.add('is-selected');
+            restoredImg = box;
+            restoredActive = { type: 'image', id: shape.id, key };
+            focusEl = box;
+          }
         }
       } else if (shape.kind === 'other') {
         box.appendChild(el('span', 'doc-shape-label', shape.label));
       } else {
-        for (const para of shape.paragraphs) box.appendChild(paragraphEl(para, scale, editable));
+        shape.paragraphs.forEach((para, pi) => {
+          const key = `p:${si}:${pi}`;
+          const pEl = paragraphEl(para, scale, editable, key);
+          if (editable && selectedKey === key) {
+            restoredActive = { type: 'text', id: para.id, key };
+            focusEl = pEl;
+          }
+          box.appendChild(pEl);
+        });
       }
       return box;
     });
     host.replaceChildren(...nodes);
+    return { focusEl, restoredActive, restoredImg };
   }
 
-  function paragraphEl(para, scale, editable) {
+  function paragraphEl(para, scale, editable, key) {
     const p = el('p', 'doc-slide-para', para.text);
+    p.dataset.targetKey = key;
     p.style.fontSize = `${para.sizePt * (96 / 72) * scale}px`;
     if (para.bold) p.style.fontWeight = '700';
     if (para.italic) p.style.fontStyle = 'italic';
@@ -97,15 +177,49 @@ export async function createPptxEditor({ bytes, libs, onChange, toast, pickImage
     p.tabIndex = 0;
     p.setAttribute('role', 'textbox');
     p.setAttribute('aria-label', para.text ? `Teks slide: ${para.text.slice(0, 40)}` : 'Teks slide kosong');
+    let cancelling = false;
     const commit = () => {
-      const text = p.innerText.replace(/\n$/, '');
-      if (text === para.text) return;
-      try { model.setParagraphText(index, para.id, text); } catch (error) { toast?.(error.message, { tone: 'error' }); }
+      if (cancelling) return;
+      const text = readParaText(p);
+      if (activeEdit?.node === p) activeEdit = null;
+      pendingDirty = false;
+      if (text === para.text) {
+        emitChange();
+        return;
+      }
+      suppressRender = true;
+      try {
+        model.setParagraphText(index, para.id, text);
+        para.text = text;
+        p.setAttribute('aria-label', text ? `Teks slide: ${text.slice(0, 40)}` : 'Teks slide kosong');
+      } catch (error) {
+        toast?.(error.message, { tone: 'error' });
+      } finally {
+        suppressRender = false;
+      }
+      emitChange();
     };
-    p.addEventListener('focus', () => { active = { type: 'text', id: para.id }; sync(); });
+    p.addEventListener('focus', () => {
+      clearImgSelection();
+      active = { type: 'text', id: para.id, key };
+      activeEdit = { node: p, commit };
+      sync();
+    });
+    p.addEventListener('input', () => {
+      activeEdit = { node: p, commit };
+      setPendingDirty(readParaText(p) !== para.text);
+    });
     p.addEventListener('blur', commit);
     p.addEventListener('keydown', event => {
-      if (event.key === 'Escape') { event.preventDefault(); p.removeEventListener('blur', commit); p.textContent = para.text; p.blur(); }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        cancelling = true;
+        if (activeEdit?.node === p) activeEdit = null;
+        p.textContent = para.text;
+        setPendingDirty(false);
+        p.blur?.();
+        cancelling = false;
+      }
     });
     return p;
   }
@@ -129,24 +243,51 @@ export async function createPptxEditor({ bytes, libs, onChange, toast, pickImage
     presentBtn.disabled = model.slideCount === 0;
   }
 
+  let renderedSlideIndex = -1;
   async function render() {
+    if (destroyed || typeof document === 'undefined') return;
     const token = ++renderToken;
-    if (!model.slideCount) { stage.replaceChildren(el('p', 'doc-other', 'Presentasi ini tidak memiliki slide.')); sync(); return; }
+    if (!model.slideCount) {
+      stage.replaceChildren(el('p', 'doc-other', 'Presentasi ini tidak memiliki slide.'));
+      sync();
+      return;
+    }
+    const hadFocusInStage = Boolean(document.activeElement && stage.contains(document.activeElement));
+    const keepKey = renderedSlideIndex === index ? (active?.key || '') : '';
     const host = el('div', 'doc-slide-inner');
-    await drawSlide(host, STAGE_WIDTH, true);
-    if (token !== renderToken) return;
+    const result = await drawSlide(host, stageWidth(), true, keepKey);
+    if (token !== renderToken || destroyed || typeof document === 'undefined') return;
+    activeEdit = null;
+    selectedImgBox = result.restoredImg;
+    active = result.restoredActive;
+    renderedSlideIndex = index;
     stage.replaceChildren(host);
-    active = null;
     renderThumbs();
     sync();
+    if (hadFocusInStage && result.focusEl) result.focusEl.focus();
     if (presenting) await presenting.draw();
   }
 
   function go(next) {
     if (next < 0 || next >= model.slideCount) return;
-    /** @type {HTMLElement|null} */ (document.activeElement)?.blur?.();
+    commitPending();
     index = next;
     void render();
+  }
+
+  /** @type {ResizeObserver | null} */
+  let resizeObserver = null;
+  if (typeof ResizeObserver === 'function') {
+    resizeObserver = new ResizeObserver(() => {
+      if (destroyed || activeEdit) return;
+      if (typeof window.requestAnimationFrame === 'function') {
+        if (resizeFrame) return;
+        resizeFrame = window.requestAnimationFrame(() => { resizeFrame = 0; if (!destroyed && !activeEdit) void render(); });
+      } else {
+        void render();
+      }
+    });
+    resizeObserver.observe(stageWrap);
   }
 
   function startPresentation() {
@@ -160,16 +301,34 @@ export async function createPptxEditor({ bytes, libs, onChange, toast, pickImage
     const hint = el('div', 'doc-present-hint');
     overlay.append(slideHost, hint);
     document.body.appendChild(overlay);
+    let presentToken = 0;
+    let presentResizeFrame = 0;
+    let enteredFullscreen = false;
+    let closed = false;
     const draw = async () => {
+      const token = ++presentToken;
       const width = Math.min(window.innerWidth, window.innerHeight * (model.size.cx / model.size.cy));
       await drawSlide(slideHost, width, false);
+      if (token !== presentToken || closed) return;
       hint.textContent = `${index + 1} / ${model.slideCount} · Esc keluar`;
     };
+    const onResize = () => {
+      if (presentResizeFrame || typeof window.requestAnimationFrame !== 'function') return;
+      presentResizeFrame = window.requestAnimationFrame(() => { presentResizeFrame = 0; void draw(); });
+    };
+    const onFullscreenChange = () => {
+      if (document.fullscreenElement === overlay) enteredFullscreen = true;
+      else if (enteredFullscreen && !document.fullscreenElement) stop();
+    };
     const stop = () => {
+      if (closed) return;
+      closed = true;
+      presentToken += 1;
       overlay.remove();
       presenting = null;
-      if (document.fullscreenElement) void document.exitFullscreen?.().catch(() => {});
-      window.removeEventListener('resize', draw);
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      window.removeEventListener('resize', onResize);
+      if (document.fullscreenElement === overlay) void document.exitFullscreen?.().catch(() => {});
       presentBtn.focus();
     };
     overlay.addEventListener('keydown', event => {
@@ -181,7 +340,8 @@ export async function createPptxEditor({ bytes, libs, onChange, toast, pickImage
       if (forward || back) { event.preventDefault(); go(index + (forward ? 1 : -1)); }
     });
     overlay.addEventListener('click', () => go(index + 1));
-    window.addEventListener('resize', draw);
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    window.addEventListener('resize', onResize);
     presenting = { draw, stop };
     void overlay.requestFullscreen?.().catch(() => {});
     void draw();
@@ -192,16 +352,24 @@ export async function createPptxEditor({ bytes, libs, onChange, toast, pickImage
 
   return {
     el: root,
-    isDirty: () => model.isDirty(),
+    isDirty: () => model.isDirty() || pendingDirty,
     canUndo: () => model.history.canUndo(),
     canRedo: () => model.history.canRedo(),
-    undo: () => model.history.undo(),
-    redo: () => model.history.redo(),
+    undo: () => { commitPending(); model.history.undo(); },
+    redo: () => { commitPending(); model.history.redo(); },
+    commitPending,
     saveBlockedReason: () => null,
     serialize: () => model.save(),
     afterSave: () => model.markSaved(),
+    statusText: () => (model.slideCount ? `Slide ${index + 1} / ${model.slideCount}` : ''),
     focus: () => /** @type {HTMLElement|null} */ (stage.querySelector('[tabindex="0"]'))?.focus(),
-    destroy() { renderToken += 1; presenting?.stop(); },
+    destroy() {
+      destroyed = true;
+      renderToken += 1;
+      resizeObserver?.disconnect();
+      resizeObserver = null;
+      presenting?.stop();
+    },
     model,
   };
 }

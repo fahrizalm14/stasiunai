@@ -282,12 +282,19 @@ function mountChatShell() {
     pickImage: cwd => new Promise(resolve => {
       const platform = canSend(store.state) ? activePlatform : null;
       if (!platform?.fs?.list) { resolve(null); return; }
+      let settled = false;
+      const done = val => {
+        if (settled) return;
+        settled = true;
+        resolve(val);
+      };
       void filePicker.open({
         initialPath: cwd || '~',
         async onPick(paths) {
-          try { resolve(paths[0] ? await readImageFileBytes(platform, paths[0]) : null); }
-          catch (err) { toaster?.show(err?.message || 'Gambar gagal dibaca.', { tone: 'error' }); resolve(null); }
+          try { done(paths[0] ? await readImageFileBytes(platform, paths[0]) : null); }
+          catch (err) { toaster?.show(err?.message || 'Gambar gagal dibaca.', { tone: 'error' }); done(null); }
         },
+        onClose: () => done(null),
       });
     }),
   });
