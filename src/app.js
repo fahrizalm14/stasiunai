@@ -36,7 +36,8 @@ import { createSidebarResize } from './ui/sidebar-resize.js';
 import { createMessagesView } from './ui/messages.js';
 import { createComposer } from './ui/composer.js';
 import { describeModelQuota, openQuotaPopover } from './ui/quota-popover.js';
-import { createContextMeter } from './ui/context-meter.js';
+import { createContextMeter, formatCompactTokens } from './ui/context-meter.js';
+import { modeSwitchTokens } from './ui/mode-switch.js';
 import { createRightPanel } from './ui/right-panel.js';
 import { createCodeEditorManager } from './ui/code-editor-manager.js';
 import { createDocumentOpener } from './ui/documents/document-opener.js';
@@ -107,6 +108,7 @@ const turns = createChatTurns({
 const tasks = createTaskFeatures({
   store, getTurns: () => turns, persistence, quota,
   getPlatform: () => (canSend(store.state) ? activePlatform : null),
+  compactChat: conv => compactChat(conv),
   onWorkdirChange: conv => {
     if (conv === store.getActiveConversation()) {
       rightPanel?.setConversation(conv);
@@ -120,6 +122,30 @@ const prewarmer = createAgentPrewarmer({
 });
 store.subscribe(() => prewarmer.schedule());
 quota.onChange(() => void tasks.queue.pump());
+
+/** Compact the chat's active session. Resolves true when the next turn starts from the summary, null when skipped. */
+async function compactChat(conv, options) {
+  if (!conv || conv.running || !conv.persisted) return null;
+  const toAgent = conv.activeAgent;
+  try {
+    const result = await memory.compactConversation(conv, options);
+    if (!result) return null;
+    conv.messages.push({
+      id: nextId('div'),
+      role: 'divider',
+      kind: 'compact',
+      toAgent,
+      createdAt: Date.now(),
+      summary: result.summary,
+    });
+    toaster.show('Konteks dipadatkan. Giliran berikutnya dimulai dengan sesi baru yang lebih ringkas.');
+    store.notify();
+    return true;
+  } catch (error) {
+    toaster.show(options?.signal?.aborted ? 'Pemadatan dibatalkan. Sesi lama tetap tersedia.' : error?.message || 'Gagal memadatkan konteks.');
+    return false;
+  }
+}
 
 /** Resolve the home folder once file access exists (desktop must not touch fs before permission is granted). */
 function loadHomeDir() {
@@ -454,26 +480,7 @@ function mountChatShell() {
   toaster = createToaster(shell);
   const contextMeter = createContextMeter(topbarContext, {
     popover: popoverMenu,
-    async onCompact(conv, options) {
-      if (!conv || conv.running || !conv.persisted) return;
-      const toAgent = conv.activeAgent;
-      try {
-        const result = await memory.compactConversation(conv, options);
-        if (!result) return;
-        conv.messages.push({
-          id: nextId('div'),
-          role: 'divider',
-          kind: 'compact',
-          toAgent,
-          createdAt: Date.now(),
-          summary: result.summary,
-        });
-        toaster.show('Konteks dipadatkan. Giliran berikutnya dimulai dengan sesi baru yang lebih ringkas.');
-        store.notify();
-      } catch (error) {
-        toaster.show(options?.signal?.aborted ? 'Pemadatan dibatalkan. Sesi lama tetap tersedia.' : error?.message || 'Gagal memadatkan konteks.');
-      }
-    },
+    async onCompact(conv, options) { await compactChat(conv, options); },
   });
   tasks.setToast((message, options) => toaster.show(message, options));
 
@@ -692,7 +699,20 @@ function mountChatShell() {
       store.notify();
     },
     onPermissionChange(perm) {
-      void persistence.setConversationPermission(store.getActiveConversation(), perm);
+      const conv = store.getActiveConversation();
+      const previous = conv.activePermission;
+      void persistence.setConversationPermission(conv, perm);
+      const tokens = modeSwitchTokens(conv, previous, conv.activePermission);
+      if (!tokens) return;
+      toaster.show(t('mode_switch.cost', { count: formatCompactTokens(tokens) }), {
+        actionLabel: t('mode_switch.compact'), ms: 15_000,
+        onAction() {
+          toaster.show(t('mode_switch.compacting'), { ms: 60_000 });
+          void compactChat(conv).then(done => {
+            if (done === null) toaster.show(t('mode_switch.compact_skipped'), { tone: 'warning' });
+          });
+        },
+      });
     },
     onPickFiles() {
       // The installed app's window may not open the system file dialog, so pick files in-app.

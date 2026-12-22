@@ -3,6 +3,7 @@ import {
   deniedEvent, failureEvents, isWriteTool, limitEvent, parseRecord, permissionPreset, runAgent, attachAgent, sessionEvent,
   step, terminalStatus, toolLabel, unknownStep, usageEvent,
 } from './common.js';
+import { AUTO_COMPACT_TOKENS, compactStep, limitsContext } from './context-limit.js';
 import { normalizeTodos, planStep } from '../plans.js';
 import { claudeStepInfo } from '../step-info.js';
 import { listModels as catalog, mapEffort } from './models.js';
@@ -49,11 +50,14 @@ export function buildArgs(opts) {
   if (opts.protectWrites && !opts.minimal) permissions.blockWritesOutsideWorkingDirectories = true;
   if (opts.networkAccess === true && !opts.minimal && !opts.remote) permissions.allow = ['WebFetch', 'WebSearch'];
   if (planMcp) permissions.allow = [...permissions.allow ?? [], ...Object.keys(mcpServers).map(name => 'mcp__' + name)];
-  args.push(`--settings=${JSON.stringify({ disableArtifact: true, permissions })}`);
+  args.push(`--settings=${JSON.stringify({
+    disableArtifact: true, ...(limitsContext(opts) ? { autoCompactWindow: AUTO_COMPACT_TOKENS.claude } : {}), permissions,
+  })}`);
   if (opts.sessionId) args.push('--resume', opts.sessionId);
   // A side chat forks the parent session into a new, unsaved session, so the parent transcript is never appended to.
   if (opts.sideChat && opts.sessionId && !opts.minimal) args.push('--fork-session', '--no-session-persistence');
-  if (opts.model) args.push('--model', opts.model);
+  const model = opts.pinnedModel ?? opts.model;
+  if (model) args.push('--model', model);
   const effort = mapEffort('claude', opts.effort);
   if (effort) args.push('--effort', effort);
   return args;
@@ -406,8 +410,15 @@ function parseClaudeLine(line, state) {
   if (state.backgroundOnly && !['stream_event', 'assistant', 'result'].includes(record.type)) return [];
   switch (record.type) {
     case 'system':
-      if (record.subtype === 'init') return sessionEvent(state, record.session_id);
+      if (record.subtype === 'init') {
+        const model = typeof record.model === 'string' && record.model ? { model: record.model } : {};
+        return sessionEvent(state, record.session_id).map(event => ({ ...event, ...model }));
+      }
       if (record.subtype === 'permission_denied') return claudeDenial(record, state);
+      if (record.subtype === 'compact_boundary') {
+        const { pre_tokens: before, post_tokens: after } = record.compact_metadata ?? {};
+        return [compactStep(record.uuid, { before, after })];
+      }
       // Task lifecycle notes and startup hook chatter are status for the panel, not chat rows.
       if (['background_tasks_changed', 'commands_changed', 'plugin_install', 'post_turn_summary',
         'status', 'task_progress', 'task_summary', 'task_updated', 'thinking_tokens'].includes(record.subtype)

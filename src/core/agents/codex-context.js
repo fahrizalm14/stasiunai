@@ -26,13 +26,18 @@ function turnUsage(total, baseline, info) {
   return usage;
 }
 
-/** Index completed turns by the cumulative counts Codex exec reports. Duplicate totals are ambiguous. */
+/**
+ * Index completed turns by the cumulative counts Codex exec reports. Duplicate totals are ambiguous.
+ * `open` is the last turn when it never completed: Codex reports no usage for a stopped turn.
+ */
 function indexRolloutUsage(source) {
   const turns = new Map();
   let insideTurn = false;
   let info;
   let baseline;
   let total;
+  let startedAt = NaN;
+  let open = null;
   for (const line of source.split(/\r?\n/)) {
     const record = parseRecord(line);
     if (record?.type !== 'event_msg') continue;
@@ -41,6 +46,8 @@ function indexRolloutUsage(source) {
       case 'task_started':
       case 'turn_started':
         insideTurn = true;
+        startedAt = Date.parse(record.timestamp);
+        open = null;
         baseline = total;
         info = undefined;
         break;
@@ -48,7 +55,10 @@ function indexRolloutUsage(source) {
         const [reported] = usageEvent(payload.info?.total_token_usage);
         if (reported) {
           total = reported;
-          if (insideTurn) info = payload.info;
+          if (insideTurn) {
+            info = payload.info;
+            open = { startedAt, usage: turnUsage(total, baseline, info) };
+          }
         }
         break;
       }
@@ -59,17 +69,18 @@ function indexRolloutUsage(source) {
           turns.set(key, turns.has(key) || !info ? null : turnUsage(total, baseline, info));
         }
         insideTurn = false;
+        open = null;
         break;
       case 'turn_aborted':
         insideTurn = false;
         break;
     }
   }
-  return turns;
+  return { turns, open };
 }
 
 function matchedUsage(index, reported) {
-  const usage = index?.get(usageKey(reported));
+  const usage = index?.turns.get(usageKey(reported));
   // Some CLI versions include a zero cache-write count only in turn.completed.
   return usage && {
     ...(reported.cacheWriteTokens === 0 ? { cacheWriteTokens: 0 } : {}),
@@ -122,6 +133,8 @@ export async function restoreCodexHistoryUsage(platform, messages) {
 export async function* withCodexContext(platform, opts, events) {
   let sessionId = opts.sessionId;
   let usage;
+  // Rollout timestamps come from the same clock; the margin covers rounding.
+  const startedAt = Date.now() - 1_000;
   for await (const event of events) {
     if (event.type === 'session') sessionId = event.sessionId;
     if (event.type === 'usage' && !opts.minimal) {
@@ -136,6 +149,10 @@ export async function* withCodexContext(platform, opts, events) {
         yield { ...normalized, contextTokens: normalized.contextTokens ?? usage.contextTokens,
           contextWindow: normalized.contextWindow ?? usage.contextWindow };
       }
+    }
+    if (event.type === 'done' && event.status !== 'success' && sessionId && !opts.minimal) {
+      const open = (await readRolloutUsage(platform, sessionId))?.open;
+      if (open?.usage && open.startedAt >= startedAt) yield open.usage;
     }
     yield event;
   }

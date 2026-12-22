@@ -19,7 +19,8 @@ const PLAN_PERMISSION_REQUEST = /(?:^|\n)(`{3,}|~{3,})stasiunai-permission[ \t]*
 const TRAILING_PLAN_BLOCKS = /^(?:(`{3,}|~{3,})stasiunai-plan(?:-document)?[ \t]*\r?\n[\s\S]*?\r?\n\1[ \t]*(?:\r?\n|$)\s*)+$/;
 
 export const PLAN_PERMISSION_INSTRUCTION = 'Plan mode is read-only. If asked to edit files/run commands (use `auto`) or search/fetch the web (use `network`), '
-  + 'end with this exact final block (no trailing text):\n\n'
+  + 'end with the exact final block below (no trailing text). If the request only asks for such work and not for a plan or analysis, '
+  + 'send the block right away instead of investigating first:\n\n'
   + '\x60\x60\x60stasiunai-permission\nauto\n\x60\x60\x60';
 
 /**

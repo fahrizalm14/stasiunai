@@ -5,6 +5,7 @@ import { setChatMcp } from './chat-mcp.js';
 import { canGrantTurnMcp } from '../core/turn-mcp.js';
 import { normalizeWorkFolder } from '../core/background-work.js';
 import { canGrantTurnNetwork } from '../core/turn-network.js';
+import { t } from '../core/i18n/index.js';
 import { getAgentLabel } from './agents.js';
 import { createQueueStrip } from './task-panel.js';
 import { createTaskQueue } from './task-queue.js';
@@ -25,9 +26,10 @@ import { readSessionForImport, scanAgySessions, scanClaudeSessions, scanCodexSes
  *   quota: ReturnType<typeof import('../core/quota.js').createQuotaStore>,
  *   getPlatform: () => import('../platform/contract.js').Platform | null,
  *   onWorkdirChange?: (conv: Conversation) => void,
+ *   compactChat?: (conv: Conversation) => Promise<boolean | null>,
  * }} deps
  */
-export function createTaskFeatures({ store, getTurns, persistence, quota, getPlatform, onWorkdirChange }) {
+export function createTaskFeatures({ store, getTurns, persistence, quota, getPlatform, onWorkdirChange, compactChat }) {
   let toast = (_message, _options) => {};
   let notificationOffered = false;
   const turnsProxy = /** @type {any} */ ({
@@ -372,8 +374,9 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     /**
      * @param {string} messageId @param {string} action
      * @param {'turn' | 'chat'} [scope] "turn" retries with the new permission only; "chat" keeps it for the chat.
+     * @param {{compact?: boolean}} [options] Compact the session first, so the retry does not rewrite its whole cache.
      */
-    async onRecoverPermission(messageId, action, scope = 'turn') {
+    async onRecoverPermission(messageId, action, scope = 'turn', { compact = false } = {}) {
       const { conv, message } = findMessage(messageId);
       if (!message) return;
       if (action === 'edit') {
@@ -385,6 +388,17 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
         store.notify();
         const label = 'Auto';
         try {
+          if (compact) {
+            toast(t('mode_switch.compacting'), { ms: 60_000 });
+            const compacted = await compactChat?.(conv);
+            if (!compacted || conv.running) {
+              // A failed compaction already explained itself; the user chooses again.
+              if (compacted !== false) toast(t('mode_switch.compact_skipped'), { tone: 'warning' });
+              message.blocked = previousBlocked;
+              store.notify();
+              return;
+            }
+          }
           // The retry carries the permission itself, so the chat's saved permission only changes when accepted.
           const accepted = await queue.retry(conv, message, { permission: action });
           if (accepted) {

@@ -112,6 +112,8 @@ export function createFloatingWindow(host, opts = {}) {
   const dialog = doc.createElement('dialog');
   dialog.className = 'code-editor-window';
   dialog.setAttribute('aria-labelledby', titleId);
+  // Opt out of the Claude host's comment composer, which would otherwise pop up over selected text.
+  dialog.setAttribute('data-uncommentable', '');
   dialog.hidden = true;
 
   const header = doc.createElement('div');

@@ -15,7 +15,7 @@ test('Claude reads the prompt from stdin as stream-json and configures resume, m
     '--include-partial-messages', '--replay-user-messages',
     '--strict-mcp-config', '--disable-slash-commands',
     '--setting-sources', 'project', '--permission-mode', 'bypassPermissions',
-    '--disallowedTools', 'Artifact,Skill', '--settings={"disableArtifact":true,"permissions":{}}', '--resume', base.sessionId,
+    '--disallowedTools', 'Artifact,Skill', '--settings={"disableArtifact":true,"autoCompactWindow":150000,"permissions":{}}', '--resume', base.sessionId,
     '--model', 'haiku', '--effort', 'max',
   ]);
   expect(args).not.toContain(prompt);
@@ -27,7 +27,8 @@ test('Claude reads the prompt from stdin as stream-json and configures resume, m
 test('Codex resume puts the ID first and uses its own sandbox option', () => {
   expect(codex.buildArgs({ ...base, model: 'gpt-6.2-sol', effort: 'max' })).toEqual([
     'exec', 'resume', base.sessionId, '--json', '--skip-git-repo-check', '-c', 'sandbox_mode="danger-full-access"',
-    '--ignore-user-config', '-c', 'mcp_servers={}', '-c', 'approval_policy="never"', '-m', 'gpt-6.2-sol',
+    '--ignore-user-config', '-c', 'mcp_servers={}', '-c', 'approval_policy="never"',
+    '-c', 'model_auto_compact_token_limit=100000', '-m', 'gpt-6.2-sol',
     '-c', 'model_reasoning_effort=xhigh', '--', prompt,
   ]);
 });
@@ -312,6 +313,23 @@ test('worktree protection blocks writes outside the working directory where supp
 
   const agyArgs = agy.buildArgs({ ...base, protectWrites: true });
   expect(agyArgs).toContain(`--add-dir=${base.cwd}`);
+});
+
+test('long sessions compact early, while one-shot tasks and side chats keep the CLI default', () => {
+  const window = opts => JSON.parse(claude.buildArgs(opts).find(arg => arg.startsWith('--settings=')).slice(11)).autoCompactWindow;
+  const limit = 'model_auto_compact_token_limit=100000';
+  const agyLimit = 'AGY_CLI_AUTO_COMPACT_OVERRIDE=100000';
+  expect(agy.launchCommand('/bin/agy', ['acp'], base)).toEqual(['/usr/bin/env', [agyLimit, '/bin/agy', 'acp']]);
+  for (const permission of ['read-only', 'ask', 'edit']) {
+    expect(window({ ...base, permission })).toBe(150_000);
+    expect(codex.buildArgs({ ...base, permission })).toContain(limit);
+    expect(codex.buildArgs({ ...base, sessionId: undefined, permission })).toContain(limit);
+  }
+  for (const extra of [{ minimal: true }, { sideChat: true }]) {
+    expect(window({ ...base, ...extra })).toBeUndefined();
+    expect(codex.buildArgs({ ...base, ...extra })).not.toContain(limit);
+    expect(agy.launchCommand('/bin/agy', ['acp'], { ...base, ...extra })).toEqual(['/bin/agy', ['acp']]);
+  }
 });
 
 test('minimal mode disables tools and session persistence across adapters', () => {

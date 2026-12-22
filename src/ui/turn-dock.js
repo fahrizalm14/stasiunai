@@ -5,6 +5,8 @@ import { canRevokeChatNetwork, setChatNetwork } from './chat-network.js';
 import { getLocale, t } from '../core/i18n/index.js';
 import { createNetworkPermissionForm } from './network-permission-form.js';
 import { createIcon } from './icons.js';
+import { formatCompactTokens } from './context-meter.js';
+import { modeSwitchTokens } from './mode-switch.js';
 import { easeHeight } from './motion.js';
 
 // Answer sent to the agent for a skipped step, so the turn continues instead of stalling.
@@ -53,7 +55,7 @@ export function activeTurnPrompt(conv, deniedNetwork) {
  * @param {{
  *   onAnswerQuestion?: (messageId: string, answer: string) => Promise<boolean> | boolean,
  *   onDismissQuestion?: (messageId: string) => void,
- *   onRecoverPermission?: (messageId: string, action: string, scope?: 'turn' | 'chat') => Promise<string | void> | void,
+ *   onRecoverPermission?: (messageId: string, action: string, scope?: 'turn' | 'chat', options?: {compact?: boolean}) => Promise<string | void> | void,
  *   onDenyNetwork?: (messageId: string) => Promise<boolean>,
  *   onRecoverNetwork?: (messageId: string, scope?: 'chat') => Promise<boolean>,
  *   onDenyMcp?: (messageId: string) => Promise<boolean>,
@@ -425,11 +427,10 @@ export function createTurnDock(handlers) {
         confirmBtn.type = 'button';
         const chatBtn = el('button', 'turn-dock-btn-ghost', t('ui.extra.20'));
         chatBtn.type = 'button';
-        const submitScope = scope => {
-          confirmBtn.disabled = true;
-          chatBtn.disabled = true;
+        const submitScope = (scope, ...options) => {
+          for (const node of actions.children) node.disabled = true;
           confirmingId = '';
-          void handlers.onRecoverPermission?.(message.id, targetPerm, scope);
+          void handlers.onRecoverPermission?.(message.id, targetPerm, scope, ...options);
         };
         confirmBtn.addEventListener('click', () => submitScope('turn'));
         chatBtn.addEventListener('click', () => submitScope('chat'));
@@ -440,7 +441,16 @@ export function createTurnDock(handlers) {
           lastKey = null;
           render(currentConv);
         });
-        actions.append(confirmBtn, chatBtn, cancelBtn);
+        actions.append(confirmBtn, chatBtn);
+        const tokens = modeSwitchTokens(currentConv, blocked.permission, targetPerm);
+        if (tokens) {
+          children.push(el('p', 'turn-dock-subtext', t('mode_switch.cost', { count: formatCompactTokens(tokens) })));
+          const compactBtn = el('button', 'turn-dock-btn-ghost', t('mode_switch.compact_run'));
+          compactBtn.type = 'button';
+          compactBtn.addEventListener('click', () => submitScope('turn', { compact: true }));
+          actions.append(compactBtn);
+        }
+        actions.append(cancelBtn);
       } else {
         const allowBtn = el('button', 'turn-dock-btn-primary', t('followup.dynamic.5', { permission: permLabel }));
         allowBtn.type = 'button';

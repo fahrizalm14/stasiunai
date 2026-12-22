@@ -15,6 +15,7 @@ claude -p --output-format stream-json --verbose --include-partial-messages [--mo
 - Dengan `--verbose`, setiap `assistant` dapat membawa satu blok lengkap dalam `message.content[0]`. Di `claude-ls.jsonl`, blok penalaran diikuti blok teks berindeks 1 di stream. Event `assistant` menaruh teks lengkap itu di elemen 0. Cocokkan blok teks berdasarkan ID pesan dan urutan blok teks agar salinan lengkap tidak dikirim ulang.
 - Untuk alat, `assistant.message.content[]` membawa `tool_use` dengan `id`, `name`, dan `input`. Sampel memakai `Read`, `Write`, dan `Edit` dengan `input.file_path`, serta `Bash` dengan `input.command`. Pasangkan dengan `user.message.content[]` yang membawa `tool_result`, `tool_use_id`, `content`, dan `is_error` bila gagal. Fragmen `input_json_delta` dan `thinking_delta` tidak menjadi teks jawaban.
 - `rate_limit_event.rate_limit_info` menyediakan `status`, `rateLimitType`, dan jendela `unifiedWindows`, misalnya `five_hour` dan `seven_day`. Nilai `utilization` adalah pecahan dan `resetsAt` adalah detik epoch.
+- `--settings` menerima `autoCompactWindow` (minimal 100000 token). Saat CLI memadatkan konteks, `system/compact_boundary` membawa `compact_metadata.pre_tokens` dan `post_tokens`, dan sesi tetap memakai ID yang sama.
 - `result` membawa `session_id`, `usage`, dan teks cadangan `result`. Model tidak valid menghasilkan `assistant.error: "model_not_found"`, pesan diagnostik, dan `result` dengan `subtype: "success"` sekaligus `is_error: true`, `terminal_reason: "api_error"`, dan `api_error_status: 404`. Kode keluar pada sampel itu adalah 1.
 
 ## Codex 0.177.4
@@ -25,6 +26,7 @@ bun ~/.bun/install/global/node_modules/@openai/codex/bin/codex.js exec resume <t
 ```
 
 - `exec resume` menerima `-m` dan `-c model_reasoning_effort=<level>`. Gunakan direktori kerja proses dan `-c sandbox_mode=...` saat resume. Opsi `-C` dan `-s` tersedia di `exec` awal. Selalu pisahkan prompt dengan `--` agar kata seperti `resume` dan `review` masuk sebagai prompt. Untuk prompt yang persis `-`, kirim karakter itu juga lewat stdin karena Codex memperlakukan argumen tersebut sebagai penanda stdin.
+- `-c model_auto_compact_token_limit=<token>` menentukan ambang pemadatan otomatis, juga untuk `app-server`. `exec --json` tidak mengirim event saat pemadatan terjadi; hanya rollout yang mencatatnya (`compacted`).
 - `thread.started.thread_id` adalah ID sesi, termasuk saat resume. `turn.started` memulai giliran. `item.completed.item.type: "agent_message"` membawa `text` dan, pada sampel alat, `phase` seperti `commentary` atau `final_answer`.
 - `item.started` dan `item.completed` untuk `command_execution` memakai `item.id` yang sama. Baca `command`, `aggregated_output`, `exit_code`, dan `status`. Sampel baca, `ls`, dan edit semuanya memakai perintah shell. Sampel edit memakai `printf` dan `cmp` dan tidak menghasilkan `file_change`.
 - `turn.completed` membawa `usage` dengan `input_tokens`, `cached_input_tokens`, `output_tokens`, dan `reasoning_output_tokens`.
@@ -43,6 +45,7 @@ agy "-p=<prompt>" --output-format stream-json [--model=<id>] [--add-dir=<cwd>] [
 - `event: "result"` membungkus `result.status`, `conversation_id`, `response`, `num_turns`, dan `usage`. `response` dipakai bila delta teks tidak tersedia.
 - Sampel `ls` mencatat langkah `run_command` berstatus `ERROR` karena izin ditolak. CLI tetap mengembalikan `SUCCESS` dengan `response` kosong, `denied_actions`, dan kode keluar 0. Adapter menampilkan kegagalan izin saat seluruh giliran berakhir tanpa jawaban.
 - Model tidak valid langsung menghasilkan `result.status: "ERROR"` dengan teks di `result.error`, tanpa event `init`. Diagnostik juga muncul di stderr dan kode keluar adalah 1.
+- `AGY_CLI_AUTO_COMPACT_OVERRIDE` di lingkungan proses menentukan ambang pemadatan otomatis, juga untuk `agy acp`. Nilainya jumlah token (`100000`, `800K`) atau persentase (`80%`).
 - `agy models` menyediakan ID varian model yang dipakai apa adanya, termasuk sufiks `-max` atau `-xhigh`. Untuk ID dasar yang diberikan langsung tanpa katalog, CLI juga menyediakan `--effort`. Gunakan `agy usage` untuk data kuota.
 
 ## Rekaman tugas latar belakang
