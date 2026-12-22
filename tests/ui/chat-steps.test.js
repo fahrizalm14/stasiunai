@@ -222,6 +222,14 @@ test('Codex diffs and Antigravity write_file/edit_file schemas produce consisten
     Path: '/r/a.js',
     Edits: [{ Target: 'a', Replacement: 'b' }, { Target: 'c', Replacement: 'd\ne' }],
   })).toMatchObject({ op: 'edit', path: '/r/a.js', added: 3, removed: 2 });
+  expect(agyStepInfo('Read src/ui/editor-surface.js', { Path: '/r/src/ui/editor-surface.js' }))
+    .toEqual({ op: 'read', path: '/r/src/ui/editor-surface.js' });
+  expect(agyStepInfo('src/ui/editor-surface.js', { Path: '/r/src/ui/editor-surface.js' }))
+    .toBeUndefined();
+  expect(agyStepInfo('code-editor-window.js', { Path: '/r/src/ui/code-editor-window.js' }))
+    .toBeUndefined();
+  expect(agyStepInfo('Edit src/ui/create-modal.js', { Path: '/r/src/ui/create-modal.js', Target: 'a', Replacement: 'b' }))
+    .toMatchObject({ op: 'edit', path: '/r/src/ui/create-modal.js', added: 1, removed: 1 });
 });
 
 test('changed workspace files are not duplicated in the Artefak card, and Artefak summary keeps a space', () => withDOM(root => {

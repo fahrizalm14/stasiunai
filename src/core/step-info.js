@@ -233,15 +233,18 @@ export function codexAppItemInfo(item) {
  */
 export function agyStepInfo(name, params) {
   if (!params || typeof params !== 'object') return undefined;
-  const lower = name.toLowerCase();
   const path = str(params.TargetFile) || str(params.AbsolutePath) || str(params.Path);
   if (str(params.CommandLine)) return { op: 'command', command: clip(params.CommandLine) };
   if (!path) return undefined;
-  if (/write|create/.test(lower)) {
+  // Inspect only the leading tool token so filenames in display titles (e.g. "Read src/ui/editor.js")
+  // cannot masquerade as edit/create/read verbs.
+  const verb = str(name).toLowerCase().trim().split(/\s+/)[0] ?? '';
+  if (!verb || /[\\/]/.test(verb)) return undefined;
+  if (/(?:^|[^a-z])(?:writ(?:e|ing)|creat(?:e|ing))(?:[^a-z]|$)/.test(verb)) {
     const content = str(params.CodeContent) || str(params.Content);
     return editInfo(path, [['', content]], 'create');
   }
-  if (/replace|edit|patch/.test(lower)) {
+  if (/(?:^|[^a-z])(?:multi)?(?:replac(?:e|ing)|edit(?:ing)?|patch(?:ing)?)(?:[^a-z]|$)/.test(verb)) {
     const chunks = Array.isArray(params.ReplacementChunks) ? params.ReplacementChunks
       : Array.isArray(params.Edits) ? params.Edits : [params];
     return editInfo(path, chunks.map(chunk => [
@@ -249,7 +252,7 @@ export function agyStepInfo(name, params) {
       str(chunk?.ReplacementContent) || str(chunk?.Replacement),
     ]));
   }
-  if (/view|read/.test(lower)) return { op: 'read', path };
+  if (/(?:^|[^a-z])(?:view(?:ing)?|read(?:ing)?)(?:[^a-z]|$)/.test(verb)) return { op: 'read', path };
   return undefined;
 }
 
