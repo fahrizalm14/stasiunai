@@ -234,6 +234,20 @@ test('folder picker opens during home lookup and ignores a lookup after dismissa
   expect(root.querySelector('.folder-picker-dialog').getAttribute('closedby')).toBe('any');
 }));
 
+test('folder picker keeps exit layout rules outside [open] and separates allow-discrete', async () => {
+  const pickersCss = await Bun.file(new URL('../../styles/dialog-pickers.css', import.meta.url)).text();
+  const modalsCss = await Bun.file(new URL('../../styles/modals.css', import.meta.url)).text();
+  const openBlock = pickersCss.match(/\.folder-picker-dialog\[open\]\s*\{([^}]*)\}/)?.[1] ?? '';
+  expect(openBlock).toContain('display: flex');
+  expect(openBlock).not.toContain('width:');
+  expect(openBlock).not.toContain('flex-direction:');
+  expect(openBlock).not.toContain('gap:');
+  expect(pickersCss).toContain('.folder-picker-dialog:not([open]) .folder-entry-wrap');
+  expect(modalsCss).toContain('transition-behavior: allow-discrete;');
+  expect(modalsCss).not.toMatch(/transition:[^;]*allow-discrete/);
+  expect(modalsCss).toContain('.stasiun-dialog[open]::backdrop');
+});
+
 test('folder picker chunks large directory listings without blocking the main thread', () => withDOM(async root => {
   const manyDirs = Array.from({ length: 130 }, (_, i) => ({
     name: `dir-${String(i).padStart(3, '0')}`,

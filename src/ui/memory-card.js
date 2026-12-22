@@ -6,12 +6,13 @@ import { formatRelativeTime } from './time.js';
 /**
  * @typedef {{
  *   key: string, scope: 'session'|'project'|'global', id?: string, name?: string, text: string,
- *   origin?: 'auto'|'manual', source?: string, createdAt?: number, pending?: boolean,
+ *   preview?: string, origin?: 'auto'|'manual', source?: string, createdAt?: number, pending?: boolean,
  *   suggestedScope?: 'project'|'global'|null,
  * }} MemoryItem
  */
 
 const SCOPE_LABEL = { project: 'proyek', global: 'global' };
+const oneLine = value => String(value ?? '').replace(/\s+/g, ' ').trim();
 
 /** @param {string} text @param {string} label @param {() => void} onClick @param {string} [extra] */
 export function smallButton(text, label, onClick, extra = '') {
@@ -51,9 +52,32 @@ export function createMemoryCard(item, actions) {
   li.tabIndex = 0;
   li.setAttribute('aria-label', `Memori: ${item.text}`);
 
+  let expanded = false;
   const text = document.createElement('p');
   text.className = 'memory-card-text';
-  text.textContent = item.text;
+  const hasMore = Boolean(item.preview && item.preview !== item.text);
+  const collapsedText = hasMore
+    ? (oneLine(item.text).startsWith(oneLine(item.preview)) && item.text.length > item.preview.length && !item.preview.endsWith('…')
+      ? `${item.preview}…` : item.preview)
+    : item.text;
+  const syncText = () => {
+    text.textContent = expanded || !hasMore ? item.text : collapsedText;
+    text.classList.toggle('is-expanded', expanded || !hasMore);
+  };
+  syncText();
+
+  let toggleBtn = null;
+  if (hasMore) {
+    toggleBtn = smallButton('Selengkapnya', 'Tampilkan isi lengkap memori', () => {
+      expanded = !expanded;
+      syncText();
+      toggleBtn.textContent = expanded ? 'Ringkas' : 'Selengkapnya';
+      toggleBtn.setAttribute('aria-label', expanded ? 'Ringkas isi memori' : 'Tampilkan isi lengkap memori');
+      toggleBtn.setAttribute('aria-expanded', String(expanded));
+    }, 'memory-card-toggle');
+    toggleBtn.setAttribute('aria-expanded', 'false');
+  }
+
   const meta = document.createElement('p');
   meta.className = 'memory-card-meta';
   meta.textContent = metaText(item);
@@ -83,18 +107,19 @@ export function createMemoryCard(item, actions) {
       bar.append(smallButton('Jadikan global', `Jadikan memori global: ${short}`, () => actions.onPromote(item, 'global')));
     }
   }
-  li.append(text, meta, bar);
+  const viewNodes = toggleBtn ? [text, toggleBtn, meta, bar] : [text, meta, bar];
+  li.append(...viewNodes);
 
   function startEdit() {
     const input = document.createElement('textarea');
     input.className = 'memory-edit-input';
-    input.rows = 2;
+    input.rows = item.text.length > 140 || item.text.includes('\n') ? 4 : 2;
     input.value = item.text;
     input.setAttribute('aria-label', 'Isi memori');
-    const finish = () => { li.replaceChildren(text, meta, bar); li.focus(); };
+    const finish = () => { li.replaceChildren(...viewNodes); li.focus(); };
     const save = async () => {
       const value = input.value.trim();
-      if (!value || value === item.text) { finish(); return; }
+      if (!value || value === item.text.trim()) { finish(); return; }
       if (await actions.onSave(item, value)) finish();
     };
     const controls = document.createElement('div');

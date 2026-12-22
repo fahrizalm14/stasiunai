@@ -185,12 +185,16 @@
 }
 
 /* ---------- Folder picker ---------- */
-.folder-picker-dialog[open] {
+/* Keep size and flex layout on the base class so the dialog does not reflow during its exit fade. */
+.folder-picker-dialog {
   width: min(560px, calc(100vw - 32px));
   max-width: 560px;
-  display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.folder-picker-dialog[open] {
+  display: flex;
 }
 
 .folder-toolbar {
@@ -323,6 +327,10 @@
 .folder-entry-wrap {
   content-visibility: auto;
   contain-intrinsic-block-size: auto 32px;
+}
+
+.folder-picker-dialog:not([open]) .folder-entry-wrap {
+  content-visibility: visible;
 }
 
 @supports not (content-visibility: auto) {

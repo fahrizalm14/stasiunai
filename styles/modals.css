@@ -77,10 +77,10 @@
   /* Keep dialogs in the top layer for their short exit where supported. */
   @supports (overlay: auto) and (transition-behavior: allow-discrete) {
     .stasiun-dialog {
-      transition: opacity var(--dur-fast) ease-in,
-        transform var(--dur-fast) ease-in,
-        overlay var(--dur-fast) allow-discrete,
-        display var(--dur-fast) allow-discrete;
+      transition-property: opacity, transform, overlay, display;
+      transition-duration: var(--dur-fast);
+      transition-timing-function: ease-in;
+      transition-behavior: allow-discrete;
     }
 
     .stasiun-dialog:not([open]) {
@@ -96,9 +96,17 @@
     }
 
     .stasiun-dialog::backdrop {
-      transition: opacity var(--dur-fast) ease-in,
-        overlay var(--dur-fast) allow-discrete,
-        display var(--dur-fast) allow-discrete;
+      transition-property: opacity, overlay, display;
+      transition-duration: var(--dur-fast);
+      transition-timing-function: ease-in;
+      transition-behavior: allow-discrete;
+    }
+
+    .stasiun-dialog[open]::backdrop {
+      animation: none;
+      opacity: 1;
+      transition-duration: var(--dur-fast);
+      transition-timing-function: var(--ease-out);
     }
 
     .stasiun-dialog:not([open])::backdrop {
@@ -110,6 +118,10 @@
       .stasiun-dialog[open] {
         opacity: 0;
         transform: var(--enter-from);
+      }
+
+      .stasiun-dialog[open]::backdrop {
+        opacity: 0;
       }
     }
   }

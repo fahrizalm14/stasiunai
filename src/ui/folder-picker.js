@@ -388,6 +388,8 @@ export function createFolderPicker(mountPoint, deps) {
 
   dialog.addEventListener('close', () => {
     if (dialog.open) return;
+    loadSeq++;
+    renderSeq++;
     const target = triggerEl;
     triggerEl = null;
     if (target?.isConnected) target.focus();

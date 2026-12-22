@@ -17,6 +17,8 @@
 }
 .memory-card:focus-visible, .memory-card:focus-within { border-color: var(--accent); }
 .memory-card-text { margin: 0; font-size: var(--text-sm); color: var(--text-primary); line-height: 1.45; overflow-wrap: anywhere; }
+.memory-card-text.is-expanded { white-space: pre-wrap; }
+.memory-card-toggle { margin-top: 4px; }
 .memory-card-meta { margin: 2px 0 0; font-size: var(--text-2xs); color: var(--text-muted); }
 .memory-card-meta[hidden], .memory-confirm[hidden], .memory-action[hidden] { display: none; }
 .memory-card-actions { display: none; flex-wrap: wrap; gap: 4px; margin-top: 6px; }

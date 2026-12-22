@@ -61,8 +61,8 @@ export function createFilePicker(mountPoint, deps) {
   let showHidden = false;
   let busy = false;
   let loadSeq = 0;
-  /** @type {import('../platform/contract.js').DirEntry[]} */
-  let entries = [];
+  /** @type {import('../platform/contract.js').DirEntry[] | null} */
+  let entries = null;
   /** @type {Set<string>} */
   const selected = new Set();
   /** @type {((paths: string[]) => void | Promise<void>) | null} */
@@ -144,6 +144,7 @@ export function createFilePicker(mountPoint, deps) {
   }
 
   function renderEntries() {
+    if (!entries) return;
     const visible = showHidden ? entries : entries.filter(e => !e.name.startsWith('.'));
     if (!visible.length) {
       listEl.replaceChildren();
@@ -160,7 +161,7 @@ export function createFilePicker(mountPoint, deps) {
   async function navigate(target) {
     const seq = ++loadSeq;
     currentPath = normalizePath(target, home);
-    entries = [];
+    entries = null;
     renderBreadcrumbs();
     listEl.replaceChildren();
     const platform = deps.getPlatform?.();
@@ -218,6 +219,8 @@ export function createFilePicker(mountPoint, deps) {
   });
   bindLightDismiss(dialog, () => close());
   dialog.addEventListener('close', () => {
+    if (dialog.open) return;
+    loadSeq++;
     const target = triggerEl;
     triggerEl = null;
     if (target?.isConnected) target.focus();
@@ -234,7 +237,13 @@ export function createFilePicker(mountPoint, deps) {
     selected.clear();
     showHidden = false;
     hiddenCheck.checked = false;
+    entries = null;
+    breadcrumbs.replaceChildren();
+    listEl.replaceChildren();
+    manualInput.value = '';
+    showStatus('Memuat…', { loading: true });
     updateSelectButton();
+    const seq = ++loadSeq;
     dialog.showModal();
     closeBtn.focus();
     const platform = deps.getPlatform?.();
@@ -243,7 +252,7 @@ export function createFilePicker(mountPoint, deps) {
     } catch {
       home = '/';
     }
-    if (!dialog.open) return;
+    if (seq !== loadSeq || !dialog.open) return;
     await navigate(opts.initialPath || home);
   }
 

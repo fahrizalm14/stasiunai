@@ -80,3 +80,44 @@ test('attach menu uses the in-app picker when it handles the pick, else the syst
   expect(run({ onPickFiles: () => false })).toBe(1);
   expect(run({})).toBe(1);
 });
+
+test('file picker clears stale rows on reopen and ignores lookups resolved after closing', () => withDOM(async root => {
+  const homes = [];
+  const listed = [];
+  const platform = {
+    fs: {
+      home: () => new Promise(resolve => homes.push(resolve)),
+      list: async path => {
+        listed.push(path);
+        return [{ name: `${path.slice(1)}.txt`, isFile: true, isDirectory: false }];
+      },
+    },
+  };
+  const picker = createFilePicker(root, { getPlatform: () => platform });
+  const first = picker.open({ onPick: () => {} });
+  homes[0]('/satu');
+  await first;
+  await waitFor(() => root.querySelectorAll('.folder-entry').length, 1);
+
+  // Simulate native close (e.g. closedby="any"), then reopen while home lookup is pending.
+  const dialog = root.querySelector('.file-picker-dialog');
+  dialog.open = false;
+  dialog.dispatchEvent(new Event('close'));
+  const second = picker.open({ onPick: () => {} });
+  expect(root.querySelectorAll('.folder-entry')).toHaveLength(0);
+  expect(root.querySelector('.folder-list-status').textContent).toBe('Memuat…');
+  const hiddenCheck = root.querySelector('.folder-hidden-check');
+  hiddenCheck.checked = true;
+  hiddenCheck.dispatchEvent(new Event('change'));
+  expect(root.querySelectorAll('.folder-entry')).toHaveLength(0);
+  expect(root.querySelector('.folder-list-status').textContent).toBe('Memuat…');
+
+  dialog.open = false;
+  dialog.dispatchEvent(new Event('close'));
+  const third = picker.open({ onPick: () => {} });
+  homes[2]('/tiga');
+  await third;
+  homes[1]('/dua');
+  await second;
+  expect(listed).toEqual(['/satu', '/tiga']);
+}));

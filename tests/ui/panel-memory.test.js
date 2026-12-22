@@ -259,3 +259,89 @@ test('workspace launcher updates labels and counts when the language changes', (
     setLocale('id');
   }
 }));
+
+test('long global and project memories expand in place and edit their full body', () => withDOM(async () => {
+  const tail = ' BAGIAN_AKHIR_UTUH_TIDAK_HILANG';
+  const fullGlobal = `${'Awal memori panjang. '.repeat(8).trim()}${tail}`;
+  const fullProject = `${'Catatan proyek detail. '.repeat(8).trim()} AKHIR_PROYEK`;
+  const files = {
+    global: [
+      { name: 'panjang', description: fullGlobal.slice(0, 140), body: fullGlobal, origin: 'manual' },
+      { name: 'lama', description: 'Memori lama tanpa body', origin: 'manual' },
+    ],
+    project: [
+      { name: 'proyek-panjang', description: fullProject.slice(0, 140), body: fullProject, origin: 'manual' },
+    ],
+  };
+  const saved = [];
+  const fileStore = scope => ({
+    list: async () => files[scope],
+    get: async name => files[scope].find(m => m.name === name),
+    put: async (m, opts) => {
+      saved.push({ scope, m, opts });
+      files[scope] = files[scope].map(item => (item.name === m.name ? { ...item, ...m } : item));
+      return { action: 'updated' };
+    },
+    remove: async () => ({ removed: true }),
+    undo: async () => {},
+  });
+  const scopes = {
+    global: fileStore('global'),
+    project: () => fileStore('project'),
+    session: () => ({ list: async () => [] }),
+    promote: async () => ({ action: 'created' }),
+  };
+  const view = document.createElement('div');
+  const tab = createMemoryTab(view, {
+    memory: { services: () => ({ scopes }), estimate: async () => 12, applyNow: async () => ({ applied: true }), cleanLegacy: async () => [] },
+    toast: () => {},
+  });
+  tab.setConversation({ id: 'c1', persisted: true, projectId: 'p1', title: 'Obrolan' });
+  tab.onShow();
+  await waitFor(() => view.querySelectorAll('.memory-card').length, 3);
+
+  const cards = view.querySelectorAll('.memory-card');
+  const projectCard = cards.find(c => c.dataset.key === 'project:p1:proyek-panjang');
+  const globalCard = cards.find(c => c.dataset.key === 'global::panjang');
+  const legacyCard = cards.find(c => c.dataset.key === 'global::lama');
+
+  expect(projectCard.querySelector('.memory-card-text').textContent).toBe(`${fullProject.slice(0, 140)}…`);
+  expect(globalCard.querySelector('.memory-card-text').textContent).toBe(`${fullGlobal.slice(0, 140)}…`);
+  expect(legacyCard.querySelector('.memory-card-toggle')).toBeNull();
+  expect(legacyCard.querySelector('.memory-card-text').textContent).toBe('Memori lama tanpa body');
+
+  const toggle = globalCard.querySelector('.memory-card-toggle');
+  expect(toggle.textContent).toBe('Selengkapnya');
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  click(toggle);
+  expect(globalCard.querySelector('.memory-card-text').textContent).toBe(fullGlobal);
+  expect(toggle.textContent).toBe('Ringkas');
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  click(toggle);
+  expect(globalCard.querySelector('.memory-card-text').textContent).toBe(`${fullGlobal.slice(0, 140)}…`);
+
+  // Editing while collapsed still loads the full body and preserves the untouched tail.
+  click(button(globalCard, 'Edit'));
+  const input = globalCard.querySelector('.memory-edit-input');
+  expect(input.value).toBe(fullGlobal);
+  input.value = input.value.replace('Awal memori panjang.', 'Revisi awal memori.');
+  key(input, 'Enter');
+  await waitFor(() => saved.length, 1);
+  expect(saved[0].opts).toEqual({ matchNameOnly: true });
+  expect(saved[0].m.body.startsWith('Revisi awal memori.')).toBe(true);
+  expect(saved[0].m.body.endsWith(tail)).toBe(true);
+  expect(saved[0].m.description).toBe(saved[0].m.body.replace(/\s+/g, ' ').trim().slice(0, 140));
+  await waitFor(() => view.querySelectorAll('.memory-card').find(c => c.dataset.key === 'global::panjang')
+    ?.querySelector('.memory-card-text')?.textContent?.startsWith('Revisi awal memori.'), true);
+
+  // Legacy memory without body can still be edited normally.
+  const freshLegacy = view.querySelectorAll('.memory-card').find(c => c.dataset.key === 'global::lama');
+  click(button(freshLegacy, 'Edit'));
+  const legacyInput = freshLegacy.querySelector('.memory-edit-input');
+  expect(legacyInput.value).toBe('Memori lama tanpa body');
+  legacyInput.value = 'Memori lama diperbarui';
+  key(legacyInput, 'Enter');
+  await waitFor(() => saved.length, 2);
+  expect(saved[1].m.body).toBe('Memori lama diperbarui');
+  expect(saved[1].m.description).toBe('Memori lama diperbarui');
+}));
