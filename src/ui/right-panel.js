@@ -4,6 +4,7 @@ import { onLocaleChange, t } from '../core/i18n/index.js';
 // Resizable workspace drawer, visibility and conversation integration.
 
 import { createIcon } from './icons.js';
+import { glideColumns } from './motion.js';
 import { createChangesTab } from './panel-changes.js';
 import { createPlanTab } from './panel-plan.js';
 import { createTerminalTab } from './panel-terminal.js';
@@ -258,7 +259,13 @@ export function createRightPanel(opts) {
     }
   }
 
+  /** A choice the user made glides; switching chats restores the panel in place. */
   function setOpen(next, persist = true) {
+    if (persist && Boolean(next) !== open) glideColumns(shell, () => applyOpen(next, persist));
+    else applyOpen(next, persist);
+  }
+
+  function applyOpen(next, persist) {
     open = Boolean(next);
     if (!open) navigation.closeMenu();
     panelEl.hidden = !open;

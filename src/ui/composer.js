@@ -1,5 +1,6 @@
 // Chat composer with working context above the draft and agent controls below it.
 
+import { motionAllowed, motionTiming } from './motion.js';
 import { t } from '../core/i18n/index.js';
 import { isAgentQuotaExhausted } from '../core/quota.js';
 import { PERMISSIONS } from './agents.js';
@@ -81,6 +82,21 @@ export function createComposer(container, handlers) {
   textarea.setAttribute('aria-label', t('composer.aria.message'));
 
   let resizeFrame = false;
+  /** @type {Animation | undefined} */
+  let shrinking;
+  // Growth is instant so the caret line is never clipped; a cleared or shortened draft eases down.
+  function resizeDraft() {
+    const from = textarea.getBoundingClientRect().height;
+    shrinking?.cancel();
+    shrinking = undefined;
+    autoResize();
+    if (typeof textarea.animate !== 'function' || !motionAllowed()) return;
+    const to = textarea.getBoundingClientRect().height;
+    if (!to || from - to < 1) return;
+    shrinking = textarea.animate([{ height: `${from}px`, minHeight: 0 }, { height: `${to}px`, minHeight: 0 }],
+      motionTiming('--dur-base'));
+  }
+
   function autoResize() {
     // Hold the card height while measuring so the chat pane above never shrinks for a frame;
     // otherwise its scroll position is clamped and the conversation jumps on every keystroke.
@@ -96,7 +112,7 @@ export function createComposer(container, handlers) {
     resizeFrame = true;
     requestAnimationFrame(() => {
       resizeFrame = false;
-      autoResize();
+      resizeDraft();
     });
   }
 
@@ -560,7 +576,7 @@ export function createComposer(container, handlers) {
     chatOpening = frame.animate([
       { transform: `translate(${x}px, ${y}px)` },
       { transform: 'none' },
-    ], { duration: 360, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
+    ], motionTiming('--dur-opening'));
     chatOpening.onfinish = () => {
       chatOpening = undefined;
       container.classList.remove('is-chat-opening');
@@ -600,12 +616,13 @@ export function createComposer(container, handlers) {
     sendEnabled = canSendTurn(state, conv);
 
     // Saving the draft can change its ID before the first queued message appears.
-    const nextChatStart = isReady && conv.messages.length === 0 &&
+    // An empty draft keeps its centered place while the app is still starting.
+    const nextChatStart = conv.loaded && !conv.archived && conv.messages.length === 0 &&
       (!conv.persisted || (!switched && showChatStart));
     if (nextChatStart !== showChatStart) {
       const from = showChatStart && !switched && conv.messages.some(message => message.role === 'user') &&
         typeof frame.animate === 'function' &&
-        globalThis.matchMedia?.('(prefers-reduced-motion: no-preference)').matches
+        motionAllowed()
         ? frame.getBoundingClientRect() : null;
       showChatStart = nextChatStart;
       container.classList.toggle('is-chat-start', showChatStart);

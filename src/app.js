@@ -665,6 +665,8 @@ function mountChatShell() {
         if (handled && sideChats.get(conv.id)?.messages.length) rightPanel?.showSideChat();
         return handled;
       }
+      // Sending means looking at the reply; a message that only joins the queue leaves the view alone.
+      if (!conv.running) messagesView.scrollToBottom(true);
       return (async () => {
         if (!attachments?.length) return tasks.submit(conv, { prompt: text });
         const isDemoOrFake = store.state.platformMode === 'demo' || store.state.platformMode === 'fake';

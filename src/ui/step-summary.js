@@ -1,4 +1,5 @@
 import { t } from '../core/i18n/index.js';
+import { isReadCommand } from './step-activity.js';
 // Pure helpers that turn recorded agent steps into chat summaries:
 // "Mengedit 3 file, menjalankan 2 perintah, 197 pengujian lulus", +/− totals and changed-file lists.
 
@@ -78,15 +79,17 @@ export function totals(files) {
  * One-line Indonesian summary of a run of steps.
  * @param {AgentStep[]} steps
  * @param {FileChange[]} [files]
+ * @param {boolean} [nameReads] Count shell commands that only read apart from the other commands.
  * @returns {string}
  */
-export function summarizeSteps(steps, files = changedFiles(steps)) {
+export function summarizeSteps(steps, files = changedFiles(steps), nameReads = false) {
   const edited = files.filter(file => file.op === 'edit').length;
   const created = files.filter(file => file.op === 'create').length;
   const deleted = files.filter(file => file.op === 'delete').length;
   const read = new Set();
   let searches = 0;
   let commands = 0;
+  let readCommands = 0;
   let thinking = 0;
   let other = 0;
   let failedSteps = 0;
@@ -101,7 +104,8 @@ export function summarizeSteps(steps, files = changedFiles(steps)) {
       tests.passed = result.passed;
       tests.skipped = result.skipped;
       tests.failed = result.failed;
-    } else if (step.kind === 'command' || op === 'command') commands += 1;
+    } else if (nameReads && step.info?.command && isReadCommand(step.info.command)) readCommands += 1;
+    else if (step.kind === 'command' || op === 'command') commands += 1;
     else if (op === 'read' && step.info?.path) read.add(step.info.path);
     else if (op === 'search') searches += 1;
     else if (step.kind === 'thinking') thinking += 1;
@@ -114,6 +118,7 @@ export function summarizeSteps(steps, files = changedFiles(steps)) {
   if (deleted) parts.push(t('chat.summary.2', { count: deleted }));
   if (read.size) parts.push(t('chat.summary.3', { count: read.size }));
   if (searches) parts.push(t('chat.summary.4', { count: searches }));
+  if (readCommands) parts.push(t('chat.summary.12', { count: readCommands }));
   if (commands) parts.push(t('chat.summary.5', { count: commands }));
   if (tests.runs) {
     parts.push(tests.failed ? t('chat.summary.6', { count: tests.failed }) : t('chat.summary.7', { count: tests.passed }));

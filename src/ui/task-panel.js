@@ -2,6 +2,7 @@
 
 import { getAgentLabel } from './agents.js';
 import { createIcon } from './icons.js';
+import { easeHeight } from './motion.js';
 import { createDotMatrix } from './spinner.js';
 import { HOLD_LABELS } from './task-queue.js';
 import { activeTurnPrompt } from './turn-dock.js';
@@ -323,6 +324,7 @@ export function createQueueStrip(handlers) {
   strip.hidden = true;
   strip.setAttribute('aria-label', 'Pesan mengantre');
   let lastKey = '';
+  let lastConv;
 
   /** @param {import('./state.js').Conversation} conv @param {TaskQueue} queue */
   function render(conv, queue) {
@@ -336,8 +338,14 @@ export function createQueueStrip(handlers) {
       paused, reason, joinable, conv.running, offer]);
     if (key === lastKey) return;
     lastKey = key;
-    strip.hidden = !items.length && !added.length;
-    if (strip.hidden) return strip.replaceChildren();
+    const sameChat = lastConv === conv;
+    lastConv = conv;
+    const apply = children => {
+      strip.hidden = !children.length;
+      strip.replaceChildren(...children);
+    };
+    const show = children => (sameChat ? easeHeight(strip.closest?.('.composer-surface'), () => apply(children)) : apply(children));
+    if (!items.length && !added.length) return show([]);
     const children = [];
     // The normal case (agent still working) needs no note: the rows already say "next".
     if (reason && reason !== 'running') {
@@ -378,7 +386,7 @@ export function createQueueStrip(handlers) {
       list.append(row);
     });
     children.push(list);
-    strip.replaceChildren(...children);
+    show(children);
   }
 
   return { el: strip, render };

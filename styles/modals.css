@@ -137,20 +137,9 @@
     animation: surface-enter var(--dur-base) var(--ease-out);
   }
 
-  /* Keep the chat and terminal at their final widths throughout the reveal. */
-  .app-shell:not(.is-sidebar-collapsed) .sidebar {
-    --enter-from: translateX(-12px);
-    animation: surface-enter var(--dur-base) var(--ease-out);
-  }
-
-  .app-shell.is-panel-open .right-panel {
-    --enter-from: translateX(12px);
-    animation: surface-enter var(--dur-base) var(--ease-out);
-  }
-
   .app-shell.is-panel-open:has(> .chat-main > .composer-shell.is-chat-opening)
     > .right-panel > :is(.right-panel-head, .right-panel-body) {
-    animation: chat-opening-panel 340ms var(--ease-out);
+    animation: chat-opening-panel var(--dur-opening) var(--ease-out);
   }
 
   @keyframes chat-opening-panel {
@@ -164,14 +153,6 @@
   }
 
   @media (max-width: 760px) {
-    .app-shell:not(.is-sidebar-collapsed) .sidebar {
-      --enter-from: translateX(-32px);
-    }
-
-    .app-shell.is-panel-open .right-panel {
-      --enter-from: translateX(32px);
-    }
-
     .app-shell::before {
       animation: surface-enter var(--dur-base) var(--ease-out);
     }

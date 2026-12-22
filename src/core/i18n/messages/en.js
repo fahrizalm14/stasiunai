@@ -209,6 +209,7 @@ export const messages = {
   "chat.summary.9": "{count} steps",
   "chat.summary.10": "{count} other steps",
   "chat.summary.11": "{count} failed",
+  "chat.summary.12": "read with {count} commands",
   "extra.localization.0": "Low",
   "extra.localization.1": "Medium",
   "extra.localization.2": "High",

@@ -210,6 +210,7 @@ export const messages = {
   "chat.summary.9": "{count} langkah",
   "chat.summary.10": "{count} langkah lain",
   "chat.summary.11": "{count} gagal",
+  "chat.summary.12": "membaca lewat {count} perintah",
   "extra.localization.0": "Rendah",
   "extra.localization.1": "Sedang",
   "extra.localization.2": "Tinggi",

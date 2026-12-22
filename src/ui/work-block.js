@@ -97,10 +97,9 @@ export function createWorkBlock(options = {}) {
       }
       const liveNow = Boolean(live || background);
       const latest = liveNow && current ? oneLine(current) : '';
-      if (preview.textContent !== latest) {
-        preview.textContent = latest;
-        preview.hidden = !latest;
-      }
+      // The old text stays while the line shrinks away; an empty line would lose its height at once.
+      if (latest && preview.textContent !== latest) preview.textContent = latest;
+      if (preview.hidden === Boolean(latest)) preview.hidden = !latest;
       if (indicatorLive !== liveNow) {
         indicatorLive = liveNow;
         indicator.replaceChildren(liveNow ? spinner : listIcon);

@@ -1,0 +1,106 @@
+/* Movement that explains a layout change: folds, side columns and the composer card.
+   Loaded last. Durations and easing come from tokens.css; src/ui/motion.js reads the same tokens. */
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Folds. The height is a transition, so a second click reverses it from where it is. */
+  @supports selector(::details-content) and (interpolate-size: allow-keywords) {
+    .work-block, .step-group, .step-item, .answer-files, .sidebar-archive, .plan-history {
+      interpolate-size: allow-keywords;
+    }
+
+    :is(.work-block, .step-group, .step-item, .answer-files, .sidebar-archive, .plan-history)::details-content {
+      block-size: 0;
+      opacity: 0;
+      overflow: clip;
+      overflow-clip-margin: 4px;
+      transition: block-size var(--dur-move) var(--ease-out), opacity var(--dur-base) var(--ease-out),
+        content-visibility var(--dur-move) allow-discrete;
+    }
+
+    :is(.work-block, .step-group, .step-item, .answer-files, .sidebar-archive, .plan-history)[open]::details-content {
+      block-size: auto;
+      opacity: 1;
+    }
+
+    .work-block[open] > .work-block-body { animation: none; }
+  }
+
+  /* The activity line under the Work Block label comes and goes while the agent works. */
+  .work-block-preview {
+    interpolate-size: allow-keywords;
+    transition: block-size var(--dur-base) var(--ease-out), margin-block-start var(--dur-base) var(--ease-out),
+      opacity var(--dur-base) var(--ease-out), display var(--dur-base) allow-discrete;
+  }
+
+  .work-block-preview[hidden] { block-size: 0; margin-block-start: 0; opacity: 0; }
+
+  @starting-style {
+    .work-block-preview:not([hidden]) { block-size: 0; margin-block-start: 0; opacity: 0; }
+  }
+
+  /* A plain list that splits into activities gets its headers without a jump. */
+  .step-group > summary {
+    interpolate-size: allow-keywords;
+    transition: block-size var(--dur-move) var(--ease-out), min-block-size var(--dur-move) var(--ease-out),
+      opacity var(--dur-move) var(--ease-out);
+  }
+
+  @starting-style {
+    .step-group[open] > summary:not([hidden]) { block-size: 0; min-block-size: 0; opacity: 0; }
+  }
+
+  /* A Work Block that appears mid-reply fades in while the text below glides out of its way. */
+  .work-block[data-state="running"] { transition: opacity var(--dur-move) var(--ease-out); }
+
+  @starting-style {
+    .work-block[data-state="running"] { opacity: 0; }
+  }
+
+  /* Steps that arrive while the list is open fade in instead of popping. */
+  .step-group[data-state="running"] .step-item { transition: opacity var(--dur-base) var(--ease-out); }
+
+  @starting-style {
+    .step-group[data-state="running"] .step-item { opacity: 0; }
+  }
+
+  .chat-topbar-session:not(:empty) {
+    --enter-from: none;
+    animation: surface-enter var(--dur-base) var(--ease-out);
+  }
+
+  /* Side columns, only while glideColumns() runs. A closing column leaves the grid and slides out. */
+  .app-shell[data-motion="columns"] > :is(.sidebar, .right-panel) {
+    transition: transform var(--dur-move) var(--ease-out), display var(--dur-move) allow-discrete;
+  }
+
+  .app-shell.is-sidebar-collapsed[data-motion="columns"] > .sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: var(--sidebar-width);
+    z-index: var(--z-drawer);
+    transform: translateX(-100%);
+    pointer-events: none;
+  }
+
+  .app-shell[data-motion="columns"] > .right-panel[hidden] {
+    position: fixed;
+    inset: 0 0 0 auto;
+    width: var(--panel-width, 260px);
+    z-index: var(--z-drawer-right);
+    transform: translateX(100%);
+    pointer-events: none;
+  }
+
+  @starting-style {
+    .app-shell:not(.is-sidebar-collapsed)[data-motion="columns"] > .sidebar { transform: translateX(-100%); }
+    .app-shell[data-motion="columns"] > .right-panel:not([hidden]) { transform: translateX(100%); }
+  }
+
+  @media (max-width: 760px) {
+    .app-shell.is-sidebar-collapsed[data-motion="columns"] > .sidebar { width: min(300px, 86vw); }
+    .app-shell[data-motion="columns"] > .right-panel[hidden] { width: min(440px, 100vw); }
+  }
+}
+
+/* Set by easeHeight(): the draft stays at the bottom edge while the part above it is revealed. */
+.composer-surface.is-resizing-height { justify-content: flex-end; overflow: clip; }

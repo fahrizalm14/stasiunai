@@ -66,7 +66,7 @@
   .messages-pane:has(+ .composer-shell.is-chat-opening) .msg-row-user:nth-child(1 of .msg-row-user) {
     --enter-from: translateY(20px) scale(0.92);
     transform-origin: top right;
-    animation: surface-enter 340ms var(--ease-out);
+    animation: surface-enter var(--dur-opening) var(--ease-out);
   }
 
   .messages-pane:has(+ .composer-shell.is-chat-opening) .msg-row-assistant:nth-child(1 of .msg-row-assistant) {
@@ -106,6 +106,10 @@
   content-visibility: auto;
   contain-intrinsic-block-size: auto 7rem;
 }
+
+/* A chat opens at its end: these rows need their real height before the first paint, or the
+   view lands on estimates and then jumps. */
+.msg-row:nth-last-child(-n + 6) { content-visibility: visible; }
 
 @supports not (content-visibility: auto) {
   .msg-row {
@@ -295,6 +299,9 @@
 }
 
 .msg-header-side .msg-copy-control { margin-inline-start: 0; }
+
+/* Keeps its place while the reply has no text yet, so the time and the header height stay put. */
+.msg-header-side .msg-copy-control[hidden] { display: inline !important; visibility: hidden; }
 
 .msg-user-meta {
   display: flex;
