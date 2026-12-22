@@ -106,6 +106,11 @@ test('file picker clears stale rows on reopen and ignores lookups resolved after
   const second = picker.open({ onPick: () => {} });
   expect(root.querySelectorAll('.folder-entry')).toHaveLength(0);
   expect(root.querySelector('.folder-list-status').textContent).toBe('Memuat…');
+  const hiddenCheck = root.querySelector('.folder-hidden-check');
+  hiddenCheck.checked = true;
+  hiddenCheck.dispatchEvent(new Event('change'));
+  expect(root.querySelectorAll('.folder-entry')).toHaveLength(0);
+  expect(root.querySelector('.folder-list-status').textContent).toBe('Memuat…');
 
   dialog.open = false;
   dialog.dispatchEvent(new Event('close'));

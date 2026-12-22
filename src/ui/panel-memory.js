@@ -64,8 +64,9 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
       : [];
     const singleLine = value => String(value ?? '').replace(/\s+/g, ' ').trim();
     const fromFiles = (scope, list, projectId) => list.map(m => {
-      const text = m.body || m.description;
-      const preview = m.body && singleLine(m.body) !== singleLine(m.description) ? m.description : '';
+      const body = m.body?.trim() ? m.body : '';
+      const text = body || m.description;
+      const preview = body && singleLine(body) !== singleLine(m.description) ? m.description : '';
       return {
         key: `${scope}:${projectId || ''}:${m.name}`, scope, projectId, name: m.name,
         text, preview, origin: m.origin,

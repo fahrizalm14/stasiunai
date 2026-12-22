@@ -57,7 +57,7 @@ export function createMemoryCard(item, actions) {
   text.className = 'memory-card-text';
   const hasMore = Boolean(item.preview && item.preview !== item.text);
   const collapsedText = hasMore
-    ? (oneLine(item.text).startsWith(oneLine(item.preview)) && item.text.length > item.preview.length
+    ? (oneLine(item.text).startsWith(oneLine(item.preview)) && item.text.length > item.preview.length && !item.preview.endsWith('…')
       ? `${item.preview}…` : item.preview)
     : item.text;
   const syncText = () => {
