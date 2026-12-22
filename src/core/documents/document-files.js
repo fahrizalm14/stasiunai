@@ -41,12 +41,38 @@ export function bytesToBase64(bytes) {
   return btoa(binary);
 }
 
+// Streams the file in 64 KiB chunks into SHA-256 without transferring base64 bytes over IPC.
+const DIGEST_BOUNDED = `
+  my ($path, $limit) = @ARGV;
+  sysopen(my $file, $path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) or die "$!\\n";
+  my @info = stat($file);
+  @info && S_ISREG($info[2]) or die "File biasa diperlukan.\\n";
+  if ($info[7] > $limit) { print '1'; exit; }
+  my $sha = Digest::SHA->new(256);
+  my $total = 0;
+  my $buf;
+  while (1) {
+    my $n = read($file, $buf, 65536);
+    defined($n) or die "$!\\n";
+    last if $n == 0;
+    $total += $n;
+    if ($total > $limit) { print '1'; exit; }
+    $sha->add($buf);
+  }
+  print '0' . $sha->hexdigest;
+`;
+
 /**
  * @param {string} base64
  * @returns {Uint8Array}
  */
 export function base64ToBytes(base64) {
-  return Uint8Array.from(atob(base64 || ''), char => char.charCodeAt(0));
+  if (!base64) return new Uint8Array();
+  if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(base64);
+  const bin = atob(base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  return bytes;
 }
 
 /**
@@ -71,6 +97,24 @@ async function readRawBytes(platform, path, limit) {
   return truncated ? { bytes: new Uint8Array(), tooLarge: true } : { bytes: base64ToBytes(base64), tooLarge: false };
 }
 
+async function readFileDigest(platform, path, limit) {
+  if (platform.kind === 'fake') {
+    const { bytes, tooLarge } = await readRawBytes(platform, path, limit);
+    return tooLarge ? { digest: '', tooLarge: true } : { digest: await digestBytes(bytes), tooLarge: false };
+  }
+  const result = await platform.proc.run(PERL, [
+    '-MFcntl=:DEFAULT,:mode', '-MDigest::SHA', '-e', DIGEST_BOUNDED,
+    '--', path, String(limit),
+  ], { timeout: 15000 });
+  if (result.code !== 0) throw new Error((result.stderr || '').trim() || 'Gagal memeriksa file.');
+  const raw = result.stdout || '';
+  if (raw === '1') return { digest: '', tooLarge: true };
+  if (raw.length === 65 && raw[0] === '0' && /^[0-9a-f]{64}$/.test(raw.slice(1))) {
+    return { digest: raw.slice(1), tooLarge: false };
+  }
+  throw new Error('Data ringkasan file tidak valid.');
+}
+
 /**
  * Write bytes to an absolute, already-validated path.
  * @param {Platform} platform
@@ -86,6 +130,21 @@ export async function writeBytesAtomic(platform, path, bytes) {
     '-MMIME::Base64=decode_base64', '-MFcntl=:DEFAULT', '-e', WRITE_ATOMIC, '--', path,
   ], { input: bytesToBase64(bytes), timeout: 30000 });
   if (result.code !== 0) throw new Error((result.stderr || '').trim() || 'Gagal menyimpan file.');
+}
+
+/**
+ * Read only the SHA-256 digest of a workspace document without transferring its bytes.
+ * @param {Platform} platform
+ * @param {string} cwd
+ * @param {string} relPath
+ * @returns {Promise<{ relPath: string, path: string, kind: import('./document-kinds.js').DocumentKind, digest: string, tooLarge: boolean }>}
+ */
+export async function readDocumentDigest(platform, cwd, relPath) {
+  const kind = documentKindForPath(relPath);
+  if (!kind) throw new Error('Jenis file ini tidak memiliki editor dokumen.');
+  const safe = await resolveSafePath(platform, cwd, relPath, { mustExist: true, file: true });
+  const { digest, tooLarge } = await readFileDigest(platform, safe.path, MAX_DOCUMENT_BYTES[kind]);
+  return { relPath: safe.relPath, path: safe.path, kind, digest, tooLarge };
 }
 
 /**
@@ -137,9 +196,8 @@ export async function saveDocumentFile(platform, cwd, relPath, bytes, { baseDige
     if (safe.isSymlinked) throw new Error('File symlink tidak dapat ditimpa langsung dari editor.');
     target = safe.path;
     if (!force && baseDigest) {
-      const { bytes: current, tooLarge } = await readRawBytes(platform, target, MAX_DOCUMENT_BYTES[kind]);
-      const diskDigest = tooLarge ? '' : await digestBytes(current);
-      if (diskDigest !== baseDigest) return { saved: false, conflict: true, diskDigest };
+      const { digest: diskDigest, tooLarge } = await readFileDigest(platform, target, MAX_DOCUMENT_BYTES[kind]);
+      if (tooLarge || diskDigest !== baseDigest) return { saved: false, conflict: true, diskDigest };
     }
   } else {
     const safe = await resolveSafePath(platform, cwd, cleanRel, { mustExist: false });

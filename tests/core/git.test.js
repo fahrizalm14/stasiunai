@@ -6,10 +6,12 @@ import {
   commit,
   diff,
   discard,
+  GIT_TIMEOUT_MS,
   MAX_UNTRACKED_BYTES,
   NO_HEAD_DISCARD,
   parseDiffLines,
   parsePorcelainZ,
+  runGit,
   status,
   validateRelPath,
 } from '../../src/core/git.js';
@@ -97,8 +99,16 @@ describe('core/git operations', () => {
       cmd: '/usr/bin/git',
       args: ['--literal-pathspecs', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null',
         '--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.'],
-      opts: { cwd: '/tmp/proj' },
+      opts: { cwd: '/tmp/proj', timeout: GIT_TIMEOUT_MS },
     }]);
+  });
+
+  test('runGit applies a default timeout and preserves explicit overrides', async () => {
+    const { platform, calls } = makeMockPlatform();
+    await runGit(platform, '/tmp/proj', ['status']);
+    await runGit(platform, '/tmp/proj', ['push'], undefined, 4321);
+    expect(calls[0].opts.timeout).toBe(GIT_TIMEOUT_MS);
+    expect(calls[1].opts.timeout).toBe(4321);
   });
 
   test('diff handles tracked files via git diff HEAD -- <path> and untracked via fs.readText', async () => {

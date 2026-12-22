@@ -2,7 +2,7 @@
 // ranges against live cell values, and refresh chart caches on save.
 
 import { NS, all, attr, find, kid, kids, make, clear } from './xml.js';
-import { cellRef, expandRange, splitSheetRef } from './cell-refs.js';
+import { cellRef, expandRange, parseRange, splitSheetRef } from './cell-refs.js';
 
 /** @typedef {'bar'|'column'|'line'|'pie'|'doughnut'|'area'|'scatter'} ChartType */
 /**
@@ -100,13 +100,32 @@ function parseChart(doc, part, at) {
  * Resolve a series range reference into live values.
  * @param {string|null} ref
  * @param {(sheet: string, ref: string) => any} getValue
+ * @param {(sheet: string) => { maxRow: number, maxCol: number } | null} [sheetBounds]
  * @returns {any[] | null}
  */
-export function resolveRefValues(ref, getValue) {
+export function resolveRefValues(ref, getValue, sheetBounds = null) {
   if (!ref) return null;
   const { sheet, ref: range } = splitSheetRef(ref.replace(/^\(|\)$/g, ''));
   if (!sheet || range.includes(',')) return null;
-  const cells = expandRange(range.replace(/\$/g, ''), 5000);
+  const clean = range.replace(/\$/g, '');
+  const r = parseRange(clean);
+  if (!r) return null;
+  const bounds = sheetBounds?.(sheet) ?? null;
+  const size = (r.r2 - r.r1 + 1) * (r.c2 - r.c1 + 1);
+  if (bounds && size > 256) {
+    const er2 = Math.min(r.r2, bounds.maxRow);
+    const ec2 = Math.min(r.c2, bounds.maxCol);
+    if (er2 < r.r1 || ec2 < r.c1) return [];
+    const out = [];
+    for (let row = r.r1; row <= er2; row += 1) {
+      for (let col = r.c1; col <= ec2; col += 1) {
+        out.push(getValue(sheet, cellRef(col, row)));
+        if (out.length >= 5000) return out;
+      }
+    }
+    return out;
+  }
+  const cells = expandRange(clean, 5000);
   return cells.length ? cells.map(cell => getValue(sheet, cell)) : null;
 }
 
@@ -114,12 +133,13 @@ export function resolveRefValues(ref, getValue) {
  * Live series data for rendering (falls back to cached points when refs are unresolved).
  * @param {ChartInfo} chart
  * @param {(sheet: string, ref: string) => any} getValue
+ * @param {(sheet: string) => { maxRow: number, maxCol: number } | null} [sheetBounds]
  */
-export function liveSeries(chart, getValue) {
+export function liveSeries(chart, getValue, sheetBounds = null) {
   return chart.series.map(s => {
-    const vals = resolveRefValues(s.valRef, getValue);
-    const cats = resolveRefValues(s.catRef, getValue);
-    const name = resolveRefValues(s.nameRef, getValue)?.[0];
+    const vals = resolveRefValues(s.valRef, getValue, sheetBounds);
+    const cats = resolveRefValues(s.catRef, getValue, sheetBounds);
+    const name = resolveRefValues(s.nameRef, getValue, sheetBounds)?.[0];
     return {
       name: name != null && name !== '' ? String(name) : s.name,
       cats: cats ? cats.map(v => (v == null ? '' : String(v))) : s.cats,
@@ -159,7 +179,7 @@ function writeCache(refParent, values, numeric) {
  * @param {string} part
  * @param {(sheet: string, ref: string) => any} getValue
  */
-export async function refreshChartCache(pkg, part, getValue) {
+export async function refreshChartCache(pkg, part, getValue, sheetBounds = null) {
   const doc = await pkg.part(part);
   if (!doc) return;
   let changed = false;
@@ -167,7 +187,7 @@ export async function refreshChartCache(pkg, part, getValue) {
     for (const [tag, numeric] of [['val', true], ['yVal', true], ['xVal', null], ['cat', null], ['tx', false]]) {
       const el = kid(ser, NS.c, tag);
       if (!el) continue;
-      const values = resolveRefValues(refIn(el), getValue);
+      const values = resolveRefValues(refIn(el), getValue, sheetBounds);
       if (!values) continue;
       const isNum = numeric ?? Boolean(kid(el, NS.c, 'numRef'));
       const mapped = values.map(v => (isNum ? (typeof v === 'number' ? v : null) : (v == null ? '' : String(v))));

@@ -58,6 +58,34 @@ export async function openXlsx(bytes, { JSZip, xml, onChange }) {
     if (sheet.kind === 'worksheet') charts.set(sheet.name, await readSheetCharts(pkg, sheet.part));
   }
 
+  /** @type {Map<string, { maxRow: number, maxCol: number } | null>} cached populated bounds per sheet */
+  const boundsCache = new Map();
+  function computeBounds(sheet) {
+    let maxRow = -1;
+    let maxCol = -1;
+    for (const ref of sheet.cells.keys()) {
+      const p = parseCellRef(ref);
+      if (p) {
+        if (p.row > maxRow) maxRow = p.row;
+        if (p.col > maxCol) maxCol = p.col;
+      }
+    }
+    const b = { maxRow, maxCol };
+    boundsCache.set(sheet.name, b);
+    return b;
+  }
+  function getBounds(sheet) {
+    const cached = boundsCache.get(sheet.name);
+    return cached ?? computeBounds(sheet);
+  }
+  for (const sheet of book.sheets) {
+    if (sheet.kind === 'worksheet') computeBounds(sheet);
+  }
+  const sheetBounds = sheetName => {
+    const sheet = sheetByName.get(String(sheetName).toLowerCase());
+    return sheet ? getBounds(sheet) : null;
+  };
+
   /** @type {Map<string, any>} */
   let memo = new Map();
   const inProgress = new Set();
@@ -81,7 +109,7 @@ export async function openXlsx(bytes, { JSZip, xml, onChange }) {
     inProgress.add(key);
     let result;
     try {
-      result = evaluateFormula(cell.formula, { sheet: sheet.name, getValue: (s, r) => computed(s, r) });
+      result = evaluateFormula(cell.formula, { sheet: sheet.name, getValue: (s, r) => computed(s, r), sheetBounds });
     } catch (error) {
       if (!(error instanceof FormulaUnsupported)) throw error;
       result = UNSUPPORTED;
@@ -103,8 +131,20 @@ export async function openXlsx(bytes, { JSZip, xml, onChange }) {
     if (!originals.has(sheet.name)) originals.set(sheet.name, new Map());
     const orig = originals.get(sheet.name);
     if (!orig.has(ref)) orig.set(ref, cloneCell(sheet.cells.get(ref) ?? null));
-    if (record) sheet.cells.set(ref, record);
-    else sheet.cells.delete(ref);
+    const p = parseCellRef(ref);
+    const curBounds = boundsCache.get(sheet.name);
+    if (record) {
+      sheet.cells.set(ref, record);
+      if (p && curBounds) {
+        if (p.row > curBounds.maxRow) curBounds.maxRow = p.row;
+        if (p.col > curBounds.maxCol) curBounds.maxCol = p.col;
+      }
+    } else {
+      sheet.cells.delete(ref);
+      if (p && curBounds && (p.row === curBounds.maxRow || p.col === curBounds.maxCol)) {
+        boundsCache.set(sheet.name, null);
+      }
+    }
     memo = new Map();
   }
 
@@ -134,11 +174,10 @@ export async function openXlsx(bytes, { JSZip, xml, onChange }) {
     /** Grid extent (at least 20×8 so empty sheets remain editable). */
     dims(index) {
       const sheet = book.sheets[index];
-      let rows = 0; let cols = 0;
-      for (const ref of sheet?.cells.keys() ?? []) {
-        const p = parseCellRef(ref);
-        if (p) { rows = Math.max(rows, p.row + 1); cols = Math.max(cols, p.col + 1); }
-      }
+      if (!sheet) return { rows: 20, cols: 8 };
+      const b = getBounds(sheet);
+      const rows = b.maxRow >= 0 ? b.maxRow + 1 : 0;
+      const cols = b.maxCol >= 0 ? b.maxCol + 1 : 0;
       return { rows: Math.max(rows + 1, 20), cols: Math.max(cols + 1, 8) };
     },
 
@@ -165,6 +204,23 @@ export async function openXlsx(bytes, { JSZip, xml, onChange }) {
       if (before && after.formula === null && before.formula === null && before.type === after.type && before.value === after.value) return false;
       if (!before && after.type === 'blank') return false;
       return commit(sheet, [{ ref, before, after: after.type === 'blank' && !after.style ? null : after }], 'cell');
+    },
+
+    /** Set multiple cells atomically as ONE undoable step (validates all before mutating). */
+    setCells(index, pairs) {
+      const sheet = sheetAt(index);
+      const changes = [];
+      for (const [ref, input] of pairs) {
+        const blocked = editBlock(sheet, ref);
+        if (blocked) throw new Error(blocked);
+        const before = cloneCell(sheet.cells.get(ref) ?? null);
+        const after = cellFromInput(input, before?.style ?? 0);
+        if (before && after.formula !== null && before.formula === after.formula) continue;
+        if (before && after.formula === null && before.formula === null && before.type === after.type && before.value === after.value) continue;
+        if (!before && after.type === 'blank') continue;
+        changes.push({ ref, before, after: after.type === 'blank' && !after.style ? null : after });
+      }
+      return commit(sheet, changes, 'cells');
     },
 
     /**
@@ -194,7 +250,7 @@ export async function openXlsx(bytes, { JSZip, xml, onChange }) {
       const sheet = book.sheets[index];
       return (charts.get(sheet?.name) ?? []).map(chart => ({
         title: chart.title, type: chart.type, rawType: chart.rawType, anchor: chart.anchor,
-        series: chart.type ? liveSeries(chart, getValue) : [],
+        series: chart.type ? liveSeries(chart, getValue, sheetBounds) : [],
       }));
     },
 
@@ -239,7 +295,7 @@ export async function openXlsx(bytes, { JSZip, xml, onChange }) {
       if (anyChange) {
         await markWorkbookForRecalc(pkg, book.workbookPart, formulasChanged);
         for (const list of charts.values()) {
-          for (const chart of list) if (chart.type) await refreshChartCache(pkg, chart.part, getValue);
+          for (const chart of list) if (chart.type) await refreshChartCache(pkg, chart.part, getValue, sheetBounds);
         }
       }
       const out = await pkg.save();

@@ -89,8 +89,8 @@
   content: '';
   position: absolute; top: 2px; left: 2px;
   width: 14px; height: 14px; border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
+  background: var(--accent-contrast);
+  box-shadow: var(--shadow-xs);
   transition: transform var(--dur-fast) var(--ease-standard);
 }
 .form-checkbox.ext-switch:checked { background: var(--accent); }

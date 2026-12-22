@@ -107,12 +107,77 @@ export function parseAgyModels(text) {
   }));
 }
 
+export function parseClaudeModels(models) {
+  if (!Array.isArray(models)) return [];
+  return models.filter(entry => typeof entry?.value === 'string' && entry.value && entry.value !== 'default'
+    && entry.overflow !== true).map(entry => {
+    const levels = entry.supportsEffort && Array.isArray(entry.supportedEffortLevels) ? entry.supportedEffortLevels : [];
+    return {
+      id: entry.value,
+      label: entry.displayName || entry.resolvedModel || entry.value,
+      efforts: EFFORTS.filter(effort => levels.includes(mapEffort('claude', effort))),
+    };
+  });
+}
+
 const claudeModels = () => ['fable', 'opus', 'sonnet', 'haiku'].map(id => ({
   id, label: id[0].toUpperCase() + id.slice(1), efforts: [...EFFORTS],
 }));
 
-async function loadModels(agent, platform, command) {
-  if (agent === 'claude') return claudeModels();
+const claudeProbeArgs = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
+  '--no-session-persistence', '--tools', '', '--setting-sources', 'project', '--strict-mcp-config',
+  '--disable-slash-commands'];
+const claudeProbe = { type: 'control_request', request_id: 'probe-models', request: { subtype: 'initialize' } };
+
+/**
+ * Ask the CLI for its model list through the `initialize` control request, then stop it.
+ * The response also carries account data: only `models` may leave this function, and raw output
+ * must never reach logs or error messages.
+ * @param {Platform} platform @param {string|undefined} command @param {number} timeout
+ */
+async function probeClaudeModels(platform, command, timeout) {
+  const home = await platform.fs.home();
+  // An app-owned folder keeps the "project" settings source free of any user project.
+  const cwd = `${home}/.stasiunai`;
+  await platform.fs.mkdirp(cwd);
+  const handle = platform.proc.spawn(absoluteCommand(command ?? `${home}/.local/bin/claude`), claudeProbeArgs, { cwd });
+  return new Promise((resolve, reject) => {
+    let buffer = '';
+    let settled = false;
+    const finish = (models) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      buffer = '';
+      void handle.kill('SIGKILL').catch(() => {});
+      if (models?.length) resolve(models);
+      else reject(new Error('Daftar model Claude gagal dimuat.'));
+    };
+    const timer = setTimeout(() => finish(), timeout);
+    handle.onOutput('stdout', chunk => {
+      if (settled) return;
+      const lines = (buffer + chunk).split('\n');
+      buffer = lines.pop();
+      for (const line of lines) {
+        let record;
+        try {
+          record = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (record?.type !== 'control_response' || record.response?.request_id !== claudeProbe.request_id) continue;
+        finish(parseClaudeModels(record.response.response?.models));
+        return;
+      }
+    });
+    handle.onError(() => finish());
+    handle.onExit(() => finish());
+    handle.write(JSON.stringify(claudeProbe) + '\n').catch(() => finish());
+  });
+}
+
+async function loadModels(agent, platform, command, timeout) {
+  if (agent === 'claude') return probeClaudeModels(platform, command, timeout);
   if (agent === 'codex') {
     try {
       return parseCodexModels(await platform.fs.readText('~/.codex/models_cache.json'));
@@ -130,24 +195,26 @@ async function loadModels(agent, platform, command) {
 /**
  * @param {'claude'|'codex'|'agy'} agent
  * @param {Platform} [platform]
- * @param {{refresh?: boolean, command?: string}} [options]
+ * @param {{refresh?: boolean, command?: string, timeout?: number}} [options] `timeout` applies to the Claude probe.
  * @returns {Promise<Model[]>}
  */
-export async function listModels(agent, platform, { refresh = false, command } = {}) {
-  if (agent === 'claude') return claudeModels();
+export async function listModels(agent, platform, { refresh = false, command, timeout = 15_000 } = {}) {
   if (!platform || typeof platform !== 'object') {
+    if (agent === 'claude') return claudeModels();
     throw Object.assign(new Error('Platform diperlukan untuk memuat daftar model.'), { code: 'EINVAL' });
   }
   const cache = modelCache.get(platform) ?? new Map();
   modelCache.set(platform, cache);
   const key = `${agent}:${command ?? ''}`;
   if (!refresh && cache.has(key)) return cache.get(key);
-  const pending = loadModels(agent, platform, command);
+  const pending = loadModels(agent, platform, command, timeout);
   cache.set(key, pending);
   try {
     return await pending;
   } catch (error) {
     if (cache.get(key) === pending) cache.delete(key);
+    // The static aliases are not cached, so the next call probes the CLI again.
+    if (agent === 'claude') return claudeModels();
     throw error;
   }
 }

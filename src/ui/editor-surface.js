@@ -21,6 +21,20 @@ function cursorFromOffset(text, offset) {
 }
 
 /**
+ * Clamp a 0-indexed CodeMirror cursor position inside the given text.
+ * @param {string} text
+ * @param {{ line?: number, ch?: number } | null | undefined} cursor
+ * @returns {{ line: number, ch: number }}
+ */
+function clampCursor(text, cursor) {
+  const lines = String(text ?? '').split('\n');
+  const maxLine = Math.max(0, lines.length - 1);
+  const line = Math.max(0, Math.min(cursor?.line ?? 0, maxLine));
+  const ch = Math.max(0, Math.min(cursor?.ch ?? 0, lines[line]?.length ?? 0));
+  return { line, ch };
+}
+
+/**
  * Create the code editor surface inside container.
  * Uses a monospace textarea immediately and upgrades to CodeMirror 5 when assets load.
  * @param {HTMLElement} container
@@ -58,6 +72,8 @@ export function createEditorSurface(container, opts = {}) {
 
   /** @type {any} */
   let cm = null;
+  /** @type {any} */
+  let cmCtor = null;
   let cmFailed = false;
   /** @type {Promise<void> | null} */
   let enginePromise = null;
@@ -67,6 +83,31 @@ export function createEditorSurface(container, opts = {}) {
   let currentReadOnly = false;
   let wordWrap = false;
   let lastModeKey = '';
+  /** @type {Map<string, { doc?: any, scrollLeft: number, scrollTop: number, selectionStart: number, selectionEnd: number, cursor: { line: number, ch: number } }>} */
+  const tabStates = new Map();
+
+  function saveCurrentState(path) {
+    if (!path) return;
+    const prev = tabStates.get(path);
+    const scroll = cm?.getScrollInfo?.();
+    const cursor = cm?.getCursor?.();
+    const docObj = cm && typeof cmCtor?.Doc === 'function' && typeof cm.swapDoc === 'function'
+      ? cm.getDoc?.()
+      : prev?.doc;
+    tabStates.set(path, {
+      ...(docObj ? { doc: docObj } : {}),
+      scrollLeft: cm ? (scroll?.left ?? prev?.scrollLeft ?? 0) : (fallback.scrollLeft ?? 0),
+      scrollTop: cm ? (scroll?.top ?? prev?.scrollTop ?? 0) : (fallback.scrollTop ?? 0),
+      selectionStart: fallback.selectionStart ?? 0,
+      selectionEnd: fallback.selectionEnd ?? fallback.selectionStart ?? 0,
+      cursor: cursor
+        ? { line: cursor.line ?? 0, ch: cursor.ch ?? 0 }
+        : prev?.cursor ?? (() => {
+          const pos = cursorFromOffset(fallback.value, fallback.selectionStart);
+          return { line: pos.line - 1, ch: pos.col - 1 };
+        })(),
+    });
+  }
 
   function reportFallbackCursor() {
     opts.onCursorChange?.(cursorFromOffset(fallback.value, fallback.selectionStart));
@@ -96,8 +137,11 @@ export function createEditorSurface(container, opts = {}) {
 
   function mountCodeMirror(CodeMirror) {
     if (destroyed || cm) return;
+    cmCtor = CodeMirror;
     const savedValue = fallback.value;
     const savedCursor = cursorFromOffset(savedValue, fallback.selectionStart);
+    const savedScrollTop = fallback.scrollTop ?? 0;
+    const savedScrollLeft = fallback.scrollLeft ?? 0;
     const hadFocus = doc.activeElement === fallback;
 
     cm = CodeMirror(cmHost, {
@@ -136,7 +180,19 @@ export function createEditorSurface(container, opts = {}) {
     fallback.hidden = true;
     opts.onFallbackChange?.(false);
 
+    if (currentPath && typeof cmCtor?.Doc === 'function' && typeof cm.swapDoc === 'function') {
+      const existing = tabStates.get(currentPath);
+      tabStates.set(currentPath, {
+        doc: cm.getDoc?.(),
+        scrollLeft: savedScrollLeft,
+        scrollTop: savedScrollTop,
+        selectionStart: fallback.selectionStart ?? 0,
+        selectionEnd: fallback.selectionEnd ?? fallback.selectionStart ?? 0,
+        cursor: existing?.cursor ?? { line: Math.max(0, savedCursor.line - 1), ch: Math.max(0, savedCursor.col - 1) },
+      });
+    }
     cm.setCursor?.({ line: Math.max(0, savedCursor.line - 1), ch: Math.max(0, savedCursor.col - 1) });
+    cm.scrollTo?.(savedScrollLeft, savedScrollTop);
     if (hadFocus) cm.focus?.();
     if (currentPath) void applyMode(currentPath);
     cm.refresh?.();
@@ -205,32 +261,100 @@ export function createEditorSurface(container, opts = {}) {
 
   /**
    * Load a document into the surface without triggering onChange.
+   * Preserves per-tab document history, cursor, and scroll across switches and refreshes.
    * Returns a promise that settles once the engine/mode attempt finishes.
    * @param {{ content: string, path: string, readOnly?: boolean }} docOpts
    */
   function setDocument({ content, path, readOnly = false }) {
     const switched = path !== currentPath;
+    if (switched && currentPath) saveCurrentState(currentPath);
+    const prevFallback = !switched
+      ? {
+        scrollLeft: fallback.scrollLeft ?? 0,
+        scrollTop: fallback.scrollTop ?? 0,
+        selectionStart: fallback.selectionStart ?? 0,
+        selectionEnd: fallback.selectionEnd ?? fallback.selectionStart ?? 0,
+      }
+      : null;
+    const prevCmScroll = !switched && cm ? cm.getScrollInfo?.() : null;
+    const prevCmCursor = !switched && cm ? cm.getCursor?.() : null;
+
     currentPath = path;
     currentReadOnly = Boolean(readOnly);
     const text = String(content ?? '');
+    const saved = switched ? tabStates.get(path) : null;
+    let activeCursor = { line: 1, col: 1 };
 
     suppressChange = true;
     try {
       fallback.value = text;
       fallback.readOnly = currentReadOnly;
-      fallback.setSelectionRange?.(0, 0);
+      const start = Math.max(0, Math.min(switched ? (saved?.selectionStart ?? 0) : (prevFallback?.selectionStart ?? 0), text.length));
+      const end = Math.max(start, Math.min(switched ? (saved?.selectionEnd ?? start) : (prevFallback?.selectionEnd ?? start), text.length));
+      fallback.setSelectionRange?.(start, end);
+      fallback.scrollTop = switched ? (saved?.scrollTop ?? 0) : (prevFallback?.scrollTop ?? 0);
+      fallback.scrollLeft = switched ? (saved?.scrollLeft ?? 0) : (prevFallback?.scrollLeft ?? 0);
+
       if (cm) {
-        cm.setOption?.('readOnly', currentReadOnly);
-        if (cm.getValue?.() !== text) cm.setValue?.(text);
-        if (switched) cm.clearHistory?.();
+        if (switched) {
+          if (typeof cmCtor?.Doc === 'function' && typeof cm.swapDoc === 'function') {
+            let docObj = saved?.doc;
+            if (!docObj) {
+              docObj = cmCtor.Doc(text, null);
+              tabStates.set(path, {
+                doc: docObj,
+                scrollLeft: saved?.scrollLeft ?? 0,
+                scrollTop: saved?.scrollTop ?? 0,
+                selectionStart: start,
+                selectionEnd: end,
+                cursor: saved?.cursor ?? { line: 0, ch: 0 },
+              });
+            }
+            cm.swapDoc(docObj);
+            if (docObj.getValue?.() !== text) docObj.setValue?.(text);
+          } else {
+            if (cm.getValue?.() !== text) cm.setValue?.(text);
+            if (!saved) cm.clearHistory?.();
+          }
+          cm.setOption?.('readOnly', currentReadOnly);
+          const nextCursor = saved ? clampCursor(text, saved.cursor) : { line: 0, ch: 0 };
+          cm.setCursor?.(nextCursor);
+          cm.scrollTo?.(saved?.scrollLeft ?? 0, saved?.scrollTop ?? 0);
+          activeCursor = { line: nextCursor.line + 1, col: nextCursor.ch + 1 };
+        } else {
+          cm.setOption?.('readOnly', currentReadOnly);
+          if (cm.getValue?.() !== text) cm.setValue?.(text);
+          const nextCursor = clampCursor(text, prevCmCursor);
+          cm.setCursor?.(nextCursor);
+          if (prevCmScroll) cm.scrollTo?.(prevCmScroll.left ?? 0, prevCmScroll.top ?? 0);
+          activeCursor = { line: nextCursor.line + 1, col: nextCursor.ch + 1 };
+        }
+      } else {
+        activeCursor = cursorFromOffset(text, start);
       }
     } finally {
       suppressChange = false;
     }
 
-    opts.onCursorChange?.({ line: 1, col: 1 });
+    opts.onCursorChange?.(activeCursor);
     if (cm) return applyMode(path);
     return ensureEngine();
+  }
+
+  function dropDocument(path) {
+    if (!path) return;
+    tabStates.delete(path);
+    if (currentPath === path) currentPath = '';
+  }
+
+  function renameDocument(oldPath, newPath) {
+    if (!oldPath || !newPath || oldPath === newPath) return;
+    const saved = tabStates.get(oldPath);
+    if (saved) {
+      tabStates.delete(oldPath);
+      tabStates.set(newPath, saved);
+    }
+    if (currentPath === oldPath) currentPath = newPath;
   }
 
   function getValue() {
@@ -258,6 +382,7 @@ export function createEditorSurface(container, opts = {}) {
 
   function destroy() {
     destroyed = true;
+    tabStates.clear();
     resizeObserver?.disconnect();
     resizeObserver = null;
   }
@@ -266,6 +391,8 @@ export function createEditorSurface(container, opts = {}) {
     el: root,
     fallback,
     setDocument,
+    dropDocument,
+    renameDocument,
     getValue,
     setWordWrap,
     focus,

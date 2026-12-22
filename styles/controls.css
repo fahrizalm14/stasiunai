@@ -252,6 +252,20 @@ button.is-busy {
   width: auto;
 }
 
+/* Banners overlay the chat: the layer has no height, so they never push messages down. */
+.banner-layer {
+  position: relative;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  height: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.banner-layer > * { flex: none; pointer-events: auto; }
+.banner-layer > [hidden] { display: none; }
+
 /* ---------- Callouts: banners and inline form errors share one recipe ---------- */
 .permission-banner,
 .storage-banner,

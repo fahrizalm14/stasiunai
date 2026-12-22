@@ -283,12 +283,19 @@ function mountChatShell() {
     pickImage: cwd => new Promise(resolve => {
       const platform = canSend(store.state) ? activePlatform : null;
       if (!platform?.fs?.list) { resolve(null); return; }
+      let settled = false;
+      const done = val => {
+        if (settled) return;
+        settled = true;
+        resolve(val);
+      };
       void filePicker.open({
         initialPath: cwd || '~',
         async onPick(paths) {
-          try { resolve(paths[0] ? await readImageFileBytes(platform, paths[0]) : null); }
-          catch (err) { toaster?.show(err?.message || 'Gambar gagal dibaca.', { tone: 'error' }); resolve(null); }
+          try { done(paths[0] ? await readImageFileBytes(platform, paths[0]) : null); }
+          catch (err) { toaster?.show(err?.message || 'Gambar gagal dibaca.', { tone: 'error' }); done(null); }
         },
+        onClose: () => done(null),
       });
     }),
   });
@@ -320,7 +327,12 @@ function mountChatShell() {
   const messagesEl = document.createElement('section');
   const composerEl = document.createElement('footer');
 
-  mainEl.append(topbar, platformStatus, permBannerEl, storageStatus, messagesEl, composerEl);
+  // Banners float over the top of the chat instead of taking layout space, so showing or
+  // hiding one never moves what the reader is looking at.
+  const bannerLayer = document.createElement('div');
+  bannerLayer.className = 'banner-layer';
+  bannerLayer.append(platformStatus, permBannerEl, storageStatus);
+  mainEl.append(topbar, bannerLayer, messagesEl, composerEl);
   shell.append(sidebarEl, sidebarResize.resizer, mainEl, rightPanel.resizer, rightPanel.el);
   wireNarrowDrawers({ shell, sidebar: sidebarResize, panel: rightPanel });
   root.replaceChildren(shell);

@@ -1,11 +1,12 @@
-// PDF viewer/editor: page navigation, zoom, text search (when a text layer exists), and
-// simple annotations (box, highlight, note) that are undoable until saved.
+// PDF viewer/editor: serialized page rendering, zoom, non-blocking yielded text search,
+// and undoable annotations (box, highlight, note) written via pdf-lib on save.
 
 import { createAnnotationModel, inspectPdf, writeAnnotations } from '../../core/documents/pdf-annotations.js';
 import { el, notice, separator, toolButton, toolbar } from './doc-ui.js';
 
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
 const COLORS = { box: [0.86, 0.15, 0.15], highlight: [1, 0.85, 0], note: [0.9, 0.55, 0] };
+const yieldFrame = () => new Promise(resolve => setTimeout(resolve, 0));
 
 /**
  * @param {{ bytes: Uint8Array, libs: { pdfjs: any, PDFLib: any }, onChange: () => void, toast?: (m: string, o?: any) => void, promptText?: (o: { title: string, label: string }) => Promise<string|null> }} opts
@@ -21,11 +22,20 @@ export async function createPdfEditor({ bytes, libs, onChange, toast, promptText
   let viewport = null;
   let mode = /** @type {null|'box'|'highlight'|'note'} */ (null);
   let selected = '';
-  /** @type {{ page: number, items: { str: string, transform: number[], width: number }[] }[] | null} */
-  let textIndex = null;
+  let destroyed = false;
+  let sessionSeq = 0;
+  let renderSeq = 0;
+  let renderTask = null;
+
+  /** @type {Map<number, { str: string, transform: number[], width: number }[]>} */
+  const indexedPages = new Map();
+  let hasAnyText = false;
+  let indexComplete = false;
+  /** @type {Promise<boolean> | null} */
+  let indexPromise = null;
+  let searchQuery = '';
   let matches = [];
   let matchAt = -1;
-  let renderTask = null;
 
   async function load() {
     const task = pdfjs.getDocument({ data: current.slice(), isEvalSupported: false, disableAutoFetch: true, disableStream: true, enableXfa: false, stopAtErrors: false });
@@ -36,8 +46,20 @@ export async function createPdfEditor({ bytes, libs, onChange, toast, promptText
       if (error?.name === 'PasswordException' || check.encrypted) throw new Error('PDF ini dilindungi kata sandi dan tidak dapat dibuka di editor.');
       throw new Error('PDF rusak atau tidak dapat dibaca.');
     }
-    textIndex = null;
+    resetSearchState();
   }
+
+  function resetSearchState() {
+    sessionSeq += 1;
+    indexedPages.clear();
+    hasAnyText = false;
+    indexComplete = false;
+    indexPromise = null;
+    searchQuery = '';
+    matches = [];
+    matchAt = -1;
+  }
+
   await load();
 
   const root = el('div', 'doc-editor doc-pdf-editor');
@@ -50,6 +72,7 @@ export async function createPdfEditor({ bytes, libs, onChange, toast, promptText
   pageInput.min = '1';
   pageInput.setAttribute('aria-label', 'Nomor halaman');
   pageInput.addEventListener('change', () => go(Number(pageInput.value) || 1));
+  pageInput.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); go(Number(pageInput.value) || 1); } });
   const pageTotal = el('span', 'doc-counter');
   const nextBtn = toolButton({ label: 'Halaman berikutnya', icon: 'chevron-right', onClick: () => go(pageNum + 1) });
   const zoomOut = toolButton({ label: 'Perkecil', icon: 'zoom-out', onClick: () => setZoom(zoomIndex - 1) });
@@ -59,7 +82,18 @@ export async function createPdfEditor({ bytes, libs, onChange, toast, promptText
   searchInput.type = 'search';
   searchInput.placeholder = 'Cari teks…';
   searchInput.setAttribute('aria-label', 'Cari teks di PDF');
-  searchInput.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); void search(event.shiftKey ? -1 : 1); } });
+  searchInput.addEventListener('input', () => {
+    if (!searchInput.value.trim()) {
+      searchQuery = '';
+      matches = [];
+      matchAt = -1;
+      searchInfo.textContent = '';
+      drawOverlay();
+    }
+  });
+  searchInput.addEventListener('keydown', event => {
+    if (event.key === 'Enter') { event.preventDefault(); void search(event.shiftKey ? -1 : 1); }
+  });
   const searchInfo = el('span', 'doc-counter');
   searchInfo.setAttribute('aria-live', 'polite');
   const modeBtns = /** @type {Record<string, HTMLButtonElement>} */ ({});
@@ -99,7 +133,16 @@ export async function createPdfEditor({ bytes, libs, onChange, toast, promptText
   }
 
   async function renderPage() {
+    const seq = ++renderSeq;
+    const prevTask = renderTask;
+    renderTask = null;
+    if (prevTask) {
+      try { prevTask.cancel?.(); } catch { /* ignore */ }
+      try { await prevTask.promise; } catch { /* cancelled */ }
+    }
+    if (destroyed || seq !== renderSeq) return;
     const page = await pdf.getPage(pageNum);
+    if (destroyed || seq !== renderSeq) return;
     viewport = page.getViewport({ scale: ZOOMS[zoomIndex] * 1.333 });
     const ratio = window.devicePixelRatio || 1;
     canvas.width = Math.floor(viewport.width * ratio);
@@ -108,9 +151,19 @@ export async function createPdfEditor({ bytes, libs, onChange, toast, promptText
     canvas.style.height = `${viewport.height}px`;
     pageBox.style.width = `${viewport.width}px`;
     pageBox.style.height = `${viewport.height}px`;
-    renderTask?.cancel?.();
-    renderTask = page.render({ canvasContext: canvas.getContext('2d'), viewport, transform: ratio !== 1 ? [ratio, 0, 0, ratio, 0, 0] : undefined });
-    try { await renderTask.promise; } catch (error) { if (error?.name !== 'RenderingCancelledException') toast?.('Halaman PDF gagal digambar.', { tone: 'error' }); }
+    const task = page.render({ canvasContext: canvas.getContext('2d'), viewport, transform: ratio !== 1 ? [ratio, 0, 0, ratio, 0, 0] : undefined });
+    renderTask = task;
+    try {
+      await task.promise;
+    } catch (error) {
+      if (!destroyed && seq === renderSeq && error?.name !== 'RenderingCancelledException') {
+        toast?.('Halaman PDF gagal digambar.', { tone: 'error' });
+      }
+      return;
+    } finally {
+      if (renderTask === task) renderTask = null;
+    }
+    if (destroyed || seq !== renderSeq) return;
     drawOverlay();
     sync();
   }
@@ -126,7 +179,9 @@ export async function createPdfEditor({ bytes, libs, onChange, toast, promptText
 
   function drawOverlay() {
     if (!viewport) return;
+    const focusedInOverlay = typeof document !== 'undefined' && document.activeElement && overlay.contains(document.activeElement) && document.activeElement !== overlay;
     const nodes = [];
+    let selectedBtn = null;
     const match = matches[matchAt];
     if (match && match.page === pageNum) {
       const tx = pdfjs.Util.transform(viewport.transform, match.item.transform);
@@ -140,36 +195,56 @@ export async function createPdfEditor({ bytes, libs, onChange, toast, promptText
       btn.type = 'button';
       btn.setAttribute('aria-label', `Anotasi ${a.type === 'box' ? 'kotak' : a.type === 'highlight' ? 'sorotan' : 'catatan'} belum disimpan${a.text ? `: ${a.text}` : ''}`);
       place(btn, toScreenRect(a.rect));
-      btn.addEventListener('click', event => { event.stopPropagation(); selected = a.id; drawOverlay(); sync(); });
+      btn.addEventListener('click', event => { event.stopPropagation(); selected = a.id; drawOverlay(); sync(); btn.focus(); });
       btn.addEventListener('keydown', event => { if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); annots.remove(a.id); selected = ''; overlay.focus(); } });
+      if (a.id === selected) selectedBtn = btn;
       nodes.push(btn);
     }
     overlay.replaceChildren(...nodes);
+    if (focusedInOverlay && selectedBtn) selectedBtn.focus();
     sync();
   }
 
-  async function addAnnotation(screen) {
+  async function addAnnotation(screen, targetPage = pageNum - 1, targetType = mode) {
+    if (!targetType || !viewport) return;
     const [ax, ay] = viewport.convertToPdfPoint(screen.left, screen.top);
     const [bx, by] = viewport.convertToPdfPoint(screen.left + screen.width, screen.top + screen.height);
     const rect = { x: Math.min(ax, bx), y: Math.min(ay, by), w: Math.abs(bx - ax), h: Math.abs(by - ay) };
     if (rect.w < 4 || rect.h < 4) return;
     let text = '';
-    const type = mode;
-    if (type === 'note') {
+    if (targetType === 'note') {
       text = (await promptText?.({ title: 'Catatan PDF', label: 'Isi catatan' })) ?? '';
-      if (!text.trim()) return;
+      if (destroyed || !text.trim()) return;
     }
-    selected = annots.add({ page: pageNum - 1, type, rect, color: COLORS[type], text });
-    drawOverlay();
+    selected = annots.add({ page: targetPage, type: targetType, rect, color: COLORS[targetType], text });
   }
 
   let drag = null;
+  function cancelDrag() {
+    if (!drag) return;
+    const activeDrag = drag;
+    drag = null;
+    activeDrag.ghost.remove();
+    try { overlay.releasePointerCapture?.(activeDrag.pointerId); } catch { /* ignore */ }
+  }
+
   overlay.addEventListener('pointerdown', event => {
-    if (!mode || event.button !== 0 || event.target !== overlay) { if (event.target === overlay) { selected = ''; drawOverlay(); } return; }
+    if (!mode || event.button !== 0 || event.target !== overlay) {
+      if (event.target === overlay) { selected = ''; drawOverlay(); }
+      return;
+    }
+    event.preventDefault();
     const box = overlay.getBoundingClientRect();
-    drag = { x: event.clientX - box.left, y: event.clientY - box.top, ghost: el('div', `doc-annot is-${mode} is-ghost`) };
+    drag = {
+      pointerId: event.pointerId,
+      x: event.clientX - box.left,
+      y: event.clientY - box.top,
+      page: pageNum - 1,
+      type: mode,
+      ghost: el('div', `doc-annot is-${mode} is-ghost`),
+    };
     overlay.appendChild(drag.ghost);
-    overlay.setPointerCapture?.(event.pointerId);
+    try { overlay.setPointerCapture?.(event.pointerId); } catch { /* ignore */ }
   });
   overlay.addEventListener('pointermove', event => {
     if (!drag) return;
@@ -181,15 +256,32 @@ export async function createPdfEditor({ bytes, libs, onChange, toast, promptText
     if (!drag) return;
     const box = overlay.getBoundingClientRect();
     const x = event.clientX - box.left; const y = event.clientY - box.top;
-    const start = drag; drag = null; start.ghost.remove();
-    void addAnnotation({ left: Math.min(x, start.x), top: Math.min(y, start.y), width: Math.abs(x - start.x), height: Math.abs(y - start.y) });
+    const start = drag;
+    cancelDrag();
+    void addAnnotation(
+      { left: Math.min(x, start.x), top: Math.min(y, start.y), width: Math.abs(x - start.x), height: Math.abs(y - start.y) },
+      start.page,
+      start.type,
+    );
   });
+  overlay.addEventListener('pointercancel', cancelDrag);
+  overlay.addEventListener('lostpointercapture', cancelDrag);
   overlay.addEventListener('keydown', event => {
     if (event.target !== overlay) return;
     if (event.key === 'Enter' && mode) {
       event.preventDefault();
       const w = Math.min(160, viewport.width / 2); const h = mode === 'highlight' ? 18 : 60;
-      void addAnnotation({ left: (viewport.width - w) / 2, top: (viewport.height - h) / 2, width: w, height: h });
+      void addAnnotation({ left: (viewport.width - w) / 2, top: (viewport.height - h) / 2, width: w, height: h }, pageNum - 1, mode);
+    } else if (event.key === 'Escape') {
+      if (mode || selected) { event.preventDefault(); mode = null; selected = ''; drawOverlay(); }
+    } else if (event.key === 'PageDown' || event.key === 'ArrowRight') {
+      event.preventDefault(); go(pageNum + 1);
+    } else if (event.key === 'PageUp' || event.key === 'ArrowLeft') {
+      event.preventDefault(); go(pageNum - 1);
+    } else if (event.key === '+' || event.key === '=') {
+      event.preventDefault(); setZoom(zoomIndex + 1);
+    } else if (event.key === '-') {
+      event.preventDefault(); setZoom(zoomIndex - 1);
     }
   });
 
@@ -201,25 +293,74 @@ export async function createPdfEditor({ bytes, libs, onChange, toast, promptText
   function setZoom(i) { zoomIndex = Math.max(0, Math.min(ZOOMS.length - 1, i)); void renderPage(); }
   function setMode(next) { mode = next; sync(); overlay.focus(); }
 
-  async function buildTextIndex() {
-    textIndex = [];
+  async function indexPage(n, seq) {
+    if (indexedPages.has(n)) return indexedPages.get(n);
+    const content = await (await pdf.getPage(n)).getTextContent();
+    if (destroyed || seq !== sessionSeq) return [];
+    const items = content.items.filter(item => typeof item.str === 'string');
+    indexedPages.set(n, items);
+    if (items.some(item => item.str.trim())) hasAnyText = true;
+    return items;
+  }
+
+  async function probeTextLayer() {
+    const seq = sessionSeq;
+    textNote.hidden = true;
+    searchInput.disabled = false;
     for (let n = 1; n <= pdf.numPages; n += 1) {
-      const content = await (await pdf.getPage(n)).getTextContent();
-      textIndex.push({ page: n, items: content.items.filter(item => typeof item.str === 'string') });
+      await indexPage(n, seq);
+      if (destroyed || seq !== sessionSeq) return;
+      if (hasAnyText) return;
+      await yieldFrame();
+      if (destroyed || seq !== sessionSeq) return;
     }
-    const hasText = textIndex.some(p => p.items.some(item => item.str.trim()));
-    textNote.hidden = hasText;
-    searchInput.disabled = !hasText;
-    return hasText;
+    indexComplete = true;
+    textNote.hidden = false;
+    searchInput.disabled = true;
+  }
+
+  function ensureFullTextIndex() {
+    if (indexComplete) return Promise.resolve(hasAnyText);
+    if (indexPromise) return indexPromise;
+    const seq = sessionSeq;
+    indexPromise = (async () => {
+      for (let n = 1; n <= pdf.numPages; n += 1) {
+        if (destroyed || seq !== sessionSeq) return false;
+        if (!indexedPages.has(n)) {
+          await indexPage(n, seq);
+          if (destroyed || seq !== sessionSeq) return false;
+          await yieldFrame();
+        }
+      }
+      if (destroyed || seq !== sessionSeq) return false;
+      indexComplete = true;
+      textNote.hidden = hasAnyText;
+      searchInput.disabled = !hasAnyText;
+      return hasAnyText;
+    })().finally(() => {
+      if (seq === sessionSeq) indexPromise = null;
+    });
+    return indexPromise;
   }
 
   async function search(step) {
     const query = searchInput.value.trim().toLocaleLowerCase();
-    if (!query) { matches = []; matchAt = -1; searchInfo.textContent = ''; drawOverlay(); return; }
-    if (!textIndex && !(await buildTextIndex())) return;
-    if (matches.query !== query) {
-      matches = textIndex.flatMap(p => p.items.filter(item => item.str.toLocaleLowerCase().includes(query)).map(item => ({ page: p.page, item })));
-      matches.query = query;
+    if (!query) { searchQuery = ''; matches = []; matchAt = -1; searchInfo.textContent = ''; drawOverlay(); return; }
+    if (!indexComplete) {
+      searchInfo.textContent = 'Mengindeks…';
+      if (!(await ensureFullTextIndex()) || destroyed) {
+        if (!destroyed) searchInfo.textContent = '';
+        return;
+      }
+    }
+    if (searchQuery !== query) {
+      searchQuery = query;
+      matches = [];
+      for (let n = 1; n <= pdf.numPages; n += 1) {
+        for (const item of indexedPages.get(n) || []) {
+          if (item.str.toLocaleLowerCase().includes(query)) matches.push({ page: n, item });
+        }
+      }
       matchAt = -1;
     }
     if (!matches.length) { searchInfo.textContent = 'Tidak ditemukan'; drawOverlay(); return; }
@@ -229,7 +370,7 @@ export async function createPdfEditor({ bytes, libs, onChange, toast, promptText
   }
 
   await renderPage();
-  void buildTextIndex().catch(() => {});
+  void probeTextLayer().catch(() => {});
 
   return {
     el: root,
@@ -247,11 +388,21 @@ export async function createPdfEditor({ bytes, libs, onChange, toast, promptText
       check = inspectPdf(current);
       annots.clearAfterSave();
       selected = '';
+      searchInfo.textContent = '';
       await pdf?.destroy?.();
       await load();
       await renderPage();
+      void probeTextLayer().catch(() => {});
     },
+    statusText: () => `Hal. ${pageNum} / ${pdf.numPages} · ${Math.round(ZOOMS[zoomIndex] * 100)}%`,
     focus: () => overlay.focus(),
-    destroy() { renderTask?.cancel?.(); void pdf?.destroy?.(); },
+    destroy() {
+      destroyed = true;
+      sessionSeq += 1;
+      renderSeq += 1;
+      cancelDrag();
+      renderTask?.cancel?.();
+      void pdf?.destroy?.();
+    },
   };
 }

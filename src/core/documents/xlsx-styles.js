@@ -23,17 +23,25 @@ function rgbOf(colorEl) {
  */
 export function createStyleBook(doc) {
   const root = doc?.documentElement ?? null;
-  const cellXfs = () => kid(root, NS.main, 'cellXfs');
-  const fontsEl = () => kid(root, NS.main, 'fonts');
-  const fillsEl = () => kid(root, NS.main, 'fills');
-  const numFmtsEl = () => kid(root, NS.main, 'numFmts');
+  const cellXfsEl = kid(root, NS.main, 'cellXfs');
+  const fontsEl = kid(root, NS.main, 'fonts');
+  const fillsEl = kid(root, NS.main, 'fills');
+  const numFmtsEl = kid(root, NS.main, 'numFmts');
+  const xfList = kids(cellXfsEl, NS.main, 'xf');
+  const fontList = kids(fontsEl, NS.main, 'font');
+  const fillList = kids(fillsEl, NS.main, 'fill');
+  /** @type {Map<number, string>} */
+  const numFmtMap = new Map();
+  for (const n of kids(numFmtsEl, NS.main, 'numFmt')) {
+    numFmtMap.set(Number(attr(n, 'numFmtId')), attr(n, 'formatCode') || 'General');
+  }
   /** @type {Map<number, CellLook>} */
   const lookCache = new Map();
+  /** @type {Map<string, number>} */
+  const derivedCache = new Map();
 
   function numFmtCode(id) {
-    if (BUILTIN_FORMATS[id]) return BUILTIN_FORMATS[id];
-    const el = kids(numFmtsEl(), NS.main, 'numFmt').find(n => Number(attr(n, 'numFmtId')) === id);
-    return attr(el, 'formatCode') || 'General';
+    return BUILTIN_FORMATS[id] || numFmtMap.get(id) || 'General';
   }
 
   /**
@@ -43,9 +51,9 @@ export function createStyleBook(doc) {
    */
   function look(index) {
     if (lookCache.has(index)) return lookCache.get(index);
-    const xf = kids(cellXfs(), NS.main, 'xf')[index];
-    const font = kids(fontsEl(), NS.main, 'font')[Number(attr(xf, 'fontId') || 0)];
-    const fill = kids(fillsEl(), NS.main, 'fill')[Number(attr(xf, 'fillId') || 0)];
+    const xf = xfList[index];
+    const font = fontList[Number(attr(xf, 'fontId') || 0)];
+    const fill = fillList[Number(attr(xf, 'fillId') || 0)];
     const pattern = kid(fill, NS.main, 'patternFill');
     const solid = attr(pattern, 'patternType') === 'solid';
     const flag = name => {
@@ -64,10 +72,11 @@ export function createStyleBook(doc) {
     return result;
   }
 
-  function appendTo(container, el) {
+  function appendTo(container, list, el) {
     container.appendChild(el);
-    container.setAttribute('count', String(kids(container, '*', '*').length));
-    return kids(container, '*', '*').length - 1;
+    list.push(el);
+    container.setAttribute('count', String(list.length));
+    return list.length - 1;
   }
 
   /**
@@ -77,21 +86,22 @@ export function createStyleBook(doc) {
    * @returns {number} new style index
    */
   function derive(base, change) {
-    if (!root || !cellXfs()) throw new Error('Workbook tidak memiliki tabel gaya yang dapat diubah.');
-    const xfs = kids(cellXfs(), NS.main, 'xf');
-    const baseXf = xfs[base] || xfs[0];
+    if (!root || !cellXfsEl) throw new Error('Workbook tidak memiliki tabel gaya yang dapat diubah.');
+    const cacheKey = `${base}|${change.bold ?? ''}|${change.italic ?? ''}|${change.underline ?? ''}|${change.fill ?? ''}|${change.align ?? ''}`;
+    if (derivedCache.has(cacheKey)) return derivedCache.get(cacheKey);
+    const baseXf = xfList[base] || xfList[0] || make(doc, NS.main, 'xf');
     const xf = /** @type {Element} */ (baseXf.cloneNode(true));
     const current = look(base);
 
     if (change.bold !== undefined || change.italic !== undefined || change.underline !== undefined) {
-      const fonts = kids(fontsEl(), NS.main, 'font');
-      const font = /** @type {Element} */ (fonts[Number(attr(baseXf, 'fontId') || 0)].cloneNode(true));
+      const baseFont = fontList[Number(attr(baseXf, 'fontId') || 0)] || fontList[0] || make(doc, NS.main, 'font');
+      const font = /** @type {Element} */ (baseFont.cloneNode(true));
       for (const [key, tag] of [['bold', 'b'], ['italic', 'i'], ['underline', 'u']]) {
         if (change[key] === undefined) continue;
         for (const old of kids(font, NS.main, tag)) font.removeChild(old);
         if (change[key]) font.insertBefore(make(doc, NS.main, tag), font.firstChild);
       }
-      xf.setAttribute('fontId', String(appendTo(fontsEl(), font)));
+      xf.setAttribute('fontId', String(appendTo(fontsEl, fontList, font)));
       xf.setAttribute('applyFont', '1');
     }
     if (change.fill !== undefined && change.fill !== current.fill) {
@@ -109,7 +119,7 @@ export function createStyleBook(doc) {
         pattern.setAttribute('patternType', 'none');
       }
       fill.appendChild(pattern);
-      xf.setAttribute('fillId', String(appendTo(fillsEl(), fill)));
+      xf.setAttribute('fillId', String(appendTo(fillsEl, fillList, fill)));
       xf.setAttribute('applyFill', '1');
     }
     if (change.align !== undefined) {
@@ -122,10 +132,12 @@ export function createStyleBook(doc) {
       else alignment.removeAttribute('horizontal');
       xf.setAttribute('applyAlignment', '1');
     }
-    return appendTo(cellXfs(), xf);
+    const created = appendTo(cellXfsEl, xfList, xf);
+    derivedCache.set(cacheKey, created);
+    return created;
   }
 
-  return { look, derive, available: Boolean(root && cellXfs() && fontsEl() && fillsEl()) };
+  return { look, derive, available: Boolean(root && cellXfsEl && fontsEl && fillsEl) };
 }
 
 function excelSerialToDate(serial) {

@@ -63,21 +63,27 @@ export function createConversationService(platform, store) {
 
   /**
    * Fill in a file step's diff from Git (Codex and agy report only paths). Runs in the background;
-   * the final save waits for it, so the diff is stored with the turn.
+   * finalization does not wait for it, and late diffs update steps asynchronously.
    * @param {Turn} turn @param {PendingTurn} state @param {string} stepId
    * @param {import('./step-info.js').StepInfo} info
    * @param {(info: import('./step-info.js').StepInfo) => void} [onStepInfo]
    */
   function attachDiff(turn, state, stepId, info, onStepInfo) {
-    const work = fileStepDiff(platform, turn.cwd, info).then(next => {
+    void fileStepDiff(platform, turn.cwd, info).then(next => {
       const step = state.output.steps.find(candidate => candidate.id === stepId);
       if (!next || !step || step.info?.diff?.length) return;
       state.output.steps[state.output.steps.indexOf(step)] = { ...step, info: next };
       state.dirty = true;
-      if (state.output.status === 'streaming') schedule(turn, state);
+      if (state.output.status === 'streaming') {
+        schedule(turn, state);
+      } else {
+        const snapshot = [...state.output.steps];
+        state.finalWrite = Promise.resolve(state.finalWrite).catch(() => {}).then(async () => {
+          await store.updateMessage(turn.assistantMessageId, { steps: snapshot });
+        }).catch(() => {});
+      }
       onStepInfo?.(next);
     }, () => {});
-    state.diffWork = [...(state.diffWork ?? []), work];
   }
 
   /** @param {Turn} turn @param {AgentEvent} event
@@ -103,7 +109,6 @@ export function createConversationService(platform, store) {
       clearTimeout(state.timer);
       state.timer = null;
       state.finalWrite = (async () => {
-        await Promise.allSettled(state.diffWork ?? []);
         await state.write?.catch(() => {});
         for (const delay of [250, 1000, null]) {
           try {

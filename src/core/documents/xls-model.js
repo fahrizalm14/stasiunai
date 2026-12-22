@@ -56,6 +56,25 @@ export function openXls(bytes, { XLSX, onChange }) {
   const history = createHistory({ onChange });
   /** @type {Map<string, Map<string, any>>} */
   const cells = new Map();
+  /** @type {Map<string, { maxRow: number, maxCol: number } | null>} */
+  const boundsCache = new Map();
+  function computeBounds(name) {
+    const ws = wb.Sheets[name];
+    const r = parseRange(ws?.['!ref'] || 'A1');
+    let maxRow = r ? r.r2 : -1;
+    let maxCol = r ? r.c2 : -1;
+    for (const ref of cells.get(name)?.keys() ?? []) {
+      const p = parseRange(ref);
+      if (p) {
+        if (p.r2 > maxRow) maxRow = p.r2;
+        if (p.c2 > maxCol) maxCol = p.c2;
+      }
+    }
+    const b = { maxRow, maxCol };
+    boundsCache.set(name, b);
+    return b;
+  }
+  const getBounds = name => boundsCache.get(name) ?? computeBounds(name);
   for (const name of wb.SheetNames) {
     const ws = wb.Sheets[name];
     const map = new Map();
@@ -65,10 +84,15 @@ export function openXls(bytes, { XLSX, onChange }) {
       if (rec) map.set(key, rec);
     }
     cells.set(name, map);
+    computeBounds(name);
   }
   let memo = new Map();
   const inProgress = new Set();
   const findSheet = name => wb.SheetNames.find(n => n.toLowerCase() === String(name).toLowerCase());
+  const sheetBounds = sheetName => {
+    const name = findSheet(sheetName);
+    return name ? getBounds(name) : null;
+  };
 
   function computed(sheetName, ref) {
     const name = findSheet(sheetName);
@@ -81,7 +105,7 @@ export function openXls(bytes, { XLSX, onChange }) {
     if (inProgress.has(key)) return { error: '#REF!' };
     inProgress.add(key);
     let result;
-    try { result = evaluateFormula(cell.formula, { sheet: name, getValue: computed }); }
+    try { result = evaluateFormula(cell.formula, { sheet: name, getValue: computed, sheetBounds }); }
     catch (error) { if (!(error instanceof FormulaUnsupported)) throw error; result = UNSUPPORTED; }
     finally { inProgress.delete(key); }
     memo.set(key, result);
@@ -90,6 +114,7 @@ export function openXls(bytes, { XLSX, onChange }) {
 
   function setRecord(sheetName, ref, record) {
     const map = cells.get(sheetName);
+    const curBounds = boundsCache.get(sheetName);
     if (record) map.set(ref, record); else map.delete(ref);
     const ws = wb.Sheets[sheetName];
     const out = toSheetCell(record);
@@ -100,8 +125,16 @@ export function openXls(bytes, { XLSX, onChange }) {
       range.s.r = Math.min(range.s.r, at.r); range.s.c = Math.min(range.s.c, at.c);
       range.e.r = Math.max(range.e.r, at.r); range.e.c = Math.max(range.e.c, at.c);
       ws['!ref'] = XLSX.utils.encode_range(range);
+      if (curBounds) {
+        if (at.r > curBounds.maxRow) curBounds.maxRow = at.r;
+        if (at.c > curBounds.maxCol) curBounds.maxCol = at.c;
+      }
     } else {
       delete ws[ref];
+      const p = parseRange(ref);
+      if (p && curBounds && (p.r2 === curBounds.maxRow || p.c2 === curBounds.maxCol)) {
+        boundsCache.set(sheetName, null);
+      }
     }
     memo = new Map();
   }
@@ -113,14 +146,11 @@ export function openXls(bytes, { XLSX, onChange }) {
     stylesEditable: false,
     saveBlockedReason: XLS_SAVE_BLOCKED,
     dims(index) {
-      const ws = wb.Sheets[wb.SheetNames[index]];
-      const r = parseRange(ws?.['!ref'] || 'A1');
-      let rows = r ? r.r2 + 1 : 1;
-      let cols = r ? r.c2 + 1 : 1;
-      for (const ref of cells.get(wb.SheetNames[index])?.keys() ?? []) {
-        const p = parseRange(ref);
-        if (p) { rows = Math.max(rows, p.r2 + 1); cols = Math.max(cols, p.c2 + 1); }
-      }
+      const name = wb.SheetNames[index];
+      if (!name) return { rows: 20, cols: 8 };
+      const b = getBounds(name);
+      const rows = b.maxRow >= 0 ? b.maxRow + 1 : 1;
+      const cols = b.maxCol >= 0 ? b.maxCol + 1 : 1;
       return { rows: Math.max(rows + 1, 20), cols: Math.max(cols + 1, 8) };
     },
     cell(index, ref) {
@@ -141,6 +171,23 @@ export function openXls(bytes, { XLSX, onChange }) {
       if (JSON.stringify(before) === JSON.stringify(after)) return false;
       setRecord(name, ref, after);
       history.push({ label: 'cell', undo: () => setRecord(name, ref, before), redo: () => setRecord(name, ref, after) });
+      return true;
+    },
+    /** Set multiple cells atomically as ONE undoable step (validates all before mutating). */
+    setCells(index, pairs) {
+      const name = wb.SheetNames[index];
+      const changes = [];
+      for (const [ref, input] of pairs) {
+        const before = cells.get(name).get(ref) ?? null;
+        const next = cellFromInput(input, 0);
+        const after = next.type === 'blank' && next.formula === null ? null : { ...next, numFmt: before?.numFmt || 'General' };
+        if (JSON.stringify(before) === JSON.stringify(after)) continue;
+        changes.push({ ref, before, after });
+      }
+      if (!changes.length) return false;
+      const apply = which => () => { for (const ch of changes) setRecord(name, ch.ref, ch[which]); };
+      apply('after')();
+      history.push({ label: 'cells', undo: apply('before'), redo: apply('after') });
       return true;
     },
     applyFormat() { throw new Error('Formatting tidak tersedia untuk file .xls.'); },

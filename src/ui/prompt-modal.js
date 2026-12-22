@@ -42,10 +42,15 @@ export function createPromptModal(host, idPrefix = 'editor-prompt') {
   const ctrl = manageDialog(dialog, titleEl, submitBtn, `${idPrefix}-title`);
   /** @type {((value: string) => Promise<void>) | null} */
   let handler = null;
+  /** @type {(() => void) | null} */
+  let dismissed = null;
 
   dialog.addEventListener('close', () => {
     dialog.returnValue = '';
     handler = null;
+    const done = dismissed;
+    dismissed = null;
+    done?.();
   });
   cancelBtn.addEventListener('click', () => ctrl.close());
   form.addEventListener('submit', async event => {
@@ -57,6 +62,7 @@ export function createPromptModal(host, idPrefix = 'editor-prompt') {
     setButtonBusy(submitBtn, true, t('editor.processing'));
     try {
       await handler(value);
+      dismissed = null;
       setButtonBusy(submitBtn, false, submitLabel);
       ctrl.close();
     } catch (err) {
@@ -67,7 +73,9 @@ export function createPromptModal(host, idPrefix = 'editor-prompt') {
     }
   });
 
-  const open = ({ title, label, initialValue = '', confirmLabel, onSubmit }) => {
+  const open = ({ title, label, initialValue = '', confirmLabel, onSubmit, onClose = null }) => {
+    dismissed?.();
+    dismissed = onClose;
     titleEl.textContent = title;
     labelEl.textContent = label;
     input.value = initialValue;
@@ -78,6 +86,12 @@ export function createPromptModal(host, idPrefix = 'editor-prompt') {
     ctrl.open(input);
     input.select?.();
   };
-  open.destroy = () => dialog.remove();
+  open.destroy = () => {
+    const done = dismissed;
+    dismissed = null;
+    handler = null;
+    done?.();
+    dialog.remove();
+  };
   return open;
 }

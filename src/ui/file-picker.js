@@ -69,6 +69,8 @@ export function createFilePicker(mountPoint, deps) {
   const selected = new Set();
   /** @type {((paths: string[]) => void | Promise<void>) | null} */
   let onPick = null;
+  /** @type {(() => void) | null} */
+  let onClose = null;
   /** @type {HTMLElement | null} */
   let triggerEl = null;
 
@@ -210,6 +212,7 @@ export function createFilePicker(mountPoint, deps) {
     try {
       await onPick?.([...selected]);
       busy = false;
+      onClose = null;
       setButtonBusy(selectBtn, false);
       close(false);
     } catch (err) {
@@ -229,19 +232,24 @@ export function createFilePicker(mountPoint, deps) {
     if (dialog.open) return;
     loadSeq++;
     thumbnails.clear();
+    onPick = null;
+    const done = onClose;
+    onClose = null;
     const target = triggerEl;
     triggerEl = null;
     if (target?.isConnected) target.focus();
+    done?.();
   });
 
   /**
    * Open the picker.
-   * @param {{ initialPath?: string, onPick: (paths: string[]) => void | Promise<void> }} opts
+   * @param {{ initialPath?: string, onPick: (paths: string[]) => void | Promise<void>, onClose?: (() => void) | null }} opts
    */
   async function open(opts) {
     if (dialog.open) return;
     triggerEl = /** @type {HTMLElement | null} */ (document.activeElement);
     onPick = opts.onPick;
+    onClose = opts.onClose ?? null;
     selected.clear();
     showHidden = false;
     hiddenCheck.checked = false;

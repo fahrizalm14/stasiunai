@@ -73,8 +73,28 @@ export function notice(text, tone = 'info') {
   return box;
 }
 
+/**
+ * Walk upward from `node` to find the first element matching `predicate` (works in real and synthetic DOMs).
+ * @param {any} node
+ * @param {(el: any) => boolean} predicate
+ * @param {any} [stopAt]
+ * @returns {any}
+ */
+export function findAncestor(node, predicate, stopAt = null) {
+  let cur = node;
+  while (cur && cur !== stopAt) {
+    if (predicate(cur)) return cur;
+    cur = cur.parentNode ?? cur.parent ?? null;
+  }
+  return null;
+}
+
 /** Return true when a keyboard event targets an editable field (native undo applies there). */
 export function isTypingTarget(target) {
-  const node = /** @type {HTMLElement|null} */ (target);
-  return Boolean(node && (node.isContentEditable || node.matches?.('input, textarea, select')));
+  const node = /** @type {any} */ (target);
+  if (!node) return false;
+  if (node.isContentEditable) return true;
+  if (typeof node.matches === 'function') return Boolean(node.matches('input, textarea, select'));
+  const tag = String(node.tagName || node.tag || '').toUpperCase();
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 }

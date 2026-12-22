@@ -52,7 +52,7 @@ export async function realPath(platform, path, { file = false } = {}) {
 }
 
 /** @param {import('../platform/contract.js').Platform} platform */
-export async function readBoundedFile(platform, path, limit, { clip = false } = {}) {
+export async function readBoundedFile(platform, path, limit, { clip = false, timeout = 15000 } = {}) {
   if (platform.kind === 'fake') {
     const bytes = new TextEncoder().encode(await platform.fs.readText(path));
     const truncated = bytes.length > limit;
@@ -66,7 +66,7 @@ export async function readBoundedFile(platform, path, limit, { clip = false } = 
   const result = await platform.proc.run(PERL, [
     '-MFcntl=:DEFAULT,:mode', '-MMIME::Base64=encode_base64', '-e', READ_BOUNDED,
     '--', path, String(limit), clip ? '1' : '0',
-  ], { timeout: 5000 });
+  ], { timeout });
   if (result.code !== 0) throw new Error((result.stderr || '').trim() || 'Gagal membaca file.');
   const raw = result.stdout || '';
   const maxLength = 4 * Math.ceil(limit / 3);
@@ -82,5 +82,12 @@ export async function readBoundedFile(platform, path, limit, { clip = false } = 
 }
 
 export function decodeFileText(base64) {
-  return new TextDecoder().decode(Uint8Array.from(atob(base64), char => char.charCodeAt(0)));
+  if (!base64) return '';
+  if (typeof Uint8Array.fromBase64 === 'function') {
+    return new TextDecoder().decode(Uint8Array.fromBase64(base64));
+  }
+  const bin = atob(base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
 }

@@ -3,6 +3,9 @@
 /** @typedef {Record<string, SqlValue>} SqlParameters */
 
 const utf8 = new TextEncoder();
+const SQLITE_BUSY_TIMEOUT_MS = 5_000;
+export const SQLITE_TIMEOUT_MS = 10_000;
+export const REALPATH_TIMEOUT_MS = 5_000;
 /** @type {Map<string, Promise<void>>} */
 const writes = new Map();
 let registration = Promise.resolve();
@@ -13,7 +16,7 @@ let registration = Promise.resolve();
  */
 async function canonicalPath(platform, path) {
   if (path === '~' || path.startsWith('~/')) path = (await platform.fs.home()) + path.slice(1);
-  const resolve = target => platform.proc.run('/bin/realpath', ['-q', '--', target]);
+  const resolve = target => platform.proc.run('/bin/realpath', ['-q', '--', target], { timeout: REALPATH_TIMEOUT_MS });
   const file = await resolve(path);
   if (file.code === 0 && !file.truncated) return file.stdout.replace(/\n$/, '');
 
@@ -79,7 +82,7 @@ export function createSqlite(platform, dbPath) {
   async function run(path, sql, params) {
     const input = [
       '.bail on',
-      '.timeout 5000',
+      `.timeout ${SQLITE_BUSY_TIMEOUT_MS}`,
       'PRAGMA foreign_keys=ON;',
       'PRAGMA trusted_schema=OFF;',
       '.parameter init',
@@ -87,7 +90,7 @@ export function createSqlite(platform, dbPath) {
       sql,
       '',
     ].join('\n');
-    const result = await platform.proc.run('/usr/bin/sqlite3', ['-json', '--', path], { input });
+    const result = await platform.proc.run('/usr/bin/sqlite3', ['-json', '--', path], { input, timeout: SQLITE_TIMEOUT_MS });
     if (result.code !== 0) {
       throw new Error(result.stderr.trim() || `SQLite berhenti (${result.signal ?? result.code}).`);
     }

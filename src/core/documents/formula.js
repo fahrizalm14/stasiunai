@@ -1,12 +1,13 @@
 // Small spreadsheet formula engine: tokenizer, parser, evaluator for common functions.
 // Unsupported functions raise FormulaUnsupported so callers keep the file's cached value.
 
-import { cellRef, expandRange, parseCellRef, parseRange, splitSheetRef } from './cell-refs.js';
+import { cellRef, columnIndex, expandRange, parseCellRef, parseRange, splitSheetRef } from './cell-refs.js';
 import { FUNCTIONS, FormulaUnsupported, isError, toNumber, toText, err } from './formula-functions.js';
 
 export { FormulaUnsupported, isError } from './formula-functions.js';
 
-const REF_RE = /^(?:(?:'(?:[^']|'')+'|[A-Za-z_][A-Za-z0-9_.]*)!)?\$?[A-Za-z]{1,3}\$?\d{1,7}(?::\$?[A-Za-z]{1,3}\$?\d{1,7})?/;
+const SHEET_PREFIX_SRC = `(?:(?:'(?:[^']|'')+'|[A-Za-z_][A-Za-z0-9_.]*)!)?`;
+const REF_RE = new RegExp(`^${SHEET_PREFIX_SRC}(?:\\$?[A-Za-z]{1,3}\\$?\\d{1,7}(?::\\$?[A-Za-z]{1,3}\\$?\\d{1,7})?|\\$?[A-Za-z]{1,3}:\\$?[A-Za-z]{1,3}|\\$?\\d{1,7}:\\$?\\d{1,7})`);
 const NUM_RE = /^(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/;
 const ERR_RE = /^#(?:DIV\/0!|N\/A|NAME\?|NULL!|NUM!|REF!|VALUE!)/;
 
@@ -136,9 +137,41 @@ export function parseFormula(src) {
 }
 
 /**
+ * Parse a cell, rectangular, whole-column (A:B), or whole-row (1:5) range using optional sheet bounds.
+ * @param {string} ref
+ * @param {{ maxRow: number, maxCol: number } | null} [bounds]
+ */
+function parseAnyRange(ref, bounds = null) {
+  const clean = String(ref ?? '').replace(/\$/g, '');
+  const colMatch = /^([A-Za-z]{1,3}):([A-Za-z]{1,3})$/.exec(clean);
+  if (colMatch) {
+    const a = columnIndex(colMatch[1]);
+    const b = columnIndex(colMatch[2]);
+    return {
+      c1: Math.min(a, b), c2: Math.max(a, b),
+      r1: 0, r2: Math.max(0, bounds ? bounds.maxRow : 1048575),
+      whole: true,
+    };
+  }
+  const rowMatch = /^(\d{1,7}):(\d{1,7})$/.exec(clean);
+  if (rowMatch) {
+    const a = Number(rowMatch[1]) - 1;
+    const b = Number(rowMatch[2]) - 1;
+    if (a < 0 || b < 0) return null;
+    return {
+      c1: 0, c2: Math.max(0, bounds ? bounds.maxCol : 16383),
+      r1: Math.min(a, b), r2: Math.max(a, b),
+      whole: true,
+    };
+  }
+  const r = parseRange(clean);
+  return r ? { ...r, whole: false } : null;
+}
+
+/**
  * Evaluate formula text.
  * @param {string} src formula without '='
- * @param {{ sheet: string, getValue: (sheet: string, ref: string) => any }} ctx
+ * @param {{ sheet: string, getValue: (sheet: string, ref: string) => any, sheetBounds?: (sheet: string) => { maxRow: number, maxCol: number } | null }} ctx
  * @returns {number|string|boolean|{error: string}}
  */
 export function evaluateFormula(src, ctx) {
@@ -151,10 +184,31 @@ export function evaluateFormula(src, ctx) {
 
 function rangeValues(node, ctx) {
   const sheet = node.sheet ?? ctx.sheet;
-  const refs = expandRange(node.ref.replace(/\$/g, ''));
-  if (!refs.length) return err('#REF!');
-  const r = parseRange(node.ref.replace(/\$/g, ''));
-  return { range: true, values: refs.map(ref => ctx.getValue(sheet, ref)), rows: r.r2 - r.r1 + 1, cols: r.c2 - r.c1 + 1 };
+  const bounds = ctx.sheetBounds?.(sheet) ?? null;
+  const r = parseAnyRange(node.ref, bounds);
+  if (!r) return err('#REF!');
+  const size = (r.r2 - r.r1 + 1) * (r.c2 - r.c1 + 1);
+  let er2 = r.r2;
+  let ec2 = r.c2;
+  // Clamp huge or whole-column/row ranges to populated bounds so SUM(A:A) stays instantaneous.
+  if (bounds && (size > 256 || r.whole)) {
+    er2 = Math.min(r.r2, bounds.maxRow);
+    ec2 = Math.min(r.c2, bounds.maxCol);
+  }
+  if (er2 < r.r1 || ec2 < r.c1) {
+    return { range: true, values: [ctx.getValue(sheet, cellRef(r.c1, r.r1))], rows: r.r2 - r.r1 + 1, cols: r.c2 - r.c1 + 1, size };
+  }
+  const values = [];
+  const cap = 100000;
+  for (let row = r.r1; row <= er2; row += 1) {
+    for (let col = r.c1; col <= ec2; col += 1) {
+      values.push(ctx.getValue(sheet, cellRef(col, row)));
+      if (values.length >= cap) {
+        return { range: true, values, rows: r.r2 - r.r1 + 1, cols: r.c2 - r.c1 + 1, size };
+      }
+    }
+  }
+  return { range: true, values, rows: r.r2 - r.r1 + 1, cols: r.c2 - r.c1 + 1, size };
 }
 
 function compare(a, b) {
@@ -219,7 +273,7 @@ function evalNode(node, ctx) {
 }
 
 function scalar(v) {
-  if (v && v.range) return v.values.length === 1 ? v.values[0] : err('#VALUE!');
+  if (v && v.range) return (v.size ?? v.values.length) === 1 ? v.values[0] : err('#VALUE!');
   return v;
 }
 

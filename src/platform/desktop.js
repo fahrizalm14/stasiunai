@@ -1,6 +1,11 @@
 // Thin desktop platform adapter mapping claude.use("desktop") to the Platform contract.
 // This is the ONLY file in StasiunAI allowed to call claude.use(...).
 
+import { createProcessQueue, processPriority } from './process-queue.js';
+
+const TIMEOUT_KILL_GRACE_MS = 2000;
+const TIMEOUT_EXIT_GRACE_MS = 250;
+
 /** @typedef {import('./contract.js').Platform} Platform */
 /** @typedef {import('./contract.js').ProcessHandle} ProcessHandle */
 /** @typedef {import('./contract.js').ExecResult} ExecResult */
@@ -176,14 +181,31 @@ export async function createPlatform(existingDesktop) {
     throw new Error('Desktop runtime tidak tersedia di lingkungan ini.');
   }
 
+  const queue = createProcessQueue();
+
   /** @param {string} cmd @param {string[]} args @param {{cwd?: string, env?: Record<string,string>}} [opts] */
-  function spawnProc(cmd, args, opts = {}) {
+  function rawSpawn(cmd, args, opts = {}) {
     const child = desktop.childProcess.spawn(cmd, args, {
       cwd: opts.cwd,
       env: opts.env,
       shell: false,
     });
     return wrapProcess(child);
+  }
+
+  /** @param {string} cmd @param {string[]} args @param {{cwd?: string, env?: Record<string,string>}} [opts] */
+  function spawnProc(cmd, args, opts = {}) {
+    const release = queue.trackSpawn();
+    let handle;
+    try {
+      handle = rawSpawn(cmd, args, opts);
+    } catch (error) {
+      release();
+      throw error;
+    }
+    handle.onExit(() => release());
+    handle.onError(() => release());
+    return handle;
   }
 
   /**
@@ -195,43 +217,91 @@ export async function createPlatform(existingDesktop) {
    */
   function runProc(cmd, args, opts = {}) {
     return new Promise((resolve, reject) => {
-      const handle = spawnProc(cmd, args, { cwd: opts.cwd, env: opts.env });
       let stdout = '';
       let stderr = '';
       let settled = false;
       /** @type {ReturnType<typeof setTimeout> | null} */
       let timer = null;
+      /** @type {ReturnType<typeof setTimeout> | null} */
+      let killTimer = null;
+      /** @type {ReturnType<typeof setTimeout> | null} */
+      let settleTimer = null;
+      /** @type {ProcessHandle | null} */
+      let handle = null;
+      /** @type {(() => void) | null} */
+      let releaseSlot = null;
+
+      const clearTimers = () => {
+        if (timer) { clearTimeout(timer); timer = null; }
+        if (killTimer) { clearTimeout(killTimer); killTimer = null; }
+        if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
+      };
 
       const finish = (result) => {
         if (settled) return;
         settled = true;
-        if (timer) clearTimeout(timer);
+        clearTimers();
+        releaseSlot?.();
+        releaseSlot = null;
         resolve(result);
       };
 
-      handle.onOutput('stdout', (chunk) => { stdout += chunk; });
-      handle.onOutput('stderr', (chunk) => { stderr += chunk; });
-      handle.onError((err) => {
+      const fail = (err) => {
         if (settled) return;
         settled = true;
-        if (timer) clearTimeout(timer);
+        clearTimers();
+        releaseSlot?.();
+        releaseSlot = null;
         reject(err);
-      });
-      handle.onExit((code, signal) => {
-        finish({ stdout, stderr, code, signal, truncated: false });
+      };
+
+      const priority = processPriority(cmd);
+      const task = queue.enqueue(priority, (release) => {
+        if (settled) {
+          release();
+          return;
+        }
+        releaseSlot = release;
+        try {
+          handle = rawSpawn(cmd, args, { cwd: opts.cwd, env: opts.env });
+        } catch (err) {
+          fail(err instanceof Error ? err : new Error(String(err)));
+          return;
+        }
+
+        handle.onOutput('stdout', (chunk) => { stdout += chunk; });
+        handle.onOutput('stderr', (chunk) => { stderr += chunk; });
+        handle.onError(fail);
+        handle.onExit((code, signal) => {
+          finish({ stdout, stderr, code, signal, truncated: false });
+        });
+
+        if (typeof opts.input === 'string') {
+          handle.write(opts.input)
+            .catch(() => {})
+            .finally(() => { handle?.end().catch(() => {}); });
+        } else {
+          handle.end().catch(() => {});
+        }
       });
 
       if (typeof opts.timeout === 'number' && opts.timeout > 0) {
         timer = setTimeout(() => {
+          if (settled) return;
+          if (!task.isStarted() || !handle) {
+            task.cancel();
+            finish({ stdout, stderr, code: null, signal: 'SIGKILL', truncated: false });
+            return;
+          }
           handle.kill('SIGTERM').catch(() => {});
-          setTimeout(() => handle.kill('SIGKILL').catch(() => {}), 2000);
+          killTimer = setTimeout(() => {
+            if (settled) return;
+            handle?.kill('SIGKILL').catch(() => {});
+            settleTimer = setTimeout(() => {
+              finish({ stdout, stderr, code: null, signal: 'SIGKILL', truncated: false });
+            }, TIMEOUT_EXIT_GRACE_MS);
+          }, TIMEOUT_KILL_GRACE_MS);
         }, opts.timeout);
-      }
-
-      if (typeof opts.input === 'string') {
-        handle.write(opts.input).then(() => handle.end()).catch(() => {});
-      } else {
-        handle.end().catch(() => {});
       }
     });
   }
