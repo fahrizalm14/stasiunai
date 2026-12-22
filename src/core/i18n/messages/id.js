@@ -575,4 +575,10 @@ export const messages = {
   "editor.unsaved_window_title": "Ada perubahan belum disimpan",
   "editor.unsaved_window_body": "{count} file di jendela \"{folder}\" punya perubahan yang belum disimpan.",
   "editor.save_all": "Simpan semua",
+  "doc.undo": "Urungkan (⌘Z)",
+  "doc.redo": "Ulangi (⌘⇧Z)",
+  "doc.ok": "Simpan",
+  "doc.opening": "Membuka dokumen…",
+  "doc.save_blocked_status": "Simpan diblokir",
+  "doc.saved_as_toast": "{name} tersimpan sebagai salinan baru.",
 };

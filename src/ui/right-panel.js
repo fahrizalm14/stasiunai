@@ -201,6 +201,7 @@ export function createRightPanel(opts) {
   const artifactsTab = createArtifactsTab(navigation.getView('artifacts'), {
     getPlatform,
     getWorkspace: opts.getWorkspace,
+    onEditDocument: opts.onEditDocument,
     onItemsChange: items => navigation.setArtifacts(items),
   });
   const memoryTab = opts.createMemoryTab?.(navigation.getView('memory'), {

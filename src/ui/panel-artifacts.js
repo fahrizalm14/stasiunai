@@ -24,6 +24,7 @@ import { createArtifactViewer } from './artifact-viewer.js';
  * @param {{
  *   getPlatform: () => import('../platform/contract.js').Platform | null,
  *   onItemsChange?: (items: import('../core/artifacts.js').ArtifactItem[]) => void,
+ *   onEditDocument?: (absPath: string) => Promise<boolean> | boolean,
  * }} opts
  */
 export function createArtifactsTab(container, opts) {
@@ -208,7 +209,7 @@ export function createArtifactsTab(container, opts) {
     try {
       const snapshotPath = await selectedSnapshot(platform, item.path, versionKey);
       if (seq !== previewSeq || typeof document === 'undefined') return;
-      const preview = await renderFilePreview(platform, item, snapshotPath, { ...scope, projectRoot: item.projectRoot }, () => openSelected(false));
+      const preview = await renderFilePreview(platform, item, snapshotPath, { ...scope, projectRoot: item.projectRoot }, () => openSelected(false), opts.onEditDocument);
       if (seq === previewSeq) previewBody.replaceChildren(preview);
     } catch (err) {
       if (seq === previewSeq) showPreviewError(err);

@@ -20,7 +20,7 @@ import { createToaster } from './ui/toast.js';
 import { suggestAgent } from './core/limit-switch.js';
 import { artifactPathForStep, getArtifactKind, normalizePath, readImageDataUrl } from './core/artifacts.js';
 import { openLocalLink } from './ui/local-link.js';
-import { isCredentialPath, resolveSafePath } from './core/workspace-editor.js';
+import { isCredentialPath, resolveSafePath, resolveWorkspaceRoot } from './core/workspace-editor.js';
 import { openArtifact } from './ui/artifact-preview.js';
 import { createPopoverMenu } from './ui/conv-menu.js';
 import { createFolderPicker } from './ui/folder-picker.js';
@@ -38,6 +38,7 @@ import { describeModelQuota, openQuotaPopover } from './ui/quota-popover.js';
 import { createContextMeter } from './ui/context-meter.js';
 import { createRightPanel } from './ui/right-panel.js';
 import { createCodeEditorManager } from './ui/code-editor-manager.js';
+import { readImageFileBytes } from './core/documents/document-files.js';
 import { createSideChats } from './ui/side-chat.js';
 import { displayPath } from './ui/step-summary.js';
 import { wireNarrowDrawers } from './ui/drawers.js';
@@ -255,6 +256,18 @@ function mountChatShell() {
       const conv = store.getActiveConversation();
       if (conv) sideChats.ask(conv, `/btw ${text}`);
     },
+    // Artefak → document editor for registered kinds that have one (CSV, PDF).
+    onEditDocument: async absPath => {
+      const platform = canSend(store.state) ? activePlatform : null;
+      const cwd = store.getActiveConversation()?.cwd || '';
+      if (!platform || !codeEditor || !cwd) return false;
+      const root = await resolveWorkspaceRoot(platform, cwd).catch(() => '');
+      if (!root || !absPath.startsWith(root === '/' ? '/' : `${root}/`)) {
+        toaster?.show('File ini berada di luar folder kerja, jadi tidak dapat disunting di Editor.', { tone: 'warning' });
+        return false;
+      }
+      return codeEditor.openFile(absPath.slice(root === '/' ? 1 : root.length + 1), cwd);
+    },
     createMemoryTab: (view, deps) => createMemoryTab(view, {
       ...deps, memory, getHome: () => homeDir || '~', toast: (message, options) => toaster.show(message, options),
     }),
@@ -266,6 +279,18 @@ function mountChatShell() {
     toast: (message, options) => toaster?.show(message, options),
     onFilesChanged: () => rightPanel?.refreshChanges(),
     onOpenInArtifacts: path => rightPanel?.openWorkspaceArtifact(path),
+    // Document editors replace pictures with an image picked through the in-app browser.
+    pickImage: cwd => new Promise(resolve => {
+      const platform = canSend(store.state) ? activePlatform : null;
+      if (!platform?.fs?.list) { resolve(null); return; }
+      void filePicker.open({
+        initialPath: cwd || '~',
+        async onPick(paths) {
+          try { resolve(paths[0] ? await readImageFileBytes(platform, paths[0]) : null); }
+          catch (err) { toaster?.show(err?.message || 'Gambar gagal dibaca.', { tone: 'error' }); resolve(null); }
+        },
+      });
+    }),
   });
   topbarRight.append(topbarSession, topbarContext, codeEditor.toggleBtn, rightPanel.toggleBtn);
   topbar.append(topbarLeft, topbarRight);

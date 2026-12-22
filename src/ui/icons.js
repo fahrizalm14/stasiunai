@@ -25,6 +25,33 @@ const ICON_SHAPES = {
   'chevron-down': [
     ['path', { d: 'm6 9 6 6 6-6' }],
   ],
+  'chevron-left': [
+    ['path', { d: 'm15 6-6 6 6 6' }],
+  ],
+  undo: [
+    ['path', { d: 'M9 14 4 9l5-5' }],
+    ['path', { d: 'M4 9h10.5a5.5 5.5 0 0 1 0 11H11' }],
+  ],
+  redo: [
+    ['path', { d: 'm15 14 5-5-5-5' }],
+    ['path', { d: 'M20 9H9.5a5.5 5.5 0 0 0 0 11H13' }],
+  ],
+  play: [
+    ['path', { d: 'M7 4v16l13-8Z' }],
+  ],
+  image: [
+    ['rect', { x: '3', y: '3', width: '18', height: '18', rx: '2' }],
+    ['circle', { cx: '9', cy: '9', r: '2' }],
+    ['path', { d: 'm21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21' }],
+  ],
+  'zoom-in': [
+    ['circle', { cx: '11', cy: '11', r: '7' }],
+    ['path', { d: 'm20 20-3.5-3.5M11 8v6M8 11h6' }],
+  ],
+  'zoom-out': [
+    ['circle', { cx: '11', cy: '11', r: '7' }],
+    ['path', { d: 'm20 20-3.5-3.5M8 11h6' }],
+  ],
   'chevron-right': [
     ['path', { d: 'm9 6 6 6-6 6' }],
   ],
