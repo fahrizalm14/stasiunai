@@ -2,7 +2,8 @@
 
 import { BRAIN_DIR, CODEX_IMAGES_DIR, LEGACY_BRAIN_DIR, SNAPSHOT_DIR, UPLOADS_DIR, checkedArtifactPath, isAllowedArtifactPath, normalizePath, resolveArtifactPath, snapshotDirectory } from './artifact-paths.js';
 import { hideDuplicateImageCopies } from './artifact-copies.js';
-import { decodeFileText, isInsidePath, readBoundedFile } from './scoped-files.js';
+import { documentKindForPath } from './documents/document-kinds.js';
+import { decodeFileText, isInsidePath, readBoundedFile, realPath } from './scoped-files.js';
 import { splitUploadedImages } from './uploaded-images.js';
 
 export { checkedArtifactPath, isAllowedArtifactPath, normalizePath, resolveArtifactPath, validateLocalPreviewUrl } from './artifact-paths.js';
@@ -10,7 +11,7 @@ export { checkedArtifactPath, isAllowedArtifactPath, normalizePath, resolveArtif
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
 
-/** @typedef {'html'|'markdown'|'text'|'svg'|'image'|'pdf'} ArtifactKind */
+/** @typedef {'html'|'markdown'|'text'|'svg'|'image'|'pdf'|'document'} ArtifactKind */
 /** @typedef {{ path: string, name: string, kind: ArtifactKind, source: 'step'|'antigravity'|'codex'|'upload' }} ArtifactItem */
 
 /** @type {Record<string, ArtifactKind>} */
@@ -20,6 +21,7 @@ export const ARTIFACT_EXTENSIONS = {
   '.md': 'markdown',
   '.txt': 'text',
   '.csv': 'text',
+  '.tsv': 'text',
   '.svg': 'svg',
   '.png': 'image',
   '.jpg': 'image',
@@ -27,6 +29,10 @@ export const ARTIFACT_EXTENSIONS = {
   '.gif': 'image',
   '.webp': 'image',
   '.pdf': 'pdf',
+  '.xlsx': 'document',
+  '.xls': 'document',
+  '.docx': 'document',
+  '.pptx': 'document',
 };
 
 /** @type {Record<string, string>} */
@@ -141,7 +147,7 @@ function extractPathsFromDetail(detail) {
       if (!trimmed.includes('\n') && isArtifactPath(trimmed)) {
         out.push(trimmed);
       } else {
-        const matches = trimmed.match(/(?:~\/|\/|[a-zA-Z0-9._-]+\/)?[a-zA-Z0-9._\/-]+\.(?:html|htm|md|svg|png|jpe?g|gif|webp|pdf)\b/gi);
+        const matches = trimmed.match(/(?:~\/|\/|[a-zA-Z0-9._-]+\/)?[a-zA-Z0-9._\/-]+\.(?:html|htm|md|svg|png|jpe?g|gif|webp|pdf|csv|tsv|xlsx|xls|docx|pptx)\b/gi);
         if (matches) out.push(...matches);
       }
       return;
@@ -311,6 +317,24 @@ export async function collectReportedArtifacts(platform, text, { cwd, home, proj
 }
 
 /**
+ * Documents the agent reported anywhere on disk. They are only listed here: opening one outside the chat's
+ * folders asks the user first.
+ */
+async function collectReportedDocuments(platform, messages) {
+  const text = messages.filter(message => message.role === 'assistant' && message.status === 'done')
+    .map(message => String(message.text ?? '').slice(message.answerOffset ?? 0)).join('\n');
+  const found = [];
+  for (const raw of new Set(reportedArtifactPaths(text).slice(-100))) {
+    const path = normalizePath(raw);
+    const kind = getArtifactKind(path);
+    if (!kind || !documentKindForPath(path)) continue;
+    const canonical = await realPath(platform, path, { file: true }).catch(() => '');
+    if (getArtifactKind(canonical) === kind) found.push({ path, name: path.split('/').at(-1), kind, source: 'step' });
+  }
+  return found;
+}
+
+/**
  * Collect artifacts from file steps, attachments, and agent output folders.
  * @param {import('../platform/contract.js').Platform} platform
  * @param {import('../ui/state.js').Conversation} conv
@@ -332,6 +356,7 @@ export async function collectConversationArtifacts(platform, conv, { projectRoot
   const managed = outputs ? await collectReportedArtifacts(platform, outputs, { home, outputRoot }) : [];
   const reported = await collectReportedArtifacts(platform,
     legacy.filter(message => message.role === 'assistant').map(message => message.text).join('\n'), { cwd, home, projectRoot: project });
+  const documents = await collectReportedDocuments(platform, messages);
   const uploadsRoot = `${home}/${UPLOADS_DIR}`;
   const uploads = messages.filter(message => message.role === 'user')
     .flatMap(message => splitUploadedImages(message.text).paths)
@@ -347,7 +372,7 @@ export async function collectConversationArtifacts(platform, conv, { projectRoot
   const seen = new Set();
   /** @type {ArtifactItem[]} */
   const items = [];
-  for (const item of [...managed, ...stepItems, ...reported, ...uploads, ...agyItems, ...codexItems]) {
+  for (const item of [...managed, ...stepItems, ...reported, ...documents, ...uploads, ...agyItems, ...codexItems]) {
     if (seen.has(item.path)) continue;
     seen.add(item.path);
     items.push(item);

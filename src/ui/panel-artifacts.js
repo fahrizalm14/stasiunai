@@ -11,10 +11,11 @@ import {
   snapshotArtifactVersion,
   validateLocalPreviewUrl,
 } from '../core/artifacts.js';
+import { documentKindForPath } from '../core/documents/document-kinds.js';
 import { isCredentialPath } from '../core/workspace-editor.js';
 import { createIcon } from './icons.js';
 import { createFileIcon } from './language-icons.js';
-import { createArtifactFrame, openArtifact, renderFilePreview } from './artifact-preview.js';
+import { createArtifactFrame, createDocumentNote, openArtifact, renderFilePreview } from './artifact-preview.js';
 import { createSpinner } from './spinner.js';
 import { createArtifactViewer } from './artifact-viewer.js';
 
@@ -24,7 +25,7 @@ import { createArtifactViewer } from './artifact-viewer.js';
  * @param {{
  *   getPlatform: () => import('../platform/contract.js').Platform | null,
  *   onItemsChange?: (items: import('../core/artifacts.js').ArtifactItem[]) => void,
- *   onEditDocument?: (absPath: string) => Promise<boolean> | boolean,
+ *   onOpenDocument?: (absPath: string) => Promise<boolean | 'denied'> | boolean,
  * }} opts
  */
 export function createArtifactsTab(container, opts) {
@@ -116,6 +117,9 @@ export function createArtifactsTab(container, opts) {
   /** @type {Map<string, import('../core/artifacts.js').ArtifactItem>} */
   const openedWorkspace = new Map();
   let selectedPath = '';
+  // 'opened' while the selected document shows in the Editor window, 'denied' when the user refused access to
+  // its folder. The panel then only shows a note.
+  let documentStatus = '';
   let activeLocalUrl = '';
   let previewSeq = 0;
   let refreshSeq = 0;
@@ -156,7 +160,8 @@ export function createArtifactsTab(container, opts) {
   }
 
   function populateVersions(filePath, selectedVersion = 'latest') {
-    const versions = getHistory(activeConv?.id, filePath);
+    // Binary documents are recorded without a copy, so only versions with content can be picked.
+    const versions = getHistory(activeConv?.id, filePath).filter(v => v.snapshotPath || !documentKindForPath(filePath));
     if (!versions.length) {
       versionSelect.hidden = true;
       versionSelect.replaceChildren();
@@ -188,10 +193,8 @@ export function createArtifactsTab(container, opts) {
     return versions.find(version => String(version.version) === versionKey)?.snapshotPath;
   }
 
-  async function renderArtifactPreview(item, versionKey = 'latest') {
-    const platform = opts.getPlatform();
-    if (!platform || !item) return;
-
+  /** Show the header and a loading row for an item; the returned number identifies this preview. */
+  function beginPreview(item) {
     activeLocalUrl = '';
     urlReloadBtn.hidden = true;
     viewer.show();
@@ -205,11 +208,32 @@ export function createArtifactsTab(container, opts) {
     loading.className = 'panel-loading-row';
     loading.append(createSpinner({ size: 13 }), Object.assign(doc.createElement('span'), { textContent: t('panel.remaining.0') }));
     previewBody.replaceChildren(loading);
+    return seq;
+  }
+
+  /** Show the latest version: documents open straight in their editor, other kinds in the panel. */
+  async function showLatest(item) {
+    documentStatus = '';
+    if (opts.onOpenDocument && documentKindForPath(item.path)) {
+      const seq = beginPreview(item);
+      const result = await Promise.resolve(opts.onOpenDocument(item.path)).catch(() => false);
+      if (seq !== previewSeq || typeof document === 'undefined') return;
+      documentStatus = result === 'denied' ? 'denied' : result ? 'opened' : '';
+    }
+    await renderArtifactPreview(item);
+  }
+
+  async function renderArtifactPreview(item, versionKey = 'latest') {
+    const platform = opts.getPlatform();
+    if (!platform || !item) return;
+    const seq = beginPreview(item);
 
     try {
       const snapshotPath = await selectedSnapshot(platform, item.path, versionKey);
       if (seq !== previewSeq || typeof document === 'undefined') return;
-      const preview = await renderFilePreview(platform, item, snapshotPath, { ...scope, projectRoot: item.projectRoot }, () => openSelected(false), opts.onEditDocument);
+      const preview = documentStatus && versionKey === 'latest' && !snapshotPath
+        ? createDocumentNote(t(documentStatus === 'denied' ? 'panel.document.denied' : 'panel.document.opened'))
+        : await renderFilePreview(platform, item, snapshotPath, { ...scope, projectRoot: item.projectRoot }, () => openSelected(false));
       if (seq === previewSeq) previewBody.replaceChildren(preview);
     } catch (err) {
       if (seq === previewSeq) showPreviewError(err);
@@ -245,7 +269,7 @@ export function createArtifactsTab(container, opts) {
     selectedPath = path;
     populateVersions(path);
     renderList();
-    void renderArtifactPreview(item, 'latest');
+    void showLatest(item);
   }
 
   function renderList() {
@@ -267,7 +291,7 @@ export function createArtifactsTab(container, opts) {
 
       const tagEl = doc.createElement('span');
       tagEl.className = 'artifact-row-tag';
-      tagEl.textContent = item.source === 'antigravity' ? 'Antigravity' : item.source === 'codex' ? 'Codex' : item.kind.toUpperCase();
+      tagEl.textContent = item.source === 'antigravity' ? 'Antigravity' : item.source === 'codex' ? 'Codex' : (documentKindForPath(item.path) ?? item.kind).toUpperCase();
 
       btn.append(createFileIcon(item.name), nameEl, tagEl);
       btn.addEventListener('click', () => selectArtifact(item.path));
@@ -413,7 +437,9 @@ export function createArtifactsTab(container, opts) {
 
   versionSelect.addEventListener('change', () => {
     const current = items.find((i) => i.path === selectedPath);
-    if (current) void renderArtifactPreview(current, versionSelect.value);
+    if (!current) return;
+    if (versionSelect.value === 'latest') void showLatest(current);
+    else void renderArtifactPreview(current, versionSelect.value);
   });
 
   openAppBtn.addEventListener('click', () => void openSelected(false));

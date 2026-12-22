@@ -207,8 +207,6 @@
 .doc-annot.is-selected { box-shadow: 0 0 0 2px var(--accent); }
 .doc-annot.is-ghost { pointer-events: none; border-style: dashed; }
 
-.artifact-edit-doc-btn { margin-inline-end: 8px; }
-
 @media (prefers-reduced-motion: reduce) {
   .doc-tool-btn { transition: none; }
 }

@@ -20,7 +20,7 @@ import { createToaster } from './ui/toast.js';
 import { suggestAgent } from './core/limit-switch.js';
 import { artifactPathForStep, getArtifactKind, normalizePath, readImageDataUrl } from './core/artifacts.js';
 import { openLocalLink } from './ui/local-link.js';
-import { isCredentialPath, resolveSafePath, resolveWorkspaceRoot } from './core/workspace-editor.js';
+import { isCredentialPath, resolveSafePath } from './core/workspace-editor.js';
 import { openArtifact } from './ui/artifact-preview.js';
 import { createPopoverMenu } from './ui/conv-menu.js';
 import { createFolderPicker } from './ui/folder-picker.js';
@@ -38,6 +38,8 @@ import { describeModelQuota, openQuotaPopover } from './ui/quota-popover.js';
 import { createContextMeter } from './ui/context-meter.js';
 import { createRightPanel } from './ui/right-panel.js';
 import { createCodeEditorManager } from './ui/code-editor-manager.js';
+import { createDocumentOpener } from './ui/documents/document-opener.js';
+import { createAccessDialog } from './ui/editor-dialogs.js';
 import { readImageFileBytes } from './core/documents/document-files.js';
 import { createSideChats } from './ui/side-chat.js';
 import { displayPath } from './ui/step-summary.js';
@@ -256,24 +258,21 @@ function mountChatShell() {
       const conv = store.getActiveConversation();
       if (conv) sideChats.ask(conv, `/btw ${text}`);
     },
-    // Artefak → document editor for registered kinds that have one (CSV, PDF).
-    onEditDocument: async absPath => {
-      const platform = canSend(store.state) ? activePlatform : null;
-      const cwd = store.getActiveConversation()?.cwd || '';
-      if (!platform || !codeEditor || !cwd) return false;
-      const root = await resolveWorkspaceRoot(platform, cwd).catch(() => '');
-      if (!root || !absPath.startsWith(root === '/' ? '/' : `${root}/`)) {
-        toaster?.show('File ini berada di luar folder kerja, jadi tidak dapat disunting di Editor.', { tone: 'warning' });
-        return false;
-      }
-      return codeEditor.openFile(absPath.slice(root === '/' ? 1 : root.length + 1), cwd);
-    },
+    onOpenDocument: absPath => documentOpener.open(absPath),
     createMemoryTab: (view, deps) => createMemoryTab(view, {
       ...deps, memory, getHome: () => homeDir || '~', toast: (message, options) => toaster.show(message, options),
     }),
   });
+  // Artefak and chat links → document editor. Folders outside the chat are opened only with permission.
+  const documentOpener = createDocumentOpener({
+    getPlatform: () => (canSend(store.state) ? activePlatform : null),
+    getConversation: () => store.getActiveConversation(),
+    openFile: async (relPath, cwd) => (codeEditor ? codeEditor.openFile(relPath, cwd) : false),
+    askAccess: createAccessDialog(shell),
+  });
   codeEditor = createCodeEditorManager({
     shell,
+    isGrantedFolder: documentOpener.isGranted,
     getPlatform: () => (canSend(store.state) ? activePlatform : null),
     openMenu: menuOpts => popoverMenu.open(menuOpts),
     toast: (message, options) => toaster?.show(message, options),

@@ -69,7 +69,10 @@ Editor ruang kerja membuka format di bawah ini dengan editor bawaan. File lain t
 
 ## Artefak
 
-CSV dan PDF terdaftar di Artefak, dan pratinjaunya punya tombol **Sunting di Editor** jika file berada di folder kerja aktif. Office dan TSV belum terdaftar sebagai jenis Artefak, jadi hanya bisa dibuka dari pohon file Editor.
+- Semua format di atas terdaftar di Artefak. Klik nama file langsung membuka editornya. Tautan dokumen di chat memakai jalur yang sama.
+- `src/core/documents/document-location.js` menentukan folder editor: folder keluaran chat (`~/.stasiunai/artifacts/<id>/output`) atau folder kerja chat. Symlink diselesaikan lebih dulu, dan file di luar kedua folder itu baru dibuka setelah pengguna menekan **Izinkan**. Izin berlaku untuk satu folder sampai aplikasi ditutup (`src/ui/documents/document-opener.js`). File kredensial tetap ditolak.
+- File yang tidak bisa dibuka di Editor tetap bisa dibuka lewat aplikasi bawaan. CSV dan TSV menampilkan teksnya.
+- Riwayat versi hanya tersedia untuk CSV dan TSV, sebagai teks baca saja. Office dan PDF tidak disalin per versi.
 
 ## Fixture
 
