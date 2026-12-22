@@ -248,13 +248,17 @@ export function createMessageNode(msg, handlers) {
   const errorText = document.createElement('p');
   errorText.className = 'msg-error-text';
 
+  // Bold status label first: what happened, before the explanation and the actions.
+  const errorLabel = document.createElement('strong');
+  errorLabel.className = 'msg-error-label';
+
   const errorCode = document.createElement('span');
   errorCode.className = 'msg-error-code';
   errorCode.hidden = true;
 
   const errorBody = document.createElement('div');
   errorBody.className = 'msg-error-body';
-  errorBody.append(errorCode, errorText);
+  errorBody.append(errorLabel, errorCode, errorText);
 
   const errorActions = document.createElement('div');
   errorActions.className = 'msg-error-actions';
@@ -474,6 +478,9 @@ export function createMessageNode(msg, handlers) {
     backgroundBtn.hidden = !nextMsg.retryContext || sessionGone || superseded;
     if (nextMsg.error && !blockedNow) {
       errorBox.hidden = false;
+      errorBox.dataset.state = sessionGone ? 'session-lost' : nextMsg.status === 'interrupted' ? 'interrupted' : 'failed';
+      errorLabel.textContent = t(sessionGone ? 'chat.error.session_lost'
+        : nextMsg.status === 'interrupted' ? 'chat.error.interrupted' : 'chat.error.failed');
       if (sessionGone) {
         errorCode.hidden = true;
         errorCode.textContent = '';

@@ -803,7 +803,7 @@ test('a reported file opens its own diff and a missing path never shows a differ
   root.append(timeline.el);
   timeline.update('Artefak: /Users/dev/proj/src/a.js\nArtefak: /outside/a.js', []);
   const [file, missing] = timeline.el.querySelectorAll('.answer-file');
-  expect(file.textContent).toBe('src/a.js');
+  expect(file.textContent).toBe('src/a.jsBuka');
   file.dispatchEvent(new Event('click'));
   expect(panel.isOpen()).toBe(true);
   expect(panel.getTab()).toBe('changes');

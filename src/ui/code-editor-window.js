@@ -1,5 +1,6 @@
-// Code Editor Lite orchestrator: topbar toggle, floating non-modal window, File Explorer,
-// multi-tab editor with dirty state, external-conflict detection, and safe internal dialogs.
+// Code Editor Lite window for ONE folder: floating non-modal window, File Explorer, multi-tab editor with dirty
+// state, external-conflict detection, Git marks and diff, and safe internal dialogs. Several of these can be open
+// at once (see code-editor-manager.js); a window never changes folder after it is bound.
 
 import { getArtifactKind, getImageMime } from '../core/artifacts.js';
 import { onLocaleChange, t } from '../core/i18n/index.js';
@@ -10,17 +11,18 @@ import {
   readWorkspaceImage,
   saveEditableFile,
 } from '../core/workspace-editor.js';
-import { manageDialog } from './dialog-lifecycle.js';
 import { modeForPath } from './editor-assets.js';
+import { createConfirmModal, createUnsavedDialog } from './editor-dialogs.js';
+import { createEditorDiff } from './editor-diff.js';
+import { createEditorGit } from './editor-git.js';
 import { createEditorPreview, previewKindForPath } from './editor-preview.js';
 import { createEditorSurface } from './editor-surface.js';
 import { createEditorTree } from './editor-tree.js';
-import { createFloatingWindow } from './floating-window.js';
+import { BOUNDS_STORAGE_KEY, createFloatingWindow } from './floating-window.js';
 import { createIcon } from './icons.js';
 import { createFileIcon } from './language-icons.js';
 import { createPromptModal } from './prompt-modal.js';
 import { isInModalDialog } from './right-panel.js';
-import { setButtonBusy } from './spinner.js';
 
 const MIN_EXPLORER_WIDTH = 150;
 const MAX_EXPLORER_WIDTH = 420;
@@ -42,70 +44,6 @@ function remapPath(path, oldPrefix, newPrefix) {
   return path;
 }
 
-function createConfirmModal(host) {
-  const dialog = document.createElement('dialog');
-  dialog.className = 'stasiun-dialog editor-modal-dialog';
-
-  const titleEl = document.createElement('h2');
-  titleEl.className = 'dialog-title';
-  const bodyEl = document.createElement('p');
-  bodyEl.className = 'dialog-body';
-  const errorEl = document.createElement('p');
-  errorEl.className = 'panel-status-msg is-error';
-  errorEl.setAttribute('role', 'alert');
-  errorEl.hidden = true;
-
-  const footer = document.createElement('div');
-  footer.className = 'dialog-footer';
-  const cancelBtn = document.createElement('button');
-  cancelBtn.type = 'button';
-  cancelBtn.className = 'btn-secondary';
-  cancelBtn.setAttribute('autofocus', '');
-  const confirmBtn = document.createElement('button');
-  confirmBtn.type = 'button';
-  confirmBtn.className = 'btn-primary';
-  footer.append(cancelBtn, confirmBtn);
-
-  dialog.append(titleEl, bodyEl, errorEl, footer);
-  host.appendChild(dialog);
-
-  const ctrl = manageDialog(dialog, titleEl, confirmBtn, 'editor-confirm-title');
-  /** @type {(() => Promise<void>) | null} */
-  let handler = null;
-
-  dialog.addEventListener('close', () => {
-    dialog.returnValue = '';
-    handler = null;
-  });
-  cancelBtn.addEventListener('click', () => ctrl.close());
-  confirmBtn.addEventListener('click', async () => {
-    if (!handler || confirmBtn.disabled) return;
-    errorEl.hidden = true;
-    const label = confirmBtn.textContent;
-    setButtonBusy(confirmBtn, true, t('editor.processing'));
-    try {
-      await handler();
-      setButtonBusy(confirmBtn, false, label);
-      ctrl.close();
-    } catch (err) {
-      setButtonBusy(confirmBtn, false, label);
-      errorEl.textContent = err instanceof Error && err.message ? err.message : t('editor.error_generic');
-      errorEl.hidden = false;
-    }
-  });
-
-  return ({ title, body, confirmLabel, danger = false, onConfirm }) => {
-    titleEl.textContent = title;
-    bodyEl.textContent = body;
-    cancelBtn.textContent = t('editor.cancel');
-    confirmBtn.textContent = confirmLabel;
-    confirmBtn.className = danger ? 'btn-primary is-danger' : 'btn-primary';
-    errorEl.hidden = true;
-    handler = onConfirm;
-    ctrl.open(cancelBtn);
-  };
-}
-
 /**
  * Create the floating Code Editor Lite window and its topbar toggle button.
  * @param {{
@@ -115,6 +53,11 @@ function createConfirmModal(host) {
  *   toast?: (message: string, opts?: { tone?: 'info'|'success'|'warning'|'error' }) => void,
  *   onFilesChanged?: () => void,
  *   onOpenInArtifacts?: (absPath: string) => Promise<boolean> | void,
+ *   cwd?: string,
+ *   windowSlot?: number,
+ *   titleId?: string,
+ *   registerShortcut?: boolean,
+ *   onOpenChange?: (open: boolean) => void,
  *   copyText?: (text: string) => Promise<boolean>,
  *   loadCoreImpl?: () => Promise<any>,
  *   loadModeImpl?: (modeKey: string | null) => Promise<void>,
@@ -139,14 +82,24 @@ export function createCodeEditorWindow(opts) {
   toggleBtn.setAttribute('aria-expanded', 'false');
   toggleBtn.appendChild(createIcon('code', { size: 16 }));
 
-  const promptDialog = createPromptModal(shell);
+  const promptDialog = createPromptModal(shell, `editor-prompt-${opts.windowSlot ?? 0}`);
   const confirmDialog = createConfirmModal(shell);
+  const askUnsaved = createUnsavedDialog(shell);
 
   /** @type {ReturnType<typeof createEditorSurface> | null} */
   let surface = null;
   const win = createFloatingWindow(shell, {
+    titleId: opts.titleId,
+    slot: opts.windowSlot ?? 0,
+    storageKey: opts.windowSlot ? `${BOUNDS_STORAGE_KEY}:${opts.windowSlot}` : BOUNDS_STORAGE_KEY,
     onResize: () => surface?.refresh(),
-    onClose: () => syncToggle(),
+    onClose: () => { syncToggle(); opts.onOpenChange?.(false); },
+    // Closing a window with unsaved edits asks first; Cancel keeps the window and every tab as they are.
+    onBeforeClose: () => {
+      if (!hasDirtyFiles()) return true;
+      void closeWindowWithDecision();
+      return false;
+    },
   });
 
   const layout = document.createElement('div');
@@ -163,22 +116,6 @@ export function createCodeEditorWindow(opts) {
 
   const mainEl = document.createElement('div');
   mainEl.className = 'editor-main';
-
-  // Folder-switch dirty banner (shown when chat cwd changes while tabs are dirty)
-  const folderBanner = document.createElement('div');
-  folderBanner.className = 'editor-banner is-warning';
-  folderBanner.hidden = true;
-  const folderBannerMsg = document.createElement('span');
-  folderBannerMsg.className = 'editor-banner-msg';
-  const folderSaveBtn = document.createElement('button');
-  folderSaveBtn.type = 'button';
-  folderSaveBtn.className = 'panel-btn-primary editor-banner-btn';
-  folderSaveBtn.textContent = t('editor.save_and_switch');
-  const folderDiscardBtn = document.createElement('button');
-  folderDiscardBtn.type = 'button';
-  folderDiscardBtn.className = 'panel-btn-ghost editor-banner-btn';
-  folderDiscardBtn.textContent = t('editor.discard_and_switch');
-  folderBanner.append(folderBannerMsg, folderSaveBtn, folderDiscardBtn);
 
   // Open file tabs bar
   const tabsBar = document.createElement('div');
@@ -236,6 +173,13 @@ export function createCodeEditorWindow(opts) {
   openArtifactBtn.setAttribute('aria-label', t('editor.open_in_artifacts'));
   openArtifactBtn.hidden = true;
   openArtifactBtn.appendChild(createIcon('layers', { size: 14 }));
+  const diffBtn = document.createElement('button');
+  diffBtn.type = 'button';
+  diffBtn.className = 'editor-bar-text-btn editor-diff-btn';
+  diffBtn.hidden = true;
+  const diffBtnLabel = document.createElement('span');
+  diffBtnLabel.textContent = t('editor.diff.open');
+  diffBtn.append(createIcon('git-diff', { size: 14 }), diffBtnLabel);
   const wrapBtn = document.createElement('button');
   wrapBtn.type = 'button';
   wrapBtn.className = 'editor-bar-icon-btn';
@@ -256,7 +200,7 @@ export function createCodeEditorWindow(opts) {
   const saveBtnLabel = document.createElement('span');
   saveBtnLabel.textContent = t('editor.save');
   saveBtn.append(createIcon('save', { size: 13 }), saveBtnLabel);
-  fileActions.append(viewSwitch, langBadge, fallbackBadge, openArtifactBtn, wrapBtn, openExtBtn, saveBtn);
+  fileActions.append(viewSwitch, langBadge, fallbackBadge, diffBtn, openArtifactBtn, wrapBtn, openExtBtn, saveBtn);
   fileBar.append(pathWrap, fileActions);
 
   // External conflict banner
@@ -320,7 +264,17 @@ export function createCodeEditorWindow(opts) {
   stateMsg.className = 'editor-status-msg';
   statusBar.append(cursorEl, encodingEl, stateMsg);
 
-  mainEl.append(folderBanner, tabsBar, fileBar, conflictBanner, stage, statusBar);
+  // The diff pane takes the place of the editor stage until it is closed.
+  const diff = createEditorDiff({
+    getPlatform,
+    getCwd: () => activeCwd,
+    onClose: () => {
+      stage.hidden = false;
+      surface?.refresh();
+      if (!diffBtn.hidden) diffBtn.focus();
+    },
+  });
+  mainEl.append(tabsBar, fileBar, conflictBanner, diff.el, stage, statusBar);
   layout.append(explorerEl, splitter, mainEl);
   win.body.appendChild(layout);
 
@@ -341,8 +295,9 @@ export function createCodeEditorWindow(opts) {
   /** @type {OpenTab[]} */
   let tabs = [];
   let activeRelPath = '';
-  let activeCwd = '~';
-  let pendingCwd = '';
+  let activeCwd = opts.cwd || '~';
+  // A window belongs to one folder. Without `cwd` it binds to the first chat folder it is given, then stays.
+  let bound = Boolean(opts.cwd);
   let lastCursor = { line: 1, col: 1 };
   let explorerHidden = false;
   let explorerWidth = DEFAULT_EXPLORER_WIDTH;
@@ -415,6 +370,7 @@ export function createCodeEditorWindow(opts) {
       workspace.hidden = true;
       viewSwitch.hidden = true;
       openArtifactBtn.hidden = true;
+      diffBtn.hidden = true;
       unreadableArtifactBtn.hidden = true;
       preview.clear();
       saveBtn.disabled = true;
@@ -430,6 +386,7 @@ export function createCodeEditorWindow(opts) {
       ? (name.includes('.') ? name.split('.').pop().toUpperCase() : 'IMG')
       : modeForPath(name).label;
     openArtifactBtn.hidden = !canOpenArtifact;
+    diffBtn.hidden = !gitState.isRepo() || Boolean(tab.imageUrl);
     conflictBanner.hidden = !tab.conflict;
     conflictMsg.textContent = t('editor.conflict_msg', { name });
     emptyState.hidden = true;
@@ -533,6 +490,7 @@ export function createCodeEditorWindow(opts) {
   });
 
   function activateTab(relPath) {
+    diff.hide();
     activeRelPath = relPath;
     const tab = activeTab();
     tree.setActiveFile(relPath);
@@ -618,6 +576,7 @@ export function createCodeEditorWindow(opts) {
     tab.baseDigest = res.digest || '';
     tab.conflict = false;
     opts.onFilesChanged?.();
+    void gitState.refresh();
     return true;
   }
 
@@ -671,31 +630,63 @@ export function createCodeEditorWindow(opts) {
     }
   }
 
-  function closeTab(relPath) {
+  /** Save one tab, reporting a failure to the user. Resolves false when it was not saved (conflict or error). */
+  async function trySave(tab) {
+    try {
+      return await saveTab(tab);
+    } catch (err) {
+      opts.toast?.(err instanceof Error && err.message ? err.message : t('editor.error_save'), { tone: 'error' });
+      return false;
+    }
+  }
+
+  /** Closing a tab with unsaved edits offers Save, Discard changes, or Cancel. */
+  async function closeTab(relPath) {
     const tab = tabs.find(item => item.relPath === relPath);
     if (!tab) return;
     if (!isDirty(tab)) { removeTab(relPath); return; }
     const name = relPath.split('/').pop() || relPath;
-    confirmDialog({
+    const choice = await askUnsaved({
       title: t('editor.unsaved_close_title'),
       body: t('editor.unsaved_close_body', { name }),
-      confirmLabel: t('editor.discard_changes'),
-      danger: true,
-      async onConfirm() { removeTab(relPath); },
     });
+    if (choice === 'cancel') return;
+    if (choice === 'save' && !await trySave(tab)) return;
+    removeTab(relPath);
   }
 
-  function applyRootSwitch(nextCwd) {
+  /** Closing the window with unsaved edits offers Save all, Discard changes, or Cancel. */
+  async function closeWindowWithDecision() {
+    const dirty = tabs.filter(isDirty);
+    if (!dirty.length) { win.close({ force: true }); return; }
+    const choice = await askUnsaved({
+      title: t('editor.unsaved_window_title'),
+      body: t('editor.unsaved_window_body', { count: dirty.length, folder: folderLabel(activeCwd) }),
+      saveLabel: t('editor.save_all'),
+    });
+    if (choice === 'cancel') return;
+    if (choice === 'save') {
+      for (const tab of dirty) if (!await trySave(tab)) return;
+    } else {
+      for (const tab of dirty) removeTab(tab.relPath);
+    }
+    win.close({ force: true });
+  }
+
+  /** Bind an unbound window to a folder once; later calls never move it. */
+  function bindFolder(nextCwd) {
+    if (bound) return;
+    bound = true;
     activeCwd = nextCwd || '~';
-    pendingCwd = '';
-    folderBanner.hidden = true;
-    tabs = [];
-    activeRelPath = '';
     updateTitle();
     tree.setRoot(activeCwd, { loadNow: win.isOpen() });
-    tree.setActiveFile('');
-    renderTabs();
-    updateStatusAndBar();
+    if (win.isOpen()) void gitState.refresh();
+  }
+
+  async function showDiff(relPath, mark) {
+    const tab = tabs.find(item => item.relPath === relPath);
+    stage.hidden = true;
+    await diff.show(relPath, { untracked: mark === 'U', unsaved: Boolean(tab && isDirty(tab)) });
   }
 
   const tree = createEditorTree(explorerEl, {
@@ -703,7 +694,7 @@ export function createCodeEditorWindow(opts) {
     getCwd: () => activeCwd,
     onOpenFile: openFile,
     onOpenInArtifacts: opts.onOpenInArtifacts,
-    onFilesMutated: () => opts.onFilesChanged?.(),
+    onFilesMutated: () => { opts.onFilesChanged?.(); void gitState.refresh(); },
     onRenamed(oldRelPath, newRelPath) {
       for (const tab of tabs) {
         if (isSameOrChild(tab.relPath, oldRelPath)) {
@@ -732,6 +723,18 @@ export function createCodeEditorWindow(opts) {
     promptDialog,
     confirmDialog,
   });
+
+  const gitState = createEditorGit({
+    getPlatform,
+    getCwd: () => activeCwd,
+    onChange: marks => {
+      tree.setGitMarks(marks);
+      updateStatusAndBar();
+    },
+    onOpenFile: relPath => void openFile(relPath),
+    onShowDiff: (relPath, mark) => void showDiff(relPath, mark),
+  });
+  explorerEl.append(gitState.el);
 
   function applyExplorerWidth(next) {
     explorerWidth = Math.max(MIN_EXPLORER_WIDTH, Math.min(Math.round(next), MAX_EXPLORER_WIDTH));
@@ -804,21 +807,9 @@ export function createCodeEditorWindow(opts) {
   conflictReloadBtn.addEventListener('click', () => void reloadTabFromDisk(activeTab()));
   conflictOverwriteBtn.addEventListener('click', () => void saveActiveTab({ force: true }));
 
-  folderSaveBtn.addEventListener('click', async () => {
-    const target = pendingCwd;
-    for (const tab of tabs.filter(isDirty)) {
-      try {
-        const ok = await saveTab(tab);
-        if (!ok) return;
-      } catch (err) {
-        opts.toast?.(err instanceof Error && err.message ? err.message : t('editor.error_save'), { tone: 'error' });
-        return;
-      }
-    }
-    if (target) applyRootSwitch(target);
-  });
-  folderDiscardBtn.addEventListener('click', () => {
-    if (pendingCwd) applyRootSwitch(pendingCwd);
+  diffBtn.addEventListener('click', () => {
+    const tab = activeTab();
+    if (tab) void showDiff(tab.relPath, gitState.getMarks().files.get(tab.relPath)?.mark);
   });
 
   win.el.addEventListener('keydown', event => {
@@ -834,6 +825,8 @@ export function createCodeEditorWindow(opts) {
       win.open();
       tree.setRoot(activeCwd, { loadNow: true });
       surface.refresh();
+      void gitState.refresh();
+      opts.onOpenChange?.(true);
     } else {
       win.close();
     }
@@ -848,7 +841,8 @@ export function createCodeEditorWindow(opts) {
       if (!event.repeat) setOpen(!win.isOpen());
     }
   };
-  window.addEventListener('keydown', onGlobalKeydown, { capture: true });
+  const shortcut = opts.registerShortcut ?? true;
+  if (shortcut) window.addEventListener('keydown', onGlobalKeydown, { capture: true });
 
   const offLocale = onLocaleChange(() => {
     updateTitle();
@@ -873,8 +867,9 @@ export function createCodeEditorWindow(opts) {
     cursorEl.textContent = t('editor.cursor_pos', lastCursor);
     fallbackBadge.textContent = t('editor.fallback_badge');
     emptyState.textContent = t('editor.empty_state');
-    folderSaveBtn.textContent = t('editor.save_and_switch');
-    folderDiscardBtn.textContent = t('editor.discard_and_switch');
+    diffBtnLabel.textContent = t('editor.diff.open');
+    diff.translate();
+    gitState.translate();
     conflictReloadBtn.textContent = t('editor.reload_disk');
     conflictOverwriteBtn.textContent = t('editor.overwrite_file');
     unreadableOpenBtn.textContent = t('editor.open_external');
@@ -898,25 +893,18 @@ export function createCodeEditorWindow(opts) {
       surface.refresh();
       preview.refreshTheme();
     },
+    /** Binds a window that has no folder yet to this chat's folder. A bound window never changes folder. */
     setConversation(conv) {
-      const nextCwd = conv?.cwd || '~';
-      if (nextCwd === activeCwd) {
-        pendingCwd = '';
-        folderBanner.hidden = true;
-        return;
-      }
-      if (!hasDirtyFiles()) {
-        applyRootSwitch(nextCwd);
-        return;
-      }
-      pendingCwd = nextCwd;
-      folderBannerMsg.textContent = t('editor.folder_switch_msg', { folder: folderLabel(nextCwd) });
-      folderBanner.hidden = false;
+      bindFolder(conv?.cwd || '~');
     },
+    getCwd: () => activeCwd,
+    tabCount: () => tabs.length,
+    refreshGit: () => gitState.refresh(),
     async onTurnDone(conv) {
       if (!win.isOpen()) return;
       if ((conv?.cwd || '~') !== activeCwd) return;
       await tree.refreshExpanded();
+      void gitState.refresh();
       const platform = getPlatform();
       if (!platform) return;
       for (const tab of tabs) {
@@ -949,11 +937,15 @@ export function createCodeEditorWindow(opts) {
     },
     destroy() {
       offLocale();
-      window.removeEventListener('keydown', onGlobalKeydown, { capture: true });
+      if (shortcut) window.removeEventListener('keydown', onGlobalKeydown, { capture: true });
+      gitState.destroy();
       window.removeEventListener('pointerup', endSplit);
       tree.destroy();
       preview.destroy();
       surface.destroy();
+      promptDialog.destroy?.();
+      confirmDialog.destroy?.();
+      askUnsaved.destroy?.();
       win.destroy();
     },
   };

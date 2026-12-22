@@ -1,16 +1,6 @@
-/**
- * Escape HTML special characters so untrusted text can never inject markup.
- * @param {string} text
- * @returns {string}
- */
-function escapeHtml(text) {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
+import { calloutHtml, escapeHtml, matchCallout, renderCode, tableBlock } from './markdown-blocks.js';
+import { extractMath, restoreMath } from './markdown-math.js';
+import { isFenceClosed } from './markdown-mermaid.js';
 
 const SAFE_DISCLOSURE_TAG = /<details(?:\s+open)?\s*>|<\/details\s*>|<summary\s*>|<\/summary\s*>/gi;
 
@@ -105,8 +95,9 @@ function renderBasicMarkdown(markdown) {
         codeLines.push(lines[i]);
         i += 1;
       }
-      if (i < lines.length) i += 1;
-      html.push(renderCode(codeLines.join('\n'), fence[2]));
+      const closed = i < lines.length;
+      if (closed) i += 1;
+      html.push(renderCode(codeLines.join('\n'), fence[2], { closed }));
       continue;
     }
 
@@ -134,7 +125,10 @@ function renderBasicMarkdown(markdown) {
         quoteLines.push(lines[i].replace(/^>\s?/, ''));
         i += 1;
       }
-      html.push(`<blockquote><p>${quoteLines.map(parseInline).join('<br>')}</p></blockquote>`);
+      const callout = matchCallout(quoteLines.join('\n'));
+      html.push(callout
+        ? calloutHtml(callout.kind, renderBasicMarkdown(callout.rest))
+        : `<blockquote><p>${quoteLines.map(parseInline).join('<br>')}</p></blockquote>`);
       continue;
     }
 
@@ -153,7 +147,7 @@ function renderBasicMarkdown(markdown) {
       const tbody = rows.length
         ? `<tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${parseInline(c)}</td>`).join('')}</tr>`).join('')}</tbody>`
         : '';
-      html.push(`<table>${thead}${tbody}</table>`);
+      html.push(tableBlock(`<table>${thead}${tbody}</table>`));
       continue;
     }
 
@@ -210,19 +204,6 @@ function renderBasicMarkdown(markdown) {
   return html.join('\n');
 }
 
-function renderCode(text, info = '') {
-  const language = info.trim().split(/\s+/, 1)[0] || '';
-  const highlighter = globalThis.hljs;
-  let code = escapeHtml(text);
-  if (language && highlighter?.getLanguage(language)) {
-    code = highlighter.highlight(text, { language, ignoreIllegals: true }).value;
-  }
-  return `<div class="code-block"><div class="code-header"><span>${escapeHtml(language || 'teks')}</span>` +
-    // Icons are added after sanitising in markdown.js; the label stays empty here.
-    '<button type="button" class="copy-btn" aria-label="Salin kode" title="Salin kode"></button>' +
-    `</div><pre><code>${code}</code></pre></div>`;
-}
-
 let parser;
 
 /**
@@ -230,6 +211,12 @@ let parser;
  * @param {string} markdown
  */
 export function markdownToHtml(markdown) {
+  // Formulas are lifted out first so the parser never reads `_` or `*` inside them as emphasis.
+  const { text, items } = extractMath(markdown);
+  return restoreMath(renderBody(text), items);
+}
+
+function renderBody(markdown) {
   const { Marked, Renderer } = globalThis.marked || {};
   if (!Marked) return renderBasicMarkdown(markdown);
   parser ??= new Marked({
@@ -241,9 +228,15 @@ export function markdownToHtml(markdown) {
       // validate local paths (artifact preview) may upgrade it to a real <img> afterwards.
       image: ({ href, text }) => `<span class="md-image" title="${escapeHtml(href)}">${escapeHtml(text)}</span>`,
       checkbox: ({ checked }) => `<span class="md-check">${checked ? '☑' : '☐'}</span>`,
-      code: ({ text, lang }) => renderCode(text, lang),
+      code: ({ text, lang, raw }) => renderCode(text, lang, { closed: isFenceClosed(raw) }),
       table(token) {
-        return `<div class="table-scroll">${Renderer.prototype.table.call(this, token)}</div>`;
+        return tableBlock(Renderer.prototype.table.call(this, token));
+      },
+      blockquote(token) {
+        const callout = matchCallout(token.text);
+        return callout
+          ? calloutHtml(callout.kind, parser.parse(callout.rest))
+          : Renderer.prototype.blockquote.call(this, token);
       },
       link({ href, title, tokens }) {
         const label = this.parser.parseInline(tokens);

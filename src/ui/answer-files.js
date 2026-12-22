@@ -71,7 +71,12 @@ export function createAnswerFiles({ onOpenChanges, onOpenArtifact, displayPath }
       name.textContent = shown.slice(split);
       value.append(folder, document.createElement('wbr'), name);
       row.append(createFileIcon(path), value);
-      if (openFile) row.append(createIcon('chevron-right', { size: 14 }));
+      if (openFile) {
+        const action = document.createElement('span');
+        action.className = 'answer-file-open';
+        action.textContent = t('answer.open');
+        row.append(action);
+      }
       el.append(row);
     }
     return body;
