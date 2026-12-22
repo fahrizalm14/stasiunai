@@ -42,20 +42,29 @@ function acpToolKind(kind) {
 }
 
 function acpStepInfo(item) {
-  const fromRaw = agyStepInfo(text(item.title) || text(item.kind), item.rawInput);
-  if (fromRaw) return fromRaw;
   const command = text(item.rawInput?.CommandLine) || text(item.rawInput?.command);
-  if (item.kind === 'execute' && command) return { op: 'command', command: command.slice(0, 400) };
+  if (item.kind === 'execute') return command ? { op: 'command', command: command.slice(0, 400) } : undefined;
   const path = (Array.isArray(item.locations) ? item.locations.map(loc => text(loc?.path)).find(Boolean) : '')
     || text(item.rawInput?.TargetFile) || text(item.rawInput?.AbsolutePath)
     || text(item.rawInput?.Path) || text(item.rawInput?.path) || text(item.rawInput?.file_path);
-  if (!path) return undefined;
-  const op = ['edit', 'move'].includes(item.kind) ? 'edit'
-    : item.kind === 'delete' ? 'delete'
-      : item.kind === 'read' ? 'read'
-        : item.kind === 'search' ? 'search'
-          : undefined;
-  return op ? { op, path } : undefined;
+  if (item.kind === 'read') return path ? { op: 'read', path } : undefined;
+  if (item.kind === 'search') return path ? { op: 'search', path } : undefined;
+  if (item.kind === 'delete') return path ? { op: 'delete', path } : undefined;
+  if (['edit', 'move'].includes(item.kind)) {
+    const raw = item.rawInput;
+    if (raw && typeof raw === 'object') {
+      const hasEdit = Array.isArray(raw.ReplacementChunks) || Array.isArray(raw.Edits)
+        || Object.hasOwn(raw, 'TargetContent') || Object.hasOwn(raw, 'ReplacementContent')
+        || Object.hasOwn(raw, 'Target') || Object.hasOwn(raw, 'Replacement');
+      const hasCreate = !hasEdit && (Object.hasOwn(raw, 'CodeContent') || Object.hasOwn(raw, 'Content'));
+      if (hasCreate || hasEdit) {
+        const fromRaw = agyStepInfo(hasCreate ? 'write' : 'edit', raw);
+        if (fromRaw) return fromRaw;
+      }
+    }
+    return path ? { op: 'edit', path } : undefined;
+  }
+  return agyStepInfo(text(item.title) || text(item.kind), item.rawInput);
 }
 
 export function interactiveProtocol(options, send, emit, finish) {

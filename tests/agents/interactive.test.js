@@ -465,6 +465,98 @@ test('agy ACP emits thinking steps, file/command step info, and ESESSIONMISSING 
   expect(events).toContainEqual({ type: 'step', key: 'thought-0', kind: 'thinking', state: 'done', title: 'Penalaran', detail: 'Langkah 1. Baca file.' });
   expect(events.at(-1)).toMatchObject({ type: 'step', key: 't1', kind: 'file', state: 'done', info: { op: 'read', path: '/proj/a.js' } });
 
+  // Filenames containing "edit" (e.g. editor-*.js) or "create" in ACP titles must never turn reads/searches into edits.
+  client.receive({
+    method: 'session/update',
+    params: {
+      sessionId: 'acp-work',
+      update: {
+        sessionUpdate: 'tool_call', toolCallId: 't-read-editor', kind: 'read', status: 'completed',
+        title: 'Read src/ui/editor-surface.js',
+        rawInput: { Path: '/proj/src/ui/editor-surface.js' },
+      },
+    },
+  });
+  expect(events.at(-1)).toMatchObject({ type: 'step', key: 't-read-editor', kind: 'file', state: 'done', info: { op: 'read', path: '/proj/src/ui/editor-surface.js' } });
+
+  client.receive({
+    method: 'session/update',
+    params: {
+      sessionId: 'acp-work',
+      update: {
+        sessionUpdate: 'tool_call', toolCallId: 't-read-create', kind: 'read', status: 'completed',
+        title: 'Read src/ui/create-user.js',
+        rawInput: { Path: '/proj/src/ui/create-user.js' },
+      },
+    },
+  });
+  expect(events.at(-1)).toMatchObject({ type: 'step', key: 't-read-create', kind: 'file', state: 'done', info: { op: 'read', path: '/proj/src/ui/create-user.js' } });
+
+  client.receive({
+    method: 'session/update',
+    params: {
+      sessionId: 'acp-work',
+      update: {
+        sessionUpdate: 'tool_call', toolCallId: 't-edit-diff', kind: 'edit', status: 'completed',
+        title: 'Edit src/ui/create-user.js',
+        rawInput: { Path: '/proj/src/ui/create-user.js', Target: 'old', Replacement: 'new' },
+      },
+    },
+  });
+  expect(events.at(-1)).toMatchObject({ type: 'step', key: 't-edit-diff', kind: 'file', state: 'done', info: { op: 'edit', path: '/proj/src/ui/create-user.js', added: 1, removed: 1 } });
+
+  client.receive({
+    method: 'session/update',
+    params: {
+      sessionId: 'acp-work',
+      update: {
+        sessionUpdate: 'tool_call', toolCallId: 't-create-diff', kind: 'edit', status: 'completed',
+        title: 'Write src/ui/editor-new.js',
+        rawInput: { Path: '/proj/src/ui/editor-new.js', Content: 'export {};\n' },
+      },
+    },
+  });
+  expect(events.at(-1)).toMatchObject({ type: 'step', key: 't-create-diff', kind: 'file', state: 'done', info: { op: 'create', path: '/proj/src/ui/editor-new.js', added: 1, removed: 0 } });
+
+  client.receive({
+    method: 'session/update',
+    params: {
+      sessionId: 'acp-work',
+      update: {
+        sessionUpdate: 'tool_call', toolCallId: 't-search-editor', kind: 'search', status: 'completed',
+        title: 'Search code-editor.css',
+        rawInput: { Path: '/proj/styles/code-editor.css' },
+      },
+    },
+  });
+  expect(events.at(-1)).toMatchObject({ type: 'step', key: 't-search-editor', kind: 'file', state: 'done', info: { op: 'search', path: '/proj/styles/code-editor.css' } });
+
+  client.receive({
+    method: 'session/update',
+    params: {
+      sessionId: 'acp-work',
+      update: {
+        sessionUpdate: 'tool_call', toolCallId: 't-untyped-read', status: 'completed',
+        title: 'Read src/ui/editor-assets.js',
+        rawInput: { Path: '/proj/src/ui/editor-assets.js' },
+      },
+    },
+  });
+  expect(events.at(-1)).toMatchObject({ type: 'step', key: 't-untyped-read', kind: 'tool', state: 'done', info: { op: 'read', path: '/proj/src/ui/editor-assets.js' } });
+
+  client.receive({
+    method: 'session/update',
+    params: {
+      sessionId: 'acp-work',
+      update: {
+        sessionUpdate: 'tool_call', toolCallId: 't-edit-pathonly', kind: 'edit', status: 'completed',
+        title: 'Edit src/ui/editor-diff.js',
+        rawInput: { Path: '/proj/src/ui/editor-diff.js' },
+      },
+    },
+  });
+  expect(events.at(-1)).toMatchObject({ type: 'step', key: 't-edit-pathonly', kind: 'file', state: 'done', info: { op: 'edit', path: '/proj/src/ui/editor-diff.js' } });
+
   client.receive({
     method: 'session/update',
     params: {
