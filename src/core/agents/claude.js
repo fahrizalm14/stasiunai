@@ -499,6 +499,6 @@ export function attach(platform, opts) {
   return attachAgent(platform, opts, 'claude', parseLine);
 }
 
-export function listModels() {
-  return catalog('claude');
+export function listModels(platform, options) {
+  return catalog('claude', platform, options);
 }
