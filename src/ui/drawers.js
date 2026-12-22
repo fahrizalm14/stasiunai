@@ -20,7 +20,7 @@ export function wireNarrowDrawers({ shell, sidebar, panel }) {
 
   function closeAll() {
     if (!sidebar.isCollapsed()) sidebar.toggleCollapsed(true);
-    if (panel.isOpen()) panel.setOpen(false, false);
+    if (panel.isOpen()) panel.setOpen(false);
   }
 
   // Keep the drawers mutually exclusive: whichever opened last stays open.

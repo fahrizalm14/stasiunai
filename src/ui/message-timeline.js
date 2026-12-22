@@ -3,8 +3,10 @@ import { createAnswerFiles } from './answer-files.js';
 import { createMarkdownView } from './markdown.js';
 import { displayPath, changedFiles } from './step-summary.js';
 import { createTodoCard } from './step-views.js';
+import { splitByActivity } from './step-activity.js';
 import { createStepGroup, isNoise, stepTitle } from './step-group.js';
 import { createWorkBlock } from './work-block.js';
+import { glideFrom } from './motion.js';
 import { readPlanBlocks } from '../core/plans.js';
 import { pendingQuestionRanges, questionRanges } from '../core/questions.js';
 import { artifactReportLines } from '../core/turn-artifacts.js';
@@ -20,12 +22,16 @@ export function createMessageTimeline(handlers = {}, options = {}) {
   el.className = 'message-timeline';
   const textViews = new Map();
   const stepGroups = new Map();
+  const stepRows = new Map();
   const answerKey = Symbol('answer');
   let files;
   /** @type {ReturnType<typeof createTodoCard> | undefined} */
   let todoCard;
   const work = createWorkBlock(options);
   let inlineGroup;
+  /** Narration shown beside the block, and the last text under it, as of the previous update. */
+  let visibleNarration;
+  let lastText;
   work.el.addEventListener('toggle', () => inlineGroup?.inline(true, work.el.open));
 
   /**
@@ -71,15 +77,22 @@ export function createMessageTimeline(handlers = {}, options = {}) {
 
     function flushGroup() {
       if (!groupSteps.length) return;
-      const id = groupSteps[0].id;
-      let group = stepGroups.get(id);
-      if (!group) {
-        group = createStepGroup(handlers);
-        stepGroups.set(id, group);
-      }
-      group.update(groupSteps);
-      keys.add(id);
-      nodes.push(group.el);
+      const runs = splitByActivity(groupSteps);
+      // A list that outgrows the plain form splits under the reader: its visible rows stay visible.
+      const wasShown = runs.map(([first]) => work.el.open && !stepGroups.has(first.id)
+        && [...stepGroups.values()].some(group => group.shows(first.id)));
+      runs.forEach((run, index) => {
+        const id = run[0].id;
+        let group = stepGroups.get(id);
+        if (!group) {
+          group = createStepGroup(handlers, stepRows);
+          stepGroups.set(id, group);
+        }
+        group.update(run, runs.length > 1);
+        if (wasShown[index]) group.keepOpen();
+        keys.add(id);
+        nodes.push(group.el);
+      });
       groupSteps = [];
     }
 
@@ -122,6 +135,7 @@ export function createMessageTimeline(handlers = {}, options = {}) {
       nodes.push(view.host);
     }
 
+    const focused = document.activeElement;
     const workSteps = steps.filter(step => step.info?.op !== 'todo' && !isNoise(step)
       && !(step.output && deliveries?.includes(step.detail)));
     for (const step of workSteps) {
@@ -143,6 +157,15 @@ export function createMessageTimeline(handlers = {}, options = {}) {
     // Keep the answer in its own view even when it starts at the last step's offset.
     precedingStep = answerKey;
     addText(text.length);
+    const keptHost = kept >= 0 ? nodes[0] : undefined;
+    // The block arriving above the text pushes it down, and an older narration folding into the
+    // block pulls it up; let the text glide both ways.
+    const blockArrives = process.length > 0 && !el.contains(work.el);
+    const narrationFolds = visibleNarration && visibleNarration !== keptHost;
+    const shiftedFrom = (blockArrives || narrationFolds) && lastText?.isConnected
+      ? lastText.getBoundingClientRect().top : null;
+    visibleNarration = keptHost;
+    lastText = nodes.at(-1);
 
     const top = [];
     const groups = [...keys].map(id => stepGroups.get(id));
@@ -183,12 +206,21 @@ export function createMessageTimeline(handlers = {}, options = {}) {
       group.el.remove();
       stepGroups.delete(id);
     }
+    if (stepRows.size > workSteps.length) {
+      const ids = new Set(workSteps.map(step => step.id));
+      for (const id of stepRows.keys()) if (!ids.has(id)) stepRows.delete(id);
+    }
+    // Moving a row to its new group drops the focus; the chat relies on it to hold the scroll position.
+    if (focused && focused !== document.activeElement && work.el.contains(focused)) {
+      focused.focus?.({ preventScroll: true });
+    }
     for (const [id, view] of textViews) {
       if (activeText.has(view.host)) continue;
       view.cleanup();
       view.host.remove();
       textViews.delete(id);
     }
+    if (shiftedFrom !== null && lastText) glideFrom(lastText, shiftedFrom);
   }
 
   return {

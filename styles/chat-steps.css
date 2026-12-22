@@ -30,7 +30,8 @@
 
 .step-group, .step-group-list, .step-item, .step-item > summary { min-width: 0; max-width: 100%; }
 .step-group-list {
-  margin-top: 4px;
+  /* Inside the fold, so the space to the next header opens and closes with it. */
+  margin-block: 2px 8px;
   padding: 4px 0;
   border: 1px solid var(--border-divider);
   border-radius: var(--radius-md);
@@ -44,13 +45,13 @@
 .step-item > summary {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 38px;
-  padding-inline: 12px;
+  gap: 8px;
+  min-height: 32px;
+  padding-inline: 10px;
   border-radius: 0;
 }
 .step-item > summary::before { order: 10; margin-inline-start: 2px; }
-.step-kind { flex: none; display: inline-flex; align-items: center; gap: 5px; min-width: 4.5em; }
+.step-kind { flex: none; display: inline-flex; align-items: center; gap: 5px; min-width: 6em; }
 .step-kind-icon { display: inline-flex; flex: none; }
 /* Language logo or generic file glyph beside a file name (see language-icons.js). */
 .step-file-icon { display: inline-flex; flex: none; }
@@ -99,7 +100,7 @@
 .step-open { margin: 0; }
 
 .step-item > .step-detail, .step-item > .step-diff, .step-item > .step-command {
-  margin: 0 12px 10px;
+  margin: 0 10px 8px;
 }
 
 /* +12 −4 */
@@ -133,21 +134,9 @@
 .step-diff-line.is-add .step-diff-sign { color: var(--diff-add); }
 .step-diff-line.is-del .step-diff-sign { color: var(--diff-del); }
 
-.step-item[data-kind="command"] > summary {
-  gap: 8px;
-  padding-inline: 8px;
-}
-
-@media (pointer: fine) {
-  .step-item[data-kind="command"] > summary { min-height: 30px; }
-}
-
 /* Command and output share an inset rather than a second card inside the list. */
 .step-command {
   border-inline-start: 2px solid var(--border-divider);
-}
-.step-item > .step-command {
-  margin: 0 8px 6px;
 }
 .step-command pre {
   margin: 0;
@@ -348,7 +337,7 @@ button.turn-changes-name:hover { text-decoration: underline; }
   0%, 100% { opacity: 0.45; transform: scale(0.92); }
   50% { opacity: 1; transform: scale(1.06); }
 }
-.work-block-content { display: grid; gap: 2px; min-width: 0; }
+.work-block-content { display: grid; min-width: 0; }
 .work-block-headline { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .work-block-label, .work-block-preview { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .work-block-label { font-size: var(--text-sm); font-weight: var(--weight-medium); }
@@ -359,7 +348,7 @@ button.turn-changes-name:hover { text-decoration: underline; }
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.work-block-preview { color: var(--text-muted); font-size: var(--text-xs); }
+.work-block-preview { margin-block-start: 2px; color: var(--text-muted); font-size: var(--text-xs); }
 .work-block-body { padding: 4px 0 4px 12px; border-inline-start: 1px solid var(--border-divider); margin: 6px 0 0 15px; min-width: 0; max-width: 100%; box-sizing: border-box; }
 .work-block[open] > .work-block-body { animation: work-block-reveal var(--dur-base) var(--ease-out); }
 
@@ -374,8 +363,7 @@ button.turn-changes-name:hover { text-decoration: underline; }
   .work-block-body { margin-inline-start: 7px; padding-inline-start: 6px; }
   .work-block-headline { flex-wrap: wrap; gap: 4px 8px; }
   .work-block-label { max-width: 100%; }
-  .step-item > summary,
-  .step-item[data-kind="command"] > summary {
+  .step-item > summary {
     position: relative;
     flex-wrap: wrap;
     gap: 4px 8px;

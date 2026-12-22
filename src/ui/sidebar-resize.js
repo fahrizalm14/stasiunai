@@ -1,5 +1,7 @@
 // Resizable and collapsible sidebar controller with pointer capture, keyboard support, and localStorage persistence.
 
+import { glideColumns } from './motion.js';
+
 export const DEFAULT_SIDEBAR_WIDTH = 260;
 export const MIN_SIDEBAR_WIDTH = 220;
 export const MAX_SIDEBAR_WIDTH = 480;
@@ -219,6 +221,8 @@ export function createSidebarResize({ shell, toggleBtn, topbarToggleBtn }) {
     getWidth: () => width,
     setWidth: (next) => applyWidth(next, true),
     isCollapsed: () => collapsed,
-    toggleCollapsed: (next) => applyCollapsed(next !== undefined ? next : !collapsed, true),
+    toggleCollapsed(next = !collapsed) {
+      if (Boolean(next) !== collapsed) glideColumns(shell, () => applyCollapsed(next, true));
+    },
   };
 }

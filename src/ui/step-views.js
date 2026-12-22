@@ -1,6 +1,7 @@
 // DOM pieces for rich agent steps: +/− stats, inline diffs, command blocks and the todo checklist.
 // All agent data goes in through textContent only.
 import { outputMode, renderCodeOutput } from './code-output.js';
+import { shellCommand } from './step-activity.js';
 
 const COMMAND_PREVIEW_LINES = 4;
 const OUTPUT_PREVIEW_LINES = 6;
@@ -181,8 +182,8 @@ export function createCommandDetail(command) {
     body.replaceChildren(sign, code);
   });
   // Output of file reads and searches is coloured by the file's language.
-  const mode = outputMode(command);
-  prompt.update(command);
+  const mode = outputMode(shellCommand(command));
+  prompt.update(shellCommand(command));
   el.append(prompt.el);
   let result;
   let empty;

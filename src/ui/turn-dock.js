@@ -5,6 +5,7 @@ import { canRevokeChatNetwork, setChatNetwork } from './chat-network.js';
 import { getLocale, t } from '../core/i18n/index.js';
 import { createNetworkPermissionForm } from './network-permission-form.js';
 import { createIcon } from './icons.js';
+import { easeHeight } from './motion.js';
 
 // Answer sent to the agent for a skipped step, so the turn continues instead of stalling.
 const SKIPPED_ANSWER = 'Dilewati';
@@ -71,6 +72,8 @@ export function createTurnDock(handlers) {
   const deniedNetwork = new WeakSet();
   /** @type {import('./state.js').Conversation | null} */
   let currentConv = null;
+  /** @param {() => void} change */
+  const resize = change => easeHeight(dock.closest?.('.composer-surface'), change);
 
   const networkPill = el('button', 'composer-pill pill-network');
   networkPill.type = 'button';
@@ -182,6 +185,11 @@ export function createTurnDock(handlers) {
       }
     }
 
+    function goToStep(offset) {
+      stepIndex += offset;
+      resize(() => renderStep(true));
+    }
+
     function renderStep(focus = false) {
       const step = steps[stepIndex];
       const st = stepStates[stepIndex];
@@ -210,10 +218,7 @@ export function createTurnDock(handlers) {
           const allSkipped = stepStates.every(state => !state.selected.size && !state.typed.trim());
           if (allSkipped) handlers.onDismissQuestion?.(message.id);
           else void submitAll();
-        } else {
-          stepIndex += 1;
-          renderStep(true);
-        }
+        } else goToStep(1);
       };
       const dismiss = el('button', 'turn-dock-dismiss');
       panelLabel(dismiss, 'textContent', 'ui.extra.8');
@@ -294,10 +299,7 @@ export function createTurnDock(handlers) {
         if (busy || !formatStepAnswer(stepIndex)) return;
         if (isLast) {
           void submitAll();
-        } else {
-          stepIndex += 1;
-          renderStep(true);
-        }
+        } else goToStep(1);
       };
 
       const form = el('form', 'turn-dock-form');
@@ -336,10 +338,7 @@ export function createTurnDock(handlers) {
         panelLabel(prevBtn, 'textContent', 'ui.extra.15');
         prevBtn.type = 'button';
         prevBtn.disabled = busy;
-        prevBtn.addEventListener('click', () => {
-          stepIndex -= 1;
-          renderStep(true);
-        });
+        prevBtn.addEventListener('click', () => goToStep(-1));
         footer.append(prevBtn);
       }
       footer.append(primaryBtn);
@@ -481,6 +480,7 @@ export function createTurnDock(handlers) {
 
   /** @param {import('./state.js').Conversation | null} conv */
   function render(conv) {
+    const sameChat = currentConv === conv;
     currentConv = conv;
     const active = activeTurnPrompt(conv, deniedNetwork);
     networkPill.hidden = !conv || !canRevokeChatNetwork(conv);
@@ -506,6 +506,12 @@ export function createTurnDock(handlers) {
       return;
     }
     lastKey = key;
+    if (sameChat) resize(() => show(active));
+    else show(active);
+  }
+
+  /** @param {ReturnType<typeof activeTurnPrompt>} active */
+  function show(active) {
     dock.hidden = !active;
     if (!active) {
       confirmingId = '';

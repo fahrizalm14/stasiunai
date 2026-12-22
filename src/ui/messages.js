@@ -4,6 +4,12 @@ import { t, getLocale } from '../core/i18n/index.js';
 
 import { createMessageNode } from './message-node.js';
 import { createIcon } from './icons.js';
+import { motionAllowed } from './motion.js';
+import { createReadingHold } from './reading-hold.js';
+import { createScrollChase } from './scroll-chase.js';
+
+/** Rows laid out for real from a restored reading position down; enough to fill a tall window. */
+const ANCHOR_ROWS = 6;
 
 /**
  * Create the messages stream component.
@@ -51,6 +57,10 @@ export function createMessagesView(container, handlers) {
   let lastLoaded = false;
   const readingPositions = new WeakMap();
   const bottomTolerance = 12;
+  /** Scrolling down to a bottom that keeps moving away while text streams in still counts as reaching it. */
+  const returnTolerance = 48;
+  const reading = createReadingHold(scroller);
+  let previousTop = 0;
   let userNearBottom = true;
   /** New messages that arrived while the user was reading older parts of the chat. */
   const unseenNewIds = new Set();
@@ -70,7 +80,9 @@ export function createMessagesView(container, handlers) {
   function setTop(value) {
     scroller.scrollTop = value;
     programmaticTop = scroller.scrollTop;
+    previousTop = programmaticTop;
   }
+  const chase = createScrollChase(scroller, setTop);
 
   /** First message row still visible at the top, with how far the viewport has moved into it. */
   function readingAnchor() {
@@ -96,6 +108,10 @@ export function createMessagesView(container, handlers) {
     setTop(anchor.top);
     const row = anchor.id === undefined ? undefined : renderedNodes.get(anchor.id)?.el;
     if (!row?.isConnected) return;
+    // Give the rows about to be painted their real height now instead of one frame later.
+    for (let next = row, left = ANCHOR_ROWS; next?.style && left; next = next.nextElementSibling, left -= 1) {
+      next.style.contentVisibility = 'visible';
+    }
     // Rows were rebuilt with estimated heights, so move by whatever the anchor row drifted.
     const drift = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + anchor.offset;
     if (drift) setTop(scroller.scrollTop + drift);
@@ -128,9 +144,9 @@ export function createMessagesView(container, handlers) {
 
   // The composer can hide the pane before the next conversation renders.
   // Remember the last visible position while the scroll metrics are still valid.
-  function trackPosition() {
+  function trackPosition(tolerance = bottomTolerance) {
     if (!scroller.clientHeight) return;
-    userNearBottom = distanceFromBottom() <= bottomTolerance;
+    userNearBottom = distanceFromBottom() <= tolerance;
     if (userNearBottom) clearUnseen();
     if (lastLoaded) {
       if (userNearBottom) readingPositions.delete(lastConversation);
@@ -148,23 +164,34 @@ export function createMessagesView(container, handlers) {
       syncJumpButton();
     } else {
       pendingAnchor = null;
-      trackPosition();
+      const movedUp = scroller.scrollTop < previousTop;
+      // Moving down while the chat glides to the bottom is going the same way.
+      if (movedUp || !chase.active()) trackPosition(movedUp ? bottomTolerance : returnTolerance);
+      if (userNearBottom && !movedUp) reading.release();
     }
+    previousTop = scroller.scrollTop;
   }, { passive: true });
 
   function shouldFollowBottom() {
-    const readingSteps = document.activeElement?.closest?.('.work-block[open]');
-    return userNearBottom && !(readingSteps && scroller.contains(readingSteps));
+    return userNearBottom && !reading.active();
   }
 
-  function scrollToBottom(force = false) {
+  /** @param {boolean} [force] Go there even from far above. @param {boolean} [glide] Follow new content smoothly. */
+  function scrollToBottom(force = false, glide = false) {
     if (force || shouldFollowBottom()) {
-      setTop(scroller.scrollHeight);
+      if (glide) chase.start();
+      else {
+        chase.stop();
+        setTop(scroller.scrollHeight);
+      }
       userNearBottom = true;
       readingPositions.delete(lastConversation);
       clearUnseen();
       syncJumpButton();
-    } else trackPosition();
+    } else {
+      chase.stop();
+      trackPosition();
+    }
   }
 
   let jumpFrame;
@@ -183,8 +210,9 @@ export function createMessagesView(container, handlers) {
 
   jump.addEventListener('click', () => {
     cancelJump();
+    chase.stop();
     scroller.focus({ preventScroll: true });
-    if (!globalThis.matchMedia?.('(prefers-reduced-motion: no-preference)').matches) {
+    if (!motionAllowed()) {
       scrollToBottom(true);
       return;
     }
@@ -212,9 +240,13 @@ export function createMessagesView(container, handlers) {
   // Content can grow after rendering, for example when an image finishes loading.
   const observesLayout = typeof ResizeObserver === 'function';
   if (observesLayout) {
+    let paneHeight = 0;
     const layout = new ResizeObserver(() => {
+      // The composer resizing the pane keeps the text glued to its edge; new content glides in.
+      const paneResized = scroller.clientHeight !== paneHeight;
+      paneHeight = scroller.clientHeight;
       if (pendingAnchor) restoreAnchor(pendingAnchor);
-      else scrollToBottom();
+      else scrollToBottom(false, chase.active() || (!paneResized && jumpFrame === undefined));
     });
     layout.observe(scroller);
     layout.observe(inner);
@@ -255,7 +287,10 @@ export function createMessagesView(container, handlers) {
     const switchedConv = localeChanged || conv !== lastConversation;
     const historyBecameReady = conv.loaded && !lastLoaded;
     lastLoaded = conv.loaded;
-    if (switchedConv || !conv.loaded) cancelJump();
+    if (switchedConv || !conv.loaded) {
+      cancelJump();
+      chase.stop();
+    }
     if (switchedConv) {
       clearUnseen();
       lastConversation = conv;
@@ -332,7 +367,7 @@ export function createMessagesView(container, handlers) {
       // in place until the reader moves.
       pendingAnchor = userNearBottom ? null : saved;
     } else {
-      scrollToBottom(entering);
+      scrollToBottom(entering, !entering);
     }
   }
 
@@ -359,6 +394,8 @@ export function createMessagesView(container, handlers) {
     const record = renderedNodes.get(messageId);
     if (!record) return;
     cancelJump();
+    chase.stop();
+    reading.start();
     const target = record.revealWork?.(stepId);
     target?.querySelector('summary')?.focus({ preventScroll: true });
     if (target?.dataset.stepId !== undefined) target.scrollIntoView?.({ block: 'center' });

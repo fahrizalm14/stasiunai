@@ -651,7 +651,7 @@ test('bridge Codex keeps both replies, sends composer choices and resumes with a
   }
 });
 
-test('step groups are lazy, retain their position and focus, and allow one open detail', () => {
+test('step groups are lazy, retain their position and focus, and keep several details open', () => {
   const copied = [];
   return withDOM(async root => {
     const message = mapStoredMessage({
@@ -704,10 +704,13 @@ test('step groups are lazy, retain their position and focus, and allow one open 
 
     second.open = true;
     second.dispatchEvent(new Event('toggle'));
-    expect(step.open).toBe(false);
+    expect(step.open).toBe(true);
+    expect(step.querySelector('.step-detail').textContent).toBe('README.md');
+    expect(second.querySelector('.step-detail').textContent).toBe('index.html');
+    step.open = false;
     step.dispatchEvent(new Event('toggle'));
     expect(step.querySelector('.step-detail')).toBeNull();
-    expect(second.querySelector('.step-detail').textContent).toBe('index.html');
+    expect(second.open).toBe(true);
 
     const copy = record.el.querySelector('.msg-copy');
     expect(copy.getAttribute('aria-label')).toBe('Salin pesan');

@@ -4,7 +4,10 @@ import { createCommandDetail, createDiffView, createStats, languageForPath, upda
 import { renderCodeOutput } from './code-output.js';
 import { oneLine } from './work-block.js';
 import { createIcon } from './icons.js';
+import { shellCommand } from './step-activity.js';
 import { createFileIcon } from './language-icons.js';
+import { afterFold } from './motion.js';
+import { createScrollChase } from './scroll-chase.js';
 
 const kindLabels = {
   get tool() { return t('chat.ui.28'); },
@@ -67,7 +70,7 @@ export function stepTitle(step, handlers) {
   const info = step.info;
   const show = handlers.displayPath ?? displayPath;
   if (step.kind === 'input') return oneLine(step.detail) || step.title;
-  if (info?.command) return oneLine(info.command);
+  if (info?.command) return oneLine(shellCommand(info.command));
   if (info?.files?.length > 1) return `${info.files.length} file`;
   if (info?.path && info.op !== 'search') return show(info.path);
   if (info?.op === 'search' && info.path) return `${step.title} ${info.path}`;
@@ -81,7 +84,7 @@ function detailText(step, handlers) {
   return files.map(file => `${file.op === 'create' ? 'A' : file.op === 'delete' ? 'D' : 'M'}  ${show(file.path)}`).join('\n');
 }
 
-function createStepRow(onOpen, handlers = {}) {
+function createStepRow(handlers = {}) {
   const el = document.createElement('details');
   el.className = 'step-item';
 
@@ -170,8 +173,9 @@ function createStepRow(onOpen, handlers = {}) {
     if (!step || !hasDetail(step)) event.preventDefault();
   });
   el.addEventListener('toggle', () => {
-    if (el.open) onOpen(el);
-    syncDetail();
+    // A closing row keeps its detail until the fold has finished shrinking.
+    if (el.open) syncDetail();
+    else afterFold(syncDetail);
   });
 
   return {
@@ -225,7 +229,12 @@ function createStepRow(onOpen, handlers = {}) {
   };
 }
 
-export function createStepGroup(handlers) {
+/**
+ * @param {object} handlers
+ * @param {Map<unknown, ReturnType<typeof createStepRow>>} [rows] Rows by step id, shared by the groups of one
+ *   message so a row keeps its open detail when its steps move to another group. The owner prunes it.
+ */
+export function createStepGroup(handlers, rows = new Map()) {
   const el = document.createElement('details');
   el.className = 'step-group';
 
@@ -244,22 +253,22 @@ export function createStepGroup(handlers) {
   list.setAttribute('role', 'group');
   list.setAttribute('aria-label', t('chat.ui.26'));
   el.append(list);
+  const chase = createScrollChase(list);
 
-  const rows = new Map();
   let steps = [];
-  let openedRow;
+  let nameReads = false;
+  let inlined = false;
   let openedBefore = false;
 
-  function selectRow(row) {
-    if (openedRow && openedRow !== row) openedRow.open = false;
-    openedRow = row;
-  }
-
   function syncRows() {
+    // The list scrolls on its own once it is tall; while the agent works it follows the newest row
+    // unless the reader has scrolled up inside it.
+    const follows = el.dataset.state === 'running'
+      && (chase.active() || list.scrollHeight - list.scrollTop - list.clientHeight <= 12);
     steps.forEach((step, index) => {
       let row = rows.get(step.id);
       if (!row) {
-        row = createStepRow(selectRow, handlers);
+        row = createStepRow(handlers);
         rows.set(step.id, row);
       }
       row.update(step);
@@ -269,29 +278,28 @@ export function createStepGroup(handlers) {
     while (list.children.length > steps.length) {
       list.children[steps.length].remove();
     }
-    if (rows.size > steps.length) {
-      const ids = new Set(steps.map(step => step.id));
-      for (const [id, row] of rows) {
-        if (ids.has(id)) continue;
-        if (openedRow === row.el) openedRow = undefined;
-        rows.delete(id);
-      }
-    }
+    if (follows && list.scrollHeight > list.clientHeight) chase.start();
   }
 
   el.addEventListener('toggle', () => {
     if (!el.open) return;
     syncRows();
     if (!openedBefore && steps.length === 1 && steps[0].detail) {
-      const first = rows.get(steps[0].id).el;
-      first.open = true;
-      selectRow(first);
+      rows.get(steps[0].id).el.open = true;
     }
     openedBefore = true;
   });
 
   return {
     el,
+    /** Whether the reader has this step's row on screen. */
+    shows: stepId => el.open && steps.some(step => step.id === stepId),
+    /** Open with the rows as they are: they were already on screen in another group. */
+    keepOpen() {
+      openedBefore = true;
+      el.open = true;
+      syncRows();
+    },
     // Task links need the row now, before the asynchronous details toggle event.
     reveal(stepId) {
       const step = steps.find(item => String(item.id) === stepId);
@@ -302,18 +310,22 @@ export function createStepGroup(handlers) {
       return rows.get(step.id).el;
     },
     inline(enabled, expanded) {
-      summary.hidden = enabled;
+      if (summary.hidden !== enabled) summary.hidden = enabled;
+      // Opened only as the block's plain list; now that it has a header, a closed block starts tidy.
+      if (inlined && !enabled && !expanded) el.open = false;
+      inlined = enabled;
       if (enabled && expanded && !el.open) {
         el.open = true;
         syncRows();
       }
     },
-    /** @param {import('./state.js').AgentStep[]} next */
-    update(next) {
-      if (next.length === steps.length && next.every((step, i) => step === steps[i])) return;
+    /** @param {import('./state.js').AgentStep[]} next @param {boolean} [byActivity] One activity of a longer run. */
+    update(next, byActivity = false) {
+      if (byActivity === nameReads && next.length === steps.length && next.every((step, i) => step === steps[i])) return;
       steps = next;
+      nameReads = byActivity;
       const files = changedFiles(steps);
-      label.textContent = summarizeSteps(steps, files);
+      label.textContent = summarizeSteps(steps, files, nameReads);
       const sum = totals(files);
       updateStats(stats, sum.added, sum.removed);
       const current = steps.findLast(step => step.state === 'running');
