@@ -218,6 +218,8 @@ export function createFilePicker(mountPoint, deps) {
   });
   bindLightDismiss(dialog, () => close());
   dialog.addEventListener('close', () => {
+    if (dialog.open) return;
+    loadSeq++;
     const target = triggerEl;
     triggerEl = null;
     if (target?.isConnected) target.focus();
@@ -234,7 +236,12 @@ export function createFilePicker(mountPoint, deps) {
     selected.clear();
     showHidden = false;
     hiddenCheck.checked = false;
+    breadcrumbs.replaceChildren();
+    listEl.replaceChildren();
+    manualInput.value = '';
+    showStatus('Memuat…', { loading: true });
     updateSelectButton();
+    const seq = ++loadSeq;
     dialog.showModal();
     closeBtn.focus();
     const platform = deps.getPlatform?.();
@@ -243,7 +250,7 @@ export function createFilePicker(mountPoint, deps) {
     } catch {
       home = '/';
     }
-    if (!dialog.open) return;
+    if (seq !== loadSeq || !dialog.open) return;
     await navigate(opts.initialPath || home);
   }
 

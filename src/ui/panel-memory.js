@@ -62,11 +62,17 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
         suggestedScope: row.suggestedScope,
       }))
       : [];
-    const fromFiles = (scope, list, projectId) => list.map(m => ({
-      key: `${scope}:${projectId || ''}:${m.name}`, scope, projectId, name: m.name, text: m.description, origin: m.origin,
-      source: /^[0-9a-f-]{36}$/i.test(m.source ?? '') ? 'Dari percakapan' : m.source,
-      createdAt: m.created, pending: m.status === 'pending',
-    }));
+    const singleLine = value => String(value ?? '').replace(/\s+/g, ' ').trim();
+    const fromFiles = (scope, list, projectId) => list.map(m => {
+      const text = m.body || m.description;
+      const preview = m.body && singleLine(m.body) !== singleLine(m.description) ? m.description : '';
+      return {
+        key: `${scope}:${projectId || ''}:${m.name}`, scope, projectId, name: m.name,
+        text, preview, origin: m.origin,
+        source: /^[0-9a-f-]{36}$/i.test(m.source ?? '') ? 'Dari percakapan' : m.source,
+        createdAt: m.created, pending: m.status === 'pending',
+      };
+    });
     if (related) {
       const matches = files => files.filter(item => item.source === related);
       const global = fromFiles('global', matches(await scopes.global.list()));
@@ -289,7 +295,11 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
         const store = storeFor(item);
         const current = await store.get(item.name);
         if (!current) throw new Error(t('memory.missing'));
-        await store.put({ ...current, description: text.slice(0, 140), body: text });
+        await store.put({
+          ...current,
+          description: text.replace(/\s+/g, ' ').trim().slice(0, 140),
+          body: text,
+        }, { matchNameOnly: true });
       }
       toast(t('memory.saved'), { tone: 'success' });
       await refresh();
