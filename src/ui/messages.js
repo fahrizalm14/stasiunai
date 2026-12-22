@@ -59,6 +59,48 @@ export function createMessagesView(container, handlers) {
   let latestMessageId;
   let latestMessageText;
 
+  /** Message row element -> message id, so a reading position survives estimated row heights. */
+  const idOfRow = new WeakMap();
+  /** Scroll offset left by our own write; its scroll event is not the reader moving. */
+  let programmaticTop = null;
+  /** Restored reading position still being held while estimated row heights settle. */
+  let pendingAnchor = null;
+
+  /** Write scrollTop and remember the (clamped) result so the echoing scroll event can be recognised. */
+  function setTop(value) {
+    scroller.scrollTop = value;
+    programmaticTop = scroller.scrollTop;
+  }
+
+  /** First message row still visible at the top, with how far the viewport has moved into it. */
+  function readingAnchor() {
+    const rows = inner.children;
+    const viewTop = scroller.getBoundingClientRect().top;
+    let low = 0;
+    let high = rows.length - 1;
+    let found = -1;
+    while (low <= high) {
+      const mid = (low + high) >> 1;
+      if (rows[mid].getBoundingClientRect().bottom > viewTop) {
+        found = mid;
+        high = mid - 1;
+      } else low = mid + 1;
+    }
+    const id = found >= 0 ? idOfRow.get(rows[found]) : undefined;
+    if (id === undefined) return { top: scroller.scrollTop };
+    return { id, offset: viewTop - rows[found].getBoundingClientRect().top, top: scroller.scrollTop };
+  }
+
+  /** Put the saved anchor back at the top of the viewport; falls back to the raw offset. */
+  function restoreAnchor(anchor) {
+    setTop(anchor.top);
+    const row = anchor.id === undefined ? undefined : renderedNodes.get(anchor.id)?.el;
+    if (!row?.isConnected) return;
+    // Rows were rebuilt with estimated heights, so move by whatever the anchor row drifted.
+    const drift = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + anchor.offset;
+    if (drift) setTop(scroller.scrollTop + drift);
+  }
+
   const distanceFromBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
 
   function clearUnseen() {
@@ -92,12 +134,23 @@ export function createMessagesView(container, handlers) {
     if (userNearBottom) clearUnseen();
     if (lastLoaded) {
       if (userNearBottom) readingPositions.delete(lastConversation);
-      else readingPositions.set(lastConversation, scroller.scrollTop);
+      else readingPositions.set(lastConversation, readingAnchor());
     }
     syncJumpButton();
   }
 
-  scroller.addEventListener('scroll', trackPosition, { passive: true });
+  scroller.addEventListener('scroll', () => {
+    // Scrolling we did ourselves (follow-bottom, restore, jump animation) must not read as the reader leaving the bottom.
+    const own = programmaticTop !== null && Math.abs(scroller.scrollTop - programmaticTop) < 1;
+    programmaticTop = null;
+    if (own) {
+      if (userNearBottom) clearUnseen();
+      syncJumpButton();
+    } else {
+      pendingAnchor = null;
+      trackPosition();
+    }
+  }, { passive: true });
 
   function shouldFollowBottom() {
     const readingSteps = document.activeElement?.closest?.('.work-block[open]');
@@ -106,7 +159,7 @@ export function createMessagesView(container, handlers) {
 
   function scrollToBottom(force = false) {
     if (force || shouldFollowBottom()) {
-      scroller.scrollTop = scroller.scrollHeight;
+      setTop(scroller.scrollHeight);
       userNearBottom = true;
       readingPositions.delete(lastConversation);
       clearUnseen();
@@ -122,7 +175,10 @@ export function createMessagesView(container, handlers) {
   }
 
   for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
-    scroller.addEventListener(event, cancelJump, { passive: true });
+    scroller.addEventListener(event, () => {
+      pendingAnchor = null;
+      cancelJump();
+    }, { passive: true });
   }
 
   jump.addEventListener('click', () => {
@@ -147,7 +203,7 @@ export function createMessagesView(container, handlers) {
       }
       const end = scroller.scrollHeight - scroller.clientHeight;
       const eased = progress < 0.5 ? 4 * progress ** 3 : 1 - 4 * (1 - progress) ** 3;
-      scroller.scrollTop = start + (end - start) * eased;
+      setTop(start + (end - start) * eased);
       jumpFrame = requestAnimationFrame(advance);
     }
     jumpFrame = requestAnimationFrame(advance);
@@ -156,7 +212,10 @@ export function createMessagesView(container, handlers) {
   // Content can grow after rendering, for example when an image finishes loading.
   const observesLayout = typeof ResizeObserver === 'function';
   if (observesLayout) {
-    const layout = new ResizeObserver(() => scrollToBottom());
+    const layout = new ResizeObserver(() => {
+      if (pendingAnchor) restoreAnchor(pendingAnchor);
+      else scrollToBottom();
+    });
     layout.observe(scroller);
     layout.observe(inner);
   }
@@ -200,6 +259,7 @@ export function createMessagesView(container, handlers) {
     if (switchedConv) {
       clearUnseen();
       lastConversation = conv;
+      pendingAnchor = null;
       userNearBottom = true;
       clearRenderedNodes();
       inner.replaceChildren();
@@ -256,16 +316,21 @@ export function createMessagesView(container, handlers) {
       } else {
         record = createMessageNode(message, handlers);
         renderedNodes.set(message.id, record);
+        idOfRow.set(record.el, message.id);
       }
       const current = inner.children[index] ?? null;
       if (current !== record.el) inner.insertBefore(record.el, current);
     });
 
     const entering = switchedConv || historyBecameReady;
-    const savedTop = entering ? readingPositions.get(conv) : undefined;
-    if (savedTop !== undefined) {
-      scroller.scrollTop = savedTop;
+    const saved = entering ? readingPositions.get(conv) : undefined;
+    if (saved !== undefined) {
+      restoreAnchor(saved);
+      userNearBottom = distanceFromBottom() <= bottomTolerance;
       trackPosition();
+      // Rows above the anchor settle from their estimated height as they paint; keep the anchor
+      // in place until the reader moves.
+      pendingAnchor = userNearBottom ? null : saved;
     } else {
       scrollToBottom(entering);
     }

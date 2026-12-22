@@ -154,10 +154,12 @@
 .msg-bubble-user .msg-images + .msg-user-text { margin-block-start: 6px; }
 .msg-image-card {
   padding: 0; border: 1px solid var(--border-subtle); border-radius: var(--radius-control); overflow: hidden;
-  background: var(--surface-subtle); cursor: zoom-in; line-height: 0; max-width: min(360px, 100%);
+  background: var(--surface-subtle); cursor: zoom-in; line-height: 0;
+  /* Reserve the final box up front so a loading image never moves the text around it. */
+  inline-size: min(360px, 100%); block-size: 240px;
 }
-.msg-image-card.is-broken { padding: 6px 10px; font-size: var(--text-xs); line-height: 1.3; color: var(--text-secondary); cursor: default; }
-.msg-image { display: block; max-width: 100%; max-height: 280px; width: auto; height: auto; min-width: 48px; min-height: 48px; }
+.msg-image-card.is-broken { inline-size: auto; block-size: auto; padding: 6px 10px; font-size: var(--text-xs); line-height: 1.3; color: var(--text-secondary); cursor: default; }
+.msg-image { display: block; inline-size: 100%; block-size: 100%; object-fit: contain; }
 .msg-bubble-user .msg-image-card {
   inline-size: 112px;
   block-size: 80px;

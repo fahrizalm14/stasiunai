@@ -32,6 +32,7 @@ ul, ol { margin: 0 0 0.75em; padding-left: 1.4em; }
 li { margin: 0.25em 0; }
 li:has(> .md-check) { list-style: none; margin-left: -1.2em; }
 .md-check { margin-inline-end: 0.45em; color: var(--accent); }
+.md-image:not([title*=":"]) { display: block; min-block-size: 160px; }
 .md-image { color: var(--text-secondary); font-style: italic; }
 .md-image::before { content: "🖼 "; font-style: normal; }
 .md-link-local { border-bottom: 1px dotted var(--text-muted, #6b6f76); }
@@ -40,7 +41,7 @@ li:has(> .md-check) { list-style: none; margin-left: -1.2em; }
 code.md-link-local { border-bottom: 0; }
 code.md-link-local[role="link"]:hover { text-decoration: underline; }
 .md-link-local[role="link"]:focus-visible { outline: 2px solid var(--accent, #1a73e8); outline-offset: 2px; border-radius: 2px; }
-img.md-img { display: block; max-width: 100%; height: auto; margin: 0.8em 0; border-radius: 8px; border: 1px solid var(--border-subtle, rgba(0,0,0,0.08)); }
+img.md-img { display: block; max-width: 100%; max-height: 480px; object-fit: contain; height: auto; margin: 0.8em 0; border-radius: 8px; border: 1px solid var(--border-subtle, rgba(0,0,0,0.08)); }
 blockquote {
   margin: 0.75em 0;
   padding: 0.35em 0.9em;

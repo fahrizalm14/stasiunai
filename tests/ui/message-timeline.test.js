@@ -510,3 +510,18 @@ for (const agent of ['claude', 'codex', 'agy']) {
     history.cleanup();
   }));
 }
+
+test('while live the newest narration stays outside the closed work block until the turn settles', () => withDOM(() => {
+  const timeline = createMessageTimeline();
+  const running = [...steps, { id: 'c', kind: 'command', title: 'Build', detail: '', state: 'running', textOffset: 13,
+    info: { op: 'command', command: 'bun run build' } }];
+  const text = 'Awal. Lagi. Sedang.';
+  timeline.update(text, running, true);
+  const work = timeline.el.querySelector('.work-block');
+  const hosts = timeline.el.children.filter(el => el.className === 'markdown-host');
+  expect(hosts.length).toBeGreaterThan(0);
+  expect(work.querySelectorAll('.markdown-host').length).toBeLessThan(2);
+  const liveHosts = hosts.length;
+  timeline.update(text, running.map(step => ({ ...step, state: 'done' })), false);
+  expect(timeline.el.children.filter(el => el.className === 'markdown-host').length).toBeLessThanOrEqual(liveHosts);
+}));

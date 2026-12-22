@@ -52,10 +52,12 @@ export function enhanceCodeCopy(root) {
 /**
  * Fold/unfold buttons. `folded` holds the indexes of folded blocks and outlives re-renders, so a block the
  * reader folded stays folded while the answer keeps streaming.
- * @param {ParentNode} root @param {Set<number>} folded
+ * `first` is the index of the root's first block when only the tail of a document is enhanced.
+ * @param {ParentNode} root @param {Set<number>} folded @param {number} [first]
  */
-export function enhanceCodeFolding(root, folded) {
-  [...root.querySelectorAll('.code-block')].forEach((block, index) => {
+export function enhanceCodeFolding(root, folded, first = 0) {
+  [...root.querySelectorAll('.code-block')].forEach((block, position) => {
+    const index = first + position;
     const button = block.querySelector('.fold-btn');
     if (!button) return;
     const apply = isFolded => {
