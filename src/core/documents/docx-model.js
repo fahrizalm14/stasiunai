@@ -150,21 +150,28 @@ export async function openDocx(bytes, { JSZip, xml, onChange }) {
     return out;
   }
 
-  /** Run a document.xml mutation as one undoable step. */
+  let lastXml = pkg.serializePart(docPart);
+  /** Run a document.xml mutation as one undoable step (serializing once per edit). */
   function mutate(label, fn) {
-    const before = pkg.serializePart(docPart);
+    const before = lastXml;
     const result = fn();
     if (result === false) return false;
     const after = pkg.serializePart(docPart);
+    lastXml = after;
     pkg.touch(docPart);
-    const restore = text => () => { pkg.setPartText(docPart, text); ids = new Map(); byId = new Map(); };
+    const restore = text => () => {
+      pkg.setPartText(docPart, text);
+      lastXml = text;
+      ids = new Map();
+      byId = new Map();
+    };
     history.push({ label, undo: restore(before), redo: restore(after) });
     return result ?? true;
   }
 
   function writeParagraphText(p, text) {
     const textRuns = kids(p, NS.w, 'r').filter(r => kids(r, '*', '*').every(el => PLAIN_RUN_CHILDREN.has(el.localName)));
-    const templateRPr = kid(textRuns.find(r => runText(r)) || null, NS.w, 'rPr');
+    const templateRPr = kid(textRuns.find(r => runText(r)) || textRuns[0] || null, NS.w, 'rPr');
     const insertBefore = textRuns.length ? textRuns[0] : null;
     const run = make(doc(), NS.w, 'r');
     if (templateRPr) run.appendChild(templateRPr.cloneNode(true));
@@ -198,11 +205,15 @@ export async function openDocx(bytes, { JSZip, xml, onChange }) {
   const sect = kid(body(), NS.w, 'sectPr');
   const pgSz = kid(sect, NS.w, 'pgSz');
   const pgMar = kid(sect, NS.w, 'pgMar');
+  const clamp = (val, min, max, fallback) => {
+    const n = Number(val);
+    return Number.isFinite(n) && n > 0 ? Math.max(min, Math.min(max, Math.round(n / TWIPS_PER_PX))) : fallback;
+  };
   const page = {
-    widthPx: Math.round(Number(attr(pgSz, 'w:w') || 11906) / TWIPS_PER_PX),
-    marginLeftPx: Math.round(Number(attr(pgMar, 'w:left') || 1440) / TWIPS_PER_PX),
-    marginRightPx: Math.round(Number(attr(pgMar, 'w:right') || 1440) / TWIPS_PER_PX),
-    marginTopPx: Math.round(Number(attr(pgMar, 'w:top') || 1440) / TWIPS_PER_PX),
+    widthPx: clamp(attr(pgSz, 'w:w'), 320, 1400, 794),
+    marginLeftPx: clamp(attr(pgMar, 'w:left'), 16, 160, 96),
+    marginRightPx: clamp(attr(pgMar, 'w:right'), 16, 160, 96),
+    marginTopPx: clamp(attr(pgMar, 'w:top'), 16, 160, 96),
   };
 
   return {
@@ -263,7 +274,10 @@ export async function openDocx(bytes, { JSZip, xml, onChange }) {
       return mutate('resize', () => {
         for (const ext of [find(drawing, NS.wp, 'extent'), find(find(drawing, NS.pic, 'spPr'), NS.a, 'ext')]) {
           if (!ext) continue;
-          for (const key of ['cx', 'cy']) ext.setAttribute(key, String(Math.max(EMU_PER_PX * 8, Math.round(Number(attr(ext, key) || 0) * factor))));
+          for (const key of ['cx', 'cy']) {
+            const cur = Number(attr(ext, key)) || EMU_PER_PX * 100;
+            ext.setAttribute(key, String(Math.max(EMU_PER_PX * 8, Math.round(cur * factor))));
+          }
         }
         return true;
       });

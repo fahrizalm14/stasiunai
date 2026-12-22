@@ -76,7 +76,7 @@ function numbersOf(args, ev, { countText = false } = {}) {
 
 function scalarArg(ev, arg) {
   const v = ev(arg);
-  if (v && v.range) return v.values.length === 1 ? v.values[0] : err('#VALUE!');
+  if (v && v.range) return (v.size ?? v.values.length) === 1 ? v.values[0] : err('#VALUE!');
   return v;
 }
 

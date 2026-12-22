@@ -4,7 +4,7 @@
 
 import { getArtifactKind, getImageMime } from '../core/artifacts.js';
 import { isChatOutputFolder } from '../core/documents/document-location.js';
-import { documentKindForPath } from '../core/documents/document-kinds.js';
+import { documentKindForPath, isBinaryDocumentKind } from '../core/documents/document-kinds.js';
 import { onLocaleChange, t } from '../core/i18n/index.js';
 import {
   isCredentialPath,
@@ -24,6 +24,7 @@ import { BOUNDS_STORAGE_KEY, createFloatingWindow } from './floating-window.js';
 import { createIcon } from './icons.js';
 import { createFileIcon } from './language-icons.js';
 import { createPromptModal } from './prompt-modal.js';
+import { createSpinner } from './spinner.js';
 import { createDocumentTabs, flushEdits } from './documents/document-tabs.js';
 import { isTypingTarget } from './documents/doc-ui.js';
 import { isInModalDialog } from './right-panel.js';
@@ -330,6 +331,9 @@ export function createCodeEditorWindow(opts) {
   let explorerWidth = DEFAULT_EXPLORER_WIDTH;
   let wordWrap = false;
   let saving = false;
+  let openSeq = 0;
+  /** @type {Map<string, Promise<string|null>>} In-flight openFile calls keyed by relPath. */
+  const openingFiles = new Map();
 
   const isDirty = tab => (tab.doc
     ? Boolean(tab.doc.editor?.isDirty())
@@ -402,6 +406,9 @@ export function createCodeEditorWindow(opts) {
       diffBtn.hidden = true;
       unreadableArtifactBtn.hidden = true;
       docHost.hidden = true;
+      cursorEl.hidden = false;
+      cursorEl.textContent = t('editor.cursor_pos', lastCursor);
+      encodingEl.textContent = 'UTF-8';
       syncDocButtons(null);
       preview.clear();
       saveBtn.disabled = true;
@@ -437,6 +444,10 @@ export function createCodeEditorWindow(opts) {
         unreadableMsg.textContent = tab.doc.problem;
       }
       langBadge.textContent = tab.doc.kind.toUpperCase();
+      const docStatus = tab.doc.editor?.statusText?.() || '';
+      cursorEl.hidden = !docStatus;
+      cursorEl.textContent = docStatus;
+      encodingEl.textContent = isBinaryDocumentKind(tab.doc.kind) ? tab.doc.kind.toUpperCase() : 'UTF-8';
       const blocked = tab.doc.editor?.saveBlockedReason() || '';
       const dirty = isDirty(tab);
       saveBtn.disabled = !tab.doc.editor || !dirty || saving || Boolean(blocked);
@@ -444,6 +455,9 @@ export function createCodeEditorWindow(opts) {
       stateMsg.textContent = saving ? t('editor.saving') : blocked ? t('doc.save_blocked_status') : dirty ? t('editor.unsaved') : t('editor.saved');
       return;
     }
+    cursorEl.hidden = false;
+    cursorEl.textContent = t('editor.cursor_pos', lastCursor);
+    encodingEl.textContent = 'UTF-8';
     saveBtn.title = t('editor.save');
 
     if (tab.unreadable) {
@@ -545,7 +559,17 @@ export function createCodeEditorWindow(opts) {
   });
 
   const promptText = ({ title, label, initialValue = '' }) => new Promise(resolve => {
-    promptDialog({ title, label, initialValue, confirmLabel: t('doc.ok'), onSubmit: async value => resolve(value) });
+    let settled = false;
+    const done = val => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+    promptDialog({
+      title, label, initialValue, confirmLabel: t('doc.ok'),
+      onSubmit: async value => done(value),
+      onClose: () => done(null),
+    });
   });
 
   const docs = createDocumentTabs({
@@ -602,7 +626,65 @@ export function createCodeEditorWindow(opts) {
     }
   });
 
+  function docScroller(editorEl) {
+    return editorEl?.querySelector?.('.doc-grid-scroll')
+      || editorEl?.querySelector?.('.doc-page-scroll')
+      || editorEl?.querySelector?.('.doc-slide-scroll')
+      || null;
+  }
+
+  function saveActiveDocScroll() {
+    const prev = activeTab();
+    if (!prev?.doc?.editor?.el) return;
+    const scroller = docScroller(prev.doc.editor.el);
+    if (scroller) prev.doc.scroll = { left: scroller.scrollLeft ?? 0, top: scroller.scrollTop ?? 0 };
+  }
+
+  function restoreDocView() {
+    const tab = activeTab();
+    updateStatusAndBar();
+    if (tab?.doc?.editor?.el) {
+      docHost.replaceChildren(tab.doc.editor.el);
+      if (tab.doc.scroll) {
+        const scroller = docScroller(tab.doc.editor.el);
+        if (scroller) {
+          scroller.scrollLeft = tab.doc.scroll.left;
+          scroller.scrollTop = tab.doc.scroll.top;
+        }
+      }
+    } else {
+      docHost.replaceChildren();
+    }
+  }
+
+  function showDocLoading(relPath) {
+    const name = relPath.split('/').pop() || relPath;
+    const box = document.createElement('div');
+    box.className = 'doc-loading';
+    box.setAttribute('role', 'status');
+    const label = document.createElement('span');
+    label.textContent = `${t('doc.opening')} ${name}`;
+    box.append(createSpinner({ size: 16 }), label);
+    emptyState.hidden = true;
+    unreadableState.hidden = true;
+    workspace.hidden = true;
+    docHost.hidden = false;
+    docHost.replaceChildren(box);
+    stateMsg.textContent = t('doc.opening');
+  }
+
+  function addTabUnique(tab) {
+    const existing = tabs.find(item => item.relPath === tab.relPath);
+    if (existing) {
+      if (tab.doc) docs.destroy(tab);
+      return existing.relPath;
+    }
+    tabs.push(tab);
+    return tab.relPath;
+  }
+
   function activateTab(relPath) {
+    saveActiveDocScroll();
     diff.hide();
     activeRelPath = relPath;
     const tab = activeTab();
@@ -611,6 +693,13 @@ export function createCodeEditorWindow(opts) {
     updateStatusAndBar();
     if (tab?.doc) {
       docHost.replaceChildren(...(tab.doc.editor ? [tab.doc.editor.el] : []));
+      if (tab.doc.editor?.el && tab.doc.scroll) {
+        const scroller = docScroller(tab.doc.editor.el);
+        if (scroller) {
+          scroller.scrollLeft = tab.doc.scroll.left;
+          scroller.scrollTop = tab.doc.scroll.top;
+        }
+      }
       return;
     }
     if (tab && !tab.unreadable && !tab.imageUrl) {
@@ -625,29 +714,38 @@ export function createCodeEditorWindow(opts) {
   async function openFile(relPath) {
     const existing = tabs.find(tab => tab.relPath === relPath);
     if (existing) {
-      // The file may have changed while this window was closed, when finished turns do not refresh it.
-      if (existing.doc) await docs.checkExternal(existing).catch(() => {});
+      openSeq += 1;
       activateTab(relPath);
+      // The file may have changed while this window was closed, when finished turns do not refresh it.
+      if (existing.doc) {
+        const outcome = await docs.checkExternal(existing).catch(() => 'unchanged');
+        if (outcome === 'reloaded' && activeRelPath === relPath) activateTab(relPath);
+        else if (outcome === 'conflict' && activeRelPath === relPath) updateStatusAndBar();
+      }
       return true;
+    }
+    const seq = ++openSeq;
+    const inflight = openingFiles.get(relPath);
+    if (inflight) {
+      const targetPath = await inflight;
+      if (targetPath && seq === openSeq) activateTab(targetPath);
+      return Boolean(targetPath);
     }
     const platform = getPlatform();
     if (!platform) return false;
-    try {
-      if (docs.isDocument(relPath) && !isCredentialPath(relPath)) {
-        stateMsg.textContent = t('doc.opening');
+    const isDoc = docs.isDocument(relPath) && !isCredentialPath(relPath);
+    if (isDoc) showDocLoading(relPath);
+
+    const load = (async () => {
+      if (isDoc) {
         const tab = await docs.open(relPath);
-        if (!tab) return false;
-        // Libraries load slowly the first time; a second click may have opened the file meanwhile.
-        if (tabs.some(item => item.relPath === tab.relPath)) docs.destroy(tab);
-        else tabs.push(tab);
-        activateTab(tab.relPath);
-        return true;
+        return tab ? addTabUnique(tab) : null;
       }
       if (getImageMime(relPath) && !isCredentialPath(relPath)) {
         try {
           const img = await readWorkspaceImage(platform, activeCwd, relPath);
           if (img) {
-            tabs.push({
+            return addTabUnique({
               relPath: img.relPath,
               absPath: img.path,
               content: '',
@@ -658,8 +756,6 @@ export function createCodeEditorWindow(opts) {
               conflict: false,
               viewMode: /** @type {'preview'} */ ('preview'),
             });
-            activateTab(img.relPath);
-            return true;
           }
         } catch (err) {
           if (/kredensial/i.test(String(err?.message || ''))) throw err;
@@ -667,7 +763,7 @@ export function createCodeEditorWindow(opts) {
         }
       }
       const data = await readEditableFile(platform, activeCwd, relPath);
-      const tab = {
+      return addTabUnique({
         relPath: data.relPath,
         absPath: data.path,
         content: data.content,
@@ -676,13 +772,25 @@ export function createCodeEditorWindow(opts) {
         unreadable: data.unreadable,
         conflict: false,
         viewMode: /** @type {'code'} */ ('code'),
-      };
-      tabs.push(tab);
-      activateTab(tab.relPath);
+      });
+    })();
+
+    openingFiles.set(relPath, load);
+    try {
+      const openedPath = await load;
+      if (!openedPath) {
+        if (seq === openSeq) restoreDocView();
+        return false;
+      }
+      if (seq === openSeq) activateTab(openedPath);
+      else renderTabs();
       return true;
     } catch (err) {
+      if (seq === openSeq) restoreDocView();
       opts.toast?.(err instanceof Error && err.message ? err.message : t('editor.error_open'), { tone: 'error' });
       return false;
+    } finally {
+      openingFiles.delete(relPath);
     }
   }
 
@@ -763,6 +871,7 @@ export function createCodeEditorWindow(opts) {
     const idx = tabs.findIndex(tab => tab.relPath === relPath);
     if (idx === -1) return;
     docs.destroy(tabs[idx]);
+    surface.dropDocument?.(relPath);
     tabs.splice(idx, 1);
     if (activeRelPath === relPath) {
       const next = tabs[Math.min(idx, tabs.length - 1)];
@@ -846,6 +955,7 @@ export function createCodeEditorWindow(opts) {
         if (isSameOrChild(tab.relPath, oldRelPath)) {
           const prevRel = tab.relPath;
           tab.relPath = remapPath(prevRel, oldRelPath, newRelPath);
+          surface.renameDocument?.(prevRel, tab.relPath);
           if (tab.absPath?.endsWith(`/${prevRel}`)) {
             tab.absPath = `${tab.absPath.slice(0, -prevRel.length)}${tab.relPath}`;
           }
@@ -966,10 +1076,16 @@ export function createCodeEditorWindow(opts) {
       return;
     }
     const tab = activeTab();
-    if (tab?.doc?.editor && (event.metaKey || event.ctrlKey) && !event.altKey && event.key?.toLowerCase() === 'z'
-      && docHost.contains(/** @type {Node} */ (event.target)) && !isTypingTarget(event.target)) {
-      event.preventDefault();
-      if (event.shiftKey) docRedo(); else docUndo();
+    if (tab?.doc?.editor && (event.metaKey || event.ctrlKey) && !event.altKey
+      && !isTypingTarget(event.target) && !explorerEl.contains(/** @type {Node} */ (event.target))) {
+      const k = event.key?.toLowerCase();
+      if (k === 'z') {
+        event.preventDefault();
+        if (event.shiftKey) docRedo(); else docUndo();
+      } else if (k === 'y' && !event.shiftKey) {
+        event.preventDefault();
+        docRedo();
+      }
     }
   });
 

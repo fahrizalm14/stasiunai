@@ -17,7 +17,7 @@ function xfrmOf(spPr) {
   const off = kid(xfrm, NS.a, 'off');
   const ext = kid(xfrm, NS.a, 'ext');
   if (!off || !ext) return null;
-  return { x: Number(attr(off, 'x') || 0), y: Number(attr(off, 'y') || 0), w: Number(attr(ext, 'cx') || 0), h: Number(attr(ext, 'cy') || 0) };
+  return { x: Number(attr(off, 'x')) || 0, y: Number(attr(off, 'y')) || 0, w: Number(attr(ext, 'cx')) || 0, h: Number(attr(ext, 'cy')) || 0 };
 }
 
 function placeholderOf(sp) {
@@ -55,11 +55,19 @@ export async function openPptx(bytes, { JSZip, xml, onChange }) {
     .map(el => presRels.find(rel => rel.id === attr(el, 'r:id'))?.path)
     .filter(Boolean);
   const sldSz = kid(pres.documentElement, NS.p, 'sldSz');
-  const size = { cx: Number(attr(sldSz, 'cx') || 9144000), cy: Number(attr(sldSz, 'cy') || 6858000) };
+  const rawCx = Number(attr(sldSz, 'cx'));
+  const rawCy = Number(attr(sldSz, 'cy'));
+  const size = {
+    cx: Number.isFinite(rawCx) && rawCx > 0 ? rawCx : 9144000,
+    cy: Number.isFinite(rawCy) && rawCy > 0 ? rawCy : 6858000,
+  };
   const history = createHistory({ onChange });
   const imageCache = new Map();
   /** @type {Map<string, { ids: Map<Element, string>, byId: Map<string, Element> }>} */
   let idMaps = new Map();
+  /** @type {Map<string, string>} Cached last serialized XML per slide part */
+  const lastSlideXml = new Map();
+  let lastChangedSlide = -1;
   let seq = 0;
 
   function idOf(part, el) {
@@ -129,7 +137,7 @@ export async function openPptx(bytes, { JSZip, xml, onChange }) {
     if (local === 'graphicFrame') {
       const xf = kid(el, NS.p, 'xfrm');
       const off = kid(xf, NS.a, 'off'); const ext = kid(xf, NS.a, 'ext');
-      if (off && ext) box = { x: Number(attr(off, 'x')), y: Number(attr(off, 'y')), w: Number(attr(ext, 'cx')), h: Number(attr(ext, 'cy')) };
+      if (off && ext) box = { x: Number(attr(off, 'x')) || 0, y: Number(attr(off, 'y')) || 0, w: Number(attr(ext, 'cx')) || 0, h: Number(attr(ext, 'cy')) || 0 };
     }
     if (!box && ph) box = await inheritedXfrm(part, ph);
     const base = { id: idOf(part, el), name: nameOf(el), placeholder: ph?.type || '', ...(box || { x: 0, y: 0, w: size.cx, h: 0 }), paragraphs: [], src: '', label: '' };
@@ -146,12 +154,19 @@ export async function openPptx(bytes, { JSZip, xml, onChange }) {
     return { ...base, kind: 'other', label };
   }
 
-  function mutate(part, label, fn) {
-    const before = pkg.serializePart(part);
+  function mutate(part, index, label, fn) {
+    const before = lastSlideXml.get(part) ?? pkg.serializePart(part);
     if (fn() === false) return false;
     const after = pkg.serializePart(part);
+    lastSlideXml.set(part, after);
+    lastChangedSlide = index;
     pkg.touch(part);
-    const restore = text => () => { pkg.setPartText(part, text); idMaps.delete(part); };
+    const restore = text => () => {
+      pkg.setPartText(part, text);
+      lastSlideXml.set(part, text);
+      lastChangedSlide = index;
+      idMaps.delete(part);
+    };
     history.push({ label, undo: restore(before), redo: restore(after) });
     return true;
   }
@@ -160,6 +175,7 @@ export async function openPptx(bytes, { JSZip, xml, onChange }) {
     history,
     size,
     slideCount: slideParts.length,
+    get lastChangedSlide() { return lastChangedSlide; },
     warnings: pkg.names().some(n => /vbaProject\.bin$/i.test(n)) ? ['Presentasi berisi macro. Macro tidak dijalankan dan tetap dipertahankan.'] : [],
     /** @returns {Promise<{ shapes: SlideShape[] }>} */
     async slide(index) {
@@ -180,7 +196,7 @@ export async function openPptx(bytes, { JSZip, xml, onChange }) {
       const next = String(text ?? '').replace(/\r\n?/g, '\n');
       if (paragraphText(p) === next) return false;
       if (kid(p, NS.a, 'fld')) throw new Error('Paragraf berisi field otomatis dan tidak dapat disunting di sini.');
-      return mutate(part, 'text', () => {
+      return mutate(part, index, 'text', () => {
         const doc = p.ownerDocument;
         const firstR = kid(p, NS.a, 'r');
         const rPr = kid(firstR, NS.a, 'rPr');
@@ -206,7 +222,11 @@ export async function openPptx(bytes, { JSZip, xml, onChange }) {
       if (!rel || rel.external) throw new Error('Gambar ini tertaut ke sumber luar dan tidak dapat diganti.');
       const before = await replaceMedia(pkg, rel.path, newBytes);
       const mime = mediaMime(rel.path);
-      const swap = data => () => { pkg.setBytes(rel.path, data); imageCache.set(rel.path, dataUrlFor(data, mime)); };
+      const swap = data => () => {
+        lastChangedSlide = index;
+        pkg.setBytes(rel.path, data);
+        imageCache.set(rel.path, dataUrlFor(data, mime));
+      };
       swap(newBytes)();
       history.push({ label: 'image', undo: swap(before), redo: swap(newBytes) });
       return true;

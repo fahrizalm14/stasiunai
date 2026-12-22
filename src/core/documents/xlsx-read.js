@@ -1,7 +1,7 @@
 // Read an .xlsx workbook package into sheets and cell records.
 
 import { NS, all, attr, kid, kids } from './xml.js';
-import { parseCellRef, parseRange } from './cell-refs.js';
+import { cellRef, parseCellRef, parseRange } from './cell-refs.js';
 import { shiftFormula } from './formula.js';
 
 /**
@@ -73,40 +73,52 @@ async function readSheetCells(pkg, sheet, strings) {
   /** @type {Map<string, { ref: string, text: string }>} */
   const sharedMasters = new Map();
   const pendingShared = [];
-  for (const c of all(doc, NS.main, 'c')) {
-    const ref = attr(c, 'r');
-    if (!ref || !parseCellRef(ref)) continue;
-    const t = attr(c, 't') || 'n';
-    const vText = kid(c, NS.main, 'v')?.textContent ?? null;
-    const f = kid(c, NS.main, 'f');
-    /** @type {CellRecord} */
-    const cell = { type: 'blank', value: null, formula: null, style: Number(attr(c, 's') || 0), shared: null, locked: '' };
-    if (t === 's' && vText !== null) { cell.type = 's'; cell.value = strings[Number(vText)] ?? ''; }
-    else if (t === 'inlineStr') { cell.type = 's'; cell.value = all(c, NS.main, 't').map(n => n.textContent).join(''); }
-    else if (t === 'str') { cell.type = 's'; cell.value = vText ?? ''; }
-    else if (t === 'b') { cell.type = 'b'; cell.value = vText === '1'; }
-    else if (t === 'e') { cell.type = 'e'; cell.value = { error: vText || '#VALUE!' }; }
-    else if (vText !== null && vText !== '') { cell.type = 'n'; cell.value = Number(vText); }
-    if (f) {
-      const ft = attr(f, 't') || 'normal';
-      if (ft === 'array' || ft === 'dataTable') {
-        cell.formula = f.textContent || '';
-        cell.locked = 'Sel ini bagian dari formula array atau tabel data. Sunting di aplikasi spreadsheet.';
-      } else if (ft === 'shared') {
-        const si = attr(f, 'si') || '';
-        if (f.textContent) {
-          sharedMasters.set(si, { ref, text: f.textContent });
-          cell.formula = f.textContent;
-          cell.shared = { si, master: true };
+  const sheetData = all(doc, NS.main, 'sheetData')[0];
+  let nextRow = 0;
+  for (const rowEl of kids(sheetData, NS.main, 'row')) {
+    const rAttr = attr(rowEl, 'r');
+    const rowIndex = rAttr && Number(rAttr) > 0 ? Number(rAttr) - 1 : nextRow;
+    nextRow = rowIndex + 1;
+    let nextCol = 0;
+    for (const c of kids(rowEl, NS.main, 'c')) {
+      const rawRef = attr(c, 'r');
+      const parsed = rawRef ? parseCellRef(rawRef) : null;
+      const colIndex = parsed ? parsed.col : nextCol;
+      const cellRow = parsed ? parsed.row : rowIndex;
+      const ref = cellRef(colIndex, cellRow);
+      nextCol = colIndex + 1;
+      const t = attr(c, 't') || 'n';
+      const vText = kid(c, NS.main, 'v')?.textContent ?? null;
+      const f = kid(c, NS.main, 'f');
+      /** @type {CellRecord} */
+      const cell = { type: 'blank', value: null, formula: null, style: Number(attr(c, 's') || 0), shared: null, locked: '' };
+      if (t === 's' && vText !== null) { cell.type = 's'; cell.value = strings[Number(vText)] ?? ''; }
+      else if (t === 'inlineStr') { cell.type = 's'; cell.value = all(c, NS.main, 't').map(n => n.textContent).join(''); }
+      else if (t === 'str' || t === 'd') { cell.type = 's'; cell.value = vText ?? ''; }
+      else if (t === 'b') { cell.type = 'b'; cell.value = vText === '1'; }
+      else if (t === 'e') { cell.type = 'e'; cell.value = { error: vText || '#VALUE!' }; }
+      else if (vText !== null && vText !== '') { cell.type = 'n'; cell.value = Number(vText); }
+      if (f) {
+        const ft = attr(f, 't') || 'normal';
+        if (ft === 'array' || ft === 'dataTable') {
+          cell.formula = f.textContent || '';
+          cell.locked = 'Sel ini bagian dari formula array atau tabel data. Sunting di aplikasi spreadsheet.';
+        } else if (ft === 'shared') {
+          const si = attr(f, 'si') || '';
+          if (f.textContent) {
+            sharedMasters.set(si, { ref, text: f.textContent });
+            cell.formula = f.textContent;
+            cell.shared = { si, master: true };
+          } else {
+            cell.shared = { si, master: false };
+            pendingShared.push([ref, cell]);
+          }
         } else {
-          cell.shared = { si, master: false };
-          pendingShared.push([ref, cell]);
+          cell.formula = f.textContent || '';
         }
-      } else {
-        cell.formula = f.textContent || '';
       }
+      sheet.cells.set(ref, cell);
     }
-    sheet.cells.set(ref, cell);
   }
   for (const [ref, cell] of pendingShared) {
     const master = sharedMasters.get(cell.shared.si);

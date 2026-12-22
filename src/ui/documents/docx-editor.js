@@ -1,26 +1,67 @@
 // Word (.docx) editor: page view with editable paragraphs, basic tables, and images.
-// Paragraph text is committed on blur/Enter; formatting of the first run is kept.
+// Paragraph edits commit in place without rebuilding the page or hijacking user focus.
 
 import { openDocx } from '../../core/documents/docx-model.js';
 import { el, notice, separator, toolButton, toolbar } from './doc-ui.js';
+
+function readNodeText(node) {
+  return String(node.innerText ?? node.textContent ?? '').replace(/\r\n?/g, '\n').replace(/\n$/, '');
+}
+
+function renderRuns(node, runs) {
+  const nodes = runs.map(r => {
+    const span = el('span', '', r.text);
+    if (r.bold) span.style.fontWeight = '700';
+    if (r.italic) span.style.fontStyle = 'italic';
+    if (r.underline) span.style.textDecoration = 'underline';
+    return span;
+  });
+  node.replaceChildren(...nodes);
+}
 
 /**
  * @param {{ bytes: Uint8Array, libs: any, onChange: () => void, toast?: (m: string, o?: any) => void, pickImage?: () => Promise<Uint8Array|null> }} opts
  */
 export async function createDocxEditor({ bytes, libs, onChange, toast, pickImage }) {
   let renderToken = 0;
-  const model = await openDocx(bytes, { JSZip: libs.JSZip, xml: libs.xml, onChange: () => { void render(); onChange(); } });
-  /** @type {{ type: 'p'|'image'|'row', id: string, tableId?: string, row?: number, order: number } | null} */
+  let suppressRender = false;
+  let pendingDirty = false;
+  let lastReportedDirty = false;
+  /** @type {{ node: HTMLElement, block: any, commit: () => void } | null} */
+  let activeEdit = null;
+
+  const emitChange = () => {
+    lastReportedDirty = model.isDirty() || pendingDirty;
+    onChange();
+  };
+  const setPendingDirty = next => {
+    pendingDirty = Boolean(next);
+    const nowDirty = model.isDirty() || pendingDirty;
+    if (nowDirty !== lastReportedDirty) emitChange();
+  };
+
+  const model = await openDocx(bytes, {
+    JSZip: libs.JSZip,
+    xml: libs.xml,
+    onChange: () => { if (!suppressRender) void render(); emitChange(); },
+  });
+  /** @type {{ type: 'p'|'image', id: string, tableId?: string, row?: number, order: number } | null} */
   let active = null;
   let restoreOrder = -1;
+  let selectedImgNode = null;
+
+  const commitPending = () => {
+    activeEdit?.commit();
+  };
 
   const root = el('div', 'doc-editor doc-docx-editor');
   for (const w of model.warnings) root.appendChild(notice(w, 'info'));
   const run = fn => async () => {
+    commitPending();
     try { await fn(); } catch (error) { toast?.(error.message, { tone: 'error' }); }
   };
   const newParaBtn = toolButton({ label: 'Paragraf baru', icon: 'plus', showLabel: true, onClick: run(() => { if (active?.type === 'p') { restoreOrder = active.order + 1; model.insertParagraphAfter(active.id); } }) });
-  const delParaBtn = toolButton({ label: 'Hapus paragraf', icon: 'trash', onClick: run(() => { if (active?.type === 'p') model.deleteParagraph(active.id); }) });
+  const delParaBtn = toolButton({ label: 'Hapus paragraf', icon: 'trash', onClick: run(() => { if (active?.type === 'p') { restoreOrder = Math.max(0, active.order - 1); model.deleteParagraph(active.id); } }) });
   const addRowBtn = toolButton({ label: 'Tambah baris tabel', showLabel: true, onClick: run(() => { if (active?.tableId) model.addTableRow(active.tableId); }) });
   const delRowBtn = toolButton({ label: 'Hapus baris tabel', showLabel: true, onClick: run(() => { if (active?.tableId) model.deleteTableRow(active.tableId, active.row ?? 0); }) });
   const replaceImgBtn = toolButton({ label: 'Ganti gambar', icon: 'image', showLabel: true, onClick: run(async () => {
@@ -37,7 +78,7 @@ export async function createDocxEditor({ bytes, libs, onChange, toast, pickImage
   const scroller = el('div', 'doc-page-scroll');
   const page = el('div', 'doc-page');
   page.style.width = `${model.page.widthPx}px`;
-  page.style.padding = `${model.page.marginTopPx}px ${model.page.marginRightPx}px ${model.page.marginTopPx}px ${model.page.marginLeftPx}px`;
+  page.style.padding = `${model.page.marginTopPx}px min(${model.page.marginRightPx}px, 7%) ${model.page.marginTopPx}px min(${model.page.marginLeftPx}px, 7%)`;
   scroller.appendChild(page);
   root.appendChild(scroller);
 
@@ -52,7 +93,13 @@ export async function createDocxEditor({ bytes, libs, onChange, toast, pickImage
     shrinkBtn.disabled = active?.type !== 'image';
   }
 
+  function clearImageSelection() {
+    selectedImgNode?.classList.remove('is-selected');
+    selectedImgNode = null;
+  }
+
   let order = 0;
+  let totalParagraphs = 0;
   /** Active target before a re-render; re-resolved by document order afterwards. */
   let pendingActive = null;
   function paragraphEl(block, ctx) {
@@ -62,15 +109,10 @@ export async function createDocxEditor({ bytes, libs, onChange, toast, pickImage
     const myOrder = order++;
     node.dataset.order = String(myOrder);
     if (pendingActive?.type === 'p' && pendingActive.order === myOrder) active = { type: 'p', id: block.id, order: myOrder, ...ctx };
-    for (const r of block.runs) {
-      const span = el('span', '', r.text);
-      if (r.bold) span.style.fontWeight = '700';
-      if (r.italic) span.style.fontStyle = 'italic';
-      if (r.underline) span.style.textDecoration = 'underline';
-      node.appendChild(span);
-    }
+    renderRuns(node, block.runs);
     for (const img of block.images) node.appendChild(imageEl(img, myOrder));
     const setActive = () => {
+      clearImageSelection();
       active = { type: 'p', id: block.id, order: myOrder, ...ctx };
       lockNote.hidden = block.editable;
       lockNote.textContent = block.lock;
@@ -84,27 +126,57 @@ export async function createDocxEditor({ bytes, libs, onChange, toast, pickImage
       node.setAttribute('aria-multiline', 'true');
       node.setAttribute('aria-label', block.text ? `Paragraf: ${block.text.slice(0, 40)}` : 'Paragraf kosong');
       if (!block.text) node.classList.add('is-empty');
+      let cancelling = false;
       const commit = () => {
-        const text = node.innerText.replace(/\n$/, '');
-        if (text !== block.text) {
-          restoreOrder = myOrder;
-          try { model.setParagraphText(block.id, text); } catch (error) { toast?.(error.message, { tone: 'error' }); }
+        if (cancelling) return;
+        const text = readNodeText(node);
+        if (activeEdit?.node === node) activeEdit = null;
+        pendingDirty = false;
+        node.classList.toggle('is-empty', !text);
+        if (text === block.text) {
+          emitChange();
+          return;
         }
+        suppressRender = true;
+        try {
+          model.setParagraphText(block.id, text);
+          const first = block.runs[0] || { bold: false, italic: false, underline: false };
+          block.text = text;
+          block.runs = text ? [{ text, bold: first.bold, italic: first.italic, underline: first.underline }] : [];
+          node.setAttribute('aria-label', text ? `Paragraf: ${text.slice(0, 40)}` : 'Paragraf kosong');
+        } catch (error) {
+          toast?.(error.message, { tone: 'error' });
+        } finally {
+          suppressRender = false;
+        }
+        emitChange();
       };
-      node.addEventListener('focus', setActive);
+      node.addEventListener('focus', () => {
+        setActive();
+        activeEdit = { node, block, commit };
+      });
+      node.addEventListener('input', () => {
+        const text = readNodeText(node);
+        node.classList.toggle('is-empty', !text);
+        activeEdit = { node, block, commit };
+        setPendingDirty(text !== block.text);
+      });
       node.addEventListener('blur', commit);
       node.addEventListener('keydown', event => {
         if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
           event.preventDefault();
-          node.removeEventListener('blur', commit);
           commit();
           restoreOrder = myOrder + 1;
           try { model.insertParagraphAfter(block.id); } catch (error) { toast?.(error.message, { tone: 'error' }); }
         } else if (event.key === 'Escape') {
           event.preventDefault();
-          node.removeEventListener('blur', commit);
-          node.replaceChildren(...block.runs.map(r => el('span', '', r.text)));
-          node.blur();
+          cancelling = true;
+          if (activeEdit?.node === node) activeEdit = null;
+          renderRuns(node, block.runs);
+          node.classList.toggle('is-empty', !block.text);
+          setPendingDirty(false);
+          node.blur?.();
+          cancelling = false;
         }
       });
     } else {
@@ -117,7 +189,12 @@ export async function createDocxEditor({ bytes, libs, onChange, toast, pickImage
 
   function imageEl(img, paraOrder) {
     const wrap = el('span', 'doc-img-wrap');
-    if (pendingActive?.type === 'image' && pendingActive.order === paraOrder) active = { type: 'image', id: img.id, order: paraOrder };
+    wrap.dataset.imgOrder = String(paraOrder);
+    if (pendingActive?.type === 'image' && pendingActive.order === paraOrder) {
+      active = { type: 'image', id: img.id, order: paraOrder };
+      wrap.classList.add('is-selected');
+      selectedImgNode = wrap;
+    }
     wrap.tabIndex = 0;
     wrap.setAttribute('role', 'button');
     wrap.setAttribute('aria-label', 'Gambar. Pilih untuk mengganti atau mengubah ukuran.');
@@ -131,8 +208,16 @@ export async function createDocxEditor({ bytes, libs, onChange, toast, pickImage
     } else {
       wrap.appendChild(el('span', 'doc-img-missing', img.external ? 'Gambar tertaut ke sumber luar (tidak dimuat)' : 'Format gambar tidak dapat ditampilkan'));
     }
-    wrap.addEventListener('focus', () => { active = { type: 'image', id: img.id, order: paraOrder }; lockNote.hidden = true; syncButtons(); });
-    wrap.addEventListener('click', () => wrap.focus());
+    const selectImg = () => {
+      clearImageSelection();
+      wrap.classList.add('is-selected');
+      selectedImgNode = wrap;
+      active = { type: 'image', id: img.id, order: paraOrder };
+      lockNote.hidden = true;
+      syncButtons();
+    };
+    wrap.addEventListener('focus', selectImg);
+    wrap.addEventListener('click', () => { wrap.focus(); selectImg(); });
     return wrap;
   }
 
@@ -161,17 +246,31 @@ export async function createDocxEditor({ bytes, libs, onChange, toast, pickImage
 
   async function render() {
     const token = ++renderToken;
+    const savedScrollTop = scroller.scrollTop ?? 0;
+    const savedScrollLeft = scroller.scrollLeft ?? 0;
+    const hadFocusInPage = typeof document !== 'undefined' && Boolean(document.activeElement && page.contains(document.activeElement));
     const blocks = await model.blocks();
     if (token !== renderToken) return;
     order = 0;
     pendingActive = active;
     active = null;
+    activeEdit = null;
+    selectedImgNode = null;
     page.replaceChildren(blocksEl(blocks));
+    totalParagraphs = order;
     pendingActive = null;
+    scroller.scrollTop = savedScrollTop;
+    scroller.scrollLeft = savedScrollLeft;
     syncButtons();
     if (restoreOrder >= 0) {
-      const target = /** @type {HTMLElement|null} */ (page.querySelector(`[data-order="${restoreOrder}"]`));
+      const targetOrder = restoreOrder;
       restoreOrder = -1;
+      const target = page.querySelectorAll('[tabindex="0"]').find(n => n.dataset?.order === String(targetOrder));
+      target?.focus();
+    } else if (hadFocusInPage && active) {
+      const target = active.type === 'image'
+        ? page.querySelectorAll('.doc-img-wrap').find(n => n.dataset?.imgOrder === String(active.order))
+        : page.querySelectorAll('[tabindex="0"]').find(n => n.dataset?.order === String(active.order));
       target?.focus();
     }
   }
@@ -180,14 +279,16 @@ export async function createDocxEditor({ bytes, libs, onChange, toast, pickImage
 
   return {
     el: root,
-    isDirty: () => model.isDirty(),
+    isDirty: () => model.isDirty() || pendingDirty,
     canUndo: () => model.history.canUndo(),
     canRedo: () => model.history.canRedo(),
-    undo: () => model.history.undo(),
-    redo: () => model.history.redo(),
+    undo: () => { commitPending(); model.history.undo(); },
+    redo: () => { commitPending(); model.history.redo(); },
+    commitPending,
     saveBlockedReason: () => null,
     serialize: () => model.save(),
     afterSave: () => model.markSaved(),
+    statusText: () => (totalParagraphs ? `${totalParagraphs} paragraf` : ''),
     focus: () => /** @type {HTMLElement|null} */ (page.querySelector('[tabindex="0"]'))?.focus(),
     destroy() { renderToken += 1; },
     model,
