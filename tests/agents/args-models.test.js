@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import * as agy from '../../src/core/agents/agy.js';
 import * as claude from '../../src/core/agents/claude.js';
 import * as codex from '../../src/core/agents/codex.js';
-import { mapEffort, parseAgyModels, parseCodexModels } from '../../src/core/agents/models.js';
+import { mapEffort, parseAgyModels, parseClaudeModels, parseCodexModels } from '../../src/core/agents/models.js';
 import { createFakePlatform } from '../../src/platform/fake.js';
 
 const prompt = '-Use cat notes.txt; $(pwd) literally';
@@ -163,6 +163,83 @@ test('Antigravity maps effort to the exact catalog IDs and keeps explicit -max',
 test('model catalogs requiring a platform reject missing platforms with EINVAL', async () => {
   await expect(codex.listModels()).rejects.toMatchObject({ code: 'EINVAL' });
   await expect(agy.listModels()).rejects.toMatchObject({ code: 'EINVAL' });
+});
+
+const claudeCatalog = [
+  { value: 'default', displayName: 'Default', supportsEffort: true, supportedEffortLevels: ['low'] },
+  { value: 'sonnet', resolvedModel: 'claude-sonnet-x', displayName: 'Sonnet X', supportsEffort: true,
+    supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  { value: 'claude-next', resolvedModel: 'claude-next-1', supportedEffortLevels: ['low'] },
+  { value: 'claude-old', displayName: 'Old', overflow: true },
+  null,
+];
+
+test('Claude model parser hides default and overflow entries and maps effort levels', () => {
+  expect(parseClaudeModels(claudeCatalog)).toEqual([
+    { id: 'sonnet', label: 'Sonnet X', efforts: ['low', 'medium', 'high', 'max'] },
+    { id: 'claude-next', label: 'claude-next-1', efforts: [] },
+  ]);
+  expect(parseClaudeModels(undefined)).toEqual([]);
+});
+
+function claudeProbePlatform(reply) {
+  const platform = createFakePlatform();
+  const calls = [];
+  platform.proc.spawn = (cmd, args) => {
+    const call = { cmd, args, input: '', killed: false };
+    let output = () => {};
+    let exit = () => {};
+    calls.push(call);
+    return {
+      pid: Promise.resolve(1),
+      onOutput(event, listener) { if (event === 'stdout') output = listener; },
+      onExit(listener) { exit = listener; },
+      onError() {},
+      async write(data) { call.input += data; queueMicrotask(() => reply?.(output, exit)); },
+      async end() {},
+      async kill() { call.killed = true; },
+    };
+  };
+  return { platform, calls };
+}
+
+const controlResponse = models => JSON.stringify({ type: 'control_response',
+  response: { subtype: 'success', request_id: 'probe-models', response: { models, account: { email: 'x@example.com' } } } }) + '\n';
+
+test('Claude model list probes the CLI once, stops it and caches the result', async () => {
+  const line = controlResponse(claudeCatalog);
+  const { platform, calls } = claudeProbePlatform(output => {
+    output('{"type":"system"}\n' + line.slice(0, 40));
+    output(line.slice(40));
+  });
+  const models = await claude.listModels(platform);
+  expect(models.map(model => model.id)).toEqual(['sonnet', 'claude-next']);
+  expect(JSON.stringify(models)).not.toContain('example.com');
+  expect(await claude.listModels(platform)).toEqual(models);
+  expect(calls).toHaveLength(1);
+  expect(calls[0].cmd).toBe('/home/stasiunai/.local/bin/claude');
+  expect(calls[0].args).toContain('--no-session-persistence');
+  expect(JSON.parse(calls[0].input).request).toEqual({ subtype: 'initialize' });
+  expect(calls[0].killed).toBe(true);
+  await claude.listModels(platform, { refresh: true });
+  expect(calls).toHaveLength(2);
+});
+
+test('Claude model list falls back to aliases on failure without caching them', async () => {
+  const replies = {
+    empty: output => output(controlResponse([])),
+    exit: (_output, exit) => exit(1),
+    timeout: undefined,
+  };
+  for (const reply of Object.values(replies)) {
+    const { platform, calls } = claudeProbePlatform(reply);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const models = await claude.listModels(platform, { timeout: 20 });
+      expect(models.map(model => model.id)).toEqual(['fable', 'opus', 'sonnet', 'haiku']);
+    }
+    expect(calls).toHaveLength(2);
+    expect(calls.every(call => call.killed)).toBe(true);
+  }
 });
 
 test('Antigravity quota fractions require an indicator and reject dates', async () => {
