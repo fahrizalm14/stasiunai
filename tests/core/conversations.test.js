@@ -177,3 +177,37 @@ test('delete permanently removes a chat with its messages from storage and searc
   expect(await chats.list({ query: 'rahasia' })).toEqual([]);
   expect((await chats.list({ archived: null })).map(row => row.id)).toEqual([keep.id]);
 }));
+
+test('finalizes answer and status without waiting for a slow or failing Git diff', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const releaseGit = Promise.withResolvers();
+  const gitPlatform = {
+    ...platform,
+    proc: {
+      ...platform.proc,
+      async run(cmd, args, opts) {
+        if (cmd === '/usr/bin/git') {
+          await releaseGit.promise;
+          return { stdout: '', stderr: 'git timeout', code: null, signal: 'SIGKILL', truncated: false };
+        }
+        return platform.proc.run(cmd, args, opts);
+      },
+    },
+  };
+  const chats = createConversationService(gitPlatform, store);
+  const chat = await chats.create();
+  const turn = await chats.beginTurn({ conversationId: chat.id, agent: 'codex', prompt: 'Ubah file', cwd: dir });
+  chats.recordEvent(turn, {
+    type: 'step', kind: 'file', key: 'edit-1', state: 'done', title: 'Edit', detail: 'a.js',
+    info: { op: 'edit', path: `${dir}/a.js`, files: [{ path: `${dir}/a.js`, op: 'edit' }] },
+  });
+  chats.recordEvent(turn, { type: 'text', delta: 'Selesai diubah' });
+  await chats.recordEvent(turn, { type: 'done', status: 'success' });
+
+  // Saved immediately even though Git has not resolved yet.
+  expect(await store.getMessage(turn.assistantMessageId)).toMatchObject({
+    text: 'Selesai diubah',
+    status: 'done',
+  });
+  releaseGit.resolve();
+}));

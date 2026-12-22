@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { symlink } from 'node:fs/promises';
 import { relative } from 'node:path';
-import { createSqlite } from '../../src/core/store/sqlite.js';
+import { createSqlite, REALPATH_TIMEOUT_MS, SQLITE_TIMEOUT_MS } from '../../src/core/store/sqlite.js';
 import { createNodePlatform } from '../../src/platform/node.js';
 import { withStoreDir } from './fixture.js';
 
@@ -82,4 +82,22 @@ test('serializes writes across clients for one database', () => withStoreDir(asy
   ]);
   expect(await read).toEqual([{ value: 'a' }, { value: 'b' }, { value: 'c' }]);
   expect(peak).toBe(1);
+}));
+
+test('passes effective timeouts to realpath and sqlite3', () => withStoreDir(async dir => {
+  const timeouts = [];
+  const observed = {
+    ...platform,
+    proc: {
+      ...platform.proc,
+      async run(cmd, args, opts) {
+        timeouts.push({ cmd, timeout: opts?.timeout });
+        return platform.proc.run(cmd, args, opts);
+      },
+    },
+  };
+  const db = createSqlite(observed, `${dir}/timed.db`);
+  await db.query('SELECT 1 AS ok;');
+  expect(timeouts.some(item => item.cmd === '/bin/realpath' && item.timeout === REALPATH_TIMEOUT_MS)).toBe(true);
+  expect(timeouts.some(item => item.cmd === '/usr/bin/sqlite3' && item.timeout === SQLITE_TIMEOUT_MS)).toBe(true);
 }));

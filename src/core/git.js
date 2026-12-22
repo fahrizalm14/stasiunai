@@ -4,6 +4,7 @@ import { decodeFileText, isInsidePath, normalizeAbsolutePath, readBoundedFile, r
 
 const GIT_BIN = '/usr/bin/git';
 const GIT_OPTIONS = ['--literal-pathspecs', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null'];
+export const GIT_TIMEOUT_MS = 15_000;
 export const NO_HEAD_DISCARD = 'Belum ada commit; batalkan tidak tersedia';
 export const MAX_UNTRACKED_BYTES = 256 * 1024;
 
@@ -151,11 +152,10 @@ export function parseDiffLines(diffText) {
   return out;
 }
 
-export function runGit(platform, cwd, args, input, timeout) {
+export function runGit(platform, cwd, args, input, timeout = GIT_TIMEOUT_MS) {
   /** @type {{cwd: string, input?: string, timeout?: number}} */
-  const opts = { cwd };
+  const opts = { cwd, timeout };
   if (input !== undefined) opts.input = input;
-  if (timeout) opts.timeout = timeout;
   return platform.proc.run(GIT_BIN, [...GIT_OPTIONS, ...args], opts);
 }
 
