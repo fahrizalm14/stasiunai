@@ -78,6 +78,7 @@ for (const [agent, adapter] of [['codex', codex], ['agy', agy]]) {
       }
     }
     expect(calls[0]).toContain(agent === 'agy' ? 'acp' : 'app-server');
+    expect(calls[0]).toContain(agent === 'agy' ? 'AGY_CLI_AUTO_COMPACT_OVERRIDE=100000' : 'model_auto_compact_token_limit=100000');
     expect(events.filter(e => e.type === 'approval')).toHaveLength(1);
     expect(events.filter(e => e.type === 'text').map(e => e.delta).join('')).toBe(
       agent === 'agy' ? allow ? 'yes' : 'no' : allow ? 'accept' : 'decline');
@@ -404,7 +405,7 @@ test('agy uses ACP with --include-default-customizations=false for local Plan an
     });
     const usages = events.filter(e => e.type === 'usage');
     expect(usages.at(-1)).toEqual({
-      type: 'usage', inputTokens: 16969, outputTokens: 36, cacheReadTokens: 1200, cacheWriteTokens: 0,
+      type: 'usage', usageScope: 'turn', inputTokens: 18169, outputTokens: 36, cacheReadTokens: 1200, cacheWriteTokens: 0,
       thinkingTokens: 34, contextTokens: 17005, contextWindow: 1048576,
     });
   }
@@ -575,4 +576,19 @@ test('agy ACP Plan mode enforces web and MCP grants while keeping edits and comm
   expect(mcp.ask(4, { title: 'run_command', kind: 'execute', rawInput: { CommandLine: 'ls' } })).toBe('no');
   expect(mcp.ask(5, { title: 'read_file', kind: 'read', rawInput: { Path: '/other/secret.txt' } })).toBe('no');
   expect(mcp.ask(6, { title: 'search_web', kind: 'search' })).toBe('no');
+});
+
+test('Codex app-server compaction updates one readable step', () => {
+  const events = [];
+  const client = interactiveProtocol({ agent: 'codex', permission: 'ask', prompt: 'x', cwd: '/proj', sessionId: 's' },
+    () => {}, event => events.push(event), () => {});
+  client.start();
+  client.receive({ id: 'init', result: {} });
+  client.receive({ id: 'open', result: { thread: { id: 's' } } });
+  client.receive({ id: 'run', result: { turn: { id: 't' } } });
+  for (const method of ['item/started', 'item/completed']) {
+    client.receive({ method, params: { threadId: 's', turnId: 't', item: { type: 'contextCompaction', id: 'k' } } });
+  }
+  expect(events.filter(event => event.key === 'k').map(({ title, state }) => [title, state]))
+    .toEqual([['Konteks dipadatkan', 'running'], ['Konteks dipadatkan', 'done']]);
 });

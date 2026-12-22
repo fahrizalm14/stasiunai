@@ -4,6 +4,7 @@ import {
   absoluteCommand, deniedEvent, failureEvents, limitEvent, parseRecord, permissionPreset, prewarmAgent, runAgent,
   attachAgent, sessionEvent, snapshotDelta, step, stepState, terminalStatus, toolLabel, unknownStep, usageEvent,
 } from './common.js';
+import { AUTO_COMPACT_TOKENS, limitsContext } from './context-limit.js';
 import { canGrantTurnNetwork } from '../turn-network.js';
 import { agyStepInfo } from '../step-info.js';
 import { agyModel, listModels as catalog, mapEffort } from './models.js';
@@ -304,6 +305,12 @@ export function buildAcpArgs(opts) {
   return args;
 }
 
+/** The CLI reads its compaction limit only from the environment; `env` keeps the inherited variables on every host. */
+export function launchCommand(cmd, args, opts) {
+  return limitsContext(opts)
+    ? ['/usr/bin/env', [`AGY_CLI_AUTO_COMPACT_OVERRIDE=${AUTO_COMPACT_TOKENS.agy}`, cmd, ...args]] : [cmd, args];
+}
+
 export function useAcp(opts, platform) {
   if (canAsk(opts)) return true;
   return !opts.remote && platform?.kind !== 'fake';
@@ -313,19 +320,17 @@ export function run(platform, opts) {
   if (useAcp(opts, platform)) {
     const model = agyModel(opts.model, opts.effort, opts.modelVariants);
     return runAgent(platform, { ...opts, model, interactiveRpc: true }, 'agy', async (host, options) =>
-      [await command(host, options), buildAcpArgs(options)], parseLine);
+      launchCommand(await command(host, options), buildAcpArgs(options), options), parseLine);
   }
-  return runAgent(platform, { ...opts, interactiveRpc: false }, 'agy', async (host, options) => [
-    await command(host, options), buildArgs(options),
-  ], parseLine, opts.minimal ? undefined : { initial: userLine(opts.prompt), encode: userLine });
+  return runAgent(platform, { ...opts, interactiveRpc: false }, 'agy', async (host, options) =>
+    launchCommand(await command(host, options), buildArgs(options), options), parseLine, opts.minimal ? undefined : { initial: userLine(opts.prompt), encode: userLine });
 }
 
 /** Pre-warm an idle agy stream-json process before the user sends a prompt. */
 export function prewarm(platform, opts) {
   if (useAcp(opts, platform)) return Promise.resolve(false);
-  return prewarmAgent(platform, opts, 'agy', async (host, options) => [
-    await command(host, options), buildArgs(options),
-  ], parseLine);
+  return prewarmAgent(platform, opts, 'agy', async (host, options) =>
+    launchCommand(await command(host, options), buildArgs(options), options), parseLine);
 }
 
 /** Re-attach to a persistent turn started with `opts.sessionKey`. */
