@@ -844,7 +844,7 @@ test('a chat turn loads folder MCP settings and expands a selected skill without
   expect(conv.messages.find(item => item.role === 'user').text).toBe(prompt);
 });
 
-test('turns keep APP_NOTE first, deduplicate unchanged catalogs, expand create_skills once, and resend on retry or toggle', async () => {
+test('turns keep APP_NOTE first, deduplicate unchanged catalogs, expand stasiunai-create-skills once, and resend on retry or toggle', async () => {
   const home = realpathSync(await mkdtemp(tmpdir() + '/turns-ext-'));
   const folder = home + '/project';
   await mkdir(folder);
@@ -883,7 +883,7 @@ test('turns keep APP_NOTE first, deduplicate unchanged catalogs, expand create_s
   });
 
   try {
-    // Turn 1: APP_NOTE stays at byte 0; catalog sits after APP_NOTE; create_skills stays compact.
+    // Turn 1: APP_NOTE stays at byte 0; catalog sits after APP_NOTE; stasiunai-create-skills stays compact.
     expect(turns.send('halo')).toBe(true);
     await idle();
     expect(prompts[0].startsWith(APP_NOTE + '\n\n---\n' + CATALOG_HEADER)).toBe(true);
@@ -895,15 +895,15 @@ test('turns keep APP_NOTE first, deduplicate unchanged catalogs, expand create_s
     await idle();
     expect(prompts[1]).toBe('lanjut');
 
-    // Turn 3: skill request expands create_skills only (no repeated catalog).
+    // Turn 3: skill request expands stasiunai-create-skills only (no repeated catalog).
     expect(turns.send('buatkan skillnya')).toBe(true);
     await idle();
     expect(prompts[2].startsWith(SELECTED_SKILL_HEADER + '\n')).toBe(true);
-    expect(prompts[2]).toContain('Akhiri jawaban dengan satu blok berpagar stasiunai-skill');
+    expect(prompts[2]).toContain('End the reply with one fenced stasiunai-skill block');
     expect(prompts[2]).not.toContain(CATALOG_HEADER);
     expect(prompts[2].endsWith('\n\n---\nbuatkan skillnya')).toBe(true);
 
-    // Turn 4: follow-up skill request does not repeat already delivered create_skills.
+    // Turn 4: follow-up skill request does not repeat already delivered stasiunai-create-skills.
     expect(turns.send('ubah deskripsi skillnya')).toBe(true);
     await idle();
     expect(prompts[3]).toBe('ubah deskripsi skillnya');

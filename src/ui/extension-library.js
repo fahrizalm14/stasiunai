@@ -104,6 +104,7 @@ function pluginRow(item, handlers, render) {
     if (skill) items.push({ label: 'Duplikat', icon: 'copy', onSelect: () => handlers.edit('Skills', null, {
       name: item.name + '-salinan', text: item.text.replace(/^name:.*$/m, 'name: ' + item.name + '-salinan'),
     }) });
+    if (!builtin) items.push({ separator: true }, { label: 'Hapus', icon: 'trash', danger: true, onSelect: () => handlers.remove(item) });
     handlers.openMenu({ anchor: more, align: 'right', items });
   });
   more.setAttribute('aria-haspopup', 'menu');

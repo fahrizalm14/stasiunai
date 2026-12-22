@@ -8,7 +8,7 @@ test('one plugin library filters MCP, global and project skills and searches des
     scopes: [{ scope: 'Global' }, group], errors: [],
     items: [
       { name: 'review', description: 'Tinjau kode', scope: 'Global', kind: 'Skills' },
-      { name: 'create_skills', description: 'Buat skill', scope: 'Bawaan', kind: 'Skills' },
+      { name: 'stasiunai-create-skills', description: 'Buat skill', scope: 'Bawaan', kind: 'Skills' },
       { name: 'internal', target: 'https://example.org', scope: 'Proyek', kind: 'MCP' },
     ],
   };

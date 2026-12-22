@@ -1,5 +1,6 @@
 import { ALL, destinations, locationField } from './extension-location.js';
 import { catalog, httpServer, parseSkill } from '../core/extensions.js';
+import { isBuiltinSkill } from '../core/builtin-skills.js';
 import { lineDiff } from '../core/step-info.js';
 import { setButtonBusy } from './spinner.js';
 import { createPopover } from './popover.js';
@@ -138,6 +139,18 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
   /** Storage group that owns a catalog item; built-ins fall back to the current group. */
   const groupOf = (data, item, fallback) => data.scopes.find(g => item?.base && g.root === (item.root ?? '')) ?? fallback;
 
+  /** Delete a user-owned skill or MCP server after confirmation. Resolves to false when cancelled. */
+  async function removeItem(data, group, item) {
+    if (item.scope === 'Bawaan') throw Error('Plugin bawaan tidak dapat dihapus.');
+    if (!await confirmAction('Hapus ' + item.name + ' dari ' + (group.root || 'Global') + '?')) return false;
+    if (item.kind === 'Skills') await group.skills.save(item.name, null, item.text);
+    else {
+      await group.mcp.save(item.name, null);
+      await data.repo.setSetting(item.authKey, {});
+    }
+    return true;
+  }
+
   function edit(data, kind, group, item, draft) {
     data = { ...data, kind };
     const skill = kind === 'Skills';
@@ -222,7 +235,7 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
       const save = button('Simpan skill', run(async () => {
         const text = documentText();
         const parsed = parseSkill(text);
-        if (parsed.name !== name.value || parsed.name === 'create_skills') throw Error('Nama harus sesuai metadata dan bukan nama bawaan.');
+        if (parsed.name !== name.value || isBuiltinSkill(parsed.name)) throw Error('Nama harus sesuai metadata dan bukan nama bawaan.');
         await group.skills.save(name.value, text, previous?.text ?? null);
         await finish();
       }), 'btn-primary');
@@ -310,13 +323,7 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
       }), 'btn-primary'));
     }
     if (item && !locked) actions.insertBefore(button('Hapus', run(async () => {
-      if (!await confirmAction('Hapus ' + item.name + '?')) return;
-      if (skill) await group.skills.save(item.name, null, item.text);
-      else {
-        await group.mcp.save(item.name, null);
-        await data.repo.setSetting(item.authKey, {});
-      }
-      await finish();
+      if (await removeItem(data, group, item)) await finish();
     }), 'btn-secondary is-danger ext-delete'), actions.children[0]);
     editor.showModal();
   }
@@ -380,6 +387,11 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
         edit: (kind, item, draft) => guard(async () => {
           if (item && kind === 'MCP') item.auth = await data.repo.getSetting(item.authKey, {});
           if (context().conv === data.conv && !page.hidden) edit(data, kind, groupOf(data, item, group), item, draft);
+        })(),
+        remove: item => guard(async () => {
+          if (!await removeItem(data, groupOf(data, item, group), item)) return;
+          notify(item.name + ' dihapus.');
+          if (!page.hidden) await show(kind, false, libraryRoot);
         })(),
         info: item => guard(async () => {
           const owner = groupOf(data, item, group);

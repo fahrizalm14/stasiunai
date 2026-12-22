@@ -37,7 +37,12 @@ function setup(main, options = {}) {
   const sync = mountExtensions({ onPageChange: options.onPageChange, popover, rightPanel: options.rightPanel, pickFolder: options.pickFolder, sidebar: main, main, composer: main, closeDrawer() {}, notify: msg => notes.push(msg),
     persist: async c => { c.id = 'saved'; c.persisted = true; },
     context: () => ({ repo, conv, platform, folder: '/home', ...options }) });
-  return { add, location, sync, sidebar, composer, notes, platform, settings, page: main.querySelector('.ext-page'),
+  const rowMenu = name => {
+    main.querySelector('.ext-page').querySelectorAll('.panel-icon-btn')
+      .find(b => b.getAttribute('aria-label') === 'Opsi ' + name).onclick();
+    return items;
+  };
+  return { add, location, rowMenu, sync, sidebar, composer, notes, platform, settings, page: main.querySelector('.ext-page'),
     menu: main.querySelector('.ext-menu'), editor: main.querySelector('.ext-editor') };
 }
 
@@ -80,12 +85,12 @@ test('composer offers slash commands and skill mentions only at the start of the
   menu.children.find(row => row.textContent.startsWith('/skill')).onclick();
   expect(textarea.value).toBe('/skill ');
   await waitFor(() => !menu.hidden, true);
-  menu.children.find(row => row.textContent.startsWith('create_skills')).onclick();
-  expect(textarea.value).toBe('/skill create_skills ');
+  menu.children.find(row => row.textContent.startsWith('stasiunai-create-skills')).onclick();
+  expect(textarea.value).toBe('/skill stasiunai-create-skills ');
 
   type('$');
   await waitFor(() => !menu.hidden, true);
-  expect(menu.textContent).toContain('create_skills');
+  expect(menu.textContent).toContain('stasiunai-create-skills');
   type('Tolong pakai $');
   expect(menu.hidden).toBe(true);
 }));
@@ -190,7 +195,7 @@ test('active project is preselected, switching to Global loads built-ins', () =>
   await location('Global').onSelect();
   expect(location('Global').checked).toBe(true);
   expect(location('Studio').checked).toBe(false);
-  expect(page.textContent).toContain('create_skills');
+  expect(page.textContent).toContain('stasiunai-create-skills');
 }));
 
 test('single Plugin entry temporarily hides the open workspace panel', () => withDOM(async main => {
@@ -318,4 +323,38 @@ test('Semua lokasi lists Global and every project in their own sections', () => 
   await editor.querySelectorAll('button').find(b => b.textContent === 'Perbarui skill').onclick();
   expect(await platform.fs.readText('/home/' + appProjectFolder('/toko') + '/skills/toko-skill/SKILL.md')).toContain('Baru');
   await waitFor(() => page.querySelector('.ext-location-trigger').textContent, 'Semua lokasi');
+}));
+
+test('row menu deletes user skills and MCP servers after confirmation, never bundled ones', () => withDOM(async main => {
+  const { rowMenu, sidebar, page, platform, settings, notes } = setup(main);
+  const base = '/home/.stasiunai';
+  await platform.fs.mkdirp(base + '/skills/demo');
+  await platform.fs.writeText(base + '/skills/demo/SKILL.md', '---\nname: demo\ndescription: d\n---\nIsi');
+  await platform.fs.writeText(base + '/mcp.json', JSON.stringify({ mcpServers: {
+    crm: { type: 'http', url: 'https://example.org/mcp' }, docs: { type: 'http', url: 'https://example.com/mcp' } } }));
+  const authKey = 'ext.auth.' + JSON.stringify([base, 'MCP', 'crm', 'https://example.org/mcp']);
+  settings.set(authKey, { bearer: 'local-only' });
+  await sidebar.children[0].onclick();
+  for (const name of ['stasiunai-create-skills', 'stasiunai-guide']) {
+    expect(rowMenu(name).some(i => i.label === 'Hapus')).toBe(false);
+  }
+  const remove = async (name, answer) => {
+    const done = rowMenu(name).find(i => i.label === 'Hapus').onSelect();
+    const dialog = main.querySelector('.panel-confirm-dialog');
+    expect(dialog.textContent).toContain('Hapus ' + name + ' dari Global?');
+    // The DOM fixture has no returnValue or onclose support on dialogs.
+    dialog.close = value => { dialog.returnValue = value ?? ''; dialog.onclose(); };
+    dialog.querySelectorAll('button').find(b => b.textContent === answer).onclick();
+    await done;
+  };
+  await remove('demo', 'Batal');
+  expect(await platform.fs.exists(base + '/skills/demo/SKILL.md')).toBe(true);
+  await remove('demo', 'Hapus');
+  expect(await platform.fs.exists(base + '/skills/demo/SKILL.md')).toBe(false);
+  await remove('crm', 'Hapus');
+  expect(Object.keys(JSON.parse(await platform.fs.readText(base + '/mcp.json')).mcpServers)).toEqual(['docs']);
+  expect(settings.get(authKey)).toEqual({});
+  expect(notes).toEqual(['demo dihapus.', 'crm dihapus.']);
+  expect(page.textContent).not.toContain('crm');
+  expect(page.textContent).toContain('docs');
 }));
