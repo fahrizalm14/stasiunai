@@ -235,7 +235,9 @@ export function renderMathEmbeds(root, { katex = globalThis.katex, onReady } = {
     return;
   }
   for (const node of nodes) {
-    const display = String(node.className).split(/\s+/).includes('math-display');
+    const classes = String(node.className).split(/\s+/);
+    if (classes.includes('is-rendered') || classes.includes('math-error')) continue;
+    const display = classes.includes('math-display');
     const raw = node.textContent ?? '';
     const tex = formulaOf(raw, display);
     const fragment = tex ? typesetOne(katex, tex, display) : null;

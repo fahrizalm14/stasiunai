@@ -82,7 +82,7 @@ export function createCodeEditorWindow(opts) {
   toggleBtn.setAttribute('aria-expanded', 'false');
   toggleBtn.appendChild(createIcon('code', { size: 16 }));
 
-  const promptDialog = createPromptModal(shell);
+  const promptDialog = createPromptModal(shell, `editor-prompt-${opts.windowSlot ?? 0}`);
   const confirmDialog = createConfirmModal(shell);
   const askUnsaved = createUnsavedDialog(shell);
 
@@ -694,7 +694,7 @@ export function createCodeEditorWindow(opts) {
     getCwd: () => activeCwd,
     onOpenFile: openFile,
     onOpenInArtifacts: opts.onOpenInArtifacts,
-    onFilesMutated: () => opts.onFilesChanged?.(),
+    onFilesMutated: () => { opts.onFilesChanged?.(); void gitState.refresh(); },
     onRenamed(oldRelPath, newRelPath) {
       for (const tab of tabs) {
         if (isSameOrChild(tab.relPath, oldRelPath)) {
@@ -943,6 +943,9 @@ export function createCodeEditorWindow(opts) {
       tree.destroy();
       preview.destroy();
       surface.destroy();
+      promptDialog.destroy?.();
+      confirmDialog.destroy?.();
+      askUnsaved.destroy?.();
       win.destroy();
     },
   };

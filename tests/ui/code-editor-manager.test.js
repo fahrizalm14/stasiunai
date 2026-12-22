@@ -235,4 +235,15 @@ describe('Git marks and diff in the editor', () => {
     expect(win.tabCount()).toBe(1);
     manager.destroy();
   }));
+
+  test('pruning a closed empty window removes its internal dialogs from the shell', () => withDOM(async root => {
+    const { manager } = setup(root);
+    manager.setConversation({ cwd: '/projA' });
+    manager.setOpen(true);
+    expect(root.querySelectorAll('.editor-modal-dialog').length).toBe(3);
+    manager.setOpen(false);
+    await waitFor(() => manager.windowCount(), 0);
+    expect(root.querySelectorAll('.editor-modal-dialog').length).toBe(0);
+    manager.destroy();
+  }));
 });

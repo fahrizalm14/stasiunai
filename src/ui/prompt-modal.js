@@ -67,7 +67,7 @@ export function createPromptModal(host, idPrefix = 'editor-prompt') {
     }
   });
 
-  return ({ title, label, initialValue = '', confirmLabel, onSubmit }) => {
+  const open = ({ title, label, initialValue = '', confirmLabel, onSubmit }) => {
     titleEl.textContent = title;
     labelEl.textContent = label;
     input.value = initialValue;
@@ -78,4 +78,6 @@ export function createPromptModal(host, idPrefix = 'editor-prompt') {
     ctrl.open(input);
     input.select?.();
   };
+  open.destroy = () => dialog.remove();
+  return open;
 }

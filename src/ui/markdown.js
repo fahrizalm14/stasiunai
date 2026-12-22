@@ -51,10 +51,10 @@ export function createMarkdownView({ resolveImage, onOpenLink } = {}) {
   const foldedBlocks = new Set();
 
   /** Typeset diagrams and formulas in place; both run again once their library or result is ready. */
+  const renderEmbedsAgain = () => { if (globalThis.document === ownerDocument) renderEmbeds(); };
   function renderEmbeds() {
-    const again = () => { if (globalThis.document === ownerDocument) renderEmbeds(); };
-    renderMathEmbeds(contentEl, { onReady: again });
-    renderMermaidEmbeds(contentEl, { onSettled: again });
+    renderMathEmbeds(contentEl, { onReady: renderEmbedsAgain });
+    renderMermaidEmbeds(contentEl, { onSettled: renderEmbedsAgain });
   }
 
   /** Replace placeholder spans with images the caller validated; remote and data URLs are never loaded. */

@@ -56,7 +56,7 @@ export function cleanCss(css) {
 
 /** @type {Map<string, { fragment: DocumentFragment } | { error: string }>} */
 const settled = new Map();
-/** @type {Map<string, Promise<void>>} */
+/** @type {Map<string, Set<() => void>>} */
 const inflight = new Map();
 let queue = Promise.resolve();
 let counter = 0;
@@ -176,6 +176,8 @@ function present(block, result) {
 export function renderMermaidEmbeds(root, { onSettled } = {}) {
   const theme = currentTheme();
   for (const block of root.querySelectorAll('.is-mermaid')) {
+    const classes = String(block.className).split(/\s+/);
+    if (classes.includes('is-rendered') || classes.includes('is-failed')) continue;
     const source = block.querySelector('code')?.textContent ?? '';
     const refusal = checkMermaidSource(source);
     if (refusal) {
@@ -188,7 +190,13 @@ export function renderMermaidEmbeds(root, { onSettled } = {}) {
       present(block, known);
       continue;
     }
-    if (inflight.has(key)) continue;
+    const listeners = inflight.get(key);
+    if (listeners) {
+      if (onSettled) listeners.add(onSettled);
+      continue;
+    }
+    const waiting = new Set(onSettled ? [onSettled] : []);
+    inflight.set(key, waiting);
     const job = queue.then(async () => {
       try {
         if (!globalThis.mermaid) await loadScriptOnce(MERMAID_URL, MERMAID_INTEGRITY);
@@ -197,8 +205,9 @@ export function renderMermaidEmbeds(root, { onSettled } = {}) {
         const detail = errorLine(error);
         remember(key, { error: detail ? `${t('markdown.mermaid_invalid')} ${detail}` : t('markdown.mermaid_invalid') });
       }
-    }).finally(() => inflight.delete(key)).then(() => onSettled?.());
-    inflight.set(key, job);
+    }).finally(() => inflight.delete(key)).then(() => {
+      for (const notify of waiting) notify();
+    });
     queue = job.catch(() => {});
   }
 }

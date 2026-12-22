@@ -57,7 +57,7 @@ export function createConfirmModal(host) {
     }
   });
 
-  return ({ title, body, confirmLabel, danger = false, onConfirm }) => {
+  const open = ({ title, body, confirmLabel, danger = false, onConfirm }) => {
     titleEl.textContent = title;
     bodyEl.textContent = body;
     cancelBtn.textContent = t('editor.cancel');
@@ -67,6 +67,8 @@ export function createConfirmModal(host) {
     handler = onConfirm;
     ctrl.open(cancelBtn);
   };
+  open.destroy = () => dialog.remove();
+  return open;
 }
 
 /**
@@ -117,7 +119,7 @@ export function createUnsavedDialog(host) {
   discardBtn.addEventListener('click', () => finish('discard'));
   saveBtn.addEventListener('click', () => finish('save'));
 
-  return ({ title, body, saveLabel }) => new Promise(resolve => {
+  const open = ({ title, body, saveLabel }) => new Promise(resolve => {
     settle?.('cancel');
     settle = resolve;
     titleEl.textContent = title;
@@ -127,4 +129,10 @@ export function createUnsavedDialog(host) {
     saveBtn.textContent = saveLabel ?? t('editor.save');
     ctrl.open(saveBtn);
   });
+  open.destroy = () => {
+    settle?.('cancel');
+    settle = null;
+    dialog.remove();
+  };
+  return open;
 }

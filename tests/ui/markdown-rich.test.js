@@ -325,3 +325,60 @@ test('raw HTML and scripts in prose, tables, and formulas stay escaped text', ()
   expect(html).not.toContain('<b ');
   expect(html).toContain('&lt;script&gt;');
 });
+
+test('re-running renderMathEmbeds skips already rendered formulas and concurrent Mermaid callers both settle', () => withDOM(async root => {
+  const mathEl = document.createElement('span');
+  mathEl.className = 'math math-inline';
+  mathEl.textContent = '$a+b$';
+  const mathHolder = document.createElement('div');
+  mathHolder.append(mathEl);
+  let calls = 0;
+  globalThis.DOMPurify = {
+    addHook() {},
+    removeHook() {},
+    sanitize() {
+      return { childNodes: [{}], cloneNode: () => Object.assign(document.createElement('span'), { textContent: 'a+b' }) };
+    },
+  };
+  const katex = { renderToString() { calls += 1; return '<math>a+b</math>'; } };
+  renderMathEmbeds(mathHolder, { katex });
+  renderMathEmbeds(mathHolder, { katex });
+  expect(calls).toBe(1);
+  expect(mathEl.className).toContain('is-rendered');
+  expect(mathEl.className).not.toContain('math-error');
+
+  const makeMermaidRoot = source => {
+    const holder = document.createElement('div');
+    const block = document.createElement('div');
+    block.className = 'code-block is-mermaid';
+    const stage = document.createElement('div');
+    stage.className = 'embed-stage';
+    const code = document.createElement('code');
+    code.textContent = source;
+    block.append(stage, code);
+    holder.append(block);
+    root.append(holder);
+    return { holder, block };
+  };
+  const gate = Promise.withResolvers();
+  document.getElementById = () => null;
+  globalThis.mermaid = {
+    initialize() {},
+    parse: async () => { await gate.promise; },
+    render: async () => ({ svg: '<svg><g/></svg>' }),
+  };
+  const first = makeMermaidRoot('graph TD\nX-->Y');
+  const second = makeMermaidRoot('graph TD\nX-->Y');
+  const done1 = Promise.withResolvers();
+  const done2 = Promise.withResolvers();
+  renderMermaidEmbeds(first.holder, { onSettled: () => done1.resolve() });
+  renderMermaidEmbeds(second.holder, { onSettled: () => done2.resolve() });
+  gate.resolve();
+  await Promise.all([done1.promise, done2.promise]);
+  renderMermaidEmbeds(first.holder);
+  renderMermaidEmbeds(second.holder);
+  expect(first.block.className).toContain('is-rendered');
+  expect(second.block.className).toContain('is-rendered');
+  delete globalThis.mermaid;
+  delete globalThis.DOMPurify;
+}));
