@@ -91,28 +91,6 @@
 }
 
 /* Artifacts tab */
-.artifact-url-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--border-divider);
-  background: var(--bg-surface);
-  flex-shrink: 0;
-}
-
-.artifact-url-bar[hidden] { display: none; }
-
-.artifact-url-bar .panel-btn-ghost {
-  min-height: var(--control-sm);
-  padding: 0 10px;
-  font-size: var(--text-xs);
-}
-
-.artifact-url-icon {
-  color: var(--text-muted);
-}
-
 .artifact-list-wrap {
   max-height: 36%;
   overflow-y: auto;

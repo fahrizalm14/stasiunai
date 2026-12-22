@@ -1,6 +1,6 @@
 import { panelLabel } from './panel-language.js';
 import { t } from '../core/i18n/index.js';
-// Artifacts tab: step & Antigravity artifact discovery, version history, sandboxed previews, and local web preview.
+// Artifacts tab: step & Antigravity artifact discovery, version history, and sandboxed previews.
 
 import {
   checkedArtifactPath,
@@ -9,13 +9,11 @@ import {
   isTextArtifactKind,
   normalizePath,
   snapshotArtifactVersion,
-  validateLocalPreviewUrl,
 } from '../core/artifacts.js';
 import { documentKindForPath } from '../core/documents/document-kinds.js';
 import { isCredentialPath } from '../core/workspace-editor.js';
-import { createIcon } from './icons.js';
 import { createFileIcon } from './language-icons.js';
-import { createArtifactFrame, createDocumentNote, openArtifact, renderFilePreview } from './artifact-preview.js';
+import { createDocumentNote, openArtifact, renderFilePreview } from './artifact-preview.js';
 import { createSpinner } from './spinner.js';
 import { createArtifactViewer } from './artifact-viewer.js';
 
@@ -32,62 +30,12 @@ export function createArtifactsTab(container, opts) {
   const doc = container.ownerDocument ?? document;
   container.className = 'panel-tab-view panel-artifacts';
 
-  // Toolbar: the local web preview is opt-in, so the artifact list owns the tab by default.
   const toolbar = doc.createElement('div');
   toolbar.className = 'panel-toolbar';
   const toolbarTitle = doc.createElement('span');
   toolbarTitle.className = 'panel-toolbar-title';
   panelLabel(toolbarTitle, 'textContent', 'panel.static.7');
-  const toolbarActions = doc.createElement('div');
-  toolbarActions.className = 'panel-toolbar-actions';
-  const webToggle = doc.createElement('button');
-  webToggle.type = 'button';
-  webToggle.className = 'panel-icon-btn artifact-web-toggle';
-  panelLabel(webToggle, 'title', 'panel.static.8');
-  panelLabel(webToggle, 'aria-label', 'panel.static.8');
-  webToggle.setAttribute('aria-expanded', 'false');
-  webToggle.append(createIcon('globe', { size: 14 }));
-  toolbarActions.append(webToggle);
-  toolbar.append(toolbarTitle, toolbarActions);
-
-  // Local web preview bar (only http://localhost / http://127.0.0.1, see validateLocalPreviewUrl)
-  const previewBar = doc.createElement('form');
-  previewBar.className = 'artifact-url-bar';
-  previewBar.hidden = true;
-
-  const urlIcon = createIcon('globe', { size: 14, className: 'artifact-url-icon' });
-
-  const urlInput = doc.createElement('input');
-  urlInput.type = 'text';
-  urlInput.className = 'panel-input artifact-url-input';
-  urlInput.placeholder = 'http://localhost:3000';
-  panelLabel(urlInput, 'aria-label', 'panel.static.9');
-
-  const urlGoBtn = doc.createElement('button');
-  urlGoBtn.type = 'submit';
-  urlGoBtn.className = 'panel-btn-ghost';
-  panelLabel(urlGoBtn, 'textContent', 'panel.static.10');
-
-  const urlReloadBtn = doc.createElement('button');
-  urlReloadBtn.type = 'button';
-  urlReloadBtn.className = 'panel-icon-btn';
-  panelLabel(urlReloadBtn, 'aria-label', 'panel.static.11');
-  panelLabel(urlReloadBtn, 'title', 'panel.static.2');
-  urlReloadBtn.hidden = true;
-  urlReloadBtn.appendChild(createIcon('refresh', { size: 14 }));
-
-  const urlCloseBtn = doc.createElement('button');
-  urlCloseBtn.type = 'button';
-  urlCloseBtn.className = 'panel-icon-btn';
-  panelLabel(urlCloseBtn, 'title', 'panel.static.12');
-  panelLabel(urlCloseBtn, 'aria-label', 'panel.static.12');
-  urlCloseBtn.appendChild(createIcon('x', { size: 14 }));
-
-  previewBar.append(urlIcon, urlInput, urlGoBtn, urlCloseBtn);
-
-  const urlError = doc.createElement('p');
-  urlError.className = 'panel-status-msg is-error';
-  urlError.hidden = true;
+  toolbar.append(toolbarTitle);
 
   // Artifact list
   const listWrap = doc.createElement('div');
@@ -103,9 +51,9 @@ export function createArtifactsTab(container, opts) {
 
   listWrap.appendChild(listEl);
 
-  const viewer = createArtifactViewer(urlReloadBtn);
+  const viewer = createArtifactViewer();
   const { pane: previewPane, title: previewTitle, versionSelect, openAppBtn, finderBtn, body: previewBody } = viewer;
-  container.replaceChildren(toolbar, previewBar, urlError, listWrap, emptyEl, previewPane);
+  container.replaceChildren(toolbar, listWrap, emptyEl, previewPane);
 
   /** @type {import('./state.js').Conversation | null} */
   let activeConv = null;
@@ -120,7 +68,6 @@ export function createArtifactsTab(container, opts) {
   // 'opened' while the selected document shows in the Editor window, 'denied' when the user refused access to
   // its folder. The panel then only shows a note.
   let documentStatus = '';
-  let activeLocalUrl = '';
   let previewSeq = 0;
   let refreshSeq = 0;
 
@@ -140,23 +87,6 @@ export function createArtifactsTab(container, opts) {
     const convMap = historyByConv.get(convId);
     if (!convMap.has(filePath)) convMap.set(filePath, []);
     convMap.get(filePath).push(entry);
-  }
-
-  function renderLocalWebPreview(url) {
-    activeLocalUrl = url;
-    selectedPath = '';
-    urlReloadBtn.hidden = false;
-    urlError.hidden = true;
-    viewer.show();
-    previewTitle.textContent = url;
-    versionSelect.hidden = true;
-    openAppBtn.hidden = true;
-    finderBtn.hidden = true;
-
-    previewSeq++;
-    previewTitle.title = url;
-    previewBody.replaceChildren(createArtifactFrame(`Pratinjau web lokal ${url}`, { url }));
-    renderList();
   }
 
   function populateVersions(filePath, selectedVersion = 'latest') {
@@ -195,8 +125,6 @@ export function createArtifactsTab(container, opts) {
 
   /** Show the header and a loading row for an item; the returned number identifies this preview. */
   function beginPreview(item) {
-    activeLocalUrl = '';
-    urlReloadBtn.hidden = true;
     viewer.show();
     previewTitle.textContent = item.name;
     previewTitle.title = item.path;
@@ -274,7 +202,7 @@ export function createArtifactsTab(container, opts) {
 
   function renderList() {
     listWrap.hidden = items.length === 0;
-    emptyEl.hidden = items.length > 0 || Boolean(activeLocalUrl);
+    emptyEl.hidden = items.length > 0;
     const frag = doc.createDocumentFragment();
     for (const item of items) {
       const li = doc.createElement('li');
@@ -310,7 +238,7 @@ export function createArtifactsTab(container, opts) {
       items = [];
       opts.onItemsChange?.(items);
       renderList();
-      if (!activeLocalUrl) viewer.hide();
+      viewer.hide();
       return;
     }
 
@@ -350,7 +278,7 @@ export function createArtifactsTab(container, opts) {
           selectedPath = '';
           previewSeq++;
           previewBody.replaceChildren();
-          if (!activeLocalUrl) viewer.hide();
+          viewer.hide();
         }
       }
     } catch {
@@ -397,43 +325,6 @@ export function createArtifactsTab(container, opts) {
     const current = items.find(i => i.path === selectedPath);
     if (current && (versionSelect.hidden || versionSelect.value === 'latest')) void renderArtifactPreview(current);
   }
-
-  /** Show or hide the web preview bar; showing it puts the cursor in the URL field. */
-  function setWebBar(visible) {
-    previewBar.hidden = !visible;
-    webToggle.setAttribute('aria-expanded', String(visible));
-    if (visible) urlInput.focus();
-  }
-
-  webToggle.addEventListener('click', () => setWebBar(previewBar.hidden));
-
-  urlCloseBtn.addEventListener('click', () => {
-    setWebBar(false);
-    if (!activeLocalUrl) return;
-    // Closing the bar also drops its preview; a selected artifact stays where it is.
-    activeLocalUrl = '';
-    urlReloadBtn.hidden = true;
-    previewSeq++;
-    previewBody.replaceChildren();
-    if (!selectedPath) viewer.hide();
-    renderList();
-  });
-
-  previewBar.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const valid = validateLocalPreviewUrl(urlInput.value);
-    if (!valid) {
-      urlError.textContent = t('panel.static.15');
-      urlError.hidden = false;
-      return;
-    }
-    urlInput.value = valid;
-    renderLocalWebPreview(valid);
-  });
-
-  urlReloadBtn.addEventListener('click', () => {
-    if (activeLocalUrl) renderLocalWebPreview(activeLocalUrl);
-  });
 
   versionSelect.addEventListener('change', () => {
     const current = items.find((i) => i.path === selectedPath);
@@ -483,7 +374,6 @@ export function createArtifactsTab(container, opts) {
         return false;
       }
     },
-    focusWebPreview: () => setWebBar(true),
     setConversation(conv, { refreshNow = true } = {}) {
       const id = conv?.id ?? '';
       const cwd = conv?.cwd || '~';
@@ -498,8 +388,6 @@ export function createArtifactsTab(container, opts) {
         items = [];
         opts.onItemsChange?.(items);
         selectedPath = '';
-        activeLocalUrl = '';
-        urlReloadBtn.hidden = true;
         viewer.hide();
         previewBody.replaceChildren();
         renderList();

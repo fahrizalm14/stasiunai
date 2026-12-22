@@ -109,25 +109,3 @@ export async function snapshotDirectory(platform, home, name, subfolder) {
   }
   return dir;
 }
-
-/**
- * Validate a local preview URL: only http://localhost:<port> or http://127.0.0.1:<port>.
- * @param {string} rawUrl
- * @returns {string | null}
- */
-export function validateLocalPreviewUrl(rawUrl) {
-  if (typeof rawUrl !== 'string') return null;
-  const trimmed = rawUrl.trim();
-  const authority = /^http:\/\/(localhost|127\.0\.0\.1):(\d{1,5})(?=[/?#]|$)/i.exec(trimmed);
-  if (!authority || /[\s\\]/.test(trimmed)) return null;
-  try {
-    const url = new URL(trimmed);
-    const port = Number(authority[2]);
-    const host = authority[1].toLowerCase();
-    if (url.protocol !== 'http:' || url.hostname !== host || url.username || url.password || port < 1) return null;
-    const tail = trimmed.slice(authority[0].length);
-    return `http://${host}:${port}${tail ? `${url.pathname}${url.search}${url.hash}` : ''}`;
-  } catch {
-    return null;
-  }
-}

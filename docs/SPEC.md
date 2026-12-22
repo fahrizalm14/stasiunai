@@ -105,7 +105,7 @@ SQLite memakai `/usr/bin/sqlite3` dengan FTS5, JSON, dan parameter terikat. Migr
 
 ## 9. Tampilan
 
-Sidebar menyediakan chat baru, pencarian, proyek, sematkan, arsip, dan pengaturan. Composer menyediakan agen, model, reasoning, izin, lampiran, kirim, dan stop. Panel ruang kerja berisi **Perubahan**, **Rencana**, **Terminal**, **Artefak**, dan **Memori**. Sidebar dan panel kanan bisa dibuka secara independen sesuai ruang jendela.
+Sidebar menyediakan chat baru, pencarian, proyek, sematkan, arsip, dan pengaturan. Composer menyediakan agen, model, reasoning, izin, lampiran, kirim, dan stop. Panel ruang kerja berisi **Perubahan**, **Rencana**, **Terminal**, **Artefak**, **Browser**, dan **Memori**. Sidebar dan panel kanan bisa dibuka secara independen sesuai ruang jendela.
 
 ### Proses kerja (Work Block)
 
@@ -118,6 +118,14 @@ Setiap pesan dengan langkah yang bisa ditampilkan memakai satu **Work Block**. N
 ### Panel dan pratinjau
 
 Rencana membaca event checklist yang sama dengan chat dan diperbarui tanpa reload. Artefak memvalidasi lokasi file dan dapat menampilkan pratinjau HTML, Markdown, SVG, serta gambar. PDF dibuka di aplikasi sistem. HTML dan SVG memakai iframe sandbox tanpa `allow-same-origin`. Data teks memakai `textContent` atau Markdown yang disanitasi DOMPurify. UI berbahasa Indonesia dan mengikuti tema sistem secara bawaan.
+
+Browser adalah tab tersendiri untuk membuka server lokal dan situs web:
+
+- Alamat `http://` hanya untuk komputer ini (`localhost`, `*.localhost`, `127.0.0.1`, `[::1]`). Situs lain wajib `https://`. Alamat berisi kredensial dan alamat StasiunAI sendiri ditolak.
+- Iframe memakai sandbox dengan `allow-same-origin` agar modul ES dan penyimpanan halaman berfungsi. Navigasi jendela utama tetap diblokir. Aturan ini tidak berlaku untuk pratinjau artefak.
+- Riwayat halaman disimpan per chat di memori selama aplikasi terbuka. Mundur dan maju mengikuti alamat yang dibuka lewat kolom alamat.
+- Tab dapat diperbesar sampai memenuhi jendela aplikasi tanpa memuat ulang halaman. Tombol yang sama atau Esc mengembalikannya ke panel.
+- Situs yang menolak dimuat di iframe dapat dibuka di browser sistem.
 
 ## 10. Verifikasi dan pekerjaan lanjutan
 

@@ -24,7 +24,7 @@ function makeRow({ label, icon, detail, action }) {
   return { button, status, title };
 }
 
-export function createPanelLauncher({ tools, openTool, openWeb, openFile, openArtifact }) {
+export function createPanelLauncher({ tools, openTool, openFile, openArtifact }) {
   const el = document.createElement('section');
   el.id = 'workspace-launcher';
   el.className = 'panel-launcher';
@@ -47,10 +47,9 @@ export function createPanelLauncher({ tools, openTool, openWeb, openFile, openAr
     rows.set(tool.id, row);
     list.appendChild(row.button);
   }
-  const web = makeRow({ label: t('ui.extra.39'), icon: 'globe', detail: 'Localhost', action: openWeb });
   const file = makeRow({ label: t('ui.extra.40'), icon: 'folder', detail: t('ui.extra.41'), action: openFile });
   file.button.dataset.tool = 'files';
-  list.append(web.button, file.button);
+  list.append(file.button);
 
   const artifacts = document.createElement('section');
   artifacts.className = 'panel-launch-artifacts';
@@ -69,7 +68,6 @@ export function createPanelLauncher({ tools, openTool, openWeb, openFile, openAr
     translate(tools) {
       heading.textContent = t('ui.extra.38');
       artifactHeading.textContent = t('ui.extra.42');
-      web.title.textContent = t('ui.extra.39');
       file.title.textContent = t('ui.extra.40');
       if (currentFolder === '~') file.status.textContent = t('ui.extra.43');
       for (const tool of tools) {

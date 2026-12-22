@@ -3,14 +3,13 @@ import { wrapHtmlDocument, wrapSvgDocument } from './artifact-doc.js';
 import { createMarkdownView } from './markdown.js';
 import { t } from '../core/i18n/index.js';
 
-export function createArtifactFrame(title, { url, content }) {
+export function createArtifactFrame(title, { content }) {
   const frame = document.createElement('iframe');
   frame.className = 'artifact-iframe';
-  frame.setAttribute('sandbox', url ? 'allow-scripts allow-forms' : 'allow-scripts');
+  frame.setAttribute('sandbox', 'allow-scripts');
   frame.setAttribute('title', title);
   frame.referrerPolicy = 'no-referrer';
-  if (url) frame.src = url;
-  else frame.srcdoc = content;
+  frame.srcdoc = content;
   return frame;
 }
 

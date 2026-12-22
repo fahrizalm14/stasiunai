@@ -599,27 +599,26 @@ test('bulk discard confirmation names the file count and the Trash count', () =>
   expect(document.activeElement.textContent).toBe('Batal');
 }, { localStorage: makeLocalStorage() }));
 
-test('rejects unsafe local preview inputs and opens the allowed URL in a restricted frame', () => withDOM(async root => {
+test('the Browser tab is separate from Artefak and keeps its page per chat', () => withDOM(async root => {
   const panel = setupPanel(root, makeFakePanelPlatform());
   panel.setOpen(true);
-  panel.setTab('artifacts');
-  const bar = panel.el.querySelector('.artifact-url-bar');
-  // The web preview is behind the toolbar's globe button, not a permanent address bar.
-  expect(bar.hidden).toBe(true);
-  panel.el.querySelector('.artifact-web-toggle').dispatchEvent(new Event('click'));
-  expect(bar.hidden).toBe(false);
-  const input = bar.querySelector('input');
-  for (const value of ['http://localhost.evil.com:3000', 'https://127.0.0.1:3000', 'http://127.0.0.1@evil.com', 'javascript:alert(1)']) {
-    input.value = value;
-    bar.dispatchEvent(new Event('submit', { cancelable: true }));
-    expect(panel.el.querySelector('.artifact-iframe')).toBeNull();
-  }
-  input.value = 'http://127.0.0.1:3000/demo';
+  const first = { id: 'one', cwd: '/Users/dev/proj', messages: [] };
+  panel.setConversation(first);
+  panel.setOpen(true);
+  panel.setTab('browser');
+  const bar = panel.el.querySelector('.browser-bar');
+  bar.querySelector('input').value = 'localhost:3000/demo';
   bar.dispatchEvent(new Event('submit', { cancelable: true }));
-  const frame = panel.el.querySelector('.artifact-iframe');
-  expect(frame.src).toBe('http://127.0.0.1:3000/demo');
-  expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-forms');
-  expect(frame.referrerPolicy).toBe('no-referrer');
+  expect(panel.el.querySelector('.browser-frame').src).toBe('http://localhost:3000/demo');
+  const artifacts = panel.el.querySelectorAll('.panel-tab-pane').find(node => node.id === 'workspace-pane-artifacts');
+  expect(artifacts.querySelector('input')).toBeNull();
+
+  panel.setConversation({ id: 'two', cwd: '/Users/dev/proj', messages: [] });
+  expect(panel.el.querySelector('.browser-frame')).toBeNull();
+  panel.setConversation(first);
+  panel.setOpen(true);
+  panel.setTab('browser');
+  expect(panel.el.querySelector('.browser-frame').src).toBe('http://localhost:3000/demo');
   await Bun.sleep(0);
 }, { localStorage: makeLocalStorage() }));
 
@@ -843,24 +842,24 @@ test('a running turn shows an icon stop button until it ends', () => withDOM(roo
   }
 }));
 
-test('changing language updates the open Artifacts pane and preserves its URL field', () => withDOM(async root => {
+test('changing language updates the open Browser pane and preserves its address field', () => withDOM(async root => {
   const { setLocale } = await import('../../src/core/i18n/index.js');
   const shell = document.createElement('div');
   root.append(shell);
   const panel = createRightPanel({ shell, getPlatform: () => makeFakePanelPlatform() });
   panel.setOpen(true);
-  panel.setTab('artifacts');
-  const pane = panel.el.querySelectorAll('.panel-tab-pane').find(node => node.id === 'workspace-pane-artifacts');
+  panel.setTab('browser');
+  const pane = panel.el.querySelectorAll('.panel-tab-pane').find(node => node.id === 'workspace-pane-browser');
   const input = pane.querySelector('input');
   input.value = 'http://localhost:3000';
   try {
     setLocale('en');
-    expect(panel.getTab()).toBe('artifacts');
+    expect(panel.getTab()).toBe('browser');
     expect(panel.toggleBtn.getAttribute('aria-label')).toBe('Close right panel');
-    expect(pane.textContent).toContain('No artifacts in this conversation yet.');
+    expect(pane.textContent).toContain('Enter an address');
     expect(pane.querySelector('input')).toBe(input);
     expect(input.value).toBe('http://localhost:3000');
-    expect(input.getAttribute('aria-label')).toBe('Local web preview URL');
+    expect(input.getAttribute('aria-label')).toBe('Page address');
   } finally {
     setLocale('id');
   }

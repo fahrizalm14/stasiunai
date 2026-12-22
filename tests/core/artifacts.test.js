@@ -16,7 +16,6 @@ import {
   readImageDataUrl,
   safeArtifactName,
   snapshotArtifactVersion,
-  validateLocalPreviewUrl,
   versionedFilename,
 } from '../../src/core/artifacts.js';
 
@@ -70,21 +69,6 @@ describe('core/artifacts path & URL restrictions', () => {
     expect(isAllowedArtifactPath('/Users/dev/Developer/app/out/report.html', scope)).toBe(false);
   });
 
-  test('validates local preview URLs strictly to localhost or 127.0.0.1 with port', () => {
-    expect(validateLocalPreviewUrl('http://localhost:3000')).toBe('http://localhost:3000');
-    expect(validateLocalPreviewUrl('http://127.0.0.1:8080/app?x=1')).toBe('http://127.0.0.1:8080/app?x=1');
-    expect(validateLocalPreviewUrl('https://localhost:3000')).toBeNull();
-    expect(validateLocalPreviewUrl('http://localhost.evil.com:3000')).toBeNull();
-    expect(validateLocalPreviewUrl('https://127.0.0.1:3000')).toBeNull();
-    expect(validateLocalPreviewUrl('http://127.0.0.1@evil.com')).toBeNull();
-    expect(validateLocalPreviewUrl('http://user@127.0.0.1:3000')).toBeNull();
-    expect(validateLocalPreviewUrl('http://127.1:3000')).toBeNull();
-    expect(validateLocalPreviewUrl('http://localhost:80')).toBe('http://localhost:80');
-    expect(validateLocalPreviewUrl('http://example.com:3000')).toBeNull();
-    expect(validateLocalPreviewUrl('http://localhost')).toBeNull();
-    expect(validateLocalPreviewUrl('http://localhost:99999')).toBeNull();
-    expect(validateLocalPreviewUrl('javascript:alert(1)')).toBeNull();
-  });
 });
 
 describe('core/artifacts discovery, snapshotting, and image loading', () => {
