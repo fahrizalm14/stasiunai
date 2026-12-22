@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -39,6 +39,22 @@ function setup(startTurn, scheduleFrame = queueMicrotask, getExtensionRepo = () 
   }
   return { turns, store, conv, idle };
 }
+
+test('a broken UI subscriber leaves other views able to receive turn updates', () => {
+  const store = createStore();
+  const log = spyOn(console, 'error').mockImplementation(() => {});
+  const received = [];
+  const update = { conversation: store.getActiveConversation(), stepsChanged: true };
+  store.subscribe(() => { throw new Error('render failed'); });
+  store.subscribe(value => received.push(value));
+  try {
+    expect(() => store.notify(update)).not.toThrow();
+    expect(received).toEqual([update]);
+    expect(log).toHaveBeenCalledTimes(1);
+  } finally {
+    log.mockRestore();
+  }
+});
 
 test('streaming batches message updates and flags changed steps for the panel', async () => {
   const frames = [];

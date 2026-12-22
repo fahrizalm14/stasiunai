@@ -8,6 +8,19 @@ const needsTitle = `id = :conversationId AND auto_title = 1 AND NOT EXISTS (
   SELECT 1 FROM messages WHERE conversation_id = :conversationId AND role = 'user'
 )`;
 
+// The first checkpoint replaces any previous replay. Later checkpoints merge
+// changed array entries by position so step IDs and ordering survive reopening.
+const mergeSteps = `(
+  SELECT json_group_array(json(step)) FROM (
+    SELECT CAST(old.key AS INTEGER) AS position, old.value AS step
+    FROM json_each(messages.steps_json) old
+    WHERE json_type(:stepChanges, '$."' || old.key || '"') IS NULL
+    UNION ALL
+    SELECT CAST(key AS INTEGER), value FROM json_each(:stepChanges)
+    ORDER BY position
+  )
+)`;
+
 /** @param {Sqlite} db */
 export function createTurnStore(db) {
   return {
@@ -66,10 +79,13 @@ export function createTurnStore(db) {
      * @param {TurnInput & {assistantMessageId: string}} turn
      * @param {TurnOutput} output
      * @param {string | null} newSessionId
+     * @param {Record<number, object>} [stepChanges]
      */
     async saveTurn({ conversationId, assistantMessageId, agent, model = null, effort = null, remote },
-      { text, answerOffset = null, steps, usage, status, meta = null }, newSessionId) {
+      { text, answerOffset = null, steps, usage, status, meta = null }, newSessionId, stepChanges) {
       const now = Date.now();
+      const stepAssignment = stepChanges === undefined ? 'steps_json = :steps,'
+        : Object.keys(stepChanges).length ? `steps_json = ${mergeSteps},` : '';
       await db.transaction(`
         ${newSessionId === null ? '' : `
           INSERT INTO agent_sessions (id, conversation_id, agent, session_id, model, effort, remote, started_at)
@@ -86,15 +102,26 @@ export function createTurnStore(db) {
         UPDATE messages_fts SET text = :text WHERE rowid = (
           SELECT rowid FROM messages WHERE id = :assistantMessageId AND text IS NOT :text
         );
-        UPDATE messages SET text = :text, answer_offset = :answerOffset, steps_json = :steps, usage_json = :usage, status = :status,
+        UPDATE messages SET text = :text, answer_offset = :answerOffset, ${stepAssignment} usage_json = :usage, status = :status,
           meta_json = coalesce(:meta, meta_json)
         WHERE id = :assistantMessageId;
         UPDATE conversations SET updated_at = MAX(updated_at, :now) WHERE id = :conversationId;`,
-      { assistantMessageId, conversationId, text, answerOffset, steps: JSON.stringify(steps),
+      { assistantMessageId, conversationId, text, answerOffset,
+        ...(stepChanges === undefined ? { steps: JSON.stringify(steps) }
+          : stepAssignment ? { stepChanges: JSON.stringify(stepChanges) } : {}),
         usage: usage === null ? null : JSON.stringify(usage), status, now, meta: meta === null ? null : JSON.stringify(meta),
         ...(newSessionId === null ? {} : {
           id: crypto.randomUUID(), agent, sessionId: newSessionId, model, effort, remote: remote ?? null,
         }) });
+    },
+
+    async saveTurnStepChanges(assistantMessageId, stepChanges) {
+      if (!Object.keys(stepChanges).length) return;
+      await db.transaction(`
+        UPDATE messages SET steps_json = ${mergeSteps} WHERE id = :assistantMessageId;
+        UPDATE conversations SET updated_at = MAX(updated_at, :now)
+        WHERE id = (SELECT conversation_id FROM messages WHERE id = :assistantMessageId);`,
+      { assistantMessageId, stepChanges: JSON.stringify(stepChanges), now: Date.now() });
     },
   };
 }

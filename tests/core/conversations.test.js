@@ -2,12 +2,117 @@ import { expect, test } from 'bun:test';
 import { createConversationService } from '../../src/core/conversations.js';
 import * as claude from '../../src/core/agents/claude.js';
 import * as codex from '../../src/core/agents/codex.js';
+import * as agy from '../../src/core/agents/agy.js';
 import { openStore } from '../../src/core/store/repo.js';
 import { createFakePlatform } from '../../src/platform/fake.js';
 import { createNodePlatform } from '../../src/platform/node.js';
 import { withStoreDir } from '../store/fixture.js';
+import { mapStoredMessage } from '../../src/ui/stored-chat.js';
 
 const platform = createNodePlatform();
+
+test('the final save retries when the hidden window becomes visible', async () => {
+  const previousDocument = globalThis.document;
+  const document = Object.assign(new EventTarget(), { hidden: true });
+  globalThis.document = document;
+  let attempts = 0;
+  const failed = Promise.withResolvers();
+  const saved = [];
+  const chats = createConversationService(platform, {
+    insertTurn: async () => ({ assistantMessageId: 'answer' }),
+    async saveTurn(_turn, output) {
+      if (++attempts === 1) {
+        failed.resolve();
+        throw Object.assign(new Error('Window hidden'), { code: 'ENOTSUP' });
+      }
+      saved.push(output);
+    },
+  });
+  try {
+    const turn = await chats.beginTurn({ conversationId: 'chat', agent: 'claude', cwd: '/', prompt: 'Uji' });
+    chats.recordEvent(turn, { type: 'text', delta: 'Jawaban' });
+    const finished = chats.recordEvent(turn, { type: 'done', status: 'success' });
+    await failed.promise;
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(attempts).toBe(1);
+    document.hidden = false;
+    document.dispatchEvent(new Event('visibilitychange'));
+    await finished;
+    expect(attempts).toBe(2);
+    expect(saved).toMatchObject([{ text: 'Jawaban', status: 'done' }]);
+  } finally {
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  }
+});
+
+test('all adapters retain bounded tool output and step identity from streaming to reopened history', () => withStoreDir(async dir => {
+  const output = 'hasil panjang '.repeat(2_000);
+  const encoded = 'QXNk'.repeat(300);
+  const claudeRecord = (type, block) => ({ type, message: { content: [block] } });
+  const codexRecord = (stage, aggregated_output) => ({
+    type: `item.${stage}`, item: { type: 'command_execution', id: 'tool', command: 'ls', aggregated_output },
+  });
+  const agyRecord = (state, toolOutput) => ({
+    event: 'step_update', step_update: { step_type: 'tool', step_index: 1, state,
+      tool_info: { name: 'run_command', parameters: { CommandLine: 'ls' }, output: toolOutput } },
+  });
+  const cases = [
+    ['claude', claude,
+      claudeRecord('assistant', { type: 'tool_use', id: 'tool', name: 'Bash', input: { command: 'ls' } }),
+      claudeRecord('user', { type: 'tool_result', tool_use_id: 'tool', content: [
+        { type: 'image', source: { type: 'base64', data: 'QUJDRA==' } },
+        { type: 'text', text: encoded + ' ' + output },
+      ] })],
+    ['codex', codex, codexRecord('started', ''), codexRecord('completed', output)],
+    ['agy', agy, agyRecord('ACTIVE'), agyRecord('DONE', output)],
+  ];
+  const store = await openStore(platform, { dir });
+  const checkpoints = new Map();
+  let claudeCheckpointFailed = false;
+  let codexFinalResultLost = false;
+  const chats = createConversationService(platform, {
+    ...store,
+    async saveTurn(...args) {
+      if (args[0].agent === 'claude' && !claudeCheckpointFailed) {
+        claudeCheckpointFailed = true;
+        throw new Error('SQLite temporarily unavailable');
+      }
+      await store.saveTurn(...args);
+      if (args[0].agent === 'codex' && args[1].status === 'done' && !codexFinalResultLost) {
+        codexFinalResultLost = true;
+        throw new Error('SQLite response lost after commit');
+      }
+      if (args[1].status === 'streaming') checkpoints.get(args[0].agent).resolve();
+    },
+  });
+  await Promise.all(cases.map(async ([agent, adapter, started, completed]) => {
+    const checkpoint = Promise.withResolvers();
+    checkpoints.set(agent, checkpoint);
+    const state = {};
+    const chat = await chats.create();
+    const turn = await chats.beginTurn({ conversationId: chat.id, agent, cwd: dir, prompt: 'Uji' });
+    for (const event of adapter.parseLine(JSON.stringify(started), state)) chats.recordEvent(turn, event);
+    await checkpoint.promise;
+    const before = (await store.getMessage(turn.assistantMessageId)).steps;
+    expect(before).toHaveLength(1);
+    expect(before[0].state).toBe('running');
+    for (const event of adapter.parseLine(JSON.stringify(completed), state)) chats.recordEvent(turn, event);
+    chats.recordEvent(turn, { type: 'text', delta: 'Jawaban akhir' });
+    await chats.recordEvent(turn, { type: 'done', status: 'success' });
+    const history = mapStoredMessage((await chats.open(chat.id)).messages.at(-1));
+    expect(history.text).toBe('Jawaban akhir');
+    expect(history.steps).toHaveLength(1);
+    expect(history.steps[0]).toMatchObject({ id: before[0].id, state: 'done' });
+    expect(history.steps[0].detail.length).toBeLessThanOrEqual(16_384);
+    expect(history.steps[0].detail.endsWith('(keluaran dipotong)')).toBe(true);
+    if (agent === 'claude') {
+      expect(history.steps[0].detail).toContain('[payload disembunyikan]');
+      expect(history.steps[0].detail).not.toContain(encoded);
+      expect(history.steps[0].detail).not.toContain('QUJDRA==');
+    }
+  }));
+}), 15_000);
 
 test('a late task update is persisted in its original reply after the main turn closes', () => withStoreDir(async dir => {
   const store = await openStore(platform, { dir });
@@ -87,9 +192,11 @@ test('writes batches during streaming and flushes the final snapshot after a pen
   const batchStarted = Promise.withResolvers();
   const releaseBatch = Promise.withResolvers();
   let writes = 0;
+  const stepChanges = [];
   const chats = createConversationService(platform, {
     ...store,
     async saveTurn(...args) {
+      stepChanges.push(args[3]);
       if (++writes === 1) {
         await store.saveTurn(...args);
         batchStarted.resolve();
@@ -102,6 +209,7 @@ test('writes batches during streaming and flushes the final snapshot after a pen
   chats.recordEvent(turn, { type: 'session', sessionId: 'session-a' });
   for (let index = 0; index < 60; index++) chats.recordEvent(turn, { type: 'text', delta: 'a' });
   chats.recordEvent(turn, { type: 'step', kind: 'tool', title: 'Baca', detail: 'File', state: 'running' });
+  chats.recordEvent(turn, { type: 'step', kind: 'tool', title: 'Periksa', detail: 'Ringkas', state: 'done' });
   expect(writes).toBe(0);
   await batchStarted.promise;
   try {
@@ -117,9 +225,14 @@ test('writes batches during streaming and flushes the final snapshot after a pen
     releaseBatch.resolve();
     await completed;
     expect(writes).toBe(2);
+    expect(stepChanges[0]).toBeUndefined();
+    expect(Object.keys(stepChanges[1])).toEqual(['0']);
     expect(await store.getMessage(turn.assistantMessageId)).toMatchObject({
       text: 'a'.repeat(60) + 'b', status: 'done', usage: { inputTokens: 9, outputTokens: 2 },
-      steps: [{ kind: 'tool', title: 'Baca', detail: 'File', state: 'done', textOffset: 60 }],
+      steps: [
+        { id: partial.messages[1].steps[0].id, kind: 'tool', title: 'Baca', detail: 'File', state: 'done', textOffset: 60 },
+        partial.messages[1].steps[1],
+      ],
     });
     await chats.recordEvent(turn, { type: 'done', status: 'error' });
     expect(writes).toBe(2);

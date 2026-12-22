@@ -129,9 +129,30 @@ export function asText(value) {
   return typeof value === 'string' ? value : JSON.stringify(value);
 }
 
+function stripEncodedPayload(text) {
+  return text.replace(/data:[\w.+/-]+;base64,[A-Za-z0-9+/_=-]+|[A-Za-z0-9+/_=-]{512,}/g, '[payload disembunyikan]');
+}
+
+export function limitStepDetail(kind, text) {
+  if (!['tool', 'command', 'file'].includes(kind)) return text;
+  text = stripEncodedPayload(text);
+  const limit = 16_384;
+  const suffix = '\n… (keluaran dipotong)';
+  return text.length > limit
+    ? text.slice(0, limit - suffix.length).replace(/[\uD800-\uDBFF]$/, '') + suffix : text;
+}
+
 /** @param {import('../step-info.js').StepInfo} [info] Structured metadata (path, diff, command, todos). */
 export function step(kind, title, detail = '', state = 'done', info = undefined) {
-  const event = { type: 'step', kind, title: asText(title), detail: asText(detail), state };
+  const toolOutput = ['tool', 'command', 'file'].includes(kind);
+  const text = toolOutput && detail && typeof detail === 'object'
+    ? JSON.stringify(detail, function (key, value) {
+      if (typeof value !== 'string') return value;
+      if (key === 'data' && this.type === 'base64') return '[payload disembunyikan]';
+      return stripEncodedPayload(value);
+    })
+    : asText(detail);
+  const event = { type: 'step', kind, title: asText(title), detail: limitStepDetail(kind, text), state };
   return info ? { ...event, info } : event;
 }
 

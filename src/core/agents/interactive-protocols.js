@@ -3,6 +3,7 @@ import { normalizeTodos, planStep } from '../plans.js';
 import { isInsidePath, normalizeAbsolutePath } from '../scoped-files.js';
 import { agyStepInfo, codexAppItemInfo } from '../step-info.js';
 import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.js';
+import { step } from './common.js';
 
 const text = value => typeof value === 'string' ? value : '';
 const lines = (...items) => items.map(text).filter(Boolean).join('\n');
@@ -323,9 +324,9 @@ export function interactiveProtocol(options, send, emit, finish) {
         const kind = acpToolKind(item.kind);
         const info = acpStepInfo(item);
         const commandDetail = text(item.rawInput?.CommandLine) || text(item.rawInput?.command);
-        emit({ type: 'step', key: item.toolCallId, kind, state, title: text(item.title) || 'Alat',
-          detail: lines(commandDetail, item.content?.map(part => text(part.content?.text)).join('\n')),
-          ...(info ? { info } : {}) });
+        emit({ ...step(kind, text(item.title) || 'Alat',
+          lines(commandDetail, item.content?.map(part => text(part.content?.text)).join('\n')), state, info),
+        key: item.toolCallId });
       }
       return;
     }
@@ -373,10 +374,10 @@ export function interactiveProtocol(options, send, emit, finish) {
       if (!kind) return;
       const failed = ['failed', 'declined'].includes(item.status) || Boolean(item.exitCode);
       const info = codex ? codexAppItemInfo(item) : undefined;
-      emit({ type: 'step', kind, key: item.id, state: complete ? failed ? 'error' : 'done' : 'running',
-        title: text(item.command || item.tool) || (kind === 'file' ? 'Perubahan file' : kind === 'thinking' ? 'Penalaran' : 'Alat'),
-        detail: lines(item.aggregatedOutput, item.query, item.changes?.map(change => change.path).join('\n')),
-        ...(info ? { info } : {}) });
+      const state = complete ? failed ? 'error' : 'done' : 'running';
+      const title = text(item.command || item.tool) || (kind === 'file' ? 'Perubahan file' : kind === 'thinking' ? 'Penalaran' : 'Alat');
+      const detail = lines(item.aggregatedOutput, item.query, item.changes?.map(change => change.path).join('\n'));
+      emit({ ...step(kind, title, detail, state, info), key: item.id });
     }
     if (method === 'turn/completed' && (!turn || p.turn?.id === turn)) {
       if (p.turn?.status === 'failed') return fail(text(p.turn.error?.message));

@@ -1,6 +1,7 @@
 // Application state for StasiunAI UI (in-memory view model synced with SQLite store when active).
 
 import { createBackgroundWork } from '../core/background-work.js';
+import { runUiUpdate } from './ui-update.js';
 
 /**
  * @typedef {'claude'|'codex'|'agy'} AgentId
@@ -250,7 +251,7 @@ export function createStore() {
 
   /** @param {TurnUpdate} [update] */
   function notify(update) {
-    for (const fn of listeners) fn(update);
+    for (const fn of listeners) runUiUpdate('state subscriber', () => fn(update));
   }
 
   /** @param {(update?: TurnUpdate) => void} fn */
