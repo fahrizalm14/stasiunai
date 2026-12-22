@@ -173,10 +173,11 @@ test('worktree actions appear only for worktree chats and run branch, PR, and ha
 test('after reopening a stored chat, panels target the worktree folder and show its actions', () => withDOM(async root => {
   const { platform, state } = makePlatform();
   const { panel } = setup(root, platform);
-  const restored = applyWorktree({ id: 'restored', title: 'Dipulihkan', sessions: {}, messages: [] }, {
+  const restored = applyWorktree({ id: 'restored', title: 'Dipulihkan', persisted: true, sessions: {}, messages: [] }, {
     worktreePath: worktree.path, worktreeBase: worktree.base, worktreeRepo: worktree.repo,
   });
   panel.setConversation(restored);
+  panel.setTab('changes');
   await waitUntil(() => state.calls.some(call =>
     call.cmd === '/usr/bin/git' && call.args.includes('status') && call.opts.cwd === worktree.path), 'status in worktree');
   expect(panel.el.querySelector('.panel-worktree-actions').hidden).toBe(false);

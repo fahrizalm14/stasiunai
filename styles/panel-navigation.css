@@ -84,12 +84,7 @@
   flex: 0 0 auto;
 }
 
-.panel-launch-btn {
-  border-radius: var(--radius-pill);
-  background: var(--surface-active);
-}
-
-.panel-launch-btn[aria-expanded="true"] {
+.panel-tools-btn[aria-expanded="true"] {
   background: var(--surface-pill);
   color: var(--text-primary);
 }

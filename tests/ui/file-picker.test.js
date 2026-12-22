@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readAttachment } from '../../src/ui/attachments.js';
@@ -120,4 +120,52 @@ test('file picker clears stale rows on reopen and ignores lookups resolved after
   homes[1]('/dua');
   await second;
   expect(listed).toEqual(['/satu', '/tiga']);
+}));
+
+test('the attachment picker changes order and previews raster images while keeping file picks', () => withDOM(async root => {
+  const dir = await mkdtemp(join(tmpdir(), 'stasiun-thumbnail-'));
+  try {
+    await mkdir(join(dir, 'folder'));
+    await writeFile(join(dir, 'a.png'), PNG);
+    await writeFile(join(dir, 'b.txt'), 'notes');
+    await writeFile(join(dir, 'c.png'), 'invalid image');
+    const platform = createNodePlatform();
+    const picker = createFilePicker(root, { getPlatform: () => platform });
+    let picked = [];
+    await picker.open({ initialPath: dir, onPick: paths => { picked = paths; } });
+
+    const entries = () => root.querySelectorAll('.folder-entry');
+    const entry = name => entries().find(button => button.dataset.name === name);
+    const icon = name => entry(name).children.find(child =>
+      (child.getAttribute('class') || child.className).includes('folder-entry-icon'));
+    entry('a.png').dispatchEvent(new Event('click'));
+    const sort = root.querySelector('.folder-sort');
+    sort.value = 'desc';
+    sort.dispatchEvent(new Event('change'));
+    expect(entries().map(button => button.dataset.name)).toEqual(['folder', 'c.png', 'b.txt', 'a.png']);
+
+    const mode = label => root.querySelectorAll('.folder-view-btn').find(btn => btn.textContent === label);
+    mode('Thumbnail').dispatchEvent(new Event('click'));
+    const preview = () => entry('a.png').querySelector('.folder-entry-preview');
+    await waitFor(() => preview()?.src?.startsWith('data:image/png;base64,'), true);
+    preview().dispatchEvent(new Event('load'));
+    expect(preview().hidden).toBe(false);
+    expect(icon('a.png').getAttribute('hidden')).toBe('');
+    expect(entry('c.png').querySelector('.folder-entry-preview')).toBeNull();
+    expect(icon('folder')).toBeDefined();
+    expect(icon('b.txt')).toBeDefined();
+    expect(entry('a.png').getAttribute('aria-selected')).toBe('true');
+    expect(root.querySelector('.folder-manual-input').value).toBe(dir);
+
+    entry('b.txt').dispatchEvent(new Event('click'));
+    mode('Daftar').dispatchEvent(new Event('click'));
+    expect(preview()).toBeNull();
+    expect(entry('a.png').getAttribute('aria-selected')).toBe('true');
+    expect(entry('b.txt').getAttribute('aria-selected')).toBe('true');
+    root.querySelector('.btn-primary').dispatchEvent(new Event('click'));
+    await waitFor(() => picker.isOpen(), false);
+    expect(picked).toEqual([join(dir, 'a.png'), join(dir, 'b.txt')]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }));

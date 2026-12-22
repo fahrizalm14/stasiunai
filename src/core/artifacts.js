@@ -383,7 +383,7 @@ export async function snapshotArtifactVersion(platform, { conversationId, filePa
     return { version, snapshotPath: null, binary: true };
   }
   const filename = versionedFilename(version, filePath);
-  const content = decodeFileText(await readArtifactData(platform, filePath, scope));
+  const content = await readArtifactText(platform, filePath, scope);
   if (content === previousContent) return null;
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(content));
   const digest = Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
@@ -397,22 +397,29 @@ export async function snapshotArtifactVersion(platform, { conversationId, filePa
   return { version, snapshotPath, binary: false, content, digest };
 }
 
-async function readArtifactData(platform, filePath, scope) {
-  const path = await checkedArtifactPath(platform, filePath, scope, { file: true });
+async function readArtifactData(platform, path) {
   const { base64, truncated } = await readBoundedFile(platform, path, MAX_IMAGE_BYTES);
   if (truncated) throw new Error('Ukuran artifact melebihi batas 10 MB.');
   return base64;
 }
 
 export async function readArtifactText(platform, filePath, scope) {
-  return decodeFileText(await readArtifactData(platform, filePath, scope));
+  const path = await checkedArtifactPath(platform, filePath, scope, { file: true });
+  return decodeFileText(await readArtifactData(platform, path));
 }
 
 /** Read a supported raster image into a data URL. */
 export async function readImageDataUrl(platform, filePath, scope) {
   const mime = getImageMime(filePath);
   if (!mime) throw new Error('Format gambar tidak didukung.');
-  const base64 = await readArtifactData(platform, filePath, scope);
+  const path = await checkedArtifactPath(platform, filePath, scope, { file: true });
+  return readRasterImageDataUrl(platform, path, mime);
+}
+
+/** Read a bounded, signature-checked raster image from a previously validated path. */
+export async function readRasterImageDataUrl(platform, path, mime = getImageMime(path)) {
+  if (!mime) throw new Error('Format gambar tidak didukung.');
+  const base64 = await readArtifactData(platform, path);
   if (!IMAGE_SIGNATURES[mime](atob(base64.slice(0, 16)))) throw new Error('Isi file tidak sesuai dengan format gambar.');
   return `data:${mime};base64,${base64}`;
 }

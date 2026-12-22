@@ -143,6 +143,19 @@ test('folder picker lists only directories, hides dotfiles by default, navigates
   dispatchKey('ArrowDown', dialog);
   expect(entries.map(entry => entry.getAttribute('aria-selected'))).toEqual(['false', 'true']);
 
+  const sort = root.querySelector('.folder-sort');
+  sort.value = 'desc';
+  sort.dispatchEvent(new Event('change'));
+  const thumbnail = root.querySelectorAll('.folder-view-btn').find(btn => btn.textContent === 'Thumbnail');
+  thumbnail.dispatchEvent(new Event('click'));
+  expect(thumbnail.getAttribute('aria-pressed')).toBe('true');
+  expect(root.querySelector('.folder-entry-list').className).toContain('is-thumbnail');
+  expect(root.querySelectorAll('.folder-entry').map(entry => [entry.dataset.name, entry.getAttribute('aria-selected')]))
+    .toEqual([['Documents', 'true'], ['Developer', 'false']]);
+  expect(root.querySelector('.folder-manual-input').value).toBe('/Users/demo');
+  sort.value = 'asc';
+  sort.dispatchEvent(new Event('change'));
+
   // Toggle "Tampilkan tersembunyi" reveals .hidden-dir
   const hiddenCheck = root.querySelector('.folder-hidden-check');
   hiddenCheck.checked = true;
@@ -163,6 +176,18 @@ test('folder picker lists only directories, hides dotfiles by default, navigates
   expect(picked).toEqual(['/Users/demo/Developer']);
   expect(JSON.parse(localStorage.getItem(RECENT_FOLDERS_KEY))).toContain('/Users/demo/Developer');
 }, { localStorage: memoryStorage() }));
+
+test('folder picker rejects a file typed into the manual path input', () => withDOM(async root => {
+  const platform = createFakePlatform({ home: '/projects', files: { '/projects/notes.txt': 'notes' } });
+  const picked = [];
+  const picker = createFolderPicker(root, { getPlatform: () => platform });
+  await picker.open({ onSelect: path => { picked.push(path); } });
+  root.querySelector('.folder-manual-input').value = '/projects/notes.txt';
+  root.querySelector('.btn-primary').dispatchEvent(new Event('click'));
+  await waitFor(() => root.querySelector('.folder-list-status').className.includes('is-error'), true);
+  expect(picked).toEqual([]);
+  expect(picker.isOpen()).toBe(true);
+}));
 
 test('folder picker creates a child folder and waits for explicit selection', () => withDOM(async root => {
   const platform = createFakePlatform({ home: '/projects' });

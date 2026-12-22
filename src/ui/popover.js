@@ -75,8 +75,9 @@ export function getFocusableMenuButtons(root) {
 /**
  * Create a single shared floating popover mounted in the app shell.
  * @param {HTMLElement} mountPoint
+ * @param {{ restoreFocusOnDismiss?: boolean }} [options]
  */
-export function createPopover(mountPoint) {
+export function createPopover(mountPoint, { restoreFocusOnDismiss = false } = {}) {
   const panel = document.createElement('div');
   panel.className = 'popover-menu';
   panel.setAttribute('role', 'menu');
@@ -139,11 +140,12 @@ export function createPopover(mountPoint) {
   /** @param {Event} event */
   function onOutsidePointer(event) {
     if (isInsideAnyPanel(event.target)) return;
-    close(false);
+    if (restoreFocusOnDismiss && activeAnchor?.contains(/** @type {Node} */ (event.target))) return;
+    close(restoreFocusOnDismiss);
   }
 
   function onWindowChange() {
-    close(false);
+    close(restoreFocusOnDismiss);
   }
 
   /** @param {KeyboardEvent} event */

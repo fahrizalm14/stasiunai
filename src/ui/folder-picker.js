@@ -5,7 +5,7 @@ import { normalizeAbsolutePath } from '../core/scoped-files.js';
 import { createFolder } from '../core/workspace-editor.js';
 import { createIcon } from './icons.js';
 import { bindLightDismiss } from './dialog-lifecycle.js';
-import { buildFolderPicker } from './folder-picker-view.js';
+import { buildFolderPicker, orderedPickerEntries, pickerEntryIcon } from './folder-picker-view.js';
 import { createPromptModal } from './prompt-modal.js';
 import { createSpinner, setButtonBusy } from './spinner.js';
 
@@ -89,8 +89,9 @@ function parentPath(path) {
  * }} deps
  */
 export function createFolderPicker(mountPoint, deps) {
+  const view = buildFolderPicker(mountPoint);
   const { dialog, closeBtn, toolbar, homeBtn, upBtn, hiddenLabel, hiddenCheck, breadcrumbs, recentSection, recentList,
-    statusEl, listEl, manualForm, manualInput, cancelBtn, selectBtn } = buildFolderPicker(mountPoint);
+    statusEl, listEl, manualForm, manualInput, cancelBtn, selectBtn } = view;
   const newFolderBtn = document.createElement('button');
   newFolderBtn.type = 'button';
   newFolderBtn.className = 'folder-tool-btn folder-create-btn';
@@ -116,7 +117,7 @@ export function createFolderPicker(mountPoint, deps) {
   let showHidden = false;
   let loadSeq = 0;
   let renderSeq = 0;
-  let selectedIndex = -1;
+  let selectedName = null;
   /** @type {import('../platform/contract.js').DirEntry[] | null} */
   let entries = null;
   let busy = false;
@@ -194,23 +195,24 @@ export function createFolderPicker(mountPoint, deps) {
     }
   }
 
-  function buildEntryNode(entry, idx) {
+  function buildEntryNode(entry, thumbnail) {
     const li = document.createElement('li');
     li.className = 'folder-entry-wrap';
 
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = idx === selectedIndex ? 'folder-entry is-selected' : 'folder-entry';
+    btn.className = entry.name === selectedName ? 'folder-entry is-selected' : 'folder-entry';
     btn.setAttribute('role', 'option');
-    btn.setAttribute('aria-selected', String(idx === selectedIndex));
+    btn.setAttribute('aria-selected', String(entry.name === selectedName));
     btn.dataset.name = entry.name;
+    if (thumbnail) btn.title = entry.name;
 
     const nameSpan = document.createElement('span');
     nameSpan.className = 'folder-entry-name';
     nameSpan.textContent = entry.name;
 
     btn.append(
-      createIcon('folder', { size: 15, className: 'folder-entry-icon' }),
+      pickerEntryIcon(entry, thumbnail),
       nameSpan,
       createIcon('chevron-right', { size: 14, className: 'folder-entry-arrow' }),
     );
@@ -227,7 +229,8 @@ export function createFolderPicker(mountPoint, deps) {
   function renderEntries() {
     if (!entries) return;
     const seq = ++renderSeq;
-    const visible = showHidden ? entries : entries.filter((e) => !e.name.startsWith('.'));
+    const visible = orderedPickerEntries(entries, showHidden, view.sort.value);
+    const thumbnail = view.isThumbnail();
 
     if (!visible.length) {
       listEl.replaceChildren();
@@ -241,7 +244,7 @@ export function createFolderPicker(mountPoint, deps) {
     const firstLimit = Math.min(visible.length, RENDER_CHUNK_SIZE);
     const firstFrag = document.createDocumentFragment();
     for (let idx = 0; idx < firstLimit; idx += 1) {
-      firstFrag.appendChild(buildEntryNode(visible[idx], idx));
+      firstFrag.appendChild(buildEntryNode(visible[idx], thumbnail));
     }
     listEl.replaceChildren(firstFrag);
 
@@ -253,19 +256,18 @@ export function createFolderPicker(mountPoint, deps) {
         const end = Math.min(visible.length, start + RENDER_CHUNK_SIZE);
         const frag = document.createDocumentFragment();
         for (let idx = start; idx < end; idx += 1) {
-          frag.appendChild(buildEntryNode(visible[idx], idx));
+          frag.appendChild(buildEntryNode(visible[idx], thumbnail));
         }
         listEl.appendChild(frag);
       }
     })();
   }
 
-  function selectEntry(index) {
-    const previous = listEl.children[selectedIndex]?.children[0];
+  function selectEntry(index, previous) {
     previous?.classList.remove('is-selected');
     previous?.setAttribute('aria-selected', 'false');
-    selectedIndex = index;
     const next = /** @type {HTMLButtonElement} */ (listEl.children[index].children[0]);
+    selectedName = next.dataset.name;
     next.classList.add('is-selected');
     next.setAttribute('aria-selected', 'true');
     next.focus();
@@ -277,7 +279,7 @@ export function createFolderPicker(mountPoint, deps) {
     const platform = deps.getPlatform?.();
     newFolderBtn.disabled = true;
     currentPath = normalizePath(targetPath, homeDir);
-    selectedIndex = -1;
+    selectedName = null;
     entries = null;
     renderBreadcrumbs();
 
@@ -293,9 +295,7 @@ export function createFolderPicker(mountPoint, deps) {
     try {
       const result = await platform.fs.list(currentPath);
       if (seq !== loadSeq || !dialog.open) return;
-      entries = Array.isArray(result)
-        ? result.filter((entry) => entry.isDirectory).sort((a, b) => a.name.localeCompare(b.name, 'id'))
-        : [];
+      entries = Array.isArray(result) ? result.filter(entry => entry.isDirectory) : [];
       newFolderBtn.disabled = !platform.fs.mkdirp || !platform.fs.exists ||
         normalizeAbsolutePath(currentPath) !== currentPath || deps.canCreateFolder?.() === false;
       renderEntries();
@@ -331,9 +331,10 @@ export function createFolderPicker(mountPoint, deps) {
   });
   hiddenCheck.addEventListener('change', () => {
     showHidden = hiddenCheck.checked;
-    selectedIndex = -1;
+    selectedName = null;
     renderEntries();
   });
+  view.onDisplayChange(renderEntries);
 
   manualForm.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -348,6 +349,8 @@ export function createFolderPicker(mountPoint, deps) {
     busy = true;
     setButtonBusy(selectBtn, true, 'Memilih…');
     try {
+      const fs = deps.getPlatform()?.fs;
+      if (fs?.list && (chosen !== currentPath || !entries)) await fs.list(chosen);
       recordRecentFolder(chosen);
       await onSelectCb?.(chosen);
       setButtonBusy(selectBtn, false);
@@ -370,16 +373,17 @@ export function createFolderPicker(mountPoint, deps) {
       close(true);
       return;
     }
-    if (document.activeElement === manualInput) return;
-    const count = listEl.children.length;
-    if (!count) return;
-    if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      selectEntry((selectedIndex + 1) % count);
-    } else if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      selectEntry(selectedIndex <= 0 ? count - 1 : selectedIndex - 1);
-    }
+    if ([manualInput, view.sort].includes(document.activeElement)) return;
+    const forward = event.key === 'ArrowDown' || (view.isThumbnail() && event.key === 'ArrowRight');
+    const backward = event.key === 'ArrowUp' || (view.isThumbnail() && event.key === 'ArrowLeft');
+    if (!listEl.children.length || (!forward && !backward)) return;
+    event.preventDefault();
+    const buttons = Array.from(listEl.children, row => row.children[0]);
+    const active = buttons.indexOf(document.activeElement);
+    const selected = buttons.findIndex(button => button.dataset.name === selectedName);
+    const index = active >= 0 ? active : selected;
+    const next = forward ? (index + 1) % buttons.length : index <= 0 ? buttons.length - 1 : index - 1;
+    selectEntry(next, buttons[selected]);
   });
 
   bindLightDismiss(dialog, () => {
@@ -406,6 +410,7 @@ export function createFolderPicker(mountPoint, deps) {
     showHidden = false;
     hiddenCheck.checked = false;
     initializing = true;
+    view.translateDisplay();
     newFolderBtn.disabled = true;
     entries = null;
     homeBtn.disabled = upBtn.disabled = hiddenCheck.disabled = manualInput.disabled = selectBtn.disabled = true;

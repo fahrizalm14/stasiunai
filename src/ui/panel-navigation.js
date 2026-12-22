@@ -1,6 +1,7 @@
 import { onLocaleChange, t } from '../core/i18n/index.js';
 import { createIcon } from './icons.js';
 import { createPanelLauncher } from './panel-launcher.js';
+import { createPopover } from './popover.js';
 
 const toolsForLocale = () => [
   { id: 'changes', label: t('ui.extra.24'), icon: 'git-diff', detail: 'Status Git' },
@@ -23,7 +24,7 @@ function iconButton(label, icon, className) {
   return button;
 }
 
-export function createPanelNavigation({ active, opened, onSelect, onClosePanel, openFile, openWeb, openArtifact }) {
+export function createPanelNavigation({ shell, active, opened, onSelect, onClosePanel, openFile, openWeb, openArtifact }) {
   const TOOLS = toolsForLocale();
   const head = document.createElement('div');
   head.className = 'right-panel-head';
@@ -32,25 +33,56 @@ export function createPanelNavigation({ active, opened, onSelect, onClosePanel, 
   tabBar.setAttribute('role', 'tablist');
   tabBar.setAttribute('aria-label', t('ui.extra.35'));
 
-  const add = iconButton(t('ui.extra.36'), 'plus', 'panel-nav-btn panel-launch-btn');
-  add.setAttribute('aria-controls', 'workspace-launcher');
-  add.addEventListener('click', () => {
-    if (!active && opened.length) select(lastActive);
-    else select('', { focus: true });
+  const menu = createPopover(shell, { restoreFocusOnDismiss: true });
+  menu.panel.id = 'workspace-tools-menu';
+  const menuButton = iconButton(t('ui.extra.36'), 'list', 'panel-nav-btn panel-tools-btn');
+  menuButton.id = 'workspace-tools-button';
+  menu.panel.setAttribute('aria-labelledby', menuButton.id);
+  menuButton.setAttribute('aria-haspopup', 'menu');
+  menuButton.setAttribute('aria-controls', menu.panel.id);
+  menuButton.setAttribute('aria-expanded', 'false');
+  menuButton.addEventListener('click', () => {
+    menu.openMenu({
+      anchor: menuButton,
+      items: [
+        ...toolsForLocale().map(({ id, label, icon }) => ({
+          label, icon, role: /** @type {const} */ ('menuitemradio'), checked: active === id,
+          onSelect: () => {
+            if (active !== id) select(id, { focus: true });
+          },
+        })),
+        { separator: true },
+        { label: t('ui.extra.39'), icon: 'globe', onSelect: openWebTool },
+        { label: t('ui.extra.40'), icon: 'folder', onSelect: openFile },
+      ],
+    });
   });
   const close = iconButton(t('ui.extra.37'), 'x', 'right-panel-close');
   close.addEventListener('click', onClosePanel);
-  head.append(tabBar, add, close);
+  head.append(tabBar, menuButton, close);
 
   const body = document.createElement('div');
   body.className = 'right-panel-body';
+  const fileError = document.createElement('p');
+  fileError.className = 'panel-status-msg is-error';
+  fileError.setAttribute('role', 'status');
+  fileError.hidden = true;
+  body.appendChild(fileError);
+  function showFileError(message) {
+    fileError.textContent = message;
+    fileError.hidden = !message;
+  }
+  function openWebTool() {
+    if (active !== 'artifacts') select('artifacts');
+    openWeb();
+  }
   const refs = new Map();
   const valid = id => refs.has(id);
   const launcher = createPanelLauncher({
     tools: TOOLS,
     openTool: id => select(id, { focus: true }),
     openFile,
-    openWeb: () => { select('artifacts'); openWeb(); },
+    openWeb: openWebTool,
     openArtifact: path => { select('artifacts'); openArtifact(path); },
   });
   body.appendChild(launcher.el);
@@ -119,7 +151,6 @@ export function createPanelNavigation({ active, opened, onSelect, onClosePanel, 
   function render() {
     tabBar.hidden = !opened.length;
     launcher.el.hidden = !!active;
-    add.setAttribute('aria-expanded', String(!active));
     for (const [id, ref] of refs) {
       const selected = active === id;
       ref.button.setAttribute('aria-selected', String(selected));
@@ -133,6 +164,7 @@ export function createPanelNavigation({ active, opened, onSelect, onClosePanel, 
 
   function select(id, { focus = false, persist = true } = {}) {
     if (id !== '' && !valid(id)) return;
+    menu.close();
     if (id && !opened.includes(id)) {
       opened.push(id);
       tabBar.appendChild(refs.get(id).wrapper);
@@ -165,7 +197,8 @@ export function createPanelNavigation({ active, opened, onSelect, onClosePanel, 
 
   onLocaleChange(() => {
     tabBar.setAttribute('aria-label', t('ui.extra.35'));
-    for (const [button, key] of [[add, 'ui.extra.36'], [close, 'ui.extra.37']]) {
+    menu.close(true);
+    for (const [button, key] of [[menuButton, 'ui.extra.36'], [close, 'ui.extra.37']]) {
       button.title = t(key);
       button.setAttribute('aria-label', t(key));
     }
@@ -194,16 +227,21 @@ export function createPanelNavigation({ active, opened, onSelect, onClosePanel, 
     select,
     getTabs: () => ({ active, opened: [...opened], lastActive }),
     restoreTabs(tabs) {
+      menu.close();
       opened = [...new Set((tabs.opened ?? []).filter(valid))];
-      active = opened.includes(tabs.active) ? tabs.active : '';
-      lastActive = opened.includes(tabs.lastActive) ? tabs.lastActive : active || opened.at(-1);
+      active = [tabs.active, tabs.lastActive].find(id => opened.includes(id)) ?? opened.at(-1) ?? '';
+      lastActive = active;
       tabBar.replaceChildren(...opened.map(id => refs.get(id).wrapper));
       render();
     },
     getActive: () => active,
+    closeMenu: menu.close,
     getView: id => refs.get(id).view,
-    setFolder: launcher.setFolder,
-    showFileError: launcher.setError,
+    setFolder(cwd) {
+      launcher.setFolder(cwd);
+      showFileError('');
+    },
+    showFileError,
     setArtifacts(items) {
       launcher.setArtifacts(items);
       setCount('artifacts', items.length);

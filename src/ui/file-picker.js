@@ -3,7 +3,8 @@
 
 import { createIcon } from './icons.js';
 import { bindLightDismiss } from './dialog-lifecycle.js';
-import { buildFolderPicker } from './folder-picker-view.js';
+import { buildFolderPicker, orderedPickerEntries, pickerEntryIcon } from './folder-picker-view.js';
+import { createFilePickerThumbnails } from './file-picker-thumbnails.js';
 import { createSpinner, setButtonBusy } from './spinner.js';
 
 /**
@@ -42,7 +43,8 @@ function normalizePath(raw, home) {
 export function createFilePicker(mountPoint, deps) {
   const view = buildFolderPicker(mountPoint);
   const { dialog, closeBtn, homeBtn, upBtn, hiddenCheck, breadcrumbs, recentSection,
-    statusEl, listEl, manualForm, manualInput, cancelBtn, selectBtn } = view;
+    statusEl, listEl, listWrap, manualForm, manualInput, cancelBtn, selectBtn } = view;
+  const thumbnails = createFilePickerThumbnails(listWrap);
   dialog.classList.add('file-picker-dialog');
   dialog.setAttribute('aria-label', 'Lampirkan file');
   const titleEl = dialog.querySelector('.dialog-title');
@@ -110,7 +112,7 @@ export function createFilePicker(mountPoint, deps) {
   }
 
   /** @param {import('../platform/contract.js').DirEntry} entry */
-  function buildEntry(entry) {
+  function buildEntry(entry, platform, thumbnail) {
     const path = joinPath(currentPath, entry.name);
     const li = document.createElement('li');
     li.className = 'folder-entry-wrap';
@@ -118,12 +120,14 @@ export function createFilePicker(mountPoint, deps) {
     btn.type = 'button';
     btn.setAttribute('role', 'option');
     btn.dataset.name = entry.name;
+    if (thumbnail) btn.title = entry.name;
     const name = Object.assign(document.createElement('span'), { className: 'folder-entry-name', textContent: entry.name });
+    const icon = pickerEntryIcon(entry, thumbnail);
+    btn.append(icon, name);
 
     if (entry.isDirectory) {
       btn.className = 'folder-entry';
-      btn.append(createIcon('folder', { size: 15, className: 'folder-entry-icon' }), name,
-        createIcon('chevron-right', { size: 14, className: 'folder-entry-arrow' }));
+      btn.append(createIcon('chevron-right', { size: 14, className: 'folder-entry-arrow' }));
       btn.addEventListener('click', () => void navigate(path));
     } else {
       const sync = () => {
@@ -131,7 +135,7 @@ export function createFilePicker(mountPoint, deps) {
         btn.className = on ? 'folder-entry is-file is-selected' : 'folder-entry is-file';
         btn.setAttribute('aria-selected', String(on));
       };
-      btn.append(createIcon('file', { size: 15, className: 'folder-entry-icon' }), name);
+      if (thumbnail) thumbnails.add(btn, icon, platform, currentPath, entry);
       btn.addEventListener('click', () => {
         if (selected.has(path)) selected.delete(path); else selected.add(path);
         sync();
@@ -145,7 +149,8 @@ export function createFilePicker(mountPoint, deps) {
 
   function renderEntries() {
     if (!entries) return;
-    const visible = showHidden ? entries : entries.filter(e => !e.name.startsWith('.'));
+    thumbnails.clear();
+    const visible = orderedPickerEntries(entries, showHidden, view.sort.value);
     if (!visible.length) {
       listEl.replaceChildren();
       showStatus('Folder ini kosong.');
@@ -153,7 +158,9 @@ export function createFilePicker(mountPoint, deps) {
     }
     statusEl.hidden = true;
     const frag = document.createDocumentFragment();
-    for (const entry of visible) frag.appendChild(buildEntry(entry));
+    const thumbnail = view.isThumbnail();
+    const platform = thumbnail ? deps.getPlatform() : null;
+    for (const entry of visible) frag.appendChild(buildEntry(entry, platform, thumbnail));
     listEl.replaceChildren(frag);
   }
 
@@ -162,6 +169,7 @@ export function createFilePicker(mountPoint, deps) {
     const seq = ++loadSeq;
     currentPath = normalizePath(target, home);
     entries = null;
+    thumbnails.clear();
     renderBreadcrumbs();
     listEl.replaceChildren();
     const platform = deps.getPlatform?.();
@@ -173,9 +181,7 @@ export function createFilePicker(mountPoint, deps) {
     try {
       const result = await platform.fs.list(currentPath);
       if (seq !== loadSeq || !dialog.open) return;
-      entries = (Array.isArray(result) ? result : [])
-        .filter(e => e.isDirectory || e.isFile)
-        .sort((a, b) => Number(b.isDirectory) - Number(a.isDirectory) || a.name.localeCompare(b.name, 'id'));
+      entries = (Array.isArray(result) ? result : []).filter(e => e.isDirectory || e.isFile);
       renderEntries();
     } catch (err) {
       if (seq !== loadSeq || !dialog.open) return;
@@ -189,6 +195,7 @@ export function createFilePicker(mountPoint, deps) {
     showHidden = hiddenCheck.checked;
     renderEntries();
   });
+  view.onDisplayChange(renderEntries);
   manualForm.addEventListener('submit', (event) => {
     event.preventDefault();
     const typed = manualInput.value.trim();
@@ -221,6 +228,7 @@ export function createFilePicker(mountPoint, deps) {
   dialog.addEventListener('close', () => {
     if (dialog.open) return;
     loadSeq++;
+    thumbnails.clear();
     const target = triggerEl;
     triggerEl = null;
     if (target?.isConnected) target.focus();
@@ -237,22 +245,25 @@ export function createFilePicker(mountPoint, deps) {
     selected.clear();
     showHidden = false;
     hiddenCheck.checked = false;
+    view.translateDisplay();
+    updateSelectButton();
     entries = null;
     breadcrumbs.replaceChildren();
     listEl.replaceChildren();
     manualInput.value = '';
     showStatus('Memuat…', { loading: true });
-    updateSelectButton();
     const seq = ++loadSeq;
     dialog.showModal();
     closeBtn.focus();
     const platform = deps.getPlatform?.();
+    let resolvedHome = '/';
     try {
-      home = (platform?.fs?.home && (await platform.fs.home())) || '/';
+      resolvedHome = (await platform?.fs?.home?.()) || '/';
     } catch {
-      home = '/';
+      // Keep the root fallback.
     }
     if (seq !== loadSeq || !dialog.open) return;
+    home = resolvedHome;
     await navigate(opts.initialPath || home);
   }
 
@@ -260,6 +271,7 @@ export function createFilePicker(mountPoint, deps) {
   function close(restoreFocus = true) {
     if (!dialog.open || busy) return;
     loadSeq++;
+    thumbnails.clear();
     if (!restoreFocus) triggerEl = null;
     dialog.close();
   }

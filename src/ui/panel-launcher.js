@@ -52,11 +52,6 @@ export function createPanelLauncher({ tools, openTool, openWeb, openFile, openAr
   file.button.dataset.tool = 'files';
   list.append(web.button, file.button);
 
-  const error = document.createElement('p');
-  error.className = 'panel-status-msg is-error';
-  error.setAttribute('role', 'status');
-  error.hidden = true;
-
   const artifacts = document.createElement('section');
   artifacts.className = 'panel-launch-artifacts';
   artifacts.hidden = true;
@@ -66,7 +61,7 @@ export function createPanelLauncher({ tools, openTool, openWeb, openFile, openAr
   artifactList.className = 'panel-launch-tools';
   let listedArtifacts = [];
   artifacts.append(artifactHeading, artifactList);
-  el.append(heading, list, error, artifacts);
+  el.append(heading, list, artifacts);
 
   return {
     el,
@@ -95,11 +90,6 @@ export function createPanelLauncher({ tools, openTool, openWeb, openFile, openAr
       currentFolder = cwd;
       file.status.textContent = cwd === '~' ? t('ui.extra.43') : cwd.replace(/\/+$/, '').split('/').pop() || cwd;
       file.button.title = cwd;
-      error.hidden = true;
-    },
-    setError(message) {
-      error.textContent = message;
-      error.hidden = !message;
     },
     setArtifacts(items) {
       if (items.length === listedArtifacts.length && items.every((item, index) => {

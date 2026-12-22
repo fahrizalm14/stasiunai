@@ -132,8 +132,9 @@ test('memory card actions: edit inline, delete with undo, promote, dismiss, appl
   await waitFor(() => calls.some(c => c[0] === 'clean'), true);
 }));
 
-test('memory tool is registered in the right panel launcher with a count', () => withDOM(async () => {
+test('memory tool is registered in the right panel launcher with a count', () => withDOM(async shell => {
   const nav = createPanelNavigation({
+    shell,
     active: '', opened: [], onSelect() {}, onClosePanel() {}, openFile() {}, openWeb() {}, openArtifact() {},
   });
   const row = nav.body.querySelectorAll('.panel-launch-row').find(b => b.dataset.tool === 'memory');
@@ -145,8 +146,9 @@ test('memory tool is registered in the right panel launcher with a count', () =>
   expect(nav.getView('memory')).toBeTruthy();
 }));
 
-test('each launcher row names its own count', () => withDOM(() => {
+test('each launcher row names its own count', () => withDOM(shell => {
   const nav = createPanelNavigation({
+    shell,
     active: '', opened: [], onSelect() {}, onClosePanel() {}, openFile() {}, openWeb() {}, openArtifact() {},
   });
   const row = id => nav.body.querySelectorAll('.panel-launch-row').find(b => b.dataset.tool === id);
@@ -244,9 +246,10 @@ test('Terapkan sekarang sends each resumed CLI the memory missing from its own s
   expect(spawned).toBe(false);
 })), 15_000);
 
-test('workspace launcher updates labels and counts when the language changes', () => withDOM(async () => {
+test('workspace launcher updates labels and counts when the language changes', () => withDOM(async shell => {
   const { setLocale } = await import('../../src/core/i18n/index.js');
   const nav = createPanelNavigation({
+    shell,
     active: '', opened: [], onSelect() {}, onClosePanel() {}, openFile() {}, openWeb() {}, openArtifact() {},
   });
   const row = nav.body.querySelectorAll('.panel-launch-row').find(b => b.dataset.tool === 'memory');
