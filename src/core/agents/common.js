@@ -12,7 +12,7 @@ import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.j
 
 /**
  * @typedef (
- *   {type: 'session', sessionId: string} |
+ *   {type: 'session', sessionId: string, model?: string} |
  *   {type: 'text', delta: string, answerOffset?: number} |
  *   {type: 'step', kind: 'tool'|'command'|'file'|'plan'|'thinking'|'input', title: string,
  *     detail: string, state: 'running'|'done'|'error', key?: string, output?: boolean,
@@ -38,6 +38,7 @@ import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.j
  * @property {string} cwd
  * @property {string} [artifactOutput] Additional writable folder assigned by StasiunAI.
  * @property {string} [model]
+ * @property {string} [pinnedModel] Exact Claude model for a resumed session whose alias may have moved.
  * @property {Partial<Record<'low'|'medium'|'high'|'max', string>>} [modelVariants]
  * @property {'low'|'medium'|'high'|'max'} [effort]
  * @property {'read-only'|'workspace-write'|'ask'|'full'|'read'|'edit'} [permission] "full" is retired and runs as "edit".

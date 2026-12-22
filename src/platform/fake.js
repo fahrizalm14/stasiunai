@@ -186,6 +186,11 @@ export function createFakePlatform({
   const granted = async () => 'granted';
 
   async function load(cmd, args) {
+    // Agents may start through `env NAME=value command`, as on a real host.
+    if (cmd === '/usr/bin/env') {
+      const at = args.findIndex(arg => !/^\w+=/.test(arg));
+      return load(args[at], args.slice(at + 1));
+    }
     const file = cmd.split('/').pop();
     const agent = file === 'claude' || file === 'agy' ? file
       : /\/codex\.js$/.test(args[0] ?? '') ? 'codex' : null;

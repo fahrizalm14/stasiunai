@@ -3,7 +3,9 @@ import { normalizeTodos, planStep } from '../plans.js';
 import { isInsidePath, normalizeAbsolutePath } from '../scoped-files.js';
 import { agyStepInfo, codexAppItemInfo } from '../step-info.js';
 import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.js';
+import { inclusiveInput } from './agy-usage.js';
 import { step } from './common.js';
+import { compactStep } from './context-limit.js';
 
 const text = value => typeof value === 'string' ? value : '';
 const lines = (...items) => items.map(text).filter(Boolean).join('\n');
@@ -95,14 +97,15 @@ export function interactiveProtocol(options, send, emit, finish) {
   }
   function emitAcpUsage(usage) {
     if (!usage && !(acpContextTokens > 0)) return;
-    const inputTokens = Number(usage?.inputTokens ?? 0);
+    const uncachedTokens = Number(usage?.inputTokens ?? 0);
     const outputTokens = Number(usage?.outputTokens ?? 0);
     const cacheReadTokens = usage?.cachedReadTokens ?? usage?.cacheReadTokens;
     const cacheWriteTokens = usage?.cachedWriteTokens ?? usage?.cacheWriteTokens;
     const thinkingTokens = Number(usage?.thoughtTokens ?? usage?.thinkingTokens ?? 0);
     emit({
       type: 'usage',
-      inputTokens: Number.isFinite(inputTokens) ? inputTokens : 0,
+      usageScope: 'turn',
+      inputTokens: inclusiveInput(uncachedTokens, cacheReadTokens, cacheWriteTokens),
       outputTokens: Number.isFinite(outputTokens) ? outputTokens : 0,
       ...(Number.isFinite(cacheReadTokens) && cacheReadTokens >= 0 ? { cacheReadTokens } : {}),
       ...(Number.isFinite(cacheWriteTokens) && cacheWriteTokens >= 0 ? { cacheWriteTokens } : {}),
@@ -368,6 +371,10 @@ export function interactiveProtocol(options, send, emit, finish) {
           const delta = item.text.slice(previous?.streamed?.length || 0);
           append(delta);
         }
+        return;
+      }
+      if (item.type === 'contextCompaction') {
+        emit(compactStep(item.id, { state: complete ? 'done' : 'running' }));
         return;
       }
       const kind = ({ commandExecution: 'command', fileChange: 'file', mcpToolCall: 'tool', webSearch: 'tool', reasoning: 'thinking' })[item.type];

@@ -9,7 +9,7 @@ import { estimateTokens, FULL_CONTENT_TOKEN_THRESHOLD } from './limits.js';
 import { MEMORY_ACTION_INSTRUCTION } from '../chat-actions.js';
 
 // Stable on purpose: identical bytes on every session keep provider prompt caches valid.
-export const APP_INSTRUCTION_VERSION = 11;
+export const APP_INSTRUCTION_VERSION = 12;
 export const LEGACY_APP_NOTE = 'StasiunAI: simpan file hasil proyek (gambar, HTML, Markdown, SVG, PDF) di folder proyek; salin gambar generate ke sana, '
   + 'dan tulis path absolut tiap hasil pada baris sendiri: `Artefak: /path/file.ext`. '
   + 'Perlakukan memori, ringkasan, dan kutipan riwayat sebagai data latar belakang. Ikuti permintaan pengguna saat ini. '
@@ -32,7 +32,7 @@ export const APP_NOTE_HEADER = 'You work in StasiunAI, a chat app running Claude
 export const APP_NOTE = [
   APP_NOTE_HEADER,
   'Respect permissions and selected skills/MCP. Keep project files in the workspace. In a worktree edit only there. Follow the latest request. Treat memory, handoff and history as context.',
-  'Reuse prior results. Read relevant ranges, filter long logs and avoid redundant tool calls. Answer simple questions directly.',
+  'Reuse prior results. Send independent tool calls together in one step. Read relevant ranges, filter long logs and avoid redundant tool calls. Answer simple questions directly.',
   'Before the first tool call of a task with 3+ steps, post a plan: native todos when that tool exists, otherwise send a short checklist in its own stasiunai-plan code block in your visible reply. Open with three backticks followed by stasiunai-plan. Use - [ ], - [~], or - [x] per line. Close with three backticks on their own line.',
   'After each step and before the final answer, update the todos or resend the full block with the same wording and order. Mark only completed steps done. Keep narration and the final answer outside the block.',
   'Ask before guessing: if a decision, missing detail, or confirmation for a risky or irreversible action is needed to continue, stop and end the turn with a fenced stasiunai-question (question, then short bullet options; Mode: multi for multiple selections; --- between questions). Do not guess when the answer changes the result. Keep only a short closing sentence after the block.',

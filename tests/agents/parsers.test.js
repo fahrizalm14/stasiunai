@@ -637,3 +637,12 @@ test('Antigravity updates one checklist from a structured call and a JSON result
   ]);
   expect(steps).toHaveLength(1);
 });
+
+test('Claude automatic compaction becomes one readable step without raw metadata', () => {
+  const record = { type: 'system', subtype: 'compact_boundary', uuid: 'c1', session_id: 's',
+    compact_metadata: { trigger: 'auto', pre_tokens: 370_699, post_tokens: 6_634 } };
+  expect(parse(claude, [record])).toEqual([{
+    type: 'step', kind: 'tool', title: 'Konteks dipadatkan', detail: '370.699 menjadi 6.634 token', state: 'done', key: 'c1',
+  }]);
+  expect(parse(claude, [{ ...record, compact_metadata: undefined }])[0].detail).toBe('');
+});

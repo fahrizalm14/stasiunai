@@ -10,6 +10,7 @@ import { PLAN_DOCUMENT_INSTRUCTION } from '../core/chat-actions.js';
 import { chatOutputFolder, finishChatOutputs } from '../core/turn-artifacts.js';
 import { APP_INSTRUCTION_VERSION, APP_NOTE } from '../core/memory/prefix.js';
 import { pickUsage } from '../core/agents/common.js';
+import { pinnedModel, rememberModel, settleModelPin } from '../core/agents/model-pin.js';
 import { readCliSessionTitle } from '../core/session-title.js';
 import { planStep, readPlanBlocks } from '../core/plans.js';
 import { PLAN_PERMISSION_INSTRUCTION } from '../core/permission-block.js';
@@ -555,6 +556,7 @@ export function createChatTurns({
         const sessionKey = platform.sessions && queueId ? queueId : undefined;
         sessionNotes.delete(conv);
         if (extSessionKey) convExtStates?.delete(extSessionKey);
+        const pinned = pinnedModel(conv, { agent, sessionId: options.sessionId, model });
         const stream = adoption ? attachTurn(platform, agent, {
           sessionKey, fromSeq: 0, permission: options.permission, signal: controller.signal,
           sessionId: options.sessionId, planTasks: previousPlan?.info.todos,
@@ -564,7 +566,8 @@ export function createChatTurns({
             else approvals.delete(conv);
           },
         }) : await startTurn(platform, agent, {
-          ...options, ...(sessionKey ? { sessionKey } : {}), prompt: agentPrompt, model, effort, signal: controller.signal, planTasks: previousPlan?.info.todos,
+          ...options, ...(sessionKey ? { sessionKey } : {}), prompt: agentPrompt, model, ...(pinned ? { pinnedModel: pinned } : {}),
+          effort, signal: controller.signal, planTasks: previousPlan?.info.todos,
           protectWrites, mcpServers: extensions?.mcpServers ?? [], ...(outputRoot && !plan ? { artifactOutput: outputRoot } : {}),
           keepAlive: !extensions?.mcpServers.length && platform.kind !== 'fake' && store.state.platformMode !== 'demo',
           onBackgroundStep: raw => {
@@ -600,6 +603,7 @@ export function createChatTurns({
                 const sid = String(event.sessionId);
                 reportedSessionId = sid;
                 conv.sessions[agent] = sid;
+                if (agent === 'claude') rememberModel(conv, { sessionId: sid, model, resolved: event.model });
                 if (!context.sessionId) context.sessionId = sid;
               }
               break;
@@ -741,6 +745,7 @@ export function createChatTurns({
         claims.delete(conv);
         conv.running = false;
         finalizeAgentSteps(message.steps, message.status);
+        if (agent === 'claude') settleModelPin(conv, message.status);
         message.durationMs = Math.max(0, Date.now() - (message.startedAt ?? startedAt));
         conv.updatedAt = Date.now();
         if (conv.archived && conv !== store.getActiveConversation()) {

@@ -9,6 +9,7 @@ import { codexStepInfo } from '../step-info.js';
 import { listModels as catalog, mapEffort } from './models.js';
 import { resumeWarning } from './codex-diagnostics.js';
 import { withCodexContext } from './codex-context.js';
+import { AUTO_COMPACT_TOKENS, limitsContext } from './context-limit.js';
 
 const modes = { read: 'read-only', edit: 'workspace-write' };
 
@@ -48,13 +49,15 @@ function messageEvents(item, state) {
   return events;
 }
 
+const contextArgs = opts => limitsContext(opts) ? ['-c', `model_auto_compact_token_limit=${AUTO_COMPACT_TOKENS.codex}`] : [];
+
 export function buildArgs(opts) {
   const sandbox = sandboxMode(opts);
   // The resume subcommand uses the process cwd and accepts sandbox_mode via config.
   const args = opts.sessionId
     ? ['exec', 'resume', opts.sessionId, '--json', '--skip-git-repo-check', '-c', `sandbox_mode="${sandbox}"`]
     : ['exec', '--json', '--skip-git-repo-check', '-C', opts.cwd, '-s', sandbox];
-  args.push('--ignore-user-config', '-c', codexServers(opts), '-c', 'approval_policy="never"');
+  args.push('--ignore-user-config', '-c', codexServers(opts), '-c', 'approval_policy="never"', ...contextArgs(opts));
   if (opts.artifactOutput && sandbox === modes.edit) {
     args.push('-c', `sandbox_workspace_write.writable_roots=${JSON.stringify([opts.artifactOutput])}`);
   }
@@ -230,7 +233,7 @@ export function run(platform, opts) {
     const home = await host.fs.home();
     const cmd = options.command ?? options.bunPath ?? `${home}/.bun/bin/bun`;
     const launcher = options.codexPath ?? `${home}/.bun/install/global/node_modules/@openai/codex/bin/codex.js`;
-    const args = interactiveRpc ? ['app-server', '--stdio', '-c', codexServers(opts), '-c', 'approval_policy="on-request"']
+    const args = interactiveRpc ? ['app-server', '--stdio', '-c', codexServers(opts), '-c', 'approval_policy="on-request"', ...contextArgs(opts)]
       : buildArgs(options);
     return [cmd, [absoluteCommand(launcher), ...args]];
   }, parseLine, opts.prompt === '-' ? '-' : undefined);

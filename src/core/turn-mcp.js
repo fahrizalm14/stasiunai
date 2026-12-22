@@ -13,6 +13,6 @@ export const PLAN_MCP_HEADER = 'MCP enabled but not loaded in StasiunAI Plan:';
 /** @param {string[]} names enabled MCP servers that were not loaded for this Plan turn */
 export function planMcpInstruction(names) {
   return `${PLAN_MCP_HEADER} ${JSON.stringify(names)}. `
-    + 'If needed, mentioned, or asked about MCP, end with this exact final block (no trailing text). '
+    + 'If needed, mentioned, or asked about MCP, ask before any other tool call: end with this exact final block (no trailing text). '
     + 'Never ask in prose:\n\n\x60\x60\x60stasiunai-permission\nmcp\n\x60\x60\x60';
 }

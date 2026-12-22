@@ -1,6 +1,7 @@
 import { searchTerms } from './store/search.js';
 import { finalizeAgentSteps, recordAgentStep } from './agent-steps.js';
 import { pickUsage } from './agents/common.js';
+import { restoreAgyHistoryUsage } from './agents/agy-usage.js';
 import { restoreCodexHistoryUsage } from './agents/codex-context.js';
 import { fileStepDiff, needsGitDiff } from './step-diff.js';
 import { waitForStorageRetry } from './storage-retry.js';
@@ -217,7 +218,7 @@ export function createConversationService(platform, store) {
         store.listCompactions(id),
       ]);
       return {
-        conversation, messages: await restoreCodexHistoryUsage(platform, messages), handoffs, compactions,
+        conversation, messages: await restoreCodexHistoryUsage(platform, restoreAgyHistoryUsage(messages)), handoffs, compactions,
         sessions: Object.fromEntries(latest.map(row => [row.agent, row.sessionId])),
       };
     },
