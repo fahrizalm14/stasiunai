@@ -1,0 +1,124 @@
+// Code Editor windows, one per project folder or worktree. The topbar button and ⌘⇧E open the window of the
+// chat that is showing; switching chats, projects, or worktrees never moves, closes, or rewrites a window.
+// Opening a file from a chat uses that chat's folder to find its window, or opens a new one.
+
+import { onLocaleChange, t } from '../core/i18n/index.js';
+import { createCodeEditorWindow } from './code-editor-window.js';
+import { createIcon } from './icons.js';
+import { isInModalDialog } from './right-panel.js';
+
+/** Stable key of a folder: no trailing slash, `~` for the home folder. */
+export function folderKey(cwd) {
+  const raw = String(cwd || '~');
+  const clean = raw.replace(/\/+$/, '');
+  return clean || (raw.startsWith('/') ? '/' : '~');
+}
+
+/**
+ * @param {Parameters<typeof createCodeEditorWindow>[0]} opts Same options as one window; `cwd` is set per window.
+ */
+export function createCodeEditorManager(opts) {
+  const toggleBtn = document.createElement('button');
+  toggleBtn.type = 'button';
+  toggleBtn.className = 'topbar-panel-btn editor-topbar-btn';
+  toggleBtn.setAttribute('aria-expanded', 'false');
+  toggleBtn.appendChild(createIcon('code', { size: 16 }));
+
+  /** @type {Map<string, { editor: ReturnType<typeof createCodeEditorWindow>, slot: number }>} */
+  const windows = new Map();
+  let currentCwd = '~';
+
+  const current = () => windows.get(folderKey(currentCwd))?.editor ?? null;
+
+  function syncToggle() {
+    const isOpen = Boolean(current()?.isOpen());
+    const label = `${t(isOpen ? 'editor.close' : 'editor.open')} (⌘⇧E)`;
+    toggleBtn.title = label;
+    toggleBtn.setAttribute('aria-label', t(isOpen ? 'editor.close' : 'editor.open'));
+    toggleBtn.setAttribute('aria-expanded', String(isOpen));
+    toggleBtn.classList.toggle('is-active', isOpen);
+  }
+
+  /** A hidden window with no tabs has nothing to keep; drop it so its editor is released. */
+  function prune(key) {
+    const entry = windows.get(key);
+    if (!entry || entry.editor.isOpen() || entry.editor.tabCount() > 0) return;
+    entry.editor.destroy();
+    windows.delete(key);
+    syncToggle();
+  }
+
+  function ensure(cwd) {
+    const key = folderKey(cwd);
+    const known = windows.get(key);
+    if (known) return known.editor;
+    const used = new Set([...windows.values()].map(entry => entry.slot));
+    let slot = 0;
+    while (used.has(slot)) slot += 1;
+    const editor = createCodeEditorWindow({
+      ...opts,
+      cwd: key,
+      windowSlot: slot,
+      titleId: `code-editor-title-${slot}`,
+      registerShortcut: false,
+      onOpenChange: () => {
+        syncToggle();
+        queueMicrotask(() => prune(key));
+      },
+    });
+    windows.set(key, { editor, slot });
+    return editor;
+  }
+
+  function setOpen(next, cwd = currentCwd) {
+    if (next) ensure(cwd).setOpen(true);
+    else windows.get(folderKey(cwd))?.editor.setOpen(false);
+    syncToggle();
+  }
+
+  const toggle = () => setOpen(!current()?.isOpen());
+  toggleBtn.addEventListener('click', toggle);
+  const onGlobalKeydown = event => {
+    if (event.defaultPrevented || isInModalDialog(event.target)) return;
+    if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey && event.key?.toLowerCase() === 'e') {
+      event.preventDefault();
+      if (!event.repeat) toggle();
+    }
+  };
+  window.addEventListener('keydown', onGlobalKeydown, { capture: true });
+  const offLocale = onLocaleChange(syncToggle);
+  syncToggle();
+
+  return {
+    toggleBtn,
+    setOpen,
+    toggle,
+    isOpen: (cwd = currentCwd) => Boolean(windows.get(folderKey(cwd))?.editor.isOpen()),
+    /** Open a file in the window of `cwd` (default: the showing chat's folder), creating that window if needed. */
+    async openFile(relPath, cwd = currentCwd) {
+      const editor = ensure(cwd);
+      if (!editor.isOpen()) editor.setOpen(true);
+      syncToggle();
+      return editor.openFile(relPath);
+    },
+    /** The showing chat only decides which window the button and shortcut act on. */
+    setConversation(conv) {
+      currentCwd = conv?.cwd || '~';
+      syncToggle();
+    },
+    hasDirtyFiles: () => [...windows.values()].some(entry => entry.editor.hasDirtyFiles()),
+    refreshTheme: () => { for (const entry of windows.values()) entry.editor.refreshTheme(); },
+    async onTurnDone(conv) {
+      const entry = windows.get(folderKey(conv?.cwd));
+      if (entry) await entry.editor.onTurnDone({ ...conv, cwd: folderKey(conv?.cwd) });
+    },
+    getWindow: cwd => windows.get(folderKey(cwd))?.editor ?? null,
+    windowCount: () => windows.size,
+    destroy() {
+      offLocale();
+      window.removeEventListener('keydown', onGlobalKeydown, { capture: true });
+      for (const entry of windows.values()) entry.editor.destroy();
+      windows.clear();
+    },
+  };
+}

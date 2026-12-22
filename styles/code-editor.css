@@ -934,3 +934,143 @@
     max-width: 50vw;
   }
 }
+
+/* Git status in the explorer: a letter (named for screen readers) beside each changed file, a dot on folders. */
+.editor-git-mark {
+  flex-shrink: 0;
+  min-width: 14px;
+  margin-inline-start: 4px;
+  font-family: var(--font-mono);
+  font-size: var(--text-3xs);
+  font-weight: var(--weight-strong);
+  text-align: center;
+  color: var(--text-secondary);
+}
+
+.editor-git-mark[data-mark='A'],
+.editor-git-mark[data-mark='U'] { color: var(--diff-add); }
+.editor-git-mark[data-mark='M'] { color: var(--warning); }
+.editor-git-mark[data-mark='D'] { color: var(--danger); }
+.editor-git-mark[data-mark='R'] { color: var(--accent); }
+.editor-git-mark.is-folder { color: var(--text-muted); }
+
+/* Git changes list under the file tree; it is where deleted files appear. */
+.editor-changes {
+  flex-shrink: 0;
+  max-height: 40%;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border-divider);
+}
+
+.editor-changes[hidden] { display: none; }
+
+.editor-changes-summary {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-strong);
+  color: var(--text-secondary);
+  cursor: pointer;
+  list-style: none;
+}
+
+.editor-changes-summary::-webkit-details-marker { display: none; }
+.editor-changes-summary:hover { color: var(--text-primary); }
+.editor-changes-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.editor-changes-list {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 6px;
+}
+
+.editor-change-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.editor-change-open,
+.editor-change-diff {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.editor-change-open {
+  flex: 1;
+  min-width: 0;
+  gap: 6px;
+  padding: 0 4px 0 10px;
+  text-align: left;
+}
+
+.editor-change-open .editor-git-mark { margin-inline-start: 0; }
+.editor-change-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor-change-diff { flex-shrink: 0; padding: 0 8px; font-size: var(--text-2xs); }
+
+.editor-change-open:hover,
+.editor-change-diff:hover { background: var(--surface-hover); color: var(--text-primary); }
+.editor-change-open:focus-visible,
+.editor-change-diff:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* Diff pane of a window: sits where the editor stage is until it is closed. */
+.editor-diff {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.editor-diff[hidden] { display: none; }
+
+.editor-diff-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border-divider);
+  font-size: var(--text-xs);
+  flex-shrink: 0;
+}
+
+.editor-diff-title { font-weight: var(--weight-strong); color: var(--text-primary); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor-diff-note { flex: 1; min-width: 0; color: var(--text-muted); }
+.editor-diff-close { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+
+.editor-diff-content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.editor-bar-text-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.editor-bar-text-btn[hidden] { display: none; }
+.editor-bar-text-btn:hover { background: var(--surface-hover); color: var(--text-primary); }
+.editor-bar-text-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

@@ -1,200 +1,12 @@
 // Safe Markdown renderer using DOMPurify 3.5.0 inside an isolated Shadow DOM.
-import { enableCopy } from './clipboard.js';
-import { createIcon } from './icons.js';
+import { enhanceCallouts, enhanceCodeCopy, enhanceCodeFolding, enhanceTables } from './markdown-enhance.js';
+import { renderMermaidEmbeds } from './markdown-mermaid.js';
+import { renderMathEmbeds } from './markdown-math.js';
 import { markdownToHtml } from './markdown-renderer.js';
+import { SHADOW_STYLES } from './markdown-styles.js';
 
 export { markdownToHtml } from './markdown-renderer.js';
 
-const SHADOW_STYLES = `
-:host {
-  display: block;
-  color: var(--text-primary, #111214);
-  font-family: var(--font-sans, "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
-  font-size: var(--markdown-font-size, 14px);
-  font-weight: var(--weight-regular, 400);
-  line-height: var(--markdown-line-height, 1.65);
-  overflow-wrap: anywhere;
-  min-width: 0;
-  max-width: 100%;
-}
-p { margin: 0 0 0.75em; }
-p:last-child { margin-bottom: 0; }
-h1, h2, h3, h4, h5, h6 {
-  margin: 1.1em 0 0.45em;
-  line-height: 1.3;
-  font-weight: var(--weight-medium, 500);
-  letter-spacing: -0.01em;
-  scroll-margin-block-start: var(--markdown-heading-offset, 0);
-}
-:is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 0; }
-h1 { font-size: var(--markdown-h1, 1.25rem); }
-h2 { font-size: var(--markdown-h2, 1.12rem); }
-h3 { font-size: var(--markdown-h3, 1.02rem); }
-h1 { padding-bottom: var(--markdown-h1-rule, 0); border-bottom: var(--markdown-h1-border, 0); }
-h4, h5, h6 { font-size: 14px; }
-strong { font-weight: var(--weight-strong, 600); }
-ul, ol { margin: 0 0 0.75em; padding-left: 1.4em; }
-li { margin: 0.25em 0; }
-li:has(> .md-check) { list-style: none; margin-left: -1.2em; }
-.md-check { margin-inline-end: 0.45em; color: var(--accent); }
-.md-image { color: var(--text-secondary); font-style: italic; }
-.md-image::before { content: "🖼 "; font-style: normal; }
-.md-link-local { border-bottom: 1px dotted var(--text-muted, #6b6f76); }
-.md-link-local[role="link"] { color: var(--accent, #1a73e8); border-bottom-color: currentColor; cursor: pointer; }
-.md-link-local[role="link"]:hover { border-bottom-style: solid; }
-code.md-link-local { border-bottom: 0; }
-code.md-link-local[role="link"]:hover { text-decoration: underline; }
-.md-link-local[role="link"]:focus-visible { outline: 2px solid var(--accent, #1a73e8); outline-offset: 2px; border-radius: 2px; }
-img.md-img { display: block; max-width: 100%; height: auto; margin: 0.8em 0; border-radius: 8px; border: 1px solid var(--border-subtle, rgba(0,0,0,0.08)); }
-blockquote {
-  margin: 0.75em 0;
-  padding: 0.35em 0.9em;
-  border-left: 3px solid var(--accent, #1a73e8);
-  color: var(--text-secondary, #3c3f44);
-  background: var(--surface-subtle, #f4f5f7);
-  border-radius: 0 6px 6px 0;
-}
-blockquote p:last-child { margin-bottom: 0; }
-hr {
-  border: 0;
-  border-top: 1px solid var(--border-divider, #e6e8eb);
-  margin: 1em 0;
-}
-a {
-  color: var(--accent, #1a73e8);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-code {
-  font-family: var(--font-mono, "SF Mono", ui-monospace, Menlo, monospace);
-  font-size: 0.87em;
-  background: var(--code-inline-bg, rgba(17, 18, 20, 0.06));
-  padding: 0.14em 0.38em;
-  border-radius: 5px;
-}
-.code-block {
-  margin: 0.8em 0;
-  border-radius: 10px;
-  border: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.08));
-  background: var(--code-block-bg, #f6f7f8);
-  overflow: hidden;
-  min-width: 0;
-  max-width: 100%;
-}
-.code-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0.35rem 0.75rem;
-  font-size: 12px;
-  color: var(--text-muted, #6b6f76);
-  border-bottom: 1px solid var(--border-divider, #e6e8eb);
-}
-.copy-btn {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.08));
-  background: transparent;
-  color: var(--text-secondary, #3c3f44);
-  border-radius: 6px;
-  cursor: pointer;
-}
-.copy-btn:hover, .copy-btn:focus-visible {
-  background: var(--surface-hover, #eef0f2);
-  color: var(--text-primary, #111214);
-}
-.copy-btn[data-result="success"] { color: var(--accent, #1a73e8); }
-.copy-btn[data-result="error"] { color: var(--danger, #c5221f); }
-.copy-btn .ui-icon { display: none; }
-.copy-btn:not([data-result="success"]):not([data-result="error"]) .copy-icon-idle,
-.copy-btn[data-result="success"] .copy-icon-success,
-.copy-btn[data-result="error"] .copy-icon-error { display: block; }
-pre {
-  margin: 0;
-  padding: 0.85rem 1rem;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  overflow-wrap: normal;
-  tab-size: 2;
-  box-sizing: border-box;
-  max-width: 100%;
-}
-pre code {
-  background: transparent;
-  padding: 0;
-  font-size: 0.85rem;
-  line-height: 1.55;
-}
-.table-scroll { margin: 0.8em 0; overflow-x: auto; overscroll-behavior-x: contain; }
-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 14px;
-}
-th, td {
-  overflow-wrap: normal;
-  word-break: normal;
-  text-align: left;
-  padding: 0.45rem 0.65rem;
-  border-bottom: 1px solid var(--border-divider, #e6e8eb);
-}
-th { font-weight: var(--weight-medium, 500); color: var(--text-primary, #111214); background: var(--surface-subtle); }
-[align="center"] { text-align: center; }
-[align="right"] { text-align: right; }
-tbody tr:nth-child(even) { background: var(--surface-subtle); }
-.hljs-keyword, .hljs-selector-tag, .hljs-meta { color: var(--accent); }
-.hljs-string, .hljs-regexp, .hljs-addition { color: var(--syntax-string); }
-.hljs-number, .hljs-literal, .hljs-attr, .hljs-built_in { color: var(--syntax-value); }
-.hljs-title, .hljs-function > .hljs-title { color: var(--syntax-title); }
-.hljs-comment { color: var(--text-muted); font-style: italic; }
-.hljs-deletion { color: var(--danger); }
-.plain-fallback {
-  white-space: pre-wrap;
-  margin: 0;
-  font-family: inherit;
-}
-details {
-  margin: 0.75em 0;
-  border: 1px solid var(--border-divider, #e6e8eb);
-  border-radius: var(--radius-sm, 6px);
-  padding: 0 0.75rem;
-}
-details[open] {
-  padding-bottom: 0.65rem;
-}
-summary {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-  min-height: 36px;
-  padding: 0.45rem 0;
-  color: var(--text-secondary, #3c3f44);
-  font-weight: var(--weight-medium, 500);
-  cursor: pointer;
-  list-style: none;
-  user-select: none;
-}
-summary::-webkit-details-marker { display: none; }
-summary::before {
-  content: '›';
-  color: var(--text-muted, #6b6f76);
-  transition: transform 120ms ease;
-}
-details[open] > summary::before { transform: rotate(90deg); }
-summary:hover { color: var(--text-primary, #111214); }
-summary:focus-visible { outline: 2px solid var(--accent, #1a73e8); outline-offset: 2px; }
-@media (pointer: coarse) {
-  summary { min-height: 44px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  summary::before { transition: none; }
-}
-`;
 
 const ALLOWED_TAGS = [
   'p', 'br', 'strong', 'em', 'del', 'code', 'pre',
@@ -203,7 +15,7 @@ const ALLOWED_TAGS = [
   'div', 'span', 'button', 'input', 'details', 'summary',
 ];
 
-const ALLOWED_ATTR = ['href', 'target', 'rel', 'title', 'class', 'type', 'align', 'start', 'checked', 'disabled', 'open'];
+const ALLOWED_ATTR = ['href', 'target', 'rel', 'title', 'class', 'type', 'align', 'start', 'checked', 'disabled', 'open', 'role'];
 const STREAM_RENDER_INTERVAL = 50;
 
 /**
@@ -235,6 +47,15 @@ export function createMarkdownView({ resolveImage, onOpenLink } = {}) {
   let lastPaint = -Infinity;
   let pending = '';
   let timer = null;
+  // Code blocks the reader folded, by position; kept across re-renders so streaming never reopens them.
+  const foldedBlocks = new Set();
+
+  /** Typeset diagrams and formulas in place; both run again once their library or result is ready. */
+  function renderEmbeds() {
+    const again = () => { if (globalThis.document === ownerDocument) renderEmbeds(); };
+    renderMathEmbeds(contentEl, { onReady: again });
+    renderMermaidEmbeds(contentEl, { onSettled: again });
+  }
 
   /** Replace placeholder spans with images the caller validated; remote and data URLs are never loaded. */
   async function hydrateImages(version) {
@@ -271,19 +92,11 @@ export function createMarkdownView({ resolveImage, onOpenLink } = {}) {
       });
       if (cleanFragment?.nodeType === 11 && (cleanFragment.childNodes.length || !next.trim())) {
         contentEl.replaceChildren(cleanFragment);
-        for (const button of contentEl.querySelectorAll('.copy-btn')) {
-          const code = button.closest('.code-block')?.querySelector('code');
-          button.replaceChildren(
-            createIcon('copy', { size: 15, className: 'copy-icon-idle' }),
-            createIcon('check', { size: 15, className: 'copy-icon-success' }),
-            createIcon('x', { size: 15, className: 'copy-icon-error' }),
-          );
-          enableCopy(button, () => code?.textContent || '', result => {
-            button.dataset.result = result ?? '';
-            button.title = result === 'success' ? 'Tersalin' : result === 'error' ? 'Gagal menyalin' : 'Salin kode';
-            button.setAttribute('aria-label', button.title);
-          });
-        }
+        enhanceCodeCopy(contentEl);
+        enhanceCodeFolding(contentEl, foldedBlocks);
+        enhanceTables(contentEl);
+        enhanceCallouts(contentEl);
+        renderEmbeds();
         if (onOpenLink) {
           // Inline code that names a file (`src/a.js`, `a.css:12`) opens like a local link.
           for (const code of contentEl.querySelectorAll('code')) {

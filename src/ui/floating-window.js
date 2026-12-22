@@ -11,6 +11,7 @@ const KEYBOARD_MOVE_STEP = 24;
 const KEEP_VISIBLE_X = 140;
 const KEEP_VISIBLE_Y = 48;
 const MAXIMIZED_INSET = 12;
+const CASCADE_STEP = 32;
 
 function hasClass(el, name) {
   return String(el?.className || '').split(/\s+/).includes(name);
@@ -60,22 +61,23 @@ export function clampBounds(bounds, vw, vh) {
   return { left, top, width, height };
 }
 
-function defaultBounds(vw, vh) {
+function defaultBounds(vw, vh, slot = 0) {
   const width = Math.min(820, Math.round(vw * 0.72));
   const height = Math.min(500, Math.round(vh * 0.62));
   const cappedHeight = Math.max(MIN_WINDOW_HEIGHT, Math.min(height, Math.max(MIN_WINDOW_HEIGHT, vh - 160)));
   return clampBounds({
     width,
     height: cappedHeight,
-    left: Math.max(12, vw - Math.min(width, vw - 24) - 24),
-    top: 48,
+    // Each extra window starts a little lower and further left, so several stay visible together.
+    left: Math.max(12, vw - Math.min(width, vw - 24) - 24 - slot * CASCADE_STEP),
+    top: 48 + slot * CASCADE_STEP,
   }, vw, vh);
 }
 
-function loadSavedBounds() {
+function loadSavedBounds(storageKey = BOUNDS_STORAGE_KEY, slot = 0) {
   const { vw, vh } = viewportSize();
   try {
-    const raw = JSON.parse(readStorage(BOUNDS_STORAGE_KEY) || 'null');
+    const raw = JSON.parse(readStorage(storageKey) || 'null');
     if (raw && typeof raw.width === 'number' && typeof raw.height === 'number'
       && typeof raw.left === 'number' && typeof raw.top === 'number') {
       return { bounds: clampBounds(raw, vw, vh), maximized: Boolean(raw.maximized) };
@@ -83,7 +85,7 @@ function loadSavedBounds() {
   } catch {
     // Fall back to default bounds.
   }
-  return { bounds: defaultBounds(vw, vh), maximized: false };
+  return { bounds: defaultBounds(vw, vh, slot), maximized: false };
 }
 
 function headerButton(icon, label, className = '') {
@@ -99,7 +101,9 @@ function headerButton(icon, label, className = '') {
 /**
  * Create a floating non-modal window mounted inside host.
  * @param {HTMLElement} host
- * @param {{ titleId?: string, onResize?: () => void, onClose?: () => void }} [opts]
+ * @param {{ titleId?: string, slot?: number, storageKey?: string, onResize?: () => void, onClose?: () => void,
+ *   onBeforeClose?: () => boolean | void }} [opts]
+ *   `slot` offsets the first position of an extra window; `onBeforeClose` may return false to keep it open.
  */
 export function createFloatingWindow(host, opts = {}) {
   const doc = host.ownerDocument ?? document;
@@ -160,14 +164,15 @@ export function createFloatingWindow(host, opts = {}) {
 
   host.appendChild(dialog);
 
-  const initial = loadSavedBounds();
+  const storageKey = opts.storageKey || BOUNDS_STORAGE_KEY;
+  const initial = loadSavedBounds(storageKey, opts.slot ?? 0);
   let bounds = initial.bounds;
   let maximized = initial.maximized;
   let isOpenState = false;
   let announceTimer = null;
 
   function persist() {
-    writeStorage(BOUNDS_STORAGE_KEY, JSON.stringify({ ...bounds, maximized }));
+    writeStorage(storageKey, JSON.stringify({ ...bounds, maximized }));
   }
 
   function announceMove(text) {
@@ -383,8 +388,10 @@ export function createFloatingWindow(host, opts = {}) {
     }
   }
 
-  function close() {
+  /** @param {{ force?: boolean }} [options] `force` skips `onBeforeClose`. */
+  function close(options = {}) {
     if (!isOpenState) return;
+    if (!options.force && opts.onBeforeClose?.() === false) return;
     isOpenState = false;
     dialog.hidden = true;
     if (dialog.open) {
@@ -394,7 +401,7 @@ export function createFloatingWindow(host, opts = {}) {
     opts.onClose?.();
   }
 
-  closeBtn.addEventListener('click', close);
+  closeBtn.addEventListener('click', () => close());
 
   const offLocale = onLocaleChange(() => {
     dragHandle.setAttribute('aria-label', t('editor.drag_handle_aria'));

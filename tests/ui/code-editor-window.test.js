@@ -1,89 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { createCodeEditorWindow } from '../../src/ui/code-editor-window.js';
 import { clampBounds } from '../../src/ui/floating-window.js';
+import { makeFakeEditorPlatform } from './editor-platform-fixture.js';
 import { waitFor, withDOM } from './dom-fixture.js';
-
-function makeFakeEditorPlatform(initialFiles = {}, initialDirs = []) {
-  const files = new Map(Object.entries(initialFiles));
-  const dirs = new Set(['/proj', ...initialDirs]);
-  const trashed = [];
-
-  const ensureParentDirs = path => {
-    const parts = path.split('/').filter(Boolean);
-    let acc = '';
-    for (let i = 0; i < parts.length - 1; i += 1) {
-      acc += `/${parts[i]}`;
-      dirs.add(acc);
-    }
-  };
-  for (const path of files.keys()) ensureParentDirs(path);
-
-  const platform = {
-    kind: 'fake',
-    proc: {
-      async run() { return { stdout: '', stderr: '', code: 0, signal: null, truncated: false }; },
-    },
-    fs: {
-      async home() { return '/Users/dev'; },
-      async exists(path) { return files.has(path) || dirs.has(path); },
-      async readText(path) {
-        if (!files.has(path)) throw new Error(`ENOENT: ${path}`);
-        return files.get(path);
-      },
-      async writeText(path, data) {
-        ensureParentDirs(path);
-        files.set(path, String(data));
-      },
-      async mkdirp(path) {
-        dirs.add(path);
-        ensureParentDirs(path);
-      },
-      async rename(from, to) {
-        if (files.has(from)) {
-          files.set(to, files.get(from));
-          files.delete(from);
-        } else if (dirs.has(from)) {
-          dirs.delete(from);
-          dirs.add(to);
-          for (const [k, v] of [...files.entries()]) {
-            if (k.startsWith(`${from}/`)) {
-              files.set(`${to}${k.slice(from.length)}`, v);
-              files.delete(k);
-            }
-          }
-        }
-      },
-      async trash(path) {
-        trashed.push(path);
-        files.delete(path);
-        dirs.delete(path);
-        for (const k of [...files.keys()]) {
-          if (k.startsWith(`${path}/`)) files.delete(k);
-        }
-      },
-      async list(dir) {
-        const prefix = dir === '/' ? '/' : `${dir}/`;
-        const seen = new Map();
-        for (const d of dirs) {
-          if (!d.startsWith(prefix)) continue;
-          const rest = d.slice(prefix.length);
-          if (!rest) continue;
-          const name = rest.split('/')[0];
-          seen.set(name, { name, isDirectory: true, isFile: false, isSymbolicLink: false });
-        }
-        for (const f of files.keys()) {
-          if (!f.startsWith(prefix)) continue;
-          const rest = f.slice(prefix.length);
-          if (!rest || rest.includes('/')) continue;
-          seen.set(rest, { name: rest, isDirectory: false, isFile: true, isSymbolicLink: false });
-        }
-        return [...seen.values()];
-      },
-    },
-    app: { async openPath() {} },
-  };
-  return { platform, files, dirs, trashed };
-}
 
 function makeKeyEvent(key, extra = {}) {
   const event = new Event('keydown', { bubbles: true, cancelable: true });
@@ -301,7 +220,7 @@ describe('ui/code-editor-window', () => {
     files.set('/proj/note.md', 'agent edit');
     editor.el.querySelector('.editor-save-btn').dispatchEvent(new Event('click'));
 
-    const banner = editor.el.querySelectorAll('.editor-banner')[1];
+    const banner = editor.el.querySelectorAll('.editor-banner')[0];
     await waitFor(() => banner.hidden === false, true);
     expect(files.get('/proj/note.md')).toBe('agent edit');
 
@@ -358,43 +277,95 @@ describe('ui/code-editor-window', () => {
     editor.destroy();
   }));
 
-  test('guards unsaved close tab and shows non-blocking folder-switch banner when dirty', () => withDOM(async root => {
+  test('a bound window keeps its folder, tabs, and unsaved edit when the chat moves to another folder', () => withDOM(async root => {
     const shell = document.createElement('div');
     root.append(shell);
-    const { platform } = makeFakeEditorPlatform({
-      '/projA/app.js': 'a',
-      '/projB/other.js': 'b',
-    });
-    const editor = createCodeEditorWindow({
-      shell,
-      getPlatform: () => platform,
-      loadCoreImpl: () => Promise.reject(new Error('offline')),
-    });
+    const { platform } = makeFakeEditorPlatform({ '/projA/app.js': 'a', '/projB/other.js': 'b' });
+    const editor = createCodeEditorWindow({ shell, getPlatform: () => platform, loadCoreImpl: () => Promise.reject(new Error('offline')) });
     editor.setConversation({ cwd: '/projA' });
     editor.setOpen(true);
     await editor.openFile('app.js');
-
     const textarea = editor.el.querySelector('.code-editor-fallback');
     textarea.value = 'dirty change';
     textarea.dispatchEvent(new Event('input', { bubbles: true }));
     expect(editor.hasDirtyFiles()).toBe(true);
 
-    // Switching conversation cwd keeps dirty tab safe behind banner
     editor.setConversation({ cwd: '/projB' });
-    const folderBanner = editor.el.querySelectorAll('.editor-banner')[0];
-    expect(folderBanner.hidden).toBe(false);
+    expect(editor.getCwd()).toBe('/projA');
+    expect(editor.tabCount()).toBe(1);
+    expect(editor.hasDirtyFiles()).toBe(true);
+    expect(editor.el.querySelector('.editor-win-title').textContent).toContain('projA');
+    expect(shell.querySelectorAll('dialog').some(dialog => dialog !== editor.el && dialog.open)).toBe(false);
+    editor.destroy();
+  }));
+
+  test('closing a dirty tab offers Save, Discard changes, and Cancel; Cancel keeps the tab and its edit', () => withDOM(async root => {
+    const shell = document.createElement('div');
+    root.append(shell);
+    const { platform, files } = makeFakeEditorPlatform({ '/proj/app.js': 'a' });
+    const editor = createCodeEditorWindow({ shell, cwd: '/proj', getPlatform: () => platform, loadCoreImpl: () => Promise.reject(new Error('offline')) });
+    editor.setOpen(true);
+    await editor.openFile('app.js');
+    const edit = value => {
+      const textarea = editor.el.querySelector('.code-editor-fallback');
+      textarea.value = value;
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const dialog = () => shell.querySelectorAll('dialog').find(item => item.className.includes('editor-unsaved-dialog'));
+    const choose = label => dialog().querySelectorAll('button').find(button => button.textContent === label).dispatchEvent(new Event('click'));
+    const closeTab = () => editor.el.querySelector('.editor-tab-close').dispatchEvent(new Event('click'));
+
+    edit('one');
+    closeTab();
+    await waitFor(() => dialog().open, true);
+    expect(dialog().querySelectorAll('button').map(button => button.textContent)).toEqual(['Batal', 'Buang perubahan', 'Simpan']);
+    choose('Batal');
+    await waitFor(() => dialog().open, false);
+    expect(editor.tabCount()).toBe(1);
+    expect(editor.hasDirtyFiles()).toBe(true);
+    expect(files.get('/proj/app.js')).toBe('a');
+
+    closeTab();
+    await waitFor(() => dialog().open, true);
+    choose('Simpan');
+    await waitFor(() => editor.tabCount(), 0);
+    expect(files.get('/proj/app.js')).toBe('one');
+
+    await editor.openFile('app.js');
+    edit('two');
+    closeTab();
+    await waitFor(() => dialog().open, true);
+    choose('Buang perubahan');
+    await waitFor(() => editor.tabCount(), 0);
+    expect(files.get('/proj/app.js')).toBe('one');
+    editor.destroy();
+  }));
+
+  test('closing a window with unsaved edits asks first; Cancel keeps the window open with its tabs', () => withDOM(async root => {
+    const shell = document.createElement('div');
+    root.append(shell);
+    const { platform, files } = makeFakeEditorPlatform({ '/proj/app.js': 'a' });
+    const editor = createCodeEditorWindow({ shell, cwd: '/proj', getPlatform: () => platform, loadCoreImpl: () => Promise.reject(new Error('offline')) });
+    editor.setOpen(true);
+    await editor.openFile('app.js');
+    const textarea = editor.el.querySelector('.code-editor-fallback');
+    textarea.value = 'changed';
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    const dialog = shell.querySelectorAll('dialog').find(item => item.className.includes('editor-unsaved-dialog'));
+    const choose = label => dialog.querySelectorAll('button').find(button => button.textContent === label).dispatchEvent(new Event('click'));
+
+    editor.el.querySelector('.editor-close-btn').dispatchEvent(new Event('click'));
+    await waitFor(() => dialog.open, true);
+    choose('Batal');
+    await waitFor(() => dialog.open, false);
+    expect(editor.isOpen()).toBe(true);
     expect(editor.hasDirtyFiles()).toBe(true);
 
-    // Closing dirty tab opens confirm dialog instead of discarding immediately
-    const confirmDlg = shell.querySelectorAll('dialog').find(d => !d.querySelector('.editor-modal-input') && d !== editor.el);
-    editor.el.querySelector('.editor-tab-close').dispatchEvent(new Event('click'));
-    expect(confirmDlg.open).toBe(true);
-    confirmDlg.querySelector('.btn-secondary').dispatchEvent(new Event('click'));
-    expect(editor.hasDirtyFiles()).toBe(true);
-
-    // Discard & switch clears tabs and moves to projB
-    folderBanner.querySelector('.panel-btn-ghost').dispatchEvent(new Event('click'));
-    expect(folderBanner.hidden).toBe(true);
+    editor.setOpen(false);
+    await waitFor(() => dialog.open, true);
+    choose('Simpan semua');
+    await waitFor(() => editor.isOpen(), false);
+    expect(files.get('/proj/app.js')).toBe('changed');
     expect(editor.hasDirtyFiles()).toBe(false);
     editor.destroy();
   }));

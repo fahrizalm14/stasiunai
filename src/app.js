@@ -37,7 +37,7 @@ import { createComposer } from './ui/composer.js';
 import { describeModelQuota, openQuotaPopover } from './ui/quota-popover.js';
 import { createContextMeter } from './ui/context-meter.js';
 import { createRightPanel } from './ui/right-panel.js';
-import { createCodeEditorWindow } from './ui/code-editor-window.js';
+import { createCodeEditorManager } from './ui/code-editor-manager.js';
 import { createSideChats } from './ui/side-chat.js';
 import { displayPath } from './ui/step-summary.js';
 import { wireNarrowDrawers } from './ui/drawers.js';
@@ -54,7 +54,7 @@ let activePlatform = null;
 let platformError = '';
 /** @type {ReturnType<typeof createRightPanel> | null} */
 let rightPanel = null;
-/** @type {ReturnType<typeof createCodeEditorWindow> | null} */
+/** @type {ReturnType<typeof createCodeEditorManager> | null} */
 let codeEditor = null;
 /** Home folder, resolved once the platform is active; needed to resolve artifact paths in steps. */
 let homeDir = '';
@@ -258,7 +258,7 @@ function mountChatShell() {
       ...deps, memory, getHome: () => homeDir || '~', toast: (message, options) => toaster.show(message, options),
     }),
   });
-  codeEditor = createCodeEditorWindow({
+  codeEditor = createCodeEditorManager({
     shell,
     getPlatform: () => (canSend(store.state) ? activePlatform : null),
     openMenu: menuOpts => popoverMenu.open(menuOpts),
@@ -572,11 +572,9 @@ function mountChatShell() {
         isCredential: isCredentialPath,
         isPreviewable: path => Boolean(getArtifactKind(path)),
         openPreview: async path => Boolean(await rightPanel?.openWorkspaceArtifact(path)),
-        openEditor: async relPath => {
-          if (!codeEditor) return false;
-          if (!codeEditor.isOpen()) codeEditor.setOpen(true);
-          return codeEditor.openFile(relPath);
-        },
+        // The chat's own folder picks the editor window (or opens one), so the same relative path in two
+        // folders always opens the right file.
+        openEditor: async relPath => (codeEditor ? codeEditor.openFile(relPath, cwd) : false),
         toast: (message, options) => toaster?.show(message, options),
       });
     },

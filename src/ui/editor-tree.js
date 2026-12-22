@@ -13,6 +13,7 @@ import {
   trashEntry,
 } from '../core/workspace-editor.js';
 import { createIcon } from './icons.js';
+import { createGitBadge } from './editor-git.js';
 import { createFileIcon } from './language-icons.js';
 
 function folderNameFromCwd(cwd) {
@@ -105,6 +106,8 @@ export function createEditorTree(container, opts) {
   let activeFileRelPath = '';
   let loadSeq = 0;
   let destroyed = false;
+  /** Git marks of this folder: changed files by path, and folders that hold a change. */
+  let gitMarks = { files: new Map(), folders: new Set() };
   /** @type {{ relPath: string, name: string, isDirectory: boolean } | null} */
   let copiedEntry = null;
 
@@ -461,6 +464,12 @@ export function createEditorTree(container, opts) {
       mainBtn.appendChild(createIcon('lock', { size: 12, className: 'editor-tree-lock' }));
     }
 
+    const changed = entry.isDirectory ? gitMarks.folders.has(entry.relPath) : gitMarks.files.get(entry.relPath);
+    if (changed) {
+      row.classList.add('has-git-change');
+      mainBtn.appendChild(createGitBadge(entry.isDirectory ? 'folder' : changed.mark));
+    }
+
     mainBtn.addEventListener('click', () => {
       if (entry.isDirectory) {
         void toggleDirectory(entry);
@@ -597,6 +606,10 @@ export function createEditorTree(container, opts) {
         selectedRelPath = relPath;
         selectedIsDir = false;
       }
+      if (rootLoaded) renderTree();
+    },
+    setGitMarks(marks) {
+      gitMarks = marks ?? { files: new Map(), folders: new Set() };
       if (rootLoaded) renderTree();
     },
     refreshExpanded,

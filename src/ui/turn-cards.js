@@ -18,7 +18,7 @@ function button(text, onClick, className = 'panel-btn-primary') {
 }
 
 export function createMemoryActionCard(handlers, getMessageId) {
-  const card = el('section', 'turn-card');
+  const card = el('section', 'turn-card memory-action-card');
   card.hidden = true;
   card.setAttribute('aria-label', 'Permintaan memori');
   let lastKey = '';
@@ -33,7 +33,13 @@ export function createMemoryActionCard(handlers, getMessageId) {
       applying: 'Status belum dikonfirmasi. Periksa panel Memori.', failed: 'Perubahan gagal.' }[action?.status] ?? ''));
     status.setAttribute('role', 'status');
     status.hidden = !status.textContent;
+    if (action?.status) card.dataset.state = action.status;
+    else delete card.dataset.state;
     const children = [el('div', 'turn-card-title', title && scope ? `${title} · ${scope}` : 'Aksi StasiunAI')];
+    // Bold state label: a request still waiting for approval reads differently from one already settled.
+    const state = { pending: 'Menunggu persetujuan', applied: 'Disimpan', dismissed: 'Dibatalkan',
+      applying: 'Belum dikonfirmasi', failed: 'Gagal' }[action?.status];
+    if (state) children.push(el('p', 'turn-card-state', state));
     if (action?.previous) children.push(el('p', 'turn-card-text', action.previous));
     if (action?.text) children.push(el('p', 'turn-card-text', action.text));
     if (action?.status === 'pending' && handlers.onMemoryAction) {

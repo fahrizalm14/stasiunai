@@ -475,3 +475,38 @@ test('legacy Artefak lines already listed in changed files are hidden without du
   expect(timeline.el.querySelector('.answer-files')).toBeNull();
   expect(renderedMarkdown(timeline.el.children.at(-1)).trim()).toBe('Selesai.');
 }));
+
+const RICH_ANSWER = [
+  'Ringkasan hasil.', '', '> [!WARNING]', '> Periksa dulu $x_1$.', '', '| A | B |', '| - | - |', '| 1 | 2 |', '',
+  '```mermaid', 'graph TD', 'A-->B', '```', '', '$$', 'a^2+b^2', '$$', '', 'Selesai.',
+].join('\n');
+
+for (const agent of ['claude', 'codex', 'agy']) {
+  test(`${agent} rich Markdown streams into one answer and keeps the work block, checklist, and answer after reopening`, () => withDOM(root => {
+    const todo = { id: 'todo', kind: 'plan', title: 'Rencana', state: 'done', textOffset: 0,
+      info: { op: 'todo', todos: [{ text: 'Uji', status: 'completed' }] } };
+    const stepList = [{ ...steps[0], textOffset: 0 }, todo];
+    const message = { id: 'turn', role: 'assistant', agent, text: '', status: 'streaming', steps: stepList, answerOffset: 0 };
+    const live = createMessageNode(message, {});
+    root.append(live.el);
+    let work;
+    for (let end = 8; end < RICH_ANSWER.length + 8; end += 8) {
+      const text = RICH_ANSWER.slice(0, end);
+      live.update({ ...message, text, status: end >= RICH_ANSWER.length ? 'done' : 'streaming' });
+      work ??= live.el.querySelector('.work-block');
+      expect(live.el.querySelectorAll('.work-block')).toHaveLength(1);
+      expect(live.el.querySelector('.work-block')).toBe(work);
+      expect(live.el.querySelector('.todo-card')).toBeTruthy();
+    }
+    const answerOf = el => el.querySelector('.message-timeline').children.at(-1).shadowRoot.querySelector('.plain-fallback').textContent;
+    expect(answerOf(live.el)).toBe(RICH_ANSWER);
+
+    const history = createMessageNode(mapStoredMessage({ ...JSON.parse(JSON.stringify(message)), text: RICH_ANSWER, status: 'done' }), {});
+    root.append(history.el);
+    expect(history.el.querySelectorAll('.work-block')).toHaveLength(1);
+    expect(history.el.querySelector('.todo-card')).toBeTruthy();
+    expect(answerOf(history.el)).toBe(RICH_ANSWER);
+    live.cleanup();
+    history.cleanup();
+  }));
+}
