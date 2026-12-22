@@ -1,6 +1,7 @@
 import { checkedArtifactPath, getArtifactKind, normalizePath, readArtifactText, readImageDataUrl, resolveArtifactPath } from '../core/artifacts.js';
 import { wrapHtmlDocument, wrapSvgDocument } from './artifact-doc.js';
 import { createMarkdownView } from './markdown.js';
+import { documentKindForPath } from '../core/documents/document-kinds.js';
 
 export function createArtifactFrame(title, { url, content }) {
   const frame = document.createElement('iframe');
@@ -87,19 +88,33 @@ function renderImageArtifact(name, dataUrl) {
   return wrap;
 }
 
-export async function renderFilePreview(platform, item, snapshotPath, scope, onOpen) {
+// Registered artifact kinds that also have a document editor (CSV, PDF) get an
+// "Sunting di Editor" action; it opens the file in the workspace editor when it is
+// inside the active folder.
+function editButton(item, onEdit) {
+  if (!onEdit || !documentKindForPath(item.path)) return null;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'panel-btn-ghost artifact-edit-doc-btn';
+  btn.textContent = 'Sunting di Editor';
+  btn.addEventListener('click', () => void onEdit(item.path));
+  return btn;
+}
+
+export async function renderFilePreview(platform, item, snapshotPath, scope, onOpen, onEdit) {
   if (item.kind === 'pdf') {
     await checkedArtifactPath(platform, item.path, scope, { file: true });
     const box = document.createElement('div');
     box.className = 'panel-empty artifact-pdf-box';
     const note = document.createElement('p');
-    note.textContent = 'Baca PDF di aplikasi bawaan perangkat.';
+    note.textContent = onEdit ? 'Baca, cari, dan beri anotasi PDF di Editor, atau buka di aplikasi bawaan perangkat.' : 'Baca PDF di aplikasi bawaan perangkat.';
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'panel-btn-primary';
     btn.textContent = 'Buka di aplikasi';
     btn.addEventListener('click', onOpen);
-    box.append(note, btn);
+    const edit = editButton(item, onEdit);
+    box.append(note, ...(edit ? [edit] : []), btn);
     return box;
   }
 
@@ -113,7 +128,15 @@ export async function renderFilePreview(platform, item, snapshotPath, scope, onO
     const preview = document.createElement('pre');
     preview.className = 'artifact-md-wrap artifact-plain-text';
     preview.textContent = content;
-    return preview;
+    const edit = editButton(item, onEdit);
+    if (!edit) return preview;
+    const wrap = document.createElement('div');
+    wrap.className = 'artifact-md-wrap';
+    const toolbar = document.createElement('div');
+    toolbar.className = 'artifact-reading-toolbar';
+    toolbar.appendChild(edit);
+    wrap.append(toolbar, preview);
+    return wrap;
   }
   if (item.kind === 'markdown') {
     // Relative image paths resolve next to the document and go through the same path checks as image artifacts.

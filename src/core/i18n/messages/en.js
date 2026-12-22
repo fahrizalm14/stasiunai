@@ -574,4 +574,10 @@ export const messages = {
   "editor.unsaved_window_title": "Unsaved changes",
   "editor.unsaved_window_body": "{count} file(s) in the \"{folder}\" window have unsaved changes.",
   "editor.save_all": "Save all",
+  "doc.undo": "Undo (⌘Z)",
+  "doc.redo": "Redo (⌘⇧Z)",
+  "doc.ok": "Save",
+  "doc.opening": "Opening document…",
+  "doc.save_blocked_status": "Save blocked",
+  "doc.saved_as_toast": "{name} saved as a new copy.",
 };

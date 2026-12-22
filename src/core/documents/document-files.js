@@ -1,0 +1,169 @@
+// Binary-safe document read/save inside the workspace with external-change detection.
+// Binary data never goes through fs.writeText: bytes travel as base64 to a small perl
+// helper that writes a sibling temp file and renames it over the target atomically.
+
+import { isCredentialPath, resolveSafePath, resolveWorkspaceRoot, validateRelPath } from '../workspace-editor.js';
+import { readBoundedFile, normalizeAbsolutePath } from '../scoped-files.js';
+import { getImageMime } from '../artifacts.js';
+import { MAX_DOCUMENT_BYTES, containerProblem, documentKindForPath } from './document-kinds.js';
+
+/** @typedef {import('../../platform/contract.js').Platform} Platform */
+
+const PERL = '/usr/bin/perl';
+// Fake (in-memory) platform stores binary payloads as tagged base64 text.
+const FAKE_BINARY_TAG = '\u0000stasiunai-b64:';
+
+// Reads base64 from stdin, writes a temp file next to the target (same filesystem),
+// keeps the original permission bits, then renames over the target.
+const WRITE_ATOMIC = `
+  my ($path) = @ARGV;
+  local $/; my $b64 = <STDIN>;
+  my $data = decode_base64($b64 // '');
+  my $tmp = $path . '.stasiunai-tmp-' . $$;
+  sysopen(my $fh, $tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644) or die "$!\\n";
+  binmode($fh);
+  print {$fh} $data or do { unlink $tmp; die "$!\\n" };
+  close($fh) or do { unlink $tmp; die "$!\\n" };
+  my @info = stat($path);
+  chmod($info[2] & 07777, $tmp) if @info;
+  rename($tmp, $path) or do { unlink $tmp; die "$!\\n" };
+`;
+
+/**
+ * @param {Uint8Array} bytes
+ * @returns {string}
+ */
+export function bytesToBase64(bytes) {
+  let binary = '';
+  for (let offset = 0; offset < bytes.length; offset += 8192) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+  }
+  return btoa(binary);
+}
+
+/**
+ * @param {string} base64
+ * @returns {Uint8Array}
+ */
+export function base64ToBytes(base64) {
+  return Uint8Array.from(atob(base64 || ''), char => char.charCodeAt(0));
+}
+
+/**
+ * SHA-256 hex digest of raw bytes.
+ * @param {Uint8Array} bytes
+ * @returns {Promise<string>}
+ */
+export async function digestBytes(bytes) {
+  const hash = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function readRawBytes(platform, path, limit) {
+  if (platform.kind === 'fake') {
+    const text = await platform.fs.readText(path);
+    const bytes = text.startsWith(FAKE_BINARY_TAG)
+      ? base64ToBytes(text.slice(FAKE_BINARY_TAG.length))
+      : new TextEncoder().encode(text);
+    return bytes.length > limit ? { bytes: new Uint8Array(), tooLarge: true } : { bytes, tooLarge: false };
+  }
+  const { base64, truncated } = await readBoundedFile(platform, path, limit);
+  return truncated ? { bytes: new Uint8Array(), tooLarge: true } : { bytes: base64ToBytes(base64), tooLarge: false };
+}
+
+/**
+ * Write bytes to an absolute, already-validated path.
+ * @param {Platform} platform
+ * @param {string} path
+ * @param {Uint8Array} bytes
+ */
+export async function writeBytesAtomic(platform, path, bytes) {
+  if (platform.kind === 'fake') {
+    await platform.fs.writeText(path, FAKE_BINARY_TAG + bytesToBase64(bytes));
+    return;
+  }
+  const result = await platform.proc.run(PERL, [
+    '-MMIME::Base64=decode_base64', '-MFcntl=:DEFAULT', '-e', WRITE_ATOMIC, '--', path,
+  ], { input: bytesToBase64(bytes), timeout: 30000 });
+  if (result.code !== 0) throw new Error((result.stderr || '').trim() || 'Gagal menyimpan file.');
+}
+
+/**
+ * Read a document file from the workspace as raw bytes.
+ * @param {Platform} platform
+ * @param {string} cwd
+ * @param {string} relPath
+ * @returns {Promise<{ relPath: string, path: string, kind: import('./document-kinds.js').DocumentKind, bytes: Uint8Array, digest: string, problem: string|null }>}
+ */
+export async function readDocumentFile(platform, cwd, relPath) {
+  const kind = documentKindForPath(relPath);
+  if (!kind) throw new Error('Jenis file ini tidak memiliki editor dokumen.');
+  const safe = await resolveSafePath(platform, cwd, relPath, { mustExist: true, file: true });
+  const limit = MAX_DOCUMENT_BYTES[kind];
+  const { bytes, tooLarge } = await readRawBytes(platform, safe.path, limit);
+  if (tooLarge) {
+    const mb = Math.round(limit / 1024 / 1024);
+    return { relPath: safe.relPath, path: safe.path, kind, bytes, digest: '', problem: `File terlalu besar untuk editor dokumen (batas ${mb} MB).` };
+  }
+  const digest = await digestBytes(bytes);
+  return { relPath: safe.relPath, path: safe.path, kind, bytes, digest, problem: containerProblem(kind, bytes) };
+}
+
+/**
+ * Save document bytes, refusing to overwrite when the file changed since baseDigest (unless force).
+ * The caller's in-memory edits are untouched on any failure.
+ * @param {Platform} platform
+ * @param {string} cwd
+ * @param {string} relPath
+ * @param {Uint8Array} bytes
+ * @param {{ baseDigest?: string, force?: boolean, createOnly?: boolean }} [opts]
+ * @returns {Promise<{ saved: boolean, conflict: boolean, digest?: string, diskDigest?: string, relPath?: string }>}
+ */
+export async function saveDocumentFile(platform, cwd, relPath, bytes, { baseDigest = '', force = false, createOnly = false } = {}) {
+  if (!(bytes instanceof Uint8Array)) throw new Error('Data dokumen tidak valid.');
+  const cleanRel = validateRelPath(relPath);
+  if (isCredentialPath(cleanRel)) throw new Error('File kredensial tidak dapat dibuka atau diubah di editor.');
+  const kind = documentKindForPath(cleanRel);
+  if (!kind) throw new Error('Jenis file ini tidak memiliki editor dokumen.');
+  if (bytes.length > MAX_DOCUMENT_BYTES[kind]) throw new Error('Hasil dokumen melebihi batas ukuran editor.');
+  const root = await resolveWorkspaceRoot(platform, cwd);
+  const expected = root === '/' ? `/${cleanRel}` : `${root}/${cleanRel}`;
+  const exists = await platform.fs.exists(expected);
+
+  let target = expected;
+  if (exists) {
+    if (createOnly) throw new Error('File tujuan sudah ada. Pilih nama lain.');
+    const safe = await resolveSafePath(platform, cwd, cleanRel, { mustExist: true, file: true });
+    if (safe.isSymlinked) throw new Error('File symlink tidak dapat ditimpa langsung dari editor.');
+    target = safe.path;
+    if (!force && baseDigest) {
+      const { bytes: current, tooLarge } = await readRawBytes(platform, target, MAX_DOCUMENT_BYTES[kind]);
+      const diskDigest = tooLarge ? '' : await digestBytes(current);
+      if (diskDigest !== baseDigest) return { saved: false, conflict: true, diskDigest };
+    }
+  } else {
+    const safe = await resolveSafePath(platform, cwd, cleanRel, { mustExist: false });
+    target = safe.path;
+    if (!force && baseDigest) return { saved: false, conflict: true, diskDigest: '' };
+  }
+
+  await writeBytesAtomic(platform, target, bytes);
+  return { saved: true, conflict: false, digest: await digestBytes(bytes), relPath: cleanRel };
+}
+
+const MAX_REPLACEMENT_IMAGE_BYTES = 10 * 1024 * 1024;
+
+/**
+ * Read a raster image chosen by the user (for replacing a picture inside a document).
+ * @param {Platform} platform
+ * @param {string} absPath
+ * @returns {Promise<Uint8Array>}
+ */
+export async function readImageFileBytes(platform, absPath) {
+  const path = normalizeAbsolutePath(absPath);
+  if (!path || isCredentialPath(path)) throw new Error('File gambar tidak valid.');
+  if (!getImageMime(path)) throw new Error('Pilih file gambar PNG, JPEG, GIF, atau WebP.');
+  const { bytes, tooLarge } = await readRawBytes(platform, path, MAX_REPLACEMENT_IMAGE_BYTES);
+  if (tooLarge) throw new Error('Gambar terlalu besar (batas 10 MB).');
+  return bytes;
+}

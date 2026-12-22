@@ -22,6 +22,8 @@ import { BOUNDS_STORAGE_KEY, createFloatingWindow } from './floating-window.js';
 import { createIcon } from './icons.js';
 import { createFileIcon } from './language-icons.js';
 import { createPromptModal } from './prompt-modal.js';
+import { createDocumentTabs, flushEdits } from './documents/document-tabs.js';
+import { isTypingTarget } from './documents/doc-ui.js';
 import { isInModalDialog } from './right-panel.js';
 
 const MIN_EXPLORER_WIDTH = 150;
@@ -61,6 +63,8 @@ function remapPath(path, oldPrefix, newPrefix) {
  *   copyText?: (text: string) => Promise<boolean>,
  *   loadCoreImpl?: () => Promise<any>,
  *   loadModeImpl?: (modeKey: string | null) => Promise<void>,
+ *   pickImage?: (cwd: string) => Promise<Uint8Array|null>,
+ *   loadDocumentLibs?: (kind: string) => Promise<any>,
  * }} opts
  */
 export function createCodeEditorWindow(opts) {
@@ -200,7 +204,23 @@ export function createCodeEditorWindow(opts) {
   const saveBtnLabel = document.createElement('span');
   saveBtnLabel.textContent = t('editor.save');
   saveBtn.append(createIcon('save', { size: 13 }), saveBtnLabel);
-  fileActions.append(viewSwitch, langBadge, fallbackBadge, diffBtn, openArtifactBtn, wrapBtn, openExtBtn, saveBtn);
+  const makeDocBtn = (icon, key) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'editor-bar-icon-btn editor-doc-btn';
+    btn.title = t(key);
+    btn.setAttribute('aria-label', t(key));
+    btn.appendChild(createIcon(icon, { size: 14 }));
+    btn.hidden = true;
+    return btn;
+  };
+  const docUndoBtn = makeDocBtn('undo', 'doc.undo');
+  const docRedoBtn = makeDocBtn('redo', 'doc.redo');
+  const docSaveAsBtn = document.createElement('button');
+  docSaveAsBtn.type = 'button';
+  docSaveAsBtn.className = 'panel-btn-ghost editor-doc-saveas-btn';
+  docSaveAsBtn.hidden = true;
+  fileActions.append(viewSwitch, langBadge, fallbackBadge, diffBtn, openArtifactBtn, wrapBtn, openExtBtn, docUndoBtn, docRedoBtn, docSaveAsBtn, saveBtn);
   fileBar.append(pathWrap, fileActions);
 
   // External conflict banner
@@ -251,7 +271,11 @@ export function createCodeEditorWindow(opts) {
   previewHost.className = 'editor-preview-host';
   previewHost.hidden = true;
   workspace.append(surfaceHost, previewHost);
-  stage.append(emptyState, unreadableState, workspace);
+  // Document editors (CSV/TSV, Excel, Word, PowerPoint, PDF) mount here.
+  const docHost = document.createElement('div');
+  docHost.className = 'editor-doc-host';
+  docHost.hidden = true;
+  stage.append(emptyState, unreadableState, workspace, docHost);
 
   // Status footer
   const statusBar = document.createElement('div');
@@ -304,7 +328,9 @@ export function createCodeEditorWindow(opts) {
   let wordWrap = false;
   let saving = false;
 
-  const isDirty = tab => !tab.unreadable && !tab.imageUrl && tab.content !== tab.savedContent;
+  const isDirty = tab => (tab.doc
+    ? Boolean(tab.doc.editor?.isDirty())
+    : !tab.unreadable && !tab.imageUrl && tab.content !== tab.savedContent);
   const activeTab = () => tabs.find(tab => tab.relPath === activeRelPath) || null;
   const hasDirtyFiles = () => tabs.some(isDirty);
 
@@ -372,11 +398,14 @@ export function createCodeEditorWindow(opts) {
       openArtifactBtn.hidden = true;
       diffBtn.hidden = true;
       unreadableArtifactBtn.hidden = true;
+      docHost.hidden = true;
+      syncDocButtons(null);
       preview.clear();
       saveBtn.disabled = true;
       stateMsg.textContent = '';
       return;
     }
+    syncDocButtons(tab);
     const name = tab.relPath.split('/').pop() || tab.relPath;
     const canOpenArtifact = Boolean(opts.onOpenInArtifacts && getArtifactKind(tab.relPath));
     fileBar.hidden = false;
@@ -390,6 +419,29 @@ export function createCodeEditorWindow(opts) {
     conflictBanner.hidden = !tab.conflict;
     conflictMsg.textContent = t('editor.conflict_msg', { name });
     emptyState.hidden = true;
+    docHost.hidden = !tab.doc;
+
+    if (tab.doc) {
+      workspace.hidden = true;
+      viewSwitch.hidden = true;
+      wrapBtn.hidden = true;
+      preview.clear();
+      unreadableArtifactBtn.hidden = true;
+      unreadableState.hidden = !tab.doc.problem;
+      if (tab.doc.problem) {
+        docHost.hidden = true;
+        unreadableArtifactBtn.hidden = !canOpenArtifact;
+        unreadableMsg.textContent = tab.doc.problem;
+      }
+      langBadge.textContent = tab.doc.kind.toUpperCase();
+      const blocked = tab.doc.editor?.saveBlockedReason() || '';
+      const dirty = isDirty(tab);
+      saveBtn.disabled = !tab.doc.editor || !dirty || saving || Boolean(blocked);
+      saveBtn.title = blocked || t('editor.save');
+      stateMsg.textContent = saving ? t('editor.saving') : blocked ? t('doc.save_blocked_status') : dirty ? t('editor.unsaved') : t('editor.saved');
+      return;
+    }
+    saveBtn.title = t('editor.save');
 
     if (tab.unreadable) {
       workspace.hidden = true;
@@ -489,6 +541,64 @@ export function createCodeEditorWindow(opts) {
     },
   });
 
+  const promptText = ({ title, label, initialValue = '' }) => new Promise(resolve => {
+    promptDialog({ title, label, initialValue, confirmLabel: t('doc.ok'), onSubmit: async value => resolve(value) });
+  });
+
+  const docs = createDocumentTabs({
+    getPlatform,
+    getCwd: () => activeCwd,
+    toast: opts.toast,
+    promptText,
+    loadLibs: opts.loadDocumentLibs,
+    pickImage: opts.pickImage ? () => opts.pickImage(activeCwd) : undefined,
+    onChange(tab) {
+      renderTabs();
+      if (tab.relPath === activeRelPath) updateStatusAndBar();
+    },
+  });
+
+  function syncDocButtons(tab) {
+    const editor = tab?.doc?.editor || null;
+    docUndoBtn.hidden = !editor;
+    docRedoBtn.hidden = !editor;
+    docUndoBtn.disabled = !editor?.canUndo();
+    docRedoBtn.disabled = !editor?.canRedo();
+    docSaveAsBtn.hidden = !editor?.saveAs;
+    docSaveAsBtn.textContent = editor?.saveAs?.label || '';
+  }
+
+  function docUndo() {
+    const editor = activeTab()?.doc?.editor;
+    if (!editor) return;
+    flushEdits(editor);
+    editor.undo();
+  }
+
+  function docRedo() {
+    const editor = activeTab()?.doc?.editor;
+    if (!editor) return;
+    flushEdits(editor);
+    editor.redo();
+  }
+
+  docUndoBtn.addEventListener('click', docUndo);
+  docRedoBtn.addEventListener('click', docRedo);
+  docSaveAsBtn.addEventListener('click', async () => {
+    const tab = activeTab();
+    if (!tab?.doc?.editor) return;
+    try {
+      const relPath = await docs.saveAs(tab);
+      if (!relPath) return;
+      opts.onFilesChanged?.();
+      void tree.refreshExpanded();
+      opts.toast?.(t('doc.saved_as_toast', { name: relPath.split('/').pop() }), { tone: 'success' });
+      await openFile(relPath);
+    } catch (err) {
+      opts.toast?.(err instanceof Error && err.message ? err.message : t('editor.error_save'), { tone: 'error' });
+    }
+  });
+
   function activateTab(relPath) {
     diff.hide();
     activeRelPath = relPath;
@@ -496,6 +606,10 @@ export function createCodeEditorWindow(opts) {
     tree.setActiveFile(relPath);
     renderTabs();
     updateStatusAndBar();
+    if (tab?.doc) {
+      docHost.replaceChildren(...(tab.doc.editor ? [tab.doc.editor.el] : []));
+      return;
+    }
     if (tab && !tab.unreadable && !tab.imageUrl) {
       if (tab.viewMode !== 'code' && previewKindForPath(tab.relPath)) {
         syncWorkspaceMode(tab, { immediate: true });
@@ -514,6 +628,16 @@ export function createCodeEditorWindow(opts) {
     const platform = getPlatform();
     if (!platform) return false;
     try {
+      if (docs.isDocument(relPath) && !isCredentialPath(relPath)) {
+        stateMsg.textContent = t('doc.opening');
+        const tab = await docs.open(relPath);
+        if (!tab) return false;
+        // Libraries load slowly the first time; a second click may have opened the file meanwhile.
+        if (tabs.some(item => item.relPath === tab.relPath)) docs.destroy(tab);
+        else tabs.push(tab);
+        activateTab(tab.relPath);
+        return true;
+      }
       if (getImageMime(relPath) && !isCredentialPath(relPath)) {
         try {
           const img = await readWorkspaceImage(platform, activeCwd, relPath);
@@ -559,6 +683,12 @@ export function createCodeEditorWindow(opts) {
 
   async function saveTab(tab, { force = false } = {}) {
     if (!tab || tab.unreadable) return false;
+    if (tab.doc) {
+      const res = await docs.save(tab, { force });
+      if (res.conflict) { updateStatusAndBar(); return false; }
+      if (res.ok) { opts.onFilesChanged?.(); void gitState.refresh(); }
+      return res.ok;
+    }
     const platform = getPlatform();
     if (!platform) return false;
     const content = tab.relPath === activeRelPath ? surface.getValue() : tab.content;
@@ -582,6 +712,8 @@ export function createCodeEditorWindow(opts) {
 
   async function saveActiveTab({ force = false } = {}) {
     const tab = activeTab();
+    // Commit a cell or paragraph that is still being typed so it counts as a change.
+    if (tab?.doc?.editor) flushEdits(tab.doc.editor);
     if (!tab || tab.unreadable || saving || (!force && !isDirty(tab))) return false;
     saving = true;
     updateStatusAndBar();
@@ -603,6 +735,12 @@ export function createCodeEditorWindow(opts) {
     const platform = getPlatform();
     if (!platform || !tab) return;
     try {
+      if (tab.doc) {
+        await docs.reload(tab);
+        if (tab.relPath === activeRelPath) activateTab(tab.relPath);
+        else { renderTabs(); updateStatusAndBar(); }
+        return;
+      }
       const data = await readEditableFile(platform, activeCwd, tab.relPath);
       tab.content = data.content;
       tab.savedContent = data.content;
@@ -619,6 +757,7 @@ export function createCodeEditorWindow(opts) {
   function removeTab(relPath) {
     const idx = tabs.findIndex(tab => tab.relPath === relPath);
     if (idx === -1) return;
+    docs.destroy(tabs[idx]);
     tabs.splice(idx, 1);
     if (activeRelPath === relPath) {
       const next = tabs[Math.min(idx, tabs.length - 1)];
@@ -644,6 +783,7 @@ export function createCodeEditorWindow(opts) {
   async function closeTab(relPath) {
     const tab = tabs.find(item => item.relPath === relPath);
     if (!tab) return;
+    if (tab.doc?.editor) flushEdits(tab.doc.editor);
     if (!isDirty(tab)) { removeTab(relPath); return; }
     const name = relPath.split('/').pop() || relPath;
     const choice = await askUnsaved({
@@ -657,6 +797,7 @@ export function createCodeEditorWindow(opts) {
 
   /** Closing the window with unsaved edits offers Save all, Discard changes, or Cancel. */
   async function closeWindowWithDecision() {
+    for (const tab of tabs) if (tab.doc?.editor) flushEdits(tab.doc.editor);
     const dirty = tabs.filter(isDirty);
     if (!dirty.length) { win.close({ force: true }); return; }
     const choice = await askUnsaved({
@@ -817,6 +958,13 @@ export function createCodeEditorWindow(opts) {
     if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key?.toLowerCase() === 's') {
       event.preventDefault();
       void saveActiveTab();
+      return;
+    }
+    const tab = activeTab();
+    if (tab?.doc?.editor && (event.metaKey || event.ctrlKey) && !event.altKey && event.key?.toLowerCase() === 'z'
+      && docHost.contains(/** @type {Node} */ (event.target)) && !isTypingTarget(event.target)) {
+      event.preventDefault();
+      if (event.shiftKey) docRedo(); else docUndo();
     }
   });
 
@@ -864,6 +1012,10 @@ export function createCodeEditorWindow(opts) {
     splitter.setAttribute('aria-label', t('editor.resize_explorer'));
     tabsBar.setAttribute('aria-label', t('editor.tabs_aria'));
     saveBtnLabel.textContent = t('editor.save');
+    for (const [btn, key] of [[docUndoBtn, 'doc.undo'], [docRedoBtn, 'doc.redo']]) {
+      btn.title = t(key);
+      btn.setAttribute('aria-label', t(key));
+    }
     cursorEl.textContent = t('editor.cursor_pos', lastCursor);
     fallbackBadge.textContent = t('editor.fallback_badge');
     emptyState.textContent = t('editor.empty_state');
@@ -909,6 +1061,11 @@ export function createCodeEditorWindow(opts) {
       if (!platform) return;
       for (const tab of tabs) {
         try {
+          if (tab.doc) {
+            const outcome = await docs.checkExternal(tab);
+            if (outcome === 'reloaded' && tab.relPath === activeRelPath) activateTab(tab.relPath);
+            continue;
+          }
           if (tab.imageUrl) {
             const img = await readWorkspaceImage(platform, activeCwd, tab.relPath);
             if (img && img.dataUrl !== tab.imageUrl) tab.imageUrl = img.dataUrl;
@@ -938,6 +1095,7 @@ export function createCodeEditorWindow(opts) {
     destroy() {
       offLocale();
       if (shortcut) window.removeEventListener('keydown', onGlobalKeydown, { capture: true });
+      for (const tab of tabs) docs.destroy(tab);
       gitState.destroy();
       window.removeEventListener('pointerup', endSplit);
       tree.destroy();

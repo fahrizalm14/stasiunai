@@ -140,6 +140,8 @@
 
   /* Artifact documents render on paper white in both themes. */
   --artifact-paper: #ffffff;
+  --artifact-ink: #1f2330;
+  --artifact-rule: #d0d4db;
 
   --agent-claude: #c96442;
   --agent-codex: #3b82f6;
