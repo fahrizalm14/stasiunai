@@ -56,11 +56,15 @@ pub fn fs_mkdirp(gate: State<'_, Gate>, path: String) -> Result<(), Fail> {
     Ok(fs::create_dir_all(gate.expand(&path))?)
 }
 
-/// The prototype keeps its own trash in the test home, so nothing reaches the real Trash.
+/// Keep discarded files in app storage when using the real home.
 #[tauri::command(async)]
 pub fn fs_trash(gate: State<'_, Gate>, path: String) -> Result<(), Fail> {
     let source = gate.expand(&path);
-    let folder = gate.home.join(".Trash");
+    let folder = if gate.options.is_empty() {
+        gate.home.join(".stasiunai/trash")
+    } else {
+        gate.home.join(".Trash")
+    };
     fs::create_dir_all(&folder)?;
     let name = source.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|time| time.as_nanos()).unwrap_or(0);

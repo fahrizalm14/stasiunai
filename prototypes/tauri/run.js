@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { attackPage } from './ui/attack.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const app = fileURLToPath(new URL('./build/StasiunAI Gate.app', import.meta.url));
+const app = fileURLToPath(new URL('./build/StasiunAI.app', import.meta.url));
 // A stand-in home keeps ~/.stasiunai untouched; only the CLI install folders are linked.
 // Each combination of options gets its own home, so runs can go side by side.
 const args = process.argv.slice(2);

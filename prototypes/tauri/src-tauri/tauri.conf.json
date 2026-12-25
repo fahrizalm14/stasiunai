@@ -1,5 +1,5 @@
 {
-  "productName": "StasiunAI Gate",
+  "productName": "StasiunAI",
   "version": "0.0.1",
   "identifier": "local.stasiunai.gate",
   "build": { "frontendDist": "../dist" },
