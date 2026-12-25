@@ -10,8 +10,11 @@ import {
 import { processEvents, streamingTurn } from './process-stream.js';
 import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.js';
 
+/** `sessions` is a bridge-only extension outside the host contract.
+ * @typedef {import('../../platform/contract.js').Platform & {sessions?: any}} HostPlatform */
+
 /**
- * @typedef (
+ * @typedef {(
  *   {type: 'session', sessionId: string, model?: string} |
  *   {type: 'text', delta: string, answerOffset?: number} |
  *   {type: 'step', kind: 'tool'|'command'|'file'|'plan'|'thinking'|'input', title: string,
@@ -22,14 +25,15 @@ import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.j
  *     cacheReadTokens?: number, thinkingTokens?: number, contextTokens?: number, contextWindow?: number,
  *     usageScope?: 'turn'|'session'} |
  *   {type: 'limit', agent: 'claude'|'codex'|'agy', resetsAt: string|null, utilization: number|null,
- *     status: string|null} |
+ *     status: string|null, windows?: object} |
  *   {type: 'info', message: string} |
  *   {type: 'denied', tool: string, path?: string, write: boolean, key?: string} |
  *   {type: 'approval-resolved', id: string} |
  *   {type: 'approval', id: string, tool: string, path?: string, detail?: string, write: boolean} |
  *   {type: 'error', code: string, message: string} |
- *   {type: 'done', status: 'success'|'error'|'stopped'}
- * ) AgentEvent
+ *   {type: 'done', status: 'success'|'error'|'stopped'} |
+ *   {type: 'meta', meta?: object}
+ * )} AgentEvent
  */
 
 /**
@@ -55,6 +59,8 @@ import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.j
  * @property {import('../step-info.js').StepInfo['todos']} [planTasks]
  * @property {boolean} [networkAccess] User-approved network access for this turn only.
  * @property {boolean} [remote]
+ * @property {boolean} [sideChat] Fork the session for a side question without persisting it.
+ * @property {boolean} [protectWrites] Keep writes inside the working folder.
  * @property {string} [project]
  * @property {AbortSignal} [signal]
  * @property {string} [command] Absolute path to Claude, Antigravity, or Bun.
@@ -143,7 +149,9 @@ export function limitStepDetail(kind, text) {
     ? text.slice(0, limit - suffix.length).replace(/[\uD800-\uDBFF]$/, '') + suffix : text;
 }
 
-/** @param {import('../step-info.js').StepInfo} [info] Structured metadata (path, diff, command, todos). */
+/** @param {import('../step-info.js').StepInfo} [info] Structured metadata (path, diff, command, todos).
+ * @param {any} [state]
+ * @returns {Extract<AgentEvent, {type: 'step'}>} */
 export function step(kind, title, detail = '', state = 'done', info = undefined) {
   const toolOutput = ['tool', 'command', 'file'].includes(kind);
   const text = toolOutput && detail && typeof detail === 'object'
@@ -153,6 +161,7 @@ export function step(kind, title, detail = '', state = 'done', info = undefined)
       return stripEncodedPayload(value);
     })
     : asText(detail);
+  /** @type {Extract<AgentEvent, {type: 'step'}>} */
   const event = { type: 'step', kind, title: asText(title), detail: limitStepDetail(kind, text), state };
   return info ? { ...event, info } : event;
 }
@@ -169,6 +178,7 @@ export function stepState(value, fallback = 'done') {
   return fallback;
 }
 
+/** @returns {Extract<AgentEvent, {type: 'text'}>[]} */
 export function snapshotDelta(snapshots, key, text) {
   if (typeof text !== 'string' || !text) return [];
   const previous = snapshots.get(key) ?? '';
@@ -177,12 +187,16 @@ export function snapshotDelta(snapshots, key, text) {
   return delta ? [{ type: 'text', delta }] : [];
 }
 
+/** @returns {Extract<AgentEvent, {type: 'session'}>[]} */
 export function sessionEvent(state, sessionId) {
   if (typeof sessionId !== 'string' || !sessionId || sessionId === state.sessionId) return [];
   state.sessionId = sessionId;
   return [{ type: 'session', sessionId }];
 }
 
+/** @param {any} usage
+ * @param {{inputIncludesCache?: boolean, contextTokens?: number, contextWindow?: number}} [options]
+ * @returns {Extract<AgentEvent, {type: 'usage'}>[]} */
 export function usageEvent(usage, { inputIncludesCache = true, contextTokens, contextWindow } = {}) {
   const rawInput = usage?.input_tokens ?? usage?.inputTokens ?? usage?.prompt_tokens;
   const rawOutput = usage?.output_tokens ?? usage?.outputTokens ?? usage?.completion_tokens;
@@ -234,6 +248,7 @@ export function pickUsage(usage) {
   };
 }
 
+/** @returns {Extract<AgentEvent, {type: 'limit'}>} */
 export function limitEvent(agent, info = {}) {
   const reset = info.resetsAt ?? info.resets_at ?? info.reset_at;
   const numeric = typeof reset === 'string' && reset.trim() ? Number(reset) : reset;
@@ -298,6 +313,7 @@ export function isWriteTool(name) {
  */
 export function deniedEvent({ tool, path, write, key }) {
   const name = typeof tool === 'string' && tool.trim() ? tool.trim() : 'Alat';
+  /** @type {Extract<AgentEvent, {type: 'denied'}>} */
   const event = { type: 'denied', tool: name, write: write ?? WRITE_TOOLS.test(name) };
   if (typeof path === 'string' && path) event.path = path;
   if (typeof key === 'string' && key) event.key = key;
@@ -309,6 +325,7 @@ export function quotaError(code, message) {
     .test(`${code} ${message}`);
 }
 
+/** @returns {AgentEvent[]} */
 export function failureEvents(agent, source, fallback = 'ECLI') {
   const details = source?.message ?? source?.detail ?? source?.error
     ?? (typeof source === 'string' ? source : '');
@@ -342,7 +359,7 @@ const prewarmingKeys = new WeakMap();
  * @returns {Promise<boolean>}
  */
 export async function prewarmAgent(platform, opts, agent, buildCommand, parseLine) {
-  if (!platform?.proc?.spawn || platform.sessions) return false;
+  if (!platform?.proc?.spawn || /** @type {HostPlatform} */ (platform).sessions) return false;
   if (opts.minimal || opts.networkAccess || opts.sideChat || opts.mcpServers?.length) return false;
   if (permissionPreset(opts.permission) === 'ask') return false;
   if ((activeAgents.get(platform) ?? 0) >= MAX_ACTIVE_AGENTS - 1) return false;
@@ -370,7 +387,7 @@ export async function prewarmAgent(platform, opts, agent, buildCommand, parseLin
 /**
  * Restore what a resumed Claude session needs to keep its checklist correct: the session ID and the
  * tasks created in earlier turns. Used by both a fresh turn and a replay after reload.
- * @param {object} state @param {string} agent @param {AgentOptions} opts
+ * @param {any} state @param {string} agent @param {AgentOptions} opts
  */
 function seedClaudeContext(state, agent, opts) {
   if (agent !== 'claude' || !opts.sessionId) return;
@@ -387,12 +404,12 @@ function seedClaudeContext(state, agent, opts) {
  * @returns {AsyncIterable<AgentEvent>}
  */
 export async function* attachAgent(platform, opts, agent, parseLine) {
-  if (!opts.sessionKey || !platform.sessions) {
+  if (!opts.sessionKey || !/** @type {HostPlatform} */ (platform).sessions) {
     yield { type: 'error', code: 'ENOSYS', message: 'Host ini tidak menyimpan giliran setelah jendela ditutup.' };
     yield { type: 'done', status: 'error' };
     return;
   }
-  const handle = platform.sessions.attach(opts.sessionKey, opts.fromSeq ?? 0);
+  const handle = /** @type {HostPlatform} */ (platform).sessions.attach(opts.sessionKey, opts.fromSeq ?? 0);
   const meta = await handle.attached;
   if (!meta) {
     yield { type: 'error', code: 'ESRCH', message: 'Giliran ini sudah tidak ada di host. Jalankan ulang bila perlu.' };
@@ -481,6 +498,10 @@ export function stopProcess(handle, signal, graceMs = STOP_GRACE_MS, onTimeout) 
 /**
  * @param {Platform} platform
  * @param {AgentOptions} opts
+ * @param {string} agent
+ * @param {(platform: Platform, opts: any) => Promise<any>} buildCommand
+ * @param {(line: string, state: any) => any[]} parseLine
+ * @param {any} [stdin]
  * @returns {AsyncIterable<AgentEvent>}
  */
 export async function* runAgent(platform, opts, agent, buildCommand, parseLine, stdin) {
@@ -493,7 +514,7 @@ export async function* runAgent(platform, opts, agent, buildCommand, parseLine, 
   let release;
   const rpc = opts.interactiveRpc;
   const isStreamInput = stdin !== null && typeof stdin === 'object';
-  const persistent = Boolean(opts.sessionKey && platform.sessions);
+  const persistent = Boolean(opts.sessionKey && /** @type {HostPlatform} */ (platform).sessions);
   const useWarm = Boolean(opts.keepAlive && isStreamInput && !opts.minimal && !opts.networkAccess && !opts.sideChat && !persistent);
   try {
     if (opts.remote && agent !== 'agy') {
@@ -519,7 +540,7 @@ export async function* runAgent(platform, opts, agent, buildCommand, parseLine, 
     if (!warmEntry) {
       const interactive = rpc ? interactiveOptions(agent, opts, cwd) : null;
       handle = persistent
-        ? platform.sessions.start(opts.sessionKey, absoluteCommand(cmd), args, interactive ? { cwd, interactive }
+        ? /** @type {HostPlatform} */ (platform).sessions.start(opts.sessionKey, absoluteCommand(cmd), args, interactive ? { cwd, interactive }
           : agent === 'claude' && opts.permission === 'ask' && opts.onApproval ? { cwd, claudeControl: true } : { cwd })
         : platform.proc.spawn(absoluteCommand(cmd), args, { cwd });
       if (interactive && !persistent) handle = interactiveProcess(handle, interactive);

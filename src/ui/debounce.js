@@ -11,7 +11,7 @@ export function createDebouncer(fn, delayMs = 250) {
   let lastArgs = null;
 
   function run(...args) {
-    lastArgs = args;
+    lastArgs = /** @type {Parameters<T>} */ (args);
     if (timer !== null) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;

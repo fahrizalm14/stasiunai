@@ -50,6 +50,7 @@ export function createComposerAttachments(card, frame, isReady, onFiles) {
         renderAttachments();
       });
 
+      /** @type {any} */
       let lead = createIcon('file', { size: 13, className: 'attachment-chip-icon' });
       if (att.kind === 'image' && att.base64) {
         lead = document.createElement('img');

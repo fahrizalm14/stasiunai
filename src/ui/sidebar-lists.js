@@ -220,7 +220,7 @@ function createConversationRow(handlers, drag) {
   select.addEventListener('click', () => handlers.onSelectConversation(item.id));
   menu.addEventListener('click', openMenu);
   row.addEventListener('contextmenu', (event) => {
-    if (event.target.className === 'conv-rename-input') return;
+    if (/** @type {any} */ (event.target).className === 'conv-rename-input') return;
     event.preventDefault();
     openMenu(event);
   });
@@ -394,7 +394,7 @@ function syncList(list, nodes, focusFallback) {
     if (node !== list.children[index]) list.insertBefore(node, list.children[index] ?? null);
   });
   if (ownedFocus && active !== document.activeElement) {
-    if (active.isConnected) active.focus();
+    if (active.isConnected) /** @type {HTMLElement} */ (active).focus();
     else focusFallback();
   }
 }
@@ -526,7 +526,7 @@ export function createSidebarLists({ projectListEl, pinnedSection, pinnedListEl,
     setMoreToggle(recentMoreBtn, overflow ? recent.length : 0, showAllRecent);
 
     if (restoreFocus && document.activeElement !== activeEl) {
-      if (activeEl.isConnected) activeEl.focus();
+      if (activeEl.isConnected) /** @type {HTMLElement} */ (activeEl).focus();
       else focusFallback?.();
     }
   }

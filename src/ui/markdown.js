@@ -69,6 +69,7 @@ function markLocalLinks(root, onOpenLink) {
   }
 }
 
+/** @param {{ resolveImage?: any, onOpenLink?: any }} [options] */
 export function createMarkdownView({ resolveImage, onOpenLink } = {}) {
   const host = document.createElement('div');
   host.className = 'markdown-host';
@@ -116,14 +117,14 @@ export function createMarkdownView({ resolveImage, onOpenLink } = {}) {
 
   /**
    * Render Markdown content safely.
-   * @param {string} markdown
+   * @param {string} next
    */
   function render(next) {
     if (globalThis.document !== ownerDocument || next === lastRendered) return;
     lastPaint = performance.now();
 
     try {
-      const cleanFragment = window.DOMPurify?.sanitize(markdownToHtml(next), {
+      const cleanFragment = /** @type {any} */ (window).DOMPurify?.sanitize(markdownToHtml(next), {
         ALLOWED_TAGS,
         ALLOWED_ATTR,
         ALLOW_DATA_ATTR: false,

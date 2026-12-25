@@ -133,7 +133,7 @@ export function applyWorktree(conv, row) {
   return conv;
 }
 
-/** @param {ReturnType<import('./state.js').createStore>['state']} state */
+/** @param {ReturnType<typeof import('./state.js').createStore>['state']} state */
 export function getVisibleConversations(state) {
   const byId = new Map(state.conversations.map(conv => [conv.id, conv]));
   const stored = state.visibleConversationIds;

@@ -220,7 +220,7 @@ export function createFloatingWindow(host, opts = {}) {
 
   maxBtn.addEventListener('click', () => setMaximized(!maximized));
   header.addEventListener('dblclick', event => {
-    if (typeof event.target?.closest === 'function' && event.target.closest('button')) return;
+    if (typeof /** @type {any} */ (event.target)?.closest === 'function' && /** @type {any} */ (event.target).closest('button')) return;
     setMaximized(!maximized);
   });
 
@@ -263,8 +263,8 @@ export function createFloatingWindow(host, opts = {}) {
 
   header.addEventListener('pointerdown', event => {
     if (maximized || (event.button && event.button !== 0)) return;
-    const control = typeof event.target?.closest === 'function'
-      ? event.target.closest('button, input, select, textarea, a')
+    const control = typeof /** @type {any} */ (event.target)?.closest === 'function'
+      ? /** @type {any} */ (event.target).closest('button, input, select, textarea, a')
       : null;
     if (control && control !== dragHandle) return;
     event.preventDefault();

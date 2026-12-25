@@ -142,6 +142,7 @@ function itemEvents(record, state) {
     case 'file_change':
     case 'patch_apply': {
       const info = codexStepInfo(item);
+      /** @type {import('./common.js').AgentEvent[]} */
       const events = [step('file', 'Perubahan file', item.changes ?? item.path, status, info)];
       // With approval_policy="never" a failed patch is a refusal only when the sandbox is read-only
       // or Codex says so; other failures (a patch that does not apply) stay ordinary errors.

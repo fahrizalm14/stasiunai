@@ -317,6 +317,7 @@ export function createCodeEditorWindow(opts) {
    *   imageUrl?: string,
    *   conflict: boolean,
    *   viewMode: 'code'|'split'|'preview',
+   *   doc?: any,
    * }} OpenTab
    */
 
@@ -1133,7 +1134,7 @@ export function createCodeEditorWindow(opts) {
     splitter.setAttribute('aria-label', t('editor.resize_explorer'));
     tabsBar.setAttribute('aria-label', t('editor.tabs_aria'));
     saveBtnLabel.textContent = t('editor.save');
-    for (const [btn, key] of [[docUndoBtn, 'doc.undo'], [docRedoBtn, 'doc.redo']]) {
+    for (const [btn, key] of /** @type {[HTMLButtonElement, string][]} */ ([[docUndoBtn, 'doc.undo'], [docRedoBtn, 'doc.redo']])) {
       btn.title = t(key);
       btn.setAttribute('aria-label', t(key));
     }
@@ -1224,7 +1225,7 @@ export function createCodeEditorWindow(opts) {
       surface.destroy();
       promptDialog.destroy?.();
       confirmDialog.destroy?.();
-      askUnsaved.destroy?.();
+      /** @type {any} */ (askUnsaved).destroy?.();
       win.destroy();
     },
   };

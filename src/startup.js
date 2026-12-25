@@ -10,7 +10,7 @@ export async function detectPlatform({ root, store, activate }) {
   const loopback = ['127.0.0.1', 'localhost'].includes(location.hostname);
   const query = new URLSearchParams(location.search);
 
-  if (typeof window.claude?.use === 'function') {
+  if (typeof /** @type {any} */ (window).claude?.use === 'function') {
     const probe = await probeDesktop();
 
     if (probe.installed && probe.desktop) {

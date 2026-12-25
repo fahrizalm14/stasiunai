@@ -85,7 +85,7 @@ export function renderAppIconDataUrl(size = 256, mode = currentIconMode()) {
   ctx.lineCap = 'round';
 
   const rails = ctx.createLinearGradient(28, 0, 72, 0);
-  for (const [at, color] of RAIL_STOPS) rails.addColorStop(at, color);
+  for (const [at, color] of /** @type {[number, string][]} */ (RAIL_STOPS)) rails.addColorStop(at, color);
   ctx.strokeStyle = rails;
   ctx.lineWidth = RAIL_WIDTH;
   ctx.beginPath();

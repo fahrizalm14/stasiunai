@@ -20,8 +20,8 @@ const loadedAssets = new Map();
 
 function loadAsset(url, integrity, stylesheet = false) {
   if (loadedAssets.has(url)) return loadedAssets.get(url);
-  const loading = new Promise((resolve, reject) => {
-    const node = document.createElement(stylesheet ? 'link' : 'script');
+  const loading = /** @type {Promise<void>} */ (new Promise(/** @param {(value?: void) => void} resolve */ (resolve, reject) => {
+    const node = /** @type {any} */ (document.createElement(stylesheet ? 'link' : 'script'));
     if (stylesheet) {
       node.rel = 'stylesheet';
       node.href = url;
@@ -37,7 +37,7 @@ function loadAsset(url, integrity, stylesheet = false) {
   }).catch(error => {
     loadedAssets.delete(url);
     throw error;
-  });
+  }));
   loadedAssets.set(url, loading);
   return loading;
 }
@@ -48,8 +48,8 @@ export function loadXterm() {
     await loadAsset(XTERM_ASSETS.css.href, XTERM_ASSETS.css.integrity, true);
     await loadAsset(XTERM_ASSETS.js.src, XTERM_ASSETS.js.integrity);
     await loadAsset(XTERM_ASSETS.fit.src, XTERM_ASSETS.fit.integrity);
-    const Terminal = window.Terminal;
-    const FitAddon = window.FitAddon?.FitAddon || window.FitAddon;
+    const Terminal = /** @type {any} */ (window).Terminal;
+    const FitAddon = /** @type {any} */ (window).FitAddon?.FitAddon || /** @type {any} */ (window).FitAddon;
     if (!Terminal || !FitAddon) throw new Error('Komponen xterm.js tidak tersedia setelah dimuat.');
     return { Terminal, FitAddon };
   })().catch(error => {

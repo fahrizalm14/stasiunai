@@ -79,6 +79,7 @@ export function createTerminalTab(container, opts) {
 
   const loader = opts.loadXtermImpl || loadXterm;
 
+  /** @param {string} text @param {{loading?: boolean, retryCwd?: string, key?: string, params?: any}} [options] */
   function showStatus(text, { loading: isSpinner = false, retryCwd, key, params } = {}) {
     statusWrap.hidden = !text && !key;
     if (statusWrap.hidden) {

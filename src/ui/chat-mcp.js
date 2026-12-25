@@ -7,6 +7,7 @@ function scope({ agent, permission, cwd, remote }) {
   return JSON.stringify([agent, permission, cwd, Boolean(remote)]);
 }
 
+/** @param {any} conv @param {any} [context] */
 export function hasChatMcp(conv, context = chatNetworkContext(conv)) {
   return grants.get(conv) === scope(context);
 }

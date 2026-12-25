@@ -12,6 +12,7 @@ export function chatNetworkContext(conv) {
   };
 }
 
+/** @param {any} conv @param {any} [context] */
 export function hasChatNetwork(conv, context = chatNetworkContext(conv)) {
   return grants.get(conv) === scope(context);
 }

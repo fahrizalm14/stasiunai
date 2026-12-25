@@ -21,11 +21,11 @@ let windowConfigured = false;
  * @returns {Promise<any | null>}
  */
 export async function getDesktopHandle() {
-  if (typeof window === 'undefined' || typeof window.claude?.use !== 'function') {
+  if (typeof window === 'undefined' || typeof /** @type {any} */ (window).claude?.use !== 'function') {
     return null;
   }
   if (!desktopPromise) {
-    desktopPromise = Promise.resolve(window.claude.use('desktop')).catch(() => null);
+    desktopPromise = Promise.resolve(/** @type {any} */ (window).claude.use('desktop')).catch(() => null);
   }
   return desktopPromise;
 }
@@ -42,6 +42,7 @@ export async function probeDesktop() {
   if (desktop.fs) {
     return { desktop, installed: true, installState: 'installed' };
   }
+  /** @type {'available'|'installed'|'unavailable'} */
   let installState = 'unavailable';
   try {
     const state = await desktop.install?.state?.();
@@ -397,7 +398,8 @@ export async function createPlatform(existingDesktop) {
       },
     },
 
-    app: {
+    // notify returns whether it was shown and two access methods are host extras; the contract lists neither.
+    app: /** @type {any} */ ({
       async notify(text) {
         try {
           const state = await desktop.permissions?.state?.('notifications');
@@ -416,10 +418,10 @@ export async function createPlatform(existingDesktop) {
       },
       async requestNotificationAccess() {
         try {
-          if (await platform.app.notificationAccessState() === 'prompt') {
+          if (await /** @type {any} */ (platform.app).notificationAccessState() === 'prompt') {
             await desktop.permissions?.request?.(['notifications']);
           }
-          return await platform.app.notificationAccessState();
+          return await /** @type {any} */ (platform.app).notificationAccessState();
         } catch { return 'unavailable'; }
       },
       async setBadge(text) {
@@ -432,7 +434,7 @@ export async function createPlatform(existingDesktop) {
       async openPath(path) {
         await desktop.shell?.openPath?.(path);
       },
-    },
+    }),
   };
 
   return platform;

@@ -42,6 +42,7 @@ import { runUiUpdate } from './ui-update.js';
  * @property {boolean} [output] File registered after the assistant finished its reply.
  * @property {boolean} [background] Work continues independently of the current turn.
  * @property {boolean} [backgroundInterrupted] The process closed without reporting the task outcome.
+ * @property {string} [key] Adapter identity that later updates use to match the step.
  * @property {import('../core/step-info.js').StepInfo} [info] Structured metadata for summaries, diffs and todos.
  *
  * @typedef {Object} ChatMessage
@@ -60,7 +61,8 @@ import { runUiUpdate } from './ui-update.js';
  * @property {{ code?: string, message: string } | null} [error]
  * @property {string[]} [notes]
  * @property {'streaming'|'done'|'stopped'|'error'|'interrupted'|'superseded'} [status]
- * @property {Array<{tool: string, path?: string, write: boolean}>} [denials] Permission refusals reported by the CLI.
+ * @property {Array<{tool: string, path?: string, write: boolean, key?: string, web?: boolean}>} [denials] Permission refusals reported by the CLI.
+ * @property {Array<{id: string, tool: string, path?: string, detail?: string, write: boolean}>} [approvals] Pending permission requests.
  * @property {import('../core/permission-block.js').PermissionBlock} [blocked]
  * @property {import('./turn-outcome.js').MessageQuestion} [question]
  * @property {boolean} [managedArtifacts] Use the chat output folder for this turn's deliverables.
@@ -73,7 +75,7 @@ import { runUiUpdate } from './ui-update.js';
  * @property {number} [startedAt]
  * @property {number} [durationMs]
  * @property {{canRetry: boolean}} [networkIssue]
- * @property {{canRetry: boolean}} [mcpIssue] Plan asked to load MCP; offers a retry like networkIssue.
+ * @property {{canRetry: boolean, auto?: boolean}} [mcpIssue] Plan asked to load MCP; offers a retry like networkIssue.
  * @property {(import('../core/agents/common.js').AgentOptions & {agent: AgentId})} [retryContext]
  * @property {boolean} [retryNeedsConfirmation] Legacy retry context inferred without saved folder or queue row.
  * @property {AgentId} [fromAgent]
@@ -244,7 +246,7 @@ export function createStore() {
     modelErrors: { claude: false, codex: false, agy: false },
   };
 
-  /** @typedef {{ conversation: Conversation, message: ChatMessage, stepsChanged: boolean,
+  /** @typedef {{ scope?: string, conversation?: Conversation, message?: ChatMessage, stepsChanged?: boolean,
    *   planChanged?: boolean, artifactsChanged?: boolean, approvalsChanged?: boolean }} TurnUpdate */
   /** @type {Set<(update?: TurnUpdate) => void>} */
   const listeners = new Set();
@@ -346,7 +348,7 @@ export function canSend({ platformMode, accessState, storageOpening }) {
     : ['bridge', 'fake', 'demo'].includes(platformMode);
 }
 
-/** @param {ReturnType<createStore>['state']} state
+/** @param {ReturnType<typeof createStore>['state']} state
  * @param {Conversation} conv */
 export function selectedModel(state, conv) {
   const models = state.modelsByAgent[conv.activeAgent];
@@ -357,7 +359,7 @@ export function selectedModel(state, conv) {
       : undefined);
 }
 
-/** @param {ReturnType<createStore>['state']} state
+/** @param {ReturnType<typeof createStore>['state']} state
  * @param {Conversation} conv */
 export function canSendTurn(state, conv) {
   const model = selectedModel(state, conv);

@@ -14,6 +14,15 @@ Status ini mengikuti implementasi di repositori. Versi desktop yang terbit dan c
 | 7 · Pengelolaan CLI lanjutan | Belum dimulai | Tentukan dukungan MCP, skill, plugin, dan persetujuan per aksi untuk ketiga CLI. |
 | 8 · Worktree per percakapan | Selesai untuk alur saat ini | Pemicu antrean folder sibuk, kebijakan proyek `ask`/`auto`, `.worktreeinclude`, bawa perubahan lokal, perintah setup, catatan konteks untuk sesi baru, panel mengikuti folder worktree setelah restart, serta aksi Handoff/Branch/Commit/PR dengan deteksi konflik tersedia. Worktree bertahan sampai chat diarsipkan, lalu worktree bersih dihapus dan worktree berubah di-snapshot. Batas 15 worktree dan pemulihan lewat `restoreWorktree` tersedia (terverifikasi lewat tes fixture). |
 
+## Migrasi TypeScript dan Tauri
+
+Rencana lengkap ada di [issue #179](https://github.com/fahrizalm14/stasiunai/issues/179). Setiap tahap digabung lewat PR terpisah dan `main` tetap bisa dijalankan.
+
+| Tahap | Status | Kriteria selesai |
+|---|---|---|
+| 0 · Persiapan TypeScript | Selesai | `bun run typecheck` memeriksa `src/` (tanpa `src/vendor`) dan `dev/` tanpa error dalam mode non-strict, dan CI menjalankan typecheck serta tes. `tests/` belum diperiksa. |
+| 1 ke atas | Belum dimulai | Tahap 1 adalah gerbang pembuktian Tauri: isolasi iframe dan tiga giliran CLI harus lulus. Urutan selanjutnya mengikuti issue. |
+
 ## Verifikasi
 
 - Jalankan `bun test` untuk parser, Work Block, penyimpanan, handoff, Memori, dan panel kanan.

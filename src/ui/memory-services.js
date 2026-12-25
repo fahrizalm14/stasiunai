@@ -299,6 +299,7 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
      * Compact the active agent session: rolling summary + structured state + last 5 messages,
      * then clear the live sessionId so the next turn starts fresh with the compacted packet.
      */
+    /** @param {any} conversation @param {{tailCount?: number, signal?: AbortSignal, onProgress?: any}} [options] */
     async compactConversation(conversation, { tailCount = COMPACT_TAIL_MESSAGES, signal, onProgress } = {}) {
       signal?.throwIfAborted();
       const parts = services();

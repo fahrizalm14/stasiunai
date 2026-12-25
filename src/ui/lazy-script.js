@@ -15,7 +15,7 @@ const loading = new Map();
 export function loadScriptOnce(url, integrity) {
   const known = loading.get(url);
   if (known) return known;
-  const pending = new Promise((resolve, reject) => {
+  const pending = /** @type {Promise<void>} */ (new Promise((resolve, reject) => {
     if (!/^https:\/\//i.test(url)) {
       reject(new Error('Hanya URL https:// yang diizinkan.'));
       return;
@@ -33,7 +33,7 @@ export function loadScriptOnce(url, integrity) {
       reject(new Error('Pustaka gagal dimuat.'));
     });
     document.head.appendChild(script);
-  });
+  }));
   loading.set(url, pending);
   pending.catch(() => loading.delete(url));
   return pending;

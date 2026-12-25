@@ -192,7 +192,7 @@ export async function createPdfEditor({ bytes, libs, onChange, toast, promptText
     }
     for (const a of annots.forPage(pageNum - 1)) {
       const btn = el('button', `doc-annot is-${a.type}${a.id === selected ? ' is-selected' : ''}`, a.type === 'note' ? a.text : '');
-      btn.type = 'button';
+      /** @type {HTMLButtonElement} */ (btn).type = 'button';
       btn.setAttribute('aria-label', `Anotasi ${a.type === 'box' ? 'kotak' : a.type === 'highlight' ? 'sorotan' : 'catatan'} belum disimpan${a.text ? `: ${a.text}` : ''}`);
       place(btn, toScreenRect(a.rect));
       btn.addEventListener('click', event => { event.stopPropagation(); selected = a.id; drawOverlay(); sync(); btn.focus(); });
@@ -216,7 +216,7 @@ export async function createPdfEditor({ bytes, libs, onChange, toast, promptText
       text = (await promptText?.({ title: 'Catatan PDF', label: 'Isi catatan' })) ?? '';
       if (destroyed || !text.trim()) return;
     }
-    selected = annots.add({ page: targetPage, type: targetType, rect, color: COLORS[targetType], text });
+    selected = annots.add({ page: targetPage, type: targetType, rect, color: /** @type {[number, number, number]} */ (COLORS[targetType]), text });
   }
 
   let drag = null;

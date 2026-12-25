@@ -17,7 +17,7 @@ Jaringan dan autentikasi model dikelola oleh CLI. Remote agent Antigravity, peng
 ## 2. Bentuk aplikasi
 
 - StasiunAI dipasang dari artifact Claude dengan capability `desktop` dan manifest izin `["full-access", "notifications"]`. Di luar jendela aplikasi, artifact menampilkan opsi pasang atau buka.
-- Pengembangan lokal memakai JavaScript ES modules tanpa build. Bridge mendengar di `127.0.0.1` dan URL awal memiliki token acak. Mode demo memakai aliran tiruan. Detail izin dan batas runtime ada di [kontrak desktop](reference/desktop-api.md) dan [aturan artefak](reference/artifact-rules.md).
+- Pengembangan lokal memakai JavaScript ES modules tanpa build, dengan tipe JSDoc yang diperiksa TypeScript (`bun run typecheck`). Proyek sedang bermigrasi bertahap ke TypeScript dan app Tauri macOS; urutannya ada di [tahap pembangunan](STAGES.md#migrasi-typescript-dan-tauri). Bridge mendengar di `127.0.0.1` dan URL awal memiliki token acak. Mode demo memakai aliran tiruan. Detail izin dan batas runtime ada di [kontrak desktop](reference/desktop-api.md) dan [aturan artefak](reference/artifact-rules.md).
 
 ## 3. Arsitektur
 

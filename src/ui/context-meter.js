@@ -67,14 +67,14 @@ export function activeSessionContext(conv) {
     && msg.status !== 'streaming'
     && hasUsage(msg.usage));
   if (!last?.usage) return null;
-  const { usage } = last;
+  const usage = /** @type {any} */ (last.usage);
   const window = usage.contextWindow > 0 ? usage.contextWindow : defaultContextWindow(conv.activeAgent, last.model || conv.activeModel);
   if (!(usage.contextTokens > 0)) {
     const previous = slice.slice(0, slice.indexOf(last)).findLast(msg =>
       msg.role === 'assistant' && msg.agent === conv.activeAgent && msg.status !== 'streaming'
-      && msg.usage?.contextTokens > 0);
+      && /** @type {any} */ (msg.usage)?.contextTokens > 0);
     return { known: false, tokens: null, window, ratio: 0, percent: 0, level: 'normal', usage,
-      previousTokens: previous?.usage.contextTokens };
+      previousTokens: /** @type {any} */ (previous?.usage)?.contextTokens };
   }
   const tokens = usage.contextTokens;
   const ratio = Math.min(1, Math.max(0, tokens / window));
@@ -290,7 +290,7 @@ export function createContextMeter(container, { popover, onCompact }) {
         return;
       }
       translate();
-      popover.panel?.setAttribute('aria-label', t('extra.localization.22'));
+      /** @type {any} */ (popover).panel?.setAttribute('aria-label', t('extra.localization.22'));
     });
   });
 

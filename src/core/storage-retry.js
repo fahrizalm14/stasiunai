@@ -1,6 +1,6 @@
 export function waitForStorageRetry(delay, { waitForVisible = false } = {}) {
   const document = globalThis.document;
-  return new Promise(resolve => {
+  return /** @type {Promise<void>} */ (new Promise(resolve => {
     function finish() {
       clearTimeout(timer);
       document?.removeEventListener('visibilitychange', onVisibility);
@@ -11,5 +11,5 @@ export function waitForStorageRetry(delay, { waitForVisible = false } = {}) {
     }
     const timer = waitForVisible && document?.hidden ? null : setTimeout(finish, delay);
     document?.addEventListener('visibilitychange', onVisibility);
-  });
+  }));
 }

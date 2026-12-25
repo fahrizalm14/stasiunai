@@ -19,7 +19,9 @@ function ciClass(checks) {
   return 'is-idle';
 }
 
-/** @param {string} tag @param {string} className @param {string} [text] */
+/** @template {keyof HTMLElementTagNameMap} K
+ * @param {K} tag @param {string} className @param {string} [text]
+ * @returns {HTMLElementTagNameMap[K]} */
 function el(tag, className, text) {
   const node = document.createElement(tag);
   node.className = className;
@@ -123,6 +125,7 @@ export function createPullRequestIndicator({ popover, getPlatform, canCreate = (
       openPanel(detailNodes(status.pr), `Pull request #${status.pr.number}`);
       return;
     }
+    /** @type {HTMLElement[]} */
     const nodes = [el('p', 'panel-pr-meta', status.message)];
     if (status.kind === 'none' && canCreate()) {
       const create = el('button', 'panel-btn-ghost', 'Buat PR');

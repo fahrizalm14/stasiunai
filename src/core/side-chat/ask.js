@@ -79,7 +79,7 @@ export function sideChatPrompt(question, history, context = []) {
  * @param {{ agent?: string, sessionId: string, cwd: string, model?: string, effort?: string, question: string,
  *   context?: {role: string, text?: string}[],
  *   history: { role: 'user' | 'assistant', text: string }[], signal?: AbortSignal }} request
- * @returns {AsyncGenerator<import('../agents/common.js').AgentEvent>}
+ * @returns {AsyncIterable<import('../agents/common.js').AgentEvent>}
  */
 export function askSideChat(platform, { agent = 'claude', sessionId, cwd, model, effort, question, history, context = [], signal }) {
   if (agent === 'codex') {

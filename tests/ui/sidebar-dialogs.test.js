@@ -255,7 +255,8 @@ test('desktop permission button opens storage after grant and falls back to memo
     expect(send.disabled).toBe(true);
     button.dispatchEvent(new Event('click'));
     await waitFor(() => send.disabled, false);
-    expect(storeAttempts).toBe(1);
+    // Storage is retried three times before the memory fallback; model discovery may read home too.
+    expect(storeAttempts).toBeGreaterThanOrEqual(3);
     expect(storage.textContent).toContain('memori sementara');
     expect(storage.hidden).toBe(false);
   }, { window, location: new URL('file:///stasiunai/index.html') });

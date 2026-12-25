@@ -258,7 +258,7 @@ export function createSidebar(container, handlers) {
 
   /**
    * Render sidebar from latest state.
-   * @param {ReturnType<import('./state.js').createStore>['state']} state
+   * @param {ReturnType<typeof import('./state.js').createStore>['state']} state
    */
   function render(state) {
     if (appliedLocale !== getLocale()) applyStaticLabels();

@@ -222,7 +222,7 @@ export function createConversationService(platform, store) {
         sessions: Object.fromEntries(latest.map(row => [row.agent, row.sessionId])),
       };
     },
-    /** @param {TurnInput & {initialSteps?: object[]}} input */
+    /** @param {TurnInput & {initialSteps?: import('./agent-steps.js').RecordedStep[]}} input */
     async beginTurn(input) {
       const { initialSteps = [], ...turnInput } = input;
       const turn = { ...turnInput, ...await store.insertTurn(turnInput) };

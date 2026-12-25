@@ -72,7 +72,7 @@ export function parseMemory(text) {
     if (at > 0) fields[line.slice(0, at).trim()] = line.slice(at + 1).trim();
   }
   try {
-    return normalizeMemory({ ...fields, approved: fields.approved === 'true', body: match[2] });
+    return normalizeMemory({ ...fields, approved: /** @type {true} */ (fields.approved === 'true'), body: match[2] });
   } catch {
     return null;
   }

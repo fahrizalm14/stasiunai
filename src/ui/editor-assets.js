@@ -207,8 +207,8 @@ const loadedAssets = new Map();
  */
 function loadAsset(url, integrity, stylesheet = false) {
   if (loadedAssets.has(url)) return loadedAssets.get(url);
-  const promise = new Promise((resolve, reject) => {
-    const node = document.createElement(stylesheet ? 'link' : 'script');
+  const promise = /** @type {Promise<void>} */ (new Promise(/** @param {(value?: void) => void} resolve */ (resolve, reject) => {
+    const node = /** @type {any} */ (document.createElement(stylesheet ? 'link' : 'script'));
     if (stylesheet) {
       node.rel = 'stylesheet';
       node.href = url;
@@ -226,7 +226,7 @@ function loadAsset(url, integrity, stylesheet = false) {
   }).catch(err => {
     loadedAssets.delete(url);
     throw err;
-  });
+  }));
   loadedAssets.set(url, promise);
   return promise;
 }
@@ -241,10 +241,10 @@ export function loadCodeMirrorCore() {
     await Promise.all(CODEMIRROR_CORE_ASSETS.css.map(asset => loadAsset(asset.href, asset.integrity, true)));
     await loadAsset(CODEMIRROR_CORE_ASSETS.core.src, CODEMIRROR_CORE_ASSETS.core.integrity);
     await Promise.all(CODEMIRROR_CORE_ASSETS.addons.map(asset => loadAsset(asset.src, asset.integrity)));
-    if (typeof window === 'undefined' || typeof window.CodeMirror !== 'function') {
+    if (typeof window === 'undefined' || typeof /** @type {any} */ (window).CodeMirror !== 'function') {
       throw new Error('CodeMirror tidak tersedia setelah dimuat.');
     }
-    return window.CodeMirror;
+    return /** @type {any} */ (window).CodeMirror;
   })().catch(err => {
     corePromise = null;
     throw err;

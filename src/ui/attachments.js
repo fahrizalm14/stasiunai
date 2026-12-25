@@ -201,6 +201,7 @@ function createUploadId() {
  * @param {string} prompt
  * @param {PendingAttachment[]} attachments
  * @param {boolean} isDemoOrFake
+ * @param {(path: string) => unknown} [onWritten]
  * @returns {Promise<string>}
  */
 export async function buildPromptWithAttachments(platform, prompt, attachments, isDemoOrFake, onWritten = () => {}) {

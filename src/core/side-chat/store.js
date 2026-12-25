@@ -4,7 +4,7 @@
  */
 
 /**
- * @typedef {{ id: string, role: 'user' | 'assistant', text: string, state: 'done' | 'running' | 'error' }} SideMessage
+ * @typedef {{ id: string, role: 'user' | 'assistant', text: string, state: 'done' | 'running' | 'error', agent?: string }} SideMessage
  * @typedef {{ conversationId: string, messages: SideMessage[], busy: boolean }} SideChat
  */
 

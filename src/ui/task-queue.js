@@ -39,7 +39,7 @@ const QUESTION_NOT_DISMISSED = 'Pertanyaan belum bisa dilewati. Coba lagi.';
 
 /**
  * Settings of the current composer, captured when the user sends.
- * @param {ReturnType<import('./state.js').createStore>['state']} state @param {Conversation} conv
+ * @param {ReturnType<typeof import('./state.js').createStore>['state']} state @param {Conversation} conv
  * @returns {TaskContext}
  */
 export function captureContext(state, conv) {
@@ -69,7 +69,7 @@ function fromRow(row) {
 
 /**
  * @param {{
- *   store: ReturnType<import('./state.js').createStore>,
+ *   store: ReturnType<typeof import('./state.js').createStore>,
  *   turns: ReturnType<typeof import('./turns.js').createChatTurns>,
  *   getRepo: () => any, getChats: () => any,
  *   quotaState?: (agent: string, model?: string) => string,
@@ -519,7 +519,7 @@ export function createTaskQueue({
 
   /**
    * Run a turn again on explicit user action (error, interrupted, or blocked with new permission).
-   * @param {Conversation} conv @param {ChatMessage} message @param {{permission?: string, networkAccess?: boolean, mcpAccess?: boolean, background?: boolean}} [override]
+   * @param {Conversation} conv @param {ChatMessage} message @param {{permission?: string, networkAccess?: boolean, mcpAccess?: boolean, background?: boolean, confirmContext?: boolean}} [override]
    */
   async function retry(conv, message, override = {}) {
     const pendingKey = `${conv.id}:${message.id}`;
@@ -565,7 +565,7 @@ export function createTaskQueue({
         message.status = 'superseded';
         delete message.networkIssue;
         delete message.mcpIssue;
-        if (message.blocked?.state === 'blocked') message.blocked = { ...message.blocked, state: 'resolved' };
+        if (message.blocked?.state === 'blocked') message.blocked = { ...message.blocked, state: /** @type {any} */ ('resolved') };
         await getRepo()?.updateMessage(message.storedId ?? message.id, { status: 'superseded' }).catch(() => {});
         // Clear every interrupted entry of this turn, matched by task id or assistant message id, so the
         // "Terputus" alert goes away even when the entry was found without a message link.
@@ -695,7 +695,7 @@ export function createTaskQueue({
     try {
       if (conv && !conv.archived && !conv.deleting) {
         if (!conv.loaded) await ensureLoaded(conv);
-        started = Boolean(turns.adopt?.(conv, item));
+        started = Boolean(turns.adopt?.(conv, /** @type {any} */ (item)));
       }
     } catch { started = false; }
     if (started) return;

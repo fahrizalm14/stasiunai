@@ -32,10 +32,10 @@ export function resolveModelEffort(model, currentEffort) {
 
 /**
  * Open the multi-agent model menu popover anchored to the composer model pill.
- * @param {ReturnType<import('./popover.js').createPopover>} popover
+ * @param {ReturnType<typeof import('./popover.js').createPopover>} popover
  * @param {{
  *   anchor: HTMLElement,
- *   state: ReturnType<import('./state.js').createStore>['state'],
+ *   state: ReturnType<typeof import('./state.js').createStore>['state'],
  *   conv: import('./state.js').Conversation,
  *   onSelectModel: (agent: import('./state.js').AgentId, modelId: string, effort: import('./state.js').EffortLevel) => void,
  *   onRequestModels?: (agent: import('./state.js').AgentId, options?: {refresh?: boolean}) => void,

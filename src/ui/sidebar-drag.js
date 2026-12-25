@@ -65,7 +65,7 @@ export function createSidebarDrag(move) {
         highlight.classList.add('is-drop-target');
       });
       element.addEventListener('dragleave', event => {
-        if (highlighted === highlight && !element.contains(event.relatedTarget)) clearTarget();
+        if (highlighted === highlight && !element.contains(/** @type {Node} */ (event.relatedTarget))) clearTarget();
       });
       element.addEventListener('drop', event => {
         const project = getProject();

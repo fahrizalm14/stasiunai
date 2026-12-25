@@ -194,7 +194,7 @@ export function createPanelNavigation({ shell, active, opened, onSelect, onClose
   onLocaleChange(() => {
     tabBar.setAttribute('aria-label', t('ui.extra.35'));
     menu.close(true);
-    for (const [button, key] of [[menuButton, 'ui.extra.36'], [close, 'ui.extra.37']]) {
+    for (const [button, key] of /** @type {[HTMLButtonElement, string][]} */ ([[menuButton, 'ui.extra.36'], [close, 'ui.extra.37']])) {
       button.title = t(key);
       button.setAttribute('aria-label', t(key));
     }

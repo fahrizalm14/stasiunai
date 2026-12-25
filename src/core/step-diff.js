@@ -65,7 +65,7 @@ export async function fileStepDiff(platform, cwd, info) {
   if (!files.length) return undefined;
   const workspace = await gitStatus(platform, cwd);
   if (!workspace.repo) return undefined;
-  const changed = new Map(workspace.files.map(file => [file.path, file.kind]));
+  const changed = new Map(workspace.files.map(file => /** @type {[string, string]} */ ([file.path, file.kind])));
   const pieces = [];
   /** @type {Map<string, {added: number, removed: number}>} */
   const counts = new Map();

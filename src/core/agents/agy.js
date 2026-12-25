@@ -59,7 +59,7 @@ export function buildArgs(opts) {
  * Builds the Work Block detail of a subagent step: the snapshot text followed by the streamed
  * output of every child registered under that step, in registration order. Children missing from
  * a later snapshot keep their output.
- * @param {object} state
+ * @param {any} state
  * @param {string} key parent step key
  * @param {string} base snapshot text for the parent step
  * @returns {string}
@@ -128,7 +128,7 @@ function stepUpdate(update, state) {
     if (state.pendingInput?.length) {
       const added = state.pendingInput.shift();
       state.needsTextBreak = Boolean(state.sawText);
-      return [step('input', 'Pesan tambahan', added.text || '', 'done', added.id ? { inputId: added.id } : undefined)];
+      return [step('input', 'Pesan tambahan', added.text || '', 'done', added.id ? /** @type {import('../step-info.js').StepInfo} */ ({ inputId: added.id }) : undefined)];
     }
     return [];
   }
@@ -187,6 +187,7 @@ function resultEvents(record, state) {
   if (stepUsage.some(event => event.cacheReadTokens === undefined)) delete turnUsage.cache_read_tokens;
   const useStepTotal = Boolean((result.num_turns > 1 && stepUsage.length) || (!result.usage && stepUsage.length));
   const usage = useStepTotal ? turnUsage : result.usage ?? null;
+  /** @type {import('./common.js').AgentEvent[]} */
   const events = [
     ...sessionEvent(state, result.conversation_id ?? record.conversation_id),
     ...usageEvent(usage, { inputIncludesCache: useStepTotal, contextTokens }),
@@ -270,7 +271,7 @@ export function parseLine(line, state = {}) {
         const latest = state.latestResponseStep;
         if (!Number.isInteger(latest) || !Number.isInteger(key) || key >= latest) state.latestResponseStep = key;
       }
-      const events = stepUpdate(update, state);
+      const events = /** @type {any[]} */ (stepUpdate(update, state));
       for (const event of events) {
         const checklist = event.kind === 'plan' && event.info?.op === 'todo';
         if (event.type === 'step' && !checklist && Number.isInteger(update.step_index)) {
@@ -306,6 +307,7 @@ export function buildAcpArgs(opts) {
 }
 
 /** The CLI reads its compaction limit only from the environment; `env` keeps the inherited variables on every host. */
+/** @returns {[string, string[]]} */
 export function launchCommand(cmd, args, opts) {
   return limitsContext(opts)
     ? ['/usr/bin/env', [`AGY_CLI_AUTO_COMPACT_OVERRIDE=${AUTO_COMPACT_TOKENS.agy}`, cmd, ...args]] : [cmd, args];

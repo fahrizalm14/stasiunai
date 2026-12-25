@@ -219,7 +219,7 @@ export function createPopover(mountPoint, { restoreFocusOnDismiss = false } = {}
 
     if (opts.focusSelector) {
       const target = panel.querySelector(opts.focusSelector);
-      if (target && typeof target.focus === 'function') target.focus();
+      if (target && typeof /** @type {any} */ (target).focus === 'function') /** @type {HTMLElement} */ (target).focus();
     } else {
       const first = getFocusableMenuButtons(panel)[0];
       if (first && typeof first.focus === 'function') first.focus();

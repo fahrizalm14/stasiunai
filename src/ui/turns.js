@@ -73,7 +73,7 @@ export function syncCliSessionTitle(store, platform, {
 /**
  * Save a draft conversation once and swap its local id for the stored one.
  * Concurrent callers share the same creation.
- * @param {ReturnType<import('./state.js').createStore>} store @param {any} chats
+ * @param {ReturnType<typeof import('./state.js').createStore>} store @param {any} chats
  * @param {import('./state.js').Conversation} conv
  */
 export async function ensureStoredConversation(store, chats, conv) {
@@ -119,6 +119,24 @@ function resolveBackgroundFolder(platform, cwd) {
   return raw;
 }
 
+/**
+ * @param {{
+ *   store: any, getPlatform: () => any, getChats: () => any, getExtensionRepo?: () => any,
+ *   ensureModelsLoaded?: (agent: any, options?: {refresh?: boolean}) => any,
+ *   alignModel?: (conv: any) => void,
+ *   onRunningChange?: () => void,
+ *   onLimit?: (event: any) => void,
+ *   getPermissionEnv?: () => {platformKind?: string, accessState?: any},
+ *   prepareContext?: (input: any) => any,
+ *   prepareMemoryAction?: (conv: any, request: any) => any,
+ *   onTurnSettled?: (conv: any, agent: any, message: any, info?: any) => void,
+ *   onInputRead?: (conv: any, id: string) => void,
+ *   onBackgroundSettled?: (conv: any, step: any) => void,
+ *   notify?: (message: string, options?: any) => unknown,
+ *   onApprovalRequested?: (conv: any, request: any) => void,
+ *   [extra: string]: any,
+ * }} deps
+ */
 export function createChatTurns({
   store, getPlatform, getChats = () => null, getExtensionRepo = () => null, onRunningChange = () => {},
   onTurnSettled = () => {}, onLimit = () => {}, prepareContext = null, scheduleFrame = requestAnimationFrame,
@@ -356,7 +374,7 @@ export function createChatTurns({
       }
       const pending = event.background && event.key && event.state !== 'running'
         && message.steps.some(step => step.key === event.key && step.state === 'running');
-      recordAgentStep(message.steps, event, message.text.length, () => nextId('step'));
+      recordAgentStep(/** @type {any} */ (message.steps), event, message.text.length, () => nextId('step'));
       if (pending) onBackgroundSettled(conv, event);
       stepsChanged = true;
       planChanged ||= event.kind === 'plan';
@@ -744,7 +762,7 @@ export function createChatTurns({
         controllers.delete(conv);
         claims.delete(conv);
         conv.running = false;
-        finalizeAgentSteps(message.steps, message.status);
+        finalizeAgentSteps(/** @type {any} */ (message.steps), message.status);
         if (agent === 'claude') settleModelPin(conv, message.status);
         message.durationMs = Math.max(0, Date.now() - (message.startedAt ?? startedAt));
         conv.updatedAt = Date.now();

@@ -24,6 +24,7 @@ import { createArtifactViewer } from './artifact-viewer.js';
  *   getPlatform: () => import('../platform/contract.js').Platform | null,
  *   onItemsChange?: (items: import('../core/artifacts.js').ArtifactItem[]) => void,
  *   onOpenDocument?: (absPath: string) => Promise<boolean | 'denied'> | boolean,
+ *   getWorkspace?: any,
  * }} opts
  */
 export function createArtifactsTab(container, opts) {
@@ -362,7 +363,7 @@ export function createArtifactsTab(container, opts) {
         if (conv !== activeConv || conversationId !== activeConversationId || folder !== activeCwd) return false;
         if (getArtifactKind(canonical) !== kind || isCredentialPath(canonical)) return false;
         scope = nextScope;
-        const item = { path: canonical, name: canonical.split('/').pop() || canonical, kind, source: 'workspace' };
+        const item = { path: canonical, name: canonical.split('/').pop() || canonical, kind, source: /** @type {any} */ ('workspace') };
         openedWorkspace.set(canonical, item);
         if (!items.some(existing => existing.path === canonical)) {
           items = [...items, item];

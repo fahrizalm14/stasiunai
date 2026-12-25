@@ -73,7 +73,7 @@ const persistence = createPersistence({
   ensureModelsLoaded,
   onStorageReady: repo => tasks.onStorageReady(repo),
   onConversationLoaded: conv => tasks.onConversationLoaded(conv),
-  onArchiveConversation: conv => tasks.worktrees.cleanupArchived(conv),
+  onArchiveConversation: conv => /** @type {Promise<any>} */ (tasks.worktrees.cleanupArchived(conv)),
 });
 const memory = createMemoryServices({
   getPlatform: () => (canSend(store.state) ? activePlatform : null),
@@ -466,8 +466,8 @@ function mountChatShell() {
   const settingsDialog = createSettingsDialog(shell, {
     getTheme: () => store.state.theme,
     onSetTheme(next) {
-      store.setTheme(next);
-      applyTheme(next);
+      store.setTheme(/** @type {any} */ (next));
+      applyTheme(/** @type {any} */ (next));
       rightPanel?.refreshTheme();
       codeEditor?.refreshTheme();
     },
@@ -805,7 +805,7 @@ function mountChatShell() {
     if (topbarSession.textContent !== sessionLabel) topbarSession.textContent = sessionLabel;
     if (update) {
       runUiUpdate('message', () => messagesView.updateMessage(update.message));
-      if (update.stepsChanged) runUiUpdate('right panel', () => rightPanel?.updateTurn(update));
+      if (update.stepsChanged) runUiUpdate('right panel', () => rightPanel?.updateTurn(/** @type {any} */ (update)));
       // Streamed updates skip the full render, so the permission card needs its own refresh.
       if (update.approvalsChanged) runUiUpdate('tasks', () => tasks.render(conv));
       return;
@@ -833,7 +833,7 @@ function mountChatShell() {
 
   // Keyboard shortcuts
   window.addEventListener('keydown', (event) => {
-    if (event.defaultPrevented || event.target?.closest?.('dialog')) return;
+    if (event.defaultPrevented || /** @type {any} */ (event.target)?.closest?.('dialog')) return;
     const mod = event.metaKey || event.ctrlKey;
     if (mod && event.key.toLowerCase() === 'n') {
       event.preventDefault();

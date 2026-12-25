@@ -13,6 +13,7 @@
  * @property {{path: string, op: 'edit'|'create'|'delete', added?: number, removed?: number}[]} [files]
  * @property {{text: string, status: TodoStatus, taskId?: string}[]} [todos]
  * @property {string} [planSessionId]
+ * @property {string} [inputId] Queued message this input step delivered.
  * @property {boolean} [fallback]
  */
 
@@ -72,6 +73,8 @@ function capDiff(lines) {
   return capped;
 }
 
+/** @param {string} path @param {string[][]} pairs @param {StepInfo['op']} [op]
+ * @returns {StepInfo} */
 function editInfo(path, pairs, op = 'edit') {
   let added = 0;
   let removed = 0;

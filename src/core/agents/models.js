@@ -4,7 +4,7 @@ import { absoluteCommand } from './common.js';
 /** @typedef {'low'|'medium'|'high'|'max'} Effort */
 /** @typedef {{id: string, label: string, efforts: Effort[], variants?: Partial<Record<Effort, string>>}} Model */
 
-export const EFFORTS = ['low', 'medium', 'high', 'max'];
+export const EFFORTS = /** @type {Effort[]} */ (['low', 'medium', 'high', 'max']);
 
 const effortByAgent = {
   claude: { low: 'low', medium: 'medium', high: 'high', max: 'max' },

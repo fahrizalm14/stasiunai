@@ -90,8 +90,8 @@ function createActionDialog(host) {
         label.textContent = field.label;
         const input = /** @type {HTMLInputElement | HTMLTextAreaElement} */ (
           document.createElement(field.multiline ? 'textarea' : 'input'));
-        if (!field.multiline) input.type = 'text';
-        else input.rows = 4;
+        if (!field.multiline) /** @type {HTMLInputElement} */ (input).type = 'text';
+        else /** @type {HTMLTextAreaElement} */ (input).rows = 4;
         input.className = 'panel-input';
         input.value = field.value ?? '';
         if (field.placeholder) input.placeholder = field.placeholder;

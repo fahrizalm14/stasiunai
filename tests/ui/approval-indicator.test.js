@@ -24,7 +24,8 @@ test('the app flags a background chat during streaming and clears the permission
   const writes = [];
   let emit;
   platform.proc.spawn = (cmd, args) => {
-    if (!cmd.endsWith('/claude')) return spawn(cmd, args);
+    // The model probe falls back to the static list; only the turn process is scripted here.
+    if (!cmd.endsWith('/claude') || args.includes('--no-session-persistence')) return spawn(cmd, args);
     const exits = [];
     return {
       pid: Promise.resolve(1),

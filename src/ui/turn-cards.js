@@ -1,7 +1,9 @@
 import { t } from '../core/i18n/index.js';
 // Chat cards for a finished turn: "Butuh jawaban" questions and "Terblokir oleh izin" recovery.
 
-/** @param {string} tag @param {string} [className] @param {string} [text] */
+/** @template {keyof HTMLElementTagNameMap} K
+ * @param {K} tag @param {string} [className] @param {string} [text]
+ * @returns {HTMLElementTagNameMap[K]} */
 function el(tag, className = '', text = '') {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -35,6 +37,7 @@ export function createMemoryActionCard(handlers, getMessageId) {
     status.hidden = !status.textContent;
     if (action?.status) card.dataset.state = action.status;
     else delete card.dataset.state;
+    /** @type {HTMLElement[]} */
     const children = [el('div', 'turn-card-title', title && scope ? `${title} · ${scope}` : 'Aksi StasiunAI')];
     // Bold state label: a request still waiting for approval reads differently from one already settled.
     const state = { pending: 'Menunggu persetujuan', applied: 'Disimpan', dismissed: 'Dibatalkan',
@@ -45,14 +48,14 @@ export function createMemoryActionCard(handlers, getMessageId) {
     if (action?.status === 'pending' && handlers.onMemoryAction) {
       const controls = el('div', 'turn-card-actions');
       async function submit(approve) {
-        for (const node of controls.children) node.disabled = true;
+        for (const node of /** @type {any} */ (controls.children)) node.disabled = true;
         status.textContent = 'Memproses…';
         status.hidden = false;
         try { await handlers.onMemoryAction(getMessageId(), approve); }
         catch (failure) {
           if (card.contains(status)) {
             status.textContent = failure?.message || 'Aksi memori gagal.';
-            for (const node of controls.children) node.disabled = false;
+            for (const node of /** @type {any} */ (controls.children)) node.disabled = false;
           }
         }
       }
@@ -89,6 +92,7 @@ export function createQuestionCard(handlers, getMessageId) {
       : question.status === 'answered' ? t('chat.ui.40') : t('chat.ui.41'));
     header.append(title);
     const prompt = el('p', 'turn-card-text', question.prompt);
+    /** @type {HTMLElement[]} */
     const children = [header, prompt];
     if (!pending) {
       if (question.answer) children.push(el('p', 'turn-card-answer', t('extra.dynamic.6', { answer: question.answer })));
@@ -104,7 +108,7 @@ export function createQuestionCard(handlers, getMessageId) {
     async function submit(answer) {
       if (busy || !answer.trim()) return;
       busy = true;
-      card.querySelectorAll('button, textarea').forEach(node => { node.disabled = true; });
+      /** @type {NodeListOf<HTMLButtonElement>} */ (card.querySelectorAll('button, textarea')).forEach(node => { node.disabled = true; });
       status.textContent = t('chat.ui.43');
       status.hidden = false;
       try {
@@ -115,7 +119,7 @@ export function createQuestionCard(handlers, getMessageId) {
         status.textContent = t('chat.ui.45');
         status.hidden = false;
         busy = false;
-        card.querySelectorAll('button, textarea').forEach(node => { node.disabled = false; });
+        /** @type {NodeListOf<HTMLButtonElement>} */ (card.querySelectorAll('button, textarea')).forEach(node => { node.disabled = false; });
       }
     }
     if (question.options.length) {
@@ -188,6 +192,7 @@ export function createBlockedCard(handlers, getMessageId) {
     const resolved = blocked.state === 'resolved';
     const title = blocked.state === 'blocked' ? t('chat.ui.5')
       : resolved ? t('chat.ui.50') : t('chat.ui.51');
+    /** @type {HTMLElement[]} */
     const children = [
       el('div', 'turn-card-title', title),
       el('p', 'turn-card-text', resolved ? t('chat.ui.52') : blocked.message),

@@ -53,7 +53,7 @@ function parseOutput(output) {
 
 /**
  * @param {{
- *   scopes: ReturnType<import('./scopes.js').createMemoryScopes>,
+ *   scopes: ReturnType<typeof import('./scopes.js').createMemoryScopes>,
  *   runTask: (prompt: string, signal?: AbortSignal, meta?: {kind: string, conversationId: string|null}) => Promise<string>,
  *   getMark: (conversationId: string) => Promise<string|null>,
  *   setMark: (conversationId: string, mark: string) => Promise<void>,
@@ -62,6 +62,8 @@ function parseOutput(output) {
 export function createExtractor({ scopes, runTask, getMark, setMark }) {
   return {
     /** Extract from new messages. Only session-scoped items can become active automatically. */
+    /** @param {string} conversationId @param {any[]} messages
+     * @param {{projectId?: string|null, mode?: string, signal?: AbortSignal}} [options] */
     async run(conversationId, messages, { projectId = null, mode = 'suggest', signal } = {}) {
       const mark = await getMark(conversationId);
       const at = mark ? messages.findIndex(m => m.id === mark.split('|')[0]) : -1;

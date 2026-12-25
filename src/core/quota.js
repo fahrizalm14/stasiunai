@@ -66,6 +66,7 @@ export function quotasFromRows(rows) {
   const result = {};
   for (const row of rows) {
     if (!AGENTS.includes(row.provider)) continue;
+    /** @type {AgentQuota} */
     const quota = result[row.provider] ??= { agent: row.provider, groups: [], updatedAt: new Date(0).toISOString() };
     if (row.observedAt > observedAt(quota)) {
       quota.updatedAt = new Date(row.observedAt).toISOString();
@@ -146,7 +147,7 @@ export function createQuotaStore(platformOrGetter, opts = {}) {
 
   /**
    * Accept an observation only if it is not older than what we already have.
-   * @param {AgentId} agent @param {AgentQuota} next
+   * @param {AgentId} agent @param {AgentQuota & {observed?: any}} next
    */
   function accept(agent, next) {
     const current = data[agent];

@@ -265,12 +265,12 @@ export async function createDocxEditor({ bytes, libs, onChange, toast, pickImage
     if (restoreOrder >= 0) {
       const targetOrder = restoreOrder;
       restoreOrder = -1;
-      const target = page.querySelectorAll('[tabindex="0"]').find(n => n.dataset?.order === String(targetOrder));
+      const target = Array.from(/** @type {NodeListOf<HTMLElement>} */ (page.querySelectorAll('[tabindex="0"]'))).find(n => n.dataset?.order === String(targetOrder));
       target?.focus();
     } else if (hadFocusInPage && active) {
       const target = active.type === 'image'
-        ? page.querySelectorAll('.doc-img-wrap').find(n => n.dataset?.imgOrder === String(active.order))
-        : page.querySelectorAll('[tabindex="0"]').find(n => n.dataset?.order === String(active.order));
+        ? Array.from(/** @type {NodeListOf<HTMLElement>} */ (page.querySelectorAll('.doc-img-wrap'))).find(n => n.dataset?.imgOrder === String(active.order))
+        : Array.from(/** @type {NodeListOf<HTMLElement>} */ (page.querySelectorAll('[tabindex="0"]'))).find(n => n.dataset?.order === String(active.order));
       target?.focus();
     }
   }

@@ -80,7 +80,7 @@ export function serializeScope(memories, title) {
 
 /**
  * Build the stable part (app note, Global, Project). Full content when small, else an index.
- * @param {{ global: PrefixMemory[], project?: PrefixMemory[], projectId?: string|null, threshold?: number }} input
+ * @param {{ global: PrefixMemory[], project?: PrefixMemory[], projectId?: string|null, threshold?: number, includeAppNote?: boolean }} input
  * @returns {{ text: string, mode: 'full'|'index' }}
  */
 export function buildStablePrefix({ global, project = [], projectId = null, threshold = FULL_CONTENT_TOKEN_THRESHOLD, includeAppNote = true }) {

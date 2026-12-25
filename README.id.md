@@ -102,7 +102,7 @@ Detail lengkapnya ada di [spesifikasi](docs/SPEC.md) dan [protokol CLI](docs/ref
 
 ## Cara dibuat
 
-- **JavaScript murni (ES modules), tanpa build dan tanpa TypeScript.** Tipe ditulis dengan JSDoc. `index.html` langsung memuat `src/app.js`, sehingga file yang sama bisa dipakai di browser maupun sebagai artifact Claude.
+- **JavaScript (ES modules) tanpa build, sedang bermigrasi bertahap ke TypeScript.** Tipe ditulis dengan JSDoc dan diperiksa dengan `bun run typecheck`. `index.html` langsung memuat `src/app.js`, sehingga file yang sama bisa dipakai di browser maupun sebagai artifact Claude.
 - **Satu kontrak platform, beberapa implementasi.** `src/platform/desktop.js` memakai API desktop artifact Claude (`claude.use("desktop")`), `bridge.js` meneruskan panggilan ke server Bun lokal lewat WebSocket, dan `fake.js` atau mode demo dipakai untuk tes dan pratinjau.
 - **Penyimpanan:** `/usr/bin/sqlite3` bawaan macOS dengan FTS5 dan parameter terikat. Migrasinya bernomor di `src/core/store/migrations/`.
 - **Library dari CDN dengan versi dipatok:** DOMPurify, marked, dan highlight.js. Semua keluaran agen diperlakukan sebagai data, lalu ditampilkan lewat `textContent` atau HTML yang disanitasi.
@@ -160,6 +160,7 @@ Data StasiunAI disimpan di `~/.stasiunai/`. **Arsipkan** menyembunyikan chat. **
 ## Tes dan dokumen
 
 ```sh
+bun run typecheck  # TypeScript memeriksa tipe JSDoc
 bun test           # fixture dan SQLite uji
 bun run test:live  # CLI asli; memakai kuota akun Anda
 ```
