@@ -13,3 +13,8 @@ bun prototypes/tauri/run.js                     # buka UI untuk uji manual
 ```
 
 Data uji ada di `.stasiunai-test/`. Folder `src-tauri/target` berukuran sekitar 1 GB dan aman dihapus.
+
+Setelah build, tunggu giliran chat aktif selesai dan tutup jendela StasiunAI
+yang masih memakai profil. Buka `build/StasiunAI.app` dari Finder untuk
+memakai profil `~/.stasiunai/` yang sudah ada. Untuk menjalankan dengan
+profil uji, gunakan `run.js`.

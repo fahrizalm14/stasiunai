@@ -112,6 +112,9 @@ fn gate_canary_log(gate: State<'_, Gate>) -> Vec<String> {
 
 #[tauri::command(async)]
 fn gate_report(gate: State<'_, Gate>, name: String, report: Value) -> Result<(), Fail> {
+    if gate.options.is_empty() {
+        return Err(Fail::new("EACCES", "Laporan hanya tersedia dalam mode uji."));
+    }
     if name.is_empty() || !name.chars().all(|letter| letter.is_ascii_alphanumeric() || letter == '-') {
         return Err(Fail::new("EINVAL", "Nama laporan tidak valid."));
     }
@@ -124,6 +127,9 @@ fn gate_report(gate: State<'_, Gate>, name: String, report: Value) -> Result<(),
 /// Photograph this window's own page, which needs no screen recording permission.
 #[tauri::command(async)]
 fn gate_snapshot(window: tauri::WebviewWindow, gate: State<'_, Gate>, name: String) -> Result<(), Fail> {
+    if gate.options.is_empty() {
+        return Err(Fail::new("EACCES", "Cuplikan hanya tersedia dalam mode uji."));
+    }
     if name.is_empty() || !name.chars().all(|letter| letter.is_ascii_alphanumeric() || letter == '-') {
         return Err(Fail::new("EINVAL", "Nama gambar tidak valid."));
     }
@@ -164,12 +170,22 @@ fn main() {
         .skip(1)
         .filter_map(|arg| arg.strip_prefix("--").and_then(|rest| rest.split_once('=')).map(|(key, value)| (key.into(), value.into())))
         .collect();
-    let Some(home) = options.get("home").map(PathBuf::from).filter(|home| home.is_absolute()) else {
-        eprintln!("--home=/folder/uji wajib diisi agar data StasiunAI asli tidak terbuka.");
+    let direct_launch = options.is_empty();
+    let home = if direct_launch {
+        std::env::var_os("HOME").map(PathBuf::from)
+    } else {
+        options.get("home").map(PathBuf::from)
+    };
+    let Some(home) = home.filter(|home| home.is_absolute()) else {
+        eprintln!("Folder home tidak valid. Untuk mode uji, isi --home=/folder/uji.");
         std::process::exit(2);
     };
     let timer = Instant::now();
-    let path = if options.get("path").map(String::as_str) == Some("login") { login_path() } else { None };
+    let path = if direct_launch || options.get("path").map(String::as_str) == Some("login") {
+        login_path()
+    } else {
+        None
+    };
     let login_path_ms = timer.elapsed().as_millis();
     let loose = options.get("csp").map(String::as_str) == Some("loose");
     let eval_folder = options.get("eval").map(|_| home.join("eval"));
@@ -209,7 +225,7 @@ fn main() {
         .setup(move |app| {
             let (navigations, popups) = (events.clone(), events.clone());
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("StasiunAI Gate")
+                .title("StasiunAI")
                 .inner_size(1200.0, 780.0)
                 .min_inner_size(900.0, 600.0)
                 .title_bar_style(TitleBarStyle::Overlay)
