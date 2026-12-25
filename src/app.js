@@ -38,6 +38,7 @@ import { createComposer } from './ui/composer.js';
 import { describeModelQuota, openQuotaPopover } from './ui/quota-popover.js';
 import { createContextMeter, formatCompactTokens } from './ui/context-meter.js';
 import { modeSwitchTokens } from './ui/mode-switch.js';
+import { createIssueChat } from './ui/issue-chat.js';
 import { createRightPanel } from './ui/right-panel.js';
 import { createCodeEditorManager } from './ui/code-editor-manager.js';
 import { createDocumentOpener } from './ui/documents/document-opener.js';
@@ -275,6 +276,7 @@ function mountChatShell() {
     shell,
     getPlatform: () => (canSend(store.state) ? activePlatform : null),
     getWorkspace: persistence.getWorkspace,
+    getOriginFolder: conv => tasks.worktrees.originPath(conv),
     getBackgroundWork: () => store.backgroundWork,
     taskControls: { stopTurn: (conv, message) => {
       if (conv.running && message.status === 'streaming' && conv.messages.includes(message)) turns.stop(conv);
@@ -285,6 +287,11 @@ function mountChatShell() {
       const conv = store.getActiveConversation();
       if (conv) sideChats.ask(conv, `/btw ${text}`);
     },
+    onWorkOnIssue: createIssueChat({
+      store, createNewChat: persistence.createNewChat,
+      editText: (text, options) => composer.editText(text, options),
+      toast: (message, options) => toaster.show(message, options),
+    }),
     onOpenDocument: absPath => documentOpener.open(absPath),
     createMemoryTab: (view, deps) => createMemoryTab(view, {
       ...deps, memory, getHome: () => homeDir || '~', toast: (message, options) => toaster.show(message, options),
@@ -325,7 +332,7 @@ function mountChatShell() {
       });
     }),
   });
-  topbarRight.append(topbarSession, topbarContext, codeEditor.toggleBtn, rightPanel.toggleBtn);
+  topbarRight.append(topbarSession, topbarContext, codeEditor.toggleBtn, rightPanel.terminalBtn, rightPanel.toggleBtn);
   topbar.append(topbarLeft, topbarRight);
 
   const sidebarResize = createSidebarResize({ shell, toggleBtn: sidebarToggleBtn, topbarToggleBtn: topbarSidebarBtn });

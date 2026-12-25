@@ -11,9 +11,11 @@ import { createTerminalTab } from './panel-terminal.js';
 import { createArtifactsTab } from './panel-artifacts.js';
 import { createBrowserTab } from './panel-browser.js';
 import { createPanelNavigation } from './panel-navigation.js';
+import { createPopover } from './popover.js';
 import { createTasksTab } from './task-panel.js';
 import { createSideChatTab } from './panel-side-chat.js';
 import { createGitGraphTab } from './panel-git-graph.js';
+import { createIssuesTab } from './panel-issues.js';
 import { isEmptyDraft } from './state.js';
 import { normalizeWorkFolder } from '../core/background-work.js';
 
@@ -84,6 +86,7 @@ export function clampPanelWidth(width, viewportWidth = window.innerWidth || 1280
  *   shell: HTMLElement,
  *   getPlatform: () => import('../platform/contract.js').Platform | null,
  *   loadXtermImpl?: any,
+ *   getOriginFolder?: (conv: import('./state.js').Conversation) => string,
  *   revealTaskMessage?: (messageId: string, stepId?: string) => void,
  *   taskControls?: import('./task-panel.js').TaskControls,
  *   getBackgroundWork?: () => ReturnType<typeof import('../core/background-work.js').createBackgroundWork> | null,
@@ -91,6 +94,7 @@ export function clampPanelWidth(width, viewportWidth = window.innerWidth || 1280
  *     { setConversation(conv: any): void, onShow(): void, onHide(): void, refresh(): Promise<void> },
  *   onSideChatClose?: () => void,
  *   onSideChatSend?: (text: string) => void,
+ *   onWorkOnIssue?: (issue: import('../core/issues.js').IssueDetail, conv: any) => Promise<unknown>,
  * }} opts
  */
 export function createRightPanel(opts) {
@@ -200,6 +204,60 @@ export function createRightPanel(opts) {
     getPlatform,
     loadXtermImpl: opts.loadXtermImpl,
   });
+  const terminalBtn = document.createElement('button');
+  terminalBtn.type = 'button';
+  terminalBtn.className = 'topbar-panel-btn terminal-folder-btn';
+  terminalBtn.id = 'terminal-folder-button';
+  terminalBtn.setAttribute('aria-haspopup', 'menu');
+  terminalBtn.setAttribute('aria-expanded', 'false');
+  terminalBtn.setAttribute('aria-controls', 'terminal-folder-menu');
+  terminalBtn.appendChild(createIcon('terminal', { size: 16 }));
+  const terminalMenu = createPopover(shell, { restoreFocusOnDismiss: true });
+  terminalMenu.panel.id = 'terminal-folder-menu';
+  terminalMenu.panel.setAttribute('aria-labelledby', terminalBtn.id);
+
+  function translateTerminalButton() {
+    terminalBtn.title = t('terminal.open_builtin');
+    terminalBtn.setAttribute('aria-label', terminalBtn.title);
+  }
+  translateTerminalButton();
+
+  function openTerminal(cwd) {
+    terminalTab.setCwd(normalizeWorkFolder(cwd) || '~');
+    navigation.select('terminal');
+    if (!open) setOpen(true);
+  }
+
+  terminalBtn.addEventListener('click', () => {
+    if (terminalMenu.isOpen(terminalBtn)) {
+      terminalMenu.close(true);
+      return;
+    }
+    const worktree = currentConv?.worktree;
+    const mainFolder = worktree
+      ? (opts.getOriginFolder?.(currentConv) ?? worktree.repo)
+      : currentCwd;
+    const worktreeAvailable = Boolean(worktree?.path && !currentConv?.worktreeMissing);
+    terminalMenu.openMenu({
+      anchor: terminalBtn,
+      items: [
+        {
+          label: t('terminal.main_folder'), icon: 'folder', description: mainFolder,
+          onSelect: () => openTerminal(mainFolder),
+        },
+        {
+          label: t('terminal.worktree'), icon: 'git-branch',
+          description: worktreeAvailable ? worktree.path : t('terminal.worktree_unavailable'),
+          disabled: !worktreeAvailable,
+          onSelect: () => {
+            if (worktree?.path && currentConv?.worktree?.path === worktree.path && !currentConv.worktreeMissing) {
+              openTerminal(worktree.path);
+            }
+          },
+        },
+      ],
+    });
+  });
   const artifactsTab = createArtifactsTab(navigation.getView('artifacts'), {
     getPlatform,
     getWorkspace: opts.getWorkspace,
@@ -215,6 +273,7 @@ export function createRightPanel(opts) {
     onSend: text => opts.onSideChatSend?.(text),
   });
   const gitGraphTab = createGitGraphTab(navigation.getView('graph'), { getPlatform });
+  const issuesTab = createIssuesTab(navigation.getView('issues'), { getPlatform, onWorkOnIssue: opts.onWorkOnIssue });
 
   // Restore saved state
   const savedWidth = Number(readStorage(WIDTH_KEY));
@@ -252,6 +311,7 @@ export function createRightPanel(opts) {
       requestedChange = '';
     } else if (activeTab === 'plan') planTab.render(currentConv);
     else if (activeTab === 'graph') gitGraphTab.refresh();
+    else if (activeTab === 'issues') issuesTab.onShow();
     else if (activeTab === 'terminal') terminalTab.onShow();
     else if (activeTab === 'artifacts') artifactsTab.onShow();
     else if (activeTab === 'browser') browserTab.onShow();
@@ -291,6 +351,8 @@ export function createRightPanel(opts) {
 
   onLocaleChange(() => {
     translateToggle();
+    translateTerminalButton();
+    terminalMenu.close(true);
     refreshPanelLabels(panelEl);
   });
 
@@ -416,6 +478,7 @@ export function createRightPanel(opts) {
     if (switched) draftView = Boolean(conv && isEmptyDraft(conv));
     if (contextChanged) {
       terminalTab.onHide();
+      terminalMenu.close();
       navigation.restoreTabs(conv ? readConversationTabs(conv, cwd) : {});
       requestedChange = '';
     } else if (conv && idChanged) {
@@ -425,6 +488,7 @@ export function createRightPanel(opts) {
     tabConversationId = conv?.id ?? '';
     planTab.render(conv);
     gitGraphTab.render(conv);
+    issuesTab.setConversation(conv);
     renderTasks(conv);
     memoryTab?.setConversation(conv);
     browserTab.setConversation(conv);
@@ -433,7 +497,7 @@ export function createRightPanel(opts) {
 
     if (contextChanged || idChanged) {
       changesTab.setCwd(cwd);
-      terminalTab.setCwd(cwd);
+      if (contextChanged) terminalTab.setCwd(cwd);
       artifactsTab.setConversation(conv, {
         refreshNow: !contextChanged && open && ['', 'artifacts'].includes(navigation.getActive()),
       });
@@ -503,6 +567,7 @@ export function createRightPanel(opts) {
     el: panelEl,
     resizer,
     toggleBtn,
+    terminalBtn,
     isOpen: () => open,
     setOpen,
     toggle: () => setOpen(!open, true),

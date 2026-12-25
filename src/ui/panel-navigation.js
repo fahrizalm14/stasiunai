@@ -6,6 +6,7 @@ import { createPopover } from './popover.js';
 const toolsForLocale = () => [
   { id: 'changes', label: t('ui.extra.24'), icon: 'git-diff', detail: 'Status Git' },
   { id: 'graph', label: 'Git Graph', icon: 'git-branch', detail: t('ui.extra.25') },
+  { id: 'issues', label: 'Issue', icon: 'circle-dot', detail: t('panel.issues.detail') },
   { id: 'plan', label: t('ui.extra.26'), icon: 'list-checks', detail: t('ui.extra.27') },
   { id: 'tasks', label: 'Background Task', icon: 'cpu', detail: t('ui.extra.28') },
   { id: 'terminal', label: 'Terminal', icon: 'terminal', detail: t('ui.extra.29') },
