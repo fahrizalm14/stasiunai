@@ -4,7 +4,7 @@ import { t } from '../core/i18n/index.js';
 
 import { createIcon } from './icons.js';
 import { createSpinner } from './spinner.js';
-import { loadXterm, readTerminalTheme } from './terminal-assets.js';
+import { loadXterm, readTerminalFont, readTerminalTheme } from './terminal-assets.js';
 
 export const MAX_TERMINALS = 4;
 export { XTERM_ASSETS } from './terminal-assets.js';
@@ -121,14 +121,18 @@ export function createTerminalTab(container, opts) {
     resizeObserver.observe(stage);
   }
 
+  /** Terminals belong to a folder: another project's tabs are neither listed nor counted. */
+  const sessionsHere = () => sessions.filter(session => session.cwd === currentCwd);
+
   function renderTabs() {
-    addBtn.disabled = sessions.length >= MAX_TERMINALS || loading;
-    addBtn.title = sessions.length >= MAX_TERMINALS
+    const here = sessionsHere();
+    addBtn.disabled = here.length >= MAX_TERMINALS || loading;
+    addBtn.title = here.length >= MAX_TERMINALS
       ? `Maksimal ${MAX_TERMINALS} terminal aktif`
       : t('panel.static.25');
 
     const frag = document.createDocumentFragment();
-    for (const sess of sessions) {
+    for (const sess of here) {
       const item = document.createElement('div');
       item.className = sess.id === activeId ? 'term-tab is-active' : 'term-tab';
 
@@ -200,7 +204,7 @@ export function createTerminalTab(container, opts) {
 
   async function spawnTerminal(cwd) {
     const platform = opts.getPlatform();
-    if (!platform || loading || sessions.length >= MAX_TERMINALS) return;
+    if (!platform || loading || sessionsHere().length >= MAX_TERMINALS) return;
     /** @type {(import('../platform/contract.js').PtyHandle & { onError?: (listener: (error: Error) => void) => void }) | undefined} */
     let pty;
     let sess;
@@ -258,7 +262,7 @@ export function createTerminalTab(container, opts) {
       const hostEl = document.createElement('div');
       hostEl.className = 'term-instance';
       const term = new xtermMod.Terminal({
-        fontFamily: 'var(--font-mono), "SF Mono", Menlo, Monaco, Consolas, monospace',
+        fontFamily: readTerminalFont(),
         fontSize: 12,
         lineHeight: 1.35,
         cursorBlink: true,
@@ -310,7 +314,7 @@ export function createTerminalTab(container, opts) {
     const failure = failures.get(currentCwd);
     if (failure) {
       showStatus(failure, { retryCwd: currentCwd });
-    } else if (sessions.length < MAX_TERMINALS) {
+    } else if (sessionsHere().length < MAX_TERMINALS) {
       void spawnTerminal(currentCwd);
     } else {
       showStatus('', { key: 'terminal.limit', params: { count: MAX_TERMINALS } });

@@ -60,6 +60,17 @@ export function loadXterm() {
 }
 
 /**
+ * Resolved mono font stack. xterm measures glyphs on a canvas, which cannot read CSS
+ * variables: passing `var(--font-mono)` yields a wrong cell width and spread-out text.
+ */
+export function readTerminalFont() {
+  const token = typeof getComputedStyle === 'function'
+    ? getComputedStyle(document.documentElement).getPropertyValue?.('--font-mono')?.trim()
+    : '';
+  return token || '"SF Mono", Menlo, Monaco, Consolas, monospace';
+}
+
+/**
  * Derive an xterm theme from CSS design tokens.
  */
 export function readTerminalTheme() {

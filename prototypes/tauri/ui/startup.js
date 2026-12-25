@@ -48,6 +48,17 @@ async function requestFolderAccess(platform) {
   }
 }
 
+/** The host denies new windows, so web links go to the default browser. Frames cannot reach this listener. */
+function openWebLinksOutside(platform) {
+  document.addEventListener('click', event => {
+    const link = /** @type {Element} */ (event.target).closest?.('a[href]');
+    const url = /** @type {HTMLAnchorElement | null} */ (link)?.href ?? '';
+    if (event.defaultPrevented || !/^https?:/i.test(url)) return;
+    event.preventDefault();
+    void platform.proc.run('/usr/bin/open', [url]);
+  });
+}
+
 export async function detectPlatform({ activate }) {
   const { invoke } = /** @type {any} */ (window).__TAURI__.core;
   // Before the first await: otherwise the app paints, with its own loading banner, ahead of the splash.
@@ -67,6 +78,7 @@ export async function detectPlatform({ activate }) {
       // Asking early is a convenience; a failure here must not stop the app from starting.
       await requestFolderAccess(platform).catch(() => {});
     }
+    openWebLinksOutside(platform);
     await activate('desktop', platform);
     // The overlay title bar leaves these headers to stand in for it: drag to move, double-click to zoom.
     for (const header of document.querySelectorAll('.chat-topbar, .sidebar-brand')) {

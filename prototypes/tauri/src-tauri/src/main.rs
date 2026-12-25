@@ -1,6 +1,7 @@
 //! Throwaway Tauri gate for stage 1 of the migration. Not the production host.
 mod files;
 mod proc;
+mod pty;
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -47,6 +48,7 @@ pub struct Gate {
     login_path_ms: u128,
     options: HashMap<String, String>,
     procs: Arc<proc::Procs>,
+    ptys: Arc<pty::Ptys>,
     canary: Mutex<Vec<String>>,
     marks: Mutex<Vec<(String, u128)>>,
     events: Arc<Mutex<Vec<String>>>,
@@ -174,9 +176,11 @@ fn main() {
     let events = Arc::new(Mutex::new(Vec::new()));
     let previews = Arc::new(Mutex::new(Vec::<String>::new()));
     let procs = Arc::new(proc::Procs::default());
+    let ptys = Arc::new(pty::Ptys::default());
     let gate = Gate {
         started, home, path, login_path_ms, options,
         procs: procs.clone(),
+        ptys: ptys.clone(),
         canary: Mutex::default(),
         marks: Mutex::default(),
         events: events.clone(),
@@ -197,6 +201,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             proc::proc_spawn, proc::proc_write, proc::proc_end, proc::proc_kill, proc::proc_alive,
+            pty::pty_spawn, pty::pty_write, pty::pty_resize, pty::pty_kill,
             files::fs_read_text, files::fs_write_text, files::fs_append_text, files::fs_list, files::fs_exists,
             files::fs_mkdirp, files::fs_trash, files::fs_rename, files::fs_home,
             preview_put, gate_info, gate_mark, gate_canary, gate_canary_log, gate_report, gate_snapshot, gate_exit
@@ -262,6 +267,7 @@ fn main() {
         .run(move |app, event| {
             if let RunEvent::Exit = event {
                 app.state::<Gate>().procs.kill_all();
+                app.state::<Gate>().ptys.kill_all();
             }
         });
 }

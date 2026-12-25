@@ -33,10 +33,15 @@ const server = Bun.serve({
 const report = `${home}/reports/${suite}.json`;
 if (suite) await rm(report, { force: true });
 const opened = Bun.spawn(['/usr/bin/open', '-n', ...(suite ? ['-W'] : []), app, '--args',
-  `--home=${home}`, `--port=${server.port}`, ...args], {
+  // By hand, children need the terminal's PATH (`gh`, `node`); suites choose it themselves.
+  `--home=${home}`, `--port=${server.port}`, ...(suite ? [] : ['--path=login']), ...args], {
   stderr: 'inherit',
   // `open` hands its environment to the app. An app started from Finder never sees the terminal's PATH.
-  env: { HOME: homedir(), USER: process.env.USER ?? '', TMPDIR: process.env.TMPDIR ?? '/tmp' },
+  // The stand-in home sits inside this repository; without a ceiling git would report it as the chat's repo.
+  env: {
+    HOME: homedir(), USER: process.env.USER ?? '', TMPDIR: process.env.TMPDIR ?? '/tmp',
+    GIT_CEILING_DIRECTORIES: `${root}.stasiunai-test`,
+  },
 });
 const limit = setTimeout(() => {
   console.error('Batas 100 detik terlewati, aplikasi uji dihentikan.');

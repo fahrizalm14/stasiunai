@@ -67,6 +67,43 @@ function run(cmd, args, opts = {}) {
   });
 }
 
+function spawnPty({ cwd = '~', cols = 80, rows = 24 } = {}) {
+  const listeners = { data: [], exit: [], error: [] };
+  let held = '';
+  let exit;
+  let failed;
+  const channel = new Channel();
+  channel.onmessage = message => {
+    if (message.event === 'exit') {
+      exit = { exitCode: message.code };
+      for (const listener of listeners.exit) listener(exit);
+    } else if (listeners.data.length) {
+      for (const listener of listeners.data) listener(message.data);
+    } else held += message.data;
+  };
+  const started = call('pty_spawn', { cwd, cols, rows, onEvent: channel }).catch(error => {
+    failed = error;
+    for (const listener of listeners.error) listener(error);
+    return null;
+  });
+  const control = async (name, params) => {
+    const id = await started;
+    if (id !== null) await call(name, { id, ...params });
+  };
+  return {
+    onData(listener) {
+      listeners.data.push(listener);
+      if (held) listener(held);
+      held = '';
+    },
+    onExit(listener) { if (exit) queueMicrotask(() => listener(exit)); else listeners.exit.push(listener); },
+    onError(listener) { if (failed) queueMicrotask(() => listener(failed)); else listeners.error.push(listener); },
+    write: data => control('pty_write', { data }),
+    resize: (cols, rows) => control('pty_resize', { cols, rows }),
+    kill: () => control('pty_kill'),
+  };
+}
+
 export function createTauriPlatform() {
   const granted = async () => 'granted';
   return {
@@ -85,8 +122,7 @@ export function createTauriPlatform() {
       rename: (from, to) => call('fs_rename', { from, to }),
       home: () => call('fs_home'),
     },
-    // PTY belongs to stage 4; the terminal tab is out of scope here.
-    pty: { spawn() { throw Object.assign(new Error('ENOSYS: PTY belum ada di prototipe.'), { code: 'ENOSYS' }); } },
+    pty: { spawn: spawnPty },
     app: {
       async notify() { return false; },
       async notificationAccessState() { return 'unavailable'; },
