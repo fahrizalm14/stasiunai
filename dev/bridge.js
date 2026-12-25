@@ -1,11 +1,10 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { realpath, stat } from 'node:fs/promises';
 import { resolve, relative, isAbsolute, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { buildApp, distRoot } from './build.js';
 import { createSessionHost } from './bridge-sessions.js';
 import { collectProcess, createNodePlatform } from '../src/platform/node.js';
 
-const projectRoot = fileURLToPath(new URL('../', import.meta.url));
 const blockedName = /^(?:\.|auth\.json$|oauth_creds\.json$)/i;
 
 function send(socket, message) {
@@ -137,6 +136,7 @@ async function onMessage(socket, raw) {
 async function staticFile(request, root, pathname, sessionCookie) {
   const missing = () => new Response('File tidak tersedia.', { status: 404 });
   try {
+    root = await realpath(root);
     const decoded = decodeURIComponent(pathname);
     if (decoded.split('/').some(part => blockedName.test(part))) return missing();
     const path = await realpath(resolve(root, '.' + (decoded === '/' ? '/index.html' : decoded)));
@@ -154,15 +154,7 @@ async function staticFile(request, root, pathname, sessionCookie) {
         ...(sessionCookie && { 'Set-Cookie': sessionCookie }),
       },
     });
-  } catch (error) {
-    if (error.code === 'ENOENT' && pathname === '/') {
-      return new Response('Bridge StasiunAI aktif. Halaman chat tersedia pada TAHAP 2.', {
-        headers: {
-          'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
-          ...(sessionCookie && { 'Set-Cookie': sessionCookie }),
-        },
-      });
-    }
+  } catch {
     return missing();
   }
 }
@@ -176,11 +168,11 @@ function hasToken(value, token) {
 export async function startBridge({
   port = 0,
   token = randomBytes(32).toString('hex'),
-  root = projectRoot,
+  root = distRoot,
   platform = createNodePlatform(),
   serve = options => Bun.serve(options),
 } = {}) {
-  const folder = await realpath(root);
+  const folder = resolve(root);
   const sessions = createSessionHost({ platform });
   if (!token) throw rpcError('EINVAL', 'Token bridge wajib diisi.');
   // Cookies are shared by ports on the same host. Keep RPC credentials out of them.
@@ -232,6 +224,7 @@ export async function startBridge({
 }
 
 if (import.meta.main) {
+  await buildApp();
   const { url } = await startBridge();
   console.log(`Bridge StasiunAI: ${url}`);
 }

@@ -13,7 +13,6 @@
   <img src="https://img.shields.io/badge/platform-macOS-black?logo=apple" alt="Platform: macOS">
   <img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT">
   <img src="https://img.shields.io/badge/runtime-Bun-f9f1e1?logo=bun&logoColor=black" alt="Runtime: Bun">
-  <img src="https://img.shields.io/badge/no%20build%20step-ES%20modules-f7df1e?logo=javascript&logoColor=black" alt="No build step, ES modules">
   <img src="https://img.shields.io/badge/agents-Claude%20Code%20%7C%20Codex%20%7C%20Antigravity-8b5cf6" alt="Agents: Claude Code, Codex, Antigravity">
 </p>
 
@@ -104,10 +103,10 @@ Full details are in the [specification](docs/SPEC.md) and [CLI protocols](docs/r
 
 ## How it's built
 
-- **JavaScript (ES modules), no build step, moving to TypeScript in stages.** Types are JSDoc, checked with `bun run typecheck`. `index.html` loads `src/app.js` directly, so the same files run in a browser and as a Claude artifact.
+- **JavaScript ES modules, moving to TypeScript in stages.** Types are JSDoc, checked with `bun run typecheck`. Bun bundles the browser app and its local assets into `dist/`.
 - **One platform contract, several implementations.** `src/platform/desktop.js` uses the Claude artifact desktop API (`claude.use("desktop")`), `bridge.js` forwards calls to a local Bun server over WebSocket, and `fake.js` and demo mode cover tests and previews.
 - **Storage:** the macOS system `/usr/bin/sqlite3` with FTS5 and bound parameters. Migrations are numbered in `src/core/store/migrations/`.
-- **Pinned CDN libraries:** DOMPurify, marked, and highlight.js. All agent output is treated as data and rendered through `textContent` or sanitized HTML.
+- **Local libraries:** Bun bundles the Markdown renderer and ships terminal, editor, diagram, and document assets with the app. All agent output is treated as data and rendered through `textContent` or sanitized HTML.
 - **Built with AI coding agents.** Development uses agents such as Claude Code, guided by the rules in [AGENTS.md](AGENTS.md). Stages and backlog live in [docs/](docs/).
 
 ```text
@@ -131,8 +130,8 @@ This uses the **artifact desktop app** feature of Claude Desktop. An artifact wi
 
 To publish your own copy instead:
 
-1. Clone this repo.
-2. In Claude Desktop, or Claude Code with the artifact tools, ask Claude to publish the repo folder as an artifact. Use `index.html` as the entry page, include `src/` and `styles/` at the same paths, and enable the `desktop` capability. The permission manifest (`full-access`, `notifications`) is already in `index.html`.
+1. Clone this repo, then run `bun install` and `bun run build`.
+2. In Claude Desktop or Claude Code with artifact tools, ask Claude to publish the contents of `dist/` as an artifact. Use its `index.html` as the entry page and enable the `desktop` capability. The entry page includes the permission manifest (`full-access`, `notifications`).
 3. Open the artifact in Claude Desktop and choose **Install as app** (*Pasang sebagai app*).
 4. Open the StasiunAI app and grant permissions when asked on first use. Permissions are asked again whenever a new artifact version is published.
 
@@ -149,7 +148,7 @@ bun install
 bun run dev
 ```
 
-The terminal prints a URL like `http://127.0.0.1:<port>/?token=...`. Open that full URL in your browser. The bridge only listens on `127.0.0.1` and rejects requests without that random token. The integrated terminal in this mode needs `node-pty`. Without it, everything else still works.
+`bun run dev` builds the app before starting the bridge. Restart it to rebuild after source changes. The terminal prints a URL like `http://127.0.0.1:<port>/?token=...`. Open that full URL in your browser. The bridge only listens on `127.0.0.1` and rejects requests without that random token. The integrated terminal in this mode needs `node-pty`. Without it, everything else still works.
 
 ### 3. Demo mode
 

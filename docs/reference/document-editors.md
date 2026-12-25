@@ -15,14 +15,14 @@ Editor ruang kerja membuka format di bawah ini dengan editor bawaan. File lain t
 
 | Pustaka | Versi | Lisensi | Dipakai untuk | Cara dimuat |
 | --- | --- | --- | --- | --- |
-| JSZip | 3.10.1 | MIT atau GPLv3 (dual) | Membaca dan menulis paket OOXML | CDN jsDelivr dengan SRI, lazy |
-| pdf.js (`pdfjs-dist`) | 4.10.38 | Apache-2.0 | Render halaman, lapisan teks untuk pencarian | CDN jsDelivr (ESM), lazy, `isEvalSupported: false`. Worker berjalan di thread utama. |
-| pdf-lib | 1.17.1 | MIT | Menulis anotasi PDF | CDN jsDelivr dengan SRI, lazy |
+| JSZip | 3.10.1 | MIT atau GPLv3 (dual) | Membaca dan menulis paket OOXML | Bundel lokal, dimuat sesuai kebutuhan |
+| pdf.js (`pdfjs-dist`) | 4.10.38 | Apache-2.0 | Render halaman, lapisan teks untuk pencarian | Aset ESM lokal, dimuat sesuai kebutuhan, `isEvalSupported: false`. Worker berjalan di thread utama. |
+| pdf-lib | 1.17.1 | MIT | Menulis anotasi PDF | Bundel lokal, dimuat sesuai kebutuhan |
 | SheetJS CE | 0.20.3 | Apache-2.0 | Membaca `.xls`, mengonversi ke `.xlsx` | Disertakan di `src/vendor/sheetjs/`, lazy |
 | @xmldom/xmldom | 0.8.10 | MIT | Hanya untuk tes, sebagai pengganti `DOMParser` | `devDependencies` |
 
 - SheetJS disertakan di repo karena npm dan jsDelivr hanya menyediakan 0.18.5, yang terkena CVE-2023-30533 dan CVE-2024-22363 saat membaca file buatan. CSP halaman hanya mengizinkan cdnjs, jsDelivr/npm, dan unpkg. Asal file dan hash SHA-256 dicatat di `src/vendor/sheetjs/README.md`.
-- JSZip dan pdf-lib juga dipasang sebagai `devDependencies` agar tes memakai build yang sama dengan CDN.
+- Build dan tes memakai JSZip dan pdf-lib dari versi yang dipatok di `bun.lock`.
 - Tidak ada pustaka yang dimuat saat aplikasi mulai. Membuka, menyunting, mengurutkan, mencari, dan menyimpan berjalan lokal tanpa memanggil model.
 
 ## Penyimpanan

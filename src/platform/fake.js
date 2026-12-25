@@ -1,6 +1,6 @@
 /** @typedef {import('./contract.js').Platform} Platform */
 
-const sampleBase = new URL('../../docs/reference/cli-samples/', import.meta.url);
+const samplePath = 'docs/reference/cli-samples/';
 
 function fsError(code, path) {
   return Object.assign(new Error(`${code}: ${path}`), { code });
@@ -151,6 +151,10 @@ function startReplay(pid, load, delay, chunkSize) {
 }
 
 async function fetchSample(name) {
+  const documentBase = typeof document === 'undefined' ? undefined : document.baseURI;
+  const sampleBase = documentBase
+    ? new URL(samplePath, documentBase)
+    : new URL(`../../${samplePath}`, import.meta.url);
   const response = await fetch(new URL(`${name}.jsonl`, sampleBase));
   if (!response.ok) throw fsError('ENOENT', `${name}.jsonl`);
   const stdout = await response.text();

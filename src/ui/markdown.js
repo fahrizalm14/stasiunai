@@ -1,4 +1,5 @@
 // Safe Markdown renderer using DOMPurify 3.5.0 inside an isolated Shadow DOM.
+import DOMPurify from 'dompurify';
 import { enhanceCallouts, enhanceCodeCopy, enhanceCodeFolding, enhanceTables } from './markdown-enhance.js';
 import { renderMermaidEmbeds } from './markdown-mermaid.js';
 import { renderMathEmbeds } from './markdown-math.js';
@@ -124,7 +125,7 @@ export function createMarkdownView({ resolveImage, onOpenLink } = {}) {
     lastPaint = performance.now();
 
     try {
-      const cleanFragment = /** @type {any} */ (window).DOMPurify?.sanitize(markdownToHtml(next), {
+      const cleanFragment = DOMPurify.sanitize?.(markdownToHtml(next), {
         ALLOWED_TAGS,
         ALLOWED_ATTR,
         ALLOW_DATA_ATTR: false,

@@ -2,11 +2,11 @@
 // arrived. The definition is treated as data: directives, click actions, and markup are refused before Mermaid
 // sees it, Mermaid runs in strict mode, and the SVG it returns is sanitized before it enters the page.
 
+import DOMPurify from 'dompurify';
 import { t } from '../core/i18n/index.js';
-import { loadScriptOnce } from './lazy-script.js';
+import { loadAssetOnce } from './lazy-script.js';
 
-export const MERMAID_URL = 'https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js';
-export const MERMAID_INTEGRITY = 'sha384-rbtjAdnIQE/aQJGEgXrVUlMibdfTSa4PQju4HDhN3sR2PmaKFzhEafuePsl9H/9I';
+const MERMAID_URL = './assets/mermaid/mermaid.min.js';
 
 const MAX_SOURCE = 20000;
 const MAX_CACHED = 60;
@@ -76,8 +76,8 @@ function currentTheme() {
  * @param {any} [purify]
  * @returns {DocumentFragment | null}
  */
-export function sanitizeSvg(svg, purify = /** @type {any} */ (globalThis).DOMPurify ?? /** @type {any} */ (globalThis.window)?.DOMPurify) {
-  if (!purify) return null;
+export function sanitizeSvg(svg, purify = DOMPurify) {
+  if (!purify?.sanitize) return null;
   const onElement = (node, data) => {
     if (data.tagName === 'style') node.textContent = cleanCss(node.textContent);
   };
@@ -199,7 +199,7 @@ export function renderMermaidEmbeds(root, { onSettled } = {}) {
     inflight.set(key, waiting);
     const job = queue.then(async () => {
       try {
-        if (!globalThis.mermaid) await loadScriptOnce(MERMAID_URL, MERMAID_INTEGRITY);
+        if (!globalThis.mermaid) await loadAssetOnce(MERMAID_URL);
         remember(key, { fragment: await typeset(source, theme) });
       } catch (error) {
         const detail = errorLine(error);

@@ -1,40 +1,29 @@
-// Loads a pinned third-party script once, on first use. Used for heavy renderers (Mermaid, KaTeX) so the
-// chat only downloads them when an answer contains a diagram or a formula.
+// Load a local library once, and let a later call retry a failed request.
 
 /** @type {Map<string, Promise<void>>} */
 const loading = new Map();
 
-/**
- * Load a classic script from an allowed CDN with Subresource Integrity.
- * Resolves once the script ran; rejects on network failure or integrity mismatch. A failed load is retried
- * on the next call.
- * @param {string} url Pinned https:// URL.
- * @param {string} integrity `sha384-…` digest of the file.
- * @returns {Promise<void>}
- */
-export function loadScriptOnce(url, integrity) {
-  const known = loading.get(url);
+/** @param {string} path Relative path to a bundled asset. */
+export function loadAssetOnce(path) {
+  const known = loading.get(path);
   if (known) return known;
-  const pending = /** @type {Promise<void>} */ (new Promise((resolve, reject) => {
-    if (!/^https:\/\//i.test(url)) {
-      reject(new Error('Hanya URL https:// yang diizinkan.'));
-      return;
+  const pending = new Promise((resolve, reject) => {
+    const node = path.endsWith('.css') ? document.createElement('link') : document.createElement('script');
+    if (node instanceof HTMLLinkElement) {
+      node.rel = 'stylesheet';
+      node.href = path;
+    } else {
+      node.src = path;
+      node.async = true;
     }
-    const script = document.createElement('script');
-    script.src = url;
-    script.async = true;
-    if (integrity) {
-      script.integrity = integrity;
-      script.crossOrigin = 'anonymous';
-    }
-    script.addEventListener('load', () => resolve());
-    script.addEventListener('error', () => {
-      script.remove();
+    node.onload = () => resolve(undefined);
+    node.onerror = () => {
+      node.remove();
       reject(new Error('Pustaka gagal dimuat.'));
-    });
-    document.head.appendChild(script);
-  }));
-  loading.set(url, pending);
-  pending.catch(() => loading.delete(url));
+    };
+    document.head.appendChild(node);
+  });
+  loading.set(path, pending);
+  pending.catch(() => loading.delete(path));
   return pending;
 }

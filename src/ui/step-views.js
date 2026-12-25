@@ -1,5 +1,7 @@
 // DOM pieces for rich agent steps: +/− stats, inline diffs, command blocks and the todo checklist.
 // All agent data goes in through textContent only.
+import purify from 'dompurify';
+import hljs from 'highlight.js';
 import { outputMode, renderCodeOutput } from './code-output.js';
 import { shellCommand } from './step-activity.js';
 
@@ -33,16 +35,16 @@ export function languageForPath(path = '') {
  * @param {string} language
  */
 export function highlightInto(el, text, language) {
-  const hljs = globalThis.hljs;
-  const purify = globalThis.DOMPurify;
   if (language && text && hljs?.getLanguage?.(language) && purify?.sanitize) {
     try {
       const html = hljs.highlight(text, { language, ignoreIllegals: true }).value;
       const fragment = purify.sanitize(html, {
         ALLOWED_TAGS: ['span'], ALLOWED_ATTR: ['class'], RETURN_DOM_FRAGMENT: true,
       });
-      el.replaceChildren(fragment);
-      return;
+      if (fragment?.nodeType === 11) {
+        el.replaceChildren(fragment);
+        return;
+      }
     } catch {
       // Fall through to plain text.
     }

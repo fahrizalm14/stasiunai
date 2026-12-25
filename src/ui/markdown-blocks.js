@@ -1,7 +1,8 @@
-// HTML for the block-level Markdown pieces shared by the marked renderer and the built-in fallback renderer:
+// HTML for the block-level Markdown pieces used by the Markdown renderer:
 // code blocks (line numbers, fold, Mermaid slot), callouts, and tables with a copy action.
 // Everything here is a string that the view sanitizes with DOMPurify before it reaches the DOM.
 
+import highlighter from 'highlight.js';
 import { t } from '../core/i18n/index.js';
 
 /**
@@ -28,7 +29,6 @@ export function escapeHtml(text) {
 export function renderCode(text, info = '', { closed = true } = {}) {
   const language = info.trim().split(/\s+/, 1)[0] || '';
   const diagram = closed && language.toLowerCase() === 'mermaid';
-  const highlighter = globalThis.hljs;
   let code = escapeHtml(text);
   if (language && highlighter?.getLanguage(language)) {
     code = highlighter.highlight(text, { language, ignoreIllegals: true }).value;

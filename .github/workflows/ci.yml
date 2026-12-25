@@ -20,6 +20,7 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
+      - run: bun run build
       - run: bun run typecheck
       # Some storage-backed tests take longer than Bun's 5 s default.
       - run: bun test --timeout 30000

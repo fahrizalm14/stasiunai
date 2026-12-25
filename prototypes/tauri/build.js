@@ -2,17 +2,14 @@
 import { $ } from 'bun';
 import { cp, mkdir, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { buildApp } from '../../dev/build.js';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const dist = `${here}dist`;
 await rm(dist, { recursive: true, force: true });
-await mkdir(dist, { recursive: true });
-
-const result = await Bun.build({
-  entrypoints: [`${root}src/app.js`],
+await buildApp({
   outdir: dist,
-  target: 'browser',
   plugins: [{
     name: 'prototype-startup',
     setup(build) {
@@ -21,14 +18,8 @@ const result = await Bun.build({
     },
   }],
 });
-if (!result.success) throw new AggregateError(result.logs, 'Bundel gagal.');
-
-await cp(`${root}styles`, `${dist}/styles`, { recursive: true });
-// The vendor scripts stay classic scripts because the UI reads their globals (fixed in stage 2).
-await cp(`${root}src/vendor`, `${dist}/src/vendor`, { recursive: true });
-const html = (await Bun.file(`${root}index.html`).text())
-  .replace(/^.*id="claude-artifacts-manifest".*\n/m, '')
-  .replace('./src/app.js', './app.js');
+const html = (await Bun.file(`${dist}/index.html`).text())
+  .replace(/^.*id="claude-artifacts-manifest".*\n/m, '');
 await Bun.write(`${dist}/index.html`, html);
 
 if (process.argv.includes('--ui-only')) process.exit();

@@ -9,12 +9,11 @@ import {
 import { markdownToHtml } from '../../src/ui/markdown-renderer.js';
 import { waitFor, withDOM } from './dom-fixture.js';
 
-// No `marked` global in tests, so these run the built-in renderer; the same blocks feed the marked renderer.
-
 test('code blocks number lines from 1 outside the code and keep fold and copy buttons in the header', () => {
   const html = markdownToHtml('```js\nconst a = 1;\nconst b = 2;\nconst c = 3;\n```');
   expect(html).toContain('<div class="code-gutter" aria-hidden="true">1\n2\n3</div>');
-  expect(html).toContain('<pre><code>const a = 1;\nconst b = 2;\nconst c = 3;</code></pre>');
+  expect(html).toContain('class="hljs-keyword"');
+  expect(html.replace(/<span class="hljs-[^"]+">|<\/span>/g, '')).toContain('<pre><code>const a = 1;\nconst b = 2;\nconst c = 3;</code></pre>');
   expect(html).toMatch(/<button type="button" class="fold-btn" aria-expanded="true">Lipat<\/button>/);
   expect(html).toContain('class="copy-btn"');
   // The gutter is a sibling of <pre>, so the copy button (it reads <code>) never sees line numbers.
@@ -305,14 +304,13 @@ test('a formula that fails or has no renderer keeps its original text', () => wi
   let options;
   let sanitized;
   const good = node('$x^2$');
-  globalThis.DOMPurify = {
+  const purifier = {
     sanitize(markup, config) {
       sanitized = { markup, config };
       return { childNodes: [{}], cloneNode: () => Object.assign(document.createElement('span'), { _text: 'x²' }) };
     },
   };
-  renderMathEmbeds(good.holder, { katex: { renderToString(tex, opts) { options = opts; return `<span>${tex}</span>`; } } });
-  delete globalThis.DOMPurify;
+  renderMathEmbeds(good.holder, { purifier, katex: { renderToString(tex, opts) { options = opts; return `<span>${tex}</span>`; } } });
   expect(options).toMatchObject({ trust: false, throwOnError: true, output: 'mathml', displayMode: false });
   expect(sanitized.config.USE_PROFILES).toEqual({ html: true, mathMl: true });
   expect(good.el.className).toContain('is-rendered');
@@ -333,13 +331,6 @@ test('re-running renderMathEmbeds skips already rendered formulas and concurrent
   const mathHolder = document.createElement('div');
   mathHolder.append(mathEl);
   let calls = 0;
-  globalThis.DOMPurify = {
-    addHook() {},
-    removeHook() {},
-    sanitize() {
-      return { childNodes: [{}], cloneNode: () => Object.assign(document.createElement('span'), { textContent: 'a+b' }) };
-    },
-  };
   const katex = { renderToString() { calls += 1; return '<math>a+b</math>'; } };
   renderMathEmbeds(mathHolder, { katex });
   renderMathEmbeds(mathHolder, { katex });
@@ -380,5 +371,12 @@ test('re-running renderMathEmbeds skips already rendered formulas and concurrent
   expect(first.block.className).toContain('is-rendered');
   expect(second.block.className).toContain('is-rendered');
   delete globalThis.mermaid;
-  delete globalThis.DOMPurify;
+}, {
+  purifier: {
+    addHook() {},
+    removeHook() {},
+    sanitize() {
+      return { childNodes: [{}], cloneNode: () => Object.assign(document.createElement('span'), { textContent: 'a+b' }) };
+    },
+  },
 }));
