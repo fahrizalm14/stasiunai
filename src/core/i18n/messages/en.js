@@ -466,6 +466,7 @@ export const messages = {
   "changes.discard_path": "Discard changes to {path}",
   "changes.discard_many": "Changes to {count} files will be discarded. {trash} files will be moved to the Trash.",
   "changes.restore_head": "Local changes to \"{path}\" will be reverted to the last committed version (HEAD).",
+  "model.reload": "Reload models",
   "model.retry_catalog": "Retry loading {agent}",
   "model.view_quota": "View quota",
   "quota.hours": "{count} hr",

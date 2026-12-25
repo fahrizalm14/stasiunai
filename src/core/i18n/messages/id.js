@@ -467,6 +467,7 @@ export const messages = {
   "changes.discard_path": "Batalkan {path}",
   "changes.discard_many": "Perubahan pada {count} file akan dibatalkan. {trash} file akan dipindah ke Sampah.",
   "changes.restore_head": "Perubahan lokal pada \"{path}\" akan dikembalikan ke versi terakhir (HEAD).",
+  "model.reload": "Muat ulang model",
   "model.retry_catalog": "Coba muat ulang {agent}",
   "model.view_quota": "Lihat kuota",
   "quota.hours": "{count} jam",

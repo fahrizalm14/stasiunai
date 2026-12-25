@@ -139,6 +139,36 @@ test('model menu refresh closes submenu and detached rows cannot open a submenu'
   expect(root.querySelector('.popover-submenu')).toBeNull();
 }));
 
+test('model menu reload refreshes every agent catalog, keeps the menu open and reports a stale list', () => withDOM(root => {
+  const anchor = document.createElement('button');
+  root.append(anchor);
+  const popover = createPopover(root);
+  const state = createSampleState([{ id: 'neon', label: 'Neon', efforts: [] }]);
+  const conv = createSampleConv();
+  const calls = [];
+  const menu = openModelMenu(popover, {
+    anchor, state, conv,
+    onSelectModel: () => {},
+    onRequestModels: (agent, options) => calls.push([agent, options]),
+  });
+  const reload = () => root.querySelector('.model-reload-item');
+
+  reload().dispatchEvent(new Event('click'));
+  expect(calls).toEqual(['claude', 'codex', 'agy'].map(agent => [agent, { refresh: true }]));
+  expect(popover.isOpen(anchor)).toBe(true);
+
+  state.loadingModels.claude = true;
+  menu.refresh(state, conv);
+  expect(reload().disabled).toBe(true);
+
+  state.loadingModels.claude = false;
+  state.modelErrors.claude = true;
+  menu.refresh(state, conv);
+  expect(reload().disabled).toBeFalsy();
+  expect(root.querySelector('.is-error')).not.toBeNull();
+  popover.close(false);
+}));
+
 test('createBrandMarkSvg follows theme tokens and gives each mark its own rail gradient', () => withDOM(() => {
   const first = createBrandMarkSvg(24);
   const second = createBrandMarkSvg(48);

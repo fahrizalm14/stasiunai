@@ -183,12 +183,12 @@ const pendingModels = new Map();
  * In desktop mode prior to permission grant, avoid invoking CLI-backed model discovery.
  * @param {import('./ui/state.js').AgentId} agent
  */
-function ensureModelsLoaded(agent) {
+function ensureModelsLoaded(agent, { refresh = false } = {}) {
   const { state } = store;
-  if (!activePlatform || !canSend(state) || state.modelsByAgent[agent].length) return Promise.resolve();
+  if (!activePlatform || !canSend(state) || (!refresh && state.modelsByAgent[agent].length)) return Promise.resolve();
   if (pendingModels.has(agent)) return pendingModels.get(agent);
   state.loadingModels[agent] = true;
-  const loading = Promise.resolve().then(() => loadModels(agent)).finally(() => {
+  const loading = Promise.resolve().then(() => loadModels(agent, refresh)).finally(() => {
     pendingModels.delete(agent);
     state.loadingModels[agent] = false;
     store.notify();
@@ -198,10 +198,10 @@ function ensureModelsLoaded(agent) {
   return loading;
 }
 
-async function loadModels(agent) {
+async function loadModels(agent, refresh) {
   const { state } = store;
   try {
-    const { models, defaultModel } = await loadAgentModels(activePlatform, agent, state.platformMode === 'demo');
+    const { models, defaultModel } = await loadAgentModels(activePlatform, agent, state.platformMode === 'demo', { refresh });
     state.modelsByAgent[agent] = models;
     state.defaultModels[agent] = defaultModel;
     state.modelErrors[agent] = false;
