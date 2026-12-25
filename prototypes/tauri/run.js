@@ -15,7 +15,10 @@ const tag = args.join('').replace(/[^a-z0-9]+/gi, '-') || '-ui';
 const home = `${root}.stasiunai-test/tauri-home${tag}`;
 await mkdir(`${home}/reports`, { recursive: true });
 await mkdir(`${home}/eval`, { recursive: true });
-for (const name of ['.local', '.bun']) await symlink(`${homedir()}/${name}`, `${home}/${name}`).catch(() => {});
+await mkdir(`${home}/.codex`, { recursive: true });
+// The app reads Codex's model list and sessions itself. Credentials are deliberately left out.
+const linked = ['.local', '.bun', '.codex/models_cache.json', '.codex/config.toml', '.codex/sessions', '.codex/session_index.jsonl'];
+for (const name of linked) await symlink(`${homedir()}/${name}`, `${home}/${name}`).catch(() => {});
 
 const server = Bun.serve({
   hostname: 'localhost', port: 0,
