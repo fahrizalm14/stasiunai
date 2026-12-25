@@ -91,8 +91,9 @@ export function startAgentTurn(platform, agent, params, isDemo = false) {
  * @param {Partial<import('../core/agents/common.js').AgentOptions>} params @param {boolean} [isDemo]
  */
 export function prewarmAgentTurn(platform, agent, params, isDemo = false) {
-  if (isDemo || !adapters[agent]?.prewarm) return Promise.resolve(false);
-  return adapters[agent].prewarm(platform, params);
+  const adapter = /** @type {any} */ (adapters[agent]);
+  if (isDemo || !adapter?.prewarm) return Promise.resolve(false);
+  return adapter.prewarm(platform, params);
 }
 
 /**

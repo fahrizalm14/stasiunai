@@ -20,26 +20,27 @@ import { readSessionForImport, scanAgySessions, scanClaudeSessions, scanCodexSes
 
 /**
  * @param {{
- *   store: ReturnType<import('./state.js').createStore>,
+ *   store: ReturnType<typeof import('./state.js').createStore>,
  *   getTurns: () => ReturnType<typeof import('./turns.js').createChatTurns>,
  *   persistence: ReturnType<typeof import('./persist.js').createPersistence>,
  *   quota: ReturnType<typeof import('../core/quota.js').createQuotaStore>,
- *   getPlatform: () => import('../platform/contract.js').Platform | null,
+ *   getPlatform: () => import('../core/agents/common.js').HostPlatform | null,
  *   onWorkdirChange?: (conv: Conversation) => void,
  *   compactChat?: (conv: Conversation) => Promise<boolean | null>,
  * }} deps
  */
 export function createTaskFeatures({ store, getTurns, persistence, quota, getPlatform, onWorkdirChange, compactChat }) {
+  /** @type {(message: string, options?: any) => void} */
   let toast = (_message, _options) => {};
   let notificationOffered = false;
   const turnsProxy = /** @type {any} */ ({
-    send: (...args) => getTurns().send(...args),
+    send: (...args) => /** @type {any} */ (getTurns()).send(...args),
     stop: conv => getTurns().stop(conv),
-    adopt: (...args) => getTurns().adopt(...args),
-    input: (...args) => getTurns().input(...args),
-    canInput: (...args) => getTurns().canInput(...args),
-    folderOwner: (...args) => getTurns().folderOwner(...args),
-    answerApproval: (...args) => getTurns().answerApproval(...args),
+    adopt: (...args) => /** @type {any} */ (getTurns()).adopt(...args),
+    input: (...args) => /** @type {any} */ (getTurns()).input(...args),
+    canInput: (...args) => /** @type {any} */ (getTurns()).canInput(...args),
+    folderOwner: (...args) => /** @type {any} */ (getTurns()).folderOwner(...args),
+    answerApproval: (...args) => /** @type {any} */ (getTurns()).answerApproval(...args),
   });
 
   /**
@@ -85,7 +86,7 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     const options = turnRequest ? { turnRequest } : undefined;
     void (async () => {
       let shown = false;
-      try { shown = (await platform?.app?.notify?.(text)) === true; } catch { /* Use the in-app fallback. */ }
+      try { shown = /** @type {unknown} */ (await platform?.app?.notify?.(text)) === true; } catch { /* Use the in-app fallback. */ }
       if (shown) {
         if (turnRequest) toast(text, { turnRequest });
         return;
@@ -108,9 +109,9 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     quotaState: (agent, model) => quota.status(/** @type {any} */ (agent), model ?? '').state,
     ensureLoaded: conv => persistence.ensureLoaded(conv),
     // Turns the host still owns after a reload (bridge sessions); the desktop host has none.
-    liveTurns: async () => (await getPlatform()?.sessions?.list?.() ?? [])
+    liveTurns: async () => (await /** @type {any} */ (getPlatform())?.sessions?.list?.() ?? [])
       .filter(session => session.state === 'running' || session.state === 'exited').map(session => session.id),
-    releaseTurn: id => getPlatform()?.sessions?.kill?.(id, 'SIGKILL'),
+    releaseTurn: id => /** @type {any} */ (getPlatform())?.sessions?.kill?.(id, 'SIGKILL'),
     notifyDone,
     onRetryNeedsConfirmation({ conv, message, context, override }) {
       const folder = context?.cwd || conv.cwd || '~';

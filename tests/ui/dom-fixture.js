@@ -38,6 +38,7 @@ class Element extends EventTarget {
   append(...children) {
     for (const child of children) {
       if (child.fragment) this.append(...child.children);
+      else if (typeof child === 'string') this.appendChild(Object.assign(new Element(), { _text: child }));
       else this.appendChild(child);
     }
   }
@@ -53,6 +54,7 @@ class Element extends EventTarget {
     this.append(...children);
   }
   remove() {
+    if (!this.parent) return;
     this.parent.children = this.parent.children.filter(child => child !== this);
     this.parent = null;
     if (this.contains(document.activeElement)) document.activeElement = null;
@@ -124,7 +126,8 @@ export function enter(el) {
 }
 
 export async function waitFor(read, expected) {
-  const deadline = Date.now() + 2_000;
+  // Longer than the app's storage retry delays (500 + 1500 ms) before the memory fallback.
+  const deadline = Date.now() + 4_000;
   while (read() !== expected && Date.now() < deadline) await Bun.sleep(5);
   expect(read()).toBe(expected);
 }

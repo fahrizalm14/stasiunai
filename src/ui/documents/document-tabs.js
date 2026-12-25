@@ -21,7 +21,7 @@ import { isTypingTarget } from './doc-ui.js';
 
 /**
  * Build the editor for a document kind.
- * @param {{ kind: string, bytes: Uint8Array, onChange: () => void, toast?: Function, pickImage?: Function, promptText?: Function, loadLibs?: (kind: string) => Promise<any> }} opts
+ * @param {{ kind: string, bytes: Uint8Array, onChange: () => void, toast?: any, pickImage?: any, promptText?: any, loadLibs?: (kind: string) => Promise<any> }} opts
  * @returns {Promise<DocumentEditor>}
  */
 export async function createDocumentEditor({ kind, bytes, onChange, toast, pickImage, promptText, loadLibs = libsFor }) {

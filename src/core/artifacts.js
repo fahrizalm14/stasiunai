@@ -12,7 +12,7 @@ export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
 
 /** @typedef {'html'|'markdown'|'text'|'svg'|'image'|'pdf'|'document'} ArtifactKind */
-/** @typedef {{ path: string, name: string, kind: ArtifactKind, source: 'step'|'antigravity'|'codex'|'upload' }} ArtifactItem */
+/** @typedef {{ path: string, name: string, kind: ArtifactKind, source: 'step'|'antigravity'|'codex'|'upload', projectRoot?: string }} ArtifactItem */
 
 /** @type {Record<string, ArtifactKind>} */
 export const ARTIFACT_EXTENSIONS = {
@@ -174,7 +174,7 @@ function extractPathsFromDetail(detail) {
  * @returns {string}
  */
 export function artifactPathForStep(step, scope) {
-  return extractStepArtifacts([{ steps: [step] }], scope)[0]?.path ?? '';
+  return extractStepArtifacts(/** @type {any} */ ([{ steps: [step] }]), scope)[0]?.path ?? '';
 }
 
 /**
@@ -296,7 +296,7 @@ export async function listSessionImages(platform, { agent, sessionId, home }) {
  * Files the agent named in `Artefak:` lines that exist inside an allowed folder.
  * @param {import('../platform/contract.js').Platform} platform
  * @param {string} text
- * @param {{ cwd?: string, home?: string, projectRoot?: string }} scope
+ * @param {{ cwd?: string, home?: string, projectRoot?: string, outputRoot?: string }} scope
  */
 export async function collectReportedArtifacts(platform, text, { cwd, home, projectRoot = '', outputRoot = '' }) {
   const reported = [];
@@ -398,8 +398,8 @@ async function imageDigest(platform, filePath, scope) {
  * Snapshot a text artifact to ~/.stasiunai/artifacts/<conversationId>/<version>-<safe-name>.
  * Binary artifacts skip copying and return snapshotPath: null.
  * @param {import('../platform/contract.js').Platform} platform
- * @param {{ conversationId: string, filePath: string, version: number, cwd: string, home: string, projectRoot?: string, previousContent?: string }} opts
- * @returns {Promise<{ version: number, snapshotPath: string | null, binary: boolean, content?: string } | null>}
+ * @param {{ conversationId: string, filePath: string, version: number, cwd: string, home: string, projectRoot?: string, previousContent?: string, previousDigest?: string }} opts
+ * @returns {Promise<{ version: number, snapshotPath: string | null, binary: boolean, content?: string, digest?: string } | null>}
  */
 export async function snapshotArtifactVersion(platform, { conversationId, filePath, version, cwd, home, projectRoot = '', previousContent, previousDigest }) {
   const scope = { cwd, home, projectRoot };

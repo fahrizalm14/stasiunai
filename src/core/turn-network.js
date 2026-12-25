@@ -1,4 +1,5 @@
 // Network grants are separate from filesystem and command permissions.
+/** @param {{agent?: string, permission?: string, protectWrites?: boolean, remote?: boolean, minimal?: boolean}} context */
 export function canGrantTurnNetwork({ agent, permission, protectWrites, remote, minimal }) {
   if (minimal || remote) return false;
   const plan = permission === 'read-only' || permission === 'read';

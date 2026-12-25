@@ -211,11 +211,12 @@ function rangeValues(node, ctx) {
   return { range: true, values, rows: r.r2 - r.r1 + 1, cols: r.c2 - r.c1 + 1, size };
 }
 
+/** @param {any} a @param {any} b */
 function compare(a, b) {
   if (typeof a === 'string' && typeof b === 'string') return a.localeCompare(b, undefined, { sensitivity: 'base' });
   if (typeof a === 'string') return 1;
   if (typeof b === 'string') return -1;
-  return toNumber(a) - toNumber(b);
+  return /** @type {number} */ (toNumber(a)) - /** @type {number} */ (toNumber(b));
 }
 
 function evalNode(node, ctx) {

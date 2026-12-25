@@ -17,13 +17,13 @@ export function isLimitBlocking(limit) {
 /**
  * Pick the other agent with the most remaining quota; skip exhausted ones.
  * Unknown quota counts as available but ranks below a known healthy one.
- * @param {{ snapshot?: object|null, current: string, models?: Record<string, string>, agents?: string[] }} input
+ * @param {{ snapshot?: import('./quota-status.js').QuotaSnapshot|null, current: string, models?: Record<string, string>, agents?: string[] }} input
  * @returns {{ agent: string, remaining: number|null }|null}
  */
 export function suggestAgent({ snapshot = null, current, models = {}, agents = AGENT_IDS }) {
   const options = agents
-    .filter(agent => agent !== current && !isAgentQuotaExhausted(snapshot, agent, models[agent] ?? ''))
-    .map(agent => ({ agent, remaining: quotaLevel(snapshot, agent, models[agent] ?? '')?.remaining ?? null }));
+    .filter(agent => agent !== current && !isAgentQuotaExhausted(snapshot, /** @type {any} */ (agent), models[agent] ?? ''))
+    .map(agent => ({ agent, remaining: quotaLevel(snapshot, /** @type {any} */ (agent), models[agent] ?? '')?.remaining ?? null }));
   options.sort((a, b) => (b.remaining ?? -1) - (a.remaining ?? -1) || agents.indexOf(a.agent) - agents.indexOf(b.agent));
   return options[0] ?? null;
 }

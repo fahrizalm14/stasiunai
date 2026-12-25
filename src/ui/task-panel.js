@@ -9,7 +9,9 @@ import { activeTurnPrompt } from './turn-dock.js';
 
 /** @typedef {ReturnType<typeof import('./task-queue.js').createTaskQueue>} TaskQueue */
 
-/** @param {string} tag @param {string} [className] @param {string} [text] */
+/** @template {keyof HTMLElementTagNameMap} K
+ * @param {K} tag @param {string} [className] @param {string} [text]
+ * @returns {HTMLElementTagNameMap[K]} */
 function el(tag, className = '', text = '') {
   const node = document.createElement(tag);
   if (className) node.className = className;

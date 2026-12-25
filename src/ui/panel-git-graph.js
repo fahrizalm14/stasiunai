@@ -241,7 +241,7 @@ export function createGitGraphTab(container, { getPlatform }) {
   function select(hash) {
     state.selected = hash;
     for (const el of list.querySelectorAll('.git-graph-row')) {
-      el.classList.toggle('is-selected', el.dataset.hash === hash);
+      el.classList.toggle('is-selected', /** @type {HTMLElement} */ (el).dataset.hash === hash);
     }
     void loadDetail(hash);
   }

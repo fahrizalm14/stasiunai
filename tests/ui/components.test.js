@@ -537,8 +537,9 @@ test('bridge Codex keeps both replies, sends composer choices and resumes with a
   }));
   const platform = createFakePlatform({
     delay: 0, chunkSize: 32, files: { '~/.codex/models_cache.json': JSON.stringify({ models }) },
-    scenario({ args, resume }) {
-      calls.push(args);
+    scenario({ agent, args, resume }) {
+      // Claude's model probe also goes through this platform; only Codex turns are asserted.
+      if (agent === 'codex') calls.push(args);
       return resume ? 'turn2' : 'turn1';
     },
     loadSample: async name => name === 'codex-turn1' ? {

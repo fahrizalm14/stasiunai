@@ -58,7 +58,7 @@ export function createSessionHost({ platform, limits = {} }) {
     /**
      * Start one process for a persistent turn ID. A second start for the same ID is rejected, so a
      * reconnecting UI can never spawn the turn twice.
-     * @param {string} id @param {string} cmd @param {string[]} args @param {object} [opts]
+     * @param {string} id @param {string} cmd @param {string[]} args @param {any} [opts]
      */
     start(id, cmd, args, opts = {}) {
       const key = String(id ?? '').trim();
@@ -127,7 +127,7 @@ export function createSessionHost({ platform, limits = {} }) {
         emit(session, 'exit', session.exit);
         scheduleRemoval(session);
       });
-      handle.onError(error => {
+      handle.onError((/** @type {any} */ error) => {
         session.error = { message: error.message, code: error.code };
         emit(session, 'error', [session.error]);
         scheduleRemoval(session);

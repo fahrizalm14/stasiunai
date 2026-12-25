@@ -17,7 +17,7 @@ import { ensureStoredConversation } from './turns.js';
 
 /**
  * @param {{
- *   store: ReturnType<import('./state.js').createStore>,
+ *   store: ReturnType<typeof import('./state.js').createStore>,
  *   getPlatform: () => import('../platform/contract.js').Platform | null,
  *   getRepo: () => any, getChats: () => any,
  *   hasQueuedWork?: (conv: Conversation) => boolean,

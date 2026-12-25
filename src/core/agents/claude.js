@@ -95,7 +95,7 @@ function controlEvents(record, state) {
     }
     return value;
   }, 2) : input.command ?? input.url ?? input.query ?? path ?? '';
-  const event = /** @type {import('./common.js').AgentEvent} */ (
+  const event = /** @type {Extract<import('./common.js').AgentEvent, {type: 'approval'}>} */ (
     { type: 'approval', id, tool, write: isWriteTool(tool) });
   if (typeof path === 'string' && path) event.path = path;
   if (typeof detail === 'string' && detail) event.detail = detail;
@@ -142,7 +142,7 @@ function replayedInput(record, state) {
   const sent = state.pendingInput?.shift();
   if (!sent) return [];
   if (state.sawText) state.textBreak = true;
-  return [step('input', 'Pesan tambahan', text || sent.text, 'done', sent.id ? { inputId: sent.id } : undefined)];
+  return [step('input', 'Pesan tambahan', text || sent.text, 'done', sent.id ? /** @type {import('../step-info.js').StepInfo} */ ({ inputId: sent.id }) : undefined)];
 }
 
 /** Separate text written after an added message from the text before it. */
@@ -471,10 +471,10 @@ function parseClaudeLine(line, state) {
       const modelEntry = record.modelUsage && typeof record.modelUsage === 'object'
         ? Object.values(record.modelUsage).find(entry => Number.isFinite(entry?.contextWindow) && entry.contextWindow > 0)
         : null;
-      const events = [
+      const events = /** @type {import('./common.js').AgentEvent[]} */ ([
         ...sessionEvent(state, record.session_id),
         ...usageEvent(record.usage, { inputIncludesCache: false, contextTokens, contextWindow: modelEntry?.contextWindow }),
-      ];
+      ]);
       for (const denial of Array.isArray(record.permission_denials) ? record.permission_denials : []) {
         if (!denial || typeof denial !== 'object') continue;
         events.push(...claudeDenial(denial, state));

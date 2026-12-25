@@ -192,7 +192,7 @@ const typeset = new Map();
 const MAX_CACHED = 300;
 
 function sanitizeMath(markup) {
-  const purify = globalThis.DOMPurify ?? globalThis.window?.DOMPurify;
+  const purify = /** @type {any} */ (globalThis).DOMPurify ?? /** @type {any} */ (globalThis.window)?.DOMPurify;
   if (!purify) return null;
   const fragment = purify.sanitize(markup, { USE_PROFILES: { html: true, mathMl: true }, RETURN_DOM_FRAGMENT: true });
   return fragment?.childNodes?.length ? fragment : null;

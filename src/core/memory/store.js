@@ -31,9 +31,13 @@ export function createMemoryStore(platform, options = {}) {
   const maxEntries = options.maxEntries ?? MAX_ENTRIES;
   const active = m => m.status !== 'pending' && !containsSecret(m.description) && !containsSecret(m.body);
   const makeIndex = list => buildIndex(list.filter(active), maxIndexBytes, header);
+  /** @type {Promise<any>} */
   let queue = Promise.resolve();
 
-  /** Serialize all mutations so concurrent callers never interleave file writes. */
+  /**
+   * Serialize all mutations so concurrent callers never interleave file writes.
+   * @template T @param {() => T | Promise<T>} task @returns {Promise<T>}
+   */
   function exclusive(task) {
     const run = queue.then(task, task);
     queue = run.catch(() => {});

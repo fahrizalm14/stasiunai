@@ -99,6 +99,7 @@ export function createWorktreeDialog(host) {
     open(options) {
       current = options;
       title.textContent = options.title;
+      /** @type {HTMLElement[]} */
       const nodes = options.body.map(text => {
         const p = document.createElement('p');
         p.textContent = text;

@@ -49,7 +49,7 @@ function toolbarButton(icon, label, className = '') {
  * @param {{
  *   getPlatform: () => import('../platform/contract.js').Platform | null,
  *   getCwd: () => string,
- *   onOpenFile: (relPath: string) => void | Promise<void>,
+ *   onOpenFile: (relPath: string) => unknown,
  *   onOpenInArtifacts?: (absPath: string) => void | Promise<boolean>,
  *   onFilesMutated?: () => void,
  *   onRenamed?: (oldRelPath: string, newRelPath: string, isDirectory: boolean) => void,
@@ -573,12 +573,12 @@ export function createEditorTree(container, opts) {
 
   function translate() {
     listEl.setAttribute('aria-label', t('editor.explorer_aria'));
-    for (const [btn, key] of [
+    for (const [btn, key] of /** @type {[HTMLButtonElement, string][]} */ ([
       [newFileBtn, 'editor.new_file'],
       [newFolderBtn, 'editor.new_folder'],
       [collapseBtn, 'editor.collapse_all'],
       [refreshBtn, 'editor.refresh'],
-    ]) {
+    ])) {
       btn.title = t(key);
       btn.setAttribute('aria-label', t(key));
     }

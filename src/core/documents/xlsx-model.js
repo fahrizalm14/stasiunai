@@ -15,6 +15,7 @@ import { createHistory } from './history.js';
 const NUMBER_RE = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/;
 const UNSUPPORTED = Symbol('unsupported');
 
+/** @returns {CellRecord} */
 const blankCell = (style = 0) => ({ type: 'blank', value: null, formula: null, style, shared: null, locked: '' });
 const cloneCell = cell => (cell ? { ...cell, shared: cell.shared ? { ...cell.shared } : null } : null);
 const sameCell = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);

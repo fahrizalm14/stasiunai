@@ -6,7 +6,7 @@ import { codexThreadName, parseClaudeSession, parseCodexRollout } from './parse.
 import { listAgySessions, replayAgySession } from './acp.js';
 
 /** @typedef {import('../../platform/contract.js').Platform} Platform */
-/** @typedef {{ id: string, agent: 'claude' | 'codex', title: string, cwd: string, updatedAt: number,
+/** @typedef {{ id: string, agent: 'claude' | 'codex' | 'agy', title: string, cwd: string, updatedAt: number,
  *   messageCount: number, path: string }} CliSessionItem */
 
 const MAX_CANDIDATES = 300;

@@ -17,6 +17,7 @@ const ANCHOR_ROWS = 6;
  * @param {{
  *   onRetry: (messageId: string) => void,
  *   onRecoverSession?: (messageId: string) => void,
+ *   [handler: string]: any,
  * }} handlers
  */
 export function createMessagesView(container, handlers) {
@@ -109,7 +110,7 @@ export function createMessagesView(container, handlers) {
     const row = anchor.id === undefined ? undefined : renderedNodes.get(anchor.id)?.el;
     if (!row?.isConnected) return;
     // Give the rows about to be painted their real height now instead of one frame later.
-    for (let next = row, left = ANCHOR_ROWS; next?.style && left; next = next.nextElementSibling, left -= 1) {
+    for (let next = row, left = ANCHOR_ROWS; next?.style && left; next = /** @type {HTMLElement} */ (next.nextElementSibling), left -= 1) {
       next.style.contentVisibility = 'visible';
     }
     // Rows were rebuilt with estimated heights, so move by whatever the anchor row drifted.

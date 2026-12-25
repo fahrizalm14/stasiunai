@@ -31,11 +31,14 @@
   "scripts": {
     "test": "bun test",
     "test:live": "STASIUN_LIVE=1 bun test",
-    "dev": "bun dev/bridge.js"
+    "dev": "bun dev/bridge.js",
+    "typecheck": "tsc -p ."
   },
   "devDependencies": {
+    "@types/bun": "1.5.0",
     "@xmldom/xmldom": "0.8.10",
     "jszip": "3.10.1",
-    "pdf-lib": "1.17.1"
+    "pdf-lib": "1.17.1",
+    "typescript": "7.1.2"
   }
 }

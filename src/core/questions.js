@@ -93,6 +93,7 @@ export function readQuestion(text) {
  * @param {string} text
  * @returns {Array<[number, number]>}
  */
+/** @returns {Array<[number, number]>} */
 function partialFenceRanges(text) {
   const lineStart = text.lastIndexOf('\n') + 1;
   const tail = text.slice(lineStart);

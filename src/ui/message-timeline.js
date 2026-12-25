@@ -16,7 +16,7 @@ function isDeliveredFile(step) {
 }
 
 /** @param {{ artifactForStep?: (step: object) => string, onOpenArtifact?: (path: string) => void, onOpenChanges?: (path: string) => void,
- *   onOpenLocalLink?: (href: string) => void }} [handlers] */
+ *   onOpenLocalLink?: (href: string) => void, displayPath?: (path: string) => string }} [handlers] */
 export function createMessageTimeline(handlers = {}, options = {}) {
   const el = document.createElement('div');
   el.className = 'message-timeline';
@@ -212,7 +212,7 @@ export function createMessageTimeline(handlers = {}, options = {}) {
     }
     // Moving a row to its new group drops the focus; the chat relies on it to hold the scroll position.
     if (focused && focused !== document.activeElement && work.el.contains(focused)) {
-      focused.focus?.({ preventScroll: true });
+      /** @type {HTMLElement} */ (focused).focus?.({ preventScroll: true });
     }
     for (const [id, view] of textViews) {
       if (activeText.has(view.host)) continue;

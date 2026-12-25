@@ -331,7 +331,7 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
       const ref = item.scope === 'session'
         ? { scope: 'session', id: item.id, conversationId: item.conversationId, source: item.conversationId }
         : { scope: 'project', name: item.name, projectId: item.projectId };
-      const result = await memory.services().scopes.promote(ref, target, { projectId: conv?.projectId });
+      const result = await memory.services().scopes.promote(/** @type {any} */ (ref), target, { projectId: conv?.projectId });
       const where = target === 'global' ? 'global' : 'proyek';
       toast(result.action === 'unchanged' || result.action === 'updated'
         ? `Sudah ada di memori ${where}; digabung.` : `Dipindah ke memori ${where}. Berlaku di sesi berikutnya.`);

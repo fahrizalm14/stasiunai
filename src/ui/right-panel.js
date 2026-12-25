@@ -84,14 +84,16 @@ export function clampPanelWidth(width, viewportWidth = window.innerWidth || 1280
  * Create the collapsible, resizable right workspace panel.
  * @param {{
  *   shell: HTMLElement,
- *   getPlatform: () => import('../platform/contract.js').Platform | null,
+ *   getPlatform: () => import('./../core/agents/common.js').HostPlatform | null,
+ *   getWorkspace?: any,
+ *   onOpenDocument?: any,
  *   loadXtermImpl?: any,
  *   getOriginFolder?: (conv: import('./state.js').Conversation) => string,
  *   revealTaskMessage?: (messageId: string, stepId?: string) => void,
  *   taskControls?: import('./task-panel.js').TaskControls,
  *   getBackgroundWork?: () => ReturnType<typeof import('../core/background-work.js').createBackgroundWork> | null,
  *   createMemoryTab?: (view: HTMLElement, deps: { onCountChange: (count: number) => void }) =>
- *     { setConversation(conv: any): void, onShow(): void, onHide(): void, refresh(): Promise<void> },
+ *     { setConversation(conv: any): void, onShow(): void, onHide(): void, refresh(): Promise<void>, review?: any },
  *   onSideChatClose?: () => void,
  *   onSideChatSend?: (text: string) => void,
  *   onWorkOnIssue?: (issue: import('../core/issues.js').IssueDetail, conv: any) => Promise<unknown>,

@@ -166,7 +166,8 @@ async function fetchSample(name) {
   };
 }
 
-/** @returns {Platform} */
+/** @param {any} [options]
+ * @returns {Platform} */
 export function createFakePlatform({
   home = '/home/stasiunai',
   files = {},
@@ -183,6 +184,7 @@ export function createFakePlatform({
     }),
     ...files,
   });
+  /** @returns {Promise<'granted'>} */
   const granted = async () => 'granted';
 
   async function load(cmd, args) {

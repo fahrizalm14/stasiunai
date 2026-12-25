@@ -50,6 +50,7 @@ function askDescription(agent) {
  *   onExtensions?: (kind: string) => void,
  *   onSend: (text: string, attachments?: import('./attachments.js').PendingAttachment[]) => boolean | Promise<boolean>,
  *   onStop: () => void,
+ *   onSendError?: (error: any) => void,
  *   onAgentChange?: (agent: import('./state.js').AgentId) => void,
  *   onModelChange?: (modelId: string) => void,
  *   onEffortChange?: (effort: import('./state.js').EffortLevel) => void,
@@ -121,7 +122,7 @@ export function createComposer(container, handlers) {
   let isReady = false;
   /** @type {WeakSet<import('./state.js').Conversation>} */
   const submitting = new WeakSet();
-  /** @type {ReturnType<import('./state.js').createStore>['state'] | null} */
+  /** @type {ReturnType<typeof import('./state.js').createStore>['state'] | null} */
   let lastState = null;
   /** @type {import('./state.js').Conversation | null} */
   let lastConv = null;
@@ -137,7 +138,7 @@ export function createComposer(container, handlers) {
     return Boolean(value && typeof value.then === 'function');
   }
 
-  /** @param {Conversation} conv */
+  /** @param {import('./state.js').Conversation} conv */
   function readDraftFor(conv) {
     if (conv === lastConv) {
       return { text: textarea.value, attachments: [...getAttachments()] };
@@ -187,7 +188,7 @@ export function createComposer(container, handlers) {
     for (const file of Array.from(files)) {
       const result = await readAttachment(file);
       if (result.ok) attachments.push(result.attachment);
-      else error ||= result.error;
+      else error ||= /** @type {{error: string}} */ (result).error;
     }
     const draft = readDraftFor(origin);
     writeDraftFor(origin, draft.text, [...draft.attachments, ...attachments]);
@@ -539,7 +540,7 @@ export function createComposer(container, handlers) {
       align: 'right',
       preferAbove: true,
       className: 'popover-permission',
-      items: PERMISSIONS.filter(perm => perm.id !== 'ask' || supportsAsk(lastConv, lastState)).map((perm) => ({
+      items: (/** @type {any[]} */ (PERMISSIONS.filter(perm => perm.id !== 'ask' || supportsAsk(lastConv, lastState)).map((perm) => ({
         label: perm.label,
         description: perm.id === 'ask'
           ? askDescription(lastConv.activeAgent)
@@ -548,7 +549,7 @@ export function createComposer(container, handlers) {
         role: 'menuitemradio',
         checked: currentPerm === perm.id && Boolean(lastConv.permissionOverride),
         onSelect: () => handlers.onPermissionChange?.(perm.id),
-      })).concat({
+      })))).concat({
         label: t('composer.permissions.from_settings'),
         description: t('composer.permissions.from_settings_desc'),
         icon: 'settings',
@@ -584,7 +585,7 @@ export function createComposer(container, handlers) {
   }
   /**
    * Sync composer controls with active conversation and loaded models.
-   * @param {ReturnType<import('./state.js').createStore>['state']} state
+   * @param {ReturnType<typeof import('./state.js').createStore>['state']} state
    * @param {import('./state.js').Conversation} conv
    */
   function render(state, conv) {

@@ -211,6 +211,7 @@ function withoutRetriedPrompt(messages, prompt) {
   return last?.role === 'user' && last.text?.trim() === prompt.trim() ? messages.slice(0, -1) : messages;
 }
 
+/** @param {{ store: any, runTask: any, memoryContext?: any }} deps */
 export function createHandoffService({ store, memoryContext, runTask }) {
   /** @param {{ line: string, message: Msg }[]} chunk @param {string} base */
   async function summarizeChunk(chunk, base, meta, signal) {
@@ -228,7 +229,8 @@ export function createHandoffService({ store, memoryContext, runTask }) {
     }
   }
 
-  /** @param {Msg[]} fresh @param {string} base @param {string|null} coveredTo */
+  /** @param {Msg[]} fresh @param {string} base @param {string|null} coveredTo
+   * @param {any} [meta] @param {AbortSignal} [signal] @param {(progress: {current: number, total: number}) => void} [onProgress] */
   async function summarize(fresh, base, coveredTo, meta, signal, onProgress) {
     signal?.throwIfAborted();
     base = safeContextText(base).slice(0, MAX_SUMMARY_CHARS);
@@ -285,7 +287,8 @@ export function createHandoffService({ store, memoryContext, runTask }) {
   return {
     /**
      * @param {{ conversationId: string, toAgent: string, toModel?: string|null, fromAgent?: string|null,
-     *           prompt: string, projectId?: string|null, signal?: AbortSignal }} input
+     *           prompt: string, projectId?: string|null, signal?: AbortSignal,
+     *           contextForTurn?: (conversationId: string, projectId: string|null) => Promise<string> }} input
      * @returns {Promise<{ prompt: string, resume: boolean, handoff: Handoff|null }>}
      */
     // Memory is only sent when a session starts (new chat or agent switch); a resumed session
@@ -344,7 +347,7 @@ export function createHandoffService({ store, memoryContext, runTask }) {
     /**
      * Compact an active session into: rolling summary + zero-token structured state + last N messages.
      * @param {{ conversationId: string, previousSummary?: string, previousUptoId?: string|null,
-     *           cwd?: string, tailCount?: number, signal?: AbortSignal, onProgress?: Function }} input
+     *           cwd?: string, tailCount?: number, signal?: AbortSignal, onProgress?: (progress: {current: number, total: number}) => void }} input
      */
     async compact({ conversationId, previousSummary = '', previousUptoId = null, cwd = '', tailCount = COMPACT_TAIL_MESSAGES, signal, onProgress }) {
       signal?.throwIfAborted();

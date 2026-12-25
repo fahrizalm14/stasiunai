@@ -136,7 +136,7 @@ export function createPermissionBanner(container, handlers) {
 
   /** Last arguments passed to render, so a language switch can redraw the banner. */
   let last = null;
-  onLocaleChange(() => { if (last) render(...last); });
+  onLocaleChange(() => { if (last) render(.../** @type {Parameters<typeof render>} */ (last)); });
 
   /**
    * @param {'loading'|'desktop'|'bridge'|'fake'|'demo'|'install'|'unavailable'} platformMode

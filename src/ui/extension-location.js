@@ -88,6 +88,7 @@ export function locationMenu(data, group, change, openMenu, onChange, { allowAll
     const roots = [...paths.keys()].filter(r => r && r !== ALL);
     const projects = roots.filter(r => paths.get(r)?.startsWith('Proyek'));
     const folders = roots.filter(r => !paths.get(r)?.startsWith('Proyek'));
+    /** @type {any[]} */
     const items = allowAll ? [{
       label: 'Semua lokasi', icon: 'layers', role: 'menuitemradio', checked: active === ALL,
       description: 'Global dan semua proyek', onSelect: () => choose(ALL),

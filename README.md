@@ -104,7 +104,7 @@ Full details are in the [specification](docs/SPEC.md) and [CLI protocols](docs/r
 
 ## How it's built
 
-- **Plain JavaScript (ES modules), no build step and no TypeScript.** Types are JSDoc. `index.html` loads `src/app.js` directly, so the same files run in a browser and as a Claude artifact.
+- **JavaScript (ES modules), no build step, moving to TypeScript in stages.** Types are JSDoc, checked with `bun run typecheck`. `index.html` loads `src/app.js` directly, so the same files run in a browser and as a Claude artifact.
 - **One platform contract, several implementations.** `src/platform/desktop.js` uses the Claude artifact desktop API (`claude.use("desktop")`), `bridge.js` forwards calls to a local Bun server over WebSocket, and `fake.js` and demo mode cover tests and previews.
 - **Storage:** the macOS system `/usr/bin/sqlite3` with FTS5 and bound parameters. Migrations are numbered in `src/core/store/migrations/`.
 - **Pinned CDN libraries:** DOMPurify, marked, and highlight.js. All agent output is treated as data and rendered through `textContent` or sanitized HTML.
@@ -162,6 +162,7 @@ StasiunAI data lives in `~/.stasiunai/`. **Archive** hides a chat. **Delete from
 ## Tests and docs
 
 ```sh
+bun run typecheck  # TypeScript checks the JSDoc types
 bun test           # fixtures and a test SQLite database
 bun run test:live  # real CLIs; uses your account quota
 ```

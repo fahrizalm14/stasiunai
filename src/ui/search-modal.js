@@ -13,7 +13,7 @@ const RECENT_LIMIT = 8;
  * Create the centered-top search modal (command palette).
  * @param {HTMLElement} mountPoint
  * @param {{
- *   getState: () => ReturnType<import('./state.js').createStore>['state'],
+ *   getState: () => ReturnType<typeof import('./state.js').createStore>['state'],
  *   searchStored?: (query: string) => Promise<Array<{ id: string, title: string, projectId?: string | null, updatedAt: number }>>,
  *   onSelectConversation: (id: string) => void | Promise<void>,
  * }} handlers

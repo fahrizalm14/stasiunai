@@ -325,7 +325,7 @@ export function createChangesTab(container, opts) {
 
   /**
    * Files for the current scope. The chat scopes filter the folder's status by the paths the chat touched.
-   * @param {string} platform
+   * @param {import('../platform/contract.js').Platform} platform
    */
   async function loadEntries(platform) {
     const res = await git.status(platform, currentCwd);

@@ -187,10 +187,6 @@ const ICON_SHAPES = {
   pause: [
     ['path', { d: 'M9 5v14M15 5v14' }],
   ],
-  'check-circle': [
-    ['circle', { cx: '12', cy: '12', r: '9' }],
-    ['path', { d: 'm8.5 12.5 2.5 2.5 4.5-5' }],
-  ],
   'alert-triangle': [
     ['path', { d: 'M10.3 4.3 2.6 17.6A2 2 0 0 0 4.3 20.6h15.4a2 2 0 0 0 1.7-3L13.7 4.3a2 2 0 0 0-3.4 0Z' }],
     ['path', { d: 'M12 9.5v4' }],
@@ -392,6 +388,7 @@ export function createResumeIcon(size = 14) {
   svg.setAttribute('aria-hidden', 'true');
   svg.setAttribute('class', 'ui-icon resume-icon');
   const stroke = 'currentColor';
+  /** @type {[string, Record<string, string>][]} */
   const shapes = [
     ['path', { d: 'M19.5 12a7.5 7.5 0 1 1-2.2-5.3', stroke, 'stroke-width': '1.8', 'stroke-linecap': 'round' }],
     ['path', { d: 'M19.5 4.5v4h-4', stroke, 'stroke-width': '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }],
@@ -402,7 +399,7 @@ export function createResumeIcon(size = 14) {
   ];
   for (const [tag, attrs] of shapes) {
     const el = document.createElementNS(SVG_NS, tag);
-    for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
+    for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, String(value));
     svg.appendChild(el);
   }
   return svg;

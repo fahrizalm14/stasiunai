@@ -91,6 +91,7 @@ function pluginRow(item, handlers, render) {
   copy.append(name, meta);
   open.append(createIcon(builtin ? 'sparkle' : skill ? 'layers' : 'globe', { size: 20 }), copy);
   const more = iconButton('more-horizontal', 'Opsi ' + item.name, () => {
+    /** @type {any[]} */
     const items = [
       { label: builtin ? 'Lihat' : 'Edit', icon: builtin ? 'file' : 'pencil', onSelect: edit },
       { label: item.enabled ? 'Nonaktifkan' : 'Aktifkan', icon: 'check', onSelect: async () => {

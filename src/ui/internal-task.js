@@ -39,8 +39,8 @@ export function createInternalTask({
     const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
     let text = '';
     try {
-      const stream = start(platform, agent, {
-        prompt, model, effort, permission: 'read-only', cwd: '~', minimal: true,
+      const stream = start(platform, /** @type {any} */ (agent), {
+        prompt, model, effort: /** @type {any} */ (effort), permission: 'read-only', cwd: '~', minimal: true,
         signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
       }, isDemo());
       for await (const event of stream) {
@@ -59,7 +59,7 @@ export function createInternalTask({
     } finally {
       clearTimeout(timer);
       record.durationMs = Date.now() - started;
-      onRecord(Object.freeze({ ...record }));
+      onRecord(/** @type {any} */ (Object.freeze({ ...record })));
     }
   };
 }

@@ -17,7 +17,9 @@ const PIN_THRESHOLD = 48;
 /** Input grows with its text up to this height, then scrolls. */
 const INPUT_MAX_HEIGHT = 140;
 
-/** @param {string} tag @param {string} [className] @param {string} [text] */
+/** @template {keyof HTMLElementTagNameMap} K
+ * @param {K} tag @param {string} [className] @param {string} [text]
+ * @returns {HTMLElementTagNameMap[K]} */
 function el(tag, className = '', text = '') {
   const node = document.createElement(tag);
   if (className) node.className = className;

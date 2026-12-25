@@ -185,7 +185,7 @@ export function buildFolderPicker(mountPoint) {
     sort, isThumbnail: () => thumbnail, translateDisplay,
     onDisplayChange(render) {
       sort.addEventListener('change', render);
-      for (const [button, next] of [[listButton, false], [thumbnailButton, true]]) {
+      for (const [button, next] of /** @type {[HTMLButtonElement, boolean][]} */ ([[listButton, false], [thumbnailButton, true]])) {
         button.addEventListener('click', () => {
           if (thumbnail === next) return;
           thumbnail = next;

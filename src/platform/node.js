@@ -41,6 +41,7 @@ export function spawnProcess(cmd, args, opts = {}) {
 
   const exitListeners = [];
   const errorListeners = [];
+  /** @type {[number | null, string | null] | undefined} */
   let exit;
   let failure;
   child.once('error', error => {
@@ -179,6 +180,7 @@ function spawnPty(opts = {}) {
 
 /** @returns {Platform} */
 export function createNodePlatform() {
+  /** @returns {Promise<'granted'>} */
   const granted = async () => 'granted';
   const run = (cmd, args, opts) => collectProcess(spawnProcess, cmd, args, opts);
   return {

@@ -13,7 +13,7 @@ export function createReadingHold(scroller) {
 
   // Capture: the fold still has its old state here.
   scroller.addEventListener('click', event => {
-    const summary = event.target?.closest?.('summary');
+    const summary = /** @type {any} */ (event.target)?.closest?.('summary');
     const fold = summary?.parentElement;
     if (!fold || fold.open || summary.getAttribute('aria-disabled') === 'true') return;
     // The block of the running turn is opened to watch the work, so the chat keeps following it.

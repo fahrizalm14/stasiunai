@@ -12,7 +12,9 @@ import { easeHeight } from './motion.js';
 // Answer sent to the agent for a skipped step, so the turn continues instead of stalling.
 const SKIPPED_ANSWER = 'Dilewati';
 
-/** @param {string} tag @param {string} [className] @param {string} [text] */
+/** @template {keyof HTMLElementTagNameMap} K
+ * @param {K} tag @param {string} [className] @param {string} [text]
+ * @returns {HTMLElementTagNameMap[K]} */
 function el(tag, className = '', text = '') {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -23,6 +25,7 @@ function el(tag, className = '', text = '') {
 /**
  * Find the active pending question or latest blocked turn to surface above the composer.
  * @param {import('./state.js').Conversation | null} conv
+ * @param {WeakSet<object> | Set<object>} [deniedNetwork]
  */
 export function activeTurnPrompt(conv, deniedNetwork) {
   if (!conv?.messages?.length) return null;
@@ -99,6 +102,7 @@ export function createTurnDock(handlers) {
     titleWrap.append(el('span', 'turn-dock-title', t('ui.extra.0')));
     if (pending.length > 1) titleWrap.append(el('span', 'turn-dock-step', t('followup.dynamic.0', { count: pending.length })));
     header.append(titleWrap);
+    /** @type {HTMLElement[]} */
     const children = [header];
 
     for (const request of pending) {
@@ -167,7 +171,7 @@ export function createTurnDock(handlers) {
       const finalAnswer = buildFinalAnswer();
       if (busy || !finalAnswer.trim()) return;
       busy = true;
-      dock.querySelectorAll('button, textarea').forEach(node => { node.disabled = true; });
+      /** @type {NodeListOf<HTMLButtonElement>} */ (dock.querySelectorAll('button, textarea')).forEach(node => { node.disabled = true; });
       status.textContent = t('ui.extra.4');
       status.hidden = false;
       try {
@@ -253,6 +257,7 @@ export function createTurnDock(handlers) {
 
       /** @type {HTMLButtonElement[]} */
       const optionButtons = [];
+      /** @type {HTMLElement[]} */
       const children = [header, prompt];
       if (step.options?.length) {
         const list = el('div', 'turn-dock-options');
@@ -412,6 +417,7 @@ export function createTurnDock(handlers) {
     header.append(titleWrap);
 
     const text = el('p', 'turn-dock-prompt', blocked.message);
+    /** @type {HTMLElement[]} */
     const children = [header, text];
     const actions = el('div', 'turn-dock-actions');
 
@@ -428,7 +434,7 @@ export function createTurnDock(handlers) {
         const chatBtn = el('button', 'turn-dock-btn-ghost', t('ui.extra.20'));
         chatBtn.type = 'button';
         const submitScope = (scope, ...options) => {
-          for (const node of actions.children) node.disabled = true;
+          for (const node of /** @type {any} */ (actions.children)) node.disabled = true;
           confirmingId = '';
           void handlers.onRecoverPermission?.(message.id, targetPerm, scope, ...options);
         };

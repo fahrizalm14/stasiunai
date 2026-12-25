@@ -59,7 +59,7 @@ function conversationDefaults(defaults = {}) {
 
 /**
  * @param {{
- *   store: ReturnType<import('./state.js').createStore>,
+ *   store: ReturnType<typeof import('./state.js').createStore>,
  *   openStoreImpl?: typeof openStore,
  *   createChats?: typeof createConversationService,
  *   createProjects?: typeof createProjectService,
@@ -67,7 +67,7 @@ function conversationDefaults(defaults = {}) {
  *   ensureModelsLoaded?: (agent: AgentId) => Promise<void>,
  *   onConversationLoaded?: (conv: Conversation) => Promise<void> | void,
  *   onStorageReady?: (repo: any) => Promise<void> | void,
- *   onArchiveConversation?: (conv: Conversation) => Promise<void> | void,
+ *   onArchiveConversation?: (conv: Conversation) => Promise<unknown> | void,
  * }} deps
  */
 export function createPersistence({
@@ -491,7 +491,7 @@ export function createPersistence({
   }
 
   /** Delete only the chat and StasiunAI-owned copies. Failed cleanup stays queued in SQLite. */
-  async function deleteConversation(id, beforeDelete = async () => {}) {
+  async function deleteConversation(id, beforeDelete = /** @type {(conversationId: string) => Promise<unknown>} */ (async () => {})) {
     const conv = state.conversations.find(item => item.id === id && !item.archived);
     if (!conv || conv.deleting) throw new Error('Percakapan sudah tidak tersedia.');
     ensureDeletable(conv);

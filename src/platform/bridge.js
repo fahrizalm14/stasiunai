@@ -16,7 +16,7 @@ function connectBridge({
   url = globalThis.location?.href,
   token,
   WebSocket: Socket = globalThis.WebSocket,
-} = {}) {
+} = /** @type {any} */ ({})) {
   const socket = new Socket(socketURL(url, token));
   const pending = new Map();
   const handles = new Map();
@@ -197,17 +197,17 @@ function connectBridge({
     return Object.fromEntries(names.map(name => [name, (...args) => call(`${group}.${name}`, ...args)]));
   }
 
-  /** @type {Platform} */
+  /** @type {Platform & {sessions?: any}} */
   const platform = {
     kind: 'bridge',
     accessState: () => call('accessState'),
     requestAccess: () => call('requestAccess'),
     proc: {
-      spawn: (...args) => spawn('proc', args),
+      spawn: (...args) => /** @type {any} */ (spawn('proc', args)),
       run: (...args) => call('proc.run', ...args),
     },
-    fs: namespace('fs', ['readText', 'writeText', 'appendText', 'list', 'exists', 'mkdirp', 'trash', 'rename', 'home']),
-    pty: { spawn: (...args) => spawn('pty', args) },
+    fs: /** @type {any} */ (namespace('fs', ['readText', 'writeText', 'appendText', 'list', 'exists', 'mkdirp', 'trash', 'rename', 'home'])),
+    pty: { spawn: (...args) => /** @type {any} */ (spawn('pty', args)) },
     // Bridge-only extension (not part of the host contract): processes that survive a closed socket.
     sessions: {
       start: (turnId, cmd, args, opts = {}) => openSession(turnId, { start: [cmd, args, opts] }),
@@ -216,7 +216,7 @@ function connectBridge({
       list: () => call('session.list'),
       kill: (turnId, signal) => call('session.kill', turnId, signal ?? 'SIGTERM'),
     },
-    app: namespace('app', ['notify', 'setBadge', 'openPath']),
+    app: /** @type {any} */ (namespace('app', ['notify', 'setBadge', 'openPath'])),
   };
   return { platform, close };
 }

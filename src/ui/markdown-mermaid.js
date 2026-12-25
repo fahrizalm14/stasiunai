@@ -76,7 +76,7 @@ function currentTheme() {
  * @param {any} [purify]
  * @returns {DocumentFragment | null}
  */
-export function sanitizeSvg(svg, purify = globalThis.DOMPurify ?? globalThis.window?.DOMPurify) {
+export function sanitizeSvg(svg, purify = /** @type {any} */ (globalThis).DOMPurify ?? /** @type {any} */ (globalThis.window)?.DOMPurify) {
   if (!purify) return null;
   const onElement = (node, data) => {
     if (data.tagName === 'style') node.textContent = cleanCss(node.textContent);

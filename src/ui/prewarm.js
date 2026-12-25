@@ -8,8 +8,8 @@ const DEFAULT_DEBOUNCE_MS = 350;
 
 /**
  * @param {{
- *   store: ReturnType<import('./state.js').createStore>,
- *   getPlatform: () => import('../platform/contract.js').Platform | null,
+ *   store: ReturnType<typeof import('./state.js').createStore>,
+ *   getPlatform: () => import('../core/agents/common.js').HostPlatform | null,
  *   prewarm?: typeof prewarmAgentTurn,
  *   outputFolder?: typeof chatOutputFolder,
  *   delayMs?: number,

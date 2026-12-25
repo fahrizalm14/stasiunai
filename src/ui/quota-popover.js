@@ -98,7 +98,7 @@ export function createQuotaBar(win, opts = {}) {
  */
 export function getAgentFiveHourWindow(quota, agentId, modelId = '') {
   if (!quota?.groups?.length) return null;
-  const status = modelQuota({ data: { claude: null, codex: null, agy: null, [agentId]: quota }, loading: {}, exhausted: {} },
+  const status = modelQuota({ data: { claude: null, codex: null, agy: null, [agentId]: quota }, loading: /** @type {any} */ ({}), exhausted: /** @type {any} */ ({}) },
     agentId, modelId);
   return status.group && status.window ? { group: status.group, window: status.window } : null;
 }
@@ -155,7 +155,7 @@ export function formatQuotaSummary(win, now = Date.now()) {
 
 /**
  * Open the floating quota details popover anchored to a button (e.g. sidebar footer).
- * @param {ReturnType<import('./popover.js').createPopover>} popover
+ * @param {ReturnType<typeof import('./popover.js').createPopover>} popover
  * @param {{
  *   anchor: HTMLElement,
  *   getSnapshot: () => import('../core/quota.js').QuotaSnapshot,

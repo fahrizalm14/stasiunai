@@ -27,7 +27,10 @@ function splitFiles(text) {
   return { body: lines.join('\n'), paths: paths.reverse() };
 }
 
-/** Display reported paths as text only. The artifact registry handles validation separately. */
+/**
+ * Display reported paths as text only. The artifact registry handles validation separately.
+ * @param {{ onOpenChanges?: (path: string) => void, onOpenArtifact?: (path: string) => void, displayPath?: (path: string) => string }} [handlers]
+ */
 export function createAnswerFiles({ onOpenChanges, onOpenArtifact, displayPath } = {}) {
   const el = document.createElement('details');
   el.className = 'answer-files';
@@ -59,7 +62,7 @@ export function createAnswerFiles({ onOpenChanges, onOpenArtifact, displayPath }
       const shown = displayPath?.(path) || path;
       row.title = path;
       if (openFile) {
-        row.type = 'button';
+        /** @type {HTMLButtonElement} */ (row).type = 'button';
         row.setAttribute('aria-label', onOpenArtifact ? `Buka artefak · ${shown}` : `${t('panel.static.16')} · ${shown}`);
         row.addEventListener('click', () => openFile(path));
       }

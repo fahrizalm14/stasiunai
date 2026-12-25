@@ -7,7 +7,7 @@ import { permissionPreset } from './agents/common.js';
  * @typedef {'preset'|'desktop'|'host'} BlockSource
  * @typedef {'change-permission'|'manage-desktop'|'open-settings'} RecoveryAction
  * @typedef {{
- *   state: 'blocked'|'noted', source: BlockSource, agent: string, permission: string,
+ *   state: 'blocked'|'noted'|'resolved', source: BlockSource, agent: string, permission: string,
  *   tool: string, path: string | null, write: boolean, message: string,
  *   actions: RecoveryAction[], suggestedPermission?: 'edit', folder?: string,
  * }} PermissionBlock

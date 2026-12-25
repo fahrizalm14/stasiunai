@@ -157,7 +157,7 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
       confirmLabel: queued.length ? `Pindahkan ${label} ke folder asal` : 'Pakai folder asal',
       ...(queued.length ? { secondaryLabel: `Batalkan ${label}`, secondaryDanger: true } : {}),
       onConfirm: async () => {
-        await worktrees.recover(current, 'project', ...(queued.length ? [{ queued: 'move' }] : []));
+        await worktrees.recover(current, 'project', ...(queued.length ? [{ queued: /** @type {'move'} */ ('move') }] : []));
         toast(queued.length ? `${label} dipindahkan ke folder asal.` : 'Chat kembali ke folder asal.', { tone: 'success' });
       },
       ...(queued.length ? {

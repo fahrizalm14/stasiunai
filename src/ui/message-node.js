@@ -105,7 +105,7 @@ function formatUsage(usage) {
 /**
  * Create a DOM record for a single message.
  * @param {import('./state.js').ChatMessage} msg
- * @param {{ onRetry: (messageId: string) => void, onRecoverSession?: (messageId: string) => void }} handlers
+ * @param {{ onRetry: (messageId: string) => void, onRecoverSession?: (messageId: string) => void, [handler: string]: any }} handlers
  */
 export function createMessageNode(msg, handlers) {
   if (msg.role === 'user') {
@@ -115,7 +115,7 @@ export function createMessageNode(msg, handlers) {
     bubble.className = 'msg-bubble-user';
     const { text: plainText, paths: uploaded } = splitUploadedImages(msg.text || '');
     if (uploaded.length) {
-      const uploads = createImageStrip(handlers);
+      const uploads = createImageStrip(/** @type {any} */ (handlers));
       uploads.update(uploaded);
       bubble.append(uploads.el);
     }
@@ -228,7 +228,7 @@ export function createMessageNode(msg, handlers) {
   header.append(metadata, headerSide);
 
   const timeline = createMessageTimeline({ ...handlers,
-    artifactForStep: step => msg.managedArtifacts && !step.output ? '' : handlers.artifactForStep?.(step),
+    artifactForStep: step => msg.managedArtifacts && !/** @type {any} */ (step).output ? '' : handlers.artifactForStep?.(step),
   }, { startedAt: msg.startedAt ?? msg.createdAt });
 
   const notesEl = document.createElement('p');
@@ -306,9 +306,9 @@ export function createMessageNode(msg, handlers) {
   limitBtn.addEventListener('click', () => handlers.onContinueWith?.(limitBtn.dataset.agent, msg.id));
   limitBox.append(limitText, limitBtn);
 
-  const imageStrip = createImageStrip(handlers);
-  const turnChanges = createTurnChanges(handlers);
-  const questionCard = createQuestionCard(handlers, () => msg.id);
+  const imageStrip = createImageStrip(/** @type {any} */ (handlers));
+  const turnChanges = createTurnChanges(/** @type {any} */ (handlers));
+  const questionCard = createQuestionCard(/** @type {any} */ (handlers), () => msg.id);
   // Pending questions are answered in the dock above the composer; the transcript keeps a marker.
   const questionNote = document.createElement('p');
   questionNote.className = 'msg-question-note';

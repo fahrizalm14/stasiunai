@@ -41,6 +41,7 @@ function acpToolKind(kind) {
   return 'tool';
 }
 
+/** @returns {any} */
 function acpStepInfo(item) {
   const command = text(item.rawInput?.CommandLine) || text(item.rawInput?.command);
   if (item.kind === 'execute') return command ? { op: 'command', command: command.slice(0, 400) } : undefined;
@@ -230,6 +231,7 @@ export function interactiveProtocol(options, send, emit, finish) {
     }
   }
 
+  /** @param {{method: string, id: any, params?: any}} message */
   function request({ method, id, params: p = {} }) {
     const key = keyOf(id);
     if (seenRequests.has(key)) return;

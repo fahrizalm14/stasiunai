@@ -15,6 +15,7 @@ Requirements: macOS, [Bun](https://bun.sh), and the system `/usr/bin/sqlite3`. I
 ```sh
 bun install
 bun run dev        # open the tokenized URL it prints; add &demo=1 to skip real CLIs
+bun run typecheck  # must pass before you open a PR
 bun test           # must pass before you open a PR
 ```
 
@@ -24,7 +25,7 @@ Tests that call real CLIs only run with `STASIUN_LIVE=1` (`bun run test:live`). 
 
 The full rules are in [AGENTS.md](AGENTS.md). In short:
 
-- Plain JavaScript ES modules: no build step and no TypeScript. Use JSDoc for types.
+- The project is moving to TypeScript in stages (see [docs/STAGES.md](docs/STAGES.md#migrasi-typescript-dan-tauri)). For now, write JavaScript ES modules with no build step, type them with JSDoc, and keep `bun run typecheck` clean.
 - One responsibility per file, and keep files under about 400 lines.
 - Code names and comments in English. UI text in Bahasa Indonesia.
 - `claude.use(...)` is only called in `src/platform/desktop.js`. Run processes through the platform with absolute paths, argument arrays, and the shell disabled. Bind SQL values with `.parameter set`.
@@ -36,7 +37,7 @@ The full rules are in [AGENTS.md](AGENTS.md). In short:
 
 1. Fork the repo and create a branch from `main`.
 2. Keep each PR focused on one change. Add or update tests.
-3. Run `bun test` and make sure it passes.
+3. Run `bun run typecheck` and `bun test` and make sure both pass.
 4. Fill in the PR template: what changed, how you tested it, and what you could not verify.
 5. Never commit credentials, `.env` files, CLI auth files (`auth.json`, `oauth_creds.json`), or recordings that contain personal paths or account data. Scrub CLI samples before adding them under `docs/reference/cli-samples/`.
 

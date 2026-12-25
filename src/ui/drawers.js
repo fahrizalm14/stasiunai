@@ -48,7 +48,7 @@ export function wireNarrowDrawers({ shell, sidebar, panel }) {
 
   window.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || event.defaultPrevented || !isNarrow()) return;
-    if (isInModalDialog(event.target) || event.target?.closest?.('.popover-menu:not([hidden])')) return;
+    if (isInModalDialog(event.target) || /** @type {any} */ (event.target)?.closest?.('.popover-menu:not([hidden])')) return;
     if (sidebar.isCollapsed() && !panel.isOpen()) return;
     closeAll();
   });

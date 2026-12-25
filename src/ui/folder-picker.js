@@ -299,7 +299,7 @@ export function createFolderPicker(mountPoint, deps) {
       newFolderBtn.disabled = !platform.fs.mkdirp || !platform.fs.exists ||
         normalizeAbsolutePath(currentPath) !== currentPath || deps.canCreateFolder?.() === false;
       renderEntries();
-      if (focusList) (listEl.querySelector('.folder-entry') || selectBtn).focus();
+      if (focusList) /** @type {HTMLElement} */ (listEl.querySelector('.folder-entry') || selectBtn).focus();
     } catch (err) {
       if (seq !== loadSeq || !dialog.open) return;
       listEl.replaceChildren();
@@ -373,14 +373,14 @@ export function createFolderPicker(mountPoint, deps) {
       close(true);
       return;
     }
-    if ([manualInput, view.sort].includes(document.activeElement)) return;
+    if ([manualInput, view.sort].includes(/** @type {any} */ (document.activeElement))) return;
     const forward = event.key === 'ArrowDown' || (view.isThumbnail() && event.key === 'ArrowRight');
     const backward = event.key === 'ArrowUp' || (view.isThumbnail() && event.key === 'ArrowLeft');
     if (!listEl.children.length || (!forward && !backward)) return;
     event.preventDefault();
     const buttons = Array.from(listEl.children, row => row.children[0]);
     const active = buttons.indexOf(document.activeElement);
-    const selected = buttons.findIndex(button => button.dataset.name === selectedName);
+    const selected = buttons.findIndex(button => /** @type {HTMLElement} */ (button).dataset.name === selectedName);
     const index = active >= 0 ? active : selected;
     const next = forward ? (index + 1) % buttons.length : index <= 0 ? buttons.length - 1 : index - 1;
     selectEntry(next, buttons[selected]);

@@ -14,7 +14,7 @@ import { createQuotaSnapshotStore } from './quota-snapshots.js';
 /** @typedef {{name: string, path: string, remote?: boolean, archived?: boolean, defaultAgent?: string | null, defaultModel?: string | null, defaultEffort?: string | null, permission?: string | null, worktreePolicy?: 'ask'|'auto', worktreeCarryChanges?: boolean, setupCommand?: string | null}} ProjectFields */
 /** @typedef {{projectId?: string | null, title?: string, pinned?: boolean, archived?: boolean,
  *   worktreePath?: string | null, worktreeBase?: string | null, worktreeRepo?: string | null,
- *   gitBaseHead?: string | null}} ConversationFields */
+ *   gitBaseHead?: string | null, permission?: string | null}} ConversationFields */
 /** @typedef {import('./search.js').ConversationFilter} ConversationFilter */
 /** @typedef {{conversationId: string, agent: string, sessionId: string, model?: string | null, effort?: string | null, remote?: boolean, startedAt?: number, endedAt?: number | null, id?: string}} SessionInput */
 /** @typedef {{agentSessionId?: string | null, agent?: string | null, model?: string | null, effort?: string | null, text?: string, steps?: unknown[] | null, usage?: object | null, status?: string, meta?: object | null}} MessageFields */

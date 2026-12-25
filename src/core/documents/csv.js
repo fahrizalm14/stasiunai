@@ -115,7 +115,7 @@ export function formatField(value, delimiter, wasQuoted = false) {
 
 /**
  * Serialize rows back to text using the source file's delimiter, line ending, and BOM.
- * @param {Pick<DelimitedDoc, 'rows'|'delimiter'|'lineEnding'|'bom'|'trailingNewline'> & { quoted?: boolean[][] }} doc
+ * @param {Pick<DelimitedDoc, 'rows'|'delimiter'|'lineEnding'|'bom'|'trailingNewline'|'literal'> & { quoted?: boolean[][] }} doc
  * @returns {string}
  */
 export function serializeDelimited(doc) {

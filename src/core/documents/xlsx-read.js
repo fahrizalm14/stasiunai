@@ -54,7 +54,8 @@ export async function readWorkbook(pkg) {
   const sheets = [];
   for (const el of all(wb, NS.main, 'sheet')) {
     const rel = wbRels.find(item => item.id === attr(el, 'r:id'));
-    const kind = rel?.type.endsWith('/worksheet') ? 'worksheet' : rel?.type.endsWith('/chartsheet') ? 'chartsheet' : 'other';
+    const kind = /** @type {SheetRecord['kind']} */ (rel?.type.endsWith('/worksheet') ? 'worksheet' : rel?.type.endsWith('/chartsheet') ? 'chartsheet' : 'other');
+    /** @type {SheetRecord} */
     const sheet = { name: attr(el, 'name') || 'Sheet', part: rel?.path || '', kind, state: attr(el, 'state') || 'visible', cells: new Map(), tableHeaders: new Set() };
     if (kind === 'worksheet' && rel) await readSheetCells(pkg, sheet, strings);
     sheets.push(sheet);
