@@ -540,20 +540,161 @@ html[data-platform="desktop"] .panel-confirm-dialog {
   }
 }
 
-/* Project dialog: worktree options grouped in one card. */
-.project-worktree-group {
-  margin: 4px 0 0;
+/* Project dialog: modern modal using custom UI primitives and grouped cards. */
+.project-dialog.stasiun-dialog {
+  --dialog-inset: 0px;
+  --radius-control: 10px;
+  --control-md: 36px;
+  max-width: 560px;
+  width: min(560px, calc(100% - 32px));
+  padding: 0;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  overflow: visible;
+  contain: none;
 }
 
-.settings-card > .form-checkbox-row {
-  padding: 6px 14px;
+.project-dialog-shell {
+  display: flex;
+  flex-direction: column;
+  max-height: min(680px, 88vh);
+  min-height: 0;
 }
 
-.settings-card > .form-checkbox-row:first-child {
-  padding-top: 8px;
+.project-dialog-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 14px 22px;
+  border-bottom: 1px solid var(--border-divider);
+  background: transparent;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  flex-shrink: 0;
 }
 
-.settings-card > .form-checkbox-row + .form-field {
-  margin-top: 6px;
+.project-dialog-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.project-dialog-header .dialog-title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+}
+
+.project-dialog-subtitle {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.project-dialog-header .dialog-close {
+  margin-right: -4px;
+  margin-top: -2px;
+  border-radius: var(--radius-control);
+}
+
+.project-dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  flex: 1;
+  min-height: 0;
+}
+
+.project-dialog-form[hidden] {
+  display: none;
+}
+
+.project-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 18px 22px 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+}
+
+.project-dialog-unavailable {
+  margin: 0;
+  padding: 20px 22px;
+}
+
+.project-dialog .form-path-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.project-dialog .form-path-row > .ui-input-wrap {
+  flex: 1;
+  min-width: 0;
+}
+
+.project-dialog .settings-card > .project-switch-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
   border-top: 1px solid var(--border-divider);
+  cursor: pointer;
+}
+
+.project-dialog .settings-card > .project-switch-row:first-child {
+  border-top: 0;
+}
+
+.project-dialog .settings-card > .project-switch-row.is-disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.project-dialog .settings-card > .project-switch-row + .form-field {
+  border-top: 1px solid var(--border-divider);
+}
+
+.project-dialog .project-switch-row .form-label {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  cursor: inherit;
+}
+
+.project-dialog .settings-grid > .project-switch-row.is-wide {
+  padding: 4px 0 0;
+  border-top: 1px solid var(--border-divider);
+  padding-top: 12px;
+  margin-top: 2px;
+}
+
+.project-dialog .form-error {
+  margin: 0 22px 14px;
+}
+
+.project-dialog-footer.dialog-footer {
+  margin: 0;
+  padding: 12px 22px;
+  border-top: 1px solid var(--border-divider);
+  background: var(--bg-surface);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+
+@media (max-width: 640px) {
+  .project-dialog.stasiun-dialog {
+    width: calc(100% - 20px);
+  }
+
+  .project-dialog .settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

@@ -1,6 +1,7 @@
 // One memory = one card: a sentence, small provenance text, and actions shown on hover/focus.
 // Memory text always goes through textContent.
 
+import { createIcon } from './icons.js';
 import { formatRelativeTime } from './time.js';
 
 /**
@@ -21,6 +22,29 @@ export function smallButton(text, label, onClick, extra = '') {
   button.className = `panel-btn-ghost memory-action${extra ? ` ${extra}` : ''}`;
   button.textContent = text;
   button.setAttribute('aria-label', label);
+  button.addEventListener('click', onClick);
+  return button;
+}
+
+/**
+ * Compact icon button that keeps an exact sr-only text label for screen readers and tests.
+ * @param {'pencil'|'trash'|'folder'|'globe'} icon
+ * @param {string} text
+ * @param {string} label
+ * @param {() => void} onClick
+ * @param {string} [extra]
+ */
+function iconAction(icon, text, label, onClick, extra = '') {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = `memory-icon-btn${extra ? ` ${extra}` : ''}`;
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.appendChild(createIcon(icon, { size: 13, strokeWidth: 1.75 }));
+  const sr = document.createElement('span');
+  sr.className = 'sr-only';
+  sr.textContent = text;
+  button.appendChild(sr);
   button.addEventListener('click', onClick);
   return button;
 }
@@ -89,25 +113,34 @@ export function createMemoryCard(item, actions) {
   bar.setAttribute('aria-label', 'Aksi memori');
   const short = item.text.length > 40 ? `${item.text.slice(0, 40)}…` : item.text;
 
+  /** @type {Node[]} */
+  let viewNodes;
   if (item.pending) {
+    li.classList.add('is-pending');
     bar.classList.add('is-visible');
     bar.append(
       smallButton('Setujui', `Setujui memori ${short}`, () => actions.onApprove?.(item), 'is-primary'),
       smallButton('Abaikan', `Abaikan memori ${short}`, () => actions.onDismiss?.(item)),
     );
+    viewNodes = toggleBtn ? [meta, text, toggleBtn, bar] : [meta, text, bar];
   } else {
+    const head = document.createElement('div');
+    head.className = 'memory-card-head';
     bar.append(
-      smallButton('Edit', `Edit memori ${short}`, () => startEdit()),
-      smallButton('Hapus', `Hapus memori ${short}`, () => actions.onRemove(item), 'is-danger'),
+      iconAction('pencil', 'Edit', `Edit memori ${short}`, () => startEdit()),
     );
     if (item.scope === 'session' && actions.canPromoteProject) {
-      bar.append(smallButton('Jadikan proyek', `Jadikan memori proyek: ${short}`, () => actions.onPromote(item, 'project')));
+      bar.append(iconAction('folder', 'Jadikan proyek', `Jadikan memori proyek: ${short}`, () => actions.onPromote(item, 'project')));
     }
     if (item.scope !== 'global') {
-      bar.append(smallButton('Jadikan global', `Jadikan memori global: ${short}`, () => actions.onPromote(item, 'global')));
+      bar.append(iconAction('globe', 'Jadikan global', `Jadikan memori global: ${short}`, () => actions.onPromote(item, 'global')));
     }
+    bar.append(
+      iconAction('trash', 'Hapus', `Hapus memori ${short}`, () => actions.onRemove(item), 'is-danger'),
+    );
+    head.append(meta, bar);
+    viewNodes = toggleBtn ? [head, text, toggleBtn] : [head, text];
   }
-  const viewNodes = toggleBtn ? [text, toggleBtn, meta, bar] : [text, meta, bar];
   li.append(...viewNodes);
 
   function startEdit() {
