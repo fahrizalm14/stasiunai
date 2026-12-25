@@ -730,10 +730,11 @@ export function createComposer(container, handlers) {
    * Put an earlier message's text into the composer so it can be revised and sent again.
    * @param {string} text
    */
-  function editText(text) {
+  function editText(text, { keepDraft = false } = {}) {
     const conv = lastConv;
     if (!conv || !isReady || typeof text !== 'string') return false;
-    const attachments = readDraftFor(conv).attachments;
+    const { text: typed, attachments } = readDraftFor(conv);
+    if (keepDraft && typed.trim()) text = typed.includes(text) ? typed : `${typed.trimEnd()}\n\n${text}`;
     inputHistory.reset();
     writeDraftFor(conv, text, attachments, { focus: true });
     textarea.setSelectionRange(text.length, text.length);

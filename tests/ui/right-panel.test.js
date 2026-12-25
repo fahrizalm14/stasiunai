@@ -463,6 +463,57 @@ function setupPanel(root, platform, loadXtermImpl) {
 
 const terminalUnavailable = 'Terminal tidak tersedia di mode ini (butuh app desktop atau node-pty).';
 
+test('terminal folder menu opens the chosen folder without changing the chat worktree', () => withDOM(async root => {
+  const started = [];
+  const platform = makeFakePanelPlatform();
+  platform.pty.spawn = ({ cwd }) => {
+    started.push(cwd);
+    return { onData() {}, onExit() {}, async resize() {}, async kill() {} };
+  };
+  const main = '/Users/dev/project folder';
+  const worktree = { repo: '/Users/dev', path: '/Users/dev/worktrees/chat', base: 'abc' };
+  const panel = createRightPanel({
+    shell: root, getPlatform: () => platform, getOriginFolder: () => main,
+    loadXtermImpl: async () => ({ Terminal: class { open() {} onData() {} }, FitAddon: class { fit() {} } }),
+  });
+  root.append(panel.terminalBtn, panel.el);
+  const conv = { id: 'folder-menu', cwd: worktree.path, worktree, messages: [] };
+  panel.setConversation(conv);
+  const selected = () => panel.el.querySelectorAll('.term-tab-btn')
+    .find(btn => btn.getAttribute('aria-selected') === 'true')?.title;
+  function openMenu() {
+    panel.terminalBtn.dispatchEvent(new Event('click'));
+    return root.querySelectorAll('.popover-menu')
+      .find(menu => menu.id === panel.terminalBtn.getAttribute('aria-controls'))
+      .querySelectorAll('.popover-item');
+  }
+
+  const [mainItem, worktreeItem] = openMenu();
+  expect(mainItem.querySelector('.popover-item-desc').textContent).toBe(main);
+  expect(worktreeItem.querySelector('.popover-item-desc').textContent).toBe(worktree.path);
+  mainItem.dispatchEvent(new Event('click'));
+  await waitFor(selected, main);
+  expect(panel.isOpen()).toBe(true);
+  expect(panel.getTab()).toBe('terminal');
+  expect(started).toEqual([main]);
+
+  openMenu()[1].dispatchEvent(new Event('click'));
+  await waitFor(selected, worktree.path);
+  openMenu()[0].dispatchEvent(new Event('click'));
+  expect(selected()).toBe(main);
+  expect(started).toEqual([main, worktree.path]);
+  expect(conv.cwd).toBe(worktree.path);
+  expect(conv.worktree).toBe(worktree);
+
+  panel.setConversation({ ...conv, worktreeMissing: true });
+  expect(openMenu()[1].disabled).toBe(true);
+  panel.setConversation({ id: 'ordinary', cwd: main, messages: [] });
+  const [ordinaryMain, ordinaryWorktree] = openMenu();
+  expect(ordinaryWorktree.disabled).toBe(true);
+  ordinaryMain.dispatchEvent(new Event('click'));
+  expect(selected()).toBe(main);
+}, { localStorage: makeLocalStorage() }));
+
 test('open and active workspace tabs follow each conversation and restore after reload', () => withDOM(root => {
   const makePanel = () => createRightPanel({ shell: document.createElement('div'), getPlatform: () => null });
   const panel = makePanel();

@@ -89,6 +89,21 @@ test('the demo permission picker offers Tanya only for Claude', () => withDOM(ro
   }
 }));
 
+test('a prepared prompt is added below the typed draft once', () => withDOM(root => {
+  const store = createStore();
+  store.state.platformMode = 'demo';
+  const composer = createComposer(root, { onSend: () => true });
+  const textarea = root.querySelector('.composer-textarea');
+  textarea.setSelectionRange ??= () => {};
+  composer.render(store.state, store.getActiveConversation());
+  textarea.value = 'Catatan saya';
+  composer.editText('Kerjakan #7', { keepDraft: true });
+  composer.editText('Kerjakan #7', { keepDraft: true });
+  expect(textarea.value).toBe('Catatan saya\n\nKerjakan #7');
+  composer.editText('Ganti');
+  expect(textarea.value).toBe('Ganti');
+}));
+
 test('the same composer input keeps its draft and focus through the first message', () => withDOM(root => {
   const store = createStore();
   store.state.platformMode = 'demo';
