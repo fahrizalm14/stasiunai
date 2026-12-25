@@ -38,7 +38,7 @@ export function resolveModelEffort(model, currentEffort) {
  *   state: ReturnType<import('./state.js').createStore>['state'],
  *   conv: import('./state.js').Conversation,
  *   onSelectModel: (agent: import('./state.js').AgentId, modelId: string, effort: import('./state.js').EffortLevel) => void,
- *   onRequestModels?: (agent: import('./state.js').AgentId) => void,
+ *   onRequestModels?: (agent: import('./state.js').AgentId, options?: {refresh?: boolean}) => void,
  *   getQuota?: () => import('../core/quota.js').QuotaSnapshot | null,
  *   onOpenQuota?: (anchor: HTMLElement) => void,
  * }} opts
@@ -293,6 +293,13 @@ export function openModelMenu(popover, opts) {
         empty.textContent = t('extra.localization.19');
         frag.appendChild(empty);
       } else {
+        // A failed reload keeps the previous list, so say that it may be outdated.
+        if (hasError) {
+          const stale = document.createElement('div');
+          stale.className = 'popover-status is-error';
+          stale.textContent = t('extra.localization.18');
+          frag.appendChild(stale);
+        }
         for (const model of list) {
           const isActive = currentConv.activeAgent === agent.id && activeChosen?.id === model.id;
           const hasEfforts = Boolean(model.efforts?.length);
@@ -384,6 +391,29 @@ export function openModelMenu(popover, opts) {
     footerSep.className = 'popover-divider';
     footerSep.setAttribute('role', 'separator');
     frag.appendChild(footerSep);
+
+    if (onRequestModels) {
+      const busy = AGENTS.some(agent => currentState.loadingModels[agent.id]);
+      const reloadRow = document.createElement('button');
+      reloadRow.type = 'button';
+      reloadRow.className = busy ? 'popover-item model-reload-item is-disabled' : 'popover-item model-reload-item';
+      reloadRow.setAttribute('role', 'menuitem');
+      if (busy) {
+        reloadRow.disabled = true;
+        reloadRow.setAttribute('aria-disabled', 'true');
+        reloadRow.dataset.disabled = 'true';
+      }
+      const reloadLabel = document.createElement('span');
+      reloadLabel.className = 'popover-item-label';
+      reloadLabel.textContent = t('model.reload');
+      reloadRow.append(busy ? createSpinner({ size: 15 }) : createIcon('refresh', { size: 15, className: 'popover-item-icon' }), reloadLabel);
+      reloadRow.addEventListener('click', (event) => {
+        event.stopPropagation();
+        closeSubmenu(false);
+        for (const agent of AGENTS) onRequestModels(agent.id, { refresh: true });
+      });
+      frag.appendChild(reloadRow);
+    }
 
     const quotaRow = document.createElement('button');
     quotaRow.type = 'button';

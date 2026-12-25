@@ -58,7 +58,7 @@ function askDescription(agent) {
  *   onPickFiles?: () => boolean,
  *   onSelectProject?: (projectId: string) => void,
  *   onNewProject?: () => void,
- *   onRequestModels?: (agent: import('./state.js').AgentId) => void,
+ *   onRequestModels?: (agent: import('./state.js').AgentId, options?: {refresh?: boolean}) => void,
  *   getQuota?: () => import('../core/quota.js').QuotaSnapshot | null,
  *   onOpenQuota?: (anchor: HTMLElement) => void,
  * }} handlers

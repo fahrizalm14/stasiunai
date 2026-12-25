@@ -397,6 +397,16 @@ test('defaults use the CLI model or the named catalog entry regardless of order'
   expect((await loadAgentModels(missingMedium, 'codex')).defaultModel).toBe('');
 });
 
+test('reloading models bypasses the cached catalog', async () => {
+  const host = createFakePlatform({ delay: 0 });
+  let output = 'gemini-old-low  Old';
+  host.proc.run = async () => ({ code: 0, stdout: output });
+  await loadAgentModels(host, 'agy');
+  output = 'gemini-new-low  New';
+  expect((await loadAgentModels(host, 'agy')).models[0].id).toBe('gemini-old-low');
+  expect((await loadAgentModels(host, 'agy', false, { refresh: true })).models[0].id).toBe('gemini-new-low');
+});
+
 test('demo emits the same terminal statuses as CLI adapters', async () => {
   const done = async (prompt, signal) => {
     let last;

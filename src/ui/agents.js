@@ -47,10 +47,11 @@ export function getAgentLabel(agentId) {
 
 /** @param {import('../platform/contract.js').Platform} platform
  * @param {AgentId} agent
+ * @param {boolean} [isDemo] @param {{refresh?: boolean}} [options] `refresh` skips the adapter cache.
  * @returns {Promise<{models: ModelInfo[], defaultModel: string}>} */
-export async function loadAgentModels(platform, agent, isDemo = false) {
+export async function loadAgentModels(platform, agent, isDemo = false, { refresh = false } = {}) {
   if (agent === 'codex' && !isDemo) {
-    const [catalog, config] = await Promise.allSettled([codex.listModels(platform), readCodexDefaultModel(platform)]);
+    const [catalog, config] = await Promise.allSettled([codex.listModels(platform, { refresh }), readCodexDefaultModel(platform)]);
     const models = catalog.status === 'fulfilled' ? catalog.value : [];
     const configured = config.status === 'fulfilled' ? config.value : '';
     const defaultModel = configured && isSelectableCodexModel({ slug: configured }) ? configured : '';
@@ -63,7 +64,7 @@ export async function loadAgentModels(platform, agent, isDemo = false) {
     return { models, defaultModel };
   }
 
-  const models = isDemo ? await listDemoModels(agent) : await adapters[agent].listModels(platform);
+  const models = isDemo ? await listDemoModels(agent) : await adapters[agent].listModels(platform, { refresh });
   if (!models.length) throw new Error('Katalog model kosong.');
   const defaultId = { claude: 'sonnet', codex: 'gpt-6.2-sol', agy: 'gemini-4-neon-medium' }[agent];
   const preferred = models.find(model => model.id === defaultId || model.variants?.medium === defaultId);
