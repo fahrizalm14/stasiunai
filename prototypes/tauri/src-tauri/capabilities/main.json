@@ -1,0 +1,32 @@
+{
+  "identifier": "main",
+  "description": "App commands, main window only",
+  "local": true,
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-proc-spawn",
+    "allow-proc-write",
+    "allow-proc-end",
+    "allow-proc-kill",
+    "allow-proc-alive",
+    "allow-fs-read-text",
+    "allow-fs-write-text",
+    "allow-fs-append-text",
+    "allow-fs-list",
+    "allow-fs-exists",
+    "allow-fs-mkdirp",
+    "allow-fs-trash",
+    "allow-fs-rename",
+    "allow-fs-home",
+    "allow-preview-put",
+    "allow-gate-info",
+    "allow-gate-mark",
+    "allow-gate-canary",
+    "allow-gate-canary-log",
+    "allow-gate-report", "allow-gate-snapshot",
+    "allow-gate-exit"
+  ]
+}
