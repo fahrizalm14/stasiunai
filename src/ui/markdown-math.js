@@ -2,11 +2,11 @@
 // inside a formula are not read as emphasis), shown as their original text, and typeset afterwards by KaTeX
 // in the view. Anything that is not a clearly closed formula stays ordinary text.
 
+import DOMPurify from 'dompurify';
 import { t } from '../core/i18n/index.js';
-import { loadScriptOnce } from './lazy-script.js';
+import { loadAssetOnce } from './lazy-script.js';
 
-export const KATEX_URL = 'https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.js';
-export const KATEX_INTEGRITY = 'sha384-Rma6DA2IPUwhNxmrB/7S3Tno0YY7sFu9WSYMCuulLhIqYSGZ2gKCJWIqhBWqMQfh';
+const KATEX_URL = './assets/katex/katex.min.js';
 
 const PREFIX = 'STASIUNMATH';
 const PLACEHOLDER = /STASIUNMATH(\d+)END/g;
@@ -191,14 +191,13 @@ export function restoreMath(html, items) {
 const typeset = new Map();
 const MAX_CACHED = 300;
 
-function sanitizeMath(markup) {
-  const purify = /** @type {any} */ (globalThis).DOMPurify ?? /** @type {any} */ (globalThis.window)?.DOMPurify;
-  if (!purify) return null;
+function sanitizeMath(markup, purify) {
+  if (!purify?.sanitize) return null;
   const fragment = purify.sanitize(markup, { USE_PROFILES: { html: true, mathMl: true }, RETURN_DOM_FRAGMENT: true });
   return fragment?.childNodes?.length ? fragment : null;
 }
 
-function typesetOne(katex, tex, display) {
+function typesetOne(katex, tex, display, purifier) {
   const key = `${display ? 'd' : 'i'}:${tex}`;
   if (typeset.has(key)) return typeset.get(key);
   let fragment = null;
@@ -207,7 +206,7 @@ function typesetOne(katex, tex, display) {
     fragment = sanitizeMath(katex.renderToString(tex, {
       displayMode: display, throwOnError: true, trust: false, output: 'mathml', strict: 'ignore',
       maxExpand: 1000, maxSize: 50,
-    }));
+    }), purifier);
   } catch {
     fragment = null;
   }
@@ -225,13 +224,13 @@ export function formulaOf(raw, display) {
  * Typeset every `.math` element under `root`. Without KaTeX the library loads lazily and `onReady` runs once
  * it is available; a formula that fails keeps its original text.
  * @param {ParentNode} root
- * @param {{ katex?: any, onReady?: () => void }} [options]
+ * @param {{ katex?: any, purifier?: Pick<typeof DOMPurify, "sanitize">, onReady?: () => void }} [options]
  */
-export function renderMathEmbeds(root, { katex = globalThis.katex, onReady } = {}) {
+export function renderMathEmbeds(root, { katex = globalThis.katex, purifier = DOMPurify, onReady } = {}) {
   const nodes = [...root.querySelectorAll('.math')];
   if (!nodes.length) return;
   if (!katex) {
-    loadScriptOnce(KATEX_URL, KATEX_INTEGRITY).then(() => { if (globalThis.katex) onReady?.(); }).catch(() => {});
+    loadAssetOnce(KATEX_URL).then(() => { if (globalThis.katex) onReady?.(); }).catch(() => {});
     return;
   }
   for (const node of nodes) {
@@ -240,7 +239,7 @@ export function renderMathEmbeds(root, { katex = globalThis.katex, onReady } = {
     const display = classes.includes('math-display');
     const raw = node.textContent ?? '';
     const tex = formulaOf(raw, display);
-    const fragment = tex ? typesetOne(katex, tex, display) : null;
+    const fragment = tex ? typesetOne(katex, tex, display, purifier) : null;
     if (fragment) {
       node.replaceChildren(fragment.cloneNode(true));
       node.classList.add('is-rendered');

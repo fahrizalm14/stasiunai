@@ -3,3 +3,5 @@ node_modules/
 *.log
 .stasiunai-test/
 .orkestrator/
+
+/dist/

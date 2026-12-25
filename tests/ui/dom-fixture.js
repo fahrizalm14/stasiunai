@@ -1,4 +1,6 @@
 import { expect } from 'bun:test';
+import DOMPurify from 'dompurify';
+import hljs from 'highlight.js';
 
 // Minimal DOM surface for rendering and dispatching events in Bun.
 class Element extends EventTarget {
@@ -90,7 +92,18 @@ class Element extends EventTarget {
   close() { this.open = false; this.dispatchEvent(new Event('close')); }
 }
 
-export async function withDOM(task, overrides = {}) {
+function stubLibrary(library, stubs = {}) {
+  const original = Object.keys(stubs).map(key => [key, Object.getOwnPropertyDescriptor(library, key)]);
+  Object.assign(library, stubs);
+  return () => {
+    for (const [key, descriptor] of original) {
+      if (descriptor) Object.defineProperty(library, key, descriptor);
+      else delete library[key];
+    }
+  };
+}
+
+export async function withDOM(task, { purifier, highlighter, ...overrides } = {}) {
   const root = new Element();
   const bindings = {
     Node: Element,
@@ -98,7 +111,7 @@ export async function withDOM(task, overrides = {}) {
       getElementById: () => root,
       createElement: tag => Object.assign(new Element(), { tag }),
       createElementNS: () => new Element(),
-      createDocumentFragment: () => Object.assign(new Element(), { fragment: true }),
+      createDocumentFragment: () => Object.assign(new Element(), { fragment: true, nodeType: 11 }),
       documentElement: new Element(),
     }),
     window: new EventTarget(),
@@ -108,12 +121,16 @@ export async function withDOM(task, overrides = {}) {
   const previous = Object.fromEntries(Object.keys(bindings).map(key => [
     key, Object.getOwnPropertyDescriptor(globalThis, key),
   ]));
+  const restorePurifier = stubLibrary(DOMPurify, purifier);
+  const restoreHighlighter = stubLibrary(hljs, highlighter);
   try {
     for (const [key, value] of Object.entries(bindings)) {
       Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
     }
     await task(root);
   } finally {
+    restoreHighlighter();
+    restorePurifier();
     for (const [key, descriptor] of Object.entries(previous)) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else delete globalThis[key];

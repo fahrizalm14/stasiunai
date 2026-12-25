@@ -181,7 +181,9 @@ test('diff and command lines are syntax-coloured through DOMPurify, plain withou
       const span = document.createElement('span');
       span.className = 'hljs-keyword';
       span.textContent = html.replace(/<[^>]+>/g, '');
-      return span;
+      const fragment = document.createDocumentFragment();
+      fragment.append(span);
+      return fragment;
     },
   };
   return withDOM(() => {
@@ -198,7 +200,7 @@ test('diff and command lines are syntax-coloured through DOMPurify, plain withou
     const plain = createDiffView(['+x'], '/r/notes.unknownext');
     expect(plain.querySelector('.hljs-keyword')).toBeNull();
     expect(plain.querySelector('.step-diff-code').textContent).toBe('x');
-  }, { hljs, DOMPurify });
+  }, { highlighter: hljs, purifier: DOMPurify });
 });
 
 test('Codex diffs and Antigravity write_file/edit_file schemas produce consistent stats', () => {

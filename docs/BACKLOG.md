@@ -20,9 +20,11 @@ Centang pekerjaan setelah hasilnya diverifikasi. Kriteria per tahap ada di [STAG
 - [ ] Kaji dukungan MCP per folder untuk Antigravity, aktivasi dan pembaruan plugin Codex, serta katalog dan pembaruan plugin Antigravity. Pembaruan katalog berbeda dari pembaruan plugin terpasang.
 - [ ] Tentukan kebijakan pemulihan snapshot lama yang belum tercatat di SQLite. Versi lama yang namanya bertabrakan perlu ditangani sebagai data ambigu.
 - [ ] Uji live ketiga CLI (`STASIUN_LIVE=1`) untuk sesi di worktree serta alur Handoff, Buat branch, Commit, dan Buat PR.
-- [ ] **Editor dokumen Excel, Word, PowerPoint, PDF, CSV, TSV (#138).** Editor, simpan biner atomik dengan deteksi konflik, fixture, dan tes terarah sudah selesai. Hasil simpan docx, pptx, xlsx, dan PDF beranotasi dicek lewat Quick Look macOS. Uji di aplikasi desktop terpasang belum dilakukan (pemuatan pustaka CDN, pdf.js di frame, picker gambar, mode presentasi). Batas fidelity ada di [document-editors.md](reference/document-editors.md).
+- [ ] **Editor dokumen Excel, Word, PowerPoint, PDF, CSV, TSV (#138).** Editor, simpan biner atomik dengan deteksi konflik, fixture, dan tes terarah sudah selesai. Hasil simpan docx, pptx, xlsx, dan PDF beranotasi dicek lewat Quick Look macOS. Uji di aplikasi desktop terpasang belum dilakukan (pemuatan aset lokal, pdf.js di frame, picker gambar, mode presentasi). Batas fidelity ada di [document-editors.md](reference/document-editors.md).
 
 ## Sudah diverifikasi
+
+- [x] **Build dan aset lokal (#179 tahap 2).** Bun menghasilkan `dist/`, bridge menyajikan hasil build, dan pustaka antarmuka dimuat dari modul atau aset lokal. Uji ulang pemasangan artifact Claude Desktop masih terbuka.
 
 ### Ruang kerja dan riwayat
 

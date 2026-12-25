@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const here = fileURLToPath(new URL('.', import.meta.url));
 const built = await Bun.build({ entrypoints: [`${here}ui/bench-page.js`], target: 'browser' });
 const script = await built.outputs[0].text();
-const html = (await Bun.file(`${here}dist/index.html`).text()).replace('./app.js', './bench-page.js');
+const html = (await Bun.file(`${here}dist/index.html`).text()).replace(/(<script type="module"[^>]* src=")[^"]+/, '$1./bench-page.js');
 const profile = await mkdtemp(`${tmpdir()}/stasiunai-chrome-`);
 const { promise, resolve } = Promise.withResolvers();
 const server = Bun.serve({

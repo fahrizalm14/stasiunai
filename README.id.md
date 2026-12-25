@@ -13,7 +13,6 @@
   <img src="https://img.shields.io/badge/platform-macOS-black?logo=apple" alt="Platform: macOS">
   <img src="https://img.shields.io/badge/license-MIT-blue" alt="Lisensi: MIT">
   <img src="https://img.shields.io/badge/runtime-Bun-f9f1e1?logo=bun&logoColor=black" alt="Runtime: Bun">
-  <img src="https://img.shields.io/badge/tanpa%20build-ES%20modules-f7df1e?logo=javascript&logoColor=black" alt="Tanpa build, ES modules">
   <img src="https://img.shields.io/badge/agen-Claude%20Code%20%7C%20Codex%20%7C%20Antigravity-8b5cf6" alt="Agen: Claude Code, Codex, Antigravity">
 </p>
 
@@ -102,10 +101,10 @@ Detail lengkapnya ada di [spesifikasi](docs/SPEC.md) dan [protokol CLI](docs/ref
 
 ## Cara dibuat
 
-- **JavaScript (ES modules) tanpa build, sedang bermigrasi bertahap ke TypeScript.** Tipe ditulis dengan JSDoc dan diperiksa dengan `bun run typecheck`. `index.html` langsung memuat `src/app.js`, sehingga file yang sama bisa dipakai di browser maupun sebagai artifact Claude.
+- **JavaScript ES modules, sedang bermigrasi bertahap ke TypeScript.** Tipe ditulis dengan JSDoc dan diperiksa dengan `bun run typecheck`. Bun membundel aplikasi browser beserta aset lokalnya ke `dist/`.
 - **Satu kontrak platform, beberapa implementasi.** `src/platform/desktop.js` memakai API desktop artifact Claude (`claude.use("desktop")`), `bridge.js` meneruskan panggilan ke server Bun lokal lewat WebSocket, dan `fake.js` atau mode demo dipakai untuk tes dan pratinjau.
 - **Penyimpanan:** `/usr/bin/sqlite3` bawaan macOS dengan FTS5 dan parameter terikat. Migrasinya bernomor di `src/core/store/migrations/`.
-- **Library dari CDN dengan versi dipatok:** DOMPurify, marked, dan highlight.js. Semua keluaran agen diperlakukan sebagai data, lalu ditampilkan lewat `textContent` atau HTML yang disanitasi.
+- **Pustaka lokal:** Bun membundel perender Markdown dan menyertakan aset terminal, editor, diagram, serta dokumen dalam build. Semua keluaran agen diperlakukan sebagai data, lalu ditampilkan lewat `textContent` atau HTML yang disanitasi.
 - **Dibangun bersama agen AI.** Pengembangan memakai agen seperti Claude Code dengan panduan aturan di [AGENTS.md](AGENTS.md). Tahapan dan backlog ada di [docs/](docs/).
 
 ```text
@@ -129,8 +128,8 @@ Cara ini memakai fitur **app desktop artifact** di Claude Desktop. Artifact deng
 
 Kalau ingin mem-publish salinan sendiri:
 
-1. Clone repo ini.
-2. Di Claude Desktop atau Claude Code dengan tool artifact, minta Claude mem-publish folder repo sebagai artifact. Gunakan `index.html` sebagai halaman utama, sertakan folder `src/` dan `styles/` dengan path yang sama, lalu aktifkan capability `desktop`. Manifest izin (`full-access`, `notifications`) sudah ada di `index.html`.
+1. Clone repo ini, lalu jalankan `bun install` dan `bun run build`.
+2. Di Claude Desktop atau Claude Code dengan tool artifact, minta Claude menerbitkan isi `dist/` sebagai artifact. Gunakan `index.html` dari folder tersebut sebagai halaman utama dan aktifkan capability `desktop`. Manifest izin (`full-access`, `notifications`) sudah ada di `index.html`.
 3. Buka artifact itu di Claude Desktop, lalu pilih **Pasang sebagai app**.
 4. Buka app StasiunAI. Beri izin saat diminta pada penggunaan pertama. Izin perlu diberikan ulang setiap kali versi artifact baru di-publish.
 
@@ -147,7 +146,7 @@ bun install
 bun run dev
 ```
 
-Terminal akan mencetak URL `http://127.0.0.1:<port>/?token=...`. Buka URL lengkap itu di browser. Bridge hanya mendengar di `127.0.0.1` dan menolak permintaan tanpa token acak tersebut. Terminal terintegrasi di mode ini membutuhkan `node-pty`. Tanpa `node-pty`, fitur lainnya tetap berjalan.
+`bun run dev` membangun aplikasi sebelum menyalakan bridge. Jalankan ulang setelah mengedit kode. Terminal akan mencetak URL `http://127.0.0.1:<port>/?token=...`. Buka URL lengkap itu di browser. Bridge hanya mendengar di `127.0.0.1` dan menolak permintaan tanpa token acak tersebut. Terminal terintegrasi di mode ini membutuhkan `node-pty`. Tanpa `node-pty`, fitur lainnya tetap berjalan.
 
 ### 3. Mode demo
 

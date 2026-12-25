@@ -564,7 +564,7 @@ test('bridge Codex keeps both replies, sends composer choices and resumes with a
   const transport = memoryTransport();
   const { server, url } = await startBridge({ platform, serve: transport.serve });
   const window = Object.assign(new EventTarget(), {
-    DOMPurify: { sanitize: () => ({ nodeType: 11, childNodes: [] }) },
+    purifier: { sanitize: () => ({ nodeType: 11, childNodes: [] }) },
   });
   try {
     await withDOM(async root => {
@@ -802,7 +802,7 @@ test('Markdown consumes fences with extra info and keeps the surrounding paragra
   expect(code).toBe(0);
   expect(stdout).toContain('<p>Sebelum</p>');
   expect(stdout).toContain('<span>js</span>');
-  expect(stdout).toContain('let start = &quot;&lt;tag&gt;&quot;;\n```');
+  expect(stdout.replace(/<\/?span(?: [^>]+)?>/g, '')).toContain('let start = &quot;&lt;tag&gt;&quot;;\n```');
   expect(stdout).toContain('<p>Sesudah</p>');
 });
 

@@ -7,7 +7,7 @@
 - localStorage hanya untuk kenyamanan kecil (tab terakhir, draf); data penting di SQLite.
 - Format media: JPEG/PNG/GIF/WebP. Jangan banyak `data:` URI dalam satu file.
 - Hash URL: hanya `#nama` sederhana; jangan pakai untuk data rahasia.
-- Library: versi UMD/ESM dipatok, berumur ≥ 2 minggu. DOMPurify `npm/dompurify@3.5.0/dist/purify.min.js` untuk HTML/Markdown.
+- Library: versi UMD/ESM dipatok, berumur ≥ 2 minggu. Build menyertakan modul DOMPurify 3.5.0 untuk sanitasi HTML/Markdown.
 - Nilai dari agen, file, atau DB **selalu teks**: `textContent`, atau escape `& < > " '` sebelum masuk string HTML. Link hanya jika diawali `https://`.
 - Tema: dukung `data-theme="dark"`, `"light"`, atau kosong (ikuti sistem) di root.
 - Kontrol: target 44px, input 16px, fokus terlihat, gerak dimatikan di `prefers-reduced-motion`.

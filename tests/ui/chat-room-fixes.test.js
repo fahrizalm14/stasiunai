@@ -88,7 +88,7 @@ test('local Markdown links become keyboard-reachable links only with an opener',
     const plain = createMarkdownView();
     plain.update('Lihat [a.js](file:///r/a.js)');
     expect(plain.host.shadowRoot.querySelector('.md-link-local').getAttribute('role')).toBeNull();
-  }, { window: { DOMPurify }, DOMPurify });
+  }, { purifier: DOMPurify });
 });
 
 test('command output colour follows the file a command prints or searches', async () => {
@@ -130,7 +130,7 @@ test('command output colour follows the file a command prints or searches', asyn
     renderCodeOutput(read, '     1→const a = 1;\n     2→export { a };', { language: 'javascript', search: false });
     expect(read.textContent).toBe('     1→const a = 1;\n     2→export { a };');
     expect(calls.map(call => call[1])).toEqual(['const a = 1;', 'export { a };']);
-  }, { hljs, DOMPurify });
+  }, { highlighter: hljs, purifier: DOMPurify });
 });
 
 test('inline code naming a file becomes a link; identifiers and code blocks do not', () => {
@@ -157,7 +157,7 @@ test('inline code naming a file becomes a link; identifiers and code blocks do n
     expect(codes.map(code => code.getAttribute('role'))).toEqual(['link', 'link', 'link', null, null]);
     codes[2].dispatchEvent(new Event('click'));
     expect(opened).toEqual(['tests/a.test.js#L12']);
-  }, { window: { DOMPurify }, DOMPurify });
+  }, { purifier: DOMPurify });
 });
 
 test('opening a local link checks the file first and explains failures', async () => {

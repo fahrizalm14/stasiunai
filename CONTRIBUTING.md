@@ -25,7 +25,7 @@ Tests that call real CLIs only run with `STASIUN_LIVE=1` (`bun run test:live`). 
 
 The full rules are in [AGENTS.md](AGENTS.md). In short:
 
-- The project is moving to TypeScript in stages (see [docs/STAGES.md](docs/STAGES.md#migrasi-typescript-dan-tauri)). For now, write JavaScript ES modules with no build step, type them with JSDoc, and keep `bun run typecheck` clean.
+- The project is moving to TypeScript in stages (see [docs/STAGES.md](docs/STAGES.md#migrasi-typescript-dan-tauri)). For now, write JavaScript ES modules, type them with JSDoc, and keep `bun run typecheck` clean.
 - One responsibility per file, and keep files under about 400 lines.
 - Code names and comments in English. UI text in Bahasa Indonesia.
 - `claude.use(...)` is only called in `src/platform/desktop.js`. Run processes through the platform with absolute paths, argument arrays, and the shell disabled. Bind SQL values with `.parameter set`.

@@ -31,14 +31,24 @@
   "scripts": {
     "test": "bun test",
     "test:live": "STASIUN_LIVE=1 bun test",
+    "build": "bun dev/build.js",
     "dev": "bun dev/bridge.js",
     "typecheck": "tsc -p ."
   },
   "devDependencies": {
     "@types/bun": "1.5.0",
     "@xmldom/xmldom": "0.8.10",
+    "@xterm/addon-fit": "0.10.0",
+    "@xterm/xterm": "5.5.0",
+    "codemirror": "5.65.18",
+    "dompurify": "3.5.0",
+    "highlight.js": "11.11.1",
     "jszip": "3.10.1",
+    "katex": "0.16.21",
+    "marked": "15.0.12",
+    "mermaid": "11.4.1",
     "pdf-lib": "1.17.1",
+    "pdfjs-dist": "4.10.38",
     "typescript": "7.1.2"
   }
 }

@@ -2,6 +2,7 @@ import { expect, spyOn, test } from 'bun:test';
 import { symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import process from 'node:process';
+import { buildApp } from '../../dev/build.js';
 import { startBridge } from '../../dev/bridge.js';
 import { createBridgePlatform, createPlatform } from '../../src/platform/bridge.js';
 import { createNodePlatform } from '../../src/platform/node.js';
@@ -114,6 +115,44 @@ test('bridge serves project files and streams process RPC with a loopback token'
       });
       await running.kill('SIGKILL');
       expect(await finished).toEqual({ code: null, signal: 'SIGKILL' });
+    } finally {
+      await server.stop(true);
+    }
+  });
+});
+
+test('bridge serves the compiled entry and local assets after token authentication', async () => {
+  await inTemp(async cwd => {
+    const root = await buildApp({ outdir: join(cwd, 'dist') });
+    const transport = memoryTransport();
+    const { url, server } = await startBridge({ root, serve: transport.serve });
+    try {
+      const index = await transport.fetch(url);
+      const html = await index.text();
+      expect(index.status).toBe(200);
+      expect(html).toContain('claude-artifacts-manifest');
+      const script = html.match(/<script type="module"[^>]* src="(\.[^"]+\.js)"/)?.[1];
+      const css = html.match(/<link rel="stylesheet"[^>]* href="(\.[^"]+\.css)"/)?.[1];
+      expect(script).toBeDefined();
+      expect(css).toBeDefined();
+      const headers = { Cookie: index.headers.get('Set-Cookie').split(';', 1)[0] };
+      const assets = [
+        script, css,
+        './assets/@xterm/xterm/css/xterm.css',
+        './assets/@xterm/addon-fit/lib/addon-fit.js',
+        './assets/codemirror/mode/htmlmixed/htmlmixed.js',
+        './assets/katex/katex.min.js',
+        './assets/mermaid/mermaid.min.js',
+        './assets/pdfjs-dist/pdf.min.mjs',
+        './assets/pdfjs-dist/pdf.worker.min.mjs',
+        './docs/reference/cli-samples/claude-turn1.jsonl',
+      ];
+      for (const asset of assets) {
+        const pathname = new URL(asset, url).pathname;
+        expect((await transport.fetch(pathname, headers, 'HEAD')).status).toBe(200);
+      }
+      expect((await transport.fetch(new URL(script, url).pathname)).status).toBe(403);
+      expect((await transport.fetch('/src/app.js', headers)).status).toBe(404);
     } finally {
       await server.stop(true);
     }

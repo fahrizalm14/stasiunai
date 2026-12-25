@@ -44,5 +44,5 @@ test('createMarkdownView allowlists details, summary, and open in DOMPurify', ()
     expect(seenOptions.ALLOWED_TAGS).toContain('summary');
     expect(seenOptions.ALLOWED_ATTR).toContain('open');
     expect(seenOptions.ALLOW_DATA_ATTR).toBe(false);
-  }, { window: { DOMPurify }, DOMPurify });
+  }, { purifier: DOMPurify });
 });
