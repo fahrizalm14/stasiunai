@@ -88,20 +88,26 @@ Reply in the user's language. Labels in bold are quoted from the Indonesian UI.
  * @type {{ name: string, text: string, request: RegExp }[]}
  */
 export const builtinSkills = [
-  { name: 'stasiunai-create-skills', text: creator, request: /\bskill/i },
+  {
+    name: 'stasiunai-create-skills', text: creator,
+    request: /\b(?:buat|bikin|tulis|edit|ubah|perbarui|update|tambah|create|write|make|build|generate|improve)\w*\b.*\bskill|\bskill\w*\b.*\b(?:baru|create|update|edit|improve|perbarui|ubah|tambah)\b|\bstasiunai-create-skills\b/i,
+  },
   {
     name: 'stasiunai-customizations', text: customizations,
     request: /\b(?:preset|perizinan|permissions?)\b|\b(?:atur|mengatur|pengaturan|setelan|settings?|cakupan|scope|configure)\b.*\b(?:skill|agen|model|reasoning|izin)|\b(?:ubah|ganti|pilih|change|switch|choose)\b.*\b(?:agents?|agen|model|reasoning|izin)\b|\bskill.*\b(?:tidak|nggak|gak|belum|not|isn't|doesn't)(?!\w)/i,
   },
   {
     name: 'stasiunai-guide', text: guide,
-    request: /\bstasiun ?ai\b(?!-)|\b(?:cara|bagaimana|gimana|di ?mana|how|where)\b.*\b(?:chat|agen|agents?|worktrees?|rencana|plans?|artefak|artifacts?|memori|memory|handoff|panel|sidebar)\b/i,
+    request: /\b(?:cara|bagaimana|gimana|di ?mana|how|where|apa itu|what is)\b.*\b(?:stasiun ?ai|chat|agen|agents?|worktrees?|rencana|plans?|artefak|artifacts?|memori|memory|handoff|panel|sidebar)\b/i,
   },
   {
     name: 'stasiunai-conversations', text: conversations,
-    request: /\b(?:handoff|riwayat|history|progres|progress|ringkas\w*|rangkum\w*|summar\w+|chat lama|old chat)\b|\b(?:lanjutkan|teruskan|continue|resume)\b.*\b(?:chat|percakapan|conversation|sesi|session|pekerjaan|work|kemarin|yesterday|tadi)\b/i,
+    request: /\b(?:handoff|chat lama|old chat)\b|\b(?:ringkas\w*|rangkum\w*|summar\w+)\b.*\b(?:chat|sesi|session|percakapan|conversation|progres|progress|riwayat|history|handoff|pekerjaan|work|tadi|kemarin)\b|\b(?:lanjutkan|teruskan|continue|resume)\b.*\b(?:chat|percakapan|conversation|sesi|session|pekerjaan|work|kemarin|yesterday|tadi)\b/i,
   },
-  { name: 'stasiunai-plugins', text: plugins, request: /\b(?:plugin|konektor|connector|mcp|marketplace)/i },
+  {
+    name: 'stasiunai-plugins', text: plugins,
+    request: /\b(?:plugin|konektor|connector|marketplace)\b|\b(?:tambah|pasang|hubungkan|aktifkan|nonaktifkan|hapus|kelola|atur|set|add|install|connect|enable|disable|remove|delete|manage|configure|review|tinjau)\b.*\bmcp\b|\bmcp\b.*\b(?:tambah|pasang|hubungkan|aktifkan|nonaktifkan|hapus|kelola|atur|add|install|connect|enable|disable|remove|delete|manage|configure)\b/i,
+  },
 ];
 
 /** @param {string} name */

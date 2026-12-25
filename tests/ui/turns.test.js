@@ -952,6 +952,34 @@ test('turns keep APP_NOTE first, deduplicate unchanged catalogs, expand stasiuna
     expect(prompts[7]).toContain('ToolSearch');
     expect(prompts[7]).toContain('Allowed MCP: ["demo"]');
     expect(prompts[7]).toContain('\n\n---\npakai mcp\n\nStasiunAI session: ');
+
+    // Simulated reload: a new createChatTurns instance with the same repo keeps delivered catalog/session state.
+    const reloadedPrompts = [];
+    const reloadedTurns = createChatTurns({
+      store,
+      getPlatform: () => platform,
+      getExtensionRepo: () => repo,
+      scheduleFrame: queueMicrotask,
+      prepareContext: async ({ prompt, sessionId }) => ({
+        prompt: sessionId ? prompt : `${APP_NOTE}\n\n---\n${prompt}`,
+        resume: Boolean(sessionId),
+      }),
+      startTurn: async function* (_platform, _agent, input) {
+        reloadedPrompts.push(input.prompt);
+        yield { type: 'done', status: 'success' };
+      },
+    });
+    const reloadedConv = { ...conv, messages: [...conv.messages], sessions: { ...conv.sessions } };
+    store.state.conversations = [reloadedConv];
+    store.state.activeConversationId = reloadedConv.id;
+    expect(reloadedTurns.send('setelah reload')).toBe(true);
+    await new Promise(resolve => {
+      if (!reloadedConv.running) return resolve();
+      const off = store.subscribe(() => { if (!reloadedConv.running) { off(); resolve(); } });
+    });
+    expect(reloadedPrompts[0]).not.toContain(CATALOG_HEADER);
+    expect(reloadedPrompts[0]).not.toContain('StasiunAI session: ');
+    expect(reloadedPrompts[0].endsWith('setelah reload')).toBe(true);
   } finally {
     await rm(home, { recursive: true, force: true });
   }

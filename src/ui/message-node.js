@@ -159,6 +159,7 @@ export function createMessageNode(msg, handlers) {
     pill.className = 'msg-divider-pill';
     if (msg.kind === 'compact') {
       pill.textContent = t('chat.ui.13');
+      pill.title = t('chat.ui.compact_manual_hint');
     } else {
       const targetName = getAgentLabel(msg.toAgent || '');
       const modelPart = msg.toModel ? ` · ${msg.toModel}` : '';

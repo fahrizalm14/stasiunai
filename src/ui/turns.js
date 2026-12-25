@@ -154,11 +154,49 @@ export function createChatTurns({
   /** Folder each running chat really works in, held until its own turn ends. @type {Map<any, {controller: AbortController, folder: string, raw: string}>} */
   const claims = new Map();
   const fallbackContexts = new WeakMap();
-  // Only trust the last successful turn in this window. Reloads and retries
-  // after an interrupted settings change must send a complete description.
+  // Persist delivery markers across reloads; clear them on failed/stopped turns so retries send a complete description.
+  const TURN_DELIVERY_PREFIX = 'turnDelivery:';
   const sessionNotes = new WeakMap();
   /** @type {WeakMap<any, Map<string, { catalogKey: string, builtins: Set<string> }>>} */
   const extensionStates = new WeakMap();
+  const loadedDelivery = new WeakSet();
+
+  async function hydrateDeliveryState(repo, conv) {
+    if (!repo || typeof repo.getSetting !== 'function' || !conv?.id || loadedDelivery.has(conv)) return;
+    loadedDelivery.add(conv);
+    try {
+      const saved = await repo.getSetting(`${TURN_DELIVERY_PREFIX}${conv.id}`, null);
+      if (!saved || typeof saved !== 'object') return;
+      if (saved.sessionNote?.sessionId && typeof saved.sessionNote.note === 'string' && !sessionNotes.has(conv)) {
+        sessionNotes.set(conv, { sessionId: saved.sessionNote.sessionId, note: saved.sessionNote.note });
+      }
+      if (saved.extensions && typeof saved.extensions === 'object') {
+        const map = extensionStates.get(conv) ?? new Map();
+        for (const [key, entry] of Object.entries(saved.extensions)) {
+          if (entry && typeof entry.catalogKey === 'string' && !map.has(key)) {
+            map.set(key, { catalogKey: entry.catalogKey, builtins: new Set(Array.isArray(entry.builtins) ? entry.builtins : []) });
+          }
+        }
+        if (map.size) extensionStates.set(conv, map);
+      }
+    } catch { /* A missing delivery cache only causes the next turn to resend metadata. */ }
+  }
+
+  async function persistDeliveryState(repo, conv) {
+    if (!repo || typeof repo.setSetting !== 'function' || !conv?.id) return;
+    try {
+      const note = sessionNotes.get(conv) ?? null;
+      const map = extensionStates.get(conv);
+      /** @type {Record<string, { catalogKey: string, builtins: string[] }>} */
+      const extensions = {};
+      if (map) {
+        for (const [key, entry] of map) {
+          extensions[key] = { catalogKey: entry.catalogKey, builtins: [...entry.builtins] };
+        }
+      }
+      await repo.setSetting(`${TURN_DELIVERY_PREFIX}${conv.id}`, { sessionNote: note, extensions });
+    } catch { /* Persisting delivery cache is best-effort. */ }
+  }
   const workTracker = backgroundWork ?? backgroundWorkFor(store);
 
   /**
@@ -502,6 +540,8 @@ export function createChatTurns({
           catch { /* A turn can still answer when the output folder is unavailable. */ }
         }
         const canChangeMemory = local && Boolean(prepareMemoryAction);
+        const repo = adoption ? null : getExtensionRepo();
+        if (repo && options.sessionId) await hydrateDeliveryState(repo, conv);
         if (managed && !adoption && (prepareContext || outputRoot)) {
           const preset = plan ? 'Plan' : options.permission === 'ask' ? 'Tanya' : 'Auto';
           const session = { agent: getAgentLabel(agent), ...(model ? { model } : {}), preset,
@@ -553,7 +593,6 @@ export function createChatTurns({
         scheduleNotify();
         const resolvedFolder = resolveBackgroundFolder(platform, options.cwd);
         backgroundFolder = typeof resolvedFolder === 'string' ? resolvedFolder : await resolvedFolder;
-        const repo = adoption ? null : getExtensionRepo();
         const project = store.state.projects?.find(p => p.id === conv.projectId);
         const folder = project?.path ? await resolveBackgroundFolder(platform, project.path) : backgroundFolder;
         const extSessionKey = options.sessionId ? `${agent}:${options.sessionId}` : '';
@@ -716,6 +755,7 @@ export function createChatTurns({
               map.set(`${agent}:${activeSessionId}`, { catalogKey: extensions.catalogKey, builtins });
               extensionStates.set(conv, map);
             }
+            if (repo) await persistDeliveryState(repo, conv);
             const sessionAccepted = message.status === 'done'
               || (Boolean(conv.sessions[agent]) && (message.status === 'stopped' || Boolean(message.text) || message.steps.length > 0));
             if (sessionAccepted && activeSessionId) {
