@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::http::{header, HeaderValue, Response};
-use tauri::webview::NewWindowResponse;
+use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{Manager, RunEvent, State, TitleBarStyle, WebviewUrl, WebviewWindowBuilder};
 
 #[derive(Debug, Serialize)]
@@ -211,6 +211,13 @@ fn main() {
                 .hidden_title(true)
                 // Tauri's own file-drop handler swallows HTML drag-and-drop.
                 .disable_drag_drop_handler()
+                // A window shown before its page has loaded is a white rectangle.
+                .visible(false)
+                .on_page_load(|window, payload| {
+                    if matches!(payload.event(), PageLoadEvent::Finished) {
+                        let _ = window.show();
+                    }
+                })
                 .on_navigation(move |url| {
                     navigations.lock().unwrap().push(format!("navigate {}", url.as_str().chars().take(120).collect::<String>()));
                     true
@@ -228,6 +235,12 @@ fn main() {
                     }
                 })
                 .build()?;
+            // Never leave the app invisible if the page fails to finish loading.
+            let fallback = window.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(5));
+                let _ = fallback.show();
+            });
             // Test driver: run scripts dropped into <home>/eval. Only with --eval=1.
             if let Some(folder) = eval_folder {
                 std::thread::spawn(move || loop {
