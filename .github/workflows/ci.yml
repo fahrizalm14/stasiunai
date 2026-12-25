@@ -10,8 +10,9 @@ permissions:
 
 jobs:
   check:
-    # macOS because the storage tests use the system /usr/bin/sqlite3.
-    runs-on: macos-latest
+    # macOS because the storage tests use the system /usr/bin/sqlite3. Pinned to 15: the sqlite3
+    # 3.51.0 shell on macOS 26 needs ~22 s for a ~560 KB -json result, past the app's 10 s limit.
+    runs-on: macos-15
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
