@@ -961,3 +961,29 @@ test('openWorkspaceArtifact previews allowed workspace files and rejects outside
   await waitFor(() => root.querySelector('.markdown-host')?.shadowRoot?.textContent?.includes('# Workspace Doc'), true);
   expect(panel.el.querySelector('.artifact-row-name')?.textContent).toBe('README.md');
 }, { localStorage: makeLocalStorage() }));
+
+test('terminal menu opens the chat folder in the Mac Terminal app', () => withDOM(async root => {
+  const calls = [];
+  const platform = {
+    ...makeFakePanelPlatform(),
+    kind: 'desktop',
+    fs: { home: async () => '/Users/dev' },
+    proc: {
+      async run(cmd, args) {
+        calls.push([cmd, args]);
+        return { stdout: '', stderr: '', code: 0, signal: null, truncated: false };
+      },
+    },
+  };
+  const panel = createRightPanel({ shell: root, getPlatform: () => platform });
+  root.append(panel.terminalBtn, panel.el);
+  panel.setConversation({ id: 'mac-terminal', cwd: '~/project folder', messages: [] });
+  panel.terminalBtn.dispatchEvent(new Event('click'));
+  const item = root.querySelectorAll('.popover-menu')
+    .find(menu => menu.id === panel.terminalBtn.getAttribute('aria-controls'))
+    .querySelectorAll('.popover-item')[2];
+  expect(item.disabled).toBeFalsy();
+  item.dispatchEvent(new Event('click'));
+  const opened = () => JSON.stringify(calls.find(([cmd]) => cmd === '/usr/bin/open') ?? null);
+  await waitFor(opened, JSON.stringify(['/usr/bin/open', ['-a', 'Terminal', '/Users/dev/project folder']]));
+}));

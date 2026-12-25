@@ -1,9 +1,11 @@
 // Settings control for memory extraction mode (off by default). Applies immediately.
 
+import { createUiSelect } from './primitives.js';
+
 const MODES = [
-  { id: 'off', label: 'Mati', hint: 'Memori hanya bertambah dari isian di tab Memori.' },
-  { id: 'suggest', label: 'Saran', hint: 'Saat kamu meninggalkan percakapan, AI menyarankan memori. Model internal membaca cuplikan chat setelah penyaringan. Saran menunggu persetujuan di tab Memori.' },
-  { id: 'auto', label: 'Otomatis', hint: 'Model internal membaca cuplikan chat setelah penyaringan. Memori sesi dapat langsung aktif. Saran untuk proyek atau global perlu disetujui dan dipindahkan lewat tab Memori.' },
+  { id: 'off', label: 'Mati', description: 'Hanya dari isian manual', hint: 'Memori hanya bertambah dari isian di tab Memori.' },
+  { id: 'suggest', label: 'Saran', description: 'Tunggu persetujuan', hint: 'Saat kamu meninggalkan percakapan, AI menyarankan memori. Model internal membaca cuplikan chat setelah penyaringan. Saran menunggu persetujuan di tab Memori.' },
+  { id: 'auto', label: 'Otomatis', description: 'Sesi langsung aktif', hint: 'Model internal membaca cuplikan chat setelah penyaringan. Memori sesi dapat langsung aktif. Saran untuk proyek atau global perlu disetujui dan dipindahkan lewat tab Memori.' },
 ];
 
 /**
@@ -16,29 +18,33 @@ export function createExtractModeField(handlers) {
   label.className = 'form-label';
   label.htmlFor = 'set-memory-mode';
   label.textContent = 'Penyimpanan memori';
-  const select = document.createElement('select');
-  select.className = 'form-select';
-  select.id = 'set-memory-mode';
-  for (const mode of MODES) {
-    const option = document.createElement('option');
-    option.value = mode.id;
-    option.textContent = mode.label;
-    select.appendChild(option);
-  }
+
   const hint = document.createElement('p');
   hint.className = 'form-hint';
   hint.id = 'set-memory-mode-hint';
-  select.setAttribute('aria-describedby', hint.id);
-  field.append(label, select, hint);
 
   let current = 'off';
   const showHint = () => { hint.textContent = MODES.find(m => m.id === select.value)?.hint ?? ''; };
-  select.addEventListener('change', () => {
-    const previous = current;
-    current = select.value;
-    showHint();
-    handlers.onSetExtractMode?.(current)?.catch?.(() => { current = previous; select.value = previous; showHint(); });
+
+  const select = createUiSelect({
+    id: 'set-memory-mode',
+    describedBy: hint.id,
+    value: current,
+    options: MODES.map(m => ({ value: m.id, label: m.label, description: m.description })),
+    onChange(nextValue) {
+      const previous = current;
+      current = nextValue;
+      showHint();
+      handlers.onSetExtractMode?.(current)?.catch?.(() => {
+        current = previous;
+        select.value = previous;
+        showHint();
+      });
+    },
   });
+
+  field.append(label, select.el, hint);
+  showHint();
 
   return {
     el: field,

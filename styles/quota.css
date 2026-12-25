@@ -218,25 +218,36 @@
 .sidebar-footer-btn {
   flex: 1;
   min-width: 0;
-  height: 30px;
+  height: 32px;
   text-align: left;
   padding: 0 8px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-secondary);
-  font-size: var(--text-base);
-  font-weight: var(--weight-regular);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
   white-space: nowrap;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 
 .sidebar-footer-btn:hover {
   background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+/* Settings trigger stays calm with no hover background pill. */
+.sidebar-footer-btn.btn-settings:hover,
+.sidebar-footer-btn.btn-settings:active {
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.sidebar-footer-btn.btn-settings:hover .ui-icon {
   color: var(--text-primary);
 }
 
@@ -248,9 +259,9 @@
   height: 30px;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--text-muted);
   cursor: pointer;
   flex-shrink: 0;
   transition: background var(--dur-fast) ease, color var(--dur-fast) ease;

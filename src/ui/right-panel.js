@@ -8,6 +8,7 @@ import { glideColumns } from './motion.js';
 import { createChangesTab } from './panel-changes.js';
 import { createPlanTab } from './panel-plan.js';
 import { createTerminalTab } from './panel-terminal.js';
+import { openMacTerminal } from './mac-terminal.js';
 import { createArtifactsTab } from './panel-artifacts.js';
 import { createBrowserTab } from './panel-browser.js';
 import { createPanelNavigation } from './panel-navigation.js';
@@ -219,7 +220,7 @@ export function createRightPanel(opts) {
   terminalMenu.panel.setAttribute('aria-labelledby', terminalBtn.id);
 
   function translateTerminalButton() {
-    terminalBtn.title = t('terminal.open_builtin');
+    terminalBtn.title = t('terminal.open');
     terminalBtn.setAttribute('aria-label', terminalBtn.title);
   }
   translateTerminalButton();
@@ -228,6 +229,16 @@ export function createRightPanel(opts) {
     terminalTab.setCwd(normalizeWorkFolder(cwd) || '~');
     navigation.select('terminal');
     if (!open) setOpen(true);
+  }
+
+  async function openInMacTerminal(cwd) {
+    navigation.showFileError('');
+    try {
+      await openMacTerminal(getPlatform(), cwd);
+    } catch {
+      setOpen(true);
+      navigation.showFileError(t('terminal.mac_failed'));
+    }
   }
 
   terminalBtn.addEventListener('click', () => {
@@ -256,6 +267,12 @@ export function createRightPanel(opts) {
               openTerminal(worktree.path);
             }
           },
+        },
+        { separator: true },
+        {
+          label: t('terminal.mac'), icon: 'terminal', description: currentCwd,
+          disabled: !getPlatform() || getPlatform().kind === 'fake',
+          onSelect: () => openInMacTerminal(currentCwd),
         },
       ],
     });

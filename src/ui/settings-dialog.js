@@ -1,19 +1,20 @@
-// Settings dialog: appearance, memory extraction and global chat defaults.
+// Settings dialog: two-pane desktop settings modal using reusable custom UI primitives.
 
 import { createExtractModeField } from './memory-setting.js';
 import { AGENTS, EFFORTS, PERMISSIONS } from './agents.js';
 import { normalizePermission } from './state.js';
 import { manageDialog } from './dialog-lifecycle.js';
 import { setButtonBusy } from './spinner.js';
+import { createIcon } from './icons.js';
+import { createUiButton, createUiInput, createUiSegmented, createUiSelect } from './primitives.js';
 import { LOCALES, getLocale, onLocaleChange, t } from '../core/i18n/index.js';
 
 /**
- * Create an accessible in-page Settings dialog for global defaults (never uses alert/confirm).
+ * Create an accessible in-page two-pane Settings dialog for global defaults (never uses alert/confirm).
  * @param {HTMLElement} mountPoint
  * @param {{
  *   getModelsByAgent?: () => Record<string, import('./agents.js').ModelInfo[]>,
  *   onSaveDefaults?: (defaults: import('./state.js').GlobalDefaults) => Promise<void>,
-
  *   getTheme?: () => string,
  *   onSetTheme?: (theme: string) => void,
  *   getLocale?: () => import('../core/i18n/index.js').Locale,
@@ -26,84 +27,143 @@ export function createSettingsDialog(mountPoint, handlers = {}) {
   const dialog = document.createElement('dialog');
   dialog.className = 'stasiun-dialog stasiun-form-dialog settings-dialog';
 
-  const header = document.createElement('div');
-  header.className = 'dialog-header';
+  const layout = document.createElement('div');
+  layout.className = 'settings-shell';
+
+  // Left navigation rail.
+  const nav = document.createElement('aside');
+  nav.className = 'settings-nav';
 
   const title = document.createElement('h2');
-  title.className = 'dialog-title';
+  title.className = 'settings-nav-title';
   title.textContent = 'Settings';
 
-  const closeBtn = document.createElement('button');
-  closeBtn.type = 'button';
-  closeBtn.className = 'dialog-close';
-  closeBtn.setAttribute('aria-label', 'Tutup');
-  closeBtn.textContent = '✕';
-  closeBtn.addEventListener('click', () => close());
+  const navList = document.createElement('nav');
+  navList.className = 'settings-nav-list';
+  navList.setAttribute('aria-label', 'Kategori pengaturan');
 
-  header.append(title, closeBtn);
+  /** @type {Array<{ id: string, label: string, icon: Parameters<typeof createIcon>[0], el: HTMLElement | null }>} */
+  const navDefs = [
+    { id: 'general', label: 'Umum', icon: 'monitor', el: null },
+    { id: 'defaults', label: 'Default chat', icon: 'layers', el: null },
+    { id: 'memory', label: 'Memori', icon: 'sparkle', el: null },
+  ];
+
+  /** @type {Map<string, HTMLButtonElement>} */
+  const navButtons = new Map();
+  let activeNavId = 'general';
+
+  /** @type {HTMLElement | null} */
+  let paneHeadingRef = null;
+  /** @type {HTMLElement | null} */
+  let paneBodyRef = null;
+
+  function setActiveNav(id) {
+    const valid = navDefs.find(d => d.id === id && !navButtons.get(d.id)?.hidden) || navDefs[0];
+    activeNavId = valid.id;
+    for (const def of navDefs) {
+      const btn = navButtons.get(def.id);
+      const active = def.id === activeNavId;
+      if (btn) {
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-current', active ? 'page' : 'false');
+      }
+      if (def.el) def.el.hidden = !active;
+    }
+    if (paneHeadingRef) paneHeadingRef.textContent = valid.label;
+    if (paneBodyRef) paneBodyRef.scrollTop = 0;
+  }
+
+  for (const def of navDefs) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'settings-nav-item';
+    btn.dataset.section = def.id;
+    btn.appendChild(createIcon(def.icon, { size: 15, className: 'settings-nav-icon' }));
+    const labelSpan = document.createElement('span');
+    labelSpan.textContent = def.label;
+    btn.appendChild(labelSpan);
+    btn.addEventListener('click', () => setActiveNav(def.id));
+    navButtons.set(def.id, btn);
+    navList.appendChild(btn);
+  }
+  nav.append(title, navList);
+
+  // Right content pane.
+  const pane = document.createElement('div');
+  pane.className = 'settings-pane';
+
+  const paneHeader = document.createElement('div');
+  paneHeader.className = 'dialog-header settings-pane-header';
+
+  const paneHeading = document.createElement('span');
+  paneHeading.className = 'settings-pane-heading';
+  paneHeading.textContent = 'Umum';
+  paneHeadingRef = paneHeading;
+
+  const closeBtn = createUiButton({
+    variant: 'icon',
+    icon: 'x',
+    iconSize: 16,
+    ariaLabel: 'Tutup',
+    className: 'dialog-close',
+    onClick: () => close(),
+  });
+  paneHeader.append(paneHeading, closeBtn);
+
+  const paneBody = document.createElement('div');
+  paneBody.className = 'settings-pane-body';
+  paneBodyRef = paneBody;
 
   // Appearance applies immediately and works without persistent storage.
   const themeField = document.createElement('div');
   themeField.className = 'form-field theme-field settings-row';
-  const themeLabel = document.createElement('span');
-  themeLabel.className = 'form-label';
-  themeLabel.id = 'stasiun-theme-label';
-  themeLabel.textContent = 'Tema';
-  const themeGroup = document.createElement('div');
-  themeGroup.className = 'theme-segment';
-  themeGroup.setAttribute('role', 'group');
-  themeGroup.setAttribute('aria-labelledby', themeLabel.id);
-  /** @type {HTMLButtonElement[]} */
-  const themeButtons = [['', 'Sistem'], ['light', 'Terang'], ['dark', 'Gelap']].map(([value, text]) => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'theme-segment-btn';
-    btn.dataset.theme = value;
-    btn.textContent = text;
-    btn.addEventListener('click', () => {
-      handlers.onSetTheme?.(value);
+  const themeMeta = makeRowMeta('stasiun-theme-label', 'Tema', 'Pilih tampilan sistem, terang, atau gelap.');
+  const themeControl = createUiSegmented({
+    labelledBy: themeMeta.label.id,
+    value: handlers.getTheme?.() ?? '',
+    itemClassName: 'theme-segment-btn',
+    items: [
+      { value: '', label: 'Sistem', icon: 'monitor' },
+      { value: 'light', label: 'Terang', icon: 'sun' },
+      { value: 'dark', label: 'Gelap', icon: 'moon' },
+    ],
+    onChange(nextTheme) {
+      handlers.onSetTheme?.(nextTheme);
       syncTheme();
-    });
-    return btn;
+    },
   });
-  themeGroup.append(...themeButtons);
-  themeField.append(themeLabel, themeGroup);
+  themeField.append(themeMeta.wrap, themeControl.el);
   function syncTheme() {
-    const current = handlers.getTheme?.() ?? '';
-    for (const btn of themeButtons) btn.setAttribute('aria-pressed', String(btn.dataset.theme === current));
+    themeControl.value = handlers.getTheme?.() ?? '';
   }
 
   // Language applies immediately. Only this row and the dialog title are translated so far.
   const languageField = document.createElement('div');
   languageField.className = 'form-field language-field settings-row';
-  const languageLabel = document.createElement('span');
-  languageLabel.className = 'form-label';
-  languageLabel.id = 'stasiun-language-label';
-  const languageGroup = document.createElement('div');
-  languageGroup.className = 'theme-segment';
-  languageGroup.setAttribute('role', 'group');
-  languageGroup.setAttribute('aria-labelledby', languageLabel.id);
-  /** @type {HTMLButtonElement[]} */
-  const languageButtons = LOCALES.map(locale => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'theme-segment-btn';
-    btn.dataset.locale = locale;
-    btn.addEventListener('click', () => {
-      handlers.onSetLocale?.(locale);
+  const languageMeta = makeRowMeta('stasiun-language-label', '', 'Bahasa antarmuka utama.');
+  const languageControl = createUiSegmented({
+    labelledBy: languageMeta.label.id,
+    value: handlers.getLocale?.() ?? getLocale(),
+    itemClassName: 'theme-segment-btn',
+    items: LOCALES.map(locale => ({
+      value: locale,
+      label: t(`settings.language.${locale}`),
+      dataset: { locale },
+    })),
+    onChange(nextLocale) {
+      handlers.onSetLocale?.(/** @type {import('../core/i18n/index.js').Locale} */ (nextLocale));
       syncLanguage();
-    });
-    return btn;
+    },
   });
-  languageGroup.append(...languageButtons);
-  languageField.append(languageLabel, languageGroup);
+  languageField.append(languageMeta.wrap, languageControl.el);
   function syncLanguage() {
     const current = handlers.getLocale?.() ?? getLocale();
     title.textContent = t('settings.title');
-    languageLabel.textContent = t('settings.language');
-    for (const btn of languageButtons) {
-      btn.textContent = t(`settings.language.${btn.dataset.locale}`);
-      btn.setAttribute('aria-pressed', String(btn.dataset.locale === current));
+    languageMeta.label.textContent = t('settings.language');
+    languageControl.value = current;
+    for (const locale of LOCALES) {
+      languageControl.setItemLabel(locale, t(`settings.language.${locale}`));
     }
   }
   syncLanguage();
@@ -111,16 +171,18 @@ export function createSettingsDialog(mountPoint, handlers = {}) {
 
   // Fallback view when persistent storage is unavailable (fake/demo or store failed).
   const unavailableBox = document.createElement('div');
+  unavailableBox.className = 'settings-unavailable';
   const unavailableText = document.createElement('p');
   unavailableText.className = 'dialog-body';
   unavailableText.textContent = 'Pengaturan default global membutuhkan app terpasang atau mode bridge. Untuk saat ini Anda dapat memilih agen, model, reasoning, preset izin, dan folder kerja langsung dari kotak pesan.';
   const unavailableFooter = document.createElement('div');
-  unavailableFooter.className = 'dialog-footer';
-  const okBtn = document.createElement('button');
-  okBtn.type = 'button';
-  okBtn.className = 'btn-primary';
-  okBtn.textContent = 'Tutup';
-  okBtn.addEventListener('click', () => close());
+  unavailableFooter.className = 'dialog-footer settings-footer';
+  const okBtn = createUiButton({
+    label: 'Tutup',
+    variant: 'primary',
+    className: 'btn-primary',
+    onClick: () => close(),
+  });
   unavailableFooter.appendChild(okBtn);
   unavailableBox.append(unavailableText, unavailableFooter);
 
@@ -137,53 +199,47 @@ export function createSettingsDialog(mountPoint, handlers = {}) {
     label.className = 'form-label';
     label.htmlFor = id;
     label.textContent = labelText;
-    control.id = id;
     field.append(label, control);
     return field;
   }
 
-  const agentSelect = document.createElement('select');
-  agentSelect.className = 'form-select';
-  for (const agent of AGENTS) {
-    const opt = document.createElement('option');
-    opt.value = agent.id;
-    opt.textContent = agent.label;
-    agentSelect.appendChild(opt);
-  }
+  const agentSelect = createUiSelect({
+    id: 'set-agent',
+    options: AGENTS.map(agent => ({ value: agent.id, label: agent.label, icon: 'bot' })),
+    value: 'claude',
+  });
 
-  const modelListId = 'stasiun-settings-model-list';
-  const modelDatalist = document.createElement('datalist');
-  modelDatalist.id = modelListId;
+  const modelInput = createUiInput({
+    id: 'set-model',
+    placeholder: 'Opsional (kosongkan untuk bawaan CLI)',
+    clearable: true,
+    getSuggestions: () => {
+      const byAgent = handlers.getModelsByAgent?.() || {};
+      const list = byAgent[agentSelect.value] || [];
+      return list.map(m => ({ value: m.id, label: m.label || m.id }));
+    },
+  });
 
-  const modelInput = document.createElement('input');
-  modelInput.type = 'text';
-  modelInput.className = 'form-input';
-  modelInput.placeholder = 'Opsional (kosongkan untuk bawaan CLI)';
-  modelInput.setAttribute('list', modelListId);
+  const effortSelect = createUiSelect({
+    id: 'set-effort',
+    options: EFFORTS.map(effort => ({ value: effort.id, label: effort.label })),
+    value: 'medium',
+  });
 
-  const effortSelect = document.createElement('select');
-  effortSelect.className = 'form-select';
-  for (const effort of EFFORTS) {
-    const opt = document.createElement('option');
-    opt.value = effort.id;
-    opt.textContent = effort.label;
-    effortSelect.appendChild(opt);
-  }
+  const permSelect = createUiSelect({
+    id: 'set-perm',
+    options: PERMISSIONS.map(perm => ({ value: perm.id, label: perm.settingsLabel ?? perm.label })),
+    value: 'edit',
+  });
 
-  const permSelect = document.createElement('select');
-  permSelect.className = 'form-select';
-  for (const perm of PERMISSIONS) {
-    const opt = document.createElement('option');
-    opt.value = perm.id;
-    opt.textContent = perm.settingsLabel ?? perm.label;
-    permSelect.appendChild(opt);
-  }
-
-  const cwdInput = document.createElement('input');
-  cwdInput.type = 'text';
-  cwdInput.className = 'form-input form-input-mono';
-  cwdInput.placeholder = '~';
-  cwdInput.spellcheck = false;
+  const cwdInput = createUiInput({
+    id: 'set-cwd',
+    placeholder: '~',
+    mono: true,
+    icon: 'folder',
+    clearable: true,
+    spellcheck: false,
+  });
 
   const errorEl = document.createElement('p');
   errorEl.className = 'form-error';
@@ -191,59 +247,39 @@ export function createSettingsDialog(mountPoint, handlers = {}) {
   errorEl.hidden = true;
 
   const formFooter = document.createElement('div');
-  formFooter.className = 'dialog-footer';
+  formFooter.className = 'dialog-footer settings-footer';
 
-  const cancelBtn = document.createElement('button');
-  cancelBtn.type = 'button';
-  cancelBtn.className = 'btn-secondary';
-  cancelBtn.textContent = 'Batal';
-  cancelBtn.addEventListener('click', () => close());
+  const cancelBtn = createUiButton({
+    label: 'Batal',
+    variant: 'secondary',
+    className: 'btn-secondary',
+    onClick: () => close(),
+  });
 
-  const saveBtn = document.createElement('button');
-  saveBtn.type = 'submit';
-  saveBtn.className = 'btn-primary';
-  saveBtn.textContent = 'Simpan';
+  const saveBtn = createUiButton({
+    label: 'Simpan',
+    variant: 'primary',
+    type: 'submit',
+    className: 'btn-primary',
+  });
 
   formFooter.append(cancelBtn, saveBtn);
 
   const defaultsGrid = document.createElement('div');
   defaultsGrid.className = 'settings-grid';
-  const cwdField = makeField('set-cwd', 'Folder kerja default', cwdInput);
+  const cwdField = makeField('set-cwd', 'Folder kerja default', cwdInput.el);
   cwdField.classList.add('is-wide');
   defaultsGrid.append(
-    makeField('set-agent', 'Agen', agentSelect),
-    makeField('set-model', 'Model (opsional)', modelInput),
-    makeField('set-effort', 'Reasoning', effortSelect),
-    makeField('set-perm', 'Preset izin', permSelect),
+    makeField('set-agent', 'Agen', agentSelect.el),
+    makeField('set-model', 'Model (opsional)', modelInput.el),
+    makeField('set-effort', 'Reasoning', effortSelect.el),
+    makeField('set-perm', 'Preset izin', permSelect.el),
     cwdField,
   );
-  form.append(
-    settingsSection('Default chat baru', 'Dipakai saat chat baru dibuat. Proyek dapat menimpanya.', defaultsGrid),
-    modelDatalist,
-    errorEl,
-    formFooter,
-  );
 
-  const noModels = [];
-  /** @type {{id: string, label?: string}[] | undefined} */
-  let renderedModels;
-
-  function syncModelsDatalist() {
-    const byAgent = handlers.getModelsByAgent?.() || {};
-    const list = byAgent[agentSelect.value] || noModels;
-    if (list === renderedModels) return;
-    renderedModels = list;
-    const frag = document.createDocumentFragment();
-    for (const model of list) {
-      const opt = document.createElement('option');
-      opt.value = model.id;
-      opt.label = model.label || model.id;
-      frag.appendChild(opt);
-    }
-    modelDatalist.replaceChildren(frag);
-  }
-
-  agentSelect.addEventListener('change', syncModelsDatalist);
+  const defaultsSection = settingsSection('Default chat baru', 'Dipakai saat chat baru dibuat. Proyek dapat menimpanya.', defaultsGrid);
+  defaultsSection.id = 'settings-section-defaults';
+  form.append(defaultsSection, errorEl, formFooter);
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -279,10 +315,31 @@ export function createSettingsDialog(mountPoint, handlers = {}) {
   const lifecycle = manageDialog(dialog, title, saveBtn, 'stasiun-gate-title');
   const { close } = lifecycle;
   const autoExtract = createExtractModeField(handlers);
-  const appearance = settingsSection('Tampilan', 'Berlaku langsung tanpa perlu disimpan.', languageField, themeField);
-  const memory = settingsSection('Memori', '', autoExtract.el);
-  dialog.append(header, appearance, memory, unavailableBox, form);
+  const appearance = settingsSection('Tampilan & bahasa', 'Preferensi tampilan berlaku langsung tanpa perlu disimpan.', languageField, themeField);
+  appearance.id = 'settings-section-general';
+  const memory = settingsSection('Penyimpanan memori', 'Atur bagaimana StasiunAI menyarankan dan menyimpan memori lintas sesi.', autoExtract.el);
+  memory.id = 'settings-section-memory';
 
+  const generalPage = document.createElement('div');
+  generalPage.className = 'settings-page';
+  generalPage.append(appearance, unavailableBox);
+
+  form.classList.add('settings-page', 'settings-page-form');
+
+  const memoryPage = document.createElement('div');
+  memoryPage.className = 'settings-page';
+  memoryPage.append(memory);
+
+  navDefs[0].el = generalPage;
+  navDefs[1].el = form;
+  navDefs[2].el = memoryPage;
+
+  paneBody.append(generalPage, form, memoryPage);
+  pane.append(paneHeader, paneBody);
+  layout.append(nav, pane);
+  dialog.append(layout);
+
+  setActiveNav('general');
   mountPoint.appendChild(dialog);
 
   return {
@@ -293,9 +350,12 @@ export function createSettingsDialog(mountPoint, handlers = {}) {
       syncLanguage();
       const extractSync = autoExtract.sync(storageReady);
       memory.hidden = autoExtract.el.hidden;
+      const memoryBtn = navButtons.get('memory');
+      if (memoryBtn) memoryBtn.hidden = memory.hidden;
+      const defaultsBtn = navButtons.get('defaults');
+      if (defaultsBtn) defaultsBtn.hidden = !storageReady;
       void extractSync;
       unavailableBox.hidden = storageReady;
-      form.hidden = !storageReady;
       errorEl.hidden = true;
       errorEl.textContent = '';
 
@@ -305,17 +365,42 @@ export function createSettingsDialog(mountPoint, handlers = {}) {
         effortSelect.value = defaults?.effort || 'medium';
         permSelect.value = normalizePermission(defaults?.permission);
         cwdInput.value = defaults?.cwd || '~';
-        syncModelsDatalist();
+        setActiveNav('defaults');
+      } else {
+        setActiveNav('general');
       }
 
-      lifecycle.open(storageReady ? agentSelect : okBtn);
+      lifecycle.open(storageReady ? agentSelect.trigger : okBtn);
     },
     close,
   };
 }
 
 /**
- * Titled group of settings rendered as one card.
+ * Label + subtle description pair for horizontal settings rows.
+ * @param {string} id
+ * @param {string} text
+ * @param {string} desc
+ */
+function makeRowMeta(id, text, desc) {
+  const wrap = document.createElement('div');
+  wrap.className = 'settings-row-meta';
+  const label = document.createElement('span');
+  label.className = 'form-label';
+  label.id = id;
+  label.textContent = text;
+  wrap.appendChild(label);
+  if (desc) {
+    const descEl = document.createElement('span');
+    descEl.className = 'settings-row-desc';
+    descEl.textContent = desc;
+    wrap.appendChild(descEl);
+  }
+  return { wrap, label };
+}
+
+/**
+ * Titled group of settings rendered as one calm card.
  * @param {string} heading
  * @param {string} description
  * @param {...HTMLElement} children
@@ -333,7 +418,7 @@ function settingsSection(heading, description, ...children) {
     const desc = document.createElement('p');
     desc.className = 'settings-section-desc';
     desc.textContent = description;
-    head.append(desc);
+    head.appendChild(desc);
   }
   const card = document.createElement('div');
   card.className = 'settings-card';

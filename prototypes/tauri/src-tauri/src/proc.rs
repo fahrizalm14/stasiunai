@@ -66,7 +66,7 @@ fn signal_name(number: i32) -> String {
 }
 
 /// Read a pipe and emit valid UTF-8 only; a character split between reads waits for its last byte.
-fn pump(mut pipe: impl Read, emit: impl Fn(String)) {
+pub(crate) fn pump(mut pipe: impl Read, emit: impl Fn(String)) {
     let mut pending: Vec<u8> = Vec::new();
     let mut chunk = vec![0u8; 64 * 1024];
     loop {
