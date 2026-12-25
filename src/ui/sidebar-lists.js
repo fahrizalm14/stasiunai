@@ -19,7 +19,7 @@ function createPulseDot() {
   return dot;
 }
 
-export const COLLAPSED_PROJECTS_KEY = 'stasiunai:project-collapsed';
+export const EXPANDED_PROJECTS_KEY = 'stasiunai:project-expanded';
 
 const STATUS_ICONS = {
   question: 'circle-help',
@@ -30,9 +30,9 @@ const STATUS_ICONS = {
   interrupted: 'alert-triangle',
 };
 
-function readCollapsedProjects() {
+function readExpandedProjects() {
   try {
-    const raw = localStorage.getItem(COLLAPSED_PROJECTS_KEY);
+    const raw = localStorage.getItem(EXPANDED_PROJECTS_KEY);
     if (!raw) return new Set();
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) return new Set(parsed.filter((id) => typeof id === 'string'));
@@ -43,9 +43,9 @@ function readCollapsedProjects() {
 }
 
 /** @param {Set<string>} set */
-function saveCollapsedProjects(set) {
+function saveExpandedProjects(set) {
   try {
-    localStorage.setItem(COLLAPSED_PROJECTS_KEY, JSON.stringify([...set]));
+    localStorage.setItem(EXPANDED_PROJECTS_KEY, JSON.stringify([...set]));
   } catch {
     // Ignore storage errors in restricted frames.
   }
@@ -242,7 +242,7 @@ function setMoreToggle(btn, total, expanded) {
   btn.setAttribute('aria-expanded', String(expanded));
 }
 
-function createProjectGroup(handlers, collapsedSet, onToggleCollapse, drag) {
+function createProjectGroup(handlers, expandedSet, onToggleCollapse, drag) {
   const li = document.createElement('li');
   li.className = 'project-group-item';
 
@@ -305,7 +305,7 @@ function createProjectGroup(handlers, collapsedSet, onToggleCollapse, drag) {
 
   function update(next, childNodes) {
     item = next;
-    const isCollapsed = collapsedSet.has(item.id);
+    const isCollapsed = !expandedSet.has(item.id);
 
     if (title.textContent !== item.name) title.textContent = item.name;
     addChatBtn.setAttribute('aria-label', `Chat baru di proyek ${item.name}`);
@@ -326,9 +326,9 @@ function createProjectGroup(handlers, collapsedSet, onToggleCollapse, drag) {
 
   function toggleCollapse() {
     if (!item) return;
-    if (collapsedSet.has(item.id)) collapsedSet.delete(item.id);
-    else collapsedSet.add(item.id);
-    saveCollapsedProjects(collapsedSet);
+    if (expandedSet.has(item.id)) expandedSet.delete(item.id);
+    else expandedSet.add(item.id);
+    saveExpandedProjects(expandedSet);
     onToggleCollapse();
   }
 
@@ -358,8 +358,9 @@ function createProjectGroup(handlers, collapsedSet, onToggleCollapse, drag) {
   select.addEventListener('click', toggleCollapse);
 
   function expandProject() {
-    if (!collapsedSet.delete(item.id)) return;
-    saveCollapsedProjects(collapsedSet);
+    if (expandedSet.has(item.id)) return;
+    expandedSet.add(item.id);
+    saveExpandedProjects(expandedSet);
     onToggleCollapse();
   }
 
@@ -403,7 +404,7 @@ export function createSidebarLists({ projectListEl, pinnedSection, pinnedListEl,
   const projectRows = new Map();
   let showAllRecent = false;
   const conversationRows = new WeakMap();
-  const collapsedProjects = readCollapsedProjects();
+  const expandedProjects = readExpandedProjects();
   const drag = createSidebarDrag(handlers.onMoveConversation);
 
   const archiveRows = new Map();
@@ -501,7 +502,7 @@ export function createSidebarLists({ projectListEl, pinnedSection, pinnedListEl,
 
     const projects = state.projects.map((project) => {
       if (!projectRows.has(project.id)) {
-        projectRows.set(project.id, createProjectGroup(handlers, collapsedProjects, () => {
+        projectRows.set(project.id, createProjectGroup(handlers, expandedProjects, () => {
           if (lastState) render(lastState);
         }, drag));
       }
