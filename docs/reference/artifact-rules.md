@@ -1,7 +1,7 @@
 # Aturan halaman artifact yang berlaku untuk StasiunAI
 
 - Satu `index.html` lengkap, diawali `<!DOCTYPE html>`, dengan `<title>StasiunAI</title>` dan, tepat sesudahnya, `<meta name="claude:search" content="...">` (2–4 kalimat, < 600 karakter, tanpa data pribadi). Viewport meta `width=device-width`.
-- File lain dimuat dengan path relatif (`./src/...`). Total ≤ 16 MiB.
+- Terbitkan isi `dist/` dari `bun run build`. Halaman masuknya adalah `dist/index.html`, dengan path relatif ke bundel dan aset lokal. Total ≤ 16 MiB.
 - CSP: skrip hanya inline/file sendiri atau dari cdnjs.cloudflare.com (utama), cdn.jsdelivr.net/npm/, unpkg.com. Stylesheet & font: fonts.googleapis.com/gstatic, cdnjs, jsdelivr/npm, unpkg. Gambar hanya `data:`/`blob:`. `fetch`/WebSocket ke host lain **diblokir** (kecuali di mode dev bridge, lihat SPEC §3).
 - Ditolak di frame: `alert`, `confirm`, `prompt`, `window.print` (pakai `desktop.window.print`), unduhan, `window.open`. Bangun dialog sendiri di halaman.
 - localStorage hanya untuk kenyamanan kecil (tab terakhir, draf); data penting di SQLite.
