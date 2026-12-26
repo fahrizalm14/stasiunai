@@ -10,11 +10,38 @@ import type { Model } from '../core/agents/models.js';
 import type { AgentId, EffortLevel, PermissionPreset } from './state.js';
 import type { Platform } from '../platform/contract.js';
 import type { AgentOptions } from '../core/agents/common.js';
+import { isCliMissingError } from '../core/agents/cli-locate.js';
 
 export type { AgentId, EffortLevel, PermissionPreset } from './state.js';
 export type ModelInfo = Model;
 
 const adapters = { claude, codex, agy };
+
+/**
+ * Install commands copied from each CLI's official documentation. The app only shows them and never runs them.
+ * Windows gets its own line where the official docs give one.
+ */
+const INSTALL_COMMANDS: Record<AgentId, { unix: string[]; windows: string[] }> = {
+  claude: {
+    unix: ['curl -fsSL https://claude.ai/install.sh | bash', 'npm install -g @anthropic-ai/claude-code@latest'],
+    windows: ['npm install -g @anthropic-ai/claude-code@latest'],
+  },
+  codex: {
+    unix: ['npm install -g @openai/codex', 'brew install --cask codex'],
+    windows: ['npm install -g @openai/codex', 'powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"'],
+  },
+  agy: {
+    unix: ['curl -fsSL https://antigravity.google/cli/install.sh | bash'],
+    windows: ['irm https://antigravity.google/cli/install.ps1 | iex'],
+  },
+};
+
+/** Install commands for this OS, shown when an agent's CLI is missing. */
+export function installCommandsFor(agent: AgentId): string[] {
+  const isWindows = typeof navigator !== 'undefined' && /Win/i.test(navigator.userAgent);
+  const commands = INSTALL_COMMANDS[agent];
+  return isWindows ? commands.windows : commands.unix;
+}
 
 export const AGENTS = [
   { id: 'claude' as AgentId, label: 'Claude Code', shortLabel: 'Claude' },
@@ -51,6 +78,8 @@ export async function loadAgentModels(
 ): Promise<{models: ModelInfo[], defaultModel: string}> {
   if (agent === 'codex' && !isDemo) {
     const [catalog, config] = await Promise.allSettled([codex.listModels(platform, { refresh }), readCodexDefaultModel(platform)]);
+    // A missing CLI must not fall back to the configured default: that would look like a ready model list.
+    if (catalog.status === 'rejected' && isCliMissingError(catalog.reason)) throw catalog.reason;
     const models = catalog.status === 'fulfilled' ? catalog.value : [];
     const configured = config.status === 'fulfilled' ? config.value : '';
     const defaultModel = configured && isSelectableCodexModel({ slug: configured }) ? configured : '';

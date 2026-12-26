@@ -362,6 +362,7 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
   copyCommandBtn.type = 'button';
   copyCommandBtn.className = 'btn-retry msg-action-ghost';
   copyCommandBtn.textContent = t('turn_error.cli_auth.copy');
+  copyCommandBtn.hidden = true;
   enableCopy(copyCommandBtn, () => loginCommandText, result => {
     copyCommandBtn.textContent = result === 'success' ? t('turn_error.cli_auth.copied') : t('turn_error.cli_auth.copy');
   });
@@ -443,7 +444,7 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
   deliveries.el.hidden = true;
   const proposal = skillCard();
   article.append(header, timeline.el, proposal.node, imageStrip.el, deliveries.el, turnChanges.el, questionCard.el, questionNote, blockedCard.el, memoryCard.el,
-    notesEl, limitBox, stalledBox, errorBox, usageEl);
+    notesEl, limitBox, errorBox, stalledBox, usageEl);
 
   let lastSnap: MessageSnapshot | null = null;
 
@@ -640,6 +641,7 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
       errorCode.textContent = sessionGone ? '' : code;
       loginCommandText = cliAuth ? loginCommandFor(nextMsg.agent ?? 'claude') : '';
       errorCommandRow.hidden = !cliAuth;
+      copyCommandBtn.hidden = !cliAuth;
       if (cliAuth) errorCommand.textContent = loginCommandText;
 
       if (sessionGone) {

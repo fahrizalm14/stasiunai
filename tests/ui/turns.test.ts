@@ -414,7 +414,7 @@ test('retry reuses the failed turn context even after selections and session hav
 
 test('a failed catalog leaves a message unsent if the composer has no model', async () => {
   const host = makePartialPlatform({
-    fs: { ...makePartialPlatform().fs, home: async () => '/test' },
+    fs: { ...makePartialPlatform().fs, home: async () => '/test', exists: async () => true },
     proc: {
       ...makePartialPlatform().proc,
       run: async () => ({ code: 1, stdout: '', stderr: 'unavailable', signal: null, truncated: false }),

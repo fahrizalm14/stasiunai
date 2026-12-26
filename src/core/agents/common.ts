@@ -509,7 +509,8 @@ export async function* runAgent(platform: HostPlatform, opts: AgentOptions, agen
       throw Object.assign(new Error('Mode remote hanya tersedia untuk Antigravity.'), { code: 'ENOSYS' });
     }
     const cwd = await workingDirectory(platform, opts.cwd);
-    if (typeof platform.fs?.exists === 'function') {
+    // The demo platform uses made-up folders, so only a real host can tell that one is missing.
+    if (platform.kind !== 'fake' && typeof platform.fs?.exists === 'function') {
       let exists = true;
       try {
         exists = await platform.fs.exists(cwd);

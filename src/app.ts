@@ -1,6 +1,7 @@
 // StasiunAI entry point: platform detection, persistent store, shell rendering, and chat orchestration.
 
 import { detectPlatform } from './startup.js';
+import { createStorageBanner } from './ui/storage-banner.js';
 import { getLocale, setLocale, t } from './core/i18n/index.js';
 import { readSavedLocale, saveLocale } from './ui/locale.js';
 import { createQuotaStore, quotaLevel } from './core/quota.js';
@@ -10,6 +11,7 @@ import { runUiUpdate } from './ui/ui-update.js';
 import { mountExtensions } from './ui/extensions.js';
 import { createIcon } from './ui/icons.js';
 import { loadAgentModels } from './ui/agents.js';
+import { isCliMissingError } from './core/agents/cli-locate.js';
 import { buildPromptWithAttachments } from './ui/attachments.js';
 import { createPersistence } from './ui/persist.js';
 import { createChatTurns, ensureStoredConversation } from './ui/turns.js';
@@ -140,6 +142,8 @@ const turns = createChatTurns({
   notify: showToast,
   onApprovalRequested: (conv, request) => tasks.notifyApproval(conv, request),
 });
+/** Set once the shell is mounted, because the folder picker lives there. */
+let openChatFolderPicker: ((conv: Conversation, currentCwd: string) => void) | null = null;
 const tasks = createTaskFeatures({
   store, getTurns: () => turns, persistence, quota,
   getPlatform: () => (canSend(store.state) ? activePlatform : null),
@@ -151,11 +155,7 @@ const tasks = createTaskFeatures({
     }
   },
   onChooseFolder: (conv, currentCwd) => {
-    if (conv.worktreeMissing) return;
-    void folderPicker.open({
-      initialPath: currentCwd || '~',
-      onSelect(chosen) { void changeChatFolder(conv, chosen); },
-    });
+    if (!conv.worktreeMissing) openChatFolderPicker?.(conv, currentCwd);
   },
 });
 const prewarmer = createAgentPrewarmer({
@@ -244,10 +244,12 @@ async function loadModels(agent: AgentId, refresh: boolean) {
     state.modelsByAgent[agent] = models;
     state.defaultModels[agent] = defaultModel;
     state.modelErrors[agent] = false;
+    state.missingClis[agent] = false;
     for (const conv of state.conversations) {
       if (conv.activeAgent === agent) alignModel(conv);
     }
-  } catch {
+  } catch (error) {
+    state.missingClis[agent] = isCliMissingError(error);
     state.modelErrors[agent] = true;
   }
 }
@@ -385,21 +387,10 @@ function mountChatShell() {
   const platformStatus = document.createElement('p');
   platformStatus.className = 'permission-banner';
   platformStatus.setAttribute('role', 'status');
-  const storageStatus = document.createElement('div');
-  storageStatus.className = 'storage-banner';
-  const storageMessage = document.createElement('span');
-  storageMessage.setAttribute('role', 'status');
-  const retryStorage = document.createElement('button');
-  retryStorage.type = 'button';
-  retryStorage.className = 'btn btn-secondary';
-  retryStorage.textContent = 'Coba lagi';
-  retryStorage.addEventListener('click', async () => {
-    if (!activePlatform) return;
-    await persistence.init(activePlatform);
+  const storageBanner = createStorageBanner(shell, persistence, turns.saveRetries, () => activePlatform, () => {
     if (store.state.storageReady) { quota.start(); loadHomeDir(); }
   });
-  storageStatus.append(storageMessage, ' ', retryStorage);
-  storageStatus.hidden = true;
+  const storageStatus = storageBanner.el;
   const messagesEl = document.createElement('section');
   const composerEl = document.createElement('footer');
 
@@ -411,7 +402,10 @@ function mountChatShell() {
   mainEl.append(topbar, bannerLayer, messagesEl, composerEl);
   shell.append(sidebarEl, sidebarResize.resizer, mainEl, rightPanel.resizer, rightPanel.el);
   wireNarrowDrawers({ shell, sidebar: sidebarResize, panel: rightPanel });
-  const opening = createOpeningScreen(shell);
+  const opening = createOpeningScreen(shell, {
+    // Periksa lagi reloads every agent, so a CLI installed while the app runs is found without a restart.
+    recheck: () => Promise.all((['claude', 'codex', 'agy'] as const).map(agent => ensureModelsLoaded(agent, { refresh: true }))),
+  });
   root.replaceChildren(shell);
 
   const popoverMenu = createPopoverMenu(shell);
@@ -471,6 +465,12 @@ function mountChatShell() {
     getPlatform: () => activePlatform,
     canCreateFolder: () => canSend(store.state) && store.state.platformMode !== 'demo',
   });
+  openChatFolderPicker = (conv, currentCwd) => {
+    void folderPicker.open({
+      initialPath: currentCwd || '~',
+      onSelect(chosen) { void changeChatFolder(conv, chosen); },
+    });
+  };
   const filePicker = createFilePicker(shell, {
     getPlatform: () => activePlatform,
   });
@@ -875,11 +875,7 @@ function mountChatShell() {
     runUiUpdate('permission banner', () => permBanner.render(state.platformMode, state.accessState));
     platformStatus.hidden = !platformError;
     platformStatus.textContent = platformError;
-    storageMessage.textContent = state.storageError || state.historyError ||
-      (state.restoringQueue ? t('composer.restoring_queue') : '');
-    retryStorage.hidden = !state.storageError;
-    storageStatus.classList.toggle('is-loading', state.restoringQueue && !state.storageError && !state.historyError);
-    storageStatus.hidden = !storageMessage.textContent;
+    storageBanner.render(state.historyError, state.restoringQueue);
     runUiUpdate('composer', () => composer.render(state, conv));
     runUiUpdate('messages', () => messagesView.render(conv));
     runUiUpdate('tasks', () => tasks.render(conv));

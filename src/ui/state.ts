@@ -199,6 +199,8 @@ export interface AppState {
   defaultModels: Record<AgentId, string>;
   loadingModels: Record<AgentId, boolean>;
   modelErrors: Record<AgentId, boolean>;
+  /** True when the agent's CLI was not found (ECLIMISSING); its model list is then unavailable. */
+  missingClis: Record<AgentId, boolean>;
 }
 
 export type Store = ReturnType<typeof createStore>;
@@ -299,6 +301,7 @@ export function createStore() {
       agy: false,
     },
     modelErrors: { claude: false, codex: false, agy: false },
+    missingClis: { claude: false, codex: false, agy: false },
   };
 
   const listeners: Set<(update?: TurnUpdate) => void> = new Set();

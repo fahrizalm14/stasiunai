@@ -227,6 +227,7 @@ describe('createQuotaStore', () => {
     const platform = mockPlatform({
       fs: {
         home: async () => '/Users/dev',
+        exists: async () => true,
         list: async (path) => {
           if (!dirs[path]) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
           return dirs[path];

@@ -52,20 +52,20 @@ export function createTurnStore(db: SqliteClient) {
       return row ? JSON.parse(row.action) as unknown : null;
     },
 
-    async insertTurn({ conversationId, agent, model = null, effort = null, prompt, files = [], queueId = null, managedArtifacts = false }: TurnInput): Promise<{
+    async insertTurn({ conversationId, agent, model = null, effort = null, prompt, files = [], queueId = null, managedArtifacts = false }: TurnInput, {
+      userMessageId = crypto.randomUUID(), assistantMessageId = crypto.randomUUID(), createdAt = Date.now(),
+    } = {}): Promise<{
       title: string; updatedAt: number; sessionId: string | undefined; userMessageId: string; assistantMessageId: string; createdAt: number;
     }> {
-      const userMessageId = crypto.randomUUID();
-      const assistantMessageId = crypto.randomUUID();
-      const createdAt = Date.now();
       const cleanPrompt = prompt.replace(/\s+/g, ' ').trim();
       const title = cleanPrompt ? Array.from(cleanPrompt).slice(0, 240).join('') : 'Percakapan baru';
       // A queued turn is claimed in the same transaction that records it, so it can start only once.
-      const claimed = `(:queueId IS NULL OR EXISTS (SELECT 1 FROM turn_queue
+      const pending = `NOT EXISTS (SELECT 1 FROM messages WHERE id = :assistantMessageId)`;
+      const claimed = `${pending} AND (:queueId IS NULL OR EXISTS (SELECT 1 FROM turn_queue
         WHERE id = :queueId AND assistant_message_id = :assistantMessageId))`;
       const [row] = await db.transaction<{ title: string; updatedAt: number; sessionId: string | null }>(`
         UPDATE turn_queue SET status = 'running', started_at = :createdAt, assistant_message_id = :assistantMessageId
-        WHERE id = :queueId AND status = 'queued';
+        WHERE id = :queueId AND status = 'queued' AND ${pending};
         UPDATE conversations_fts SET title = :title
         WHERE rowid = (SELECT rowid FROM conversations WHERE ${needsTitle}) AND ${claimed};
         UPDATE conversations SET title = :title, auto_title = 0 WHERE ${needsTitle} AND ${claimed};
@@ -79,10 +79,10 @@ export function createTurnStore(db: SqliteClient) {
           ORDER BY started_at DESC, rowid DESC LIMIT 1
         ), 'assistant', :agent, :model, :effort, 'streaming', :createdAt, :meta WHERE ${claimed};
         INSERT INTO messages_fts (rowid, text)
-        SELECT rowid, text FROM messages WHERE id IN (:userMessageId, :assistantMessageId);
+        SELECT rowid, text FROM messages WHERE id IN (:userMessageId, :assistantMessageId) AND changes() = 1;
         INSERT OR IGNORE INTO conversation_files (conversation_id, path)
-        SELECT :conversationId, value FROM json_each(:files) WHERE ${claimed};
-        DELETE FROM workspace_cleanup WHERE path IN (SELECT value FROM json_each(:files)) AND ${claimed};
+        SELECT :conversationId, value FROM json_each(:files) WHERE EXISTS (SELECT 1 FROM messages WHERE id = :assistantMessageId);
+        DELETE FROM workspace_cleanup WHERE path IN (SELECT value FROM json_each(:files)) AND EXISTS (SELECT 1 FROM messages WHERE id = :assistantMessageId);
 
         SELECT c.title, c.updated_at AS updatedAt, s.session_id AS sessionId
         FROM messages m JOIN conversations c ON c.id = m.conversation_id

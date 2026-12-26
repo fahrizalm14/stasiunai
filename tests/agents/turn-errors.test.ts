@@ -18,6 +18,7 @@ import { hasTurnConnectionFailure } from '../../src/core/turn-network.js';
 import { applyTurnOutcome, restoreTurnOutcome } from '../../src/ui/turn-outcome.js';
 import { createChatTurns } from '../../src/ui/turns.js';
 import { createStore } from '../../src/ui/state.js';
+import type { ChatMessage } from '../../src/ui/state.js';
 import type { AgentEvent, AgentId } from '../../src/core/types.js';
 import type { AgentOptions } from '../../src/core/agents/common.js';
 import type { ProcessHandle } from '../../src/platform/contract.js';
@@ -49,7 +50,7 @@ function scriptedProcess(opts: {
     stderr: [],
   };
   let exitListener: ((code: number | null, signal: string | null) => void) | null = null;
-  let errorListener: ((error: unknown) => void) | null = null;
+  let errorListener: ((error: Error) => void) | null = null;
   let fired = false;
   const trigger = () => {
     if (fired) return;
@@ -57,7 +58,7 @@ function scriptedProcess(opts: {
     queueMicrotask(() => {
       for (const chunk of opts.stderr ?? []) outListeners.stderr.forEach(fn => fn(chunk));
       for (const chunk of opts.stdout ?? []) outListeners.stdout.forEach(fn => fn(chunk));
-      if (opts.error !== undefined) errorListener?.(opts.error);
+      if (opts.error !== undefined) errorListener?.(opts.error as Error);
       else exitListener?.(opts.code ?? 0, opts.signal ?? null);
     });
   };
@@ -125,6 +126,7 @@ for (const [agent, adapter] of adapters) {
   test(`${agent}: missing working folder fails before spawn with ECWDMISSING`, async () => {
     let spawned = false;
     const platform = mockPlatform({
+      kind: 'desktop',
       fs: { exists: async () => false },
       proc: {
         spawn: () => {
@@ -268,12 +270,12 @@ test('network disconnect detection covers ECONNRESET, ETIMEDOUT, and friends', (
 test('turnError persists and restores across reload without DB migration', () => {
   for (const code of [CLI_MISSING_CODE, CLI_AUTH_CODE, CLI_BROKEN_CODE, CWD_MISSING_CODE, EMPTY_RESULT_CODE]) {
     const message = {
-      id: 'm1', role: 'assistant' as const, status: 'error' as const,
+      id: 'm1', role: 'assistant' as const, status: 'error' as const, createdAt: 0,
       error: { code, message: `Detail for ${code}` },
     };
     const meta = applyTurnOutcome(message, { agent: 'claude', prompt: 'test', cwd: '/tmp/proj', permission: 'edit' });
     expect(meta?.turnError).toEqual({ code, message: `Detail for ${code}` });
-    const restored = restoreTurnOutcome({ id: 'm1', role: 'assistant' as const, status: 'error' as const }, meta);
+    const restored = restoreTurnOutcome<Partial<ChatMessage>>({ id: 'm1', role: 'assistant', status: 'error' }, meta);
     expect(restored.error).toEqual({ code, message: `Detail for ${code}` });
   }
 });
@@ -311,7 +313,7 @@ test('idle watchdog shows stalled without stopping, and respects approvals and r
     store.state.platformMode = 'desktop';
     store.state.storageReady = true;
     store.state.accessState = 'granted';
-    store.state.modelsByAgent[conv.activeAgent] = [{ id: 'test-model', label: 'Test', efforts: [], defaultEffort: '' }];
+    store.state.modelsByAgent[conv.activeAgent] = [{ id: 'test-model', label: 'Test', efforts: [] }];
     conv.activeModel = 'test-model';
     return { store, conv };
   };
@@ -376,7 +378,7 @@ test('idle watchdog shows stalled without stopping, and respects approvals and r
       startTurn: () => stream,
     });
     expect(turns.send('long cmd', 'long cmd', [], conv)).toBe(true);
-    stream.push({ type: 'step', kind: 'command', title: 'Run build', key: 'cmd-1', state: 'running' });
+    stream.push({ type: 'step', kind: 'command', title: 'Run build', detail: '', key: 'cmd-1', state: 'running' });
     await sleep(60);
     const msg = conv.messages.find(m => m.role === 'assistant');
     expect(msg?.stalled).toBeFalsy();

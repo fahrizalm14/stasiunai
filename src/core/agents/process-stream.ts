@@ -114,7 +114,7 @@ export function processEvents(handle: StreamHandle, agent: AgentId, parseLine: P
         const message = diagnostic || (exitSignal ? `Proses berhenti karena ${exitSignal}.`
           : `Proses keluar dengan kode ${code}.`);
         if (!reportedError) {
-          queue(error ? processFailureEvents(agent, error, message) : failureEvents(agent, { message }));
+          queue(error ? processFailureEvents(agent, error) : failureEvents(agent, { message }));
         } else if (!hasLimit && quotaError('', message)) queue([limitEvent(agent, { status: 'blocked' })]);
       }
     } else if (!reportedError && !gotResult && (agent === 'claude' || isInteractive || !sawOutput)) {

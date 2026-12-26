@@ -133,6 +133,11 @@ test('Codex matches completed rollout usage across turns and ignores large tool 
     code: 0,
   }) });
   platform.fs.home = async () => home;
+  // The locator looks for Bun and the Codex launcher under the home folder, so place them there.
+  for (const file of [`${home}/.bun/bin/bun`, `${home}/.bun/install/global/node_modules/@openai/codex/bin/codex.js`]) {
+    await platform.fs.mkdirp(file.slice(0, file.lastIndexOf('/')));
+    await platform.fs.writeText(file, '');
+  }
   platform.proc.run = createNodePlatform().proc.run;
   const tokenCount = (input_tokens: number, total_token_usage: Record<string, number>) => ({
     type: 'token_count', info: { last_token_usage: { input_tokens }, total_token_usage, model_context_window: 475_000 },

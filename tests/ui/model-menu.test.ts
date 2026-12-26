@@ -21,6 +21,7 @@ function createSampleState(agyModels: ModelInfo[] = []): AppState {
     },
     loadingModels: { claude: false, codex: false, agy: agyModels.length === 0 },
     modelErrors: { claude: false, codex: false, agy: false },
+    missingClis: { claude: false, codex: false, agy: false },
   });
 }
 
@@ -191,4 +192,31 @@ test('createBrandMarkSvg follows theme tokens and gives each mark its own rail g
   const rails = attrs(first, 'stroke').find((stroke) => stroke.startsWith('url(#'));
   expect(rails).toBeTruthy();
   expect(attrs(second, 'stroke')).not.toContain(rails);
+}));
+
+test('a CLI that is not installed shows Belum terpasang, its install commands, and Periksa lagi, which asks for a fresh check', () => withDOM(root => {
+  window.innerWidth = 1024;
+  window.innerHeight = 768;
+
+  const anchor = document.createElement('button');
+  root.append(anchor);
+  const popover = createPopover(root);
+  const state = createSampleState();
+  state.modelsByAgent.claude = [];
+  state.missingClis.claude = true;
+  const requests: Array<[AgentId, { refresh?: boolean } | undefined]> = [];
+
+  openModelMenu(popover, {
+    anchor,
+    state,
+    conv: createSampleConv(),
+    onSelectModel: () => {},
+    onRequestModels: (agent, options) => { requests.push([agent, options]); },
+  });
+
+  expect(root.textContent).toContain('Belum terpasang');
+  const commands = requireAll(root, '.popover-install-command').map(el => el.textContent);
+  expect(commands).toContain('npm install -g @anthropic-ai/claude-code@latest');
+  requireElement(root, '.popover-retry-item').dispatchEvent(new Event('click'));
+  expect(requests.at(-1)).toEqual(['claude', { refresh: true }]);
 }));
