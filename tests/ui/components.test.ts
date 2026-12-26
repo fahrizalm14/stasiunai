@@ -524,10 +524,11 @@ test('failed bridge startup keeps the app disabled and shows an error instead of
     expect(url.hostname).toBe('127.0.0.1');
     const status = requireElement(root, '.permission-banner');
     const send = requireElement<TestElement & HTMLButtonElement>(root, '.btn-send');
-    expect(status.textContent).toContain('Menyiapkan');
+    expect(requireElement(root, '.opening-screen-status').textContent).toContain('Menyiapkan');
     expect(send.disabled).toBe(true);
     socket.reject();
     await Bun.sleep(0);
+    expect(root.querySelector('.opening-screen')).toBeNull();
     expect(status.textContent).toContain('Gagal terhubung ke bridge');
     expect(send.disabled).toBe(true);
     expect(requireElement(root, '.mode-badge').hidden).toBe(true);

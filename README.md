@@ -147,7 +147,11 @@ bun run dev
 
 Append `&demo=1` to the bridge URL to try the interface with simulated streams. It calls no CLI and uses no quota.
 
-The standalone macOS app (Tauri) is still in development. To try it with empty data in a temporary folder, run `bun run build && bun dev/tauri-contract.ts --manual`. This requires Rust.
+### 4. Standalone macOS app (beta)
+
+This Tauri app does not need Claude Desktop, and agents keep working when its window is closed. No release has been published yet; build the `.dmg` yourself with `bun install` and `bun run build:app`, then follow the [installation steps](docs/reference/macos-app.md) (Indonesian). The app is not notarized, so macOS asks for extra approval the first time you open it.
+
+To try it with empty data in a temporary folder, run `bun run build && bun dev/tauri-contract.ts --manual`. This requires Rust.
 
 ## Data
 

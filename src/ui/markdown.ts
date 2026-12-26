@@ -17,6 +17,9 @@ const ALLOWED_TAGS = [
 ];
 
 const ALLOWED_ATTR = ['href', 'target', 'rel', 'title', 'class', 'type', 'align', 'start', 'checked', 'disabled', 'open', 'role'];
+// DOMPurify also tests plain attributes against ALLOWED_URI_REGEXP, which drops target="_blank". A link would then
+// replace the whole app with the website.
+const PLAIN_ATTR = ALLOWED_ATTR.filter(name => name !== 'href');
 const STREAM_RENDER_INTERVAL = 50;
 
 // A bare relative or absolute file path with an extension, optionally followed by :line.
@@ -137,6 +140,7 @@ export function createMarkdownView({ resolveImage, onOpenLink }: MarkdownViewOpt
       const cleanFragment = DOMPurify.sanitize?.(markdownToHtml(next), {
         ALLOWED_TAGS,
         ALLOWED_ATTR,
+        ADD_URI_SAFE_ATTR: PLAIN_ATTR,
         ALLOW_DATA_ATTR: false,
         ALLOWED_URI_REGEXP: /^https:\/\//i,
         RETURN_DOM_FRAGMENT: true,

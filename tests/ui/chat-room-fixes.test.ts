@@ -205,3 +205,16 @@ test('opening a local link checks the file first and explains failures', async (
     ['toast', 'b.js berada di luar folder proyek, jadi tidak bisa dibuka di sini.'],
   ]);
 });
+
+test('chat links to a local server open in the panel and other sites open outside', async () => {
+  const { openWebLink } = await import('../../src/ui/local-link.js');
+  const opened: string[] = [];
+  const deps = { openInPanel: (url: string) => opened.push(`panel ${url}`), openOutside: (url: string) => opened.push(`outside ${url}`) };
+  for (const href of ['http://localhost:5173/a', 'http://0.0.0.0:3000', 'http://example.com/', 'https://github.com/a/b/pull/1']) {
+    expect(openWebLink(href, deps)).toBe(true);
+  }
+  expect(opened).toEqual(['panel http://localhost:5173/a', 'panel http://localhost:3000/',
+    'outside http://example.com/', 'outside https://github.com/a/b/pull/1']);
+  expect(openWebLink('src/a.js', deps)).toBe(false);
+  expect(openWebLink('javascript:alert(1)', deps)).toBe(false);
+});

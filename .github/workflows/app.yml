@@ -1,0 +1,79 @@
+name: macOS app
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths: &paths
+      - '.github/workflows/app.yml'
+      - 'src-tauri/**'
+      - 'dev/build.ts'
+      - 'dev/tauri-*.ts'
+      - 'src/platform/**'
+      - 'src/session-host.ts'
+      - 'src/startup.ts'
+      - 'src/core/store/open-app-store.ts'
+      - 'tests/platform-contract*.ts'
+      - 'package.json'
+      - 'bun.lock'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: apple-silicon, runner: macos-15 }
+          - { arch: intel, runner: macos-15-intel }
+    name: app (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            src-tauri/target
+            !src-tauri/target/release/bundle
+          key: rust-${{ matrix.arch }}-1.100.1-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/Cargo.toml') }}
+      - run: bun install --frozen-lockfile
+      # The Rust build embeds dist/.
+      - run: bun run build
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - run: bun dev/tauri-contract.ts
+      - run: bun run build:app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StasiunAI-${{ matrix.arch }}
+          path: src-tauri/target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 14
+
+  # A tag prepares a draft; publishing it stays a manual step.
+  draft:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: app
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dmg
+          merge-multiple: true
+      - run: |
+          (cd dmg && sha256sum *.dmg > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" dmg/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease --title "StasiunAI $GITHUB_REF_NAME"
+        env:
+          GH_TOKEN: ${{ github.token }}

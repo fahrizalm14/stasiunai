@@ -147,7 +147,11 @@ bun run dev
 
 Tambahkan `&demo=1` ke URL bridge untuk mencoba antarmuka dengan aliran tiruan, tanpa memanggil CLI dan tanpa memakai kuota.
 
-Aplikasi macOS mandiri (Tauri) masih dikembangkan. Untuk mencobanya dengan data kosong di folder sementara, jalankan `bun run build && bun dev/tauri-contract.ts --manual`. Perintah ini memerlukan Rust.
+### 4. Aplikasi macOS mandiri (beta)
+
+Aplikasi Tauri ini tidak memerlukan Claude Desktop. Agen tetap bekerja saat jendelanya ditutup. Belum ada rilis yang diterbitkan; buat `.dmg` sendiri dengan `bun install` dan `bun run build:app`, lalu ikuti [cara memasangnya](docs/reference/macos-app.md). Aplikasi belum dinotarisasi, jadi macOS meminta izin tambahan saat pertama dibuka.
+
+Untuk mencobanya dengan data kosong di folder sementara, jalankan `bun run build && bun dev/tauri-contract.ts --manual`. Perintah ini memerlukan Rust.
 
 ## Data
 

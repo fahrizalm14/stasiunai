@@ -7,9 +7,6 @@ interface TauriApi {
     invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
     Channel: new <T>() => Channel<T>;
   };
-  event: {
-    listen<T>(event: string, listener: (event: { payload: T }) => void): Promise<() => void>;
-  };
 }
 
 function api() {
@@ -209,8 +206,14 @@ export function removeTauriPreview(url: string) {
   return call<void>('preview_remove', { url });
 }
 
-export function listenForTauriDrop(listener: (paths: string[]) => void) {
-  return api()!.event.listen<{ paths: string[] }>('tauri://drag-drop', ({ payload }) => listener(payload.paths));
+/** Web links open in the default browser through the host's new-window handler; they never replace the app. */
+export function keepTauriLinksOutside() {
+  document.addEventListener('click', event => {
+    const link = event.composedPath().find((node): node is HTMLAnchorElement => node instanceof HTMLAnchorElement);
+    if (event.defaultPrevented || !link || !/^https?:/i.test(link.href)) return;
+    event.preventDefault();
+    window.open(link.href, '_blank');
+  });
 }
 
 /** Channel between the visible page and the hidden session page (src-tauri/src/relay.rs). */

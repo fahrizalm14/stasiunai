@@ -627,6 +627,11 @@ export function createRightPanel(opts: RightPanelOptions) {
   return {
     openArtifact: openArtifactPreview,
     openWorkspaceArtifact,
+    openBrowser(url: string) {
+      if (!open) setOpen(true, true);
+      navigation.select('browser');
+      browserTab.open(url);
+    },
     openChanges(path = '') {
       requestedChange = path;
       navigation.select('changes');

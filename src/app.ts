@@ -18,16 +18,17 @@ import { createTaskFeatures } from './ui/task-wiring.js';
 import { sidebarConversationStatus } from './ui/task-panel.js';
 import { createMemoryServices } from './ui/memory-services.js';
 import { createMemoryTab } from './ui/panel-memory.js';
+import { createOpeningScreen } from './ui/opening-screen.js';
 import { createToaster, type ToastOptions, type ToastTone } from './ui/toast.js';
 import { suggestAgent } from './core/limit-switch.js';
 import { artifactPathForStep, getArtifactKind, normalizePath, readImageDataUrl } from './core/artifacts.js';
-import { openLocalLink } from './ui/local-link.js';
+import { openLocalLink, openWebLink } from './ui/local-link.js';
 import { isCredentialPath, resolveSafePath } from './core/workspace-editor.js';
 import { openArtifact } from './ui/artifact-preview.js';
 import { createPopoverMenu } from './ui/conv-menu.js';
 import { createFolderPicker } from './ui/folder-picker.js';
 import { createFilePicker } from './ui/file-picker.js';
-import { listenForTauriDrop, setTauriQuitGuard } from './platform/tauri.js';
+import { setTauriQuitGuard } from './platform/tauri.js';
 import { pickedFiles } from './ui/picked-files.js';
 import { createProjectDialog } from './ui/projects.js';
 import { createDeleteChatDialog } from './ui/delete-chat-dialog.js';
@@ -281,7 +282,8 @@ function mountChatShell() {
 
   const topbar = document.createElement('header');
   topbar.className = 'chat-topbar';
-  topbar.setAttribute('data-tauri-drag-region', '');
+  // Same areas as app-region in layout.css: the title drags and zooms the window, the right side does not.
+  topbar.setAttribute('data-tauri-drag-region', 'deep');
   const topbarLeft = document.createElement('div');
   topbarLeft.className = 'chat-topbar-left';
   // The topbar copy stays available when the sidebar is hidden or reduced to an icon rail.
@@ -300,6 +302,7 @@ function mountChatShell() {
   topbarLeft.append(topbarSidebarBtn, topbarTitle);
   const topbarRight = document.createElement('div');
   topbarRight.className = 'chat-topbar-right';
+  topbarRight.setAttribute('data-tauri-drag-region', 'false');
   const topbarSession = document.createElement('div');
   topbarSession.className = 'chat-topbar-session';
   const topbarContext = document.createElement('div');
@@ -401,6 +404,7 @@ function mountChatShell() {
   mainEl.append(topbar, bannerLayer, messagesEl, composerEl);
   shell.append(sidebarEl, sidebarResize.resizer, mainEl, rightPanel.resizer, rightPanel.el);
   wireNarrowDrawers({ shell, sidebar: sidebarResize, panel: rightPanel });
+  const opening = createOpeningScreen(shell);
   root.replaceChildren(shell);
 
   const popoverMenu = createPopoverMenu(shell);
@@ -659,6 +663,10 @@ function mountChatShell() {
     onOpenChanges: path => rightPanel?.openChanges(path),
     // Local links in replies: previewable files open in the Artefak tab, other workspace files in the editor.
     onOpenLocalLink(href) {
+      if (openWebLink(href, {
+        openInPanel: url => rightPanel?.openBrowser(url),
+        openOutside: url => { window.open(url, '_blank', 'noopener'); },
+      })) return;
       const cwd = store.getActiveConversation()?.cwd || '';
       return openLocalLink(href, {
         cwd,
@@ -828,6 +836,7 @@ function mountChatShell() {
 
   store.subscribe(update => {
     const { state } = store;
+    runUiUpdate('opening screen', () => opening.render(state));
     const conv = store.getActiveConversation();
     runUiUpdate('extensions', () => syncExtensions(conv));
     if (update?.scope === 'quota') {
@@ -857,8 +866,8 @@ function mountChatShell() {
     runUiUpdate('context meter', () => contextMeter.render(conv));
     runUiUpdate('sidebar', () => sidebar.render(state));
     runUiUpdate('permission banner', () => permBanner.render(state.platformMode, state.accessState));
-    platformStatus.hidden = !platformError && state.platformMode !== 'loading';
-    platformStatus.textContent = platformError || 'Menyiapkan StasiunAI…';
+    platformStatus.hidden = !platformError;
+    platformStatus.textContent = platformError;
     storageMessage.textContent = state.storageError || state.historyError ||
       (state.restoringQueue ? t('composer.restoring_queue') : '');
     retryStorage.hidden = !state.storageError;
@@ -874,7 +883,7 @@ function mountChatShell() {
 
   // Keyboard shortcuts
   window.addEventListener('keydown', (event) => {
-    if (event.defaultPrevented || (event.target instanceof Element && event.target.closest('dialog'))) return;
+    if (opening.isOpen() || event.defaultPrevented || (event.target instanceof Element && event.target.closest('dialog'))) return;
     const mod = event.metaKey || event.ctrlKey;
     if (mod && event.key.toLowerCase() === 'n') {
       event.preventDefault();
@@ -901,15 +910,6 @@ function mountChatShell() {
     if (store.state.platformMode !== 'tauri') return;
     unsubscribe();
     bindQuitGuard(store.subscribe, () => quitGuard(busyState()), setTauriQuitGuard);
-    void listenForTauriDrop(paths => {
-      const platform = activePlatform;
-      if (!platform || !canSend(store.state)) return;
-      const conv = store.getActiveConversation();
-      void pickedFiles(platform, paths).then(async ({ files, errors }) => {
-        await composer.handleFiles(files, conv);
-        if (errors.length) toaster?.show(errors[0], { tone: 'error' });
-      }).catch(() => toaster?.show(t('composer.error.attachment'), { tone: 'error' }));
-    }).catch(() => toaster?.show(t('composer.error.attachment'), { tone: 'error' }));
   }
   const unsubscribe = store.subscribe(bindTauriWindow);
 

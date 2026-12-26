@@ -37,7 +37,7 @@ export function createSidebar(container: HTMLElement, handlers: SidebarHandlers)
   // Brand row: same height as the chat topbar, doubles as the window drag strip.
   const brandRow = document.createElement('div');
   brandRow.className = 'sidebar-brand';
-  brandRow.setAttribute('data-tauri-drag-region', '');
+  brandRow.setAttribute('data-tauri-drag-region', 'deep');
 
   const brandLeft = document.createElement('div');
   brandLeft.className = 'brand-identity';
