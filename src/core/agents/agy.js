@@ -144,15 +144,16 @@ function stepUpdate(update, state) {
     ?? update.text ?? update.command ?? update.path ?? params.CommandLine ?? params.TargetFile
     ?? params.AbsolutePath ?? params.Path ?? update.content ?? params;
   if (/think|reasoning/.test(category)) return [step('thinking', 'Penalaran', detail, status)];
-  if (/plan|todo/.test(category)) {
+  if (/plan|todo|update_steps/.test(category)) {
     if (status === 'error') return [step('tool', toolLabel(name) || 'Rencana', detail, status)];
     let output = detail;
     if (typeof output === 'string') {
       try { output = JSON.parse(output); } catch { /* Plain-text tool output. */ }
     }
     const items = Array.isArray(output) ? output : output?.items ?? output?.todos ?? output?.steps ?? output?.Todos
-      ?? update.items ?? update.todos ?? update.steps ?? params.items ?? params.todos ?? params.Todos;
+      ?? update.items ?? update.todos ?? update.steps ?? params.items ?? params.todos ?? params.Todos ?? params.steps;
     const todos = normalizeTodos(items);
+    if (!todos && name === 'update_steps') return [];
     return todos ? [planStep(todos, state.sessionId)] : [step('plan', 'Rencana', detail, status)];
   }
   const info = agyStepInfo(name, params);

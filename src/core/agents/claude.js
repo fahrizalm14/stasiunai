@@ -145,7 +145,7 @@ function replayedInput(record, state) {
   return [step('input', 'Pesan tambahan', text || sent.text, 'done', sent.id ? /** @type {import('../step-info.js').StepInfo} */ ({ inputId: sent.id }) : undefined)];
 }
 
-/** Separate text written after an added message from the text before it. */
+/** Start a new paragraph for text written after an added message, a tool call, or the end of the turn. */
 function withTextBreak(events, state) {
   if (!state.textBreak) return events;
   const index = events.findIndex(event => event.type === 'text' && event.delta);
@@ -345,6 +345,8 @@ function messageBlocks(record, state, role) {
 function partial(event, state) {
   switch (event?.type) {
     case 'message_start':
+      // Text after a tool call comes in a new message; keep it out of the paragraph before the call.
+      if (state.sawText && event.message?.id && event.message.id !== state.messageId) state.textBreak = true;
       state.messageId = event.message?.id ?? state.messageId;
       return [];
     case 'content_block_start':
@@ -375,8 +377,16 @@ function partial(event, state) {
 }
 
 export function parseLine(line, state = {}) {
+  // Each reply after the turn ended starts its own paragraph below the answer.
+  if (state.backgroundOnly && !state.followupStarted) {
+    state.followupStarted = true;
+    state.textBreak = Boolean(state.sawText);
+  }
   return withTextBreak(parseClaudeLine(line, state), state);
 }
+
+const hasToolResult = record => Array.isArray(record.message?.content)
+  && record.message.content.some(block => block?.type === 'tool_result');
 
 function parseClaudeLine(line, state) {
   const record = parseRecord(line);
@@ -385,6 +395,8 @@ function parseClaudeLine(line, state) {
     const id = record.request_id;
     return state.controlInputs?.delete(id) ? [{ type: 'approval-resolved', id }] : [];
   }
+  // Acknowledges a control message the app sent; it carries nothing for the chat.
+  if (record.type === 'control_response') return [];
   if (record.type === 'control_request') return controlEvents(record, state);
   if (record.type === 'system' && ['task_started', 'task_notification'].includes(record.subtype)) {
     return backgroundNotice(record, state);
@@ -407,7 +419,11 @@ function parseClaudeLine(line, state) {
     delete state.awaitingPromptEcho;
   }
   // After the reply ended, Claude may answer a finished background task; that answer still belongs to the turn.
-  if (state.backgroundOnly && !['stream_event', 'assistant', 'result'].includes(record.type)) return [];
+  if (state.backgroundOnly) {
+    if (record.type === 'result') state.followupStarted = false;
+    // Tool results close the steps of that answer; replayed prompts and notifications stay out.
+    if (!['stream_event', 'assistant', 'result'].includes(record.type) && !(record.type === 'user' && hasToolResult(record))) return [];
+  }
   switch (record.type) {
     case 'system':
       if (record.subtype === 'init') {
@@ -429,7 +445,7 @@ function parseClaudeLine(line, state) {
     case 'assistant':
     case 'user':
       if (record.type === 'user' && record.isReplay
-        && !record.message?.content?.some?.(block => block?.type === 'tool_result')) return replayedInput(record, state);
+        && !hasToolResult(record)) return replayedInput(record, state);
       return record.error ? failureEvents('claude', {
         code: record.error?.code ?? record.error,
         message: record.error?.message ?? record.message?.content?.[0]?.text,

@@ -1,5 +1,5 @@
 import { codexServers } from '../chat-extensions.js';
-import { canAsk } from './interactive-process.js';
+import { useAppServer } from './interactive-process.js';
 import { normalizeTodos, planStep } from '../plans.js';
 import {
   absoluteCommand, deniedEvent, failureEvents, limitEvent, parseRecord, permissionPreset, runAgent, attachAgent, sessionEvent,
@@ -72,6 +72,13 @@ export function buildArgs(opts) {
   const effort = mapEffort('codex', opts.effort);
   if (effort) args.push('-c', `model_reasoning_effort=${effort}`);
   return [...args, '--', opts.prompt];
+}
+
+/** `app-server` always reads the user's config.toml, so its plugins, hooks, apps, and notifier are switched off here. */
+export function buildServerArgs(opts) {
+  const approval = permissionPreset(opts.permission) === 'edit' ? 'never' : 'on-request';
+  return ['app-server', '--stdio', '--disable', 'plugins', '--disable', 'hooks', '--disable', 'apps', '-c', 'notify=[]',
+    '-c', codexServers(opts), '-c', `approval_policy="${approval}"`, ...contextArgs(opts)];
 }
 
 function collaborationEvents(item, status, state) {
@@ -161,6 +168,9 @@ function itemEvents(record, state) {
     case 'mcp_tool_call':
     case 'tool_call':
     case 'web_search': {
+      // The `exec` wrapper has no content; the command it runs arrives as its own item.
+      if (item.type === 'tool_call' && item.tool === 'exec' && status !== 'error'
+        && !item.result && !item.query && !item.arguments) return [];
       const fallback = item.type === 'web_search' ? toolLabel('web_search')
         : item.type === 'tool_call' ? 'Alat' : 'Alat MCP';
       const title = item.tool ? toolLabel(item.tool) : fallback;
@@ -228,16 +238,15 @@ export function parseLine(line, state = {}) {
 }
 
 export function run(platform, opts) {
-  const interactiveRpc = Boolean(canAsk(opts));
+  const interactiveRpc = useAppServer(opts, platform);
   const settings = interactiveRpc ? { ...opts, interactiveRpc, effort: mapEffort('codex', opts.effort) } : { ...opts, interactiveRpc };
   const events = runAgent(platform, settings, 'codex', async (host, options) => {
     const home = await host.fs.home();
     const cmd = options.command ?? options.bunPath ?? `${home}/.bun/bin/bun`;
     const launcher = options.codexPath ?? `${home}/.bun/install/global/node_modules/@openai/codex/bin/codex.js`;
-    const args = interactiveRpc ? ['app-server', '--stdio', '-c', codexServers(opts), '-c', 'approval_policy="on-request"', ...contextArgs(opts)]
-      : buildArgs(options);
+    const args = interactiveRpc ? buildServerArgs(options) : buildArgs(options);
     return [cmd, [absoluteCommand(launcher), ...args]];
-  }, parseLine, opts.prompt === '-' ? '-' : undefined);
+  }, parseLine, !interactiveRpc && opts.prompt === '-' ? '-' : undefined);
   return withCodexContext(platform, opts, events);
 }
 

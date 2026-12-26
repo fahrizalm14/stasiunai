@@ -1,10 +1,12 @@
-# Protokol keluaran CLI (diuji 15-12-2026)
+# Protokol keluaran CLI (diuji 26-12-2026)
+
+Versi di judul bagian adalah versi yang terakhir diuji langsung. Rekaman di `cli-samples/` berasal dari versi sebelumnya (15-12-2026: Claude Code 2.1.346, Codex 0.177.4, agy 1.5.30) dan masih dipakai tes parser.
 
 `cli-samples/` memuat keluaran JSONL untuk dua giliran serta empat skenario per agen (`read`, `ls`, `edit`, `invalid-model`). File `.meta.json` menyimpan stderr, kode keluar, sinyal, dan penanda pemotongan. Daftar alat dan katalog panjang dalam JSONL dipadatkan menjadi `"[N items removed]"`.
 
 Adapter mengubah keluaran menjadi event StasiunAI. Status terminal `done.status` memakai `success`, `error`, atau `stopped`.
 
-## Claude Code 2.1.346
+## Claude Code 2.1.358
 
 ```sh
 claude -p --output-format stream-json --verbose --include-partial-messages [--model haiku] [--effort low] [--resume <id>] [--permission-mode acceptEdits] -- "<prompt>"
@@ -18,7 +20,9 @@ claude -p --output-format stream-json --verbose --include-partial-messages [--mo
 - `--settings` menerima `autoCompactWindow` (minimal 100000 token). Saat CLI memadatkan konteks, `system/compact_boundary` membawa `compact_metadata.pre_tokens` dan `post_tokens`, dan sesi tetap memakai ID yang sama.
 - `result` membawa `session_id`, `usage`, dan teks cadangan `result`. Model tidak valid menghasilkan `assistant.error: "model_not_found"`, pesan diagnostik, dan `result` dengan `subtype: "success"` sekaligus `is_error: true`, `terminal_reason: "api_error"`, dan `api_error_status: 404`. Kode keluar pada sampel itu adalah 1.
 
-## Codex 0.177.4
+## Codex 0.179.0
+
+Mode Plan, tugas internal, dan giliran remote memakai `exec`. Mode Tanya dan Auto memakai `app-server` (lihat [bagian berikutnya](#codex-app-server-tanya-dan-auto)).
 
 ```sh
 bun ~/.bun/install/global/node_modules/@openai/codex/bin/codex.js exec --json --skip-git-repo-check -C <cwd> -s workspace-write -c 'approval_policy="never"' -- "<prompt>"
@@ -33,7 +37,21 @@ bun ~/.bun/install/global/node_modules/@openai/codex/bin/codex.js exec resume <t
 - Model tidak valid mencatat peringatan metadata di `item.completed.item` dengan `type: "error"`. Kegagalan muncul di field `message` dari record bertipe `error`, lalu diulang di `turn.failed.error.message`. Kode keluar adalah 1.
 - Jalankan launcher JS melalui path eksplisit. Stderr pada sampel juga memuat diagnostik stdin dan peringatan MCP yang tidak selalu berarti giliran gagal.
 
-## Antigravity CLI (agy) 1.5.30, app 2.40.0
+### Codex app-server (Tanya dan Auto)
+
+```sh
+codex app-server --stdio --disable plugins --disable hooks --disable apps -c 'notify=[]' -c <mcp_servers> -c 'approval_policy="never"'
+```
+
+- Urutan RPC: `initialize`, `initialized`, `config/read`, `thread/start` atau `thread/resume`, lalu `turn/start`. Tanya memakai `approval_policy="on-request"`.
+- `app-server` selalu membaca `config.toml` pengguna; padanan `--ignore-user-config` tidak ada. Adapter mengambil nama server dari `config/read`, lalu mengirim `config.mcp_servers.<nama>.enabled` agar hanya server yang dipilih di aplikasi yang aktif. Isi konfigurasi server, termasuk header dan token, tidak dicatat. Model dan effort pribadi tetap berlaku bila aplikasi tidak mengirim nilainya.
+- Auto memakai `danger-full-access`. Chat worktree memakai `workspace-write` dan menolak perubahan di luar folder kerja.
+- `trust_level: "untrusted"` membuat `AGENTS.md` proyek tidak dimuat, jadi adapter tidak memakainya.
+- Perintah yang belum selesai saat `turn/completed` datang adalah tugas latar belakang. Subagen tampil lewat item `subAgentActivity`. Adapter mengirim `done` satu kali dan menahan proses sampai semua tugas itu selesai. Tugas tanpa status akhir tidak ditandai selesai.
+- Satu thread hanya boleh memiliki satu proses penulis. Giliran kedua saat proses lama masih ada gagal dengan `already has an active writer`. Karena itu, pesan baru menutup proses yang ditahan dan tugas latar belakangnya ditandai berhenti.
+- Untuk Stop, kirim `turn/interrupt`, lalu `SIGTERM` setelah 500 ms. `SIGINT` langsung meninggalkan perintah yang masih berjalan sebagai proses yatim.
+
+## Antigravity CLI (agy) 1.6.4, app 2.43.1
 
 ```sh
 agy "-p=<prompt>" --output-format stream-json [--model=<id>] [--add-dir=<cwd>] [--mode accept-edits] [--conversation=<id>] [--remote-agent] [--print-timeout 0s]
@@ -47,6 +65,15 @@ agy "-p=<prompt>" --output-format stream-json [--model=<id>] [--add-dir=<cwd>] [
 - Model tidak valid langsung menghasilkan `result.status: "ERROR"` dengan teks di `result.error`, tanpa event `init`. Diagnostik juga muncul di stderr dan kode keluar adalah 1.
 - `AGY_CLI_AUTO_COMPACT_OVERRIDE` di lingkungan proses menentukan ambang pemadatan otomatis, juga untuk `agy acp`. Nilainya jumlah token (`100000`, `800K`) atau persentase (`80%`).
 - `agy models` menyediakan ID varian model yang dipakai apa adanya, termasuk sufiks `-max` atau `-xhigh`. Untuk ID dasar yang diberikan langsung tanpa katalog, CLI juga menyediakan `--effort`. Gunakan `agy usage` untuk data kuota.
+- Pada `agy acp`, checklist datang sebagai `tool_call` bernama `update_steps` dengan daftar di `rawInput.steps`. Adapter mengubahnya menjadi rencana dan tidak menampilkannya sebagai langkah alat.
+- Pada `agy acp`, `run_command` membawa `rawInput.WaitMsBeforeAsync`. Perintah yang melewati batas itu sementara agen sudah melanjutkan pekerjaan ditandai sebagai latar belakang. `IsDaemon: true` langsung ditandai.
+
+## Tugas latar belakang Claude setelah giliran selesai
+
+- Satu giliran dapat menghasilkan beberapa `result`. Setelah `result` pertama, setiap notifikasi tugas dapat memicu jawaban lanjutan yang ditutup `result` sendiri. Semua jawaban itu masuk ke giliran asal sebagai paragraf baru.
+- Jawaban lanjutan dapat memakai alat. `tool_result`-nya harus diproses agar langkah tidak tertahan pada `running`.
+- `control_response` hanya mengonfirmasi pesan kontrol dari aplikasi dan tidak ditampilkan.
+- Teks sebelum dan sesudah pemanggilan alat datang dalam pesan berbeda tanpa pemisah. Adapter memulai paragraf baru saat `message.id` berganti.
 
 ## Rekaman tugas latar belakang
 
@@ -54,7 +81,7 @@ File `*-background.jsonl` direkam dengan `STASIUN_LIVE=1` di folder temporer. Re
 
 - **Claude Code** memperlihatkan `system/task_started` dan `system/task_notification` dengan `tool_use_id` sebagai penghubung ke `Agent` atau `Bash`. Rekaman memuat keluaran subagen berinduk, notifikasi Bash setelah `result` utama, serta `result` otomatis berikutnya. Pada proses yang dipakai ulang, replay prompt pengguna membatasi awal giliran baru.
 - **Codex** memperlihatkan `collab_tool_call` untuk `spawn_agent` dan `wait`. Rekaman `wait` tidak membawa entri `agents_states`, baik pada probe biasa maupun multi-agent v2. Pada keluaran publik ini, suatu subtugas dapat terdeteksi tanpa status akhir yang dapat dikonfirmasi. Perintah yang masih aktif saat pemanggilan alat lain dimulai dianggap berjalan di latar belakang.
-- **Antigravity** memperlihatkan `step_type: "subagent"` dengan `subagent_info` dan status `ACTIVE` serta `DONE`. `run_command` pada rekaman memakai `step_index` yang sama sampai keluaran akhir. Rekaman tidak memuat `WaitMsBeforeAsync` pada parameter yang diterbitkan CLI, sehingga keluaran itu sendiri tidak membuktikan mode asinkron perintah.
+- **Antigravity** memperlihatkan `step_type: "subagent"` dengan `subagent_info` dan status `ACTIVE` serta `DONE`. `run_command` pada rekaman memakai `step_index` yang sama sampai keluaran akhir. Rekaman stream-json tidak memuat `WaitMsBeforeAsync` pada parameter yang diterbitkan CLI (berbeda dari `agy acp`), sehingga keluaran itu sendiri tidak membuktikan mode asinkron perintah.
 
 ## sqlite3
 

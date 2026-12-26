@@ -1,7 +1,11 @@
 import { serverConfig } from '../chat-extensions.js';
+import { permissionPreset } from './common.js';
 import { interactiveProtocol } from './interactive-protocols.js';
 
 // The bridge retains the RPC state when a browser disconnects. Only normalized events enter replay.
+/** Codex allows one process per thread, so a process held for background work must yield to the next turn. */
+const writers = new Map();
+
 export function interactiveProcess(raw, options) {
   let buffer = '';
   let ended = false;
@@ -9,34 +13,62 @@ export function interactiveProcess(raw, options) {
   let termTimer;
   let shutdown;
   let exited = false;
-  let finishedNormally = false;
+  let settled = false;
+  let thread;
+  let released = () => {};
+  let stopping = false;
   const output = new Set();
   const emit = event => {
     for (const listener of output) listener(JSON.stringify(event) + '\n');
   };
   const kill = () => { if (!exited) void raw.kill('SIGKILL').catch(() => {}); };
   const term = () => { if (!exited) void raw.kill('SIGTERM').catch(kill); };
-  const finish = event => {
+  /** `hold` ends the reply but keeps the process while background work runs; `finish(null)` then closes it. */
+  const finish = (event, hold = false) => {
     if (ended) return;
-    ended = true;
-    finishedNormally = true;
     clearTimeout(startup);
-    emit(event);
+    if (event && !settled) {
+      settled = true;
+      emit(event);
+    }
+    if (hold) return;
+    ended = true;
     termTimer = setTimeout(term, 200);
     shutdown = setTimeout(kill, 1500);
     void raw.end().catch(term);
   };
   const fail = () => {
     if (ended) return;
-    emit({ type: 'error', message: 'Komunikasi izin dengan CLI terputus.', code: 'EPROTO' });
+    if (!settled) emit({ type: 'error', message: 'Komunikasi izin dengan CLI terputus.', code: 'EPROTO' });
     finish({ type: 'done', status: 'error' });
+  };
+  /** Codex orphans its running commands on SIGINT, so end the turn first and let it shut down cleanly. */
+  const interrupt = async () => {
+    if (stopping || exited) return;
+    stopping = true;
+    client.interrupt();
+    clearTimeout(termTimer);
+    termTimer = setTimeout(term, 500);
+  };
+  const gone = new Promise(resolve => { released = () => resolve(undefined); });
+  const writer = {
+    /** Let the next turn write to this thread. A turn that has not replied yet keeps it. */
+    async yieldThread() {
+      if (!settled) return;
+      client.abandon('Dihentikan karena pesan baru dikirim ke sesi ini.');
+      finish(null);
+      await gone;
+    },
   };
   const client = interactiveProtocol(options, message => {
     if (ended) return;
     const wire = options.agent === 'agy' ? { jsonrpc: '2.0', ...message } : message;
     void raw.write(JSON.stringify(wire) + '\n').catch(fail);
   }, event => {
-    if (event.type === 'session') clearTimeout(startup);
+    if (event.type === 'session') {
+      clearTimeout(startup);
+      if (options.agent === 'codex') writers.set(thread = event.sessionId, writer);
+    }
     emit(event);
   }, finish);
 
@@ -53,25 +85,30 @@ export function interactiveProcess(raw, options) {
   });
   function cleanup() {
     exited = true;
+    if (writers.get(thread) === writer) writers.delete(thread);
+    released();
     clearTimeout(startup);
     clearTimeout(termTimer);
     clearTimeout(shutdown);
-    if (!ended) emit({ type: 'error', code: 'EPROTO', message: 'CLI berhenti sebelum giliran selesai.' });
+    if (!ended && !settled && !stopping) emit({ type: 'error', code: 'EPROTO', message: 'CLI berhenti sebelum giliran selesai.' });
     ended = true;
   }
   raw.onExit(cleanup);
   raw.onError(cleanup);
   startup = setTimeout(fail, 60000);
-  queueMicrotask(() => { if (!ended) client.start(); });
+  queueMicrotask(async () => {
+    if (options.agent === 'codex') await writers.get(options.sessionId)?.yieldThread();
+    if (!ended) client.start();
+  });
   return {
     pid: raw.pid,
     onOutput(channel, listener) {
       if (channel === 'stdout') output.add(listener);
       else raw.onOutput(channel, listener);
     },
-    onExit: listener => raw.onExit((code, signal) => listener(finishedNormally ? 0 : code, finishedNormally ? null : signal)),
+    onExit: listener => raw.onExit((code, signal) => listener(settled ? 0 : code, settled ? null : signal)),
     onError: listener => raw.onError(listener),
-    kill: signal => raw.kill(signal),
+    kill: signal => signal === 'SIGINT' && options.agent === 'codex' ? interrupt() : raw.kill(signal),
     end: () => ended ? Promise.resolve() : raw.end(),
     interactive: true,
     async write(data) {
@@ -85,7 +122,7 @@ export function interactiveProcess(raw, options) {
 export function interactiveOptions(agent, opts, cwd) {
   const servers = agent === 'agy' && !opts.sideChat && !opts.minimal ? Object.entries(serverConfig(opts, agent)).map(([name, entry]) =>
     entry.url ? { name, type: 'http', url: entry.url, headers: Object.entries(entry.headers ?? {}).map(([name, value]) => ({ name, value })) } : { name, ...entry, env: [] }) : [];
-  return { agent, cwd, servers, prompt: opts.prompt, sessionId: opts.minimal ? undefined : opts.sessionId, model: opts.model,
+  return { agent, cwd, servers, ...(agent === 'codex' ? { serverNames: Object.keys(serverConfig(opts, agent)) } : {}), prompt: opts.prompt, sessionId: opts.minimal ? undefined : opts.sessionId, model: opts.model,
     effort: opts.effort, permission: opts.minimal ? 'read-only' : opts.permission, sideChat: Boolean(opts.sideChat),
     networkAccess: opts.networkAccess === true, mcpAccess: opts.mcpAccess === true,
     artifactOutput: opts.minimal ? undefined : opts.artifactOutput,
@@ -95,4 +132,10 @@ export function interactiveOptions(agent, opts, cwd) {
 export function canAsk(opts) {
   return opts.permission === 'ask' && opts.onApproval && !opts.minimal && !opts.sideChat
     && !opts.remote;
+}
+
+/** Codex turns that run on `app-server`; the rest stay on one-shot `exec`. */
+export function useAppServer(opts, platform) {
+  if (canAsk(opts)) return true;
+  return permissionPreset(opts.permission) === 'edit' && !opts.minimal && !opts.sideChat && !opts.remote && platform?.kind !== 'fake';
 }

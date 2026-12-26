@@ -131,9 +131,13 @@ test('a late task update is persisted in its original reply after the main turn 
     chats.recordEvent(turn, { type: 'text', delta: '\nHasil' }),
     chats.recordEvent(turn, { type: 'text', delta: ' lanjutan' }),
   ]);
+  const read = { type: 'step', kind: 'file', title: 'Baca', detail: '', key: 'read-1', state: 'running' };
+  chats.recordEvent(turn, read);
+  await chats.recordEvent(turn, { ...read, state: 'done' });
   const reopened = await createConversationService(platform, await openStore(platform, { dir })).open(chat.id);
   expect(reopened.messages[1]).toMatchObject({ text: 'Jawaban utama\nHasil lanjutan', status: 'done', steps: [
     { id: running.steps[0].id, background: true, state: 'done', detail: 'Hasil subtugas' },
+    { title: 'Baca', state: 'done' },
   ] });
 }));
 

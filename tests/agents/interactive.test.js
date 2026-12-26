@@ -26,6 +26,7 @@ for await (const line of console) {
     send({id:0,method:'session/request_permission',params:{sessionId:'s', toolCall:{title:'Run test',kind:'execute',rawInput:{command:'test'}},
       options:[{kind:'allow_always',optionId:'always'}, {kind:'reject_once',optionId:'no'}, {kind:'allow_once',optionId:'yes'}]}});
   }
+  if (method === 'config/read') send({id,result:{config:{}}});
   if (method === 'thread/start' || method === 'thread/resume') {
     if (params.approvalPolicy !== 'on-request' || params.approvalsReviewer !== 'user' || params.sandbox !== 'workspace-write') process.exit(2);
     send({id,result:{thread:{id:'s'}}});
@@ -127,6 +128,7 @@ test('interactiveProtocol enforces worktree write boundaries when protectWrites 
     );
     client.start();
     client.receive({ id: 'init', result: {} });
+    client.receive({ id: 'settings', result: { config: {} } });
     client.receive({ id: 'open', result: { thread: { id: 's' } } });
     client.receive({ id: 'run', result: { turn: { id: 't' } } });
     return { client, sent, events };
@@ -260,6 +262,7 @@ test('Codex Tanya matches cumulative reasoning counts to the resumed turn and it
   const client = interactiveProtocol({ agent: 'codex', prompt: 'test' }, () => {}, event => events.push(event), () => {});
   client.start();
   client.receive({ id: 'init', result: {} });
+  client.receive({ id: 'settings', result: { config: {} } });
   client.receive({ id: 'open', result: { thread: { id: sessionId } } });
   client.receive({ method: 'thread/tokenUsage/updated', params: { threadId: sessionId, tokenUsage: {
     total: { inputTokens: 125000, outputTokens: 5300, cachedInputTokens: 90000, reasoningOutputTokens: 400 },
@@ -676,6 +679,7 @@ test('Codex app-server compaction updates one readable step', () => {
     () => {}, event => events.push(event), () => {});
   client.start();
   client.receive({ id: 'init', result: {} });
+  client.receive({ id: 'settings', result: { config: {} } });
   client.receive({ id: 'open', result: { thread: { id: 's' } } });
   client.receive({ id: 'run', result: { turn: { id: 't' } } });
   for (const method of ['item/started', 'item/completed']) {

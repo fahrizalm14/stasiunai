@@ -157,11 +157,13 @@ test('Codex item snapshots, reasoning, commands, files and plan', () => {
 
 test('Codex tool_call items become named tool rows instead of raw JSON', () => {
   const events = parse(codex, [
-    { type: 'item.completed', item: { id: 'item_4', type: 'tool_call', tool: 'exec' } },
+    // The empty `exec` wrapper repeats the command shown next to it, so only a failed one gets a row.
+    { type: 'item.completed', item: { id: 'item_3', type: 'tool_call', tool: 'exec' } },
+    { type: 'item.completed', item: { id: 'item_4', type: 'tool_call', tool: 'exec', status: 'failed', error: 'gagal' } },
     { type: 'item.completed', item: { id: 'item_5', type: 'tool_call' } },
   ]);
   expect(events.filter(event => event.type === 'step').map(event => [event.kind, event.title, event.detail, event.state]))
-    .toEqual([['tool', 'exec', '', 'done'], ['tool', 'Alat', '', 'done']]);
+    .toEqual([['tool', 'exec', 'gagal', 'error'], ['tool', 'Alat', '', 'done']]);
 });
 
 const textPlanCases = [
