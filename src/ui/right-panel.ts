@@ -24,6 +24,7 @@ import type { Conversation } from './state.js';
 import { normalizeWorkFolder } from '../core/background-work.js';
 import type { createBackgroundWork } from '../core/background-work.js';
 import type { IssueDetail } from '../core/issues.js';
+import type { WorkspaceFiles } from '../core/workspace-files.js';
 import type { Platform } from '../platform/contract.js';
 import type { HostPlatform } from '../platform/sessions.js';
 import type { loadXterm } from './terminal-assets.js';
@@ -107,7 +108,7 @@ export interface RightPanelMemoryTab {
 export interface RightPanelOptions {
   shell: HTMLElement;
   getPlatform: () => Platform | null;
-  getWorkspace?: () => string;
+  getWorkspace?: () => Pick<WorkspaceFiles, 'list' | 'capture'> | null;
   onOpenDocument?: (path: string) => Promise<boolean | 'denied'> | boolean | 'denied';
   loadXtermImpl?: typeof loadXterm;
   getOriginFolder?: (conv: Conversation) => string;
