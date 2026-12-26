@@ -1,7 +1,22 @@
 import { t } from '../core/i18n/index.js';
 import { createIcon } from './icons.js';
+import type { PendingAttachment } from './attachments.js';
 
-export function createComposerAttachments(card, frame, isReady, onFiles) {
+export interface ComposerAttachments {
+  attachBar: HTMLDivElement;
+  attachError: HTMLParagraphElement;
+  fileInput: HTMLInputElement;
+  showAttachError(message: string): void;
+  setAttachments(next: PendingAttachment[]): void;
+  getAttachments(): PendingAttachment[];
+}
+
+export function createComposerAttachments(
+  card: HTMLElement,
+  frame: HTMLElement,
+  isReady: () => boolean,
+  onFiles: (files: FileList | null | undefined) => unknown,
+): ComposerAttachments {
   // Attachment chips bar & inline validation error
   const attachBar = document.createElement('div');
   attachBar.className = 'composer-attachments';
@@ -21,10 +36,9 @@ export function createComposerAttachments(card, frame, isReady, onFiles) {
   fileInput.setAttribute('aria-hidden', 'true');
   fileInput.tabIndex = -1;
 
-  /** @type {import('./attachments.js').PendingAttachment[]} */
-  let attachments = [];
+  let attachments: PendingAttachment[] = [];
 
-  function renderAttachments() {
+  function renderAttachments(): void {
     attachBar.hidden = !attachments.length;
     if (!attachments.length) {
       attachBar.replaceChildren();
@@ -50,13 +64,13 @@ export function createComposerAttachments(card, frame, isReady, onFiles) {
         renderAttachments();
       });
 
-      /** @type {any} */
-      let lead = createIcon('file', { size: 13, className: 'attachment-chip-icon' });
+      let lead: Element = createIcon('file', { size: 13, className: 'attachment-chip-icon' });
       if (att.kind === 'image' && att.base64) {
-        lead = document.createElement('img');
-        lead.className = 'attachment-chip-thumb';
-        lead.alt = '';
-        lead.src = `data:${att.mime};base64,${att.base64}`;
+        const thumb = document.createElement('img');
+        thumb.className = 'attachment-chip-thumb';
+        thumb.alt = '';
+        thumb.src = `data:${att.mime};base64,${att.base64}`;
+        lead = thumb;
       }
       chip.append(lead, nameEl, removeBtn);
       frag.appendChild(chip);
@@ -64,7 +78,7 @@ export function createComposerAttachments(card, frame, isReady, onFiles) {
     attachBar.replaceChildren(frag);
   }
 
-  function showAttachError(message) {
+  function showAttachError(message: string): void {
     attachError.textContent = message;
     attachError.hidden = !message;
   }
@@ -99,7 +113,7 @@ export function createComposerAttachments(card, frame, isReady, onFiles) {
     if (files?.length) void onFiles(files);
   });
 
-  function setAttachments(next) {
+  function setAttachments(next: PendingAttachment[]): void {
     attachments = next;
     renderAttachments();
   }

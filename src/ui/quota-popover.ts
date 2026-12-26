@@ -1,10 +1,22 @@
 import { getLocale, onLocaleChange, t } from '../core/i18n/index.js';
 // Shared quota meter UI helpers and sidebar quota details popover for all three agents.
 
-import { isExhaustedStatus, modelQuota, windowLabel } from '../core/quota.js';
+import {
+  isExhaustedStatus,
+  modelQuota,
+  windowLabel,
+  type AgentId,
+  type AgentQuota,
+  type QuotaGroup,
+  type QuotaSnapshot,
+  type QuotaWindow,
+} from '../core/quota.js';
 import { AGENTS } from './agents.js';
+import type { createPopover } from './popover.js';
 import { createAgentIcon, createIcon } from './icons.js';
 import { createSpinner } from './spinner.js';
+
+type ErrorKind = '' | 'network' | 'auth' | 'error' | undefined;
 
 const SHORT_DAYS = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -17,7 +29,17 @@ const HOUR_MS = 60 * MINUTE_MS;
  * @param {number} [now=Date.now()]
  * @returns {string}
  */
-export function formatResetTime(resetsAt, now = Date.now()) {
+/** Map a provider error kind to its user-facing note; empty or unknown kinds have no note. */
+function errorNote(kind: ErrorKind): string | undefined {
+  switch (kind) {
+    case 'auth': return t('extra.localization.11');
+    case 'network': return t('extra.localization.12');
+    case 'error': return t('extra.localization.13');
+    default: return undefined;
+  }
+}
+
+export function formatResetTime(resetsAt: string | null | undefined, now: number = Date.now()): string {
   if (!resetsAt) return '';
   const date = new Date(resetsAt);
   const ms = date.getTime();
@@ -37,7 +59,7 @@ export function formatResetTime(resetsAt, now = Date.now()) {
  * @param {number} [now=Date.now()]
  * @returns {string}
  */
-export function formatUpdatedAgo(updatedAt, now = Date.now()) {
+export function formatUpdatedAgo(updatedAt: string | number | null | undefined, now: number = Date.now()): string {
   if (updatedAt == null) return '';
   const ts = typeof updatedAt === 'number' ? updatedAt : Date.parse(updatedAt);
   if (!Number.isFinite(ts)) return '';
@@ -53,7 +75,7 @@ export function formatUpdatedAgo(updatedAt, now = Date.now()) {
  * @param {import('../core/quota.js').QuotaWindow|null|undefined} win
  * @returns {'normal'|'warning'|'danger'}
  */
-export function quotaBarLevel(win) {
+export function quotaBarLevel(win: QuotaWindow | null | undefined): 'normal' | 'warning' | 'danger' {
   if (!win) return 'normal';
   if (isExhaustedStatus(win.status)) return 'danger';
   if (win.remaining !== null && win.remaining <= 0) return 'danger';
@@ -67,7 +89,7 @@ export function quotaBarLevel(win) {
  * @param {{ thin?: boolean, label?: string }} [opts]
  * @returns {HTMLDivElement}
  */
-export function createQuotaBar(win, opts = {}) {
+export function createQuotaBar(win: QuotaWindow, opts: { thin?: boolean, label?: string } = {}): HTMLDivElement {
   const level = quotaBarLevel(win);
   const exhausted = isExhaustedStatus(win.status);
   const pct = win.remaining !== null
@@ -96,10 +118,18 @@ export function createQuotaBar(win, opts = {}) {
  * @param {string} [modelId]
  * @returns {{ group: import('../core/quota.js').QuotaGroup, window: import('../core/quota.js').QuotaWindow } | null}
  */
-export function getAgentFiveHourWindow(quota, agentId, modelId = '') {
+export function getAgentFiveHourWindow(
+  quota: AgentQuota | null | undefined,
+  agentId: AgentId,
+  modelId = '',
+): { group: QuotaGroup, window: QuotaWindow } | null {
   if (!quota?.groups?.length) return null;
-  const status = modelQuota({ data: { claude: null, codex: null, agy: null, [agentId]: quota }, loading: /** @type {any} */ ({}), exhausted: /** @type {any} */ ({}) },
-    agentId, modelId);
+  // Only `data` is read by modelQuota here; loading and exhausted are intentionally empty.
+  const status = modelQuota({
+    data: { claude: null, codex: null, agy: null, [agentId]: quota },
+    loading: {} as Record<AgentId, boolean>,
+    exhausted: {} as Record<AgentId, boolean>,
+  }, agentId, modelId);
   return status.group && status.window ? { group: status.group, window: status.window } : null;
 }
 
@@ -107,7 +137,7 @@ export function getAgentFiveHourWindow(quota, agentId, modelId = '') {
  * Countdown text such as "2 j 15 mnt lagi".
  * @param {string|null|undefined} resetsAt @param {number} now
  */
-export function formatCountdown(resetsAt, now = Date.now()) {
+export function formatCountdown(resetsAt: string | null | undefined, now: number = Date.now()): string {
   const ms = resetsAt ? Date.parse(resetsAt) - now : NaN;
   if (!Number.isFinite(ms) || ms <= 0) return '';
   const minutes = Math.ceil(ms / MINUTE_MS);
@@ -122,7 +152,12 @@ export function formatCountdown(resetsAt, now = Date.now()) {
  * @param {import('../core/quota.js').QuotaSnapshot} snap @param {import('../core/quota.js').AgentId} agentId
  * @param {string} [modelId] @param {number} [now]
  */
-export function describeModelQuota(snap, agentId, modelId = '', now = Date.now()) {
+export function describeModelQuota(
+  snap: QuotaSnapshot,
+  agentId: AgentId,
+  modelId = '',
+  now: number = Date.now(),
+): string {
   const status = modelQuota(snap, agentId, modelId, now);
   if (status.state === 'blocked') {
     const reset = formatResetTime(status.resetsAt, now);
@@ -140,7 +175,7 @@ export function describeModelQuota(snap, agentId, modelId = '', now = Date.now()
  * @param {number} [now=Date.now()]
  * @returns {string}
  */
-export function formatQuotaSummary(win, now = Date.now()) {
+export function formatQuotaSummary(win: QuotaWindow | null | undefined, now: number = Date.now()): string {
   if (!win) return t('extra.localization.4');
   const reset = formatResetTime(win.resetsAt, now);
   if (win.remaining === null) {
@@ -164,7 +199,15 @@ export function formatQuotaSummary(win, now = Date.now()) {
  * }} opts
  * @returns {{ refresh: () => void } | null}
  */
-export function openQuotaPopover(popover, opts) {
+export function openQuotaPopover(
+  popover: ReturnType<typeof createPopover>,
+  opts: {
+    anchor: HTMLElement,
+    getSnapshot: () => QuotaSnapshot,
+    onRefresh?: () => void,
+    now?: () => number,
+  },
+): { refresh: () => void } | null {
   const { anchor, getSnapshot, onRefresh, now = Date.now } = opts;
   const body = document.createElement('div');
   body.className = 'quota-popover-body';
@@ -236,8 +279,7 @@ export function openQuotaPopover(popover, opts) {
         agentHead.appendChild(updatedEl);
       }
       section.appendChild(agentHead);
-      const errorText = { auth: t('extra.localization.11'), network: t('extra.localization.12'),
-        error: t('extra.localization.13') }[snap.errors?.[agent.id] || ''];
+      const errorText = errorNote(snap.errors?.[agent.id]);
       const note = errorText || (agent.id === 'claude' ? t('extra.localization.14') : '');
       if (note) {
         const noteEl = document.createElement('div');
@@ -282,7 +324,7 @@ export function openQuotaPopover(popover, opts) {
               : (isExhaustedStatus(win.status) ? '0%' : '—');
             const resetText = formatResetTime(win.resetsAt, currentNow);
             const exhaustedWin = isExhaustedStatus(win.status) || (win.remaining !== null && win.remaining <= 0);
-            const passed = win.resetsAt && Date.parse(win.resetsAt) <= currentNow;
+            const passed = Boolean(win.resetsAt) && Date.parse(win.resetsAt ?? '') <= currentNow;
             valueEl.textContent = exhaustedWin && passed ? t('extra.localization.7')
               : resetText ? t('quota.percent_reset_at', { percent: pctText, reset: resetText })
                 : exhaustedWin ? t('quota.reset_unknown_percent', { percent: pctText }) : pctText;
@@ -308,14 +350,16 @@ export function openQuotaPopover(popover, opts) {
   renderContent();
 
   const ownerDocument = document;
-  let stopTranslation;
+  let stopTranslation: (() => boolean) | undefined;
   const opened = popover.openCustom({
     anchor,
     content: body,
     className: 'popover-quota',
     role: 'dialog',
     label: t('extra.localization.16'),
-    onClose: () => stopTranslation?.(),
+    onClose: () => {
+      stopTranslation?.();
+    },
     align: 'left',
     preferAbove: true,
     minWidth: 300,
@@ -325,7 +369,7 @@ export function openQuotaPopover(popover, opts) {
   if (!opened) return null;
   stopTranslation = onLocaleChange(() => {
     if (globalThis.document !== ownerDocument) {
-      stopTranslation();
+      stopTranslation?.();
       return;
     }
     renderContent();

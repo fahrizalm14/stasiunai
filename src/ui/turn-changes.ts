@@ -1,15 +1,23 @@
 // End-of-turn card listing the files an agent changed: "7 file diubah +52 −1", per-file +/−
 // and "Tampilkan N lagi". Clicking a file opens its diff in the Changes tab.
 import { createIcon } from './icons.js';
-import { changedFiles, displayPath, totals } from './step-summary.js';
+import { changedFiles, displayPath, totals, type FileChange } from './step-summary.js';
 import { createStats, updateStats } from './step-views.js';
+import type { AgentStep } from './state.js';
 
 const VISIBLE_FILES = 3;
 
-/**
- * @param {{ onOpenChanges?: (path?: string) => void, displayPath?: (path: string) => string }} handlers
- */
-export function createTurnChanges(handlers = {}) {
+export interface TurnChangesHandlers {
+  onOpenChanges?: (path?: string) => void;
+  displayPath?: (path: string) => string;
+}
+
+export interface TurnChanges {
+  el: HTMLElement;
+  update(steps: AgentStep[], status: string | undefined): void;
+}
+
+export function createTurnChanges(handlers: TurnChangesHandlers = {}): TurnChanges {
   const el = document.createElement('section');
   el.className = 'turn-changes';
   el.hidden = true;
@@ -30,10 +38,9 @@ export function createTurnChanges(handlers = {}) {
 
   let expanded = false;
   let key = '';
-  /** @type {import('./step-summary.js').FileChange[]} */
-  let files = [];
+  let files: FileChange[] = [];
 
-  function renderList() {
+  function renderList(): void {
     const shown = expanded ? files : files.slice(0, VISIBLE_FILES);
     list.replaceChildren(...shown.map(file => {
       const item = document.createElement('li');
@@ -41,11 +48,13 @@ export function createTurnChanges(handlers = {}) {
       item.dataset.op = file.op;
       const name = (handlers.displayPath ?? displayPath)(file.path);
       const icon = createIcon('code', { size: 14 });
-      let label;
-      if (handlers.onOpenChanges) {
-        label = document.createElement('button');
-        label.type = 'button';
-        label.addEventListener('click', () => handlers.onOpenChanges?.(file.path));
+      const onOpenChanges = handlers.onOpenChanges;
+      let label: HTMLElement;
+      if (onOpenChanges) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.addEventListener('click', () => onOpenChanges(file.path));
+        label = button;
       } else {
         label = document.createElement('span');
       }
@@ -68,10 +77,7 @@ export function createTurnChanges(handlers = {}) {
 
   return {
     el,
-    /**
-     * @param {import('./state.js').AgentStep[]} steps
-     * @param {string | undefined} status Message status; the card shows once the turn ends.
-     */
+    /** `status` is the message status; the card shows once the turn ends. */
     update(steps, status) {
       const next = status === 'streaming' ? [] : changedFiles(steps);
       const nextKey = JSON.stringify(next);

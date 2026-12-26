@@ -80,6 +80,18 @@ export const STRICT_PATHS = [
   'src/ui/markdown-styles.ts', 'src/ui/motion.ts', 'src/ui/panel-language.ts', 'src/ui/popover.ts',
   'src/ui/primitives.ts', 'src/ui/prompt-modal.ts', 'src/ui/spinner.ts', 'src/ui/state.ts', 'src/ui/time.ts',
   'src/ui/turn-outcome.ts', 'src/ui/ui-update.ts',
+  // Tahap 3 · UI A: chat dan composer (issue #200).
+  'src/ui/answer-files.ts', 'src/ui/attachments.ts', 'src/ui/code-output.ts', 'src/ui/composer.ts',
+  'src/ui/composer-add-menu.ts', 'src/ui/composer-attachments.ts', 'src/ui/composer-format.ts', 'src/ui/composer-history.ts',
+  'src/ui/composer-shortcuts.ts', 'src/ui/context-meter.ts', 'src/ui/image-lightbox.ts', 'src/ui/internal-task.ts',
+  'src/ui/issue-chat.ts', 'src/ui/local-link.ts', 'src/ui/message-images.ts', 'src/ui/message-node.ts',
+  'src/ui/message-timeline.ts', 'src/ui/messages.ts', 'src/ui/mode-switch.ts', 'src/ui/model-menu.ts',
+  'src/ui/network-permission-form.ts', 'src/ui/persist.ts', 'src/ui/picked-files.ts', 'src/ui/prewarm.ts',
+  'src/ui/quota-popover.ts', 'src/ui/reading-hold.ts', 'src/ui/resume-pill.ts', 'src/ui/scroll-chase.ts',
+  'src/ui/side-chat.ts', 'src/ui/step-activity.ts', 'src/ui/step-group.ts', 'src/ui/step-summary.ts',
+  'src/ui/step-views.ts', 'src/ui/stored-chat.ts', 'src/ui/task-queue.ts', 'src/ui/task-wiring.ts',
+  'src/ui/turn-cards.ts', 'src/ui/turn-changes.ts', 'src/ui/turn-dock.ts', 'src/ui/turns.ts',
+  'src/ui/user-text.ts', 'src/ui/work-block.ts',
 ];
 
 const FILE_ERROR = /^(.+?)\(\d+,\d+\): error TS\d+:/;

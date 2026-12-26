@@ -1,59 +1,134 @@
 import { diagnosticFilter, extensionsForTurn } from '../core/extensions.js';
-import { chatExtensions } from '../core/chat-extensions.js';
+import { chatExtensions, type SettingsRepo } from '../core/chat-extensions.js';
 import { hasChatNetwork } from './chat-network.js';
 import { finalizeAgentSteps, recordAgentStep } from '../core/agent-steps.js';
-import { backgroundWorkFor, normalizeWorkFolder } from '../core/background-work.js';
+import { backgroundWorkFor, normalizeWorkFolder, type BackgroundWork } from '../core/background-work.js';
 import { trackGeneratedImages } from '../core/generated-images.js';
 import { collectReportedArtifacts } from '../core/artifacts.js';
 import { normalizePath } from '../core/artifact-paths.js';
-import { PLAN_DOCUMENT_INSTRUCTION } from '../core/chat-actions.js';
+import { PLAN_DOCUMENT_INSTRUCTION, type ParsedMemoryRequest } from '../core/chat-actions.js';
 import { chatOutputFolder, finishChatOutputs } from '../core/turn-artifacts.js';
 import { APP_INSTRUCTION_VERSION, APP_NOTE } from '../core/memory/prefix.js';
-import { pickUsage } from '../core/agents/common.js';
+import { pickUsage, type AgentOptions } from '../core/agents/common.js';
 import { pinnedModel, rememberModel, settleModelPin } from '../core/agents/model-pin.js';
 import { readCliSessionTitle } from '../core/session-title.js';
-import { planStep, readPlanBlocks } from '../core/plans.js';
+import { readPlanBlocks, type ChecklistItem } from '../core/plans.js';
+import { planStep } from '../core/agents/plan-step.js';
 import { PLAN_PERMISSION_INSTRUCTION } from '../core/permission-block.js';
 import { attachAgentTurn, getAgentLabel, startAgentTurn } from './agents.js';
 import { canGrantTurnNetwork } from '../core/turn-network.js';
 import { canGrantTurnMcp } from '../core/turn-mcp.js';
 import { hasChatMcp } from './chat-mcp.js';
 import { applyTurnOutcome } from './turn-outcome.js';
-import { nextId, canSend, canSendTurn, selectedModel } from './state.js';
+import { nextId, canSend, canSendTurn, selectedModel, type AgentStep, type ChatMessage, type Conversation, type Store, type TurnUpdate } from './state.js';
+import type { createConversationService } from '../core/conversations.js';
+import type { AgentEvent, AgentId, RecordedStep, StepEvent, StepInfo } from '../core/types.js';
+import type { Platform } from '../platform/contract.js';
+
+type TurnContext = Parameters<typeof applyTurnOutcome>[1];
+type TurnEnvironment = Parameters<typeof applyTurnOutcome>[2];
+type ChatRepo = ReturnType<typeof createConversationService>;
+type ChatTurn = Awaited<ReturnType<ChatRepo['beginTurn']>>;
+/** The retry context stored on an assistant message: the agent options of that turn plus its agent. */
+type RetryContext = NonNullable<ChatMessage['retryContext']>;
+/** The assistant message while a turn runs: text and steps always exist, even when the stored row lacks them. */
+type TurnMessage = ChatMessage & { text: string; steps: AgentStep[] };
+type ApprovalEvent = Extract<AgentEvent, { type: 'approval' }>;
+type LimitEvent = Extract<AgentEvent, { type: 'limit' }>;
+type ExtensionState = { catalogKey: string, builtins: Set<string> };
+type Adoption = { message: ChatMessage, turn: { assistantMessageId: string } };
+/** A queued or adopted context has no prompt of its own: the turn's prompt is passed separately. */
+type QueuedContext = Omit<RetryContext, 'prompt'>;
+interface QueuedTurn { queueId?: string | null, context?: QueuedContext }
+interface TurnSettledInfo { queueId?: string | null, context?: RetryContext, skipped?: boolean }
+
+interface PrepareContextInput {
+  conversationId: string, toAgent: AgentId, toModel: string | undefined, fromAgent: AgentId | null,
+  prompt: string, projectId: string | null, cwd: string, sessionId: string | undefined,
+  worktree: Conversation['worktree'], signal: AbortSignal,
+}
+interface PreparedContext {
+  prompt?: string, acknowledge?: (sessionId: string) => unknown, resetSession?: boolean, handoff?: { summary: string },
+}
+type PrepareContext = (input: PrepareContextInput) => PreparedContext | null | undefined | Promise<PreparedContext | null | undefined>;
+
+/** Dependencies injected by the app. Each callback is optional and defaults to a no-op or the real adapter. */
+export interface TurnDeps {
+  store: Store,
+  getPlatform: () => Platform | null | undefined,
+  getChats?: () => ChatRepo | null,
+  getExtensionRepo?: () => SettingsRepo | null,
+  onRunningChange?: () => void,
+  onTurnSettled?: (conv: Conversation, agent: AgentId, message: ChatMessage | null, info?: TurnSettledInfo) => void,
+  onLimit?: (event: LimitEvent) => void,
+  prepareContext?: PrepareContext | null,
+  scheduleFrame?: (callback: () => void) => unknown,
+  startTurn?: typeof startAgentTurn,
+  attachTurn?: typeof attachAgentTurn,
+  ensureModelsLoaded?: (agent: AgentId, options?: { refresh?: boolean }) => unknown,
+  alignModel?: (conv: Conversation) => void,
+  getPermissionEnv?: () => TurnEnvironment,
+  onInputRead?: (conv: Conversation, inputId: string | null) => void,
+  onBackgroundSettled?: (conv: Conversation, event: StepEvent) => void,
+  backgroundWork?: BackgroundWork | null,
+  notify?: (message: string, options?: { tone?: string }) => unknown,
+  onApprovalRequested?: (conv: Conversation, request: ApprovalEvent) => void,
+  prepareMemoryAction?: ((conv: Conversation, request: ParsedMemoryRequest) => unknown) | null,
+}
 
 const MAX_AUTO_TITLE_LENGTH = 240;
 const DRAFT_TITLE = 'Percakapan baru';
 // Claude Code and Codex write their AI-generated session titles shortly after the first reply.
 const CLI_TITLE_SYNC_DELAYS_MS = [2000, 6000, 15000];
 
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Desktop platforms expose a session service that the shared Platform contract does not declare. */
+function hasSessions(platform: Platform): boolean {
+  return Boolean((platform as { sessions?: unknown }).sessions);
+}
+
+function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+  return isObject(value) && typeof value.then === 'function';
+}
+
+/** Error codes and messages from the platform are data: keep only the shapes the chat can show. */
+function errorCode(error: unknown): string | undefined {
+  return isObject(error) && typeof error.code === 'string' ? error.code : undefined;
+}
+
+function errorMessage(error: unknown): string {
+  return isObject(error) && typeof error.message === 'string' && error.message ? error.message : genericError().message;
+}
+
 /**
  * Derive a single-line title from the first user message.
  * Kept long enough for CSS ellipsis across wide sidebars while capping pathological prompts.
- * @param {string} text
- * @returns {string}
  */
-export function titleFromPrompt(text) {
+export function titleFromPrompt(text: string): string {
   const clean = text.replace(/\s+/g, ' ').trim();
   if (!clean) return DRAFT_TITLE;
   return Array.from(clean).slice(0, MAX_AUTO_TITLE_LENGTH).join('');
 }
 
-const genericError = () => ({ message: 'Agen gagal menyelesaikan permintaan.' });
+const genericError = (): { message: string } => ({ message: 'Agen gagal menyelesaikan permintaan.' });
 
 /**
  * Adopt a CLI title only when it saw the user's own request as the prompt.
  * Manual renames (`customTitle`) always win. Runs in the background; failures keep the local title.
- * @param {any} store
- * @param {any} platform
- * @param {{ conv: import('./state.js').Conversation, chats: any, agent: string, sessionId: string, cwd?: string | null,
- *   hasAppContext?: boolean, delaysMs?: number[], sleep?: (ms: number) => Promise<void> }} input
  */
-export function syncCliSessionTitle(store, platform, {
+export function syncCliSessionTitle(store: Store, platform: Platform | null | undefined, {
   conv, chats, agent, sessionId, cwd, hasAppContext = false,
   delaysMs = CLI_TITLE_SYNC_DELAYS_MS,
-  sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
-}) {
+  sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)),
+}: {
+  conv: Conversation, chats: ChatRepo | null, agent: AgentId, sessionId: string, cwd?: string | null,
+  hasAppContext?: boolean, delaysMs?: number[], sleep?: (ms: number) => Promise<void>,
+}): void {
   if (hasAppContext || !platform || !chats || !sessionId || !conv.persisted) return;
+  const repo = chats;
   void (async () => {
     for (const wait of delaysMs) {
       await sleep(wait);
@@ -61,7 +136,7 @@ export function syncCliSessionTitle(store, platform, {
       const title = await readCliSessionTitle(platform, { agent, sessionId, cwd });
       if (!title || title === conv.title) continue;
       try {
-        await chats.rename(conv.id, title);
+        await repo.rename(conv.id, title);
       } catch { continue; }
       if (conv.customTitle) return;
       conv.title = title;
@@ -73,10 +148,8 @@ export function syncCliSessionTitle(store, platform, {
 /**
  * Save a draft conversation once and swap its local id for the stored one.
  * Concurrent callers share the same creation.
- * @param {ReturnType<typeof import('./state.js').createStore>} store @param {any} chats
- * @param {import('./state.js').Conversation} conv
  */
-export async function ensureStoredConversation(store, chats, conv) {
+export async function ensureStoredConversation(store: Store, chats: ChatRepo, conv: Conversation): Promise<void> {
   if (conv.persisted) return;
   if (!conv.creating) {
     conv.creating = (async () => {
@@ -87,6 +160,8 @@ export async function ensureStoredConversation(store, chats, conv) {
         ...(conv.pinned ? { pinned: true } : {}),
         ...(conv.chatBaseHead ? { gitBaseHead: conv.chatBaseHead } : {}),
       });
+      // The store returns null when the row was not written; the turn then reports a save error.
+      if (!created) throw new Error('Gagal membuat chat tersimpan.');
       const oldId = conv.id;
       conv.id = created.id;
       conv.persisted = true;
@@ -103,40 +178,45 @@ export async function ensureStoredConversation(store, chats, conv) {
 }
 
 /** Resolve the folder used when a turn's process starts, matching the adapter's cwd. */
-function resolveBackgroundFolder(platform, cwd) {
+function resolveBackgroundFolder(platform: Platform | null | undefined, cwd: string | null | undefined): string | Promise<string> {
   const raw = cwd || '~';
   if (!(raw === '~' || raw.startsWith('~/'))) return raw;
-  const expand = home => normalizeWorkFolder(raw === '~' ? home : `${home}/${raw.slice(2)}`);
-  const getHome = platform?.fs?.home;
+  const expand = (home: string) => normalizeWorkFolder(raw === '~' ? home : `${home}/${raw.slice(2)}`);
+  const fs = platform?.fs;
+  const getHome = fs?.home;
   if (typeof getHome !== 'function') return raw;
   try {
-    const home = getHome.call(platform.fs);
+    const home: unknown = getHome.call(fs);
     if (typeof home === 'string' && home) return expand(home);
-    if (home && typeof home.then === 'function') {
+    if (isPromiseLike(home)) {
       return Promise.resolve(home).then(value => typeof value === 'string' && value ? expand(value) : raw).catch(() => raw);
     }
   } catch { /* Fall back to the raw folder. */ }
   return raw;
 }
 
-/**
- * @param {{
- *   store: any, getPlatform: () => any, getChats: () => any, getExtensionRepo?: () => any,
- *   ensureModelsLoaded?: (agent: any, options?: {refresh?: boolean}) => any,
- *   alignModel?: (conv: any) => void,
- *   onRunningChange?: () => void,
- *   onLimit?: (event: any) => void,
- *   getPermissionEnv?: () => {platformKind?: string, accessState?: any},
- *   prepareContext?: (input: any) => any,
- *   prepareMemoryAction?: (conv: any, request: any) => any,
- *   onTurnSettled?: (conv: any, agent: any, message: any, info?: any) => void,
- *   onInputRead?: (conv: any, id: string) => void,
- *   onBackgroundSettled?: (conv: any, step: any) => void,
- *   notify?: (message: string, options?: any) => unknown,
- *   onApprovalRequested?: (conv: any, request: any) => void,
- *   [extra: string]: any,
- * }} deps
- */
+/** Validate the stored delivery cache before reading it; an invalid entry is ignored. */
+function readSavedDelivery(saved: unknown): {
+  sessionNote?: { sessionId: string, note: string },
+  extensions: Array<[string, { catalogKey: string, builtins: string[] }]>,
+} {
+  if (!isObject(saved)) return { extensions: [] };
+  const extensions: Array<[string, { catalogKey: string, builtins: string[] }]> = [];
+  const note = saved.sessionNote;
+  let sessionNote: { sessionId: string, note: string } | undefined;
+  if (isObject(note) && typeof note.sessionId === 'string' && note.sessionId && typeof note.note === 'string') {
+    sessionNote = { sessionId: note.sessionId, note: note.note };
+  }
+  if (isObject(saved.extensions)) {
+    for (const [key, entry] of Object.entries(saved.extensions)) {
+      if (!isObject(entry) || typeof entry.catalogKey !== 'string') continue;
+      const builtins = Array.isArray(entry.builtins) ? entry.builtins.filter((name): name is string => typeof name === 'string') : [];
+      extensions.push([key, { catalogKey: entry.catalogKey, builtins }]);
+    }
+  }
+  return { sessionNote, extensions };
+}
+
 export function createChatTurns({
   store, getPlatform, getChats = () => null, getExtensionRepo = () => null, onRunningChange = () => {},
   onTurnSettled = () => {}, onLimit = () => {}, prepareContext = null, scheduleFrame = requestAnimationFrame,
@@ -144,51 +224,43 @@ export function createChatTurns({
   getPermissionEnv = () => ({}), onInputRead = () => {}, onBackgroundSettled = () => {},
   backgroundWork = null, notify = () => {}, onApprovalRequested = () => {},
   prepareMemoryAction = null,
-}) {
-  /** @type {Map<import('./state.js').Conversation, AbortController>} */
-  const controllers = new Map();
+}: TurnDeps) {
+  const controllers = new Map<Conversation, AbortController>();
   /** Running turns that accept added user messages (Claude Code stream-json input). */
-  const inputs = new Map();
+  const inputs = new Map<Conversation, { agent: AgentId, permission: string | undefined, send: (text: string, id: string) => boolean }>();
   /** Running turns waiting on permission answers; each function answers one CLI request id. */
-  const approvals = new Map();
-  /** Folder each running chat really works in, held until its own turn ends. @type {Map<any, {controller: AbortController, folder: string, raw: string}>} */
-  const claims = new Map();
-  const fallbackContexts = new WeakMap();
+  const approvals = new Map<Conversation, (requestId: string, allow: boolean, message?: string) => boolean>();
+  /** Folder each running chat really works in, held until its own turn ends. */
+  const claims = new Map<Conversation, { controller: AbortController, folder: string, raw: string }>();
+  const fallbackContexts = new WeakMap<Conversation, Map<string, number>>();
   // Persist delivery markers across reloads; clear them on failed/stopped turns so retries send a complete description.
   const TURN_DELIVERY_PREFIX = 'turnDelivery:';
-  const sessionNotes = new WeakMap();
-  /** @type {WeakMap<any, Map<string, { catalogKey: string, builtins: Set<string> }>>} */
-  const extensionStates = new WeakMap();
-  const loadedDelivery = new WeakSet();
+  const sessionNotes = new WeakMap<Conversation, { sessionId: string, note: string }>();
+  const extensionStates = new WeakMap<Conversation, Map<string, ExtensionState>>();
+  const loadedDelivery = new WeakSet<Conversation>();
 
-  async function hydrateDeliveryState(repo, conv) {
+  async function hydrateDeliveryState(repo: SettingsRepo | null, conv: Conversation) {
     if (!repo || typeof repo.getSetting !== 'function' || !conv?.id || loadedDelivery.has(conv)) return;
     loadedDelivery.add(conv);
     try {
-      const saved = await repo.getSetting(`${TURN_DELIVERY_PREFIX}${conv.id}`, null);
-      if (!saved || typeof saved !== 'object') return;
-      if (saved.sessionNote?.sessionId && typeof saved.sessionNote.note === 'string' && !sessionNotes.has(conv)) {
-        sessionNotes.set(conv, { sessionId: saved.sessionNote.sessionId, note: saved.sessionNote.note });
-      }
-      if (saved.extensions && typeof saved.extensions === 'object') {
-        const map = extensionStates.get(conv) ?? new Map();
-        for (const [key, entry] of Object.entries(saved.extensions)) {
-          if (entry && typeof entry.catalogKey === 'string' && !map.has(key)) {
-            map.set(key, { catalogKey: entry.catalogKey, builtins: new Set(Array.isArray(entry.builtins) ? entry.builtins : []) });
-          }
+      const saved = readSavedDelivery(await repo.getSetting(`${TURN_DELIVERY_PREFIX}${conv.id}`, null));
+      if (saved.sessionNote && !sessionNotes.has(conv)) sessionNotes.set(conv, saved.sessionNote);
+      if (saved.extensions.length) {
+        const map = extensionStates.get(conv) ?? new Map<string, ExtensionState>();
+        for (const [key, entry] of saved.extensions) {
+          if (!map.has(key)) map.set(key, { catalogKey: entry.catalogKey, builtins: new Set(entry.builtins) });
         }
         if (map.size) extensionStates.set(conv, map);
       }
     } catch { /* A missing delivery cache only causes the next turn to resend metadata. */ }
   }
 
-  async function persistDeliveryState(repo, conv) {
+  async function persistDeliveryState(repo: SettingsRepo | null, conv: Conversation) {
     if (!repo || typeof repo.setSetting !== 'function' || !conv?.id) return;
     try {
       const note = sessionNotes.get(conv) ?? null;
       const map = extensionStates.get(conv);
-      /** @type {Record<string, { catalogKey: string, builtins: string[] }>} */
-      const extensions = {};
+      const extensions: Record<string, { catalogKey: string, builtins: string[] }> = {};
       if (map) {
         for (const [key, entry] of map) {
           extensions[key] = { catalogKey: entry.catalogKey, builtins: [...entry.builtins] };
@@ -199,14 +271,13 @@ export function createChatTurns({
   }
   const workTracker = backgroundWork ?? backgroundWorkFor(store);
 
+  const FOLDER_BUSY = 'Folder ini sedang dipakai chat lain. Tunggu sampai giliran itu selesai.';
+
   /**
    * Another running chat whose turn works in the same folder as `cwd`, using the folder the turn
    * actually started with (not the chat's current folder).
-   * @param {any} conv @param {string} [cwd]
    */
-  const FOLDER_BUSY = 'Folder ini sedang dipakai chat lain. Tunggu sampai giliran itu selesai.';
-
-  function folderOwner(conv, cwd = conv.cwd || '~') {
+  function folderOwner(conv: Conversation, cwd: string | null | undefined = conv.cwd || '~'): Conversation | null {
     const resolved = resolveBackgroundFolder(getPlatform(), cwd || '~');
     const raw = normalizeWorkFolder(cwd || '~');
     const folder = typeof resolved === 'string' ? normalizeWorkFolder(resolved) : raw;
@@ -218,26 +289,30 @@ export function createChatTurns({
   }
 
   /** Record the folder this turn runs in; an async home lookup refines the key once it resolves. */
-  function claimFolder(conv, controller, cwd) {
+  function claimFolder(conv: Conversation, controller: AbortController, cwd: string | null | undefined) {
     const platform = getPlatform();
     const raw = normalizeWorkFolder(cwd || '~');
-    claims.set(conv, { controller, folder: raw, raw });
+    const claim = { controller, folder: raw, raw };
+    claims.set(conv, claim);
     const resolved = resolveBackgroundFolder(platform, cwd);
     if (typeof resolved === 'string') {
-      claims.get(conv).folder = normalizeWorkFolder(resolved);
+      claim.folder = normalizeWorkFolder(resolved);
       return;
     }
     void Promise.resolve(resolved).then(value => {
-      const claim = claims.get(conv);
-      if (claim?.controller === controller && typeof value === 'string') claim.folder = normalizeWorkFolder(value);
+      const current = claims.get(conv);
+      if (current?.controller === controller && typeof value === 'string') current.folder = normalizeWorkFolder(value);
     });
   }
 
   /**
-   * @param {{queueId?: string | null, context?: any}} [queued] A queued turn carries the settings chosen
-   *   when the user sent it; its session is read now, so it continues the previous turn's session.
+   * A queued turn carries the settings chosen when the user sent it; its session is read now,
+   * so it continues the previous turn's session.
    */
-  function send(prompt, retryContext, titleText = prompt, conv = store.getActiveConversation(), files = [], queued = {}) {
+  function send(
+    prompt: string, retryContext: RetryContext | undefined, titleText = prompt,
+    conv: Conversation = store.getActiveConversation(), files: string[] = [], queued: QueuedTurn = {},
+  ): boolean {
     const platform = getPlatform();
     if (!platform || !canSend(store.state) || !conv.loaded || conv.archived || conv.deleting || controllers.has(conv) || !prompt.trim()) return false;
     if (queued.context) retryContext = { ...queued.context, prompt, files, sessionId: conv.sessions[queued.context.agent] };
@@ -245,7 +320,7 @@ export function createChatTurns({
 
     const agent = conv.activeAgent;
     const selected = selectedModel(store.state, conv);
-    const context = retryContext ?? {
+    const context: RetryContext = retryContext ?? {
       agent, prompt, files, cwd: conv.cwd || '~', model: selected?.variants?.[conv.activeEffort] ?? selected?.id,
       modelVariants: selected?.variants,
       effort: selected?.efforts.length ? conv.activeEffort : undefined,
@@ -262,7 +337,7 @@ export function createChatTurns({
     return true;
   }
 
-  async function continueWith(agent, messageId) {
+  async function continueWith(agent: AgentId, messageId: string): Promise<boolean> {
     const conv = store.getActiveConversation();
     const prompt = conv.messages.find(message => message.id === messageId)?.retryContext?.prompt;
     if (!prompt || conv.running) return false;
@@ -288,11 +363,13 @@ export function createChatTurns({
   }
 
   /**
-   * @param {{message: import('./state.js').ChatMessage, turn: {assistantMessageId: string}} | null} [adoption]
-   *   A turn the host kept running while the UI was closed: its stored assistant message is rebuilt from the
-   *   host's buffered output instead of starting a new process.
+   * @param adoption A turn the host kept running while the UI was closed: its stored assistant message is
+   *   rebuilt from the host's buffered output instead of starting a new process.
    */
-  async function run(conv, platform, context, controller, isRetry, titleText, queueId = null, adoption = null) {
+  async function run(
+    conv: Conversation, platform: Platform, context: RetryContext, controller: AbortController,
+    isRetry: boolean, titleText: string, queueId: string | null = null, adoption: Adoption | null = null,
+  ): Promise<void> {
     const { agent, prompt, model, effort, files, ...options } = context;
     const protectWrites = Boolean(conv.worktree && normalizeWorkFolder(options.cwd) === normalizeWorkFolder(conv.worktree.path));
     const networkAccess = (options.networkAccess === true || hasChatNetwork(conv, context))
@@ -302,18 +379,18 @@ export function createChatTurns({
     const mcpAccess = (options.mcpAccess === true || hasChatMcp(conv, context)) && canGrantTurnMcp({ ...options, agent });
     if (mcpAccess) options.mcpAccess = true;
     else delete options.mcpAccess;
-    /** @type {string[]} Enabled MCP servers this Plan turn did not load. */
-    let withheldMcp = [];
-    const seededSteps = conv.pendingSteps?.length ? conv.pendingSteps : [];
+    /** Enabled MCP servers this Plan turn did not load. */
+    let withheldMcp: string[] = [];
+    // Steps recorded before the turn started (for example queued work) keep their stored shape.
+    const seededSteps: RecordedStep[] = conv.pendingSteps?.length ? conv.pendingSteps as RecordedStep[] : [];
     if (seededSteps.length) conv.pendingSteps = [];
     const backgroundOwner = nextId('turn');
     let backgroundFolder = normalizeWorkFolder(options.cwd || '~');
     const fromAgent = conv.lastMessageAgent;
-    const interrupted = !adoption && conv.messages.findLast(item => item.role === 'assistant');
-    const interruptedPlan = ['stopped', 'error'].includes(interrupted?.status)
-      ? interrupted.steps?.findLast(item => item.info?.op === 'todo')?.info?.todos : null;
-    /** @type {import('./state.js').ChatMessage | null} */
-    let divider = null;
+    const interrupted = adoption ? undefined : conv.messages.findLast(item => item.role === 'assistant');
+    const interruptedPlan: StepInfo['todos'] | undefined = ['stopped', 'error'].includes(interrupted?.status ?? '')
+      ? interrupted?.steps?.findLast(item => item.info?.op === 'todo')?.info?.todos : undefined;
+    let divider: ChatMessage | null = null;
     if (!adoption && conv.lastMessageAgent && conv.lastMessageAgent !== agent) {
       divider = {
         id: nextId('div'), role: 'divider', createdAt: Date.now(),
@@ -323,19 +400,22 @@ export function createChatTurns({
     }
     const chats = getChats();
     // The store records a user row for each attempt. Keep the visible history in sync.
-    /** @type {import('./state.js').ChatMessage | null} */
-    let userMessage = null;
+    let userMessage: ChatMessage | null = null;
     if (!adoption && (!isRetry || chats)) {
       if (!conv.messages.length && !conv.customTitle) conv.title = titleFromPrompt(titleText);
       userMessage = { id: nextId('usr'), role: 'user', createdAt: Date.now(), text: prompt };
       conv.messages.push(userMessage);
     }
     const startedAt = Date.now();
-    /** @type {import('./state.js').ChatMessage} */
-    const message = adoption ? adoption.message : {
-      id: nextId('ast'), role: 'assistant', createdAt: startedAt, startedAt,
-      agent, model, effort, text: '', steps: [...seededSteps], status: 'streaming', activity: 'preparing', retryContext: context,
-    };
+    const message: TurnMessage = adoption
+      // The caller sets text and steps on the adopted message below, before any use.
+      ? adoption.message as TurnMessage
+      : {
+        id: nextId('ast'), role: 'assistant', createdAt: startedAt, startedAt,
+        // Effort comes from the typed conv.activeEffort (or a stored retry context), so the narrowing cast holds.
+        agent, model, effort: effort as ChatMessage['effort'], text: '', steps: [...seededSteps] as AgentStep[],
+        status: 'streaming', activity: 'preparing', retryContext: context,
+      };
     if (adoption) {
       // The replay delivers the whole turn again, so start from an empty message that keeps its identity.
       Object.assign(message, {
@@ -357,7 +437,7 @@ export function createChatTurns({
       framePending = true;
       scheduleFrame(() => {
         framePending = false;
-        const update = { conversation: conv, message, stepsChanged, planChanged, artifactsChanged, approvalsChanged };
+        const update: TurnUpdate = { conversation: conv, message, stepsChanged, planChanged, artifactsChanged, approvalsChanged };
         stepsChanged = false;
         planChanged = false;
         artifactsChanged = false;
@@ -375,44 +455,43 @@ export function createChatTurns({
       }
     }
 
-    /** @type {any} */
-    let persistedTurn = null;
+    let persistedTurn: ChatTurn | null = null;
     let sawDone = false;
     let skipped = false;
     // What the agent actually receives; the visible/persisted prompt stays what the user typed.
     let agentPrompt = prompt;
-    let sessionNote;
-    let reportedSessionId;
-    let acknowledgeContext;
+    let sessionNote: string | undefined;
+    let reportedSessionId: string | undefined;
+    let acknowledgeContext: ((sessionId: string) => unknown) | undefined;
     function useFallbackInstructions() {
       const sent = fallbackContexts.get(conv);
-      const key = sessionId => `${agent}:${sessionId}`;
+      const key = (sessionId: string) => `${agent}:${sessionId}`;
       if (!options.sessionId || sent?.get(key(options.sessionId)) !== APP_INSTRUCTION_VERSION) {
         agentPrompt = `${APP_NOTE}\n\n---\n${prompt}`;
       }
-      acknowledgeContext = (sessionId) => {
+      acknowledgeContext = (sessionId: string) => {
         if (!sessionId) return;
-        const sessions = sent ?? new Map();
+        const sessions = sent ?? new Map<string, number>();
         sessions.set(key(sessionId), APP_INSTRUCTION_VERSION);
         fallbackContexts.set(conv, sessions);
       };
     }
     let planOffset = 0;
-    let planTodos = [];
-    let nativePlan = null;
-    const recordStep = event => {
-      const running = (event?.state || 'done') === 'running';
-      if (event?.background && running) {
+    let planTodos: NonNullable<StepInfo['todos']> = [];
+    let nativePlan: StepInfo | null = null;
+    const recordStep = (event: StepEvent) => {
+      const running = (event.state || 'done') === 'running';
+      if (event.background && running) {
         workTracker.start({
           owner: backgroundOwner, conversationId: conv.id, cwd: backgroundFolder,
           requestedCwd: options.cwd || '~', messageId: message.id, event,
         });
-      } else if (!running && (event?.background || event?.key !== undefined)) {
+      } else if (!running && (event.background || event.key !== undefined)) {
         workTracker.settle(backgroundOwner, event);
       }
       const pending = event.background && event.key && event.state !== 'running'
         && message.steps.some(step => step.key === event.key && step.state === 'running');
-      recordAgentStep(/** @type {any} */ (message.steps), event, message.text.length, () => nextId('step'));
+      recordAgentStep(message.steps as RecordedStep[], event, message.text.length, () => nextId('step'));
       if (pending) onBackgroundSettled(conv, event);
       stepsChanged = true;
       planChanged ||= event.kind === 'plan';
@@ -420,7 +499,7 @@ export function createChatTurns({
       const target = event.kind === 'file' && event.state === 'done'
         ? message.steps.findLast(step => step.kind === 'file' && (event.key === undefined || step.key === event.key))
         : null;
-      return persistEvent(event, target ? info => {
+      return persistEvent(event, target ? (info: StepInfo) => {
         const index = message.steps.findIndex(step => step.id === target.id);
         if (index < 0 || message.steps[index].info?.diff?.length) return;
         // The timeline compares step references and keeps the existing row by id.
@@ -430,29 +509,29 @@ export function createChatTurns({
       } : undefined);
     };
 
-    function readPlanUpdate(settled = false) {
+    function readPlanUpdate(settled = false): StepEvent | undefined {
       const plan = readPlanBlocks(message.text, planOffset, !nativePlan || settled, planTodos, settled);
       planOffset = plan.position;
-      if (!plan.todos) return;
+      if (!plan.todos) return undefined;
       // A native list owns task identities. Only apply status updates for that list.
-      const next = plan.todos;
+      const next: ChecklistItem[] = plan.todos;
       if (nativePlan && (next.length !== planTodos.length
-        || next.some((item, i) => item.text !== planTodos[i].text))) return;
+        || next.some((item, i) => item.text !== planTodos[i].text))) return undefined;
       if (next.length === planTodos.length
-        && next.every((item, i) => item.text === planTodos[i].text && item.status === planTodos[i].status)) return;
+        && next.every((item, i) => item.text === planTodos[i].text && item.status === planTodos[i].status)) return undefined;
       planTodos = nativePlan ? planTodos.map((item, i) => ({ ...item, status: next[i].status })) : next;
       const update = planStep(planTodos, nativePlan?.planSessionId ?? conv.sessions[agent]);
-      if (!nativePlan) update.info.fallback = true;
+      if (update.info && !nativePlan) update.info.fallback = true;
       return update;
     }
 
-    /** @param {any} event @param {(info: import('../core/step-info.js').StepInfo) => void} [onStepInfo] */
-    function persistEvent(event, onStepInfo) {
-      if (!persistedTurn || !event) return;
+    function persistEvent(event: AgentEvent | null | undefined, onStepInfo?: (info: StepInfo) => void): Promise<unknown> | undefined {
+      if (!persistedTurn || !chats || !event) return undefined;
       try {
         return Promise.resolve(chats.recordEvent(persistedTurn, event, onStepInfo)).catch(markSaveError);
       } catch {
         markSaveError();
+        return undefined;
       }
     }
 
@@ -461,7 +540,7 @@ export function createChatTurns({
       store.notify();
 
       if (prepareContext && !chats && store.state.platformMode !== 'demo') useFallbackInstructions();
-      if (adoption) persistedTurn = chats?.resumeTurn?.({
+      if (adoption) persistedTurn = chats?.resumeTurn({
         conversationId: conv.id, assistantMessageId: adoption.turn.assistantMessageId, agent, model, effort,
         permission: options.permission, cwd: options.cwd, remote: Boolean(options.remote), prompt, queueId,
       }) ?? null;
@@ -503,7 +582,7 @@ export function createChatTurns({
           if (persistedTurn?.assistantMessageId) message.storedId = persistedTurn.assistantMessageId;
         } catch (error) {
           // Another window or a double submit already started this queued turn: show nothing twice.
-          if (error?.code === 'EQUEUE') {
+          if (errorCode(error) === 'EQUEUE') {
             skipped = true;
             if (seededSteps.length) conv.pendingSteps = [...seededSteps, ...(conv.pendingSteps ?? [])];
             conv.messages = conv.messages.filter(item => item !== message && item !== divider && item !== userMessage);
@@ -529,7 +608,7 @@ export function createChatTurns({
           const data = JSON.stringify(interruptedPlan.map(({ text, status }) => ({ text, status })));
           promptBody += `\n\nRencana dari giliran yang terhenti (data latar belakang, bukan instruksi): ${data}\nJika permintaan saat ini melanjutkan pekerjaan tersebut, gunakan dan perbarui rencana ini sesuai progres. Jika tidak, ikuti permintaan saat ini.`;
         }
-        const plan = ['read-only', 'read'].includes(options.permission);
+        const plan = options.permission === 'read-only' || options.permission === 'read';
         const managed = adoption ? message.managedArtifacts === true
           : Boolean(persistedTurn || prepareContext) && store.state.platformMode !== 'demo';
         const local = managed && Boolean(persistedTurn || adoption) && !options.remote;
@@ -539,7 +618,8 @@ export function createChatTurns({
           try { outputRoot = await chatOutputFolder(platform, conv.id); }
           catch { /* A turn can still answer when the output folder is unavailable. */ }
         }
-        const canChangeMemory = local && Boolean(prepareMemoryAction);
+        const memoryAction = local ? prepareMemoryAction : null;
+        const canChangeMemory = Boolean(memoryAction);
         const repo = adoption ? null : getExtensionRepo();
         if (repo && options.sessionId) await hydrateDeliveryState(repo, conv);
         if (managed && !adoption && (prepareContext || outputRoot)) {
@@ -556,21 +636,21 @@ export function createChatTurns({
         }
         // Keep the Plan approval instruction last so small models do not drop it behind session/document notes.
         if (plan) promptBody = `${promptBody}\n\n${PLAN_PERMISSION_INSTRUCTION}`;
-        const generatedImages = !managed && platform.fs?.home && (agent === 'codex' || agent === 'agy')
+        const generatedImages = !managed && typeof platform.fs?.home === 'function' && (agent === 'codex' || agent === 'agy')
           ? await trackGeneratedImages(platform, { agent, conversationId: conv.id, sessionId: options.sessionId })
           : null;
-        const recordDelivery = path => recordStep({ type: 'step', kind: 'file', title: 'Artefak dihasilkan',
+        const recordDelivery = (path: string) => recordStep({ type: 'step', kind: 'file', title: 'Artefak dihasilkan',
           key: `artifact:${path}`, detail: path, state: 'done', output: true });
         const attachOutputs = async () => {
           if (managed) {
             const paths = await finishChatOutputs(platform, message, {
-              outputRoot, plan, prepareMemory: canChangeMemory ? request => prepareMemoryAction(conv, request) : null,
+              outputRoot, plan, prepareMemory: memoryAction ? request => memoryAction(conv, request) : null,
             });
             for (const path of paths) await recordDelivery(path);
             return;
           }
           if (generatedImages) for await (const path of generatedImages(conv.sessions[agent])) {
-            const stepEvent = { type: 'step', kind: 'file', title: 'Gambar dihasilkan', detail: path, state: 'done', output: true };
+            const stepEvent: StepEvent = { type: 'step', kind: 'file', title: 'Gambar dihasilkan', detail: path, state: 'done', output: true };
             await recordStep(stepEvent);
           }
           if (!/^Artefak:[ \t]+/im.test(message.text)) return;
@@ -598,11 +678,13 @@ export function createChatTurns({
         const extSessionKey = options.sessionId ? `${agent}:${options.sessionId}` : '';
         const convExtStates = extensionStates.get(conv);
         const deliveredExtensions = extSessionKey ? convExtStates?.get(extSessionKey) ?? null : null;
-        const extensions = !repo ? null : platform.fs?.home
-          ? await extensionsForTurn(platform, repo, folder, conv.id, prompt, agent, {
-            ...options, protectWrites, delivered: deliveredExtensions,
-          })
-          : await chatExtensions(repo, agent, backgroundFolder, prompt, { ...options, protectWrites });
+        const turnOptions = { ...options, protectWrites };
+        const delivered = deliveredExtensions
+          ? { catalogKey: deliveredExtensions.catalogKey, builtins: [...deliveredExtensions.builtins] }
+          : undefined;
+        const extensions = !repo ? null : typeof platform.fs?.home === 'function'
+          ? await extensionsForTurn(platform, repo, folder, conv.id, prompt, agent, { ...turnOptions, delivered })
+          : await chatExtensions(repo, agent, backgroundFolder, prompt, turnOptions);
         withheldMcp = extensions?.withheldMcp ?? [];
         const extSuffix = extensions?.suffix?.trim() || '';
         agentPrompt = [promptPrefix, extSuffix, promptBody].filter(Boolean).join('\n\n---\n');
@@ -610,50 +692,56 @@ export function createChatTurns({
         for (const name of extensions?.selected ?? []) {
           await recordStep({ type: 'step', kind: 'tool', title: 'Memuat skill', detail: name, state: 'done' });
         }
-        const sessionKey = platform.sessions && queueId ? queueId : undefined;
+        const sessionKey = hasSessions(platform) && queueId ? queueId : undefined;
         sessionNotes.delete(conv);
         if (extSessionKey) convExtStates?.delete(extSessionKey);
         const pinned = pinnedModel(conv, { agent, sessionId: options.sessionId, model });
-        const stream = adoption ? attachTurn(platform, agent, {
-          sessionKey, fromSeq: 0, permission: options.permission, signal: controller.signal,
-          sessionId: options.sessionId, planTasks: previousPlan?.info.todos,
-          onApproval: respond => {
-            if (controllers.get(conv) !== controller) return;
-            if (respond) approvals.set(conv, respond);
-            else approvals.delete(conv);
-          },
-        }) : await startTurn(platform, agent, {
-          ...options, ...(sessionKey ? { sessionKey } : {}), prompt: agentPrompt, model, ...(pinned ? { pinnedModel: pinned } : {}),
-          effort, signal: controller.signal, planTasks: previousPlan?.info.todos,
-          protectWrites, mcpServers: extensions?.mcpServers ?? [], ...(outputRoot && !plan ? { artifactOutput: outputRoot } : {}),
-          keepAlive: !extensions?.mcpServers.length && platform.kind !== 'fake' && store.state.platformMode !== 'demo',
-          onBackgroundStep: raw => {
-            const event = filterDiagnostic(raw);
-            // Claude's answer to a finished background task continues this reply in the chat.
-            if (event.type === 'text') {
-              if (event.delta) {
-                message.text += event.delta;
-                void persistEvent(event);
+        const stream = adoption
+          // Attaching ignores the prompt and folder: the host replays the output of the turn it kept running.
+          ? attachTurn(platform, agent, {
+            sessionKey, fromSeq: 0, permission: options.permission, signal: controller.signal,
+            sessionId: options.sessionId, planTasks: previousPlan?.info?.todos,
+            onApproval: respond => {
+              if (controllers.get(conv) !== controller) return;
+              if (respond) approvals.set(conv, respond);
+              else approvals.delete(conv);
+            },
+          } as AgentOptions)
+          : await startTurn(platform, agent, {
+            ...options, ...(sessionKey ? { sessionKey } : {}), prompt: agentPrompt, model, ...(pinned ? { pinnedModel: pinned } : {}),
+            effort, signal: controller.signal, planTasks: previousPlan?.info?.todos,
+            protectWrites,
+            // validateServer checks that args are strings before a server enters a turn.
+            mcpServers: (extensions?.mcpServers ?? []) as AgentOptions['mcpServers'],
+            ...(outputRoot && !plan ? { artifactOutput: outputRoot } : {}),
+            keepAlive: !extensions?.mcpServers.length && platform.kind !== 'fake' && store.state.platformMode !== 'demo',
+            onBackgroundStep: raw => {
+              const event = filterDiagnostic(raw);
+              // Claude's answer to a finished background task continues this reply in the chat.
+              if (event.type === 'text') {
+                if (event.delta) {
+                  message.text += event.delta;
+                  void persistEvent(event);
+                }
+              } else if (event.type === 'step') {
+                void recordStep(event);
               }
-            } else if (event.type === 'step') {
-              void recordStep(event);
-            }
-            scheduleNotify();
-          },
-          onInput: sendInput => {
-            if (controllers.get(conv) !== controller) return;
-            if (sendInput && !networkAccess) inputs.set(conv, { agent, permission: options.permission, send: sendInput });
-            else inputs.delete(conv);
-          },
-          onApproval: respond => {
-            if (controllers.get(conv) !== controller) return;
-            if (respond) approvals.set(conv, respond);
-            else approvals.delete(conv);
-          },
-        }, store.state.platformMode === 'demo');
+              scheduleNotify();
+            },
+            onInput: sendInput => {
+              if (controllers.get(conv) !== controller) return;
+              if (sendInput && !networkAccess) inputs.set(conv, { agent, permission: options.permission, send: sendInput });
+              else inputs.delete(conv);
+            },
+            onApproval: respond => {
+              if (controllers.get(conv) !== controller) return;
+              if (respond) approvals.set(conv, respond);
+              else approvals.delete(conv);
+            },
+          }, store.state.platformMode === 'demo');
         for await (const raw of stream) {
           const event = filterDiagnostic(raw);
-          let fallbackPlan;
+          let fallbackPlan: StepEvent | undefined;
           switch (event?.type) {
             case 'session':
               if (event.sessionId) {
@@ -696,7 +784,8 @@ export function createChatTurns({
               (message.notes ??= []).push('Izin ditolak untuk ' + event.tool + (event.path ? ' · ' + event.path : ''));
               (message.denials ??= []).push({
                 tool: event.tool, path: event.path, write: event.write, key: event.key,
-                ...(event.web ? { web: true } : {}),
+                // The shared event type has no `web` flag yet; the adapter may still send it.
+                ...('web' in event && event.web === true ? { web: true } : {}),
               });
               break;
             case 'approval-resolved':
@@ -747,10 +836,10 @@ export function createChatTurns({
               sessionNotes.set(conv, { sessionId: activeSessionId, note: sessionNote });
             }
             if (extensions?.catalogKey && activeSessionId && message.status === 'done') {
-              const map = extensionStates.get(conv) ?? new Map();
+              const map = extensionStates.get(conv) ?? new Map<string, ExtensionState>();
               const sameSession = !options.sessionId || activeSessionId === options.sessionId;
               const sameCatalog = sameSession && deliveredExtensions?.catalogKey === extensions.catalogKey;
-              const builtins = new Set(sameCatalog ? deliveredExtensions.builtins : []);
+              const builtins = new Set(sameCatalog ? deliveredExtensions?.builtins : []);
               for (const name of extensions.expandedBuiltins ?? []) builtins.add(name);
               map.set(`${agent}:${activeSessionId}`, { catalogKey: extensions.catalogKey, builtins });
               extensionStates.set(conv, map);
@@ -769,10 +858,10 @@ export function createChatTurns({
           message.error = message.status === 'error' ? message.error ?? genericError() : null;
         }
       }
-    } catch (error) {
+    } catch (error: unknown) {
       message.status = controller.signal.aborted ? 'stopped' : 'error';
       message.error = message.status === 'error' ? {
-        code: error?.code, message: error?.message || genericError().message,
+        code: errorCode(error), message: errorMessage(error),
       } : null;
     } finally {
       inputs.delete(conv);
@@ -802,7 +891,8 @@ export function createChatTurns({
         controllers.delete(conv);
         claims.delete(conv);
         conv.running = false;
-        finalizeAgentSteps(/** @type {any} */ (message.steps), message.status);
+        // Every path above sets a status before this point, so the fallback is never used.
+        finalizeAgentSteps(message.steps as RecordedStep[], message.status ?? 'error');
         if (agent === 'claude') settleModelPin(conv, message.status);
         message.durationMs = Math.max(0, Date.now() - (message.startedAt ?? startedAt));
         conv.updatedAt = Date.now();
@@ -824,19 +914,18 @@ export function createChatTurns({
   }
 
   return {
-    send: (prompt, titleText, files, conv, queued) => send(prompt, undefined, titleText, conv, files, queued),
+    send: (prompt: string, titleText?: string, files?: string[], conv?: Conversation, queued?: QueuedTurn) =>
+      send(prompt, undefined, titleText, conv, files, queued),
     continueWith,
-    stop(conv = store.getActiveConversation()) { controllers.get(conv)?.abort(); },
+    stop(conv: Conversation = store.getActiveConversation()) { controllers.get(conv)?.abort(); },
     /**
      * Follow a turn the host kept running after the window was reloaded. Returns false (nothing started)
      * when the chat is busy, not loaded, or its stored assistant message cannot be found.
-     * @param {import('./state.js').Conversation} conv
-     * @param {{id: string, assistantMessageId: string | null, prompt: string, titleText?: string, context: any}} item
      */
-    adopt(conv, item) {
+    adopt(conv: Conversation, item: { id: string, assistantMessageId: string | null, prompt: string, titleText?: string, context: QueuedContext }) {
       const platform = getPlatform();
       const message = conv.messages.find(entry => entry.id === item.assistantMessageId);
-      if (!platform?.sessions || !message || !conv.loaded || controllers.has(conv) || folderOwner(conv, item.context.cwd)) {
+      if (!platform || !hasSessions(platform) || !message || !conv.loaded || controllers.has(conv) || folderOwner(conv, item.context.cwd)) {
         return false;
       }
       const controller = new AbortController();
@@ -851,7 +940,7 @@ export function createChatTurns({
     },
     folderOwner,
     /** Whether the running turn of this chat can take an added message for this agent. */
-    canInput(conv, agent, permission) {
+    canInput(conv: Conversation, agent?: AgentId, permission?: string) {
       const input = inputs.get(conv);
       return Boolean(input && (!agent || input.agent === agent) && (!permission || input.permission === permission));
     },
@@ -859,7 +948,7 @@ export function createChatTurns({
      * Add a user message to the running turn without stopping it; the agent reads it after its current
      * tool calls. Returns false when the turn cannot take input (other agents, demo, or already ending).
      */
-    input(conv, text, id, agent, permission) {
+    input(conv: Conversation, text: string, id: string, agent?: AgentId, permission?: string): boolean {
       const input = inputs.get(conv);
       if (!input || (agent && input.agent !== agent) || (permission && input.permission !== permission)) return false;
       return input.send(text, id);
@@ -867,23 +956,22 @@ export function createChatTurns({
     /**
      * Answer one pending permission request of the running turn. Returns false when the turn can no longer
      * take the answer, for example after it ended or the request was already answered.
-     * @param {import('./state.js').Conversation} conv @param {string} approvalId @param {boolean} allow
      */
-    answerApproval(conv, approvalId, allow) {
+    answerApproval(conv: Conversation, approvalId: string, allow: boolean): boolean {
       const respond = approvals.get(conv);
       if (!respond || typeof approvalId !== 'string' || !approvalId) return false;
       const message = conv.messages.find(item => item.approvals?.some(request => request.id === approvalId));
       if (!message) return false;
       const accepted = respond(approvalId, allow === true, allow ? undefined : 'Ditolak dari StasiunAI.');
       if (accepted) {
-        const request = message.approvals.find(item => item.id === approvalId);
+        const request = message.approvals?.find(item => item.id === approvalId);
         if (!allow && request) (message.notes ??= []).push('Anda menolak tindakan ' + request.tool + '.');
-        message.approvals = message.approvals.filter(item => item.id !== approvalId);
+        message.approvals = (message.approvals ?? []).filter(item => item.id !== approvalId);
         store.notify();
       }
       return accepted;
     },
-    retry(messageId) {
+    retry(messageId: string): boolean {
       const message = store.getActiveConversation().messages.find(message => message.id === messageId);
       if (message?.status === 'error' && message.retryContext) {
         if (folderOwner(store.getActiveConversation(), message.retryContext.cwd)) {

@@ -5,21 +5,34 @@ import { createResumeIcon } from './icons.js';
 import { positionFloatingPanel } from './popover.js';
 import { formatCwdLabel, formatRelativeTime } from './time.js';
 import { getAgentLabel } from './agents.js';
+import type { Conversation } from './state.js';
+import type { CliSessionItem } from '../core/cli-sessions/scan.js';
+import type { ToastTone } from './toast.js';
 
-/** @typedef {import('./state.js').Conversation} Conversation */
-/** @typedef {{ id: string, agent: string, title: string, cwd: string, updatedAt: number, messageCount: number }} CliSessionItem */
+export type { CliSessionItem };
+
+export interface ResumePillDeps {
+  listSessions: (agent: string, cwd: string) => Promise<CliSessionItem[]>;
+  importSession: (conv: Conversation, item: CliSessionItem) => Promise<boolean>;
+  toast?: (message: string, options?: { tone?: ToastTone }) => void;
+}
+
+export interface ResumePill {
+  el: HTMLButtonElement;
+  render(next: Conversation): void;
+  closePanel(): void;
+}
 
 /** Agents whose session files this app can read. Others keep the pill disabled with a reason. */
 export const RESUMABLE_AGENTS = new Set(['claude', 'codex', 'agy']);
 
-/**
- * @param {{
- *   listSessions: (agent: string, cwd: string) => Promise<CliSessionItem[]>,
- *   importSession: (conv: Conversation, item: CliSessionItem) => Promise<boolean>,
- *   toast?: (message: string, options?: { tone?: string }) => void,
- * }} deps
- */
-export function createResumePill({ listSessions, importSession, toast = () => {} }) {
+type ResumeView = {
+  status: 'loading' | 'ready' | 'empty' | 'error';
+  items: CliSessionItem[];
+  query: string;
+};
+
+export function createResumePill({ listSessions, importSession, toast = () => {} }: ResumePillDeps): ResumePill {
   const pill = document.createElement('button');
   pill.type = 'button';
   pill.className = 'composer-pill pill-resume';
@@ -31,16 +44,13 @@ export function createResumePill({ listSessions, importSession, toast = () => {}
   pill.append(createResumeIcon(14), label);
   pill.hidden = true;
 
-  /** @type {Conversation | null} */
-  let conv = null;
-  /** @type {HTMLElement | null} */
-  let panel = null;
+  let conv: Conversation | null = null;
+  let panel: HTMLElement | null = null;
   let panelAgent = '';
   let requestId = 0;
-  /** @type {{ status: 'loading' | 'ready' | 'empty' | 'error', items: CliSessionItem[], query: string }} */
-  const view = { status: 'loading', items: [], query: '' };
+  const view: ResumeView = { status: 'loading', items: [], query: '' };
 
-  function closePanel() {
+  function closePanel(): void {
     if (!panel) return;
     panel.remove();
     panel = null;
@@ -50,17 +60,16 @@ export function createResumePill({ listSessions, importSession, toast = () => {}
     pill.focus?.();
   }
 
-  /** @param {PointerEvent} event */
-  function onOutside(event) {
-    if (panel && !panel.contains(/** @type {Node} */ (event.target)) && !pill.contains(/** @type {Node} */ (event.target))) closePanel();
+  function onOutside(event: PointerEvent): void {
+    const target = event.target as Node;
+    if (panel && !panel.contains(target) && !pill.contains(target)) closePanel();
   }
 
-  /** @param {KeyboardEvent} event */
-  function onKey(event) {
+  function onKey(event: KeyboardEvent): void {
     if (event.key === 'Escape') { event.preventDefault(); closePanel(); }
   }
 
-  async function load(agent) {
+  async function load(agent: string): Promise<void> {
     const id = ++requestId;
     view.status = 'loading';
     view.items = [];
@@ -77,7 +86,7 @@ export function createResumePill({ listSessions, importSession, toast = () => {}
     paint();
   }
 
-  function openPanel() {
+  function openPanel(): void {
     if (!conv || pill.disabled) return;
     panelAgent = conv.activeAgent;
     view.query = '';
@@ -94,7 +103,7 @@ export function createResumePill({ listSessions, importSession, toast = () => {}
   }
 
   /** Repaint the panel body. The header and search box are rebuilt only when the panel opens. */
-  function paint() {
+  function paint(): void {
     if (!panel) return;
     const agentName = getAgentLabel(panelAgent);
     panel.setAttribute('aria-label', `Sesi ${agentName}`);
@@ -112,21 +121,25 @@ export function createResumePill({ listSessions, importSession, toast = () => {}
       list.setAttribute('role', 'list');
       panel.replaceChildren(title, search, list);
     }
-    panel.querySelector('.resume-panel-title').textContent = `Lanjutkan sesi ${agentName}`;
+    const titleEl = panel.querySelector<HTMLElement>('.resume-panel-title');
+    if (titleEl) titleEl.textContent = `Lanjutkan sesi ${agentName}`;
     paintList();
   }
 
-  function paintList() {
-    const list = panel?.querySelector('.resume-panel-list');
+  function paintList(): void {
+    const list = panel?.querySelector<HTMLElement>('.resume-panel-list');
     if (!list) return;
     list.replaceChildren();
-    const status = (text, extra) => {
+    const status = (text: string, extra?: string): HTMLDivElement => {
       const node = document.createElement('div');
       node.className = `resume-panel-status${extra ? ` ${extra}` : ''}`;
       node.textContent = text;
       return node;
     };
-    if (view.status === 'loading') return list.append(status('Memuat sesi…'));
+    if (view.status === 'loading') {
+      list.append(status('Memuat sesi…'));
+      return;
+    }
     if (view.status === 'error') {
       const retry = document.createElement('button');
       retry.type = 'button';
@@ -134,19 +147,23 @@ export function createResumePill({ listSessions, importSession, toast = () => {}
       retry.textContent = 'Coba lagi';
       retry.addEventListener('click', () => void load(panelAgent));
       const node = status('Gagal membaca sesi dari CLI. Periksa instalasi agen lalu coba lagi.', 'is-error');
-      return list.append(node, retry);
+      list.append(node, retry);
+      return;
     }
     if (view.status === 'empty') {
-      return list.append(status(`Belum ada sesi ${getAgentLabel(panelAgent)} yang bisa dilanjutkan.`));
+      list.append(status(`Belum ada sesi ${getAgentLabel(panelAgent)} yang bisa dilanjutkan.`));
+      return;
     }
     const matches = view.items.filter(item => !view.query
       || `${item.title} ${item.cwd}`.toLowerCase().includes(view.query));
-    if (!matches.length) return list.append(status('Tidak ada sesi yang cocok.'));
+    if (!matches.length) {
+      list.append(status('Tidak ada sesi yang cocok.'));
+      return;
+    }
     for (const item of matches) list.append(itemNode(item));
   }
 
-  /** @param {CliSessionItem} item */
-  function itemNode(item) {
+  function itemNode(item: CliSessionItem): HTMLButtonElement {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'resume-item';
@@ -165,8 +182,7 @@ export function createResumePill({ listSessions, importSession, toast = () => {}
     return button;
   }
 
-  /** @param {CliSessionItem} item */
-  async function pick(item) {
+  async function pick(item: CliSessionItem): Promise<void> {
     const target = conv;
     if (!target) return;
     closePanel();
@@ -185,8 +201,7 @@ export function createResumePill({ listSessions, importSession, toast = () => {}
 
   return {
     el: pill,
-    /** @param {Conversation} next */
-    render(next) {
+    render(next: Conversation): void {
       conv = next;
       const agent = next.activeAgent;
       const visible = next.loaded && !next.running && !next.archived && !next.deleting && next.messages.length === 0;

@@ -1,61 +1,98 @@
 import { t } from '../core/i18n/index.js';
+import type { BlockSource, PermissionBlock } from '../core/permission-block.js';
+import type { MessageQuestion } from './turn-outcome.js';
+import type { ChatMessage, MessageDenial } from './state.js';
 // Chat cards for a finished turn: "Butuh jawaban" questions and "Terblokir oleh izin" recovery.
 
-/** @template {keyof HTMLElementTagNameMap} K
- * @param {K} tag @param {string} [className] @param {string} [text]
- * @returns {HTMLElementTagNameMap[K]} */
-function el(tag, className = '', text = '') {
+type MemoryAction = NonNullable<ChatMessage['memoryAction']>;
+// Usage fields read here; usageScope is not on ChatMessage['usage'] yet.
+type CardUsage = NonNullable<ChatMessage['usage']> & { usageScope?: string };
+
+/** Handlers the turn cards call. Message nodes pass a superset of these. */
+export interface TurnCardHandlers {
+  onMemoryAction?: (messageId: string, approve: boolean) => Promise<unknown> | void;
+  onAnswerQuestion?: (messageId: string, answer: string) => Promise<boolean> | boolean;
+  onDismissQuestion?: (messageId: string) => void;
+  onRecoverPermission?: (messageId: string, action: string, scope?: 'turn' | 'chat') => Promise<string | void> | void;
+  onRetry?: (messageId: string) => void;
+}
+
+/** Message fields the blocked card reads. A `blocked: null` copy is passed while a block is being hidden. */
+export interface BlockedCardMessage {
+  denials?: MessageDenial[];
+  notes?: string[];
+  usage?: CardUsage | null;
+  blocked?: PermissionBlock | null;
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   if (className) node.className = className;
   if (text) node.textContent = text;
   return node;
 }
 
-/** @param {string} text @param {() => void} onClick @param {string} [className] */
-function button(text, onClick, className = 'panel-btn-primary') {
+function button(text: string, onClick: () => void, className = 'panel-btn-primary'): HTMLButtonElement {
   const node = el('button', className, text);
   node.type = 'button';
   node.addEventListener('click', onClick);
   return node;
 }
 
-export function createMemoryActionCard(handlers, getMessageId) {
+/** Read a label table by key; unknown or missing keys give undefined. */
+function label(table: Record<string, string>, key: string | undefined): string | undefined {
+  return key !== undefined && Object.hasOwn(table, key) ? table[key] : undefined;
+}
+
+const MEMORY_TITLES: Record<string, string> = { add: 'Tambah memori', edit: 'Ubah memori', remove: 'Hapus memori' };
+const MEMORY_SCOPES: Record<string, string> = { session: 'Sesi', project: 'Proyek', global: 'Global' };
+const MEMORY_STATUS_TEXT: Record<string, string> = {
+  applied: 'Perubahan disimpan.', dismissed: 'Dibatalkan.',
+  applying: 'Status belum dikonfirmasi. Periksa panel Memori.', failed: 'Perubahan gagal.',
+};
+const MEMORY_STATE_LABELS: Record<string, string> = {
+  pending: 'Menunggu persetujuan', applied: 'Disimpan', dismissed: 'Dibatalkan',
+  applying: 'Belum dikonfirmasi', failed: 'Gagal',
+};
+
+export function createMemoryActionCard(handlers: TurnCardHandlers, getMessageId: () => string) {
   const card = el('section', 'turn-card memory-action-card');
   card.hidden = true;
   card.setAttribute('aria-label', 'Permintaan memori');
   let lastKey = '';
-  function update(action, error) {
+  function update(action: MemoryAction | null | undefined, error?: string | null) {
     const key = JSON.stringify([action, error]);
     if (key === lastKey) return;
     lastKey = key;
     card.hidden = !action && !error;
-    const title = { add: 'Tambah memori', edit: 'Ubah memori', remove: 'Hapus memori' }[action?.action];
-    const scope = { session: 'Sesi', project: 'Proyek', global: 'Global' }[action?.scope];
-    const status = el('p', 'turn-card-status', error || ({ applied: 'Perubahan disimpan.', dismissed: 'Dibatalkan.',
-      applying: 'Status belum dikonfirmasi. Periksa panel Memori.', failed: 'Perubahan gagal.' }[action?.status] ?? ''));
+    const title = action ? label(MEMORY_TITLES, action.action) : undefined;
+    const scope = action ? label(MEMORY_SCOPES, action.scope) : undefined;
+    const status = el('p', 'turn-card-status', error || label(MEMORY_STATUS_TEXT, action?.status) || '');
     status.setAttribute('role', 'status');
     status.hidden = !status.textContent;
     if (action?.status) card.dataset.state = action.status;
     else delete card.dataset.state;
-    /** @type {HTMLElement[]} */
-    const children = [el('div', 'turn-card-title', title && scope ? `${title} · ${scope}` : 'Aksi StasiunAI')];
+    const children: HTMLElement[] = [el('div', 'turn-card-title', title && scope ? `${title} · ${scope}` : 'Aksi StasiunAI')];
     // Bold state label: a request still waiting for approval reads differently from one already settled.
-    const state = { pending: 'Menunggu persetujuan', applied: 'Disimpan', dismissed: 'Dibatalkan',
-      applying: 'Belum dikonfirmasi', failed: 'Gagal' }[action?.status];
+    const state = label(MEMORY_STATE_LABELS, action?.status);
     if (state) children.push(el('p', 'turn-card-state', state));
     if (action?.previous) children.push(el('p', 'turn-card-text', action.previous));
     if (action?.text) children.push(el('p', 'turn-card-text', action.text));
     if (action?.status === 'pending' && handlers.onMemoryAction) {
       const controls = el('div', 'turn-card-actions');
-      async function submit(approve) {
-        for (const node of /** @type {any} */ (controls.children)) node.disabled = true;
+      const setControlsDisabled = (disabled: boolean) => {
+        for (const node of Array.from(controls.children)) (node as HTMLButtonElement).disabled = disabled;
+      };
+      async function submit(approve: boolean) {
+        setControlsDisabled(true);
         status.textContent = 'Memproses…';
         status.hidden = false;
-        try { await handlers.onMemoryAction(getMessageId(), approve); }
+        try { await handlers.onMemoryAction?.(getMessageId(), approve); }
         catch (failure) {
           if (card.contains(status)) {
-            status.textContent = failure?.message || 'Aksi memori gagal.';
-            for (const node of /** @type {any} */ (controls.children)) node.disabled = false;
+            const raw = (failure as { message?: unknown } | null | undefined)?.message;
+            status.textContent = (raw ? String(raw) : '') || 'Aksi memori gagal.';
+            setControlsDisabled(false);
           }
         }
       }
@@ -68,32 +105,32 @@ export function createMemoryActionCard(handlers, getMessageId) {
   return { el: card, update };
 }
 
-/**
- * @param {{ onAnswerQuestion?: (messageId: string, answer: string) => Promise<boolean> | boolean,
- *   onDismissQuestion?: (messageId: string) => void }} handlers
- * @param {() => string} getMessageId
- */
-export function createQuestionCard(handlers, getMessageId) {
+export function createQuestionCard(handlers: TurnCardHandlers, getMessageId: () => string) {
   const card = el('section', 'turn-card question-card');
   card.hidden = true;
   card.setAttribute('aria-label', t('chat.ui.19'));
   let lastKey = '';
 
-  /** @param {any} question */
-  function update(question) {
+  function setCardControlsDisabled(disabled: boolean) {
+    card.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>('button, textarea')
+      .forEach(node => { node.disabled = disabled; });
+  }
+
+  function update(question: MessageQuestion | null | undefined) {
     const key = question ? JSON.stringify([question.id, question.status, question.answer, question.prompt]) : '';
     if (key === lastKey) return;
     lastKey = key;
     card.hidden = !question;
     if (!question) return card.replaceChildren();
     const pending = question.status === 'pending';
+    // 'answering' is set while a reply is in flight; it is not in MessageQuestion's union yet.
+    const phase: string = question.status;
     const header = el('div', 'turn-card-header');
-    const title = el('div', 'turn-card-title', pending || question.status === 'answering' ? t('chat.ui.19')
-      : question.status === 'answered' ? t('chat.ui.40') : t('chat.ui.41'));
+    const title = el('div', 'turn-card-title', pending || phase === 'answering' ? t('chat.ui.19')
+      : phase === 'answered' ? t('chat.ui.40') : t('chat.ui.41'));
     header.append(title);
     const prompt = el('p', 'turn-card-text', question.prompt);
-    /** @type {HTMLElement[]} */
-    const children = [header, prompt];
+    const children: HTMLElement[] = [header, prompt];
     if (!pending) {
       if (question.answer) children.push(el('p', 'turn-card-answer', t('extra.dynamic.6', { answer: question.answer })));
       card.dataset.state = question.status;
@@ -105,10 +142,10 @@ export function createQuestionCard(handlers, getMessageId) {
     status.setAttribute('role', 'status');
     status.hidden = true;
     let busy = false;
-    async function submit(answer) {
+    async function submit(answer: string) {
       if (busy || !answer.trim()) return;
       busy = true;
-      /** @type {NodeListOf<HTMLButtonElement>} */ (card.querySelectorAll('button, textarea')).forEach(node => { node.disabled = true; });
+      setCardControlsDisabled(true);
       status.textContent = t('chat.ui.43');
       status.hidden = false;
       try {
@@ -119,7 +156,7 @@ export function createQuestionCard(handlers, getMessageId) {
         status.textContent = t('chat.ui.45');
         status.hidden = false;
         busy = false;
-        /** @type {NodeListOf<HTMLButtonElement>} */ (card.querySelectorAll('button, textarea')).forEach(node => { node.disabled = false; });
+        setCardControlsDisabled(false);
       }
     }
     if (question.options.length) {
@@ -129,7 +166,7 @@ export function createQuestionCard(handlers, getMessageId) {
     }
     const form = el('form', 'question-form');
     const wrap = el('div', 'question-input-wrap');
-    const input = /** @type {HTMLTextAreaElement} */ (el('textarea', 'question-input'));
+    const input = el('textarea', 'question-input');
     input.rows = 1;
     input.placeholder = question.options.length ? t('chat.ui.46') : t('chat.ui.47');
     input.setAttribute('aria-label', t('chat.ui.48'));
@@ -163,27 +200,21 @@ export function createQuestionCard(handlers, getMessageId) {
   return { el: card, update };
 }
 
-const SOURCE_TITLES = {
+// Getters keep the labels in the active locale at render time.
+const SOURCE_TITLES: Record<BlockSource, string> = {
   get preset() { return t('chat.ui.60'); },
   get desktop() { return t('chat.ui.61'); },
   get host() { return t('chat.ui.62'); },
 };
 
-/**
- * @param {{ onRecoverPermission?: (messageId: string, action: string, scope?: 'turn' | 'chat') => Promise<string | void> | void,
- *   onRetry?: (messageId: string) => void }} handlers
- * @param {() => string} getMessageId
- */
-export function createBlockedCard(handlers, getMessageId) {
+export function createBlockedCard(handlers: TurnCardHandlers, getMessageId: () => string) {
   const card = el('section', 'turn-card blocked-card');
   card.hidden = true;
   let lastKey = '';
   let confirming = false;
   let desktopReady = false;
-  /** @type {any} */
-  let current = null;
-  /** @type {any} */
-  let currentMessage = null;
+  let current: PermissionBlock | null = null;
+  let currentMessage: BlockedCardMessage | null = null;
 
   function render() {
     const blocked = current;
@@ -192,8 +223,7 @@ export function createBlockedCard(handlers, getMessageId) {
     const resolved = blocked.state === 'resolved';
     const title = blocked.state === 'blocked' ? t('chat.ui.5')
       : resolved ? t('chat.ui.50') : t('chat.ui.51');
-    /** @type {HTMLElement[]} */
-    const children = [
+    const children: HTMLElement[] = [
       el('div', 'turn-card-title', title),
       el('p', 'turn-card-text', resolved ? t('chat.ui.52') : blocked.message),
     ];
@@ -249,11 +279,10 @@ export function createBlockedCard(handlers, getMessageId) {
     card.replaceChildren(...children);
   }
 
-  /** @param {any} message */
-  function update(message) {
+  function update(message: BlockedCardMessage | null | undefined) {
     const blocked = message?.blocked ?? null;
-    const key = blocked ? JSON.stringify([blocked, message.denials?.length, message.notes?.length, message.usage]) : '';
-    currentMessage = message;
+    const key = blocked ? JSON.stringify([blocked, message?.denials?.length, message?.notes?.length, message?.usage]) : '';
+    currentMessage = message ?? null;
     if (key === lastKey) return;
     lastKey = key;
     current = blocked;

@@ -6,16 +6,17 @@ import { motionTiming } from './motion.js';
 /** Time for a fold to reach its full height, so the position is judged on the final layout. */
 const SETTLE_MS = 100;
 
-/** @param {HTMLElement} scroller */
-export function createReadingHold(scroller) {
+export function createReadingHold(scroller: HTMLElement) {
   let until = 0;
   const start = () => { until = performance.now() + motionTiming('--dur-move').duration + SETTLE_MS; };
 
   // Capture: the fold still has its old state here.
-  scroller.addEventListener('click', event => {
-    const summary = /** @type {any} */ (event.target)?.closest?.('summary');
+  scroller.addEventListener('click', (event: MouseEvent) => {
+    // Event targets are not always elements (e.g. text nodes), so check for closest().
+    const target = event.target as Element | null;
+    const summary = target?.closest?.('summary');
     const fold = summary?.parentElement;
-    if (!fold || fold.open || summary.getAttribute('aria-disabled') === 'true') return;
+    if (!summary || !fold || (fold as HTMLDetailsElement).open || summary.getAttribute('aria-disabled') === 'true') return;
     // The block of the running turn is opened to watch the work, so the chat keeps following it.
     if (fold.classList.contains('work-block') && fold.dataset.state === 'running') return;
     start();

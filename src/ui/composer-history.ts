@@ -3,34 +3,38 @@
 
 const DEFAULT_LIMIT = 100;
 
-/**
- * @typedef {object} InputHistory
- * @property {(text: string) => void} record Remember a sent text (oldest entries drop past the limit).
- * @property {(current: string) => string | null} previous Older entry, or null when there is none.
- * @property {() => string | null} next Newer entry, or the saved draft after the newest; null when not browsing.
- * @property {() => void} reset Leave browsing mode without changing the entries.
- * @property {() => boolean} browsing Whether an ArrowUp/ArrowDown walk is in progress.
- */
+export interface InputHistory {
+  /** Remember a sent text (oldest entries drop past the limit). */
+  record: (text: string) => void;
+  /** Older entry, or null when there is none. */
+  previous: (current: string) => string | null;
+  /** Newer entry, or the saved draft after the newest; null when not browsing. */
+  next: () => string | null;
+  /** Leave browsing mode without changing the entries. */
+  reset: () => void;
+  /** Whether an ArrowUp/ArrowDown walk is in progress. */
+  browsing: () => boolean;
+}
 
-/**
- * @param {{limit?: number}} [options]
- * @returns {InputHistory}
- */
-export function createInputHistory({ limit = DEFAULT_LIMIT } = {}) {
-  /** @type {string[]} oldest first */
-  const entries = [];
+export interface InputHistoryOptions {
+  limit?: number;
+}
+
+export function createInputHistory({ limit = DEFAULT_LIMIT }: InputHistoryOptions = {}): InputHistory {
+  /** Oldest first. */
+  const entries: string[] = [];
   /** Index into entries while browsing; entries.length means the saved draft. -1 when not browsing. */
   let index = -1;
   let draft = '';
 
   return {
-    record(text) {
+    record(text: string) {
       if (!text) return;
       if (entries.at(-1) !== text) entries.push(text);
       if (entries.length > limit) entries.splice(0, entries.length - limit);
       index = -1;
     },
-    previous(current) {
+    previous(current: string) {
       if (!entries.length) return null;
       if (index === -1) {
         draft = current;

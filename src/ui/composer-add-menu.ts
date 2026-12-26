@@ -1,9 +1,30 @@
 import { t } from '../core/i18n/index.js';
 import { formatCwdLabel } from './time.js';
+import type { PopoverMenuItem } from './popover.js';
+import type { AppState, Conversation } from './state.js';
 
-export function openComposerAddMenu(popover, addBtn, fileInput, state, conv, handlers) {
-  /** @type {import('./popover.js').PopoverMenuItem[]} */
-  const items = [
+export interface ComposerAddMenuHandlers {
+  onPickFiles?: () => boolean | void;
+  onOpenFolderPicker?: (cwd: string) => void;
+  onExtensions?: (tab: 'Skills' | 'MCP') => void;
+  onSelectProject?: (projectId: string) => void;
+  onNewProject?: () => void;
+}
+
+export interface ComposerAddMenuPopover {
+  openMenu: (opts: { anchor: HTMLElement, align: 'left' | 'right', preferAbove: boolean, className: string, items: PopoverMenuItem[] }) => unknown;
+}
+
+export function openComposerAddMenu(
+  popover: ComposerAddMenuPopover,
+  addBtn: HTMLElement,
+  fileInput: HTMLInputElement,
+  state: AppState,
+  conv: Conversation,
+  handlers: ComposerAddMenuHandlers,
+): void {
+  const { onExtensions } = handlers;
+  const items: PopoverMenuItem[] = [
     {
       label: t('composer.menu.attach_file'),
       icon: 'paperclip',
@@ -15,9 +36,9 @@ export function openComposerAddMenu(popover, addBtn, fileInput, state, conv, han
       icon: 'folder',
       onSelect: () => handlers.onOpenFolderPicker?.(conv.cwd || '~'),
     },
-    ...(handlers.onExtensions ? [
-      { label: 'Skills', icon: 'layers', onSelect: () => handlers.onExtensions('Skills') },
-      { label: 'MCP', icon: 'code', onSelect: () => handlers.onExtensions('MCP') },
+    ...(onExtensions ? [
+      { label: 'Skills', icon: 'layers', onSelect: () => onExtensions('Skills') },
+      { label: 'MCP', icon: 'code', onSelect: () => onExtensions('MCP') },
     ] : []),
     { separator: true },
     { sectionLabel: t('composer.menu.projects') },

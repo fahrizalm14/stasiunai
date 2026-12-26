@@ -4,13 +4,16 @@
 const IMAGE_PATH = /^\/[^\n\0]+\.(?:png|jpe?g|gif|webp)$/i;
 export { splitUploadedImages } from '../core/uploaded-images.js';
 
+export interface ImageStep {
+  kind?: string;
+  detail?: unknown;
+}
+
 /**
  * Absolute image paths recorded as file steps (agent edits and generated images).
- * @param {{ kind?: string, detail?: unknown }[] | undefined} steps
- * @returns {string[]}
  */
-export function imagePathsFromSteps(steps) {
-  const seen = new Set();
+export function imagePathsFromSteps(steps: ImageStep[] | undefined): string[] {
+  const seen = new Set<string>();
   for (const step of steps ?? []) {
     if (step?.kind !== 'file' || typeof step.detail !== 'string') continue;
     const path = step.detail.trim();
@@ -19,17 +22,23 @@ export function imagePathsFromSteps(steps) {
   return [...seen];
 }
 
-/**
- * @param {{ loadImage?: (path: string) => Promise<string>, onOpenImage?: (path: string) => void }} handlers
- */
-export function createImageStrip(handlers) {
+export interface ImageStripHandlers {
+  loadImage?: (path: string) => Promise<string>;
+  onOpenImage?: (path: string) => void;
+}
+
+export interface ImageStrip {
+  el: HTMLDivElement;
+  update: (paths: string[]) => void;
+}
+
+export function createImageStrip(handlers: ImageStripHandlers): ImageStrip {
   const el = document.createElement('div');
   el.className = 'msg-images';
   el.hidden = true;
-  /** @type {Map<string, HTMLElement>} */
-  const cards = new Map();
+  const cards = new Map<string, HTMLElement>();
 
-  function addCard(path) {
+  function addCard(path: string): void {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'msg-image-card';
@@ -52,8 +61,7 @@ export function createImageStrip(handlers) {
 
   return {
     el,
-    /** @param {string[]} paths */
-    update(paths) {
+    update(paths: string[]): void {
       for (const path of paths) if (!cards.has(path)) addCard(path);
       el.hidden = cards.size === 0;
     },

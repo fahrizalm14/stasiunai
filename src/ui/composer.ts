@@ -5,6 +5,8 @@ import { t } from '../core/i18n/index.js';
 import { isAgentQuotaExhausted } from '../core/quota.js';
 import { PERMISSIONS } from './agents.js';
 import { readAttachment } from './attachments.js';
+import type { AttachmentFileLike, PendingAttachment } from './attachments.js';
+import type { QuotaSnapshot } from '../core/quota.js';
 import { openComposerAddMenu } from './composer-add-menu.js';
 import { createComposerAttachments } from './composer-attachments.js';
 import { createInputHistory } from './composer-history.js';
@@ -14,57 +16,59 @@ import { getEffortLabel, openModelMenu } from './model-menu.js';
 import { createPopover } from './popover.js';
 import { createSpinner } from './spinner.js';
 import { canSendTurn, normalizePermission, selectedModel } from './state.js';
+import type { AgentId, AppState, Conversation, EffortLevel, PermissionPreset } from './state.js';
+import type { PopoverMenuItem } from './popover.js';
+import type { ModelMenuRecord } from './model-menu.js';
 import { formatCwdLabel } from './time.js';
 
 const PERMISSION_META = {
   'read-only': {
-    icon: /** @type {const} */ ('lock'),
+    icon: 'lock',
     descriptionKey: 'composer.permissions.plan_desc',
   },
   ask: {
-    icon: /** @type {const} */ ('shield'),
+    icon: 'shield',
     descriptionKey: 'composer.permissions.ask_claude',
   },
   edit: {
-    icon: /** @type {const} */ ('lock-open'),
+    icon: 'lock-open',
     descriptionKey: 'composer.permissions.auto_desc',
   },
-};
+} as const;
 
-function supportsAsk(conv, state) {
-  return conv.activeAgent === 'claude' ||
-    (!(conv.activeAgent === 'agy' && conv.remote) && ['desktop', 'bridge'].includes(state?.platformMode));
+/** Callbacks and lookups the composer uses. Only `onSend` and `onStop` are required. */
+export interface ComposerHandlers {
+  popover?: ReturnType<typeof createPopover>;
+  onExtensions?: (kind: string) => void;
+  onSend: (text: string, attachments?: PendingAttachment[]) => boolean | Promise<boolean>;
+  onStop: () => void;
+  onSendError?: (error: unknown) => void;
+  onAgentChange?: (agent: AgentId) => void;
+  onModelChange?: (modelId: string) => void;
+  onEffortChange?: (effort: EffortLevel) => void;
+  onPermissionChange?: (perm: PermissionPreset | null) => void;
+  onOpenFolderPicker?: (currentCwd: string) => void;
+  onPickFiles?: () => boolean;
+  onSelectProject?: (projectId: string) => void;
+  onNewProject?: () => void;
+  onRequestModels?: (agent: AgentId, options?: { refresh?: boolean }) => void;
+  getQuota?: () => QuotaSnapshot | null;
+  onOpenQuota?: (anchor: HTMLElement) => void;
 }
 
-function askDescription(agent) {
+function supportsAsk(conv: Conversation, state: AppState | null | undefined) {
+  return conv.activeAgent === 'claude' ||
+    (!(conv.activeAgent === 'agy' && conv.remote) && ['desktop', 'bridge'].includes(state?.platformMode ?? ''));
+}
+
+function askDescription(agent: string) {
   if (agent === 'codex') return t('composer.permissions.ask_codex');
   if (agent === 'agy') return t('composer.permissions.ask_agy');
   return t('composer.permissions.ask_claude');
 }
 
-/**
- * Create the composer control center component.
- * @param {HTMLElement} container
- * @param {{
- *   popover?: ReturnType<typeof createPopover>,
- *   onExtensions?: (kind: string) => void,
- *   onSend: (text: string, attachments?: import('./attachments.js').PendingAttachment[]) => boolean | Promise<boolean>,
- *   onStop: () => void,
- *   onSendError?: (error: any) => void,
- *   onAgentChange?: (agent: import('./state.js').AgentId) => void,
- *   onModelChange?: (modelId: string) => void,
- *   onEffortChange?: (effort: import('./state.js').EffortLevel) => void,
- *   onPermissionChange?: (perm: import('./state.js').PermissionPreset | null) => void,
- *   onOpenFolderPicker?: (currentCwd: string) => void,
- *   onPickFiles?: () => boolean,
- *   onSelectProject?: (projectId: string) => void,
- *   onNewProject?: () => void,
- *   onRequestModels?: (agent: import('./state.js').AgentId, options?: {refresh?: boolean}) => void,
- *   getQuota?: () => import('../core/quota.js').QuotaSnapshot | null,
- *   onOpenQuota?: (anchor: HTMLElement) => void,
- * }} handlers
- */
-export function createComposer(container, handlers) {
+/** Create the composer control center component. */
+export function createComposer(container: HTMLElement, handlers: ComposerHandlers) {
   container.className = 'composer-shell';
 
   const inner = document.createElement('div');
@@ -83,8 +87,7 @@ export function createComposer(container, handlers) {
   textarea.setAttribute('aria-label', t('composer.aria.message'));
 
   let resizeFrame = false;
-  /** @type {Animation | undefined} */
-  let shrinking;
+  let shrinking: Animation | undefined;
   // Growth is instant so the caret line is never clipped; a cleared or shortened draft eases down.
   function resizeDraft() {
     const from = textarea.getBoundingClientRect().height;
@@ -120,26 +123,21 @@ export function createComposer(container, handlers) {
   let isRunning = false;
   let sendEnabled = false;
   let isReady = false;
-  /** @type {WeakSet<import('./state.js').Conversation>} */
-  const submitting = new WeakSet();
-  /** @type {ReturnType<typeof import('./state.js').createStore>['state'] | null} */
-  let lastState = null;
-  /** @type {import('./state.js').Conversation | null} */
-  let lastConv = null;
-  const drafts = new WeakMap();
-  const draftAttachments = new WeakMap();
-  const draftErrors = new WeakMap();
+  const submitting = new WeakSet<Conversation>();
+  let lastState: AppState | null = null;
+  let lastConv: Conversation | null = null;
+  const drafts = new WeakMap<Conversation, string>();
+  const draftAttachments = new WeakMap<Conversation, PendingAttachment[]>();
+  const draftErrors = new WeakMap<Conversation, string>();
 
   const { attachBar, attachError, fileInput, getAttachments, setAttachments, showAttachError } =
     createComposerAttachments(card, frame, () => isReady, handleFiles);
 
-  /** @param {any} value */
-  function isAsync(value) {
-    return Boolean(value && typeof value.then === 'function');
+  function isAsync(value: unknown) {
+    return Boolean(value && typeof (value as { then?: unknown }).then === 'function');
   }
 
-  /** @param {import('./state.js').Conversation} conv */
-  function readDraftFor(conv) {
+  function readDraftFor(conv: Conversation) {
     if (conv === lastConv) {
       return { text: textarea.value, attachments: [...getAttachments()] };
     }
@@ -149,14 +147,8 @@ export function createComposer(container, handlers) {
     };
   }
 
-  /**
-   * Update a chat's draft, rendering it only when that chat is visible.
-   * @param {import('./state.js').Conversation} conv
-   * @param {string} text
-   * @param {import('./attachments.js').PendingAttachment[]} attachments
-   * @param {{ focus?: boolean }} [options]
-   */
-  function writeDraftFor(conv, text, attachments, { focus = false } = {}) {
+  /** Update a chat's draft, rendering it only when that chat is visible. */
+  function writeDraftFor(conv: Conversation, text: string, attachments: PendingAttachment[], { focus = false }: { focus?: boolean } = {}) {
     drafts.set(conv, text);
     draftAttachments.set(conv, [...attachments]);
     if (conv !== lastConv) return;
@@ -168,40 +160,30 @@ export function createComposer(container, handlers) {
     if (focus) textarea.focus();
   }
 
-  /**
-   * Save or clear the attachment error for a chat, showing it only when visible.
-   * @param {import('./state.js').Conversation} conv
-   * @param {string} message
-   */
-  function setDraftError(conv, message) {
+  /** Save or clear the attachment error for a chat, showing it only when visible. */
+  function setDraftError(conv: Conversation, message: string) {
     if (message) draftErrors.set(conv, message);
     else draftErrors.delete(conv);
     if (conv === lastConv) showAttachError(message);
   }
 
-  /** @param {FileList | Parameters<typeof readAttachment>[0][] | null | undefined} files */
-  async function handleFiles(files, origin = lastConv) {
+  async function handleFiles(files: ArrayLike<AttachmentFileLike> | null | undefined, origin: Conversation | null = lastConv) {
     if (!origin || !files?.length) return;
     setDraftError(origin, '');
-    const attachments = [];
+    const attachments: PendingAttachment[] = [];
     let error = '';
     for (const file of Array.from(files)) {
       const result = await readAttachment(file);
-      if (result.ok) attachments.push(result.attachment);
-      else error ||= /** @type {{error: string}} */ (result).error;
+      if (result.ok === true) attachments.push(result.attachment);
+      else error ||= result.error;
     }
     const draft = readDraftFor(origin);
     writeDraftFor(origin, draft.text, [...draft.attachments, ...attachments]);
     if (error) setDraftError(origin, error);
   }
 
-  /**
-   * Apply a successful send to its originating chat without touching newer input.
-   * @param {import('./state.js').Conversation} origin
-   * @param {string} sentText
-   * @param {Set<string>} sentAttachmentIds
-   */
-  function applyAcceptedSend(origin, sentText, sentAttachmentIds) {
+  /** Apply a successful send to its originating chat without touching newer input. */
+  function applyAcceptedSend(origin: Conversation, sentText: string, sentAttachmentIds: Set<string>) {
     const draft = readDraftFor(origin);
     const nextText = draft.text.trim() === sentText ? '' : draft.text;
     const nextAttachments = draft.attachments.filter(att => !sentAttachmentIds.has(att.id));
@@ -209,13 +191,8 @@ export function createComposer(container, handlers) {
     writeDraftFor(origin, nextText, nextAttachments);
   }
 
-  /**
-   * Put a failed send back into its originating chat unless a newer draft exists.
-   * @param {import('./state.js').Conversation} origin
-   * @param {string} sentText
-   * @param {string} message
-   */
-  function restoreFailedSend(origin, sentText, message) {
+  /** Put a failed send back into its originating chat unless a newer draft exists. */
+  function restoreFailedSend(origin: Conversation, sentText: string, message: string) {
     const draft = readDraftFor(origin);
     const restoreText = !draft.text.trim() && Boolean(sentText);
     const nextText = restoreText ? sentText : draft.text;
@@ -225,8 +202,7 @@ export function createComposer(container, handlers) {
     setDraftError(origin, message || (lost ? t('composer.error.lost') : ''));
   }
 
-  /** @param {unknown} error @param {boolean} hadAttachments */
-  function sendErrorMessage(error, hadAttachments) {
+  function sendErrorMessage(error: unknown, hadAttachments: boolean) {
     if (error instanceof Error && error.message) return error.message;
     return hadAttachments ? t('composer.error.attachment') : t('composer.error.send');
   }
@@ -290,18 +266,15 @@ export function createComposer(container, handlers) {
   /** Earlier sent texts for ArrowUp/ArrowDown recall. */
   const inputHistory = createInputHistory();
 
-  /**
-   * Replace the whole draft with a recalled text and put the caret at its end.
-   * @param {string} text
-   */
-  function showHistoryText(text) {
+  /** Replace the whole draft with a recalled text and put the caret at its end. */
+  function showHistoryText(text: string) {
     textarea.value = text;
     textarea.setSelectionRange(text.length, text.length);
     textarea.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
-  /** @param {KeyboardEvent} event @returns {boolean} whether the arrow key recalled a history entry */
-  function handleHistoryArrow(event) {
+  /** Returns whether the arrow key recalled a history entry. */
+  function handleHistoryArrow(event: KeyboardEvent): boolean {
     if (event.isComposing || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return false;
     const { value, selectionStart: start, selectionEnd: end } = textarea;
     if (start !== end) return false;
@@ -509,8 +482,7 @@ export function createComposer(container, handlers) {
     handlers.onOpenFolderPicker?.(lastConv.cwd || '~');
   });
 
-  /** @type {{ refresh: (state: any, conv: any) => void } | null} */
-  let activeModelMenu = null;
+  let activeModelMenu: ModelMenuRecord | null = null;
 
   modelPill.addEventListener('click', () => {
     if (!isReady || !lastState || !lastConv) return;
@@ -533,43 +505,46 @@ export function createComposer(container, handlers) {
 
   permPill.addEventListener('click', () => {
     if (!isReady || !lastConv) return;
-    const currentPerm = lastConv.activePermission;
+    const conv = lastConv;
+    const state = lastState;
+    const currentPerm = conv.activePermission;
     popover.openMenu({
       anchor: permPill,
       title: t('composer.permissions.title'),
       align: 'right',
       preferAbove: true,
       className: 'popover-permission',
-      items: (/** @type {any[]} */ (PERMISSIONS.filter(perm => perm.id !== 'ask' || supportsAsk(lastConv, lastState)).map((perm) => ({
-        label: perm.label,
-        description: perm.id === 'ask'
-          ? askDescription(lastConv.activeAgent)
-          : PERMISSION_META[perm.id] ? t(PERMISSION_META[perm.id].descriptionKey) : '',
-        icon: PERMISSION_META[perm.id]?.icon || 'lock',
-        role: 'menuitemradio',
-        checked: currentPerm === perm.id && Boolean(lastConv.permissionOverride),
-        onSelect: () => handlers.onPermissionChange?.(perm.id),
-      })))).concat({
-        label: t('composer.permissions.from_settings'),
-        description: t('composer.permissions.from_settings_desc'),
-        icon: 'settings',
-        role: 'menuitemradio',
-        checked: !lastConv.permissionOverride,
-        onSelect: () => handlers.onPermissionChange?.(null),
-      }),
+      items: [
+        ...PERMISSIONS.filter(perm => perm.id !== 'ask' || supportsAsk(conv, state)).map((perm): PopoverMenuItem => ({
+          label: perm.label,
+          description: perm.id === 'ask'
+            ? askDescription(conv.activeAgent)
+            : PERMISSION_META[perm.id] ? t(PERMISSION_META[perm.id].descriptionKey) : '',
+          icon: PERMISSION_META[perm.id]?.icon || 'lock',
+          role: 'menuitemradio',
+          checked: currentPerm === perm.id && Boolean(conv.permissionOverride),
+          onSelect: () => handlers.onPermissionChange?.(perm.id),
+        })),
+        {
+          label: t('composer.permissions.from_settings'),
+          description: t('composer.permissions.from_settings_desc'),
+          icon: 'settings',
+          role: 'menuitemradio',
+          checked: !conv.permissionOverride,
+          onSelect: () => handlers.onPermissionChange?.(null),
+        },
+      ],
     });
   });
 
-  let previousConversation;
+  let previousConversation: Conversation | null = null;
   let showChatStart = false;
-  /** @type {Animation | undefined} */
-  let chatOpening;
+  let chatOpening: Animation | undefined;
   let lastAgentIconKey = '';
   let lastPermIconId = '';
   let lastMenuSignature = '';
 
-  /** @param {DOMRect} from */
-  function playChatOpening(from) {
+  function playChatOpening(from: DOMRect) {
     const to = frame.getBoundingClientRect();
     const x = from.left - to.left;
     const y = from.top - to.top;
@@ -583,12 +558,8 @@ export function createComposer(container, handlers) {
       container.classList.remove('is-chat-opening');
     };
   }
-  /**
-   * Sync composer controls with active conversation and loaded models.
-   * @param {ReturnType<typeof import('./state.js').createStore>['state']} state
-   * @param {import('./state.js').Conversation} conv
-   */
-  function render(state, conv) {
+  /** Sync composer controls with active conversation and loaded models. */
+  function render(state: AppState, conv: Conversation) {
     lastState = state;
     lastConv = conv;
     isRunning = conv.running;
@@ -727,11 +698,8 @@ export function createComposer(container, handlers) {
     }
   }
 
-  /**
-   * Put an earlier message's text into the composer so it can be revised and sent again.
-   * @param {string} text
-   */
-  function editText(text, { keepDraft = false } = {}) {
+  /** Put an earlier message's text into the composer so it can be revised and sent again. */
+  function editText(text: string, { keepDraft = false }: { keepDraft?: boolean } = {}) {
     const conv = lastConv;
     if (!conv || !isReady || typeof text !== 'string') return false;
     const { text: typed, attachments } = readDraftFor(conv);

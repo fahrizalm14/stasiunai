@@ -9,9 +9,8 @@ const INLINE = /(`[^`\n]+`|\*\*[^*\n]+\*\*)/;
 
 /**
  * Append text with inline code and bold to a parent node.
- * @param {HTMLElement} parent @param {string} text
  */
-function appendInline(parent, text) {
+function appendInline(parent: HTMLElement, text: string): void {
   for (const part of text.split(INLINE)) {
     if (!part) continue;
     if (part.length > 2 && part.startsWith('`') && part.endsWith('`')) {
@@ -30,20 +29,16 @@ function appendInline(parent, text) {
 
 /**
  * Render user text into `target`, replacing its children. Plain text stays one text node.
- * @param {HTMLElement} target @param {string} text
  */
-export function renderUserText(target, text) {
+export function renderUserText(target: HTMLElement, text: string): void {
   if (!HAS_MARKDOWN.test(text)) {
     target.textContent = text;
     return;
   }
-  /** @type {Node[]} */
-  const blocks = [];
-  /** @type {HTMLElement | null} */
-  let list = null;
+  const blocks: Node[] = [];
+  let list: HTMLElement | null = null;
   let listTag = '';
-  /** @type {string[]} */
-  let paragraph = [];
+  let paragraph: string[] = [];
 
   const flushParagraph = () => {
     if (!paragraph.length) return;
@@ -59,7 +54,7 @@ export function renderUserText(target, text) {
     if (FENCE.test(line)) {
       flushParagraph();
       list = null;
-      const body = [];
+      const body: string[] = [];
       i += 1;
       while (i < lines.length && !FENCE.test(lines[i])) body.push(lines[i++]);
       const pre = document.createElement('pre');
@@ -81,7 +76,7 @@ export function renderUserText(target, text) {
         blocks.push(list);
       }
       const li = document.createElement('li');
-      appendInline(li, bullet ? bullet[2] : /** @type {RegExpExecArray} */ (number)[3]);
+      appendInline(li, bullet ? bullet[2] : (number as RegExpExecArray)[3]);
       list.append(li);
       continue;
     }

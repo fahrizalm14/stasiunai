@@ -1,13 +1,19 @@
 // Turns a non-https Markdown link from the chat (file:///abs/path#L10, /abs/path, src/x.js) into a
 // workspace path. Opening is left to the caller, which validates the path against the project scope.
 
+export interface LocalLinkTarget {
+  absPath: string;
+  /** Empty when the file lies outside cwd. */
+  relPath: string;
+  line: number | null;
+}
+
 /**
- * @param {string} href Raw link target.
- * @param {string} cwd Conversation folder (absolute).
- * @returns {{ absPath: string, relPath: string, line: number | null } | null}
- *   relPath is '' when the file lies outside cwd. Null for non-file schemes or unsafe paths.
+ * Returns null for non-file schemes or unsafe paths.
+ * @param href Raw link target.
+ * @param cwd Conversation folder (absolute).
  */
-export function resolveLocalLink(href, cwd) {
+export function resolveLocalLink(href: string, cwd: string): LocalLinkTarget | null {
   let raw = String(href ?? '').trim();
   if (!raw || raw.includes('\0')) return null;
   const fileScheme = /^file:\/\//i.test(raw);
@@ -27,7 +33,7 @@ export function resolveLocalLink(href, cwd) {
   const root = String(cwd || '').replace(/\/+$/, '');
   const isAbsolute = raw.startsWith('/');
   if (!isAbsolute && !root) return null;
-  const parts = [];
+  const parts: string[] = [];
   for (const part of (isAbsolute ? raw : `${root}/${raw}`).split('/')) {
     if (!part || part === '.') continue;
     if (part === '..') {
@@ -40,26 +46,26 @@ export function resolveLocalLink(href, cwd) {
   return { absPath, relPath, line };
 }
 
+export interface LocalLinkDeps {
+  cwd: string;
+  exists: (relPath: string) => Promise<boolean>;
+  isCredential: (relPath: string) => boolean;
+  isPreviewable: (path: string) => boolean;
+  openPreview: (absPath: string) => Promise<boolean>;
+  openEditor: (relPath: string) => Promise<boolean>;
+  toast: (message: string, options?: { tone?: string }) => void;
+}
+
 /**
  * Open a chat link: previewable files in the Artefak tab, other project files in the editor.
  * The file is checked first so a wrong path gives one clear message instead of an empty editor.
- * @param {string} href
- * @param {{
- *   cwd: string,
- *   exists: (relPath: string) => Promise<boolean>,
- *   isCredential: (relPath: string) => boolean,
- *   isPreviewable: (path: string) => boolean,
- *   openPreview: (absPath: string) => Promise<boolean>,
- *   openEditor: (relPath: string) => Promise<boolean>,
- *   toast: (message: string, options?: { tone?: string }) => void,
- * }} deps
- * @returns {Promise<boolean>} Whether the file opened.
+ * @returns Whether the file opened.
  */
-export async function openLocalLink(href, deps) {
+export async function openLocalLink(href: string, deps: LocalLinkDeps): Promise<boolean> {
   const target = resolveLocalLink(href, deps.cwd);
   if (!target) return false;
   const name = target.relPath || target.absPath.split('/').pop() || target.absPath;
-  const fail = message => {
+  const fail = (message: string): false => {
     deps.toast(message, { tone: 'error' });
     return false;
   };

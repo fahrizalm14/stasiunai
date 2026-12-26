@@ -8,6 +8,7 @@ import { shellCommand } from './step-activity.js';
 import { createFileIcon } from './language-icons.js';
 import { afterFold } from './motion.js';
 import { createScrollChase } from './scroll-chase.js';
+import type { AgentStep } from './state.js';
 
 const kindLabels = {
   get tool() { return t('chat.ui.28'); },
@@ -27,6 +28,7 @@ const opLabels = {
   get todo() { return t('chat.ui.30'); },
 };
 const stateLabels = { get running() { return t('chat.ui.38'); }, get error() { return t('chat.ui.3'); }, get done() { return t('chat.ui.1'); } };
+type StepState = keyof typeof stateLabels;
 const kindIcons = {
   tool: 'cpu', command: 'terminal', file: 'file', plan: 'list-checks', thinking: 'sparkle', input: 'message',
 };
@@ -38,53 +40,78 @@ const opIcons = {
 const IMAGE_PATH = /\.(png|jpe?g|gif|webp|bmp|ico|tiff?|heic|avif)$/i;
 const IMAGE_DATA = /"type"\s*:\s*"image"|"media_type"\s*:\s*"image\/|data:image\/|^\s*(iVBORw0KGgo|\/9j\/|R0lGOD)/;
 
+/** Callbacks and display hooks the step rows and groups need from the chat. */
+export interface StepHandlers {
+  artifactForStep?: (step: AgentStep) => string | undefined;
+  onOpenArtifact?: (path: string) => void;
+  onOpenChanges?: (path: string) => void;
+  onOpenLocalLink?: (href: string) => void;
+  displayPath?: (path: string) => string;
+}
+
+export interface StepRow {
+  el: HTMLDetailsElement;
+  update(next: AgentStep): void;
+}
+
+export interface StepGroup {
+  el: HTMLDetailsElement;
+  /** Whether the reader has this step's row on screen. */
+  shows(stepId: string): boolean;
+  /** Open with the rows as they are: they were already on screen in another group. */
+  keepOpen(): void;
+  /** Opens the group so the step's row can be scrolled to; returns the row, if the step is here. */
+  reveal(stepId: string): HTMLElement | undefined;
+  inline(enabled: boolean, expanded: boolean): void;
+  /** @param byActivity One activity of a longer run. */
+  update(next: AgentStep[], byActivity?: boolean): void;
+}
+
 /**
  * Raw output that cannot be shown as text: an image file read (base64/JSON blocks) or binary bytes.
- * @param {import('./state.js').AgentStep} step
  */
-export function isUnreadableDetail(step) {
+export function isUnreadableDetail(step: AgentStep): boolean {
   const detail = typeof step.detail === 'string' ? step.detail : '';
   if (!detail || step.info?.command) return false;
   if (step.info?.op === 'read' && IMAGE_PATH.test(step.info.path ?? '')) return true;
   return IMAGE_DATA.test(detail.slice(0, 2000)) || /[\u0000\uFFFD]/.test(detail.slice(0, 2000));
 }
 
-/** @param {import('./state.js').AgentStep} step */
-function hasDetail(step) {
+function hasDetail(step: AgentStep): boolean {
   return Boolean((step.detail && !isUnreadableDetail(step)) || step.info?.diff?.length
-    || step.info?.files?.length > 1 || step.info?.command);
+    || (step.info?.files?.length ?? 0) > 1 || step.info?.command);
 }
 
 /**
  * Steps with nothing to show are not rendered as rows. Unrecognized CLI events keep their raw JSON
  * as detail, so they stay hidden unless they failed; a failure is still shown for diagnosis.
  */
-export function isNoise(step) {
+export function isNoise(step: AgentStep): boolean {
   if (step.kind === 'tool' && step.title === 'Aktivitas agen') return step.state !== 'error';
   if (step.state === 'running' || step.state === 'error' || hasDetail(step)) return false;
   return step.kind === 'thinking';
 }
 
 /** Row title: relative file path or the command itself when the step carries them. */
-export function stepTitle(step, handlers) {
+export function stepTitle(step: AgentStep, handlers: StepHandlers = {}): string {
   const info = step.info;
   const show = handlers.displayPath ?? displayPath;
   if (step.kind === 'input') return oneLine(step.detail) || step.title;
   if (info?.command) return oneLine(shellCommand(info.command));
-  if (info?.files?.length > 1) return `${info.files.length} file`;
+  if ((info?.files?.length ?? 0) > 1) return `${info?.files?.length} file`;
   if (info?.path && info.op !== 'search') return show(info.path);
   if (info?.op === 'search' && info.path) return `${step.title} ${info.path}`;
   return step.title;
 }
 
-function detailText(step, handlers) {
+function detailText(step: AgentStep, handlers: StepHandlers): string {
   const files = step.info?.files;
-  if (!(files?.length > 1)) return step.detail;
+  if (!(files && files.length > 1)) return step.detail;
   const show = handlers.displayPath ?? displayPath;
   return files.map(file => `${file.op === 'create' ? 'A' : file.op === 'delete' ? 'D' : 'M'}  ${show(file.path)}`).join('\n');
 }
 
-function createStepRow(handlers = {}) {
+function createStepRow(handlers: StepHandlers = {}): StepRow {
   const el = document.createElement('details');
   el.className = 'step-item';
 
@@ -117,7 +144,7 @@ function createStepRow(handlers = {}) {
   summary.append(kind, fileIcon, title, stats, openLink, background, status);
   el.append(summary);
 
-  let step;
+  let step: AgentStep | undefined;
   let artifactPath = '';
   openLink.addEventListener('click', event => {
     // Inside <summary>: keep the click from toggling the step row.
@@ -125,10 +152,10 @@ function createStepRow(handlers = {}) {
     event.stopPropagation();
     if (artifactPath) handlers.onOpenArtifact?.(artifactPath);
   });
-  let detail;
-  let detailStep;
-  let commandView;
-  function syncDetail() {
+  let detail: HTMLElement | undefined;
+  let detailStep: AgentStep | undefined;
+  let commandView: ReturnType<typeof createCommandDetail> | undefined;
+  function syncDetail(): void {
     if (!el.open || !step || !hasDetail(step)) {
       detail?.remove();
       detail = undefined;
@@ -137,15 +164,17 @@ function createStepRow(handlers = {}) {
       return;
     }
     if (detail && detailStep === step) return;
-    const { command, diff, path } = step.info ?? {};
-    let next;
+    const command = step.info?.command;
+    const diff = step.info?.diff;
+    const path = step.info?.path;
+    let next: HTMLElement;
     if (command) {
       if (!commandView || command !== detailStep?.info?.command) commandView = createCommandDetail(command);
       commandView.update(step.detail, step.state);
       next = commandView.el;
     } else if (diff?.length) {
       commandView = undefined;
-      next = detail?.className === 'step-diff' && diff === detailStep.info?.diff && path === detailStep.info?.path
+      next = detail?.className === 'step-diff' && diff === detailStep?.info?.diff && path === detailStep?.info?.path
         ? detail : createDiffView(diff, path);
     } else {
       commandView = undefined;
@@ -180,12 +209,11 @@ function createStepRow(handlers = {}) {
 
   return {
     el,
-    /** @param {import('./state.js').AgentStep} next */
-    update(next) {
+    update(next: AgentStep) {
       if (next === step) return;
       step = next;
       if (step.id !== undefined) el.dataset.stepId = String(step.id);
-      const state = Object.hasOwn(stateLabels, step.state) ? step.state : 'done';
+      const state = (Object.hasOwn(stateLabels, step.state) ? step.state : 'done') as StepState;
       el.dataset.state = state;
       background.hidden = !step.background;
       background.dataset.state = state;
@@ -210,7 +238,7 @@ function createStepRow(handlers = {}) {
       status.hidden = !status.textContent;
       artifactPath = step.kind === 'file' ? handlers.artifactForStep?.(step) ?? '' : '';
       // Any file the step touched gets its icon, not only the artifact kinds that can open in the panel.
-      const fileName = step.kind === 'file' && !(step.info?.files?.length > 1) ? step.info?.path || artifactPath : '';
+      const fileName = step.kind === 'file' && !((step.info?.files?.length ?? 0) > 1) ? step.info?.path || artifactPath : '';
       if (fileIcon.dataset.file !== fileName) {
         fileIcon.dataset.file = fileName;
         fileIcon.replaceChildren(...(fileName ? [createFileIcon(fileName)] : []));
@@ -230,11 +258,10 @@ function createStepRow(handlers = {}) {
 }
 
 /**
- * @param {object} handlers
- * @param {Map<unknown, ReturnType<typeof createStepRow>>} [rows] Rows by step id, shared by the groups of one
- *   message so a row keeps its open detail when its steps move to another group. The owner prunes it.
+ * @param rows Rows by step id, shared by the groups of one message so a row keeps its open detail
+ *   when its steps move to another group. The owner prunes it.
  */
-export function createStepGroup(handlers, rows = new Map()) {
+export function createStepGroup(handlers: StepHandlers, rows: Map<string, StepRow> = new Map()): StepGroup {
   const el = document.createElement('details');
   el.className = 'step-group';
 
@@ -255,12 +282,12 @@ export function createStepGroup(handlers, rows = new Map()) {
   el.append(list);
   const chase = createScrollChase(list);
 
-  let steps = [];
+  let steps: AgentStep[] = [];
   let nameReads = false;
   let inlined = false;
   let openedBefore = false;
 
-  function syncRows() {
+  function syncRows(): void {
     // The list scrolls on its own once it is tall; while the agent works it follows the newest row
     // unless the reader has scrolled up inside it.
     const follows = el.dataset.state === 'running'
@@ -285,16 +312,15 @@ export function createStepGroup(handlers, rows = new Map()) {
     if (!el.open) return;
     syncRows();
     if (!openedBefore && steps.length === 1 && steps[0].detail) {
-      rows.get(steps[0].id).el.open = true;
+      const row = rows.get(steps[0].id);
+      if (row) row.el.open = true;
     }
     openedBefore = true;
   });
 
   return {
     el,
-    /** Whether the reader has this step's row on screen. */
     shows: stepId => el.open && steps.some(step => step.id === stepId),
-    /** Open with the rows as they are: they were already on screen in another group. */
     keepOpen() {
       openedBefore = true;
       el.open = true;
@@ -307,7 +333,7 @@ export function createStepGroup(handlers, rows = new Map()) {
       openedBefore = true;
       el.open = true;
       syncRows();
-      return rows.get(step.id).el;
+      return rows.get(step.id)?.el;
     },
     inline(enabled, expanded) {
       if (summary.hidden !== enabled) summary.hidden = enabled;
@@ -319,7 +345,6 @@ export function createStepGroup(handlers, rows = new Map()) {
         syncRows();
       }
     },
-    /** @param {import('./state.js').AgentStep[]} next @param {boolean} [byActivity] One activity of a longer run. */
     update(next, byActivity = false) {
       if (byActivity === nameReads && next.length === steps.length && next.every((step, i) => step === steps[i])) return;
       steps = next;

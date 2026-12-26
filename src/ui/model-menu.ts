@@ -1,50 +1,53 @@
-import { onLocaleChange, t } from '../core/i18n/index.js';
 // Multi-agent model selector popover with side reasoning submenu.
 
+import { onLocaleChange, t } from '../core/i18n/index.js';
+import type { QuotaSnapshot } from '../core/quota.js';
 import { AGENTS, EFFORTS } from './agents.js';
+import type { ModelInfo } from './agents.js';
 import { createAgentIcon, createIcon } from './icons.js';
+import type { createPopover } from './popover.js';
 import { getFocusableMenuButtons } from './popover.js';
 import { createQuotaBar, describeModelQuota, getAgentFiveHourWindow } from './quota-popover.js';
 import { createSpinner } from './spinner.js';
 import { selectedModel } from './state.js';
+import type { AgentId, AppState, Conversation, EffortLevel } from './state.js';
 
-/**
- * Return Indonesian label for an effort ID.
- * @param {string} effortId
- * @returns {string}
- */
-export function getEffortLabel(effortId) {
+type Popover = ReturnType<typeof createPopover>;
+
+export interface ModelMenuOptions {
+  anchor: HTMLElement;
+  state: AppState;
+  conv: Conversation;
+  onSelectModel: (agent: AgentId, modelId: string, effort: EffortLevel) => void;
+  onRequestModels?: (agent: AgentId, options?: { refresh?: boolean }) => void;
+  getQuota?: () => QuotaSnapshot | null;
+  onOpenQuota?: (anchor: HTMLElement) => void;
+}
+
+export interface ModelMenuRecord {
+  refresh: (state: AppState, conv: Conversation) => void;
+}
+
+interface ModelRowMeta {
+  agentId: AgentId;
+  model: ModelInfo;
+}
+
+/** Return Indonesian label for an effort ID. */
+export function getEffortLabel(effortId: EffortLevel): string {
   return EFFORTS.find((e) => e.id === effortId)?.label || '';
 }
 
-/**
- * Resolve the effort to apply when selecting a model.
- * @param {import('./agents.js').ModelInfo} model
- * @param {import('./state.js').EffortLevel} currentEffort
- * @returns {import('./state.js').EffortLevel}
- */
-export function resolveModelEffort(model, currentEffort) {
+/** Resolve the effort to apply when selecting a model. */
+export function resolveModelEffort(model: ModelInfo, currentEffort: EffortLevel): EffortLevel {
   if (!model.efforts?.length) return currentEffort;
   if (model.efforts.includes(currentEffort)) return currentEffort;
   if (model.efforts.includes('medium')) return 'medium';
   return model.efforts[0];
 }
 
-/**
- * Open the multi-agent model menu popover anchored to the composer model pill.
- * @param {ReturnType<typeof import('./popover.js').createPopover>} popover
- * @param {{
- *   anchor: HTMLElement,
- *   state: ReturnType<typeof import('./state.js').createStore>['state'],
- *   conv: import('./state.js').Conversation,
- *   onSelectModel: (agent: import('./state.js').AgentId, modelId: string, effort: import('./state.js').EffortLevel) => void,
- *   onRequestModels?: (agent: import('./state.js').AgentId, options?: {refresh?: boolean}) => void,
- *   getQuota?: () => import('../core/quota.js').QuotaSnapshot | null,
- *   onOpenQuota?: (anchor: HTMLElement) => void,
- * }} opts
- * @returns {{ refresh: (state: any, conv: any) => void } | null}
- */
-export function openModelMenu(popover, opts) {
+/** Open the multi-agent model menu popover anchored to the composer model pill. */
+export function openModelMenu(popover: Popover, opts: ModelMenuOptions): ModelMenuRecord | null {
   const { anchor, onSelectModel, onRequestModels, getQuota, onOpenQuota } = opts;
   let currentState = opts.state;
   let currentConv = opts.conv;
@@ -61,14 +64,13 @@ export function openModelMenu(popover, opts) {
   const menuBody = document.createElement('div');
   menuBody.className = 'model-menu-body';
 
-  /** @type {HTMLElement | null} */
-  let submenuEl = null;
-  /** @type {HTMLElement | null} */
-  let submenuRow = null;
+  let submenuEl: HTMLElement | null = null;
+  let submenuRow: HTMLElement | null = null;
   let hoverArmed = false;
+  // Metadata for model rows, read by the ArrowRight keyboard shortcut.
+  const rowMeta = new WeakMap<HTMLElement, ModelRowMeta>();
 
-  /** @param {PointerEvent} event */
-  function onDocumentPointerMove(event) {
+  function onDocumentPointerMove(event: PointerEvent) {
     if (event?.pointerType === 'touch') return;
     hoverArmed = true;
   }
@@ -90,14 +92,8 @@ export function openModelMenu(popover, opts) {
     }
   }
 
-  /**
-   * Open the side reasoning submenu beside a model row.
-   * @param {HTMLElement} rowEl
-   * @param {import('./state.js').AgentId} agentId
-   * @param {import('./agents.js').ModelInfo} model
-   * @param {boolean} focusFirst
-   */
-  function openSubmenu(rowEl, agentId, model, focusFirst = false) {
+  /** Open the side reasoning submenu beside a model row. */
+  function openSubmenu(rowEl: HTMLElement, agentId: AgentId, model: ModelInfo, focusFirst = false) {
     if (!rowEl || !rowEl.isConnected || !menuBody.contains(rowEl) || !popover.isOpen(anchor)) {
       closeSubmenu(false);
       return;
@@ -202,9 +198,7 @@ export function openModelMenu(popover, opts) {
     }
   }
 
-  /**
-   * Build the grouped model list content.
-   */
+  /** Build the grouped model list content. */
   function renderContent() {
     closeSubmenu(false);
     hoverArmed = false;
@@ -353,7 +347,7 @@ export function openModelMenu(popover, opts) {
           }
           row.appendChild(trail);
 
-          const handleRowHover = (event) => {
+          const handleRowHover = (event: PointerEvent) => {
             if (event?.pointerType === 'touch' || !hoverArmed) return;
             if (hasEfforts) openSubmenu(row, agent.id, model, false);
             else closeSubmenu(false);
@@ -373,8 +367,7 @@ export function openModelMenu(popover, opts) {
             onSelectModel(agent.id, model.id, effort);
           });
 
-          // Store metadata for ArrowRight keyboard navigation
-          /** @type {any} */ (row)._modelMeta = { agentId: agent.id, model };
+          rowMeta.set(row, { agentId: agent.id, model });
           frag.appendChild(row);
         }
       }
@@ -444,9 +437,8 @@ export function openModelMenu(popover, opts) {
 
   renderContent();
 
-  /** @param {KeyboardEvent} event */
-  function handleKeyDown(event) {
-    const active = /** @type {HTMLElement | null} */ (document.activeElement);
+  function handleKeyDown(event: KeyboardEvent): boolean {
+    const active = document.activeElement as HTMLElement | null;
     const inSub = Boolean(submenuEl && active && submenuEl.contains(active));
 
     if (inSub && submenuEl) {
@@ -459,7 +451,7 @@ export function openModelMenu(popover, opts) {
         const buttons = getFocusableMenuButtons(submenuEl);
         if (!buttons.length) return true;
         event.preventDefault();
-        const idx = buttons.indexOf(/** @type {HTMLButtonElement} */ (active));
+        const idx = buttons.indexOf(active as HTMLButtonElement);
         const delta = event.key === 'ArrowDown' ? 1 : -1;
         buttons[(idx + delta + buttons.length) % buttons.length].focus();
         return true;
@@ -467,8 +459,9 @@ export function openModelMenu(popover, opts) {
       return false;
     }
 
-    if (event.key === 'ArrowRight' && active && /** @type {any} */ (active)._modelMeta) {
-      const { agentId, model } = /** @type {any} */ (active)._modelMeta;
+    const meta = active ? rowMeta.get(active) : undefined;
+    if (event.key === 'ArrowRight' && active && meta) {
+      const { agentId, model } = meta;
       if (model.efforts?.length) {
         event.preventDefault();
         openSubmenu(active, agentId, model, true);
@@ -479,7 +472,7 @@ export function openModelMenu(popover, opts) {
   }
 
   const ownerDocument = document;
-  let stopTranslation;
+  let stopTranslation: (() => boolean) | undefined;
   const opened = popover.openCustom({
     anchor,
     content: menuBody,
@@ -502,7 +495,7 @@ export function openModelMenu(popover, opts) {
   if (!opened) return null;
   stopTranslation = onLocaleChange(() => {
     if (globalThis.document !== ownerDocument) {
-      stopTranslation();
+      stopTranslation?.();
       return;
     }
     renderContent();

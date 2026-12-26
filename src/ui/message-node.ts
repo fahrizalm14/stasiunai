@@ -8,14 +8,60 @@ import { enableCopy } from './clipboard.js';
 import { getAgentLabel } from './agents.js';
 import { MISSING_SESSION_CODE } from '../core/agents/missing-session.js';
 import { createAgentIcon, createIcon } from './icons.js';
-import { isLimitBlocking } from '../core/limit-switch.js';
+import { AGENT_IDS, isLimitBlocking } from '../core/limit-switch.js';
 import { createImageStrip, imagePathsFromSteps, splitUploadedImages } from './message-images.js';
-import { createBlockedCard, createMemoryActionCard, createQuestionCard } from './turn-cards.js';
+import { createBlockedCard, createMemoryActionCard, createQuestionCard, type TurnCardHandlers } from './turn-cards.js';
 import { createAnswerFiles } from './answer-files.js';
 import { changedFiles } from './step-summary.js';
 import { turnBreakdown } from './context-meter.js';
 import { renderUserText } from './user-text.js';
 import { formatDuration, formatRelativeTime } from './time.js';
+import type { AgentId, AgentStep, ChatMessage } from './state.js';
+
+/** Callbacks supplied by the chat view; each message node calls the ones it needs. */
+export interface MessageNodeHandlers extends TurnCardHandlers {
+  onRetry: (messageId: string) => void;
+  onRecoverSession?: (messageId: string) => void;
+  onRunInBackground?: (messageId: string) => void;
+  onContinueWith?: (agent: AgentId | undefined, messageId: string) => void;
+  onEditMessage?: (text: string, messageId: string) => void;
+  describeQuota?: (agent: AgentId | undefined, model: string | undefined) => string;
+  suggestAgent?: (agent: AgentId | undefined) => string | null | undefined;
+  artifactForStep?: (step: AgentStep) => string | undefined;
+  onOpenArtifact?: (path: string) => void;
+  onOpenChanges?: (path?: string) => void;
+  onOpenLocalLink?: (href: string) => void;
+  onOpenImage?: (path: string) => void;
+  loadImage?: (path: string) => Promise<string>;
+  displayPath?: (path: string) => string;
+}
+
+/** Handle returned for every message kind; timeline-only members are absent on user and divider rows. */
+export interface MessageNodeRecord {
+  el: HTMLElement;
+  update: (next: ChatMessage) => void;
+  revealWork?: (stepId?: string | number) => HTMLElement | undefined;
+  cleanup?: () => void;
+}
+
+/** Usage fields read by the footer; cache and thinking counts come from the adapter. */
+type TurnUsage = NonNullable<ChatMessage['usage']> & {
+  cacheWriteTokens?: number | null;
+  cacheReadTokens?: number | null;
+  thinkingTokens?: number | null;
+  usageScope?: string;
+};
+
+/** Fields compared on each update so unchanged finished messages skip re-rendering. */
+type MessageSnapshot = Pick<ChatMessage,
+  'status' | 'text' | 'answerOffset' | 'appActionError' | 'blocked' | 'mcpIssue' | 'networkIssue'
+  | 'appActionStart' | 'durationMs' | 'error' | 'usage' | 'agent' | 'model' | 'effort' | 'retryContext'
+> & {
+  steps: AgentStep[];
+  limitKey: string;
+  notesLen: number;
+  questionKey: string;
+};
 
 const statusLabels = {
   get streaming() { return t('chat.ui.0'); },
@@ -26,13 +72,20 @@ const statusLabels = {
   get blocked() { return t('chat.ui.5'); },
 };
 
+type StatusKey = keyof typeof statusLabels;
+
 const activityLabels = {
   get preparing() { return t('chat.ui.6'); },
   get waiting() { return t('chat.ui.7'); },
   get working() { return statusLabels.streaming; },
 };
 
-function createMessageCopy(getText) {
+/** Guards the status lookup so only real status labels are read from the table. */
+function isStatusKey(value: unknown): value is StatusKey {
+  return typeof value === 'string' && Object.hasOwn(statusLabels, value);
+}
+
+function createMessageCopy(getText: () => string): HTMLSpanElement {
   const control = document.createElement('span');
   control.className = 'msg-copy-control';
   const button = document.createElement('button');
@@ -61,12 +114,11 @@ function createMessageCopy(getText) {
 
 /**
  * Compact message timestamp: a short clock time with a full relative/date tooltip.
- * @param {number | undefined} timestamp
  */
-function createMessageTime(timestamp) {
+function createMessageTime(timestamp: number | undefined): HTMLTimeElement {
   const time = document.createElement('time');
   time.className = 'msg-time';
-  if (!Number.isFinite(timestamp) || timestamp <= 0) {
+  if (typeof timestamp !== 'number' || !Number.isFinite(timestamp) || timestamp <= 0) {
     time.hidden = true;
     return time;
   }
@@ -81,21 +133,21 @@ function createMessageTime(timestamp) {
 
 /**
  * Format token usage including cache write/read and thinking breakdown when present.
- * @param {any} usage
- * @returns {string}
  */
-function formatUsage(usage) {
+function formatUsage(usage: TurnUsage | null | undefined): string {
   if (!usage) return '';
   const { totalIn: inTok, output: outTok, cacheWrite, cacheRead, fresh, thinking } = turnBreakdown(usage);
   if (inTok <= 0 && outTok <= 0) return '';
-  const fmt = n => n.toLocaleString(getLocale());
+  const fmt = (n: number): string => n.toLocaleString(getLocale());
   let inPart = t('remaining.dynamic.0', { count: fmt(inTok) });
-  if (cacheWrite > 0 || cacheRead > 0) {
-    const details = fresh === null ? [] : [t('remaining.dynamic.1', { count: fmt(fresh) })];
-    if (cacheWrite > 0) details.push(t('remaining.dynamic.2', { count: fmt(cacheWrite) }));
-    if (cacheRead > 0) {
-      const hitRate = inTok > 0 ? ` (${Math.round((cacheRead / inTok) * 100)}%)` : '';
-      details.push(`${t('remaining.dynamic.3', { count: fmt(cacheRead) })}${hitRate}`);
+  const writeTokens = cacheWrite ?? 0;
+  const readTokens = cacheRead ?? 0;
+  if (writeTokens > 0 || readTokens > 0) {
+    const details: string[] = fresh === null ? [] : [t('remaining.dynamic.1', { count: fmt(fresh) })];
+    if (writeTokens > 0) details.push(t('remaining.dynamic.2', { count: fmt(writeTokens) }));
+    if (readTokens > 0) {
+      const hitRate = inTok > 0 ? ` (${Math.round((readTokens / inTok) * 100)}%)` : '';
+      details.push(`${t('remaining.dynamic.3', { count: fmt(readTokens) })}${hitRate}`);
     }
     inPart = `${inPart} (${details.join(' · ')})`;
   }
@@ -107,10 +159,13 @@ function formatUsage(usage) {
 
 /**
  * Create a DOM record for a single message.
- * @param {import('./state.js').ChatMessage} msg
- * @param {{ onRetry: (messageId: string) => void, onRecoverSession?: (messageId: string) => void, [handler: string]: any }} handlers
  */
-export function createMessageNode(msg, handlers) {
+/** Narrow a DOM dataset value to a known agent id; anything else is treated as no agent. */
+function agentIdOf(value: string | undefined): AgentId | undefined {
+  return AGENT_IDS.find(id => id === value);
+}
+
+export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandlers): MessageNodeRecord {
   if (msg.role === 'user') {
     const row = document.createElement('div');
     row.className = 'msg-row msg-row-user';
@@ -118,7 +173,7 @@ export function createMessageNode(msg, handlers) {
     bubble.className = 'msg-bubble-user';
     const { text: plainText, paths: uploaded } = splitUploadedImages(msg.text || '');
     if (uploaded.length) {
-      const uploads = createImageStrip(/** @type {any} */ (handlers));
+      const uploads = createImageStrip(handlers);
       uploads.update(uploaded);
       bubble.append(uploads.el);
     }
@@ -132,7 +187,7 @@ export function createMessageNode(msg, handlers) {
     // Time and actions sit under the bubble so the message itself stays uncluttered.
     const time = createMessageTime(msg.createdAt);
     const copy = plainText ? createMessageCopy(() => plainText) : null;
-    let edit = null;
+    let edit: HTMLButtonElement | null = null;
     if (plainText && typeof handlers.onEditMessage === 'function') {
       edit = document.createElement('button');
       edit.type = 'button';
@@ -140,7 +195,7 @@ export function createMessageNode(msg, handlers) {
       edit.setAttribute('aria-label', t('chat.ui.11'));
       edit.title = t('chat.ui.12');
       edit.append(createIcon('pencil', { size: 15 }));
-      edit.addEventListener('click', () => handlers.onEditMessage(plainText, msg.id));
+      edit.addEventListener('click', () => handlers.onEditMessage?.(plainText, msg.id));
     }
     if (copy || edit || !time.hidden) {
       const meta = document.createElement('div');
@@ -173,7 +228,7 @@ export function createMessageNode(msg, handlers) {
     details.append(pill, body);
     divider.appendChild(details);
     // Summary text only arrives after the handoff is built; reveal the toggle then.
-    const apply = next => {
+    const apply = (next: ChatMessage): void => {
       body.textContent = next.summary || '';
       details.classList.toggle('has-summary', Boolean(next.summary));
       if (!next.summary) details.open = false;
@@ -197,7 +252,7 @@ export function createMessageNode(msg, handlers) {
   label.className = 'msg-agent-label';
   const model = document.createElement('span');
   model.className = 'msg-agent-model';
-  let identityAgent = null;
+  let identityAgent: string | null = null;
   identity.append(label, model);
 
   const activity = document.createElement('span');
@@ -232,7 +287,7 @@ export function createMessageNode(msg, handlers) {
   header.append(metadata, headerSide);
 
   const timeline = createMessageTimeline({ ...handlers,
-    artifactForStep: step => msg.managedArtifacts && !/** @type {any} */ (step).output ? '' : handlers.artifactForStep?.(step),
+    artifactForStep: step => msg.managedArtifacts && !step.output ? '' : handlers.artifactForStep?.(step),
   }, { startedAt: msg.startedAt ?? msg.createdAt });
 
   const notesEl = document.createElement('p');
@@ -307,12 +362,12 @@ export function createMessageNode(msg, handlers) {
   limitBtn.type = 'button';
   limitBtn.className = 'btn-retry msg-limit-continue';
   limitBtn.hidden = true;
-  limitBtn.addEventListener('click', () => handlers.onContinueWith?.(limitBtn.dataset.agent, msg.id));
+  limitBtn.addEventListener('click', () => handlers.onContinueWith?.(agentIdOf(limitBtn.dataset.agent), msg.id));
   limitBox.append(limitText, limitBtn);
 
-  const imageStrip = createImageStrip(/** @type {any} */ (handlers));
-  const turnChanges = createTurnChanges(/** @type {any} */ (handlers));
-  const questionCard = createQuestionCard(/** @type {any} */ (handlers), () => msg.id);
+  const imageStrip = createImageStrip(handlers);
+  const turnChanges = createTurnChanges(handlers);
+  const questionCard = createQuestionCard(handlers, () => msg.id);
   // Pending questions are answered in the dock above the composer; the transcript keeps a marker.
   const questionNote = document.createElement('p');
   questionNote.className = 'msg-question-note';
@@ -331,10 +386,9 @@ export function createMessageNode(msg, handlers) {
   article.append(header, timeline.el, proposal.node, imageStrip.el, deliveries.el, turnChanges.el, questionCard.el, questionNote, blockedCard.el, memoryCard.el,
     notesEl, limitBox, errorBox, usageEl);
 
-  let lastSnap = null;
+  let lastSnap: MessageSnapshot | null = null;
 
-  /** @param {import('./state.js').ChatMessage} nextMsg */
-  function update(nextMsg) {
+  function update(nextMsg: ChatMessage): void {
     msg = nextMsg;
     memoryCard.update(nextMsg.memoryAction, nextMsg.appActionError);
     // Active pending questions live in the above-composer turn dock; the transcript keeps a marker
@@ -352,29 +406,30 @@ export function createMessageNode(msg, handlers) {
     // The card reads the shared quota store, so it stays in sync with the sidebar and model picker.
     const liveQuota = limit ? handlers.describeQuota?.(nextMsg.agent, nextMsg.model) ?? '' : '';
     const limitKey = limit ? `${limit.status ?? ''}|${limit.utilization ?? ''}|${limit.resetsAt ?? ''}|${liveQuota}` : '';
+    const prev = lastSnap;
     if (
-      lastSnap &&
+      prev &&
       nextMsg.status !== 'streaming' &&
-      lastSnap.status === nextMsg.status &&
-      lastSnap.text === nextMsg.text &&
-      lastSnap.answerOffset === nextMsg.answerOffset &&
-      lastSnap.appActionError === nextMsg.appActionError &&
-      lastSnap.blocked === nextMsg.blocked &&
-      lastSnap.mcpIssue === nextMsg.mcpIssue &&
-      lastSnap.networkIssue === nextMsg.networkIssue &&
-      lastSnap.appActionStart === nextMsg.appActionStart &&
-      lastSnap.steps.length === steps.length &&
-      steps.every((item, index) => item === lastSnap.steps[index]) &&
-      lastSnap.durationMs === nextMsg.durationMs &&
-      lastSnap.error === nextMsg.error &&
-      lastSnap.usage === nextMsg.usage &&
-      lastSnap.limitKey === limitKey &&
-      lastSnap.notesLen === notesLen &&
-      lastSnap.agent === nextMsg.agent &&
-      lastSnap.model === nextMsg.model &&
-      lastSnap.effort === nextMsg.effort &&
-      lastSnap.questionKey === questionKey &&
-      lastSnap.retryContext === nextMsg.retryContext
+      prev.status === nextMsg.status &&
+      prev.text === nextMsg.text &&
+      prev.answerOffset === nextMsg.answerOffset &&
+      prev.appActionError === nextMsg.appActionError &&
+      prev.blocked === nextMsg.blocked &&
+      prev.mcpIssue === nextMsg.mcpIssue &&
+      prev.networkIssue === nextMsg.networkIssue &&
+      prev.appActionStart === nextMsg.appActionStart &&
+      prev.steps.length === steps.length &&
+      steps.every((item, index) => item === prev.steps[index]) &&
+      prev.durationMs === nextMsg.durationMs &&
+      prev.error === nextMsg.error &&
+      prev.usage === nextMsg.usage &&
+      prev.limitKey === limitKey &&
+      prev.notesLen === notesLen &&
+      prev.agent === nextMsg.agent &&
+      prev.model === nextMsg.model &&
+      prev.effort === nextMsg.effort &&
+      prev.questionKey === questionKey &&
+      prev.retryContext === nextMsg.retryContext
     ) {
       return;
     }
@@ -417,17 +472,19 @@ export function createMessageNode(msg, handlers) {
     copyText = nextMsg.text || '';
     const appActionStart = nextMsg.appActionStart ?? (nextMsg.managedArtifacts && nextMsg.status === 'streaming'
       ? readChatAction(copyText, true)?.start : undefined);
-    if (Number.isSafeInteger(appActionStart)) copyText = copyText.slice(0, appActionStart);
+    if (typeof appActionStart === 'number' && Number.isSafeInteger(appActionStart)) copyText = copyText.slice(0, appActionStart);
     const visibleText = proposal.update(isStreaming ? '' : copyText);
     copy.hidden = !copyText;
 
     const blockedNow = nextMsg.blocked?.state === 'blocked' && !isStreaming;
-    const status = blockedNow ? 'blocked' : Object.hasOwn(statusLabels, nextMsg.status) ? nextMsg.status : '';
-    const statusText = (isStreaming && activityLabels[nextMsg.activity]) || statusLabels[status] || '';
+    const status: StatusKey | '' = blockedNow ? 'blocked' : isStatusKey(nextMsg.status) ? nextMsg.status : '';
+    const statusText = (isStreaming && nextMsg.activity ? activityLabels[nextMsg.activity] : '')
+      || (status ? statusLabels[status] : '')
+      || '';
     if (statusLabel.textContent !== statusText) statusLabel.textContent = statusText;
     // While waiting on the CLI, keep the phase label visible; active turns collapse to dots.
     const badgeActivity = isStreaming
-      ? (['preparing', 'waiting'].includes(nextMsg.activity) ? nextMsg.activity : 'working') : '';
+      ? (nextMsg.activity === 'preparing' || nextMsg.activity === 'waiting' ? nextMsg.activity : 'working') : '';
     if (statusBadge.dataset.state !== status || (statusBadge.dataset.activity ?? '') !== badgeActivity) {
       statusBadge.dataset.state = status;
       statusBadge.dataset.activity = badgeActivity;
@@ -437,16 +494,21 @@ export function createMessageNode(msg, handlers) {
     }
 
     workLabel.hidden = isStreaming || typeof nextMsg.durationMs !== 'number';
-    if (!workLabel.hidden) workLabel.textContent = formatDuration(nextMsg.durationMs);
+    if (!workLabel.hidden) workLabel.textContent = formatDuration(nextMsg.durationMs ?? 0);
 
     // A trailing permission block is hidden once the dock offers its choice: Plan turns, or a matching issue.
     const requestKind = planPermissionKind(copyText);
-    const offered = ['read-only', 'read'].includes(nextMsg.blocked?.permission ?? nextMsg.retryContext?.permission)
-      || Boolean({ mcp: nextMsg.mcpIssue, network: nextMsg.networkIssue, auto: nextMsg.blocked }[requestKind ?? '']);
+    const requestPending = requestKind !== null && Boolean({
+      mcp: nextMsg.mcpIssue,
+      network: nextMsg.networkIssue,
+      auto: nextMsg.blocked,
+    }[requestKind]);
+    const permission: string = nextMsg.blocked?.permission ?? nextMsg.retryContext?.permission ?? '';
+    const offered = ['read-only', 'read'].includes(permission) || requestPending;
     const permissionRange = offered ? planPermissionRange(copyText) : null;
-    const paths = nextMsg.managedArtifacts && !isStreaming
+    const paths: string[] = nextMsg.managedArtifacts && !isStreaming
       ? [...new Set(steps.filter(step => step.output && step.kind === 'file').map(step => step.detail))] : [];
-    const showPath = handlers.displayPath ?? (path => path);
+    const showPath: (path: string) => string = handlers.displayPath ?? (path => path);
     const changed = changedFiles(steps);
     const changedKeys = new Set(changed.flatMap(file => [file.path, showPath(file.path)]));
     const deliveryPaths = paths.filter(path => !changedKeys.has(path) && !changedKeys.has(showPath(path)));
@@ -462,9 +524,9 @@ export function createMessageNode(msg, handlers) {
     if (notesEl.textContent !== notes) notesEl.textContent = notes;
 
     // Limit
-    if (limit && ((limit.status && limit.status !== 'allowed') || limit.utilization >= 0.8)) {
+    if (limit && ((limit.status && limit.status !== 'allowed') || (limit.utilization ?? 0) >= 0.8)) {
       limitBox.hidden = false;
-      const resetInfo = nextMsg.limit.resetsAt
+      const resetInfo = limit.resetsAt
         ? t('chat.quota_reset', { time: new Date(limit.resetsAt).toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit' }) })
         : '';
       const blocked = isLimitBlocking(limit);
@@ -526,4 +588,3 @@ export function createMessageNode(msg, handlers) {
   update(msg);
   return { el: article, update, revealWork: timeline.revealWork, cleanup: timeline.cleanup };
 }
-

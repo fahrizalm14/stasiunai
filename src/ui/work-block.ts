@@ -6,17 +6,32 @@ import { createStats, updateStats } from './step-views.js';
 import { createIcon } from './icons.js';
 import { createDotMatrix } from './spinner.js';
 import { formatDuration } from './time.js';
+import type { AgentStep } from './state.js';
 
-/** @param {string} text */
-function oneLine(text, max = 80) {
+export interface WorkBlockOptions {
+  /** Turn start time for the live elapsed counter. */
+  startedAt?: number;
+}
+
+export interface WorkBlock {
+  el: HTMLDetailsElement;
+  body: HTMLDivElement;
+  /**
+   * @param steps All steps inside the block.
+   * @param current Latest activity (running step or narration), shown while live.
+   * @param live Whether the turn is still running.
+   * @param background A task is still running after the reply finished.
+   */
+  update(steps: AgentStep[], current: string, live: boolean, background?: boolean): void;
+  cleanup(): void;
+}
+
+function oneLine(text: string, max = 80): string {
   const line = text.trim().split('\n')[0].trim();
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
-/**
- * @param {{ startedAt?: number }} [options] Turn start time for the live elapsed counter.
- */
-export function createWorkBlock(options = {}) {
+export function createWorkBlock(options: WorkBlockOptions = {}): WorkBlock {
   const el = document.createElement('details');
   el.className = 'work-block';
 
@@ -46,19 +61,19 @@ export function createWorkBlock(options = {}) {
   const body = document.createElement('div');
   body.className = 'work-block-body';
   el.append(summary, body);
-  let lastSteps = [];
+  let lastSteps: AgentStep[] = [];
   let failed = false;
   let indicatorLive = false;
-  let timer = null;
-  const startedAt = Number.isFinite(options.startedAt) && options.startedAt > 0 ? options.startedAt : 0;
+  let timer: ReturnType<typeof setInterval> | null = null;
+  const startedAt = Number.isFinite(options.startedAt) && (options.startedAt ?? 0) > 0 ? (options.startedAt ?? 0) : 0;
 
-  function stopTimer() {
+  function stopTimer(): void {
     if (!timer) return;
     clearInterval(timer);
     timer = null;
   }
 
-  function syncTimer(live) {
+  function syncTimer(live: boolean): void {
     if (!live || !startedAt) {
       duration.hidden = true;
       duration.textContent = '';
@@ -76,12 +91,6 @@ export function createWorkBlock(options = {}) {
   return {
     el,
     body,
-    /**
-     * @param {import('./state.js').AgentStep[]} steps All steps inside the block.
-     * @param {string} current Latest activity (running step or narration), shown while live.
-     * @param {boolean} live
-     * @param {boolean} [background] A task is still running after the reply finished.
-     */
     update(steps, current, live, background = false) {
       if (!label.textContent || steps.length !== lastSteps.length || steps.some((step, index) => step !== lastSteps[index])) {
         lastSteps = steps;

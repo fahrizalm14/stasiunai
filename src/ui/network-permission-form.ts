@@ -1,7 +1,21 @@
 // Network access choices for a failed turn.
 import { t } from '../core/i18n/index.js';
 
-export function createNetworkPermissionForm({ detail, onConfirm, onConfirmChat, onDeny, aria = t('composer.network.form_aria') }) {
+export interface NetworkPermissionFormOptions {
+  detail: string;
+  onConfirm: () => unknown;
+  onConfirmChat: () => unknown;
+  onDeny: () => unknown;
+  aria?: string;
+}
+
+export function createNetworkPermissionForm({
+  detail,
+  onConfirm,
+  onConfirmChat,
+  onDeny,
+  aria = t('composer.network.form_aria'),
+}: NetworkPermissionFormOptions): { form: HTMLFormElement } {
   const form = document.createElement('form');
   form.className = 'network-permission-form';
   form.setAttribute('aria-label', aria);
@@ -31,7 +45,7 @@ export function createNetworkPermissionForm({ detail, onConfirm, onConfirmChat, 
   status.setAttribute('role', 'status');
   status.hidden = true;
 
-  async function decide(action) {
+  async function decide(action: () => unknown): Promise<void> {
     if (confirm.disabled) return;
     confirm.disabled = deny.disabled = chat.disabled = true;
     form.setAttribute('aria-busy', 'true');
@@ -52,7 +66,7 @@ export function createNetworkPermissionForm({ detail, onConfirm, onConfirmChat, 
   }
 
   deny.addEventListener('click', () => decide(onDeny));
-  form.addEventListener('submit', async event => {
+  form.addEventListener('submit', async (event: SubmitEvent) => {
     event.preventDefault();
     await decide(event.submitter === chat ? onConfirmChat : onConfirm);
   });

@@ -8,47 +8,91 @@ import { canGrantTurnNetwork } from '../core/turn-network.js';
 import { t } from '../core/i18n/index.js';
 import { getAgentLabel } from './agents.js';
 import { createQueueStrip } from './task-panel.js';
-import { createTaskQueue } from './task-queue.js';
-import { activeTurnPrompt, createTurnDock } from './turn-dock.js';
+import { createTaskQueue, type SubmitInput, type TaskTurns } from './task-queue.js';
+import { activeTurnPrompt, createTurnDock, type TurnDockHandlers } from './turn-dock.js';
 import { createWorktreeDialog } from './worktree-dialog.js';
 import { createWorktreePill } from './worktree-pill.js';
 import { createWorktrees } from './worktrees.js';
-import { createResumePill } from './resume-pill.js';
-import { readSessionForImport, scanAgySessions, scanClaudeSessions, scanCodexSessions } from '../core/cli-sessions/scan.js';
+import { createResumePill, type ResumePill } from './resume-pill.js';
+import { readSessionForImport, scanAgySessions, scanClaudeSessions, scanCodexSessions, type CliSessionItem } from '../core/cli-sessions/scan.js';
+import type { createChatTurns } from './turns.js';
+import type { createPersistence } from './persist.js';
+import type { createQuotaStore } from '../core/quota.js';
+import type { Platform } from '../platform/contract.js';
+import type { HostPlatform } from '../core/agents/common.js';
+import type { ChatMessage, Conversation, Store } from './state.js';
+import type { ToastTone } from './toast.js';
+import type { MessageNodeHandlers } from './message-node.js';
 
-/** @typedef {import('./state.js').Conversation} Conversation */
+type ChatTurns = ReturnType<typeof createChatTurns>;
+type QuotaStore = ReturnType<typeof createQuotaStore>;
+type Persistence = ReturnType<typeof createPersistence>;
+type WorktreePill = ReturnType<typeof createWorktreePill>;
+type TurnDock = ReturnType<typeof createTurnDock>;
+type TaskQueue = ReturnType<typeof createTaskQueue>;
+/** Optional settle details the queue accepts (queue id and skip flag). */
+type QueueSettleInfo = Parameters<TaskQueue['onSettled']>[2];
+type WorktreePillPopover = Parameters<typeof createWorktreePill>[0]['popover'];
+
+/** Options the toaster accepts; `tone` matches the toaster's own tone list. */
+export interface ToastOptions {
+  tone?: ToastTone;
+  actionLabel?: string;
+  onAction?: (() => void) | null;
+  ms?: number;
+  turnRequest?: boolean;
+}
+export type ToastFn = (message: string, options?: ToastOptions) => void;
 
 /**
- * @param {{
- *   store: ReturnType<typeof import('./state.js').createStore>,
- *   getTurns: () => ReturnType<typeof import('./turns.js').createChatTurns>,
- *   persistence: ReturnType<typeof import('./persist.js').createPersistence>,
- *   quota: ReturnType<typeof import('../core/quota.js').createQuotaStore>,
- *   getPlatform: () => import('../core/agents/common.js').HostPlatform | null,
- *   onWorkdirChange?: (conv: Conversation) => void,
- *   compactChat?: (conv: Conversation) => Promise<boolean | null>,
- * }} deps
+ * Optional bridge-only methods for notification access. The Platform type does not declare them,
+ * so they are added here; the host may leave them out.
  */
-export function createTaskFeatures({ store, getTurns, persistence, quota, getPlatform, onWorkdirChange, compactChat }) {
-  /** @type {(message: string, options?: any) => void} */
-  let toast = (_message, _options) => {};
+type NotifyApp = Platform['app'] & {
+  notificationAccessState?: () => Promise<unknown>;
+  requestNotificationAccess?: () => Promise<unknown>;
+};
+
+export interface TaskFeaturesDeps {
+  store: Store;
+  getTurns: () => ChatTurns;
+  persistence: Persistence;
+  quota: QuotaStore;
+  getPlatform: () => HostPlatform | null;
+  onWorkdirChange?: (conv: Conversation) => void;
+  compactChat?: (conv: Conversation) => Promise<boolean | null>;
+}
+
+/** Message text for a thrown value, or '' when there is none. */
+function errorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'object' && error !== null && 'message' in error && typeof error.message === 'string') return error.message;
+  return '';
+}
+
+/** A host session the queue still tracks: running, or exited but not yet released. */
+function isLiveSession(value: unknown): value is { id: string } {
+  if (typeof value !== 'object' || value === null || !('id' in value) || !('state' in value)) return false;
+  return typeof value.id === 'string' && (value.state === 'running' || value.state === 'exited');
+}
+
+export function createTaskFeatures({ store, getTurns, persistence, quota, getPlatform, onWorkdirChange, compactChat }: TaskFeaturesDeps) {
+  let toast: ToastFn = () => {};
   let notificationOffered = false;
-  const turnsProxy = /** @type {any} */ ({
-    send: (...args) => /** @type {any} */ (getTurns()).send(...args),
+  const turnsProxy: TaskTurns = {
+    send: (...args) => getTurns().send(...args),
     stop: conv => getTurns().stop(conv),
-    adopt: (...args) => /** @type {any} */ (getTurns()).adopt(...args),
-    input: (...args) => /** @type {any} */ (getTurns()).input(...args),
-    canInput: (...args) => /** @type {any} */ (getTurns()).canInput(...args),
-    folderOwner: (...args) => /** @type {any} */ (getTurns()).folderOwner(...args),
-    answerApproval: (...args) => /** @type {any} */ (getTurns()).answerApproval(...args),
-  });
+    adopt: (...args) => getTurns().adopt(...args),
+    input: (...args) => getTurns().input(...args),
+    canInput: (...args) => getTurns().canInput(...args),
+    folderOwner: (...args) => getTurns().folderOwner(...args),
+  };
 
   /**
    * Whether the user is actually looking at this chat right now. A visible document can still
    * belong to an unfocused window, so the document must also report focus when supported.
-   * @param {Conversation} conv
    */
-  function isChatSeen(conv) {
+  function isChatSeen(conv: Conversation): boolean {
     if (conv.id !== store.state.activeConversationId) return false;
     if (typeof document === 'undefined') return true;
     const visibility = document.visibilityState;
@@ -60,13 +104,13 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
   }
 
   /** Notify when a turn needs a decision, or when a result arrives outside the chat in view. */
-  function notifyDone(conv, message) {
+  function notifyDone(conv: Conversation, message: ChatMessage): void {
     if (conv.deleting) return;
     const prompt = activeTurnPrompt(conv);
     const turnRequest = prompt?.message === message && (
       prompt.kind === 'question' || prompt.kind === 'mcp' ||
       (prompt.kind === 'network' && message.networkIssue?.canRetry) ||
-      (prompt.kind === 'blocked' && message.blocked.actions?.some(action =>
+      (prompt.kind === 'blocked' && message.blocked?.actions?.some(action =>
         action === 'change-permission' || action === 'manage-desktop'))
     );
     const seen = isChatSeen(conv);
@@ -81,23 +125,29 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     else notify(text, turnRequest);
   }
 
-  function notify(text, turnRequest = false) {
+  function notify(text: string, turnRequest = false): void {
     const platform = getPlatform();
-    const options = turnRequest ? { turnRequest } : undefined;
+    const options: ToastOptions | undefined = turnRequest ? { turnRequest } : undefined;
     void (async () => {
       let shown = false;
-      try { shown = /** @type {unknown} */ (await platform?.app?.notify?.(text)) === true; } catch { /* Use the in-app fallback. */ }
+      try {
+        // A host may answer with a boolean; a plain void result means the notice was not shown here.
+        const result: unknown = await platform?.app?.notify?.(text);
+        shown = result === true;
+      } catch { /* Use the in-app fallback. */ }
       if (shown) {
         if (turnRequest) toast(text, { turnRequest });
         return;
       }
-      const app = /** @type {any} */ (platform?.app);
-      let access = 'unavailable';
+      const app = platform?.app as NotifyApp | undefined;
+      let access: unknown = 'unavailable';
       try { access = await app?.notificationAccessState?.() ?? 'unavailable'; } catch { /* Use a plain toast. */ }
       if (!notificationOffered && access === 'prompt' && app?.requestNotificationAccess) {
+        // Keep the narrowed host object: calling through it preserves `this` for the bridge method.
+        const bridge = app;
         notificationOffered = true;
         toast(`${text}. Izinkan notifikasi agar kabar tugas tampil saat aplikasi di latar belakang.`, {
-          ...options, actionLabel: 'Izinkan', onAction: () => { void app.requestNotificationAccess(); },
+          ...options, actionLabel: 'Izinkan', onAction: () => { void bridge.requestNotificationAccess?.(); },
         });
       } else toast(text, options);
     })();
@@ -106,12 +156,14 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
   const queue = createTaskQueue({
     store, turns: turnsProxy,
     getRepo: () => persistence.getRepo(), getChats: () => persistence.getChatsService(),
-    quotaState: (agent, model) => quota.status(/** @type {any} */ (agent), model ?? '').state,
+    quotaState: (agent, model) => quota.status(agent, model ?? '').state,
     ensureLoaded: conv => persistence.ensureLoaded(conv),
     // Turns the host still owns after a reload (bridge sessions); the desktop host has none.
-    liveTurns: async () => (await /** @type {any} */ (getPlatform())?.sessions?.list?.() ?? [])
-      .filter(session => session.state === 'running' || session.state === 'exited').map(session => session.id),
-    releaseTurn: id => /** @type {any} */ (getPlatform())?.sessions?.kill?.(id, 'SIGKILL'),
+    liveTurns: async () => {
+      const sessions: unknown = await getPlatform()?.sessions?.list?.();
+      return Array.isArray(sessions) ? sessions.filter(isLiveSession).map(session => session.id) : [];
+    },
+    releaseTurn: id => Promise.resolve(getPlatform()?.sessions?.kill?.(id, 'SIGKILL')),
     notifyDone,
     onRetryNeedsConfirmation({ conv, message, context, override }) {
       const folder = context?.cwd || conv.cwd || '~';
@@ -138,12 +190,11 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
   /**
    * CLI sessions the Resume pill can show: only the chat's folder (`~` when none), and never a session
    * that is already attached to a chat.
-   * @param {string} agent @param {string} cwd
    */
-  async function listCliSessions(agent, cwd) {
+  async function listCliSessions(agent: string, cwd: string): Promise<CliSessionItem[]> {
     const platform = getPlatform();
     if (!platform) throw new Error('Platform belum siap.');
-    const attached = new Set(await persistence.getRepo()?.listAgentSessionIds(agent) ?? []);
+    const attached = new Set<string>(await persistence.getRepo()?.listAgentSessionIds(agent) ?? []);
     const options = { cwd, exclude: attached };
     if (agent === 'claude') return scanClaudeSessions(platform, options);
     if (agent === 'codex') return scanCodexSessions(platform, options);
@@ -151,75 +202,68 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     return [];
   }
 
-  /** Read a listed session and attach it to an empty chat. @param {Conversation} conv @param {any} item */
-  async function importSessionInto(conv, item) {
+  /** Read a listed session and attach it to an empty chat. */
+  async function importSessionInto(conv: Conversation, item: CliSessionItem): Promise<boolean> {
     const platform = getPlatform();
     if (!platform) return false;
     const detail = await readSessionForImport(platform, item);
     return persistence.importCliSession(conv, { item, cwd: detail.cwd || item.cwd, messages: detail.messages });
   }
 
-  /** Stop the running turn of any chat (sidebar row menu). @param {string} id */
-  function stopConversation(id) {
+  /** Stop the running turn of any chat (sidebar row menu). */
+  function stopConversation(id: string): void {
     const conv = store.state.conversations.find(item => item.id === id);
     if (conv) getTurns().stop(conv);
   }
 
   /** Worktree offer dismissed per chat for the current queued head, so "Tunggu" stays until a new message. */
-  const waitWorktree = new Map();
-  /** @param {Conversation} conv @param {string | undefined} cwd */
-  function queuedHeadKey(conv, cwd) {
+  const waitWorktree = new Map<string, string>();
+  function queuedHeadKey(conv: Conversation, cwd: string | undefined): string {
     const head = queue.queued(conv.id)[0];
     return head && head.kind === 'message' && (head.context.cwd || '~') === (cwd || '~') ? `${head.id}:${cwd}` : '';
   }
-  /** @param {Conversation} conv */
-  function shouldOfferWorktree(conv) {
+  function shouldOfferWorktree(conv: Conversation): boolean {
     if (conv.worktree || conv.messages.length || queue.holdReason(conv) !== 'folder') return false;
     const cwd = conv.cwd || '~';
     const key = queuedHeadKey(conv, cwd);
     if (!key || waitWorktree.get(conv.id) === key) return false;
     return worktrees.canStartInWorktree(conv);
   }
-  /** @param {{ path: string, dirty: boolean, carried?: boolean }} result @param {string} message */
-  function announceWorktree(result, message) {
+  function announceWorktree(result: { path: string, dirty: boolean, carried?: boolean }, message: string): void {
     const note = result.dirty && !result.carried ? ' Perubahan yang belum di-commit tetap di folder asal.'
       : result.carried ? ' Perubahan lokal yang belum di-commit ikut dibawa ke worktree.' : '';
     toast(`${message}${note}`, { tone: 'success' });
   }
-  /** @param {string} id */
-  async function startWorktreeFromQueue(id) {
+  async function startWorktreeFromQueue(id: string): Promise<void> {
     const conv = store.state.conversations.find(item => item.id === id);
     if (!conv) return;
     try {
       const result = await worktrees.startInNewWorktree(conv);
       announceWorktree(result, 'Chat sekarang bekerja di worktree baru.');
     } catch (error) {
-      toast(`Gagal membuat worktree. ${error?.message ?? ''}`.trim(), { tone: 'error' });
+      toast(`Gagal membuat worktree. ${errorMessage(error)}`.trim(), { tone: 'error' });
     }
   }
 
   const queueStrip = createQueueStrip({
-    onCancel: id => void queue.cancel(id),
-    onSendNow: id => void queue.sendNow(id).catch(() => toast('Gagal mengirim pesan sekarang.', { tone: 'error' })),
-    onResume: id => queue.resume(id),
-    onRetryQuota: id => queue.retryQuota(id),
+    onCancel: (id: string) => void queue.cancel(id),
+    onSendNow: (id: string) => void queue.sendNow(id).catch(() => toast('Gagal mengirim pesan sekarang.', { tone: 'error' })),
+    onResume: (id: string) => queue.resume(id),
+    onRetryQuota: (id: string) => queue.retryQuota(id),
     shouldOfferWorktree,
-    onWorktree: id => void startWorktreeFromQueue(id),
-    onWait: id => {
+    onWorktree: (id: string) => void startWorktreeFromQueue(id),
+    onWait: (id: string) => {
       const conv = store.state.conversations.find(item => item.id === id);
       const key = conv ? queuedHeadKey(conv, conv.cwd || '~') : '';
       if (key) waitWorktree.set(id, key);
       store.notify();
     },
   });
-  /** @type {ReturnType<typeof createWorktreePill> | null} */
-  let worktreePill = null;
-  let resumePill = null;
-  /** @type {ReturnType<typeof createTurnDock> | null} */
-  let turnDock = null;
+  let worktreePill: WorktreePill | null = null;
+  let resumePill: ResumePill | null = null;
+  let turnDock: TurnDock | null = null;
 
-  /** @param {string} messageId */
-  function findMessage(messageId) {
+  function findMessage(messageId: string): { conv: Conversation, message: ChatMessage | undefined } {
     const conv = store.getActiveConversation();
     return { conv, message: conv.messages.find(item => item.id === messageId) };
   }
@@ -227,9 +271,8 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
   /**
    * Composer send: create the chosen worktree first, then queue the message for this chat.
    * A project with "auto" policy starts a draft chat in a new worktree when its folder is busy.
-   * @param {Conversation} conv @param {{prompt: string, titleText?: string, files?: string[]}} input
    */
-  async function submit(conv, input) {
+  async function submit(conv: Conversation, input: SubmitInput): Promise<boolean> {
     // The commit the chat starts from is taken before any worktree is made, and kept with the chat.
     if (!conv.messages.length && !conv.chatBaseHead) {
       const start = await worktrees.startCommit(conv);
@@ -249,57 +292,52 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
           const result = await worktrees.startInNewWorktree(conv);
           announceWorktree(result, 'Chat berjalan di worktree baru karena folder sedang dipakai chat lain.');
         } catch (error) {
-          toast(`Worktree otomatis gagal dibuat. ${error?.message ?? ''}`.trim(), { tone: 'error' });
+          toast(`Worktree otomatis gagal dibuat. ${errorMessage(error)}`.trim(), { tone: 'error' });
         }
       }
     }
     return queue.submit(conv, input);
   }
 
-  const messageHandlers = {
-    /** @param {string} messageId */
-    onRetry(messageId) {
+  // Shared by the messages view and the turn dock, so each handler is typed against both.
+  const messageHandlers: MessageNodeHandlers & TurnDockHandlers = {
+    onRetry(messageId: string) {
       const { conv, message } = findMessage(messageId);
       if (message) {
         void queue.retry(conv, message, { permission: conv.activePermission })
           .catch(() => toast('Gagal mengantrekan percobaan ulang.', { tone: 'error' }));
       }
     },
-    /** @param {string} messageId */
-    onRecoverSession(messageId) {
+    onRecoverSession(messageId: string) {
       const { conv, message } = findMessage(messageId);
       if (!message) return;
       void queue.recoverSession(conv, message)
         .then(started => { if (!started) toast('Sesi baru belum bisa dimulai sekarang. Coba lagi setelah giliran selesai.'); })
         .catch(() => toast('Gagal memulai sesi baru.', { tone: 'error' }));
     },
-    /** @param {string} messageId @param {string} answer */
-    async onAnswerQuestion(messageId, answer) {
+    async onAnswerQuestion(messageId: string, answer: string): Promise<boolean> {
       const { conv, message } = findMessage(messageId);
       if (!message) return false;
       const accepted = await queue.answer(conv, message, answer);
       store.notify();
       return accepted;
     },
-    /** @param {string} messageId @param {string} approvalId @param {boolean} allow */
-    onAnswerApproval(messageId, approvalId, allow) {
+    onAnswerApproval(messageId: string, approvalId: string, allow: boolean): boolean {
       const { conv, message } = findMessage(messageId);
       if (!message || !conv) return false;
-      const accepted = turnsProxy.answerApproval(conv, approvalId, allow);
+      const accepted = getTurns().answerApproval(conv, approvalId, allow);
       store.notify();
       return accepted;
     },
-    /** @param {string} messageId */
-    onDismissQuestion(messageId) {
+    onDismissQuestion(messageId: string): void {
       const { conv, message } = findMessage(messageId);
       if (message) {
         void queue.dismissQuestion(conv, message)
-          .catch(error => toast(error?.message || 'Pertanyaan belum bisa dilewati. Coba lagi.', { tone: 'error' }))
+          .catch(error => toast(errorMessage(error) || 'Pertanyaan belum bisa dilewati. Coba lagi.', { tone: 'error' }))
           .finally(() => store.notify());
       }
     },
-    /** @param {string} messageId */
-    async onDenyNetwork(messageId) {
+    async onDenyNetwork(messageId: string): Promise<boolean> {
       const { conv, message } = findMessage(messageId);
       if (!message?.networkIssue || conv.running) return false;
       await persistence.getRepo()?.dismissNetworkIssue(message.storedId ?? messageId);
@@ -307,8 +345,7 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
       store.notify();
       return true;
     },
-    /** @param {string} messageId */
-    async onDenyMcp(messageId) {
+    async onDenyMcp(messageId: string): Promise<boolean> {
       const { conv, message } = findMessage(messageId);
       if (!message?.mcpIssue || conv.running) return false;
       await persistence.getRepo()?.dismissMcpIssue(message.storedId ?? messageId);
@@ -316,7 +353,7 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
       store.notify();
       return true;
     },
-    async onRecoverMcp(messageId, scope = 'turn') {
+    async onRecoverMcp(messageId: string, scope: 'turn' | 'chat' = 'turn'): Promise<boolean> {
       const { conv, message } = findMessage(messageId);
       if (!message?.mcpIssue?.canRetry || message.status === 'superseded' || conv.running) return false;
       const context = message.retryContext;
@@ -336,7 +373,7 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
         return false;
       }
     },
-    async onRecoverNetwork(messageId, scope = 'turn') {
+    async onRecoverNetwork(messageId: string, scope: 'turn' | 'chat' = 'turn'): Promise<boolean> {
       const { conv, message } = findMessage(messageId);
       if (!message?.networkIssue?.canRetry || message.status === 'superseded' || conv.running) return false;
       const context = message.retryContext;
@@ -357,8 +394,7 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
         return false;
       }
     },
-    /** @param {string} messageId */
-    async onRunInBackground(messageId) {
+    async onRunInBackground(messageId: string): Promise<void> {
       const { conv, message } = findMessage(messageId);
       if (!message?.retryContext || message.status === 'superseded' || conv.running) return;
       try {
@@ -373,11 +409,10 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
       }
     },
     /**
-     * @param {string} messageId @param {string} action
-     * @param {'turn' | 'chat'} [scope] "turn" retries with the new permission only; "chat" keeps it for the chat.
-     * @param {{compact?: boolean}} [options] Compact the session first, so the retry does not rewrite its whole cache.
+     * "turn" retries with the new permission only; "chat" keeps it for the chat.
+     * `compact` compacts the session first, so the retry does not rewrite its whole cache.
      */
-    async onRecoverPermission(messageId, action, scope = 'turn', { compact = false } = {}) {
+    async onRecoverPermission(messageId: string, action: string, scope: 'turn' | 'chat' = 'turn', { compact = false }: { compact?: boolean } = {}): Promise<string | void> {
       const { conv, message } = findMessage(messageId);
       if (!message) return;
       if (action === 'edit') {
@@ -419,7 +454,8 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
       }
       const platform = getPlatform();
       if (!platform) return;
-      if (action !== 'manage-desktop' || !message.blocked?.actions?.includes(action)) return;
+      const actions: readonly string[] = message.blocked?.actions ?? [];
+      if (action !== 'manage-desktop' || !actions.includes(action)) return;
       const next = await platform.requestAccess().catch(() => {
         toast('Gagal meminta akses desktop. Coba lagi.', { tone: 'error' });
         return null;
@@ -431,11 +467,8 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     },
   };
 
-  /**
-   * Settle the finished turn, pump the queue, and clean up its worktree when it is safe.
-   * @param {Conversation} conv @param {any} message @param {any} info
-   */
-  function onTurnSettled(conv, message, info) {
+  /** Settle the finished turn, pump the queue, and clean up its worktree when it is safe. */
+  function onTurnSettled(conv: Conversation, message: ChatMessage | null, info?: QueueSettleInfo): void {
     queue.onSettled(conv, message, info);
     void worktrees.cleanupAfterTurn(conv);
   }
@@ -445,39 +478,29 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     /**
      * Track a settled background subtask. Its steps already update the Work Block and storage;
      * the main turn result owns user notifications, so no separate desktop/toast notice is sent.
-     * @param {Conversation} conv @param {{ title: string, state: string, backgroundInterrupted?: boolean }} _step
      */
-    notifyBackgroundSettled(conv, _step) {
+    notifyBackgroundSettled(conv: Conversation, _step: { title: string, state: string, backgroundInterrupted?: boolean }): void {
       if (conv.deleting) return;
       // A background subtask may have kept the worktree busy when the turn settled or the chat was archived.
       void worktrees.cleanupAfterTurn(conv);
     },
-    /**
-     * A permission request waits for the user until answered.
-     * @param {Conversation} conv @param {{ tool: string }} request
-     */
-    notifyApproval(conv, request) {
+    /** A permission request waits for the user until answered. */
+    notifyApproval(conv: Conversation, request: { tool: string }): void {
       if (conv.deleting) return;
       const text = `${getAgentLabel(conv.activeAgent)} butuh izin (${request.tool}): ${conv.title}`;
       if (isChatSeen(conv)) toast(text, { turnRequest: true });
       else notify(text, true);
     },
-    /**
-     * Put the worktree pill next to the composer's folder pill.
-     * @param {{ slot: HTMLElement, popover: any, host: HTMLElement }} mount
-     */
-    mountWorktreePill({ slot, popover, host }) {
+    /** Put the worktree pill next to the composer's folder pill. */
+    mountWorktreePill({ slot, popover, host }: { slot: HTMLElement, popover: WorktreePillPopover, host: HTMLElement }): WorktreePill {
       worktreePill = createWorktreePill({
         worktrees, popover, dialog: createWorktreeDialog(host), toast: (message, options) => toast(message, options),
       });
       slot.append(worktreePill.el);
       return worktreePill;
     },
-    /**
-     * Put the Resume pill next to the folder and worktree pills on the chat start screen.
-     * @param {{ slot: HTMLElement }} mount
-     */
-    mountResumePill({ slot }) {
+    /** Put the Resume pill next to the folder and worktree pills on the chat start screen. */
+    mountResumePill({ slot }: { slot: HTMLElement }): ResumePill {
       resumePill = createResumePill({
         listSessions: listCliSessions,
         importSession: importSessionInto,
@@ -486,17 +509,15 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
       slot.append(resumePill.el);
       return resumePill;
     },
-    /** @param {HTMLElement} slot @param {HTMLElement} pillSlot */
-    mountTurnDock(slot, pillSlot) {
+    mountTurnDock(slot: HTMLElement, pillSlot: HTMLElement): TurnDock {
       turnDock = createTurnDock(messageHandlers);
       slot.append(turnDock.el);
       pillSlot.append(turnDock.networkPill);
       return turnDock;
     },
-    /** @param {(message: string, options?: object) => void} fn */
-    setToast(fn) { toast = fn; },
-    /** Render queue-related views for the active conversation. @param {Conversation} conv */
-    render(conv) {
+    setToast(fn: ToastFn): void { toast = fn; },
+    /** Render queue-related views for the active conversation. */
+    render(conv: Conversation): void {
       queueStrip.render(conv, queue);
       worktreePill?.render(conv);
       resumePill?.render(conv);
@@ -507,15 +528,13 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
         void worktrees.inspect(conv);
       }
     },
-    /** @param {any} repo */
-    async onStorageReady(repo) {
+    async onStorageReady(repo: Parameters<QuotaStore['attachRepo']>[0]): Promise<void> {
       await quota.attachRepo(repo);
       // Mark missing worktrees before restoring and pumping the queue.
       await Promise.all(store.state.conversations.filter(conv => conv.worktree).map(conv => worktrees.check(conv)));
       await queue.restore();
     },
-    /** @param {Conversation} conv */
-    async onConversationLoaded(conv) {
+    async onConversationLoaded(conv: Conversation): Promise<void> {
       await queue.decorate(conv);
       await worktrees.check(conv);
     },

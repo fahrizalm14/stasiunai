@@ -4,11 +4,17 @@
 import { t } from '../core/i18n/index.js';
 import { manageDialog } from './dialog-lifecycle.js';
 
-/**
- * @param {HTMLElement} host
- * @param {{ onOpenPanel: (path: string) => void }} handlers
- */
-export function createImageLightbox(host, { onOpenPanel }) {
+export interface ImageLightboxHandlers {
+  onOpenPanel: (path: string) => void;
+}
+
+export interface ImageLightbox {
+  /** @param path Absolute path of the image, shown as the title. @param url Validated data URL from the chat image loader. */
+  open(path: string, url: string): void;
+  close: () => void;
+}
+
+export function createImageLightbox(host: HTMLElement, { onOpenPanel }: ImageLightboxHandlers): ImageLightbox {
   let current = '';
 
   const dialog = document.createElement('dialog');
@@ -51,11 +57,7 @@ export function createImageLightbox(host, { onOpenPanel }) {
   });
 
   return {
-    /**
-     * @param {string} path Absolute path of the image, shown as the title.
-     * @param {string} url Validated data URL from the chat image loader.
-     */
-    open(path, url) {
+    open(path: string, url: string): void {
       current = path;
       const name = path.split('/').pop() || path;
       title.textContent = name;

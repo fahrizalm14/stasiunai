@@ -3,11 +3,16 @@ import { createIcon } from './icons.js';
 import { createFileIcon } from './language-icons.js';
 
 // Only collapse a trailing delivery list. Leave examples inside code fences intact.
-function splitFiles(text) {
+interface SplitFiles {
+  body: string;
+  paths: string[];
+}
+
+function splitFiles(text: string): SplitFiles | null {
   const lines = text.trimEnd().split(/\r?\n/);
-  const paths = [];
+  const paths: string[] = [];
   while (lines.length) {
-    const line = lines.at(-1);
+    const line = lines[lines.length - 1];
     if (line.trim()) {
       const match = /^Artefak:[ \t]+(`?)(\/[^\0`]+)\1[ \t]*$/i.exec(line);
       if (!match || match[2].trim().endsWith('/')) break;
@@ -16,7 +21,7 @@ function splitFiles(text) {
     lines.pop();
   }
   if (!paths.length) return null;
-  let fence;
+  let fence: string | undefined;
   for (const line of lines) {
     const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (!marker) continue;
@@ -27,16 +32,26 @@ function splitFiles(text) {
   return { body: lines.join('\n'), paths: paths.reverse() };
 }
 
+export interface AnswerFilesHandlers {
+  onOpenChanges?: (path: string) => void;
+  onOpenArtifact?: (path: string) => void;
+  displayPath?: (path: string) => string;
+}
+
+export interface AnswerFiles {
+  el: HTMLDetailsElement;
+  update: (text: string) => string;
+}
+
 /**
  * Display reported paths as text only. The artifact registry handles validation separately.
- * @param {{ onOpenChanges?: (path: string) => void, onOpenArtifact?: (path: string) => void, displayPath?: (path: string) => string }} [handlers]
  */
-export function createAnswerFiles({ onOpenChanges, onOpenArtifact, displayPath } = {}) {
+export function createAnswerFiles({ onOpenChanges, onOpenArtifact, displayPath }: AnswerFilesHandlers = {}): AnswerFiles {
   const el = document.createElement('details');
   el.className = 'answer-files';
-  let lastList;
+  let lastList: string | undefined;
 
-  function update(text) {
+  function update(text: string): string {
     const result = splitFiles(text);
     if (!result) return text;
     const { body, paths } = result;
@@ -55,14 +70,14 @@ export function createAnswerFiles({ onOpenChanges, onOpenArtifact, displayPath }
     summary.append(createIcon('file', { size: 16 }), label, count, preview,
       createIcon('chevron-right', { size: 14 }));
     el.replaceChildren(summary);
-    const openFile = onOpenArtifact ?? onOpenChanges;
+    const openFile: ((path: string) => void) | undefined = onOpenArtifact ?? onOpenChanges;
     for (const path of paths) {
-      const row = document.createElement(openFile ? 'button' : 'div');
+      const row: HTMLElement = document.createElement(openFile ? 'button' : 'div');
       row.className = 'answer-file';
       const shown = displayPath?.(path) || path;
       row.title = path;
       if (openFile) {
-        /** @type {HTMLButtonElement} */ (row).type = 'button';
+        (row as HTMLButtonElement).type = 'button';
         row.setAttribute('aria-label', onOpenArtifact ? `Buka artefak · ${shown}` : `${t('panel.static.16')} · ${shown}`);
         row.addEventListener('click', () => openFile(path));
       }

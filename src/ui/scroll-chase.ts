@@ -9,31 +9,41 @@ const STIFFNESS = 14;
 const MAX_FRAME_SECONDS = 1 / 30;
 const SCROLL_UP_KEYS = new Set(['ArrowUp', 'PageUp', 'Home']);
 
+export interface ScrollChase {
+  active(): boolean;
+  stop(): void;
+  /** Head for the bottom, wherever it is by the time the glide gets there. */
+  start(): void;
+}
+
 /**
- * @param {HTMLElement} el
- * @param {(top: number) => void} [setTop] Writes the scroll position.
+ * @param el Scroller to glide.
+ * @param setTop Writes the scroll position.
  */
-export function createScrollChase(el, setTop = top => { el.scrollTop = top; }) {
-  let frame;
+export function createScrollChase(
+  el: HTMLElement,
+  setTop: (top: number) => void = top => { el.scrollTop = top; },
+): ScrollChase {
+  let frame: number | undefined;
   let speed = 0;
   let position = 0;
   let written = 0;
-  let before;
+  let before: number | undefined;
 
   const bottom = () => el.scrollHeight - el.clientHeight;
 
-  function write(top) {
+  function write(top: number): void {
     setTop(top);
     written = el.scrollTop;
   }
 
-  function stop() {
+  function stop(): void {
     if (frame !== undefined) cancelAnimationFrame(frame);
     frame = undefined;
     speed = 0;
   }
 
-  function advance(now) {
+  function advance(now: number): void {
     const seconds = Math.min(MAX_FRAME_SECONDS, Math.max(0, now - (before ?? now - 16)) / 1000);
     before = now;
     // The browser may have moved the content itself (clamping, scroll anchoring).
@@ -54,14 +64,13 @@ export function createScrollChase(el, setTop = top => { el.scrollTop = top; }) {
   }
 
   // The reader always wins: any move up, press or touch takes over at once.
-  el.addEventListener('wheel', event => { if (event.deltaY < 0) stop(); }, { passive: true });
-  el.addEventListener('keydown', event => { if (SCROLL_UP_KEYS.has(event.key)) stop(); });
+  el.addEventListener('wheel', (event: WheelEvent) => { if (event.deltaY < 0) stop(); }, { passive: true });
+  el.addEventListener('keydown', (event: KeyboardEvent) => { if (SCROLL_UP_KEYS.has(event.key)) stop(); });
   for (const type of ['touchstart', 'pointerdown']) el.addEventListener(type, stop, { passive: true });
 
   return {
     active: () => frame !== undefined,
     stop,
-    /** Head for the bottom, wherever it is by the time the glide gets there. */
     start() {
       if (!motionAllowed()) {
         stop();

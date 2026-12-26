@@ -1,13 +1,12 @@
 // Composer Markdown shortcuts without visible chrome: "- " becomes a • bullet, Enter continues a list,
 // ⌘/Ctrl+B bold, ⌘/Ctrl+E code.
 
-import { autoBullet, continueList, toggleWrap } from './composer-format.js';
+import { autoBullet, continueList, toggleWrap, type TextEdit } from './composer-format.js';
 
 /**
  * Replace the textarea text while keeping native undo where the browser supports it.
- * @param {HTMLTextAreaElement} textarea @param {import('./composer-format.js').TextEdit} edit
  */
-function applyEdit(textarea, edit) {
+function applyEdit(textarea: HTMLTextAreaElement, edit: TextEdit): void {
   textarea.setSelectionRange(0, textarea.value.length);
   let applied = false;
   try {
@@ -24,10 +23,8 @@ function applyEdit(textarea, edit) {
 
 /**
  * Handle a composer keydown. Returns whether the event was consumed.
- * @param {HTMLTextAreaElement} textarea @param {KeyboardEvent} event
- * @returns {boolean}
  */
-export function handleComposerShortcut(textarea, event) {
+export function handleComposerShortcut(textarea: HTMLTextAreaElement, event: KeyboardEvent): boolean {
   if (event.isComposing) return false;
   if (event.key === ' ' && !event.metaKey && !event.ctrlKey && !event.altKey) {
     const edit = autoBullet(textarea.value, textarea.selectionStart, textarea.selectionEnd);

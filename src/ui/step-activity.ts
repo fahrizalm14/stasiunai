@@ -2,8 +2,9 @@
 // The same rules serve Claude Code, Codex and Antigravity; Codex reads files through the shell,
 // so read-only commands count as exploring too.
 
-/** @typedef {import('./state.js').AgentStep} AgentStep */
-/** @typedef {'explore' | 'change' | 'run'} StepActivity */
+import type { AgentStep } from './state.js';
+
+export type StepActivity = 'explore' | 'change' | 'run';
 
 /** A run with at most this many steps stays one plain list. */
 export const MAX_PLAIN_STEPS = 8;
@@ -21,11 +22,12 @@ const WRITING_FLAGS = /\s(?:-i\S*|--in-place\S*|-delete|-exec(?:dir)?|-ok|-fprin
 
 /**
  * The command itself, without the `/bin/zsh -lc '…'` around it that Codex reports.
- * @param {string} command
+ * @param command
  */
-export function shellCommand(command) {
-  const [, quote, inner] = SHELL_WRAPPER.exec(command.trim()) ?? [];
-  if (inner === undefined) return command;
+export function shellCommand(command: string): string {
+  const match = SHELL_WRAPPER.exec(command.trim());
+  if (!match) return command;
+  const [, quote, inner] = match;
   // A long command is stored cut off, without its closing quote.
   if (!quote) return inner.replace(/^["']/, '');
   return quote === '"' ? inner.replace(/\\(["\\$`])/g, '$1') : inner.replace(/'(?:"'"|\\')'/g, "'");
@@ -33,9 +35,9 @@ export function shellCommand(command) {
 
 /**
  * Whether a shell command only looks at files. Used for display only, so unknown commands count as running.
- * @param {string} command
+ * @param command
  */
-export function isReadCommand(command) {
+export function isReadCommand(command: string): boolean {
   const inner = shellCommand(command)
     // Quoted text may contain separators or `>`; it never decides the activity.
     .replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, 'Q')
@@ -47,7 +49,7 @@ export function isReadCommand(command) {
     const name = words[0].split('/').at(-1);
     if (!name || NEUTRAL_COMMANDS.has(name)) continue;
     if (name === 'git') {
-      const sub = words.slice(1).find((word, index, all) => !word.startsWith('-') && all[index - 1] !== '-C');
+      const sub = words.slice(1).find((word: string, index: number, all: string[]) => !word.startsWith('-') && all[index - 1] !== '-C');
       if (!READ_GIT.has(sub ?? '')) return false;
     } else if (!READ_COMMANDS.has(name) || (/^(?:sed|find|sort)$/.test(name) && WRITING_FLAGS.test(part))) return false;
     reads = true;
@@ -55,22 +57,21 @@ export function isReadCommand(command) {
   return reads;
 }
 
-/** @type {WeakMap<AgentStep, StepActivity | null>} Steps are replaced, never mutated, when they change. */
-const known = new WeakMap();
+/** Steps are replaced, never mutated, when they change. */
+const known = new WeakMap<AgentStep, StepActivity | null>();
 
 /**
  * Activity of one step, or null when it does not start a new one (thinking, bookkeeping, or details not known yet).
- * @param {AgentStep} step
- * @returns {StepActivity | null}
+ * @param step
  */
-export function stepActivity(step) {
+export function stepActivity(step: AgentStep): StepActivity | null {
   if (!known.has(step)) known.set(step, readActivity(step));
   return known.get(step) ?? null;
 }
 
-/** @param {AgentStep} step @returns {StepActivity | null} */
-function readActivity(step) {
-  const { op, command } = step.info ?? {};
+function readActivity(step: AgentStep): StepActivity | null {
+  const op = step.info?.op;
+  const command = step.info?.command;
   if (op === 'read' || op === 'search') return 'explore';
   if (op === 'edit' || op === 'create' || op === 'delete') return 'change';
   if (command) return isReadCommand(command) ? 'explore' : 'run';
@@ -85,18 +86,21 @@ function readActivity(step) {
  * Consecutive runs of the same activity, in the original order. A lone step joins the activity after
  * it, so an agent that alternates on every step does not get one fold per step. Each boundary depends
  * only on earlier steps: runs that are already on screen keep their steps while new ones stream in.
- * @param {AgentStep[]} steps
- * @returns {AgentStep[][]}
+ * @param steps
  */
-export function splitByActivity(steps) {
+export function splitByActivity(steps: AgentStep[]): AgentStep[][] {
   if (steps.length <= MAX_PLAIN_STEPS) return [steps];
-  const runs = [];
-  let current = null;
+  const runs: AgentStep[][] = [];
+  let current: StepActivity | null = null;
   for (const step of steps) {
     const activity = stepActivity(step);
-    if (!runs.length || (activity && current && activity !== current && runs.at(-1).length > 1)) runs.push([]);
+    let last = runs.at(-1);
+    if (!last || (activity && current && activity !== current && last.length > 1)) {
+      last = [];
+      runs.push(last);
+    }
     if (activity) current = activity;
-    runs.at(-1).push(step);
+    last.push(step);
   }
   return runs;
 }

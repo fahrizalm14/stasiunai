@@ -1,23 +1,33 @@
 import { t } from '../core/i18n/index.js';
 import { isReadCommand } from './step-activity.js';
+import type { AgentStep } from './state.js';
 // Pure helpers that turn recorded agent steps into chat summaries:
 // "Mengedit 3 file, menjalankan 2 perintah, 197 pengujian lulus", +/− totals and changed-file lists.
 
-/** @typedef {import('./state.js').AgentStep} AgentStep */
-/** @typedef {{path: string, op: 'edit'|'create'|'delete', added: number, removed: number}} FileChange */
+export interface FileChange {
+  path: string;
+  op: 'edit' | 'create' | 'delete';
+  added: number;
+  removed: number;
+}
+
+export interface TestResult {
+  passed: number;
+  skipped: number;
+  failed: number;
+}
 
 const TEST_COMMAND = /\b(test|tests|jest|vitest|pytest|mocha|spec|rspec|phpunit)\b/i;
 
 /**
  * Parse pass/skip/fail counts from test runner output (bun, jest, vitest, pytest, mocha).
- * @param {string} output
- * @returns {{passed: number, skipped: number, failed: number} | null}
+ * @param output
  */
-export function parseTestResult(output) {
+export function parseTestResult(output: string): TestResult | null {
   if (!output) return null;
-  const last = pattern => {
+  const last = (pattern: RegExp): number => {
     const matches = [...output.matchAll(pattern)];
-    return matches.length ? Number(matches.at(-1)[1]) : 0;
+    return matches.length ? Number(matches.at(-1)?.[1]) : 0;
   };
   const passed = last(/(\d+)\s+(?:pass|passed|passing)\b/gi);
   const failed = last(/(\d+)\s+(?:fail|failed|failing)\b/gi);
@@ -28,9 +38,9 @@ export function parseTestResult(output) {
 
 /**
  * Test counts for a command step, or null when it is not a recognisable test run.
- * @param {AgentStep} step
+ * @param step
  */
-export function testResultForStep(step) {
+export function testResultForStep(step: AgentStep): TestResult | null {
   if (step.kind !== 'command' || step.state === 'running') return null;
   const command = step.info?.command ?? step.title;
   if (!TEST_COMMAND.test(command)) return null;
@@ -39,25 +49,23 @@ export function testResultForStep(step) {
 
 /**
  * Files changed by the given steps, merged per path in first-touch order.
- * @param {AgentStep[]} steps
- * @returns {FileChange[]}
+ * @param steps
  */
-export function changedFiles(steps) {
-  /** @type {Map<string, FileChange>} */
-  const files = new Map();
+export function changedFiles(steps: AgentStep[]): FileChange[] {
+  const files = new Map<string, FileChange>();
   for (const step of steps) {
     if (step.state === 'error') continue;
     const info = step.info;
     if (!info) continue;
-    const entries = info.files?.length === 1
+    const entries: FileChange[] = info.files?.length === 1
       ? [{ ...info.files[0], added: info.added ?? 0, removed: info.removed ?? 0 }]
       : info.files?.length ? info.files.map(file => ({ ...file, added: file.added ?? 0, removed: file.removed ?? 0 }))
       : info.path && ['edit', 'create', 'delete'].includes(info.op)
-        ? [{ path: info.path, op: info.op, added: info.added ?? 0, removed: info.removed ?? 0 }] : [];
+        ? [{ path: info.path, op: info.op as FileChange['op'], added: info.added ?? 0, removed: info.removed ?? 0 }] : [];
     for (const entry of entries) {
       const previous = files.get(entry.path);
       if (!previous) {
-        files.set(entry.path, /** @type {FileChange} */ ({ ...entry }));
+        files.set(entry.path, { ...entry });
         continue;
       }
       previous.added += entry.added;
@@ -69,24 +77,23 @@ export function changedFiles(steps) {
   return [...files.values()];
 }
 
-/** @param {FileChange[]} files */
-export function totals(files) {
+/** @param files */
+export function totals(files: FileChange[]): { added: number, removed: number } {
   return files.reduce((sum, file) => ({ added: sum.added + file.added, removed: sum.removed + file.removed }),
     { added: 0, removed: 0 });
 }
 
 /**
  * One-line Indonesian summary of a run of steps.
- * @param {AgentStep[]} steps
- * @param {FileChange[]} [files]
- * @param {boolean} [nameReads] Count shell commands that only read apart from the other commands.
- * @returns {string}
+ * @param steps
+ * @param files
+ * @param nameReads Count shell commands that only read apart from the other commands.
  */
-export function summarizeSteps(steps, files = changedFiles(steps), nameReads = false) {
+export function summarizeSteps(steps: AgentStep[], files: FileChange[] = changedFiles(steps), nameReads = false): string {
   const edited = files.filter(file => file.op === 'edit').length;
   const created = files.filter(file => file.op === 'create').length;
   const deleted = files.filter(file => file.op === 'delete').length;
-  const read = new Set();
+  const read = new Set<string>();
   let searches = 0;
   let commands = 0;
   let readCommands = 0;
@@ -112,7 +119,7 @@ export function summarizeSteps(steps, files = changedFiles(steps), nameReads = f
     else if (!['edit', 'create', 'delete', 'todo'].includes(op ?? '')) other += 1;
   }
 
-  const parts = [];
+  const parts: string[] = [];
   if (edited) parts.push(t('chat.summary.0', { count: edited }));
   if (created) parts.push(t('chat.summary.1', { count: created }));
   if (deleted) parts.push(t('chat.summary.2', { count: deleted }));
@@ -136,10 +143,10 @@ export function summarizeSteps(steps, files = changedFiles(steps), nameReads = f
 
 /**
  * Short path for display: relative to the conversation folder when inside it.
- * @param {string} path
- * @param {string} [cwd]
+ * @param path
+ * @param cwd
  */
-export function displayPath(path, cwd = '') {
+export function displayPath(path: string, cwd = ''): string {
   const base = cwd.replace(/\/+$/, '');
   if (base && base !== '~' && path.startsWith(`${base}/`)) return path.slice(base.length + 1);
   return path;

@@ -8,14 +8,33 @@ import { createIcon } from './icons.js';
 import { formatCompactTokens } from './context-meter.js';
 import { modeSwitchTokens } from './mode-switch.js';
 import { easeHeight } from './motion.js';
+import type { ChatMessage, Conversation } from './state.js';
+import type { QuestionItem } from '../core/questions.js';
+import type { RetryFields } from './turn-outcome.js';
+
+/** A prompt above the composer, with the message that owns it. */
+export interface TurnPrompt {
+  kind: 'approval' | 'blocked' | 'network' | 'mcp' | 'question';
+  message: ChatMessage;
+}
+
+/** Callbacks the dock calls. Each returns the outcome the dock reads, or nothing. */
+export interface TurnDockHandlers {
+  onAnswerQuestion?: (messageId: string, answer: string) => Promise<boolean> | boolean;
+  onDismissQuestion?: (messageId: string) => void;
+  onRecoverPermission?: (messageId: string, action: string, scope?: 'turn' | 'chat', options?: { compact?: boolean }) => Promise<string | void> | void;
+  onDenyNetwork?: (messageId: string) => Promise<boolean>;
+  onRecoverNetwork?: (messageId: string, scope?: 'chat') => Promise<boolean>;
+  onDenyMcp?: (messageId: string) => Promise<boolean>;
+  onRecoverMcp?: (messageId: string, scope?: 'chat') => Promise<boolean>;
+  onRetry?: (messageId: string) => void;
+  onAnswerApproval?: (messageId: string, approvalId: string, allow: boolean) => boolean;
+}
 
 // Answer sent to the agent for a skipped step, so the turn continues instead of stalling.
 const SKIPPED_ANSWER = 'Dilewati';
 
-/** @template {keyof HTMLElementTagNameMap} K
- * @param {K} tag @param {string} [className] @param {string} [text]
- * @returns {HTMLElementTagNameMap[K]} */
-function el(tag, className = '', text = '') {
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   if (className) node.className = className;
   if (text) node.textContent = text;
@@ -24,61 +43,45 @@ function el(tag, className = '', text = '') {
 
 /**
  * Find the active pending question or latest blocked turn to surface above the composer.
- * @param {import('./state.js').Conversation | null} conv
- * @param {WeakSet<object> | Set<object>} [deniedNetwork]
  */
-export function activeTurnPrompt(conv, deniedNetwork) {
+export function activeTurnPrompt(conv: Conversation | null, deniedNetwork?: { has(value: unknown): boolean }): TurnPrompt | null {
   if (!conv?.messages?.length) return null;
   // A running turn waits on its permission answer, so this comes before any other prompt.
   const waiting = conv.messages.findLast(msg => msg.role === 'assistant' && msg.approvals?.length);
   if (waiting) return { kind: 'approval', message: waiting };
   const lastAssistant = conv.messages.findLast(msg => msg.role === 'assistant');
-  if (!conv.running && lastAssistant?.blocked?.state === 'blocked'
+  // Without an assistant message there is no block, issue, or question to show.
+  if (!lastAssistant) return null;
+  if (!conv.running && lastAssistant.blocked?.state === 'blocked'
     && lastAssistant.blocked.actions?.includes('change-permission')) {
     return { kind: 'blocked', message: lastAssistant };
   }
-  const networkIssue = !conv.running && lastAssistant?.status !== 'superseded'
-    && !deniedNetwork?.has(lastAssistant) && lastAssistant?.networkIssue;
+  const networkIssue = !conv.running && lastAssistant.status !== 'superseded'
+    && !deniedNetwork?.has(lastAssistant) ? lastAssistant.networkIssue : null;
   if (networkIssue?.canRetry) return { kind: 'network', message: lastAssistant };
-  const mcpIssue = !conv.running && lastAssistant?.status !== 'superseded' && lastAssistant?.mcpIssue?.canRetry
+  const mcpIssue = !conv.running && lastAssistant.status !== 'superseded' && lastAssistant.mcpIssue?.canRetry
     && !deniedNetwork?.has(lastAssistant) ? lastAssistant.mcpIssue : null;
   if (mcpIssue && !mcpIssue.auto) return { kind: 'mcp', message: lastAssistant };
   const pendingQuestion = conv.messages.findLast(msg => msg.role === 'assistant' && msg.question?.status === 'pending');
   if (pendingQuestion) return { kind: 'question', message: pendingQuestion };
   // Offered without the model asking: waits behind the agent's own question.
   if (mcpIssue) return { kind: 'mcp', message: lastAssistant };
-  if (lastAssistant && !conv.running && lastAssistant.blocked?.state === 'blocked') {
+  if (!conv.running && lastAssistant.blocked?.state === 'blocked') {
     return { kind: 'blocked', message: lastAssistant };
   }
   if (networkIssue) return { kind: 'network', message: lastAssistant };
   return null;
 }
 
-/**
- * @param {{
- *   onAnswerQuestion?: (messageId: string, answer: string) => Promise<boolean> | boolean,
- *   onDismissQuestion?: (messageId: string) => void,
- *   onRecoverPermission?: (messageId: string, action: string, scope?: 'turn' | 'chat', options?: {compact?: boolean}) => Promise<string | void> | void,
- *   onDenyNetwork?: (messageId: string) => Promise<boolean>,
- *   onRecoverNetwork?: (messageId: string, scope?: 'chat') => Promise<boolean>,
- *   onDenyMcp?: (messageId: string) => Promise<boolean>,
- *   onRecoverMcp?: (messageId: string, scope?: 'chat') => Promise<boolean>,
- *   onRetry?: (messageId: string) => void,
- *   onAnswerApproval?: (messageId: string, approvalId: string, allow: boolean) => boolean,
- * }} handlers
- */
-export function createTurnDock(handlers) {
+export function createTurnDock(handlers: TurnDockHandlers) {
   const dock = el('section', 'turn-dock');
   dock.hidden = true;
-  /** @type {string | null} */
-  let lastKey = null;
+  let lastKey: string | null = null;
   let confirmingId = '';
-  const desktopGrants = new WeakSet();
-  const deniedNetwork = new WeakSet();
-  /** @type {import('./state.js').Conversation | null} */
-  let currentConv = null;
-  /** @param {() => void} change */
-  const resize = change => easeHeight(dock.closest?.('.composer-surface'), change);
+  const desktopGrants = new WeakSet<ChatMessage>();
+  const deniedNetwork = new WeakSet<ChatMessage>();
+  let currentConv: Conversation | null = null;
+  const resize = (change: () => void) => easeHeight(dock.closest?.('.composer-surface') as HTMLElement | null | undefined, change);
 
   const networkPill = el('button', 'composer-pill pill-network');
   networkPill.type = 'button';
@@ -92,18 +95,17 @@ export function createTurnDock(handlers) {
     render(currentConv);
   });
 
-  /** Interactive permission request of a running turn: allow or deny each action the CLI asks for. @param {any} message */
-  function renderApproval(message) {
+  /** Interactive permission request of a running turn: allow or deny each action the CLI asks for. */
+  function renderApproval(message: ChatMessage) {
     dock.dataset.kind = 'approval';
     dock.setAttribute('aria-label', t('ui.extra.0'));
-    const pending = message.approvals;
+    const pending = message.approvals ?? [];
     const header = el('div', 'turn-dock-header');
     const titleWrap = el('div', 'turn-dock-title-wrap');
     titleWrap.append(el('span', 'turn-dock-title', t('ui.extra.0')));
     if (pending.length > 1) titleWrap.append(el('span', 'turn-dock-step', t('followup.dynamic.0', { count: pending.length })));
     header.append(titleWrap);
-    /** @type {HTMLElement[]} */
-    const children = [header];
+    const children: HTMLElement[] = [header];
 
     for (const request of pending) {
       let text = t('followup.dynamic.1', { tool: request.tool });
@@ -118,7 +120,7 @@ export function createTurnDock(handlers) {
       allowBtn.type = 'button';
       const denyBtn = el('button', 'turn-dock-btn-ghost', t('ui.extra.2'));
       denyBtn.type = 'button';
-      const answer = allow => {
+      const answer = (allow: boolean) => {
         if (allowBtn.disabled) return;
         allowBtn.disabled = true;
         denyBtn.disabled = true;
@@ -135,10 +137,10 @@ export function createTurnDock(handlers) {
     dock.replaceChildren(...children);
   }
 
-  /** @param {any} message */
-  function renderQuestion(message) {
-    const { question } = message;
-    const steps = Array.isArray(question.items) && question.items.length > 1
+  function renderQuestion(message: ChatMessage) {
+    const question = message.question;
+    if (!question) return;
+    const steps: QuestionItem[] = Array.isArray(question.items) && question.items.length > 1
       ? question.items
       : [{ prompt: question.prompt, options: question.options ?? [], multi: Boolean(question.multi) }];
     const totalSteps = steps.length;
@@ -153,7 +155,7 @@ export function createTurnDock(handlers) {
     status.setAttribute('role', 'status');
     status.hidden = true;
 
-    function formatStepAnswer(index) {
+    function formatStepAnswer(index: number) {
       const step = steps[index];
       const st = stepStates[index];
       const typed = st.typed.trim();
@@ -171,14 +173,14 @@ export function createTurnDock(handlers) {
       const finalAnswer = buildFinalAnswer();
       if (busy || !finalAnswer.trim()) return;
       busy = true;
-      /** @type {NodeListOf<HTMLButtonElement>} */ (dock.querySelectorAll('button, textarea')).forEach(node => { node.disabled = true; });
+      dock.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>('button, textarea').forEach(node => { node.disabled = true; });
       status.textContent = t('ui.extra.4');
       status.hidden = false;
       try {
         const accepted = await handlers.onAnswerQuestion?.(message.id, finalAnswer);
         status.textContent = accepted === false ? t('ui.extra.5') : '';
         status.hidden = !status.textContent;
-        if (accepted === false && question.status === 'pending' && dock.contains(status)) {
+        if (accepted === false && message.question?.status === 'pending' && dock.contains(status)) {
           busy = false;
           status.textContent = t('ui.extra.6');
           renderStep();
@@ -191,7 +193,7 @@ export function createTurnDock(handlers) {
       }
     }
 
-    function goToStep(offset) {
+    function goToStep(offset: number) {
       stepIndex += offset;
       resize(() => renderStep(true));
     }
@@ -234,7 +236,7 @@ export function createTurnDock(handlers) {
       header.append(titleWrap, dismiss);
 
       const prompt = el('p', 'turn-dock-prompt', step.prompt);
-      const input = /** @type {HTMLTextAreaElement} */ (el('textarea', 'turn-dock-input'));
+      const input = el('textarea', 'turn-dock-input');
       input.rows = 1;
       input.value = st.typed;
       input.disabled = busy;
@@ -255,10 +257,8 @@ export function createTurnDock(handlers) {
         primaryBtn.disabled = busy || !ans;
       };
 
-      /** @type {HTMLButtonElement[]} */
-      const optionButtons = [];
-      /** @type {HTMLElement[]} */
-      const children = [header, prompt];
+      const optionButtons: HTMLButtonElement[] = [];
+      const children: HTMLElement[] = [header, prompt];
       if (step.options?.length) {
         const list = el('div', 'turn-dock-options');
         list.dataset.selection = isMulti ? 'multiple' : 'single';
@@ -359,19 +359,19 @@ export function createTurnDock(handlers) {
     renderStep();
   }
 
-  /** @param {any} message */
-  function renderNetwork(message) {
+  function renderNetwork(message: ChatMessage) {
     dock.dataset.kind = 'network';
     dock.setAttribute('aria-label', t('ui.extra.16'));
     const title = el('div', 'turn-dock-title', t('ui.extra.16'));
-    if (!message.networkIssue.canRetry) {
+    if (!message.networkIssue?.canRetry) {
       dock.replaceChildren(title, el('p', 'turn-dock-prompt', t('ui.extra.17')));
       return;
     }
-    const { agent, permission } = message.retryContext ?? {};
-    const webOnly = agent && (agent !== 'codex' || ['read', 'read-only'].includes(permission));
+    const retry: Partial<RetryFields> = message.retryContext ?? {};
+    const { agent, permission } = retry;
+    const webOnly = agent && (agent !== 'codex' || permission === 'read' || permission === 'read-only');
     const { form } = createNetworkPermissionForm({
-      detail: [agent, message.retryContext?.cwd].filter(Boolean).join(' · ')
+      detail: [agent, retry.cwd].filter(Boolean).join(' · ')
         + '\n' + t(webOnly ? 'composer.network.web_detail' : 'composer.network.detail'),
       onConfirm: () => handlers.onRecoverNetwork?.(message.id),
       onConfirmChat: () => handlers.onRecoverNetwork?.(message.id, 'chat'),
@@ -384,12 +384,12 @@ export function createTurnDock(handlers) {
     dock.replaceChildren(title, form);
   }
 
-  /** Plan asked for MCP: same choices as the network grant, retrying with the enabled servers loaded. @param {any} message */
-  function renderMcp(message) {
+  /** Plan asked for MCP: same choices as the network grant, retrying with the enabled servers loaded. */
+  function renderMcp(message: ChatMessage) {
     dock.dataset.kind = 'mcp';
     dock.setAttribute('aria-label', t('composer.mcp.title'));
     const title = el('div', 'turn-dock-title', t('composer.mcp.title'));
-    const { agent, cwd } = message.retryContext ?? {};
+    const { agent, cwd }: Partial<RetryFields> = message.retryContext ?? {};
     const { form } = createNetworkPermissionForm({
       aria: t('composer.mcp.form_aria'),
       detail: [agent, cwd].filter(Boolean).join(' · ') + '\n' + t(message.mcpIssue?.auto ? 'composer.mcp.detail_auto' : 'composer.mcp.detail'),
@@ -404,9 +404,9 @@ export function createTurnDock(handlers) {
     dock.replaceChildren(title, form);
   }
 
-  /** @param {any} message */
-  function renderBlocked(message) {
-    const { blocked } = message;
+  function renderBlocked(message: ChatMessage) {
+    const blocked = message.blocked;
+    if (!blocked) return;
     const confirming = confirmingId === message.id;
     dock.dataset.kind = 'blocked';
     dock.setAttribute('aria-label', t('ui.extra.18'));
@@ -418,7 +418,7 @@ export function createTurnDock(handlers) {
 
     const text = el('p', 'turn-dock-prompt', blocked.message);
     /** @type {HTMLElement[]} */
-    const children = [header, text];
+    const children: HTMLElement[] = [header, text];
     const actions = el('div', 'turn-dock-actions');
 
     if (blocked.actions?.includes('change-permission')) {
@@ -433,8 +433,8 @@ export function createTurnDock(handlers) {
         confirmBtn.type = 'button';
         const chatBtn = el('button', 'turn-dock-btn-ghost', t('ui.extra.20'));
         chatBtn.type = 'button';
-        const submitScope = (scope, ...options) => {
-          for (const node of /** @type {any} */ (actions.children)) node.disabled = true;
+        const submitScope = (scope: 'turn' | 'chat', ...options: [{ compact?: boolean }?]) => {
+          for (const node of Array.from(actions.children) as HTMLButtonElement[]) node.disabled = true;
           confirmingId = '';
           void handlers.onRecoverPermission?.(message.id, targetPerm, scope, ...options);
         };
@@ -494,8 +494,7 @@ export function createTurnDock(handlers) {
     dock.replaceChildren(...children);
   }
 
-  /** @param {import('./state.js').Conversation | null} conv */
-  function render(conv) {
+  function render(conv: Conversation | null) {
     const sameChat = currentConv === conv;
     currentConv = conv;
     const active = activeTurnPrompt(conv, deniedNetwork);
@@ -507,9 +506,9 @@ export function createTurnDock(handlers) {
     }
     const promptKey = !active ? 'none'
       : active.kind === 'approval'
-        ? JSON.stringify(['a', active.message.id, active.message.approvals.map(request => [request.id, request.tool, request.path ?? '', request.detail ?? ''])])
+        ? JSON.stringify(['a', active.message.id, (active.message.approvals ?? []).map(request => [request.id, request.tool, request.path ?? '', request.detail ?? ''])])
       : active.kind === 'question'
-        ? JSON.stringify(['q', active.message.id, active.message.question.status, active.message.question.prompt, active.message.question.options])
+        ? JSON.stringify(['q', active.message.id, active.message.question?.status, active.message.question?.prompt, active.message.question?.options])
         : active.kind === 'network' ? JSON.stringify(['n', active.message.id, active.message.networkIssue])
         : active.kind === 'mcp' ? JSON.stringify(['m', active.message.id, active.message.mcpIssue])
         : JSON.stringify(['b', active.message.id, active.message.blocked, confirmingId === active.message.id, desktopGrants.has(active.message)]);
@@ -526,8 +525,7 @@ export function createTurnDock(handlers) {
     else show(active);
   }
 
-  /** @param {ReturnType<typeof activeTurnPrompt>} active */
-  function show(active) {
+  function show(active: TurnPrompt | null) {
     dock.hidden = !active;
     if (!active) {
       confirmingId = '';

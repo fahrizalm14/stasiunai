@@ -1,27 +1,94 @@
 import { openStore } from '../core/store/repo.js';
 import { createConversationService } from '../core/conversations.js';
 import { createProjectService, DEFAULTS_SETTING } from '../core/projects.js';
-import { createWorkspaceFiles } from '../core/workspace-files.js';
+import { createWorkspaceFiles, type WorkspaceFiles } from '../core/workspace-files.js';
 import { applyWorktree, getVisibleConversations, mapStoredConversation, mapStoredMessage } from './stored-chat.js';
 import { ensureStoredConversation } from './turns.js';
 import { backgroundWorkFor } from '../core/background-work.js';
 import { createConversation, isEmptyDraft, normalizePermission } from './state.js';
+import type {
+  AgentId, ChatMessage, Conversation, EffortLevel, GlobalDefaults, PermissionPreset, Project, Store,
+} from './state.js';
 import { waitForStorageRetry } from '../core/storage-retry.js';
+import type { Platform } from '../platform/contract.js';
+import type { ConversationFields, ConversationRecord, CompactionRecord, ProjectRecord } from '../core/store/records.js';
+import type { Handoff } from '../core/store/handoffs.js';
 
-/** @typedef {import('./state.js').Conversation} Conversation */
-/** @typedef {import('./state.js').GlobalDefaults} GlobalDefaults */
-/** @typedef {import('./state.js').AgentId} AgentId */
-/** @typedef {import('../platform/contract.js').Platform} Platform */
+type Repo = Awaited<ReturnType<typeof openStore>>;
+type ChatService = ReturnType<typeof createConversationService>;
+type ProjectService = ReturnType<typeof createProjectService>;
+
+/** Settings and the chat's starting values, applied when a chat is opened or moved. */
+interface ConversationDefaults {
+  activeAgent: AgentId;
+  activeModel: string;
+  configuredModel: boolean;
+  activeEffort: EffortLevel;
+  activePermission: PermissionPreset;
+  cwd: string;
+  remote: boolean;
+}
+
+/** Result of moving a chat: stored row, or the defaults of a chat that is not saved yet. */
+interface MoveResult {
+  defaults?: Partial<ConversationDefaults> | null;
+  row?: ConversationRecord | null;
+}
+
+export interface PersistenceDeps {
+  store: Store;
+  openStoreImpl?: typeof openStore;
+  createChats?: typeof createConversationService;
+  createProjects?: typeof createProjectService;
+  onAlignModel?: (conv: Conversation) => void;
+  ensureModelsLoaded?: (agent: AgentId) => unknown;
+  onConversationLoaded?: (conv: Conversation) => Promise<void> | void;
+  onStorageReady?: (repo: Repo) => Promise<void> | void;
+  onArchiveConversation?: (conv: Conversation) => Promise<unknown> | void;
+}
+
+const AGENTS: readonly AgentId[] = ['claude', 'codex', 'agy'];
+const EFFORTS: readonly EffortLevel[] = ['low', 'medium', 'high', 'max'];
+const PERMISSIONS: readonly PermissionPreset[] = ['read-only', 'edit', 'ask'];
+
+/** Same mapping as the core project view: unknown stored values become null. */
+function toProject(record: ProjectRecord): Project {
+  return {
+    ...record,
+    defaultAgent: oneOf(record.defaultAgent, AGENTS) ?? null,
+    defaultEffort: oneOf(record.defaultEffort, EFFORTS) ?? null,
+    permission: oneOf(record.permission, PERMISSIONS) ?? null,
+  };
+}
+
+function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T | undefined {
+  return allowed.find(item => item === value);
+}
+
+/** Saved defaults are plain JSON from SQLite; keep only fields with the expected type. */
+function readGlobalDefaults(saved: unknown): GlobalDefaults | null {
+  if (!saved || typeof saved !== 'object') return null;
+  const record = saved as Record<string, unknown>;
+  return {
+    agent: oneOf(record.agent, AGENTS),
+    model: typeof record.model === 'string' ? record.model : undefined,
+    effort: oneOf(record.effort, EFFORTS),
+    permission: oneOf(record.permission, PERMISSIONS),
+    cwd: typeof record.cwd === 'string' ? record.cwd : undefined,
+    remote: typeof record.remote === 'boolean' ? record.remote : undefined,
+  };
+}
 
 /**
  * Restore agent-switch and compaction dividers after the messages they followed.
- * @param {import('./state.js').ChatMessage[]} messages
- * @param {Array<{id: string, fromAgent: string|null, toAgent: string, toModel: string|null, summary: string, uptoMessageId: string, createdAt: number}>} handoffs
- * @param {Array<{agent: AgentId, lastMessageId: string, summary: string, createdAt: number}>} compactions
  */
-function withHistoryDividers(messages, handoffs, compactions) {
-  const after = new Map();
-  function append(messageId, divider) {
+function withHistoryDividers(
+  messages: ChatMessage[],
+  handoffs: Handoff[],
+  compactions: CompactionRecord[],
+): ChatMessage[] {
+  const after = new Map<string, ChatMessage[]>();
+  function append(messageId: string, divider: ChatMessage) {
     const list = after.get(messageId) ?? [];
     list.push(divider);
     after.set(messageId, list);
@@ -29,14 +96,16 @@ function withHistoryDividers(messages, handoffs, compactions) {
   for (const handoff of [...handoffs].reverse()) {
     append(handoff.uptoMessageId, {
       id: `div-${handoff.id}`, role: 'divider', createdAt: handoff.createdAt,
-      fromAgent: handoff.fromAgent, toAgent: handoff.toAgent, toModel: handoff.toModel ?? undefined, summary: handoff.summary,
+      // The store keeps agent ids as plain strings; they are validated when written.
+      fromAgent: (handoff.fromAgent ?? undefined) as AgentId | undefined,
+      toAgent: handoff.toAgent as AgentId, toModel: handoff.toModel ?? undefined, summary: handoff.summary,
     });
   }
-  for (const { agent, lastMessageId, createdAt, summary } of compactions) {
+  for (const { agent, lastMessageId, createdAt = 0, summary } of compactions) {
     const anchor = messages.find(message => message.id === lastMessageId)
       ?? messages.findLast(message => message.createdAt <= createdAt);
     if (anchor) append(anchor.id, {
-      id: `div-compact-${agent}`, role: 'divider', kind: 'compact', toAgent: agent, createdAt, summary,
+      id: `div-compact-${agent}`, role: 'divider', kind: 'compact', toAgent: agent as AgentId, createdAt, summary,
     });
   }
   return messages.flatMap(message => [
@@ -44,8 +113,7 @@ function withHistoryDividers(messages, handoffs, compactions) {
   ]);
 }
 
-/** @param {GlobalDefaults} [defaults] */
-function conversationDefaults(defaults = {}) {
+function conversationDefaults(defaults: GlobalDefaults = {}): ConversationDefaults {
   return {
     activeAgent: defaults.agent ?? 'claude',
     activeModel: defaults.model ?? '',
@@ -57,19 +125,6 @@ function conversationDefaults(defaults = {}) {
   };
 }
 
-/**
- * @param {{
- *   store: ReturnType<typeof import('./state.js').createStore>,
- *   openStoreImpl?: typeof openStore,
- *   createChats?: typeof createConversationService,
- *   createProjects?: typeof createProjectService,
- *   onAlignModel?: (conv: Conversation) => void,
- *   ensureModelsLoaded?: (agent: AgentId) => Promise<void>,
- *   onConversationLoaded?: (conv: Conversation) => Promise<void> | void,
- *   onStorageReady?: (repo: any) => Promise<void> | void,
- *   onArchiveConversation?: (conv: Conversation) => Promise<unknown> | void,
- * }} deps
- */
 export function createPersistence({
   store,
   openStoreImpl = openStore,
@@ -80,19 +135,33 @@ export function createPersistence({
   onConversationLoaded = async () => {},
   onStorageReady = async () => {},
   onArchiveConversation = async () => {},
-}) {
+}: PersistenceDeps) {
   const { state } = store;
-  let repo = null;
-  let chats = null;
-  let projects = null;
-  let workspace = null;
-  let initialization = null;
+  let repo: Repo | null = null;
+  let chats: ChatService | null = null;
+  let projects: ProjectService | null = null;
+  let workspace: WorkspaceFiles | null = null;
+  let initialization: Promise<void> | null = null;
   let listSeq = 0;
   let navigationSeq = 0;
-  const reads = new WeakMap();
-  const mutations = new WeakMap();
+  const reads = new WeakMap<Conversation, Promise<void>>();
+  const mutations = new WeakMap<Conversation, Promise<void>>();
 
-  function syncConversationRows(rows) {
+  /** Services exist only after storage is ready; callers that need them fail with a clear message. */
+  function requireRepo(): Repo {
+    if (!repo) throw new Error('Penyimpanan belum siap.');
+    return repo;
+  }
+  function requireChats(): ChatService {
+    if (!chats) throw new Error('Penyimpanan belum siap.');
+    return chats;
+  }
+  function requireProjects(): ProjectService {
+    if (!projects) throw new Error('Penyimpanan belum siap.');
+    return projects;
+  }
+
+  function syncConversationRows(rows: ConversationRecord[]) {
     const byId = new Map(state.conversations.map(conv => [conv.id, conv]));
     state.visibleConversationIds = rows.map(row => {
       const existing = byId.get(row.id);
@@ -102,11 +171,10 @@ export function createPersistence({
     });
   }
 
-  /** @param {Platform} platform */
-  function init(platform) {
+  function init(platform: Platform): Promise<void> | undefined {
     if (platform?.kind !== 'bridge' &&
         !(platform?.kind === 'desktop' && state.accessState === 'granted')) return;
-    if (initialization || state.storageReady) return initialization;
+    if (initialization || state.storageReady) return initialization ?? undefined;
     state.storageOpening = true;
     state.storageError = '';
     initialization = (async () => {
@@ -129,12 +197,12 @@ export function createPersistence({
     return initialization;
   }
 
-  async function initialize(platform) {
+  async function initialize(platform: Platform): Promise<void> {
     try {
       const db = await openStoreImpl(platform);
       const chatService = createChats(platform, db);
       const projectService = createProjects(platform, db);
-      const [projRows, globalDefaults, resolvedGlobal] = await Promise.all([
+      const [projRows, savedDefaults, resolvedGlobal] = await Promise.all([
         projectService.list({ archived: false }),
         db.getSetting(DEFAULTS_SETTING, null),
         projectService.resolveDefaults(null),
@@ -146,7 +214,7 @@ export function createPersistence({
         onAlignModel(active);
       }
       state.projects = projRows;
-      state.globalDefaults = globalDefaults;
+      state.globalDefaults = readGlobalDefaults(savedDefaults);
       repo = db;
       workspace = typeof db.listWorkspaceCleanup === 'function' ? createWorkspaceFiles(platform, db) : null;
       chats = chatService;
@@ -172,12 +240,12 @@ export function createPersistence({
     }
   }
 
-  async function refreshConversations({ initializing = false } = {}) {
+  async function refreshConversations({ initializing = false } = {}): Promise<void> {
     if (!chats || (!state.storageReady && !initializing)) return;
     const seq = ++listSeq;
 
     try {
-      const rows = await chats.list({ archived: null });
+      const rows = await requireChats().list({ archived: null });
       if (seq !== listSeq) {
         if (initializing) return refreshConversations({ initializing });
         return;
@@ -192,14 +260,11 @@ export function createPersistence({
     store.notify();
   }
 
-  /**
-   * Search stored conversations via SQLite FTS for the search modal.
-   * @param {string} query
-   */
-  async function searchConversations(query) {
+  /** Search stored conversations via SQLite FTS for the search modal. */
+  async function searchConversations(query: string): Promise<ConversationRecord[]> {
     const clean = query.trim();
     if (!chats || !state.storageReady || !clean) return [];
-    const rows = await chats.list({ archived: false, query: clean });
+    const rows = await requireChats().list({ archived: false, query: clean });
     // Ensure matched conversations exist in memory so selecting one can open it immediately.
     const byId = new Map(state.conversations.map(conv => [conv.id, conv]));
     for (const row of rows) {
@@ -210,8 +275,8 @@ export function createPersistence({
     return rows;
   }
 
-  async function resolveDefaults(projectId) {
-    const defaults = await projects.resolveDefaults(projectId);
+  async function resolveDefaults(projectId: string | null | undefined) {
+    const defaults = await requireProjects().resolveDefaults(projectId);
     const project = state.projects.find(item => item.id === projectId);
     const globalAgent = state.globalDefaults?.agent ?? 'claude';
     // A global model belongs to the global agent's catalog.
@@ -221,12 +286,12 @@ export function createPersistence({
     return defaults;
   }
 
-  async function loadConversation(conv) {
+  async function loadConversation(conv: Conversation): Promise<void> {
     conv.loadError = '';
     store.notify();
     try {
       const [opened, defaults] = await Promise.all([
-        chats.open(conv.id), resolveDefaults(conv.projectId),
+        requireChats().open(conv.id), resolveDefaults(conv.projectId),
       ]);
       if (!opened) throw new Error('Missing conversation');
       const messages = withHistoryDividers(opened.messages.map(mapStoredMessage), opened.handoffs ?? [], opened.compactions ?? []);
@@ -240,7 +305,7 @@ export function createPersistence({
       if (conv.permissionOverride) conv.activePermission = normalizePermission(opened.conversation.permission);
       if (last) {
         if (last.agent !== defaults.agent) conv.activeModel = '';
-        conv.activeAgent = last.agent;
+        conv.activeAgent = last.agent ?? conv.activeAgent;
         conv.activeModel = last.model || conv.activeModel;
         conv.configuredModel = Boolean(conv.activeModel);
         conv.activeEffort = last.effort || conv.activeEffort;
@@ -253,15 +318,14 @@ export function createPersistence({
   }
 
   /** Load history without selecting the chat, e.g. to run its queued messages in the background. */
-  async function ensureLoaded(conv) {
+  async function ensureLoaded(conv: Conversation): Promise<void> {
     if (!chats || conv.loaded) return;
     if (!reads.has(conv)) reads.set(conv, loadConversation(conv).finally(() => reads.delete(conv)));
     await reads.get(conv);
     onAlignModel(conv);
   }
 
-  /** @param {string} id */
-  async function openConversation(id) {
+  async function openConversation(id: string): Promise<void> {
     let conv = state.conversations.find(item => item.id === id);
     if (!conv || conv.archived) {
       const row = state.archivedConversationRows.find(item => item.id === id);
@@ -282,7 +346,7 @@ export function createPersistence({
     if (conv.loaded) void ensureModelsLoaded(conv.activeAgent);
   }
 
-  async function createNewChat(projectId = null) {
+  async function createNewChat(projectId: string | null = null): Promise<Conversation | undefined> {
     const seq = ++navigationSeq;
     if (initialization && state.storageOpening) await initialization;
     if (seq !== navigationSeq) return;
@@ -295,7 +359,7 @@ export function createPersistence({
       void ensureModelsLoaded(draft.activeAgent);
       return draft;
     }
-    let defaults;
+    let defaults: ConversationDefaults | undefined;
     try {
       if (projects) defaults = conversationDefaults(await resolveDefaults(projectId));
     } catch {
@@ -313,7 +377,16 @@ export function createPersistence({
     return conv;
   }
 
-  function mutateConversation(id, save, apply, { propagate = false } = {}) {
+  /**
+   * Save a change to one chat, then apply the saved result to the in-memory chat.
+   * `save` returns the stored row (or null when the chat has no stored row yet).
+   */
+  function mutateConversation<T>(
+    id: string,
+    save: (conv: Conversation) => T,
+    apply: (conv: Conversation, next: Awaited<T>) => void,
+    { propagate = false }: { propagate?: boolean } = {},
+  ): Promise<void> | undefined {
     const conv = state.conversations.find(item => item.id === id && !item.archived);
     if (!conv) return;
     const change = (mutations.get(conv)?.catch(() => {}) ?? Promise.resolve()).then(async () => {
@@ -323,7 +396,7 @@ export function createPersistence({
       }
       try {
         await conv.creating?.catch(() => {});
-        const next = await save(conv);
+        const next = await save(conv) as Awaited<T>;
         listSeq++;
         state.historyError = '';
         apply(conv, next);
@@ -340,13 +413,18 @@ export function createPersistence({
 
   /**
    * Attach a CLI session to an empty chat and show its history. Later messages resume that session.
-   * @param {Conversation} conv
-   * @param {{ item: { id: string, agent: string, title: string }, cwd: string, messages: { role: 'user' | 'assistant', text: string }[] }} imported
    */
-  async function importCliSession(conv, { item, cwd, messages }) {
+  async function importCliSession(
+    conv: Conversation,
+    { item, cwd, messages }: {
+      item: { id: string, agent: string, title: string },
+      cwd: string,
+      messages: { role: 'user' | 'assistant', text: string }[],
+    },
+  ): Promise<boolean> {
     if (!chats || !repo || conv.messages.length || conv.running) return false;
-    await ensureStoredConversation(store, chats, conv);
-    await repo.importAgentSession({
+    await ensureStoredConversation(store, requireChats(), conv);
+    await requireRepo().importAgentSession({
       conversationId: conv.id, agent: item.agent, sessionId: item.id, folderPath: cwd, title: item.title, messages,
     });
     conv.loaded = false;
@@ -356,12 +434,12 @@ export function createPersistence({
     return true;
   }
 
-  function inheritedPermission(conv) {
+  function inheritedPermission(conv: Conversation): PermissionPreset {
     const project = state.projects.find(item => item.id === conv.projectId);
     return normalizePermission(project?.permission ?? state.globalDefaults?.permission);
   }
 
-  function refreshInheritedPermissions(projectId = null) {
+  function refreshInheritedPermissions(projectId: string | null = null): void {
     for (const conv of state.conversations) {
       if (!conv.loaded || conv.permissionOverride || (projectId && conv.projectId !== projectId)) continue;
       conv.activePermission = inheritedPermission(conv);
@@ -370,10 +448,8 @@ export function createPersistence({
 
   /**
    * Save the chat's own permission. `null` hands the chat back to the project or global default.
-   * @param {import('./state.js').Conversation} conv
-   * @param {import('./state.js').PermissionPreset | null} permission
    */
-  async function setConversationPermission(conv, permission) {
+  async function setConversationPermission(conv: Conversation, permission: PermissionPreset | null): Promise<void> {
     // Resolve synchronously so a send immediately after the click uses the selected preset.
     conv.activePermission = permission ? normalizePermission(permission) : inheritedPermission(conv);
     conv.permissionOverride = Boolean(permission);
@@ -388,41 +464,39 @@ export function createPersistence({
     }
   }
 
-  /**
-   * Save the commit a chat started from. Chats saved later get it from ensureStoredConversation.
-   * @param {import('./state.js').Conversation} conv
-   */
-  function setChatBaseHead(conv) {
+  /** Save the commit a chat started from. Chats saved later get it from ensureStoredConversation. */
+  function setChatBaseHead(conv: Conversation): Promise<void> {
     if (!conv.persisted || !repo || !conv.chatBaseHead) return Promise.resolve();
-    return repo.updateConversation(conv.id, { gitBaseHead: conv.chatBaseHead }).catch(() => {});
+    return repo.updateConversation(conv.id, { gitBaseHead: conv.chatBaseHead }).then(() => {}, () => {});
   }
 
-  /** Remember a chat's working folder so it survives a reload. @param {string} id @param {string} folderPath */
-  function setConversationFolder(id, folderPath) {
+  /** Remember a chat's working folder so it survives a reload. */
+  function setConversationFolder(id: string, folderPath: string): Promise<void> {
     const conv = state.conversations.find(item => item.id === id);
     if (!conv?.persisted || !repo) return Promise.resolve();
-    return repo.updateConversation(id, { folderPath }).catch(() => {});
+    // The store writes folder_path, but ConversationFields in records.ts does not declare it yet.
+    const patch: ConversationFields & { folderPath: string } = { folderPath };
+    return repo.updateConversation(id, patch).then(() => {}, () => {});
   }
 
-  function renameConversation(id, title) {
+  function renameConversation(id: string, title: string) {
     const clean = title.trim();
     if (!clean) return;
-    return mutateConversation(id, conv => conv.persisted && chats.rename(conv.id, clean), (conv, row) => {
+    return mutateConversation(id, async conv => conv.persisted ? requireChats().rename(conv.id, clean) : null, (conv, row) => {
       conv.title = row?.title ?? clean;
       conv.updatedAt = Math.max(conv.updatedAt, row?.updatedAt ?? Date.now());
       conv.customTitle = true;
     });
   }
 
-  function togglePinConversation(id) {
-    return mutateConversation(id, conv => conv.persisted && chats.pin(conv.id, !conv.pinned), (conv, row) => {
+  function togglePinConversation(id: string) {
+    return mutateConversation(id, async conv => conv.persisted ? requireChats().pin(conv.id, !conv.pinned) : null, (conv, row) => {
       conv.pinned = row?.pinned ?? !conv.pinned;
     });
   }
 
-  /** @param {string} id @param {string} projectId */
-  function moveConversation(id, projectId) {
-    return mutateConversation(id, async conv => {
+  function moveConversation(id: string, projectId: string) {
+    return mutateConversation<Promise<MoveResult | undefined>>(id, async conv => {
       if (conv.projectId === projectId) return;
       if (!state.projects.some(project => project.id === projectId)) throw new Error('Missing project');
       if (!conv.persisted) {
@@ -431,7 +505,7 @@ export function createPersistence({
           : null;
         return { defaults };
       }
-      const row = await chats.move(conv.id, projectId);
+      const row = await requireChats().move(conv.id, projectId);
       if (!row) throw new Error('Missing conversation');
       return { row };
     }, (conv, result) => {
@@ -449,7 +523,7 @@ export function createPersistence({
   }
 
   /** Open the next visible chat (or a new one) when the active chat leaves the sidebar. */
-  function openNextAfterRemoval(preparedDraft) {
+  function openNextAfterRemoval(preparedDraft?: Conversation): void {
     const next = getVisibleConversations(state)[0];
     if (next) {
       void openConversation(next.id);
@@ -464,9 +538,9 @@ export function createPersistence({
     void ensureModelsLoaded(conv.activeAgent);
   }
 
-  function archiveConversation(id) {
+  function archiveConversation(id: string) {
     return mutateConversation(id, async conv => {
-      const saved = conv.persisted && await chats.archive(conv.id, true);
+      const saved = conv.persisted ? await requireChats().archive(conv.id, true) : null;
       try { await onArchiveConversation(conv); } catch { /* Worktree cleanup is best effort. */ }
       return saved;
     }, conv => {
@@ -478,8 +552,7 @@ export function createPersistence({
     });
   }
 
-  /** @param {Conversation} conv */
-  function ensureDeletable(conv) {
+  function ensureDeletable(conv: Conversation): void {
     if (conv.running) {
       throw Object.assign(new Error('Hentikan agen sebelum menghapus percakapan.'), { code: 'EBUSY' });
     }
@@ -491,7 +564,10 @@ export function createPersistence({
   }
 
   /** Delete only the chat and StasiunAI-owned copies. Failed cleanup stays queued in SQLite. */
-  async function deleteConversation(id, beforeDelete = /** @type {(conversationId: string) => Promise<unknown>} */ (async () => {})) {
+  async function deleteConversation(
+    id: string,
+    beforeDelete: (conversationId: string) => Promise<unknown> = async () => {},
+  ): Promise<number> {
     const conv = state.conversations.find(item => item.id === id && !item.archived);
     if (!conv || conv.deleting) throw new Error('Percakapan sudah tidak tersedia.');
     ensureDeletable(conv);
@@ -505,7 +581,7 @@ export function createPersistence({
         await beforeDelete(conv.id);
         await workspace?.beforeDelete(conv.id);
         ensureDeletable(conv);
-        if (!await chats.delete(conv.id)) throw new Error('Percakapan sudah tidak tersedia.');
+        if (!await requireChats().delete(conv.id)) throw new Error('Percakapan sudah tidak tersedia.');
       }, conv => {
         conv.archived = true;
         state.conversations = state.conversations.filter(item => item !== conv);
@@ -518,7 +594,7 @@ export function createPersistence({
     return retryCleanup();
   }
 
-  async function retryCleanup() {
+  async function retryCleanup(): Promise<number> {
     try { return await workspace?.retryCleanup() ?? 0; }
     catch { return 1; }
   }
@@ -526,14 +602,13 @@ export function createPersistence({
   /**
    * Apply a project's folder and default settings to the active conversation.
    * For unpersisted (new) conversations, also assigns the conversation to that project.
-   * @param {string} projectId
    */
-  async function applyProjectToActive(projectId) {
+  async function applyProjectToActive(projectId: string): Promise<void> {
     const project = state.projects.find(item => item.id === projectId);
     if (!project) return;
     const conv = store.getActiveConversation();
     if (!conv || conv.running) return;
-    let defaults;
+    let defaults: Partial<ConversationDefaults>;
     if (projects) {
       defaults = conversationDefaults(await resolveDefaults(projectId));
     } else {
@@ -555,7 +630,7 @@ export function createPersistence({
     void ensureModelsLoaded(conv.activeAgent);
   }
 
-  function updateProjectList(project) {
+  function updateProjectList(project: Project | null | undefined): void {
     if (!project) throw new Error('Proyek tidak ditemukan.');
     const rows = state.projects.filter(row => row.id !== project.id);
     if (!project.archived) rows.push(project);
@@ -564,30 +639,31 @@ export function createPersistence({
     store.notify();
   }
 
-  async function createProject(input) {
+  async function createProject(input: Parameters<ProjectService['create']>[0]): Promise<void> {
     if (!state.storageReady) throw new Error('Penyimpanan proyek tidak tersedia.');
-    updateProjectList(await projects.create(input));
+    const created = await requireProjects().create(input);
+    updateProjectList(created ? toProject(created) : null);
   }
 
-  async function updateProject(id, patch) {
-    updateProjectList(await projects.update(id, patch));
+  async function updateProject(id: string, patch: Parameters<ProjectService['update']>[1]): Promise<void> {
+    const updated = await requireProjects().update(id, patch);
+    updateProjectList(updated ? toProject(updated) : null);
   }
 
-  async function archiveProject(id) {
+  async function archiveProject(id: string): Promise<void> {
     try {
-      const archived = await projects.archive(id, true);
+      const archived = await requireProjects().archive(id, true);
       if (!archived) throw new Error('Proyek tidak ditemukan.');
-      updateProjectList(archived);
+      updateProjectList(toProject(archived));
     } catch {
       state.historyError = 'Gagal mengarsipkan proyek. Coba lagi.';
       store.notify();
     }
   }
 
-  /** @param {GlobalDefaults} defaults */
-  async function saveGlobalDefaults(defaults) {
+  async function saveGlobalDefaults(defaults: GlobalDefaults): Promise<void> {
     if (!state.storageReady) throw new Error('Penyimpanan pengaturan tidak tersedia.');
-    await repo.setSetting(DEFAULTS_SETTING, defaults);
+    await requireRepo().setSetting(DEFAULTS_SETTING, defaults);
     state.globalDefaults = { ...defaults };
     refreshInheritedPermissions();
     store.notify();
@@ -598,9 +674,9 @@ export function createPersistence({
     applyProjectToActive, renameConversation, moveConversation, togglePinConversation, archiveConversation, deleteConversation,
     importCliSession, setConversationFolder, setConversationPermission, setChatBaseHead,
     createProject, updateProject, archiveProject, saveGlobalDefaults,
-    getChatsService: () => state.storageReady ? chats : null,
-    getRepo: () => state.storageReady ? repo : null,
-    getWorkspace: () => state.storageReady ? workspace : null,
+    getChatsService: (): ChatService | null => state.storageReady ? chats : null,
+    getRepo: (): Repo | null => state.storageReady ? repo : null,
+    getWorkspace: (): WorkspaceFiles | null => state.storageReady ? workspace : null,
     retryCleanup,
   };
 }

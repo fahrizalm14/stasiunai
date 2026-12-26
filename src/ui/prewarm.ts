@@ -2,37 +2,59 @@
 
 import { chatOutputFolder } from '../core/turn-artifacts.js';
 import { prewarmAgentTurn } from './agents.js';
-import { canSend, selectedModel } from './state.js';
+import type { HostPlatform } from '../core/agents/common.js';
+import { canSend, selectedModel, type Conversation, type EffortLevel, type PermissionPreset, type Store } from './state.js';
 
 const DEFAULT_DEBOUNCE_MS = 350;
 
-/**
- * @param {{
- *   store: ReturnType<typeof import('./state.js').createStore>,
- *   getPlatform: () => import('../core/agents/common.js').HostPlatform | null,
- *   prewarm?: typeof prewarmAgentTurn,
- *   outputFolder?: typeof chatOutputFolder,
- *   delayMs?: number,
- * }} deps
- */
+export interface AgentPrewarmerDeps {
+  store: Store;
+  getPlatform: () => HostPlatform | null;
+  prewarm?: typeof prewarmAgentTurn;
+  outputFolder?: typeof chatOutputFolder;
+  delayMs?: number;
+}
+
+export interface AgentPrewarmer {
+  schedule: () => void;
+  cancel: () => void;
+}
+
+interface PrewarmSnapshot {
+  key: string;
+  platform: HostPlatform;
+  conv: Conversation;
+  plan: boolean;
+  opts: {
+    cwd: string;
+    model: string | undefined;
+    modelVariants: Partial<Record<EffortLevel, string>> | undefined;
+    effort: EffortLevel | undefined;
+    permission: PermissionPreset;
+    sessionId: string | undefined;
+    protectWrites: boolean;
+    remote?: true;
+  };
+}
+
 export function createAgentPrewarmer({
   store,
   getPlatform,
   prewarm = prewarmAgentTurn,
   outputFolder = chatOutputFolder,
   delayMs = DEFAULT_DEBOUNCE_MS,
-}) {
-  let timer = null;
+}: AgentPrewarmerDeps): AgentPrewarmer {
+  let timer: ReturnType<typeof setTimeout> | null = null;
   let lastKey = '';
 
-  function cancel() {
+  function cancel(): void {
     if (timer !== null) {
       clearTimeout(timer);
       timer = null;
     }
   }
 
-  function snapshot() {
+  function snapshot(): PrewarmSnapshot | null {
     const platform = getPlatform();
     const { state } = store;
     if (!platform || !canSend(state) || state.platformMode === 'demo' || state.platformMode === 'fake') return null;
@@ -65,11 +87,11 @@ export function createAgentPrewarmer({
     };
   }
 
-  async function run(expectedKey) {
+  async function run(expectedKey: string): Promise<void> {
     const current = snapshot();
     if (!current || current.key !== expectedKey) return;
     const { platform, conv, plan, opts } = current;
-    let artifactOutput;
+    let artifactOutput: string | undefined;
     if (!plan && conv.persisted && !opts.remote) {
       try { artifactOutput = await outputFolder(platform, conv.id); }
       catch { return; }
@@ -81,7 +103,7 @@ export function createAgentPrewarmer({
     } catch { /* Pre-warming is opportunistic; errors fall back to normal spawn on send. */ }
   }
 
-  function schedule() {
+  function schedule(): void {
     const next = snapshot();
     if (!next) {
       cancel();

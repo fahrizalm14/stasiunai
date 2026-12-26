@@ -1,30 +1,31 @@
 // Pure Markdown editing helpers for the composer textarea: list continuation and inline marks.
 // Each helper takes the text and selection and returns the next text and selection, or null when it does nothing.
 
-/** @typedef {{ value: string, start: number, end: number }} TextEdit */
+/** A text change plus the selection to restore after it. */
+export interface TextEdit {
+  value: string;
+  start: number;
+  end: number;
+}
 
 /** Visible bullet the composer shows instead of a Markdown dash. */
 export const BULLET = '•';
 
 const LIST_LINE = /^(\s*)([-*•]|\d+[.)])\s(.*)$/;
 
-/** @param {string} value @param {number} index */
-function lineStart(value, index) {
+function lineStart(value: string, index: number): number {
   return value.lastIndexOf('\n', index - 1) + 1;
 }
 
-/** @param {string} value @param {number} index */
-function lineEnd(value, index) {
+function lineEnd(value: string, index: number): number {
   const next = value.indexOf('\n', index);
   return next === -1 ? value.length : next;
 }
 
 /**
  * Space right after a `-` or `*` at the start of a line turns it into a visible bullet.
- * @param {string} value @param {number} start @param {number} end
- * @returns {TextEdit | null}
  */
-export function autoBullet(value, start, end) {
+export function autoBullet(value: string, start: number, end: number): TextEdit | null {
   if (start !== end) return null;
   const from = lineStart(value, start);
   const typed = /^(\s*)[-*]$/.exec(value.slice(from, start));
@@ -35,10 +36,8 @@ export function autoBullet(value, start, end) {
 
 /**
  * Enter inside a list item: start the next item, or end the list when the item is empty.
- * @param {string} value @param {number} start @param {number} end
- * @returns {TextEdit | null}
  */
-export function continueList(value, start, end) {
+export function continueList(value: string, start: number, end: number): TextEdit | null {
   if (start !== end) return null;
   const from = lineStart(value, start);
   const line = value.slice(from, lineEnd(value, start));
@@ -59,10 +58,8 @@ export function continueList(value, start, end) {
 
 /**
  * Wrap or unwrap the selection with an inline mark such as `**` or a backtick.
- * @param {string} value @param {number} start @param {number} end @param {string} mark
- * @returns {TextEdit}
  */
-export function toggleWrap(value, start, end, mark) {
+export function toggleWrap(value: string, start: number, end: number, mark: string): TextEdit {
   const size = mark.length;
   const before = value.slice(start - size, start);
   const after = value.slice(end, end + size);

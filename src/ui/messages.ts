@@ -2,25 +2,37 @@ import { t, getLocale } from '../core/i18n/index.js';
 // Chat message stream renderer with incremental Shadow DOM Markdown updates,
 // loading skeleton, thinking/work-duration indicator, collapsible agent steps, and retryable errors.
 
-import { createMessageNode } from './message-node.js';
+import { createMessageNode, type MessageNodeHandlers, type MessageNodeRecord } from './message-node.js';
 import { createIcon } from './icons.js';
 import { motionAllowed } from './motion.js';
 import { createReadingHold } from './reading-hold.js';
 import { createScrollChase } from './scroll-chase.js';
+import type { ChatMessage, Conversation } from './state.js';
 
 /** Rows laid out for real from a restored reading position down; enough to fill a tall window. */
 const ANCHOR_ROWS = 6;
 
+/** Where the reader was: the first visible row's id and how far the viewport sits inside it. */
+interface ReadingAnchor {
+  top: number;
+  id?: string;
+  offset?: number;
+}
+
+/** Methods the chat view calls on the messages stream. */
+export interface MessagesView {
+  render: (conv: Conversation) => void;
+  updateMessage: (message: ChatMessage) => void;
+  scrollToBottom: (force?: boolean, glide?: boolean) => void;
+  revealMessage: (messageId: string, stepId?: string) => void;
+}
+
 /**
  * Create the messages stream component.
- * @param {HTMLElement} container
- * @param {{
- *   onRetry: (messageId: string) => void,
- *   onRecoverSession?: (messageId: string) => void,
- *   [handler: string]: any,
- * }} handlers
+ * @param container Element that receives the scroll pane and jump button.
+ * @param handlers Callbacks forwarded to every message node.
  */
-export function createMessagesView(container, handlers) {
+export function createMessagesView(container: HTMLElement, handlers: MessageNodeHandlers): MessagesView {
   container.className = 'messages-pane';
 
   const scroller = document.createElement('div');
@@ -51,12 +63,11 @@ export function createMessagesView(container, handlers) {
   jump.append(arrows, jumpLabel, badge);
   container.replaceChildren(scroller, jump);
 
-  /** @type {Map<string, { el: HTMLElement, update: (msg: any) => void, revealWork?: (id?: string) => HTMLElement | undefined, cleanup?: () => void }>} */
-  const renderedNodes = new Map();
-  let lastConversation;
+  const renderedNodes = new Map<string, MessageNodeRecord>();
+  let lastConversation: Conversation | undefined;
   let renderedLocale = getLocale();
   let lastLoaded = false;
-  const readingPositions = new WeakMap();
+  const readingPositions = new WeakMap<Conversation, ReadingAnchor>();
   const bottomTolerance = 12;
   /** Scrolling down to a bottom that keeps moving away while text streams in still counts as reaching it. */
   const returnTolerance = 48;
@@ -64,21 +75,21 @@ export function createMessagesView(container, handlers) {
   let previousTop = 0;
   let userNearBottom = true;
   /** New messages that arrived while the user was reading older parts of the chat. */
-  const unseenNewIds = new Set();
+  const unseenNewIds = new Set<string>();
   /** Existing messages whose latest text changed while the user was scrolled away. */
-  const unseenUpdatedIds = new Set();
-  let latestMessageId;
-  let latestMessageText;
+  const unseenUpdatedIds = new Set<string>();
+  let latestMessageId: string | undefined;
+  let latestMessageText: string | undefined;
 
   /** Message row element -> message id, so a reading position survives estimated row heights. */
-  const idOfRow = new WeakMap();
+  const idOfRow = new WeakMap<Element, string>();
   /** Scroll offset left by our own write; its scroll event is not the reader moving. */
-  let programmaticTop = null;
+  let programmaticTop: number | null = null;
   /** Restored reading position still being held while estimated row heights settle. */
-  let pendingAnchor = null;
+  let pendingAnchor: ReadingAnchor | null = null;
 
   /** Write scrollTop and remember the (clamped) result so the echoing scroll event can be recognised. */
-  function setTop(value) {
+  function setTop(value: number) {
     scroller.scrollTop = value;
     programmaticTop = scroller.scrollTop;
     previousTop = programmaticTop;
@@ -86,7 +97,7 @@ export function createMessagesView(container, handlers) {
   const chase = createScrollChase(scroller, setTop);
 
   /** First message row still visible at the top, with how far the viewport has moved into it. */
-  function readingAnchor() {
+  function readingAnchor(): ReadingAnchor {
     const rows = inner.children;
     const viewTop = scroller.getBoundingClientRect().top;
     let low = 0;
@@ -105,16 +116,16 @@ export function createMessagesView(container, handlers) {
   }
 
   /** Put the saved anchor back at the top of the viewport; falls back to the raw offset. */
-  function restoreAnchor(anchor) {
+  function restoreAnchor(anchor: ReadingAnchor) {
     setTop(anchor.top);
     const row = anchor.id === undefined ? undefined : renderedNodes.get(anchor.id)?.el;
     if (!row?.isConnected) return;
     // Give the rows about to be painted their real height now instead of one frame later.
-    for (let next = row, left = ANCHOR_ROWS; next?.style && left; next = /** @type {HTMLElement} */ (next.nextElementSibling), left -= 1) {
+    for (let next: HTMLElement | null = row, left = ANCHOR_ROWS; next?.style && left; next = next.nextElementSibling as HTMLElement | null, left -= 1) {
       next.style.contentVisibility = 'visible';
     }
     // Rows were rebuilt with estimated heights, so move by whatever the anchor row drifted.
-    const drift = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + anchor.offset;
+    const drift = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + (anchor.offset ?? 0);
     if (drift) setTop(scroller.scrollTop + drift);
   }
 
@@ -125,12 +136,17 @@ export function createMessagesView(container, handlers) {
     unseenUpdatedIds.clear();
   }
 
+  /** Drop the remembered reading position of the conversation on screen, if any. */
+  function forgetReadingPosition() {
+    if (lastConversation) readingPositions.delete(lastConversation);
+  }
+
   function syncJumpButton() {
     const count = unseenNewIds.size + unseenUpdatedIds.size;
     const hasUnseen = count > 0;
     const hidden = userNearBottom && !hasUnseen;
     if (jump.hidden !== hidden) jump.hidden = hidden;
-    const parts = [];
+    const parts: string[] = [];
     if (unseenNewIds.size) parts.push(t('extra.dynamic.3', { count: unseenNewIds.size }));
     if (unseenUpdatedIds.size) parts.push(t('extra.dynamic.4', { count: unseenUpdatedIds.size }));
     const label = parts.join(' · ') || t('chat.ui.22');
@@ -149,7 +165,7 @@ export function createMessagesView(container, handlers) {
     if (!scroller.clientHeight) return;
     userNearBottom = distanceFromBottom() <= tolerance;
     if (userNearBottom) clearUnseen();
-    if (lastLoaded) {
+    if (lastLoaded && lastConversation) {
       if (userNearBottom) readingPositions.delete(lastConversation);
       else readingPositions.set(lastConversation, readingAnchor());
     }
@@ -177,7 +193,7 @@ export function createMessagesView(container, handlers) {
     return userNearBottom && !reading.active();
   }
 
-  /** @param {boolean} [force] Go there even from far above. @param {boolean} [glide] Follow new content smoothly. */
+  /** @param force Go there even from far above. @param glide Follow new content smoothly. */
   function scrollToBottom(force = false, glide = false) {
     if (force || shouldFollowBottom()) {
       if (glide) chase.start();
@@ -186,7 +202,7 @@ export function createMessagesView(container, handlers) {
         setTop(scroller.scrollHeight);
       }
       userNearBottom = true;
-      readingPositions.delete(lastConversation);
+      forgetReadingPosition();
       clearUnseen();
       syncJumpButton();
     } else {
@@ -195,7 +211,7 @@ export function createMessagesView(container, handlers) {
     }
   }
 
-  let jumpFrame;
+  let jumpFrame: number | undefined;
   function cancelJump() {
     if (jumpFrame !== undefined) cancelAnimationFrame(jumpFrame);
     jumpFrame = undefined;
@@ -220,9 +236,9 @@ export function createMessagesView(container, handlers) {
     jump.classList.add('is-jumping');
     const start = scroller.scrollTop;
     const duration = Math.min(540, 200 + Math.max(0, distanceFromBottom()) / 10);
-    let startedAt;
+    let startedAt: number | undefined;
     // Recalculate the destination as streamed text and images change the height.
-    function advance(now) {
+    function advance(now: number) {
       startedAt ??= now;
       const progress = Math.min(1, (now - startedAt) / duration);
       if (progress === 1) {
@@ -261,7 +277,7 @@ export function createMessagesView(container, handlers) {
   /**
    * Build the 3-line loading skeleton shown while conversation history loads.
    */
-  function buildSkeleton() {
+  function buildSkeleton(): HTMLDivElement {
     const wrap = document.createElement('div');
     wrap.className = 'history-skeleton';
     wrap.setAttribute('role', 'status');
@@ -277,9 +293,8 @@ export function createMessagesView(container, handlers) {
 
   /**
    * Render active conversation messages incrementally.
-   * @param {import('./state.js').Conversation} conv
    */
-  function render(conv) {
+  function render(conv: Conversation) {
     const localeChanged = renderedLocale !== getLocale();
     renderedLocale = getLocale();
     if (localeChanged) {
@@ -324,12 +339,12 @@ export function createMessagesView(container, handlers) {
     inner.querySelector('.history-status')?.remove();
 
     const latest = conv.messages.at(-1);
-    const arriving = latest && latest.id !== latestMessageId && !renderedNodes.has(latest.id);
-    const latestChanged = latest && (latest.id === latestMessageId
+    const arriving = latest !== undefined && latest.id !== latestMessageId && !renderedNodes.has(latest.id);
+    const latestChanged = latest !== undefined && (latest.id === latestMessageId
       ? latest.text !== latestMessageText : !renderedNodes.has(latest.id));
-    if (!switchedConv && !historyBecameReady && latestChanged && !shouldFollowBottom()) {
+    if (latest && !switchedConv && !historyBecameReady && latestChanged && !shouldFollowBottom()) {
       if (arriving) unseenNewIds.add(latest.id);
-      else if (latest && !unseenNewIds.has(latest.id)) unseenUpdatedIds.add(latest.id);
+      else if (!unseenNewIds.has(latest.id)) unseenUpdatedIds.add(latest.id);
     }
     latestMessageId = latest?.id;
     latestMessageText = latest?.text;
@@ -372,8 +387,7 @@ export function createMessagesView(container, handlers) {
     }
   }
 
-  /** @param {import('./state.js').ChatMessage} message */
-  function updateMessage(message) {
+  function updateMessage(message: ChatMessage) {
     const record = renderedNodes.get(message.id);
     if (!record) return;
     if (message.id === latestMessageId && message.text !== latestMessageText) {
@@ -389,9 +403,8 @@ export function createMessagesView(container, handlers) {
   /**
    * Scroll to a message, opening its Work Block. With a step id, also scroll to that step row,
    * which is rendered only once the block has been opened.
-   * @param {string} messageId @param {string} [stepId]
    */
-  function revealMessage(messageId, stepId) {
+  function revealMessage(messageId: string, stepId?: string) {
     const record = renderedNodes.get(messageId);
     if (!record) return;
     cancelJump();

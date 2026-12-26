@@ -12,20 +12,20 @@ const NUMBER_PREFIX = /^(\s*\d+(?:→|\t|:|-))(.*)$/;
 // "src/a.js:12:code", "src/a.js-12-code" (grep context lines) or "src/a.js:code".
 const PATH_PREFIX = /^((?:[\w.@~-]+\/)*[\w@-][\w.@-]*\.[A-Za-z0-9]+)([:-])(?:(\d+)([:-]))?(.*)$/;
 
-/**
- * @typedef {{ language: string, search: boolean }} OutputMode
- */
+export interface OutputMode {
+  language: string;
+  search: boolean;
+}
 
 /**
  * How a command's output should be coloured, from the command line alone.
- * @param {string} command
- * @returns {OutputMode | null}
+ * @param command
  */
-export function outputMode(command) {
+export function outputMode(command: string | null | undefined): OutputMode | null {
   const segments = String(command ?? '').split(/&&|\|\||;|\n/).map(part => part.trim()).filter(Boolean)
     .filter(part => !/^(?:cd|echo|printf|export|set)\b/.test(part));
   if (!segments.length) return null;
-  const languages = new Set();
+  const languages = new Set<string>();
   let search = false;
   for (const segment of segments) {
     const head = segment.split('|')[0].trim();
@@ -44,11 +44,11 @@ export function outputMode(command) {
 /**
  * Render output into el: coloured when a language is known, plain text otherwise.
  * textContent always equals the original text.
- * @param {HTMLElement} el
- * @param {string} text
- * @param {OutputMode | null} mode
+ * @param el
+ * @param text
+ * @param mode
  */
-export function renderCodeOutput(el, text, mode) {
+export function renderCodeOutput(el: HTMLElement, text: string, mode: OutputMode | null): void {
   const lines = text.split('\n');
   if (!mode || !text || lines.length > MAX_LINES) {
     el.textContent = text;
@@ -59,7 +59,7 @@ export function renderCodeOutput(el, text, mode) {
     highlightInto(el, text, mode.language);
     return;
   }
-  const nodes = [];
+  const nodes: Node[] = [];
   lines.forEach((line, index) => {
     if (index) {
       const newline = document.createElement('span');
