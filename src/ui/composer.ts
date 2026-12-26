@@ -58,7 +58,7 @@ export interface ComposerHandlers {
 
 function supportsAsk(conv: Conversation, state: AppState | null | undefined) {
   return conv.activeAgent === 'claude' ||
-    (!(conv.activeAgent === 'agy' && conv.remote) && ['desktop', 'bridge'].includes(state?.platformMode ?? ''));
+    (!(conv.activeAgent === 'agy' && conv.remote) && ['desktop', 'tauri', 'bridge'].includes(state?.platformMode ?? ''));
 }
 
 function askDescription(agent: string) {

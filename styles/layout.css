@@ -154,8 +154,8 @@ button, input, select, textarea {
 }
 
 /* Desktop app window uses hiddenInset: keep clear of the macOS traffic lights. */
-html[data-platform="desktop"] .sidebar-brand,
-html[data-platform="desktop"] .app-shell.is-sidebar-collapsed .chat-topbar {
+html:is([data-platform="desktop"], [data-platform="tauri"]) .sidebar-brand,
+html:is([data-platform="desktop"], [data-platform="tauri"]) .app-shell.is-sidebar-collapsed .chat-topbar {
   padding-left: 80px;
 }
 

@@ -58,7 +58,7 @@
   }
 
   /* No traffic-light inset on phones/narrow windows. */
-  html[data-platform="desktop"] .app-shell.is-sidebar-collapsed .chat-topbar {
+  html:is([data-platform="desktop"], [data-platform="tauri"]) .app-shell.is-sidebar-collapsed .chat-topbar {
     padding-left: 14px;
   }
 

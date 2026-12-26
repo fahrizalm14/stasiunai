@@ -23,7 +23,7 @@
 }
 
 /* The macOS window buttons float over the top-left corner. */
-html[data-platform="desktop"] .browser-pane:modal .browser-bar { padding-left: 84px; }
+html:is([data-platform="desktop"], [data-platform="tauri"]) .browser-pane:modal .browser-bar { padding-left: 84px; }
 
 .browser-pane:modal .browser-bar .panel-icon-btn { width: 44px; height: 44px; }
 

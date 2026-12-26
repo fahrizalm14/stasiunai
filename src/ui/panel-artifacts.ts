@@ -17,7 +17,7 @@ import {
 import { documentKindForPath } from '../core/documents/document-kinds.js';
 import { isCredentialPath } from '../core/workspace-editor.js';
 import { createFileIcon } from './language-icons.js';
-import { createDocumentNote, openArtifact, renderFilePreview } from './artifact-preview.js';
+import { createDocumentNote, openArtifact, releaseArtifactPreview, renderFilePreview } from './artifact-preview.js';
 import { createSpinner } from './spinner.js';
 import { createArtifactViewer } from './artifact-viewer.js';
 
@@ -137,7 +137,7 @@ export function createArtifactsTab(container: HTMLElement, opts: {
     const loading = doc.createElement('div');
     loading.className = 'panel-loading-row';
     loading.append(createSpinner({ size: 13 }), Object.assign(doc.createElement('span'), { textContent: t('panel.remaining.0') }));
-    previewBody.replaceChildren(loading);
+    replacePreview(loading);
     return seq;
   }
 
@@ -153,6 +153,11 @@ export function createArtifactsTab(container: HTMLElement, opts: {
     await renderArtifactPreview(item);
   }
 
+  function replacePreview(preview?: Element) {
+    releaseArtifactPreview(previewBody.firstElementChild);
+    previewBody.replaceChildren(...(preview ? [preview] : []));
+  }
+
   async function renderArtifactPreview(item: PanelArtifact, versionKey = 'latest') {
     const platform = opts.getPlatform();
     if (!platform || !item) return;
@@ -164,7 +169,8 @@ export function createArtifactsTab(container: HTMLElement, opts: {
       const preview = documentStatus && versionKey === 'latest' && !snapshotPath
         ? createDocumentNote(t(documentStatus === 'denied' ? 'panel.document.denied' : 'panel.document.opened'))
         : await renderFilePreview(platform, item, snapshotPath, { ...scope, projectRoot: item.projectRoot }, () => openSelected(false));
-      if (seq === previewSeq) previewBody.replaceChildren(preview);
+      if (seq === previewSeq) replacePreview(preview);
+      else releaseArtifactPreview(preview);
     } catch (err) {
       if (seq === previewSeq) showPreviewError(err);
     }
@@ -174,7 +180,7 @@ export function createArtifactsTab(container: HTMLElement, opts: {
     const message = doc.createElement('div');
     message.className = 'panel-empty is-error';
     message.textContent = err instanceof Error && err.message ? err.message : t('panel.remaining.1');
-    previewBody.replaceChildren(message);
+    replacePreview(message);
   }
 
   async function openSelected(reveal: boolean) {
@@ -281,7 +287,7 @@ export function createArtifactsTab(container: HTMLElement, opts: {
         } else {
           selectedPath = '';
           previewSeq++;
-          previewBody.replaceChildren();
+          replacePreview();
           viewer.hide();
         }
       }
@@ -393,7 +399,7 @@ export function createArtifactsTab(container: HTMLElement, opts: {
         opts.onItemsChange?.(items);
         selectedPath = '';
         viewer.hide();
-        previewBody.replaceChildren();
+        replacePreview();
         renderList();
       }
       if (refreshNow) void refresh(conv);

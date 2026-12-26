@@ -4,7 +4,7 @@
 import { normalizePath, readImageDataUrl, resolveArtifactPath } from '../core/artifacts.js';
 import { t } from '../core/i18n/index.js';
 import { wrapHtmlDocument, wrapSvgDocument } from './artifact-doc.js';
-import { createArtifactFrame } from './artifact-preview.js';
+import { createArtifactFrame, releaseArtifactPreview } from './artifact-preview.js';
 import { createMarkdownView } from './markdown.js';
 
 const FRAME_DEBOUNCE_MS = 220;
@@ -39,6 +39,7 @@ export function createEditorPreview(container: HTMLElement, opts: {
 
   let mdView: ReturnType<typeof createMarkdownView> | null = null;
   let mdWrap: HTMLElement | null = null;
+  let frameSequence = 0;
   let frameTimer: ReturnType<typeof setTimeout> | null = null;
   let lastKind: 'markdown' | 'html' | 'svg' | 'image' | null = null;
   let lastContent = '';
@@ -46,7 +47,13 @@ export function createEditorPreview(container: HTMLElement, opts: {
   let lastAbsPath = '';
   let lastName = '';
 
+  function replacePreview(child?: Element) {
+    releaseArtifactPreview(pane.firstElementChild);
+    pane.replaceChildren(...(child ? [child] : []));
+  }
+
   function cancelTimer() {
+    frameSequence += 1;
     if (frameTimer !== null) {
       clearTimeout(frameTimer);
       frameTimer = null;
@@ -63,7 +70,7 @@ export function createEditorPreview(container: HTMLElement, opts: {
     lastImageUrl = '';
     lastAbsPath = '';
     lastName = '';
-    pane.replaceChildren();
+    replacePreview();
   }
 
   function renderMarkdown(content: string, absPath: string, streaming: boolean) {
@@ -83,7 +90,7 @@ export function createEditorPreview(container: HTMLElement, opts: {
       mdWrap = doc.createElement('div');
       mdWrap.className = 'editor-preview-md';
       mdWrap.appendChild(mdView.host);
-      pane.replaceChildren(mdWrap);
+      replacePreview(mdWrap);
     }
     mdView.update(content, streaming);
   }
@@ -95,9 +102,25 @@ export function createEditorPreview(container: HTMLElement, opts: {
       mdWrap = null;
     }
     const wrapped = kind === 'svg' ? wrapSvgDocument(content) : wrapHtmlDocument(content);
-    const frame = createArtifactFrame(`Pratinjau ${name || 'file'}`, { content: wrapped });
-    frame.className = 'artifact-iframe editor-preview-frame';
-    pane.replaceChildren(frame);
+    const sequence = ++frameSequence;
+    const preview = createArtifactFrame(`Pratinjau ${name || 'file'}`, wrapped, opts.getPlatform());
+    const mount = (frame: HTMLIFrameElement) => {
+      if (sequence !== frameSequence) {
+        releaseArtifactPreview(frame);
+        return;
+      }
+      frame.classList.add('editor-preview-frame');
+      replacePreview(frame);
+    };
+    if (preview instanceof Promise) {
+      void preview.then(mount, (error: unknown) => {
+        if (sequence !== frameSequence) return;
+        const message = doc.createElement('p');
+        message.className = 'panel-empty is-error';
+        message.textContent = error instanceof Error ? error.message : t('panel.remaining.1');
+        replacePreview(message);
+      });
+    } else mount(preview);
   }
 
   function renderImage(imageUrl: string, name: string) {
@@ -146,7 +169,7 @@ export function createEditorPreview(container: HTMLElement, opts: {
     bar.append(zoomBtn, meta);
     stage.appendChild(img);
     wrap.append(bar, stage);
-    pane.replaceChildren(wrap);
+    replacePreview(wrap);
   }
 
   /** Update the preview content. Markdown and images render immediately; HTML/SVG debounce during typing. */

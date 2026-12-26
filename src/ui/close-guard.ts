@@ -17,7 +17,7 @@ export interface CloseGuardState {
  * In other modes (bridge, fake, demo), confirm only while work is active or files are unsaved.
  */
 export function shouldConfirmBeforeUnload(state: CloseGuardState): boolean {
-  if (state.platformMode === 'desktop') return true;
+  if (state.platformMode === 'desktop' || state.platformMode === 'tauri') return true;
   return (
     state.runningCount > 0 ||
     state.hasBackgroundWork ||

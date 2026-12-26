@@ -1,14 +1,31 @@
 import { checkedArtifactPath, getArtifactKind, normalizePath, readArtifactText, readImageDataUrl, resolveArtifactPath } from '../core/artifacts.js';
 import { wrapHtmlDocument, wrapSvgDocument } from './artifact-doc.js';
 import { createMarkdownView } from './markdown.js';
+import { putTauriPreview, removeTauriPreview } from '../platform/tauri.js';
 import { t } from '../core/i18n/index.js';
 
-export function createArtifactFrame(title: string, { content }: { content: string }) {
+const nativePreviewUrls = new WeakMap<Element, string>();
+
+export function releaseArtifactPreview(preview: Element | null) {
+  const url = preview && nativePreviewUrls.get(preview);
+  if (!url) return;
+  nativePreviewUrls.delete(preview);
+  void removeTauriPreview(url).catch(() => {});
+}
+
+export function createArtifactFrame(title: string, content: string, platform: import('../platform/contract.js').Platform | null) {
   const frame = document.createElement('iframe');
   frame.className = 'artifact-iframe';
   frame.setAttribute('sandbox', 'allow-scripts');
   frame.setAttribute('title', title);
   frame.referrerPolicy = 'no-referrer';
+  if (platform?.kind === 'tauri') {
+    return putTauriPreview(content).then(url => {
+      frame.src = url;
+      nativePreviewUrls.set(frame, url);
+      return frame;
+    });
+  }
   frame.srcdoc = content;
   return frame;
 }
@@ -130,5 +147,5 @@ export async function renderFilePreview(platform: import('../platform/contract.j
     return renderMarkdownArtifact(content, resolveImage);
   }
   const doc = item.kind === 'svg' ? wrapSvgDocument(content) : wrapHtmlDocument(content);
-  return createArtifactFrame(`Pratinjau ${item.name}`, { content: doc });
+  return createArtifactFrame(`Pratinjau ${item.name}`, doc, platform);
 }

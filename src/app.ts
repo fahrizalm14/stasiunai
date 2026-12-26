@@ -27,6 +27,7 @@ import { openArtifact } from './ui/artifact-preview.js';
 import { createPopoverMenu } from './ui/conv-menu.js';
 import { createFolderPicker } from './ui/folder-picker.js';
 import { createFilePicker } from './ui/file-picker.js';
+import { listenForTauriDrop } from './platform/tauri.js';
 import { pickedFiles } from './ui/picked-files.js';
 import { createProjectDialog } from './ui/projects.js';
 import { createDeleteChatDialog } from './ui/delete-chat-dialog.js';
@@ -279,6 +280,7 @@ function mountChatShell() {
 
   const topbar = document.createElement('header');
   topbar.className = 'chat-topbar';
+  topbar.setAttribute('data-tauri-drag-region', '');
   const topbarLeft = document.createElement('div');
   topbarLeft.className = 'chat-topbar-left';
   // The topbar copy stays available when the sidebar is hidden or reduced to an icon rail.
@@ -885,6 +887,21 @@ function mountChatShell() {
     }
   });
 
+  function bindNativeDrop() {
+    if (store.state.platformMode !== 'tauri') return;
+    unsubscribe();
+    void listenForTauriDrop(paths => {
+      const platform = activePlatform;
+      if (!platform || !canSend(store.state)) return;
+      const conv = store.getActiveConversation();
+      void pickedFiles(platform, paths).then(async ({ files, errors }) => {
+        await composer.handleFiles(files, conv);
+        if (errors.length) toaster?.show(errors[0], { tone: 'error' });
+      }).catch(() => toaster?.show(t('composer.error.attachment'), { tone: 'error' }));
+    }).catch(() => toaster?.show(t('composer.error.attachment'), { tone: 'error' }));
+  }
+  const unsubscribe = store.subscribe(bindNativeDrop);
+
   // Always confirm before closing/reloading in desktop mode; otherwise warn only when busy or dirty (SPEC §4).
   bindCloseGuard(window, () => shouldConfirmBeforeUnload({
     platformMode: store.state.platformMode,
@@ -895,7 +912,7 @@ function mountChatShell() {
   }));
 }
 
-async function activate(mode: 'desktop' | 'bridge' | 'demo' | 'fake', platform: Platform) {
+async function activate(mode: 'desktop' | 'tauri' | 'bridge' | 'demo' | 'fake', platform: Platform) {
   const access = mode === 'desktop' ? await platform.accessState() : 'granted';
   activePlatform = platform;
   store.state.accessState = access;

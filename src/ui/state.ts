@@ -175,7 +175,7 @@ export interface TurnUpdate {
 
 /** Everything the UI renders from; mutated in place and announced through `notify`. */
 export interface AppState {
-  platformMode: 'loading' | 'desktop' | 'bridge' | 'fake' | 'demo' | 'install' | 'unavailable';
+  platformMode: 'loading' | 'desktop' | 'tauri' | 'bridge' | 'fake' | 'demo' | 'install' | 'unavailable';
   installState: 'available' | 'installed' | 'unavailable';
   accessState: AccessState | 'unknown';
   theme: '' | 'light' | 'dark';
@@ -382,7 +382,7 @@ export function createStore() {
 export function canSend({ platformMode, accessState, storageOpening }: Pick<AppState, 'platformMode' | 'accessState' | 'storageOpening'>): boolean {
   if (storageOpening) return false;
   return platformMode === 'desktop' ? accessState === 'granted'
-    : ['bridge', 'fake', 'demo'].includes(platformMode);
+    : ['tauri', 'bridge', 'fake', 'demo'].includes(platformMode);
 }
 
 export function selectedModel(state: AppState, conv: Conversation) {
