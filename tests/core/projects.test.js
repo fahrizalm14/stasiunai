@@ -54,3 +54,17 @@ test('validates project folders, layers defaults, and archives projects with the
   await projects.archive(project.id, false);
   expect(await projects.list()).toHaveLength(1);
 }));
+
+test('ignores stored default choices that the app does not recognize', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const projects = createProjectService(platform, store);
+  await store.setSetting(DEFAULTS_SETTING, { agent: 'gemini', effort: 'xhigh', permission: 'root', model: 3, remote: 'ya' });
+  expect(await projects.resolveDefaults()).toEqual({
+    agent: 'claude', model: undefined, effort: 'medium', permission: 'edit', cwd: '~', remote: false,
+  });
+  const project = await projects.create({ name: 'Rusak', path: dir, defaultAgent: 'codex', defaultEffort: 'turbo', permission: 'root' });
+  expect(await projects.list()).toEqual([expect.objectContaining({
+    defaultAgent: 'codex', defaultEffort: null, permission: null,
+  })]);
+  expect(await projects.resolveDefaults(project.id)).toMatchObject({ agent: 'codex', effort: 'medium', permission: 'edit' });
+}));
