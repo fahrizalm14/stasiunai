@@ -76,4 +76,4 @@ Editor ruang kerja membuka format di bawah ini dengan editor bawaan. File lain t
 
 ## Fixture
 
-Fixture nonrahasia ada di `tests/fixtures/documents/`. Untuk membuatnya ulang, jalankan `bun tests/fixtures/documents/generate.js`.
+Fixture nonrahasia ada di `tests/fixtures/documents/`. Untuk membuatnya ulang, jalankan `bun tests/fixtures/documents/generate.ts`.
