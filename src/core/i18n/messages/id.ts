@@ -665,4 +665,11 @@ export const messages: Record<string, string> = {
   "doc.opening": "Membuka dokumen…",
   "doc.save_blocked_status": "Simpan diblokir",
   "doc.saved_as_toast": "{name} tersimpan sebagai salinan baru.",
+  "cli.missing.short": "Belum terpasang",
+  "cli.missing.title": "{agent} belum terpasang",
+  "cli.missing.hint": "Pasang CLI ini, lalu pilih Periksa lagi. Aplikasi tidak memasang apa pun.",
+  "cli.missing.recheck": "Periksa lagi",
+  "cli.missing.continue": "Lanjut ke riwayat",
+  "cli.guide.title": "Belum ada CLI yang terpasang",
+  "cli.guide.body": "Pasang salah satu CLI berikut, lalu pilih Periksa lagi. Riwayat chat tetap bisa dibuka.",
 };

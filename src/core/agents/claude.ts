@@ -13,6 +13,7 @@ import { AUTO_COMPACT_TOKENS, compactStep, limitsContext } from './context-limit
 import { normalizeTodos, planStep } from './plan-step.js';
 import { claudeStepInfo } from '../step-info.js';
 import { listModels as catalog, mapEffort } from './models.js';
+import { locateCli } from './cli-locate.js';
 
 /**
  * Auto runs without permission prompts so reads, writes, and commands also work outside the folder.
@@ -532,9 +533,10 @@ function parseClaudeLine(line: string, state: StreamState): AgentEvent[] {
 }
 
 export function run(platform: HostPlatform, opts: AgentOptions) {
-  return runAgent(platform, opts, 'claude', async (host, options) => [
-    options.command ?? `${await host.fs.home()}/.local/bin/claude`, buildArgs(options),
-  ], parseLine, { initial: userLine(opts.prompt), encode: userLine });
+  return runAgent(platform, opts, 'claude', async (host, options) => {
+    const located = await locateCli(host, 'claude', { command: options.command });
+    return [located.command, [...located.prefix, ...buildArgs(options)]];
+  }, parseLine, { initial: userLine(opts.prompt), encode: userLine });
 }
 
 /** Re-attach to a persistent turn started with `opts.sessionKey`. */

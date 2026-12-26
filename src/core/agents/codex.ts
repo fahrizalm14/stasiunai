@@ -12,6 +12,7 @@ import {
 } from './common.js';
 import { codexStepInfo } from '../step-info.js';
 import { listModels as catalog, mapEffort } from './models.js';
+import { locateCli } from './cli-locate.js';
 import { resumeWarning } from './codex-diagnostics.js';
 import { withCodexContext } from './codex-context.js';
 import { AUTO_COMPACT_TOKENS, limitsContext } from './context-limit.js';
@@ -253,11 +254,13 @@ export function run(platform: HostPlatform, opts: AgentOptions) {
   const interactiveRpc = useAppServer(opts, platform);
   const settings = interactiveRpc ? { ...opts, interactiveRpc, effort: mapEffort('codex', opts.effort) } : { ...opts, interactiveRpc };
   const events = runAgent(platform, settings, 'codex', async (host, options) => {
-    const home = await host.fs.home();
-    const cmd = options.command ?? options.bunPath ?? `${home}/.bun/bin/bun`;
-    const launcher = options.codexPath ?? `${home}/.bun/install/global/node_modules/@openai/codex/bin/codex.js`;
+    // Bun with codex.js is preferred; a codex binary elsewhere runs directly.
+    const located = await locateCli(host, 'codex', {
+      bunPath: options.command ?? options.bunPath,
+      codexPath: options.codexPath,
+    });
     const args = interactiveRpc ? buildServerArgs(options) : buildArgs(options);
-    return [cmd, [absoluteCommand(launcher), ...args]];
+    return [located.command, [...located.prefix, ...args]];
   }, parseLine, !interactiveRpc && opts.prompt === '-' ? '-' : undefined);
   return withCodexContext(platform, opts, events);
 }

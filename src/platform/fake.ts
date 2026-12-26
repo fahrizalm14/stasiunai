@@ -22,6 +22,20 @@ export interface FakePlatformOptions {
   chunkSize?: number;
   scenario?: string | ((input: FakeScenarioInput) => string | undefined);
   loadSample?: (name: string) => FakeSample | Promise<FakeSample>;
+  /** Put the CLI files in their built-in locations. Set false to simulate missing CLIs. */
+  installedClis?: boolean;
+  /** PATH printed by `/usr/bin/env` with no arguments (the login PATH probe). */
+  loginPath?: string;
+}
+
+/** Built-in CLI locations, present unless `installedClis` is false. */
+function defaultCliFiles(home: string): Record<string, string> {
+  return {
+    [`${home}/.local/bin/claude`]: '',
+    [`${home}/.local/bin/agy`]: '',
+    [`${home}/.bun/bin/bun`]: '',
+    [`${home}/.bun/install/global/node_modules/@openai/codex/bin/codex.js`]: '',
+  };
 }
 
 const samplePath = 'docs/reference/cli-samples/';
@@ -209,6 +223,8 @@ export function createFakePlatform({
   chunkSize = 256,
   scenario,
   loadSample = fetchSample,
+  installedClis = true,
+  loginPath = '/usr/bin:/bin',
 }: FakePlatformOptions = {}): Platform {
   let pid = 0;
   const fs = memoryFiles(home, {
@@ -216,11 +232,13 @@ export function createFakePlatform({
       models: [{ slug: 'gpt-6.2-sol', display_name: 'GPT-6.2 Sol',
         supported_reasoning_levels: ['low', 'medium', 'high', 'xhigh'] }],
     }),
+    ...(installedClis ? defaultCliFiles(home) : {}),
     ...files,
   });
   const granted = async () => 'granted' as const;
 
   async function load(cmd: string, args: string[]): Promise<FakeSample> {
+    if (cmd === '/usr/bin/env' && args.length === 0) return { stdout: `PATH=${loginPath}\n` };
     // Agents may start through `env NAME=value command`, as on a real host.
     if (cmd === '/usr/bin/env') {
       const at = args.findIndex(arg => !/^\w+=/.test(arg));

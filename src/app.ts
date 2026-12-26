@@ -10,6 +10,7 @@ import { runUiUpdate } from './ui/ui-update.js';
 import { mountExtensions } from './ui/extensions.js';
 import { createIcon } from './ui/icons.js';
 import { loadAgentModels } from './ui/agents.js';
+import { isCliMissingError } from './core/agents/cli-locate.js';
 import { buildPromptWithAttachments } from './ui/attachments.js';
 import { createPersistence } from './ui/persist.js';
 import { createChatTurns, ensureStoredConversation } from './ui/turns.js';
@@ -237,10 +238,12 @@ async function loadModels(agent: AgentId, refresh: boolean) {
     state.modelsByAgent[agent] = models;
     state.defaultModels[agent] = defaultModel;
     state.modelErrors[agent] = false;
+    state.missingClis[agent] = false;
     for (const conv of state.conversations) {
       if (conv.activeAgent === agent) alignModel(conv);
     }
-  } catch {
+  } catch (error) {
+    state.missingClis[agent] = isCliMissingError(error);
     state.modelErrors[agent] = true;
   }
 }
@@ -404,7 +407,10 @@ function mountChatShell() {
   mainEl.append(topbar, bannerLayer, messagesEl, composerEl);
   shell.append(sidebarEl, sidebarResize.resizer, mainEl, rightPanel.resizer, rightPanel.el);
   wireNarrowDrawers({ shell, sidebar: sidebarResize, panel: rightPanel });
-  const opening = createOpeningScreen(shell);
+  const opening = createOpeningScreen(shell, {
+    // Periksa lagi reloads every agent, so a CLI installed while the app runs is found without a restart.
+    recheck: () => Promise.all((['claude', 'codex', 'agy'] as const).map(agent => ensureModelsLoaded(agent, { refresh: true }))),
+  });
   root.replaceChildren(shell);
 
   const popoverMenu = createPopoverMenu(shell);

@@ -5,10 +5,10 @@
 import type { Platform } from '../../platform/contract.js';
 import { field, isRecord, asList, type Loose } from '../untrusted.js';
 import { acpReplayMessages, cleanText, type SessionMessage } from './parse.js';
+import { locateCli } from '../agents/cli-locate.js';
 
 const LIST_TIMEOUT_MS = 15_000;
 const LOAD_TIMEOUT_MS = 60_000;
-const AGY_RELATIVE_PATH = '.local/bin/agy';
 
 /** A JSON-RPC message from the server: either a reply (with `id`) or a notification. */
 type JsonRpcMessage = Loose;
@@ -41,8 +41,8 @@ export interface AgySession {
  * Start `agy acp` and return a small JSON-RPC client. Call `close()` when done.
  */
 export async function openAcp(platform: Platform): Promise<AcpClient> {
-  const home = await platform.fs.home();
-  const handle = platform.proc.spawn(`${home}/${AGY_RELATIVE_PATH}`, ['acp'], {});
+  const { command } = await locateCli(platform, 'agy');
+  const handle = platform.proc.spawn(command, ['acp'], {});
   let nextId = 1;
   let buffer = '';
   const pending = new Map<number, PendingReply>();

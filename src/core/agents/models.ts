@@ -2,6 +2,7 @@ import { array, record, records, text } from './cli-data.js';
 import type { AgentId } from '../types.js';
 import type { Platform } from './common.js';
 import { absoluteCommand } from './common.js';
+import { isCliMissingError, locateCli } from './cli-locate.js';
 
 export type Effort = 'low' | 'medium' | 'high' | 'max';
 
@@ -152,11 +153,12 @@ const claudeProbe = { type: 'control_request', request_id: 'probe-models', reque
  * must never reach logs or error messages.
  */
 async function probeClaudeModels(platform: Platform, command: string | undefined, timeout: number) {
+  const { command: program } = await locateCli(platform, 'claude', { command });
   const home = await platform.fs.home();
   // An app-owned folder keeps the "project" settings source free of any user project.
   const cwd = `${home}/.stasiunai`;
   await platform.fs.mkdirp(cwd);
-  const handle = platform.proc.spawn(absoluteCommand(command ?? `${home}/.local/bin/claude`), claudeProbeArgs, { cwd });
+  const handle = platform.proc.spawn(absoluteCommand(program), claudeProbeArgs, { cwd });
   return new Promise<Model[]>((resolve, reject) => {
     let buffer = '';
     let settled = false;
@@ -197,6 +199,8 @@ async function probeClaudeModels(platform: Platform, command: string | undefined
 async function loadModels(agent: AgentId, platform: Platform, command: string | undefined, timeout: number): Promise<Model[]> {
   if (agent === 'claude') return probeClaudeModels(platform, command, timeout);
   if (agent === 'codex') {
+    // Without a Codex program the cache is stale data, so it is not read.
+    await locateCli(platform, 'codex');
     try {
       return parseCodexModels(await platform.fs.readText('~/.codex/models_cache.json'));
     } catch (error) {
@@ -204,7 +208,7 @@ async function loadModels(agent: AgentId, platform: Platform, command: string | 
       throw error;
     }
   }
-  const cmd = command ?? `${await platform.fs.home()}/.local/bin/agy`;
+  const { command: cmd } = await locateCli(platform, 'agy', { command });
   const result = await platform.proc.run(absoluteCommand(cmd), ['models'], { timeout: 30_000 });
   if (result.code !== 0) throw new Error(result.stderr.trim() || 'Daftar model Antigravity gagal dimuat.');
   return parseAgyModels(result.stdout);
@@ -226,8 +230,9 @@ export async function listModels(agent: AgentId, platform?: Platform, { refresh 
     return await pending;
   } catch (error) {
     if (cache.get(key) === pending) cache.delete(key);
+    // A missing CLI is reported as such: the static aliases would look like a working CLI.
     // The static aliases are not cached, so the next call probes the CLI again.
-    if (agent === 'claude') return claudeModels();
+    if (agent === 'claude' && !isCliMissingError(error)) return claudeModels();
     throw error;
   }
 }

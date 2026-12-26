@@ -664,4 +664,11 @@ export const messages: Record<string, string> = {
   "doc.opening": "Opening document…",
   "doc.save_blocked_status": "Save blocked",
   "doc.saved_as_toast": "{name} saved as a new copy.",
+  "cli.missing.short": "Not installed",
+  "cli.missing.title": "{agent} is not installed",
+  "cli.missing.hint": "Install this CLI, then choose Re-check. The app does not install anything.",
+  "cli.missing.recheck": "Re-check",
+  "cli.missing.continue": "Continue to history",
+  "cli.guide.title": "No CLI is installed yet",
+  "cli.guide.body": "Install one of these CLIs, then choose Re-check. Chat history stays available.",
 };

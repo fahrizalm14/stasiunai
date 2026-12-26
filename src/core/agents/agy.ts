@@ -4,6 +4,7 @@ import type { ModelOptions } from './models.js';
 import type { StreamState } from './stream-state.js';
 import { array, finite, isRecord, numeric, record as object, records, text, type CliRecord } from './cli-data.js';
 import { canAsk } from './interactive-process.js';
+import { locateCli } from './cli-locate.js';
 import { normalizeTodos, planStep } from './plan-step.js';
 import {
   absoluteCommand, deniedEvent, failureEvents, limitEvent, parseRecord, permissionPreset, prewarmAgent, runAgent,
@@ -302,7 +303,7 @@ export function parseLine(line: string, state: StreamState = {}): AgentEvent[] {
 }
 
 async function command(platform: HostPlatform, opts: Pick<AgentOptions, 'command'>) {
-  return absoluteCommand(opts.command ?? `${await platform.fs.home()}/.local/bin/agy`);
+  return (await locateCli(platform, 'agy', { command: opts.command })).command;
 }
 
 export function buildAcpArgs(opts: AgentOptions) {

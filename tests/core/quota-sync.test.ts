@@ -84,7 +84,7 @@ test('late or repeated observations never replace newer data, and failures keep 
   let calls = 0;
   const usage = (pct: number) => `Gemini Models\tFive Hour Limit Remaining\t${pct}%\t${iso(T0 + HOUR)}`;
   const platform = mockPlatform({
-    fs: { home: async () => '/Users/dev' },
+    fs: { home: async () => '/Users/dev', exists: async () => true },
     proc: {
       run: async () => {
         calls += 1;

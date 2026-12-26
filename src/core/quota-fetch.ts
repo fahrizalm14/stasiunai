@@ -1,7 +1,7 @@
 // Read quota from the local CLIs: Codex rollout transcripts and `agy usage`. No credential files are opened.
 
 import type { DirEntry, Platform } from '../platform/contract.js';
-import { absoluteCommand } from './agents/common.js';
+import { locateCli } from './agents/cli-locate.js';
 import { parseAgyUsage, parseCodexRateLimits, type AgentQuota } from './quota-parse.js';
 import { field } from './untrusted.js';
 
@@ -97,8 +97,8 @@ export async function fetchAgyQuota(
   opts: { agyCommand?: string; now?: () => number } = {},
 ): Promise<AgentQuota | null> {
   try {
-    const cmd = opts.agyCommand ?? `${await platform.fs.home()}/.local/bin/agy`;
-    const res = await platform.proc.run(absoluteCommand(cmd), ['usage'], { timeout: AGY_TIMEOUT_MS });
+    const { command } = await locateCli(platform, 'agy', { command: opts.agyCommand });
+    const res = await platform.proc.run(command, ['usage'], { timeout: AGY_TIMEOUT_MS });
     if (res.code !== 0) {
       throw toFailure(new Error(res.stderr || 'agy usage gagal.'), failureKind(res.stderr));
     }

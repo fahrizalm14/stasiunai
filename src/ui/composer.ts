@@ -642,7 +642,7 @@ export function createComposer(container: HTMLElement, handlers: ComposerHandler
       modelEffortEl.textContent = '';
       modelEffortEl.hidden = true;
     } else if (unavailable) {
-      modelNameEl.textContent = t('composer.model.load_failed');
+      modelNameEl.textContent = state.missingClis[conv.activeAgent] ? t('cli.missing.short') : t('composer.model.load_failed');
       modelEffortEl.textContent = '';
       modelEffortEl.hidden = true;
     } else {
@@ -681,6 +681,7 @@ export function createComposer(container: HTMLElement, handlers: ComposerHandler
         conv.activeEffort,
         JSON.stringify(state.loadingModels),
         JSON.stringify(state.modelErrors),
+        JSON.stringify(state.missingClis),
         state.modelsByAgent.claude.length,
         state.modelsByAgent.codex.length,
         state.modelsByAgent.agy.length,

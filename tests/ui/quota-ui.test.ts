@@ -143,6 +143,7 @@ test('model menu renders 5h thin quota bar, selects matching Antigravity group, 
     },
     loadingModels: { claude: false, codex: false, agy: false },
     modelErrors: { claude: false, codex: false, agy: false },
+    missingClis: { claude: false, codex: false, agy: false },
   });
   const conv = conversationFixture({ activeAgent: 'agy', activeModel: 'claude-sonnet-4-5', activeEffort: 'medium' });
 
