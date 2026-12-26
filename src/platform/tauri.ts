@@ -62,6 +62,16 @@ function completion<T>() {
   };
 }
 
+/** Run native calls one at a time: the host handles concurrent commands in any order. */
+function queue() {
+  let last: Promise<unknown> = Promise.resolve();
+  return (run: () => Promise<void>) => {
+    const result = last.then(run);
+    last = result.catch(() => {});
+    return result;
+  };
+}
+
 function spawn(cmd: string, args: string[], opts: SpawnOptions & Pick<RunOptions, 'timeout'> = {}) {
   if (!cmd.startsWith('/')) throw Object.assign(new Error('Path perintah harus absolut.'), { code: 'EINVAL' });
 
@@ -100,13 +110,15 @@ function spawn(cmd: string, args: string[], opts: SpawnOptions & Pick<RunOptions
     if (info && (!stopped || command === 'proc_write')) await call(command, { id: info.id, ...args });
   }
 
+  // Kill stays outside the queue so it can stop a process that no longer reads its input.
+  const input = queue();
   const handle: ProcessHandle = {
     pid: started.then(info => info?.pid ?? null),
     onOutput: (event, listener) => output[event].listen(listener),
     onExit: listener => exit.listen(values => listener(...values)),
     onError: error.listen,
-    write: data => control('proc_write', { data }),
-    end: () => control('proc_end'),
+    write: data => input(() => control('proc_write', { data })),
+    end: () => input(() => control('proc_end')),
     kill: (signal = 'SIGTERM') => control('proc_kill', { signal }),
   };
   return Object.assign(handle, { wasTruncated: () => truncated });
@@ -151,10 +163,11 @@ const spawnPty: Platform['pty']['spawn'] = (opts = {}) => {
   async function control(command: string, args?: Record<string, unknown>) {
     await call(command, { id: await started, ...args });
   }
+  const input = queue();
   return {
     onData: data.listen,
     onExit: exit.listen,
-    write: data => control('pty_write', { data }),
+    write: data => input(() => control('pty_write', { data })),
     resize: (cols, rows) => control('pty_resize', { cols, rows }),
     kill: () => control('pty_kill'),
   } satisfies PtyHandle;

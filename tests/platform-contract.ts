@@ -58,6 +58,19 @@ export const contractCases = {
     equal(result.stderr, 'err\n');
     equal(result.code, 7);
   },
+  async 'keeps the order of writes that are not awaited'(platform: Platform) {
+    const lines = Array.from({ length: 500 }, (_, index) => `${index}\n`);
+    const handle = platform.proc.spawn('/bin/cat', []);
+    let text = '';
+    handle.onOutput('stdout', chunk => { text += chunk; });
+    const exited = new Promise<void>((resolve, reject) => {
+      handle.onError(reject);
+      handle.onExit(() => resolve());
+    });
+    await Promise.all([...lines.map(line => handle.write(line)), handle.end()]);
+    await exited;
+    equal(text, lines.join(''));
+  },
   async 'caps collected output and kills a process group on timeout'(platform: Platform) {
     const output = await platform.proc.run('/bin/dd', ['if=/dev/zero', 'bs=1048576', 'count=17']);
     equal(output.stdout.length, 16 * 1024 * 1024);

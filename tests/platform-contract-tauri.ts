@@ -40,6 +40,23 @@ await check('PTY resize and interactive input', async () => {
   if (await done !== 0 || !output.includes('31 95')) throw new Error(output);
 });
 
+await check('PTY keeps the order of input that is not awaited', async () => {
+  const terminal = platform.pty.spawn({ cwd: home, cols: 80, rows: 24 });
+  let output = '';
+  const done = new Promise<void>(resolve => terminal.onExit(() => resolve()));
+  terminal.onData(data => { output += data; });
+  await terminal.write(`/bin/stty -echo; echo RE''ADY; /bin/cat > ~/pty-order; exit\n`);
+  for (let attempt = 0; !output.includes('READY'); attempt += 1) {
+    if (attempt === 50) throw new Error(output);
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  // Stays below the 1024-byte input queue of a macOS terminal.
+  const lines = Array.from({ length: 200 }, (_, index) => `${index}\n`);
+  await Promise.all([...lines, '\x04'].map(line => terminal.write(line)));
+  await done;
+  if (await platform.fs.readText('~/pty-order') !== lines.join('')) throw new Error('Input was reordered');
+});
+
 async function checkFrame(iframe: HTMLIFrameElement, container: HTMLElement = iframe) {
   try {
     await new Promise<void>((resolve, reject) => {
