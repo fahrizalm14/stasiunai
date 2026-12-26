@@ -1,45 +1,394 @@
-/* Memori tab: reuses panel tokens and ghost buttons; only layout for sections and cards. */
-.panel-memory-body { flex: 1; min-height: 0; overflow: auto; padding: 8px 10px 16px; }
-.memory-section { padding: 8px 0 10px; border-bottom: 1px solid var(--border-divider); }
-.memory-section:last-of-type { border-bottom: 0; }
+/* Memori tab: flat grouped-row sheet inspired by Claude, ChatGPT, and Gemini memory panels.
+ * Each scope renders as one inset surface with hairline row dividers (no box-soup),
+ * clamped 2-line items for uniform height, and zero layout shift on hover/focus. */
+
+.panel-memory-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 12px 12px 20px;
+}
+
+.memory-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .memory-section-title {
-  margin: 0 0 4px; font-size: var(--text-xs); font-weight: var(--weight-medium); color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  padding: 0 2px;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-strong);
+  letter-spacing: 0.01em;
+  color: var(--text-secondary);
 }
-.memory-section-count { margin-left: 6px; color: var(--text-muted); font-weight: var(--weight-regular); }
-.memory-section-caption, .memory-empty, .memory-tokens {
-  margin: 0 0 6px; font-size: var(--text-2xs); color: var(--text-muted);
+
+.memory-section-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-pill);
+  color: var(--text-muted);
+  font-size: var(--text-3xs);
+  font-weight: var(--weight-medium);
 }
-.memory-section.is-pending { background: var(--accent-soft); border-radius: var(--radius-sm); padding: 8px; margin-bottom: 6px; }
-.memory-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+
+.memory-section-caption,
+.memory-tokens {
+  margin: 0;
+  padding: 0 2px;
+  font-size: var(--text-2xs);
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.memory-empty {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  font-size: var(--text-2xs);
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+/* Pending approvals sit in a subtle accent-tinted review sheet at the top. */
+.memory-section.is-pending {
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+.memory-section.is-pending .memory-section-title {
+  color: var(--text-primary);
+}
+
+/* Single inset grouped surface with hairline dividers between rows. */
+.memory-list {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+
+.memory-section.is-pending .memory-list {
+  border-color: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
 .memory-card {
-  padding: 6px 8px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm);
-  background: var(--bg-surface); outline: none;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 11px 9px;
+  background: transparent;
+  outline: none;
+  transition: background var(--dur-fast) var(--ease-standard);
 }
-.memory-card:focus-visible, .memory-card:focus-within { border-color: var(--accent); }
-.memory-card-text { margin: 0; font-size: var(--text-sm); color: var(--text-primary); line-height: 1.45; overflow-wrap: anywhere; }
-.memory-card-text.is-expanded { white-space: pre-wrap; }
-.memory-card-toggle { margin-top: 4px; }
-.memory-card-meta { margin: 2px 0 0; font-size: var(--text-2xs); color: var(--text-muted); }
-.memory-card-meta[hidden], .memory-confirm[hidden], .memory-action[hidden] { display: none; }
-.memory-card-actions { display: none; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
-.memory-card:hover .memory-card-actions, .memory-card:focus-within .memory-card-actions,
-.memory-card-actions.is-visible { display: flex; }
-.memory-action.is-primary { color: var(--accent); border-color: var(--accent-soft); }
-.memory-edit-input, .memory-add-input {
-  width: 100%; box-sizing: border-box; padding: 5px 7px; font: inherit; font-size: var(--text-sm);
-  color: var(--text-primary); background: var(--bg-surface);
-  border: 1px solid var(--border-strong); border-radius: var(--radius-sm); resize: vertical;
+
+.memory-card + .memory-card {
+  border-top: 1px solid var(--border-divider);
 }
-.memory-add { display: flex; gap: 6px; margin-top: 6px; }
-.memory-add .panel-btn-ghost { height: auto; }
-.memory-legacy { margin-top: 8px; }
-.memory-confirm { margin-top: 6px; padding: 8px; border: 1px solid var(--danger-soft); border-radius: var(--radius-sm); font-size: var(--text-2xs); color: var(--text-secondary); }
-.memory-confirm p { margin: 0 0 4px; }
-.memory-confirm ul { margin: 0 0 8px; padding-left: 16px; font-family: var(--font-mono); overflow-wrap: anywhere; }
-.memory-confirm .panel-btn-ghost { margin-right: 4px; }
-.memory-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding-top: 10px; }
-.memory-footer .memory-tokens { margin: 0; }
-@media (hover: none) { .memory-card-actions { display: flex; } }
+
+.memory-card:hover {
+  background: var(--surface-hover);
+}
+
+.memory-card:focus-visible,
+.memory-card:focus-within {
+  background: var(--surface-subtle);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+/* Single top header row: muted metadata left, hover-revealed icon actions right. */
+.memory-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 20px;
+}
+
+.memory-card-meta {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-3xs);
+  line-height: 1.3;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Uniform compact height: clamp every collapsed memory entry to 2 lines. */
+.memory-card-text {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.42;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.memory-card-text.is-expanded {
+  display: block;
+  white-space: pre-wrap;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+}
+
+.memory-card-toggle {
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 0;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+}
+
+.memory-card-toggle:hover {
+  background: transparent;
+  text-decoration: underline;
+}
+
+.memory-card-meta[hidden],
+.memory-confirm[hidden],
+.memory-action[hidden] {
+  display: none;
+}
+
+/* Icon actions live inside .memory-card-head: zero extra height, zero layout shift. */
+.memory-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-standard);
+}
+
+.memory-card:hover .memory-card-actions,
+.memory-card:focus-within .memory-card-actions,
+.memory-card-actions.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Pending approval and inline edit buttons sit compactly below the text. */
+.memory-card-actions.is-visible {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.memory-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard);
+}
+
+.memory-icon-btn:hover {
+  background: var(--surface-pill);
+  color: var(--text-primary);
+}
+
+.memory-icon-btn:focus-visible {
+  outline: none;
+  background: var(--surface-pill);
+  color: var(--text-primary);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.memory-icon-btn.is-danger:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.memory-card-actions .memory-action {
+  min-height: 24px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+}
+
+.memory-action.is-primary {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  background: var(--accent-soft);
+}
+
+.memory-action.is-primary:hover {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.memory-edit-input,
+.memory-add-input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-sm);
+  outline: none;
+  transition:
+    border-color var(--dur-fast) var(--ease-standard),
+    background var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-fast) var(--ease-standard);
+}
+
+.memory-edit-input {
+  padding: 7px 9px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.memory-add-input {
+  min-height: 32px;
+  padding: 0 10px;
+  background: var(--surface-subtle);
+}
+
+.memory-edit-input:hover:not(:focus),
+.memory-add-input:hover:not(:focus) {
+  border-color: var(--border-strong);
+}
+
+.memory-edit-input:focus,
+.memory-add-input:focus {
+  border-color: var(--accent);
+  background: var(--bg-surface);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.memory-add {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.memory-add .panel-btn-ghost {
+  height: 32px;
+  padding: 0 11px;
+  border-radius: var(--radius-control);
+  flex-shrink: 0;
+  font-size: var(--text-2xs);
+}
+
+.memory-legacy {
+  margin-top: 2px;
+}
+
+.memory-legacy > .memory-action {
+  padding-left: 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+}
+
+.memory-legacy > .memory-action:hover {
+  background: transparent;
+  color: var(--text-secondary);
+  text-decoration: underline;
+}
+
+.memory-confirm {
+  margin-top: 6px;
+  padding: 10px 11px;
+  border: 1px solid color-mix(in srgb, var(--danger) var(--callout-border-mix), transparent);
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+  font-size: var(--text-2xs);
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.memory-confirm p {
+  margin: 0 0 6px;
+}
+
+.memory-confirm ul {
+  margin: 0 0 10px;
+  padding-left: 16px;
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.memory-confirm .panel-btn-ghost {
+  margin-right: 6px;
+}
+
+.memory-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-divider);
+}
+
+.memory-footer .memory-tokens {
+  margin: 0;
+  padding: 0;
+}
+
+@media (hover: none) {
+  .memory-card-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
 /* Settings: automatic extraction switch */
-.memory-setting-field[hidden] { display: none; }
-.memory-setting-field .form-hint { margin: 4px 0 0; font-size: var(--text-2xs); color: var(--text-muted); }
+.memory-setting-field[hidden] {
+  display: none;
+}
+
+.memory-setting-field .form-hint {
+  margin: 4px 0 0;
+  font-size: var(--text-2xs);
+  color: var(--text-muted);
+}

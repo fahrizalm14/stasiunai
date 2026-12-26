@@ -93,7 +93,10 @@ function formatUsage(usage) {
   if (cacheWrite > 0 || cacheRead > 0) {
     const details = fresh === null ? [] : [t('remaining.dynamic.1', { count: fmt(fresh) })];
     if (cacheWrite > 0) details.push(t('remaining.dynamic.2', { count: fmt(cacheWrite) }));
-    if (cacheRead > 0) details.push(t('remaining.dynamic.3', { count: fmt(cacheRead) }));
+    if (cacheRead > 0) {
+      const hitRate = inTok > 0 ? ` (${Math.round((cacheRead / inTok) * 100)}%)` : '';
+      details.push(`${t('remaining.dynamic.3', { count: fmt(cacheRead) })}${hitRate}`);
+    }
     inPart = `${inPart} (${details.join(' · ')})`;
   }
   const outPart = thinking > 0
@@ -159,6 +162,7 @@ export function createMessageNode(msg, handlers) {
     pill.className = 'msg-divider-pill';
     if (msg.kind === 'compact') {
       pill.textContent = t('chat.ui.13');
+      pill.title = t('chat.ui.compact_manual_hint');
     } else {
       const targetName = getAgentLabel(msg.toAgent || '');
       const modelPart = msg.toModel ? ` · ${msg.toModel}` : '';

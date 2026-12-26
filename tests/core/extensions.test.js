@@ -169,6 +169,9 @@ test('StasiunAI skills are bundled, replace on-disk copies and expand only for m
   await expect(scopes[0].skills.save('stasiunai-guide', null, 'x')).rejects.toThrow('bawaan');
 
   expect((await turn('perbaiki tombol simpan')).expandedBuiltins).toEqual([]);
+  expect((await turn('coba cek kenapa StasiunAI boros token')).expandedBuiltins).toEqual([]);
+  expect((await turn('ringkas file ini')).expandedBuiltins).toEqual([]);
+  expect((await turn('cek bug mcp')).expandedBuiltins).toEqual([]);
   expect((await turn('bagaimana cara memakai worktree?')).expandedBuiltins).toEqual(['stasiunai-guide']);
   expect((await turn('pasang konektor')).expandedBuiltins).toEqual(['stasiunai-plugins']);
   expect((await turn('ringkas progres')).expandedBuiltins).toEqual(['stasiunai-conversations']);

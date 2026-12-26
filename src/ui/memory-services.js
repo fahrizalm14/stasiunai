@@ -21,6 +21,8 @@ const MARK_PREFIX = 'memoryMark:';
 const SNAPSHOT_PREFIX = 'memorySnapshot:';
 const DELIVERED_PREFIX = 'memoryDelivered:';
 const COMPACT_PREFIX = 'compactContext:';
+const USAGE_LEDGER_SETTING = 'internalUsageLedger:v1';
+const loadedLedgers = new WeakSet();
 export const EXTRACT_MODE_SETTING = 'memory.extractMode';
 const LEGACY_AUTO_EXTRACT_SETTING = 'memory.autoExtract';
 export const EXTRACT_MODES = ['off', 'suggest', 'auto'];
@@ -40,12 +42,34 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
   const extractions = new Map();
   const usage = createUsageLedger();
 
+  async function hydrateUsageLedger(repo) {
+    if (!repo || typeof repo.getSetting !== 'function' || loadedLedgers.has(repo)) return;
+    loadedLedgers.add(repo);
+    try {
+      const saved = await repo.getSetting(USAGE_LEDGER_SETTING, null);
+      if (!Array.isArray(saved) || !saved.length) return;
+      const inFlight = usage.list();
+      usage.replace([...saved, ...inFlight]);
+    } catch { /* A missing usage ledger only hides prior internal-task totals. */ }
+  }
+
+  async function persistUsageLedger(repo) {
+    if (!repo || typeof repo.setSetting !== 'function') return;
+    try {
+      await repo.setSetting(USAGE_LEDGER_SETTING, usage.list());
+    } catch { /* Persisting internal-task usage is best-effort. */ }
+  }
+
   function build(platform, repo) {
+    void hydrateUsageLedger(repo);
     const scopes = createMemoryScopes(platform, { root, repo });
     const runTask = createInternalTask({
       getPlatform, isDemo,
       getConfig: async () => (await repo.getSetting(INTERNAL_TASK_SETTING, null)) ?? undefined,
-      onRecord: record => usage.add(record),
+      onRecord: record => {
+        usage.add(record);
+        void persistUsageLedger(repo);
+      },
     });
     const handoff = createHandoffService({ store: repo, runTask });
     const extractor = createExtractor({

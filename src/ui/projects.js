@@ -1,9 +1,96 @@
-// Project creation and editing <dialog> component.
+// Project creation and editing <dialog> component using custom UI primitives.
 
 import { AGENTS, EFFORTS, PERMISSIONS } from './agents.js';
 import { normalizePermission } from './state.js';
 import { manageDialog } from './dialog-lifecycle.js';
 import { setButtonBusy } from './spinner.js';
+import { createUiButton, createUiInput, createUiSelect, createUiSwitch } from './primitives.js';
+
+/**
+ * Create a labeled form field container.
+ * @param {string} id
+ * @param {string} labelText
+ * @param {HTMLElement} controlEl
+ * @param {string} [hintText]
+ */
+function makeField(id, labelText, controlEl, hintText) {
+  const field = document.createElement('div');
+  field.className = 'form-field';
+  const label = document.createElement('label');
+  label.className = 'form-label';
+  label.htmlFor = id;
+  label.textContent = labelText;
+  field.append(label, controlEl);
+  if (hintText) {
+    const hint = document.createElement('p');
+    hint.className = 'form-hint';
+    hint.id = `${id}-hint`;
+    hint.textContent = hintText;
+    field.append(hint);
+  }
+  return field;
+}
+
+/**
+ * Create a settings-style section with title and rounded card container.
+ * @param {string} title
+ * @param {string} [desc]
+ */
+function makeSection(title, desc) {
+  const section = document.createElement('section');
+  section.className = 'settings-section';
+  const head = document.createElement('div');
+  head.className = 'settings-section-head';
+  const h3 = document.createElement('h3');
+  h3.className = 'settings-section-title';
+  h3.textContent = title;
+  head.append(h3);
+  if (desc) {
+    const p = document.createElement('p');
+    p.className = 'settings-section-desc';
+    p.textContent = desc;
+    head.append(p);
+  }
+  const card = document.createElement('div');
+  card.className = 'settings-card';
+  section.append(head, card);
+  return { section, card };
+}
+
+/**
+ * Create a switch row with title, optional description, and custom toggle switch.
+ * @param {{ id: string, title: string, desc?: string, isCheckboxCompat?: boolean }} opts
+ */
+function makeSwitchRow({ id, title, desc, isCheckboxCompat = false }) {
+  const row = document.createElement('div');
+  row.className = 'project-switch-row';
+
+  const meta = document.createElement('div');
+  meta.className = 'settings-row-meta';
+  const label = document.createElement('label');
+  label.className = 'form-label';
+  label.htmlFor = id;
+  label.textContent = title;
+  meta.append(label);
+  if (desc) {
+    const descEl = document.createElement('span');
+    descEl.className = 'settings-row-desc';
+    descEl.textContent = desc;
+    meta.append(descEl);
+  }
+
+  const toggle = createUiSwitch({ id, ariaLabel: title });
+  if (isCheckboxCompat) toggle.el.classList.add('form-checkbox');
+  row.append(meta, toggle.el);
+
+  row.addEventListener('click', (event) => {
+    const target = /** @type {Node | null} */ (event.target);
+    if (!target || toggle.el.contains(target) || label.contains(target)) return;
+    if (!toggle.disabled) toggle.el.click();
+  });
+
+  return { row, toggle };
+}
 
 /**
  * Create an accessible in-page dialog for creating or editing a project.
@@ -17,175 +104,186 @@ import { setButtonBusy } from './spinner.js';
  */
 export function createProjectDialog(mountPoint, handlers) {
   const dialog = document.createElement('dialog');
-  dialog.className = 'stasiun-dialog stasiun-form-dialog';
+  dialog.className = 'stasiun-dialog stasiun-form-dialog project-dialog';
+
+  const shell = document.createElement('div');
+  shell.className = 'project-dialog-shell';
 
   const header = document.createElement('div');
-  header.className = 'dialog-header';
+  header.className = 'project-dialog-header';
+
+  const headingWrap = document.createElement('div');
+  headingWrap.className = 'project-dialog-heading';
 
   const titleEl = document.createElement('h2');
   titleEl.className = 'dialog-title';
   titleEl.textContent = 'Proyek baru';
 
-  const closeBtn = document.createElement('button');
-  closeBtn.type = 'button';
-  closeBtn.className = 'dialog-close';
-  closeBtn.setAttribute('aria-label', 'Tutup');
-  closeBtn.textContent = '✕';
-  closeBtn.addEventListener('click', () => close());
+  const subtitleEl = document.createElement('p');
+  subtitleEl.className = 'project-dialog-subtitle';
+  subtitleEl.textContent = 'Atur folder kerja dan default agen untuk proyek ini.';
 
-  header.append(titleEl, closeBtn);
+  headingWrap.append(titleEl, subtitleEl);
+
+  const closeBtn = createUiButton({
+    variant: 'ghost',
+    size: 'sm',
+    icon: 'x',
+    iconSize: 16,
+    ariaLabel: 'Tutup',
+    className: 'dialog-close',
+    onClick: () => close(),
+  });
+
+  header.append(headingWrap, closeBtn);
 
   const unavailableNote = document.createElement('p');
-  unavailableNote.className = 'dialog-body';
+  unavailableNote.className = 'dialog-body project-dialog-unavailable';
   unavailableNote.textContent = 'Proyek tersimpan membutuhkan app terpasang atau mode bridge.';
   unavailableNote.hidden = true;
 
   const form = document.createElement('form');
-  form.className = 'dialog-form';
+  form.className = 'dialog-form project-dialog-form';
   form.noValidate = true;
 
-  /** @param {string} id @param {string} labelText @param {HTMLElement} control */
-  function makeField(id, labelText, control) {
-    const field = document.createElement('div');
-    field.className = 'form-field';
-    const label = document.createElement('label');
-    label.className = 'form-label';
-    label.htmlFor = id;
-    label.textContent = labelText;
-    control.id = id;
-    field.append(label, control);
-    return field;
-  }
+  const body = document.createElement('div');
+  body.className = 'project-dialog-body';
 
-  const nameInput = document.createElement('input');
-  nameInput.type = 'text';
-  nameInput.className = 'form-input';
-  nameInput.placeholder = 'Mis. StasiunAI';
-  nameInput.required = true;
+  // Section 1: Identity & folder
+  const nameInput = createUiInput({
+    id: 'proj-name',
+    placeholder: 'Mis. StasiunAI',
+    clearable: true,
+  });
+  nameInput.input.classList.add('form-input');
+  nameInput.input.required = true;
+
+  const pathInput = createUiInput({
+    id: 'proj-path',
+    placeholder: '/Users/nama/Developer/proyek',
+    mono: true,
+    icon: 'folder',
+    spellcheck: false,
+  });
+  pathInput.input.classList.add('form-input', 'form-input-mono');
+  pathInput.input.required = true;
+
+  const browseBtn = createUiButton({
+    label: 'Telusuri…',
+    variant: 'secondary',
+    size: 'md',
+    className: 'btn-browse-folder',
+    onClick: () => {
+      handlers.onBrowseFolder?.(pathInput.value.trim(), (picked) => {
+        pathInput.value = picked;
+        pathInput.focus();
+      });
+    },
+  });
 
   const pathRow = document.createElement('div');
   pathRow.className = 'form-path-row';
+  pathRow.append(pathInput.el, browseBtn);
 
-  const pathInput = document.createElement('input');
-  pathInput.type = 'text';
-  pathInput.id = 'proj-path';
-  pathInput.className = 'form-input form-input-mono';
-  pathInput.placeholder = '/Users/nama/Developer/proyek';
-  pathInput.spellcheck = false;
-  pathInput.required = true;
+  const identitySection = makeSection('Identitas');
+  identitySection.card.append(
+    makeField('proj-name', 'Nama proyek', nameInput.el),
+    makeField('proj-path', 'Folder proyek', pathRow),
+  );
 
-  const browseBtn = document.createElement('button');
-  browseBtn.type = 'button';
-  browseBtn.className = 'btn-browse-folder';
-  browseBtn.textContent = 'Telusuri…';
-  browseBtn.addEventListener('click', () => {
-    handlers.onBrowseFolder?.(pathInput.value.trim(), (picked) => {
-      pathInput.value = picked;
-      pathInput.focus();
-    });
+  // Section 2: Agent defaults
+  let inheritedAgent = 'claude';
+  /** @type {Array<{ value: string, label: string }>} */
+  let cachedModelSuggestions = [];
+
+  const agentSelect = createUiSelect({
+    id: 'proj-agent',
+    value: '',
+    options: [
+      { value: '', label: 'Ikuti default global' },
+      ...AGENTS.map((a) => ({ value: a.id, label: a.label })),
+    ],
+    onChange: () => syncAgentDependentControls(),
   });
 
-  pathRow.append(pathInput, browseBtn);
+  const modelInput = createUiInput({
+    id: 'proj-model',
+    placeholder: 'Opsional (ikuti default)',
+    clearable: true,
+    getSuggestions: () => cachedModelSuggestions,
+  });
+  modelInput.input.classList.add('form-input');
 
-  const agentSelect = document.createElement('select');
-  agentSelect.className = 'form-select';
-  const globalAgentOpt = document.createElement('option');
-  globalAgentOpt.value = '';
-  globalAgentOpt.textContent = 'Ikuti default global';
-  agentSelect.appendChild(globalAgentOpt);
-  for (const agent of AGENTS) {
-    const opt = document.createElement('option');
-    opt.value = agent.id;
-    opt.textContent = agent.label;
-    agentSelect.appendChild(opt);
-  }
+  const effortSelect = createUiSelect({
+    id: 'proj-effort',
+    value: '',
+    options: [
+      { value: '', label: 'Ikuti default global' },
+      ...EFFORTS.map((e) => ({ value: e.id, label: e.label })),
+    ],
+  });
 
-  const modelListId = 'stasiun-project-model-list';
-  const modelDatalist = document.createElement('datalist');
-  modelDatalist.id = modelListId;
+  const permSelect = createUiSelect({
+    id: 'proj-perm',
+    value: '',
+    options: [
+      { value: '', label: 'Ikuti default global' },
+      ...PERMISSIONS.map((p) => ({ value: p.id, label: p.settingsLabel ?? p.label })),
+    ],
+  });
 
-  const modelInput = document.createElement('input');
-  modelInput.type = 'text';
-  modelInput.className = 'form-input';
-  modelInput.placeholder = 'Opsional (ikuti default)';
-  modelInput.setAttribute('list', modelListId);
+  const remoteSwitch = makeSwitchRow({
+    id: 'proj-remote',
+    title: 'Remote agent',
+    desc: 'Khusus Antigravity',
+    isCheckboxCompat: true,
+  });
+  remoteSwitch.row.classList.add('is-wide');
 
-  const effortSelect = document.createElement('select');
-  effortSelect.className = 'form-select';
-  const globalEffortOpt = document.createElement('option');
-  globalEffortOpt.value = '';
-  globalEffortOpt.textContent = 'Ikuti default global';
-  effortSelect.appendChild(globalEffortOpt);
-  for (const effort of EFFORTS) {
-    const opt = document.createElement('option');
-    opt.value = effort.id;
-    opt.textContent = effort.label;
-    effortSelect.appendChild(opt);
-  }
+  const defaultsSection = makeSection('Default agen', 'Kosongkan untuk mengikuti pengaturan global.');
+  const defaultsGrid = document.createElement('div');
+  defaultsGrid.className = 'settings-grid';
+  defaultsGrid.append(
+    makeField('proj-agent', 'Agen default', agentSelect.el),
+    makeField('proj-model', 'Model default (opsional)', modelInput.el),
+    makeField('proj-effort', 'Reasoning default', effortSelect.el),
+    makeField('proj-perm', 'Preset izin', permSelect.el),
+    remoteSwitch.row,
+  );
+  defaultsSection.card.append(defaultsGrid);
 
-  const permSelect = document.createElement('select');
-  permSelect.className = 'form-select';
-  const globalPermOpt = document.createElement('option');
-  globalPermOpt.value = '';
-  globalPermOpt.textContent = 'Ikuti default global';
-  permSelect.appendChild(globalPermOpt);
-  for (const perm of PERMISSIONS) {
-    const opt = document.createElement('option');
-    opt.value = perm.id;
-    opt.textContent = perm.settingsLabel ?? perm.label;
-    permSelect.appendChild(opt);
-  }
+  // Section 3: Worktree
+  const worktreeSwitch = makeSwitchRow({
+    id: 'proj-worktree-auto',
+    title: 'Buat worktree otomatis',
+    desc: 'Saat folder proyek sedang dipakai chat lain.',
+  });
 
-  const remoteRow = document.createElement('label');
-  remoteRow.className = 'form-checkbox-row';
-  const remoteInput = document.createElement('input');
-  remoteInput.type = 'checkbox';
-  remoteInput.className = 'form-checkbox';
-  const remoteText = document.createElement('span');
-  remoteText.textContent = 'Remote agent (khusus Antigravity)';
-  remoteRow.append(remoteInput, remoteText);
+  const carrySwitch = makeSwitchRow({
+    id: 'proj-worktree-carry',
+    title: 'Bawa perubahan lokal',
+    desc: 'Salin perubahan yang belum di-commit ke worktree baru.',
+  });
 
-  const worktreeRow = document.createElement('label');
-  worktreeRow.className = 'form-checkbox-row';
-  const worktreeInput = document.createElement('input');
-  worktreeInput.type = 'checkbox';
-  worktreeInput.className = 'form-checkbox';
-  const worktreeText = document.createElement('span');
-  worktreeText.textContent = 'Buat worktree otomatis saat folder sedang dipakai chat lain';
-  worktreeRow.append(worktreeInput, worktreeText);
+  const setupInput = createUiInput({
+    id: 'proj-setup',
+    placeholder: 'Mis. bun install',
+    mono: true,
+    spellcheck: false,
+    describedBy: 'proj-setup-hint',
+  });
+  setupInput.input.classList.add('form-input', 'form-input-mono');
+  const setupField = makeField(
+    'proj-setup',
+    'Perintah setup (opsional)',
+    setupInput.el,
+    'Dijalankan sekali di worktree baru sebelum pesan pertama. Hanya satu perintah, tanpa && atau |.',
+  );
 
-  const carryRow = document.createElement('label');
-  carryRow.className = 'form-checkbox-row';
-  const carryInput = document.createElement('input');
-  carryInput.type = 'checkbox';
-  carryInput.className = 'form-checkbox';
-  const carryText = document.createElement('span');
-  carryText.textContent = 'Bawa perubahan lokal yang belum di-commit ke worktree baru';
-  carryRow.append(carryInput, carryText);
+  const worktreeSection = makeSection('Worktree');
+  worktreeSection.card.append(worktreeSwitch.row, carrySwitch.row, setupField);
 
-  const setupInput = document.createElement('input');
-  setupInput.type = 'text';
-  setupInput.className = 'form-input form-input-mono';
-  setupInput.placeholder = 'Mis. bun install';
-  setupInput.spellcheck = false;
-  const setupField = makeField('proj-setup', 'Perintah setup (opsional)', setupInput);
-  const setupHint = document.createElement('p');
-  setupHint.className = 'form-hint';
-  setupHint.id = 'proj-setup-hint';
-  setupHint.textContent = 'Dijalankan sekali di worktree baru sebelum pesan pertama. Hanya satu perintah, tanpa && atau |. Hasilnya tampil sebagai langkah kerja.';
-  setupInput.setAttribute('aria-describedby', setupHint.id);
-  setupField.append(setupHint);
-
-  // Worktree options share one card so the setup hint reads as part of that group.
-  const worktreeGroup = document.createElement('section');
-  worktreeGroup.className = 'settings-section project-worktree-group';
-  const worktreeTitle = document.createElement('h3');
-  worktreeTitle.className = 'settings-section-title';
-  worktreeTitle.textContent = 'Worktree';
-  const worktreeCard = document.createElement('div');
-  worktreeCard.className = 'settings-card';
-  worktreeCard.append(worktreeRow, carryRow, setupField);
-  worktreeGroup.append(worktreeTitle, worktreeCard);
+  body.append(identitySection.section, defaultsSection.section, worktreeSection.section);
 
   const errorEl = document.createElement('p');
   errorEl.className = 'form-error';
@@ -193,81 +291,60 @@ export function createProjectDialog(mountPoint, handlers) {
   errorEl.hidden = true;
 
   const footer = document.createElement('div');
-  footer.className = 'dialog-footer';
+  footer.className = 'dialog-footer project-dialog-footer';
 
-  const cancelBtn = document.createElement('button');
-  cancelBtn.type = 'button';
-  cancelBtn.className = 'btn-secondary';
-  cancelBtn.textContent = 'Batal';
-  cancelBtn.addEventListener('click', () => close());
+  const cancelBtn = createUiButton({
+    label: 'Batal',
+    variant: 'secondary',
+    size: 'md',
+    className: 'btn-secondary',
+    onClick: () => close(),
+  });
 
-  const submitBtn = document.createElement('button');
-  submitBtn.type = 'submit';
-  submitBtn.className = 'btn-primary';
-  submitBtn.textContent = 'Buat proyek';
+  const submitBtn = createUiButton({
+    label: 'Buat proyek',
+    variant: 'primary',
+    size: 'md',
+    type: 'submit',
+    className: 'btn-primary',
+  });
 
   footer.append(cancelBtn, submitBtn);
 
-  const pathField = document.createElement('div');
-  pathField.className = 'form-field';
-  const pathLabel = document.createElement('label');
-  pathLabel.className = 'form-label';
-  pathLabel.htmlFor = 'proj-path';
-  pathLabel.textContent = 'Folder proyek';
-  pathField.append(pathLabel, pathRow);
-
-  form.append(
-    makeField('proj-name', 'Nama proyek', nameInput),
-    pathField,
-    makeField('proj-agent', 'Agen default', agentSelect),
-    makeField('proj-model', 'Model default (opsional)', modelInput),
-    modelDatalist,
-    makeField('proj-effort', 'Reasoning default', effortSelect),
-    makeField('proj-perm', 'Preset izin', permSelect),
-    remoteRow,
-    worktreeGroup,
-    errorEl,
-    footer,
-  );
+  form.append(body, errorEl, footer);
 
   const lifecycle = manageDialog(dialog, titleEl, submitBtn, 'stasiun-projects-title');
   const { close } = lifecycle;
-  dialog.append(header, unavailableNote, form);
+  shell.append(header, unavailableNote, form);
+  dialog.append(shell);
   mountPoint.appendChild(dialog);
 
   /** @type {import('./state.js').Project | null} */
   let editingProject = null;
-
-  let inheritedAgent = 'claude';
   const noModels = [];
-  /** @type {{id: string, label?: string}[] | undefined} */
+  /** @type {{ id: string, label?: string }[] | undefined} */
   let renderedModels;
 
   function syncAgentDependentControls() {
     const agent = agentSelect.value || inheritedAgent;
     const isAgy = agent === 'agy';
-    remoteInput.disabled = !isAgy;
-
-    remoteRow.classList.toggle('is-disabled', !isAgy);
+    remoteSwitch.toggle.disabled = !isAgy;
+    remoteSwitch.row.classList.toggle('is-disabled', !isAgy);
 
     const byAgent = handlers.getModelsByAgent?.() || {};
     const list = agent ? (byAgent[agent] || noModels) : Object.values(byAgent).flat();
     if (list === renderedModels) return;
     renderedModels = list;
     const seen = new Set();
-    const frag = document.createDocumentFragment();
+    /** @type {Array<{ value: string, label: string }>} */
+    const next = [];
     for (const model of list) {
       if (!model?.id || seen.has(model.id)) continue;
       seen.add(model.id);
-      const opt = document.createElement('option');
-      opt.value = model.id;
-      opt.label = model.label || model.id;
-      frag.appendChild(opt);
+      next.push({ value: model.id, label: model.label || model.id });
     }
-    modelDatalist.replaceChildren(frag);
+    cachedModelSuggestions = next;
   }
-
-  agentSelect.addEventListener('change', syncAgentDependentControls);
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -298,9 +375,9 @@ export function createProjectDialog(mountPoint, handlers) {
       defaultModel: modelInput.value.trim() || null,
       defaultEffort: effortSelect.value || null,
       permission: permSelect.value || null,
-      remote: !remoteInput.disabled && remoteInput.checked,
-      worktreePolicy: worktreeInput.checked ? 'auto' : 'ask',
-      worktreeCarryChanges: carryInput.checked,
+      remote: !remoteSwitch.toggle.disabled && remoteSwitch.toggle.checked,
+      worktreePolicy: worktreeSwitch.toggle.checked ? 'auto' : 'ask',
+      worktreeCarryChanges: carrySwitch.toggle.checked,
       setupCommand: setupInput.value.trim() || null,
     };
 
@@ -328,6 +405,9 @@ export function createProjectDialog(mountPoint, handlers) {
     inheritedAgent = globalAgent;
     editingProject = project;
     titleEl.textContent = project ? 'Edit proyek' : 'Proyek baru';
+    subtitleEl.textContent = project
+      ? 'Perbarui folder kerja dan default agen proyek ini.'
+      : 'Atur folder kerja dan default agen untuk proyek ini.';
     submitBtn.textContent = project ? 'Simpan' : 'Buat proyek';
     errorEl.hidden = true;
     errorEl.textContent = '';
@@ -342,14 +422,14 @@ export function createProjectDialog(mountPoint, handlers) {
       modelInput.value = project?.defaultModel || '';
       effortSelect.value = project?.defaultEffort || '';
       permSelect.value = project?.permission ? normalizePermission(project.permission) : '';
-      remoteInput.checked = Boolean(project?.remote);
-      worktreeInput.checked = project?.worktreePolicy === 'auto';
-      carryInput.checked = Boolean(project?.worktreeCarryChanges);
+      remoteSwitch.toggle.checked = Boolean(project?.remote);
+      worktreeSwitch.toggle.checked = project?.worktreePolicy === 'auto';
+      carrySwitch.toggle.checked = Boolean(project?.worktreeCarryChanges);
       setupInput.value = project?.setupCommand || '';
       syncAgentDependentControls();
     }
 
-    lifecycle.open(storageReady ? nameInput : closeBtn);
+    lifecycle.open(storageReady ? nameInput.input : closeBtn);
   }
 
   return { open, close };

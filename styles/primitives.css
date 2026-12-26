@@ -116,19 +116,29 @@
   pointer-events: none;
 }
 
-.ui-input {
+.ui-input,
+.ui-input-wrap .ui-input.form-input {
   flex: 1;
   min-width: 0;
   width: 100%;
+  min-height: 0;
   height: 34px;
   padding: 0 12px;
   border: 0;
   border-radius: 10px;
   background: transparent;
+  box-shadow: none;
   color: var(--text-primary);
   font: inherit;
   font-size: var(--text-sm);
   outline: none;
+}
+
+.ui-input-wrap .ui-input.form-input:hover,
+.ui-input-wrap .ui-input.form-input:focus {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .ui-input-wrap.has-icon .ui-input {

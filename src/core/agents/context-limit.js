@@ -6,7 +6,7 @@ import { step } from './common.js';
  * Every tool call resends the whole context, so a session is compacted well before the model limit.
  * Claude Code accepts 100,000 or more. Codex and Antigravity mostly pay for resent context, so they compact earlier.
  */
-export const AUTO_COMPACT_TOKENS = { claude: 150_000, codex: 100_000, agy: 100_000 };
+export const AUTO_COMPACT_TOKENS = { claude: 120_000, codex: 100_000, agy: 100_000 };
 
 /**
  * One-shot tasks never grow, and a side chat is an unsaved fork that would pay for a summary it discards.

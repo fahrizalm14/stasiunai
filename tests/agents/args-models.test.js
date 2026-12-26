@@ -15,7 +15,7 @@ test('Claude reads the prompt from stdin as stream-json and configures resume, m
     '--include-partial-messages', '--replay-user-messages',
     '--strict-mcp-config', '--disable-slash-commands',
     '--setting-sources', 'project', '--permission-mode', 'bypassPermissions',
-    '--disallowedTools', 'Artifact,Skill', '--settings={"disableArtifact":true,"autoCompactWindow":150000,"permissions":{}}', '--resume', base.sessionId,
+    '--disallowedTools', 'Artifact,Skill', '--settings={"disableArtifact":true,"autoCompactWindow":120000,"permissions":{}}', '--resume', base.sessionId,
     '--model', 'haiku', '--effort', 'max',
   ]);
   expect(args).not.toContain(prompt);
@@ -321,7 +321,7 @@ test('long sessions compact early, while one-shot tasks and side chats keep the 
   const agyLimit = 'AGY_CLI_AUTO_COMPACT_OVERRIDE=100000';
   expect(agy.launchCommand('/bin/agy', ['acp'], base)).toEqual(['/usr/bin/env', [agyLimit, '/bin/agy', 'acp']]);
   for (const permission of ['read-only', 'ask', 'edit']) {
-    expect(window({ ...base, permission })).toBe(150_000);
+    expect(window({ ...base, permission })).toBe(120_000);
     expect(codex.buildArgs({ ...base, permission })).toContain(limit);
     expect(codex.buildArgs({ ...base, sessionId: undefined, permission })).toContain(limit);
   }

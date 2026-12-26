@@ -84,6 +84,9 @@ test('project chat lists also limit rows and toggle the full list', () => withDO
   const group = root.querySelector('.project-group-item');
   const toggle = group.querySelector('.project-more-btn');
   const items = () => group.querySelectorAll('.conv-item').length;
+  // Projects start collapsed; expand to inspect the limited chat list.
+  expect(toggle.hidden).toBe(true);
+  group.querySelector('.project-item').dispatchEvent(new Event('click'));
   expect(toggle.hidden).toBe(false);
   expect(toggle.textContent).toBe('Lihat semua (12)');
   expect(items()).toBe(10);

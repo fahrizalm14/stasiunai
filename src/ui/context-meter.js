@@ -182,6 +182,9 @@ export function createContextMeter(container, { popover, onCompact }) {
         const hitRate = b.cacheRead === null ? '' : ` (${Math.round((b.cacheRead / b.totalIn) * 100)}%)`;
         lines.push(t(stats.usage.usageScope === 'session' ? 'usage.session_input' : 'followup.dynamic.7', { count: fmt(b.totalIn) }));
         lines.push(t('context.cache', { fresh: display(b.fresh), read: display(b.cacheRead), hitRate, write: display(b.cacheWrite) }));
+        if (b.cacheRead > 0 && b.fresh !== null && b.cacheWrite !== null) {
+          lines.push(t('context.non_cached', { count: fmt(b.fresh + b.cacheWrite) }));
+        }
       }
       if (b.output > 0) lines.push(t('followup.dynamic.8', { count: fmt(b.output) }));
       if (b.thinking > 0) lines.push(t('followup.dynamic.9', { count: fmt(b.thinking) }));

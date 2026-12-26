@@ -11,7 +11,7 @@ import { createMessagesView } from '../../src/ui/messages.js';
 import { createProjectDialog } from '../../src/ui/projects.js';
 import { createSearchModal } from '../../src/ui/search-modal.js';
 import { createSidebar } from '../../src/ui/sidebar.js';
-import { COLLAPSED_PROJECTS_KEY } from '../../src/ui/sidebar-lists.js';
+import { EXPANDED_PROJECTS_KEY } from '../../src/ui/sidebar-lists.js';
 import { setButtonBusy } from '../../src/ui/spinner.js';
 import { createConversation, createStore } from '../../src/ui/state.js';
 import { waitFor, withDOM } from './dom-fixture.js';
@@ -378,8 +378,9 @@ test('sidebar groups project conversations under projects without filter mode an
   expect(root.querySelector('.project-item-all')).toBeNull();
   expect(root.querySelector('.search-input')).toBeNull();
 
-  // Project conversation is ONLY under project list, loose conversation is under Percakapan
+  // Projects start collapsed on first launch
   const projectConvList = root.querySelector('.project-conv-list');
+  expect(projectConvList.hidden).toBe(true);
   expect(projectConvList.textContent).toContain('Chat proyek');
   expect(projectConvList.textContent).not.toContain('Chat umum');
 
@@ -387,14 +388,18 @@ test('sidebar groups project conversations under projects without filter mode an
   expect(recentList.textContent).toContain('Chat umum');
   expect(recentList.textContent).not.toContain('Chat proyek');
 
-  // Clicking project row collapses it and saves state to localStorage
+  // Clicking project row expands it and saves state to localStorage; clicking again collapses it
   const projBtn = root.querySelector('.project-item');
   projBtn.dispatchEvent(new Event('click'));
+  expect(projectConvList.hidden).toBe(false);
+  expect(JSON.parse(localStorage.getItem(EXPANDED_PROJECTS_KEY))).toEqual(['p1']);
+  projBtn.dispatchEvent(new Event('click'));
   expect(projectConvList.hidden).toBe(true);
-  expect(JSON.parse(localStorage.getItem(COLLAPSED_PROJECTS_KEY))).toEqual(['p1']);
+  expect(JSON.parse(localStorage.getItem(EXPANDED_PROJECTS_KEY))).toEqual([]);
 
   // Clicking hover "+" button creates chat in that project and expands it
   root.querySelector('.project-new-chat-btn').dispatchEvent(new Event('click'));
+  expect(projectConvList.hidden).toBe(false);
   expect(newChatsInProject).toEqual(['p1']);
 }, { localStorage: memoryStorage() }));
 
