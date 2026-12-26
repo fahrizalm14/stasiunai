@@ -1,4 +1,4 @@
-// English messages. Must have the same keys as messages/id.js (checked in tests/core/i18n.test.js).
+// English messages. Must have the same keys as messages/id.js (checked in tests/core/i18n.test.ts).
 
 export const messages: Record<string, string> = {
   'settings.title': 'Settings',

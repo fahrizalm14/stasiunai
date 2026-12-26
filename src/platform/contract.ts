@@ -1,6 +1,6 @@
 // Platform contract: the only boundary between StasiunAI core/UI and the host.
 // Implementations: desktop.ts (installed artifact app), node.ts (tests + dev bridge
-// server side), bridge.ts (browser dev client talking to dev/bridge.js), fake.ts (UI dev).
+// server side), bridge.ts (browser dev client talking to dev/bridge.ts), fake.ts (UI dev).
 // Shapes follow the artifact desktop API (docs/reference/desktop-api.md) so desktop.ts
 // stays a thin pass-through.
 
