@@ -92,6 +92,8 @@ test('classifies refusals by effective permission instead of log text', () => {
   // Plan escalates to Auto when the app can grant it.
   const planBlock = classifyPermissionBlock({ agent: 'agy', permission: 'read-only', denials: [{ tool: 'Edit', write: true, path: '/p/a.js' }], status: 'done', cwd: '/p', platformKind: 'bridge' });
   expect(planBlock).toMatchObject({ state: 'blocked', source: 'preset', actions: ['change-permission'], suggestedPermission: 'edit', folder: '/p' });
+  expect(classifyPermissionBlock({ agent: 'codex', permission: 'read-only', denials: denial, status: 'done', cwd: '/p', platformKind: 'tauri', accessState: 'granted' }))
+    .toMatchObject({ source: 'preset', actions: ['change-permission'], suggestedPermission: 'edit', folder: '/p' });
 });
 
 test('the Claude removal guard is not reported as an Auto preset refusal', () => {

@@ -164,7 +164,7 @@ export function classifyPermissionBlock({
   if (source === 'preset') {
     // The app can grant elevated rights itself only when the platform can access the project folder.
     // Only Plan can be escalated (to Auto); Auto is the highest preset the app offers.
-    const canWrite = platformKind === 'bridge' || platformKind === 'node' || platformKind === 'fake'
+    const canWrite = platformKind === 'tauri' || platformKind === 'bridge' || platformKind === 'node' || platformKind === 'fake'
       || (platformKind === 'desktop' && accessState === 'granted');
     const canEscalate = canWrite && preset === 'read';
     const exitPlan = preset === 'read' && (requestsAuto || first.tool === 'ExitPlanMode');
