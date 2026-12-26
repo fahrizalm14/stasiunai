@@ -1,30 +1,45 @@
 import { describe, expect, test } from 'bun:test';
-import { waitFor, withDOM } from './dom-fixture.js';
+import { requireAll, requireElement, requireMatch, waitFor, withDOM } from './dom-fixture.js';
 import { createMessageTimeline } from '../../src/ui/message-timeline.js';
 import { createRightPanel, isInModalDialog } from '../../src/ui/right-panel.js';
 import { renderDiffLines } from '../../src/ui/panel-changes.js';
 import { createTerminalTab } from '../../src/ui/panel-terminal.js';
 import { createBackgroundWork } from '../../src/core/background-work.js';
+import type { Platform } from '../../src/platform/contract.js';
+import type { XtermModule } from '../../src/ui/terminal-assets.js';
+
+interface PanelPlatformOptions {
+  files?: Record<string, string>;
+  gitStatus?: string;
+  gitDiff?: string;
+  hasHead?: boolean;
+  gitError?: string;
+}
+
+/** Loader stub for the xterm module. The fake classes implement only the methods these tests call. */
+function fakeXtermLoader(mod: { Terminal: object; FitAddon: object }): () => Promise<XtermModule> {
+  return async () => mod as XtermModule;
+}
 
 function makeLocalStorage() {
-  const data = new Map();
+  const data = new Map<string, string>();
   return {
-    getItem: (k) => (data.has(k) ? data.get(k) : null),
-    setItem: (k, v) => { data.set(k, String(v)); },
-    removeItem: (k) => { data.delete(k); },
+    getItem: (k: string): string | null => (data.has(k) ? data.get(k) ?? null : null),
+    setItem: (k: string, v: unknown) => { data.set(k, String(v)); },
+    removeItem: (k: string) => { data.delete(k); },
   };
 }
 
-function makeFakePanelPlatform({ files = {}, gitStatus = '', gitDiff = '', hasHead = true, gitError = '' } = {}) {
+function makeFakePanelPlatform({ files = {}, gitStatus = '', gitDiff = '', hasHead = true, gitError = '' }: PanelPlatformOptions = {}): Platform {
   return {
     kind: 'fake',
     proc: {
-      async run(cmd, args) {
+      async run(cmd: string, args: string[]) {
         if (cmd === '/usr/bin/git' && args.includes('status')) {
           return { stdout: gitStatus, stderr: gitError, code: gitError ? 128 : 0, signal: null, truncated: false };
         }
-        if (args.includes('--show-toplevel')) return { stdout: '/Users/dev/proj\n', code: 0 };
-        if (args.includes('--verify') && !hasHead) return { stdout: '', stderr: '', code: 1 };
+        if (args.includes('--show-toplevel')) return { stdout: '/Users/dev/proj\n', stderr: '', code: 0, signal: null, truncated: false };
+        if (args.includes('--verify') && !hasHead) return { stdout: '', stderr: '', code: 1, signal: null, truncated: false };
         if (cmd === '/usr/bin/git' && args.includes('diff')) {
           return { stdout: gitDiff, stderr: '', code: 0, signal: null, truncated: false };
         }
@@ -33,11 +48,11 @@ function makeFakePanelPlatform({ files = {}, gitStatus = '', gitDiff = '', hasHe
     },
     fs: {
       async home() { return '/Users/dev'; },
-      async readText(path) {
+      async readText(path: string) {
         if (!(path in files)) throw new Error(`ENOENT: ${path}`);
         return files[path];
       },
-      async writeText(path, content) { files[path] = content; },
+      async writeText(path: string, content: string) { files[path] = content; },
       async mkdirp() {},
       async list() { return []; },
       async trash() {},
@@ -50,7 +65,7 @@ function makeFakePanelPlatform({ files = {}, gitStatus = '', gitDiff = '', hasHe
     app: {
       async openPath() {},
     },
-  };
+  } as Platform;
 }
 
 describe('ui/right-panel', () => {
@@ -66,16 +81,16 @@ describe('ui/right-panel', () => {
     shell.append(panel.el);
     panel.setOpen(true);
     panel.setTab('');
-    panel.el.querySelectorAll('button').find(button => button.dataset.tool === 'tasks')
+    requireMatch(panel.el, 'button', button => button.dataset.tool === 'tasks')
       .dispatchEvent(new Event('click'));
     expect(panel.getTab()).toBe('tasks');
-    const pane = panel.el.querySelectorAll('.panel-tab-pane').find(item => item.id === 'workspace-pane-tasks');
+    const pane = requireMatch(panel.el, '.panel-tab-pane', item => item.id === 'workspace-pane-tasks');
     expect(pane.textContent).toContain('Belum ada pekerjaan latar belakang');
     const task = { id: 'task', title: 'Jalankan tes', state: 'running', background: true };
     const message = { id: 'reply', steps: [task, { id: 'foreground', title: 'Langkah biasa' }] };
     const active = { id: 'active', messages: [message] };
     panel.setConversation(active);
-    const row = pane.querySelector('button');
+    const row = requireElement(pane, 'button');
     expect(row.textContent).toContain('Berjalan');
     task.state = 'done';
     panel.updateTurn({ conversation: active, stepsChanged: true });
@@ -83,7 +98,7 @@ describe('ui/right-panel', () => {
     expect(row.textContent).toContain('Selesai');
     row.dispatchEvent(new Event('click'));
     expect(opened).toEqual([]);
-    pane.querySelector('.panel-task-open-chat').dispatchEvent(new Event('click'));
+    requireElement(pane, '.panel-task-open-chat').dispatchEvent(new Event('click'));
     expect(opened).toEqual(['reply']);
     panel.setConversation({ id: 'other', messages: [] });
     panel.updateTurn({ conversation: active, stepsChanged: true });
@@ -110,8 +125,8 @@ describe('ui/right-panel', () => {
     panel.onTurnDone(background);
     panel.setOpen(true);
     panel.setTab('plan');
-    expect(panel.el.querySelector('.plan-title').textContent).toBe('Rencana chat aktif');
-    expect(panel.el.querySelector('.plan-item').className).toContain('is-running');
+    expect(requireElement(panel.el, '.plan-title').textContent).toBe('Rencana chat aktif');
+    expect(requireElement(panel.el, '.plan-item').className).toContain('is-running');
   }, { localStorage: makeLocalStorage() }));
 
   test('plan loader stops spinning when a turn ends with error or limit', () => withDOM(async root => {
@@ -139,12 +154,12 @@ describe('ui/right-panel', () => {
     panel.setOpen(true);
     panel.setTab('plan');
     panel.setConversation(conv);
-    expect(panel.el.querySelector('.plan-item').querySelector('.ui-spinner')).not.toBeNull();
+    expect(requireElement(panel.el, '.plan-item').querySelector('.ui-spinner')).not.toBeNull();
 
     conv.running = false;
     conv.messages[0].status = 'error';
     panel.onTurnDone(conv);
-    expect(panel.el.querySelector('.plan-item').querySelector('.ui-spinner')).toBeNull();
+    expect(requireElement(panel.el, '.plan-item').querySelector('.ui-spinner')).toBeNull();
   }, { localStorage: makeLocalStorage() }));
 
   test('clicking an uploaded image can open its preview in the Artifacts tab', () => withDOM(async root => {
@@ -188,18 +203,18 @@ describe('ui/right-panel', () => {
       expect(shell.className).toContain('is-panel-open');
       expect(storage.getItem('stasiunai:panel-open')).toBe('1');
 
-      expect(panel.el.querySelector('.panel-launcher').hidden).toBe(false);
+      expect(requireElement(panel.el, '.panel-launcher').hidden).toBe(false);
       expect(panel.el.querySelectorAll('.panel-tab-btn')).toHaveLength(0);
-      panel.el.querySelectorAll('.panel-launch-row').find((b) => b.dataset.tool === 'plan')
+      requireMatch(panel.el, '.panel-launch-row', (b) => b.dataset.tool === 'plan')
         .dispatchEvent(new Event('click'));
       expect(panel.getTab()).toBe('plan');
       expect(storage.getItem('stasiunai:panel-tab')).toBe('plan');
 
-      const launcher = panel.el.querySelector('.panel-launcher');
-      const trigger = panel.el.querySelector('.panel-tools-btn');
-      const menu = shell.querySelector('.popover-menu');
+      const launcher = requireElement(panel.el, '.panel-launcher');
+      const trigger = requireElement(panel.el, '.panel-tools-btn');
+      const menu = requireElement(shell, '.popover-menu');
       const openMenu = () => trigger.dispatchEvent(new Event('click'));
-      const chooseTool = label => menu.querySelectorAll('button').find(button => button.textContent === label)
+      const chooseTool = label => requireMatch(menu, 'button', button => button.textContent === label)
         .dispatchEvent(new Event('click'));
       expect(trigger.title).toBe('Buka menu alat');
       expect(trigger.getAttribute('aria-label')).toBe('Buka menu alat');
@@ -207,7 +222,7 @@ describe('ui/right-panel', () => {
       expect(trigger.getAttribute('aria-expanded')).toBe('true');
       expect(launcher.hidden).toBe(true);
       expect(panel.getTab()).toBe('plan');
-      expect(panel.el.querySelectorAll('.panel-tab-pane').find(pane => pane.id === 'workspace-pane-plan').hidden).toBe(false);
+      expect(requireMatch(panel.el, '.panel-tab-pane', pane => pane.id === 'workspace-pane-plan').hidden).toBe(false);
       document.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' }));
       expect(menu.hidden).toBe(true);
       expect(document.activeElement).toBe(trigger);
@@ -217,7 +232,7 @@ describe('ui/right-panel', () => {
       expect(document.activeElement).toBe(trigger);
       openMenu();
       chooseTool('Perubahan');
-      expect(panel.el.querySelectorAll('.panel-tab-btn').map(btn => btn.dataset.tab)).toEqual(['plan', 'changes']);
+      expect(requireAll(panel.el, '.panel-tab-btn').map(btn => btn.dataset.tab)).toEqual(['plan', 'changes']);
       expect(JSON.parse(storage.getItem('stasiunai:panel-tabs'))).toEqual(['plan', 'changes']);
       openMenu();
       chooseTool('Rencana');
@@ -230,7 +245,7 @@ describe('ui/right-panel', () => {
       expect(panel.getTab()).toBe('plan');
       document.activeElement.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Delete' }));
       expect(panel.getTab()).toBe('changes');
-      panel.el.querySelector('.panel-tab-close').dispatchEvent(new Event('click'));
+      requireElement(panel.el, '.panel-tab-close').dispatchEvent(new Event('click'));
       expect(launcher.hidden).toBe(false);
       expect(JSON.parse(storage.getItem('stasiunai:panel-tabs'))).toEqual([]);
 
@@ -308,7 +323,7 @@ describe('ui/right-panel', () => {
         { type: 'add', oldLine: null, newLine: 1, text: xssPayload },
       ]);
 
-      const codeEl = container.querySelector('.diff-code');
+      const codeEl = requireElement(container, '.diff-code');
       expect(codeEl.textContent).toBe(xssPayload);
       expect(codeEl.children.length).toBe(0);
     });
@@ -344,22 +359,22 @@ describe('ui/right-panel', () => {
         }],
       });
 
-      const artifactLauncher = panel.el.querySelector('.panel-launch-artifacts');
+      const artifactLauncher = requireElement(panel.el, '.panel-launch-artifacts');
       await waitFor(() => artifactLauncher.querySelectorAll('.panel-launch-row').length, 2);
       const artifactBtns = panel.el.querySelectorAll('.artifact-row-btn');
       expect(artifactBtns.length).toBe(2);
 
-      artifactLauncher.querySelectorAll('.panel-launch-row').find(btn => btn.title.endsWith('/demo.html'))
+      requireMatch(artifactLauncher, '.panel-launch-row', btn => btn.title.endsWith('/demo.html'))
         .dispatchEvent(new Event('click'));
       expect(panel.getTab()).toBe('artifacts');
       await waitFor(() => Boolean(panel.el.querySelector('.artifact-iframe')), true);
-      const htmlIframe = panel.el.querySelector('.artifact-iframe');
+      const htmlIframe = requireElement(panel.el, '.artifact-iframe');
       expect(htmlIframe).not.toBeNull();
       expect(htmlIframe.getAttribute('sandbox')).toBe('allow-scripts');
       expect(htmlIframe.srcdoc).toContain('<h1>Halo</h1>');
 
-      const viewer = panel.el.querySelector('.artifact-preview-pane');
-      const resize = viewer.querySelector('.artifact-resize-btn');
+      const viewer = requireElement(panel.el, '.artifact-preview-pane');
+      const resize = requireElement(viewer, '.artifact-resize-btn');
       resize.dispatchEvent(new Event('click'));
       expect(viewer.getAttribute('role')).toBeNull();
       expect(viewer.open).toBe(true);
@@ -375,10 +390,10 @@ describe('ui/right-panel', () => {
       expect(viewer.querySelector('.artifact-iframe')).toBe(htmlIframe);
 
       // Click SVG artifact -> also sandboxed iframe, never injected directly into DOM
-      panel.el.querySelectorAll('.artifact-row-btn').find(btn => btn.title.endsWith('/icon.svg'))
+      requireMatch(panel.el, '.artifact-row-btn', btn => btn.title.endsWith('/icon.svg'))
         .dispatchEvent(new Event('click'));
       await waitFor(() => panel.el.querySelector('.artifact-iframe')?.srcdoc.includes('<svg>'), true);
-      const svgIframe = panel.el.querySelector('.artifact-iframe');
+      const svgIframe = requireElement(panel.el, '.artifact-iframe');
       expect(svgIframe).not.toBeNull();
       expect(svgIframe.getAttribute('sandbox')).toBe('allow-scripts');
       expect(svgIframe.srcdoc).toContain('<svg>');
@@ -438,15 +453,15 @@ describe('ui/right-panel', () => {
       expect(items[0].className).toContain('is-done');
       expect(items[1].className).toContain('is-running');
       expect(items[2].className).toContain('is-pending');
-      expect(panel.el.querySelector('.plan-history-summary').textContent).toBe('Rencana sebelumnya (1)');
+      expect(requireElement(panel.el, '.plan-history-summary').textContent).toBe('Rencana sebelumnya (1)');
 
       // Terminal tab with ENOSYS PTY shows clear message instead of crashing
       panel.setTab('terminal');
       await Bun.sleep(20);
-      const termStatus = panel.el.querySelector('.term-status');
+      const termStatus = requireElement(panel.el, '.term-status');
       expect(termStatus.hidden).toBe(false);
       expect(termStatus.textContent).toContain('Terminal tidak tersedia di mode ini (butuh app desktop atau node-pty).');
-      expect(termStatus.querySelector('button').textContent).toBe('Coba lagi');
+      expect(requireElement(termStatus, 'button').textContent).toBe('Coba lagi');
     }, { localStorage: storage });
   });
 });
@@ -479,18 +494,16 @@ test('terminal folder menu opens the chosen folder without changing the chat wor
   root.append(panel.terminalBtn, panel.el);
   const conv = { id: 'folder-menu', cwd: worktree.path, worktree, messages: [] };
   panel.setConversation(conv);
-  const selected = () => panel.el.querySelectorAll('.term-tab-btn')
-    .find(btn => btn.getAttribute('aria-selected') === 'true')?.title;
+  const selected = () => requireAll(panel.el, '.term-tab-btn').find(btn => btn.getAttribute('aria-selected') === 'true')?.title;
   function openMenu() {
     panel.terminalBtn.dispatchEvent(new Event('click'));
-    return root.querySelectorAll('.popover-menu')
-      .find(menu => menu.id === panel.terminalBtn.getAttribute('aria-controls'))
+    return requireMatch(root, '.popover-menu', menu => menu.id === panel.terminalBtn.getAttribute('aria-controls'))
       .querySelectorAll('.popover-item');
   }
 
   const [mainItem, worktreeItem] = openMenu();
-  expect(mainItem.querySelector('.popover-item-desc').textContent).toBe(main);
-  expect(worktreeItem.querySelector('.popover-item-desc').textContent).toBe(worktree.path);
+  expect(requireElement(mainItem, '.popover-item-desc').textContent).toBe(main);
+  expect(requireElement(worktreeItem, '.popover-item-desc').textContent).toBe(worktree.path);
   mainItem.dispatchEvent(new Event('click'));
   await waitFor(selected, main);
   expect(panel.isOpen()).toBe(true);
@@ -519,7 +532,7 @@ test('open and active workspace tabs follow each conversation and restore after 
   const panel = makePanel();
   const first = { id: 'first', persisted: true, messages: [] };
   const second = { id: 'second', persisted: true, messages: [] };
-  const tabs = panel => panel.el.querySelectorAll('.panel-tab-btn').map(btn => btn.dataset.tab);
+  const tabs = panel => requireAll(panel.el, '.panel-tab-btn').map(btn => btn.dataset.tab);
   panel.setConversation(first);
   panel.setTab('plan');
   panel.setTab('changes');
@@ -554,23 +567,22 @@ test('a chat switching to a worktree gets its own tabs and Terminal opens in the
   const panel = createPanel(root);
   root.append(panel.el);
   const conv = { id: 'moving-chat', cwd: '/Users/dev/proj', persisted: true, messages: [] };
-  const tabs = target => target.el.querySelectorAll('.panel-tab-btn').map(btn => btn.dataset.tab);
-  const selectedTerminal = () => panel.el.querySelectorAll('.term-tab-btn')
-    .find(btn => btn.getAttribute('aria-selected') === 'true')?.textContent;
+  const tabs = target => requireAll(target.el, '.panel-tab-btn').map(btn => btn.dataset.tab);
+  const selectedTerminal = () => requireAll(panel.el, '.term-tab-btn').find(btn => btn.getAttribute('aria-selected') === 'true')?.textContent;
   panel.setConversation(conv);
   panel.setOpen(true);
   panel.setTab('terminal');
   await waitFor(selectedTerminal, 'proj');
   panel.setTab('changes');
-  panel.el.querySelector('.panel-tools-btn').dispatchEvent(new Event('click'));
+  requireElement(panel.el, '.panel-tools-btn').dispatchEvent(new Event('click'));
 
   conv.cwd = '/Users/dev/worktrees/chat-worktree';
   panel.setConversation(conv);
-  expect(root.querySelector('.popover-menu').hidden).toBe(true);
+  expect(requireElement(root, '.popover-menu').hidden).toBe(true);
   expect(tabs(panel)).toEqual([]);
   panel.setTab('terminal');
   await waitFor(selectedTerminal, 'chat-worktree');
-  panel.el.querySelector('.term-add-btn').dispatchEvent(new Event('click'));
+  requireElement(panel.el, '.term-add-btn').dispatchEvent(new Event('click'));
   await waitFor(selectedTerminal, 'chat-worktree (2)');
   expect(started).toEqual(['/Users/dev/proj', conv.cwd, conv.cwd]);
 
@@ -616,15 +628,15 @@ test('shows additions in an unborn repo and disables both destructive staged-fil
   panel.setTab('changes');
   panel.setOpen(true);
   await waitFor(() => root.querySelector('.diff-code')?.textContent, 'versi kerja');
-  root.querySelector('.change-row-btn').dispatchEvent(new Event('click'));
+  requireElement(root, '.change-row-btn').dispatchEvent(new Event('click'));
   await waitFor(() => root.querySelector('.diff-code')?.textContent, 'versi kerja');
-  expect(root.querySelector('.diff-line-add').querySelector('.diff-sign').textContent).toBe('+');
-  const discard = root.querySelector('.change-discard-btn');
+  expect(requireElement(root, '.diff-line-add').querySelector('.diff-sign').textContent).toBe('+');
+  const discard = requireElement(root, '.change-discard-btn');
   expect(discard.disabled).toBe(true);
   expect(discard.title).toBe('Belum ada commit; batalkan tidak tersedia');
-  expect(root.querySelector('.panel-btn-ghost').disabled).toBe(true);
+  expect(requireElement(root, '.panel-btn-ghost').disabled).toBe(true);
   discard.dispatchEvent(new Event('click'));
-  expect(root.querySelector('.panel-confirm-dialog').open).toBeUndefined();
+  expect(requireElement(root, '.panel-confirm-dialog').open).toBeUndefined();
 }, { localStorage: makeLocalStorage() }));
 
 test('shows Git errors as text in the panel', () => withDOM(async root => {
@@ -632,7 +644,7 @@ test('shows Git errors as text in the panel', () => withDOM(async root => {
   const panel = setupPanel(root, makeFakePanelPlatform({ gitError: message }));
   panel.setTab('changes');
   panel.setOpen(true);
-  const status = panel.el.querySelector('.panel-changes').querySelector('.panel-status-msg');
+  const status = requireElement(panel.el, '.panel-changes').querySelector('.panel-status-msg');
   await waitFor(() => status.textContent, message);
   expect(status.children).toHaveLength(0);
 }, { localStorage: makeLocalStorage() }));
@@ -641,12 +653,12 @@ test('bulk discard confirmation names the file count and the Trash count', () =>
   const panel = setupPanel(root, makeFakePanelPlatform({ gitStatus: ' M a.txt\0?? b.txt\0?? c.txt\0' }));
   panel.setTab('changes');
   panel.setOpen(true);
-  await waitFor(() => panel.el.querySelector('.panel-toolbar-title').textContent, 'Perubahan (3)');
-  panel.el.querySelector('.panel-btn-ghost').dispatchEvent(new Event('click'));
-  const dialog = root.querySelector('.panel-confirm-dialog');
+  await waitFor(() => requireElement(panel.el, '.panel-toolbar-title').textContent, 'Perubahan (3)');
+  requireElement(panel.el, '.panel-btn-ghost').dispatchEvent(new Event('click'));
+  const dialog = requireElement(root, '.panel-confirm-dialog');
   expect(dialog.open).toBe(true);
-  expect(dialog.querySelector('.dialog-body').textContent).toBe('Perubahan pada 3 file akan dibatalkan. 2 file akan dipindah ke Sampah.');
-  expect(dialog.querySelector('.btn-primary').textContent).toBe('Batalkan 3 perubahan');
+  expect(requireElement(dialog, '.dialog-body').textContent).toBe('Perubahan pada 3 file akan dibatalkan. 2 file akan dipindah ke Sampah.');
+  expect(requireElement(dialog, '.btn-primary').textContent).toBe('Batalkan 3 perubahan');
   expect(document.activeElement.textContent).toBe('Batal');
 }, { localStorage: makeLocalStorage() }));
 
@@ -657,11 +669,11 @@ test('the Browser tab is separate from Artefak and keeps its page per chat', () 
   panel.setConversation(first);
   panel.setOpen(true);
   panel.setTab('browser');
-  const bar = panel.el.querySelector('.browser-bar');
-  bar.querySelector('input').value = 'localhost:3000/demo';
+  const bar = requireElement(panel.el, '.browser-bar');
+  requireElement(bar, 'input').value = 'localhost:3000/demo';
   bar.dispatchEvent(new Event('submit', { cancelable: true }));
-  expect(panel.el.querySelector('.browser-frame').src).toBe('http://localhost:3000/demo');
-  const artifacts = panel.el.querySelectorAll('.panel-tab-pane').find(node => node.id === 'workspace-pane-artifacts');
+  expect(requireElement(panel.el, '.browser-frame').src).toBe('http://localhost:3000/demo');
+  const artifacts = requireMatch(panel.el, '.panel-tab-pane', node => node.id === 'workspace-pane-artifacts');
   expect(artifacts.querySelector('input')).toBeNull();
 
   panel.setConversation({ id: 'two', cwd: '/Users/dev/proj', messages: [] });
@@ -669,7 +681,7 @@ test('the Browser tab is separate from Artefak and keeps its page per chat', () 
   panel.setConversation(first);
   panel.setOpen(true);
   panel.setTab('browser');
-  expect(panel.el.querySelector('.browser-frame').src).toBe('http://localhost:3000/demo');
+  expect(requireElement(panel.el, '.browser-frame').src).toBe('http://localhost:3000/demo');
   await Bun.sleep(0);
 }, { localStorage: makeLocalStorage() }));
 
@@ -696,12 +708,12 @@ test('reports fast nonzero PTY exit and asynchronous errors, and retries without
   }));
   panel.setOpen(true);
   panel.setTab('terminal');
-  const status = panel.el.querySelector('.term-status');
+  const status = requireElement(panel.el, '.term-status');
   for (let attempt = 1; attempt <= 2; attempt++) {
     await waitFor(() => status.querySelector('span')?.textContent, terminalUnavailable);
     expect(attempts).toBe(attempt);
     expect(panel.el.querySelector('.term-tab-btn')).toBeNull();
-    status.querySelector('button').dispatchEvent(new Event('click'));
+    requireElement(status, 'button').dispatchEvent(new Event('click'));
   }
   await waitFor(() => panel.el.querySelector('.term-tab-btn')?.textContent, 'proj');
   expect(writes).toEqual(['<test>']);
@@ -730,8 +742,7 @@ test('opens the latest project after terminal loading and keeps the selected ses
     getPlatform: () => platform,
     loadXtermImpl: () => assets.promise,
   });
-  const selected = () => root.querySelectorAll('.term-tab-btn')
-    .find(btn => btn.getAttribute('aria-selected') === 'true')?.textContent;
+  const selected = () => requireAll(root, '.term-tab-btn').find(btn => btn.getAttribute('aria-selected') === 'true')?.textContent;
   terminal.setCwd('/Users/dev/proj');
   terminal.onShow();
   terminal.setCwd('/Users/dev/second');
@@ -740,7 +751,7 @@ test('opens the latest project after terminal loading and keeps the selected ses
   expect(started).toEqual(['/Users/dev/proj', '/Users/dev/second']);
   expect(killed).toEqual(['/Users/dev/proj']);
 
-  root.querySelector('.term-add-btn').dispatchEvent(new Event('click'));
+  requireElement(root, '.term-add-btn').dispatchEvent(new Event('click'));
   expect(selected()).toBe('second (2)');
   terminal.onHide();
   terminal.onShow();
@@ -777,7 +788,7 @@ test('the tasks tab only shows Berjalan while the live background owner exists',
   shell.append(panel.el);
   panel.setOpen(true);
   panel.setTab('tasks');
-  const pane = panel.el.querySelectorAll('.panel-tab-pane').find(item => item.id === 'workspace-pane-tasks');
+  const pane = requireMatch(panel.el, '.panel-tab-pane', item => item.id === 'workspace-pane-tasks');
   const task = { id: 'task', key: 'sub-1', title: 'Subagen', state: 'running', background: true };
   const conv = { id: 'chat-a', cwd: '/work/a', messages: [{ id: 'reply', steps: [task] }] };
   work.start({
@@ -785,11 +796,11 @@ test('the tasks tab only shows Berjalan while the live background owner exists',
     event: { kind: 'tool', title: 'Subagen', key: 'sub-1', background: true, state: 'running' },
   });
   panel.setConversation(conv);
-  expect(pane.querySelector('.panel-launch-row').textContent).toContain('Berjalan');
+  expect(requireElement(pane, '.panel-launch-row').textContent).toContain('Berjalan');
 
   work.clearOwner('turn-1');
   panel.updateTurn({ conversation: conv, stepsChanged: true });
-  expect(pane.querySelector('.panel-launch-row').textContent).toContain('Status tidak tersedia');
+  expect(requireElement(pane, '.panel-launch-row').textContent).toContain('Status tidak tersedia');
 }));
 
 test('Background Task reveals the clicked step, explains missing stop, and stops one row only', () => withDOM(async root => {
@@ -806,7 +817,7 @@ test('Background Task reveals the clicked step, explains missing stop, and stops
   shell.append(panel.el);
   panel.setOpen(true);
   panel.setTab('tasks');
-  const pane = panel.el.querySelectorAll('.panel-tab-pane').find(item => item.id === 'workspace-pane-tasks');
+  const pane = requireMatch(panel.el, '.panel-tab-pane', item => item.id === 'workspace-pane-tasks');
   const a = { id: 'a', title: 'Subagen A', state: 'running', background: true };
   const b = { id: 'b', title: 'Subagen B', state: 'running', background: true };
   const conv = { id: 'chat', messages: [{ id: 'reply', steps: [a, b, { id: 'fg', title: 'Biasa' }] }] };
@@ -819,8 +830,8 @@ test('Background Task reveals the clicked step, explains missing stop, and stops
   rows()[1].dispatchEvent(new Event('click'));
   expect(revealed).toEqual([]);
   expect(rows()[1].getAttribute('aria-expanded')).toBe('true');
-  expect(pane.querySelector('.panel-task-detail-text').textContent).toBe('Tidak ada keluaran tersimpan untuk langkah ini.');
-  pane.querySelector('.panel-task-open-chat').dispatchEvent(new Event('click'));
+  expect(requireElement(pane, '.panel-task-detail-text').textContent).toBe('Tidak ada keluaran tersimpan untuk langkah ini.');
+  requireElement(pane, '.panel-task-open-chat').dispatchEvent(new Event('click'));
   expect(revealed).toEqual([['reply', 'b']]);
   // One accordion at a time, and clicking the open row closes it.
   rows()[0].dispatchEvent(new Event('click'));
@@ -836,7 +847,7 @@ test('Background Task reveals the clicked step, explains missing stop, and stops
   shell.append(panel2.el);
   panel2.setOpen(true);
   panel2.setTab('tasks');
-  const pane2 = panel2.el.querySelectorAll('.panel-tab-pane').find(item => item.id === 'workspace-pane-tasks');
+  const pane2 = requireMatch(panel2.el, '.panel-tab-pane', item => item.id === 'workspace-pane-tasks');
   panel2.setConversation(conv);
   const stops = pane2.querySelectorAll('.panel-task-stop');
   stops[0].dispatchEvent(new Event('click'));
@@ -861,7 +872,7 @@ test('Background Task explains the window-close limit unless the host keeps sess
     panel.setOpen(true);
     panel.setTab('tasks');
     panel.setConversation({ id: 'c', messages: [] });
-    return panel.el.querySelectorAll('.panel-tab-pane').find(item => item.id === 'workspace-pane-tasks')
+    return requireMatch(panel.el, '.panel-tab-pane', item => item.id === 'workspace-pane-tasks')
       .querySelector('.panel-task-limit');
   };
   expect(build(makeFakePanelPlatform()).hidden).toBe(false);
@@ -882,7 +893,7 @@ test('a running turn shows an icon stop button until it ends', () => withDOM(roo
     const conv = { id: 'chat', messages: [message], running: true };
     panel.setConversation(conv);
     panel.updateTurn({ conversation: conv, stepsChanged: true });
-    const stop = panel.el.querySelector('.panel-task-stop');
+    const stop = requireElement(panel.el, '.panel-task-stop');
     expect(stop).not.toBeNull();
     stop.dispatchEvent(new Event('click'));
     expect(stopped.at(-1)).toEqual(['chat', agent]);
@@ -900,8 +911,8 @@ test('changing language updates the open Browser pane and preserves its address 
   const panel = createRightPanel({ shell, getPlatform: () => makeFakePanelPlatform() });
   panel.setOpen(true);
   panel.setTab('browser');
-  const pane = panel.el.querySelectorAll('.panel-tab-pane').find(node => node.id === 'workspace-pane-browser');
-  const input = pane.querySelector('input');
+  const pane = requireMatch(panel.el, '.panel-tab-pane', node => node.id === 'workspace-pane-browser');
+  const input = requireElement(pane, 'input');
   input.value = 'http://localhost:3000';
   try {
     setLocale('en');
@@ -937,7 +948,7 @@ test('a reported file opens its own diff and a missing path never shows a differ
   await waitFor(() => root.querySelector('.diff-line-add')?.querySelector('.diff-code')?.textContent, 'after');
   missing.dispatchEvent(new Event('click'));
   await waitFor(() => panel.el.textContent.includes('a.js · Tidak ada perubahan'), true);
-  expect(root.querySelector('.panel-diff-wrap').hidden).toBe(true);
+  expect(requireElement(root, '.panel-diff-wrap').hidden).toBe(true);
   expect(root.querySelector('.diff-code')).toBeNull();
 }, { localStorage: makeLocalStorage() }));
 
@@ -979,8 +990,7 @@ test('terminal menu opens the chat folder in the Mac Terminal app', () => withDO
   root.append(panel.terminalBtn, panel.el);
   panel.setConversation({ id: 'mac-terminal', cwd: '~/project folder', messages: [] });
   panel.terminalBtn.dispatchEvent(new Event('click'));
-  const item = root.querySelectorAll('.popover-menu')
-    .find(menu => menu.id === panel.terminalBtn.getAttribute('aria-controls'))
+  const item = requireMatch(root, '.popover-menu', menu => menu.id === panel.terminalBtn.getAttribute('aria-controls'))
     .querySelectorAll('.popover-item')[2];
   expect(item.disabled).toBeFalsy();
   item.dispatchEvent(new Event('click'));

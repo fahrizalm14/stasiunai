@@ -261,3 +261,12 @@ export async function waitFor<T>(read: () => T, expected: T): Promise<void> {
   while (read() !== expected && Date.now() < deadline) await Bun.sleep(5);
   expect(read()).toBe(expected);
 }
+
+/** Finds the first element under `root` matching `selector` and `predicate`; throws when none matches. */
+export function requireMatch<T extends Element = TestElement>(
+  root: ParentNode,
+  selector: string,
+  predicate: (item: T) => boolean,
+): T {
+  return requireItem(requireAll<T>(root, selector), predicate, selector);
+}

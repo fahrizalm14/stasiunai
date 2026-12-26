@@ -2,8 +2,12 @@ import type { AgentStep, ChatMessage, Conversation } from '../../src/ui/state.js
 import type { MessageRecord } from '../../src/core/store/records.js';
 import type { RecordedStep } from '../../src/core/types.js';
 
-/** Fields accepted by {@link chatMessage}: every ChatMessage field, with createdAt optional. */
-export type ChatMessageFields = Omit<ChatMessage, 'createdAt'> & { createdAt?: number };
+/**
+ * Fields accepted by {@link chatMessage}. Every field is optional because the fixtures
+ * omit id, createdAt, and steps when a test does not read them. Steps are checked loosely
+ * for the same reason; see {@link agentStep}.
+ */
+export type ChatMessageFields = Omit<Partial<ChatMessage>, 'steps'> & { steps?: Partial<AgentStep>[] };
 
 /**
  * Builds a ChatMessage from fixture fields.
@@ -32,7 +36,7 @@ export function recordedStep(fields: RecordedStepFields): RecordedStep {
  * Builds a live step for a ChatMessage. src gap: `AgentStep.state` is required by the type,
  * but tests omit it when the step's state is irrelevant; the omitted value is kept at runtime.
  */
-export function agentStep(fields: Omit<AgentStep, 'state'> & { state?: AgentStep['state'] }): AgentStep {
+export function agentStep(fields: Partial<AgentStep>): AgentStep {
   return fields as AgentStep;
 }
 
@@ -44,11 +48,14 @@ export function storedRow(fields: Partial<MessageRecord>): MessageRecord {
   return fields as MessageRecord;
 }
 
+/** Conversation fields for fixtures; messages are checked loosely, as in {@link chatMessage}. */
+export type ConversationFields = Omit<Partial<Conversation>, 'messages'> & { messages?: ChatMessageFields[] };
+
 /**
  * Builds a conversation for store-free rendering tests. src gap: Conversation requires
  * many persistence fields that these tests do not read; createConversation would add defaults.
  */
-export function conversationFixture(fields: Partial<Conversation>): Conversation {
+export function conversationFixture(fields: ConversationFields): Conversation {
   return fields as Conversation;
 }
 
