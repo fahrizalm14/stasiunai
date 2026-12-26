@@ -1,21 +1,8 @@
 // Structured, size-capped metadata for agent steps (file edits, commands, todo lists).
 // The chat uses it for summaries ("Mengedit 3 file +12 −4"), inline diffs and checklists.
 
-/**
- * @typedef {'pending'|'in_progress'|'completed'} TodoStatus
- * @typedef {Object} StepInfo
- * @property {'read'|'edit'|'create'|'delete'|'search'|'command'|'todo'} op
- * @property {string} [path]
- * @property {number} [added]
- * @property {number} [removed]
- * @property {string[]} [diff] Lines prefixed with '+', '-', ' ' or '@'.
- * @property {string} [command]
- * @property {{path: string, op: 'edit'|'create'|'delete', added?: number, removed?: number}[]} [files]
- * @property {{text: string, status: TodoStatus, taskId?: string}[]} [todos]
- * @property {string} [planSessionId]
- * @property {string} [inputId] Queued message this input step delivered.
- * @property {boolean} [fallback]
- */
+/** @typedef {import('./types.js').TodoStatus} TodoStatus */
+/** @typedef {import('./types.js').StepInfo} StepInfo */
 
 const MAX_DIFF_LINES = 160;
 const MAX_LINE_CHARS = 400;

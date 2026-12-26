@@ -5,20 +5,27 @@ export const MAX_HOST_SLOTS = 32;
 export const HIGH_RESERVED_SLOTS = 4;
 export const NORMAL_PROC_CAP = 12;
 
-/**
- * Determine whether a command should use the high-priority SQLite lane.
- * @param {string} cmd
- * @returns {'high' | 'normal'}
- */
-export function processPriority(cmd) {
+export type ProcessPriority = 'high' | 'normal';
+
+interface QueueEntry {
+  priority: ProcessPriority;
+  cancelled: boolean;
+  start: () => void;
+}
+
+export interface ProcessQueueOptions {
+  maxHostSlots?: number;
+  highReservedSlots?: number;
+  normalCap?: number;
+}
+
+/** Determine whether a command should use the high-priority SQLite lane. */
+export function processPriority(cmd: string): ProcessPriority {
   return cmd === '/usr/bin/sqlite3' ? 'high' : 'normal';
 }
 
-/**
- * Create a scheduler sharing the host's process slot budget between live spawns and queued runs.
- * @param {{maxHostSlots?: number, highReservedSlots?: number, normalCap?: number}} [opts]
- */
-export function createProcessQueue(opts = {}) {
+/** Create a scheduler sharing the host's process slot budget between live spawns and queued runs. */
+export function createProcessQueue(opts: ProcessQueueOptions = {}) {
   const maxHostSlots = opts.maxHostSlots ?? MAX_HOST_SLOTS;
   const highReservedSlots = opts.highReservedSlots ?? HIGH_RESERVED_SLOTS;
   const normalCap = opts.normalCap ?? NORMAL_PROC_CAP;
@@ -26,10 +33,8 @@ export function createProcessQueue(opts = {}) {
   let activeSpawns = 0;
   let activeHigh = 0;
   let activeNormal = 0;
-  /** @type {Array<{priority: 'high'|'normal', cancelled: boolean, start: () => void}>} */
-  const highQueue = [];
-  /** @type {Array<{priority: 'high'|'normal', cancelled: boolean, start: () => void}>} */
-  const normalQueue = [];
+  const highQueue: QueueEntry[] = [];
+  const normalQueue: QueueEntry[] = [];
 
   const activeTotal = () => activeSpawns + activeHigh + activeNormal;
 
@@ -43,7 +48,7 @@ export function createProcessQueue(opts = {}) {
     return activeTotal() + highReservedSlots < maxHostSlots;
   }
 
-  function shiftActive(queue) {
+  function shiftActive(queue: QueueEntry[]) {
     while (queue.length > 0) {
       const entry = queue.shift();
       if (entry && !entry.cancelled) return entry;
@@ -84,10 +89,8 @@ export function createProcessQueue(opts = {}) {
   /**
    * Enqueue a runnable process with priority.
    * Returns a handle to cancel while waiting or release once the process finishes/times out.
-   * @param {'high' | 'normal'} priority
-   * @param {(release: () => void) => void} start
    */
-  function enqueue(priority, start) {
+  function enqueue(priority: ProcessPriority, start: (release: () => void) => void) {
     let started = false;
     let released = false;
     const queue = priority === 'high' ? highQueue : normalQueue;
@@ -107,7 +110,7 @@ export function createProcessQueue(opts = {}) {
       drain();
     };
 
-    const entry = {
+    const entry: QueueEntry = {
       priority,
       cancelled: false,
       start() {

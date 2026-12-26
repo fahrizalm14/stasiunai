@@ -1,7 +1,7 @@
 import { limitStepDetail } from './agents/common.js';
 
-/** @typedef {Extract<import('./agents/common.js').AgentEvent, {type: 'step'}>} StepEvent */
-/** @typedef {Omit<StepEvent, 'type'> & {id: string, textOffset?: number}} RecordedStep */
+/** @typedef {import('./types.js').StepEvent} StepEvent */
+/** @typedef {import('./types.js').RecordedStep} RecordedStep */
 
 /**
  * Keep a step at its original position when a later event updates its status or detail.

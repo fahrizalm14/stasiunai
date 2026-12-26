@@ -1,46 +1,72 @@
-/** @typedef {import('./contract.js').Platform} Platform */
+import type { ExecResult, Platform, ProcessHandle } from './contract.js';
+
+export interface FakeSample {
+  stdout?: string;
+  stderr?: string;
+  code?: number | null;
+  signal?: string | null;
+}
+
+export interface FakeScenarioInput {
+  agent: string;
+  cmd: string;
+  args: string[];
+  resume: boolean;
+}
+
+export interface FakePlatformOptions {
+  home?: string;
+  /** Initial file contents by path. */
+  files?: Record<string, string>;
+  delay?: number;
+  chunkSize?: number;
+  scenario?: string | ((input: FakeScenarioInput) => string | undefined);
+  loadSample?: (name: string) => FakeSample | Promise<FakeSample>;
+}
 
 const samplePath = 'docs/reference/cli-samples/';
 
-function fsError(code, path) {
+function fsError(code: string, path: string) {
   return Object.assign(new Error(`${code}: ${path}`), { code });
 }
 
-function memoryFiles(home, initial) {
-  const files = new Map([['/', null]]);
-  function pathOf(path) {
+function memoryFiles(home: string, initial: Record<string, string>): Platform['fs'] {
+  // A null value marks a folder.
+  const files = new Map<string, string | null>([['/', null]]);
+  function pathOf(path: string) {
     const absolute = path === '~' ? home : path.startsWith('~/')
       ? home + path.slice(1) : path.startsWith('/') ? path : `${home}/${path}`;
-    const parts = [];
+    const parts: string[] = [];
     for (const segment of absolute.split('/')) {
       if (segment === '..') parts.pop();
       else if (segment && segment !== '.') parts.push(segment);
     }
     return '/' + parts.join('/');
   }
-  const parentOf = path => path.slice(0, path.lastIndexOf('/')) || '/';
-  function requireDir(path) {
+  const parentOf = (path: string) => path.slice(0, path.lastIndexOf('/')) || '/';
+  function requireDir(path: string) {
     if (!files.has(path)) throw fsError('ENOENT', path);
     if (files.get(path) !== null) throw fsError('ENOTDIR', path);
   }
-  function mkdir(path) {
+  function mkdir(path: string) {
     if (!files.has(path)) {
       mkdir(parentOf(path));
       files.set(path, null);
     }
     requireDir(path);
   }
-  function read(path) {
-    if (!files.has(path)) throw fsError('ENOENT', path);
-    if (files.get(path) === null) throw fsError('EISDIR', path);
-    return files.get(path);
+  function read(path: string) {
+    const data = files.get(path);
+    if (data === undefined) throw fsError('ENOENT', path);
+    if (data === null) throw fsError('EISDIR', path);
+    return data;
   }
-  function write(path, data) {
+  function write(path: string, data: string) {
     requireDir(parentOf(path));
     if (files.get(path) === null) throw fsError('EISDIR', path);
     files.set(path, data);
   }
-  function rename(source, dest) {
+  function rename(source: string, dest: string) {
     if (!files.has(source)) throw fsError('ENOENT', source);
     if (dest === source) return;
     if (source === '/' || dest.startsWith(source + '/')) throw fsError('EINVAL', dest);
@@ -77,14 +103,14 @@ function memoryFiles(home, initial) {
       requireDir(folder);
       return [...files].filter(([name]) => name !== folder && parentOf(name) === folder)
         .map(([name, value]) => ({
-          name: name.split('/').pop(), isFile: value !== null,
+          name: name.slice(name.lastIndexOf('/') + 1), isFile: value !== null,
           isDirectory: value === null, isSymbolicLink: false,
         }));
     },
     async rename(from, to) { rename(pathOf(from), pathOf(to)); },
     async trash(path) {
       const source = pathOf(path);
-      const name = source.split('/').pop();
+      const name = source.slice(source.lastIndexOf('/') + 1);
       const folder = `${home}/.Trash`;
       mkdir(folder);
       let dest = `${folder}/${name}`;
@@ -94,19 +120,23 @@ function memoryFiles(home, initial) {
   };
 }
 
-function startReplay(pid, load, delay, chunkSize) {
-  const subscribers = { stdout: [], stderr: [], exit: [], error: [] };
-  let timer;
-  let exit;
-  let failure;
-  function emit(type, ...args) {
+function startReplay(
+  pid: number, load: () => Promise<FakeSample>, delay: number, chunkSize: number,
+): ProcessHandle {
+  type Exit = [code: number | null, signal: string | null];
+  type Channel = 'stdout' | 'stderr' | 'exit' | 'error';
+  const subscribers: Record<Channel, ((...args: any[]) => void)[]> = { stdout: [], stderr: [], exit: [], error: [] };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let exit: Exit | undefined;
+  let failure: Error | undefined;
+  function emit(type: Channel, ...args: any[]) {
     for (const listener of subscribers[type]) listener(...args);
   }
-  function finish(code, signal) {
+  function finish(...values: Exit) {
     if (exit) return;
     clearTimeout(timer);
-    exit = [code, signal];
-    emit('exit', ...exit);
+    exit = values;
+    emit('exit', ...values);
   }
   async function start() {
     try {
@@ -127,7 +157,7 @@ function startReplay(pid, load, delay, chunkSize) {
       pump();
     } catch (error) {
       if (exit) return;
-      failure = error;
+      failure = error as Error;
       emit('error', error);
       finish(null, null);
     }
@@ -137,11 +167,13 @@ function startReplay(pid, load, delay, chunkSize) {
     pid: Promise.resolve(pid),
     onOutput(event, listener) { subscribers[event].push(listener); },
     onExit(listener) {
-      if (exit) queueMicrotask(() => listener(...exit));
+      const values = exit;
+      if (values) queueMicrotask(() => listener(...values));
       else subscribers.exit.push(listener);
     },
     onError(listener) {
-      if (failure) queueMicrotask(() => listener(failure));
+      const error = failure;
+      if (error) queueMicrotask(() => listener(error));
       else subscribers.error.push(listener);
     },
     async write() {},
@@ -150,7 +182,7 @@ function startReplay(pid, load, delay, chunkSize) {
   };
 }
 
-async function fetchSample(name) {
+async function fetchSample(name: string): Promise<FakeSample> {
   const documentBase = typeof document === 'undefined' ? undefined : document.baseURI;
   const sampleBase = documentBase
     ? new URL(samplePath, documentBase)
@@ -170,8 +202,6 @@ async function fetchSample(name) {
   };
 }
 
-/** @param {any} [options]
- * @returns {Platform} */
 export function createFakePlatform({
   home = '/home/stasiunai',
   files = {},
@@ -179,7 +209,7 @@ export function createFakePlatform({
   chunkSize = 256,
   scenario,
   loadSample = fetchSample,
-} = {}) {
+}: FakePlatformOptions = {}): Platform {
   let pid = 0;
   const fs = memoryFiles(home, {
     '~/.codex/models_cache.json': JSON.stringify({
@@ -188,10 +218,9 @@ export function createFakePlatform({
     }),
     ...files,
   });
-  /** @returns {Promise<'granted'>} */
-  const granted = async () => 'granted';
+  const granted = async () => 'granted' as const;
 
-  async function load(cmd, args) {
+  async function load(cmd: string, args: string[]): Promise<FakeSample> {
     // Agents may start through `env NAME=value command`, as on a real host.
     if (cmd === '/usr/bin/env') {
       const at = args.findIndex(arg => !/^\w+=/.test(arg));
@@ -212,7 +241,7 @@ export function createFakePlatform({
     return loadSample(`${agent}-${sample ?? (resume ? 'turn2' : 'turn1')}`);
   }
 
-  function spawn(cmd, args) {
+  function spawn(cmd: string, args: string[]) {
     if (!cmd.startsWith('/')) throw fsError('EINVAL', cmd);
     return startReplay(++pid, () => load(cmd, args), delay, Math.max(1, chunkSize));
   }
@@ -225,16 +254,16 @@ export function createFakePlatform({
       spawn,
       async run(cmd, args, opts = {}) {
         const handle = spawn(cmd, args);
-        let timer;
+        let timer: ReturnType<typeof setTimeout> | undefined;
         let stdout = '';
         let stderr = '';
         try {
-          return await new Promise((done, fail) => {
+          return await new Promise<ExecResult>((done, fail) => {
             handle.onOutput('stdout', chunk => { stdout += chunk; });
             handle.onOutput('stderr', chunk => { stderr += chunk; });
             handle.onError(fail);
             handle.onExit((code, signal) => done({ stdout, stderr, code, signal, truncated: false }));
-            if (opts.timeout > 0) timer = setTimeout(() => { void handle.kill('SIGKILL'); }, opts.timeout);
+            if (opts.timeout !== undefined && opts.timeout > 0) timer = setTimeout(() => { void handle.kill('SIGKILL'); }, opts.timeout);
           });
         } finally {
           clearTimeout(timer);

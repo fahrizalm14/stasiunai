@@ -88,7 +88,7 @@ function methods(socket, platform, sessions) {
     accessState: (_, ...args) => platform.accessState(...args),
     requestAccess: (_, ...args) => platform.requestAccess(...args),
     'proc.spawn': watchProcess,
-    'proc.run': (_, ...args) => collectProcess((...spawnArgs) => trackProcess(socket, platform, ...spawnArgs), ...args),
+    'proc.run': (_, cmd, args, opts) => collectProcess((...spawnArgs) => trackProcess(socket, platform, ...spawnArgs), cmd, args, opts),
     'pty.spawn': watchPty,
   };
   for (const [group, names] of Object.entries({

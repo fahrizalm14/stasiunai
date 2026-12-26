@@ -74,7 +74,7 @@ Buka issue dengan template bug. Untuk masalah keamanan, ikuti [SECURITY.md](SECU
 ┌─────────────── UI (src/ui) ───────────────┐
 │ chat · Work Block · panel kanan · memori  │
 └──────────────────┬────────────────────────┘
-                   │ kontrak platform (src/platform/contract.js)
+                   │ kontrak platform (src/platform/contract.ts)
      ┌─────────────┼──────────────────┐
   desktop       bridge             demo
  (app Claude)  (browser + Bun)   (tanpa CLI)
@@ -97,7 +97,7 @@ Detail lengkapnya ada di [spesifikasi](docs/SPEC.md) dan [protokol CLI](docs/ref
 ## Cara dibuat
 
 - **JavaScript ES modules, sedang bermigrasi bertahap ke TypeScript.** Tipe ditulis dengan JSDoc dan diperiksa dengan `bun run typecheck`. Bun membundel aplikasi browser beserta aset lokalnya ke `dist/`.
-- **Satu kontrak platform, beberapa implementasi.** `src/platform/desktop.js` memakai API desktop artifact Claude (`claude.use("desktop")`), `bridge.js` meneruskan panggilan ke server Bun lokal lewat WebSocket, dan `fake.js` atau mode demo dipakai untuk tes dan pratinjau.
+- **Satu kontrak platform, beberapa implementasi.** `src/platform/desktop.ts` memakai API desktop artifact Claude (`claude.use("desktop")`), `bridge.ts` meneruskan panggilan ke server Bun lokal lewat WebSocket, dan `fake.ts` atau mode demo dipakai untuk tes dan pratinjau.
 - **Penyimpanan:** `/usr/bin/sqlite3` bawaan macOS dengan FTS5 dan parameter terikat. Migrasinya bernomor di `src/core/store/migrations/`.
 - **Pustaka lokal:** Bun membundel perender Markdown dan menyertakan aset terminal, editor, diagram, serta dokumen dalam build. Semua keluaran agen diperlakukan sebagai data, lalu ditampilkan lewat `textContent` atau HTML yang disanitasi.
 - **Dibangun bersama agen AI.** Pengembangan memakai agen seperti Claude Code dengan panduan aturan di [AGENTS.md](AGENTS.md). Tahapan dan backlog ada di [docs/](docs/).

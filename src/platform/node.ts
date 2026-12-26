@@ -5,27 +5,29 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { basename, extname, isAbsolute, join, resolve } from 'node:path';
 import process from 'node:process';
-
-/** @typedef {import('./contract.js').Platform} Platform */
-/** @typedef {import('./contract.js').ProcessHandle} ProcessHandle */
-/** @typedef {import('./contract.js').ExecResult} ExecResult */
+import type {
+  DirEntry, ExecResult, OutputChannel, Platform, ProcessHandle, PtyHandle, PtyOptions, RunOptions, SpawnOptions,
+} from './contract.js';
 
 const require = createRequire(import.meta.url);
 const outputLimit = 16 * 1024 * 1024;
 
-function expand(path) {
+function errorCode(error: unknown) {
+  return String((error as { code?: unknown } | null)?.code ?? '');
+}
+
+function expand(path: string) {
   if (path === '~') return homedir();
   return path.startsWith('~/') ? join(homedir(), path.slice(2)) : path;
 }
 
-function assertCommand(cmd) {
+function assertCommand(cmd: string) {
   if (!isAbsolute(cmd)) {
     throw Object.assign(new Error('Path perintah harus absolut.'), { code: 'EINVAL' });
   }
 }
 
-/** @returns {ProcessHandle} */
-export function spawnProcess(cmd, args, opts = {}) {
+export function spawnProcess(cmd: string, args: string[], opts: SpawnOptions = {}): ProcessHandle {
   assertCommand(cmd);
   const group = process.platform !== 'win32';
   const child = spawnChild(cmd, args, {
@@ -39,30 +41,33 @@ export function spawnProcess(cmd, args, opts = {}) {
   for (const stream of Object.values(streams)) stream.setEncoding('utf8');
   child.stdin.on('error', () => {});
 
-  const exitListeners = [];
-  const errorListeners = [];
-  /** @type {[number | null, string | null] | undefined} */
-  let exit;
-  let failure;
+  type Exit = [code: number | null, signal: string | null];
+  const exitListeners: ((...exit: Exit) => void)[] = [];
+  const errorListeners: ((error: Error) => void)[] = [];
+  let exit: Exit | undefined;
+  let failure: Error | undefined;
   child.once('error', error => {
     failure = error;
     for (const listener of errorListeners) listener(error);
   });
   // close follows exit and the final stdout/stderr data.
   child.once('close', (code, signal) => {
-    exit = [code ?? null, signal ?? null];
-    for (const listener of exitListeners) listener(...exit);
+    const values: Exit = [code ?? null, signal ?? null];
+    exit = values;
+    for (const listener of exitListeners) listener(...values);
   });
 
   return {
     pid: Promise.resolve(child.pid ?? null),
     onOutput: (event, listener) => { streams[event].on('data', listener); },
     onExit(listener) {
-      if (exit) queueMicrotask(() => listener(...exit));
+      const values = exit;
+      if (values) queueMicrotask(() => listener(...values));
       else exitListeners.push(listener);
     },
     onError(listener) {
-      if (failure) queueMicrotask(() => listener(failure));
+      const error = failure;
+      if (error) queueMicrotask(() => listener(error));
       else errorListeners.push(listener);
     },
     write: data => new Promise((done, fail) => {
@@ -70,7 +75,7 @@ export function spawnProcess(cmd, args, opts = {}) {
     }),
     end: () => new Promise((done, fail) => {
       if (child.stdin.destroyed || child.stdin.writableEnded) return done();
-      const ended = error => {
+      const ended = (error?: Error | null) => {
         child.stdin.off('error', ended);
         if (error) fail(error);
         else done();
@@ -84,28 +89,29 @@ export function spawnProcess(cmd, args, opts = {}) {
         if (group) process.kill(-child.pid, signal);
         else child.kill(signal);
       } catch (error) {
-        if (error.code !== 'ESRCH') throw error;
+        if (errorCode(error) !== 'ESRCH') throw error;
       }
     },
   };
 }
 
-/** @returns {Promise<ExecResult>} */
-export async function collectProcess(spawn, cmd, args, opts = {}) {
+export async function collectProcess(
+  spawn: Platform['proc']['spawn'], cmd: string, args: string[], opts: RunOptions = {},
+): Promise<ExecResult> {
   const handle = spawn(cmd, args, opts);
   const output = { stdout: '', stderr: '', truncated: false };
-  let timer;
-  const result = new Promise((done, fail) => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const result = new Promise<ExecResult>((done, fail) => {
     handle.onError(fail);
     handle.onExit((code, signal) => done({ ...output, code, signal }));
-    for (const event of ['stdout', 'stderr']) {
+    for (const event of ['stdout', 'stderr'] as OutputChannel[]) {
       handle.onOutput(event, chunk => {
         const room = outputLimit - output[event].length;
         if (chunk.length > room) output.truncated = true;
         output[event] += chunk.slice(0, room);
       });
     }
-    if (opts.timeout > 0) timer = setTimeout(() => { void handle.kill('SIGKILL').catch(fail); }, opts.timeout);
+    if (opts.timeout !== undefined && opts.timeout > 0) timer = setTimeout(() => { void handle.kill('SIGKILL').catch(fail); }, opts.timeout);
     void (async () => {
       if (opts.input != null) await handle.write(opts.input);
       await handle.end();
@@ -123,7 +129,7 @@ export async function collectProcess(spawn, cmd, args, opts = {}) {
   }
 }
 
-async function list(path) {
+async function list(path: string): Promise<DirEntry[]> {
   return (await fs.readdir(expand(path), { withFileTypes: true })).map(entry => ({
     name: entry.name,
     isFile: entry.isFile(),
@@ -132,17 +138,17 @@ async function list(path) {
   }));
 }
 
-async function exists(path) {
+async function exists(path: string) {
   try {
     await fs.lstat(expand(path));
     return true;
   } catch (error) {
-    if (['ENOENT', 'ENOTDIR'].includes(error.code)) return false;
+    if (['ENOENT', 'ENOTDIR'].includes(errorCode(error))) return false;
     throw error;
   }
 }
 
-async function trash(path) {
+async function trash(path: string) {
   const source = resolve(expand(path));
   const folder = join(homedir(), '.Trash');
   await fs.mkdir(folder, { recursive: true });
@@ -152,12 +158,13 @@ async function trash(path) {
   await fs.rename(source, join(folder, `${stem} ${randomUUID()}${ext}`));
 }
 
-function spawnPty(opts = {}) {
-  let pty;
+function spawnPty(opts: PtyOptions = {}): PtyHandle {
+  // node-pty is optional and not installed with the project, so it has no types here.
+  let pty: any;
   try {
     pty = require('node-pty');
   } catch (cause) {
-    if (cause.code !== 'MODULE_NOT_FOUND') throw cause;
+    if (errorCode(cause) !== 'MODULE_NOT_FOUND') throw cause;
     throw Object.assign(new Error('ENOSYS: node-pty tidak tersedia.'), { code: 'ENOSYS', cause });
   }
   const shell = process.env.SHELL || '/bin/zsh';
@@ -171,18 +178,16 @@ function spawnPty(opts = {}) {
   });
   return {
     onData: listener => { terminal.onData(listener); },
-    onExit: listener => { terminal.onExit(({ exitCode }) => listener({ exitCode })); },
+    onExit: listener => { terminal.onExit(({ exitCode }: { exitCode: number }) => listener({ exitCode })); },
     async write(data) { terminal.write(data); },
     async resize(cols, rows) { terminal.resize(cols, rows); },
     async kill() { terminal.kill(); },
   };
 }
 
-/** @returns {Platform} */
-export function createNodePlatform() {
-  /** @returns {Promise<'granted'>} */
-  const granted = async () => 'granted';
-  const run = (cmd, args, opts) => collectProcess(spawnProcess, cmd, args, opts);
+export function createNodePlatform(): Platform {
+  const granted = async () => 'granted' as const;
+  const run: Platform['proc']['run'] = (cmd, args, opts) => collectProcess(spawnProcess, cmd, args, opts);
   return {
     kind: 'node',
     accessState: granted,
