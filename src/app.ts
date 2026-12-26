@@ -1,6 +1,7 @@
 // StasiunAI entry point: platform detection, persistent store, shell rendering, and chat orchestration.
 
 import { detectPlatform } from './startup.js';
+import { createStorageBanner } from './ui/storage-banner.js';
 import { getLocale, setLocale, t } from './core/i18n/index.js';
 import { readSavedLocale, saveLocale } from './ui/locale.js';
 import { createQuotaStore, quotaLevel } from './core/quota.js';
@@ -378,21 +379,10 @@ function mountChatShell() {
   const platformStatus = document.createElement('p');
   platformStatus.className = 'permission-banner';
   platformStatus.setAttribute('role', 'status');
-  const storageStatus = document.createElement('div');
-  storageStatus.className = 'storage-banner';
-  const storageMessage = document.createElement('span');
-  storageMessage.setAttribute('role', 'status');
-  const retryStorage = document.createElement('button');
-  retryStorage.type = 'button';
-  retryStorage.className = 'btn btn-secondary';
-  retryStorage.textContent = 'Coba lagi';
-  retryStorage.addEventListener('click', async () => {
-    if (!activePlatform) return;
-    await persistence.init(activePlatform);
+  const storageBanner = createStorageBanner(shell, persistence, turns.saveRetries, () => activePlatform, () => {
     if (store.state.storageReady) { quota.start(); loadHomeDir(); }
   });
-  storageStatus.append(storageMessage, ' ', retryStorage);
-  storageStatus.hidden = true;
+  const storageStatus = storageBanner.el;
   const messagesEl = document.createElement('section');
   const composerEl = document.createElement('footer');
 
@@ -868,11 +858,7 @@ function mountChatShell() {
     runUiUpdate('permission banner', () => permBanner.render(state.platformMode, state.accessState));
     platformStatus.hidden = !platformError;
     platformStatus.textContent = platformError;
-    storageMessage.textContent = state.storageError || state.historyError ||
-      (state.restoringQueue ? t('composer.restoring_queue') : '');
-    retryStorage.hidden = !state.storageError;
-    storageStatus.classList.toggle('is-loading', state.restoringQueue && !state.storageError && !state.historyError);
-    storageStatus.hidden = !storageMessage.textContent;
+    storageBanner.render(state.historyError, state.restoringQueue);
     runUiUpdate('composer', () => composer.render(state, conv));
     runUiUpdate('messages', () => messagesView.render(conv));
     runUiUpdate('tasks', () => tasks.render(conv));

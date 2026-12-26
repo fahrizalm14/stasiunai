@@ -1,3 +1,5 @@
+import { t } from '../core/i18n/index.js';
+import { createSaveRetries } from '../core/storage-retry.js';
 import { diagnosticFilter, extensionsForTurn } from '../core/extensions.js';
 import { chatExtensions, type SettingsRepo } from '../core/chat-extensions.js';
 import { hasChatNetwork } from './chat-network.js';
@@ -145,6 +147,8 @@ export function syncCliSessionTitle(store: Store, platform: Platform | null | un
   })();
 }
 
+const draftSaveIds = new WeakMap<Conversation, string>();
+
 /**
  * Save a draft conversation once and swap its local id for the stored one.
  * Concurrent callers share the same creation.
@@ -155,11 +159,13 @@ export async function ensureStoredConversation(store: Store, chats: ChatRepo, co
     conv.creating = (async () => {
       // A placeholder title stays auto so the first turn can replace it with the prompt.
       const keepTitle = conv.customTitle || conv.title !== DRAFT_TITLE;
+      const saveId = draftSaveIds.get(conv) ?? crypto.randomUUID();
+      draftSaveIds.set(conv, saveId);
       const created = await chats.create({
         projectId: conv.projectId, ...(keepTitle ? { title: conv.title } : {}),
         ...(conv.pinned ? { pinned: true } : {}),
         ...(conv.chatBaseHead ? { gitBaseHead: conv.chatBaseHead } : {}),
-      });
+      }, saveId);
       // The store returns null when the row was not written; the turn then reports a save error.
       if (!created) throw new Error('Gagal membuat chat tersimpan.');
       const oldId = conv.id;
@@ -225,6 +231,7 @@ export function createChatTurns({
   backgroundWork = null, notify = () => {}, onApprovalRequested = () => {},
   prepareMemoryAction = null,
 }: TurnDeps) {
+  const saveRetries = createSaveRetries(() => store.notify());
   const controllers = new Map<Conversation, AbortController>();
   /** Running turns that accept added user messages (Claude Code stream-json input). */
   const inputs = new Map<Conversation, { agent: AgentId, permission: string | undefined, send: (text: string, id: string) => boolean }>();
@@ -446,16 +453,65 @@ export function createChatTurns({
       });
     }
 
-    function markSaveError() {
-      conv.localHistory = true;
-      const notes = (message.notes ??= []);
-      if (!notes.includes('Gagal menyimpan')) {
-        notes.push('Gagal menyimpan');
+    const saveIdentity = { userMessageId: crypto.randomUUID(), assistantMessageId: crypto.randomUUID(), createdAt: Date.now() };
+    const saveNote = t('storage.save_note');
+    let persistedTurn: ChatTurn | null = null;
+    let terminalStatus: 'done' | 'error' | 'stopped' | undefined;
+    const buffered: { event: AgentEvent; onStepInfo?: (info: StepInfo) => void }[] = [];
+
+    function clearSaveError() {
+      if (message.notes?.includes(saveNote)) {
+        message.notes = message.notes.filter(note => note !== saveNote);
+        if (!message.notes.length) delete message.notes;
         scheduleNotify();
       }
+      saveRetries.clear(retrySave);
     }
 
-    let persistedTurn: ChatTurn | null = null;
+    function markSaveError(error?: unknown) {
+      conv.localHistory = true;
+      const notes = (message.notes ??= []);
+      if (!notes.includes(saveNote)) {
+        notes.push(saveNote);
+        scheduleNotify();
+      }
+      saveRetries.fail(retrySave, error);
+    }
+
+    function watchSave() {
+      if (!chats || !persistedTurn) return;
+      chats.watchSave?.(persistedTurn, error => {
+        if (error !== undefined) markSaveError(error);
+        else clearSaveError();
+      });
+    }
+
+    async function beginPersistence(retry = false) {
+      if (!chats) return;
+      if (retry) await ensureStoredConversation(store, chats, conv);
+      const input = {
+        conversationId: conv.id, agent, model, effort, permission: options.permission,
+        cwd: options.cwd, remote: Boolean(options.remote), managedArtifacts: store.state.platformMode !== 'demo',
+        prompt, ...(files?.length ? { files } : {}),
+        ...(queueId ? { queueId } : {}),
+        ...(seededSteps.length ? { initialSteps: seededSteps } : {}),
+      };
+      persistedTurn = await chats.beginTurn(input, saveIdentity);
+      if (persistedTurn?.assistantMessageId) message.storedId = persistedTurn.assistantMessageId;
+      watchSave();
+    }
+
+    async function retrySave() {
+      if (!chats) return;
+      if (!persistedTurn) {
+        await beginPersistence(true);
+        if (!persistedTurn) return;
+        await Promise.all(buffered.splice(0).map(({ event, onStepInfo }) => chats.recordEvent(persistedTurn!, event, onStepInfo)));
+      }
+      await chats.retrySave?.(persistedTurn, terminalStatus);
+      clearSaveError();
+    }
+
     let sawDone = false;
     let skipped = false;
     // What the agent actually receives; the visible/persisted prompt stays what the user typed.
@@ -526,11 +582,18 @@ export function createChatTurns({
     }
 
     function persistEvent(event: AgentEvent | null | undefined, onStepInfo?: (info: StepInfo) => void): Promise<unknown> | undefined {
-      if (!persistedTurn || !chats || !event) return undefined;
+      if (!chats || !event) return undefined;
+      if (event.type === 'done' && (message.status === 'done' || message.status === 'error' || message.status === 'stopped')) {
+        terminalStatus = message.status;
+      }
+      if (!persistedTurn) {
+        buffered.push({ event, onStepInfo });
+        return undefined;
+      }
       try {
         return Promise.resolve(chats.recordEvent(persistedTurn, event, onStepInfo)).catch(markSaveError);
-      } catch {
-        markSaveError();
+      } catch (error) {
+        markSaveError(error);
         return undefined;
       }
     }
@@ -540,11 +603,13 @@ export function createChatTurns({
       store.notify();
 
       if (prepareContext && !chats && store.state.platformMode !== 'demo') useFallbackInstructions();
-      if (adoption) persistedTurn = chats?.resumeTurn({
-        conversationId: conv.id, assistantMessageId: adoption.turn.assistantMessageId, agent, model, effort,
-        permission: options.permission, cwd: options.cwd, remote: Boolean(options.remote), prompt, queueId,
-      }) ?? null;
-      else if (chats) {
+      if (adoption) {
+        persistedTurn = chats?.resumeTurn({
+          conversationId: conv.id, assistantMessageId: adoption.turn.assistantMessageId, agent, model, effort,
+          permission: options.permission, cwd: options.cwd, remote: Boolean(options.remote), prompt, queueId,
+        }) ?? null;
+        watchSave();
+      } else if (chats) {
         try {
           await ensureStoredConversation(store, chats, conv);
           if (prepareContext) {
@@ -567,19 +632,7 @@ export function createChatTurns({
               }
             } catch { useFallbackInstructions(); }
           }
-          persistedTurn = await chats.beginTurn({
-            conversationId: conv.id,
-            agent,
-            model,
-            effort,
-            permission: options.permission,
-            cwd: options.cwd,
-            remote: Boolean(options.remote),
-            managedArtifacts: store.state.platformMode !== 'demo',
-            prompt, ...(files?.length ? { files } : {}), ...(queueId ? { queueId } : {}),
-            ...(seededSteps.length ? { initialSteps: seededSteps } : {}),
-          });
-          if (persistedTurn?.assistantMessageId) message.storedId = persistedTurn.assistantMessageId;
+          await beginPersistence();
         } catch (error) {
           // Another window or a double submit already started this queued turn: show nothing twice.
           if (errorCode(error) === 'EQUEUE') {
@@ -589,7 +642,7 @@ export function createChatTurns({
             controller.abort();
             return;
           }
-          markSaveError();
+          markSaveError(error);
           if (prepareContext && !acknowledgeContext && agentPrompt === prompt) useFallbackInstructions();
         }
       }
@@ -848,7 +901,12 @@ export function createChatTurns({
             const sessionAccepted = message.status === 'done'
               || (Boolean(conv.sessions[agent]) && (message.status === 'stopped' || Boolean(message.text) || message.steps.length > 0));
             if (sessionAccepted && activeSessionId) {
-              try { await acknowledgeContext?.(activeSessionId); } catch { markSaveError(); }
+              try { await acknowledgeContext?.(activeSessionId); }
+              catch {
+                const notes = (message.notes ??= []);
+                if (!notes.includes(saveNote)) notes.push(saveNote);
+                scheduleNotify();
+              }
             }
             break;
           }
@@ -914,6 +972,7 @@ export function createChatTurns({
   }
 
   return {
+    saveRetries,
     send: (prompt: string, titleText?: string, files?: string[], conv?: Conversation, queued?: QueuedTurn) =>
       send(prompt, undefined, titleText, conv, files, queued),
     continueWith,

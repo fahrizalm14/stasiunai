@@ -13,7 +13,7 @@ import init012 from './migrations/012_project_worktree_setup.js';
 import init013 from './migrations/013_conversation_permission.js';
 import init014 from './migrations/014_permission_ask.js';
 import init017 from './migrations/017_chat_git_base.js';
-import type { SqliteClient } from './sqlite.js';
+import { storageError, type SqliteClient } from './sqlite.js';
 
 /**
  * `foreignKeysOff` runs the migration in a session where foreign keys are disabled, for table rebuilds.
@@ -49,11 +49,19 @@ export const migrations: Migration[] = [
   { version: 18, sql: 'ALTER TABLE turn_queue ADD COLUMN mcp_access INTEGER NOT NULL DEFAULT 0 CHECK(mcp_access IN (0, 1));' },
 ];
 
+export async function checkSchema(db: SqliteClient, list: Migration[] = migrations): Promise<number[]> {
+  const versions = await db.inspectSchema();
+  if (versions.some(version => version > Math.max(0, ...list.map(item => item.version)))) {
+    throw storageError('EDBNEWER', 'Database requires a newer version of StasiunAI.');
+  }
+  return versions;
+}
+
 export async function migrate(db: SqliteClient, list: Migration[] = migrations): Promise<void> {
+  const applied = new Set(await checkSchema(db, list));
   const [journal] = await db.write<{ journal_mode?: string }>('PRAGMA journal_mode=WAL;');
-  if (journal?.journal_mode !== 'wal') throw new Error('Mode WAL SQLite gagal diaktifkan.');
-  await db.write('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY);');
-  const applied = new Set((await db.query<{ version: number }>('SELECT version FROM schema_version;')).map(row => row.version));
+  if (journal?.journal_mode !== 'wal') throw storageError('EDBACCESS', 'Mode WAL SQLite gagal diaktifkan.');
+  await db.transaction('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY);');
 
   for (const { version, sql, foreignKeysOff } of list) {
     if (applied.has(version)) continue;
