@@ -32,7 +32,7 @@ export function canGrantTurnNetwork({ agent, permission, protectWrites, remote, 
   return plan || permission === 'ask' || Boolean(protectWrites && editable);
 }
 
-const CONNECTION_ERROR = /\b(?:could not resolve (?:host|proxy)|temporary failure in name resolution|name or service not known|nodename nor servname provided|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|ERR_NAME_NOT_RESOLVED|ERR_INTERNET_DISCONNECTED|no route to host|network is unreachable|ERR_NETWORK_ACCESS_DENIED|network access (?:is )?(?:disabled|denied|blocked))\b/i;
+const CONNECTION_ERROR = /\b(?:could not resolve (?:host|proxy)|temporary failure in name resolution|name or service not known|nodename nor servname provided|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|ECONNRESET|ETIMEDOUT|ECONNREFUSED|ECONNABORTED|EPIPE|ERR_NAME_NOT_RESOLVED|ERR_INTERNET_DISCONNECTED|ERR_CONNECTION_RESET|ERR_CONNECTION_REFUSED|ERR_CONNECTION_TIMED_OUT|ERR_SOCKET_NOT_CONNECTED|no route to host|network is unreachable|ERR_NETWORK_ACCESS_DENIED|network access (?:is )?(?:disabled|denied|blocked)|socket hang up|fetch failed|connection reset(?: by peer)?|connection refused|connection timed out|request timed out|network error)\b/i;
 
 const CONNECT_FAILURE = /\b(?:error connecting to api\.github\.com|connect(?:ion)?(?:\(\))?\s*:?\s*(?:EPERM|EACCES|operation not permitted|permission denied))\b/i;
 

@@ -150,6 +150,13 @@ const tasks = createTaskFeatures({
       codeEditor?.setConversation(conv);
     }
   },
+  onChooseFolder: (conv, currentCwd) => {
+    if (conv.worktreeMissing) return;
+    void folderPicker.open({
+      initialPath: currentCwd || '~',
+      onSelect(chosen) { void changeChatFolder(conv, chosen); },
+    });
+  },
 });
 const prewarmer = createAgentPrewarmer({
   store,

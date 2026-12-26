@@ -6,7 +6,8 @@ import { bindClaudeControl } from './claude-control.js';
 // Warm process pool for stream-json agents (agy, claude): keeps an idle process alive between
 // turns of the same session so turn 2+ skips CLI startup completely.
 
-import { failureEvents, lineBuffer, limitEvent, claudeAsks, quotaError, STOP_GRACE_MS, stopProcess } from './common.js';
+import { failureEvents, lineBuffer, limitEvent, claudeAsks, processFailureEvents, quotaError, STOP_GRACE_MS, stopProcess } from './common.js';
+import { EMPTY_RESULT_CODE, EMPTY_RESULT_MESSAGE } from './turn-errors.js';
 import { createBackgroundSteps } from './background-steps.js';
 
 export const DEFAULT_WARM_IDLE_MS = 5 * 60_000;
@@ -377,9 +378,12 @@ export function runWarmTurn(platform: object, entry: WarmEntry, parseLine: Parse
         status = 'error';
         const message = entry.stderr.trim() || (exitSignal ? `Proses berhenti karena ${exitSignal}.`
           : `Proses keluar dengan kode ${code}.`);
-        if (!reportedError) queue(failureEvents(entry.agent, error ?? { message }));
+        if (!reportedError) queue(error ? processFailureEvents(entry.agent, error) : failureEvents(entry.agent, { message }));
         else if (!hasLimit && quotaError('', message)) queue([limitEvent(entry.agent, { status: 'blocked' })]);
       }
+    } else if (!reportedError && status === undefined) {
+      status = 'error';
+      queue([{ type: 'error', code: EMPTY_RESULT_CODE, message: EMPTY_RESULT_MESSAGE }]);
     }
     finishTurn(false);
   }

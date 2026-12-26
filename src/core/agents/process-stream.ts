@@ -7,9 +7,10 @@ import type { SessionHandle } from '../../platform/sessions.js';
 type StreamHandle = ProcessHandle | SessionHandle;
 import { bindClaudeControl } from './claude-control.js';
 // Drain one-shot and stream-input CLI processes, including work that outlives the reply.
-import { failureEvents, lineBuffer, limitEvent, quotaError, STOP_GRACE_MS, stopProcess } from './common.js';
+import { failureEvents, lineBuffer, limitEvent, processFailureEvents, quotaError, STOP_GRACE_MS, stopProcess } from './common.js';
 import { codexDiagnostics } from './codex-diagnostics.js';
 import { createBackgroundSteps } from './background-steps.js';
+import { CLI_AUTH_CODE, EMPTY_RESULT_CODE, EMPTY_RESULT_MESSAGE, isCliAuthError } from './turn-errors.js';
 
 export function processEvents(handle: StreamHandle, agent: AgentId, parseLine: ParseLine, opts: AgentOptions,
   release: () => void, state: StreamState, onDone: (() => void) | null = null) {
@@ -25,7 +26,9 @@ export function processEvents(handle: StreamHandle, agent: AgentId, parseLine: P
   let detached = false;
   let foregroundConsumed = false;
   let gotResult = false;
+  let sawOutput = false;
   let sawBackground = false;
+  const isInteractive = 'interactive' in handle && handle.interactive === true;
   let wake: (() => void) | undefined;
   let status: DoneEvent['status'] | undefined;
   let reportedError = false;
@@ -68,6 +71,7 @@ export function processEvents(handle: StreamHandle, agent: AgentId, parseLine: P
           if (notes.has(event.message)) continue;
           notes.add(event.message);
         }
+        if (event.type === 'text' || event.type === 'step') sawOutput = true;
         if (event.type === 'error') reportedError = true;
         if (event.type === 'limit') hasLimit = true;
         pending.push(event);
@@ -109,8 +113,18 @@ export function processEvents(handle: StreamHandle, agent: AgentId, parseLine: P
         const diagnostic = agent === 'codex' ? codexDiagnostics(stderr, { failed: true, truncated }).join('\n') : stderr.trim();
         const message = diagnostic || (exitSignal ? `Proses berhenti karena ${exitSignal}.`
           : `Proses keluar dengan kode ${code}.`);
-        if (!reportedError) queue(failureEvents(agent, error ?? { message }));
-        else if (!hasLimit && quotaError('', message)) queue([limitEvent(agent, { status: 'blocked' })]);
+        if (!reportedError) {
+          queue(error ? processFailureEvents(agent, error, message) : failureEvents(agent, { message }));
+        } else if (!hasLimit && quotaError('', message)) queue([limitEvent(agent, { status: 'blocked' })]);
+      }
+    } else if (!reportedError && !gotResult && (agent === 'claude' || isInteractive || !sawOutput)) {
+      const diagnostic = agent === 'codex' ? codexDiagnostics(stderr, { failed: true, truncated }).join('\n') : stderr.trim();
+      const message = diagnostic || EMPTY_RESULT_MESSAGE;
+      status = 'error';
+      if (diagnostic && isCliAuthError(agent, undefined, diagnostic)) {
+        queue([{ type: 'error', code: CLI_AUTH_CODE, message }]);
+      } else {
+        queue([{ type: 'error', code: EMPTY_RESULT_CODE, message }]);
       }
     } else if (!reportedError && (status === undefined || status === 'success')) {
       const diagnostics = agent === 'codex' ? codexDiagnostics(stderr, { truncated })

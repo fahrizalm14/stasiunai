@@ -7,6 +7,10 @@ import { createTurnChanges } from './turn-changes.js';
 import { enableCopy } from './clipboard.js';
 import { getAgentLabel } from './agents.js';
 import { MISSING_SESSION_CODE } from '../core/agents/missing-session.js';
+import {
+  CLI_AUTH_CODE, CLI_BROKEN_CODE, CLI_MISSING_CODE, CWD_MISSING_CODE, EMPTY_RESULT_CODE, loginCommandFor,
+} from '../core/agents/turn-errors.js';
+import { hasTurnConnectionFailure } from '../core/turn-network.js';
 import { createAgentIcon, createIcon } from './icons.js';
 import { AGENT_IDS, isLimitBlocking } from '../core/limit-switch.js';
 import { createImageStrip, imagePathsFromSteps, splitUploadedImages } from './message-images.js';
@@ -22,6 +26,9 @@ import type { AgentId, AgentStep, ChatMessage } from './state.js';
 export interface MessageNodeHandlers extends TurnCardHandlers {
   onRetry: (messageId: string) => void;
   onRecoverSession?: (messageId: string) => void;
+  onChooseFolder?: (messageId: string) => void;
+  onKeepWaiting?: (messageId: string) => void;
+  onStopStalled?: (messageId: string) => void;
   onRunInBackground?: (messageId: string) => void;
   onContinueWith?: (agent: AgentId | undefined, messageId: string) => void;
   onEditMessage?: (text: string, messageId: string) => void;
@@ -55,7 +62,7 @@ type TurnUsage = NonNullable<ChatMessage['usage']> & {
 /** Fields compared on each update so unchanged finished messages skip re-rendering. */
 type MessageSnapshot = Pick<ChatMessage,
   'status' | 'text' | 'answerOffset' | 'appActionError' | 'blocked' | 'mcpIssue' | 'networkIssue'
-  | 'appActionStart' | 'durationMs' | 'error' | 'usage' | 'agent' | 'model' | 'effort' | 'retryContext'
+  | 'appActionStart' | 'durationMs' | 'error' | 'usage' | 'agent' | 'model' | 'effort' | 'retryContext' | 'stalled'
 > & {
   steps: AgentStep[];
   limitKey: string;
@@ -299,6 +306,36 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
   limitBox.className = 'msg-limit-box';
   limitBox.hidden = true;
 
+  // Stalled / idle CLI notice (non-destructive: user decides to keep waiting or stop)
+  const stalledBox = document.createElement('div');
+  stalledBox.className = 'msg-error-box msg-stalled-box';
+  stalledBox.dataset.state = 'stalled';
+  stalledBox.setAttribute('role', 'status');
+  stalledBox.hidden = true;
+
+  const stalledBody = document.createElement('div');
+  stalledBody.className = 'msg-error-body';
+  const stalledLabel = document.createElement('strong');
+  stalledLabel.className = 'msg-error-label';
+  const stalledText = document.createElement('p');
+  stalledText.className = 'msg-error-text';
+  stalledBody.append(stalledLabel, stalledText);
+
+  const stalledActions = document.createElement('div');
+  stalledActions.className = 'msg-error-actions';
+  const keepWaitingBtn = document.createElement('button');
+  keepWaitingBtn.type = 'button';
+  keepWaitingBtn.className = 'btn-retry msg-action-primary';
+  keepWaitingBtn.textContent = t('turn_error.stalled.wait');
+  keepWaitingBtn.addEventListener('click', () => handlers.onKeepWaiting?.(msg.id));
+  const stopStalledBtn = document.createElement('button');
+  stopStalledBtn.type = 'button';
+  stopStalledBtn.className = 'btn-retry msg-action-ghost';
+  stopStalledBtn.textContent = t('turn_error.stalled.stop');
+  stopStalledBtn.addEventListener('click', () => handlers.onStopStalled?.(msg.id));
+  stalledActions.append(keepWaitingBtn, stopStalledBtn);
+  stalledBox.append(stalledBody, stalledActions);
+
   // Error box + retry button
   const errorBox = document.createElement('div');
   errorBox.className = 'msg-error-box';
@@ -315,9 +352,24 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
   errorCode.className = 'msg-error-code';
   errorCode.hidden = true;
 
+  const errorCommandRow = document.createElement('div');
+  errorCommandRow.className = 'msg-error-command';
+  errorCommandRow.hidden = true;
+  const errorCommand = document.createElement('code');
+  errorCommand.className = 'msg-error-command-code';
+  let loginCommandText = '';
+  const copyCommandBtn = document.createElement('button');
+  copyCommandBtn.type = 'button';
+  copyCommandBtn.className = 'btn-retry msg-action-ghost';
+  copyCommandBtn.textContent = t('turn_error.cli_auth.copy');
+  enableCopy(copyCommandBtn, () => loginCommandText, result => {
+    copyCommandBtn.textContent = result === 'success' ? t('turn_error.cli_auth.copied') : t('turn_error.cli_auth.copy');
+  });
+  errorCommandRow.append(errorCommand, copyCommandBtn);
+
   const errorBody = document.createElement('div');
   errorBody.className = 'msg-error-body';
-  errorBody.append(errorLabel, errorCode, errorText);
+  errorBody.append(errorLabel, errorCode, errorText, errorCommandRow);
 
   const errorActions = document.createElement('div');
   errorActions.className = 'msg-error-actions';
@@ -337,6 +389,13 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
   recoverBtn.textContent = t('chat.ui.15');
   recoverBtn.addEventListener('click', () => handlers.onRecoverSession?.(msg.id));
 
+  const chooseFolderBtn = document.createElement('button');
+  chooseFolderBtn.type = 'button';
+  chooseFolderBtn.className = 'btn-retry msg-action-primary';
+  chooseFolderBtn.hidden = true;
+  chooseFolderBtn.textContent = t('turn_error.cwd_missing.choose_folder');
+  chooseFolderBtn.addEventListener('click', () => handlers.onChooseFolder?.(msg.id));
+
   // Run in background: retry as a background subtask (non-blocking)
   const backgroundBtn = document.createElement('button');
   backgroundBtn.type = 'button';
@@ -349,7 +408,7 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
   backgroundBtn.append(createIcon('cpu', { size: 14 }), backgroundLabel);
   backgroundBtn.addEventListener('click', () => handlers.onRunInBackground?.(msg.id));
 
-  errorActions.append(retryBtn, recoverBtn, backgroundBtn);
+  errorActions.append(chooseFolderBtn, retryBtn, recoverBtn, backgroundBtn);
   errorBox.append(errorBody, errorActions);
 
   // Usage footer
@@ -384,7 +443,7 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
   deliveries.el.hidden = true;
   const proposal = skillCard();
   article.append(header, timeline.el, proposal.node, imageStrip.el, deliveries.el, turnChanges.el, questionCard.el, questionNote, blockedCard.el, memoryCard.el,
-    notesEl, limitBox, errorBox, usageEl);
+    notesEl, limitBox, stalledBox, errorBox, usageEl);
 
   let lastSnap: MessageSnapshot | null = null;
 
@@ -429,7 +488,8 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
       prev.model === nextMsg.model &&
       prev.effort === nextMsg.effort &&
       prev.questionKey === questionKey &&
-      prev.retryContext === nextMsg.retryContext
+      prev.retryContext === nextMsg.retryContext &&
+      prev.stalled === nextMsg.stalled
     ) {
       return;
     }
@@ -453,6 +513,7 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
       effort: nextMsg.effort,
       questionKey,
       retryContext: nextMsg.retryContext,
+      stalled: nextMsg.stalled,
     };
     const agentName = getAgentLabel(nextMsg.agent || '');
     const modelLabel = `${nextMsg.model || t('remaining.chat.default_model')} · ${nextMsg.effort || t('remaining.chat.default')}`;
@@ -546,32 +607,76 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
       limitBox.hidden = true;
     }
 
+    // Stalled / no response yet notice while streaming
+    const showStalled = isStreaming && nextMsg.stalled === true;
+    stalledBox.hidden = !showStalled;
+    if (showStalled) {
+      stalledLabel.textContent = t('turn_error.stalled.title');
+      stalledText.textContent = t('turn_error.stalled.body', { agent: agentName });
+    }
+
     // Error (a permission block explains itself in its own card)
-    const sessionGone = nextMsg.error?.code === MISSING_SESSION_CODE;
+    const code = nextMsg.error?.code === undefined || nextMsg.error?.code === null ? '' : String(nextMsg.error.code);
+    const sessionGone = code === MISSING_SESSION_CODE;
+    const cliMissing = code === CLI_MISSING_CODE;
+    const cliAuth = code === CLI_AUTH_CODE;
+    const cliBroken = code === CLI_BROKEN_CODE;
+    const cwdMissing = code === CWD_MISSING_CODE;
+    const emptyResult = code === EMPTY_RESULT_CODE;
+    const networkFailure = Boolean(nextMsg.error && !sessionGone && !cliMissing && !cliAuth && !cliBroken && !cwdMissing && !emptyResult
+      && (nextMsg.networkIssue || hasTurnConnectionFailure(nextMsg)));
     const superseded = nextMsg.status === 'superseded';
     retryBtn.hidden = !nextMsg.retryContext || sessionGone || superseded;
     retryBtn.textContent = nextMsg.status === 'interrupted' ? t('chat.ui.20') : t('chat.ui.14');
     recoverBtn.hidden = !sessionGone || !nextMsg.retryContext;
+    chooseFolderBtn.hidden = !cwdMissing || superseded || !handlers.onChooseFolder;
     // Show background button for failed/interrupted messages that can be retried (not session gone)
-    backgroundBtn.hidden = !nextMsg.retryContext || sessionGone || superseded;
+    backgroundBtn.hidden = !nextMsg.retryContext || sessionGone || cwdMissing || superseded;
     if (nextMsg.error && !blockedNow) {
       errorBox.hidden = false;
-      errorBox.dataset.state = sessionGone ? 'session-lost' : nextMsg.status === 'interrupted' ? 'interrupted' : 'failed';
-      errorLabel.textContent = t(sessionGone ? 'chat.error.session_lost'
-        : nextMsg.status === 'interrupted' ? 'chat.error.interrupted' : 'chat.error.failed');
+      errorBox.dataset.state = sessionGone ? 'session-lost'
+        : nextMsg.status === 'interrupted' ? 'interrupted' : 'failed';
+      errorCode.hidden = sessionGone || !code;
+      errorCode.textContent = sessionGone ? '' : code;
+      loginCommandText = cliAuth ? loginCommandFor(nextMsg.agent ?? 'claude') : '';
+      errorCommandRow.hidden = !cliAuth;
+      if (cliAuth) errorCommand.textContent = loginCommandText;
+
       if (sessionGone) {
-        errorCode.hidden = true;
-        errorCode.textContent = '';
+        errorLabel.textContent = t('chat.error.session_lost');
         errorText.textContent = t('chat.session_missing', { agent: agentName });
+      } else if (cliMissing) {
+        errorLabel.textContent = t('turn_error.cli_missing.title');
+        errorText.textContent = t('turn_error.cli_missing.body', { agent: agentName });
+      } else if (cliAuth) {
+        errorLabel.textContent = t('turn_error.cli_auth.title');
+        errorText.textContent = t('turn_error.cli_auth.body', { agent: agentName });
+      } else if (cliBroken) {
+        errorLabel.textContent = t('turn_error.cli_broken.title');
+        const body = t('turn_error.cli_broken.body', { agent: agentName });
+        errorText.textContent = nextMsg.error.message ? `${body} (${nextMsg.error.message})` : body;
+      } else if (cwdMissing) {
+        errorLabel.textContent = t('turn_error.cwd_missing.title');
+        const cwd = nextMsg.retryContext?.cwd || '';
+        errorText.textContent = cwd
+          ? t('turn_error.cwd_missing.body', { cwd })
+          : (nextMsg.error.message || t('turn_error.cwd_missing.body', { cwd: '' }));
+      } else if (emptyResult) {
+        errorLabel.textContent = t('turn_error.empty.title');
+        errorText.textContent = nextMsg.error.message || t('turn_error.empty.body', { agent: agentName });
+      } else if (networkFailure) {
+        errorLabel.textContent = t('turn_error.network.title');
+        const body = t('turn_error.network.body');
+        errorText.textContent = nextMsg.error.message ? `${body} (${nextMsg.error.message})` : body;
       } else {
-        const code = nextMsg.error.code === undefined || nextMsg.error.code === null ? '' : String(nextMsg.error.code);
-        errorCode.hidden = !code;
-        errorCode.textContent = code;
+        errorLabel.textContent = t(nextMsg.status === 'interrupted' ? 'chat.error.interrupted' : 'chat.error.failed');
         errorText.textContent = nextMsg.error.message || '';
       }
     } else {
       errorCode.hidden = true;
       errorCode.textContent = '';
+      errorCommandRow.hidden = true;
+      loginCommandText = '';
       errorBox.hidden = true;
     }
 

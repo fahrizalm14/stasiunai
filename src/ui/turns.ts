@@ -74,7 +74,11 @@ export interface TurnDeps {
   notify?: (message: string, options?: { tone?: string }) => unknown,
   onApprovalRequested?: (conv: Conversation, request: ApprovalEvent) => void,
   prepareMemoryAction?: ((conv: Conversation, request: ParsedMemoryRequest) => unknown) | null,
+  /** Idle duration before showing the non-destructive "no response yet" notice. Defaults to 3 minutes. */
+  idleTimeoutMs?: number,
 }
+
+const DEFAULT_IDLE_TIMEOUT_MS = 180_000;
 
 const MAX_AUTO_TITLE_LENGTH = 240;
 const DRAFT_TITLE = 'Percakapan baru';
@@ -223,9 +227,10 @@ export function createChatTurns({
   startTurn = startAgentTurn, attachTurn = attachAgentTurn, ensureModelsLoaded = async () => {}, alignModel = () => {},
   getPermissionEnv = () => ({}), onInputRead = () => {}, onBackgroundSettled = () => {},
   backgroundWork = null, notify = () => {}, onApprovalRequested = () => {},
-  prepareMemoryAction = null,
+  prepareMemoryAction = null, idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS,
 }: TurnDeps) {
   const controllers = new Map<Conversation, AbortController>();
+  const idleResetters = new Map<Conversation, () => void>();
   /** Running turns that accept added user messages (Claude Code stream-json input). */
   const inputs = new Map<Conversation, { agent: AgentId, permission: string | undefined, send: (text: string, id: string) => boolean }>();
   /** Running turns waiting on permission answers; each function answers one CLI request id. */
@@ -432,6 +437,40 @@ export function createChatTurns({
     let artifactsChanged = false;
     // Permission cards sit above the composer, so the chat must re-render them even mid-stream.
     let approvalsChanged = false;
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    function clearIdleTimer() {
+      if (idleTimer !== null) {
+        clearTimeout(idleTimer);
+        idleTimer = null;
+      }
+      if (message.stalled) {
+        message.stalled = false;
+        scheduleNotify();
+      }
+    }
+    function armIdleTimer() {
+      if (idleTimeoutMs <= 0 || controller.signal.aborted || sawDone) return;
+      if (idleTimer !== null) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        idleTimer = null;
+        if (controller.signal.aborted || sawDone || controllers.get(conv) !== controller) return;
+        const waitingOnUser = Boolean(message.approvals?.length);
+        const runningStep = message.steps.some(step => step.state === 'running');
+        if (waitingOnUser || runningStep) {
+          armIdleTimer();
+          return;
+        }
+        message.stalled = true;
+        scheduleNotify();
+      }, idleTimeoutMs);
+    }
+    function resetIdleTimer() {
+      const wasStalled = Boolean(message.stalled);
+      if (wasStalled) message.stalled = false;
+      armIdleTimer();
+      if (wasStalled) scheduleNotify();
+    }
+    idleResetters.set(conv, resetIdleTimer);
     function scheduleNotify() {
       if (framePending) return;
       framePending = true;
@@ -739,8 +778,11 @@ export function createChatTurns({
               else approvals.delete(conv);
             },
           }, store.state.platformMode === 'demo');
+        armIdleTimer();
         for await (const raw of stream) {
           const event = filterDiagnostic(raw);
+          if (event?.type === 'done' || event?.type === 'error') clearIdleTimer();
+          else if (event?.type) resetIdleTimer();
           let fallbackPlan: StepEvent | undefined;
           switch (event?.type) {
             case 'session':
@@ -864,6 +906,8 @@ export function createChatTurns({
         code: errorCode(error), message: errorMessage(error),
       } : null;
     } finally {
+      clearIdleTimer();
+      if (idleResetters.get(conv) === resetIdleTimer) idleResetters.delete(conv);
       inputs.delete(conv);
       approvals.delete(conv);
       message.approvals = [];
@@ -918,6 +962,7 @@ export function createChatTurns({
       send(prompt, undefined, titleText, conv, files, queued),
     continueWith,
     stop(conv: Conversation = store.getActiveConversation()) { controllers.get(conv)?.abort(); },
+    keepWaiting(conv: Conversation = store.getActiveConversation()) { idleResetters.get(conv)?.(); },
     /**
      * Follow a turn the host kept running after the window was reloaded. Returns false (nothing started)
      * when the chat is busy, not loaded, or its stored assistant message cannot be found.

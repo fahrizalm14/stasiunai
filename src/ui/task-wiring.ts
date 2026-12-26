@@ -60,6 +60,7 @@ export interface TaskFeaturesDeps {
   quota: QuotaStore;
   getPlatform: () => HostPlatform | null;
   onWorkdirChange?: (conv: Conversation) => void;
+  onChooseFolder?: (conv: Conversation, currentCwd: string) => void;
   compactChat?: (conv: Conversation) => Promise<boolean | null>;
 }
 
@@ -76,7 +77,7 @@ function isLiveSession(value: unknown): value is { id: string } {
   return typeof value.id === 'string' && (value.state === 'running' || value.state === 'exited');
 }
 
-export function createTaskFeatures({ store, getTurns, persistence, quota, getPlatform, onWorkdirChange, compactChat }: TaskFeaturesDeps) {
+export function createTaskFeatures({ store, getTurns, persistence, quota, getPlatform, onWorkdirChange, onChooseFolder, compactChat }: TaskFeaturesDeps) {
   let toast: ToastFn = () => {};
   let notificationOffered = false;
   const turnsProxy: TaskTurns = {
@@ -314,6 +315,19 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
       void queue.recoverSession(conv, message)
         .then(started => { if (!started) toast('Sesi baru belum bisa dimulai sekarang. Coba lagi setelah giliran selesai.'); })
         .catch(() => toast('Gagal memulai sesi baru.', { tone: 'error' }));
+    },
+    onChooseFolder(messageId: string) {
+      const { conv, message } = findMessage(messageId);
+      if (!conv || conv.worktreeMissing) return;
+      onChooseFolder?.(conv, message?.retryContext?.cwd || conv.cwd || '~');
+    },
+    onKeepWaiting(messageId: string) {
+      const { conv } = findMessage(messageId);
+      if (conv) getTurns().keepWaiting(conv);
+    },
+    onStopStalled(messageId: string) {
+      const { conv } = findMessage(messageId);
+      if (conv) getTurns().stop(conv);
     },
     async onAnswerQuestion(messageId: string, answer: string): Promise<boolean> {
       const { conv, message } = findMessage(messageId);
