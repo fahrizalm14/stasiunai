@@ -1,6 +1,6 @@
 # Hasil gerbang Tauri (tahap 1)
 
-Diuji 25 Desember 2026 dengan prototipe sekali pakai di `prototypes/tauri`: Tauri 2.13.1, macOS 14.8.9 Intel, WebKit sistem 19618 (setara Safari 17.6). App dibuka lewat LaunchServices dengan PATH bawaan Finder dan home tiruan.
+Diuji 25 Desember 2026 dengan prototipe sekali pakai (sudah dihapus; kodenya ada di riwayat Git pada `37f9903`, folder `prototypes/tauri`): Tauri 2.13.1, macOS 14.8.9 Intel, WebKit sistem 19618 (setara Safari 17.6). App dibuka lewat LaunchServices dengan PATH bawaan Finder dan home tiruan.
 
 **Hasil: kedua syarat gerbang lulus.** Isolasi iframe dan giliran ketiga CLI terbukti, dengan syarat lanjutan di bawah.
 

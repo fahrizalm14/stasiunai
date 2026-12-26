@@ -1,15 +1,15 @@
 # Editor dokumen (Excel, Word, PowerPoint, PDF, CSV, TSV)
 
-Editor ruang kerja membuka format di bawah ini dengan editor bawaan. File lain tetap dibuka di editor teks. Klasifikasi ada di `src/core/documents/document-kinds.js`.
+Editor ruang kerja membuka format di bawah ini dengan editor bawaan. File lain tetap dibuka di editor teks. Klasifikasi ada di `src/core/documents/document-kinds.ts`.
 
 | Format | Editor | Simpan |
 | --- | --- | --- |
-| `.csv`, `.tsv` | Grid (`src/ui/documents/grid-editor.js`) | Teks dengan pemisah, BOM, akhir baris, dan urutan baris asli |
-| `.xlsx` | Spreadsheet (`sheet-editor.js` + `src/core/documents/xlsx-*.js`) | Menyunting OOXML langsung. Bagian yang tidak disentuh tetap utuh. |
+| `.csv`, `.tsv` | Grid (`src/ui/documents/grid-editor.ts`) | Teks dengan pemisah, BOM, akhir baris, dan urutan baris asli |
+| `.xlsx` | Spreadsheet (`sheet-editor.ts` + `src/core/documents/xlsx-*.ts`) | Menyunting OOXML langsung. Bagian yang tidak disentuh tetap utuh. |
 | `.xls` | Spreadsheet (SheetJS) | **Diblokir**. Hanya tersedia Simpan Sebagai `.xlsx` secara eksplisit. |
-| `.docx` | Halaman (`docx-editor.js` + `docx-model.js`) | Menyunting `word/document.xml` langsung |
-| `.pptx` | Slide (`pptx-editor.js` + `pptx-model.js`) | Menyunting XML slide langsung |
-| `.pdf` | Penampil pdf.js + anotasi (`pdf-editor.js`) | Menambahkan objek anotasi lewat pdf-lib |
+| `.docx` | Halaman (`docx-editor.ts` + `docx-model.ts`) | Menyunting `word/document.xml` langsung |
+| `.pptx` | Slide (`pptx-editor.ts` + `pptx-model.ts`) | Menyunting XML slide langsung |
+| `.pdf` | Penampil pdf.js + anotasi (`pdf-editor.ts`) | Menambahkan objek anotasi lewat pdf-lib |
 
 ## Keputusan dependensi
 
@@ -70,7 +70,7 @@ Editor ruang kerja membuka format di bawah ini dengan editor bawaan. File lain t
 ## Artefak
 
 - Semua format di atas terdaftar di Artefak. Klik nama file langsung membuka editornya. Tautan dokumen di chat memakai jalur yang sama.
-- `src/core/documents/document-location.js` menentukan folder editor: folder keluaran chat (`~/.stasiunai/artifacts/<id>/output`) atau folder kerja chat. Symlink diselesaikan lebih dulu, dan file di luar kedua folder itu baru dibuka setelah pengguna menekan **Izinkan**. Izin berlaku untuk satu folder sampai aplikasi ditutup (`src/ui/documents/document-opener.js`). File kredensial tetap ditolak.
+- `src/core/documents/document-location.ts` menentukan folder editor: folder keluaran chat (`~/.stasiunai/artifacts/<id>/output`) atau folder kerja chat. Symlink diselesaikan lebih dulu, dan file di luar kedua folder itu baru dibuka setelah pengguna menekan **Izinkan**. Izin berlaku untuk satu folder sampai aplikasi ditutup (`src/ui/documents/document-opener.ts`). File kredensial tetap ditolak.
 - File yang tidak bisa dibuka di Editor tetap bisa dibuka lewat aplikasi bawaan. CSV dan TSV menampilkan teksnya.
 - Riwayat versi hanya tersedia untuk CSV dan TSV, sebagai teks baca saja. Office dan PDF tidak disalin per versi.
 

@@ -147,7 +147,7 @@ bun run dev
 
 Append `&demo=1` to the bridge URL to try the interface with simulated streams. It calls no CLI and uses no quota.
 
-The [Tauri prototype](prototypes/tauri/README.md) is used for migration testing.
+The standalone macOS app (Tauri) is still in development. To try it with empty data in a temporary folder, run `bun run build && bun dev/tauri-contract.ts --manual`. This requires Rust.
 
 ## Data
 

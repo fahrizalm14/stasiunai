@@ -51,7 +51,7 @@ Rincian dan sampel ada di [protokol CLI](reference/cli-protocols.md). Proses dij
 | Tanya | Mode `default` dengan `--permission-prompt-tool stdio` | `app-server --stdio` dengan kebijakan `on-request` dan sandbox folder kerja | ACP dengan `--sandbox` dan persetujuan satu aksi |
 | Auto | Mode `bypassPermissions` dengan pembatasan tambahan untuk worktree | `app-server --stdio` dengan kebijakan `never` dan `danger-full-access`, atau `workspace-write` pada worktree | ACP dengan `--dangerously-skip-permissions` di luar worktree, atau `--sandbox` pada worktree |
 
-Pada giliran chat lokal yang mendukung Tanya, kartu **Izinkan** dan **Tolak** merespons permintaan CLI untuk satu tindakan. Claude memakai `can_use_tool`, Codex memakai permintaan persetujuan App Server untuk perintah atau perubahan file, dan Antigravity memakai `session/request_permission`. Jalur `codex exec` tetap memakai `approval_policy="never"`. Daftar perintah pada jalur JSONL Antigravity ada di [adapter](../src/core/agents/agy.js).
+Pada giliran chat lokal yang mendukung Tanya, kartu **Izinkan** dan **Tolak** merespons permintaan CLI untuk satu tindakan. Claude memakai `can_use_tool`, Codex memakai permintaan persetujuan App Server untuk perintah atau perubahan file, dan Antigravity memakai `session/request_permission`. Jalur `codex exec` tetap memakai `approval_policy="never"`. Daftar perintah pada jalur JSONL Antigravity ada di [adapter](../src/core/agents/agy.ts).
 
 Pilihan **Dari pengaturan** menghapus override izin chat. Override tersimpan di `conversations.permission` dan nilai lama `full` dipetakan ke Auto. Saat izin memblokir giliran, kartu pemulihan yang tersedia dapat mengirim ulang prompt dan lampiran dengan izin baru **Untuk giliran ini** atau menyimpan pilihan **Untuk chat ini**. Plan juga dapat meminta akses jaringan atau MCP lewat kartu sesuai kemampuan adapter dan konteks chat.
 
@@ -90,7 +90,7 @@ Satu percakapan menyimpan satu atau lebih sesi CLI. Balasan pada agen yang sama 
 | Konfigurasi MCP per agen dan folder, pustaka skill StasiunAI, catatan pemakaian tugas internal | Pengaturan SQLite di `~/.stasiunai/stasiunai.db` |
 | Transkrip asli CLI dan konfigurasi bawaan MCP/skill/plugin | Dikelola oleh CLI masing-masing |
 
-SQLite memakai `/usr/bin/sqlite3` dengan FTS5, JSON, dan parameter terikat. Urutan migrasi ada di `src/core/store/migrate.js`. Berkas SQL berbentuk modul JavaScript ada di `src/core/store/migrations/`. Metadata versi membedakan artefak yang bernama sama dan memuat ulang riwayat setelah restart. Snapshot lama tanpa indeks belum direkonstruksi otomatis.
+SQLite memakai `/usr/bin/sqlite3` dengan FTS5, JSON, dan parameter terikat. Urutan migrasi ada di `src/core/store/migrate.ts`. Berkas SQL berbentuk modul TypeScript ada di `src/core/store/migrations/`. Metadata versi membedakan artefak yang bernama sama dan memuat ulang riwayat setelah restart. Snapshot lama tanpa indeks belum direkonstruksi otomatis.
 
 **Arsipkan** menyembunyikan percakapan dari daftar. **Hapus dari StasiunAI** menghapus data percakapan, hasil pencarian terkait, memori sesi, serta salinan yang referensi terakhirnya sudah hilang. Pembersihan file yang gagal tersimpan untuk dicoba ulang. File asli proyek, memori proyek/global, dan transkrip CLI tetap tersedia. Pengguna dapat meninjau memori bersama yang tercatat terkait dengan chat yang dihapus.
 

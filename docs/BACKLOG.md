@@ -4,7 +4,7 @@ Centang pekerjaan setelah hasilnya diverifikasi. Kriteria per tahap ada di [STAG
 
 ## Berikutnya
 
-- [x] **Claude: Tanya tidak pernah meminta izin.** (Diperbaiki: flag stdio, `input`, dan `subtype` di `controlEvents`. Terverifikasi end-to-end lewat CLI; belum di aplikasi terpasang.) Tambahkan `--permission-prompt-tool stdio` untuk turn yang punya `onApproval` di `src/core/agents/claude.js`, dan baca `request.input` (bukan `tool_input`) di `controlEvents`. Uji terverifikasi: dengan flag ini CLI mengirim `control_request` `can_use_tool`.
+- [x] **Claude: Tanya tidak pernah meminta izin.** (Diperbaiki: flag stdio, `input`, dan `subtype` di `controlEvents`. Terverifikasi end-to-end lewat CLI; belum di aplikasi terpasang.) Tambahkan `--permission-prompt-tool stdio` untuk turn yang punya `onApproval` di `src/core/agents/claude.ts`, dan baca `request.input` (bukan `tool_input`) di `controlEvents`. Uji terverifikasi: dengan flag ini CLI mengirim `control_request` `can_use_tool`.
 - [x] **Claude: Auto di worktree memblokir `gh`/`npm`.** (Diperbaiki: `bypassPermissions` dengan `blockWritesOutsideWorkingDirectories`. Terverifikasi di CLI bahwa penulisan di luar folder tetap ditolak dan `gh` berjalan; belum diuji di chat worktree aplikasi.)
 - [x] **Claude menampilkan penolakan saat streaming.** Adapter membaca `system/permission_denied` dan menyaring duplikat berdasarkan ID. Chat menampilkan catatan penolakan. Uji parser dan alur giliran lulus, tampilan desktop belum diuji.
 - [ ] **Codex: jaringan kemungkinan diblokir di `workspace-write`.** Perintah lokal (`gh --version`) berjalan, tetapi uji `curl` ke registry npm tidak menghasilkan keluaran. Perlu konfirmasi sebelum menyimpulkan `npm install` dan `gh pr` gagal di worktree atau Tanya.
