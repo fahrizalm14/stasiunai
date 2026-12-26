@@ -108,7 +108,7 @@ src/core/agents/   Adapter Claude Code, Codex, Antigravity
 src/core/store/    SQLite, pencarian, sesi, versi artefak
 src/core/memory/   Memori, ekstraksi, konteks, instruksi bawaan
 src/platform/      desktop · bridge · node · fake
-dev/bridge.js      Server pengembangan lokal untuk mode browser
+dev/bridge.ts      Server pengembangan lokal untuk mode browser
 ```
 
 ## Menjalankan StasiunAI

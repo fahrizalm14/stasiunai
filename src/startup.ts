@@ -2,15 +2,23 @@ import { probeDesktop, createPlatform as createDesktopPlatform, initDesktopWindo
 import { createDemoPlatform } from './ui/demo.js';
 import { renderAppIconDataUrl, watchIconMode } from './ui/icon.js';
 import { renderInstallGate } from './ui/gate.js';
+import type { Platform } from './platform/contract.js';
+import type { Store } from './ui/state.js';
+
+interface DetectPlatformOptions {
+  root: HTMLElement | null;
+  store: Store;
+  activate: (mode: 'desktop' | 'bridge' | 'demo' | 'fake', platform: Platform) => Promise<void>;
+}
 
 /**
  * Detect and initialize platform: desktop -> bridge -> fake/demo, or install gate.
  */
-export async function detectPlatform({ root, store, activate }) {
+export async function detectPlatform({ root, store, activate }: DetectPlatformOptions) {
   const loopback = ['127.0.0.1', 'localhost'].includes(location.hostname);
   const query = new URLSearchParams(location.search);
 
-  if (typeof /** @type {any} */ (window).claude?.use === 'function') {
+  if (typeof (window as Window & { claude?: { use?: unknown } }).claude?.use === 'function') {
     const probe = await probeDesktop();
 
     if (probe.installed && probe.desktop) {

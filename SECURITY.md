@@ -20,6 +20,6 @@ Only the latest commit on `main` receives security fixes.
 
 ## Scope
 
-In scope: the StasiunAI app, the dev bridge (`dev/bridge.js`), and how StasiunAI stores data in `~/.stasiunai/`. Examples include command injection through process launching, SQL injection, XSS from rendered CLI output, token leakage from the bridge, and writes outside the project folder or `~/.stasiunai/`.
+In scope: the StasiunAI app, the dev bridge (`dev/bridge.ts`), and how StasiunAI stores data in `~/.stasiunai/`. Examples include command injection through process launching, SQL injection, XSS from rendered CLI output, token leakage from the bridge, and writes outside the project folder or `~/.stasiunai/`.
 
 Out of scope: vulnerabilities in Claude Code, Codex, Antigravity, or Claude Desktop themselves. Report those to their vendors.

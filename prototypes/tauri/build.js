@@ -14,7 +14,7 @@ await buildApp({
     name: 'prototype-startup',
     setup(build) {
       build.onResolve({ filter: /^\.\/startup\.js$/ }, args =>
-        args.importer === `${root}src/app.js` ? { path: `${here}ui/startup.js` } : undefined);
+        args.importer === `${root}src/app.ts` ? { path: `${here}ui/startup.js` } : undefined);
     },
   }],
 });
