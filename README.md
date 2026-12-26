@@ -96,7 +96,7 @@ Full details are in the [specification](docs/SPEC.md) and [CLI protocols](docs/r
 
 ## How it's built
 
-- **JavaScript ES modules, moving to TypeScript in stages.** Types are JSDoc, checked with `bun run typecheck`. Bun bundles the browser app and its local assets into `dist/`.
+- **ES modules, moving from JavaScript to TypeScript in stages.** Migrated folders use strict TypeScript and the rest use JSDoc types; `bun run typecheck` checks both. Bun bundles the browser app and its local assets into `dist/`.
 - **One platform contract, several implementations.** `src/platform/desktop.ts` uses the Claude artifact desktop API (`claude.use("desktop")`), `bridge.ts` forwards calls to a local Bun server over WebSocket, and `fake.ts` and demo mode cover tests and previews.
 - **Storage:** the macOS system `/usr/bin/sqlite3` with FTS5 and bound parameters. Migrations are numbered in `src/core/store/migrations/`.
 - **Local libraries:** Bun bundles the Markdown renderer and ships terminal, editor, diagram, and document assets with the app. All agent output is treated as data and rendered through `textContent` or sanitized HTML.
@@ -156,7 +156,7 @@ StasiunAI data lives in `~/.stasiunai/`. **Archive** hides a chat. **Delete from
 ## Tests and docs
 
 ```sh
-bun run typecheck  # TypeScript checks the JSDoc types
+bun run typecheck  # Checks TypeScript and JSDoc types
 bun test           # fixtures and a test SQLite database
 bun run test:live  # real CLIs; uses your account quota
 ```

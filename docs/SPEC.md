@@ -17,7 +17,7 @@ Jaringan dan autentikasi model dikelola oleh CLI. Proyek dengan agen Antigravity
 ## 2. Bentuk aplikasi
 
 - StasiunAI dipasang dari artifact Claude dengan capability `desktop` dan manifest izin `["full-access", "notifications"]`. Di luar jendela aplikasi, artifact menampilkan opsi pasang atau buka.
-- Pengembangan lokal memakai JavaScript ES modules dengan tipe JSDoc yang diperiksa TypeScript (`bun run typecheck`). Bun membundel UI dan aset lokal ke `dist/`. `bun run dev` membuat build sebelum menjalankan bridge. Proyek sedang bermigrasi bertahap ke TypeScript dan app Tauri macOS; urutannya ada di [tahap pembangunan](STAGES.md#migrasi-typescript-dan-tauri). Bridge mendengar di `127.0.0.1` dan URL awal memiliki token acak. Mode demo memakai aliran tiruan. Detail izin dan batas runtime ada di [kontrak desktop](reference/desktop-api.md) dan [aturan artefak](reference/artifact-rules.md).
+- Pengembangan lokal memakai ES modules: TypeScript strict di folder yang sudah dikonversi dan JavaScript dengan tipe JSDoc di folder lainnya. Keduanya diperiksa dengan `bun run typecheck`. Bun membundel UI dan aset lokal ke `dist/`. `bun run dev` membuat build sebelum menjalankan bridge. Proyek sedang bermigrasi bertahap ke TypeScript dan app Tauri macOS; urutannya ada di [tahap pembangunan](STAGES.md#migrasi-typescript-dan-tauri). Bridge mendengar di `127.0.0.1` dan URL awal memiliki token acak. Mode demo memakai aliran tiruan. Detail izin dan batas runtime ada di [kontrak desktop](reference/desktop-api.md) dan [aturan artefak](reference/artifact-rules.md).
 
 ## 3. Arsitektur
 
@@ -29,7 +29,7 @@ src/core/memory/        Memori, ekstraksi, konteks sesi, dan instruksi bawaan
 src/platform/           Desktop, bridge, Node, dan platform tiruan
 ```
 
-UI membaca state percakapan melalui store dan memperbarui komponen yang terkait pada frame berikutnya. Aliran penyimpanan berjalan bersama pembaruan UI. Hanya `src/platform/desktop.js` yang mengakses `claude.use("desktop")`. Bridge menyambungkan browser ke platform Node lewat WebSocket lokal bertoken.
+UI membaca state percakapan melalui store dan memperbarui komponen yang terkait pada frame berikutnya. Aliran penyimpanan berjalan bersama pembaruan UI. Hanya `src/platform/desktop.ts` yang mengakses `claude.use("desktop")`. Bridge menyambungkan browser ke platform Node lewat WebSocket lokal bertoken.
 
 ## 4. Mesin agen
 

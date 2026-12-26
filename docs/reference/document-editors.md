@@ -27,7 +27,7 @@ Editor ruang kerja membuka format di bawah ini dengan editor bawaan. File lain t
 
 ## Penyimpanan
 
-- Bytes dibaca dengan `readBoundedFile` (perl + base64). Penulisan memakai helper perl yang membuat file sementara di folder yang sama lalu me-rename-nya secara atomik, dengan izin file asli dipertahankan. Data biner tidak pernah lewat `fs.writeText`, dan `src/platform/contract.js` tidak berubah.
+- Bytes dibaca dengan `readBoundedFile` (perl + base64). Penulisan memakai helper perl yang membuat file sementara di folder yang sama lalu me-rename-nya secara atomik, dengan izin file asli dipertahankan. Data biner tidak pernah lewat `fs.writeText`, dan `src/platform/contract.ts` tidak berubah.
 - Sebelum menimpa, SHA-256 isi disk dibandingkan dengan digest saat dibuka. Jika berbeda, alur konflik editor yang sudah ada muncul dengan pilihan Muat ulang atau Timpa. Jika Simpan gagal, edit tetap ada dan tab tetap ditandai belum disimpan.
 - Saat giliran agen selesai, tab dokumen yang bersih dimuat ulang setelah file terbaca lengkap. Tab yang punya edit lokal diberi tanda konflik.
 - Batas ukuran 5 MB untuk CSV/TSV dan 10 MB untuk format biner, karena keluaran `proc.run` dibatasi 16 MiB setelah base64.

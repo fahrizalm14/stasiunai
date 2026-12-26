@@ -16,7 +16,7 @@
 
 ## Checklist
 
-- [ ] Follows [AGENTS.md](../AGENTS.md) (ES modules with JSDoc types, English code names, Indonesian UI text)
+- [ ] Follows [AGENTS.md](../AGENTS.md) (strict TypeScript for new files, JSDoc types in unmigrated `.js` files, English code names, Indonesian UI text)
 - [ ] `bun run typecheck` passes
 - [ ] No credentials, `.env`, CLI auth files, or personal paths committed
 - [ ] New dev dependencies (if any) are listed above
