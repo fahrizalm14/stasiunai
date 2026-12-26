@@ -72,7 +72,7 @@ export function codexAppEvents({ emit, tools, publishPlan, finish, fail, resolve
       emit(compactStep(id, { state: complete ? 'done' : 'running' }));
       return;
     }
-    const kind = typeof item.type === 'string' ? STEP_KINDS[item.type] : undefined;
+    const kind = typeof item.type === 'string' && Object.hasOwn(STEP_KINDS, item.type) ? STEP_KINDS[item.type] : undefined;
     if (!kind) return;
     const failed = ['failed', 'declined'].includes(text(item.status)) || Boolean(item.exitCode);
     const state = complete ? failed ? 'error' : 'done' : 'running';
