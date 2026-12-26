@@ -1,7 +1,9 @@
 // Structured end-of-turn questions (`stasiunai-question` blocks) shared by all three adapters.
 
 const FENCE = '\x60\x60\x60';
-const BLOCK = new RegExp(`(?<!\\x60)${FENCE}stasiunai-question[ \\t]*\\r?\\n([\\s\\S]*?)^${FENCE}(?!\\x60)[ \\t]*$`, 'gm');
+const OPENING = `^[ \\t]*${FENCE}stasiunai-question[ \\t]*\\r?\\n`;
+const CLOSING = `^[ \\t]*${FENCE}(?!\\x60)[ \\t]*$`;
+const BLOCK = new RegExp(`${OPENING}([\\s\\S]*?)${CLOSING}`, 'gm');
 export const MAX_OPTIONS = 8;
 export const MAX_QUESTIONS = 6;
 const MAX_QUESTION_LENGTH = 2_000;
@@ -26,7 +28,7 @@ function parseSingleQuestion(section) {
   let multi = false;
   for (const line of lines) {
     if (!line) continue;
-    if (!options.length && /^(?:mode\s*:\s*multi(?:ple)?|multi(?:ple)?\s*:\s*true|pilih\s+banyak)$/i.test(line)) {
+    if (/^(?:mode\s*:\s*multi(?:ple)?|multi(?:ple)?\s*:\s*true|pilih\s+banyak)$/i.test(line)) {
       multi = true;
       continue;
     }
@@ -66,8 +68,8 @@ export function parseQuestionBody(body) {
 }
 
 /**
- * Read the question asked at the end of a finished turn. Only the last valid block counts,
- * and only when no other prose follows it. Invalid blocks stay in the text as code.
+ * Read the last question block in a finished turn. A trailing plan or short closing
+ * is allowed. Invalid blocks stay in the text as code.
  * @param {string} text
  * @returns {ParsedQuestion | null}
  */
@@ -101,7 +103,7 @@ function partialFenceRanges(text) {
   // A bare fence may open an ordinary code block, so require at least one keyword letter.
   if (trimmed.length <= FENCE.length || !trimmed.startsWith(FENCE)) return [];
   if (!`${FENCE}stasiunai-question`.startsWith(trimmed)) return [];
-  return [[lineStart + tail.indexOf(trimmed), text.length]];
+  return [[lineStart, text.length]];
 }
 
 /**
@@ -112,13 +114,13 @@ function partialFenceRanges(text) {
  */
 export function pendingQuestionRanges(text) {
   if (typeof text !== 'string' || !text.includes(FENCE)) return [];
-  const opening = new RegExp(`(?<!\\x60)${FENCE}stasiunai-question[ \\t]*\\r?\\n`, 'g');
+  const opening = new RegExp(OPENING, 'gm');
   let last = null;
   for (const match of text.matchAll(opening)) last = match;
   if (!last) return partialFenceRanges(text);
   const body = text.slice(last.index + last[0].length);
   // The last block already closed; a new one may still be starting on the final line.
-  if (new RegExp(`^${FENCE}(?!\\x60)[ \\t]*$`, 'm').test(body)) return partialFenceRanges(text);
+  if (new RegExp(CLOSING, 'm').test(body)) return partialFenceRanges(text);
   return [[last.index, text.length]];
 }
 

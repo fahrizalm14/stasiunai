@@ -4,6 +4,8 @@ import * as agy from '../../src/core/agents/agy.js';
 import * as claude from '../../src/core/agents/claude.js';
 import * as codex from '../../src/core/agents/codex.js';
 import { recordAgentStep } from '../../src/core/agent-steps.js';
+import { pendingQuestionRanges, questionRanges } from '../../src/core/questions.js';
+import { applyTurnOutcome } from '../../src/ui/turn-outcome.js';
 
 const adapters = { agy, claude, codex };
 const samples = new URL('../../docs/reference/cli-samples/', import.meta.url);
@@ -13,6 +15,39 @@ const parse = (adapter, records) => {
   return records.flatMap(record => adapter.parseLine(JSON.stringify(record), state));
 };
 const answer = events => events.filter(event => event.type === 'text').map(event => event.delta).join('');
+
+const questionChunks = {
+  claude: (first, last) => [first, last].map(text => ({
+    type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
+  })),
+  codex: (first, last) => [first, first + last].map((text, index) => ({
+    type: index === 0 ? 'item.updated' : 'item.completed', item: { type: 'agent_message', id: 'answer', text },
+  })),
+  agy: (first, last) => [first, last].map(text_delta => ({
+    event: 'step_update', step_update: { step_type: 'agent_response', step_index: 1, text_delta },
+  })),
+};
+
+for (const [agent, adapter] of Object.entries(adapters)) {
+  test(`${agent} streams a question with indented fences and multi mode after the options`, () => {
+    const fence = '`'.repeat(3);
+    const first = `  ${fence}stasiunai-qu`;
+    const last = `estion\r\nFitur?\r\n- Chat\r\n- Export\r\nMode: multi\r\n---\r\nLanjut?\r\n- Ya\r\n  ${fence}`;
+    const events = parse(adapter, questionChunks[agent](first, last));
+    const text = answer(events);
+    expect(events[0].delta).toBe(first);
+    expect(pendingQuestionRanges(first)).toEqual([[0, first.length]]);
+    expect(text).toBe(first + last);
+    expect(pendingQuestionRanges(text)).toEqual([]);
+    expect(questionRanges(text)).toEqual([[0, text.length]]);
+    const message = { text, status: 'done' };
+    applyTurnOutcome(message, { agent });
+    expect(message.question).toMatchObject({ status: 'pending', items: [
+      { prompt: 'Fitur?', options: ['Chat', 'Export'], multi: true },
+      { prompt: 'Lanjut?', options: ['Ya'] },
+    ] });
+  });
+}
 
 for (const [agent, adapter] of Object.entries(adapters)) {
   describe(agent, () => {
