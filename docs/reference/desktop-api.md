@@ -29,7 +29,7 @@ const r = await desktop.childProcess.exec(command, { cwd, env, timeout, input })
 - Perintah yang dipilih halaman sendiri dan bisa menghapus/menimpa data pengguna harus ditampilkan dulu dan menunggu satu klik konfirmasi di halaman (`confirm()` tidak berfungsi).
 
 ## Sesi bertahan (bridge) dan Background Task
-Hanya host bridge (`dev/bridge.js`, `platform.sessions`) menyimpan giliran setelah UI hilang. Host desktop tidak punya `platform.sessions`: prosesnya mati bersama jendela (lihat di atas), jadi tidak ada adopsi.
+Hanya host bridge (`dev/bridge.ts`, `platform.sessions`) menyimpan giliran setelah UI hilang. Host desktop tidak punya `platform.sessions`: prosesnya mati bersama jendela (lihat di atas), jadi tidak ada adopsi.
 
 | Kondisi | Pemilik proses | Penyimpan hasil | Penerima Stop |
 |---|---|---|---|

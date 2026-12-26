@@ -33,7 +33,7 @@
     "test:live": "STASIUN_LIVE=1 bun test",
     "build": "bun dev/build.ts",
     "dev": "bun dev/bridge.ts",
-    "typecheck": "bun dev/typecheck.ts"
+    "typecheck": "tsc -p . --pretty false"
   },
   "devDependencies": {
     "@types/bun": "1.5.0",
