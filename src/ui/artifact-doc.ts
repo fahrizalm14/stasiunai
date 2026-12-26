@@ -8,7 +8,7 @@ export function readTheme() {
   const fallback = { scheme: 'light', bg: '#ffffff', fg: '#111214', border: '#e6e8eb', accent: '#1a73e8' };
   if (typeof document === 'undefined' || !globalThis.getComputedStyle) return fallback;
   const css = getComputedStyle(document.documentElement);
-  const read = (name, value) => css.getPropertyValue(name).trim() || value;
+  const read = (name: string, value: string) => css.getPropertyValue(name).trim() || value;
   const bg = read('--bg-surface', fallback.bg);
   const channels = /^#([0-9a-f]{6})$/i.exec(bg)?.[1];
   const luminance = channels
@@ -20,12 +20,8 @@ export function readTheme() {
   };
 }
 
-/**
- * Pages that bring their own CSS are left untouched. Unstyled pages get readable defaults.
- * @param {string} content
- * @param {ReturnType<typeof readTheme>} [theme]
- */
-export function wrapHtmlDocument(content, theme = readTheme()) {
+/** Pages that bring their own CSS are left untouched. Unstyled pages get readable defaults. */
+export function wrapHtmlDocument(content: string, theme: ReturnType<typeof readTheme> = readTheme()) {
   if (STYLED.test(content)) return content;
   const base = `<style>:root{color-scheme:${theme.scheme}}body{margin:0 auto;padding:24px;max-width:80ch;`
     + `font:15px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif;background:${theme.bg};color:${theme.fg}}`
@@ -39,7 +35,7 @@ export function wrapHtmlDocument(content, theme = readTheme()) {
 }
 
 /** Center the SVG on a white sheet, scale it to the pane, and give text a system font. */
-export function wrapSvgDocument(content) {
+export function wrapSvgDocument(content: string) {
   const svg = content.replace(/^\s*<\?xml[^>]*\?>\s*/i, '').replace(/^\s*<!doctype[^>]*>\s*/i, '');
   return '<!doctype html><meta charset="utf-8"><style>html,body{margin:0;min-height:100vh;background:#fff}'
     + 'body{display:grid;place-items:center;padding:16px;box-sizing:border-box;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}'

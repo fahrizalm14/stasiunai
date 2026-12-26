@@ -3,7 +3,7 @@ import { wrapHtmlDocument, wrapSvgDocument } from './artifact-doc.js';
 import { createMarkdownView } from './markdown.js';
 import { t } from '../core/i18n/index.js';
 
-export function createArtifactFrame(title, { content }) {
+export function createArtifactFrame(title: string, { content }: { content: string }) {
   const frame = document.createElement('iframe');
   frame.className = 'artifact-iframe';
   frame.setAttribute('sandbox', 'allow-scripts');
@@ -13,7 +13,7 @@ export function createArtifactFrame(title, { content }) {
   return frame;
 }
 
-export async function openArtifact(platform, path, scope, reveal) {
+export async function openArtifact(platform: import('../platform/contract.js').Platform, path: string, scope: Parameters<typeof checkedArtifactPath>[2], reveal: boolean) {
   const checkedPath = await checkedArtifactPath(platform, path, scope, { file: true });
   const kind = getArtifactKind(path);
   if (!kind || getArtifactKind(checkedPath) !== kind) throw new Error('Jenis file artifact berubah.');
@@ -22,12 +22,12 @@ export async function openArtifact(platform, path, scope, reveal) {
   if (result.code !== 0) throw new Error((result.stderr || '').trim() || 'Gagal menampilkan artifact di Finder.');
 }
 
-function renderMarkdownArtifact(content, resolveImage) {
+function renderMarkdownArtifact(content: string, resolveImage: (src: string) => Promise<string>) {
   const md = createMarkdownView({ resolveImage });
   md.update(content);
   const wrap = document.createElement('div');
   wrap.className = 'artifact-md-wrap';
-  const headings = [...md.host.shadowRoot.querySelectorAll('h1, h2, h3')]
+  const headings = [...(md.host.shadowRoot?.querySelectorAll('h1, h2, h3') ?? [])]
     .filter(heading => heading.textContent.trim());
 
   if (headings.length > 1) {
@@ -56,7 +56,7 @@ function renderMarkdownArtifact(content, resolveImage) {
   return wrap;
 }
 
-function renderImageArtifact(name, dataUrl) {
+function renderImageArtifact(name: string, dataUrl: string) {
   const wrap = document.createElement('div');
   wrap.className = 'artifact-image-wrap';
   const toolbar = document.createElement('div');
@@ -88,14 +88,14 @@ function renderImageArtifact(name, dataUrl) {
 }
 
 /** Short status shown for a document whose content lives in the Editor window. */
-export function createDocumentNote(text) {
+export function createDocumentNote(text: string) {
   const note = document.createElement('p');
   note.className = 'panel-empty';
   note.textContent = text;
   return note;
 }
 
-export async function renderFilePreview(platform, item, snapshotPath, scope, onOpen) {
+export async function renderFilePreview(platform: import('../platform/contract.js').Platform, item: Pick<import('../core/artifacts.js').ArtifactItem, 'path'|'kind'|'name'>, snapshotPath: string | null | undefined, scope: NonNullable<Parameters<typeof checkedArtifactPath>[2]>, onOpen: () => void) {
   if (item.kind === 'pdf' || item.kind === 'document') {
     await checkedArtifactPath(platform, item.path, scope, { file: true });
     const box = document.createElement('div');
@@ -126,7 +126,7 @@ export async function renderFilePreview(platform, item, snapshotPath, scope, onO
   if (item.kind === 'markdown') {
     // Relative image paths resolve next to the document and go through the same path checks as image artifacts.
     const folder = normalizePath(item.path).replace(/\/[^/]*$/, '') || '/';
-    const resolveImage = (src) => readImageDataUrl(platform, resolveArtifactPath(src, folder, scope.home), scope);
+    const resolveImage = (src: string) => readImageDataUrl(platform, resolveArtifactPath(src, folder, scope.home ?? ''), scope);
     return renderMarkdownArtifact(content, resolveImage);
   }
   const doc = item.kind === 'svg' ? wrapSvgDocument(content) : wrapHtmlDocument(content);

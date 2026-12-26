@@ -17,23 +17,23 @@ import { createIcon } from './icons.js';
 import { createGitBadge } from './editor-git.js';
 import { createFileIcon } from './language-icons.js';
 
-function folderNameFromCwd(cwd) {
+function folderNameFromCwd(cwd: string) {
   const clean = String(cwd || '~').replace(/\/+$/, '');
   if (!clean || clean === '~') return '~';
   return clean.split('/').pop() || clean;
 }
 
-function remapPath(path, oldPrefix, newPrefix) {
+function remapPath(path: string, oldPrefix: string, newPrefix: string) {
   if (path === oldPrefix) return newPrefix;
   if (path.startsWith(`${oldPrefix}/`)) return `${newPrefix}${path.slice(oldPrefix.length)}`;
   return path;
 }
 
-function isSameOrChild(path, prefix) {
+function isSameOrChild(path: string, prefix: string) {
   return path === prefix || path.startsWith(`${prefix}/`);
 }
 
-function toolbarButton(icon, label, className = '') {
+function toolbarButton(icon: string, label: string, className = '') {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = `editor-tree-tool ${className}`.trim();
@@ -43,25 +43,21 @@ function toolbarButton(icon, label, className = '') {
   return btn;
 }
 
-/**
- * Create the workspace File Explorer tree panel.
- * @param {HTMLElement} container
- * @param {{
- *   getPlatform: () => import('../platform/contract.js').Platform | null,
- *   getCwd: () => string,
- *   onOpenFile: (relPath: string) => unknown,
- *   onOpenInArtifacts?: (absPath: string) => void | Promise<boolean>,
- *   onFilesMutated?: () => void,
- *   onRenamed?: (oldRelPath: string, newRelPath: string, isDirectory: boolean) => void,
- *   onTrashed?: (relPath: string, isDirectory: boolean) => void,
- *   toast?: (message: string, opts?: { tone?: 'info'|'success'|'warning'|'error' }) => void,
- *   copyText?: (text: string) => Promise<boolean>,
- *   openMenu?: (opts: any) => boolean,
- *   promptDialog: (opts: { title: string, label: string, initialValue?: string, confirmLabel: string, onSubmit: (value: string) => Promise<void> }) => void,
- *   confirmDialog: (opts: { title: string, body: string, confirmLabel: string, danger?: boolean, onConfirm: () => Promise<void> }) => void,
- * }} opts
- */
-export function createEditorTree(container, opts) {
+/** Create the workspace File Explorer tree panel. */
+export function createEditorTree(container: HTMLElement, opts: {
+  getPlatform: () => import('../platform/contract.js').Platform | null,
+  getCwd: () => string,
+  onOpenFile: (relPath: string) => unknown,
+  onOpenInArtifacts?: (absPath: string) => void | Promise<boolean>,
+  onFilesMutated?: () => void,
+  onRenamed?: (oldRelPath: string, newRelPath: string, isDirectory: boolean) => void,
+  onTrashed?: (relPath: string, isDirectory: boolean) => void,
+  toast?: (message: string, opts?: { tone?: 'info'|'success'|'warning'|'error' }) => void,
+  copyText?: (text: string) => Promise<boolean>,
+  openMenu?: (opts: Parameters<ReturnType<typeof import('./popover.js').createPopover>['openMenu']>[0]) => boolean,
+  promptDialog: (opts: { title: string, label: string, initialValue?: string, confirmLabel: string, onSubmit: (value: string) => Promise<void> }) => void,
+  confirmDialog: (opts: { title: string, body: string, confirmLabel: string, danger?: boolean, onConfirm: () => Promise<void> }) => void,
+}) {
   const doc = container.ownerDocument ?? document;
   container.className = 'editor-explorer';
 
@@ -108,9 +104,8 @@ export function createEditorTree(container, opts) {
   let loadSeq = 0;
   let destroyed = false;
   /** Git marks of this folder: changed files by path, and folders that hold a change. */
-  let gitMarks = { files: new Map(), folders: new Set() };
-  /** @type {{ relPath: string, name: string, isDirectory: boolean } | null} */
-  let copiedEntry = null;
+  let gitMarks: Pick<import('../core/git-marks.js').GitMarks, 'files'|'folders'> = { files: new Map(), folders: new Set() };
+  let copiedEntry: { relPath: string, name: string, isDirectory: boolean } | null = null;
 
   const copyText = opts.copyText ?? (async text => {
     try {
@@ -129,13 +124,13 @@ export function createEditorTree(container, opts) {
     pasteBtn.setAttribute('aria-label', label);
   }
 
-  function handleCopyEntry(entry) {
+  function handleCopyEntry(entry: import('../core/workspace-editor.js').EditorDirEntry) {
     copiedEntry = { relPath: entry.relPath, name: entry.name, isDirectory: Boolean(entry.isDirectory) };
     updatePasteButton();
     opts.toast?.(t('editor.copied_entry', { name: entry.name }), { tone: 'info' });
   }
 
-  async function handlePaste(destParentRel) {
+  async function handlePaste(destParentRel: string) {
     const platform = opts.getPlatform();
     if (!platform || !copiedEntry) return;
     try {
@@ -157,19 +152,16 @@ export function createEditorTree(container, opts) {
     }
   }
 
-  async function handleCopyPath(text, toastKey) {
+  async function handleCopyPath(text: string, toastKey: string) {
     const ok = await copyText(text);
     opts.toast?.(t(ok ? toastKey : 'editor.error_copy_path'), { tone: ok ? 'success' : 'error' });
   }
 
-  /** @type {Set<string>} */
-  const expanded = new Set();
-  /** @type {Map<string, import('../core/workspace-editor.js').EditorDirEntry[]>} */
-  const dirCache = new Map();
-  /** @type {Set<string>} */
-  const loadingDirs = new Set();
+  const expanded: Set<string> = new Set();
+  const dirCache: Map<string, import('../core/workspace-editor.js').EditorDirEntry[]> = new Map();
+  const loadingDirs: Set<string> = new Set();
 
-  function showStatus(message, isError = false) {
+  function showStatus(message: string, isError = false) {
     statusEl.textContent = message;
     statusEl.className = isError ? 'editor-tree-status is-error' : 'editor-tree-status';
     statusEl.hidden = !message;
@@ -188,7 +180,7 @@ export function createEditorTree(container, opts) {
     return selectedIsDir ? selectedRelPath : splitRelPath(selectedRelPath).parentRel;
   }
 
-  async function loadDirectory(relDir, { renderAfter = true } = {}) {
+  async function loadDirectory(relDir: string, { renderAfter = true } = {}) {
     const platform = opts.getPlatform();
     if (!platform?.fs?.list) {
       showStatus(t('editor.error_unavailable'), true);
@@ -256,7 +248,7 @@ export function createEditorTree(container, opts) {
     });
   }
 
-  function handleRename(entry) {
+  function handleRename(entry: import('../core/workspace-editor.js').EditorDirEntry) {
     const platform = opts.getPlatform();
     if (!platform) return;
     opts.promptDialog({
@@ -265,15 +257,16 @@ export function createEditorTree(container, opts) {
       initialValue: entry.name,
       confirmLabel: t('editor.rename'),
       async onSubmit(newName) {
+        if (typeof newName !== 'string') return;
         const renamed = await renameEntry(platform, currentCwd, entry.relPath, newName);
         if (renamed.relPath === entry.relPath) return;
         const { parentRel } = splitRelPath(entry.relPath);
         if (entry.isDirectory) {
-          const nextExpanded = new Set();
+          const nextExpanded = new Set<string>();
           for (const dir of expanded) nextExpanded.add(remapPath(dir, entry.relPath, renamed.relPath));
           expanded.clear();
           for (const dir of nextExpanded) expanded.add(dir);
-          const nextCache = new Map();
+          const nextCache = new Map<string, import('../core/workspace-editor.js').EditorDirEntry[]>();
           for (const [key, val] of dirCache) {
             if (isSameOrChild(key, entry.relPath)) continue;
             nextCache.set(key, val);
@@ -296,7 +289,7 @@ export function createEditorTree(container, opts) {
     });
   }
 
-  function handleTrash(entry) {
+  function handleTrash(entry: import('../core/workspace-editor.js').EditorDirEntry) {
     const platform = opts.getPlatform();
     if (!platform) return;
     opts.confirmDialog({
@@ -330,9 +323,8 @@ export function createEditorTree(container, opts) {
     });
   }
 
-  function menuItemsFor(entry) {
-    /** @type {any[]} */
-    const items = [];
+  function menuItemsFor(entry: import('../core/workspace-editor.js').EditorDirEntry) {
+    const items: import('./popover.js').PopoverMenuItem[] = [];
     if (entry.isDirectory) {
       items.push(
         { label: t('editor.new_file_here'), icon: 'file-plus', onSelect: () => handleNewFile(entry.relPath) },
@@ -341,7 +333,7 @@ export function createEditorTree(container, opts) {
       );
     } else if (!entry.credential && opts.onOpenInArtifacts && getArtifactKind(entry.name) && !documentKindForPath(entry.name)) {
       items.push(
-        { label: t('editor.open_in_artifacts'), icon: 'layers', onSelect: () => void opts.onOpenInArtifacts(entry.path) },
+        { label: t('editor.open_in_artifacts'), icon: 'layers', onSelect: () => void opts.onOpenInArtifacts?.(entry.path) },
         { separator: true },
       );
     }
@@ -391,7 +383,7 @@ export function createEditorTree(container, opts) {
     return items;
   }
 
-  async function toggleDirectory(entry) {
+  async function toggleDirectory(entry: import('../core/workspace-editor.js').EditorDirEntry) {
     selectedRelPath = entry.relPath;
     selectedIsDir = true;
     if (expanded.has(entry.relPath)) {
@@ -407,7 +399,7 @@ export function createEditorTree(container, opts) {
     }
   }
 
-  function buildRow(entry, depth) {
+  function buildRow(entry: import('../core/workspace-editor.js').EditorDirEntry, depth: number) {
     const row = doc.createElement('div');
     const isActive = !entry.isDirectory && entry.relPath === activeFileRelPath;
     const isSelected = entry.relPath === selectedRelPath;
@@ -468,7 +460,7 @@ export function createEditorTree(container, opts) {
     const changed = entry.isDirectory ? gitMarks.folders.has(entry.relPath) : gitMarks.files.get(entry.relPath);
     if (changed) {
       row.classList.add('has-git-change');
-      mainBtn.appendChild(createGitBadge(entry.isDirectory ? 'folder' : changed.mark));
+      mainBtn.appendChild(createGitBadge(changed === true ? 'folder' : changed.mark));
     }
 
     mainBtn.addEventListener('click', () => {
@@ -507,7 +499,7 @@ export function createEditorTree(container, opts) {
     return row;
   }
 
-  function renderLevel(frag, relDir, depth) {
+  function renderLevel(frag: DocumentFragment, relDir: string, depth: number) {
     const entries = dirCache.get(relDir);
     if (!entries) return;
     if (!entries.length && relDir === '') {
@@ -550,7 +542,7 @@ export function createEditorTree(container, opts) {
     renderTree();
   }
 
-  function setRoot(cwd, { loadNow = true } = {}) {
+  function setRoot(cwd: string, { loadNow = true } = {}) {
     const next = cwd || '~';
     const changed = next !== currentCwd;
     currentCwd = next;
@@ -573,12 +565,12 @@ export function createEditorTree(container, opts) {
 
   function translate() {
     listEl.setAttribute('aria-label', t('editor.explorer_aria'));
-    for (const [btn, key] of /** @type {[HTMLButtonElement, string][]} */ ([
+    for (const [btn, key] of ([
       [newFileBtn, 'editor.new_file'],
       [newFolderBtn, 'editor.new_folder'],
       [collapseBtn, 'editor.collapse_all'],
       [refreshBtn, 'editor.refresh'],
-    ])) {
+    ] as [HTMLButtonElement, string][])) {
       btn.title = t(key);
       btn.setAttribute('aria-label', t(key));
     }
@@ -601,7 +593,7 @@ export function createEditorTree(container, opts) {
 
   return {
     setRoot,
-    setActiveFile(relPath) {
+    setActiveFile(relPath: string) {
       activeFileRelPath = relPath || '';
       if (relPath) {
         selectedRelPath = relPath;
@@ -609,7 +601,7 @@ export function createEditorTree(container, opts) {
       }
       if (rootLoaded) renderTree();
     },
-    setGitMarks(marks) {
+    setGitMarks(marks: import('../core/git-marks.js').GitMarks) {
       gitMarks = marks ?? { files: new Map(), folders: new Set() };
       if (rootLoaded) renderTree();
     },

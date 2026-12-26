@@ -3,58 +3,57 @@
 
 import { documentKindForPath } from '../../core/documents/document-kinds.js';
 import { readDocumentDigest, readDocumentFile, saveDocumentFile } from '../../core/documents/document-files.js';
+import type { DocumentKind } from '../../core/documents/document-kinds.js';
+import type { DocumentFileResult } from '../../core/documents/document-files.js';
+import type { DocumentLibraries } from './doc-libs.js';
 import { libsFor } from './doc-libs.js';
 import { createGridEditor } from './grid-editor.js';
-import { isTypingTarget } from './doc-ui.js';
+import { isTypingTarget, type DocumentToast } from './doc-ui.js';
 
-/**
- * @typedef {{
- *   el: HTMLElement, isDirty: () => boolean, canUndo: () => boolean, canRedo: () => boolean,
- *   undo: () => void, redo: () => void, saveBlockedReason: () => string|null,
- *   serialize: () => Promise<Uint8Array>, afterSave: (bytes?: Uint8Array) => void|Promise<void>,
- *   commitPending?: () => void, statusText?: () => string,
- *   saveAs?: { label: string, ext: string, run: () => Promise<Uint8Array> } | null,
- *   focus: () => void, destroy: () => void,
- * }} DocumentEditor
- * @typedef {{ kind: import('../../core/documents/document-kinds.js').DocumentKind, editor: DocumentEditor|null, problem: string, baseDigest: string, scroll?: { left: number, top: number } }} DocState
- */
+type DocumentEditor = {
+  el: HTMLElement, isDirty: () => boolean, canUndo: () => boolean, canRedo: () => boolean,
+  undo: () => void, redo: () => void, saveBlockedReason: () => string|null,
+  serialize: () => Promise<Uint8Array>, afterSave: (bytes?: Uint8Array) => void|Promise<void>,
+  commitPending?: () => void, statusText?: () => string,
+  saveAs?: { label: string, ext: string, run: () => Promise<Uint8Array> } | null,
+  focus: () => void, destroy: () => void,
+};
+export type DocState = { kind: DocumentKind, editor: DocumentEditor|null, problem: string, baseDigest: string, scroll?: { left: number, top: number } };
 
-/**
- * Build the editor for a document kind.
- * @param {{ kind: string, bytes: Uint8Array, onChange: () => void, toast?: any, pickImage?: any, promptText?: any, loadLibs?: (kind: string) => Promise<any> }} opts
- * @returns {Promise<DocumentEditor>}
- */
-export async function createDocumentEditor({ kind, bytes, onChange, toast, pickImage, promptText, loadLibs = libsFor }) {
+type DocumentTab = { relPath: string, conflict: boolean, doc?: DocState };
+type PromptText = (options: { title: string, label: string, initialValue?: string }) => Promise<string|null>;
+
+/** Build the editor for a document kind. */
+export async function createDocumentEditor({ kind, bytes, onChange, toast, pickImage, promptText, loadLibs = libsFor }: { kind: DocumentKind, bytes: Uint8Array, onChange: () => void, toast?: DocumentToast, pickImage?: () => Promise<Uint8Array|null>, promptText?: PromptText, loadLibs?: (kind: DocumentKind) => Promise<DocumentLibraries> }): Promise<DocumentEditor> {
   if (kind === 'csv' || kind === 'tsv') return createGridEditor({ bytes, kind, onChange, toast });
   const libs = await loadLibs(kind);
-  if (kind === 'xlsx' || kind === 'xls') return (await import('./sheet-editor.js')).createSheetEditor({ bytes, kind, libs, onChange, toast });
-  if (kind === 'docx') return (await import('./docx-editor.js')).createDocxEditor({ bytes, libs, onChange, toast, pickImage });
-  if (kind === 'pptx') return (await import('./pptx-editor.js')).createPptxEditor({ bytes, libs, onChange, toast, pickImage });
-  if (kind === 'pdf') return (await import('./pdf-editor.js')).createPdfEditor({ bytes, libs, onChange, toast, promptText });
+  if (!libs) throw new Error('Pustaka dokumen tidak tersedia.');
+  if ((kind === 'xlsx' && 'JSZip' in libs) || (kind === 'xls' && 'XLSX' in libs)) return (await import('./sheet-editor.js')).createSheetEditor({ bytes, kind, libs, onChange, toast });
+  if (kind === 'docx' && 'JSZip' in libs) return (await import('./docx-editor.js')).createDocxEditor({ bytes, libs, onChange, toast, pickImage });
+  if (kind === 'pptx' && 'JSZip' in libs) return (await import('./pptx-editor.js')).createPptxEditor({ bytes, libs, onChange, toast, pickImage });
+  if (kind === 'pdf' && 'pdfjs' in libs) return (await import('./pdf-editor.js')).createPdfEditor({ bytes, libs, onChange, toast, promptText });
   throw new Error('Jenis dokumen tidak dikenal.');
 }
 
 /** Commit an in-progress cell/paragraph edit (model hook first, then blur fallback). */
-export function flushEdits(editor) {
+export function flushEdits(editor: DocumentEditor|null|undefined) {
   editor?.commitPending?.();
   if (typeof document === 'undefined') return;
-  const focused = /** @type {HTMLElement|null} */ (document.activeElement);
+  const focused = (document.activeElement as HTMLElement|null);
   if (editor?.el && focused && editor.el.contains(focused) && isTypingTarget(focused)) focused.blur?.();
 }
 
-/**
- * @param {{
- *   getPlatform: () => import('../../platform/contract.js').Platform | null,
- *   getCwd: () => string,
- *   onChange: (tab: any) => void,
- *   toast?: (message: string, opts?: any) => void,
- *   pickImage?: () => Promise<Uint8Array|null>,
- *   promptText?: (o: { title: string, label: string, initialValue?: string }) => Promise<string|null>,
- *   loadLibs?: (kind: string) => Promise<any>,
- * }} deps
- */
-export function createDocumentTabs(deps) {
-  async function buildEditor(tab, data) {
+export function createDocumentTabs(deps: {
+  getPlatform: () => import('../../platform/contract.js').Platform | null,
+  getCwd: () => string,
+  onChange: (tab: DocumentTab) => void,
+  toast?: DocumentToast,
+  pickImage?: () => Promise<Uint8Array|null>,
+  promptText?: PromptText,
+  loadLibs?: (kind: DocumentKind) => Promise<DocumentLibraries>,
+}) {
+  async function buildEditor(tab: DocumentTab, data: DocumentFileResult) {
+    if (!tab.doc) return;
     tab.doc.problem = data.problem || '';
     tab.doc.baseDigest = data.digest;
     tab.doc.editor?.destroy();
@@ -71,17 +70,17 @@ export function createDocumentTabs(deps) {
   }
 
   return {
-    isDocument: relPath => Boolean(documentKindForPath(relPath)),
+    isDocument: (relPath: string) => Boolean(documentKindForPath(relPath)),
 
     /** Read the file and build its editor. Problems are shown in place of the editor. */
-    async open(relPath) {
+    async open(relPath: string) {
       const platform = deps.getPlatform();
       if (!platform) return null;
       const data = await readDocumentFile(platform, deps.getCwd(), relPath);
       const tab = {
         relPath: data.relPath, absPath: data.path, content: '', savedContent: '', baseDigest: '',
-        unreadable: null, conflict: false, viewMode: 'code',
-        doc: /** @type {DocState} */ ({ kind: data.kind, editor: null, problem: '', baseDigest: '' }),
+        unreadable: null, conflict: false, viewMode: 'code' as const,
+        doc: ({ kind: data.kind, editor: null, problem: '', baseDigest: '' } as DocState),
       };
       await buildEditor(tab, data);
       return tab;
@@ -91,9 +90,9 @@ export function createDocumentTabs(deps) {
      * Save a document tab. Returns { ok, conflict }. On any failure the editor (and its
      * unsaved edits) stays as it was.
      */
-    async save(tab, { force = false } = {}) {
-      const editor = tab.doc.editor;
-      if (!editor) return { ok: false, conflict: false };
+    async save(tab: DocumentTab, { force = false } = {}) {
+      const editor = tab.doc?.editor;
+      if (!tab.doc || !editor) return { ok: false, conflict: false };
       const blocked = editor.saveBlockedReason();
       if (blocked) throw new Error(blocked);
       flushEdits(editor);
@@ -109,7 +108,7 @@ export function createDocumentTabs(deps) {
     },
 
     /** Discard local state and read the file again. */
-    async reload(tab) {
+    async reload(tab: DocumentTab) {
       const platform = deps.getPlatform();
       if (!platform) return;
       const data = await readDocumentFile(platform, deps.getCwd(), tab.relPath);
@@ -117,14 +116,11 @@ export function createDocumentTabs(deps) {
       tab.conflict = false;
     },
 
-    /**
-     * React to a possible external change: check disk digest first, reload clean tabs
-     * after a full read, flag conflicts for tabs with local edits.
-     * @returns {Promise<'unchanged'|'reloaded'|'conflict'>}
-     */
-    async checkExternal(tab) {
+    /** React to a possible external change: check disk digest first, reload clean tabs
+after a full read, flag conflicts for tabs with local edits. */
+    async checkExternal(tab: DocumentTab): Promise<'unchanged'|'reloaded'|'conflict'> {
       const platform = deps.getPlatform();
-      if (!platform) return 'unchanged';
+      if (!platform || !tab.doc) return 'unchanged';
       const info = await readDocumentDigest(platform, deps.getCwd(), tab.relPath);
       if (!info.tooLarge && info.digest && info.digest === tab.doc.baseDigest) return 'unchanged';
       if (tab.doc.editor?.isDirty()) { tab.conflict = true; return 'conflict'; }
@@ -135,15 +131,12 @@ export function createDocumentTabs(deps) {
       return 'reloaded';
     },
 
-    /**
-     * Explicit conversion to a new file next to the original (never overwrites).
-     * @returns {Promise<string|null>} new relative path
-     */
-    async saveAs(tab) {
-      const editor = tab.doc.editor;
+    /** Explicit conversion to a new file next to the original (never overwrites). */
+    async saveAs(tab: DocumentTab): Promise<string|null> {
+      const editor = tab.doc?.editor;
       if (!editor?.saveAs) return null;
       flushEdits(editor);
-      const base = tab.relPath.split('/').pop().replace(/\.[^.]+$/, '');
+      const base = (tab.relPath.split('/').pop() ?? '').replace(/\.[^.]+$/, '');
       const name = await deps.promptText?.({ title: editor.saveAs.label, label: 'Nama file baru', initialValue: `${base}.${editor.saveAs.ext}` });
       if (!name) return null;
       const clean = name.trim();
@@ -156,6 +149,6 @@ export function createDocumentTabs(deps) {
       return res.relPath || null;
     },
 
-    destroy(tab) { tab?.doc?.editor?.destroy(); },
+    destroy(tab: DocumentTab|null|undefined) { tab?.doc?.editor?.destroy(); },
   };
 }

@@ -80,6 +80,23 @@ export const STRICT_PATHS = [
   'src/ui/markdown-styles.ts', 'src/ui/motion.ts', 'src/ui/panel-language.ts', 'src/ui/popover.ts',
   'src/ui/primitives.ts', 'src/ui/prompt-modal.ts', 'src/ui/spinner.ts', 'src/ui/state.ts', 'src/ui/time.ts',
   'src/ui/turn-outcome.ts', 'src/ui/ui-update.ts',
+  'src/ui/documents/',
+  'src/ui/artifact-doc.ts',
+  'src/ui/artifact-preview.ts',
+  'src/ui/artifact-viewer.ts',
+  'src/ui/code-editor-manager.ts',
+  'src/ui/code-editor-window.ts',
+  'src/ui/editor-assets.ts',
+  'src/ui/editor-dialogs.ts',
+  'src/ui/editor-diff.ts',
+  'src/ui/editor-git.ts',
+  'src/ui/editor-preview.ts',
+  'src/ui/editor-surface.ts',
+  'src/ui/editor-tree.ts',
+  'src/ui/file-picker.ts',
+  'src/ui/file-picker-thumbnails.ts',
+  'src/ui/floating-window.ts',
+  'src/ui/panel-artifacts.ts',
 ];
 
 const FILE_ERROR = /^(.+?)\(\d+,\d+\): error TS\d+:/;
