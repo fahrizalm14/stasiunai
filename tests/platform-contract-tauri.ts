@@ -1,4 +1,6 @@
-import { createTauriPlatform, putTauriPreview, removeTauriPreview } from '../src/platform/tauri.js';
+import { createTauriPlatform } from '../src/platform/tauri.js';
+import { createArtifactFrame, releaseArtifactPreview } from '../src/ui/artifact-preview.js';
+import { createBrowserTab } from '../src/ui/panel-browser.js';
 import { contractCases } from './platform-contract.js';
 
 const platform = createTauriPlatform();
@@ -38,10 +40,7 @@ await check('PTY resize and interactive input', async () => {
   if (await done !== 0 || !output.includes('31 95')) throw new Error(output);
 });
 
-async function checkFrame(url: string, sandbox: string) {
-  const iframe = document.createElement('iframe');
-  iframe.setAttribute('sandbox', sandbox);
-  iframe.src = url;
+async function checkFrame(iframe: HTMLIFrameElement, container: HTMLElement = iframe) {
   try {
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -56,15 +55,15 @@ async function checkFrame(url: string, sandbox: string) {
         else reject(new Error('Frame accessed a native command'));
       }
       window.addEventListener('message', receive);
-      document.body.append(iframe);
+      document.body.append(container);
     });
   } finally {
-    iframe.remove();
+    container.remove();
   }
 }
 
 await check('artifact iframe denies native command and runs script', async () => {
-  const fixture = await putTauriPreview(`<script>
+  const fixture = await createArtifactFrame('Contract fixture', `<script>
     (async () => {
       try {
         const core = window.__TAURI__?.core ?? parent.__TAURI__?.core;
@@ -75,17 +74,22 @@ await check('artifact iframe denies native command and runs script', async () =>
         parent.postMessage('blocked', '*');
       }
     })();
-  </script>`);
+  </script>`, platform);
   try {
-    await checkFrame(fixture, 'allow-scripts');
+    await checkFrame(fixture);
   } finally {
-    await removeTauriPreview(fixture);
+    releaseArtifactPreview(fixture);
   }
 });
 
 await check('Browser iframe denies native command', async () => {
   const url = await platform.fs.readText(`${home}/browser-fixture-url`);
-  await checkFrame(url, 'allow-scripts allow-same-origin');
+  const container = document.createElement('section');
+  const browser = createBrowserTab(container);
+  if (!browser.open(url)) throw new Error('Browser tab refused the fixture URL');
+  const iframe = container.querySelector('iframe');
+  if (!iframe) throw new Error('Browser tab did not mount an iframe');
+  await checkFrame(iframe, container);
 });
 
 const report = `${home}/contract-results.json`;
