@@ -19,9 +19,11 @@ Mulai dari [README](../README.md) (English) atau [README.id.md](../README.id.md)
 
 ## Referensi teknis
 
-- [Protokol CLI](reference/cli-protocols.md): format JSONL Claude Code, Codex, dan Antigravity. *(CLI stream protocols for each agent.)*
+- [Protokol CLI](reference/cli-protocols.md): jalur JSONL dan JSON-RPC untuk Claude Code, Codex, dan Antigravity. *(CLI stream protocols for each agent.)*
 - [Kontrak app desktop](reference/desktop-api.md): API platform desktop dan izin. *(Desktop platform contract and permissions.)*
 - [Aturan artefak](reference/artifact-rules.md): cara artefak ditampilkan dan disimpan. *(Rules for artifact pages.)*
+- [Editor dokumen](reference/document-editors.md) · format, operasi simpan, dan batas penyuntingan. *(Document formats, save behavior, and editing limits.)*
+- [Hasil gerbang Tauri](reference/tauri-gate.md) · hasil dan batas uji prototipe macOS. *(macOS prototype test results and limits.)*
 - [Contoh rekaman CLI](reference/cli-samples/): fixture untuk tes adapter. *(Recorded CLI samples used as test fixtures.)*
 
 ## Keamanan
