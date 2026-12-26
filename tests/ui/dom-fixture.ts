@@ -221,15 +221,34 @@ export async function withDOM(
  * Returns the first element matching `selector`, or throws a clear error when it is missing.
  * Use `root.querySelector` directly when a test expects `null`.
  */
-export function requireElement(root: ParentNode, selector: string): TestElement {
-  const el = root.querySelector(selector);
+export function requireElement<T extends Element = TestElement>(root: ParentNode, selector: string): T {
+  const el = root.querySelector<T>(selector);
   if (!el) throw new Error(`Test element not found: ${selector}`);
-  return el as TestElement;
+  return el;
 }
 
-/** Returns every element matching `selector` as test elements. */
-export function requireAll(root: ParentNode, selector: string): TestElement[] {
-  return [...root.querySelectorAll(selector)] as TestElement[];
+/** Returns the first item matching `predicate`, or throws a clear error naming the missing item. */
+export function requireItem<T>(items: readonly T[], predicate: (item: T) => boolean, label: string): T {
+  const item = items.find(predicate);
+  if (item === undefined) throw new Error(`Test item not found: ${label}`);
+  return item;
+}
+
+/** Returns the last item; throws a clear error instead of returning undefined for an empty list. */
+export function requireLast<T>(items: readonly T[], label: string): T {
+  const item = items.at(-1);
+  if (item === undefined) throw new Error(`Test item not found: ${label}`);
+  return item;
+}
+
+/** Returns the child elements as test elements; the fake DOM stores children in a plain array, so these are always FakeElements at runtime. */
+export function childElements(el: Element): TestElement[] {
+  return Array.from(el.children) as TestElement[];
+}
+
+/** Returns every element matching `selector`; pass the element type a test reads (for example `HTMLButtonElement`). */
+export function requireAll<T extends Element = TestElement>(root: ParentNode, selector: string): T[] {
+  return [...root.querySelectorAll<T>(selector)];
 }
 
 export function enter(el: EventTarget): void {
