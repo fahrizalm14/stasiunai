@@ -4,12 +4,13 @@ import { APP_NOTE } from '../../src/core/memory/prefix.js';
 import { collectReportedArtifacts } from '../../src/core/artifacts.js';
 import { readPlanBlocks } from '../../src/core/plans.js';
 import { startAgentTurn } from '../../src/ui/agents.js';
+import type { AgentId } from '../../src/core/types.js';
 import { createNodePlatform } from '../../src/platform/node.js';
 import { inTemp } from '../temp.js';
 
-const models = { claude: 'haiku', codex: 'gpt-6.2-sol', agy: 'gemini-4-neon-low' };
+const models: Record<AgentId, string> = { claude: 'haiku', codex: 'gpt-6.2-sol', agy: 'gemini-4-neon-low' };
 
-for (const [agent, model] of Object.entries(models)) {
+for (const [agent, model] of Object.entries(models) as Array<[AgentId, string]>) {
   test.skipIf(process.env.STASIUN_LIVE !== '1')(`${agent} delivers a plan and a project artifact`, () => inTemp(async path => {
     const cwd = await realpath(path);
     const artifact = `${cwd}/uji-panel.md`;

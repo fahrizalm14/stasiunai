@@ -6,14 +6,16 @@ import { join } from 'node:path';
 import process from 'node:process';
 import * as claude from '../../src/core/agents/claude.js';
 import { askSideChat } from '../../src/core/side-chat/ask.js';
+import type { AgentEvent } from '../../src/core/types.js';
 import { createNodePlatform } from '../../src/platform/node.js';
+import { must } from '../platform/mock.js';
 import { inTemp } from '../temp.js';
 
 // Real Claude CLI: a side question forks the parent session, and the parent transcript stays byte-identical.
 const enabled = process.env.STASIUN_LIVE === '1';
 
-/** Path of the CLI's own transcript for a session, or null when none is saved. @param {string} id */
-async function transcriptFor(id) {
+/** Path of the CLI's own transcript for a session, or null when none is saved. */
+async function transcriptFor(id: string): Promise<string | null> {
   const root = join(homedir(), '.claude', 'projects');
   for (const dir of await readdir(root).catch(() => [])) {
     const file = join(root, dir, `${id}.jsonl`);
@@ -22,8 +24,8 @@ async function transcriptFor(id) {
   return null;
 }
 
-const digest = buffer => createHash('sha256').update(buffer).digest('hex');
-const text = events => events.filter(event => event.type === 'text').map(event => event.delta).join('');
+const digest = (buffer: Buffer) => createHash('sha256').update(buffer).digest('hex');
+const text = (events: AgentEvent[]) => events.filter(event => event.type === 'text').map(event => event.delta).join('');
 
 test.skipIf(!enabled)('a Claude side chat forks the parent session and leaves the parent transcript unchanged', () =>
   inTemp(async cwd => {
@@ -38,11 +40,10 @@ test.skipIf(!enabled)('a Claude side chat forks the parent session and leaves th
       if (event.type === 'session') parentId = event.sessionId;
     }
     expect(parentId).not.toBe('');
-    const parentFile = await transcriptFor(parentId);
-    expect(parentFile).not.toBeNull();
+    const parentFile = must(await transcriptFor(parentId), 'parent transcript');
     const before = digest(await readFile(parentFile));
 
-    const side = [];
+    const side: AgentEvent[] = [];
     for await (const event of askSideChat(platform, {
       ...model, sessionId: parentId, question: 'Kode rahasia apa yang saya minta catat? Jawab singkat.', history: [],
       signal: AbortSignal.timeout(180_000),
@@ -52,8 +53,7 @@ test.skipIf(!enabled)('a Claude side chat forks the parent session and leaves th
     expect(side.at(-1)).toEqual({ type: 'done', status: 'success' });
     expect(digest(await readFile(parentFile))).toBe(before);
 
-    const forkId = side.find(event => event.type === 'session')?.sessionId;
-    expect(forkId).toBeDefined();
+    const forkId = must(side.find(event => event.type === 'session')?.sessionId, 'fork sessionId');
     expect(forkId).not.toBe(parentId);
     expect(await transcriptFor(forkId)).toBeNull();
   }));
