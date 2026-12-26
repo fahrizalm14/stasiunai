@@ -4,13 +4,14 @@ import { t } from '../core/i18n/index.js';
 import { createBrandMarkSvg } from './icon.js';
 import type { AppState } from './state.js';
 
-type OpeningState = Pick<AppState, 'platformMode' | 'storageOpening' | 'restoringQueue'>;
+type OpeningState = Pick<AppState, 'platformMode' | 'storageOpening' | 'restoringQueue' | 'preloadingModels'>;
 
 /** Text for the current step, or '' once the app can be used. A failed step ends the wait; its banner explains it. */
 export function openingStep(state: OpeningState): string {
   if (state.platformMode === 'loading') return t('opening.platform');
   if (state.storageOpening) return t('opening.storage');
   if (state.restoringQueue) return t('opening.sessions');
+  if (state.preloadingModels) return t('opening.models');
   return '';
 }
 

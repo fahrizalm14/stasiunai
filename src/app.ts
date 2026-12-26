@@ -931,6 +931,14 @@ async function activate(mode: 'desktop' | 'tauri' | 'bridge' | 'demo' | 'fake', 
     await ensureModelsLoaded(store.getActiveConversation().activeAgent);
   }
   if (canSend(store.state) && !store.state.storageError) { quota.start(); loadHomeDir(); }
+  if (!store.state.preloadingModels) return;
+  if (!store.state.storageError) {
+    const catalogs = Promise.all((['claude', 'codex', 'agy'] as const).map(agent => ensureModelsLoaded(agent)));
+    // A slow or hung CLI must not hold the opening screen; its list keeps loading behind the app.
+    await Promise.race([catalogs, new Promise(resolve => setTimeout(resolve, 8_000))]);
+  }
+  store.state.preloadingModels = false;
+  store.notify();
 }
 
 // Language is applied before the first render so the shell never flashes the wrong language.
