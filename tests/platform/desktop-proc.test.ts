@@ -8,14 +8,31 @@ import {
   processPriority,
 } from '../../src/platform/process-queue.js';
 
-function createFakeDesktop({ onSpawn } = {}) {
-  const spawned = [];
+type SpawnEvent = 'exit' | 'error' | 'stdout' | 'stderr';
+type SpawnListener = (...args: unknown[]) => void;
+
+interface SpawnRecord {
+  cmd: string;
+  args: string[];
+  opts: Record<string, unknown> | undefined;
+  kills: Array<string | undefined>;
+  writes: string[];
+  ended: number;
+  emit(event: SpawnEvent, ...values: unknown[]): void;
+}
+
+interface FakeDesktopOptions {
+  onSpawn?: (kind: 'spawn' | 'write', record: SpawnRecord, data?: string) => unknown;
+}
+
+function createFakeDesktop({ onSpawn }: FakeDesktopOptions = {}) {
+  const spawned: SpawnRecord[] = [];
   const desktop = {
     fs: {},
     childProcess: {
-      spawn(cmd, args, opts) {
-        const listeners = { exit: [], error: [], stdout: [], stderr: [] };
-        const record = {
+      spawn(cmd: string, args: string[], opts?: Record<string, unknown>) {
+        const listeners: Record<SpawnEvent, SpawnListener[]> = { exit: [], error: [], stdout: [], stderr: [] };
+        const record: SpawnRecord = {
           cmd,
           args,
           opts,
@@ -28,10 +45,10 @@ function createFakeDesktop({ onSpawn } = {}) {
         };
         const child = {
           pid: 1000 + spawned.length,
-          stdout: { on(ev, fn) { if (ev === 'data') listeners.stdout.push(fn); } },
-          stderr: { on(ev, fn) { if (ev === 'data') listeners.stderr.push(fn); } },
+          stdout: { on(ev: string, fn: SpawnListener) { if (ev === 'data') listeners.stdout.push(fn); } },
+          stderr: { on(ev: string, fn: SpawnListener) { if (ev === 'data') listeners.stderr.push(fn); } },
           stdin: {
-            async write(data) {
+            async write(data: string) {
               record.writes.push(data);
               if (onSpawn) await onSpawn('write', record, data);
             },
@@ -39,11 +56,11 @@ function createFakeDesktop({ onSpawn } = {}) {
               record.ended += 1;
             },
           },
-          on(ev, fn) {
+          on(ev: string, fn: SpawnListener) {
             if (ev === 'exit') listeners.exit.push(fn);
             if (ev === 'error') listeners.error.push(fn);
           },
-          async kill(signal) {
+          async kill(signal?: string) {
             record.kills.push(signal);
           },
         };
@@ -65,8 +82,8 @@ describe('platform/process-queue', () => {
 
   test('limits normal concurrency and reserves slots for high-priority SQLite work', () => {
     const queue = createProcessQueue({ maxHostSlots: 8, highReservedSlots: 2, normalCap: 6 });
-    const releases = [];
-    const order = [];
+    const releases: Array<() => void> = [];
+    const order: string[] = [];
 
     for (let i = 0; i < 8; i++) {
       queue.enqueue('normal', (release) => {
@@ -180,7 +197,7 @@ describe('platform/desktop proc.run deadline and stdin handling', () => {
 
     const sqlRun = platform.proc.run('/usr/bin/sqlite3', ['-json', '--', '/tmp/test.db']);
     expect(spawned.length).toBe(NORMAL_PROC_CAP + 1);
-    expect(spawned.at(-1).cmd).toBe('/usr/bin/sqlite3');
+    expect(spawned.at(-1)?.cmd).toBe('/usr/bin/sqlite3');
 
     for (const record of spawned) record.emit('exit', 0, null);
     await Promise.all([sqlRun, ...normalRuns]);
