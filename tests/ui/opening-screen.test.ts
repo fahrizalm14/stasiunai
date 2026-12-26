@@ -39,3 +39,9 @@ test('a platform or storage failure does not keep the screen open', () => {
   expect(openingStep({ ...state, platformMode: 'unavailable' })).toBe('');
   expect(openingStep({ ...state, platformMode: 'tauri' })).toBe('');
 });
+
+test('the Tauri app also waits for the model lists', () => {
+  const { state } = createStore();
+  expect(openingStep({ ...state, platformMode: 'tauri', preloadingModels: true, storageOpening: true })).toBe('Membuka riwayat percakapan…');
+  expect(openingStep({ ...state, platformMode: 'tauri', preloadingModels: true })).toBe('Memuat daftar model…');
+});

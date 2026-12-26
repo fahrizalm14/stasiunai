@@ -21,6 +21,8 @@ export async function detectPlatform({ root, store, activate }: DetectPlatformOp
   if (isTauri()) {
     keepTauriLinksOutside();
     const platform: HostPlatform = { ...createTauriPlatform(), sessions: createRelaySessions(createTauriRelay()) };
+    // The model menu then opens without a loading state.
+    store.state.preloadingModels = true;
     await activate('tauri', platform);
     return;
   }

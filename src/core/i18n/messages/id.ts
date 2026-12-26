@@ -35,6 +35,7 @@ export const messages: Record<string, string> = {
   'composer.restoring_queue': 'Memulihkan antrean…',
   'changes.loading': 'Memuat perubahan…',
   'opening.platform': 'Menyiapkan StasiunAI…',
+  'opening.models': 'Memuat daftar model…',
   'opening.storage': 'Membuka riwayat percakapan…',
   'opening.sessions': 'Memulihkan sesi…',
   'storage.locked': 'Aplikasi StasiunAI lain sedang memakai data ini. Tutup aplikasi itu, lalu pilih Coba lagi. Sementara itu percakapan tidak disimpan.',

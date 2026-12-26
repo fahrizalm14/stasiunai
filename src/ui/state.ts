@@ -182,6 +182,8 @@ export interface AppState {
   storageReady: boolean;
   storageOpening: boolean;
   restoringQueue: boolean;
+  /** The opening screen of the Tauri app also waits for the model lists. */
+  preloadingModels: boolean;
   historyError: string;
   storageError: string;
   globalDefaults: GlobalDefaults | null;
@@ -274,6 +276,7 @@ export function createStore() {
     storageReady: false,
     storageOpening: false,
     restoringQueue: false,
+    preloadingModels: false,
     historyError: '',
     storageError: '',
     globalDefaults: null,

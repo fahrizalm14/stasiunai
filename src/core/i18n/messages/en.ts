@@ -34,6 +34,7 @@ export const messages: Record<string, string> = {
   'composer.restoring_queue': 'Restoring the queue…',
   'changes.loading': 'Loading changes…',
   'opening.platform': 'Preparing StasiunAI…',
+  'opening.models': 'Loading models…',
   'opening.storage': 'Opening your conversations…',
   'opening.sessions': 'Restoring sessions…',
   'storage.locked': 'Another StasiunAI app is using this data. Close it, then choose Try again. Until then, conversations are not saved.',
