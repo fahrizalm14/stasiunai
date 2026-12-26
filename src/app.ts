@@ -18,6 +18,7 @@ import { createTaskFeatures } from './ui/task-wiring.js';
 import { sidebarConversationStatus } from './ui/task-panel.js';
 import { createMemoryServices } from './ui/memory-services.js';
 import { createMemoryTab } from './ui/panel-memory.js';
+import { createOpeningScreen } from './ui/opening-screen.js';
 import { createToaster, type ToastOptions, type ToastTone } from './ui/toast.js';
 import { suggestAgent } from './core/limit-switch.js';
 import { artifactPathForStep, getArtifactKind, normalizePath, readImageDataUrl } from './core/artifacts.js';
@@ -401,6 +402,7 @@ function mountChatShell() {
   mainEl.append(topbar, bannerLayer, messagesEl, composerEl);
   shell.append(sidebarEl, sidebarResize.resizer, mainEl, rightPanel.resizer, rightPanel.el);
   wireNarrowDrawers({ shell, sidebar: sidebarResize, panel: rightPanel });
+  const opening = createOpeningScreen(shell);
   root.replaceChildren(shell);
 
   const popoverMenu = createPopoverMenu(shell);
@@ -828,6 +830,7 @@ function mountChatShell() {
 
   store.subscribe(update => {
     const { state } = store;
+    runUiUpdate('opening screen', () => opening.render(state));
     const conv = store.getActiveConversation();
     runUiUpdate('extensions', () => syncExtensions(conv));
     if (update?.scope === 'quota') {
@@ -857,8 +860,8 @@ function mountChatShell() {
     runUiUpdate('context meter', () => contextMeter.render(conv));
     runUiUpdate('sidebar', () => sidebar.render(state));
     runUiUpdate('permission banner', () => permBanner.render(state.platformMode, state.accessState));
-    platformStatus.hidden = !platformError && state.platformMode !== 'loading';
-    platformStatus.textContent = platformError || 'Menyiapkan StasiunAI…';
+    platformStatus.hidden = !platformError;
+    platformStatus.textContent = platformError;
     storageMessage.textContent = state.storageError || state.historyError ||
       (state.restoringQueue ? t('composer.restoring_queue') : '');
     retryStorage.hidden = !state.storageError;
@@ -874,7 +877,7 @@ function mountChatShell() {
 
   // Keyboard shortcuts
   window.addEventListener('keydown', (event) => {
-    if (event.defaultPrevented || (event.target instanceof Element && event.target.closest('dialog'))) return;
+    if (opening.isOpen() || event.defaultPrevented || (event.target instanceof Element && event.target.closest('dialog'))) return;
     const mod = event.metaKey || event.ctrlKey;
     if (mod && event.key.toLowerCase() === 'n') {
       event.preventDefault();
