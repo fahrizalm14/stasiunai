@@ -4,7 +4,13 @@ import { resolveBrowserUrl } from '../core/browser-url.js';
 import { t } from '../core/i18n/index.js';
 import { createExpandablePane } from './expandable-pane.js';
 import { createIcon } from './icons.js';
+import type { IconName } from './primitives.js';
 import { panelLabel } from './panel-language.js';
+
+interface BrowserHistory {
+  entries: { url: string; local: boolean }[];
+  index: number;
+}
 
 // Modern apps need their real origin for module scripts, storage and HMR. resolveBrowserUrl refuses the
 // app's own origin, so `allow-same-origin` never gives a page access to StasiunAI. Top navigation stays blocked.
@@ -13,7 +19,7 @@ const SANDBOX = [
   'allow-popups', 'allow-popups-to-escape-sandbox',
 ].join(' ');
 
-function createBrowserFrame(url) {
+function createBrowserFrame(url: string) {
   const frame = document.createElement('iframe');
   frame.className = 'browser-frame';
   frame.setAttribute('sandbox', SANDBOX);
@@ -24,7 +30,7 @@ function createBrowserFrame(url) {
   return frame;
 }
 
-function toolButton(icon, key) {
+function toolButton(icon: IconName, key: string) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'panel-icon-btn';
@@ -34,11 +40,10 @@ function toolButton(icon, key) {
   return button;
 }
 
-/**
- * @param {HTMLElement} container
- * @param {{ getOwnHref?: () => string }} [opts]
- */
-export function createBrowserTab(container, { getOwnHref = () => globalThis.location?.href ?? '' } = {}) {
+export function createBrowserTab(
+  container: HTMLElement,
+  { getOwnHref = () => globalThis.location?.href ?? '' }: { getOwnHref?: () => string } = {},
+) {
   container.className = 'panel-tab-view panel-browser';
 
   const bar = document.createElement('form');
@@ -90,25 +95,26 @@ export function createBrowserTab(container, { getOwnHref = () => globalThis.loca
     expandBtn.replaceChildren(createIcon(expanded ? 'minimize' : 'maximize', { size: 14 }));
   });
 
-  /** @typedef {{ entries: { url: string, local: boolean }[], index: number }} BrowserHistory */
-  /** @type {WeakMap<object, BrowserHistory>} */
-  const histories = new WeakMap();
+  const histories = new WeakMap<object, BrowserHistory>();
   const noChat = {};
-  let owner = noChat;
-  /** @type {HTMLIFrameElement | null} */
-  let frame = null;
+  let owner: object = noChat;
+  let frame: HTMLIFrameElement | null = null;
 
-  function history() {
-    if (!histories.has(owner)) histories.set(owner, { entries: [], index: -1 });
-    return histories.get(owner);
+  function history(): BrowserHistory {
+    let found = histories.get(owner);
+    if (!found) {
+      found = { entries: [], index: -1 };
+      histories.set(owner, found);
+    }
+    return found;
   }
 
-  function setLoading(loading) {
+  function setLoading(loading: boolean) {
     stage.setAttribute('aria-busy', String(loading));
     reloadBtn.classList.toggle('is-loading', loading);
   }
 
-  function showError(code) {
+  function showError(code: string) {
     error.textContent = code ? t(`panel.browser.error_${code}`) : '';
     error.hidden = !code;
   }
@@ -149,7 +155,7 @@ export function createBrowserTab(container, { getOwnHref = () => globalThis.loca
     stage.append(next);
   }
 
-  function open(input) {
+  function open(input: string): boolean {
     const target = resolveBrowserUrl(input, getOwnHref());
     if ('error' in target) {
       showError(target.error);
@@ -164,7 +170,7 @@ export function createBrowserTab(container, { getOwnHref = () => globalThis.loca
     return true;
   }
 
-  function step(delta) {
+  function step(delta: number) {
     const state = history();
     if (!state.entries[state.index + delta]) return;
     state.index += delta;
@@ -184,7 +190,7 @@ export function createBrowserTab(container, { getOwnHref = () => globalThis.loca
   return {
     open,
     /** Each chat keeps its own pages; the frame loads only once the tab is visible. */
-    setConversation(conv) {
+    setConversation(conv: object | null | undefined) {
       const next = conv ?? noChat;
       if (next === owner) return;
       restore();

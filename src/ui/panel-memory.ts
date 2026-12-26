@@ -4,21 +4,27 @@ import { t } from '../core/i18n/index.js';
 // (undoable), promote, "Terapkan sekarang" and the estimated token cost of a new session.
 
 import { createMemoryCard, smallButton } from './memory-card.js';
+import type { MemoryItem } from './memory-card.js';
+import type { createMemoryServices } from './memory-services.js';
+import type { MemoryConversation } from '../core/memory/chat-actions.js';
+import type { Memory } from '../core/memory/format.js';
+import type { SessionMemoryRow } from '../core/store/session-memories.js';
 import { createIcon } from './icons.js';
 import { LEGACY_FILES } from '../core/memory/sync.js';
 
-/** @typedef {import('./memory-card.js').MemoryItem} MemoryItem */
+export interface MemoryTabConversation extends MemoryConversation {
+  title?: string;
+  persisted?: boolean;
+}
 
-/**
- * @param {HTMLElement} container
- * @param {{
- *   memory: ReturnType<typeof import('./memory-services.js').createMemoryServices>,
- *   toast: (message: string, options?: object) => void,
- *   onCountChange?: (count: number) => void,
- *   getHome?: () => string,
- * }} deps
- */
-export function createMemoryTab(container, { memory, toast, onCountChange = () => {}, getHome = () => '~' }) {
+export interface MemoryTabDeps {
+  memory: ReturnType<typeof createMemoryServices>;
+  toast: (message: string, options?: object) => void;
+  onCountChange?: (count: number) => void;
+  getHome?: () => string;
+}
+
+export function createMemoryTab(container: HTMLElement, { memory, toast, onCountChange = () => {}, getHome = () => '~' }: MemoryTabDeps) {
   container.className = 'panel-tab-view panel-memory';
   const toolbar = document.createElement('div');
   toolbar.className = 'panel-toolbar';
@@ -40,30 +46,33 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
   body.className = 'panel-memory-body';
   container.replaceChildren(toolbar, body);
 
-  /** @type {any} */
-  let conv = null;
+  let conv: MemoryTabConversation | null = null;
   let visible = false;
   let seq = 0;
   let relatedId = '';
 
-  const fail = error => toast(error?.message || t('memory.failed'), { tone: 'error' });
+  const fail = (error: unknown) => toast(error instanceof Error ? error.message : t('memory.failed'), { tone: 'error' });
 
   /** Load everything the tab shows; null when storage is not ready. */
-  async function load() {
+  async function load(): Promise<
+    | null
+    | { related: MemoryItem[]; session?: undefined; project?: undefined; global?: undefined; tokens?: undefined }
+    | { related?: undefined; session: MemoryItem[]; project: MemoryItem[] | null; global: MemoryItem[]; tokens: number }
+  > {
     const parts = memory.services();
     if (!parts) return null;
     const { scopes, repo } = parts;
     const current = conv;
     const related = relatedId;
-    const session = conv?.persisted
-      ? (await scopes.session(conv.id).list()).map(row => ({
+    const session: MemoryItem[] = current?.persisted
+      ? ((await scopes.session(current.id).list()) as SessionMemoryRow[]).map(row => ({
         key: `session:${row.id}`, scope: 'session', id: row.id, text: row.text, origin: row.origin,
         conversationId: current.id, source: current.title || '', createdAt: row.createdAt, pending: row.status === 'pending',
         suggestedScope: row.suggestedScope,
       }))
       : [];
-    const singleLine = value => String(value ?? '').replace(/\s+/g, ' ').trim();
-    const fromFiles = (scope, list, projectId) => list.map(m => {
+    const singleLine = (value: unknown) => String(value ?? '').replace(/\s+/g, ' ').trim();
+    const fromFiles = (scope: 'project' | 'global', list: Memory[], projectId?: string | null): MemoryItem[] => list.map(m => {
       const body = m.body?.trim() ? m.body : '';
       const text = body || m.description;
       const preview = body && singleLine(body) !== singleLine(m.description) ? m.description : '';
@@ -75,9 +84,10 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
       };
     });
     if (related) {
-      const matches = files => files.filter(item => item.source === related);
+      const matches = (files: Memory[]) => files.filter(item => item.source === related);
       const global = fromFiles('global', matches(await scopes.global.list()));
-      const project = await Promise.all((await repo.listProjects({ archived: null })).map(async row =>
+      const projects = (await repo.listProjects({ archived: null })) as Array<{ id: string }>;
+      const project = await Promise.all(projects.map(async row =>
         fromFiles('project', matches(await scopes.project(row.id).list()), row.id)));
       return { related: [...global, ...project.flat()] };
     }
@@ -87,7 +97,7 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
     return { session, project, global, tokens };
   }
 
-  function section(title, count, caption) {
+  function section(title: string, count: number, caption?: string) {
     const el = document.createElement('section');
     el.className = 'memory-section';
     const head = document.createElement('h3');
@@ -110,7 +120,7 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
     return el;
   }
 
-  function list(items, emptyText) {
+  function list(items: MemoryItem[], emptyText: string) {
     if (!items.length) {
       const empty = document.createElement('p');
       empty.className = 'memory-empty';
@@ -147,7 +157,9 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
       const text = input.value.trim();
       if (!text) return;
       try {
-        const result = await memory.services().scopes.session(conv.id).add(text);
+        const parts = memory.services();
+        if (!parts || !conv) throw new Error(t('memory.storage_pending'));
+        const result = await parts.scopes.session(conv.id).add(text);
         input.value = '';
         toast(result.action === 'unchanged' ? t('memory.exists') : t('memory.added'));
         await refresh();
@@ -196,13 +208,13 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
 
   async function render() {
     const mine = ++seq;
-    let data;
+    let data: Awaited<ReturnType<typeof load>> | { error: unknown };
     try { data = await load(); } catch (error) { data = { error }; }
     if (mine !== seq) return;
-    if (!data || data.error) {
+    if (!data || 'error' in data) {
       const empty = document.createElement('div');
       empty.className = 'panel-empty';
-      empty.textContent = data?.error ? t('memory.load_failed') : t('memory.storage_pending');
+      empty.textContent = data && 'error' in data ? t('memory.load_failed') : t('memory.storage_pending');
       body.replaceChildren(empty);
       onCountChange(0);
       return;
@@ -216,7 +228,7 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
     }
     const all = [...data.session, ...(data.project ?? []), ...data.global];
     const pending = all.filter(item => item.pending);
-    const active = scope => all.filter(item => item.scope === scope && !item.pending);
+    const active = (scope: MemoryItem['scope']) => all.filter(item => item.scope === scope && !item.pending);
     const frag = document.createDocumentFragment();
 
     if (pending.length) {
@@ -262,14 +274,23 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
   }
 
   // Session and memory stores have different methods; callers pick by scope, so the union is typed as any.
-  /** @type {(item: any) => any} */
-  const storeFor = item => {
-    const { scopes } = memory.services();
-    if (item.scope === 'session') return scopes.session(item.conversationId);
-    return item.scope === 'project' ? scopes.project(item.projectId) : scopes.global;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const storeFor = (item: MemoryItem): any => {
+    const parts = memory.services();
+    if (!parts) throw new Error(t('memory.storage_pending'));
+    const { scopes } = parts;
+    if (item.scope === 'session') {
+      if (!item.conversationId) throw new Error(t('memory.storage_pending'));
+      return scopes.session(item.conversationId);
+    }
+    if (item.scope === 'project') {
+      if (!item.projectId) throw new Error(t('memory.storage_pending'));
+      return scopes.project(item.projectId);
+    }
+    return scopes.global;
   };
 
-  async function onApprove(item) {
+  async function onApprove(item: MemoryItem) {
     try {
       if (item.scope === 'session') await storeFor(item).approve(item.id);
       else {
@@ -282,7 +303,7 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
     await refresh();
   }
 
-  async function onDismiss(item) {
+  async function onDismiss(item: MemoryItem) {
     try {
       if (item.scope === 'session') await storeFor(item).dismiss(item.id);
       else await storeFor(item).remove(item.name);
@@ -291,7 +312,7 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
     await refresh();
   }
 
-  async function onSave(item, text) {
+  async function onSave(item: MemoryItem, text: string) {
     try {
       if (item.scope === 'session') await storeFor(item).edit(item.id, text);
       else {
@@ -310,7 +331,7 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
     } catch (error) { fail(error); return false; }
   }
 
-  async function onRemove(item) {
+  async function onRemove(item: MemoryItem) {
     try {
       const store = storeFor(item);
       const result = item.scope === 'session' ? await store.remove(item.id) : await store.remove(item.name);
@@ -328,12 +349,16 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
     } catch (error) { fail(error); }
   }
 
-  async function onPromote(item, target) {
+  async function onPromote(item: MemoryItem, target: 'project' | 'global') {
     try {
+      const parts = memory.services();
+      if (!parts) throw new Error(t('memory.storage_pending'));
       const ref = item.scope === 'session'
         ? { scope: 'session', id: item.id, conversationId: item.conversationId, source: item.conversationId }
         : { scope: 'project', name: item.name, projectId: item.projectId };
-      const result = await memory.services().scopes.promote(/** @type {any} */ (ref), target, { projectId: conv?.projectId });
+      // Promote accepts a discriminated union of session/project refs whose exact id/name fields differ per scope.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const result = await parts.scopes.promote(ref as any, target, { projectId: conv?.projectId });
       const where = target === 'global' ? 'global' : 'proyek';
       toast(result.action === 'unchanged' || result.action === 'updated'
         ? `Sudah ada di memori ${where}; digabung.` : `Dipindah ke memori ${where}. Berlaku di sesi berikutnya.`);
@@ -343,6 +368,7 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
 
   async function onApplyNow() {
     try {
+      if (!conv) return;
       const result = await memory.applyNow(conv);
       toast(result.applied ? t('memory.applied')
         : result.reason === 'no-session' ? t('memory.applied_new')
@@ -351,15 +377,14 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
   }
 
   return {
-    /** @param {any} next */
-    setConversation(next) {
+    setConversation(next: MemoryTabConversation | null) {
       const changed = next?.id !== conv?.id || next?.projectId !== conv?.projectId || next?.persisted !== conv?.persisted;
       conv = next;
       if (changed) { relatedId = ''; void refresh(); }
     },
     onShow() { visible = true; void render(); },
     onHide() { visible = false; },
-    review(conversationId) { relatedId = conversationId; if (visible) void render(); },
+    review(conversationId: string) { relatedId = conversationId; if (visible) void render(); },
     refresh,
   };
 }

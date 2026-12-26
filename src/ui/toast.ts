@@ -2,29 +2,38 @@
 // Text only, never markup. The timer pauses while the pointer or keyboard focus is on the toast.
 
 import { createIcon } from './icons.js';
+import type { IconName } from './primitives.js';
 
-/** @typedef {'info' | 'success' | 'warning' | 'error'} ToastTone */
+export type ToastTone = 'info' | 'success' | 'warning' | 'error';
 
-const TONE_ICONS = /** @type {Record<ToastTone, string>} */ ({
+export interface ToastOptions {
+  actionLabel?: string;
+  onAction?: (() => void) | null;
+  ms?: number;
+  tone?: ToastTone;
+  turnRequest?: boolean;
+}
+
+const TONE_ICONS: Record<ToastTone, IconName> = {
   info: 'info',
   success: 'check-circle',
   warning: 'alert-triangle',
   error: 'alert-circle',
-});
+};
 
-/** @param {unknown} tone @returns {ToastTone} */
-function normalizeTone(tone) {
-  return typeof tone === 'string' && Object.hasOwn(TONE_ICONS, tone) ? /** @type {ToastTone} */ (tone) : 'info';
+function normalizeTone(tone: unknown): ToastTone {
+  return typeof tone === 'string' && Object.hasOwn(TONE_ICONS, tone) ? (tone as ToastTone) : 'info';
 }
 
 /** Prepare Web Audio on a user gesture so a later agent event can play the chime. */
-function createRequestChime() {
-  const AudioContext = globalThis.AudioContext ?? globalThis.webkitAudioContext;
-  if (!AudioContext) return () => {};
-  let audio;
-  function prepare() {
+function createRequestChime(): () => void {
+  const AudioContextCtor = globalThis.AudioContext
+    ?? (globalThis as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioContextCtor) return () => {};
+  let audio: AudioContext | undefined;
+  function prepare(): void {
     try {
-      audio ??= new AudioContext();
+      audio ??= new AudioContextCtor();
       if (audio.state === 'suspended') void audio.resume().catch(() => {});
     } catch { /* The toast still shows when audio is unavailable. */ }
   }
@@ -49,8 +58,7 @@ function createRequestChime() {
   };
 }
 
-/** @param {HTMLElement} mountPoint */
-export function createToaster(mountPoint) {
+export function createToaster(mountPoint: HTMLElement) {
   const playRequestChime = createRequestChime();
   const el = document.createElement('div');
   el.className = 'toast';
@@ -75,35 +83,36 @@ export function createToaster(mountPoint) {
   el.append(icon, text, action, close);
   mountPoint.appendChild(el);
 
-  let timer = null;
-  let handler = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let handler: (() => void) | null = null;
   let remaining = 0;
   let startedAt = 0;
   let paused = false;
 
-  function schedule(ms) {
-    clearTimeout(timer);
+  function schedule(ms: number): void {
+    if (timer !== null) clearTimeout(timer);
     remaining = ms;
     startedAt = Date.now();
     timer = setTimeout(hide, ms);
   }
 
-  function hide() {
-    clearTimeout(timer);
+  function hide(): void {
+    if (timer !== null) clearTimeout(timer);
     timer = null;
     el.hidden = true;
     handler = null;
     paused = false;
   }
 
-  function pause() {
+  function pause(): void {
     if (el.hidden || paused) return;
     paused = true;
-    clearTimeout(timer);
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
     remaining = Math.max(0, remaining - (Date.now() - startedAt));
   }
 
-  function resume() {
+  function resume(): void {
     if (el.hidden || !paused) return;
     paused = false;
     schedule(Math.max(remaining, 1500));
@@ -121,11 +130,10 @@ export function createToaster(mountPoint) {
   close.addEventListener('click', hide);
 
   return {
-    /**
-     * @param {string} message
-     * @param {{ actionLabel?: string, onAction?: (() => void) | null, ms?: number, tone?: ToastTone, turnRequest?: boolean }} [options]
-     */
-    show(message, { actionLabel = '', onAction = null, ms = 8000, tone = 'info', turnRequest = false } = {}) {
+    show(
+      message: string,
+      { actionLabel = '', onAction = null, ms = 8000, tone = 'info', turnRequest = false }: ToastOptions = {},
+    ): void {
       const kind = normalizeTone(tone);
       el.dataset.tone = kind;
       el.setAttribute('role', kind === 'error' ? 'alert' : 'status');

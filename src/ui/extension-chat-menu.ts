@@ -2,14 +2,38 @@
 import { createIcon } from './icons.js';
 import { el, button } from './extension-library.js';
 
+export interface ChatMenuItem {
+  name: string;
+  label?: string;
+  scope?: string;
+  description?: string;
+  target?: string;
+  enabled?: boolean;
+}
+
+export interface ChatMenuData<T extends ChatMenuItem = ChatMenuItem> {
+  conv: { remote?: boolean; activePermission?: string };
+  items: T[];
+  errors: string[];
+}
+
+export interface ChatMenuHandlers<T extends ChatMenuItem = ChatMenuItem> {
+  close: () => void;
+  manage: () => void;
+  makeToggle: (item: T) => HTMLInputElement;
+  info: (item: T) => void;
+}
+
 /**
- * @param {HTMLElement} target popover element
- * @param {any} data catalog data
- * @param {'Skills' | 'MCP'} kind
- * @param {{ close: () => void, manage: () => void, makeToggle: (item: any) => HTMLInputElement, info: (item: any) => void }} handlers
- * @returns {HTMLInputElement} search input to focus
+ * Composer popover that switches skills or MCP servers on and off for the current chat.
+ * Returns the search input to focus.
  */
-export function renderChatMenu(target, data, kind, handlers) {
+export function renderChatMenu<T extends ChatMenuItem>(
+  target: HTMLElement,
+  data: ChatMenuData<T>,
+  kind: 'Skills' | 'MCP',
+  handlers: ChatMenuHandlers<T>,
+): HTMLInputElement {
   const mcp = kind === 'MCP';
   const head = el('div', '', 'ext-menu-head');
   const titles = el('div', '', 'ext-menu-titles');
@@ -77,7 +101,7 @@ export function renderChatMenu(target, data, kind, handlers) {
 }
 
 /** Explain why MCP servers will not load for the current chat mode. */
-function mcpNotice(conv, mcp) {
+function mcpNotice(conv: ChatMenuData['conv'], mcp: boolean) {
   if (!mcp) return null;
   let text = '';
   if (conv.remote) text = 'MCP tidak dimuat dalam mode ini.';
@@ -90,16 +114,15 @@ function mcpNotice(conv, mcp) {
   return note;
 }
 
-/**
- * Autocomplete list for `/skill` or `$skill` mentions.
- * @param {HTMLElement} menu
- * @param {any[]} items
- * @param {string} prefix
- * @param {(name: string) => void} pick
- */
-export function renderSkillSuggestions(menu, items, prefix, pick) {
+/** Autocomplete list for `/skill` or `$skill` mentions. */
+export function renderSkillSuggestions(
+  menu: HTMLElement,
+  items: ChatMenuItem[],
+  prefix: string,
+  pick: (name: string) => void,
+): boolean {
   menu.replaceChildren();
-  const names = new Set();
+  const names = new Set<string>();
   for (const item of [...items].reverse()) {
     if (names.has(item.name) || !item.name.startsWith(prefix)) continue;
     names.add(item.name);

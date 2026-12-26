@@ -4,17 +4,18 @@ import { isInModalDialog } from './right-panel.js';
 
 const NARROW_QUERY = '(max-width: 760px)';
 
+export interface NarrowDrawerOptions {
+  shell: HTMLElement;
+  sidebar: { isCollapsed: () => boolean; toggleCollapsed: (next?: boolean) => void };
+  panel: { isOpen: () => boolean; setOpen: (next: boolean, persist?: boolean) => void };
+}
+
 /**
  * On narrow screens both sidebars are drawers over a backdrop (shell ::before, see
  * responsive.css). Only one drawer may be open at a time, tapping the backdrop or
  * pressing Escape closes them, and entering the narrow layout starts with both closed.
- * @param {{
- *   shell: HTMLElement,
- *   sidebar: { isCollapsed: () => boolean, toggleCollapsed: (next?: boolean) => void },
- *   panel: { isOpen: () => boolean, setOpen: (next: boolean, persist?: boolean) => void },
- * }} opts
  */
-export function wireNarrowDrawers({ shell, sidebar, panel }) {
+export function wireNarrowDrawers({ shell, sidebar, panel }: NarrowDrawerOptions): void {
   const mq = typeof window.matchMedia === 'function' ? window.matchMedia(NARROW_QUERY) : null;
   const isNarrow = () => (mq ? mq.matches : window.innerWidth <= 760);
 
@@ -48,7 +49,8 @@ export function wireNarrowDrawers({ shell, sidebar, panel }) {
 
   window.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || event.defaultPrevented || !isNarrow()) return;
-    if (isInModalDialog(event.target) || /** @type {any} */ (event.target)?.closest?.('.popover-menu:not([hidden])')) return;
+    const target = event.target && typeof (event.target as Element).closest === 'function' ? (event.target as Element) : null;
+    if (isInModalDialog(event.target) || target?.closest?.('.popover-menu:not([hidden])')) return;
     if (sidebar.isCollapsed() && !panel.isOpen()) return;
     closeAll();
   });

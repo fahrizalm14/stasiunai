@@ -9,13 +9,115 @@ import { createIcon } from './icons.js';
 import { t } from '../core/i18n/index.js';
 
 import { el, button, input, libraryPage, librarySkeleton } from './extension-library.js';
+import type { ExtensionLibraryItem } from './extension-library.js';
 import { renderChatMenu, renderSkillSuggestions } from './extension-chat-menu.js';
 import { loadTools, openMcpInfo, renderTools, showCachedTools, toolsKey } from './extension-tools.js';
+import type { Platform } from '../platform/contract.js';
+import type { Conversation, Project } from './state.js';
+import type { PopoverMenuItem } from './popover.js';
+
+// Store repo and extension catalog items share dynamic runtime shapes across SQLite/fake/tests.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type ExtensionRepo = any;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type ExtensionCatalogGroup = any;
+
+interface McpAuthValues {
+  bearer?: string;
+  headers?: Record<string, string>;
+  query?: Record<string, string>;
+}
+
+type ExtensionKind = 'MCP' | 'Skills';
+
+interface ExtensionItem extends ExtensionLibraryItem {
+  name: string;
+  kind: ExtensionKind;
+  scope: string;
+  root?: string;
+  base?: string;
+  text?: string;
+  target?: string;
+  authKey: string;
+  keyBase?: string;
+  auth?: McpAuthValues;
+  enabled: boolean;
+  trusted?: boolean;
+  toggle: (enabled: boolean, conversationId: string | null) => Promise<void>;
+}
+
+interface ExtensionData {
+  [key: string]: unknown;
+  platform: Platform;
+  repo: ExtensionRepo;
+  conv: Conversation;
+  paths: Map<string, string>;
+  kind: ExtensionKind | '';
+  pickFolder: (initial: string, onPick: (root: string) => Promise<void> | void) => void;
+  folder: string;
+  group: ExtensionCatalogGroup;
+  items: ExtensionItem[];
+  scopes: ExtensionCatalogGroup[];
+  errors: string[];
+  all?: boolean;
+}
+
+interface SkillDraft {
+  name?: string;
+  description?: string;
+  text?: string;
+  review?: boolean;
+}
+
+export interface ExtensionsContext {
+  platform: Platform | null;
+  repo: ExtensionRepo;
+  folder: string;
+  conv: Conversation;
+  projects: Project[];
+}
+
+export interface MountExtensionsOptions {
+  main: HTMLElement;
+  sidebar: HTMLElement;
+  composer: HTMLElement;
+  context: () => ExtensionsContext;
+  start: (root: string) => Promise<Conversation | null | undefined>;
+  closeDrawer: () => void;
+  notify: (message: string) => void;
+  persist: (conv: Conversation) => Promise<unknown>;
+  pickFolder: (initial: string, onPick: (root: string) => Promise<void> | void) => void;
+  popover?: ReturnType<typeof createPopover>;
+  rightPanel?: { isOpen(): boolean; setOpen(open: boolean, persist?: boolean): void };
+  onPageChange?: (open: boolean) => void;
+}
+
+function asErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error ?? '');
+}
+
+function asMcpAuth(value: unknown): McpAuthValues {
+  if (!value || typeof value !== 'object') return {};
+  const record = value as Record<string, unknown>;
+  const strRecord = (raw: unknown): Record<string, string> | undefined => {
+    if (!raw || typeof raw !== 'object') return undefined;
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (typeof v === 'string') out[k] = v;
+    }
+    return out;
+  };
+  return {
+    bearer: typeof record.bearer === 'string' ? record.bearer : undefined,
+    headers: strRecord(record.headers),
+    query: strRecord(record.query),
+  };
+}
 
 export function skillCard() {
   const node = el('section', '', 'memory-card ext-card');
   node.hidden = true;
-  return { node, update(text) {
+  return { node, update(text: string) {
     const block = readSkillBlock(text);
     node.hidden = true;
     if (!block) return text;
@@ -29,26 +131,28 @@ export function skillCard() {
   } };
 }
 
-export function mountExtensions({ main, sidebar, composer, context, start, closeDrawer, notify, persist, pickFolder, popover, rightPanel, onPageChange }) {
+export function mountExtensions({ main, sidebar, composer, context, start, closeDrawer, notify, persist, pickFolder, popover, rightPanel, onPageChange }: MountExtensionsOptions) {
   const page = el('section', '', 'ext-page');
   const menu = el('div', '', 'popover-menu ext-menu');
   const editor = el('dialog', '', 'stasiun-dialog ext-editor');
-  const textarea = composer.querySelector('.composer-textarea');
+  const textarea = composer.querySelector<HTMLTextAreaElement>('.composer-textarea');
+  if (!textarea) throw new Error('Composer textarea tidak ditemukan.');
+  const composerInput = textarea;
   main.append(page, editor, menu);
   const actionsMenu = popover ?? createPopover(main);
-  const creationRoots = new WeakMap();
+  const creationRoots = new WeakMap<Conversation, string>();
   // A modal dialog sits in the top layer, so its dropdowns must render inside it.
   function restoreMenu() {
     if (actionsMenu.panel?.parentNode === editor) actionsMenu.mountPoint.append(actionsMenu.panel);
   }
-  function editorMenu(opts) {
+  function editorMenu(opts: { anchor: HTMLElement; x?: number; y?: number; items: PopoverMenuItem[] }) {
     if (actionsMenu.panel && actionsMenu.panel.parentNode !== editor) editor.append(actionsMenu.panel);
     return actionsMenu.openMenu(opts);
   }
   function positionMenu() {
     if (menu.hidden) return;
     const box = main.getBoundingClientRect();
-    const anchor = textarea.getBoundingClientRect();
+    const anchor = composerInput.getBoundingClientRect();
     menu.style.left = Math.max(0, anchor.left - box.left) + 'px';
     menu.style.width = Math.min(380, anchor.width) + 'px';
     const above = anchor.top - box.top;
@@ -60,17 +164,20 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
   }
   if (typeof ResizeObserver === 'function') new ResizeObserver(positionMenu).observe(main);
   main.addEventListener('pointerdown', e => {
-    if (!menu.contains(e.target) && !editor.open) {
+    if (e.target instanceof Node && !menu.contains(e.target) && !editor.open) {
       menu.hidden = true;
       if (page.hidden) generation++;
     }
   });
-  textarea.addEventListener('draft-change', () => {
+  composerInput.addEventListener('draft-change', () => {
     menu.hidden = true;
     if (page.hidden) generation++;
   });
-  let generation = 0, owner, restorePanel = false, libraryRoot = '';
-  function setLibraryOpen(open) {
+  let generation = 0;
+  let owner: Conversation | undefined;
+  let restorePanel = false;
+  let libraryRoot = '';
+  function setLibraryOpen(open: boolean) {
     if (page.hidden === !open) return;
     page.hidden = !open;
     if (open) nav.setAttribute('aria-current', 'page');
@@ -82,11 +189,11 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
     setLibraryOpen(false);
     menu.hidden = true;
     if (editor.open) editor.close();
-    if (restorePanel) rightPanel.setOpen(true, false);
+    if (restorePanel) rightPanel?.setOpen(true, false);
     restorePanel = false;
   }
   page.hidden = menu.hidden = true;
-  function confirmAction(message) {
+  function confirmAction(message: string): Promise<boolean> {
     return new Promise(resolve => {
       const dialog = el('dialog', '', 'stasiun-dialog panel-confirm-dialog');
       const footer = el('div', '', 'dialog-footer');
@@ -101,12 +208,12 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
       dialog.showModal();
     });
   }
-  function guard(fn) {
-    return async (...args) => {
-      try { await fn(...args); } catch (e) { notify(e.message); }
+  function guard<A extends unknown[]>(fn: (...args: A) => Promise<unknown> | unknown) {
+    return async (...args: A) => {
+      try { await fn(...args); } catch (e) { notify(asErrorMessage(e)); }
     };
   }
-  const load = async (kind, chat = false, root) => {
+  const load = async (kind: ExtensionKind | '', chat = false, root?: string): Promise<ExtensionData> => {
     const { platform, repo, folder, conv, projects } = context();
     if (!platform || !repo) throw Error('Penyimpanan belum siap.');
     owner = conv;
@@ -118,20 +225,30 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
     const result = await catalog(platform, repo, selected, chat ? conv.id : null, kind);
     const group = result.scopes.find(g => g.root === selected);
     if (!group) throw Error(result.errors[0] || 'Lokasi tidak tersedia.');
-    return { platform, repo, conv, paths, kind, pickFolder, folder, group, ...result };
+    return { platform, repo, conv, paths, kind, pickFolder, folder, group, ...result, items: result.items as ExtensionItem[] };
   };
 
   // Every location at once: Global plus each known project or folder, read-only merge of their catalogs.
-  async function loadAll(platform, repo, conv, paths, kind, folder) {
+  async function loadAll(
+    platform: Platform,
+    repo: ExtensionRepo,
+    conv: Conversation,
+    paths: Map<string, string>,
+    kind: ExtensionKind | '',
+    folder: string,
+  ): Promise<ExtensionData> {
     const roots = [...paths.keys()];
     const results = await Promise.all(roots.map(r => catalog(platform, repo, r, null, kind)
-      .catch(error => ({ items: [], scopes: [], errors: [error.message] }))));
-    const items = [], scopes = [], errors = [];
+      .catch(error => ({ items: [], scopes: [], errors: [asErrorMessage(error)] }))));
+    const items: ExtensionItem[] = [];
+    const scopes: ExtensionCatalogGroup[] = [];
+    const errors: string[] = [];
     results.forEach((result, index) => {
       const r = roots[index];
       const label = r ? (paths.get(r) ?? r).replace(/^(Proyek|Folder) · /, '') + ' · ' : '';
-      if (!r) items.push(...result.items.filter(i => i.scope === 'Bawaan'));
-      items.push(...result.items.filter(i => i.scope !== 'Bawaan' && (i.root ?? '') === r));
+      const resultItems = result.items as ExtensionItem[];
+      if (!r) items.push(...resultItems.filter(i => i.scope === 'Bawaan'));
+      items.push(...resultItems.filter(i => i.scope !== 'Bawaan' && (i.root ?? '') === r));
       scopes.push(...result.scopes.filter(g => g.root === r));
       errors.push(...result.errors.map(e => label + e));
     });
@@ -140,10 +257,11 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
     return { platform, repo, conv, paths, kind, pickFolder, folder, group, items, scopes, errors: [...new Set(errors)], all: true };
   }
   /** Storage group that owns a catalog item; built-ins fall back to the current group. */
-  const groupOf = (data, item, fallback) => data.scopes.find(g => item?.base && g.root === (item.root ?? '')) ?? fallback;
+  const groupOf = (data: ExtensionData, item: ExtensionItem | null | undefined, fallback: ExtensionCatalogGroup): ExtensionCatalogGroup =>
+    data.scopes.find(g => item?.base && g.root === (item.root ?? '')) ?? fallback;
 
   /** Delete a user-owned skill or MCP server after confirmation. Resolves to false when cancelled. */
-  async function removeItem(data, group, item) {
+  async function removeItem(data: ExtensionData, group: ExtensionCatalogGroup, item: ExtensionItem): Promise<boolean> {
     if (item.scope === 'Bawaan') throw Error('Plugin bawaan tidak dapat dihapus.');
     if (!await confirmAction('Hapus ' + item.name + ' dari ' + (group.root || 'Global') + '?')) return false;
     if (item.kind === 'Skills') await group.skills.save(item.name, null, item.text);
@@ -154,7 +272,7 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
     return true;
   }
 
-  function edit(data, kind, group, item, draft) {
+  function edit(data: ExtensionData, kind: ExtensionKind, group: ExtensionCatalogGroup, item: ExtensionItem | null, draft?: SkillDraft) {
     data = { ...data, kind };
     const skill = kind === 'Skills';
     const locked = item?.scope === 'Bawaan';
@@ -180,13 +298,15 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
     const fields = el('div', '', 'dialog-form');
     form.append(fields);
     let pending = false;
-    const run = fn => async event => {
+    const run = (fn: () => Promise<unknown> | unknown) => async (event?: Event) => {
       if (pending || changing) return;
       pending = true;
-      const trigger = event?.currentTarget;
+      const trigger = typeof HTMLButtonElement !== 'undefined' && event?.currentTarget instanceof HTMLButtonElement
+        ? event.currentTarget
+        : null;
       if (trigger) setButtonBusy(trigger, true);
       error.textContent = '';
-      try { await fn(); } catch (e) { error.textContent = e.message; }
+      try { await fn(); } catch (e) { error.textContent = asErrorMessage(e); }
       finally {
         if (trigger) setButtonBusy(trigger, false);
         pending = false;
@@ -194,7 +314,7 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
     };
     let refreshDraft = () => {};
     let changing = false;
-    async function switchLocation(root) {
+    async function switchLocation(root: string): Promise<boolean> {
       if (pending || changing) return false;
       changing = true;
       try {
@@ -206,13 +326,13 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
         error.textContent = '';
         refreshDraft();
         return true;
-      } catch (e) { error.textContent = e.message; return false; }
+      } catch (e) { error.textContent = asErrorMessage(e); return false; }
       finally { changing = false; }
     }
     if (!locked) fields.append(locationField(data, group, item ? null : switchLocation, editorMenu));
     const name = input(fields, skill ? 'Nama skill' : 'Nama server', item?.name ?? draft?.name ?? '');
     name.placeholder = skill ? 'contoh-skill' : 'nama-server';
-    name.disabled = Boolean(item || draft?.text && draft.review);
+    name.disabled = Boolean(item || (draft?.text && draft.review));
     const finish = async () => {
       editor.close();
       if (!page.hidden) await show('', false, libraryRoot === ALL ? ALL : group.root);
@@ -224,7 +344,7 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
       const source = draft?.text ?? item?.text;
       const description = source ? null : input(form, 'Kapan skill ini digunakan?');
       if (description) description.placeholder = 'Misalnya, saat meninjau perubahan kode sebelum commit';
-      const content = input(form, source ? 'SKILL.md' : 'Instruksi', source ?? '', 'area');
+      const content = input(form, source ? 'SKILL.md' : 'Instruksi', source ?? '', 'area') as HTMLTextAreaElement;
       content.placeholder = 'Tulis langkah yang perlu diikuti agen…';
       content.readOnly = locked;
       content.rows = source ? 14 : 8;
@@ -234,7 +354,7 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
         : content.value;
       const preview = el('pre', '', 'ext-output form-input-mono');
       form.append(preview);
-      let previous;
+      let previous: ExtensionItem | undefined;
       const save = button('Simpan skill', run(async () => {
         const text = documentText();
         const parsed = parseSkill(text);
@@ -243,10 +363,10 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
         await finish();
       }), 'btn-primary');
       function refresh() {
-        previous = item ?? (draft?.review && data.items.find(i => i.scope === group.scope && (i.root ?? '') === group.root && i.name === name.value));
+        previous = item ?? (draft?.review ? data.items.find(i => i.scope === group.scope && (i.root ?? '') === group.root && i.name === name.value) : undefined);
         save.textContent = previous ? 'Perbarui skill' : 'Simpan skill';
         preview.textContent = previous && previous.text !== content.value
-          ? lineDiff(previous.text, content.value).diff.join('\n') : '';
+          ? lineDiff(previous.text ?? '', content.value).diff.join('\n') : '';
       }
       if (source) name.oninput = () => { content.value = content.value.replace(/^name:.*$/m, 'name: ' + name.value); };
       refreshDraft = content.oninput = refresh;
@@ -264,13 +384,14 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
       form.append(authBox);
       const bearer = input(authFields, 'Bearer token', '', 'password');
       bearer.autocomplete = 'off';
-      const pairs = (title, entries) => {
+      const pairs = (title: string, entries?: Record<string, string>) => {
         const list = el('div');
-        const rows = new Set();
+        const rows = new Set<[HTMLInputElement, HTMLInputElement]>();
         function add(key = '', value = '') {
           const row = el('div', '', 'form-path-row');
-          const k = input(row, 'Kunci', key), v = input(row, 'Nilai', value, 'password');
-          const pair = [k, v];
+          const k = input(row, 'Kunci', key) as HTMLInputElement;
+          const v = input(row, 'Nilai', value, 'password') as HTMLInputElement;
+          const pair: [HTMLInputElement, HTMLInputElement] = [k, v];
           rows.add(pair);
           const remove = button('', () => { rows.delete(pair); row.remove(); }, 'panel-icon-btn ext-pair-remove');
           remove.title = 'Hapus';
@@ -290,7 +411,8 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
       const auth = item?.auth ?? {};
       bearer.value = auth.bearer ?? '';
       authBox.open = Boolean(bearer.value || Object.keys(auth.headers ?? {}).length || Object.keys(auth.query ?? {}).length);
-      const headers = pairs('Header', auth.headers), query = pairs('Parameter URL', auth.query);
+      const headers = pairs('Header', auth.headers);
+      const query = pairs('Parameter URL', auth.query);
       const values = () => ({ bearer: bearer.value, headers: headers(), query: query() });
       const server = () => {
         if (item && url.value !== item.target && (bearer.value || Object.keys(headers()).length || Object.keys(query()).length)) {
@@ -306,7 +428,7 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
       toolsHead.append(el('h3', 'Daftar alat', 'ext-info-heading'));
       toolsSection.append(toolsHead, tools);
       form.append(toolsSection);
-      if (item) void showCachedTools(data.repo, toolsKey(group.keyBase ?? group.base, item.name, item.target), tools,
+      if (item) void showCachedTools(data.repo, toolsKey(group.keyBase ?? group.base, item.name, item.target ?? ''), tools,
         'Pilih Tes koneksi untuk membaca alat dari server.');
       else renderTools(tools, { state: 'idle', message: 'Pilih Tes koneksi untuk memeriksa server dan melihat alatnya.' });
       actions.append(button('Tes koneksi', run(async () => {
@@ -315,7 +437,7 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
         await loadTools(data, cfg, cwd, tools, toolsKey(group.keyBase ?? group.base, cfg.name, cfg.target));
       })), button('Simpan MCP', run(async () => {
         const cfg = server(), g = group;
-        if (!item && g.mcp.items.some(i => i.name === cfg.name)) throw Error('Nama MCP sudah dipakai.');
+        if (!item && g.mcp.items.some((i: { name: string }) => i.name === cfg.name)) throw Error('Nama MCP sudah dipakai.');
         const key = JSON.stringify([g.keyBase ?? g.base, 'MCP', cfg.name, cfg.target]);
         await data.repo.setSetting('ext.trust.' + key, false);
         await g.mcp.save(cfg.name, cfg.target);
@@ -331,7 +453,7 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
     editor.showModal();
   }
 
-  async function show(kind, chat = false, root) {
+  async function show(kind: ExtensionKind | '', chat = false, root?: string) {
     const id = ++generation;
     const entering = !chat && page.hidden;
     if (entering) {
@@ -343,7 +465,7 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
       page.replaceChildren(librarySkeleton());
       setLibraryOpen(true);
     }
-    let data;
+    let data: ExtensionData;
     try {
       data = await load(kind, chat, root);
     } catch (error) {
@@ -356,7 +478,8 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
     menu.hidden = !chat;
     setLibraryOpen(!chat);
     if (!chat) libraryRoot = root ?? group.root;
-    function makeToggle(item) {
+    function makeToggle(rawItem: ExtensionLibraryItem) {
+      const item = rawItem as ExtensionItem;
       const toggle = el('input', '', 'form-checkbox');
       toggle.type = 'checkbox';
       toggle.setAttribute('role', 'switch');
@@ -380,42 +503,47 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
         close, makeToggle,
         switchScope: async next => {
           try { await show(kind, false, next); return true; }
-          catch (e) { notify(e.message); return false; }
+          catch (e) { notify(asErrorMessage(e)); return false; }
         },
         start: guard(async () => {
           close();
           const conv = await start(group.root);
           if (conv) creationRoots.set(conv, group.root);
         }),
-        edit: (kind, item, draft) => guard(async () => {
-          if (item && kind === 'MCP') item.auth = await data.repo.getSetting(item.authKey, {});
-          if (context().conv === data.conv && !page.hidden) edit(data, kind, groupOf(data, item, group), item, draft);
+        edit: (editKind, rawItem, draft) => guard(async () => {
+          const item = (rawItem as ExtensionItem | null | undefined) ?? null;
+          if (item && editKind === 'MCP') item.auth = asMcpAuth(await data.repo.getSetting(item.authKey, {}));
+          if (context().conv === data.conv && !page.hidden) edit(data, editKind, groupOf(data, item, group), item, draft as SkillDraft | undefined);
         })(),
-        remove: item => guard(async () => {
+        remove: rawItem => guard(async () => {
+          const item = rawItem as ExtensionItem;
           if (!await removeItem(data, groupOf(data, item, group), item)) return;
           notify(item.name + ' dihapus.');
           if (!page.hidden) await show(kind, false, libraryRoot);
         })(),
-        info: item => guard(async () => {
-          const owner = groupOf(data, item, group);
-          await openMcpInfo(main, data, item, {
-            cwd: owner.root || await data.platform.fs.home(),
+        info: rawItem => guard(async () => {
+          const item = rawItem as ExtensionItem;
+          const itemOwner = groupOf(data, item, group);
+          await openMcpInfo(main, data, { ...item, keyBase: item.keyBase ?? itemOwner.keyBase ?? itemOwner.base ?? '', target: item.target ?? '' }, {
+            cwd: itemOwner.root || await data.platform.fs.home(),
             onEdit: guard(async () => {
-              item.auth = await data.repo.getSetting(item.authKey, {});
-              if (context().conv === data.conv && !page.hidden) edit(data, 'MCP', owner, item);
+              item.auth = asMcpAuth(await data.repo.getSetting(item.authKey, {}));
+              if (context().conv === data.conv && !page.hidden) edit(data, 'MCP', itemOwner, item);
             }),
           });
         })(),
       });
       return;
     }
+    if (!kind) return;
     menu.classList.remove('is-suggest');
     const search = renderChatMenu(menu, data, kind, {
       close, makeToggle,
       manage: guard(() => show('')),
-      info: item => guard(async () => {
+      info: rawItem => guard(async () => {
+        const item = rawItem as ExtensionItem;
         menu.hidden = true;
-        await openMcpInfo(main, data, item, { cwd: group.root || await data.platform.fs.home() });
+        await openMcpInfo(main, data, { ...item, keyBase: item.keyBase ?? group.keyBase ?? group.base ?? '', target: item.target ?? '' }, { cwd: group.root || await data.platform.fs.home() });
       })(),
     });
     menu.hidden = false;
@@ -433,31 +561,33 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
   const lead = el('span', '', 'sidebar-nav-lead');
   lead.append(createIcon('plug', { size: 16 }), el('span', 'Plugin'));
   nav.append(lead);
-  sidebar.querySelector('.sidebar-actions').append(nav);
+  sidebar.querySelector('.sidebar-actions')?.append(nav);
   main.addEventListener('review-skill', event => guard(async () => {
     const data = await load('Skills', false, creationRoots.get(context().conv));
     if (context().conv !== data.conv) return;
-    const draft = event.detail;
+    const detail = (event as { detail?: unknown }).detail;
+    const draft = detail && typeof detail === 'object' ? (detail as SkillDraft) : null;
+    if (!draft?.name) return;
     const old = data.items.findLast(i => i.name === draft.name && i.base &&
       (!creationRoots.has(data.conv) || i.scope === data.group.scope));
     edit(data, 'Skills', data.scopes.find(g => g.scope === old?.scope) ?? data.group, null, { ...draft, review: true });
   })());
-  textarea.addEventListener('input', guard(async event => {
+  composerInput.addEventListener('input', guard(async event => {
     const id = ++generation;
     menu.hidden = true;
-    if (event.isComposing) return;
-    const end = textarea.selectionStart;
-    const value = textarea.value;
-    if (end !== textarea.selectionEnd || /\S/.test(value.charAt(end))) return;
+    if ((event as { isComposing?: boolean }).isComposing) return;
+    const end = composerInput.selectionStart;
+    const value = composerInput.value;
+    if (end !== composerInput.selectionEnd || /\S/.test(value.charAt(end))) return;
     const prefix = value.slice(0, end);
     const command = /^\/([a-z-]*)$/i.exec(prefix);
     const skill = /^(?:\$|\/skill[ \t]+)([a-z0-9_-]*)$/i.exec(prefix);
     if (!command && !skill) return;
-    const pick = text => {
-      if (textarea.value !== value) return;
-      textarea.setRangeText(text + ' ', 0, end, 'end');
-      textarea.focus();
-      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    const pick = (text: string) => {
+      if (composerInput.value !== value) return;
+      composerInput.setRangeText(text + ' ', 0, end, 'end');
+      composerInput.focus();
+      composerInput.dispatchEvent(new Event('input', { bubbles: true }));
     };
     if (command) {
       const commands = [
@@ -468,30 +598,42 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
       positionMenu();
       return;
     }
+    if (!skill) return;
     const data = await load('Skills', true);
-    if (id !== generation || textarea.selectionStart !== end || textarea.selectionEnd !== end) return;
+    if (id !== generation || composerInput.selectionStart !== end || composerInput.selectionEnd !== end) return;
     const found = renderSkillSuggestions(menu, data.items, skill[1].toLowerCase(), name =>
       pick(prefix.startsWith('$') ? '$' + name : '/skill ' + name));
     menu.hidden = !found;
     positionMenu();
   }));
-  textarea.addEventListener('keydown', event => {
-    if (event.isComposing || menu.hidden || !menu.classList.contains('is-suggest') || !menu.firstElementChild?.matches('button')) return;
+  composerInput.addEventListener('keydown', event => {
+    const first = menu.firstElementChild as HTMLButtonElement | null;
+    const isButton = first && (typeof HTMLButtonElement !== 'undefined'
+      ? first instanceof HTMLButtonElement
+      : (first as unknown as { tag?: string }).tag === 'button');
+    if (event.isComposing || menu.hidden || !menu.classList.contains('is-suggest') || !isButton) return;
     if (event.key === 'Tab' || event.key === 'ArrowDown' ||
         (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey)) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (event.key === 'ArrowDown') menu.firstElementChild.focus();
-      else menu.firstElementChild.click();
+      if (event.key === 'ArrowDown') first.focus();
+      else first.click();
     }
   }, true);
   main.addEventListener('keydown', event => {
     if (event.key === 'Escape' && !editor.open) close();
   });
-  const sync = conv => {
-    if (owner && conv !== owner) { close(); owner = conv; }
-  };
-  sync.close = close;
-  sync.open = kind => guard(() => show(kind, true))();
+  const sync = Object.assign(
+    (conv: Conversation) => {
+      if (owner && conv !== owner) { close(); owner = conv; }
+    },
+    {
+      close,
+      open: (kind: string) => guard(() => {
+        const normalized: ExtensionKind | '' = kind === 'MCP' || kind === 'Skills' ? kind : '';
+        return show(normalized, true);
+      })(),
+    },
+  );
   return sync;
 }

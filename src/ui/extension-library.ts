@@ -1,33 +1,101 @@
 import { ALL, locationMenu } from './extension-location.js';
 import { createIcon } from './icons.js';
+import type { IconName } from './primitives.js';
+import type { PopoverMenuItem } from './popover.js';
 
-export function el(tag, text = '', cls = '') {
+export interface ExtensionLibraryItem {
+  kind: 'MCP' | 'Skills';
+  name: string;
+  scope: string;
+  root?: string;
+  enabled?: boolean;
+  trusted?: boolean;
+  description?: string;
+  target?: string;
+  text?: string;
+  authKey?: string;
+  keyBase?: string;
+  [key: string]: unknown;
+}
+
+export interface ExtensionScopeGroup {
+  scope: string;
+  root: string;
+  mcp?: boolean;
+  [key: string]: unknown;
+}
+
+export interface ExtensionCatalogData {
+  all?: boolean;
+  folder?: string;
+  kind?: 'MCP' | 'Skills' | '';
+  paths?: Map<string, string>;
+  scopes: ExtensionScopeGroup[];
+  items: ExtensionLibraryItem[];
+  errors: string[];
+  pickFolder?: (initial: string, onPick: (root: string) => Promise<void> | void) => void;
+  [key: string]: unknown;
+}
+
+export interface ExtensionLibraryHandlers {
+  close: () => void;
+  start: () => void;
+  switchScope: (root: string) => Promise<boolean>;
+  edit: (kind: 'MCP' | 'Skills', item?: ExtensionLibraryItem | null, draft?: { name?: string; text?: string }) => void;
+  makeToggle: (item: ExtensionLibraryItem) => HTMLInputElement;
+  info?: (item: ExtensionLibraryItem) => void;
+  remove: (item: ExtensionLibraryItem) => void;
+  openMenu: (opts: { anchor: HTMLElement; align?: 'left' | 'right'; items: PopoverMenuItem[] }) => unknown;
+}
+
+export function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  text = '',
+  cls = '',
+): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   node.className = cls;
   node.textContent = text;
   return node;
 }
-export function button(label, run, cls = 'btn-secondary') {
+
+export function button(
+  label: string,
+  run: (event: MouseEvent) => unknown,
+  cls = 'btn-secondary',
+): HTMLButtonElement {
   const node = el('button', label, cls);
   node.type = 'button';
   node.onclick = run;
   return node;
 }
-export function input(parent, title, value = '', type = 'text') {
+
+export function input(
+  parent: HTMLElement,
+  title: string,
+  value = '',
+  type = 'text',
+): HTMLInputElement | HTMLTextAreaElement {
   const label = el('label', '', 'form-field');
   label.append(el('span', title, 'form-label'));
-  const field = el(type === 'area' ? 'textarea' : 'input', '', 'form-input');
   if (type === 'area') {
+    const field = el('textarea', '', 'form-input');
     field.classList.add('form-input-mono');
     field.rows = 14;
-  } else field.type = type;
+    field.value = value;
+    label.append(field);
+    parent.append(label);
+    return field;
+  }
+  const field = el('input', '', 'form-input');
+  field.type = type;
   field.value = value;
   label.append(field);
   parent.append(label);
   return field;
 }
 
-function iconButton(icon, title, action) {
+function iconButton(icon: IconName, title: string, action: () => unknown): HTMLButtonElement {
   const node = button('', action, 'panel-icon-btn');
   node.title = title;
   node.setAttribute('aria-label', title);
@@ -38,10 +106,10 @@ function iconButton(icon, title, action) {
 const PREVIEW = 5;
 
 /** Loading placeholder that mirrors the Plugin page layout so nothing jumps when data arrives. */
-export function librarySkeleton() {
+export function librarySkeleton(): HTMLDivElement {
   const body = el('div', '', 'ext-library ext-skeleton');
   body.setAttribute('aria-busy', 'true');
-  const bone = cls => el('span', '', 'skeleton-line ' + cls);
+  const bone = (cls: string) => el('span', '', 'skeleton-line ' + cls);
   const heading = el('div', '', 'ext-headline');
   heading.append(bone('ext-bone-title'));
   const bar = el('div', '', 'ext-toolbar');
@@ -61,9 +129,8 @@ export function librarySkeleton() {
 
 /**
  * Library-wide status: the default every chat starts with (a chat can still override it from its own menu).
- * @param {any} item
  */
-export function statusBadge(item) {
+export function statusBadge(item: Pick<ExtensionLibraryItem, 'kind' | 'trusted' | 'enabled'>): HTMLSpanElement {
   const [label, title, state] = item.kind === 'MCP' && !item.trusted
     ? ['Belum diizinkan', 'Aktifkan untuk mengizinkan koneksi ke server ini', 'pending']
     : item.enabled ? ['Aktif', 'Aktif untuk semua chat baru', 'on'] : ['Nonaktif', 'Tidak dimuat di chat baru', 'off'];
@@ -73,7 +140,11 @@ export function statusBadge(item) {
   return badge;
 }
 
-function pluginRow(item, handlers, render) {
+function pluginRow(
+  item: ExtensionLibraryItem,
+  handlers: ExtensionLibraryHandlers,
+  render: () => void,
+): HTMLDivElement {
   const builtin = item.scope === 'Bawaan';
   const skill = item.kind === 'Skills';
   const row = el('div', '', 'ext-card');
@@ -91,20 +162,25 @@ function pluginRow(item, handlers, render) {
   copy.append(name, meta);
   open.append(createIcon(builtin ? 'sparkle' : skill ? 'layers' : 'globe', { size: 20 }), copy);
   const more = iconButton('more-horizontal', 'Opsi ' + item.name, () => {
-    /** @type {any[]} */
-    const items = [
+    const items: PopoverMenuItem[] = [
       { label: builtin ? 'Lihat' : 'Edit', icon: builtin ? 'file' : 'pencil', onSelect: edit },
       { label: item.enabled ? 'Nonaktifkan' : 'Aktifkan', icon: 'check', onSelect: async () => {
         const toggle = handlers.makeToggle(item);
         toggle.checked = !item.enabled;
-        await toggle.onchange();
+        await toggle.onchange?.(new Event('change'));
         render();
       } },
     ];
-    if (!skill && handlers.info) items.unshift({ label: 'Info dan alat', icon: 'info', onSelect: () => handlers.info(item) });
-    if (skill) items.push({ label: 'Duplikat', icon: 'copy', onSelect: () => handlers.edit('Skills', null, {
-      name: item.name + '-salinan', text: item.text.replace(/^name:.*$/m, 'name: ' + item.name + '-salinan'),
-    }) });
+    if (!skill && handlers.info) {
+      const showInfo = handlers.info;
+      items.unshift({ label: 'Info dan alat', icon: 'info', onSelect: () => showInfo(item) });
+    }
+    if (skill) {
+      const text = typeof item.text === 'string' ? item.text : '';
+      items.push({ label: 'Duplikat', icon: 'copy', onSelect: () => handlers.edit('Skills', null, {
+        name: item.name + '-salinan', text: text.replace(/^name:.*$/m, 'name: ' + item.name + '-salinan'),
+      }) });
+    }
     if (!builtin) items.push({ separator: true }, { label: 'Hapus', icon: 'trash', danger: true, onSelect: () => handlers.remove(item) });
     handlers.openMenu({ anchor: more, align: 'right', items });
   });
@@ -113,27 +189,34 @@ function pluginRow(item, handlers, render) {
   return row;
 }
 
+type LibrarySection = [scope: string, heading: string, owns: (item: ExtensionLibraryItem) => boolean, path?: string];
+
 /**
  * Sections shown on the Plugin page: [key, heading, item predicate, optional path].
  * The "Semua lokasi" view lists Global first, then one section per project or folder.
  */
-function sectionsFor(data, group) {
-  const bundled = ['Bawaan', 'Bawaan StasiunAI', i => i.scope === 'Bawaan'];
+function sectionsFor(data: ExtensionCatalogData, group: ExtensionScopeGroup): LibrarySection[] {
+  const bundled: LibrarySection = ['Bawaan', 'Bawaan StasiunAI', i => i.scope === 'Bawaan'];
   if (!data.all) {
-    const groups = [[group.scope, 'Plugin Anda', i => i.scope === group.scope]];
+    const groups: LibrarySection[] = [[group.scope, 'Plugin Anda', i => i.scope === group.scope]];
     if (group.root) groups.push(['Global', 'Global', i => i.scope === 'Global']);
     return [...groups, bundled];
   }
-  const paths = data.paths ?? new Map();
-  const roots = data.scopes.map(g => g.root).filter(r => r && r !== ALL);
+  const paths = data.paths ?? new Map<string, string>();
+  const roots = data.scopes.map(g => g.root).filter((r): r is string => Boolean(r) && r !== ALL);
   return [
     ['', 'Global', i => i.scope === 'Global'],
-    ...roots.map(r => [r, (paths.get(r) ?? r).replace(/^(Proyek|Folder) · /, ''), i => i.scope !== 'Bawaan' && i.root === r, r]),
+    ...roots.map((r): LibrarySection => [r, (paths.get(r) ?? r).replace(/^(Proyek|Folder) · /, ''), i => i.scope !== 'Bawaan' && i.root === r, r]),
     bundled,
   ];
 }
 
-export function libraryPage(page, data, group, handlers) {
+export function libraryPage(
+  page: HTMLElement,
+  data: ExtensionCatalogData,
+  group: ExtensionScopeGroup,
+  handlers: ExtensionLibraryHandlers,
+): void {
   const body = el('div', '', 'ext-library');
   const heading = el('header', '', 'ext-headline');
   const title = el('h1', 'Plugin', 'gate-title');
@@ -150,8 +233,8 @@ export function libraryPage(page, data, group, handlers) {
   tabs.setAttribute('role', 'group');
   tabs.setAttribute('aria-label', 'Jenis plugin');
   let filter = '';
-  const expanded = new Set();
-  const filters = [['', 'Semua'], ['MCP', 'Konektor'], ['Skills', 'Skills']];
+  const expanded = new Set<string>();
+  const filters: [string, string][] = [['', 'Semua'], ['MCP', 'Konektor'], ['Skills', 'Skills']];
   for (const [key, label] of filters) {
     tabs.append(button(label, () => { filter = key; render(); }, 'theme-segment-btn'));
   }
@@ -169,8 +252,8 @@ export function libraryPage(page, data, group, handlers) {
   page.replaceChildren(body);
   if (data.errors.length) body.append(el('p', data.errors.join('\n'), 'form-error'));
 
-  function render() {
-    filters.forEach(([key], index) => tabs.children[index].setAttribute('aria-pressed', String(key === filter)));
+  function render(): void {
+    filters.forEach(([key], index) => tabs.children[index]?.setAttribute('aria-pressed', String(key === filter)));
     sections.replaceChildren();
     const query = search.value.toLowerCase().trim();
     const groups = sectionsFor(data, group);
@@ -180,11 +263,11 @@ export function libraryPage(page, data, group, handlers) {
       if (!items.length) continue;
       const section = el('section', '', 'ext-section');
       const head = el('div', '', 'ext-section-head');
-      const title = el('h2');
-      title.append(el('span', label));
-      if (path) title.append(el('span', path, 'ext-section-path'));
-      head.append(title);
-      const all = expanded.has(scope) || query;
+      const titleEl = el('h2');
+      titleEl.append(el('span', label));
+      if (path) titleEl.append(el('span', path, 'ext-section-path'));
+      head.append(titleEl);
+      const all = expanded.has(scope) || Boolean(query);
       if (items.length > PREVIEW && !query) {
         const more = button('', () => {
           if (expanded.has(scope)) expanded.delete(scope); else expanded.add(scope);

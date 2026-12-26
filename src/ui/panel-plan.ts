@@ -5,14 +5,20 @@ import { t } from '../core/i18n/index.js';
 import { createIcon } from './icons.js';
 import { createMarkdownView } from './markdown.js';
 import { createSpinner } from './spinner.js';
+import type { AgentStep, Conversation } from './state.js';
 
-/**
- * Normalize a plan item's status to done | running | pending.
- * @param {any} item
- * @returns {'done'|'running'|'pending'}
- */
-function normalizeItemStatus(item) {
-  if (!item || typeof item !== 'object') return 'pending';
+export interface PlanItem {
+  text: string;
+  status: 'done' | 'running' | 'pending';
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** Normalize a plan item's status to done | running | pending. */
+function normalizeItemStatus(item: unknown): PlanItem['status'] {
+  if (!isRecord(item)) return 'pending';
   if (item.completed === true || item.done === true || item.checked === true) return 'done';
   const raw = String(item.status ?? item.state ?? '').toLowerCase();
   if (/done|complete|finish|checked/.test(raw)) return 'done';
@@ -23,11 +29,9 @@ function normalizeItemStatus(item) {
 /**
  * Extract checklist items from a plan step detail if it is an array (or JSON-encoded array/object).
  * Returns null if the detail should be rendered as Markdown text instead.
- * @param {any} detail
- * @returns {Array<{ text: string, status: 'done'|'running'|'pending' }> | null}
  */
-export function parsePlanItems(detail) {
-  let parsed = detail;
+export function parsePlanItems(detail: unknown): PlanItem[] | null {
+  let parsed: unknown = detail;
   if (typeof detail === 'string') {
     const trimmed = detail.trim();
     if (!trimmed) return null;
@@ -42,13 +46,14 @@ export function parsePlanItems(detail) {
     }
   }
 
-  let list = null;
+  let list: unknown[] | null = null;
   if (Array.isArray(parsed)) {
     list = parsed;
-  } else if (parsed && typeof parsed === 'object') {
+  } else if (isRecord(parsed)) {
     for (const key of ['items', 'todos', 'steps', 'plan']) {
-      if (Array.isArray(parsed[key])) {
-        list = parsed[key];
+      const value = parsed[key];
+      if (Array.isArray(value)) {
+        list = value;
         break;
       }
     }
@@ -57,21 +62,18 @@ export function parsePlanItems(detail) {
 
   return list.map((entry) => {
     if (typeof entry === 'string') {
-      return { text: entry, status: /** @type {const} */ ('pending') };
+      return { text: entry, status: 'pending' as const };
     }
+    const obj = isRecord(entry) ? entry : null;
     const text = String(
-      entry?.text ?? entry?.content ?? entry?.title ?? entry?.step ?? entry?.description ?? '',
+      obj?.text ?? obj?.content ?? obj?.title ?? obj?.step ?? obj?.description ?? '',
     ).trim() || JSON.stringify(entry);
     return { text, status: normalizeItemStatus(entry) };
   });
 }
 
-/**
- * Build a checklist DOM list for parsed plan items.
- * @param {Array<{ text: string, status: 'done'|'running'|'pending' }>} items
- * @param {boolean} [isLive]
- */
-function renderChecklist(items, isLive = false) {
+/** Build a checklist DOM list for parsed plan items. */
+function renderChecklist(items: PlanItem[], isLive = false) {
   const ul = document.createElement('ul');
   ul.className = 'plan-checklist';
   ul.setAttribute('role', 'list');
@@ -100,12 +102,8 @@ function renderChecklist(items, isLive = false) {
   return ul;
 }
 
-/**
- * Render a single plan step either as a checklist or sanitized Markdown.
- * @param {import('./state.js').AgentStep} step
- * @param {boolean} [isLive]
- */
-function renderPlanBody(step, isLive = false) {
+/** Render a single plan step either as a checklist or sanitized Markdown. */
+function renderPlanBody(step: AgentStep, isLive = false) {
   const todos = step.info?.op === 'todo' ? step.info.todos : null;
   if (todos?.length === 0) {
     const empty = document.createElement('p');
@@ -124,13 +122,9 @@ function renderPlanBody(step, isLive = false) {
   return md.host;
 }
 
-/**
- * Collect all `kind: 'plan'` steps from a conversation with their live state.
- * @param {import('./state.js').Conversation | null} conv
- */
-function collectPlanEntries(conv) {
-  /** @type {Array<{ step: import('./state.js').AgentStep, live: boolean }>} */
-  const entries = [];
+/** Collect all `kind: 'plan'` steps from a conversation with their live state. */
+function collectPlanEntries(conv: Conversation | null) {
+  const entries: Array<{ step: AgentStep; live: boolean }> = [];
   for (const msg of conv?.messages || []) {
     const msgLive = msg.status === 'streaming';
     const msgTerminal = msg.status === 'done' || msg.status === 'error' || msg.status === 'stopped' || msg.status === 'superseded';
@@ -143,19 +137,13 @@ function collectPlanEntries(conv) {
   return entries;
 }
 
-/**
- * Collect all `kind: 'plan'` steps from a conversation in chronological order.
- * @param {import('./state.js').Conversation | null} conv
- */
-export function collectPlanSteps(conv) {
+/** Collect all `kind: 'plan'` steps from a conversation in chronological order. */
+export function collectPlanSteps(conv: Conversation | null): AgentStep[] {
   return collectPlanEntries(conv).map((entry) => entry.step);
 }
 
-/**
- * Create the Rencana (Plan) tab view.
- * @param {HTMLElement} container
- */
-export function createPlanTab(container) {
+/** Create the Rencana (Plan) tab view. */
+export function createPlanTab(container: HTMLElement) {
   container.className = 'panel-tab-view panel-plan';
 
   const body = document.createElement('div');
@@ -164,8 +152,7 @@ export function createPlanTab(container) {
 
   let lastSignature = '';
 
-  /** @param {import('./state.js').Conversation | null} conv */
-  function render(conv) {
+  function render(conv: Conversation | null): void {
     const entries = collectPlanEntries(conv);
     const sig = `${conv?.id || ''}|${entries.map(({ step: p, live }) => `${p.id}:${p.state}:${live}:${p.title}:${typeof p.detail === 'string' ? p.detail : JSON.stringify(p.detail)}:${JSON.stringify(p.info?.todos ?? '')}`).join('||')}`;
     if (sig === lastSignature) return;

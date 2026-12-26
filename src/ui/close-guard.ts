@@ -3,20 +3,20 @@
 // and no custom close/quit API is exposed on desktop.window or desktop.app, so beforeunload is the
 // only documented lifecycle hook available to request confirmation before closing.
 
+export interface CloseGuardState {
+  platformMode: string;
+  runningCount: number;
+  hasBackgroundWork: boolean;
+  queuedCount: number;
+  hasDirtyFiles: boolean;
+}
+
 /**
  * Determine whether closing or reloading the window should ask for confirmation.
  * In desktop mode, always confirm so the app does not close immediately (closing stops local agents).
  * In other modes (bridge, fake, demo), confirm only while work is active or files are unsaved.
- * @param {{
- *   platformMode: string,
- *   runningCount: number,
- *   hasBackgroundWork: boolean,
- *   queuedCount: number,
- *   hasDirtyFiles: boolean,
- * }} state
- * @returns {boolean}
  */
-export function shouldConfirmBeforeUnload(state) {
+export function shouldConfirmBeforeUnload(state: CloseGuardState): boolean {
   if (state.platformMode === 'desktop') return true;
   return (
     state.runningCount > 0 ||
@@ -28,13 +28,13 @@ export function shouldConfirmBeforeUnload(state) {
 
 /**
  * Attach a beforeunload listener that prompts before closing when shouldConfirm() returns true.
- * @param {Pick<Window, 'addEventListener' | 'removeEventListener'>} target
- * @param {() => boolean} shouldConfirm
- * @returns {() => void} Unsubscribe callback.
+ * Returns an unsubscribe callback.
  */
-export function bindCloseGuard(target, shouldConfirm) {
-  /** @param {BeforeUnloadEvent} event */
-  const handleBeforeUnload = (event) => {
+export function bindCloseGuard(
+  target: Pick<Window, 'addEventListener' | 'removeEventListener'>,
+  shouldConfirm: () => boolean,
+): () => void {
+  const handleBeforeUnload = (event: BeforeUnloadEvent): void => {
     if (!shouldConfirm()) return;
     event.preventDefault();
     event.returnValue = '';

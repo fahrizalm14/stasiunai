@@ -3,18 +3,39 @@
 
 import { createIcon } from './icons.js';
 import { formatCwdLabel } from './time.js';
+import type { Conversation } from './state.js';
+import type { PopoverMenuItem } from './popover.js';
+import type { ToastOptions } from './toast.js';
+import type { createWorktreeDialog } from './worktree-dialog.js';
 
-/** @typedef {import('./state.js').Conversation} Conversation */
+export interface WorktreePillController {
+  busy: (conv: Conversation) => boolean;
+  carriesByDefault?: (conv: Conversation) => boolean;
+  moveToWorktree: (conv: Conversation, opts: { carryChanges: boolean }) => Promise<{ dirty?: boolean; carried?: boolean } | void>;
+  blocks: (conv: Conversation) => Promise<string[]>;
+  remove: (conv: Conversation) => Promise<string[]>;
+  queuedInWorktree?: (conv: Conversation) => unknown[];
+  originPath?: (conv: Conversation) => string;
+  recover: (conv: Conversation, target: 'recreate' | 'project', opts?: { queued?: 'move' | 'cancel' }) => Promise<void>;
+  choose: (conv: Conversation, mode: 'project' | 'worktree') => void;
+}
 
-/**
- * @param {{
- *   worktrees: ReturnType<typeof import('./worktrees.js').createWorktrees>,
- *   popover: { openMenu: (opts: any) => any },
- *   dialog: ReturnType<typeof import('./worktree-dialog.js').createWorktreeDialog>,
- *   toast?: (message: string, options?: object) => void,
- * }} deps
- */
-export function createWorktreePill({ worktrees, popover, dialog, toast = () => {} }) {
+export interface WorktreePillDeps {
+  worktrees: WorktreePillController;
+  popover: {
+    openMenu: (opts: {
+      anchor: HTMLElement;
+      align?: 'left' | 'right';
+      preferAbove?: boolean;
+      className?: string;
+      items: PopoverMenuItem[];
+    }) => unknown;
+  };
+  dialog: ReturnType<typeof createWorktreeDialog>;
+  toast?: (message: string, options?: ToastOptions) => void;
+}
+
+export function createWorktreePill({ worktrees, popover, dialog, toast = () => {} }: WorktreePillDeps) {
   const pill = document.createElement('button');
   pill.type = 'button';
   pill.className = 'composer-pill pill-worktree';
@@ -28,18 +49,15 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
     createIcon('chevron-down', { size: 13, className: 'pill-chevron' }),
   );
 
-  /** @type {Conversation | null} */
-  let conv = null;
+  let conv: Conversation | null = null;
   let working = false;
   let lastKey = '';
 
-  /** @param {Conversation} current */
-  function originLabel(current) {
+  function originLabel(current: Conversation): string {
     return current.projectId ? 'Folder proyek' : 'Folder ini';
   }
 
-  /** @param {Conversation} current */
-  function describe(current) {
+  function describe(current: Conversation): { text: string; tone: string; title: string } {
     if (current.worktree) {
       const base = current.worktree.base.slice(0, 7);
       return current.worktreeMissing
@@ -57,21 +75,23 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
     return { text: originLabel(current), tone: 'local', title: 'Chat bekerja langsung di folder asal.' };
   }
 
-  /** @param {() => Promise<void>} task @param {string} failure */
-  async function act(task, failure) {
+  async function act(task: () => Promise<void>, failure: string): Promise<void> {
     if (working) return;
     working = true;
     render(true);
     try { await task(); }
-    catch (error) { toast(`${failure} ${error?.message ?? ''}`.trim(), { tone: 'error' }); }
+    catch (error) {
+      const message = error instanceof Error ? error.message : '';
+      toast(`${failure} ${message}`.trim(), { tone: 'error' });
+    }
     finally {
       working = false;
       render(true);
     }
   }
 
-  /** Ongoing chat: confirm, then move it into a new worktree. @param {Conversation} current */
-  function confirmMove(current) {
+  /** Ongoing chat: confirm, then move it into a new worktree. */
+  function confirmMove(current: Conversation): void {
     if (worktrees.busy(current)) {
       toast('Tunggu tugas dan subtugas latar belakang chat ini selesai sebelum pindah ke worktree.', { tone: 'error' });
       return;
@@ -91,7 +111,7 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
       },
       confirmLabel: 'Pindahkan',
       onConfirm: async checked => {
-        const result = await worktrees.moveToWorktree(current, { carryChanges: Boolean(checked) });
+        const result = (await worktrees.moveToWorktree(current, { carryChanges: Boolean(checked) })) || undefined;
         const note = result?.dirty && !result?.carried ? ' Perubahan yang belum di-commit tetap di folder asal.'
           : result?.carried ? ' Perubahan lokal yang belum di-commit ikut dibawa ke worktree.' : '';
         toast(`Chat sekarang bekerja di worktree.${note}`, { tone: 'success' });
@@ -99,8 +119,8 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
     });
   }
 
-  /** Check what blocks removal, then confirm. @param {Conversation} current */
-  async function confirmRemove(current) {
+  /** Check what blocks removal, then confirm. */
+  async function confirmRemove(current: Conversation): Promise<void> {
     const reasons = await worktrees.blocks(current);
     const path = current.worktree?.path ?? '';
     if (reasons.length) {
@@ -130,9 +150,9 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
 
   /**
    * "Pakai folder asal": ask how to handle queued tasks still bound to the missing worktree
-   * before detaching it, so no task silently runs with the old folder. @param {Conversation} current
+   * before detaching it, so no task silently runs with the old folder.
    */
-  async function recoverOrigin(current) {
+  async function recoverOrigin(current: Conversation): Promise<void> {
     const queued = worktrees.queuedInWorktree?.(current) ?? [];
     const snapshot = Boolean(current.worktreeSnapshot);
     if (!queued.length && !snapshot) {
@@ -157,7 +177,7 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
       confirmLabel: queued.length ? `Pindahkan ${label} ke folder asal` : 'Pakai folder asal',
       ...(queued.length ? { secondaryLabel: `Batalkan ${label}`, secondaryDanger: true } : {}),
       onConfirm: async () => {
-        await worktrees.recover(current, 'project', ...(queued.length ? [{ queued: /** @type {'move'} */ ('move') }] : []));
+        await worktrees.recover(current, 'project', queued.length ? { queued: 'move' } : undefined);
         toast(queued.length ? `${label} dipindahkan ke folder asal.` : 'Chat kembali ke folder asal.', { tone: 'success' });
       },
       ...(queued.length ? {
@@ -169,8 +189,7 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
     });
   }
 
-  /** @param {Conversation} current */
-  function menuItems(current) {
+  function menuItems(current: Conversation): PopoverMenuItem[] {
     const draft = !current.messages.length;
     const origin = current.worktree?.repo ?? current.cwd ?? '~';
     if (current.worktree?.path && current.worktreeMissing) {
@@ -191,8 +210,7 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
       ];
     }
     const inWorktree = Boolean(current.worktree) || (draft && current.workdirMode === 'worktree');
-    /** @type {any[]} */
-    const items = [
+    const items: PopoverMenuItem[] = [
       { sectionLabel: 'Folder kerja chat' },
       {
         label: originLabel(current), icon: 'folder', role: 'menuitemradio', checked: !inWorktree,
@@ -230,8 +248,7 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
     });
   });
 
-  /** @param {boolean} [force] */
-  function render(force = false) {
+  function render(force = false): void {
     if (!conv) return;
     const current = conv;
     const visible = Boolean(current.worktree || current.gitBase);
@@ -249,8 +266,7 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
 
   return {
     el: pill,
-    /** @param {Conversation} next */
-    render(next) {
+    render(next: Conversation): void {
       conv = next;
       render();
     },

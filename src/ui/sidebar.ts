@@ -3,34 +3,35 @@
 import { createBrandMarkSvg } from './icon.js';
 import { createIcon } from './icons.js';
 import { createSidebarLists } from './sidebar-lists.js';
-import { getLocale, t } from '../core/i18n/index.js';
+import { getLocale, t, type Locale } from '../core/i18n/index.js';
+import type { AppState, Conversation, Project } from './state.js';
+import type { MenuItem } from './conv-menu.js';
+import type { sidebarConversationStatus } from './task-panel.js';
 
-/**
- * Create and manage the sidebar UI.
- * @param {HTMLElement} container
- * @param {{
- *   onNewChat: () => void,
- *   onNewChatInProject?: (projectId: string) => void,
- *   onOpenSearch?: () => void,
- *   onSelectConversation: (id: string) => void,
- *   onRenameConversation: (id: string, title: string) => void | Promise<void>,
- *   onMoveConversation?: (id: string, projectId: string) => void | Promise<void>,
- *   onTogglePin: (id: string) => void | Promise<void>,
- *   onArchiveConversation: (id: string) => void | Promise<void>,
- *   onDeleteConversation?: (id: string, title: string) => void,
- *   onNewProject: () => void,
- *   onEditProject: (project: import('./state.js').Project) => void,
- *   onArchiveProject: (id: string) => void | Promise<void>,
- *   onOpenMenu: (opts: { anchor?: HTMLElement, x?: number, y?: number, items: import('./conv-menu.js').MenuItem[] }) => void,
- *   getQuotaLevel?: (state: any) => ({ remaining: number|null, tone?: string, title?: string } | null),
- *   onOpenSettings: () => void,
- *   onOpenQuota?: (anchor: HTMLElement) => void,
- *   toggleButton?: HTMLElement,
- *   onStopConversation?: (id: string) => void,
- *   getConversationStatus?: (conv: import('./state.js').Conversation) => ReturnType<typeof import('./task-panel.js').sidebarConversationStatus>,
- * }} handlers
- */
-export function createSidebar(container, handlers) {
+export interface SidebarHandlers {
+  onNewChat: () => void;
+  onNewChatInProject?: (projectId: string) => void;
+  onOpenSearch?: () => void;
+  onSelectConversation: (id: string) => void;
+  onRenameConversation: (id: string, title: string) => void | Promise<void>;
+  onMoveConversation?: (id: string, projectId: string) => void | Promise<void>;
+  onTogglePin: (id: string) => void | Promise<void>;
+  onArchiveConversation: (id: string) => void | Promise<void>;
+  onDeleteConversation?: (id: string, title: string) => void;
+  onNewProject: () => void;
+  onEditProject: (project: Project) => void;
+  onArchiveProject: (id: string) => void | Promise<void>;
+  onOpenMenu: (opts: { anchor?: HTMLElement; x?: number; y?: number; items: MenuItem[] }) => void;
+  getQuotaLevel?: (state: AppState) => { remaining: number | null; tone?: string; title?: string } | null;
+  onOpenSettings: () => void;
+  onOpenQuota?: (anchor: HTMLElement) => void;
+  toggleButton?: HTMLElement;
+  onStopConversation?: (id: string) => void;
+  getConversationStatus?: (conv: Conversation) => ReturnType<typeof sidebarConversationStatus>;
+}
+
+/** Create and manage the sidebar UI. */
+export function createSidebar(container: HTMLElement, handlers: SidebarHandlers) {
   container.className = 'sidebar';
 
   // Brand row: same height as the chat topbar, doubles as the window drag strip.
@@ -223,7 +224,7 @@ export function createSidebar(container, handlers) {
   container.replaceChildren(brandRow, actions, scrollBody, footer);
 
   // Static labels follow the active language. render() re-applies them when the language changes.
-  let appliedLocale = null;
+  let appliedLocale: Locale | null = null;
   function applyStaticLabels() {
     newChatBtn.title = `${t('sidebar.new_chat')} (⌘N)`;
     newChatLabel.textContent = t('sidebar.new_chat');
@@ -242,7 +243,7 @@ export function createSidebar(container, handlers) {
   applyStaticLabels();
 
   let pluginOpen = false;
-  let latestState;
+  let latestState: AppState | undefined;
   const renderLists = createSidebarLists({
     projectListEl,
     pinnedSection,
@@ -256,11 +257,8 @@ export function createSidebar(container, handlers) {
     focusFallback: () => newChatBtn.focus(),
   }, handlers);
 
-  /**
-   * Render sidebar from latest state.
-   * @param {ReturnType<typeof import('./state.js').createStore>['state']} state
-   */
-  function render(state) {
+  /** Render sidebar from latest state. */
+  function render(state: AppState): void {
     if (appliedLocale !== getLocale()) applyStaticLabels();
     // Lets CSS reserve room for the macOS traffic lights (hiddenInset window) only in the desktop app.
     if (document.documentElement.dataset.platform !== state.platformMode) {
@@ -278,19 +276,19 @@ export function createSidebar(container, handlers) {
 
     const level = handlers.getQuotaLevel?.(state) ?? null;
     const remaining = level && typeof level.remaining === 'number' ? level.remaining : null;
-    const shown = remaining === null ? 0 : level.tone === 'danger' ? 1 : remaining;
+    const shown = remaining === null ? 0 : level?.tone === 'danger' ? 1 : remaining;
     quotaFill.setAttribute('stroke-dashoffset', String(RING_LEN * (1 - shown)));
-    quotaMeter.dataset.tone = remaining === null ? 'unknown' : level.tone || 'normal';
+    quotaMeter.dataset.tone = remaining === null ? 'unknown' : level?.tone || 'normal';
     quotaText.textContent = remaining === null ? '–' : `${Math.round(Math.max(0, Math.min(1, remaining)) * 100)}%`;
     const quotaTitle = level?.title || 'Kuota belum diketahui';
     quotaBtn.title = quotaTitle;
     quotaBtn.setAttribute('aria-label', `Kuota: ${quotaTitle}`);
 
     latestState = state;
-    renderLists(pluginOpen ? { ...state, activeConversationId: null } : state);
+    renderLists(pluginOpen ? { ...state, activeConversationId: '' } : state);
   }
 
-  function setPluginOpen(open) {
+  function setPluginOpen(open: boolean): void {
     pluginOpen = open;
     if (latestState) render(latestState);
   }

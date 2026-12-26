@@ -16,33 +16,80 @@ import { cleanLegacyBlocks, ensureProjectLink } from '../core/memory/sync.js';
 import { createInternalTask, INTERNAL_TASK_SETTING } from './internal-task.js';
 import { createUsageLedger, summarizeUsage } from '../core/usage-ledger.js';
 import { buildWorktreeContext } from '../core/worktree-context.js';
+import type { Platform } from '../platform/contract.js';
+import type { MemoryConversation } from '../core/memory/chat-actions.js';
+import type { ProgressListener } from '../core/handoff.js';
+import type { SessionMemoryRow } from '../core/store/session-memories.js';
+import type { Worktree } from '../core/worktree.js';
+import type { Conversation } from './state.js';
+
+export type ExtractMode = 'off' | 'suggest' | 'auto';
 
 const MARK_PREFIX = 'memoryMark:';
 const SNAPSHOT_PREFIX = 'memorySnapshot:';
 const DELIVERED_PREFIX = 'memoryDelivered:';
 const COMPACT_PREFIX = 'compactContext:';
 const USAGE_LEDGER_SETTING = 'internalUsageLedger:v1';
-const loadedLedgers = new WeakSet();
+const loadedLedgers = new WeakSet<object>();
 export const EXTRACT_MODE_SETTING = 'memory.extractMode';
 const LEGACY_AUTO_EXTRACT_SETTING = 'memory.autoExtract';
-export const EXTRACT_MODES = ['off', 'suggest', 'auto'];
+export const EXTRACT_MODES: readonly ExtractMode[] = ['off', 'suggest', 'auto'];
+
+function isExtractMode(value: unknown): value is ExtractMode {
+  return typeof value === 'string' && EXTRACT_MODES.some(mode => mode === value);
+}
+
+// The store repo has multiple concrete implementations (SQLite, fake, test doubles).
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type MemoryRepo = any;
+
+export interface MemoryServicesDeps {
+  getPlatform: () => Platform | null;
+  getRepo: () => MemoryRepo;
+  isDemo?: () => boolean;
+  /** Overrides ~/.stasiunai (tests). */
+  root?: string;
+}
+
+export interface MemoryContextInput {
+  conversationId: string;
+  toAgent: string;
+  fromAgent?: string;
+  projectId?: string | null;
+  cwd: string;
+  prompt: string;
+  sessionId?: string | null;
+  worktree?: Worktree | null;
+  signal?: AbortSignal;
+}
+
+export interface SavedMemoryEntry {
+  scope: 'session' | 'project' | 'global';
+  row?: { id: string; text: string };
+  projectId?: string | null;
+  conversationId?: string;
+  [key: string]: unknown;
+}
+
+export interface MemoryConversationRef extends MemoryConversation {
+  persisted?: boolean;
+  running?: boolean;
+  deleting?: boolean;
+  activeAgent?: string;
+  cwd?: string;
+  sessions?: Record<string, string | undefined>;
+}
 
 /**
- * @param {{
- *   getPlatform: () => import('../platform/contract.js').Platform | null,
- *   getRepo: () => any,
- *   isDemo?: () => boolean,
- *   root?: string,
- * }} deps `root` overrides ~/.stasiunai (tests).
+ * Create memory, handoff, compaction, and extraction services bound to the live platform and store.
  */
-export function createMemoryServices({ getPlatform, getRepo, isDemo = () => false, root }) {
-  /** @type {null | ReturnType<typeof build>} */
-  let built = null;
-  let builtFor = null;
-  const extractions = new Map();
+export function createMemoryServices({ getPlatform, getRepo, isDemo = () => false, root }: MemoryServicesDeps) {
+  let built: ReturnType<typeof build> | null = null;
+  let builtFor: { platform: Platform; repo: object } | null = null;
+  const extractions = new Map<string, { controller: AbortController; work: Promise<unknown> }>();
   const usage = createUsageLedger();
 
-  async function hydrateUsageLedger(repo) {
+  async function hydrateUsageLedger(repo: MemoryRepo) {
     if (!repo || typeof repo.getSetting !== 'function' || loadedLedgers.has(repo)) return;
     loadedLedgers.add(repo);
     try {
@@ -53,14 +100,14 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
     } catch { /* A missing usage ledger only hides prior internal-task totals. */ }
   }
 
-  async function persistUsageLedger(repo) {
+  async function persistUsageLedger(repo: MemoryRepo) {
     if (!repo || typeof repo.setSetting !== 'function') return;
     try {
       await repo.setSetting(USAGE_LEDGER_SETTING, usage.list());
     } catch { /* Persisting internal-task usage is best-effort. */ }
   }
 
-  function build(platform, repo) {
+  function build(platform: Platform, repo: MemoryRepo) {
     void hydrateUsageLedger(repo);
     const scopes = createMemoryScopes(platform, { root, repo });
     const runTask = createInternalTask({
@@ -80,8 +127,7 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
     return { platform, scopes, handoff, extractor, repo };
   }
 
-  /** @returns {ReturnType<typeof build> | null} */
-  function services() {
+  function services(): ReturnType<typeof build> | null {
     const platform = getPlatform();
     const repo = getRepo();
     if (!platform || !repo) return null;
@@ -95,18 +141,18 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
   return {
     services,
 
-    async prepareMemoryAction(conversation, request) {
+    async prepareMemoryAction(conversation: MemoryConversationRef, request: Parameters<typeof prepareMemoryAction>[2]) {
       const parts = services();
       if (!parts) throw new Error('Penyimpanan memori belum siap.');
       const action = await prepareMemoryAction(parts.scopes, conversation, request);
       return { ...action, ...(action.scope === 'project' ? { projectId: conversation.projectId } : {}) };
     },
 
-    async resolveMemoryAction(conversation, messageId, approve) {
+    async resolveMemoryAction(conversation: MemoryConversationRef, messageId: string, approve: boolean) {
       const parts = services();
       if (!parts) throw new Error('Penyimpanan memori belum siap.');
       const { repo, scopes } = parts;
-      const change = (from, to) => repo.setMemoryActionStatus(conversation.id, messageId, from, to);
+      const change = (from: string, to: string) => repo.setMemoryActionStatus(conversation.id, messageId, from, to);
       const action = await change('pending', approve ? 'applying' : 'dismissed');
       if (!action) throw new Error('Permintaan ini sudah ditangani.');
       if (!approve) return action;
@@ -125,12 +171,12 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
     },
 
     /** Totals for internal tasks (handoff, compaction, extraction) in this conversation, this app run. */
-    internalUsage(conversationId) {
+    internalUsage(conversationId: string) {
       return summarizeUsage(usage.list(conversationId));
     },
 
     /** An acknowledgement is written only after the provider completes the turn. */
-    async prepareContext(input) {
+    async prepareContext(input: MemoryContextInput) {
       const { signal } = input;
       signal?.throwIfAborted();
       const parts = services();
@@ -151,7 +197,7 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
         }
         worktreeNote = buildWorktreeContext({ worktree: input.worktree, setupCommand });
       }
-      const rows = await repo.listSessionMemories(conversationId);
+      const rows: SessionMemoryRow[] = await repo.listSessionMemories(conversationId);
       let snapshot = '';
       let delivered = 0;
 
@@ -174,7 +220,7 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
           resume: false,
           resetSession: true,
           handoff: null,
-          async acknowledge(sessionId) {
+          async acknowledge(sessionId: string) {
             if (!sessionId) return;
             await repo.saveAgentContext({
               conversationId, agent: toAgent, sessionId, instructionVersion: APP_INSTRUCTION_VERSION, snapshot, delivered,
@@ -224,7 +270,7 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
       if (update) prepared.prompt = `${update}\n\n---\n${prepared.prompt}`;
       return {
         ...prepared,
-        async acknowledge(sessionId) {
+        async acknowledge(sessionId: string) {
           if (!sessionId) return;
           await repo.saveAgentContext({
             conversationId, agent: toAgent, sessionId, instructionVersion: APP_INSTRUCTION_VERSION, snapshot, delivered,
@@ -234,18 +280,18 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
     },
 
     /** Queue memory edits for existing CLI sessions. Each session has its own delivery cursor. */
-    async applyNow(conversation) {
+    async applyNow(conversation: MemoryConversationRef) {
       const parts = services();
       if (!parts) return { applied: false, reason: 'unavailable' };
       const { id, projectId, sessions } = conversation;
-      const registered = await parts.repo.listLatestAgentSessions(id);
+      const registered: Array<{ agent: string; sessionId: string }> = await parts.repo.listLatestAgentSessions(id);
       const targets = new Map(registered.map(row => [row.agent, row.sessionId]));
       for (const [agent, sessionId] of Object.entries(sessions ?? {})) {
         if (sessionId && !targets.has(agent)) targets.set(agent, sessionId);
       }
       if (!targets.size) return { applied: false, reason: 'no-session' };
       const stable = (await parts.scopes.stablePrefix(projectId, { includeAppNote: false })).text;
-      const rows = await parts.repo.listSessionMemories(id);
+      const rows: SessionMemoryRow[] = await parts.repo.listSessionMemories(id);
       const lastApply = rows.findLast(row => row.kind === 'apply');
       const legacySnapshot = await parts.repo.getSetting(`${SNAPSHOT_PREFIX}${id}`, '');
       const legacyDelivered = Number(await parts.repo.getSetting(`${DELIVERED_PREFIX}${id}`, 0));
@@ -267,7 +313,7 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
     },
 
     /** Estimated tokens a new session of this conversation would receive (label as "perkiraan"). */
-    async estimate(conversation) {
+    async estimate(conversation: MemoryConversationRef | null | undefined) {
       const parts = services();
       if (!parts) return 0;
       const stable = (await parts.scopes.stablePrefix(conversation?.projectId)).text;
@@ -275,18 +321,17 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
       return estimateTokens(composeContext(stable, rows));
     },
 
-    /** @returns {Promise<'off'|'suggest'|'auto'>} The old on/off switch reads as 'suggest'. */
-    async getExtractMode() {
+    /** The old on/off switch reads as 'suggest'. */
+    async getExtractMode(): Promise<ExtractMode> {
       const repo = services()?.repo;
       if (!repo) return 'off';
-      const mode = await repo.getSetting(EXTRACT_MODE_SETTING, null);
-      if (EXTRACT_MODES.includes(mode)) return mode;
+      const mode: unknown = await repo.getSetting(EXTRACT_MODE_SETTING, null);
+      if (isExtractMode(mode)) return mode;
       return (await repo.getSetting(LEGACY_AUTO_EXTRACT_SETTING, false)) === true ? 'suggest' : 'off';
     },
 
-    /** @param {string} mode */
-    async setExtractMode(mode) {
-      if (!EXTRACT_MODES.includes(mode)) throw new Error('Mode memori tidak dikenal.');
+    async setExtractMode(mode: string): Promise<void> {
+      if (!isExtractMode(mode)) throw new Error('Mode memori tidak dikenal.');
       await services()?.repo.setSetting(EXTRACT_MODE_SETTING, mode);
     },
 
@@ -298,23 +343,24 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
 
     /**
      * Undo memories saved by an automatic extraction.
-     * @param {{ scope: 'session'|'project'|'global', row?: any, projectId?: string|null, conversationId?: string }[]} saved
      */
-    async undoSaved(saved) {
+    async undoSaved(saved: SavedMemoryEntry[]) {
       const parts = services();
       if (!parts) return;
       for (const result of [...saved].reverse()) {
         if (result.scope === 'session') {
-          await parts.repo.removeSessionFactIfUnchanged(result.conversationId, result.row.id, result.row.text);
+          await parts.repo.removeSessionFactIfUnchanged(result.conversationId, result.row?.id, result.row?.text);
         }
         // Only session items are saved by extraction; these casts keep the saved-item shape out of the store types.
-        else if (result.scope === 'project') await parts.scopes.project(result.projectId).undo(/** @type {any} */ (result));
-        else await parts.scopes.global.undo(/** @type {any} */ (result));
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        else if (result.scope === 'project' && result.projectId) await parts.scopes.project(result.projectId).undo(result as any);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        else await parts.scopes.global.undo(result as any);
       }
     },
 
     /** Wait for an in-flight save before removing a conversation and its metadata. */
-    async cancelExtraction(id) {
+    async cancelExtraction(id: string) {
       const pending = extractions.get(id);
       pending?.controller.abort();
       await pending?.work.catch(() => {});
@@ -324,8 +370,14 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
      * Compact the active agent session: rolling summary + structured state + last 5 messages,
      * then clear the live sessionId so the next turn starts fresh with the compacted packet.
      */
-    /** @param {any} conversation @param {{tailCount?: number, signal?: AbortSignal, onProgress?: any}} [options] */
-    async compactConversation(conversation, { tailCount = COMPACT_TAIL_MESSAGES, signal, onProgress } = {}) {
+    async compactConversation(
+      conversation: Conversation | MemoryConversationRef,
+      { tailCount = COMPACT_TAIL_MESSAGES, signal, onProgress }: {
+        tailCount?: number;
+        signal?: AbortSignal;
+        onProgress?: ProgressListener;
+      } = {},
+    ) {
       signal?.throwIfAborted();
       const parts = services();
       // Check before summarizing: a busy or deleted chat must not pay for a summary it cannot keep.
@@ -352,14 +404,15 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
         createdAt: Date.now(),
       });
       if (!stored) return null;
-      const oldSessionId = conversation.sessions?.[agent];
+      const sessions = conversation.sessions as Record<string, string | undefined> | undefined;
+      const oldSessionId = agent && sessions ? sessions[agent] : undefined;
       if (oldSessionId) closeWarmProcesses(parts.platform, entry => entry.sessionId === oldSessionId);
-      if (conversation.sessions) delete conversation.sessions[agent];
+      if (agent && sessions) delete sessions[agent];
       return result;
     },
 
     /** Extract memories only while the conversation remains available. */
-    async extractFrom(conversation) {
+    async extractFrom(conversation: MemoryConversationRef) {
       const parts = services();
       if (!parts || !conversation.persisted || conversation.deleting) return { saved: [], skipped: 'unavailable' };
       const { id, projectId } = conversation;

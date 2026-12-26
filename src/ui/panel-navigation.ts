@@ -1,9 +1,36 @@
 import { onLocaleChange, t } from '../core/i18n/index.js';
 import { createIcon } from './icons.js';
-import { createPanelLauncher } from './panel-launcher.js';
+import type { IconName } from './primitives.js';
+import { createPanelLauncher, type LauncherArtifact, type LauncherTool } from './panel-launcher.js';
 import { createPopover } from './popover.js';
 
-const toolsForLocale = () => [
+export interface PanelTabState {
+  active?: string;
+  opened?: string[];
+  lastActive?: string;
+}
+
+export interface PanelNavigationOptions {
+  shell: HTMLElement;
+  active: string;
+  opened: string[];
+  onSelect: (active: string, opened: string[], persist: boolean) => void;
+  onClosePanel: () => void;
+  openFile: () => void;
+  openArtifact: (path: string) => void;
+}
+
+interface ToolRefs {
+  wrapper: HTMLDivElement;
+  button: HTMLButtonElement;
+  badge: HTMLSpanElement;
+  pane: HTMLDivElement;
+  view: HTMLDivElement;
+  label: HTMLSpanElement;
+  closeTab: HTMLButtonElement;
+}
+
+const toolsForLocale = (): LauncherTool[] => [
   { id: 'changes', label: t('ui.extra.24'), icon: 'git-diff', detail: 'Status Git' },
   { id: 'graph', label: 'Git Graph', icon: 'git-branch', detail: t('ui.extra.25') },
   { id: 'issues', label: 'Issue', icon: 'circle-dot', detail: t('panel.issues.detail') },
@@ -16,7 +43,7 @@ const toolsForLocale = () => [
   { id: 'side', label: 'Side chat', icon: 'message', detail: t('ui.extra.34') },
 ];
 
-function iconButton(label, icon, className) {
+function iconButton(label: string, icon: IconName, className: string): HTMLButtonElement {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = className;
@@ -26,7 +53,15 @@ function iconButton(label, icon, className) {
   return button;
 }
 
-export function createPanelNavigation({ shell, active, opened, onSelect, onClosePanel, openFile, openArtifact }) {
+export function createPanelNavigation({
+  shell,
+  active,
+  opened,
+  onSelect,
+  onClosePanel,
+  openFile,
+  openArtifact,
+}: PanelNavigationOptions) {
   const TOOLS = toolsForLocale();
   const head = document.createElement('div');
   head.className = 'right-panel-head';
@@ -48,7 +83,7 @@ export function createPanelNavigation({ shell, active, opened, onSelect, onClose
       anchor: menuButton,
       items: [
         ...toolsForLocale().map(({ id, label, icon }) => ({
-          label, icon, role: /** @type {const} */ ('menuitemradio'), checked: active === id,
+          label, icon, role: 'menuitemradio' as const, checked: active === id,
           onSelect: () => {
             if (active !== id) select(id, { focus: true });
           },
@@ -69,12 +104,12 @@ export function createPanelNavigation({ shell, active, opened, onSelect, onClose
   fileError.setAttribute('role', 'status');
   fileError.hidden = true;
   body.appendChild(fileError);
-  function showFileError(message) {
+  function showFileError(message: string): void {
     fileError.textContent = message;
     fileError.hidden = !message;
   }
-  const refs = new Map();
-  const valid = id => refs.has(id);
+  const refs = new Map<string, ToolRefs>();
+  const valid = (id: string): boolean => refs.has(id);
   const launcher = createPanelLauncher({
     tools: TOOLS,
     openTool: id => select(id, { focus: true }),
@@ -126,12 +161,12 @@ export function createPanelNavigation({ shell, active, opened, onSelect, onClose
         return;
       }
       const index = opened.indexOf(tool.id);
-      const next = {
+      const next = ({
         ArrowLeft: (index + opened.length - 1) % opened.length,
         ArrowRight: (index + 1) % opened.length,
         Home: 0,
         End: opened.length - 1,
-      }[event.key];
+      } as Record<string, number>)[event.key];
       if (next === undefined) return;
       event.preventDefault();
       select(opened[next], { focus: true });
@@ -141,10 +176,13 @@ export function createPanelNavigation({ shell, active, opened, onSelect, onClose
   opened = [...new Set(opened.filter(valid))];
   active = valid(active) ? active : '';
   if (active && !opened.includes(active)) opened.push(active);
-  let lastActive = active || opened.at(-1);
-  for (const id of opened) tabBar.appendChild(refs.get(id).wrapper);
+  let lastActive = active || opened.at(-1) || '';
+  for (const id of opened) {
+    const ref = refs.get(id);
+    if (ref) tabBar.appendChild(ref.wrapper);
+  }
 
-  function render() {
+  function render(): void {
     tabBar.hidden = !opened.length;
     launcher.el.hidden = !!active;
     for (const [id, ref] of refs) {
@@ -158,27 +196,29 @@ export function createPanelNavigation({ shell, active, opened, onSelect, onClose
     activeButton?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }
 
-  function select(id, { focus = false, persist = true } = {}) {
+  function select(id: string, { focus = false, persist = true } = {}): void {
     if (id !== '' && !valid(id)) return;
     menu.close();
-    if (id && !opened.includes(id)) {
+    const ref = id ? refs.get(id) : undefined;
+    if (id && ref && !opened.includes(id)) {
       opened.push(id);
-      tabBar.appendChild(refs.get(id).wrapper);
+      tabBar.appendChild(ref.wrapper);
     }
     if (id) lastActive = id;
     active = id;
     render();
     if (focus) {
-      if (id) refs.get(id).button.focus();
+      if (ref) ref.button.focus();
       else launcher.focus();
     }
     onSelect(active, opened, persist);
   }
 
-  function remove(id) {
+  function remove(id: string): void {
     const index = opened.indexOf(id);
+    if (index === -1) return;
     opened.splice(index, 1);
-    refs.get(id).wrapper.remove();
+    refs.get(id)?.wrapper.remove();
     const neighbor = opened[index] ?? opened[index - 1] ?? '';
     if (lastActive === id) lastActive = neighbor;
     select(active === id ? neighbor : active, { focus: true });
@@ -194,13 +234,14 @@ export function createPanelNavigation({ shell, active, opened, onSelect, onClose
   onLocaleChange(() => {
     tabBar.setAttribute('aria-label', t('ui.extra.35'));
     menu.close(true);
-    for (const [button, key] of /** @type {[HTMLButtonElement, string][]} */ ([[menuButton, 'ui.extra.36'], [close, 'ui.extra.37']])) {
+    for (const [button, key] of [[menuButton, 'ui.extra.36'], [close, 'ui.extra.37']] as [HTMLButtonElement, string][]) {
       button.title = t(key);
       button.setAttribute('aria-label', t(key));
     }
     const tools = toolsForLocale();
     for (const tool of tools) {
       const ref = refs.get(tool.id);
+      if (!ref) continue;
       ref.label.textContent = tool.label;
       ref.button.title = tool.label;
       const closeLabel = t('panel.close_tab', { name: tool.label });
@@ -210,10 +251,12 @@ export function createPanelNavigation({ shell, active, opened, onSelect, onClose
     launcher.translate(tools);
   });
 
-  function setCount(id, count) {
-    const badge = refs.get(id).badge;
-    badge.textContent = count ? String(count) : '';
-    badge.hidden = !count;
+  function setCount(id: string, count: number): void {
+    const badge = refs.get(id)?.badge;
+    if (badge) {
+      badge.textContent = count ? String(count) : '';
+      badge.hidden = !count;
+    }
     launcher.setCount(id, count);
   }
 
@@ -222,23 +265,30 @@ export function createPanelNavigation({ shell, active, opened, onSelect, onClose
     body,
     select,
     getTabs: () => ({ active, opened: [...opened], lastActive }),
-    restoreTabs(tabs) {
+    restoreTabs(tabs: PanelTabState): void {
       menu.close();
       opened = [...new Set((tabs.opened ?? []).filter(valid))];
-      active = [tabs.active, tabs.lastActive].find(id => opened.includes(id)) ?? opened.at(-1) ?? '';
+      active = [tabs.active, tabs.lastActive].find((id): id is string => Boolean(id) && opened.includes(id as string)) ?? opened.at(-1) ?? '';
       lastActive = active;
-      tabBar.replaceChildren(...opened.map(id => refs.get(id).wrapper));
+      tabBar.replaceChildren(...opened.flatMap(id => {
+        const ref = refs.get(id);
+        return ref ? [ref.wrapper] : [];
+      }));
       render();
     },
     getActive: () => active,
     closeMenu: menu.close,
-    getView: id => refs.get(id).view,
-    setFolder(cwd) {
+    getView: (id: string): HTMLDivElement => {
+      const ref = refs.get(id);
+      if (!ref) throw new Error(`Unknown panel tab: ${id}`);
+      return ref.view;
+    },
+    setFolder(cwd: string): void {
       launcher.setFolder(cwd);
       showFileError('');
     },
     showFileError,
-    setArtifacts(items) {
+    setArtifacts(items: LauncherArtifact[]): void {
       launcher.setArtifacts(items);
       setCount('artifacts', items.length);
     },

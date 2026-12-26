@@ -3,19 +3,18 @@
 import { createBrandMarkSvg } from './icon.js';
 import { setButtonBusy } from './spinner.js';
 import { onLocaleChange, t } from '../core/i18n/index.js';
+import type { AppState } from './state.js';
 
 export { createSettingsDialog } from './settings-dialog.js';
 
-/**
- * Render the standalone Install / Open App gate screen (per docs/reference/desktop-api.md).
- * @param {HTMLElement} root
- * @param {{
- *   installState: 'available'|'installed'|'unavailable',
- *   onInstall: () => Promise<void>,
- *   onOpen: () => Promise<void>,
- * }} opts
- */
-export function renderInstallGate(root, opts) {
+export interface InstallGateOptions {
+  installState: 'available' | 'installed' | 'unavailable';
+  onInstall: () => Promise<void>;
+  onOpen: () => Promise<void>;
+}
+
+/** Render the standalone Install / Open App gate screen (per docs/reference/desktop-api.md). */
+export function renderInstallGate(root: HTMLElement, opts: InstallGateOptions): void {
   const screen = document.createElement('main');
   screen.className = 'gate-screen';
 
@@ -108,10 +107,11 @@ export function renderInstallGate(root, opts) {
 /**
  * Create the in-app permission banner (only shown in desktop mode when accessState !== 'granted').
  * Permission requests happen strictly from the user's button click.
- * @param {HTMLElement} container
- * @param {{ onRequestAccess: () => Promise<void> }} handlers
  */
-export function createPermissionBanner(container, handlers) {
+export function createPermissionBanner(
+  container: HTMLElement,
+  handlers: { onRequestAccess: () => Promise<void> },
+) {
   container.className = 'permission-banner';
   container.hidden = true;
 
@@ -135,14 +135,10 @@ export function createPermissionBanner(container, handlers) {
   container.append(text, btn);
 
   /** Last arguments passed to render, so a language switch can redraw the banner. */
-  let last = null;
-  onLocaleChange(() => { if (last) render(.../** @type {Parameters<typeof render>} */ (last)); });
+  let last: [AppState['platformMode'], AppState['accessState']] | null = null;
+  onLocaleChange(() => { if (last) render(last[0], last[1]); });
 
-  /**
-   * @param {'loading'|'desktop'|'bridge'|'fake'|'demo'|'install'|'unavailable'} platformMode
-   * @param {'unknown'|'granted'|'prompt'|'denied'|'unavailable'} accessState
-   */
-  function render(platformMode, accessState) {
+  function render(platformMode: AppState['platformMode'], accessState: AppState['accessState']): void {
     last = [platformMode, accessState];
     if (platformMode !== 'desktop' || accessState === 'granted' || accessState === 'unknown') {
       container.hidden = true;

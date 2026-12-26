@@ -2,13 +2,13 @@
 
 import { manageDialog } from './dialog-lifecycle.js';
 
-/**
- * @param {HTMLElement} host
- * @param {{onConfirm: (id: string) => Promise<number|void> | void, onRetryCleanup?: () => Promise<number>}} handlers
- */
-export function createDeleteChatDialog(host, { onConfirm, onRetryCleanup }) {
-  /** @type {string | null} */
-  let targetId = null;
+export interface DeleteChatDialogHandlers {
+  onConfirm: (id: string) => Promise<number | void> | void;
+  onRetryCleanup?: () => Promise<number>;
+}
+
+export function createDeleteChatDialog(host: HTMLElement, { onConfirm, onRetryCleanup }: DeleteChatDialogHandlers) {
+  let targetId: string | null = null;
   let deleted = false;
 
   const dialog = document.createElement('dialog');
@@ -64,8 +64,10 @@ export function createDeleteChatDialog(host, { onConfirm, onRetryCleanup }) {
         ctrl.close();
       }
     } catch (failure) {
-      const blocking = failure?.code === 'EBUSY' || String(failure?.message || '').startsWith('Hentikan agen');
-      error.textContent = blocking ? failure.message : 'Gagal menghapus percakapan. Coba lagi.';
+      const err = failure as { code?: string; message?: string } | null;
+      const message = typeof err?.message === 'string' ? err.message : '';
+      const blocking = err?.code === 'EBUSY' || message.startsWith('Hentikan agen');
+      error.textContent = blocking ? message : 'Gagal menghapus percakapan. Coba lagi.';
       error.hidden = false;
     } finally {
       confirmBtn.disabled = false;
@@ -75,8 +77,7 @@ export function createDeleteChatDialog(host, { onConfirm, onRetryCleanup }) {
   confirmBtn.addEventListener('click', () => void confirm());
 
   return {
-    /** @param {string} id @param {string} chatTitle */
-    open(id, chatTitle) {
+    open(id: string, chatTitle: string) {
       targetId = id;
       deleted = false;
       confirmBtn.textContent = 'Hapus';

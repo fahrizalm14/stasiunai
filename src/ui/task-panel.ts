@@ -6,21 +6,21 @@ import { easeHeight } from './motion.js';
 import { createDotMatrix } from './spinner.js';
 import { HOLD_LABELS } from './task-queue.js';
 import { activeTurnPrompt } from './turn-dock.js';
+import type { IconName } from './primitives.js';
+import type { createBackgroundWork } from '../core/background-work.js';
+import type { AgentStep, ChatMessage, Conversation } from './state.js';
+import type { createTaskQueue } from './task-queue.js';
 
-/** @typedef {ReturnType<typeof import('./task-queue.js').createTaskQueue>} TaskQueue */
+export type TaskQueue = ReturnType<typeof createTaskQueue>;
 
-/** @template {keyof HTMLElementTagNameMap} K
- * @param {K} tag @param {string} [className] @param {string} [text]
- * @returns {HTMLElementTagNameMap[K]} */
-function el(tag, className = '', text = '') {
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   if (className) node.className = className;
   if (text) node.textContent = text;
   return node;
 }
 
-/** @param {string} text @param {() => void} onClick @param {string} className */
-function button(text, onClick, className) {
+function button(text: string, onClick: () => void, className: string): HTMLButtonElement {
   const node = el('button', className, text);
   node.type = 'button';
   node.addEventListener('click', event => {
@@ -32,9 +32,8 @@ function button(text, onClick, className) {
 
 /**
  * Status of one chat, or null when it has nothing running, queued, or waiting.
- * @param {import('./state.js').Conversation} conv @param {TaskQueue} queue
  */
-export function taskStatus(conv, queue) {
+export function taskStatus(conv: Conversation, queue: TaskQueue) {
   const queued = queue.queued(conv.id).length;
   if (conv.running) {
     const last = conv.messages.findLast(message => message.role === 'assistant');
@@ -47,8 +46,7 @@ export function taskStatus(conv, queue) {
   return { label: reason ? HOLD_LABELS[reason] : 'Mengantre', tone: reason === 'paused' ? 'paused' : 'queued', queued };
 }
 
-/** @param {import('./state.js').Conversation} conv @param {TaskQueue} queue */
-export function sidebarConversationStatus(conv, queue) {
+export function sidebarConversationStatus(conv: Conversation, queue: TaskQueue) {
   const status = taskStatus(conv, queue);
   const prompt = activeTurnPrompt(conv);
   // A permission request outranks the running pulse: the turn cannot continue until it is answered.
@@ -60,20 +58,48 @@ export function sidebarConversationStatus(conv, queue) {
   return status;
 }
 
+export interface BackgroundTaskItem {
+  id: string;
+  messageId: string;
+  step: AgentStep;
+}
+
+export interface TaskControls {
+  stopTurn?: (conv: Conversation, message: ChatMessage) => void;
+  canStop?: (conv: Conversation, task: { messageId: string; step: AgentStep }) => boolean;
+  stop?: (conv: Conversation, task: { messageId: string; step: AgentStep }) => Promise<unknown> | unknown;
+  survivesClose?: () => boolean;
+}
+
+interface TaskRow {
+  id: string;
+  node: HTMLDivElement;
+  main: HTMLButtonElement;
+  icon: HTMLSpanElement;
+  title: HTMLSpanElement;
+  status: HTMLSpanElement;
+  actions: HTMLDivElement;
+  note: HTMLSpanElement;
+  stop: HTMLButtonElement;
+  detail: HTMLDivElement;
+  detailText: HTMLPreElement;
+  openChat: HTMLButtonElement;
+  task: BackgroundTaskItem | null;
+  conv: Conversation | null;
+  stopping: boolean;
+  expanded: boolean;
+}
+
 /**
  * Background Task tab: only steps flagged `background` by the adapters. Foreground turns stay in the chat.
- * @typedef {{
- *   stopTurn?: (conv: import('./state.js').Conversation, message: import('./state.js').ChatMessage) => void,
- *   canStop?: (conv: import('./state.js').Conversation, task: {messageId: string, step: import('./state.js').AgentStep}) => boolean,
- *   stop?: (conv: import('./state.js').Conversation, task: {messageId: string, step: import('./state.js').AgentStep}) => Promise<unknown> | unknown,
- *   survivesClose?: () => boolean,
- * }} TaskControls
- * @param {HTMLElement} view
- * @param {(messageId: string, stepId?: string) => void} revealMessage
- * @param {(() => ReturnType<typeof import('../core/background-work.js').createBackgroundWork> | null) | null} [getBackgroundWork]
- * @param {TaskControls} [controls] Per-task stop support; without it running rows explain why they cannot be stopped.
+ * `controls` provides per-task stop support; without it running rows explain why they cannot be stopped.
  */
-export function createTasksTab(view, revealMessage, getBackgroundWork = null, controls = {}) {
+export function createTasksTab(
+  view: HTMLElement,
+  revealMessage: (messageId: string, stepId?: string) => void,
+  getBackgroundWork: (() => ReturnType<typeof createBackgroundWork> | null) | null = null,
+  controls: TaskControls = {},
+) {
   view.className = 'panel-tab-view panel-tasks';
 
   const toolbar = el('div', 'panel-toolbar');
@@ -106,13 +132,12 @@ export function createTasksTab(view, revealMessage, getBackgroundWork = null, co
   body.append(turnsSection, stepsSection, empty, limit);
   view.replaceChildren(toolbar, body);
 
-  const rows = new Map();
+  const rows = new Map<string, TaskRow>();
   let detailSeq = 0;
-  let lastConversation;
-  let lastTurnKey;
+  let lastConversation: Conversation | null | undefined;
+  let lastTurnKey: string | undefined;
 
-  /** @param {import('./state.js').Conversation | null} conv @param {import('./state.js').AgentStep} step */
-  function statusFor(conv, step) {
+  function statusFor(conv: Conversation | null, step: AgentStep): string {
     if (step.backgroundInterrupted) return 'Status tidak tersedia';
     if (step.state !== 'running') return step.state === 'done' ? 'Selesai' : 'Gagal';
     // Live background steps are only "Berjalan" while the same in-memory owner is alive.
@@ -121,24 +146,22 @@ export function createTasksTab(view, revealMessage, getBackgroundWork = null, co
     return 'Berjalan';
   }
 
-  /** Tone used by the row icon and status text. @param {string} status */
-  function toneFor(status) {
+  /** Tone used by the row icon and status text. */
+  function toneFor(status: string): string {
     if (status === 'Berjalan') return 'running';
     if (status === 'Selesai') return 'done';
     if (status === 'Gagal') return 'error';
     return 'unavailable';
   }
 
-  /** @param {HTMLElement} slot @param {string} tone */
-  function syncStatusIcon(slot, tone) {
+  function syncStatusIcon(slot: HTMLElement, tone: string) {
     if (slot.dataset.state === tone) return;
     slot.dataset.state = tone;
     slot.replaceChildren(tone === 'running' ? createDotMatrix()
       : createIcon(tone === 'done' ? 'check-circle' : tone === 'error' ? 'alert-circle' : 'clock', { size: 14 }));
   }
 
-  /** @param {string} id */
-  function createRow(id) {
+  function createRow(id: string): TaskRow {
     const node = el('div', 'panel-task-item');
     node.dataset.state = 'running';
     const main = button('', () => setExpanded(row, !row.expanded), 'panel-launch-row panel-task-main');
@@ -149,7 +172,7 @@ export function createTasksTab(view, revealMessage, getBackgroundWork = null, co
     main.append(icon, title, status, createIcon('chevron-right', { size: 13, className: 'panel-task-chevron' }));
     const actions = el('div', 'panel-task-actions');
     const note = el('span', 'panel-task-note', 'Belum dapat dihentikan sendiri.');
-    const stop = button('Hentikan', () => stopTask(row), 'panel-task-stop');
+    const stop = button('Hentikan', () => { void stopTask(row); }, 'panel-task-stop');
     actions.append(note, stop);
     // The accordion body: latest output of the step plus the way back to its chat message.
     const detail = el('div', 'panel-task-detail');
@@ -160,10 +183,12 @@ export function createTasksTab(view, revealMessage, getBackgroundWork = null, co
     const openChat = el('button', 'panel-task-open-chat');
     openChat.type = 'button';
     openChat.append(createIcon('message', { size: 13 }), el('span', '', 'Buka di chat'));
-    openChat.addEventListener('click', () => revealMessage(row.task.messageId, String(row.task.step.id ?? '')));
+    openChat.addEventListener('click', () => {
+      if (row.task) revealMessage(row.task.messageId, String(row.task.step.id ?? ''));
+    });
     detail.append(detailText, openChat);
     node.append(main, actions);
-    const row = {
+    const row: TaskRow = {
       id, node, main, icon, title, status, actions, note, stop, detail, detailText, openChat,
       task: null, conv: null, stopping: false, expanded: false,
     };
@@ -171,7 +196,7 @@ export function createTasksTab(view, revealMessage, getBackgroundWork = null, co
   }
 
   /** Open or close one row; only one accordion stays open at a time. */
-  function setExpanded(row, expanded) {
+  function setExpanded(row: TaskRow, expanded: boolean) {
     if (row.expanded === expanded) return;
     row.expanded = expanded;
     row.main.setAttribute('aria-expanded', String(expanded));
@@ -186,7 +211,7 @@ export function createTasksTab(view, revealMessage, getBackgroundWork = null, co
   }
 
   /** Latest stored output of the row's step, kept current while the accordion is open. */
-  function syncDetail(row) {
+  function syncDetail(row: TaskRow) {
     const detail = typeof row.task?.step.detail === 'string' ? row.task.step.detail.trim() : '';
     const text = detail || 'Tidak ada keluaran tersimpan untuk langkah ini.';
     if (row.detailText.textContent !== text) row.detailText.textContent = text;
@@ -194,7 +219,7 @@ export function createTasksTab(view, revealMessage, getBackgroundWork = null, co
   }
 
   /** Stop exactly the task this row was created for, never another row or the parent turn. */
-  async function stopTask(row) {
+  async function stopTask(row: TaskRow) {
     const { task, conv } = row;
     if (row.stopping || !task || !conv || !controls.stop) return;
     row.stopping = true;
@@ -204,13 +229,14 @@ export function createTasksTab(view, revealMessage, getBackgroundWork = null, co
     } finally {
       // The next render shows the result from the shared step state; only the local flag is cleared here.
       row.stopping = false;
-      syncActions(row, statusFor(row.conv, row.task.step));
+      if (row.task) syncActions(row, statusFor(row.conv, row.task.step));
     }
   }
 
-  function syncActions(row, status) {
+  function syncActions(row: TaskRow, status: string) {
+    if (!row.task) return;
     const live = status === 'Berjalan';
-    const stoppable = live && Boolean(controls.stop) && (controls.canStop?.(row.conv, row.task) ?? true);
+    const stoppable = live && Boolean(controls.stop) && Boolean(row.conv) && (controls.canStop?.(row.conv!, row.task) ?? true);
     row.actions.hidden = !live;
     row.note.hidden = !live || stoppable;
     row.stop.hidden = !stoppable;
@@ -223,30 +249,28 @@ export function createTasksTab(view, revealMessage, getBackgroundWork = null, co
   /**
    * One row for a live foreground turn. The turn itself stays in the chat; this is only its status
    * and stop control while it runs.
-   * @param {import('./state.js').Conversation} conv
-   * @param {import('./state.js').ChatMessage} message
    */
-  function turnRow(conv, message) {
+  function turnRow(conv: Conversation, message: ChatMessage) {
     const node = el('div', 'panel-task-item panel-task-turn');
     node.dataset.state = 'running';
     const main = button('', () => revealMessage(message.id), 'panel-launch-row panel-task-main');
     const icon = el('span', 'panel-task-status-icon');
     syncStatusIcon(icon, 'running');
-    const title = el('span', 'panel-launch-label panel-task-title', `Giliran ${getAgentLabel(message.agent)}`);
+    const title = el('span', 'panel-launch-label panel-task-title', `Giliran ${getAgentLabel(message.agent || '')}`);
     const status = el('span', 'panel-launch-status panel-task-status', 'Berjalan');
     main.append(icon, title, status, createIcon('chevron-right', { size: 13, className: 'panel-task-chevron' }));
     node.append(main);
     if (controls.stopTurn) {
-      const stop = iconButton('square', 'Hentikan giliran', () => controls.stopTurn(conv, message));
+      const stopTurn = controls.stopTurn;
+      const stop = iconButton('square', 'Hentikan giliran', () => stopTurn(conv, message));
       stop.classList.add('panel-task-stop', 'panel-task-stop-icon');
       node.append(stop);
     }
     return node;
   }
 
-  /** @param {import('./state.js').Conversation | null} conv */
-  function render(conv) {
-    const tasks = (conv?.messages ?? []).flatMap(message => (message.steps ?? [])
+  function render(conv: Conversation | null) {
+    const tasks: BackgroundTaskItem[] = (conv?.messages ?? []).flatMap(message => (message.steps ?? [])
       .filter(step => step.background)
       .map(step => ({ id: `${message.id}:${step.id}`, messageId: message.id, step })));
     const currentIds = new Set(tasks.map(task => task.id));
@@ -256,12 +280,12 @@ export function createTasksTab(view, revealMessage, getBackgroundWork = null, co
       rows.delete(id);
     }
     const liveTurns = conv?.running ? conv.messages.filter(message => message.role === 'assistant' && message.status === 'streaming') : [];
-    const liveTurn = message => conv.running && message.status === 'streaming';
+    const liveTurn = (message: ChatMessage) => Boolean(conv?.running && message.status === 'streaming');
     const turnKey = JSON.stringify(liveTurns.map(message => [message.id, message.status, liveTurn(message)]));
     if (conv !== lastConversation || turnKey !== lastTurnKey) {
       lastConversation = conv;
       lastTurnKey = turnKey;
-      turns.replaceChildren(...liveTurns.map(message => turnRow(conv, message)));
+      turns.replaceChildren(...(conv ? liveTurns.map(message => turnRow(conv, message)) : []));
       turnsSection.hidden = !liveTurns.length;
     }
     empty.hidden = tasks.length + liveTurns.length > 0;
@@ -299,8 +323,7 @@ export function createTasksTab(view, revealMessage, getBackgroundWork = null, co
   return { render };
 }
 
-/** @param {Parameters<typeof createIcon>[0]} icon @param {string} label @param {() => void} onClick */
-function iconButton(icon, label, onClick) {
+function iconButton(icon: IconName, label: string, onClick: () => void) {
   const node = el('button', 'composer-queue-btn');
   node.type = 'button';
   node.title = label;
@@ -313,23 +336,28 @@ function iconButton(icon, label, onClick) {
   return node;
 }
 
+export interface QueueStripHandlers {
+  onCancel: (id: string) => void;
+  onSendNow?: (id: string) => void;
+  onResume: (conversationId: string) => void;
+  onRetryQuota?: (conversationId: string) => void;
+  shouldOfferWorktree?: (conv: Conversation) => boolean;
+  onWorktree?: (conversationId: string) => void;
+  onWait?: (conversationId: string) => void;
+}
+
 /**
  * Queued messages of the active chat, shown at the top of the composer card.
  * Each row can be sent now (stopping the running turn) or cancelled.
- * @param {{ onCancel: (id: string) => void, onSendNow?: (id: string) => void,
- *   onResume: (conversationId: string) => void, onRetryQuota?: (conversationId: string) => void,
- *   shouldOfferWorktree?: (conv: import('./state.js').Conversation) => boolean,
- *   onWorktree?: (conversationId: string) => void, onWait?: (conversationId: string) => void }} handlers
  */
-export function createQueueStrip(handlers) {
+export function createQueueStrip(handlers: QueueStripHandlers) {
   const strip = el('div', 'composer-queue');
   strip.hidden = true;
   strip.setAttribute('aria-label', 'Pesan mengantre');
   let lastKey = '';
-  let lastConv;
+  let lastConv: Conversation | undefined;
 
-  /** @param {import('./state.js').Conversation} conv @param {TaskQueue} queue */
-  function render(conv, queue) {
+  function render(conv: Conversation, queue: TaskQueue) {
     const items = queue.queued(conv.id);
     const added = queue.added?.(conv.id) ?? [];
     const paused = queue.isPaused(conv.id);
@@ -342,13 +370,13 @@ export function createQueueStrip(handlers) {
     lastKey = key;
     const sameChat = lastConv === conv;
     lastConv = conv;
-    const apply = children => {
+    const apply = (children: Node[]) => {
       strip.hidden = !children.length;
       strip.replaceChildren(...children);
     };
-    const show = children => (sameChat ? easeHeight(strip.closest?.('.composer-surface'), () => apply(children)) : apply(children));
+    const show = (children: Node[]) => (sameChat ? easeHeight(strip.closest?.('.composer-surface'), () => apply(children)) : apply(children));
     if (!items.length && !added.length) return show([]);
-    const children = [];
+    const children: Node[] = [];
     // The normal case (agent still working) needs no note: the rows already say "next".
     if (reason && reason !== 'running') {
       const note = el('div', 'composer-queue-note');

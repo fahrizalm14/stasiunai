@@ -5,15 +5,33 @@ import { normalizePermission } from './state.js';
 import { manageDialog } from './dialog-lifecycle.js';
 import { setButtonBusy } from './spinner.js';
 import { createUiButton, createUiInput, createUiSelect, createUiSwitch } from './primitives.js';
+import type { ModelInfo } from './agents.js';
+import type { Project } from './state.js';
+
+export interface ProjectPayload {
+  name: string;
+  path: string;
+  defaultAgent: string | null;
+  defaultModel: string | null;
+  defaultEffort: string | null;
+  permission: string | null;
+  remote: boolean;
+  worktreePolicy: 'auto' | 'ask';
+  worktreeCarryChanges: boolean;
+  setupCommand: string | null;
+}
+
+export interface ProjectDialogHandlers {
+  getModelsByAgent: () => Record<string, ModelInfo[]>;
+  onBrowseFolder?: (currentPath: string, onPicked: (path: string) => void) => void;
+  onCreate: (input: ProjectPayload) => Promise<void>;
+  onUpdate: (id: string, patch: ProjectPayload) => Promise<void>;
+}
 
 /**
  * Create a labeled form field container.
- * @param {string} id
- * @param {string} labelText
- * @param {HTMLElement} controlEl
- * @param {string} [hintText]
  */
-function makeField(id, labelText, controlEl, hintText) {
+function makeField(id: string, labelText: string, controlEl: HTMLElement, hintText?: string) {
   const field = document.createElement('div');
   field.className = 'form-field';
   const label = document.createElement('label');
@@ -33,10 +51,8 @@ function makeField(id, labelText, controlEl, hintText) {
 
 /**
  * Create a settings-style section with title and rounded card container.
- * @param {string} title
- * @param {string} [desc]
  */
-function makeSection(title, desc) {
+function makeSection(title: string, desc?: string) {
   const section = document.createElement('section');
   section.className = 'settings-section';
   const head = document.createElement('div');
@@ -59,9 +75,13 @@ function makeSection(title, desc) {
 
 /**
  * Create a switch row with title, optional description, and custom toggle switch.
- * @param {{ id: string, title: string, desc?: string, isCheckboxCompat?: boolean }} opts
  */
-function makeSwitchRow({ id, title, desc, isCheckboxCompat = false }) {
+function makeSwitchRow({ id, title, desc, isCheckboxCompat = false }: {
+  id: string;
+  title: string;
+  desc?: string;
+  isCheckboxCompat?: boolean;
+}) {
   const row = document.createElement('div');
   row.className = 'project-switch-row';
 
@@ -84,7 +104,7 @@ function makeSwitchRow({ id, title, desc, isCheckboxCompat = false }) {
   row.append(meta, toggle.el);
 
   row.addEventListener('click', (event) => {
-    const target = /** @type {Node | null} */ (event.target);
+    const target = event.target instanceof Node ? event.target : null;
     if (!target || toggle.el.contains(target) || label.contains(target)) return;
     if (!toggle.disabled) toggle.el.click();
   });
@@ -94,15 +114,8 @@ function makeSwitchRow({ id, title, desc, isCheckboxCompat = false }) {
 
 /**
  * Create an accessible in-page dialog for creating or editing a project.
- * @param {HTMLElement} mountPoint
- * @param {{
- *   getModelsByAgent: () => Record<string, import('./agents.js').ModelInfo[]>,
- *   onBrowseFolder?: (currentPath: string, onPicked: (path: string) => void) => void,
- *   onCreate: (input: any) => Promise<void>,
- *   onUpdate: (id: string, patch: any) => Promise<void>,
- * }} handlers
  */
-export function createProjectDialog(mountPoint, handlers) {
+export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDialogHandlers) {
   const dialog = document.createElement('dialog');
   dialog.className = 'stasiun-dialog stasiun-form-dialog project-dialog';
 
@@ -193,8 +206,7 @@ export function createProjectDialog(mountPoint, handlers) {
 
   // Section 2: Agent defaults
   let inheritedAgent = 'claude';
-  /** @type {Array<{ value: string, label: string }>} */
-  let cachedModelSuggestions = [];
+  let cachedModelSuggestions: Array<{ value: string; label: string }> = [];
 
   const agentSelect = createUiSelect({
     id: 'proj-agent',
@@ -319,11 +331,9 @@ export function createProjectDialog(mountPoint, handlers) {
   dialog.append(shell);
   mountPoint.appendChild(dialog);
 
-  /** @type {import('./state.js').Project | null} */
-  let editingProject = null;
-  const noModels = [];
-  /** @type {{ id: string, label?: string }[] | undefined} */
-  let renderedModels;
+  let editingProject: Project | null = null;
+  const noModels: ModelInfo[] = [];
+  let renderedModels: ModelInfo[] | undefined;
 
   function syncAgentDependentControls() {
     const agent = agentSelect.value || inheritedAgent;
@@ -335,9 +345,8 @@ export function createProjectDialog(mountPoint, handlers) {
     const list = agent ? (byAgent[agent] || noModels) : Object.values(byAgent).flat();
     if (list === renderedModels) return;
     renderedModels = list;
-    const seen = new Set();
-    /** @type {Array<{ value: string, label: string }>} */
-    const next = [];
+    const seen = new Set<string>();
+    const next: Array<{ value: string; label: string }> = [];
     for (const model of list) {
       if (!model?.id || seen.has(model.id)) continue;
       seen.add(model.id);
@@ -368,7 +377,7 @@ export function createProjectDialog(mountPoint, handlers) {
     errorEl.hidden = true;
     setButtonBusy(submitBtn, true, editingProject ? 'Menyimpan…' : 'Membuat…');
 
-    const payload = {
+    const payload: ProjectPayload = {
       name,
       path,
       defaultAgent: agentSelect.value || null,
@@ -397,10 +406,11 @@ export function createProjectDialog(mountPoint, handlers) {
     }
   });
 
-  /**
-   * @param {{ project?: import('./state.js').Project | null, storageReady?: boolean, globalAgent?: string }} [opts]
-   */
-  function open({ project = null, storageReady = true, globalAgent = 'claude' } = {}) {
+  function open({ project = null, storageReady = true, globalAgent = 'claude' }: {
+    project?: Project | null;
+    storageReady?: boolean;
+    globalAgent?: string;
+  } = {}) {
     if (dialog.open) return;
     inheritedAgent = globalAgent;
     editingProject = project;

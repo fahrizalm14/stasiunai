@@ -8,22 +8,42 @@ import { setButtonBusy } from './spinner.js';
 import { createIcon } from './icons.js';
 import { createUiButton, createUiInput, createUiSegmented, createUiSelect } from './primitives.js';
 import { LOCALES, getLocale, onLocaleChange, t } from '../core/i18n/index.js';
+import type { Locale } from '../core/i18n/index.js';
+import type { ModelInfo } from './agents.js';
+import type { IconName } from './primitives.js';
+import type { AgentId, EffortLevel, GlobalDefaults, PermissionPreset } from './state.js';
+
+export interface SettingsDialogHandlers {
+  getModelsByAgent?: () => Record<string, ModelInfo[]>;
+  onSaveDefaults?: (defaults: GlobalDefaults) => Promise<void>;
+  getTheme?: () => string;
+  onSetTheme?: (theme: string) => void;
+  getLocale?: () => Locale;
+  onSetLocale?: (locale: Locale) => void;
+  getExtractMode?: () => Promise<string>;
+  onSetExtractMode?: (mode: string) => Promise<void>;
+}
+
+function isAgentId(value: string): value is AgentId {
+  return AGENTS.some(agent => agent.id === value);
+}
+
+function isEffortLevel(value: string): value is EffortLevel {
+  return EFFORTS.some(effort => effort.id === value);
+}
+
+function isPermissionPreset(value: string): value is PermissionPreset {
+  return PERMISSIONS.some(perm => perm.id === value);
+}
+
+function isLocale(value: string): value is Locale {
+  return LOCALES.some(locale => locale === value);
+}
 
 /**
  * Create an accessible in-page two-pane Settings dialog for global defaults (never uses alert/confirm).
- * @param {HTMLElement} mountPoint
- * @param {{
- *   getModelsByAgent?: () => Record<string, import('./agents.js').ModelInfo[]>,
- *   onSaveDefaults?: (defaults: import('./state.js').GlobalDefaults) => Promise<void>,
- *   getTheme?: () => string,
- *   onSetTheme?: (theme: string) => void,
- *   getLocale?: () => import('../core/i18n/index.js').Locale,
- *   onSetLocale?: (locale: import('../core/i18n/index.js').Locale) => void,
- *   getExtractMode?: () => Promise<string>,
- *   onSetExtractMode?: (mode: string) => Promise<void>,
- * }} [handlers]
  */
-export function createSettingsDialog(mountPoint, handlers = {}) {
+export function createSettingsDialog(mountPoint: HTMLElement, handlers: SettingsDialogHandlers = {}) {
   const dialog = document.createElement('dialog');
   dialog.className = 'stasiun-dialog stasiun-form-dialog settings-dialog';
 
@@ -42,23 +62,19 @@ export function createSettingsDialog(mountPoint, handlers = {}) {
   navList.className = 'settings-nav-list';
   navList.setAttribute('aria-label', 'Kategori pengaturan');
 
-  /** @type {Array<{ id: string, label: string, icon: Parameters<typeof createIcon>[0], el: HTMLElement | null }>} */
-  const navDefs = [
+  const navDefs: Array<{ id: string; label: string; icon: IconName; el: HTMLElement | null }> = [
     { id: 'general', label: 'Umum', icon: 'monitor', el: null },
     { id: 'defaults', label: 'Default chat', icon: 'layers', el: null },
     { id: 'memory', label: 'Memori', icon: 'sparkle', el: null },
   ];
 
-  /** @type {Map<string, HTMLButtonElement>} */
-  const navButtons = new Map();
+  const navButtons = new Map<string, HTMLButtonElement>();
   let activeNavId = 'general';
 
-  /** @type {HTMLElement | null} */
-  let paneHeadingRef = null;
-  /** @type {HTMLElement | null} */
-  let paneBodyRef = null;
+  let paneHeadingRef: HTMLElement | null = null;
+  let paneBodyRef: HTMLElement | null = null;
 
-  function setActiveNav(id) {
+  function setActiveNav(id: string): void {
     const valid = navDefs.find(d => d.id === id && !navButtons.get(d.id)?.hidden) || navDefs[0];
     activeNavId = valid.id;
     for (const def of navDefs) {
@@ -151,8 +167,8 @@ export function createSettingsDialog(mountPoint, handlers = {}) {
       label: t(`settings.language.${locale}`),
       dataset: { locale },
     })),
-    onChange(nextLocale) {
-      handlers.onSetLocale?.(/** @type {import('../core/i18n/index.js').Locale} */ (nextLocale));
+    onChange(nextLocale: string) {
+      if (isLocale(nextLocale)) handlers.onSetLocale?.(nextLocale);
       syncLanguage();
     },
   });
@@ -191,8 +207,7 @@ export function createSettingsDialog(mountPoint, handlers = {}) {
   form.className = 'dialog-form';
   form.noValidate = true;
 
-  /** @param {string} id @param {string} labelText @param {HTMLElement} control */
-  function makeField(id, labelText, control) {
+  function makeField(id: string, labelText: string, control: HTMLElement): HTMLDivElement {
     const field = document.createElement('div');
     field.className = 'form-field';
     const label = document.createElement('label');
@@ -290,11 +305,10 @@ export function createSettingsDialog(mountPoint, handlers = {}) {
     }
     errorEl.hidden = true;
     setButtonBusy(saveBtn, true, 'Menyimpan…');
-    /** @type {import('./state.js').GlobalDefaults} */
-    const next = {
-      agent: /** @type {any} */ (agentSelect.value || 'claude'),
-      effort: /** @type {any} */ (effortSelect.value || 'medium'),
-      permission: /** @type {any} */ (permSelect.value || 'edit'),
+    const next: GlobalDefaults = {
+      agent: isAgentId(agentSelect.value) ? agentSelect.value : 'claude',
+      effort: isEffortLevel(effortSelect.value) ? effortSelect.value : 'medium',
+      permission: isPermissionPreset(permSelect.value) ? permSelect.value : 'edit',
       cwd: cwdInput.value.trim() || '~',
     };
     const modelVal = modelInput.value.trim();
@@ -343,8 +357,7 @@ export function createSettingsDialog(mountPoint, handlers = {}) {
   mountPoint.appendChild(dialog);
 
   return {
-    /** @param {{ storageReady?: boolean, defaults?: import('./state.js').GlobalDefaults | null }} [opts] */
-    open({ storageReady = false, defaults = null } = {}) {
+    open({ storageReady = false, defaults = null }: { storageReady?: boolean; defaults?: GlobalDefaults | null } = {}) {
       if (dialog.open) return;
       syncTheme();
       syncLanguage();
@@ -378,11 +391,8 @@ export function createSettingsDialog(mountPoint, handlers = {}) {
 
 /**
  * Label + subtle description pair for horizontal settings rows.
- * @param {string} id
- * @param {string} text
- * @param {string} desc
  */
-function makeRowMeta(id, text, desc) {
+function makeRowMeta(id: string, text: string, desc: string) {
   const wrap = document.createElement('div');
   wrap.className = 'settings-row-meta';
   const label = document.createElement('span');
@@ -401,11 +411,8 @@ function makeRowMeta(id, text, desc) {
 
 /**
  * Titled group of settings rendered as one calm card.
- * @param {string} heading
- * @param {string} description
- * @param {...HTMLElement} children
  */
-function settingsSection(heading, description, ...children) {
+function settingsSection(heading: string, description: string, ...children: HTMLElement[]) {
   const section = document.createElement('section');
   section.className = 'settings-section';
   const head = document.createElement('div');

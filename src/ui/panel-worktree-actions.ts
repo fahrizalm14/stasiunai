@@ -3,12 +3,27 @@
 import {
   createBranch, createPullRequest, currentBranch, handoffToProject, suggestBranchName,
 } from '../core/worktree-return.js';
+import type { Worktree } from '../core/worktree.js';
+import type { Platform } from '../platform/contract.js';
 import { manageDialog } from './dialog-lifecycle.js';
 
-/** @typedef {import('../core/worktree.js').Worktree} Worktree */
+interface ActionField {
+  name: string;
+  label: string;
+  value?: string;
+  placeholder?: string;
+  multiline?: boolean;
+}
 
-/** @param {HTMLElement} host */
-function createActionDialog(host) {
+interface ActionDialogOptions {
+  title: string;
+  description: string[];
+  fields?: ActionField[];
+  confirmLabel: string;
+  onSubmit: (values: Record<string, string>) => Promise<void>;
+}
+
+function createActionDialog(host: HTMLElement) {
   const dialog = document.createElement('dialog');
   dialog.className = 'stasiun-dialog panel-confirm-dialog worktree-action-dialog';
 
@@ -48,10 +63,12 @@ function createActionDialog(host) {
   const ctrl = manageDialog(dialog, titleEl, confirmBtn, 'worktree-action-title');
   cancelBtn.addEventListener('click', () => ctrl.close());
 
-  /** @type {{ fields: {name: string, input: HTMLInputElement | HTMLTextAreaElement}[], onSubmit: (values: Record<string, string>) => Promise<void> } | null} */
-  let current = null;
+  let current: {
+    fields: Array<{ name: string; input: HTMLInputElement | HTMLTextAreaElement }>;
+    onSubmit: (values: Record<string, string>) => Promise<void>;
+  } | null = null;
 
-  function setBusy(busy) {
+  function setBusy(busy: boolean) {
     confirmBtn.disabled = busy;
     cancelBtn.disabled = busy;
   }
@@ -66,7 +83,7 @@ function createActionDialog(host) {
       setBusy(false);
       ctrl.close();
     } catch (error) {
-      errorEl.textContent = error?.message || 'Aksi worktree gagal. Coba lagi.';
+      errorEl.textContent = (error instanceof Error && error.message) || 'Aksi worktree gagal. Coba lagi.';
       errorEl.hidden = false;
     } finally {
       setBusy(false);
@@ -74,8 +91,7 @@ function createActionDialog(host) {
   });
 
   return {
-    /** @param {{ title: string, description: string[], fields?: {name: string, label: string, value?: string, placeholder?: string, multiline?: boolean}[], confirmLabel: string, onSubmit: (values: Record<string, string>) => Promise<void> }} options */
-    open(options) {
+    open(options: ActionDialogOptions) {
       titleEl.textContent = options.title;
       descEl.replaceChildren(...options.description.map((text) => {
         const p = document.createElement('p');
@@ -88,10 +104,16 @@ function createActionDialog(host) {
         const label = document.createElement('span');
         label.className = 'worktree-action-label';
         label.textContent = field.label;
-        const input = /** @type {HTMLInputElement | HTMLTextAreaElement} */ (
-          document.createElement(field.multiline ? 'textarea' : 'input'));
-        if (!field.multiline) /** @type {HTMLInputElement} */ (input).type = 'text';
-        else /** @type {HTMLTextAreaElement} */ (input).rows = 4;
+        let input: HTMLInputElement | HTMLTextAreaElement;
+        if (field.multiline) {
+          const area = document.createElement('textarea');
+          area.rows = 4;
+          input = area;
+        } else {
+          const textInput = document.createElement('input');
+          textInput.type = 'text';
+          input = textInput;
+        }
         input.className = 'panel-input';
         input.value = field.value ?? '';
         if (field.placeholder) input.placeholder = field.placeholder;
@@ -114,16 +136,16 @@ function createActionDialog(host) {
   };
 }
 
+export interface WorktreeActionsDeps {
+  dialogHost: HTMLElement;
+  getPlatform: () => Platform | null;
+  setStatus: (message: string, isError?: boolean) => void;
+}
+
 /**
  * Mount the worktree action bar. It stays hidden for chats that work in the project folder.
- * @param {HTMLElement} container
- * @param {{
- *   dialogHost: HTMLElement,
- *   getPlatform: () => import('../platform/contract.js').Platform | null,
- *   setStatus: (message: string, isError?: boolean) => void,
- * }} opts
  */
-export function createWorktreeActions(container, { dialogHost, getPlatform, setStatus }) {
+export function createWorktreeActions(container: HTMLElement, { dialogHost, getPlatform, setStatus }: WorktreeActionsDeps) {
   const section = document.createElement('section');
   section.className = 'panel-worktree-actions';
   section.hidden = true;
@@ -164,10 +186,9 @@ export function createWorktreeActions(container, { dialogHost, getPlatform, setS
 
   const dialog = createActionDialog(dialogHost);
 
-  /** @type {Worktree | null} */
-  let worktree = null;
+  let worktree: Worktree | null = null;
   let title = '';
-  let branch = null;
+  let branch: string | null = null;
   let branchSeq = 0;
 
   function render() {
@@ -279,11 +300,7 @@ export function createWorktreeActions(container, { dialogHost, getPlatform, setS
   });
 
   return {
-    /**
-     * @param {Worktree | null} next
-     * @param {string} [conversationTitle]
-     */
-    setWorktree(next, conversationTitle = '') {
+    setWorktree(next: Worktree | null, conversationTitle = '') {
       title = conversationTitle || '';
       const nextPath = next?.path ?? '';
       if ((worktree?.path ?? '') === nextPath) return;

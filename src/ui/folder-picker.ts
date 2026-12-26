@@ -3,6 +3,7 @@
 import { t } from '../core/i18n/index.js';
 import { normalizeAbsolutePath } from '../core/scoped-files.js';
 import { createFolder } from '../core/workspace-editor.js';
+import type { DirEntry, Platform } from '../platform/contract.js';
 import { createIcon } from './icons.js';
 import { bindLightDismiss } from './dialog-lifecycle.js';
 import { buildFolderPicker, orderedPickerEntries, pickerEntryIcon } from './folder-picker-view.js';
@@ -13,25 +14,36 @@ export const RECENT_FOLDERS_KEY = 'stasiunai:recent-folders';
 const MAX_RECENT_FOLDERS = 5;
 const RENDER_CHUNK_SIZE = 80;
 
-async function yieldToMain() {
-  if (typeof window !== 'undefined' && window.scheduler && typeof window.scheduler.yield === 'function') {
-    await window.scheduler.yield();
-    return;
+type WindowWithScheduler = Window & {
+  scheduler?: { yield?: () => Promise<void> };
+};
+
+export interface FolderPickerDeps {
+  getPlatform: () => Platform | null;
+  canCreateFolder?: () => boolean;
+}
+
+async function yieldToMain(): Promise<void> {
+  if (typeof window !== 'undefined') {
+    const scheduler = (window as WindowWithScheduler).scheduler;
+    if (scheduler && typeof scheduler.yield === 'function') {
+      await scheduler.yield();
+      return;
+    }
   }
-  await new Promise(resolve => setTimeout(resolve, 0));
+  await new Promise<void>(resolve => setTimeout(resolve, 0));
 }
 
 /**
  * Read recently selected folder paths from localStorage safely.
- * @returns {string[]}
  */
-export function readRecentFolders() {
+export function readRecentFolders(): string[] {
   try {
     const raw = localStorage.getItem(RECENT_FOLDERS_KEY);
     if (!raw) return [];
-    const parsed = JSON.parse(raw);
+    const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter((p) => typeof p === 'string' && p.trim()).slice(0, MAX_RECENT_FOLDERS);
+    return parsed.filter((p): p is string => typeof p === 'string' && p.trim().length > 0).slice(0, MAX_RECENT_FOLDERS);
   } catch {
     return [];
   }
@@ -39,9 +51,8 @@ export function readRecentFolders() {
 
 /**
  * Save a selected folder path at the top of recent folders (max 5).
- * @param {string} folderPath
  */
-export function recordRecentFolder(folderPath) {
+export function recordRecentFolder(folderPath: string): void {
   const clean = String(folderPath || '').trim();
   if (!clean) return;
   const next = [clean, ...readRecentFolders().filter((p) => p !== clean)].slice(0, MAX_RECENT_FOLDERS);
@@ -54,11 +65,8 @@ export function recordRecentFolder(folderPath) {
 
 /**
  * Normalize a POSIX path (collapse slashes, remove trailing slash except root).
- * @param {string} raw
- * @param {string} home
- * @returns {string}
  */
-function normalizePath(raw, home) {
+function normalizePath(raw: string, home: string): string {
   const cleanHome = (home || '/').replace(/\/+$/, '') || '/';
   let p = String(raw || '').trim();
   if (!p || p === '~') return cleanHome;
@@ -70,10 +78,8 @@ function normalizePath(raw, home) {
 
 /**
  * Compute parent directory of a normalized POSIX path.
- * @param {string} path
- * @returns {string}
  */
-function parentPath(path) {
+function parentPath(path: string): string {
   if (!path || path === '/') return '/';
   const idx = path.lastIndexOf('/');
   if (idx <= 0) return '/';
@@ -82,13 +88,8 @@ function parentPath(path) {
 
 /**
  * Create the modal folder picker dialog.
- * @param {HTMLElement} mountPoint
- * @param {{
- *   getPlatform: () => import('../platform/contract.js').Platform | null,
- *   canCreateFolder?: () => boolean,
- * }} deps
  */
-export function createFolderPicker(mountPoint, deps) {
+export function createFolderPicker(mountPoint: HTMLElement, deps: FolderPickerDeps) {
   const view = buildFolderPicker(mountPoint);
   const { dialog, closeBtn, toolbar, homeBtn, upBtn, hiddenLabel, hiddenCheck, breadcrumbs, recentSection, recentList,
     statusEl, listEl, manualForm, manualInput, cancelBtn, selectBtn } = view;
@@ -99,27 +100,21 @@ export function createFolderPicker(mountPoint, deps) {
   newFolderBtn.setAttribute('aria-label', newFolderBtn.title);
   newFolderBtn.append(createIcon('folder-plus', { size: 16 }));
   toolbar.insertBefore(newFolderBtn, hiddenLabel);
-  /** @type {ReturnType<typeof createPromptModal> | undefined} */
-  let prompt;
+  let prompt: ReturnType<typeof createPromptModal> | undefined;
   closeBtn.addEventListener('click', () => close());
   cancelBtn.addEventListener('click', () => close());
 
-  /** @type {HTMLElement | null} */
-  let triggerEl = null;
-  /** @type {((path: string) => void | Promise<void>) | null} */
-  let onSelectCb = null;
+  let triggerEl: HTMLElement | null = null;
+  let onSelectCb: ((path: string) => void | Promise<void>) | null = null;
   let homeDir = '/';
-  /** @type {import('../platform/contract.js').Platform | null} */
-  let cachedHomePlatform = null;
-  /** @type {string | null} */
-  let cachedHomeDir = null;
+  let cachedHomePlatform: Platform | null = null;
+  let cachedHomeDir: string | null = null;
   let currentPath = '/';
   let showHidden = false;
   let loadSeq = 0;
   let renderSeq = 0;
-  let selectedName = null;
-  /** @type {import('../platform/contract.js').DirEntry[] | null} */
-  let entries = null;
+  let selectedName: string | null = null;
+  let entries: DirEntry[] | null = null;
   let busy = false;
   let initializing = false;
 
@@ -183,7 +178,7 @@ export function createFolderPicker(mountPoint, deps) {
     recentList.replaceChildren(frag);
   }
 
-  function showStatus(text, { loading = false, error = false } = {}) {
+  function showStatus(text: string, { loading = false, error = false } = {}) {
     statusEl.hidden = false;
     statusEl.className = error ? 'folder-list-status is-error' : 'folder-list-status';
     if (loading) {
@@ -195,7 +190,7 @@ export function createFolderPicker(mountPoint, deps) {
     }
   }
 
-  function buildEntryNode(entry, thumbnail) {
+  function buildEntryNode(entry: DirEntry, thumbnail: boolean): HTMLLIElement {
     const li = document.createElement('li');
     li.className = 'folder-entry-wrap';
 
@@ -263,18 +258,18 @@ export function createFolderPicker(mountPoint, deps) {
     })();
   }
 
-  function selectEntry(index, previous) {
+  function selectEntry(index: number, previous: Element | undefined) {
     previous?.classList.remove('is-selected');
     previous?.setAttribute('aria-selected', 'false');
-    const next = /** @type {HTMLButtonElement} */ (listEl.children[index].children[0]);
-    selectedName = next.dataset.name;
+    const next = listEl.children[index]?.children[0] as HTMLButtonElement | undefined;
+    if (!next || (typeof HTMLButtonElement !== 'undefined' && !(next instanceof HTMLButtonElement))) return;
+    selectedName = next.dataset.name ?? null;
     next.classList.add('is-selected');
     next.setAttribute('aria-selected', 'true');
     next.focus();
   }
 
-  /** @param {string} targetPath */
-  async function navigate(targetPath, { focusList = false } = {}) {
+  async function navigate(targetPath: string, { focusList = false } = {}) {
     const seq = ++loadSeq;
     const platform = deps.getPlatform?.();
     newFolderBtn.disabled = true;
@@ -299,7 +294,10 @@ export function createFolderPicker(mountPoint, deps) {
       newFolderBtn.disabled = !platform.fs.mkdirp || !platform.fs.exists ||
         normalizeAbsolutePath(currentPath) !== currentPath || deps.canCreateFolder?.() === false;
       renderEntries();
-      if (focusList) /** @type {HTMLElement} */ (listEl.querySelector('.folder-entry') || selectBtn).focus();
+      if (focusList) {
+        const firstEntry = listEl.querySelector('.folder-entry') as HTMLElement | null;
+        (firstEntry && typeof firstEntry.focus === 'function' ? firstEntry : selectBtn).focus();
+      }
     } catch (err) {
       if (seq !== loadSeq || !dialog.open) return;
       listEl.replaceChildren();
@@ -373,14 +371,15 @@ export function createFolderPicker(mountPoint, deps) {
       close(true);
       return;
     }
-    if ([manualInput, view.sort].includes(/** @type {any} */ (document.activeElement))) return;
+    const activeEl = document.activeElement;
+    if (activeEl === manualInput || activeEl === view.sort) return;
     const forward = event.key === 'ArrowDown' || (view.isThumbnail() && event.key === 'ArrowRight');
     const backward = event.key === 'ArrowUp' || (view.isThumbnail() && event.key === 'ArrowLeft');
     if (!listEl.children.length || (!forward && !backward)) return;
     event.preventDefault();
     const buttons = Array.from(listEl.children, row => row.children[0]);
-    const active = buttons.indexOf(document.activeElement);
-    const selected = buttons.findIndex(button => /** @type {HTMLElement} */ (button).dataset.name === selectedName);
+    const active = activeEl ? buttons.indexOf(activeEl) : -1;
+    const selected = buttons.findIndex(button => (button as HTMLElement | undefined)?.dataset?.name === selectedName);
     const index = active >= 0 ? active : selected;
     const next = forward ? (index + 1) % buttons.length : index <= 0 ? buttons.length - 1 : index - 1;
     selectEntry(next, buttons[selected]);
@@ -401,11 +400,11 @@ export function createFolderPicker(mountPoint, deps) {
 
   /**
    * Open the folder picker dialog.
-   * @param {{ initialPath?: string, onSelect: (path: string) => void | Promise<void> }} opts
    */
-  async function open(opts) {
+  async function open(opts: { initialPath?: string; onSelect: (path: string) => void | Promise<void> }) {
     if (dialog.open) return;
-    triggerEl = /** @type {HTMLElement | null} */ (document.activeElement);
+    const active = document.activeElement as HTMLElement | null;
+    triggerEl = active && typeof active.focus === 'function' ? active : null;
     onSelectCb = opts.onSelect;
     showHidden = false;
     hiddenCheck.checked = false;

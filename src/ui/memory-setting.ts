@@ -8,10 +8,12 @@ const MODES = [
   { id: 'auto', label: 'Otomatis', description: 'Sesi langsung aktif', hint: 'Model internal membaca cuplikan chat setelah penyaringan. Memori sesi dapat langsung aktif. Saran untuk proyek atau global perlu disetujui dan dipindahkan lewat tab Memori.' },
 ];
 
-/**
- * @param {{ getExtractMode?: () => Promise<string>, onSetExtractMode?: (mode: string) => Promise<void> }} handlers
- */
-export function createExtractModeField(handlers) {
+export interface ExtractModeHandlers {
+  getExtractMode?: () => Promise<string>;
+  onSetExtractMode?: (mode: string) => Promise<void>;
+}
+
+export function createExtractModeField(handlers: ExtractModeHandlers) {
   const field = document.createElement('div');
   field.className = 'form-field memory-setting-field';
   const label = document.createElement('label');
@@ -48,11 +50,11 @@ export function createExtractModeField(handlers) {
 
   return {
     el: field,
-    /** @param {boolean} available */
-    async sync(available) {
-      field.hidden = !available || !handlers.getExtractMode;
-      if (field.hidden) return;
-      try { current = await handlers.getExtractMode(); } catch { current = 'off'; }
+    async sync(available: boolean): Promise<void> {
+      const getter = handlers.getExtractMode;
+      field.hidden = !available || !getter;
+      if (field.hidden || !getter) return;
+      try { current = await getter(); } catch { current = 'off'; }
       select.value = MODES.some(m => m.id === current) ? current : 'off';
       showHint();
     },

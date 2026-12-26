@@ -2,23 +2,20 @@
 
 import { manageDialog } from './dialog-lifecycle.js';
 
-/**
- * @typedef {{
- *   title: string,
- *   body: string[],
- *   reasons?: string[],
- *   confirmLabel?: string,
- *   danger?: boolean,
- *   checkbox?: { label: string, checked?: boolean },
- *   onConfirm?: (checked: boolean) => Promise<void> | void,
- *   secondaryLabel?: string,
- *   secondaryDanger?: boolean,
- *   onSecondary?: () => Promise<void> | void,
- * }} WorktreeDialogOptions
- */
+export interface WorktreeDialogOptions {
+  title: string;
+  body: string[];
+  reasons?: string[];
+  confirmLabel?: string;
+  danger?: boolean;
+  checkbox?: { label: string; checked?: boolean };
+  onConfirm?: (checked: boolean) => Promise<void> | void;
+  secondaryLabel?: string;
+  secondaryDanger?: boolean;
+  onSecondary?: () => Promise<void> | void;
+}
 
-/** @param {HTMLElement} host */
-export function createWorktreeDialog(host) {
+export function createWorktreeDialog(host: HTMLElement) {
   const dialog = document.createElement('dialog');
   dialog.className = 'stasiun-dialog panel-confirm-dialog worktree-dialog';
 
@@ -63,18 +60,15 @@ export function createWorktreeDialog(host) {
   const ctrl = manageDialog(dialog, title, confirmBtn, 'worktree-dialog-title');
   cancelBtn.addEventListener('click', () => ctrl.close());
 
-  /** @type {WorktreeDialogOptions | null} */
-  let current = null;
+  let current: WorktreeDialogOptions | null = null;
 
-  /** @param {boolean} busy */
-  function setBusy(busy) {
+  function setBusy(busy: boolean) {
     confirmBtn.disabled = busy;
     secondaryBtn.disabled = busy;
     cancelBtn.disabled = busy;
   }
 
-  /** @param {((checked: boolean) => Promise<void> | void) | undefined} handler */
-  async function run(handler) {
+  async function run(handler: ((checked: boolean) => Promise<void> | void) | undefined) {
     if (!handler || confirmBtn.disabled) return;
     setBusy(true);
     error.hidden = true;
@@ -83,7 +77,7 @@ export function createWorktreeDialog(host) {
       setBusy(false);
       ctrl.close();
     } catch (failure) {
-      error.textContent = failure?.message || 'Gagal mengubah folder kerja. Coba lagi.';
+      error.textContent = (failure instanceof Error ? failure.message : '') || 'Gagal mengubah folder kerja. Coba lagi.';
       error.hidden = false;
     } finally {
       setBusy(false);
@@ -95,12 +89,10 @@ export function createWorktreeDialog(host) {
 
   return {
     el: dialog,
-    /** @param {WorktreeDialogOptions} options */
-    open(options) {
+    open(options: WorktreeDialogOptions) {
       current = options;
       title.textContent = options.title;
-      /** @type {HTMLElement[]} */
-      const nodes = options.body.map(text => {
+      const nodes: HTMLElement[] = options.body.map(text => {
         const p = document.createElement('p');
         p.textContent = text;
         return p;

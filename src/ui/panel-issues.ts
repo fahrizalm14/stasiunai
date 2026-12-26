@@ -1,27 +1,32 @@
 // Issue tab: GitHub issues of the chat's repo, with a preview. Reads only when shown or refreshed.
 // Issue content is written with textContent or as sanitized Markdown, never innerHTML.
 
-import { ISSUE_LIMIT, listIssues, viewIssue } from '../core/issues.js';
+import { ISSUE_LIMIT, listIssues, viewIssue, type IssueDetail, type IssueLabel, type IssueSummary } from '../core/issues.js';
 import { t } from '../core/i18n/index.js';
+import type { Platform } from '../platform/contract.js';
 import { createDebouncer } from './debounce.js';
 import { createIcon } from './icons.js';
+import type { IconName } from './primitives.js';
 import { createMarkdownView } from './markdown.js';
 import { panelLabel } from './panel-language.js';
 import { formatRelativeTime } from './time.js';
 
+interface IssueConversation {
+  worktree?: { repo?: string } | null;
+  cwd?: string;
+}
+
 const SEARCH_DELAY_MS = 400;
 const MAX_COMMENTS = 30;
 
-/** @template {keyof HTMLElementTagNameMap} K @param {K} tag @param {string} className @param {string} [text] */
-function node(tag, className, text) {
+function node<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] {
   const element = document.createElement(tag);
   element.className = className;
   if (text !== undefined) element.textContent = text;
   return element;
 }
 
-/** @param {string} icon @param {string} key */
-function iconButton(icon, key) {
+function iconButton(icon: IconName, key: string): HTMLButtonElement {
   const button = node('button', 'panel-icon-btn');
   button.type = 'button';
   panelLabel(button, 'title', key);
@@ -30,8 +35,7 @@ function iconButton(icon, key) {
   return button;
 }
 
-/** @param {import('../core/issues.js').IssueLabel[]} labels */
-function labelPills(labels) {
+function labelPills(labels: IssueLabel[]): HTMLSpanElement {
   const group = node('span', 'issue-labels');
   for (const label of labels) {
     const pill = node('span', 'issue-label');
@@ -44,29 +48,27 @@ function labelPills(labels) {
   return group;
 }
 
-/** @param {Array<string | false>} parts */
-const joinMeta = parts => parts.filter(Boolean).join(' · ');
+const joinMeta = (parts: Array<string | false>): string => parts.filter(Boolean).join(' · ');
 
-/** @param {string} body */
-function markdown(body) {
+function markdown(body: string): HTMLElement {
   const view = createMarkdownView();
   view.update(body.trim() || t('panel.issues.no_body'));
   return view.host;
 }
 
-/** @param {{ kind: string, detail?: string }} failure */
-function failureText({ kind, detail }) {
+function failureText({ kind, detail }: { kind: string; detail?: string }): string {
   return [t(`panel.issues.error_${kind}`), detail].filter(Boolean).join(' ');
 }
 
-/**
- * @param {HTMLElement} container
- * @param {{
- *   getPlatform: () => any,
- *   onWorkOnIssue?: (issue: import('../core/issues.js').IssueDetail, conv: any) => Promise<unknown> | unknown,
- * }} deps
- */
-export function createIssuesTab(container, { getPlatform, onWorkOnIssue }) {
+export interface IssuesTabDeps<C extends IssueConversation = IssueConversation> {
+  getPlatform: () => Platform | null;
+  onWorkOnIssue?: (issue: IssueDetail, conv: C | null) => Promise<unknown> | unknown;
+}
+
+export function createIssuesTab<C extends IssueConversation = IssueConversation>(
+  container: HTMLElement,
+  { getPlatform, onWorkOnIssue }: IssuesTabDeps<C>,
+) {
   container.className = 'panel-tab-view panel-issues';
 
   // List view
@@ -75,9 +77,8 @@ export function createIssuesTab(container, { getPlatform, onWorkOnIssue }) {
   const states = node('div', 'issue-states');
   states.setAttribute('role', 'group');
   panelLabel(states, 'aria-label', 'panel.issues.state');
-  /** @type {Map<'open' | 'closed', HTMLButtonElement>} */
-  const stateButtons = new Map();
-  for (const state of /** @type {const} */ (['open', 'closed'])) {
+  const stateButtons = new Map<'open' | 'closed', HTMLButtonElement>();
+  for (const state of ['open', 'closed'] as const) {
     const button = node('button', 'issue-state-btn');
     button.type = 'button';
     panelLabel(button, 'textContent', `panel.issues.${state}`);
@@ -138,27 +139,22 @@ export function createIssuesTab(container, { getPlatform, onWorkOnIssue }) {
 
   container.replaceChildren(listView, detailView);
 
-  /** @type {{ state: 'open' | 'closed', search: string }} */
-  const filter = { state: 'open', search: '' };
-  /** @type {any} */
-  let conv = null;
+  const filter: { state: 'open' | 'closed'; search: string } = { state: 'open', search: '' };
+  let conv: C | null = null;
   let folder = '';
   let loaded = false;
   let listToken = 0;
   let detailToken = 0;
-  /** @type {import('../core/issues.js').IssueDetail | null} */
-  let current = null;
-  /** @type {HTMLElement | null} */
-  let openedFrom = null;
+  let current: IssueDetail | null = null;
+  let openedFrom: HTMLElement | null = null;
 
-  /** @param {HTMLElement} target @param {string} message @param {boolean} [isError] */
-  function setStatus(target, message, isError = false) {
+  function setStatus(target: HTMLElement, message: string, isError = false) {
     target.textContent = message;
     target.classList.toggle('is-error', isError);
     target.hidden = !message;
   }
 
-  function usablePlatform() {
+  function usablePlatform(): Platform | null {
     const platform = getPlatform();
     return platform && platform.kind !== 'fake' ? platform : null;
   }
@@ -186,12 +182,11 @@ export function createIssuesTab(container, { getPlatform, onWorkOnIssue }) {
     loaded = true;
     setStatus(status, t('panel.issues.loading'));
     reload.disabled = true;
-    /** @type {Awaited<ReturnType<typeof listIssues>>} */
-    let result;
+    let result: Awaited<ReturnType<typeof listIssues>>;
     try {
       result = await listIssues(platform, folder, filter);
     } catch (error) {
-      result = { kind: 'error', detail: error?.message ?? '' };
+      result = { kind: 'error', detail: error instanceof Error ? error.message : '' };
     }
     if (token !== listToken) return;
     reload.disabled = false;
@@ -207,8 +202,7 @@ export function createIssuesTab(container, { getPlatform, onWorkOnIssue }) {
     list.append(...issues.map(buildRow));
   }
 
-  /** @param {import('../core/issues.js').IssueSummary} issue */
-  function buildRow(issue) {
+  function buildRow(issue: IssueSummary): HTMLDivElement {
     const item = node('div', 'issue-item');
     item.setAttribute('role', 'listitem');
     const button = node('button', 'issue-row');
@@ -226,8 +220,7 @@ export function createIssuesTab(container, { getPlatform, onWorkOnIssue }) {
     return item;
   }
 
-  /** @param {boolean} visible */
-  function showDetail(visible) {
+  function showDetail(visible: boolean) {
     listView.hidden = visible;
     detailView.hidden = !visible;
   }
@@ -239,25 +232,29 @@ export function createIssuesTab(container, { getPlatform, onWorkOnIssue }) {
     showDetail(false);
   }
 
-  /** @param {import('../core/issues.js').IssueSummary} summary */
-  async function openIssue(summary) {
+  async function openIssue(summary: IssueSummary) {
     const token = ++detailToken;
     current = null;
     detailTitle.textContent = `#${summary.number}`;
-    external.href = summary.url;
+    if (summary.url.startsWith('https://')) {
+      external.href = summary.url;
+      external.hidden = false;
+    } else {
+      external.removeAttribute('href');
+      external.hidden = true;
+    }
     detailBody.replaceChildren();
     detailFoot.hidden = true;
     setStatus(detailStatus, t('panel.issues.loading'));
     showDetail(true);
     back.focus();
-    /** @type {Awaited<ReturnType<typeof viewIssue>>} */
-    let result;
+    let result: Awaited<ReturnType<typeof viewIssue>>;
     try {
       const platform = usablePlatform();
       if (!platform) throw new Error(t('panel.issues.unavailable'));
       result = await viewIssue(platform, folder, summary.number);
     } catch (error) {
-      result = { kind: 'error', detail: error?.message ?? '' };
+      result = { kind: 'error', detail: error instanceof Error ? error.message : '' };
     }
     if (token !== detailToken) return;
     if (result.kind !== 'ok') {
@@ -270,8 +267,7 @@ export function createIssuesTab(container, { getPlatform, onWorkOnIssue }) {
     detailFoot.hidden = !onWorkOnIssue;
   }
 
-  /** @param {import('../core/issues.js').IssueDetail} issue */
-  function renderIssue(issue) {
+  function renderIssue(issue: IssueDetail) {
     const meta = joinMeta([t(`panel.issues.${issue.open ? 'open' : 'closed'}`), issue.author, formatRelativeTime(issue.createdAt)]);
     detailBody.replaceChildren(node('h3', 'issue-detail-title', issue.title), node('p', 'issue-meta', meta));
     if (issue.labels.length) detailBody.append(labelPills(issue.labels));
@@ -320,7 +316,7 @@ export function createIssuesTab(container, { getPlatform, onWorkOnIssue }) {
 
   return {
     /** Another folder means another repo: forget the old list. It loads again once the tab is shown. */
-    setConversation(next) {
+    setConversation(next: C | null) {
       conv = next;
       const nextFolder = next?.worktree?.repo || next?.cwd || '~';
       if (nextFolder === folder) return;

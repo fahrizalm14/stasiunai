@@ -1,24 +1,38 @@
 // Pure lane layout for the Git Graph tab. No DOM access, so it can be unit tested.
 // Coordinates are lane indexes (x) and row fractions (y: 0 = top edge, 0.5 = node, 1 = bottom edge).
 
-/**
- * @typedef {{ from: [number, number], to: [number, number], lane: number }} GraphSegment
- * @typedef {{ commit: any, col: number, through: GraphSegment[], curves: GraphSegment[] }} GraphRow
- * @typedef {{ rows: GraphRow[], maxCols: number }} GraphLayout
- */
+export interface GraphCommit {
+  hash: string;
+  parents?: string[];
+}
+
+export interface GraphSegment {
+  from: [number, number];
+  to: [number, number];
+  lane: number;
+}
+
+export interface GraphRow<T extends GraphCommit = GraphCommit> {
+  commit: T;
+  col: number;
+  through: GraphSegment[];
+  curves: GraphSegment[];
+}
+
+export interface GraphLayout<T extends GraphCommit = GraphCommit> {
+  rows: GraphRow<T>[];
+  maxCols: number;
+}
 
 /**
  * Assign each commit a lane and list the line pieces that touch its row.
  * `through` are straight lines that continue past the row; `curves` are the links into or out of the node.
- * @param {any[]} commits Newest first, as produced by `git log --topo-order`.
- * @returns {GraphLayout}
+ * @param commits Newest first, as produced by `git log --topo-order`.
  */
-export function layoutGraph(commits) {
-  /** @type {(string|null)[]} */
-  let lanes = [];
+export function layoutGraph<T extends GraphCommit>(commits: T[]): GraphLayout<T> {
+  let lanes: (string | null)[] = [];
   let maxCols = 1;
-  /** @type {GraphRow[]} */
-  const rows = [];
+  const rows: GraphRow<T>[] = [];
 
   for (const commit of commits) {
     const before = lanes.slice();
@@ -31,17 +45,15 @@ export function layoutGraph(commits) {
     }
 
     // Other lanes that were waiting for this commit (branches merging into it) end here.
-    const converge = [];
+    const converge: number[] = [];
     before.forEach((h, j) => { if (j !== col && h === commit.hash) converge.push(j); });
 
     const after = before.slice();
     after[col] = null;
     converge.forEach((j) => { after[j] = null; });
 
-    /** @type {GraphSegment[]} */
-    const through = [];
-    /** @type {GraphSegment[]} */
-    const curves = [];
+    const through: GraphSegment[] = [];
+    const curves: GraphSegment[] = [];
 
     before.forEach((h, j) => {
       if (h === null || j === col || converge.includes(j)) return;
@@ -50,7 +62,7 @@ export function layoutGraph(commits) {
     converge.forEach((j) => curves.push({ from: [j, 0], to: [col, 0.5], lane: j }));
     if (startedHere) through.push({ from: [col, 0], to: [col, 0.5], lane: col });
 
-    const parents = commit.parents || [];
+    const parents = Array.isArray(commit.parents) ? commit.parents.filter((p): p is string => typeof p === 'string') : [];
     if (parents.length > 0) {
       const first = parents[0];
       const existing = after.findIndex((h, j) => h === first && j !== col);

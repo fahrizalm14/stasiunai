@@ -10,27 +10,30 @@ import { buildChangesView, createDiscardDialog, fillChangeButton, renderDiffLine
 import { createWorktreeActions } from './panel-worktree-actions.js';
 import { createPopover } from './popover.js';
 import { createPullRequestIndicator } from './panel-pull-request.js';
-import { SCOPES, changesSince, inScope, scopePaths, turnsWithChanges } from './panel-changes-scope.js';
+import { SCOPES, changesSince, inScope, scopePaths, turnsWithChanges, type ChangeScope } from './panel-changes-scope.js';
+import type { GitStatusEntry } from '../core/git.js';
+import type { Platform } from '../platform/contract.js';
+import type { Conversation } from './state.js';
 
 export { renderDiffLines } from './panel-changes-view.js';
 
-const EMPTY_TEXT = {
+const EMPTY_TEXT: Record<ChangeScope, string> = {
   get folder() { return t('panel.remaining.4'); },
   get chat() { return t('panel.remaining.5'); },
   get turn() { return t('panel.remaining.6'); },
   get branch() { return t('panel.remaining.7'); },
 };
 
+export interface ChangesTabOptions {
+  getPlatform: () => Platform | null;
+  dialogHost?: HTMLElement;
+  onCountChange?: (count: number) => void;
+}
+
 /**
  * Create the Perubahan (Changes) tab view.
- * @param {HTMLElement} container
- * @param {{
- *   getPlatform: () => import('../platform/contract.js').Platform | null,
- *   dialogHost?: HTMLElement,
- *   onCountChange?: (count: number) => void,
- * }} opts
  */
-export function createChangesTab(container, opts) {
+export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions) {
   const { summaryEl, discardAllBtn, refreshBtn, toolbarActions, statusEl, emptyEl, fileList,
     diffWrap, diffTitle, diffBadge, diffContent, worktreeActionsEl, commitForm, commitInput, commitBtn,
     scopePill, scopeLabel, turnPill, turnLabel, scopeNote } = buildChangesView(container);
@@ -42,23 +45,19 @@ export function createChangesTab(container, opts) {
   let isRepo = true;
   let hasHead = false;
   let pendingCwd = '';
-  /** @type {import('../core/git.js').GitStatusEntry[]} */
-  let files = [];
+  let files: GitStatusEntry[] = [];
   let selectedPath = '';
   let refreshSeq = 0;
   let diffSeq = 0;
   let busy = false;
-  /** @type {import('../core/git.js').GitStatusEntry[]} */
-  let pendingDiscard = [];
-  /** @type {import('./panel-changes-scope.js').ChangeScope} */
-  let scope = 'folder';
+  let pendingDiscard: GitStatusEntry[] = [];
+  let scope: ChangeScope = 'folder';
   let turnId = '';
-  /** @type {import('./state.js').Conversation | null} */
-  let activeConv = null;
+  let activeConv: Conversation | null = null;
   /** Commit the chat started from; the chat scopes and "Sejak commit awal" compare against it. */
   let baseHead = '';
 
-  function setStatus(message, isError = false) {
+  function setStatus(message: string, isError = false): void {
     statusEl.textContent = message || '';
     statusEl.className = isError ? 'panel-status-msg is-error' : 'panel-status-msg';
     statusEl.hidden = !message;
@@ -79,11 +78,11 @@ export function createChangesTab(container, opts) {
   });
   toolbarActions.insertBefore(pullRequests.el, refreshBtn);
 
-  function updateCommitButton() {
+  function updateCommitButton(): void {
     commitBtn.disabled = busy || !isRepo || files.length === 0 || !commitInput.value.trim();
   }
 
-  function openDiscardConfirm(entries, all = false) {
+  function openDiscardConfirm(entries: GitStatusEntry[], all = false): void {
     if (scope !== 'folder') return;
     if (!entries.length || busy || (!hasHead && (all || entries.some(f => f.kind !== 'untracked')))) return;
     pendingDiscard = [...entries];
@@ -122,7 +121,7 @@ export function createChangesTab(container, opts) {
         pendingDiscard.shift();
       }
     } catch (err) {
-      dlgError.textContent = err?.message || t('panel.remaining.8');
+      dlgError.textContent = err instanceof Error && err.message ? err.message : t('panel.remaining.8');
       dlgError.hidden = false;
     } finally {
       busy = false;
@@ -130,11 +129,11 @@ export function createChangesTab(container, opts) {
       setButtonBusy(dlgConfirm, false);
       dlgCtrl.close();
       await refresh();
-      if (!dlgError.hidden && cwd === currentCwd) setStatus(dlgError.textContent, true);
+      if (!dlgError.hidden && cwd === currentCwd) setStatus(dlgError.textContent ?? '', true);
     }
   });
 
-  async function loadDiff(entry) {
+  async function loadDiff(entry: GitStatusEntry): Promise<void> {
     const platform = opts.getPlatform();
     if (!platform || !entry) {
       diffWrap.hidden = true;
@@ -181,12 +180,12 @@ export function createChangesTab(container, opts) {
       if (seq !== diffSeq) return;
       const errEl = document.createElement('div');
       errEl.className = 'panel-diff-empty is-error';
-      errEl.textContent = err?.message || t('panel.remaining.11');
+      errEl.textContent = err instanceof Error && err.message ? err.message : t('panel.remaining.11');
       diffContent.replaceChildren(errEl);
     }
   }
 
-  function renderFileList() {
+  function renderFileList(): void {
     const editable = scope === 'folder';
     if (!isRepo) {
       emptyEl.textContent = t('changes.not_repo');
@@ -262,11 +261,10 @@ export function createChangesTab(container, opts) {
     updateCommitButton();
   }
 
-  /** @param {{number: number, files: unknown[]}} turn */
-  const turnText = turn => `Giliran ${turn.number} · ${turn.files.length} file`;
+  const turnText = (turn: { number: number; files: unknown[] }): string => `Giliran ${turn.number} · ${turn.files.length} file`;
 
   /** Scope controls follow the chat: pill labels, the turn pill's visibility, and the note. */
-  function renderScopeControls() {
+  function renderScopeControls(): void {
     panelLabel(scopeLabel, 'textContent', `changes.scope.${scope}`);
     const turns = turnsWithChanges(activeConv?.messages ?? []);
     turnPill.hidden = scope !== 'turn';
@@ -325,9 +323,8 @@ export function createChangesTab(container, opts) {
 
   /**
    * Files for the current scope. The chat scopes filter the folder's status by the paths the chat touched.
-   * @param {import('../platform/contract.js').Platform} platform
    */
-  async function loadEntries(platform) {
+  async function loadEntries(platform: Platform) {
     const res = await git.status(platform, currentCwd);
     if (scope === 'folder' || !res.repo) return res;
     const since = baseHead ? await git.branchChanges(platform, currentCwd, baseHead) : null;
@@ -336,7 +333,7 @@ export function createChangesTab(container, opts) {
     return { ...res, files: changesSince(res.files, since).filter(file => inScope(file, res, paths)) };
   }
 
-  async function refresh({ loadSelected = true, targetPath = '' } = {}) {
+  async function refresh({ loadSelected = true, targetPath = '' } = {}): Promise<void> {
     const platform = opts.getPlatform();
     if (!platform) return;
     const seq = ++refreshSeq;
@@ -375,7 +372,7 @@ export function createChangesTab(container, opts) {
       files = [];
       opts.onCountChange?.(0);
       renderFileList();
-      setStatus(err?.message || t('panel.remaining.13'), true);
+      setStatus(err instanceof Error && err.message ? err.message : t('panel.remaining.13'), true);
     } finally {
       if (seq === refreshSeq) refreshBtn.disabled = false;
     }
@@ -400,7 +397,7 @@ export function createChangesTab(container, opts) {
       await refresh();
       if (!statusEl.textContent) setStatus('Commit lokal berhasil dibuat.');
     } catch (err) {
-      setStatus(err?.message || t('panel.remaining.14'), true);
+      setStatus(err instanceof Error && err.message ? err.message : t('panel.remaining.14'), true);
     } finally {
       busy = false;
       setButtonBusy(commitBtn, false);
@@ -409,16 +406,15 @@ export function createChangesTab(container, opts) {
   });
 
   return {
-    setWorktree(worktree, title = '') {
+    setWorktree(worktree: Conversation['worktree'] | null | undefined, title = ''): void {
       inWorktree = Boolean(worktree);
-      worktreeActions.setWorktree(worktree, title);
+      worktreeActions.setWorktree(worktree ?? null, title);
     },
     /**
      * The chat whose changes the scopes filter. Updates only the controls; the list refreshes when the
      * turn ends, when the tab is shown, or when the chat changes.
-     * @param {import('./state.js').Conversation | null} conv
      */
-    setActivity(conv) {
+    setActivity(conv: Conversation | null): void {
       const resetScope = activeConv !== conv && scope !== 'folder';
       activeConv = conv;
       baseHead = conv?.chatBaseHead ?? '';
@@ -436,7 +432,7 @@ export function createChangesTab(container, opts) {
       }
       renderScopeControls();
     },
-    setCwd(cwd) {
+    setCwd(cwd: string): void {
       const next = cwd || '~';
       if (next !== currentCwd) {
         currentCwd = next;
@@ -454,7 +450,7 @@ export function createChangesTab(container, opts) {
       }
     },
     refresh,
-    onShow(targetPath = '') {
+    onShow(targetPath = ''): Promise<void> {
       if (targetPath) {
         // Include committed changes when this conversation has a Git baseline.
         scope = baseHead ? 'branch' : 'folder';
@@ -465,7 +461,7 @@ export function createChangesTab(container, opts) {
       }
       return refresh({ targetPath });
     },
-    onTurnDone(options) {
+    onTurnDone(options?: { loadSelected?: boolean; targetPath?: string }): void {
       void refresh(options);
     },
   };

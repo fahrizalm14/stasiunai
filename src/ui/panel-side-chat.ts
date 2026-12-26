@@ -17,21 +17,37 @@ const PIN_THRESHOLD = 48;
 /** Input grows with its text up to this height, then scrolls. */
 const INPUT_MAX_HEIGHT = 140;
 
-/** @template {keyof HTMLElementTagNameMap} K
- * @param {K} tag @param {string} [className] @param {string} [text]
- * @returns {HTMLElementTagNameMap[K]} */
-function el(tag, className = '', text = '') {
+export interface SideChatMessageView {
+  id: string;
+  role: 'user' | 'assistant' | string;
+  state?: 'running' | 'error' | 'done' | string;
+  agent?: string;
+  text: string;
+}
+
+export interface SideChatView {
+  conversationId: string;
+  busy?: boolean;
+  messages: SideChatMessageView[];
+}
+
+export interface SideChatTabOptions {
+  onClose: () => void;
+  onSend?: (text: string) => void;
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className = '',
+  text = '',
+): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   if (className) node.className = className;
   if (text) node.textContent = text;
   return node;
 }
 
-/**
- * @param {HTMLElement} view Pane element the tab is rendered into.
- * @param {{ onClose: () => void, onSend?: (text: string) => void }} options
- */
-export function createSideChatTab(view, { onClose, onSend = () => {} }) {
+export function createSideChatTab(view: HTMLElement, { onClose, onSend = () => {} }: SideChatTabOptions) {
   view.classList.add('panel-tab-view');
 
   const root = el('section', 'side-chat');
@@ -78,13 +94,13 @@ export function createSideChatTab(view, { onClose, onSend = () => {} }) {
   root.append(header, scroller, form);
   view.append(root);
 
-  /** Markdown views keyed by message id, so streaming updates reuse one node per answer. @type {Map<string, ReturnType<typeof createMarkdownView>>} */
-  const answerViews = new Map();
+  /** Markdown views keyed by message id, so streaming updates reuse one node per answer. */
+  const answerViews = new Map<string, ReturnType<typeof createMarkdownView>>();
   /** Whether the list should follow new text to the bottom. */
   let pinned = true;
   let isBusy = false;
   let hasChat = false;
-  let shownChatId = null;
+  let shownChatId: string | null = null;
 
   scroller.addEventListener('scroll', () => {
     pinned = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < PIN_THRESHOLD;
@@ -116,8 +132,7 @@ export function createSideChatTab(view, { onClose, onSend = () => {} }) {
     }
   });
 
-  /** @param {any} chat */
-  function render(chat) {
+  function render(chat: SideChatView | null | undefined): void {
     hasChat = Boolean(chat);
     isBusy = Boolean(chat?.busy);
     send.disabled = isBusy || !hasChat;
@@ -145,7 +160,7 @@ export function createSideChatTab(view, { onClose, onSend = () => {} }) {
     }
 
     const list = el('ol', 'side-chat-list');
-    const live = new Set();
+    const live = new Set<string>();
     for (const message of chat.messages) {
       list.append(messageItem(message));
       live.add(message.id);
@@ -155,9 +170,8 @@ export function createSideChatTab(view, { onClose, onSend = () => {} }) {
     if (pinned) scroller.scrollTop = scroller.scrollHeight;
   }
 
-  /** @param {any} message */
-  function messageItem(message) {
-    const state = ['running', 'error', 'done'].includes(message.state) ? message.state : 'done';
+  function messageItem(message: SideChatMessageView) {
+    const state = ['running', 'error', 'done'].includes(message.state ?? '') ? message.state : 'done';
     const item = el('li', `side-chat-message side-chat-${message.role} side-chat-${state}`);
     if (message.role === 'user') {
       const bubble = el('div', 'side-chat-bubble');
@@ -174,8 +188,7 @@ export function createSideChatTab(view, { onClose, onSend = () => {} }) {
     return item;
   }
 
-  /** @param {any} message */
-  function bodyFor(message) {
+  function bodyFor(message: SideChatMessageView) {
     const body = el('div', 'side-chat-text');
     if (message.role === 'user' || message.state === 'error') {
       body.textContent = message.text;

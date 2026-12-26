@@ -3,9 +3,15 @@ import { t } from '../core/i18n/index.js';
 // Git Graph tab: commit history with lane graph, plus a detail section for the selected commit.
 // Every value from git is written with textContent, never innerHTML. Loading is read-only.
 
-import { commitDetail, graphLog } from '../core/git-log.js';
+import { commitDetail, graphLog, type CommitDetail, type GraphCommit, type GraphLogResult } from '../core/git-log.js';
+import type { Platform } from '../platform/contract.js';
 import { createIcon } from './icons.js';
-import { layoutGraph } from './git-graph-layout.js';
+import { layoutGraph, type GraphLayout, type GraphRow, type GraphSegment } from './git-graph-layout.js';
+
+interface GitGraphConversation {
+  id?: string;
+  cwd?: string;
+}
 
 const ROW_H = 26;
 const LANE_W = 12;
@@ -16,26 +22,22 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 // Lane colors come from the design tokens so both themes stay consistent.
 const LANE_TOKENS = ['--accent', '--success', '--warning', '--danger', '--agent-claude', '--agent-codex', '--agent-agy', '--syntax-title'];
 
-/** @param {number} lane */
-const laneX = (lane) => PAD_X + lane * LANE_W + LANE_W / 2;
-/** @param {number} lane */
-const laneColor = (lane) => `var(${LANE_TOKENS[lane % LANE_TOKENS.length]})`;
+const laneX = (lane: number): number => PAD_X + lane * LANE_W + LANE_W / 2;
+const laneColor = (lane: number): string => `var(${LANE_TOKENS[lane % LANE_TOKENS.length]})`;
 
-/** @param {string} iso */
-function formatDate(iso) {
+function formatDate(iso: string): string {
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? iso : date.toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
 }
 
-/** @param {string} tag @param {Record<string, string>} attrs */
-function svgEl(tag, attrs) {
+function svgEl(tag: string, attrs: Record<string, string>): SVGElement {
   const el = document.createElementNS(SVG_NS, tag);
   for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
   return el;
 }
 
 /** Ref decorations ("HEAD -> main", "origin/main", "tag: v1") as small pills. */
-function refPills(refs) {
+function refPills(refs: string[]): DocumentFragment {
   const frag = document.createDocumentFragment();
   for (const ref of refs) {
     const isHead = ref.startsWith('HEAD');
@@ -57,7 +59,7 @@ function refPills(refs) {
 }
 
 /** One commit row: its own SVG strip (so lines always meet the row edges), hash, refs, and subject. */
-function buildRow(row, width, onSelect) {
+function buildRow(row: GraphRow<GraphCommit>, width: number, onSelect: (hash: string) => void): HTMLButtonElement {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'git-graph-row';
@@ -91,8 +93,7 @@ function buildRow(row, width, onSelect) {
   return button;
 }
 
-/** @param {{ from: number[], to: number[], lane: number }} seg */
-function line(seg) {
+function line(seg: GraphSegment): SVGElement {
   return svgEl('line', {
     x1: String(laneX(seg.from[0])), y1: String(seg.from[1] * ROW_H),
     x2: String(laneX(seg.to[0])), y2: String(seg.to[1] * ROW_H),
@@ -100,8 +101,7 @@ function line(seg) {
   });
 }
 
-/** @param {{ from: number[], to: number[], lane: number }} seg */
-function curve(seg) {
+function curve(seg: GraphSegment): SVGElement {
   const x1 = laneX(seg.from[0]);
   const y1 = seg.from[1] * ROW_H;
   const x2 = laneX(seg.to[0]);
@@ -114,7 +114,7 @@ function curve(seg) {
 }
 
 /** Status letter to the badge class already used by the Changes tab. */
-const STATUS = {
+const STATUS: Record<string, { cls: string; label: string }> = {
   A: { cls: 'is-added', label: 'A' },
   D: { cls: 'is-deleted', label: 'D' },
   M: { cls: 'is-modified', label: 'M' },
@@ -124,10 +124,11 @@ const STATUS = {
 
 /**
  * Create the Git Graph tab view.
- * @param {HTMLElement} container
- * @param {{ getPlatform: () => any }} deps
  */
-export function createGitGraphTab(container, { getPlatform }) {
+export function createGitGraphTab(
+  container: HTMLElement,
+  { getPlatform }: { getPlatform: () => Platform | null },
+) {
   container.className = 'panel-tab-view panel-git-graph';
 
   const toolbar = document.createElement('div');
@@ -163,18 +164,23 @@ export function createGitGraphTab(container, { getPlatform }) {
 
   container.replaceChildren(toolbar, status, list, detail);
 
-  /** @type {{ key: string, conv: any, data: any, layout: any, selected: string | null }} */
-  const state = { key: '', conv: null, data: null, layout: null, selected: null };
+  const state: {
+    key: string;
+    conv: GitGraphConversation | null;
+    data: GraphLogResult | null;
+    layout: GraphLayout<GraphCommit> | null;
+    selected: string | null;
+  } = { key: '', conv: null, data: null, layout: null, selected: null };
   let loadToken = 0;
   let detailToken = 0;
 
-  function setStatus(text, isError = false) {
+  function setStatus(text: string, isError = false) {
     status.textContent = text;
     status.classList.toggle('is-error', isError);
     status.hidden = !text;
   }
 
-  function keyOf(conv) {
+  function keyOf(conv: GitGraphConversation | null): string {
     return `${conv?.id || ''}|${conv?.cwd || '~'}`;
   }
 
@@ -204,7 +210,7 @@ export function createGitGraphTab(container, { getPlatform }) {
       if (token !== loadToken) return;
       state.data = null;
       state.layout = null;
-      setStatus(error?.message || t('graph.load_failed'), true);
+      setStatus((error instanceof Error && error.message) || t('graph.load_failed'), true);
     } finally {
       if (token === loadToken) reload.disabled = false;
     }
@@ -237,17 +243,15 @@ export function createGitGraphTab(container, { getPlatform }) {
     }
   }
 
-  /** @param {string} hash */
-  function select(hash) {
+  function select(hash: string) {
     state.selected = hash;
     for (const el of list.querySelectorAll('.git-graph-row')) {
-      el.classList.toggle('is-selected', /** @type {HTMLElement} */ (el).dataset.hash === hash);
+      el.classList.toggle('is-selected', (el as HTMLElement).dataset?.hash === hash);
     }
     void loadDetail(hash);
   }
 
-  /** @param {string} hash */
-  async function loadDetail(hash) {
+  async function loadDetail(hash: string) {
     const token = ++detailToken;
     const { conv } = state;
     const platform = getPlatform();
@@ -260,19 +264,18 @@ export function createGitGraphTab(container, { getPlatform }) {
       renderDetail(info);
     } catch (error) {
       if (token !== detailToken) return;
-      detail.replaceChildren(detailStatus(error?.message || 'Detail commit gagal dimuat.', true));
+      detail.replaceChildren(detailStatus((error instanceof Error && error.message) || 'Detail commit gagal dimuat.', true));
     }
   }
 
-  function detailStatus(text, isError = false) {
+  function detailStatus(text: string, isError = false): HTMLParagraphElement {
     const p = document.createElement('p');
     p.className = `git-graph-detail-status${isError ? ' is-error' : ''}`;
     p.textContent = text;
     return p;
   }
 
-  /** @param {any} info */
-  function renderDetail(info) {
+  function renderDetail(info: CommitDetail) {
     const head = document.createElement('header');
     head.className = 'git-graph-detail-head';
     const hash = document.createElement('code');
@@ -355,7 +358,7 @@ export function createGitGraphTab(container, { getPlatform }) {
 
   return {
     /** Load when the conversation or its folder changes; otherwise keep the current list. */
-    render(conv) {
+    render(conv: GitGraphConversation | null) {
       state.conv = conv;
       const key = keyOf(conv);
       if (key === state.key) return;

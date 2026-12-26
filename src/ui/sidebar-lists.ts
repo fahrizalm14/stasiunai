@@ -2,14 +2,57 @@
 // pinned conversations, and non-project conversations always visible together.
 
 import { createIcon } from './icons.js';
+import type { IconName } from './primitives.js';
 import { createSpinner } from './spinner.js';
 import { getVisibleConversations } from './stored-chat.js';
 import { formatRelativeTime } from './time.js';
 import { createSidebarDrag } from './sidebar-drag.js';
 import { t } from '../core/i18n/index.js';
+import type { AppState, Conversation, Project } from './state.js';
+import type { PopoverMenuItem } from './popover.js';
 
 /** Unassigned conversations shown before the "Lihat semua" toggle. */
 export const RECENT_VISIBLE_LIMIT = 10;
+
+export interface SidebarConversationStatus {
+  label: string;
+  tone: string;
+  queued?: number;
+}
+
+export interface SidebarListElements {
+  projectListEl: HTMLElement;
+  pinnedSection: HTMLElement;
+  pinnedListEl: HTMLElement;
+  recentListEl: HTMLElement;
+  recentMoreBtn: HTMLButtonElement;
+  archiveSection?: HTMLDetailsElement | null;
+  archiveListEl?: HTMLElement | null;
+  archiveLabel?: HTMLElement | null;
+  archiveCount?: HTMLElement | null;
+  focusFallback?: () => void;
+}
+
+export interface SidebarListHandlers {
+  onSelectConversation: (id: string) => void;
+  onRenameConversation: (id: string, title: string) => Promise<void> | void;
+  onTogglePin: (id: string) => Promise<void> | void;
+  onArchiveConversation: (id: string) => Promise<void> | void;
+  onDeleteConversation?: (id: string, title: string) => void;
+  onStopConversation?: (id: string) => void;
+  onEditProject: (project: Project) => void;
+  onArchiveProject: (id: string) => Promise<void> | void;
+  onNewChatInProject?: (projectId: string) => void;
+  onMoveConversation?: (conversationId: string, projectId: string) => void | Promise<void>;
+  onOpenMenu: (opts: { anchor: HTMLElement; x?: number; y?: number; items: PopoverMenuItem[] }) => void;
+  getConversationStatus?: (conv: Conversation) => SidebarConversationStatus | null;
+}
+
+export type SidebarDrag = ReturnType<typeof createSidebarDrag>;
+
+type SidebarListState = AppState & {
+  archivedConversationRows?: Array<{ id: string; title: string }>;
+};
 
 /** Pulsing dot shown beside a running chat; purely decorative, the label lives on the row. */
 function createPulseDot() {
@@ -21,7 +64,7 @@ function createPulseDot() {
 
 export const EXPANDED_PROJECTS_KEY = 'stasiunai:project-expanded';
 
-const STATUS_ICONS = {
+const STATUS_ICONS: Record<string, IconName> = {
   question: 'circle-help',
   approval: 'shield',
   queued: 'clock',
@@ -30,20 +73,19 @@ const STATUS_ICONS = {
   interrupted: 'alert-triangle',
 };
 
-function readExpandedProjects() {
+function readExpandedProjects(): Set<string> {
   try {
     const raw = localStorage.getItem(EXPANDED_PROJECTS_KEY);
     if (!raw) return new Set();
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) return new Set(parsed.filter((id) => typeof id === 'string'));
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) return new Set(parsed.filter((id): id is string => typeof id === 'string'));
   } catch {
     // Ignore storage errors in restricted frames.
   }
   return new Set();
 }
 
-/** @param {Set<string>} set */
-function saveExpandedProjects(set) {
+function saveExpandedProjects(set: Set<string>): void {
   try {
     localStorage.setItem(EXPANDED_PROJECTS_KEY, JSON.stringify([...set]));
   } catch {
@@ -51,14 +93,14 @@ function saveExpandedProjects(set) {
   }
 }
 
-function emptyItem(text) {
+function emptyItem(text: string): HTMLLIElement {
   const li = document.createElement('li');
   li.className = 'conv-empty';
   li.textContent = text;
   return li;
 }
 
-function button(className, text = '') {
+function button(className: string, text = ''): HTMLButtonElement {
   const el = document.createElement('button');
   el.type = 'button';
   el.className = className;
@@ -66,7 +108,7 @@ function button(className, text = '') {
   return el;
 }
 
-function createConversationRow(handlers, drag) {
+function createConversationRow(handlers: SidebarListHandlers, drag: SidebarDrag) {
   const li = document.createElement('li');
   const row = document.createElement('div');
   row.className = 'sidebar-item-row conv-row';
@@ -92,11 +134,11 @@ function createConversationRow(handlers, drag) {
   row.append(select, menu);
   li.append(row);
 
-  let item;
+  let item: Conversation | null = null;
   let busy = false;
   drag.bindSource(select, () => busy ? null : item);
 
-  function setBusy(nextBusy) {
+  function setBusy(nextBusy: boolean) {
     busy = nextBusy;
     row.classList.toggle('is-busy', busy);
     menu.disabled = busy;
@@ -104,7 +146,7 @@ function createConversationRow(handlers, drag) {
     else menu.replaceChildren(createIcon('more-horizontal', { size: 15 }));
   }
 
-  async function runAsyncAction(fn) {
+  async function runAsyncAction(fn: () => Promise<void> | void) {
     if (busy) return;
     setBusy(true);
     try {
@@ -114,7 +156,7 @@ function createConversationRow(handlers, drag) {
     }
   }
 
-  function update(next, isActive) {
+  function update(next: Conversation, isActive: boolean) {
     item = next;
     row.className = [
       'sidebar-item-row conv-row',
@@ -136,7 +178,7 @@ function createConversationRow(handlers, drag) {
       statusMark.hidden = !status;
       if (status) {
         statusMark.replaceChildren(tone === 'running' ? createPulseDot()
-          : createIcon(STATUS_ICONS[tone], { size: 15 }));
+          : createIcon(STATUS_ICONS[tone] ?? 'clock', { size: 15 }));
       }
     }
     const statusText = status ? [status.label, status.queued ? `${status.queued} pesan mengantre` : ''].filter(Boolean).join(' · ') : '';
@@ -147,23 +189,25 @@ function createConversationRow(handlers, drag) {
     const rel = formatRelativeTime(item.updatedAt);
     if (time.textContent !== rel) time.textContent = rel;
     // The time column is hidden for width; keep it reachable as tooltip text.
-    const words = { mnt: 'minute', j: 'hour', h: 'day', bln: 'month', thn: 'year' };
+    const words: Record<string, string> = { mnt: 'minute', j: 'hour', h: 'day', bln: 'month', thn: 'year' };
     const ago = rel === 'Just now' ? 'Just now' : rel.replace(/(\S+)$/, unit => words[unit] ?? unit) + ' ago';
     const tip = [item.title, statusText, rel ? `Diperbarui ${ago}` : ''].filter(Boolean).join('\n');
     if (select.title !== tip) select.title = tip;
   }
 
   function editTitle() {
+    if (!item) return;
+    const current = item;
     const input = document.createElement('input');
     input.type = 'text';
     input.className = 'conv-rename-input';
-    input.value = item.title;
+    input.value = current.title;
     input.setAttribute('aria-label', 'Ganti nama percakapan');
     select.hidden = true;
     menu.hidden = true;
     row.append(input);
     let settled = false;
-    function finish(save, restoreFocus) {
+    function finish(save: boolean, restoreFocus: boolean) {
       if (settled) return;
       settled = true;
       input.remove();
@@ -171,8 +215,8 @@ function createConversationRow(handlers, drag) {
       menu.hidden = false;
       if (restoreFocus) menu.focus();
       const name = input.value.trim();
-      if (save && name && name !== item.title) {
-        void runAsyncAction(() => handlers.onRenameConversation(item.id, name));
+      if (save && name && name !== current.title) {
+        void runAsyncAction(() => handlers.onRenameConversation(current.id, name));
       }
     }
     input.addEventListener('keydown', (event) => {
@@ -186,30 +230,31 @@ function createConversationRow(handlers, drag) {
     input.select();
   }
 
-  function openMenu(event) {
-    if (busy) return;
-    const items = [
-      ...(item.running && handlers.onStopConversation ? [{
-        label: 'Hentikan agen', icon: /** @type {const} */ ('square'),
-        onSelect: () => handlers.onStopConversation?.(item.id),
+  function openMenu(event: MouseEvent) {
+    if (busy || !item) return;
+    const current = item;
+    const items: PopoverMenuItem[] = [
+      ...(current.running && handlers.onStopConversation ? [{
+        label: 'Hentikan agen', icon: 'square' as const,
+        onSelect: () => handlers.onStopConversation?.(current.id),
       }, { separator: true }] : []),
-      { label: 'Ganti nama', icon: /** @type {const} */ ('pencil'), onSelect: editTitle },
+      { label: 'Ganti nama', icon: 'pencil' as const, onSelect: editTitle },
       {
-        label: item.pinned ? 'Lepas sematan' : 'Sematkan',
-        icon: /** @type {const} */ ('pin'),
-        onSelect: () => void runAsyncAction(() => handlers.onTogglePin(item.id)),
+        label: current.pinned ? 'Lepas sematan' : 'Sematkan',
+        icon: 'pin' as const,
+        onSelect: () => void runAsyncAction(() => handlers.onTogglePin(current.id)),
       },
       {
         label: 'Arsipkan',
-        icon: /** @type {const} */ ('archive'),
+        icon: 'archive' as const,
         danger: true,
-        onSelect: () => void runAsyncAction(() => handlers.onArchiveConversation(item.id)),
+        onSelect: () => void runAsyncAction(() => handlers.onArchiveConversation(current.id)),
       },
       {
         label: 'Hapus',
-        icon: /** @type {const} */ ('trash'),
+        icon: 'trash' as const,
         danger: true,
-        onSelect: () => handlers.onDeleteConversation?.(item.id, item.title),
+        onSelect: () => handlers.onDeleteConversation?.(current.id, current.title),
       },
     ];
     const position = event.type === 'contextmenu' && (event.clientX || event.clientY)
@@ -217,10 +262,12 @@ function createConversationRow(handlers, drag) {
     handlers.onOpenMenu({ anchor: menu, ...position, items });
   }
 
-  select.addEventListener('click', () => handlers.onSelectConversation(item.id));
+  select.addEventListener('click', () => {
+    if (item) handlers.onSelectConversation(item.id);
+  });
   menu.addEventListener('click', openMenu);
   row.addEventListener('contextmenu', (event) => {
-    if (/** @type {any} */ (event.target).className === 'conv-rename-input') return;
+    if ((event.target as Element | null)?.className === 'conv-rename-input') return;
     event.preventDefault();
     openMenu(event);
   });
@@ -230,11 +277,8 @@ function createConversationRow(handlers, drag) {
 
 /**
  * Label a "Lihat semua" toggle for a list longer than RECENT_VISIBLE_LIMIT.
- * @param {HTMLButtonElement} btn
- * @param {number} total conversations in the list; 0 hides the toggle
- * @param {boolean} expanded
  */
-function setMoreToggle(btn, total, expanded) {
+function setMoreToggle(btn: HTMLButtonElement, total: number, expanded: boolean) {
   btn.hidden = !total;
   if (!total) return;
   const label = expanded ? t('sidebar.show_less') : t('sidebar.see_all', { count: total });
@@ -242,7 +286,12 @@ function setMoreToggle(btn, total, expanded) {
   btn.setAttribute('aria-expanded', String(expanded));
 }
 
-function createProjectGroup(handlers, expandedSet, onToggleCollapse, drag) {
+function createProjectGroup(
+  handlers: SidebarListHandlers,
+  expandedSet: Set<string>,
+  onToggleCollapse: () => void,
+  drag: SidebarDrag,
+) {
   const li = document.createElement('li');
   li.className = 'project-group-item';
 
@@ -287,14 +336,14 @@ function createProjectGroup(handlers, expandedSet, onToggleCollapse, drag) {
 
   li.append(row, convList, moreBtn);
 
-  let item;
-  let lastCollapsed = null;
+  let item: Project | null = null;
+  let lastCollapsed: boolean | null = null;
   let busy = false;
   // Both the header row and the chat list under it accept a dropped conversation.
   drag.bindTarget(row, () => busy ? null : item, expandProject, row);
   drag.bindTarget(convList, () => busy ? null : item, expandProject, row);
 
-  function setBusy(nextBusy) {
+  function setBusy(nextBusy: boolean) {
     busy = nextBusy;
     row.classList.toggle('is-busy', busy);
     addChatBtn.disabled = busy;
@@ -303,7 +352,7 @@ function createProjectGroup(handlers, expandedSet, onToggleCollapse, drag) {
     else menu.replaceChildren(createIcon('more-horizontal', { size: 15 }));
   }
 
-  function update(next, childNodes) {
+  function update(next: Project, childNodes: HTMLElement[]) {
     item = next;
     const isCollapsed = !expandedSet.has(item.id);
 
@@ -332,18 +381,19 @@ function createProjectGroup(handlers, expandedSet, onToggleCollapse, drag) {
     onToggleCollapse();
   }
 
-  function openMenu(event) {
-    if (busy) return;
-    const items = [
-      { label: 'Edit proyek', icon: /** @type {const} */ ('pencil'), onSelect: () => handlers.onEditProject(item) },
+  function openMenu(event: MouseEvent) {
+    if (busy || !item) return;
+    const current = item;
+    const items: PopoverMenuItem[] = [
+      { label: 'Edit proyek', icon: 'pencil' as const, onSelect: () => handlers.onEditProject(current) },
       {
         label: 'Arsipkan proyek',
-        icon: /** @type {const} */ ('archive'),
+        icon: 'archive' as const,
         danger: true,
         onSelect: async () => {
           setBusy(true);
           try {
-            await handlers.onArchiveProject(item.id);
+            await handlers.onArchiveProject(current.id);
           } finally {
             setBusy(false);
           }
@@ -358,7 +408,7 @@ function createProjectGroup(handlers, expandedSet, onToggleCollapse, drag) {
   select.addEventListener('click', toggleCollapse);
 
   function expandProject() {
-    if (expandedSet.has(item.id)) return;
+    if (!item || expandedSet.has(item.id)) return;
     expandedSet.add(item.id);
     saveExpandedProjects(expandedSet);
     onToggleCollapse();
@@ -384,7 +434,7 @@ function createProjectGroup(handlers, expandedSet, onToggleCollapse, drag) {
 }
 
 // Keep row nodes in place during unrelated render ticks so focus and inline edits survive.
-function syncList(list, nodes, focusFallback) {
+function syncList(list: HTMLElement, nodes: Element[], focusFallback: () => void) {
   const active = document.activeElement;
   const ownedFocus = active && list.contains(active);
   const wanted = new Set(nodes);
@@ -395,19 +445,33 @@ function syncList(list, nodes, focusFallback) {
     if (node !== list.children[index]) list.insertBefore(node, list.children[index] ?? null);
   });
   if (ownedFocus && active !== document.activeElement) {
-    if (active.isConnected) /** @type {HTMLElement} */ (active).focus();
+    if (active.isConnected && typeof (active as HTMLElement).focus === 'function') (active as HTMLElement).focus();
     else focusFallback();
   }
 }
 
-export function createSidebarLists({ projectListEl, pinnedSection, pinnedListEl, recentListEl, recentMoreBtn, archiveSection, archiveListEl, archiveLabel, archiveCount, focusFallback }, handlers) {
-  const projectRows = new Map();
+export function createSidebarLists(
+  {
+    projectListEl,
+    pinnedSection,
+    pinnedListEl,
+    recentListEl,
+    recentMoreBtn,
+    archiveSection,
+    archiveListEl,
+    archiveLabel,
+    archiveCount,
+    focusFallback,
+  }: SidebarListElements,
+  handlers: SidebarListHandlers,
+) {
+  const projectRows = new Map<string, ReturnType<typeof createProjectGroup>>();
   let showAllRecent = false;
-  const conversationRows = new WeakMap();
+  const conversationRows = new WeakMap<Conversation, ReturnType<typeof createConversationRow>>();
   const expandedProjects = readExpandedProjects();
   const drag = createSidebarDrag(handlers.onMoveConversation);
 
-  const archiveRows = new Map();
+  const archiveRows = new Map<string, { li: HTMLLIElement; select: HTMLButtonElement; title: HTMLSpanElement }>();
   const noArchivedChats = emptyItem('');
   const noProjects = emptyItem('');
   const noConversations = emptyItem('');
@@ -422,12 +486,12 @@ export function createSidebarLists({ projectListEl, pinnedSection, pinnedListEl,
     item.appendChild(line);
   }
 
-  let lastState = null;
+  let lastState: SidebarListState | null = null;
 
-  function render(state) {
+  function render(state: SidebarListState) {
     lastState = state;
-    projectListEl.setAttribute('aria-busy', String(state.storageOpening));
-    recentListEl.setAttribute('aria-busy', String(state.storageOpening));
+    projectListEl.setAttribute('aria-busy', String(Boolean(state.storageOpening)));
+    recentListEl.setAttribute('aria-busy', String(Boolean(state.storageOpening)));
     noProjects.textContent = t('sidebar.no_projects');
     noConversations.textContent = t('sidebar.no_conversations');
     onlyPinned.textContent = t('sidebar.all_pinned');
@@ -444,7 +508,8 @@ export function createSidebarLists({ projectListEl, pinnedSection, pinnedListEl,
         if (!archiveIds.has(id)) archiveRows.delete(id);
       }
       const nodes = archived.map(conv => {
-        if (!archiveRows.has(conv.id)) {
+        let entry = archiveRows.get(conv.id);
+        if (!entry) {
           const li = document.createElement('li');
           li.className = 'sidebar-item-row conv-row';
           const select = button('conv-item');
@@ -453,9 +518,10 @@ export function createSidebarLists({ projectListEl, pinnedSection, pinnedListEl,
           select.append(title);
           select.addEventListener('click', () => handlers.onSelectConversation(conv.id));
           li.append(select);
-          archiveRows.set(conv.id, { li, select, title });
+          entry = { li, select, title };
+          archiveRows.set(conv.id, entry);
         }
-        const { li, select, title } = archiveRows.get(conv.id);
+        const { li, select, title } = entry;
         title.textContent = conv.title;
         select.title = conv.title;
         const active = conv.id === state.activeConversationId;
@@ -465,7 +531,7 @@ export function createSidebarLists({ projectListEl, pinnedSection, pinnedListEl,
         return li;
       });
       noArchivedChats.textContent = t('sidebar.no_archived_chats');
-      syncList(archiveListEl, nodes.length ? nodes : [noArchivedChats], () => archiveLabel.focus());
+      syncList(archiveListEl, nodes.length ? nodes : [noArchivedChats], () => archiveLabel?.focus());
     }
     const activeEl = document.activeElement;
     const restoreFocus = activeEl && (
@@ -479,14 +545,17 @@ export function createSidebarLists({ projectListEl, pinnedSection, pinnedListEl,
       if (!projectIds.has(id)) projectRows.delete(id);
     }
 
-    const pinned = [];
-    const recent = [];
-    /** @type {Map<string, HTMLElement[]>} */
-    const byProject = new Map();
+    const pinned: HTMLElement[] = [];
+    const recent: HTMLElement[] = [];
+    const byProject = new Map<string, HTMLElement[]>();
 
     for (const conv of getVisibleConversations(state)) {
-      if (!conversationRows.has(conv)) conversationRows.set(conv, createConversationRow(handlers, drag));
-      const row = conversationRows.get(conv);
+      if (!conv) continue;
+      let row = conversationRows.get(conv);
+      if (!row) {
+        row = createConversationRow(handlers, drag);
+        conversationRows.set(conv, row);
+      }
       row.update(conv, conv.id === state.activeConversationId);
 
       if (conv.pinned) {
@@ -500,13 +569,14 @@ export function createSidebarLists({ projectListEl, pinnedSection, pinnedListEl,
       }
     }
 
-    const projects = state.projects.map((project) => {
-      if (!projectRows.has(project.id)) {
-        projectRows.set(project.id, createProjectGroup(handlers, expandedProjects, () => {
+    const projects: HTMLElement[] = state.projects.map((project) => {
+      let group = projectRows.get(project.id);
+      if (!group) {
+        group = createProjectGroup(handlers, expandedProjects, () => {
           if (lastState) render(lastState);
-        }, drag));
+        }, drag);
+        projectRows.set(project.id, group);
       }
-      const group = projectRows.get(project.id);
       const children = byProject.get(project.id) || [];
       group.update(project, children);
       return group.li;
@@ -527,7 +597,7 @@ export function createSidebarLists({ projectListEl, pinnedSection, pinnedListEl,
     setMoreToggle(recentMoreBtn, overflow ? recent.length : 0, showAllRecent);
 
     if (restoreFocus && document.activeElement !== activeEl) {
-      if (activeEl.isConnected) /** @type {HTMLElement} */ (activeEl).focus();
+      if (activeEl.isConnected && typeof (activeEl as HTMLElement).focus === 'function') (activeEl as HTMLElement).focus();
       else focusFallback?.();
     }
   }

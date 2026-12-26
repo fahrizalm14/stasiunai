@@ -5,20 +5,28 @@ import { bindLightDismiss } from './dialog-lifecycle.js';
 import { createIcon } from './icons.js';
 import { createSpinner } from './spinner.js';
 import { formatRelativeTime } from './time.js';
-import { getLocale, t } from '../core/i18n/index.js';
+import { getLocale, t, type Locale } from '../core/i18n/index.js';
+import type { AppState } from './state.js';
 
 const RECENT_LIMIT = 8;
 
+export interface SearchResult {
+  id: string;
+  title: string;
+  projectId?: string | null;
+  updatedAt: number;
+}
+
+export interface SearchModalHandlers {
+  getState: () => AppState;
+  searchStored?: (query: string) => Promise<SearchResult[]>;
+  onSelectConversation: (id: string) => void | Promise<void>;
+}
+
 /**
  * Create the centered-top search modal (command palette).
- * @param {HTMLElement} mountPoint
- * @param {{
- *   getState: () => ReturnType<typeof import('./state.js').createStore>['state'],
- *   searchStored?: (query: string) => Promise<Array<{ id: string, title: string, projectId?: string | null, updatedAt: number }>>,
- *   onSelectConversation: (id: string) => void | Promise<void>,
- * }} handlers
  */
-export function createSearchModal(mountPoint, handlers) {
+export function createSearchModal(mountPoint: HTMLElement, handlers: SearchModalHandlers) {
   const dialog = document.createElement('dialog');
   dialog.className = 'stasiun-dialog search-modal';
 
@@ -63,23 +71,19 @@ export function createSearchModal(mountPoint, handlers) {
   dialog.append(inputRow, sectionLabel, statusRow, listEl);
   mountPoint.appendChild(dialog);
 
-  /** @type {HTMLElement | null} */
-  let triggerEl = null;
+  let triggerEl: HTMLElement | null = null;
   let searchSeq = 0;
   let selectedIndex = 0;
-  /** @type {'search.recent' | 'search.results'} */
-  let sectionKey = 'search.recent';
-  let appliedLocale = null;
-  /** @type {HTMLButtonElement | null} */
-  let selectedBtn = null;
-  /** @type {Array<{ id: string, title: string, projectId?: string | null, updatedAt: number }>} */
-  let currentResults = [];
+  let sectionKey: 'search.recent' | 'search.results' = 'search.recent';
+  let appliedLocale: Locale | null = null;
+  let selectedBtn: HTMLButtonElement | null = null;
+  let currentResults: SearchResult[] = [];
 
   const debouncedSearch = createDebouncer(() => {
     void runQuery(input.value);
   }, 200);
 
-  function applyStaticLabels() {
+  function applyStaticLabels(): void {
     dialog.setAttribute('aria-label', t('search.aria'));
     input.placeholder = t('search.placeholder');
     input.setAttribute('aria-label', t('search.placeholder'));
@@ -89,12 +93,12 @@ export function createSearchModal(mountPoint, handlers) {
     appliedLocale = getLocale();
   }
 
-  function getProjectNameMap() {
+  function getProjectNameMap(): Map<string, string> {
     const state = handlers.getState();
     return new Map((state.projects || []).map((p) => [p.id, p.name]));
   }
 
-  function getRecentConversations() {
+  function getRecentConversations(): SearchResult[] {
     const state = handlers.getState();
     return (state.conversations || [])
       .filter((c) => !c.archived)
@@ -103,8 +107,7 @@ export function createSearchModal(mountPoint, handlers) {
       .slice(0, RECENT_LIMIT);
   }
 
-  /** @param {string} query */
-  function searchInMemory(query) {
+  function searchInMemory(query: string): SearchResult[] {
     const terms = query.trim().toLowerCase().split(/\s+/u).filter(Boolean);
     if (!terms.length) return [];
     const state = handlers.getState();
@@ -119,7 +122,7 @@ export function createSearchModal(mountPoint, handlers) {
       .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt);
   }
 
-  function showStatus(text, loading = false) {
+  function showStatus(text: string, loading = false): void {
     statusRow.hidden = false;
     if (loading) {
       const span = document.createElement('span');
@@ -130,12 +133,17 @@ export function createSearchModal(mountPoint, handlers) {
     }
   }
 
-  function hideStatus() {
+  function hideStatus(): void {
     statusRow.hidden = true;
     statusRow.replaceChildren();
   }
 
-  function renderResults() {
+  function pickSelectedButton(): HTMLButtonElement | null {
+    const node = listEl.children[selectedIndex]?.children[0] as HTMLButtonElement | undefined;
+    return node && (typeof HTMLButtonElement === 'undefined' || node instanceof HTMLButtonElement) ? node : null;
+  }
+
+  function renderResults(): void {
     const projectNames = getProjectNameMap();
     if (!currentResults.length) {
       listEl.replaceChildren();
@@ -198,17 +206,17 @@ export function createSearchModal(mountPoint, handlers) {
     });
 
     listEl.replaceChildren(frag);
-    selectedBtn = /** @type {HTMLButtonElement | null} */ (listEl.children[selectedIndex]?.children[0] ?? null);
+    selectedBtn = pickSelectedButton();
     if (selectedBtn) input.setAttribute('aria-activedescendant', selectedBtn.id);
     else input.removeAttribute('aria-activedescendant');
   }
 
-  function syncSelection() {
+  function syncSelection(): void {
     if (selectedBtn) {
       selectedBtn.classList.remove('is-selected');
       selectedBtn.setAttribute('aria-selected', 'false');
     }
-    selectedBtn = /** @type {HTMLButtonElement | null} */ (listEl.children[selectedIndex]?.children[0] ?? null);
+    selectedBtn = pickSelectedButton();
     if (!selectedBtn) {
       input.removeAttribute('aria-activedescendant');
       return;
@@ -219,14 +227,13 @@ export function createSearchModal(mountPoint, handlers) {
     selectedBtn.scrollIntoView?.({ block: 'nearest' });
   }
 
-  function selectItem(item) {
+  function selectItem(item: SearchResult | undefined): void {
     if (!item) return;
     close(false);
     void handlers.onSelectConversation(item.id);
   }
 
-  /** @param {string} rawQuery */
-  async function runQuery(rawQuery) {
+  async function runQuery(rawQuery: string): Promise<void> {
     if (appliedLocale !== getLocale()) applyStaticLabels();
     const seq = ++searchSeq;
     const trimmed = rawQuery.trim();
@@ -251,7 +258,7 @@ export function createSearchModal(mountPoint, handlers) {
       try {
         const rows = await handlers.searchStored(trimmed);
         if (seq !== searchSeq || !dialog.open) return;
-        currentResults = rows || [];
+        currentResults = Array.isArray(rows) ? rows : [];
         renderResults();
       } catch {
         if (seq !== searchSeq || !dialog.open) return;
@@ -322,9 +329,10 @@ export function createSearchModal(mountPoint, handlers) {
     if (target?.isConnected) target.focus();
   });
 
-  function open() {
+  function open(): void {
     if (dialog.open) return;
-    triggerEl = /** @type {HTMLElement | null} */ (document.activeElement);
+    const active = document.activeElement as HTMLElement | null;
+    triggerEl = active && typeof active.focus === 'function' ? active : null;
     input.value = '';
     clearBtn.hidden = true;
     selectedIndex = 0;
@@ -334,7 +342,7 @@ export function createSearchModal(mountPoint, handlers) {
     void runQuery('');
   }
 
-  function close(restoreFocus = true) {
+  function close(restoreFocus = true): void {
     if (!dialog.open) return;
     if (!restoreFocus) triggerEl = null;
     dialog.close();

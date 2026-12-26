@@ -11,7 +11,7 @@ const WIDTH_STORAGE_KEY = 'stasiunai:sidebar-width';
 const COLLAPSED_STORAGE_KEY = 'stasiunai:sidebar-collapsed';
 const MIN_CHAT_WIDTH = 480;
 
-function readStorage(key) {
+function readStorage(key: string): string | null {
   try {
     return localStorage.getItem(key);
   } catch {
@@ -19,7 +19,7 @@ function readStorage(key) {
   }
 }
 
-function writeStorage(key, value) {
+function writeStorage(key: string, value: string): void {
   try {
     localStorage.setItem(key, value);
   } catch {
@@ -27,27 +27,43 @@ function writeStorage(key, value) {
   }
 }
 
+function setStyleVar(element: HTMLElement, name: string, value: string): void {
+  if (typeof element.style.setProperty === 'function') {
+    element.style.setProperty(name, value);
+  } else {
+    (element.style as unknown as Record<string, string>)[name] = value;
+  }
+}
+
+function getStyleVar(element: HTMLElement, name: string): string {
+  const style = element.style as (CSSStyleDeclaration & Record<string, unknown>) | undefined;
+  if (!style) return '';
+  if (typeof style.getPropertyValue === 'function') {
+    return style.getPropertyValue(name);
+  }
+  const value = style[name];
+  return typeof value === 'string' ? value : '';
+}
+
 /**
  * Clamp sidebar width between 220px and min(480px, 50% of viewport).
- * @param {number} width
- * @param {number} [viewportWidth]
- * @returns {number}
  */
-export function clampSidebarWidth(width, viewportWidth = window.innerWidth || 1280) {
+export function clampSidebarWidth(width: number, viewportWidth = window.innerWidth || 1280): number {
   const halfViewport = Math.floor(viewportWidth * 0.5);
   const max = Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, halfViewport));
   return Math.max(MIN_SIDEBAR_WIDTH, Math.min(Math.round(width), max));
 }
 
+export interface SidebarResizeOptions {
+  shell: HTMLElement;
+  toggleBtn?: HTMLButtonElement | null;
+  topbarToggleBtn?: HTMLButtonElement | null;
+}
+
 /**
  * Attach sidebar width resizing and collapse state to the app shell.
- * @param {{
- *   shell: HTMLElement,
- *   toggleBtn?: HTMLButtonElement,
- *   topbarToggleBtn?: HTMLButtonElement,
- * }} opts
  */
-export function createSidebarResize({ shell, toggleBtn, topbarToggleBtn }) {
+export function createSidebarResize({ shell, toggleBtn, topbarToggleBtn }: SidebarResizeOptions) {
   const resizer = document.createElement('div');
   resizer.className = 'sidebar-resizer';
   resizer.tabIndex = 0;
@@ -64,18 +80,14 @@ export function createSidebarResize({ shell, toggleBtn, topbarToggleBtn }) {
   const narrow = typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 760px)').matches;
   let collapsed = narrow || readStorage(COLLAPSED_STORAGE_KEY) === '1';
 
-  function applyWidth(next, persist = false) {
+  function applyWidth(next: number, persist = false): void {
     width = clampSidebarWidth(next);
-    if (typeof shell.style.setProperty === 'function') {
-      shell.style.setProperty('--sidebar-width', `${width}px`);
-    } else {
-      shell.style['--sidebar-width'] = `${width}px`;
-    }
+    setStyleVar(shell, '--sidebar-width', `${width}px`);
     resizer.setAttribute('aria-valuenow', String(width));
     if (persist) writeStorage(WIDTH_STORAGE_KEY, String(width));
   }
 
-  function applyCollapsed(next, persist = false) {
+  function applyCollapsed(next: boolean, persist = false): void {
     collapsed = Boolean(next);
     const base = shell.className.split(/\s+/).filter((c) => c && c !== 'is-sidebar-collapsed');
     if (collapsed) base.push('is-sidebar-collapsed');
@@ -95,9 +107,9 @@ export function createSidebarResize({ shell, toggleBtn, topbarToggleBtn }) {
   let dragging = false;
   let startX = 0;
   let startWidth = width;
-  let pointerId = null;
+  let pointerId: number | null = null;
 
-  function setDragClasses(active) {
+  function setDragClasses(active: boolean): void {
     const rClasses = resizer.className.split(/\s+/).filter((c) => c && c !== 'is-dragging');
     if (active) rClasses.push('is-dragging');
     resizer.className = rClasses.join(' ');
@@ -107,7 +119,7 @@ export function createSidebarResize({ shell, toggleBtn, topbarToggleBtn }) {
     shell.className = sClasses.join(' ');
   }
 
-  function endDrag() {
+  function endDrag(): void {
     if (!dragging) return;
     flushMove();
     dragging = false;
@@ -143,12 +155,12 @@ export function createSidebarResize({ shell, toggleBtn, topbarToggleBtn }) {
 
   // Coalesce moves into one layout per frame; a release missed over an iframe or
   // outside the window (buttons === 0, lost capture, blur) still ends the drag.
-  let pendingX = null;
+  let pendingX: number | null = null;
   let frame = 0;
-  function flushMove() {
+  function flushMove(): void {
     frame = 0;
     if (!dragging || pendingX === null) return;
-    const delta = (pendingX) - startX;
+    const delta = pendingX - startX;
     applyWidth(startWidth + delta, false);
   }
 
@@ -191,11 +203,11 @@ export function createSidebarResize({ shell, toggleBtn, topbarToggleBtn }) {
 
   // Both sidebars may stay open. Only when the chat column would drop below
   // MIN_CHAT_WIDTH with the right panel open does the left sidebar become an icon rail.
-  function updateRail() {
+  function updateRail(): void {
     if (dragging) return;
     const classes = shell.className.split(/\s+/).filter(Boolean);
     const panelOpen = classes.includes('is-panel-open');
-    const panelWidth = parseFloat(shell.style?.getPropertyValue?.('--panel-width') || shell.style?.['--panel-width']) || 260;
+    const panelWidth = parseFloat(getStyleVar(shell, '--panel-width')) || 260;
     const viewport = typeof window.innerWidth === 'number' ? window.innerWidth : Infinity;
     const rail = viewport > 760 && panelOpen && !collapsed && viewport - width - panelWidth - 2 < MIN_CHAT_WIDTH;
     if (rail === classes.includes('is-sidebar-rail')) return;
@@ -219,9 +231,9 @@ export function createSidebarResize({ shell, toggleBtn, topbarToggleBtn }) {
   return {
     resizer,
     getWidth: () => width,
-    setWidth: (next) => applyWidth(next, true),
+    setWidth: (next: number) => applyWidth(next, true),
     isCollapsed: () => collapsed,
-    toggleCollapsed(next = !collapsed) {
+    toggleCollapsed(next = !collapsed): void {
       if (Boolean(next) !== collapsed) glideColumns(shell, () => applyCollapsed(next, true));
     },
   };

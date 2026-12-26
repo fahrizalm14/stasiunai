@@ -5,13 +5,49 @@ import { t } from '../core/i18n/index.js';
 import { createIcon } from './icons.js';
 import { createSpinner } from './spinner.js';
 import { loadXterm, readTerminalFont, readTerminalTheme } from './terminal-assets.js';
+import type { XtermModule } from './terminal-assets.js';
+import type { Platform, PtyHandle } from '../platform/contract.js';
 
 export const MAX_TERMINALS = 4;
 export { XTERM_ASSETS } from './terminal-assets.js';
 
 const UNAVAILABLE = 'Terminal tidak tersedia di mode ini (butuh app desktop atau node-pty).';
 
-function folderLabel(cwd) {
+export interface TerminalTabDeps {
+  getPlatform: () => Platform | null;
+  loadXtermImpl?: typeof loadXterm;
+}
+
+interface XtermFitLike {
+  fit(): void;
+}
+
+interface XtermInstanceLike {
+  cols: number;
+  rows: number;
+  options?: { theme?: unknown };
+  loadAddon?(addon: XtermFitLike): void;
+  open(el: HTMLElement): void;
+  write(data: string): void;
+  onData(listener: (data: string) => void): void;
+  focus?(): void;
+  dispose?(): void;
+}
+
+type PtyWithError = PtyHandle & { onError?: (listener: (error: Error) => void) => void };
+
+interface TermSession {
+  id: number;
+  cwd: string;
+  label: string;
+  hostEl: HTMLDivElement;
+  term: XtermInstanceLike;
+  fit: XtermFitLike;
+  pty: PtyWithError;
+  exited: boolean;
+}
+
+function folderLabel(cwd: string): string {
   if (!cwd || cwd === '~') return '~';
   const parts = cwd.replace(/\/+$/, '').split('/');
   return parts[parts.length - 1] || cwd;
@@ -19,13 +55,8 @@ function folderLabel(cwd) {
 
 /**
  * Create the Terminal tab view.
- * @param {HTMLElement} container
- * @param {{
- *   getPlatform: () => import('../platform/contract.js').Platform | null,
- *   loadXtermImpl?: typeof loadXterm,
- * }} opts
  */
-export function createTerminalTab(container, opts) {
+export function createTerminalTab(container: HTMLElement, opts: TerminalTabDeps) {
   container.className = 'panel-tab-view panel-terminal';
 
   const tabBar = document.createElement('div');
@@ -53,34 +84,27 @@ export function createTerminalTab(container, opts) {
 
   container.replaceChildren(tabBar, statusWrap, stage);
 
-  /**
-   * @typedef {{
-   *   id: number,
-   *   cwd: string,
-   *   label: string,
-   *   hostEl: HTMLDivElement,
-   *   term: any,
-   *   fit: any,
-   *   pty: import('../platform/contract.js').PtyHandle,
-   *   exited: boolean,
-   * }} TermSession
-   */
-
-  /** @type {TermSession[]} */
-  const sessions = [];
+  const sessions: TermSession[] = [];
   let nextTermId = 1;
-  let activeId = null;
-  const lastActiveByCwd = new Map();
+  let activeId: number | null = null;
+  const lastActiveByCwd = new Map<string, number>();
   let currentCwd = '~';
   let visible = false;
-  let xtermMod = null;
+  let xtermMod: XtermModule | null = null;
   let loading = false;
-  const failures = new Map();
+  const failures = new Map<string, string>();
 
   const loader = opts.loadXtermImpl || loadXterm;
 
-  /** @param {string} text @param {{loading?: boolean, retryCwd?: string, key?: string, params?: any}} [options] */
-  function showStatus(text, { loading: isSpinner = false, retryCwd, key, params } = {}) {
+  function showStatus(
+    text: string,
+    { loading: isSpinner = false, retryCwd, key, params }: {
+      loading?: boolean;
+      retryCwd?: string;
+      key?: string;
+      params?: Record<string, string | number>;
+    } = {},
+  ) {
     statusWrap.hidden = !text && !key;
     if (statusWrap.hidden) {
       statusWrap.replaceChildren();
@@ -114,8 +138,7 @@ export function createTerminalTab(container, opts) {
     }
   }
 
-  /** @type {ResizeObserver | null} */
-  let resizeObserver = null;
+  let resizeObserver: ResizeObserver | null = null;
   if (typeof ResizeObserver === 'function') {
     resizeObserver = new ResizeObserver(() => fitActive());
     resizeObserver.observe(stage);
@@ -162,7 +185,7 @@ export function createTerminalTab(container, opts) {
     tabList.replaceChildren(frag);
   }
 
-  function activateSession(id) {
+  function activateSession(id: number | null) {
     activeId = id;
     for (const sess of sessions) {
       sess.hostEl.hidden = sess.id !== id;
@@ -170,14 +193,14 @@ export function createTerminalTab(container, opts) {
     renderTabs();
     const active = sessions.find((s) => s.id === id);
     if (active) {
-      lastActiveByCwd.set(active.cwd, id);
+      if (id !== null) lastActiveByCwd.set(active.cwd, id);
       showStatus('');
       fitActive();
       if (visible) active.term.focus?.();
     }
   }
 
-  function closeSession(id) {
+  function closeSession(id: number) {
     const idx = sessions.findIndex(s => s.id === id);
     if (idx === -1) return;
     const [sess] = sessions.splice(idx, 1);
@@ -202,19 +225,18 @@ export function createTerminalTab(container, opts) {
     if (activeId === null && !loading) showStatus('', { key: 'panel.remaining.15' });
   }
 
-  async function spawnTerminal(cwd) {
+  async function spawnTerminal(cwd: string) {
     const platform = opts.getPlatform();
     if (!platform || loading || sessionsHere().length >= MAX_TERMINALS) return;
-    /** @type {(import('../platform/contract.js').PtyHandle & { onError?: (listener: (error: Error) => void) => void }) | undefined} */
-    let pty;
-    let sess;
+    let pty: PtyWithError | undefined;
+    let sess: TermSession | undefined;
     let discarded = false;
     let failure = '';
-    let exit = null;
+    let exit: { exitCode?: number | null } | null = null;
     let buffered = '';
-    let reportFailure;
-    const failed = new Promise(resolve => { reportFailure = resolve; });
-    const fail = (message) => {
+    let reportFailure: (value: null) => void = () => {};
+    const failed = new Promise<null>(resolve => { reportFailure = resolve; });
+    const fail = (message: string) => {
       if (failure || discarded) return;
       failure = message;
       failures.set(cwd, message);
@@ -222,7 +244,7 @@ export function createTerminalTab(container, opts) {
       if (visible && currentCwd === cwd) showStatus(message, { retryCwd: cwd });
       reportFailure(null);
     };
-    const onExit = ({ exitCode }) => {
+    const onExit = ({ exitCode }: { exitCode?: number | null }) => {
       if (discarded || sess?.exited) return;
       if (exitCode != null && exitCode !== 0 && performance.now() - spawnedAt < 1000) {
         if (sess) sess.exited = true;
@@ -256,9 +278,10 @@ export function createTerminalTab(container, opts) {
     }
 
     try {
-      if (failure) return;
-      xtermMod = xtermMod || await Promise.race([loader(), failed]);
-      if (failure || cwd !== currentCwd) return;
+      if (failure || !pty) return;
+      const loaded = xtermMod || await Promise.race([loader(), failed]);
+      if (failure || cwd !== currentCwd || !loaded) return;
+      xtermMod = loaded;
       const hostEl = document.createElement('div');
       hostEl.className = 'term-instance';
       const term = new xtermMod.Terminal({
@@ -267,26 +290,28 @@ export function createTerminalTab(container, opts) {
         lineHeight: 1.35,
         cursorBlink: true,
         theme: readTerminalTheme(),
-      });
-      const fit = new xtermMod.FitAddon();
+      }) as unknown as XtermInstanceLike;
+      const fit = new xtermMod.FitAddon() as unknown as XtermFitLike;
       const id = nextTermId++;
       const base = folderLabel(cwd);
       const sameCount = sessions.filter(s => s.cwd === cwd).length;
       const label = sameCount > 0 ? `${base} (${sameCount + 1})` : base;
-      sess = { id, cwd, label, hostEl, term, fit, pty, exited: false };
-      sessions.push(sess);
+      const activePty = pty;
+      const created: TermSession = { id, cwd, label, hostEl, term, fit, pty: activePty, exited: false };
+      sess = created;
+      sessions.push(created);
       stage.appendChild(hostEl);
       term.loadAddon?.(fit);
       term.open(hostEl);
       if (buffered) term.write(buffered);
       buffered = '';
       term.onData((data) => {
-        if (!sess.exited) pty.write(data).catch(() => {});
+        if (!created.exited) activePty.write(data).catch(() => {});
       });
       if (exit) onExit(exit);
       activateSession(id);
     } catch (err) {
-      fail(err?.message || t('panel.remaining.17'));
+      fail(err instanceof Error ? err.message : t('panel.remaining.17'));
     } finally {
       if (!sess && !exit) {
         discarded = true;
@@ -304,7 +329,7 @@ export function createTerminalTab(container, opts) {
 
   function ensureForCurrentCwd() {
     if (!visible || loading) return;
-    const matchesCwd = (session) => session.cwd === currentCwd && !session.exited;
+    const matchesCwd = (session: TermSession) => session.cwd === currentCwd && !session.exited;
     const existing = sessions.find((session) => session.id === lastActiveByCwd.get(currentCwd) && matchesCwd(session))
       ?? sessions.find(matchesCwd);
     if (existing) {
@@ -322,7 +347,7 @@ export function createTerminalTab(container, opts) {
   }
 
   return {
-    setCwd(cwd) {
+    setCwd(cwd: string | null | undefined) {
       const next = cwd || '~';
       if (next === currentCwd) return;
       currentCwd = next;

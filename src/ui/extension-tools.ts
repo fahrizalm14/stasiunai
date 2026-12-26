@@ -3,26 +3,101 @@ import { httpServer } from '../core/extensions.js';
 import { probeMcp } from '../core/mcp-probe.js';
 import { setButtonBusy } from './spinner.js';
 import { createIcon } from './icons.js';
+import type { IconName } from './primitives.js';
+import type { McpTurnServer } from '../core/chat-extensions.js';
 import { el, button } from './extension-library.js';
+import type { Platform } from '../platform/contract.js';
+
+export interface McpToolInfo {
+  name: string;
+  description?: string;
+}
+
+export interface ToolsView {
+  state: 'idle' | 'loading' | 'ok' | 'error';
+  tools?: McpToolInfo[];
+  message?: string;
+  at?: number;
+}
+
+export interface ToolsRepo {
+  getSetting: (key: string, fallback?: unknown) => Promise<unknown>;
+  setSetting: (key: string, value: unknown) => Promise<unknown>;
+}
+
+export interface McpToolsContext {
+  platform: Platform;
+  repo: ToolsRepo;
+}
+
+export interface McpInfoItem {
+  name: string;
+  scope: string;
+  target: string;
+  keyBase: string;
+  authKey: string;
+  trusted?: boolean;
+  enabled?: boolean;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function normalizeTools(value: unknown): McpToolInfo[] | null {
+  if (!Array.isArray(value)) return null;
+  const tools: McpToolInfo[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry) || typeof entry.name !== 'string') return null;
+    const description = typeof entry.description === 'string' ? entry.description : undefined;
+    tools.push(description ? { name: entry.name, description } : { name: entry.name });
+  }
+  return tools;
+}
+
+function normalizeAuth(value: unknown): {
+  bearer?: string;
+  headers?: Record<string, string>;
+  query?: Record<string, string>;
+} {
+  if (!isRecord(value)) return {};
+  const toStringMap = (raw: unknown): Record<string, string> | undefined => {
+    if (!isRecord(raw)) return undefined;
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (typeof v === 'string') out[k] = v;
+    }
+    return out;
+  };
+  return {
+    bearer: typeof value.bearer === 'string' ? value.bearer : undefined,
+    headers: toStringMap(value.headers),
+    query: toStringMap(value.query),
+  };
+}
 
 /** Settings key that stores the last successful tools/list result for one server. */
-export function toolsKey(keyBase, name, target) {
+export function toolsKey(keyBase: string, name: string, target: string): string {
   return 'ext.tools.' + JSON.stringify([keyBase, 'MCP', name, target]);
 }
 
+const STATE_ICONS: Record<ToolsView['state'], IconName> = {
+  loading: 'refresh',
+  ok: 'check-circle',
+  error: 'alert-circle',
+  idle: 'info',
+};
+
 /**
  * Render a probe state into a container. Text only, never markup.
- * @param {HTMLElement} box
- * @param {{ state: 'idle' | 'loading' | 'ok' | 'error', tools?: {name: string, description?: string}[], message?: string, at?: number }} view
  */
-export function renderTools(box, view) {
+export function renderTools(box: HTMLElement, view: ToolsView): void {
   box.className = 'ext-tools';
   box.dataset.state = view.state;
   box.setAttribute('aria-busy', String(view.state === 'loading'));
   box.replaceChildren();
   const head = el('div', '', 'ext-tools-head');
-  const icon = { loading: 'refresh', ok: 'check-circle', error: 'alert-circle', idle: 'info' }[view.state];
-  head.append(createIcon(icon, { size: 14 }));
+  head.append(createIcon(STATE_ICONS[view.state], { size: 14 }));
   if (view.state === 'loading') head.append(el('span', 'Menghubungkan dan membaca daftar alat…'));
   else if (view.state === 'error') head.append(el('span', view.message || 'Koneksi gagal. Periksa URL dan autentikasi.'));
   else if (view.state === 'idle') head.append(el('span', view.message || 'Daftar alat belum dimuat.'));
@@ -50,16 +125,18 @@ export function renderTools(box, view) {
 
 /**
  * Probe a server, render the result and cache it on success.
- * @param {any} data catalog data with platform and repo
- * @param {any} cfg validated server config
- * @param {string} cwd
- * @param {HTMLElement} box
- * @param {string} cacheKey
  */
-export async function loadTools(data, cfg, cwd, box, cacheKey) {
+export async function loadTools(
+  data: McpToolsContext,
+  cfg: McpTurnServer,
+  cwd: string,
+  box: HTMLElement,
+  cacheKey: string,
+): Promise<boolean> {
   renderTools(box, { state: 'loading' });
   try {
-    const tools = await probeMcp(data.platform, cfg, cwd, { details: true });
+    const raw = await probeMcp(data.platform, cfg, cwd, { details: true });
+    const tools = normalizeTools(raw) ?? [];
     const at = Date.now();
     renderTools(box, { state: 'ok', tools, at });
     await data.repo.setSetting(cacheKey, { at, tools });
@@ -72,21 +149,32 @@ export async function loadTools(data, cfg, cwd, box, cacheKey) {
 }
 
 /** Show the cached list for a saved server, or an idle hint. */
-export async function showCachedTools(repo, cacheKey, box, hint) {
+export async function showCachedTools(
+  repo: ToolsRepo,
+  cacheKey: string,
+  box: HTMLElement,
+  hint: string,
+): Promise<void> {
   const cached = await repo.getSetting(cacheKey, null);
-  if (cached && Array.isArray(cached.tools)) renderTools(box, { state: 'ok', tools: cached.tools, at: cached.at });
-  else renderTools(box, { state: 'idle', message: hint });
+  const tools = isRecord(cached) ? normalizeTools(cached.tools) : null;
+  if (isRecord(cached) && tools) {
+    const at = typeof cached.at === 'number' ? cached.at : undefined;
+    renderTools(box, { state: 'ok', tools, at });
+  } else {
+    renderTools(box, { state: 'idle', message: hint });
+  }
 }
 
 /**
  * Open a read-only dialog with server details and its tools. Secrets are never shown.
- * @param {HTMLElement} mount
- * @param {any} data catalog data
- * @param {any} item MCP catalog item
- * @param {{ cwd: string, onEdit?: () => void }} opts
  */
-export async function openMcpInfo(mount, data, item, { cwd, onEdit }) {
-  const auth = await data.repo.getSetting(item.authKey, {}) ?? {};
+export async function openMcpInfo(
+  mount: HTMLElement,
+  data: McpToolsContext,
+  item: McpInfoItem,
+  { cwd, onEdit }: { cwd: string; onEdit?: () => void },
+): Promise<HTMLDialogElement> {
+  const auth = normalizeAuth(await data.repo.getSetting(item.authKey, {}));
   const cacheKey = toolsKey(item.keyBase, item.name, item.target);
   const dialog = el('dialog', '', 'stasiun-dialog ext-editor ext-info');
   dialog.setAttribute('aria-label', 'Info MCP ' + item.name);
@@ -99,7 +187,7 @@ export async function openMcpInfo(mount, data, item, { cwd, onEdit }) {
   head.append(copy, dismiss);
 
   const facts = el('dl', '', 'ext-facts');
-  const fact = (label, value, cls = '') => {
+  const fact = (label: string, value: string, cls = ''): void => {
     facts.append(el('dt', label), el('dd', value, cls));
   };
   fact('URL', item.target, 'is-mono');

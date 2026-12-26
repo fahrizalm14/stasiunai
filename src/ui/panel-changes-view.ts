@@ -4,6 +4,14 @@ import { createIcon } from './icons.js';
 import { createFileIcon } from './language-icons.js';
 import { manageDialog } from './dialog-lifecycle.js';
 
+import type { DiffLine } from '../core/git.js';
+import type { IconName } from './primitives.js';
+
+export interface ChangeFileEntry {
+  path: string;
+  kind: keyof typeof STATUS_BADGE | string;
+}
+
 const STATUS_BADGE = {
   added: { letter: 'A', cls: 'is-added', label: 'Ditambahkan' },
   modified: { letter: 'M', cls: 'is-modified', label: 'Diubah' },
@@ -12,22 +20,15 @@ const STATUS_BADGE = {
   renamed: { letter: 'R', cls: 'is-renamed', label: 'Diganti nama' },
 };
 
-/**
- * Split a repo-relative path into basename and directory prefix.
- * @param {string} relPath
- */
-function splitPath(relPath) {
+/** Split a repo-relative path into basename and directory prefix. */
+function splitPath(relPath: string) {
   const idx = relPath.lastIndexOf('/');
   if (idx === -1) return { name: relPath, dir: '' };
   return { name: relPath.slice(idx + 1), dir: relPath.slice(0, idx) };
 }
 
-/**
- * Render diff lines strictly via textContent (never innerHTML).
- * @param {HTMLElement} target
- * @param {import('../core/git.js').DiffLine[]} lines
- */
-export function renderDiffLines(target, lines) {
+/** Render diff lines strictly via textContent (never innerHTML). */
+export function renderDiffLines(target: HTMLElement, lines: DiffLine[]): void {
   const rows = document.createElement('div');
   rows.className = 'diff-rows';
   for (const line of lines) {
@@ -56,8 +57,8 @@ export function renderDiffLines(target, lines) {
   target.replaceChildren(rows);
 }
 
-export function fillChangeButton(selectBtn, file) {
-  const info = STATUS_BADGE[file.kind] || STATUS_BADGE.modified;
+export function fillChangeButton(selectBtn: HTMLElement, file: ChangeFileEntry): void {
+  const info = STATUS_BADGE[file.kind as keyof typeof STATUS_BADGE] || STATUS_BADGE.modified;
   const badge = document.createElement('span');
   badge.className = `change-status ${info.cls}`;
   badge.textContent = info.letter;
@@ -82,7 +83,7 @@ export function fillChangeButton(selectBtn, file) {
   selectBtn.append(badge, createFileIcon(file.path), nameWrap);
 }
 
-export function buildChangesView(container) {
+export function buildChangesView(container: HTMLElement) {
   container.className = 'panel-tab-view panel-changes';
 
   // Toolbar
@@ -203,11 +204,8 @@ export function buildChangesView(container) {
     scopePill: scope.pill, scopeLabel: scope.label, turnPill: turn.pill, turnLabel: turn.label, scopeNote };
 }
 
-/**
- * Pill trigger for a scope menu, styled like the composer pills.
- * @param {string} ariaLabel @param {Parameters<typeof createIcon>[0]} icon
- */
-function createScopePill(ariaLabel, icon) {
+/** Pill trigger for a scope menu, styled like the composer pills. */
+function createScopePill(ariaLabel: string, icon: IconName) {
   const pill = document.createElement('button');
   pill.type = 'button';
   pill.className = 'composer-pill panel-scope-pill';
@@ -224,7 +222,7 @@ function createScopePill(ariaLabel, icon) {
   return { pill, label };
 }
 
-export function createDiscardDialog(host) {
+export function createDiscardDialog(host: HTMLElement) {
   // Discard confirmation dialog
   const dialog = document.createElement('dialog');
   dialog.className = 'stasiun-dialog panel-confirm-dialog';

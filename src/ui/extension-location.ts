@@ -1,11 +1,38 @@
 import { createIcon } from './icons.js';
 import { appProjectFolder } from '../core/cli-skills.js';
+import type { PopoverMenuItem } from './popover.js';
+import type { Project } from './state.js';
 
 /** Pseudo location for the Plugin page that lists Global and every project together. */
 export const ALL = '*';
 
-export function destinations(projects, folder, selected, home) {
-  const paths = new Map();
+export interface LocationScopeGroup {
+  scope: string;
+  root?: string;
+}
+
+export interface LocationData {
+  all?: boolean;
+  folder?: string;
+  kind?: string;
+  paths?: Map<string, string>;
+  scopes: LocationScopeGroup[];
+  pickFolder?: (initial: string, onPick: (root: string) => Promise<void> | void) => void;
+}
+
+export type LocationOpenMenu = (opts: {
+  anchor: HTMLElement;
+  align?: 'left' | 'right';
+  items: PopoverMenuItem[];
+}) => unknown;
+
+export function destinations(
+  projects: Pick<Project, 'name' | 'path'>[] | null | undefined,
+  folder: string | null | undefined,
+  selected: string | null | undefined,
+  home: string | null | undefined,
+): Map<string, string> {
+  const paths = new Map<string, string>();
   paths.set('', 'Global · Semua proyek');
   for (const project of projects ?? []) {
     if (project.path?.startsWith('/') && project.path !== home && project.path !== '/') {
@@ -14,20 +41,18 @@ export function destinations(projects, folder, selected, home) {
   }
   for (const path of [folder, selected]) {
     if (path?.startsWith('/') && path !== home && path !== '/' && !paths.has(path)) {
-      paths.set(path, 'Folder · ' + path.split('/').at(-1));
+      paths.set(path, 'Folder · ' + (path.split('/').at(-1) ?? path));
     }
   }
   return paths;
 }
 
-/** @param {Map<string, string>} paths @param {string} root */
-function caption(paths, root) {
+function caption(paths: Map<string, string>, root: string): string {
   if (root === ALL) return 'Semua lokasi';
-  return root ? (paths.get(root) ?? root.split('/').at(-1)).replace(/^(Proyek|Folder) · /, '') : 'Global';
+  return root ? (paths.get(root) ?? root.split('/').at(-1) ?? root).replace(/^(Proyek|Folder) · /, '') : 'Global';
 }
 
-/** @param {any} data @param {string} root */
-export function storagePath(data, root) {
+export function storagePath(data: { kind?: string }, root: string): string {
   // Project entries are stored under ~/.stasiunai/projects/<id>, never inside the repo.
   return '~/' + (root ? appProjectFolder(root) : '.stasiunai') + '/'
     + (data.kind === 'MCP' ? 'mcp.json' : data.kind === 'Skills' ? 'skills/' : '');
@@ -37,23 +62,25 @@ export function storagePath(data, root) {
  * Location dropdown shared by the Plugin page and the Skill/MCP form.
  * Browsing a library changes only its storage destination, never the chat's cwd.
  * Without `change` the trigger is a read-only label.
- * @param {any} data
- * @param {any} group
- * @param {((root: string) => Promise<boolean>) | null} change
- * @param {(opts: any) => any} openMenu
- * @param {(root: string) => void} [onChange]
- * @param {{ allowAll?: boolean }} [opts] offer the "Semua lokasi" view (Plugin page only)
+ * @param opts offer the "Semua lokasi" view (Plugin page only)
  */
-export function locationMenu(data, group, change, openMenu, onChange, { allowAll = false } = {}) {
-  const paths = data.paths ?? new Map(data.scopes.map(g => [g.root || '', g.scope]));
+export function locationMenu(
+  data: LocationData,
+  group: LocationScopeGroup | null | undefined,
+  change: ((root: string) => Promise<boolean>) | null,
+  openMenu: LocationOpenMenu,
+  onChange?: (root: string) => void,
+  { allowAll = false }: { allowAll?: boolean } = {},
+): HTMLButtonElement {
+  const paths = data.paths ?? new Map<string, string>(data.scopes.map(g => [g.root || '', g.scope]));
   let active = allowAll && data.all ? ALL : group?.root || '';
   const trigger = document.createElement('button');
   trigger.type = 'button';
   trigger.className = 'ext-location-trigger';
   trigger.setAttribute('aria-haspopup', 'menu');
 
-  function paint() {
-    if (active !== ALL && !paths.has(active)) paths.set(active, 'Folder · ' + active.split('/').at(-1));
+  function paint(): void {
+    if (active !== ALL && !paths.has(active)) paths.set(active, 'Folder · ' + (active.split('/').at(-1) ?? active));
     const text = document.createElement('span');
     text.textContent = caption(paths, active);
     trigger.replaceChildren(createIcon(active === ALL ? 'layers' : active ? 'folder' : 'globe', { size: 14 }), text);
@@ -62,8 +89,8 @@ export function locationMenu(data, group, change, openMenu, onChange, { allowAll
     trigger.setAttribute('aria-label', 'Lokasi: ' + caption(paths, active));
   }
 
-  async function choose(root) {
-    if (root === active) return;
+  async function choose(root: string): Promise<void> {
+    if (root === active || !change) return;
     trigger.disabled = true;
     try {
       if (await change(root)) {
@@ -81,24 +108,26 @@ export function locationMenu(data, group, change, openMenu, onChange, { allowAll
     return trigger;
   }
   trigger.onclick = () => {
-    const entry = root => ({
+    const entry = (root: string): PopoverMenuItem => ({
       label: caption(paths, root), icon: root ? 'folder' : 'globe', role: 'menuitemradio',
       checked: root === active, description: root || undefined, onSelect: () => choose(root),
     });
     const roots = [...paths.keys()].filter(r => r && r !== ALL);
     const projects = roots.filter(r => paths.get(r)?.startsWith('Proyek'));
     const folders = roots.filter(r => !paths.get(r)?.startsWith('Proyek'));
-    /** @type {any[]} */
-    const items = allowAll ? [{
+    const items: PopoverMenuItem[] = allowAll ? [{
       label: 'Semua lokasi', icon: 'layers', role: 'menuitemradio', checked: active === ALL,
       description: 'Global dan semua proyek', onSelect: () => choose(ALL),
     }, { separator: true }, entry('')] : [entry('')];
     if (projects.length) items.push({ sectionLabel: 'Proyek' }, ...projects.map(entry));
     if (folders.length) items.push({ sectionLabel: 'Folder' }, ...folders.map(entry));
-    if (data.pickFolder) items.push({ separator: true }, {
-      label: 'Pilih folder…', icon: 'folder-open',
-      onSelect: () => data.pickFolder(active === ALL ? data.folder : active || data.folder, choose),
-    });
+    if (data.pickFolder) {
+      const pickFolder = data.pickFolder;
+      items.push({ separator: true }, {
+        label: 'Pilih folder…', icon: 'folder-open',
+        onSelect: () => pickFolder(active === ALL ? (data.folder ?? '') : active || (data.folder ?? ''), choose),
+      });
+    }
     openMenu({ anchor: trigger, align: 'right', items });
   };
   return trigger;
@@ -106,12 +135,13 @@ export function locationMenu(data, group, change, openMenu, onChange, { allowAll
 
 /**
  * Form row: "Simpan di" label, location dropdown and the resulting storage path.
- * @param {any} data
- * @param {any} group
- * @param {((root: string) => Promise<boolean>) | null} change
- * @param {(opts: any) => any} openMenu
  */
-export function locationField(data, group, change, openMenu) {
+export function locationField(
+  data: LocationData,
+  group: LocationScopeGroup | null | undefined,
+  change: ((root: string) => Promise<boolean>) | null,
+  openMenu: LocationOpenMenu,
+): HTMLDivElement {
   const field = document.createElement('div');
   field.className = 'ext-location-field';
   const label = document.createElement('span');

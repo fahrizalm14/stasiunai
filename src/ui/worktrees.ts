@@ -11,66 +11,71 @@ import { carryUncommitted, copyWorktreeIncludes } from '../core/worktree-include
 import { runSetupCommand } from '../core/worktree-setup.js';
 import { status } from '../core/git.js';
 import { backgroundWorkFor } from '../core/background-work.js';
+import type { createBackgroundWork } from '../core/background-work.js';
+import type { RepoInfo } from '../core/worktree.js';
+import type { Platform } from '../platform/contract.js';
 import { ensureStoredConversation } from './turns.js';
+import type { AgentStep, Conversation, createStore } from './state.js';
+import type { createTaskQueue } from './task-queue.js';
 
-/** @typedef {import('./state.js').Conversation} Conversation */
+// Store repo and chats facade have multiple runtime implementations (SQLite, fake, test doubles).
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type WorktreeRepo = any;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type WorktreeChats = any;
 
-/**
- * @param {{
- *   store: ReturnType<typeof import('./state.js').createStore>,
- *   getPlatform: () => import('../platform/contract.js').Platform | null,
- *   getRepo: () => any, getChats: () => any,
- *   hasQueuedWork?: (conv: Conversation) => boolean,
- *   onWorkdirChange?: (conv: Conversation) => void,
- *   backgroundWork?: ReturnType<typeof import('../core/background-work.js').createBackgroundWork>,
- *   queue?: Partial<ReturnType<typeof import('./task-queue.js').createTaskQueue>> | null,
- *   listQueued?: (conversationId: string, cwd: string) => any[],
- *   moveQueued?: (conversationId: string, fromCwd: string, toCwd: string) => Promise<number>,
- *   cancelQueuedAt?: (conversationId: string, cwd: string) => Promise<number>,
- *   maxWorktrees?: number,
- * }} deps
- */
+export interface WorktreesDeps {
+  store: ReturnType<typeof createStore>;
+  getPlatform: () => Platform | null;
+  getRepo: () => WorktreeRepo;
+  getChats: () => WorktreeChats;
+  hasQueuedWork?: (conv: Conversation) => boolean;
+  onWorkdirChange?: (conv: Conversation) => void;
+  backgroundWork?: ReturnType<typeof createBackgroundWork>;
+  queue?: Partial<ReturnType<typeof createTaskQueue>> | null;
+  listQueued?: ((conversationId: string, cwd: string) => unknown[]) | null;
+  moveQueued?: ((conversationId: string, fromCwd: string, toCwd: string) => Promise<number>) | null;
+  cancelQueuedAt?: ((conversationId: string, cwd: string) => Promise<number>) | null;
+  maxWorktrees?: number;
+}
+
 export function createWorktrees({
   store, getPlatform, getRepo, getChats, hasQueuedWork = () => false, onWorkdirChange = () => {},
   backgroundWork = backgroundWorkFor(store), queue = null, listQueued = null,
   moveQueued = null, cancelQueuedAt = null, maxWorktrees,
-}) {
-  /** @type {Map<string, Promise<any>>} */
-  const repoInfo = new Map();
+}: WorktreesDeps) {
+  const repoInfo = new Map<string, Promise<RepoInfo | null>>();
 
-  /** @param {Conversation} conv */
-  function projectFor(conv) {
+  function projectFor(conv: Conversation) {
     return store.state.projects.find(project => project.id === conv.projectId) ?? null;
   }
 
-  /** @param {Conversation} conv */
-  function projectPath(conv) {
+  function projectPath(conv: Conversation): string | null {
     return projectFor(conv)?.path ?? null;
   }
 
-  /** Original chat folder, recorded before any worktree fields are cleared. @param {Conversation} conv */
-  function originPath(conv) {
+  /** Original chat folder, recorded before any worktree fields are cleared. */
+  function originPath(conv: Conversation): string {
     return projectPath(conv) ?? conv.worktree?.repo ?? conv.cwd ?? '~';
   }
 
-  /** @param {string} conversationId @param {string} cwd */
-  function queuedInFolder(conversationId, cwd) {
+  function queuedInFolder(conversationId: string, cwd: string): unknown[] {
     if (listQueued) return listQueued(conversationId, cwd);
     if (queue?.queuedAt) return queue.queuedAt(conversationId, cwd);
     return (queue?.queued?.(conversationId) ?? []).filter(item => item.context?.cwd === cwd);
   }
 
   const moveQueuedTasks = moveQueued ?? (queue?.moveQueued
-    ? (conversationId, fromCwd, toCwd) => queue.moveQueued(conversationId, fromCwd, toCwd) : null);
+    ? (conversationId: string, fromCwd: string, toCwd: string) => queue.moveQueued!(conversationId, fromCwd, toCwd) : null);
   const cancelQueuedTasks = cancelQueuedAt ?? (queue?.cancelQueuedAt
-    ? (conversationId, cwd) => queue.cancelQueuedAt(conversationId, cwd) : null);
+    ? (conversationId: string, cwd: string) => queue.cancelQueuedAt!(conversationId, cwd) : null);
 
   /**
    * A draft chat whose working folder is a Git repository can choose a worktree.
    * Inspects the chat's current folder (project or picked folder) and retries once the platform is ready
    * or the folder changes. Only successful lookups are cached.
    */
-  async function inspect(conv) {
+  async function inspect(conv: Conversation): Promise<RepoInfo | null> {
     const platform = getPlatform();
     const path = conv.cwd || '~';
     if (!platform || conv.worktree) return null;
@@ -97,34 +102,39 @@ export function createWorktrees({
   /**
    * The commit a chat starts from, read fresh. `inspect` caches HEAD per folder for the whole session,
    * which would hand a new chat an old commit after the user has committed in the same folder.
-   * @param {Conversation} conv
    */
-  async function startCommit(conv) {
+  async function startCommit(conv: Conversation): Promise<RepoInfo | null> {
     const platform = getPlatform();
     if (!platform || conv.worktree) return null;
     return inspectRepo(platform, conv.cwd || '~').catch(() => null);
   }
 
-  /** Running, queued, or background subtask work still uses the current folder. @param {Conversation} conv */
-  function busy(conv) {
+  /** Running, queued, or background subtask work still uses the current folder. */
+  function busy(conv: Conversation): boolean {
     return conv.running || hasQueuedWork(conv)
       || backgroundWork.hasConversation(conv.id) || backgroundWork.usesFolder(conv.cwd || '~');
   }
 
-  /** Live work that still owns the worktree folder. @param {Conversation} conv @param {string} folder */
-  function activeInFolder(conv, folder) {
+  /** Live work that still owns the worktree folder. */
+  function activeInFolder(conv: Conversation, folder: string): boolean {
     return conv.running || hasQueuedWork(conv)
       || backgroundWork.hasConversation(conv.id) || backgroundWork.usesFolder(folder);
   }
 
   const cleanup = createWorktreeCleanup({
-    store, getPlatform, getRepo, backgroundWork, hasQueuedWork, detach, maxWorktrees,
+    store,
+    getPlatform,
+    getRepo,
+    backgroundWork,
+    hasQueuedWork: conv => hasQueuedWork(conv as Conversation),
+    detach: conv => detach(conv as Conversation),
+    maxWorktrees,
   });
 
   const MOVE_BUSY = 'Tunggu tugas dan subtugas latar belakang chat ini selesai sebelum pindah folder kerja.';
 
-  /** Sessions bound to the old folder cannot resume in the new one. @param {Conversation} conv */
-  async function leaveFolderSessions(conv) {
+  /** Sessions bound to the old folder cannot resume in the new one. */
+  async function leaveFolderSessions(conv: Conversation) {
     if (conv.loaded !== false && !conv.messages?.length) return;
     if (conv.sessions) delete conv.sessions.claude;
     await getRepo()?.endAgentSessions?.(conv.id, ['claude']);
@@ -132,10 +142,8 @@ export function createWorktrees({
 
   /**
    * Uncommitted changes or untracked files in the origin folder.
-   * @param {Conversation} conv
-   * @returns {Promise<boolean>}
    */
-  async function dirtyOrigin(conv) {
+  async function dirtyOrigin(conv: Conversation): Promise<boolean> {
     const platform = getPlatform();
     const base = conv.gitBase ?? await inspect(conv);
     if (!platform || !base) return false;
@@ -145,14 +153,13 @@ export function createWorktrees({
 
   /**
    * Build the work step shown at the start of the next turn after a worktree setup command.
-   * @param {ReturnType<typeof getPlatform>} platform @param {string} cwd @param {string} command
    */
-  async function setupStep(platform, cwd, command) {
-    let result;
+  async function setupStep(platform: Platform, cwd: string, command: string): Promise<AgentStep> {
+    let result: { command: string; ok: boolean; output?: string };
     try {
-      result = await runSetupCommand(/** @type {any} */ (platform), { cwd, command });
+      result = await runSetupCommand(platform, { cwd, command });
     } catch (error) {
-      result = { command: command.trim(), ok: false, output: error?.message ?? 'Perintah setup gagal dijalankan.' };
+      result = { command: command.trim(), ok: false, output: error instanceof Error ? error.message : 'Perintah setup gagal dijalankan.' };
     }
     return {
       id: `setup-${crypto.randomUUID()}`, kind: 'command', title: 'Setup proyek',
@@ -161,11 +168,11 @@ export function createWorktrees({
     };
   }
 
-  /**
-   * @param {Conversation} conv @param {(() => void) | null} [ensureIdle]
-   * @param {{retargetFrom?: string, carryChanges?: boolean}} [options]
-   */
-  async function create(conv, ensureIdle = null, { retargetFrom, carryChanges } = {}) {
+  async function create(
+    conv: Conversation,
+    ensureIdle: (() => void) | null = null,
+    { retargetFrom, carryChanges }: { retargetFrom?: string; carryChanges?: boolean } = {},
+  ) {
     const platform = getPlatform();
     const repo = getRepo();
     const chats = getChats();
@@ -180,7 +187,7 @@ export function createWorktrees({
     const worktree = await createWorktree(platform, { repo: base.root, base: base.head, conversationId: conv.id });
     await discardWorktreeSnapshot(platform, worktree).catch(() => {});
     let moved = false;
-    let step = null;
+    let step: AgentStep | null = null;
     try {
       ensureIdle?.();
       await copyWorktreeIncludes(platform, { repo: base.root, worktree: worktree.path });
@@ -196,7 +203,7 @@ export function createWorktrees({
       }
       await repo.updateConversation(conv.id, { worktreePath: worktree.path, worktreeBase: worktree.base, worktreeRepo: worktree.repo });
     } catch (error) {
-      if (moved) await moveQueuedTasks?.(conv.id, worktree.path, retargetFrom).catch(() => {});
+      if (moved && retargetFrom !== undefined) await moveQueuedTasks?.(conv.id, worktree.path, retargetFrom).catch(() => {});
       await removeWorktree(platform, worktree).catch(() => {});
       store.notify();
       throw error;
@@ -209,10 +216,11 @@ export function createWorktrees({
     onWorkdirChange(conv);
     store.notify();
     await cleanup.enforceLimit({ protectId: conv.id }).catch(() => {});
+    return worktree;
   }
 
-  /** A draft chat in a Git folder with no running or background work can start in a new worktree. @param {Conversation} conv */
-  function canStartInWorktree(conv) {
+  /** A draft chat in a Git folder with no running or background work can start in a new worktree. */
+  function canStartInWorktree(conv: Conversation): boolean {
     return Boolean(getPlatform() && getRepo() && getChats() && conv.gitBase && !conv.worktree
       && !conv.messages.length && !conv.running
       && !backgroundWork.hasConversation(conv.id) && !backgroundWork.usesFolder(conv.cwd || '~'));
@@ -220,19 +228,19 @@ export function createWorktrees({
 
   const IDLE_BUSY = 'Tunggu tugas dan subtugas latar belakang chat ini selesai sebelum memakai worktree baru.';
 
-  /** Project default for carrying uncommitted changes into a new worktree. @param {Conversation} conv */
-  function carriesByDefault(conv) {
+  /** Project default for carrying uncommitted changes into a new worktree. */
+  function carriesByDefault(conv: Conversation): boolean {
     return Boolean(projectFor(conv)?.worktreeCarryChanges);
   }
 
   /**
    * Start a draft chat in a new detached worktree even when its folder is busy with another chat.
    * Queued messages bound to the old folder move with the chat before the queue runs again.
-   * @param {Conversation} conv
-   * @param {{carryChanges?: boolean}} [options]
-   * @returns {Promise<{path: string, base: string, dirty: boolean, carried: boolean}>}
    */
-  async function startInNewWorktree(conv, options = {}) {
+  async function startInNewWorktree(
+    conv: Conversation,
+    options: { carryChanges?: boolean } = {},
+  ): Promise<{ path: string; base: string; dirty: boolean; carried: boolean }> {
     const platform = getPlatform();
     if (!platform || !getRepo() || !getChats()) throw new Error('Worktree hanya tersedia saat riwayat tersimpan aktif.');
     if (conv.worktree) return { path: conv.worktree.path, base: conv.worktree.base, dirty: false, carried: false };
@@ -246,16 +254,17 @@ export function createWorktrees({
     if (!base) throw new Error('Worktree hanya tersedia untuk folder Git dengan commit.');
     const dirty = await dirtyOrigin(conv);
     const carry = options.carryChanges ?? Boolean(projectFor(conv)?.worktreeCarryChanges);
-    await create(conv, idle, { retargetFrom: oldCwd, carryChanges: dirty && carry });
-    return { path: conv.worktree.path, base: conv.worktree.base, dirty, carried: dirty && carry };
+    const created = await create(conv, idle, { retargetFrom: oldCwd, carryChanges: dirty && carry });
+    return { path: created.path, base: created.base, dirty, carried: dirty && carry };
   }
 
   /**
    * Move an ongoing chat into a new worktree right away (after the user confirmed).
-   * @param {Conversation} conv @param {{carryChanges?: boolean}} [options]
-   * @returns {Promise<{dirty: boolean, carried: boolean}>}
    */
-  async function moveToWorktree(conv, options = {}) {
+  async function moveToWorktree(
+    conv: Conversation,
+    options: { carryChanges?: boolean } = {},
+  ): Promise<{ dirty: boolean; carried: boolean }> {
     if (conv.worktree) return { dirty: false, carried: false };
     if (busy(conv)) throw new Error(MOVE_BUSY);
     const dirty = await dirtyOrigin(conv);
@@ -266,24 +275,23 @@ export function createWorktrees({
     return { dirty, carried: dirty && carry };
   }
 
-  /** @param {Conversation} conv @param {'project'|'worktree'} mode */
-  function choose(conv, mode) {
+  function choose(conv: Conversation, mode: 'project' | 'worktree') {
     if (conv.messages.length || conv.worktree) return;
     conv.workdirMode = mode;
     store.notify();
   }
 
   /** A new chat that chose a worktree gets it right before its first message is queued. */
-  async function prepare(conv) {
+  async function prepare(conv: Conversation) {
     if (conv.workdirMode !== 'worktree' || conv.worktree || conv.messages.length) return null;
     const dirty = await dirtyOrigin(conv);
     const carry = carriesByDefault(conv);
-    await create(conv, null, { carryChanges: dirty && carry });
-    return { path: conv.worktree.path, base: conv.worktree.base, dirty, carried: dirty && carry };
+    const created = await create(conv, null, { carryChanges: dirty && carry });
+    return { path: created.path, base: created.base, dirty, carried: dirty && carry };
   }
 
   /** Flag a missing worktree folder and any snapshot so the queue waits for the user's recovery choice. */
-  async function check(conv) {
+  async function check(conv: Conversation): Promise<boolean> {
     const platform = getPlatform();
     if (!platform || !conv.worktree) {
       conv.worktreeMissing = false;
@@ -301,8 +309,8 @@ export function createWorktrees({
     return exists;
   }
 
-  /** @param {Conversation} conv @returns {Promise<string[]>} Reasons that block removal, in Indonesian. */
-  async function blocks(conv) {
+  /** Reasons that block removal, in Indonesian. */
+  async function blocks(conv: Conversation): Promise<string[]> {
     const platform = getPlatform();
     if (!platform || !conv.worktree) return [];
     const uncopied = await getRepo()?.countUncopiedArtifacts?.(conv.id, conv.worktree.path) ?? 0;
@@ -312,9 +320,8 @@ export function createWorktrees({
     return reasons.map(reason => REMOVAL_REASONS[reason]);
   }
 
-  /** @param {Conversation} conv @param {string} [origin] */
-  async function detach(conv, origin = originPath(conv)) {
-    const patch = { worktreePath: null, worktreeBase: null, worktreeRepo: null };
+  async function detach(conv: Conversation, origin: string = originPath(conv)) {
+    const patch: Record<string, string | null> = { worktreePath: null, worktreeBase: null, worktreeRepo: null };
     if (!projectPath(conv)) patch.folderPath = origin;
     await getRepo()?.updateConversation(conv.id, patch);
     await leaveFolderSessions(conv);
@@ -327,31 +334,32 @@ export function createWorktrees({
     store.notify();
   }
 
-  /** Remove after the user confirmed and nothing blocks it. @param {Conversation} conv */
-  async function remove(conv) {
+  /** Remove after the user confirmed and nothing blocks it. */
+  async function remove(conv: Conversation): Promise<string[]> {
     const reasons = await blocks(conv);
     if (reasons.length) return reasons;
     const platform = getPlatform();
-    if (!platform || !conv.worktree) return [];
+    const wt = conv.worktree;
+    if (!platform || !wt) return [];
     // Final ownership check immediately before the destructive command: a subtask may have
     // started or finished while the dialog was open or while Git checks were running.
-    if (activeInFolder(conv, conv.worktree.path)) return [REMOVAL_REASONS.running];
+    if (activeInFolder(conv, wt.path)) return [REMOVAL_REASONS.running];
     gitBaseReset(conv);
     let blocked = false;
-    const removed = await removeWorktree(platform, conv.worktree, {
+    const removed = await removeWorktree(platform, wt, {
       beforeRemove: () => {
-        blocked = activeInFolder(conv, conv.worktree.path);
+        blocked = activeInFolder(conv, wt.path);
         return blocked ? REMOVAL_REASONS.running : '';
       },
     });
     if (removed === false || blocked) return [REMOVAL_REASONS.running];
-    await discardWorktreeSnapshot(platform, conv.worktree).catch(() => {});
+    await discardWorktreeSnapshot(platform, wt).catch(() => {});
     await detach(conv);
     return [];
   }
 
-  /** Queued work still bound to the missing worktree folder. @param {Conversation} conv */
-  function queuedInWorktree(conv) {
+  /** Queued work still bound to the missing worktree folder. */
+  function queuedInWorktree(conv: Conversation) {
     const path = conv.worktree?.path;
     return path ? queuedInFolder(conv.id, path) : [];
   }
@@ -359,10 +367,8 @@ export function createWorktrees({
   /**
    * Recover a missing worktree: recreate it, or return to the origin after an explicit decision
    * for queued tasks still bound to the old worktree folder.
-   * @param {Conversation} conv @param {'recreate'|'project'} choice
-   * @param {{queued?: 'move'|'cancel'}} [options]
    */
-  async function recover(conv, choice, options = {}) {
+  async function recover(conv: Conversation, choice: 'recreate' | 'project', options: { queued?: 'move' | 'cancel' } = {}) {
     const platform = getPlatform();
     if (!platform || !conv.worktree) return;
     if (choice === 'recreate') {
@@ -395,8 +401,8 @@ export function createWorktrees({
     await detach(conv, origin);
   }
 
-  /** After leaving a worktree the original folder is inspected again. @param {Conversation} conv */
-  function gitBaseReset(conv) {
+  /** After leaving a worktree the original folder is inspected again. */
+  function gitBaseReset(conv: Conversation) {
     conv.gitBaseFor = undefined;
   }
 

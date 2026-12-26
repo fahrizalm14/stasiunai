@@ -1,14 +1,11 @@
 // Saved language preference. Stored like the theme, in localStorage, and read before the first render.
 
-import { DEFAULT_LOCALE, isLocale } from '../core/i18n/index.js';
+import { DEFAULT_LOCALE, isLocale, type Locale } from '../core/i18n/index.js';
 
 export const LOCALE_STORAGE_KEY = 'stasiunai:locale';
 
-/**
- * Read the saved language, falling back to the default when nothing valid is stored.
- * @returns {import('../core/i18n/index.js').Locale}
- */
-export function readSavedLocale() {
+/** Read the saved language, falling back to the default when nothing valid is stored. */
+export function readSavedLocale(): Locale {
   try {
     const value = globalThis.localStorage?.getItem(LOCALE_STORAGE_KEY);
     if (isLocale(value)) return value;
@@ -18,11 +15,8 @@ export function readSavedLocale() {
   return DEFAULT_LOCALE;
 }
 
-/**
- * Save the language preference. Storage errors are ignored, so the choice still applies for this session.
- * @param {import('../core/i18n/index.js').Locale} locale
- */
-export function saveLocale(locale) {
+/** Save the language preference. Storage errors are ignored, so the choice still applies for this session. */
+export function saveLocale(locale: Locale): void {
   try {
     globalThis.localStorage?.setItem(LOCALE_STORAGE_KEY, locale);
   } catch {

@@ -14,11 +14,20 @@ import { createBrowserTab } from './panel-browser.js';
 import { createPanelNavigation } from './panel-navigation.js';
 import { createPopover } from './popover.js';
 import { createTasksTab } from './task-panel.js';
+import type { TaskControls } from './task-panel.js';
 import { createSideChatTab } from './panel-side-chat.js';
+import type { SideChatView } from './panel-side-chat.js';
 import { createGitGraphTab } from './panel-git-graph.js';
 import { createIssuesTab } from './panel-issues.js';
 import { isEmptyDraft } from './state.js';
+import type { Conversation } from './state.js';
 import { normalizeWorkFolder } from '../core/background-work.js';
+import type { createBackgroundWork } from '../core/background-work.js';
+import type { IssueDetail } from '../core/issues.js';
+import type { Platform } from '../platform/contract.js';
+import type { HostPlatform } from '../platform/sessions.js';
+import type { loadXterm } from './terminal-assets.js';
+import type { MemoryTabConversation } from './panel-memory.js';
 
 export const DEFAULT_PANEL_WIDTH = 260;
 export const MIN_PANEL_WIDTH = 220;
@@ -30,13 +39,20 @@ const TAB_KEY = 'stasiunai:panel-tab';
 const TABS_KEY = 'stasiunai:panel-tabs';
 const CHAT_TABS_PREFIX = 'stasiunai:panel-tabs:';
 
+interface StoredTabsState {
+  active?: string;
+  opened?: string[];
+  folders?: Record<string, { active?: string; opened?: string[] }>;
+}
+
 /**
  * True when the event target sits inside a modal dialog. The artifact viewer is a
  * non-modal `<dialog open>` while docked, so `dialog[open]` alone is too broad.
- * @param {EventTarget | null} target
  */
-export function isInModalDialog(target) {
-  const dialog = /** @type {Element | null} */ (target)?.closest?.('dialog[open]');
+export function isInModalDialog(target: EventTarget | null): boolean {
+  const dialog = target && typeof (target as Element).closest === 'function'
+    ? (target as Element).closest('dialog[open]')
+    : null;
   if (!dialog) return false;
   try {
     return dialog.matches(':modal');
@@ -45,16 +61,18 @@ export function isInModalDialog(target) {
   }
 }
 
-function readOpenTabs() {
+function readOpenTabs(): string[] {
   try {
-    const tabs = JSON.parse(readStorage(TABS_KEY));
-    return Array.isArray(tabs) ? tabs : [];
+    const raw = readStorage(TABS_KEY);
+    if (!raw) return [];
+    const tabs: unknown = JSON.parse(raw);
+    return Array.isArray(tabs) ? tabs.filter((id): id is string => typeof id === 'string') : [];
   } catch {
     return [];
   }
 }
 
-function readStorage(key) {
+function readStorage(key: string): string | null {
   try {
     return localStorage.getItem(key);
   } catch {
@@ -62,7 +80,7 @@ function readStorage(key) {
   }
 }
 
-function writeStorage(key, value) {
+function writeStorage(key: string, value: string): void {
   try {
     localStorage.setItem(key, value);
   } catch {
@@ -72,35 +90,40 @@ function writeStorage(key, value) {
 
 /**
  * Clamp panel width between 220px (same as the left sidebar) and 60% of the viewport width.
- * @param {number} width
- * @param {number} [viewportWidth]
- * @returns {number}
  */
-export function clampPanelWidth(width, viewportWidth = window.innerWidth || 1280) {
+export function clampPanelWidth(width: number, viewportWidth: number = window.innerWidth || 1280): number {
   const max = Math.max(MIN_PANEL_WIDTH, Math.floor(viewportWidth * 0.6));
   return Math.max(MIN_PANEL_WIDTH, Math.min(Math.round(width), max));
 }
 
+export interface RightPanelMemoryTab {
+  setConversation(conv: MemoryTabConversation | null): void;
+  onShow(): void;
+  onHide(): void;
+  refresh(): Promise<void>;
+  review?: (conversationId: string) => void;
+}
+
+export interface RightPanelOptions {
+  shell: HTMLElement;
+  getPlatform: () => Platform | null;
+  getWorkspace?: () => string;
+  onOpenDocument?: (path: string) => Promise<boolean | 'denied'> | boolean | 'denied';
+  loadXtermImpl?: typeof loadXterm;
+  getOriginFolder?: (conv: Conversation) => string;
+  revealTaskMessage?: (messageId: string, stepId?: string) => void;
+  taskControls?: TaskControls;
+  getBackgroundWork?: () => ReturnType<typeof createBackgroundWork> | null;
+  createMemoryTab?: (view: HTMLElement, deps: { onCountChange: (count: number) => void }) => RightPanelMemoryTab;
+  onSideChatClose?: () => void;
+  onSideChatSend?: (text: string) => void;
+  onWorkOnIssue?: (issue: IssueDetail, conv: Conversation | null) => Promise<unknown>;
+}
+
 /**
  * Create the collapsible, resizable right workspace panel.
- * @param {{
- *   shell: HTMLElement,
- *   getPlatform: () => import('./../core/agents/common.js').HostPlatform | null,
- *   getWorkspace?: any,
- *   onOpenDocument?: any,
- *   loadXtermImpl?: any,
- *   getOriginFolder?: (conv: import('./state.js').Conversation) => string,
- *   revealTaskMessage?: (messageId: string, stepId?: string) => void,
- *   taskControls?: import('./task-panel.js').TaskControls,
- *   getBackgroundWork?: () => ReturnType<typeof import('../core/background-work.js').createBackgroundWork> | null,
- *   createMemoryTab?: (view: HTMLElement, deps: { onCountChange: (count: number) => void }) =>
- *     { setConversation(conv: any): void, onShow(): void, onHide(): void, refresh(): Promise<void>, review?: any },
- *   onSideChatClose?: () => void,
- *   onSideChatSend?: (text: string) => void,
- *   onWorkOnIssue?: (issue: import('../core/issues.js').IssueDetail, conv: any) => Promise<unknown>,
- * }} opts
  */
-export function createRightPanel(opts) {
+export function createRightPanel(opts: RightPanelOptions) {
   const { shell, getPlatform } = opts;
 
   // Toggle button for chat topbar
@@ -123,31 +146,40 @@ export function createRightPanel(opts) {
   panelEl.className = 'right-panel';
   panelEl.setAttribute('aria-label', 'Panel ruang kerja');
 
-  /** @type {import('./state.js').Conversation | null} */
-  let currentConv = null;
+  let currentConv: Conversation | null = null;
   let currentCwd = '~';
   let draftView = false;
   let tabConversationId = '';
-  const conversationTabs = new WeakMap();
-  function readStoredTabs(id) {
+  const conversationTabs = new WeakMap<Conversation, Map<string, { active?: string; opened?: string[] }>>();
+  function readStoredTabs(id: string): StoredTabsState {
     try {
-      return JSON.parse(readStorage(CHAT_TABS_PREFIX + id)) ?? {};
+      const raw = readStorage(CHAT_TABS_PREFIX + id);
+      if (!raw) return {};
+      const parsed: unknown = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? (parsed as StoredTabsState) : {};
     } catch {
       return {};
     }
   }
-  function saveConversationTabs(conv, cwd) {
+  function saveConversationTabs(conv: Conversation, cwd: string) {
     const tabs = navigation.getTabs();
-    if (!conversationTabs.has(conv)) conversationTabs.set(conv, new Map());
-    conversationTabs.get(conv).set(cwd, tabs);
+    let byFolder = conversationTabs.get(conv);
+    if (!byFolder) {
+      byFolder = new Map();
+      conversationTabs.set(conv, byFolder);
+    }
+    byFolder.set(cwd, tabs);
     if (conv.persisted) {
       const folders = { ...readStoredTabs(conv.id).folders, [cwd]: tabs };
       writeStorage(CHAT_TABS_PREFIX + conv.id, JSON.stringify({ folders }));
     }
   }
-  function readConversationTabs(conv, cwd) {
+  function readConversationTabs(conv: Conversation, cwd: string): { active?: string; opened: string[] } {
     const cached = conversationTabs.get(conv)?.get(cwd);
-    if (cached) return cached;
+    if (cached) {
+      const opened = Array.isArray(cached.opened) ? cached.opened.filter(id => id !== 'side') : [];
+      return { active: cached.active, opened };
+    }
     const stored = conv.persisted ? readStoredTabs(conv.id) : {};
     const tabs = stored.folders ? stored.folders[cwd] : stored;
     if (!stored.folders && Array.isArray(stored.opened)) {
@@ -155,11 +187,11 @@ export function createRightPanel(opts) {
     }
     // Side chats live in memory and cannot be restored after app restart.
     const opened = Array.isArray(tabs?.opened) ? tabs.opened.filter(id => id !== 'side') : [];
-    return { ...tabs, opened };
+    return { active: tabs?.active, opened };
   }
   const navigation = createPanelNavigation({
     shell,
-    active: readStorage(TAB_KEY),
+    active: readStorage(TAB_KEY) ?? '',
     opened: readOpenTabs(),
     onSelect(active, opened, persist) {
       if (persist && currentConv) saveConversationTabs(currentConv, currentCwd);
@@ -200,9 +232,9 @@ export function createRightPanel(opts) {
   const planTab = createPlanTab(navigation.getView('plan'));
   const tasksTab = createTasksTab(
     navigation.getView('tasks'), opts.revealTaskMessage ?? (() => {}), opts.getBackgroundWork ?? null,
-    { survivesClose: () => Boolean(getPlatform()?.sessions), ...opts.taskControls },
+    { survivesClose: () => Boolean((getPlatform() as HostPlatform | null)?.sessions), ...opts.taskControls },
   );
-  const renderTasks = conv => navigation.setCount('tasks', tasksTab.render(conv));
+  const renderTasks = (conv: Conversation | null) => navigation.setCount('tasks', tasksTab.render(conv));
   const terminalTab = createTerminalTab(navigation.getView('terminal'), {
     getPlatform,
     loadXtermImpl: opts.loadXtermImpl,
@@ -225,16 +257,22 @@ export function createRightPanel(opts) {
   }
   translateTerminalButton();
 
-  function openTerminal(cwd) {
+  function openTerminal(cwd: string) {
     terminalTab.setCwd(normalizeWorkFolder(cwd) || '~');
     navigation.select('terminal');
     if (!open) setOpen(true);
   }
 
-  async function openInMacTerminal(cwd) {
+  async function openInMacTerminal(cwd: string) {
     navigation.showFileError('');
+    const platform = getPlatform();
+    if (!platform) {
+      setOpen(true);
+      navigation.showFileError(t('terminal.mac_failed'));
+      return;
+    }
     try {
-      await openMacTerminal(getPlatform(), cwd);
+      await openMacTerminal(platform, cwd);
     } catch {
       setOpen(true);
       navigation.showFileError(t('terminal.mac_failed'));
@@ -248,7 +286,7 @@ export function createRightPanel(opts) {
     }
     const worktree = currentConv?.worktree;
     const mainFolder = worktree
-      ? (opts.getOriginFolder?.(currentConv) ?? worktree.repo)
+      ? (opts.getOriginFolder?.(currentConv!) ?? worktree.repo)
       : currentCwd;
     const worktreeAvailable = Boolean(worktree?.path && !currentConv?.worktreeMissing);
     terminalMenu.openMenu({
@@ -260,7 +298,7 @@ export function createRightPanel(opts) {
         },
         {
           label: t('terminal.worktree'), icon: 'git-branch',
-          description: worktreeAvailable ? worktree.path : t('terminal.worktree_unavailable'),
+          description: worktreeAvailable && worktree ? worktree.path : t('terminal.worktree_unavailable'),
           disabled: !worktreeAvailable,
           onSelect: () => {
             if (worktree?.path && currentConv?.worktree?.path === worktree.path && !currentConv.worktreeMissing) {
@@ -271,7 +309,7 @@ export function createRightPanel(opts) {
         { separator: true },
         {
           label: t('terminal.mac'), icon: 'terminal', description: currentCwd,
-          disabled: !getPlatform() || getPlatform().kind === 'fake',
+          disabled: !getPlatform() || getPlatform()?.kind === 'fake',
           onSelect: () => openInMacTerminal(currentCwd),
         },
       ],
@@ -280,7 +318,12 @@ export function createRightPanel(opts) {
   const artifactsTab = createArtifactsTab(navigation.getView('artifacts'), {
     getPlatform,
     getWorkspace: opts.getWorkspace,
-    onOpenDocument: opts.onOpenDocument,
+    onOpenDocument: opts.onOpenDocument
+      ? absPath => {
+        const res = opts.onOpenDocument!(absPath);
+        return res === 'denied' ? Promise.resolve('denied' as const) : res;
+      }
+      : undefined,
     onItemsChange: items => navigation.setArtifacts(items),
   });
   const browserTab = createBrowserTab(navigation.getView('browser'));
@@ -301,18 +344,18 @@ export function createRightPanel(opts) {
     : clampPanelWidth(DEFAULT_PANEL_WIDTH);
   let open = false;
 
-  function setShellClass(name, active) {
+  function setShellClass(name: string, active: boolean) {
     const parts = shell.className.split(/\s+/).filter((c) => c && c !== name);
     if (active) parts.push(name);
     shell.className = parts.join(' ');
   }
 
-  function applyWidth(next, persist = false) {
+  function applyWidth(next: number, persist = false) {
     width = clampPanelWidth(next);
     if (typeof shell.style.setProperty === 'function') {
       shell.style.setProperty('--panel-width', `${width}px`);
     } else {
-      shell.style['--panel-width'] = `${width}px`;
+      (shell.style as unknown as Record<string, string>)['--panel-width'] = `${width}px`;
     }
     resizer.setAttribute('aria-valuenow', String(width));
     if (persist) writeStorage(WIDTH_KEY, String(width));
@@ -342,12 +385,12 @@ export function createRightPanel(opts) {
   }
 
   /** A choice the user made glides; switching chats restores the panel in place. */
-  function setOpen(next, persist = true) {
+  function setOpen(next: boolean, persist = true) {
     if (persist && Boolean(next) !== open) glideColumns(shell, () => applyOpen(next, persist));
     else applyOpen(next, persist);
   }
 
-  function applyOpen(next, persist) {
+  function applyOpen(next: boolean, persist: boolean) {
     open = Boolean(next);
     if (!open) navigation.closeMenu();
     panelEl.hidden = !open;
@@ -387,9 +430,9 @@ export function createRightPanel(opts) {
   let dragging = false;
   let startX = 0;
   let startWidth = width;
-  let pointerId = null;
+  let pointerId: number | null = null;
 
-  function setDragClasses(active) {
+  function setDragClasses(active: boolean) {
     const rClasses = resizer.className.split(/\s+/).filter((c) => c && c !== 'is-dragging');
     if (active) rClasses.push('is-dragging');
     resizer.className = rClasses.join(' ');
@@ -432,7 +475,7 @@ export function createRightPanel(opts) {
 
   // Coalesce moves into one layout per frame; a release missed over an iframe or
   // outside the window (buttons === 0, lost capture, blur) still ends the drag.
-  let pendingX = null;
+  let pendingX: number | null = null;
   let frame = 0;
   function flushMove() {
     frame = 0;
@@ -484,7 +527,7 @@ export function createRightPanel(opts) {
   navigation.setFolder('~');
   setOpen(open, false);
 
-  function setConversation(conv) {
+  function setConversation(conv: Conversation | null) {
     const switched = conv !== currentConv;
     const cwd = normalizeWorkFolder(conv?.cwd) || '~';
     const contextChanged = switched || cwd !== currentCwd;
@@ -533,7 +576,12 @@ export function createRightPanel(opts) {
     }
   }
 
-  function updateTurn({ conversation, stepsChanged, planChanged, artifactsChanged }) {
+  function updateTurn({ conversation, stepsChanged, planChanged, artifactsChanged }: {
+    conversation: Conversation;
+    stepsChanged?: boolean;
+    planChanged?: boolean;
+    artifactsChanged?: boolean;
+  }) {
     if (conversation !== currentConv) return;
     if (stepsChanged) renderTasks(conversation);
     if (planChanged) planTab.render(conversation);
@@ -542,7 +590,7 @@ export function createRightPanel(opts) {
     });
   }
 
-  function onTurnDone(conv) {
+  function onTurnDone(conv?: Conversation | null) {
     const completed = conv || currentConv;
     if (completed === currentConv) {
       planTab.render(currentConv);
@@ -554,13 +602,13 @@ export function createRightPanel(opts) {
 
   /** Documents go straight to their editor; the panel is only the fallback when that is not possible.
    * A refused permission counts as handled: the user already answered. */
-  async function openedAsDocument(path) {
+  async function openedAsDocument(path: string): Promise<boolean> {
     if (!opts.onOpenDocument || !documentKindForPath(path)) return false;
     return Boolean(await Promise.resolve(opts.onOpenDocument(path)).catch(() => false));
   }
 
   /** Open one artifact: a document in its editor, anything else in the Artefak tab (used by links in the chat). */
-  async function openArtifactPreview(path) {
+  async function openArtifactPreview(path: string) {
     if (await openedAsDocument(path)) return true;
     if (!open) setOpen(true, true);
     navigation.select('artifacts');
@@ -568,7 +616,7 @@ export function createRightPanel(opts) {
   }
 
   /** Open the panel on the Artefak tab and preview a validated workspace file. */
-  async function openWorkspaceArtifact(path) {
+  async function openWorkspaceArtifact(path: string) {
     if (await openedAsDocument(path)) return true;
     if (!open) setOpen(true, true);
     navigation.select('artifacts');
@@ -591,26 +639,26 @@ export function createRightPanel(opts) {
     setOpen,
     toggle: () => setOpen(!open, true),
     getTab: navigation.getActive,
-    setTab: (id, persist = true) => navigation.select(id, { persist }),
+    setTab: (id: string, persist = true) => navigation.select(id, { persist }),
     getWidth: () => width,
     /** Renders the chat's side chat (or null) in the Side chat tab. */
-    renderSideChat: chat => sideChatTab.render(chat),
+    renderSideChat: (chat: SideChatView | null) => sideChatTab.render(chat),
     /** Opens the panel on the Side chat tab, e.g. after `/btw`. */
     showSideChat() {
       if (!open) setOpen(true, true);
       navigation.select('side');
     },
-    setWidth: (next) => applyWidth(next, true),
+    setWidth: (next: number) => applyWidth(next, true),
     setConversation,
     updateTurn,
     onTurnDone,
     refreshTheme: () => terminalTab.refreshTheme(),
     refreshChanges: () => changesTab.refresh(),
     refreshMemory: () => memoryTab?.refresh(),
-    reviewMemory(conversationId) {
+    reviewMemory(conversationId: string) {
       setOpen(true);
       navigation.select('memory');
-      memoryTab?.review(conversationId);
+      memoryTab?.review?.(conversationId);
     },
   };
 }

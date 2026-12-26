@@ -5,39 +5,52 @@ import { t } from '../core/i18n/index.js';
 
 import { createIcon } from './icons.js';
 import { enableCopy } from './clipboard.js';
-import { currentPullRequest, mergeWhenReady, PR_MESSAGES } from '../core/pull-requests.js';
+import {
+  currentPullRequest,
+  mergeWhenReady,
+  PR_MESSAGES,
+  type PullRequestStatus,
+  type PullRequestSummary,
+} from '../core/pull-requests.js';
+import type { Platform } from '../platform/contract.js';
+import type { createPopover } from './popover.js';
 
-const STATE_LABEL = {
+const STATE_LABEL: Record<PullRequestSummary['state'], string> = {
   open: 'Terbuka', draft: 'Draf', merged: 'Sudah di-merge', closed: 'Ditutup', unknown: 'Status tidak diketahui',
 };
 
 /** Dot color follows the worst CI result: failed, then pending, then passed. */
-function ciClass(checks) {
+function ciClass(checks: PullRequestSummary['checks']): string {
   if (checks.failed) return 'is-failed';
   if (checks.pending) return 'is-pending';
   if (checks.passed) return 'is-passed';
   return 'is-idle';
 }
 
-/** @template {keyof HTMLElementTagNameMap} K
- * @param {K} tag @param {string} className @param {string} [text]
- * @returns {HTMLElementTagNameMap[K]} */
-function el(tag, className, text) {
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
 }
 
-/**
- * @param {{
- *   popover: ReturnType<typeof import('./popover.js').createPopover>,
- *   getPlatform: () => any,
- *   canCreate?: () => boolean,
- *   onCreate?: () => void,
- * }} opts
- */
-export function createPullRequestIndicator({ popover, getPlatform, canCreate = () => false, onCreate = () => {} }) {
+export interface PullRequestIndicatorOptions {
+  popover: ReturnType<typeof createPopover>;
+  getPlatform: () => Platform | null | undefined;
+  canCreate?: () => boolean;
+  onCreate?: () => void;
+}
+
+export function createPullRequestIndicator({
+  popover,
+  getPlatform,
+  canCreate = () => false,
+  onCreate = () => {},
+}: PullRequestIndicatorOptions) {
   const button = el('button', 'panel-pr-btn');
   button.type = 'button';
   button.hidden = true;
@@ -48,11 +61,9 @@ export function createPullRequestIndicator({ popover, getPlatform, canCreate = (
 
   let cwd = '~';
   let seq = 0;
-  /** @type {import('../core/pull-requests.js').PullRequestStatus | null} */
-  let status = null;
+  let status: PullRequestStatus | null = null;
 
-  /** @param {import('../core/pull-requests.js').PullRequestStatus} next */
-  function paint(next) {
+  function paint(next: PullRequestStatus): void {
     status = next;
     button.hidden = false;
     if (next.kind === 'ok') {
@@ -69,8 +80,7 @@ export function createPullRequestIndicator({ popover, getPlatform, canCreate = (
     button.setAttribute('aria-label', button.title);
   }
 
-  /** @param {Node[]} nodes @param {string} label */
-  function openPanel(nodes, label) {
+  function openPanel(nodes: Node[], label: string): void {
     const body = el('div', 'panel-pr-popover');
     body.append(...nodes);
     popover.openCustom({
@@ -86,8 +96,7 @@ export function createPullRequestIndicator({ popover, getPlatform, canCreate = (
     });
   }
 
-  /** @param {import('../core/pull-requests.js').PullRequestSummary} pr */
-  function detailNodes(pr) {
+  function detailNodes(pr: PullRequestSummary): Node[] {
     const { passed, failed, pending } = pr.checks;
     const title = el('strong', 'panel-pr-title', `#${pr.number} ${pr.title}`);
     const meta = el('p', 'panel-pr-meta', `${STATE_LABEL[pr.state]} · ${passed} lulus · ${failed} gagal · ${pending} berjalan`);
@@ -111,7 +120,7 @@ export function createPullRequestIndicator({ popover, getPlatform, canCreate = (
         popover.close(true);
         void refresh();
       } catch (err) {
-        error.textContent = err?.message || t('panel.remaining.27');
+        error.textContent = err instanceof Error && err.message ? err.message : t('panel.remaining.27');
         error.hidden = false;
         merge.disabled = pr.state !== 'open';
       }
@@ -125,8 +134,7 @@ export function createPullRequestIndicator({ popover, getPlatform, canCreate = (
       openPanel(detailNodes(status.pr), `Pull request #${status.pr.number}`);
       return;
     }
-    /** @type {HTMLElement[]} */
-    const nodes = [el('p', 'panel-pr-meta', status.message)];
+    const nodes: HTMLElement[] = [el('p', 'panel-pr-meta', status.message)];
     if (status.kind === 'none' && canCreate()) {
       const create = el('button', 'panel-btn-ghost', 'Buat PR');
       create.type = 'button';
@@ -140,7 +148,7 @@ export function createPullRequestIndicator({ popover, getPlatform, canCreate = (
   });
 
   /** Re-read the PR for the folder's current branch. Ignores replies that arrive after a newer request. */
-  async function refresh(nextCwd = cwd) {
+  async function refresh(nextCwd = cwd): Promise<void> {
     cwd = nextCwd || '~';
     const platform = getPlatform();
     if (!platform) return;
@@ -149,7 +157,10 @@ export function createPullRequestIndicator({ popover, getPlatform, canCreate = (
       const next = await currentPullRequest(platform, cwd);
       if (mine === seq) paint(next);
     } catch (err) {
-      if (mine === seq) paint({ kind: 'error', message: err?.message || PR_MESSAGES.error });
+      if (mine === seq) {
+        const message = err instanceof Error && err.message ? err.message : PR_MESSAGES.error;
+        paint({ kind: 'error', message });
+      }
     }
   }
 

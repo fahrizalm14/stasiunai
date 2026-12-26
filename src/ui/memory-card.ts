@@ -4,19 +4,35 @@
 import { createIcon } from './icons.js';
 import { formatRelativeTime } from './time.js';
 
-/**
- * @typedef {{
- *   key: string, scope: 'session'|'project'|'global', id?: string, name?: string, text: string,
- *   preview?: string, origin?: 'auto'|'manual', source?: string, createdAt?: number, pending?: boolean,
- *   suggestedScope?: 'project'|'global'|null,
- * }} MemoryItem
- */
+export interface MemoryItem {
+  key: string;
+  scope: 'session' | 'project' | 'global';
+  id?: string;
+  name?: string;
+  text: string;
+  preview?: string;
+  origin?: 'auto' | 'manual';
+  source?: string;
+  createdAt?: number;
+  pending?: boolean;
+  suggestedScope?: 'project' | 'global' | null;
+  conversationId?: string;
+  projectId?: string | null;
+}
 
-const SCOPE_LABEL = { project: 'proyek', global: 'global' };
-const oneLine = value => String(value ?? '').replace(/\s+/g, ' ').trim();
+export interface MemoryCardActions {
+  canPromoteProject: boolean;
+  onApprove?: (item: MemoryItem) => void;
+  onDismiss?: (item: MemoryItem) => void;
+  onSave: (item: MemoryItem, text: string) => Promise<boolean>;
+  onRemove: (item: MemoryItem) => void;
+  onPromote: (item: MemoryItem, target: 'project' | 'global') => void;
+}
 
-/** @param {string} text @param {string} label @param {() => void} onClick @param {string} [extra] */
-export function smallButton(text, label, onClick, extra = '') {
+const SCOPE_LABEL: Record<'project' | 'global', string> = { project: 'proyek', global: 'global' };
+const oneLine = (value: unknown): string => String(value ?? '').replace(/\s+/g, ' ').trim();
+
+export function smallButton(text: string, label: string, onClick: () => void, extra = ''): HTMLButtonElement {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = `panel-btn-ghost memory-action${extra ? ` ${extra}` : ''}`;
@@ -28,13 +44,14 @@ export function smallButton(text, label, onClick, extra = '') {
 
 /**
  * Compact icon button that keeps an exact sr-only text label for screen readers and tests.
- * @param {'pencil'|'trash'|'folder'|'globe'} icon
- * @param {string} text
- * @param {string} label
- * @param {() => void} onClick
- * @param {string} [extra]
  */
-function iconAction(icon, text, label, onClick, extra = '') {
+function iconAction(
+  icon: 'pencil' | 'trash' | 'folder' | 'globe',
+  text: string,
+  label: string,
+  onClick: () => void,
+  extra = '',
+): HTMLButtonElement {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = `memory-icon-btn${extra ? ` ${extra}` : ''}`;
@@ -49,9 +66,8 @@ function iconAction(icon, text, label, onClick, extra = '') {
   return button;
 }
 
-/** @param {MemoryItem} item */
-export function metaText(item, now = Date.now()) {
-  const parts = [];
+export function metaText(item: MemoryItem, now = Date.now()): string {
+  const parts: string[] = [];
   if (item.origin === 'auto') parts.push('Otomatis');
   else if (item.origin === 'manual') parts.push('Dari kamu');
   if (item.source) parts.push(item.source);
@@ -60,16 +76,7 @@ export function metaText(item, now = Date.now()) {
   return parts.join(' · ');
 }
 
-/**
- * @param {MemoryItem} item
- * @param {{
- *   canPromoteProject: boolean,
- *   onApprove?: (item: MemoryItem) => void, onDismiss?: (item: MemoryItem) => void,
- *   onSave: (item: MemoryItem, text: string) => Promise<boolean>, onRemove: (item: MemoryItem) => void,
- *   onPromote: (item: MemoryItem, target: 'project'|'global') => void,
- * }} actions
- */
-export function createMemoryCard(item, actions) {
+export function createMemoryCard(item: MemoryItem, actions: MemoryCardActions): HTMLLIElement {
   const li = document.createElement('li');
   li.className = 'memory-card';
   li.dataset.key = item.key;
@@ -79,27 +86,29 @@ export function createMemoryCard(item, actions) {
   let expanded = false;
   const text = document.createElement('p');
   text.className = 'memory-card-text';
-  const hasMore = Boolean(item.preview && item.preview !== item.text);
-  const collapsedText = hasMore
-    ? (oneLine(item.text).startsWith(oneLine(item.preview)) && item.text.length > item.preview.length && !item.preview.endsWith('…')
-      ? `${item.preview}…` : item.preview)
+  const preview = item.preview && item.preview !== item.text ? item.preview : null;
+  const hasMore = preview !== null;
+  const collapsedText = preview !== null
+    ? (oneLine(item.text).startsWith(oneLine(preview)) && item.text.length > preview.length && !preview.endsWith('…')
+      ? `${preview}…` : preview)
     : item.text;
-  const syncText = () => {
+  const syncText = (): void => {
     text.textContent = expanded || !hasMore ? item.text : collapsedText;
     text.classList.toggle('is-expanded', expanded || !hasMore);
   };
   syncText();
 
-  let toggleBtn = null;
+  let toggleBtn: HTMLButtonElement | null = null;
   if (hasMore) {
-    toggleBtn = smallButton('Selengkapnya', 'Tampilkan isi lengkap memori', () => {
+    const btn = smallButton('Selengkapnya', 'Tampilkan isi lengkap memori', () => {
       expanded = !expanded;
       syncText();
-      toggleBtn.textContent = expanded ? 'Ringkas' : 'Selengkapnya';
-      toggleBtn.setAttribute('aria-label', expanded ? 'Ringkas isi memori' : 'Tampilkan isi lengkap memori');
-      toggleBtn.setAttribute('aria-expanded', String(expanded));
+      btn.textContent = expanded ? 'Ringkas' : 'Selengkapnya';
+      btn.setAttribute('aria-label', expanded ? 'Ringkas isi memori' : 'Tampilkan isi lengkap memori');
+      btn.setAttribute('aria-expanded', String(expanded));
     }, 'memory-card-toggle');
-    toggleBtn.setAttribute('aria-expanded', 'false');
+    btn.setAttribute('aria-expanded', 'false');
+    toggleBtn = btn;
   }
 
   const meta = document.createElement('p');
@@ -113,8 +122,7 @@ export function createMemoryCard(item, actions) {
   bar.setAttribute('aria-label', 'Aksi memori');
   const short = item.text.length > 40 ? `${item.text.slice(0, 40)}…` : item.text;
 
-  /** @type {Node[]} */
-  let viewNodes;
+  let viewNodes: Node[];
   if (item.pending) {
     li.classList.add('is-pending');
     bar.classList.add('is-visible');
