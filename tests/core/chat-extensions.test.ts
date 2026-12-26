@@ -29,7 +29,8 @@ test('MCP settings are isolated by folder and agent and edits require a fresh sn
   expect((await load('claude', '/work/other')).mcpServers).toEqual([]);
   expect((await load('codex', '/work/project')).mcpServers).toEqual([]);
   // Worktree chats keep MCP; only file writes are confined to the worktree.
-  expect((await load('claude', '/work/project', { protectWrites: true })).mcpServers).toEqual([server]);
+  // McpTurnOptions omits protectWrites; widen here to match AgentOptions runtime callers.
+  expect((await load('claude', '/work/project', { protectWrites: true } as McpTurnOptions & { protectWrites: boolean })).mcpServers).toEqual([server]);
   for (const opts of [{ remote: true }, { permission: 'read-only' }]) {
     expect((await load('claude', '/work/project', opts)).mcpServers).toEqual([]);
   }
@@ -41,7 +42,7 @@ test('MCP settings are isolated by folder and agent and edits require a fresh sn
 });
 
 test('only explicitly enabled servers reach isolated Claude and Codex commands', () => {
-  const opts = { cwd: '/work', prompt: 'test', permission: 'edit', mcpServers: [server, { ...url, name: 'web' }] };
+  const opts = { cwd: '/work', prompt: 'test', permission: 'edit' as const, mcpServers: [server, { ...url, name: 'web' }] };
   const args = claude(opts);
   expect(args).toContain('--strict-mcp-config');
   const data = JSON.parse(args[args.indexOf('--mcp-config') + 1]);
@@ -51,8 +52,13 @@ test('only explicitly enabled servers reach isolated Claude and Codex commands',
   const parsed = Bun.TOML.parse(config ?? '') as { mcp_servers: { demo: { args: string[] }; web: { url: string } } };
   expect(parsed.mcp_servers.demo.args).toEqual(server.args);
   expect(parsed.mcp_servers.web.url).toBe(url.target);
-  for (const flags of [{ minimal: true }, { sideChat: true }, { permission: 'read-only' },
-    { remote: true }, { permission: 'ask' }]) {
+  for (const flags of [
+    { minimal: true },
+    { sideChat: true },
+    { permission: 'read-only' as const },
+    { remote: true },
+    { permission: 'ask' as const },
+  ]) {
     expect(claude({ ...opts, ...flags })).not.toContain('--mcp-config');
     expect(codex({ ...opts, ...flags })).toContain('mcp_servers={}');
   }

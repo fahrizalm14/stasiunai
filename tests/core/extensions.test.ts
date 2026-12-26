@@ -74,20 +74,24 @@ test('scope resolution, manual selection, per-chat switches and protected creato
 
 test('server activation, local secrets, adapters and existing permission boundaries', () => fixture(async ({ load, folder, turn, repo, home }) => {
   const url = 'https://example.com/mcp';
-  await (await load()).scopes[1].mcp.save('demo', url);
+  await must((await load()).scopes[1].mcp, 'project mcp').save('demo', url);
   const server = findMcp((await load()).items, 'demo');
   expect(server.enabled).toBe(false);
   await repo.setSetting(server.authKey, { bearer: 'sample', query: { q: 'a b' }, headers: { 'X-Test': 'yes' } });
   await server.toggle(true);
   expect(await readFile(home + '/' + appProjectFolder(folder) + '/mcp.json', 'utf8')).not.toContain('sample');
   expect(await exists(folder + '/.stasiunai')).toBe(false);
-  const opts = { ...await turn('test'), permission: 'ask', onApproval() {} };
-  expect(serverConfig(opts, 'claude').demo.headers?.Authorization).toBe('Bearer sample');
+  const opts = { ...await turn('test'), permission: 'ask' as const, onApproval() {} };
+  const claudeHeaders = serverConfig(opts, 'claude').demo.headers as Record<string, string> | undefined;
+  expect(claudeHeaders?.Authorization).toBe('Bearer sample');
   const config = (Bun.TOML.parse(codexServers(opts)) as { mcp_servers: { demo: { url: string; http_headers: Record<string, string> } } }).mcp_servers.demo;
   expect(config.url).toBe(url + '?q=a+b');
   expect(config.http_headers['X-Test']).toBe('yes');
-  expect(interactiveOptions('agy', opts, folder).servers[0].headers).toContainEqual({ name: 'X-Test', value: 'yes' });
-  const worktree = await turn('', 'codex', { protectWrites: true });
+  // McpServer.args is unknown[] while AgentOptions.mcpServers expects string[].
+  const agyOpts = { ...opts, prompt: 'test', cwd: folder, mcpServers: opts.mcpServers.map(s => ({ ...s, args: s.args.map(String) })) };
+  expect(must(interactiveOptions('agy', agyOpts, folder).servers, 'agy servers')[0].headers).toContainEqual({ name: 'X-Test', value: 'yes' });
+  // TurnExtensionOptions omits protectWrites; widen here to match AgentOptions runtime callers.
+  const worktree = await turn('', 'codex', { protectWrites: true } as Parameters<ExtensionFixture['turn']>[2] & { protectWrites: boolean });
   expect(worktree.mcpServers.map(s => s.name)).toEqual(['demo']);
   expect(worktree.suffix).toContain('ToolSearch');
   for (const flags of [{ permission: 'read' }, { sideChat: true }, { minimal: true }]) {
@@ -210,7 +214,7 @@ test('StasiunAI skills are bundled, replace on-disk copies and expand only for m
 
 test('delivered catalog skips repeats, sends deltas, and invalidates on edits or toggles', () => fixture(async ({ load, turn }) => {
   await (await load()).scopes[1].skills.save('review', skill);
-  await (await load()).scopes[1].mcp.save('demo', 'https://example.com/mcp');
+  await must((await load()).scopes[1].mcp, 'project mcp').save('demo', 'https://example.com/mcp');
   const first = await turn('halo');
   expect(first.suffix).toContain(CATALOG_HEADER);
   expect(first.suffix).toContain('SKILL.md');

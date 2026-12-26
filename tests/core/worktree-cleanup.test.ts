@@ -52,7 +52,7 @@ async function cleanupEnv(root: string, options: Partial<WorktreesDeps> = {}) {
     const conv = createConversation({
       id, persisted: true, cwd, activeModel: 'sonnet', pinned, createdAt: updatedAt, updatedAt,
     });
-    conv.messages.push({ id: `m-${id}`, role: 'user', text: 'halo' });
+    conv.messages.push({ id: `m-${id}`, role: 'user', createdAt: updatedAt, text: 'halo' });
     store.state.conversations.push(conv);
     expect((await worktrees.inspect(conv))?.root).toBe(repo);
     await worktrees.moveToWorktree(conv);
@@ -158,7 +158,7 @@ test('archiving snapshots a changed worktree and recover recreates it with the s
   expect(changed.worktreeSnapshot).toBe(false);
   expect(await env.platform.fs.readText(`${path}/note.md`)).toBe('perubahan arsip\n');
   expect(await env.platform.fs.readText(`${path}/baru.txt`)).toBe('file baru\n');
-  expect(await readWorktreeSnapshot(env.platform, changed.worktree)).toBeNull();
+  expect(await readWorktreeSnapshot(env.platform, must(changed.worktree, 'changed worktree'))).toBeNull();
 }));
 
 test('a failed snapshot leaves a changed worktree and its files intact on archive', () => inTemp(async rawRoot => {

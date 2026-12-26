@@ -43,6 +43,8 @@ function fakeTimers() {
 const quota = (agent: AgentId, windows: QuotaWindow[], updatedAt = iso(T0), label = agent === 'agy' ? 'Gemini' : 'Codex'): AgentQuota =>
   ({ agent, updatedAt, groups: [{ label, windows }] });
 
+const emptyFlags = (): Record<AgentId, boolean> => ({ claude: false, codex: false, agy: false });
+
 test('a weekly block outlives a short window that already reset; reset passing means awaiting', () => {
   const data = {
     claude: null, agy: null,
@@ -51,7 +53,7 @@ test('a weekly block outlives a short window that already reset; reset passing m
       { kind: 'week', remaining: 0, resetsAt: iso(T0 + 48 * HOUR), status: 'blocked' },
     ]),
   };
-  const snap: QuotaSnapshot = { data, loading: {}, exhausted: {} };
+  const snap: QuotaSnapshot = { data, loading: emptyFlags(), exhausted: emptyFlags() };
   expect(modelQuota(snap, 'codex', '', T0 + 2 * HOUR)).toMatchObject({ state: 'blocked', resetsAt: iso(T0 + 48 * HOUR) });
   expect(modelQuota(snap, 'codex', '', T0 + 49 * HOUR).state).toBe('awaiting');
   expect(must(quotaLevel({ ...snap, now: T0 + 49 * HOUR }, 'codex'), 'quota level').title).toContain('Menunggu pembaruan kuota');
@@ -66,7 +68,11 @@ test('a weekly block outlives a short window that already reset; reset passing m
 });
 
 test('Antigravity models without a valid group show unknown quota', () => {
-  const snap: QuotaSnapshot = { data: { claude: null, codex: null, agy: quota('agy', [{ kind: '5h', remaining: 0.5, resetsAt: null, status: 'allowed' }]) }, loading: {}, exhausted: {} };
+  const snap: QuotaSnapshot = {
+    data: { claude: null, codex: null, agy: quota('agy', [{ kind: '5h', remaining: 0.5, resetsAt: null, status: 'allowed' }]) },
+    loading: emptyFlags(),
+    exhausted: emptyFlags(),
+  };
   expect(modelQuota(snap, 'agy', 'gemini-3-pro').state).toBe('available');
   expect(modelQuota(snap, 'agy', 'mystery-model').state).toBe('unknown');
   expect(quotaLevel(snap, 'agy', 'mystery-model')).toBeNull();
