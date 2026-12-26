@@ -58,6 +58,7 @@ import {
   createPermissionBanner,
   createSettingsDialog,
 } from './ui/gate.js';
+import { createStorageHandlers } from './ui/storage-handlers.js';
 
 const root = document.getElementById('app');
 const store = createStore();
@@ -525,6 +526,7 @@ function mountChatShell() {
     onSaveDefaults: persistence.saveGlobalDefaults,
     getExtractMode: () => memory.getExtractMode(),
     onSetExtractMode: mode => memory.setExtractMode(mode),
+    storage: createStorageHandlers(() => activePlatform, persistence),
   });
 
   toaster = createToaster(shell);

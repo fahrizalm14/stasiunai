@@ -229,6 +229,7 @@ export function createRightPanel(opts: RightPanelOptions) {
     getPlatform,
     dialogHost: shell,
     onCountChange: count => navigation.setCount('changes', count),
+    isVisible: () => open && navigation.getActive() === 'changes',
   });
   const planTab = createPlanTab(navigation.getView('plan'));
   const tasksTab = createTasksTab(

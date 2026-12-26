@@ -698,3 +698,14 @@ html:is([data-platform="desktop"], [data-platform="tauri"]) .panel-confirm-dialo
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Storage usage page */
+.settings-storage { display: flex; flex-direction: column; gap: 12px; }
+.settings-storage[hidden] { display: none; }
+.settings-storage-list { margin: 0; padding: 4px 14px; list-style: none; }
+.settings-storage-row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; }
+.settings-storage-size { font-variant-numeric: tabular-nums; }
+.settings-storage-cleanup { padding: 12px 14px; }
+.settings-storage-note { margin: 0 0 8px; }
+.settings-storage-note:last-child { margin-bottom: 0; }
+.settings-storage-actions { display: flex; justify-content: flex-end; gap: 8px; }

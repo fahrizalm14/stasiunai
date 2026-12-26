@@ -1,12 +1,17 @@
-import { checkedArtifactPath, getArtifactKind, normalizePath, readArtifactText, readImageDataUrl, resolveArtifactPath } from '../core/artifacts.js';
+import { checkedArtifactPath, getArtifactKind, normalizePath, ArtifactTooLargeError, LARGE_TEXT_BYTES, PREVIEW_HEAD_BYTES, readArtifactTextPreview, readImageDataUrl, resolveArtifactPath } from '../core/artifacts.js';
 import { wrapHtmlDocument, wrapSvgDocument } from './artifact-doc.js';
 import { createMarkdownView } from './markdown.js';
 import { putTauriPreview, removeTauriPreview } from '../platform/tauri.js';
 import { t } from '../core/i18n/index.js';
+import { formatBytes } from '../core/format-bytes.js';
+import { createLargeTextPreview, createOpenInAppBox } from './artifact-large.js';
 
 const nativePreviewUrls = new WeakMap<Element, string>();
 
 export function releaseArtifactPreview(preview: Element | null) {
+  // A full render requested from a large file's preview keeps its frame inside the wrapper.
+  const nested = preview?.querySelector?.('iframe');
+  if (nested && nested !== preview) releaseArtifactPreview(nested);
   const url = preview && nativePreviewUrls.get(preview);
   if (!url) return;
   nativePreviewUrls.delete(preview);
@@ -112,28 +117,40 @@ export function createDocumentNote(text: string) {
   return note;
 }
 
-export async function renderFilePreview(platform: import('../platform/contract.js').Platform, item: Pick<import('../core/artifacts.js').ArtifactItem, 'path'|'kind'|'name'>, snapshotPath: string | null | undefined, scope: NonNullable<Parameters<typeof checkedArtifactPath>[2]>, onOpen: () => void) {
+type PreviewItem = Pick<import('../core/artifacts.js').ArtifactItem, 'path'|'kind'|'name'>;
+type PreviewScope = NonNullable<Parameters<typeof checkedArtifactPath>[2]>;
+
+export async function renderFilePreview(platform: import('../platform/contract.js').Platform, item: PreviewItem, snapshotPath: string | null | undefined, scope: PreviewScope, onOpen: () => void): Promise<HTMLElement> {
   if (item.kind === 'pdf' || item.kind === 'document') {
     await checkedArtifactPath(platform, item.path, scope, { file: true });
-    const box = document.createElement('div');
-    box.className = 'panel-empty artifact-pdf-box';
-    const note = document.createElement('p');
-    note.textContent = t('panel.document.unavailable');
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'panel-btn-primary';
-    btn.textContent = 'Buka di aplikasi';
-    btn.addEventListener('click', onOpen);
-    box.append(note, btn);
-    return box;
+    return createOpenInAppBox(t('panel.document.unavailable'), onOpen);
   }
 
   if (item.kind === 'image') {
-    const dataUrl = await readImageDataUrl(platform, item.path, scope);
-    return renderImageArtifact(item.name, dataUrl);
+    try {
+      return renderImageArtifact(item.name, await readImageDataUrl(platform, item.path, scope));
+    } catch (err) {
+      if (!(err instanceof ArtifactTooLargeError)) throw err;
+      return createOpenInAppBox(t('artifact.too_large'), onOpen);
+    }
   }
 
-  const content = await readArtifactText(platform, snapshotPath || item.path, scope);
+  const source = await readArtifactTextPreview(platform, snapshotPath || item.path, scope);
+  if (source.oversize) {
+    return createLargeTextPreview({ note: t('artifact.too_large_head'), head: source.head, onOpen });
+  }
+  const renderFull = () => renderText(platform, item, source.text, scope);
+  if (source.bytes <= LARGE_TEXT_BYTES) return renderFull();
+  return createLargeTextPreview({
+    note: t('artifact.large_text', { size: formatBytes(source.bytes) }),
+    head: source.text.slice(0, PREVIEW_HEAD_BYTES),
+    onOpen,
+    renderFull,
+    discard: releaseArtifactPreview,
+  });
+}
+
+async function renderText(platform: import('../platform/contract.js').Platform, item: PreviewItem, content: string, scope: PreviewScope): Promise<HTMLElement> {
   if (item.kind === 'text') {
     const preview = document.createElement('pre');
     preview.className = 'artifact-md-wrap artifact-plain-text';

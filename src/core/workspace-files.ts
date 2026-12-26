@@ -1,12 +1,13 @@
 import type { Platform } from '../platform/contract.js';
 import { collectConversationArtifacts, getArtifactKind, safeArtifactName, snapshotArtifactVersion, type ArtifactConversation, type ArtifactSnapshot } from './artifacts.js';
+import { pruneApprovedVersions, type RetentionRepo } from './artifact-retention.js';
 import { checkedArtifactPath, normalizePath, SNAPSHOT_DIR, UPLOADS_DIR } from './artifact-paths.js';
 import { isInsidePath, realPath } from './scoped-files.js';
 import type { ArtifactVersionInput, ArtifactVersionRow } from './store/workspace.js';
 import type { ProjectRecord, MessageRecord } from './store/records.js';
 
 /** The store calls the workspace service needs. */
-export interface WorkspaceRepo {
+export interface WorkspaceRepo extends Partial<RetentionRepo> {
   listArtifactVersions(conversationId: string): Promise<ArtifactVersionRow[]>;
   getProject(id: string): Promise<ProjectRecord | null>;
   addConversationFile(conversationId: string, path: string): Promise<unknown>;
@@ -150,11 +151,19 @@ export function createWorkspaceFiles(platform: Platform, repo: WorkspaceRepo): W
     return remaining;
   }
 
+  function retryCleanup(): Promise<number> {
+    cleanup ??= cleanPending().finally(() => { cleanup = null; });
+    return cleanup;
+  }
+
   return {
     list,
     capture(conversation) {
       const id = conversation.id;
-      const work = (captures.get(id) ?? Promise.resolve()).catch(() => {}).then(() => capture(conversation));
+      const work = (captures.get(id) ?? Promise.resolve()).catch(() => {}).then(async () => {
+        await capture(conversation);
+        if (await pruneApprovedVersions(repo, id)) await retryCleanup();
+      });
       captures.set(id, work);
       return work.finally(() => { if (captures.get(id) === work) captures.delete(id); });
     },
@@ -162,9 +171,6 @@ export function createWorkspaceFiles(platform: Platform, repo: WorkspaceRepo): W
       await captures.get(conversationId)?.catch(() => {});
       await registerConversationCopies(conversationId);
     },
-    retryCleanup() {
-      cleanup ??= cleanPending().finally(() => { cleanup = null; });
-      return cleanup;
-    },
+    retryCleanup,
   };
 }
