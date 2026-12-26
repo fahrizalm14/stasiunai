@@ -3,7 +3,9 @@ import { migrations } from '../../src/core/store/migrate.js';
 import init001 from '../../src/core/store/migrations/001_init.js';
 import { openStore } from '../../src/core/store/repo.js';
 import { createSqlite } from '../../src/core/store/sqlite.js';
+import type { RecordedStep } from '../../src/core/types.js';
 import { createNodePlatform } from '../../src/platform/node.js';
+import { must } from '../platform/mock.js';
 import { withStoreDir } from './fixture.js';
 
 const platform = createNodePlatform();
@@ -11,9 +13,9 @@ const platform = createNodePlatform();
 test('migrates a new directory once, enables WAL and foreign keys, and reopens history', () => withStoreDir(async root => {
   const dir = `${root}/nested/data`;
   const [store] = await Promise.all([openStore(platform, { dir }), openStore(platform, { dir })]);
-  const project = await store.createProject({ name: 'StasiunAI', path: '/projects/stasiunai' });
-  const chat = await store.createConversation({ title: 'Migrasi', projectId: project.id });
-  const message = await store.addMessage({ conversationId: chat.id, role: 'user', text: 'Riwayat disimpan' });
+  const project = must(await store.createProject({ name: 'StasiunAI', path: '/projects/stasiunai' }), 'project');
+  const chat = must(await store.createConversation({ title: 'Migrasi', projectId: project.id }), 'chat');
+  const message = must(await store.addMessage({ conversationId: chat.id, role: 'user', text: 'Riwayat disimpan' }), 'message');
   await store.setSetting('theme', 'gelap');
 
   const reopened = await openStore(platform, { dir });
@@ -69,11 +71,11 @@ test('upgrades a version 1 database and rebuilds its search index', () => withSt
 
 test('creates, lists, edits and deletes projects while keeping linked chats', () => withStoreDir(async dir => {
   const store = await openStore(platform, { dir });
-  const project = await store.createProject({
+  const project = must(await store.createProject({
     id: 'repo-1', name: 'Zebra', path: "/project/ada 'kutip'", remote: true,
     defaultAgent: 'codex', defaultModel: 'gpt-6', defaultEffort: 'high', permission: 'edit', createdAt: 10,
-  });
-  const second = await store.createProject({ name: 'Alpha', path: '/project/alpha' });
+  }), 'project');
+  const second = must(await store.createProject({ name: 'Alpha', path: '/project/alpha' }), 'second');
   expect(project).toEqual({
     id: 'repo-1', name: 'Zebra', path: "/project/ada 'kutip'", remote: true, archived: false,
     defaultAgent: 'codex', defaultModel: 'gpt-6', defaultEffort: 'high', permission: 'edit',
@@ -82,10 +84,10 @@ test('creates, lists, edits and deletes projects while keeping linked chats', ()
   });
   expect(await store.getProject(project.id)).toEqual(project);
   expect(await store.listProjects()).toEqual([second, project]);
-  const updated = await store.updateProject(project.id, { name: 'Beta', remote: false, defaultModel: null });
+  const updated = must(await store.updateProject(project.id, { name: 'Beta', remote: false, defaultModel: null }), 'updated');
   expect(updated).toEqual({ ...project, name: 'Beta', remote: false, defaultModel: null, updatedAt: updated.updatedAt });
   expect(updated.updatedAt).toBeGreaterThan(10);
-  const chat = await store.createConversation({ projectId: project.id });
+  const chat = must(await store.createConversation({ projectId: project.id }), 'chat');
   expect(await store.deleteProject(project.id)).toBe(true);
   expect(await store.getProject(project.id)).toBeNull();
   expect(await store.updateProject(project.id, { name: 'Missing' })).toBeNull();
@@ -95,17 +97,17 @@ test('creates, lists, edits and deletes projects while keeping linked chats', ()
 
 test('lists conversations by activity and filters project and archived state', () => withStoreDir(async dir => {
   const store = await openStore(platform, { dir });
-  const project = await store.createProject({ name: 'Alpha', path: '/alpha' });
-  const older = await store.createConversation({ projectId: project.id, title: 'Awal', createdAt: 10 });
-  const newer = await store.createConversation({ title: 'Berikutnya', createdAt: 20 });
+  const project = must(await store.createProject({ name: 'Alpha', path: '/alpha' }), 'project');
+  const older = must(await store.createConversation({ projectId: project.id, title: 'Awal', createdAt: 10 }), 'older');
+  const newer = must(await store.createConversation({ title: 'Berikutnya', createdAt: 20 }), 'newer');
   expect(await store.listConversations()).toEqual([newer, older]);
   expect(await store.listConversations({ projectId: project.id })).toEqual([older]);
   expect(await store.listConversations({ projectId: null })).toEqual([newer]);
 
-  const pinned = await store.updateConversation(older.id, { title: 'Judul baru', pinned: true });
+  const pinned = must(await store.updateConversation(older.id, { title: 'Judul baru', pinned: true }), 'pinned');
   expect(pinned).toEqual({ ...older, title: 'Judul baru', pinned: true, updatedAt: pinned.updatedAt });
   expect(await store.listConversations()).toEqual([pinned, newer]);
-  const archived = await store.updateConversation(older.id, { archived: true });
+  const archived = must(await store.updateConversation(older.id, { archived: true }), 'archived');
   expect(await store.listConversations()).toEqual([newer]);
   expect(await store.listConversations({ archived: true })).toEqual([archived]);
   expect(await store.listConversations({ archived: null })).toEqual([archived, newer]);
@@ -118,10 +120,10 @@ test('lists conversations by activity and filters project and archived state', (
 
 test('keeps FTS synchronized with titles, edited messages and deleted chats', () => withStoreDir(async dir => {
   const store = await openStore(platform, { dir });
-  const chat = await store.createConversation({ title: 'Kebun Café' });
+  const chat = must(await store.createConversation({ title: 'Kebun Café' }), 'chat');
   expect((await store.searchConversations('cafe')).map(row => row.id)).toEqual([chat.id]);
-  const message = await store.addMessage({ conversationId: chat.id, role: 'assistant', text: 'Pohon durian' });
-  const second = await store.addMessage({ conversationId: chat.id, role: 'user', text: 'Bibit durian' });
+  const message = must(await store.addMessage({ conversationId: chat.id, role: 'assistant', text: 'Pohon durian' }), 'message');
+  const second = must(await store.addMessage({ conversationId: chat.id, role: 'user', text: 'Bibit durian' }), 'second');
   expect((await store.searchConversations('kebun durian')).map(row => row.id)).toEqual([chat.id]);
   expect((await store.searchConversations('pohon\u0000bibit')).map(row => row.id)).toEqual([chat.id]);
   expect(await store.searchConversations('\u0000')).toEqual([]);
@@ -149,22 +151,22 @@ test('keeps FTS synchronized with titles, edited messages and deleted chats', ()
 
 test('stores messages in chronological order and persists final streaming content', () => withStoreDir(async dir => {
   const store = await openStore(platform, { dir });
-  const chat = await store.createConversation({ createdAt: 1 });
-  const reply = await store.addMessage({ conversationId: chat.id, role: 'assistant', status: 'streaming', createdAt: 3 });
-  const prompt = await store.addMessage({ conversationId: chat.id, role: 'user', text: 'Halo', createdAt: 2 });
+  const chat = must(await store.createConversation({ createdAt: 1 }), 'chat');
+  const reply = must(await store.addMessage({ conversationId: chat.id, role: 'assistant', status: 'streaming', createdAt: 3 }), 'reply');
+  const prompt = must(await store.addMessage({ conversationId: chat.id, role: 'user', text: 'Halo', createdAt: 2 }), 'prompt');
   expect(await store.getMessage(reply.id)).toMatchObject({ text: '', status: 'streaming', steps: [], usage: null });
   expect(await store.listMessages(chat.id)).toEqual([prompt, reply]);
-  expect((await store.getConversation(chat.id)).updatedAt).toBe(3);
+  expect(must(await store.getConversation(chat.id), 'chat').updatedAt).toBe(3);
 
   const patch = {
     text: 'Jawaban\u0000 lengkap 😺\nDengan dua baris.',
-    steps: [{ kind: 'tool', title: "Membaca 'file'", state: 'done' }],
+    steps: [{ kind: 'tool', title: "Membaca 'file'", state: 'done' }] as unknown as RecordedStep[],
     usage: { inputTokens: 15, outputTokens: 28 },
     status: 'done',
   };
-  const updated = await store.updateMessage(reply.id, patch);
+  const updated = must(await store.updateMessage(reply.id, patch), 'updated');
   expect(updated).toEqual({ ...reply, ...patch });
-  expect((await store.getConversation(chat.id)).updatedAt).toBeGreaterThan(3);
+  expect(must(await store.getConversation(chat.id), 'chat').updatedAt).toBeGreaterThan(3);
   const reopened = await openStore(platform, { dir });
   expect(await reopened.listMessages(chat.id)).toEqual([prompt, updated]);
   expect(await reopened.updateMessage(reply.id, { usage: null, steps: null })).toEqual({
@@ -180,14 +182,14 @@ test('stores messages in chronological order and persists final streaming conten
 
 test('resumes A after A→B→A and associates messages with the right conversation and session', () => withStoreDir(async dir => {
   const store = await openStore(platform, { dir });
-  const chat = await store.createConversation({ createdAt: 1 });
-  const other = await store.createConversation({ createdAt: 2 });
-  const a = await store.saveAgentSession({
+  const chat = must(await store.createConversation({ createdAt: 1 }), 'chat');
+  const other = must(await store.createConversation({ createdAt: 2 }), 'other');
+  const a = must(await store.saveAgentSession({
     conversationId: chat.id, agent: 'claude', sessionId: 'session-a', model: 'sonnet', startedAt: 10,
-  });
-  const b = await store.saveAgentSession({
+  }), 'session a');
+  const b = must(await store.saveAgentSession({
     conversationId: chat.id, agent: 'codex', sessionId: 'session-b', model: 'gpt-6', startedAt: 20, remote: true,
-  });
+  }), 'session b');
   const reopened = await openStore(platform, { dir });
   expect(await reopened.getLastAgentSession(chat.id, 'claude')).toEqual(a);
   expect(await reopened.getLastAgentSession(chat.id, 'codex')).toEqual(b);
@@ -207,10 +209,10 @@ test('resumes A after A→B→A and associates messages with the right conversat
   await expect(reopened.addMessage({
     conversationId: other.id, agentSessionId: a.id, role: 'assistant', createdAt: 3,
   })).rejects.toThrow('FOREIGN KEY constraint failed');
-  expect((await reopened.getConversation(other.id)).updatedAt).toBe(2);
-  const message = await reopened.addMessage({
+  expect(must(await reopened.getConversation(other.id), 'other').updatedAt).toBe(2);
+  const message = must(await reopened.addMessage({
     conversationId: chat.id, agentSessionId: a.id, role: 'assistant', text: 'Melanjutkan sesi A',
-  });
+  }), 'message');
   expect(message.agentSessionId).toBe(a.id);
   expect(await reopened.deleteConversation(chat.id)).toBe(true);
   expect(await reopened.getMessage(message.id)).toBeNull();
@@ -249,13 +251,13 @@ test('compaction migration removes orphaned packets and retires sessions with li
 
 test('stores a per-chat permission override that survives reopening and clears back to the default', () => withStoreDir(async dir => {
   const store = await openStore(platform, { dir });
-  const chat = await store.createConversation({ title: 'Izin' });
-  expect((await store.getConversation(chat.id)).permission).toBeNull();
+  const chat = must(await store.createConversation({ title: 'Izin' }), 'chat');
+  expect(must(await store.getConversation(chat.id), 'chat').permission).toBeNull();
 
   await store.updateConversation(chat.id, { permission: 'read-only' });
   const reopened = await openStore(platform, { dir });
-  expect((await reopened.getConversation(chat.id)).permission).toBe('read-only');
+  expect(must(await reopened.getConversation(chat.id), 'chat').permission).toBe('read-only');
 
   await reopened.updateConversation(chat.id, { permission: null });
-  expect((await reopened.getConversation(chat.id)).permission).toBeNull();
+  expect(must(await reopened.getConversation(chat.id), 'chat').permission).toBeNull();
 }));

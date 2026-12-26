@@ -2,12 +2,13 @@ import { expect, test } from 'bun:test';
 import { openStore } from '../../src/core/store/repo.js';
 import { createSqlite } from '../../src/core/store/sqlite.js';
 import { createNodePlatform } from '../../src/platform/node.js';
+import { must } from '../platform/mock.js';
 import { withStoreDir } from './fixture.js';
 
 const platform = createNodePlatform();
 
 /** Open the store and a raw connection to the same database file, for writing damaged or old-shaped rows. */
-async function openWithRawDb(dir) {
+async function openWithRawDb(dir: string) {
   const store = await openStore(platform, { dir });
   const db = createSqlite(platform, `${dir}/stasiunai.db`);
   return { store, db };
@@ -15,8 +16,8 @@ async function openWithRawDb(dir) {
 
 test('old or partly written message columns open with safe defaults', () => withStoreDir(async dir => {
   const { store, db } = await openWithRawDb(dir);
-  const chat = await store.createConversation({ title: 'Data lama' });
-  const message = await store.addMessage({ conversationId: chat.id, role: 'assistant', text: 'Jawaban lama' });
+  const chat = must(await store.createConversation({ title: 'Data lama' }), 'chat');
+  const message = must(await store.addMessage({ conversationId: chat.id, role: 'assistant', text: 'Jawaban lama' }), 'message');
 
   await db.write('UPDATE messages SET steps_json = NULL, usage_json = NULL, meta_json = NULL WHERE id = :id;', { id: message.id });
   const [nulled] = await store.listMessages(chat.id);
@@ -28,8 +29,8 @@ test('old or partly written message columns open with safe defaults', () => with
 
 test('unreadable JSON in message columns reads as missing instead of throwing', () => withStoreDir(async dir => {
   const { store, db } = await openWithRawDb(dir);
-  const chat = await store.createConversation({ title: 'JSON rusak' });
-  const message = await store.addMessage({ conversationId: chat.id, role: 'assistant', text: 'Tetap terbuka' });
+  const chat = must(await store.createConversation({ title: 'JSON rusak' }), 'chat');
+  const message = must(await store.addMessage({ conversationId: chat.id, role: 'assistant', text: 'Tetap terbuka' }), 'message');
 
   await db.write(
     'UPDATE messages SET steps_json = :steps, usage_json = :usage, meta_json = :meta WHERE id = :id;',
@@ -44,15 +45,15 @@ test('unreadable JSON in message columns reads as missing instead of throwing', 
 
 test('step lists keep object entries only and ignore non-array shapes', () => withStoreDir(async dir => {
   const { store, db } = await openWithRawDb(dir);
-  const chat = await store.createConversation({ title: 'Langkah campur' });
-  const message = await store.addMessage({ conversationId: chat.id, role: 'assistant', text: 'Langkah' });
+  const chat = must(await store.createConversation({ title: 'Langkah campur' }), 'chat');
+  const message = must(await store.addMessage({ conversationId: chat.id, role: 'assistant', text: 'Langkah' }), 'message');
 
   await db.write('UPDATE messages SET steps_json = :steps WHERE id = :id;', {
     id: message.id,
     steps: JSON.stringify([1, null, 'teks', { kind: 'command', state: 'done', detail: 'ok' }, ['bersarang']]),
   });
   const [mixed] = await store.listMessages(chat.id);
-  expect(mixed.steps).toEqual([{ kind: 'command', state: 'done', detail: 'ok' }]);
+  expect(mixed.steps as unknown[]).toEqual([{ kind: 'command', state: 'done', detail: 'ok' }]);
 
   await db.write('UPDATE messages SET steps_json = :steps WHERE id = :id;', {
     id: message.id,

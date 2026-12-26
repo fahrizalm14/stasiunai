@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { symlink } from 'node:fs/promises';
 import { relative } from 'node:path';
 import { createSqlite, REALPATH_TIMEOUT_MS, SQLITE_TIMEOUT_MS } from '../../src/core/store/sqlite.js';
+import type { RunOptions } from '../../src/platform/contract.js';
 import { createNodePlatform } from '../../src/platform/node.js';
 import { withStoreDir } from './fixture.js';
 
@@ -18,7 +19,9 @@ test('binds strings, numbers and null through sqlite3 dot commands', () => withS
   for (const [id, value] of values.entries()) {
     await db.write('INSERT INTO sample (id, value) VALUES (:id, :value);', { id, value });
   }
-  const rows = await db.query('SELECT json_quote(value) AS value, typeof(value) AS type FROM sample ORDER BY id;');
+  const rows = await db.query<{ value: string; type: string }>(
+    'SELECT json_quote(value) AS value, typeof(value) AS type FROM sample ORDER BY id;',
+  );
   expect(rows.map(row => JSON.parse(row.value))).toEqual(values);
   expect(rows.map(row => row.type)).toEqual([
     ...Array(10).fill('text'), 'integer', 'real', 'real', 'null',
@@ -51,10 +54,10 @@ test('serializes writes across clients for one database', () => withStoreDir(asy
     ...platform,
     proc: {
       ...platform.proc,
-      async run(cmd, args, opts) {
+      async run(cmd: string, args: string[], opts?: RunOptions) {
         if (cmd !== '/usr/bin/sqlite3') return platform.proc.run(cmd, args, opts);
         expect(args.slice(0, 2)).toEqual(['-json', '--']);
-        if (!opts.input.includes('INSERT')) return platform.proc.run(cmd, args, opts);
+        if (!opts?.input?.includes('INSERT')) return platform.proc.run(cmd, args, opts);
         peak = Math.max(peak, ++inFlight);
         try {
           return await platform.proc.run(cmd, args, opts);
@@ -85,12 +88,12 @@ test('serializes writes across clients for one database', () => withStoreDir(asy
 }));
 
 test('passes effective timeouts to realpath and sqlite3', () => withStoreDir(async dir => {
-  const timeouts = [];
+  const timeouts: Array<{ cmd: string; timeout: number | undefined }> = [];
   const observed = {
     ...platform,
     proc: {
       ...platform.proc,
-      async run(cmd, args, opts) {
+      async run(cmd: string, args: string[], opts?: RunOptions) {
         timeouts.push({ cmd, timeout: opts?.timeout });
         return platform.proc.run(cmd, args, opts);
       },
