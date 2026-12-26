@@ -16,7 +16,8 @@ const WEB_DENIAL_TITLE_RE = /\b(?:search[ _-]web|web[ _-]search|web[ _-]fetch|re
 const isWebDenial = (item: MessageDenial) => item?.web === true || WEB_DENIAL_RE.test(item?.tool ?? '') || WEB_DENIAL_TITLE_RE.test(item?.tool ?? '');
 
 export interface MessageQuestion extends QuestionBody {
-  status: 'pending' | 'answered' | 'dismissed';
+  /** 'answering' is set by the task queue while a reply is in flight. */
+  status: 'pending' | 'answering' | 'answered' | 'dismissed';
   id?: string;
   answer?: string | null;
 }
