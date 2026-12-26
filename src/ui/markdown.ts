@@ -19,28 +19,40 @@ const ALLOWED_TAGS = [
 const ALLOWED_ATTR = ['href', 'target', 'rel', 'title', 'class', 'type', 'align', 'start', 'checked', 'disabled', 'open', 'role'];
 const STREAM_RENDER_INTERVAL = 50;
 
-/**
- * Create a Shadow DOM host element for safely rendering agent Markdown output.
- * @param {{ resolveImage?: (src: string, alt: string) => Promise<string|null>,
- *   onOpenLink?: (href: string) => void }} [options]
- *   Optional loader that turns a local image path into a validated data URL, and an opener for
- *   local (non-https) links; without it they stay plain text.
- * @returns {{ host: HTMLDivElement, update: (markdown: string, streaming?: boolean) => void, cleanup: () => void }}
- */
 // A bare relative or absolute file path with an extension, optionally followed by :line.
 const FILE_CODE = /^((?:\/|\.{1,2}\/|[\w@-][\w.@-]*\/)?(?:[\w.@-]+\/)*[\w@-][\w.@-]*\.[A-Za-z][A-Za-z0-9]{0,7})(?::(\d+))?$/;
 
 const FILE_EXT = /\.(?:m?[jt]sx?|cjs|json|md|txt|css|scss|html?|svg|py|rb|go|rs|java|kt|swift|c|h|cpp|sh|ya?ml|toml|sql|png|jpe?g|gif|webp|pdf|csv|tsv|xlsx?|docx|pptx|lock)$/i;
 
-/** Markup identity of a sanitized top-level node, taken before any enhancement mutates it. */
-function nodeSignature(node) {
-  return node.nodeType === 1 ? node.outerHTML : `#${node.textContent}`;
+type ImageResolver = (src: string, alt: string) => Promise<string | null>;
+
+export interface MarkdownViewOptions {
+  /** Turns a local image path into a validated data URL. */
+  resolveImage?: ImageResolver;
+  /** Opens local (non-https) links; without it they stay plain text. */
+  onOpenLink?: (href: string) => void;
 }
 
-function countCodeBlocks(nodes) {
+export interface MarkdownView {
+  host: HTMLDivElement;
+  update: (markdown: string, streaming?: boolean) => void;
+  cleanup: () => void;
+}
+
+/** Element check by node type, so it also holds for nodes from another document. */
+function isElement(node: Node): node is Element {
+  return node.nodeType === 1;
+}
+
+/** Markup identity of a sanitized top-level node, taken before any enhancement mutates it. */
+function nodeSignature(node: Node): string {
+  return isElement(node) ? node.outerHTML : `#${node.textContent}`;
+}
+
+function countCodeBlocks(nodes: Node[]): number {
   let count = 0;
   for (const node of nodes) {
-    if (node.nodeType !== 1) continue;
+    if (!isElement(node)) continue;
     if (node.matches?.('.code-block')) count += 1;
     count += node.querySelectorAll('.code-block').length;
   }
@@ -48,7 +60,7 @@ function countCodeBlocks(nodes) {
 }
 
 /** Inline code that names a file (`src/a.js`, `a.css:12`) opens like a local link. */
-function markLocalLinks(root, onOpenLink) {
+function markLocalLinks(root: ParentNode, onOpenLink: (href: string) => void) {
   for (const code of root.querySelectorAll('code')) {
     if (code.parentElement?.tagName === 'PRE') continue;
     const match = FILE_CODE.exec(code.textContent?.trim() ?? '');
@@ -57,7 +69,7 @@ function markLocalLinks(root, onOpenLink) {
     code.classList.add('md-link-local');
     code.setAttribute('title', match[2] ? `${match[1]}#L${match[2]}` : match[1]);
   }
-  for (const link of root.querySelectorAll('.md-link-local')) {
+  for (const link of root.querySelectorAll<HTMLElement>('.md-link-local')) {
     const open = () => onOpenLink(link.getAttribute('title') || '');
     link.setAttribute('role', 'link');
     link.tabIndex = 0;
@@ -70,8 +82,8 @@ function markLocalLinks(root, onOpenLink) {
   }
 }
 
-/** @param {{ resolveImage?: any, onOpenLink?: any }} [options] */
-export function createMarkdownView({ resolveImage, onOpenLink } = {}) {
+/** Create a Shadow DOM host element for safely rendering agent Markdown output. */
+export function createMarkdownView({ resolveImage, onOpenLink }: MarkdownViewOptions = {}): MarkdownView {
   const host = document.createElement('div');
   host.className = 'markdown-host';
   const shadow = host.attachShadow({ mode: 'open' });
@@ -86,11 +98,11 @@ export function createMarkdownView({ resolveImage, onOpenLink } = {}) {
   let lastRendered = '';
   let lastPaint = -Infinity;
   let pending = '';
-  let timer = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
   // Code blocks the reader folded, by position; kept across re-renders so streaming never reopens them.
-  const foldedBlocks = new Set();
+  const foldedBlocks = new Set<number>();
   /** Top-level blocks currently shown, with the sanitized markup each was built from. */
-  let stable = [];
+  let stable: { node: ChildNode, signature: string }[] = [];
 
   /** Typeset diagrams and formulas in place; both run again once their library or result is ready. */
   const renderEmbedsAgain = () => { if (globalThis.document === ownerDocument) renderEmbeds(); };
@@ -100,13 +112,13 @@ export function createMarkdownView({ resolveImage, onOpenLink } = {}) {
   }
 
   /** Replace placeholder spans with images the caller validated; remote and data URLs are never loaded. */
-  async function hydrateImages(version) {
+  async function hydrateImages(version: string, loadImage: ImageResolver) {
     for (const span of contentEl.querySelectorAll('.md-image')) {
       const src = span.getAttribute('title') || '';
       if (!src || /^[a-z][a-z0-9+.-]*:/i.test(src)) continue;
       const alt = span.textContent || '';
-      let dataUrl = null;
-      try { dataUrl = await resolveImage(src, alt); } catch { dataUrl = null; }
+      let dataUrl: string | null = null;
+      try { dataUrl = await loadImage(src, alt); } catch { dataUrl = null; }
       if (!dataUrl || globalThis.document !== ownerDocument || version !== lastRendered || !span.isConnected) continue;
       const img = ownerDocument.createElement('img');
       img.className = 'md-img';
@@ -116,11 +128,8 @@ export function createMarkdownView({ resolveImage, onOpenLink } = {}) {
     }
   }
 
-  /**
-   * Render Markdown content safely.
-   * @param {string} next
-   */
-  function render(next) {
+  /** Render Markdown content safely. */
+  function render(next: string) {
     if (globalThis.document !== ownerDocument || next === lastRendered) return;
     lastPaint = performance.now();
 
@@ -154,7 +163,7 @@ export function createMarkdownView({ resolveImage, onOpenLink } = {}) {
         contentEl.append(...added);
         renderEmbeds();
         lastRendered = next;
-        if (resolveImage) void hydrateImages(next);
+        if (resolveImage) void hydrateImages(next, resolveImage);
         return;
       }
     } catch {
@@ -176,7 +185,7 @@ export function createMarkdownView({ resolveImage, onOpenLink } = {}) {
 
   // Paint the first chunk immediately and coalesce later chunks into one render.
   // Settled messages and all other Markdown consumers still render synchronously.
-  function update(markdown, streaming = false) {
+  function update(markdown: string, streaming = false) {
     pending = typeof markdown === 'string' ? markdown : '';
     const remaining = STREAM_RENDER_INTERVAL - (performance.now() - lastPaint);
     if (!streaming || remaining <= 0) {

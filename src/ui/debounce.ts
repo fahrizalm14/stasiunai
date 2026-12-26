@@ -1,17 +1,10 @@
-/**
- * Create a simple trailing debouncer for search input.
- * @template {(...args: any[]) => any} T
- * @param {T} fn
- * @param {number} [delayMs]
- */
-export function createDebouncer(fn, delayMs = 250) {
-  /** @type {ReturnType<typeof setTimeout> | null} */
-  let timer = null;
-  /** @type {Parameters<T> | null} */
-  let lastArgs = null;
+/** Create a simple trailing debouncer for search input. */
+export function createDebouncer<Args extends unknown[]>(fn: (...args: Args) => unknown, delayMs = 250) {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let lastArgs: Args | null = null;
 
-  function run(...args) {
-    lastArgs = /** @type {Parameters<T>} */ (args);
+  function run(...args: Args) {
+    lastArgs = args;
     if (timer !== null) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;

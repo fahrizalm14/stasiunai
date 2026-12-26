@@ -3,6 +3,8 @@
 // sees it, Mermaid runs in strict mode, and the SVG it returns is sanitized before it enters the page.
 
 import DOMPurify from 'dompurify';
+import type { UponSanitizeAttributeHookEvent, UponSanitizeElementHookEvent } from 'dompurify';
+import { field } from '../core/untrusted.js';
 import { t } from '../core/i18n/index.js';
 import { loadAssetOnce } from './lazy-script.js';
 
@@ -11,8 +13,7 @@ const MERMAID_URL = './assets/mermaid/mermaid.min.js';
 const MAX_SOURCE = 20000;
 const MAX_CACHED = 60;
 
-/** @type {[RegExp, string][]} */
-const REFUSED = [
+const REFUSED: [RegExp, string][] = [
   [/%%\{/, 'markdown.mermaid_directive'],
   [/^\s*(?:click|callback|link|links)\b/im, 'markdown.mermaid_click'],
   [/javascript:|vbscript:|data:\s*text\/html/i, 'markdown.mermaid_click'],
@@ -20,44 +21,50 @@ const REFUSED = [
   [/\b(?:img|icon)\s*:\s*["'`]/i, 'markdown.mermaid_external'],
 ];
 
-/**
- * Whether the fence of a Markdown code token was closed (`raw` still ends with the closing fence).
- * @param {string} raw
- */
-export function isFenceClosed(raw) {
+/** Whether the fence of a Markdown code token was closed (`raw` still ends with the closing fence). */
+export function isFenceClosed(raw: string) {
   const lines = String(raw ?? '').replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n');
   const open = lines[0]?.match(/^ {0,3}(`{3,}|~{3,})/);
   if (!open || lines.length < 2) return false;
-  const close = lines.at(-1).match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
+  const close = lines.at(-1)?.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
   return Boolean(close && close[1][0] === open[1][0] && close[1].length >= open[1].length);
 }
 
 /**
  * Check a diagram definition before it reaches Mermaid.
- * @param {string} source
- * @returns {string | null} A user-facing reason when the definition is refused, otherwise null.
+ * @returns A user-facing reason when the definition is refused, otherwise null.
  */
-export function checkMermaidSource(source) {
+export function checkMermaidSource(source: string): string | null {
   if (!source.trim()) return t('markdown.mermaid_empty');
   if (source.length > MAX_SOURCE) return t('markdown.mermaid_too_long');
   for (const [pattern, key] of REFUSED) if (pattern.test(source)) return t(key);
   return null;
 }
 
-/**
- * Drop external loads from CSS: `@import` rules and any `url()` that does not point at a fragment of the SVG.
- * @param {string} css
- */
-export function cleanCss(css) {
+/** Drop external loads from CSS: `@import` rules and any `url()` that does not point at a fragment of the SVG. */
+export function cleanCss(css: string) {
   return String(css ?? '')
     .replace(/@import[^;]*;?/gi, '')
     .replace(/url\(\s*(?!['"]?\s*#)[^)]*\)/gi, 'none');
 }
 
-/** @type {Map<string, { fragment: DocumentFragment } | { error: string }>} */
-const settled = new Map();
-/** @type {Map<string, Set<() => void>>} */
-const inflight = new Map();
+type MermaidResult = { fragment: DocumentFragment } | { error: string };
+
+/** The part of Mermaid used here; the library is a script asset that sets a global. */
+interface MermaidLibrary {
+  initialize: (config: Record<string, unknown>) => void;
+  parse: (source: string) => Promise<unknown>;
+  render: (id: string, source: string) => Promise<{ svg: string }>;
+}
+
+declare global {
+  var mermaid: MermaidLibrary | undefined;
+}
+
+type SvgPurifier = Pick<typeof DOMPurify, 'sanitize' | 'addHook' | 'removeHook'>;
+
+const settled: Map<string, MermaidResult> = new Map();
+const inflight: Map<string, Set<() => void>> = new Map();
 let queue = Promise.resolve();
 let counter = 0;
 let configuredTheme = '';
@@ -72,16 +79,13 @@ function currentTheme() {
 /**
  * Sanitize SVG text from Mermaid. Scripts, foreign objects, animation, images, and any link or style that
  * reaches outside the diagram are removed.
- * @param {string} svg
- * @param {any} [purify]
- * @returns {DocumentFragment | null}
  */
-export function sanitizeSvg(svg, purify = DOMPurify) {
+export function sanitizeSvg(svg: string, purify: SvgPurifier = DOMPurify): DocumentFragment | null {
   if (!purify?.sanitize) return null;
-  const onElement = (node, data) => {
-    if (data.tagName === 'style') node.textContent = cleanCss(node.textContent);
+  const onElement = (node: Node, data: UponSanitizeElementHookEvent) => {
+    if (data.tagName === 'style') node.textContent = cleanCss(node.textContent ?? '');
   };
-  const onAttribute = (_node, data) => {
+  const onAttribute = (_node: Element, data: UponSanitizeAttributeHookEvent) => {
     if (data.attrName === 'href' || data.attrName === 'xlink:href') {
       if (!String(data.attrValue).startsWith('#')) data.keepAttr = false;
     } else if (data.attrName === 'style') {
@@ -104,7 +108,7 @@ export function sanitizeSvg(svg, purify = DOMPurify) {
   }
 }
 
-async function typeset(source, theme) {
+async function typeset(source: string, theme: string): Promise<DocumentFragment> {
   const mermaid = globalThis.mermaid;
   if (!mermaid) throw new Error(t('markdown.mermaid_unavailable'));
   if (configuredTheme !== theme) {
@@ -126,22 +130,21 @@ async function typeset(source, theme) {
   }
 }
 
-function errorLine(error) {
-  const text = String(error?.message ?? error ?? '').split('\n').find(line => line.trim()) ?? '';
+function errorLine(error: unknown): string {
+  const text = String((error instanceof Error ? error.message : field(error, 'message')) ?? error ?? '').split('\n').find(line => line.trim()) ?? '';
   return text.trim().slice(0, 160);
 }
 
-function remember(key, result) {
+function remember(key: string, result: MermaidResult) {
   if (settled.size >= MAX_CACHED) settled.clear();
   settled.set(key, result);
 }
 
 /**
  * Show the diagram, or the reason it could not be drawn, inside a closed Mermaid block.
- * @param {Element} block `.code-block.is-mermaid`
- * @param {{ fragment: DocumentFragment } | { error: string }} result
+ * @param block `.code-block.is-mermaid`
  */
-function present(block, result) {
+function present(block: Element, result: MermaidResult) {
   const stage = block.querySelector('.embed-stage');
   if (!stage) return;
   const source = block.querySelector('.code-source');
@@ -170,10 +173,8 @@ function present(block, result) {
 /**
  * Typeset every closed Mermaid block under `root`. Results are cached by definition, so the same diagram is
  * not drawn again while the rest of the answer keeps streaming. Blocks still waiting stay readable as code.
- * @param {ParentNode} root
- * @param {{ onSettled?: () => void }} [options]
  */
-export function renderMermaidEmbeds(root, { onSettled } = {}) {
+export function renderMermaidEmbeds(root: ParentNode, { onSettled }: { onSettled?: () => void } = {}) {
   const theme = currentTheme();
   for (const block of root.querySelectorAll('.is-mermaid')) {
     const classes = String(block.className).split(/\s+/);

@@ -1,20 +1,15 @@
 import { createIcon } from './icons.js';
 import { createFileIcon } from './language-icons.js';
 import { t } from '../core/i18n/index.js';
+import type { DirEntry } from '../platform/contract.js';
 
-/**
- * @param {import('../platform/contract.js').DirEntry[]} entries
- * @param {boolean} showHidden
- * @param {string} order
- */
-export function orderedPickerEntries(entries, showHidden, order) {
+export function orderedPickerEntries(entries: DirEntry[], showHidden: boolean, order: string) {
   const direction = order === 'desc' ? -1 : 1;
   return entries.filter(entry => showHidden || !entry.name.startsWith('.')).sort((a, b) =>
     Number(b.isDirectory) - Number(a.isDirectory) || direction * a.name.localeCompare(b.name, 'id'));
 }
 
-/** @param {import('../platform/contract.js').DirEntry} entry @param {boolean} thumbnail */
-export function pickerEntryIcon(entry, thumbnail) {
+export function pickerEntryIcon(entry: DirEntry, thumbnail: boolean) {
   if (thumbnail && !entry.isDirectory) {
     const icon = createFileIcon(entry.name);
     icon.classList.add('folder-entry-icon');
@@ -25,7 +20,7 @@ export function pickerEntryIcon(entry, thumbnail) {
   });
 }
 
-export function buildFolderPicker(mountPoint) {
+export function buildFolderPicker(mountPoint: HTMLElement) {
   const dialog = document.createElement('dialog');
   dialog.className = 'stasiun-dialog folder-picker-dialog';
   dialog.setAttribute('aria-label', 'Pilih folder kerja');
@@ -183,9 +178,9 @@ export function buildFolderPicker(mountPoint) {
   return { dialog, closeBtn, toolbar, homeBtn, upBtn, hiddenLabel, hiddenCheck, breadcrumbs, recentSection, recentList,
     statusEl, listEl, listWrap, manualForm, manualInput, cancelBtn, selectBtn,
     sort, isThumbnail: () => thumbnail, translateDisplay,
-    onDisplayChange(render) {
+    onDisplayChange(render: () => void) {
       sort.addEventListener('change', render);
-      for (const [button, next] of /** @type {[HTMLButtonElement, boolean][]} */ ([[listButton, false], [thumbnailButton, true]])) {
+      for (const [button, next] of [[listButton, false], [thumbnailButton, true]] as const) {
         button.addEventListener('click', () => {
           if (thumbnail === next) return;
           thumbnail = next;

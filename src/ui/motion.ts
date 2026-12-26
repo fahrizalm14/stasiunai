@@ -2,23 +2,21 @@
 // Every helper applies the change at once when motion is reduced or the engine cannot animate,
 // and picks up from the current on-screen position when it interrupts an earlier run.
 
-/** @type {WeakMap<Element, Animation>} */
-const running = new WeakMap();
+const running: WeakMap<Element, Animation> = new WeakMap();
 
 export function motionAllowed() {
   return Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: no-preference)').matches);
 }
 
-/** @param {string} name Duration token, e.g. `--dur-move`. */
-export function motionTiming(name) {
+/** @param name Duration token, e.g. `--dur-move`. */
+export function motionTiming(name: string) {
   const style = globalThis.getComputedStyle?.(document.documentElement);
   const value = style?.getPropertyValue(name).trim() ?? '';
   const duration = value.endsWith('ms') ? parseFloat(value) : parseFloat(value) * 1000;
   return { duration: duration || 0, easing: style?.getPropertyValue('--ease-out').trim() || 'ease-out' };
 }
 
-/** @param {Element} el @param {Keyframe[]} frames */
-function play(el, frames, onEnd = () => {}) {
+function play(el: Element, frames: Keyframe[], onEnd = () => {}) {
   const animation = el.animate(frames, motionTiming('--dur-move'));
   running.set(el, animation);
   const settle = () => {
@@ -30,8 +28,7 @@ function play(el, frames, onEnd = () => {}) {
   animation.oncancel = settle;
 }
 
-/** @param {Element} el */
-function stop(el) {
+function stop(el: Element) {
   const animation = running.get(el);
   running.delete(el);
   animation?.cancel();
@@ -40,10 +37,8 @@ function stop(el) {
 /**
  * Change a bottom-anchored box and ease its height to the new value. The box carries
  * `is-resizing-height` meanwhile, so its lower content stays put while the upper part is revealed.
- * @param {HTMLElement | null | undefined} el
- * @param {() => void} change
  */
-export function easeHeight(el, change) {
+export function easeHeight(el: HTMLElement | null | undefined, change: () => void) {
   if (!el?.isConnected || typeof el.animate !== 'function' || !motionAllowed()) {
     change();
     return;
@@ -62,25 +57,22 @@ export function easeHeight(el, change) {
 
 /**
  * Let an element that layout has already moved travel there from its previous viewport position.
- * @param {HTMLElement} el
- * @param {number} top Viewport top before the change.
+ * @param top Viewport top before the change.
  */
-export function glideFrom(el, top) {
+export function glideFrom(el: HTMLElement, top: number) {
   if (typeof el.animate !== 'function' || !motionAllowed()) return;
   stop(el);
   const y = top - el.getBoundingClientRect().top;
   if (Math.abs(y) >= 1) play(el, [{ transform: `translateY(${y}px)` }, { transform: 'none' }]);
 }
 
-let glideTimer;
+let glideTimer: ReturnType<typeof setTimeout> | undefined;
 
 /**
  * Open or close a side column. The grid takes its final widths at once, so text wraps and the terminal
  * resizes a single time; the column slides (styles/motion.css) and the chat glides over from its old place.
- * @param {HTMLElement} shell
- * @param {() => void} change
  */
-export function glideColumns(shell, change) {
+export function glideColumns(shell: HTMLElement, change: () => void) {
   if (!shell.isConnected || typeof shell.animate !== 'function' || !motionAllowed()) {
     change();
     return;
@@ -106,9 +98,8 @@ export function glideColumns(shell, change) {
 /**
  * Run a cleanup once a closing fold has finished shrinking, so its content is not pulled out mid-way.
  * Engines do not report transitions on `::details-content` to scripts, hence the timer.
- * @param {() => void} done
  */
-export function afterFold(done) {
+export function afterFold(done: () => void) {
   const animated = motionAllowed() && globalThis.CSS?.supports?.('selector(::details-content)');
   if (animated) setTimeout(done, motionTiming('--dur-move').duration + 40);
   else done();

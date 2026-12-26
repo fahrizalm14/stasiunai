@@ -6,50 +6,49 @@ import * as claude from '../core/agents/claude.js';
 import * as codex from '../core/agents/codex.js';
 import * as agy from '../core/agents/agy.js';
 import { EFFORTS as MODEL_EFFORTS, isSelectableCodexModel, readCodexDefaultModel } from '../core/agents/models.js';
+import type { Model } from '../core/agents/models.js';
+import type { AgentId, EffortLevel, PermissionPreset } from './state.js';
+import type { Platform } from '../platform/contract.js';
+import type { AgentOptions } from '../core/agents/common.js';
 
-/** @typedef {import('./state.js').AgentId} AgentId */
-/** @typedef {import('./state.js').EffortLevel} EffortLevel */
-/** @typedef {import('./state.js').PermissionPreset} PermissionPreset */
-/** @typedef {{ id: string, label: string, efforts: EffortLevel[],
- *   variants?: Partial<Record<EffortLevel, string>> }} ModelInfo */
+export type { AgentId, EffortLevel, PermissionPreset } from './state.js';
+export type ModelInfo = Model;
 
 const adapters = { claude, codex, agy };
 
 export const AGENTS = [
-  { id: /** @type {AgentId} */ ('claude'), label: 'Claude Code', shortLabel: 'Claude' },
-  { id: /** @type {AgentId} */ ('codex'), label: 'Codex', shortLabel: 'Codex' },
-  { id: /** @type {AgentId} */ ('agy'), label: 'Antigravity', shortLabel: 'Antigravity' },
+  { id: 'claude' as AgentId, label: 'Claude Code', shortLabel: 'Claude' },
+  { id: 'codex' as AgentId, label: 'Codex', shortLabel: 'Codex' },
+  { id: 'agy' as AgentId, label: 'Antigravity', shortLabel: 'Antigravity' },
 ];
 
 export const EFFORTS = [
-  { id: /** @type {EffortLevel} */ ('low'), get label() { return t('extra.localization.0'); }, shortLabel: 'Low' },
-  { id: /** @type {EffortLevel} */ ('medium'), get label() { return t('extra.localization.1'); }, shortLabel: 'Med' },
-  { id: /** @type {EffortLevel} */ ('high'), get label() { return t('extra.localization.2'); }, shortLabel: 'High' },
-  { id: /** @type {EffortLevel} */ ('max'), get label() { return t('extra.localization.3'); }, shortLabel: 'Max' },
+  { id: 'low' as EffortLevel, get label() { return t('extra.localization.0'); }, shortLabel: 'Low' },
+  { id: 'medium' as EffortLevel, get label() { return t('extra.localization.1'); }, shortLabel: 'Med' },
+  { id: 'high' as EffortLevel, get label() { return t('extra.localization.2'); }, shortLabel: 'High' },
+  { id: 'max' as EffortLevel, get label() { return t('extra.localization.3'); }, shortLabel: 'Max' },
 ];
 
 /** Plan only reads; Tanya asks before each action outside the auto-allowed set; Auto has full access.
  * The retired "full" preset is not offered. */
 export const PERMISSIONS = [
-  { id: /** @type {PermissionPreset} */ ('read-only'), label: 'Plan' },
-  { id: /** @type {PermissionPreset} */ ('ask'), label: 'Tanya', settingsLabel: 'Tanya (terbatas pada worktree Codex dan Antigravity serta agen remote)' },
-  { id: /** @type {PermissionPreset} */ ('edit'), label: 'Auto' },
+  { id: 'read-only' as PermissionPreset, label: 'Plan' },
+  { id: 'ask' as PermissionPreset, label: 'Tanya', settingsLabel: 'Tanya (terbatas pada worktree Codex dan Antigravity serta agen remote)' },
+  { id: 'edit' as PermissionPreset, label: 'Auto' },
 ];
 
-/**
- * Get human-readable label for an agent ID.
- * @param {string} agentId
- * @returns {string}
- */
-export function getAgentLabel(agentId) {
+/** Get human-readable label for an agent ID. */
+export function getAgentLabel(agentId: string): string {
   return AGENTS.find((a) => a.id === agentId)?.label || agentId;
 }
 
-/** @param {import('../platform/contract.js').Platform} platform
- * @param {AgentId} agent
- * @param {boolean} [isDemo] @param {{refresh?: boolean}} [options] `refresh` skips the adapter cache.
- * @returns {Promise<{models: ModelInfo[], defaultModel: string}>} */
-export async function loadAgentModels(platform, agent, isDemo = false, { refresh = false } = {}) {
+/** @param options `refresh` skips the adapter cache. */
+export async function loadAgentModels(
+  platform: Platform,
+  agent: AgentId,
+  isDemo: boolean = false,
+  { refresh = false }: {refresh?: boolean} = {},
+): Promise<{models: ModelInfo[], defaultModel: string}> {
   if (agent === 'codex' && !isDemo) {
     const [catalog, config] = await Promise.allSettled([codex.listModels(platform, { refresh }), readCodexDefaultModel(platform)]);
     const models = catalog.status === 'fulfilled' ? catalog.value : [];
@@ -75,32 +74,32 @@ export async function loadAgentModels(platform, agent, isDemo = false, { refresh
   };
 }
 
-/**
- * @param {import('../platform/contract.js').Platform} platform
- * @param {AgentId} agent
- * @param {import('../core/agents/common.js').AgentOptions} params
- * @param {boolean} isDemo
- */
-export function startAgentTurn(platform, agent, params, isDemo = false) {
+export function startAgentTurn(
+  platform: Platform,
+  agent: AgentId,
+  params: AgentOptions,
+  isDemo: boolean = false,
+) {
   return isDemo ? runDemoAgent(agent, params) : adapters[agent].run(platform, params);
 }
 
-/**
- * Pre-warm an idle CLI process ahead of the next turn when the adapter supports it.
- * @param {import('../platform/contract.js').Platform} platform @param {AgentId} agent
- * @param {Partial<import('../core/agents/common.js').AgentOptions>} params @param {boolean} [isDemo]
- */
-export function prewarmAgentTurn(platform, agent, params, isDemo = false) {
-  const adapter = /** @type {any} */ (adapters[agent]);
-  if (isDemo || !adapter?.prewarm) return Promise.resolve(false);
-  return adapter.prewarm(platform, params);
+/** Pre-warm an idle CLI process ahead of the next turn when the adapter supports it. */
+export function prewarmAgentTurn(
+  platform: Platform,
+  agent: AgentId,
+  params: Partial<AgentOptions>,
+  isDemo: boolean = false,
+) {
+  const adapter = adapters[agent];
+  if (isDemo || !adapter || !('prewarm' in adapter)) return Promise.resolve(false);
+  return adapter.prewarm(platform, params as AgentOptions);
 }
 
-/**
- * Follow a turn the host still owns (replaying its buffered output first). Never spawns a process.
- * @param {import('../platform/contract.js').Platform} platform @param {AgentId} agent
- * @param {import('../core/agents/common.js').AgentOptions} params
- */
-export function attachAgentTurn(platform, agent, params) {
+/** Follow a turn the host still owns (replaying its buffered output first). Never spawns a process. */
+export function attachAgentTurn(
+  platform: Platform,
+  agent: AgentId,
+  params: AgentOptions,
+) {
   return adapters[agent].attach(platform, params);
 }

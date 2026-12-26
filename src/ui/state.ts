@@ -2,142 +2,213 @@
 
 import { createBackgroundWork } from '../core/background-work.js';
 import { runUiUpdate } from './ui-update.js';
+import type { AgentId, StepInfo } from '../core/types.js';
+import type { Effort } from '../core/agents/models.js';
+import type { ConversationRecord } from '../core/store/records.js';
+import type { AccessState } from '../platform/contract.js';
+import type { Denial, PermissionBlock } from '../core/permission-block.js';
+import type { MessageQuestion } from './turn-outcome.js';
+import type { AgentOptions } from '../core/agents/common.js';
+import type { ModelInfo } from './agents.js';
 
-/**
- * @typedef {'claude'|'codex'|'agy'} AgentId
- * @typedef {'low'|'medium'|'high'|'max'} EffortLevel
- * @typedef {'read-only'|'edit'|'ask'} PermissionPreset
- *
- * @typedef {Object} Project
- * @property {string} id
- * @property {string} name
- * @property {string} path
- * @property {boolean} remote
- * @property {boolean} archived
- * @property {AgentId | null} defaultAgent
- * @property {string | null} defaultModel
- * @property {EffortLevel | null} defaultEffort
- * @property {PermissionPreset | null} permission
- * @property {'ask'|'auto'} [worktreePolicy]
- * @property {boolean} [worktreeCarryChanges]
- * @property {string | null} [setupCommand]
- * @property {number} createdAt
- * @property {number} updatedAt
- *
- * @typedef {Object} GlobalDefaults
- * @property {AgentId} [agent]
- * @property {string} [model]
- * @property {EffortLevel} [effort]
- * @property {PermissionPreset} [permission]
- * @property {string} [cwd]
- * @property {boolean} [remote]
- *
- * @typedef {Object} AgentStep
- * @property {string} id
- * @property {'tool'|'command'|'file'|'plan'|'thinking'|'input'} kind
- * @property {string} title
- * @property {string} detail
- * @property {string} state
- * @property {number} [textOffset] Character offset in the assistant text when the step started.
- * @property {boolean} [output] File registered after the assistant finished its reply.
- * @property {boolean} [background] Work continues independently of the current turn.
- * @property {boolean} [backgroundInterrupted] The process closed without reporting the task outcome.
- * @property {string} [key] Adapter identity that later updates use to match the step.
- * @property {import('../core/step-info.js').StepInfo} [info] Structured metadata for summaries, diffs and todos.
- *
- * @typedef {Object} ChatMessage
- * @property {string} id
- * @property {string} [storedId] SQLite id while the streaming view keeps its local id.
- * @property {'user'|'assistant'|'divider'} role
- * @property {number} createdAt
- * @property {string} [text]
- * @property {number} [answerOffset]
- * @property {AgentId} [agent]
- * @property {string} [model]
- * @property {EffortLevel} [effort]
- * @property {AgentStep[]} [steps]
- * @property {{ inputTokens?: number, outputTokens?: number } | null} [usage]
- * @property {{ agent?: string, resetsAt?: string|null, utilization?: number|null, status?: string|null } | null} [limit]
- * @property {{ code?: string, message: string } | null} [error]
- * @property {string[]} [notes]
- * @property {'streaming'|'done'|'stopped'|'error'|'interrupted'|'superseded'} [status]
- * @property {Array<{tool: string, path?: string, write: boolean, key?: string, web?: boolean}>} [denials] Permission refusals reported by the CLI.
- * @property {Array<{id: string, tool: string, path?: string, detail?: string, write: boolean}>} [approvals] Pending permission requests.
- * @property {import('../core/permission-block.js').PermissionBlock} [blocked]
- * @property {import('./turn-outcome.js').MessageQuestion} [question]
- * @property {boolean} [managedArtifacts] Use the chat output folder for this turn's deliverables.
- * @property {number} [appActionStart] Start of a structured action in the raw answer.
- * @property {string} [appActionError]
- * @property {{action: 'add'|'edit'|'remove', scope: 'session'|'project'|'global', status: string,
- *   target?: string, previous?: string, text?: string, projectId?: string}} [memoryAction]
- * @property {string} [interruptedTaskId] Queue row of a turn cut off by a reload.
- * @property {'preparing'|'waiting'|'working'} [activity] Transient UI phase while a turn is streaming.
- * @property {number} [startedAt]
- * @property {number} [durationMs]
- * @property {{canRetry: boolean}} [networkIssue]
- * @property {{canRetry: boolean, auto?: boolean}} [mcpIssue] Plan asked to load MCP; offers a retry like networkIssue.
- * @property {(import('../core/agents/common.js').AgentOptions & {agent: AgentId})} [retryContext]
- * @property {boolean} [retryNeedsConfirmation] Legacy retry context inferred without saved folder or queue row.
- * @property {AgentId} [fromAgent]
- * @property {'compact'} [kind] Compaction divider.
- * @property {AgentId} [toAgent]
- * @property {string} [toModel]
- * @property {string} [summary] Handoff summary shown inside an agent-switch divider.
- *
- * @typedef {Object} Conversation
- * @property {boolean} [deleting]
- * @property {string} id
- * @property {string | null} projectId
- * @property {string} title
- * @property {boolean} pinned
- * @property {boolean} archived
- * @property {boolean} remote
- * @property {boolean} persisted
- * @property {boolean} [configuredModel]
- * @property {boolean} [customTitle]
- * @property {boolean} [localHistory]
- * @property {Promise<void>} [creating]
- * @property {string} [loadError]
- * @property {boolean} loaded
- * @property {number} createdAt
- * @property {number} updatedAt
- * @property {string} cwd
- * @property {AgentId} activeAgent
- * @property {string} activeModel
- * @property {EffortLevel} activeEffort
- * @property {PermissionPreset} activePermission
- * @property {boolean} permissionOverride True when the chat keeps its own permission instead of the default.
- * @property {AgentId | null} lastMessageAgent
- * @property {Partial<Record<AgentId, string>>} sessions
- * @property {ChatMessage[]} messages
- * @property {boolean} running
- * @property {{path: string, base: string, repo: string} | null} [worktree] Per-chat Git worktree.
- * @property {boolean} [worktreeMissing] The worktree folder is gone; the queue waits for recovery.
- * @property {boolean} [worktreeSnapshot] A saved snapshot can restore the missing worktree's changes.
- * @property {'project'|'worktree'} [workdirMode] Choice for a draft chat in a Git project.
- * @property {{root: string, head: string, label: string} | null} [gitBase] Base commit offered for a new worktree.
- * @property {string} [gitBaseFor] Working folder that gitBase was looked up for.
- * @property {string | null} [chatBaseHead] Commit the chat started from (set at its first message, saved with the chat).
- * @property {AgentStep[]} [pendingSteps] Work steps prepended to the chat's next turn (e.g. worktree setup).
- */
+export type { AgentId };
+
+export type EffortLevel = Effort;
+
+export type PermissionPreset = 'read-only'|'edit'|'ask';
+
+export interface Project {
+  id: string;
+  name: string;
+  path: string;
+  remote: boolean;
+  archived: boolean;
+  defaultAgent: AgentId | null;
+  defaultModel: string | null;
+  defaultEffort: EffortLevel | null;
+  permission: PermissionPreset | null;
+  worktreePolicy?: 'ask'|'auto';
+  worktreeCarryChanges?: boolean;
+  setupCommand?: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface GlobalDefaults {
+  agent?: AgentId;
+  model?: string;
+  effort?: EffortLevel;
+  permission?: PermissionPreset;
+  cwd?: string;
+  remote?: boolean;
+}
+
+export interface AgentStep {
+  id: string;
+  kind: 'tool'|'command'|'file'|'plan'|'thinking'|'input';
+  title: string;
+  detail: string;
+  state: string;
+  /** Character offset in the assistant text when the step started. */
+  textOffset?: number;
+  /** File registered after the assistant finished its reply. */
+  output?: boolean;
+  /** Work continues independently of the current turn. */
+  background?: boolean;
+  /** The process closed without reporting the task outcome. */
+  backgroundInterrupted?: boolean;
+  /** Adapter identity that later updates use to match the step. */
+  key?: string;
+  /** Structured metadata for summaries, diffs and todos. */
+  info?: StepInfo;
+}
+
+/** A refused tool call; `web` marks a refused web lookup. */
+export type MessageDenial = Denial & { web?: boolean };
+
+export interface ChatMessage {
+  id: string;
+  /** SQLite id while the streaming view keeps its local id. */
+  storedId?: string;
+  role: 'user'|'assistant'|'divider';
+  createdAt: number;
+  text?: string;
+  answerOffset?: number;
+  agent?: AgentId;
+  model?: string;
+  effort?: EffortLevel;
+  steps?: AgentStep[];
+  usage?: { inputTokens?: number, outputTokens?: number } | null;
+  limit?: { agent?: string, resetsAt?: string|null, utilization?: number|null, status?: string|null } | null;
+  error?: { code?: string, message: string } | null;
+  notes?: string[];
+  status?: 'streaming'|'done'|'stopped'|'error'|'interrupted'|'superseded';
+  /** Permission refusals reported by the CLI. */
+  denials?: MessageDenial[];
+  /** Pending permission requests. */
+  approvals?: Array<{id: string, tool: string, path?: string, detail?: string, write: boolean}>;
+  blocked?: PermissionBlock;
+  question?: MessageQuestion;
+  /** Use the chat output folder for this turn's deliverables. */
+  managedArtifacts?: boolean;
+  /** Start of a structured action in the raw answer. */
+  appActionStart?: number;
+  appActionError?: string;
+  memoryAction?: {action: 'add'|'edit'|'remove', scope: 'session'|'project'|'global', status: string, target?: string, previous?: string, text?: string, projectId?: string};
+  /** Queue row of a turn cut off by a reload. */
+  interruptedTaskId?: string;
+  /** Transient UI phase while a turn is streaming. */
+  activity?: 'preparing'|'waiting'|'working';
+  startedAt?: number;
+  durationMs?: number;
+  networkIssue?: {canRetry: boolean};
+  /** Plan asked to load MCP; offers a retry like networkIssue. */
+  mcpIssue?: {canRetry: boolean, auto?: boolean};
+  retryContext?: AgentOptions & { agent: AgentId; files?: string[] };
+  /** Legacy retry context inferred without saved folder or queue row. */
+  retryNeedsConfirmation?: boolean;
+  fromAgent?: AgentId;
+  /** Compaction divider. */
+  kind?: 'compact';
+  toAgent?: AgentId;
+  toModel?: string;
+  /** Handoff summary shown inside an agent-switch divider. */
+  summary?: string;
+}
+
+export interface Conversation {
+  deleting?: boolean;
+  id: string;
+  projectId: string | null;
+  title: string;
+  pinned: boolean;
+  archived: boolean;
+  remote: boolean;
+  persisted: boolean;
+  configuredModel?: boolean;
+  customTitle?: boolean;
+  localHistory?: boolean;
+  creating?: Promise<void>;
+  loadError?: string;
+  loaded: boolean;
+  createdAt: number;
+  updatedAt: number;
+  cwd: string;
+  activeAgent: AgentId;
+  activeModel: string;
+  activeEffort: EffortLevel;
+  activePermission: PermissionPreset;
+  /** True when the chat keeps its own permission instead of the default. */
+  permissionOverride: boolean;
+  lastMessageAgent: AgentId | null;
+  sessions: Partial<Record<AgentId, string>>;
+  messages: ChatMessage[];
+  running: boolean;
+  /** Per-chat Git worktree. */
+  worktree?: {path: string, base: string, repo: string} | null;
+  /** The worktree folder is gone; the queue waits for recovery. */
+  worktreeMissing?: boolean;
+  /** A saved snapshot can restore the missing worktree's changes. */
+  worktreeSnapshot?: boolean;
+  /** Choice for a draft chat in a Git project. */
+  workdirMode?: 'project'|'worktree';
+  /** Base commit offered for a new worktree. */
+  gitBase?: {root: string, head: string, label: string} | null;
+  /** Working folder that gitBase was looked up for. */
+  gitBaseFor?: string;
+  /** Commit the chat started from (set at its first message, saved with the chat). */
+  chatBaseHead?: string | null;
+  /** Work steps prepended to the chat's next turn (e.g. worktree setup). */
+  pendingSteps?: AgentStep[];
+}
+
+/** What a streaming turn changed, so subscribers can skip a full render. */
+export interface TurnUpdate {
+  scope?: string;
+  conversation?: Conversation;
+  message?: ChatMessage;
+  stepsChanged?: boolean;
+  planChanged?: boolean;
+  artifactsChanged?: boolean;
+  approvalsChanged?: boolean;
+}
+
+/** Everything the UI renders from; mutated in place and announced through `notify`. */
+export interface AppState {
+  platformMode: 'loading' | 'desktop' | 'bridge' | 'fake' | 'demo' | 'install' | 'unavailable';
+  installState: 'available' | 'installed' | 'unavailable';
+  accessState: AccessState | 'unknown';
+  theme: '' | 'light' | 'dark';
+  storageReady: boolean;
+  storageOpening: boolean;
+  restoringQueue: boolean;
+  historyError: string;
+  storageError: string;
+  globalDefaults: GlobalDefaults | null;
+  projects: Project[];
+  conversations: Conversation[];
+  visibleConversationIds: string[] | null;
+  /** Stored rows of archived chats; a chat is only opened from its row on demand. */
+  archivedConversationRows: ConversationRecord[];
+  activeConversationId: string;
+  modelsByAgent: Record<AgentId, ModelInfo[]>;
+  defaultModels: Record<AgentId, string>;
+  loadingModels: Record<AgentId, boolean>;
+  modelErrors: Record<AgentId, boolean>;
+}
+
+export type Store = ReturnType<typeof createStore>;
 
 let idCounter = 1;
 
-/**
- * Generate a short unique local ID.
- * @param {string} prefix
- * @returns {string}
- */
-export function nextId(prefix) {
+/** Generate a short unique local ID. */
+export function nextId(prefix: string): string {
   idCounter += 1;
   return `${prefix}-${Date.now().toString(36)}-${idCounter.toString(36)}`;
 }
 
-/**
- * Read saved theme preference from localStorage safely.
- * @returns {''|'light'|'dark'}
- */
-function readSavedTheme() {
+/** Read saved theme preference from localStorage safely. */
+function readSavedTheme(): ''|'light'|'dark' {
   try {
     const val = localStorage.getItem('stasiunai:theme');
     if (val === 'light' || val === 'dark') return val;
@@ -150,20 +221,14 @@ function readSavedTheme() {
 /**
  * Plan ("read-only"), Tanya ("ask") and Auto ("edit") exist. Stored values from the retired "full" preset, and
  * anything missing or unknown, resolve to Auto so no old setting silently grants full access.
- * @param {string | null | undefined} value
- * @returns {PermissionPreset}
  */
-export function normalizePermission(value) {
+export function normalizePermission(value: string | null | undefined): PermissionPreset {
   if (value === 'read-only' || value === 'ask') return value;
   return 'edit';
 }
 
-/**
- * Create a new blank conversation object.
- * @param {Partial<Conversation>} [defaults]
- * @returns {Conversation}
- */
-export function createConversation(defaults = {}) {
+/** Create a new blank conversation object. */
+export function createConversation(defaults: Partial<Conversation> = {}): Conversation {
   const now = Date.now();
   return {
     id: defaults.id || nextId('conv'),
@@ -191,53 +256,38 @@ export function createConversation(defaults = {}) {
   };
 }
 
-/**
- * Create the in-memory store with simple listener subscriptions.
- */
-/**
- * An unsent new chat: never saved, no messages, nothing running.
- * @param {Conversation} conv
- */
-export function isEmptyDraft(conv) {
+/** An unsent new chat: never saved, no messages, nothing running. */
+export function isEmptyDraft(conv: Conversation) {
   return !conv.persisted && !conv.messages.length && !conv.running && !conv.localHistory && !conv.creating;
 }
 
+/** Create the in-memory store with simple listener subscriptions. */
 export function createStore() {
   const initialConv = createConversation();
   const backgroundWork = createBackgroundWork();
 
-  const state = {
-    /** @type {'loading'|'desktop'|'bridge'|'fake'|'demo'|'install'|'unavailable'} */
+  const state: AppState = {
     platformMode: 'loading',
-    /** @type {'available'|'installed'|'unavailable'} */
     installState: 'unavailable',
-    /** @type {'unknown'|'granted'|'prompt'|'denied'|'unavailable'} */
     accessState: 'unknown',
-    /** @type {''|'light'|'dark'} */
     theme: readSavedTheme(),
     storageReady: false,
     storageOpening: false,
     restoringQueue: false,
     historyError: '',
     storageError: '',
-    /** @type {GlobalDefaults | null} */
     globalDefaults: null,
-    /** @type {Project[]} */
     projects: [],
-    /** @type {Conversation[]} */
     conversations: [initialConv],
-    /** @type {string[] | null} */
     visibleConversationIds: null,
     archivedConversationRows: [],
     activeConversationId: initialConv.id,
-    /** @type {Record<AgentId, import('./agents.js').ModelInfo[]>} */
     modelsByAgent: {
       claude: [],
       codex: [],
       agy: [],
     },
     defaultModels: { claude: '', codex: '', agy: '' },
-    /** @type {Record<AgentId, boolean>} */
     loadingModels: {
       claude: false,
       codex: false,
@@ -246,18 +296,13 @@ export function createStore() {
     modelErrors: { claude: false, codex: false, agy: false },
   };
 
-  /** @typedef {{ scope?: string, conversation?: Conversation, message?: ChatMessage, stepsChanged?: boolean,
-   *   planChanged?: boolean, artifactsChanged?: boolean, approvalsChanged?: boolean }} TurnUpdate */
-  /** @type {Set<(update?: TurnUpdate) => void>} */
-  const listeners = new Set();
+  const listeners: Set<(update?: TurnUpdate) => void> = new Set();
 
-  /** @param {TurnUpdate} [update] */
-  function notify(update) {
+  function notify(update?: TurnUpdate) {
     for (const fn of listeners) runUiUpdate('state subscriber', () => fn(update));
   }
 
-  /** @param {(update?: TurnUpdate) => void} fn */
-  function subscribe(fn) {
+  function subscribe(fn: (update?: TurnUpdate) => void) {
     listeners.add(fn);
     return () => listeners.delete(fn);
   }
@@ -267,15 +312,13 @@ export function createStore() {
       !conv.archived || conv.running || conv.id === state.activeConversationId);
   }
 
-  /** @returns {Conversation} */
-  function getActiveConversation() {
+  function getActiveConversation(): Conversation {
     const found = state.conversations.find((c) => c.id === state.activeConversationId);
     if (found) return found;
     return state.conversations[0];
   }
 
-  /** @param {''|'light'|'dark'} theme */
-  function setTheme(theme) {
+  function setTheme(theme: ''|'light'|'dark') {
     state.theme = theme;
     try {
       if (theme) localStorage.setItem('stasiunai:theme', theme);
@@ -286,12 +329,8 @@ export function createStore() {
     notify();
   }
 
-  /**
-   * Add a new conversation inheriting provided or current defaults and select it.
-   * @param {Partial<Conversation>} [defaults]
-   * @returns {Conversation}
-   */
-  function addConversation(defaults = {}) {
+  /** Add a new conversation inheriting provided or current defaults and select it. */
+  function addConversation(defaults: Partial<Conversation> = {}): Conversation {
     const current = getActiveConversation();
     const conv = createConversation({
       projectId: defaults.projectId ?? null,
@@ -313,8 +352,7 @@ export function createStore() {
     return conv;
   }
 
-  /** @param {string} id */
-  function selectConversation(id) {
+  function selectConversation(id: string) {
     if (state.activeConversationId === id) return;
     if (state.conversations.some((c) => c.id === id)) {
       state.activeConversationId = id;
@@ -323,8 +361,7 @@ export function createStore() {
     }
   }
 
-  /** @returns {number} */
-  function countRunning() {
+  function countRunning(): number {
     return state.conversations.filter((c) => c.running).length;
   }
 
@@ -342,15 +379,13 @@ export function createStore() {
   };
 }
 
-export function canSend({ platformMode, accessState, storageOpening }) {
+export function canSend({ platformMode, accessState, storageOpening }: Pick<AppState, 'platformMode' | 'accessState' | 'storageOpening'>): boolean {
   if (storageOpening) return false;
   return platformMode === 'desktop' ? accessState === 'granted'
     : ['bridge', 'fake', 'demo'].includes(platformMode);
 }
 
-/** @param {ReturnType<typeof createStore>['state']} state
- * @param {Conversation} conv */
-export function selectedModel(state, conv) {
+export function selectedModel(state: AppState, conv: Conversation) {
   const models = state.modelsByAgent[conv.activeAgent];
   return models.find(model => model.id === conv.activeModel) ??
     models.find(model => Object.values(model.variants ?? {}).includes(conv.activeModel)) ??
@@ -359,9 +394,7 @@ export function selectedModel(state, conv) {
       : undefined);
 }
 
-/** @param {ReturnType<typeof createStore>['state']} state
- * @param {Conversation} conv */
-export function canSendTurn(state, conv) {
+export function canSendTurn(state: AppState, conv: Conversation) {
   const model = selectedModel(state, conv);
   return conv.loaded && !conv.archived && !conv.deleting && !state.restoringQueue && canSend(state) && !state.loadingModels[conv.activeAgent] && Boolean(model &&
     (!model.efforts.length || model.efforts.includes(conv.activeEffort)));

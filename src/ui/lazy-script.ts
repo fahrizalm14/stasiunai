@@ -1,13 +1,12 @@
 // Load a local library once, and let a later call retry a failed request.
 
-/** @type {Map<string, Promise<void>>} */
-const loading = new Map();
+const loading: Map<string, Promise<void>> = new Map();
 
-/** @param {string} path Relative path to a bundled asset. */
-export function loadAssetOnce(path) {
+/** @param path Relative path to a bundled asset. */
+export function loadAssetOnce(path: string) {
   const known = loading.get(path);
   if (known) return known;
-  const pending = new Promise((resolve, reject) => {
+  const pending = new Promise<void>((resolve, reject) => {
     const node = path.endsWith('.css') ? document.createElement('link') : document.createElement('script');
     if (node instanceof HTMLLinkElement) {
       node.rel = 'stylesheet';
@@ -16,7 +15,7 @@ export function loadAssetOnce(path) {
       node.src = path;
       node.async = true;
     }
-    node.onload = () => resolve(undefined);
+    node.onload = () => resolve();
     node.onerror = () => {
       node.remove();
       reject(new Error('Pustaka gagal dimuat.'));

@@ -22,11 +22,8 @@ const TIES = [[35, 40, 65, 40], [31, 60, 69, 60]];
 const RAIL_WIDTH = 10;
 const TIE_WIDTH = 7;
 
-/**
- * Mode the page is drawn in: the explicit theme, else the system preference.
- * @returns {'light'|'dark'}
- */
-export function currentIconMode() {
+/** Mode the page is drawn in: the explicit theme, else the system preference. */
+export function currentIconMode(): 'light'|'dark' {
   if (typeof document === 'undefined') return 'light';
   const theme = document.documentElement.getAttribute('data-theme');
   if (theme === 'light' || theme === 'dark') return theme;
@@ -35,10 +32,9 @@ export function currentIconMode() {
 
 /**
  * Call onChange with the new mode whenever the theme or system appearance changes.
- * @param {(mode: 'light'|'dark') => void} onChange
- * @returns {() => void} stop watching
+ * @returns stop watching
  */
-export function watchIconMode(onChange) {
+export function watchIconMode(onChange: (mode: 'light'|'dark') => void): () => void {
   if (typeof document === 'undefined') return () => {};
   let last = currentIconMode();
   const check = () => {
@@ -55,13 +51,8 @@ export function watchIconMode(onChange) {
   };
 }
 
-/**
- * Draw the StasiunAI icon onto a square canvas and return a PNG data URL.
- * @param {number} [size=256]
- * @param {'light'|'dark'} [mode]
- * @returns {string}
- */
-export function renderAppIconDataUrl(size = 256, mode = currentIconMode()) {
+/** Draw the StasiunAI icon onto a square canvas and return a PNG data URL. */
+export function renderAppIconDataUrl(size: number = 256, mode: 'light'|'dark' = currentIconMode()): string {
   if (typeof document === 'undefined') return '';
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -85,7 +76,7 @@ export function renderAppIconDataUrl(size = 256, mode = currentIconMode()) {
   ctx.lineCap = 'round';
 
   const rails = ctx.createLinearGradient(28, 0, 72, 0);
-  for (const [at, color] of /** @type {[number, string][]} */ (RAIL_STOPS)) rails.addColorStop(at, color);
+  for (const [at, color] of (RAIL_STOPS as [number, string][])) rails.addColorStop(at, color);
   ctx.strokeStyle = rails;
   ctx.lineWidth = RAIL_WIDTH;
   ctx.beginPath();
@@ -108,18 +99,16 @@ let markId = 0;
  * Create the small SVG brand mark using safe DOM APIs (no innerHTML).
  * Tile and tie colors come from --brand-mark-* tokens, so the mark follows the theme.
  * Each instance gets its own gradient id so several marks can share a page.
- * @param {number} [size=24]
- * @returns {SVGSVGElement}
  */
-export function createBrandMarkSvg(size = 24) {
+export function createBrandMarkSvg(size: number = 24): SVGSVGElement {
   const ns = 'http://www.w3.org/2000/svg';
   const id = `stasiun-mark-${++markId}`;
-  const el = (name, attrs) => {
+  const el = <Name extends keyof SVGElementTagNameMap>(name: Name, attrs: Record<string, string | number>) => {
     const node = document.createElementNS(ns, name);
     for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
     return node;
   };
-  const path = lines => lines.map(([x1, y1, x2, y2]) => `M${x1} ${y1} L${x2} ${y2}`).join(' ');
+  const path = (lines: number[][]) => lines.map(([x1, y1, x2, y2]) => `M${x1} ${y1} L${x2} ${y2}`).join(' ');
 
   const svg = el('svg', { width: size, height: size, viewBox: '0 0 100 100', 'aria-hidden': 'true' });
 

@@ -1,11 +1,10 @@
 // Demo fallback for Stage 2 UI development when Stage 1 agent/platform modules are not yet present.
 
-/**
- * @typedef {import('./agents.js').ModelInfo} ModelInfo
- */
+import type { ModelInfo } from './agents.js';
+import type { AgentEvent, AgentId } from '../core/types.js';
+import type { Platform } from '../platform/contract.js';
 
-/** @type {Record<string, ModelInfo[]>} */
-export const DEMO_MODELS = {
+export const DEMO_MODELS: Record<string, ModelInfo[]> = {
   claude: [
     { id: 'sonnet', label: 'Sonnet', efforts: ['low', 'medium', 'high', 'max'] },
     { id: 'opus', label: 'Opus', efforts: ['low', 'medium', 'high', 'max'] },
@@ -24,22 +23,16 @@ export const DEMO_MODELS = {
   ],
 };
 
-/**
- * Return demo model list for an agent.
- * @param {string} agent
- * @returns {Promise<ModelInfo[]>}
- */
-export async function listDemoModels(agent) {
+/** Return demo model list for an agent. */
+export async function listDemoModels(agent: string): Promise<ModelInfo[]> {
   return DEMO_MODELS[agent] ? DEMO_MODELS[agent].map((m) => ({ ...m, efforts: [...m.efforts] })) : [];
 }
 
 /**
  * Sleep that aborts promptly when an AbortSignal fires.
- * @param {number} ms
- * @param {AbortSignal} [signal]
- * @returns {Promise<boolean>} true if completed, false if aborted
+ * @returns true if completed, false if aborted
  */
-function delay(ms, signal) {
+function delay(ms: number, signal?: AbortSignal): Promise<boolean> {
   if (signal?.aborted) return Promise.resolve(false);
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
@@ -54,21 +47,11 @@ function delay(ms, signal) {
   });
 }
 
-/**
- * Generate a simulated stream of AgentEvents for UI testing without real CLIs.
- * @param {string} agent
- * @param {{
- *   prompt: string,
- *   cwd?: string,
- *   model?: string,
- *   effort?: string,
- *   permission?: string,
- *   sessionId?: string,
- *   signal?: AbortSignal,
- * }} opts
- * @returns {AsyncGenerator<any>}
- */
-export async function* runDemoAgent(agent, opts) {
+/** Generate a simulated stream of AgentEvents for UI testing without real CLIs. */
+export async function* runDemoAgent(
+  agent: AgentId,
+  opts: { prompt: string, cwd?: string, model?: string, effort?: string, permission?: string, sessionId?: string, signal?: AbortSignal },
+): AsyncGenerator<AgentEvent> {
   const signal = opts.signal;
   const sessionId = opts.sessionId || `demo-${agent}-${Math.random().toString(36).slice(2, 8)}`;
   const promptText = (opts.prompt || '').trim();
@@ -185,11 +168,8 @@ export async function* runDemoAgent(agent, opts) {
   yield { type: 'done', status: 'success' };
 }
 
-/**
- * Minimal in-memory fallback Platform when src/platform/fake.js is not yet available.
- * @returns {import('../platform/contract.js').Platform}
- */
-export function createDemoPlatform() {
+/** Minimal in-memory fallback Platform when src/platform/fake.js is not yet available. */
+export function createDemoPlatform(): Platform {
   return {
     kind: 'fake',
     async accessState() { return 'granted'; },

@@ -1,27 +1,39 @@
 // Chat grants live for the current app session and apply to the approved execution context.
-const grants = new WeakMap();
+import type { Conversation } from './state.js';
 
-function scope({ agent, permission, cwd, remote }) {
+/** The execution context a grant was approved for; any change in it voids the grant. */
+export interface ChatGrantContext {
+  agent?: string;
+  permission?: string;
+  cwd?: string;
+  remote?: boolean;
+}
+
+/** The parts of a chat that decide its grant context. */
+export type GrantChat = Pick<Conversation, 'activeAgent' | 'activePermission' | 'cwd'> & { remote?: boolean };
+
+const grants = new WeakMap<GrantChat, string>();
+
+export function grantScope({ agent, permission, cwd, remote }: ChatGrantContext): string {
   return JSON.stringify([agent, permission, cwd, Boolean(remote)]);
 }
 
-export function chatNetworkContext(conv) {
+export function chatNetworkContext(conv: GrantChat) {
   return {
     agent: conv.activeAgent, permission: conv.activePermission, cwd: conv.cwd,
     remote: conv.activeAgent === 'agy' && Boolean(conv.remote),
   };
 }
 
-/** @param {any} conv @param {any} [context] */
-export function hasChatNetwork(conv, context = chatNetworkContext(conv)) {
-  return grants.get(conv) === scope(context);
+export function hasChatNetwork(conv: GrantChat, context: ChatGrantContext = chatNetworkContext(conv)) {
+  return grants.get(conv) === grantScope(context);
 }
 
-export function setChatNetwork(conv, context) {
-  if (context) grants.set(conv, scope(context));
+export function setChatNetwork(conv: GrantChat, context?: ChatGrantContext | null) {
+  if (context) grants.set(conv, grantScope(context));
   else grants.delete(conv);
 }
 
-export function canRevokeChatNetwork(conv) {
+export function canRevokeChatNetwork(conv: GrantChat) {
   return grants.has(conv);
 }

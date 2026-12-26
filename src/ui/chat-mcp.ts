@@ -1,18 +1,14 @@
 // Chat-wide Plan MCP grants live for the current app session, scoped like network grants.
-import { chatNetworkContext } from './chat-network.js';
+import { chatNetworkContext, grantScope } from './chat-network.js';
+import type { ChatGrantContext, GrantChat } from './chat-network.js';
 
-const grants = new WeakMap();
+const grants = new WeakMap<GrantChat, string>();
 
-function scope({ agent, permission, cwd, remote }) {
-  return JSON.stringify([agent, permission, cwd, Boolean(remote)]);
+export function hasChatMcp(conv: GrantChat, context: ChatGrantContext = chatNetworkContext(conv)) {
+  return grants.get(conv) === grantScope(context);
 }
 
-/** @param {any} conv @param {any} [context] */
-export function hasChatMcp(conv, context = chatNetworkContext(conv)) {
-  return grants.get(conv) === scope(context);
-}
-
-export function setChatMcp(conv, context) {
-  if (context) grants.set(conv, scope(context));
+export function setChatMcp(conv: GrantChat, context?: ChatGrantContext | null) {
+  if (context) grants.set(conv, grantScope(context));
   else grants.delete(conv);
 }

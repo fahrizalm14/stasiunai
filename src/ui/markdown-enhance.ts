@@ -7,12 +7,8 @@ import { createIcon } from './icons.js';
 
 const CALLOUT_ICONS = { note: 'info', tip: 'sparkle', important: 'alert-circle', warning: 'alert-triangle', caution: 'shield' };
 
-/**
- * Text of every cell, header row first, in the table's own column order.
- * @param {{ rows: Iterable<{ cells: Iterable<{ textContent: string | null }> }> }} table
- * @returns {string[][]}
- */
-export function tableToRows(table) {
+/** Text of every cell, header row first, in the table's own column order. */
+export function tableToRows(table: { rows: Iterable<{ cells: Iterable<{ textContent: string | null }> }> }): string[][] {
   const rows = [...table.rows].map(row => [...row.cells].map(cell => String(cell.textContent ?? '')));
   const width = Math.max(0, ...rows.map(row => row.length));
   return rows.map(row => Array.from({ length: width }, (_, index) => row[index] ?? ''));
@@ -22,9 +18,8 @@ export function tableToRows(table) {
  * Tab-separated text, one line per row. A cell holding a tab, a line break, or a double quote is wrapped in
  * double quotes with inner quotes doubled, which Excel, Numbers, and Google Sheets read back as one cell.
  * Surrounding spaces are trimmed; other text is kept as written.
- * @param {string[][]} rows
  */
-export function rowsToTsv(rows) {
+export function rowsToTsv(rows: string[][]) {
   return rows.map(row => row.map(cell => {
     const value = cell.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ').trim();
     return /[\t\n"]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
@@ -32,8 +27,8 @@ export function rowsToTsv(rows) {
 }
 
 /** Give each code block its copy button (copies the code only, never the line numbers). */
-export function enhanceCodeCopy(root) {
-  for (const button of root.querySelectorAll('.copy-btn')) {
+export function enhanceCodeCopy(root: ParentNode) {
+  for (const button of root.querySelectorAll<HTMLButtonElement>('.copy-btn')) {
     const block = button.closest?.('.code-block');
     const code = block?.querySelector('code');
     button.replaceChildren(
@@ -53,14 +48,13 @@ export function enhanceCodeCopy(root) {
  * Fold/unfold buttons. `folded` holds the indexes of folded blocks and outlives re-renders, so a block the
  * reader folded stays folded while the answer keeps streaming.
  * `first` is the index of the root's first block when only the tail of a document is enhanced.
- * @param {ParentNode} root @param {Set<number>} folded @param {number} [first]
  */
-export function enhanceCodeFolding(root, folded, first = 0) {
+export function enhanceCodeFolding(root: ParentNode, folded: Set<number>, first: number = 0) {
   [...root.querySelectorAll('.code-block')].forEach((block, position) => {
     const index = first + position;
     const button = block.querySelector('.fold-btn');
     if (!button) return;
-    const apply = isFolded => {
+    const apply = (isFolded: boolean) => {
       block.classList.toggle('is-folded', isFolded);
       button.setAttribute('aria-expanded', String(!isFolded));
       button.textContent = t(isFolded ? 'markdown.unfold' : 'markdown.fold');
@@ -77,9 +71,9 @@ export function enhanceCodeFolding(root, folded, first = 0) {
 }
 
 /** Copy-table buttons: TSV of the table next to it, with a result both sighted and screen reader users get. */
-export function enhanceTables(root) {
+export function enhanceTables(root: ParentNode) {
   for (const block of root.querySelectorAll('.table-block')) {
-    const button = block.querySelector('.table-copy-btn');
+    const button = block.querySelector<HTMLButtonElement>('.table-copy-btn');
     const table = block.querySelector('table');
     if (!button || !table) continue;
     const idle = t('markdown.copy_table');
@@ -97,9 +91,9 @@ export function enhanceTables(root) {
 }
 
 /** Label and icon are conveyed by text and shape, so a callout never depends on its color alone. */
-export function enhanceCallouts(root) {
+export function enhanceCallouts(root: ParentNode) {
   for (const callout of root.querySelectorAll('.callout')) {
-    const kind = Object.keys(CALLOUT_ICONS).find(name => String(callout.className).split(/\s+/).includes(`callout-${name}`));
+    const kind = (Object.keys(CALLOUT_ICONS) as (keyof typeof CALLOUT_ICONS)[]).find(name => String(callout.className).split(/\s+/).includes(`callout-${name}`));
     const slot = callout.querySelector('.callout-icon');
     if (!kind || !slot) continue;
     callout.setAttribute('role', 'note');

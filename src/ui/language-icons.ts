@@ -6,8 +6,7 @@ import { createIcon } from './icons.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
-/** @type {Record<string, string>} Extension (without dot) to language slug. */
-const EXTENSION_LANGUAGES = {
+const EXTENSION_LANGUAGES: Record<string, string> = {
   js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'javascript',
   ts: 'typescript', tsx: 'typescript',
   py: 'python', pyw: 'python', ipynb: 'jupyter',
@@ -24,35 +23,23 @@ const EXTENSION_LANGUAGES = {
   sol: 'solidity', vim: 'vim',
 };
 
-/** @type {Record<string, string>} Whole file names that identify a language. */
-const NAME_LANGUAGES = { dockerfile: 'docker', '.gitignore': 'git' };
+const NAME_LANGUAGES: Record<string, string> = { dockerfile: 'docker', '.gitignore': 'git' };
 
-/**
- * Office documents get a neutral letter badge instead of a Microsoft logo (logos are Microsoft's trademarks).
- * @type {Record<string, string>} Extension to badge letter.
- */
-const OFFICE_LETTERS = { doc: 'W', docx: 'W', xls: 'X', xlsx: 'X', ppt: 'P', pptx: 'P' };
+/** Office documents get a neutral letter badge instead of a Microsoft logo (logos are Microsoft's trademarks). */
+const OFFICE_LETTERS: Record<string, string> = { doc: 'W', docx: 'W', xls: 'X', xlsx: 'X', ppt: 'P', pptx: 'P' };
 
-/**
- * Letter badge for an Office document, or '' when the file is not one.
- * @param {string} name
- * @returns {string}
- */
-export function officeLetterForFile(name) {
-  const base = String(name ?? '').split('/').pop().toLowerCase();
+/** Letter badge for an Office document, or '' when the file is not one. */
+export function officeLetterForFile(name: string): string {
+  const base = (String(name ?? '').split('/').pop() ?? '').toLowerCase();
   const dot = base.lastIndexOf('.');
   if (dot <= 0) return '';
   const ext = base.slice(dot + 1);
   return Object.hasOwn(OFFICE_LETTERS, ext) ? OFFICE_LETTERS[ext] : '';
 }
 
-/**
- * Language slug for a file path or name, or '' when no logo is bundled for it.
- * @param {string} name
- * @returns {string}
- */
-export function languageForFile(name) {
-  const base = String(name ?? '').split('/').pop().toLowerCase();
+/** Language slug for a file path or name, or '' when no logo is bundled for it. */
+export function languageForFile(name: string): string {
+  const base = (String(name ?? '').split('/').pop() ?? '').toLowerCase();
   if (Object.hasOwn(NAME_LANGUAGES, base)) return NAME_LANGUAGES[base];
   const dot = base.lastIndexOf('.');
   if (dot <= 0) return '';
@@ -62,10 +49,9 @@ export function languageForFile(name) {
 
 /**
  * Icon for a file row: the brand logo for a known language, or a neutral file glyph for any other file.
- * @param {string} name File name or path.
- * @returns {HTMLSpanElement}
+ * @param name File name or path.
  */
-export function createFileIcon(name) {
+export function createFileIcon(name: string): HTMLSpanElement {
   const slug = languageForFile(name);
   const logo = slug && Object.hasOwn(LANGUAGE_ICONS, slug) ? LANGUAGE_ICONS[slug] : null;
   const wrap = document.createElement('span');

@@ -2,7 +2,18 @@ import { t } from '../core/i18n/index.js';
 import { manageDialog } from './dialog-lifecycle.js';
 import { setButtonBusy } from './spinner.js';
 
-export function createPromptModal(host, idPrefix = 'editor-prompt') {
+export interface PromptModalOptions {
+  title: string;
+  label: string;
+  initialValue?: string;
+  confirmLabel: string;
+  /** A rejection keeps the dialog open and shows its message. */
+  onSubmit: (value: string) => Promise<void>;
+  /** Called when the dialog closes without a successful submit. */
+  onClose?: (() => void) | null;
+}
+
+export function createPromptModal(host: HTMLElement, idPrefix = 'editor-prompt') {
   const dialog = document.createElement('dialog');
   dialog.className = 'stasiun-dialog editor-modal-dialog';
 
@@ -40,10 +51,8 @@ export function createPromptModal(host, idPrefix = 'editor-prompt') {
   host.appendChild(dialog);
 
   const ctrl = manageDialog(dialog, titleEl, submitBtn, `${idPrefix}-title`);
-  /** @type {((value: string) => Promise<void>) | null} */
-  let handler = null;
-  /** @type {(() => void) | null} */
-  let dismissed = null;
+  let handler: ((value: string) => Promise<void>) | null = null;
+  let dismissed: (() => void) | null = null;
 
   dialog.addEventListener('close', () => {
     dialog.returnValue = '';
@@ -58,7 +67,7 @@ export function createPromptModal(host, idPrefix = 'editor-prompt') {
     if (!handler || submitBtn.disabled) return;
     const value = input.value.trim();
     errorEl.hidden = true;
-    const submitLabel = submitBtn.textContent;
+    const submitLabel = submitBtn.textContent ?? '';
     setButtonBusy(submitBtn, true, t('editor.processing'));
     try {
       await handler(value);
@@ -73,7 +82,7 @@ export function createPromptModal(host, idPrefix = 'editor-prompt') {
     }
   });
 
-  const open = ({ title, label, initialValue = '', confirmLabel, onSubmit, onClose = null }) => {
+  const open = ({ title, label, initialValue = '', confirmLabel, onSubmit, onClose = null }: PromptModalOptions) => {
     dismissed?.();
     dismissed = onClose;
     titleEl.textContent = title;

@@ -1,14 +1,10 @@
-/**
- * Enable native `closedby="any"` light-dismiss with a bounding-rect fallback for browsers without it.
- * @param {HTMLDialogElement} dialog
- * @param {() => void} onDismiss
- */
-export function bindLightDismiss(dialog, onDismiss) {
+/** Enable native `closedby="any"` light-dismiss with a bounding-rect fallback for browsers without it. */
+export function bindLightDismiss(dialog: HTMLDialogElement, onDismiss: () => void) {
   dialog.setAttribute('closedby', 'any');
   const hasNativeClosedBy = typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype;
   if (hasNativeClosedBy) return;
 
-  const isOutside = (event) => {
+  const isOutside = (event: MouseEvent) => {
     if (typeof event.clientX !== 'number' || typeof event.clientY !== 'number') {
       return event.target === dialog;
     }
@@ -36,13 +32,13 @@ export function bindLightDismiss(dialog, onDismiss) {
 }
 
 /** Give both settings forms the same dismissal and focus behavior. */
-export function manageDialog(dialog, title, submit, titleId) {
+export function manageDialog(dialog: HTMLDialogElement, title: HTMLElement, submit: HTMLButtonElement, titleId: string) {
   title.id = titleId;
   dialog.setAttribute('aria-labelledby', title.id);
 
-  let trigger = null;
+  let trigger: Element | null = null;
   dialog.addEventListener('close', () => {
-    if (trigger?.isConnected) trigger.focus();
+    if (trigger?.isConnected) (trigger as HTMLElement).focus();
     trigger = null;
   });
   dialog.addEventListener('cancel', event => {
@@ -54,7 +50,7 @@ export function manageDialog(dialog, title, submit, titleId) {
   }
   bindLightDismiss(dialog, close);
 
-  function open(focus) {
+  function open(focus: HTMLElement) {
     if (dialog.open) return;
     trigger = document.activeElement;
     dialog.showModal();

@@ -1,11 +1,6 @@
-/**
- * Copy text from a user-activated button and report the actual result.
- * @param {HTMLButtonElement} button
- * @param {() => string} getText
- * @param {(result: 'success' | 'error' | null) => void} [showResult]
- */
-export function enableCopy(button, getText, showResult) {
-  let timer;
+/** Copy text from a user-activated button and report the actual result. */
+export function enableCopy(button: HTMLButtonElement, getText: () => string, showResult?: (result: 'success' | 'error' | null) => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   let busy = false;
   const label = button.textContent;
   const show = showResult ?? (result => {
