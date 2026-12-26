@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
-import { createBackgroundWork, normalizeStepKey } from '../../src/core/background-work.js';
+import { createBackgroundWork, normalizeStepKey, type BackgroundEvent } from '../../src/core/background-work.js';
 
-const running = (key, extra = {}) => ({
-  kind: 'tool', title: 'Subagen', key, background: true, state: 'running', ...extra,
+const running = (key: string | number, extra: Partial<BackgroundEvent> = {}): BackgroundEvent => ({
+  kind: 'tool', title: 'Subagen', key, background: true, ...extra,
 });
 
 test('background step identities are normalized across adapter key types', () => {
@@ -24,9 +24,9 @@ test('an owner keeps its folder until its own terminal callback and closed owner
 
   work.start({ owner: 'next', conversationId: 'a', cwd: '/repo', event: running('task') });
   // A stale terminal callback from the old owner does not clear the newer owner.
-  expect(work.settle('old', { key: 'task', background: true, state: 'done' })).toBe(false);
+  expect(work.settle('old', { key: 'task', background: true })).toBe(false);
   expect(work.hasStep('a', { key: 'task' })).toBe(true);
-  expect(work.settle('next', { key: 'task', state: 'done' })).toBe(true);
+  expect(work.settle('next', { key: 'task' })).toBe(true);
   expect(work.size).toBe(0);
 });
 

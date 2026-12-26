@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { resolveBrowserUrl } from '../../src/core/browser-url.js';
 
 test('completes typed addresses with the right scheme', () => {
-  for (const [input, url, local] of [
+  const cases: Array<[string, string, boolean]> = [
     ['5173', 'http://localhost:5173/', true],
     ['localhost:3000/a?x=1#b', 'http://localhost:3000/a?x=1#b', true],
     ['localhost', 'http://localhost/', true],
@@ -12,7 +12,8 @@ test('completes typed addresses with the right scheme', () => {
     ['https://localhost:3000', 'https://localhost:3000/', true],
     [' example.com/docs ', 'https://example.com/docs', false],
     ['example.com:8443', 'https://example.com:8443/', false],
-  ]) expect(resolveBrowserUrl(input)).toEqual({ url, local });
+  ];
+  for (const [input, url, local] of cases) expect(resolveBrowserUrl(input)).toEqual({ url, local });
 });
 
 test('refuses script, file, credential and malformed addresses', () => {
@@ -33,5 +34,6 @@ test('never frames the app itself, under any loopback name', () => {
     expect(resolveBrowserUrl(input, own)).toEqual({ error: 'self' });
   }
   expect(resolveBrowserUrl('https://app.example.com/x', 'https://app.example.com/')).toEqual({ error: 'self' });
-  expect(resolveBrowserUrl('4101', own).url).toBe('http://localhost:4101/');
+  const resolved = resolveBrowserUrl('4101', own);
+  expect('url' in resolved ? resolved.url : undefined).toBe('http://localhost:4101/');
 });

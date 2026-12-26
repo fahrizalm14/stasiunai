@@ -2,6 +2,8 @@ import { expect, test } from 'bun:test';
 import { codexThreadName, parseClaudeSession, parseCodexRollout } from '../../src/core/cli-sessions/parse.js';
 import { readSessionForImport, scanClaudeSessions, scanCodexSessions } from '../../src/core/cli-sessions/scan.js';
 import { createFakePlatform } from '../../src/platform/fake.js';
+import type { Platform } from '../../src/platform/contract.js';
+import { mockExecResult } from '../platform/mock.js';
 
 const CLAUDE_ID = '1b907aa0-b3c7-4af6-bca7-086cab38a889';
 const CODEX_ID = '01a26955-0bfb-7b31-85b6-ee52722395c4';
@@ -68,25 +70,26 @@ test('the Codex thread name comes from the newest index entry for that session',
 });
 
 // A fake shell for the four read-only commands the scanner uses. It serves the in-memory files.
-function withCommands(platform, mtimes = {}) {
-  const read = path => platform.fs.readText(path);
+function withCommands(platform: Platform, mtimes: Record<string, number> = {}) {
+  const read = (path: string) => platform.fs.readText(path);
   platform.proc = {
+    ...platform.proc,
     run: async (cmd, args) => {
       const paths = args.filter(arg => arg.startsWith('/'));
       if (cmd === '/usr/bin/stat') {
-        return { code: 0, stdout: paths.map(path => `${mtimes[path] ?? 0}\n`).join('') };
+        return mockExecResult({ code: 0, stdout: paths.map(path => `${mtimes[path] ?? 0}\n`).join('') });
       }
       if (cmd === '/usr/bin/head' || cmd === '/usr/bin/tail') {
         const lines = Number(args[args.indexOf('-n') + 1]);
         const all = (await read(paths[0])).split('\n');
-        return { code: 0, stdout: (cmd.endsWith('head') ? all.slice(0, lines) : all.slice(-lines)).join('\n') };
+        return mockExecResult({ code: 0, stdout: (cmd.endsWith('head') ? all.slice(0, lines) : all.slice(-lines)).join('\n') });
       }
       if (cmd === '/usr/bin/grep') {
         const pattern = new RegExp(args[args.indexOf('-E') + 1]);
         const count = (await read(paths[0])).split('\n').filter(line => pattern.test(line)).length;
-        return { code: count ? 0 : 1, stdout: `${count}\n` };
+        return mockExecResult({ code: count ? 0 : 1, stdout: `${count}\n` });
       }
-      return { code: 1, stdout: '' };
+      return mockExecResult({ code: 1, stdout: '' });
     },
   };
   return platform;

@@ -4,6 +4,7 @@ import { createWorkspaceFiles } from '../../src/core/workspace-files.js';
 import { createNodePlatform } from '../../src/platform/node.js';
 import { openStore } from '../../src/core/store/repo.js';
 import { withStoreDir } from '../store/fixture.js';
+import { mockExecResult, must } from '../platform/mock.js';
 
 test('reported artifacts get distinct snapshots, restore after restart and follow their project', () => withStoreDir(async home => {
   const platform = createNodePlatform();
@@ -11,8 +12,8 @@ test('reported artifacts get distinct snapshots, restore after restart and follo
   const dir = `${home}/.stasiunai`;
   const repo = await openStore(platform, { dir });
   const cwd = `${home}/project`;
-  const project = await repo.createProject({ name: 'Demo', path: cwd });
-  const chat = await repo.createConversation({ projectId: project.id });
+  const project = must(await repo.createProject({ name: 'Demo', path: cwd }), 'project');
+  const chat = must(await repo.createConversation({ projectId: project.id }), 'conversation');
   await mkdir(`${cwd}/a`, { recursive: true });
   await mkdir(`${cwd}/b`);
   const first = `${cwd}/a/hasil.md`;
@@ -32,17 +33,18 @@ test('reported artifacts get distinct snapshots, restore after restart and follo
   const reopened = await openStore(platform, { dir });
   const rows = await createWorkspaceFiles(platform, reopened).list(chat.id, home);
   expect(rows).toHaveLength(3);
-  expect(new Set(rows.map(row => row.snapshotPath)).size).toBe(3);
+  const snapshotPaths = rows.map(row => must(row.snapshotPath, 'snapshotPath'));
+  expect(new Set(snapshotPaths).size).toBe(3);
   expect(rows.map(row => row.path).sort()).toEqual([
     `${relocated}/a/hasil.md`, `${relocated}/a/hasil.md`, `${relocated}/b/hasil.md`,
   ]);
-  const contents = await Promise.all(rows.map(row => readFile(row.snapshotPath, 'utf8')));
+  const contents = await Promise.all(snapshotPaths.map(path => readFile(path, 'utf8')));
   expect(contents.sort()).toEqual(['A', 'A2', 'B']);
 
   await reopened.deleteConversation(chat.id);
   expect(await createWorkspaceFiles(platform, reopened).retryCleanup()).toBe(0);
   expect(await readFile(`${relocated}/a/hasil.md`, 'utf8')).toBe('A2');
-  expect(await Promise.all(rows.map(row => platform.fs.exists(row.snapshotPath)))).toEqual([false, false, false]);
+  expect(await Promise.all(snapshotPaths.map(path => platform.fs.exists(path)))).toEqual([false, false, false]);
 }));
 
 test('chat deletion keeps shared uploads, clears chat metadata, and retries failed cleanup', () => withStoreDir(async home => {
@@ -50,8 +52,8 @@ test('chat deletion keeps shared uploads, clears chat metadata, and retries fail
   platform.fs.home = async () => home;
   const dir = `${home}/.stasiunai`;
   const repo = await openStore(platform, { dir });
-  const first = await repo.createConversation({});
-  const second = await repo.createConversation({});
+  const first = must(await repo.createConversation({}), 'first conversation');
+  const second = must(await repo.createConversation({}), 'second conversation');
   const folder = `${dir}/uploads/${crypto.randomUUID()}`;
   const path = `${folder}/lampiran.md`;
   await mkdir(folder, { recursive: true });
@@ -72,7 +74,7 @@ test('chat deletion keeps shared uploads, clears chat metadata, and retries fail
   await repo.deleteConversation(second.id);
   const run = platform.proc.run;
   platform.proc.run = (command, ...args) => command === '/bin/rm'
-    ? Promise.resolve({ code: 1 }) : run(command, ...args);
+    ? Promise.resolve(mockExecResult({ code: 1 })) : run(command, ...args);
   expect(await workspace.retryCleanup()).toBe(1);
   expect(await repo.listWorkspaceCleanup()).toEqual([{ path }]);
   platform.proc.run = run;

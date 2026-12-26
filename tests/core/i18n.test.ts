@@ -23,7 +23,7 @@ test('setLocale switches translations and ignores unsupported values', () => {
 });
 
 test('setLocale to the current locale does not notify listeners', () => {
-  const seen = [];
+  const seen: string[] = [];
   const off = onLocaleChange(locale => seen.push(locale));
   setLocale('id');
   setLocale('en');
@@ -33,7 +33,7 @@ test('setLocale to the current locale does not notify listeners', () => {
 });
 
 test('listeners can unsubscribe and receive the new locale', () => {
-  const seen = [];
+  const seen: string[] = [];
   const off = onLocaleChange(locale => seen.push(locale));
   setLocale('en');
   off();
@@ -82,7 +82,7 @@ test('every translated value is a non-empty string', () => {
 
 test('chat step summaries use the active language', async () => {
   const { summarizeSteps } = await import('../../src/ui/step-summary.js');
-  const steps = [{ id: '1', kind: 'command', state: 'done' }];
+  const steps = [{ id: '1', kind: 'command' as const, state: 'done' as const, title: '', detail: '' }];
   expect(summarizeSteps(steps)).toBe('Menjalankan 1 perintah');
   setLocale('en');
   expect(summarizeSteps(steps)).toBe('Commands run: 1');

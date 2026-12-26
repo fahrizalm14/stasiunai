@@ -1,27 +1,30 @@
 import { test, expect } from 'bun:test';
-import { chatExtensions, serverStore, skillLibrary } from '../../src/core/chat-extensions.js';
+import { chatExtensions, serverStore, skillLibrary, type McpTurnOptions, type SettingsRepo } from '../../src/core/chat-extensions.js';
 import { probeMcp } from '../../src/core/mcp-probe.js';
 import { buildArgs as claude } from '../../src/core/agents/claude.js';
 import { buildArgs as codex } from '../../src/core/agents/codex.js';
 import { warmPoolKey } from '../../src/core/agents/warm-pool.js';
 import { createNodePlatform } from '../../src/platform/node.js';
+import type { RunOptions } from '../../src/platform/contract.js';
+import { mockExecResult, mockPlatform } from '../platform/mock.js';
 
-function memoryRepo() {
-  const settings = new Map();
+function memoryRepo(): SettingsRepo {
+  const settings = new Map<string, unknown>();
   return {
-    getSetting: async (key, fallback) => settings.get(key) ?? fallback,
-    setSetting: async (key, value) => settings.set(key, structuredClone(value)),
+    getSetting: async (key, fallback) => (settings.has(key) ? settings.get(key) : fallback),
+    setSetting: async (key, value) => { settings.set(key, structuredClone(value)); },
   };
 }
 
 const server = { name: 'demo', target: '/bin/test', args: ['a b', '"quote"', 'a,b'], enabled: true };
-const url = { ...server, target: 'https://example.org/mcp', args: [] };
+const url = { ...server, target: 'https://example.org/mcp', args: [] as string[] };
 
 test('MCP settings are isolated by folder and agent and edits require a fresh snapshot', async () => {
   const repo = memoryRepo();
   const store = serverStore(repo, 'claude', '/work/project');
   await store.save(server.name, server);
-  const load = (agent, path, opts = {}) => chatExtensions(repo, agent, path, '', { permission: 'edit', ...opts });
+  const load = (agent: string, path: string, opts: McpTurnOptions = {}) =>
+    chatExtensions(repo, agent, path, '', { permission: 'edit', ...opts });
   expect((await load('claude', '/work/project/')).mcpServers).toEqual([server]);
   expect((await load('claude', '/work/other')).mcpServers).toEqual([]);
   expect((await load('codex', '/work/project')).mcpServers).toEqual([]);
@@ -45,8 +48,9 @@ test('only explicitly enabled servers reach isolated Claude and Codex commands',
   expect(data.mcpServers.demo).toEqual({ type: 'stdio', command: server.target, args: server.args });
   expect(data.mcpServers.web).toEqual({ type: 'http', url: url.target });
   const config = codex(opts).find(arg => arg.startsWith('mcp_servers='));
-  expect(Bun.TOML.parse(config).mcp_servers.demo.args).toEqual(server.args);
-  expect(Bun.TOML.parse(config).mcp_servers.web.url).toBe(url.target);
+  const parsed = Bun.TOML.parse(config ?? '') as { mcp_servers: { demo: { args: string[] }; web: { url: string } } };
+  expect(parsed.mcp_servers.demo.args).toEqual(server.args);
+  expect(parsed.mcp_servers.web.url).toBe(url.target);
   for (const flags of [{ minimal: true }, { sideChat: true }, { permission: 'read-only' },
     { remote: true }, { permission: 'ask' }]) {
     expect(claude({ ...opts, ...flags })).not.toContain('--mcp-config');
@@ -89,14 +93,18 @@ test('stdio probe uses a local fixture and follows tools/list cursors without ca
 });
 
 test('HTTP probe carries the session and protocol and exposes only tool names', async () => {
-  const calls = [];
-  const platform = { proc: { run: async (cmd, args, opts) => {
-    const msg = JSON.parse(opts.input);
-    calls.push({ cmd, args, method: msg.method });
-    const result = msg.id === 1 ? { protocolVersion: '2025-06-18', capabilities: { tools: {} } }
-      : { tools: [{ name: 'search', description: 'untrusted' }] };
-    return { code: 0, stdout: 'HTTP/2 200\r\nmcp-session-id: s123\r\n\r\n' + JSON.stringify({ id: msg.id, result }) };
-  } } };
+  const calls: Array<{ cmd: string; args: string[]; method: string }> = [];
+  const platform = mockPlatform({
+    proc: {
+      run: async (cmd: string, args: string[], opts?: RunOptions) => {
+        const msg = JSON.parse(opts?.input ?? '') as { id: number; method: string };
+        calls.push({ cmd, args, method: msg.method });
+        const result = msg.id === 1 ? { protocolVersion: '2025-06-18', capabilities: { tools: {} } }
+          : { tools: [{ name: 'search', description: 'untrusted' }] };
+        return mockExecResult({ code: 0, stdout: 'HTTP/2 200\r\nmcp-session-id: s123\r\n\r\n' + JSON.stringify({ id: msg.id, result }) });
+      },
+    },
+  });
   expect(await probeMcp(platform, url, '/work')).toEqual(['search']);
   expect(calls.map(item => item.method)).toEqual(['initialize', 'notifications/initialized', 'tools/list']);
   expect(calls[2].args).toContain('Mcp-Session-Id: s123');
@@ -109,7 +117,7 @@ test('HTTP probe handles a local streaming endpoint with an initialized session'
   const endpoint = Bun.serve({
     hostname: '127.0.0.1', port: 0,
     async fetch(request) {
-      const { id, method } = await request.json();
+      const { id, method } = await request.json() as { id: number | string; method: string };
       if (method === 'initialize') return Response.json({
         jsonrpc: '2.0', id, result: { protocolVersion: '2025-06-18', capabilities: { tools: {} } },
       }, { headers: { 'Mcp-Session-Id': 'fixture' } });

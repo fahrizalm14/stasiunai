@@ -3,6 +3,7 @@ import { mkdir, readFile, symlink, truncate, writeFile } from 'node:fs/promises'
 import { createNodePlatform } from '../../src/platform/node.js';
 import { openArtifact } from '../../src/ui/artifact-preview.js';
 import { inTemp } from '../temp.js';
+import { mockExecResult, mockPlatform, must } from '../platform/mock.js';
 import {
   checkedArtifactPath,
   extractStepArtifacts,
@@ -42,7 +43,7 @@ describe('core/artifacts extension detection & naming', () => {
     expect(safeArtifactName('...hidden.md')).toBe('hidden.md');
     expect(versionedFilename(1, '/proj/index.html')).toBe('1-index.html');
     expect(versionedFilename(3, 'docs/hasil akhir.md')).toBe('3-hasil_akhir.md');
-    for (const value of [0, -1, 0.5, Infinity, '../3']) expect(() => versionedFilename(value, 'a.html')).toThrow();
+    for (const value of [0, -1, 0.5, Infinity, '../3']) expect(() => versionedFilename(value as number, 'a.html')).toThrow();
   });
 });
 
@@ -90,8 +91,7 @@ describe('core/artifacts discovery, snapshotting, and image loading', () => {
       source: 'step',
     }]);
 
-    const fakePlatform = {
-      kind: 'fake',
+    const fakePlatform = mockPlatform({
       fs: {
         async list() {
           return [
@@ -103,7 +103,7 @@ describe('core/artifacts discovery, snapshotting, and image loading', () => {
           ];
         },
       },
-    };
+    });
     const agyItems = await listAntigravityArtifacts(fakePlatform, { sessionId: 'abc-123', home: '/Users/dev' });
     expect(agyItems.map((i) => i.name)).toEqual(['walkthrough.md', 'diagram.png']);
   });
@@ -116,11 +116,12 @@ describe('core/artifacts discovery, snapshotting, and image loading', () => {
     await writeFile(`${cwd}/img.png`, Buffer.from('iVBORw0KGgo=', 'base64'));
     const scope = { cwd, home };
     const text = { ...scope, conversationId: 'conv-1', filePath: `${cwd}/demo.html`, version: 2 };
-    const textSnap = await snapshotArtifactVersion(platform, text);
+    const textSnap = must(await snapshotArtifactVersion(platform, text), 'text snapshot');
+    const snapshotPath = must(textSnap.snapshotPath, 'snapshot path');
     expect(textSnap.binary).toBe(false);
-    expect(textSnap.snapshotPath.startsWith(`${home}/.stasiunai/artifacts/conv-1/`)).toBe(true);
-    expect(textSnap.snapshotPath.endsWith('-2-demo.html')).toBe(true);
-    expect(await readFile(textSnap.snapshotPath, 'utf8')).toBe('<h1>Halo</h1>');
+    expect(snapshotPath.startsWith(`${home}/.stasiunai/artifacts/conv-1/`)).toBe(true);
+    expect(snapshotPath.endsWith('-2-demo.html')).toBe(true);
+    expect(await readFile(snapshotPath, 'utf8')).toBe('<h1>Halo</h1>');
     expect(await snapshotArtifactVersion(platform, { ...text, previousContent: '<h1>Halo</h1>' })).toBeNull();
 
     const binSnap = await snapshotArtifactVersion(platform, {
@@ -157,13 +158,13 @@ describe('core/artifacts discovery, snapshotting, and image loading', () => {
     await symlink(`${cwd}-other`, `${cwd}/linked-dir`);
     const scope = { cwd, home };
     expect(await readArtifactText(platform, `${cwd}/inside.md`, scope)).toBe('inside');
-    const opened = [];
+    const opened: Array<string | string[]> = [];
     const run = platform.proc.run;
     platform.app.openPath = async path => { opened.push(path); };
     platform.proc.run = async (cmd, args, opts) => {
       if (cmd === '/usr/bin/open') {
         opened.push(args);
-        return { code: 0 };
+        return mockExecResult({ code: 0 });
       }
       return run(cmd, args, opts);
     };

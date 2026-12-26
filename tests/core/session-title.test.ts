@@ -52,16 +52,16 @@ test('readCliSessionTitle reads Codex names from the session index and tolerates
 });
 
 // Fake sqlite3: records the call and answers with the given rows (JSON) or an exit code.
-function sqlitePlatform({ rows = [], code = 0 } = {}) {
-  const calls = [];
+function sqlitePlatform({ rows = [], code = 0 }: { rows?: Array<Record<string, unknown>>; code?: number } = {}) {
+  const calls: Array<{ cmd: string; args: string[]; input?: string }> = [];
   const base = createFakePlatform({});
   const platform = {
     ...base,
     proc: {
       ...base.proc,
-      run: async (cmd, args, opts) => {
+      run: async (cmd: string, args: string[], opts?: { input?: string }) => {
         calls.push({ cmd, args, input: opts?.input });
-        return { code, stdout: JSON.stringify(rows), stderr: '', truncated: false };
+        return { code, stdout: JSON.stringify(rows), stderr: '', signal: null, truncated: false };
       },
     },
   };

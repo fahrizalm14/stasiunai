@@ -2,20 +2,22 @@ import { expect, test } from 'bun:test';
 import {
   classifyGhError, currentPullRequest, mergeWhenReady, prStateOf, summarizeChecks,
 } from '../../src/core/pull-requests.js';
+import type { ExecResult, RunOptions } from '../../src/platform/contract.js';
+import { mockExecResult, mockPlatform } from '../platform/mock.js';
 
 /** Platform whose proc.run replies with the queued results and records each call. */
-function fakePlatform(...replies) {
-  const calls = [];
-  return {
-    calls,
+function fakePlatform(...replies: Array<Partial<ExecResult>>) {
+  const calls: Array<{ cmd: string; args: string[]; opts?: RunOptions }> = [];
+  const platform = mockPlatform({
     fs: { home: async () => '/home/tester' },
     proc: {
       run: async (cmd, args, opts) => {
         calls.push({ cmd, args, opts });
-        return replies.shift();
+        return mockExecResult(replies.shift());
       },
     },
-  };
+  });
+  return Object.assign(platform, { calls });
 }
 
 const prJson = {
@@ -70,12 +72,13 @@ test('currentPullRequest returns a summary from gh pr view JSON', async () => {
   });
   expect(platform.calls[0].cmd).toBe('/usr/bin/env');
   expect(platform.calls[0].args.slice(0, 3)).toEqual(['gh', 'pr', 'view']);
-  expect(platform.calls[0].opts.cwd).toBe('/repo');
+  expect(platform.calls[0].opts?.cwd).toBe('/repo');
 });
 
 test('currentPullRequest reports missing PR, missing gh, and login problems as kinds with messages', async () => {
   const none = await currentPullRequest(fakePlatform({ code: 1, stdout: '', stderr: 'no pull requests found for branch "x"' }), '/repo');
   expect(none.kind).toBe('none');
+  if (none.kind === 'ok') throw new Error('Expected failure status');
   expect(none.message).toMatch(/Belum ada/);
 
   const noGh = await currentPullRequest(fakePlatform({ code: 127, stdout: '', stderr: 'env: gh: No such file or directory' }), '/repo');

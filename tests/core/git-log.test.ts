@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { commitDetail, parseGraphLog, parseNameStatusZ } from '../../src/core/git-log.js';
+import { mockPlatform } from '../platform/mock.js';
 
 const FS = '\x1f';
 const RS = '\x1e';
@@ -18,8 +19,8 @@ test('parseGraphLog reads hash, parents, refs, author, date, and subject', () =>
     author: 'Ana',
     subject: 'Merge pull request #1',
   });
-  expect(commits[1].parents).toEqual([]);
-  expect(commits[1].refs).toEqual(['tag: v1']);
+  expect(commits[1]?.parents).toEqual([]);
+  expect(commits[1]?.refs).toEqual(['tag: v1']);
 });
 
 test('parseGraphLog skips records without a valid hash', () => {
@@ -37,7 +38,7 @@ test('parseNameStatusZ handles plain, added, and renamed paths', () => {
 });
 
 test('commitDetail rejects anything that is not a plain hash before running git', async () => {
-  const platform = { fs: { home: async () => '/home/x' }, proc: { run: async () => { throw new Error('should not run'); } } };
+  const platform = mockPlatform({ fs: { home: async () => '/home/x' }, proc: { run: async () => { throw new Error('should not run'); } } });
   await expect(commitDetail(platform, '~', '--output=/tmp/x')).rejects.toThrow('Hash commit tidak valid');
   await expect(commitDetail(platform, '~', '')).rejects.toThrow('Hash commit tidak valid');
 });

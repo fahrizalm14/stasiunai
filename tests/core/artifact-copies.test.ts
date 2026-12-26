@@ -6,15 +6,15 @@ import { createNodePlatform } from '../../src/platform/node.js';
 import { withStoreDir } from '../store/fixture.js';
 
 const copyRoots = ['/h/.codex/generated_images', '/h/.stasiunai/artifacts'];
-const digests = {
+const digests: Record<string, string> = {
   '/p/docs/hero.png': 'same',
   '/h/.codex/generated_images/t/exec-1.png': 'same',
   '/h/.stasiunai/artifacts/c/images/copy.png': 'same',
   '/h/.codex/generated_images/t/only.png': 'lone',
   '/h/.stasiunai/artifacts/c/images/broken.png': '',
 };
-const digestOf = async path => digests[path] ?? '';
-const image = path => ({ path, kind: 'image' });
+const digestOf = async (path: string) => digests[path] ?? '';
+const image = (path: string) => ({ path, kind: 'image' });
 
 test('copies are hidden when the same bytes exist as a project file', async () => {
   const items = [image('/h/.stasiunai/artifacts/c/images/copy.png'), image('/h/.codex/generated_images/t/exec-1.png'), image('/p/docs/hero.png')];
@@ -49,7 +49,7 @@ test('the panel lists one row for a generated image that exists as a project fil
     await writeFile(`${home}/.codex/generated_images/thr1/exec-1.png`, png);
     await writeFile(snapshot, png);
     await writeFile(`${project}/docs/assets/hero.png`, png);
-    const steps = [{ kind: 'file', title: 'Gambar dihasilkan', detail: snapshot, state: 'done', output: true }];
+    const steps = [{ kind: 'file' as const, title: 'Gambar dihasilkan', detail: snapshot, state: 'done' as const, output: true }];
     const messages = [{ role: 'assistant', text: `Artefak: ${project}/docs/assets/hero.png`, steps }];
     const withProject = await collectConversationArtifacts(platform, { cwd: project, messages, sessions: { codex: 'thr1' } }, { projectRoot: project });
     expect(withProject.items.map(item => item.path)).toEqual([`${project}/docs/assets/hero.png`]);

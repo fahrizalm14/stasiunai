@@ -6,22 +6,31 @@ import {
   createBranch, createPullRequest, currentBranch, handoffToProject, suggestBranchName,
 } from '../../src/core/worktree-return.js';
 import { inTemp } from '../temp.js';
+import type { ExecResult, Platform, RunOptions } from '../../src/platform/contract.js';
+import { mockExecResult, must } from '../platform/mock.js';
 
-const git = (platform, cwd, ...args) => platform.proc.run('/usr/bin/git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd });
+interface RecordedCall {
+  cmd: string;
+  args: string[];
+  opts?: RunOptions;
+}
 
-function sandboxPlatform(home, onRun) {
+const git = (platform: Platform, cwd: string, ...args: string[]) =>
+  platform.proc.run('/usr/bin/git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd });
+
+function sandboxPlatform(home: string, onRun?: { gh?: (call: RecordedCall) => Promise<ExecResult> }) {
   const base = createNodePlatform();
   const proc = {
     ...base.proc,
-    run(cmd, args, opts) {
-      if (cmd === '/usr/bin/env' && args[0] === 'gh') return onRun?.gh({ cmd, args, opts });
+    run(cmd: string, args: string[], opts?: RunOptions) {
+      if (cmd === '/usr/bin/env' && args[0] === 'gh' && onRun?.gh) return onRun.gh({ cmd, args, opts });
       return base.proc.run(cmd, args, opts);
     },
   };
   return { ...base, proc, fs: { ...base.fs, home: async () => home } };
 }
 
-async function initRepo(platform, repo, files = { 'note.md': 'awal\n', 'other.md': 'lain\n' }) {
+async function initRepo(platform: Platform, repo: string, files: Record<string, string> = { 'note.md': 'awal\n', 'other.md': 'lain\n' }) {
   await platform.fs.mkdirp(repo);
   await git(platform, repo, 'init', '-q');
   await platform.proc.run('/usr/bin/git', ['-C', repo, 'symbolic-ref', 'HEAD', 'refs/heads/main'], { cwd: repo });
@@ -42,7 +51,7 @@ test('handoffToProject applies commits, uncommitted edits and untracked files wi
   const root = await realpath(rawRoot);
   const platform = sandboxPlatform(root);
   const repo = `${root}/repo`;
-  const info = await initRepo(platform, repo, { 'note.md': 'awal\n', '.gitignore': 'rahasia.txt\n' });
+  const info = must(await initRepo(platform, repo, { 'note.md': 'awal\n', '.gitignore': 'rahasia.txt\n' }), 'repo info');
   await writeFile(`${repo}/rahasia.txt`, 'jangan dibawa\n');
   const worktree = await createWorktree(platform, { repo, base: info.head, conversationId: 'chat-a' });
 
@@ -64,7 +73,7 @@ test('handoffToProject detects tracked and untracked conflicts before touching t
   const root = await realpath(rawRoot);
   const platform = sandboxPlatform(root);
   const repo = `${root}/repo`;
-  const info = await initRepo(platform, repo, { 'note.md': 'awal\n', 'sama.txt': 'awal\n' });
+  const info = must(await initRepo(platform, repo, { 'note.md': 'awal\n', 'sama.txt': 'awal\n' }), 'repo info');
   const worktree = await createWorktree(platform, { repo, base: info.head, conversationId: 'chat-b' });
 
   await writeFile(`${repo}/note.md`, 'punya-origin\n');
@@ -95,9 +104,10 @@ test('handoffToProject rejects incomplete worktree metadata and empty worktrees'
   const root = await realpath(rawRoot);
   const platform = sandboxPlatform(root);
   const repo = `${root}/repo`;
-  const info = await initRepo(platform, repo);
+  const info = must(await initRepo(platform, repo), 'repo info');
   const worktree = await createWorktree(platform, { repo, base: info.head, conversationId: 'chat-c' });
-  await expect(handoffToProject(platform, { worktree: worktree.path })).rejects.toThrow('Informasi worktree belum lengkap');
+  await expect(handoffToProject(platform, { worktree: worktree.path } as unknown as Parameters<typeof handoffToProject>[1]))
+    .rejects.toThrow('Informasi worktree belum lengkap');
   await expect(handoffToProject(platform, worktree)).rejects.toThrow('Tidak ada perubahan worktree');
   await expect(handoffToProject(platform, { ...worktree, repo: worktree.path, path: worktree.path }))
     .rejects.toThrow('Folder worktree sama dengan folder proyek');
@@ -107,7 +117,7 @@ test('createBranch turns detached HEAD into a new branch and refuses invalid or 
   const root = await realpath(rawRoot);
   const platform = sandboxPlatform(root);
   const repo = `${root}/repo`;
-  const info = await initRepo(platform, repo);
+  const info = must(await initRepo(platform, repo), 'repo info');
   const worktree = await createWorktree(platform, { repo, base: info.head, conversationId: 'chat-d' });
   expect(await currentBranch(platform, worktree.path)).toBeNull();
 
@@ -121,15 +131,15 @@ test('createBranch turns detached HEAD into a new branch and refuses invalid or 
 
 test('createPullRequest pushes the branch and invokes gh with validated arguments', () => inTemp(async rawRoot => {
   const root = await realpath(rawRoot);
-  const calls = [];
+  const calls: RecordedCall[] = [];
   const platform = sandboxPlatform(root, {
     async gh(call) {
       calls.push(call);
-      return { stdout: 'https://github.com/example/repo/pull/7\n', stderr: '', code: 0, signal: null, truncated: false };
+      return mockExecResult({ stdout: 'https://github.com/example/repo/pull/7\n' });
     },
   });
   const repo = `${root}/repo`;
-  const info = await initRepo(platform, repo);
+  const info = must(await initRepo(platform, repo), 'repo info');
   const bare = `${root}/remote.git`;
   await git(platform, root, 'init', '--bare', '-q', bare);
   await git(platform, repo, 'remote', 'add', 'origin', bare);
@@ -152,7 +162,7 @@ test('createPullRequest pushes the branch and invokes gh with validated argument
   expect(calls[0].args).toEqual([
     'gh', 'pr', 'create', '--base=main', '--head=worktree/uji', '--title=Fitur baru', '--body=Isi PR\nbaris dua',
   ]);
-  expect(calls[0].opts.cwd).toBe(worktree.path);
+  expect(calls[0].opts?.cwd).toBe(worktree.path);
   const pushed = await git(platform, bare, 'rev-parse', '--verify', 'refs/heads/worktree/uji');
   expect(pushed.code).toBe(0);
 
@@ -176,7 +186,7 @@ test('createPullRequest reports missing remote and gh failures without leaking r
     },
   });
   const repo = `${root}/repo`;
-  const info = await initRepo(platform, repo);
+  const info = must(await initRepo(platform, repo), 'repo info');
   const worktree = await createWorktree(platform, { repo, base: info.head, conversationId: 'chat-f' });
   await createBranch(platform, worktree.path, 'worktree/uji');
 
@@ -190,7 +200,7 @@ test('createPullRequest reports missing remote and gh failures without leaking r
   try {
     await createPullRequest(platform, { cwd: worktree.path, title: 'Fitur', repo });
   } catch (error) {
-    message = error.message;
+    message = (error as Error).message;
   }
   expect(message).toContain('not logged in');
   expect(message).toContain('//***@github.com');

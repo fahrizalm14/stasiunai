@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { failureEvents } from '../../src/core/agents/common.js';
+import type { AgentEvent, AgentId } from '../../src/core/types.js';
 import { isMissingSessionError, MISSING_SESSION_CODE } from '../../src/core/agents/missing-session.js';
 import { parseLine as parseClaude } from '../../src/core/agents/claude.js';
 import { parseLine as parseAgy } from '../../src/core/agents/agy.js';
@@ -27,19 +28,20 @@ const AGY_RESULT = JSON.stringify({
   },
 });
 
-const errorCodes = events => events.filter(event => event.type === 'error').map(event => event.code);
+const errorCodes = (events: AgentEvent[]) => events.filter(event => event.type === 'error').map(event => event.code);
 
 test('the Claude Code resume failure is recognized as a missing session', () => {
   const events = parseClaude(CLAUDE_RESULT, {});
   expect(errorCodes(events)).toEqual([MISSING_SESSION_CODE]);
-  expect(events.find(event => event.type === 'error').message).toContain('No conversation found with session ID');
+  const error = events.find(event => event.type === 'error');
+  expect(error?.type === 'error' ? error.message : undefined).toContain('No conversation found with session ID');
   expect(events.at(-1)).toEqual({ type: 'done', status: 'error' });
 });
 
 test('the Codex resume failure is recognized from its stderr message', () => {
   const [event] = failureEvents('codex', { message: CODEX_STDERR });
-  expect(event.code).toBe(MISSING_SESSION_CODE);
-  expect(event.message).toContain(`no rollout found for thread id ${SID}`);
+  expect(event?.type === 'error' ? event.code : undefined).toBe(MISSING_SESSION_CODE);
+  expect(event?.type === 'error' ? event.message : undefined).toContain(`no rollout found for thread id ${SID}`);
 });
 
 test('the Antigravity resume failure is recognized as a missing session', () => {
@@ -56,7 +58,7 @@ test('patterns are agent-specific', () => {
 });
 
 test('transient failures keep their own code and never start a new session', () => {
-  const transient = [
+  const transient: Array<[AgentId, { code?: string; message: string }]> = [
     ['claude', { code: 'api_error', message: 'API Error: 529 Overloaded' }],
     ['codex', { message: 'stream disconnected before completion: connection reset' }],
     ['agy', { code: 'ETIMEDOUT', message: 'request timed out' }],
@@ -64,6 +66,6 @@ test('transient failures keep their own code and never start a new session', () 
   ];
   for (const [agent, source] of transient) {
     const [event] = failureEvents(agent, source);
-    expect(event.code).not.toBe(MISSING_SESSION_CODE);
+    expect(event?.type === 'error' ? event.code : undefined).not.toBe(MISSING_SESSION_CODE);
   }
 });

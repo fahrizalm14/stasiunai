@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { createNodePlatform } from '../../src/platform/node.js';
 import { inTemp } from '../temp.js';
+import type { ExecResult, RunOptions } from '../../src/platform/contract.js';
+import { mockExecResult, mockPlatform } from '../platform/mock.js';
 import {
   commit,
   diff,
@@ -16,19 +18,22 @@ import {
   validateRelPath,
 } from '../../src/core/git.js';
 
-function makeMockPlatform({ runImpl, files = {}, home = '/Users/tester' } = {}) {
-  const calls = [];
-  const trashed = [];
+function makeMockPlatform({ runImpl, files = {}, home = '/Users/tester' }: {
+  runImpl?: (cmd: string, args: string[], opts?: RunOptions) => Partial<ExecResult> | Promise<Partial<ExecResult>>;
+  files?: Record<string, string>;
+  home?: string;
+} = {}) {
+  const calls: Array<{ cmd: string; args: string[]; opts?: RunOptions }> = [];
+  const trashed: string[] = [];
   return {
     calls,
     trashed,
-    platform: {
-      kind: 'fake',
+    platform: mockPlatform({
       proc: {
         async run(cmd, args, opts) {
           calls.push({ cmd, args, opts });
-          if (runImpl) return runImpl(cmd, args, opts);
-          return { stdout: args.includes('ls-files') ? `${args.at(-1)}\0` : '', stderr: '', code: 0, signal: null, truncated: false };
+          if (runImpl) return mockExecResult(await runImpl(cmd, args, opts));
+          return mockExecResult({ stdout: args.includes('ls-files') ? `${args.at(-1)}\0` : '' });
         },
       },
       fs: {
@@ -41,7 +46,7 @@ function makeMockPlatform({ runImpl, files = {}, home = '/Users/tester' } = {}) 
           trashed.push(path);
         },
       },
-    },
+    }),
   };
 }
 
@@ -107,8 +112,8 @@ describe('core/git operations', () => {
     const { platform, calls } = makeMockPlatform();
     await runGit(platform, '/tmp/proj', ['status']);
     await runGit(platform, '/tmp/proj', ['push'], undefined, 4321);
-    expect(calls[0].opts.timeout).toBe(GIT_TIMEOUT_MS);
-    expect(calls[1].opts.timeout).toBe(4321);
+    expect(calls[0].opts?.timeout).toBe(GIT_TIMEOUT_MS);
+    expect(calls[1].opts?.timeout).toBe(4321);
   });
 
   test('diff handles tracked files via git diff HEAD -- <path> and untracked via fs.readText', async () => {
@@ -141,7 +146,7 @@ describe('core/git operations', () => {
 
     await discard(platform, '/tmp/proj', 'src/a.js', { untracked: false });
     expect(calls[1].args.slice(5)).toEqual(['restore', '--source=HEAD', '--staged', '--worktree', '--', 'src/a.js']);
-    expect(calls[1].opts.cwd).toBe('/tmp/proj');
+    expect(calls[1].opts?.cwd).toBe('/tmp/proj');
 
     await discard(platform, '/tmp/proj', 'baru.txt', { untracked: true });
     expect(trashed).toEqual(['/tmp/proj/baru.txt']);
@@ -179,7 +184,7 @@ describe('core/git operations', () => {
 
 test('uses working tree content in an unborn Git repository, protects staged files, and clips large additions', () => inTemp(async root => {
   const platform = createNodePlatform();
-  const trashed = [];
+  const trashed: string[] = [];
   platform.fs.trash = async path => { trashed.push(path); };
   expect((await platform.proc.run('/usr/bin/git', ['init', '-q'], { cwd: root })).code).toBe(0);
   await mkdir(`${root}/src`);
@@ -209,7 +214,7 @@ test('uses working tree content in an unborn Git repository, protects staged fil
 
 test('rejects external file symlinks and symlinked parents with a matching path prefix', () => inTemp(async root => {
   const platform = createNodePlatform();
-  const trashed = [];
+  const trashed: string[] = [];
   platform.fs.trash = async path => { trashed.push(path); };
   const cwd = `${root}/repo`;
   const sibling = `${root}/repo-copy`;
@@ -235,7 +240,7 @@ test('surfaces fatal Git errors other than non-repositories', async () => {
 
 test('binary files preview as a notice, not as bytes, for both untracked and tracked changes', () => inTemp(async root => {
   const platform = createNodePlatform();
-  const git = args => platform.proc.run('/usr/bin/git', args, { cwd: root });
+  const git = (args: string[]) => platform.proc.run('/usr/bin/git', args, { cwd: root });
   expect((await git(['init', '-q'])).code).toBe(0);
   await writeFile(`${root}/notes.txt`, 'plain text\n');
   await writeFile(`${root}/logo.bin`, Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x0d, 0x0a, 0x1a]));

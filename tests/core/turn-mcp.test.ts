@@ -6,15 +6,20 @@ import { buildArgs as codex } from '../../src/core/agents/codex.js';
 import { interactiveOptions } from '../../src/core/agents/interactive-process.js';
 import { applyTurnOutcome, restoreTurnOutcome } from '../../src/ui/turn-outcome.js';
 import { activeTurnPrompt } from '../../src/ui/turn-dock.js';
+import type { ChatMessage, Conversation } from '../../src/ui/state.js';
+import { must } from '../platform/mock.js';
 
-const block = kind => 'Saya butuh data CRM.\n\n```stasiunai-permission\n' + kind + '\n```';
-const server = { name: 'crm', target: 'https://example.org/mcp', args: [], enabled: true };
+const block = (kind: string) => 'Saya butuh data CRM.\n\n```stasiunai-permission\n' + kind + '\n```';
+const server = { name: 'crm', target: 'https://example.org/mcp', args: [] as string[], enabled: true };
+const convWith = (messages: ChatMessage[], running = false): Conversation =>
+  ({ id: 'c1', running, messages } as unknown as Conversation);
 
 test('Plan MCP requests are told apart from Auto requests and stay hideable', () => {
   expect(planPermissionKind(block('mcp'))).toBe('mcp');
   expect(planPermissionKind(block('auto'))).toBe('auto');
   expect(planPermissionKind('```\n```stasiunai-permission\nmcp\n```\n```')).toBeNull();
-  expect(block('mcp').slice(0, planPermissionRange(block('mcp'))[0]).trim()).toBe('Saya butuh data CRM.');
+  const range = must(planPermissionRange(block('mcp')), 'permission range');
+  expect(block('mcp').slice(0, range[0]).trim()).toBe('Saya butuh data CRM.');
   expect(planMcpInstruction(['crm'])).toContain('```stasiunai-permission\nmcp\n```');
 });
 
@@ -43,7 +48,7 @@ test('an allowed Plan turn loads MCP without per-call prompts; otherwise MCP sta
   const args = claude({ ...opts, mcpAccess: true });
   expect(JSON.parse(args[args.indexOf('--mcp-config') + 1]).mcpServers.crm.url).toBe(server.target);
   expect(args[args.indexOf('--disallowedTools') + 1]).toBe('Artifact,Skill');
-  const settings = JSON.parse(args.find(arg => arg.startsWith('--settings=')).slice(11));
+  const settings = JSON.parse(must(args.find(arg => arg.startsWith('--settings=')), 'settings arg').slice(11));
   expect(settings.permissions.allow).toEqual(['mcp__crm']);
   expect(codex({ ...opts, permission: 'read-only' })).toContain('mcp_servers={}');
   expect(codex({ ...opts, permission: 'read-only', mcpAccess: true })).not.toContain('mcp_servers={}');
@@ -51,37 +56,42 @@ test('an allowed Plan turn loads MCP without per-call prompts; otherwise MCP sta
 
 test('a Plan MCP request becomes a retryable dock prompt that survives a reload', () => {
   const context = { agent: 'claude', prompt: 'cek crm', permission: 'read', cwd: '/work' };
-  const message = { id: 'a1', role: 'assistant', status: 'done', text: block('mcp'), steps: [] };
-  const meta = applyTurnOutcome(message, context);
+  const message: ChatMessage = { id: 'a1', role: 'assistant', status: 'done', text: block('mcp'), steps: [] };
+  const meta = must(applyTurnOutcome(message, context), 'turn meta');
   expect(message.mcpIssue).toEqual({ canRetry: true });
   expect(message.blocked).toBeUndefined();
   expect(meta.mcpIssue).toEqual({ canRetry: true });
-  expect(activeTurnPrompt({ running: false, messages: [message] })).toMatchObject({ kind: 'mcp' });
-  const restored = { id: 'a1', role: 'assistant', status: 'done' };
+  expect(activeTurnPrompt(convWith([message]))).toMatchObject({ kind: 'mcp' });
+  const restored: ChatMessage = { id: 'a1', role: 'assistant', status: 'done' };
   restoreTurnOutcome(restored, meta);
   expect(restored.mcpIssue).toEqual({ canRetry: true });
-  const granted = { ...message, mcpIssue: undefined };
-  expect(applyTurnOutcome(granted, context, { mcpAccess: true }).mcpIssue).toEqual({ canRetry: false });
-  expect(activeTurnPrompt({ running: false, messages: [granted] })).toBeNull();
+  const granted: ChatMessage = { ...message, mcpIssue: undefined };
+  expect(applyTurnOutcome(granted, context, { mcpAccess: true })?.mcpIssue).toEqual({ canRetry: false });
+  expect(activeTurnPrompt(convWith([granted]))).toBeNull();
 });
 
 test('a Plan turn that withheld enabled MCP offers the grant even when the model asked in prose', () => {
   const context = { agent: 'claude', prompt: 'cek mcp aktif', permission: 'read', cwd: '/work' };
   const prose = 'nexwage-crm belum dimuat. Beri tahu saya dan saya akan meminta izinnya.';
-  const message = { id: 'a2', role: 'assistant', status: 'done', text: prose, steps: [] };
-  const meta = applyTurnOutcome(message, context, { withheldMcp: ['nexwage-crm'] });
+  const message: ChatMessage = { id: 'a2', role: 'assistant', status: 'done', text: prose, steps: [] };
+  const meta = must(applyTurnOutcome(message, context, { withheldMcp: ['nexwage-crm'] }), 'turn meta');
   expect(meta.mcpIssue).toEqual({ canRetry: true, auto: true });
-  expect(activeTurnPrompt({ running: false, messages: [message] })).toMatchObject({ kind: 'mcp' });
-  const restored = { id: 'a2', role: 'assistant', status: 'done' };
+  expect(activeTurnPrompt(convWith([message]))).toMatchObject({ kind: 'mcp' });
+  const restored: ChatMessage = { id: 'a2', role: 'assistant', status: 'done' };
   restoreTurnOutcome(restored, meta);
   expect(restored.mcpIssue).toEqual({ canRetry: true, auto: true });
   // The agent's own question comes first; the offer waits behind it.
-  const asking = { ...message, question: { prompt: 'Lanjut?', options: [], status: 'pending' } };
-  expect(activeTurnPrompt({ running: false, messages: [asking] })).toMatchObject({ kind: 'question' });
+  const asking: ChatMessage = { ...message, question: { prompt: 'Lanjut?', options: [], status: 'pending' } };
+  expect(activeTurnPrompt(convWith([asking]))).toMatchObject({ kind: 'question' });
   // No offer without withheld servers, after a grant, outside Plan, or for a failed turn.
-  for (const [ctx, env, status] of [[context, {}, 'done'], [context, { withheldMcp: ['x'], mcpAccess: true }, 'done'],
-    [{ ...context, permission: 'edit' }, { withheldMcp: ['x'] }, 'done'], [context, { withheldMcp: ['x'] }, 'error']]) {
-    const other = { id: 'a3', role: 'assistant', status, text: prose, steps: [] };
+  const cases: Array<[typeof context, { withheldMcp?: string[]; mcpAccess?: boolean }, string]> = [
+    [context, {}, 'done'],
+    [context, { withheldMcp: ['x'], mcpAccess: true }, 'done'],
+    [{ ...context, permission: 'edit' }, { withheldMcp: ['x'] }, 'done'],
+    [context, { withheldMcp: ['x'] }, 'error'],
+  ];
+  for (const [ctx, env, status] of cases) {
+    const other: ChatMessage = { id: 'a3', role: 'assistant', status, text: prose, steps: [] };
     applyTurnOutcome(other, ctx, env);
     expect(other.mcpIssue).toBeUndefined();
   }
@@ -104,15 +114,16 @@ test('interactiveOptions forwards agy Plan MCP and network grants and omits serv
 
 test('Plan network permission blocks and Antigravity web denials trigger the network grant dock', () => {
   expect(planPermissionKind(block('network'))).toBe('network');
-  expect(block('network').slice(0, planPermissionRange(block('network'))[0]).trim()).toBe('Saya butuh data CRM.');
+  const range = must(planPermissionRange(block('network')), 'network permission range');
+  expect(block('network').slice(0, range[0]).trim()).toBe('Saya butuh data CRM.');
 
   for (const agent of ['claude', 'codex', 'agy']) {
     const context = { agent, prompt: 'cari berita', permission: 'read', cwd: '/work' };
-    const message = { id: `net-${agent}`, role: 'assistant', status: 'done', text: block('network'), steps: [] };
+    const message: ChatMessage = { id: `net-${agent}`, role: 'assistant', status: 'done', text: block('network'), steps: [] };
     applyTurnOutcome(message, context);
     expect(message.networkIssue).toEqual({ canRetry: true });
     expect(message.blocked).toBeUndefined();
-    expect(activeTurnPrompt({ running: false, messages: [message] })).toMatchObject({ kind: 'network' });
+    expect(activeTurnPrompt(convWith([message]))).toMatchObject({ kind: 'network' });
   }
 
   for (const denial of [
@@ -121,10 +132,10 @@ test('Plan network permission blocks and Antigravity web denials trigger the net
     { tool: 'Fetch', write: false, web: true },
   ]) {
     const context = { agent: 'agy', prompt: 'cari web', permission: 'read-only', cwd: '/work' };
-    const message = { id: 'web-deny', role: 'assistant', status: 'done', text: 'Gagal akses web.', steps: [], denials: [denial] };
+    const message: ChatMessage = { id: 'web-deny', role: 'assistant', status: 'done', text: 'Gagal akses web.', steps: [], denials: [denial] };
     applyTurnOutcome(message, context);
     expect(message.networkIssue).toEqual({ canRetry: true });
     expect(message.blocked).toBeUndefined();
-    expect(activeTurnPrompt({ running: false, messages: [message] })).toMatchObject({ kind: 'network' });
+    expect(activeTurnPrompt(convWith([message]))).toMatchObject({ kind: 'network' });
   }
 });

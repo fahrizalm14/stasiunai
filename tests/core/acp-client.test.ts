@@ -5,6 +5,10 @@ import { CATALOG_HEADER, SELECTED_SKILL_HEADER } from '../../src/core/extensions
 import { APP_NOTE } from '../../src/core/memory/prefix.js';
 import { PLAN_MCP_HEADER } from '../../src/core/turn-mcp.js';
 import { createFakePlatform } from '../../src/platform/fake.js';
+import type { ProcessHandle } from '../../src/platform/contract.js';
+import { mockProcessHandle } from '../platform/mock.js';
+
+type OutputHandler = Parameters<ProcessHandle['onOutput']>[1];
 
 const FOLDER = '/work/app';
 const SESSIONS = [
@@ -13,24 +17,34 @@ const SESSIONS = [
   { sessionId: 's-old', cwd: FOLDER, title: 'Sudah dilampirkan', updatedAt: '2026-12-15T09:00:00Z' },
 ];
 
+interface JsonRpcRequest {
+  jsonrpc: string;
+  id?: number | string;
+  method?: string;
+  params?: Record<string, unknown>;
+}
+
+interface FakeAgy {
+  handle: ProcessHandle;
+  readonly killed: boolean;
+}
+
 /**
  * A stand-in for `agy acp`: answers each JSON-RPC request with what `script` returns. Replies are
  * delivered asynchronously, the way a real stdio server would send them.
- * @param {(msg: any) => any[] | null} script
  */
-function fakeAgy(script) {
-  const out = [];
-  const onExit = [];
+function fakeAgy(script: (msg: JsonRpcRequest) => Array<Record<string, unknown>> | 'exit' | null): FakeAgy {
+  const out: OutputHandler[] = [];
+  const onExit: Array<(code: number | null, signal: string | null) => void> = [];
   let killed = false;
   return {
-    handle: {
+    handle: mockProcessHandle({
       pid: Promise.resolve(1),
       onOutput(event, fn) { if (event === 'stdout') out.push(fn); },
       onExit(fn) { onExit.push(fn); },
-      onError() {},
       async write(data) {
         for (const line of data.trim().split('\n')) {
-          const msg = JSON.parse(line);
+          const msg = JSON.parse(line) as JsonRpcRequest;
           const replies = script(msg);
           if (replies === 'exit') { for (const fn of onExit) fn(1, null); continue; }
           queueMicrotask(() => {
@@ -38,28 +52,27 @@ function fakeAgy(script) {
           });
         }
       },
-      async end() {},
       async kill() { killed = true; },
-    },
+    }),
     get killed() { return killed; },
   };
 }
 
-function platformWith(agy) {
+function platformWith(agy: FakeAgy) {
   const platform = createFakePlatform({});
   platform.proc = { ...platform.proc, spawn: () => agy.handle };
   return platform;
 }
 
-const answer = (id, result) => ({ jsonrpc: '2.0', id, result });
+const answer = (id: number | string | undefined, result: Record<string, unknown>) => ({ jsonrpc: '2.0', id, result });
 
 test('listing asks the agent for one folder and keeps only that folder, minus attached sessions', async () => {
-  const seen = [];
+  const seen: Array<string | undefined> = [];
   const agy = fakeAgy(msg => {
     seen.push(msg.method);
     if (msg.method === 'initialize') return [answer(msg.id, { protocolVersion: 1 })];
     if (msg.method === 'session/list') {
-      expect(msg.params.cwd).toBe(FOLDER);
+      expect(msg.params?.cwd).toBe(FOLDER);
       return [answer(msg.id, { sessions: SESSIONS })];
     }
     return null;
@@ -114,7 +127,7 @@ test('replay keeps only the newest messages of a long session', () => {
   }));
   const messages = acpReplayMessages(updates);
   expect(messages).toHaveLength(200);
-  expect(messages.at(-1).text).toBe('pesan 259');
+  expect(messages.at(-1)?.text).toBe('pesan 259');
 });
 
 test('the app note is removed from a prompt and a note with no prompt yields nothing', () => {

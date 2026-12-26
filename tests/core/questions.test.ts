@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { answerPrompt, parseQuestionBody, pendingQuestionRanges, questionRanges, readQuestion } from '../../src/core/questions.js';
 import { classifyPermissionBlock, reachedByOtherStep } from '../../src/core/permission-block.js';
+import { must } from '../platform/mock.js';
 
 const F = '`'.repeat(3);
 
@@ -23,7 +24,7 @@ test('hides a partially streamed opening fence line', () => {
 
 test('reads a valid end-of-turn question and keeps invalid blocks as text', () => {
   const text = `Saya perlu tahu satu hal.\n${F}stasiunai-question\nPertanyaan: Pakai warna apa?\n- Merah\n- Biru\n${F}\n`;
-  const question = readQuestion(text);
+  const question = must(readQuestion(text), 'question');
   expect(question).toMatchObject({ prompt: 'Pakai warna apa?', options: ['Merah', 'Biru'] });
   expect(text.slice(...question.range).startsWith(F)).toBe(true);
   expect(questionRanges(text)).toEqual([question.range]);
@@ -74,13 +75,13 @@ test('classifies refusals by effective permission instead of log text', () => {
     .toMatchObject({ source: 'desktop', actions: ['manage-desktop'] });
   expect(classifyPermissionBlock({ agent: 'claude', permission: 'edit', denials: denial, status: 'done', platformKind: 'desktop' }))
     .toMatchObject({ source: 'host', actions: [] });
-  expect(classifyPermissionBlock({ agent: 'claude', permission: 'edit', denials: denial, status: 'done', platformKind: 'bridge' }).actions).toEqual([]);
+  expect(classifyPermissionBlock({ agent: 'claude', permission: 'edit', denials: denial, status: 'done', platformKind: 'bridge' })?.actions).toEqual([]);
   expect(classifyPermissionBlock({ agent: 'claude', permission: 'edit', denials: [], status: 'done' })).toBeNull();
   expect(classifyPermissionBlock({ agent: 'claude', permission: 'edit', denials: denial, status: 'stopped' })).toBeNull();
 
   const wroteAnyway = [{ kind: 'file', state: 'done', info: { op: 'create', path: '/p/a.md' } }];
   expect(reachedByOtherStep(denial, wroteAnyway)).toBe(true);
-  expect(classifyPermissionBlock({ agent: 'agy', permission: 'edit', denials: denial, steps: wroteAnyway, status: 'done' }).state).toBe('noted');
+  expect(classifyPermissionBlock({ agent: 'agy', permission: 'edit', denials: denial, steps: wroteAnyway, status: 'done' })?.state).toBe('noted');
   expect(reachedByOtherStep([{ tool: 'Bash', write: false }], wroteAnyway)).toBe(false);
 
   const bashDenial = [{ tool: 'Bash', write: false }];
@@ -97,11 +98,11 @@ test('the Claude removal guard is not reported as an Auto preset refusal', () =>
   const denials = [{ tool: 'Bash', write: false, key: 'k1' }];
   const steps = [{ key: 'k1', state: 'error', detail: "... so it can't rule out a dangerous removal. This requires explicit approval." }];
   const input = { agent: 'claude', permission: 'edit', denials, steps, platformKind: 'bridge' };
-  const done = classifyPermissionBlock({ ...input, status: 'done' });
+  const done = must(classifyPermissionBlock({ ...input, status: 'done' }), 'done block');
   expect(done).toMatchObject({ state: 'noted', source: 'host', actions: [] });
   expect(done.message).toContain('Pengaman Claude Code');
   expect(classifyPermissionBlock({ ...input, status: 'error' })).toMatchObject({ state: 'blocked', actions: [] });
-  expect(classifyPermissionBlock({ ...input, steps: [], status: 'done' }).source).toBe('preset');
+  expect(classifyPermissionBlock({ ...input, steps: [], status: 'done' })?.source).toBe('preset');
 });
 
 test('a tool the user refused in the approval dialog shows no block card', () => {

@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createNodePlatform } from '../../src/platform/node.js';
+import { must } from '../platform/mock.js';
 import {
   copyEntry,
   createFile,
@@ -18,14 +19,14 @@ import { inTemp } from '../temp.js';
 
 function wrappedNodePlatform() {
   const base = createNodePlatform();
-  const trashed = [];
+  const trashed: string[] = [];
   return {
     trashed,
     platform: {
       ...base,
       fs: {
         ...base.fs,
-        async trash(path) {
+        async trash(path: string) {
           trashed.push(path);
         },
       },
@@ -48,8 +49,8 @@ describe('core/workspace-editor', () => {
 
     const withHidden = await listDir(platform, root, '', { showHidden: true });
     expect(withHidden.entries.map(e => e.name)).toEqual(['src', '.env', '.gitignore', 'README.md']);
-    expect(withHidden.entries.find(e => e.name === '.env').credential).toBe(true);
-    expect(withHidden.entries.find(e => e.name === '.gitignore').credential).toBe(false);
+    expect(withHidden.entries.find(e => e.name === '.env')?.credential).toBe(true);
+    expect(withHidden.entries.find(e => e.name === '.gitignore')?.credential).toBe(false);
 
     const nested = await listDir(platform, root, 'src/ui');
     expect(nested.entries.map(e => e.relPath)).toEqual(['src/ui/view.js']);
@@ -155,7 +156,7 @@ describe('core/workspace-editor', () => {
     await symlink(join(outside, 'ext.png'), join(root, 'link.png'));
 
     const { platform } = wrappedNodePlatform();
-    const img = await readWorkspaceImage(platform, root, 'pic.png');
+    const img = must(await readWorkspaceImage(platform, root, 'pic.png'), 'workspace image');
     expect(img.mime).toBe('image/png');
     expect(img.dataUrl.startsWith('data:image/png;base64,')).toBe(true);
 

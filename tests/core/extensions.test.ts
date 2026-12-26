@@ -1,27 +1,51 @@
 import { test, expect } from 'bun:test';
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile, access } from 'node:fs/promises';
 import { appProjectFolder } from '../../src/core/cli-skills.js';
-const exists = path => access(path).then(() => true, () => false);
 import { tmpdir } from 'node:os';
 import { realpathSync } from 'node:fs';
 import { probeMcp } from '../../src/core/mcp-probe.js';
-import { CATALOG_HEADER, SELECTED_SKILL_HEADER, diagnosticFilter, catalog, extensionsForTurn, httpServer, parseSkill, creator } from '../../src/core/extensions.js';
-import { codexServers, serverConfig } from '../../src/core/chat-extensions.js';
+import {
+  CATALOG_HEADER, SELECTED_SKILL_HEADER, diagnosticFilter, catalog, extensionsForTurn, httpServer, parseSkill, creator,
+  type CatalogItem, type McpItem, type SkillItem,
+} from '../../src/core/extensions.js';
+import { codexServers, serverConfig, type SettingsRepo } from '../../src/core/chat-extensions.js';
 import { interactiveOptions } from '../../src/core/agents/interactive-process.js';
 import { createNodePlatform } from '../../src/platform/node.js';
 import { skillCard } from '../../src/ui/extensions.js';
 import { withDOM } from '../ui/dom-fixture.js';
+import { mockExecResult, mockPlatform, must } from '../platform/mock.js';
 
-const fixture = async run => {
+const exists = (path: string) => access(path).then(() => true, () => false);
+
+function findItem<T extends CatalogItem>(items: CatalogItem[], predicate: (item: CatalogItem) => item is T): T {
+  return must(items.find(predicate), 'catalog item');
+}
+const findMcp = (items: CatalogItem[], name: string): McpItem =>
+  findItem(items, (item): item is McpItem => item.kind === 'MCP' && item.name === name);
+const findSkill = (items: CatalogItem[], name: string, scope: string): SkillItem =>
+  findItem(items, (item): item is SkillItem => item.kind === 'Skills' && item.name === name && item.scope === scope);
+
+interface ExtensionFixture {
+  load: (id?: string) => ReturnType<typeof catalog>;
+  folder: string;
+  turn: (prompt: string, agent?: string, opts?: Parameters<typeof extensionsForTurn>[6]) => ReturnType<typeof extensionsForTurn>;
+  repo: SettingsRepo;
+  home: string;
+}
+
+const fixture = async (run: (ctx: ExtensionFixture) => Promise<void>) => {
   const home = realpathSync(await mkdtemp(tmpdir() + '/ext-'));
   const folder = home + '/project';
-  const settings = new Map();
-  const repo = { getSetting: async (k, fallback) => settings.get(k) ?? fallback, setSetting: async (k, v) => settings.set(k, v) };
+  const settings = new Map<string, unknown>();
+  const repo: SettingsRepo = {
+    getSetting: async (k, fallback) => (settings.has(k) ? settings.get(k) : fallback),
+    setSetting: async (k, v) => { settings.set(k, v); },
+  };
   const platform = createNodePlatform();
   platform.fs.home = async () => home;
   await mkdir(folder);
-  const load = id => catalog(platform, repo, folder, id);
-  const turn = (prompt, agent = 'claude', opts = {}) =>
+  const load = (id?: string) => catalog(platform, repo, folder, id);
+  const turn: ExtensionFixture['turn'] = (prompt, agent = 'claude', opts = {}) =>
     extensionsForTurn(platform, repo, folder, 'chat', prompt, agent, { permission: 'ask', ...opts });
   try { await run({ load, folder, turn, repo, home }); }
   finally { await rm(home, { recursive: true, force: true }); }
@@ -41,9 +65,9 @@ test('scope resolution, manual selection, per-chat switches and protected creato
     expect((await turn(prompt)).suffix).toContain('Periksa regresi proyek');
   }
   const items = (await load('chat')).items;
-  await items.find(i => i.scope === 'Proyek').toggle(false);
+  await findSkill(items, 'review', 'Proyek').toggle(false);
   expect((await turn('/review')).suffix).not.toContain('Periksa regresi proyek');
-  expect((await load('other')).items.find(i => i.scope === 'Proyek').enabled).toBe(true);
+  expect(findSkill((await load('other')).items, 'review', 'Proyek').enabled).toBe(true);
   await expect(scopes[1].skills.save('review', skill)).rejects.toThrow();
   expect((await turn('x', 'agy', { remote: true })).suffix).toBe('');
 }));
@@ -51,15 +75,15 @@ test('scope resolution, manual selection, per-chat switches and protected creato
 test('server activation, local secrets, adapters and existing permission boundaries', () => fixture(async ({ load, folder, turn, repo, home }) => {
   const url = 'https://example.com/mcp';
   await (await load()).scopes[1].mcp.save('demo', url);
-  const server = (await load()).items.find(i => i.name === 'demo');
+  const server = findMcp((await load()).items, 'demo');
   expect(server.enabled).toBe(false);
   await repo.setSetting(server.authKey, { bearer: 'sample', query: { q: 'a b' }, headers: { 'X-Test': 'yes' } });
   await server.toggle(true);
   expect(await readFile(home + '/' + appProjectFolder(folder) + '/mcp.json', 'utf8')).not.toContain('sample');
   expect(await exists(folder + '/.stasiunai')).toBe(false);
   const opts = { ...await turn('test'), permission: 'ask', onApproval() {} };
-  expect(serverConfig(opts, 'claude').demo.headers.Authorization).toBe('Bearer sample');
-  const config = Bun.TOML.parse(codexServers(opts)).mcp_servers.demo;
+  expect(serverConfig(opts, 'claude').demo.headers?.Authorization).toBe('Bearer sample');
+  const config = (Bun.TOML.parse(codexServers(opts)) as { mcp_servers: { demo: { url: string; http_headers: Record<string, string> } } }).mcp_servers.demo;
   expect(config.url).toBe(url + '?q=a+b');
   expect(config.http_headers['X-Test']).toBe('yes');
   expect(interactiveOptions('agy', opts, folder).servers[0].headers).toContainEqual({ name: 'X-Test', value: 'yes' });
@@ -104,8 +128,8 @@ test('legacy in-repo project folder is copied once with its settings and left in
   expect(errors).toEqual([]);
   const target = home + '/' + appProjectFolder(folder);
   expect(await readFile(target + '/skills/review/SKILL.md', 'utf8')).toBe(skill);
-  expect(items.find(i => i.name === 'demo').trusted).toBe(true);
-  expect(items.find(i => i.name === 'review' && i.scope === 'Proyek').base).toBe(target);
+  expect(findMcp(items, 'demo').trusted).toBe(true);
+  expect(findSkill(items, 'review', 'Proyek').base).toBe(target);
   expect(await exists(folder + '/.stasiunai/mcp.json')).toBe(true);
   await rm(target + '/skills', { recursive: true });
   await load();
@@ -128,14 +152,19 @@ test('authenticated probe and diagnostics keep header and query values private',
   const filter = diagnosticFilter([cfg]);
   const event = filter({ type: 'error', message: 'Bearer local-access key=test+value example-secret' });
   expect(event.message).not.toMatch(/local-access|test\+value|example-secret/);
-  const platform = { proc: { async run(cmd, args, { input }) {
-    expect(args.join(' ')).not.toMatch(/local-access|test\+value|example-secret/);
-    expect(input).toContain('key=test+value');
-    expect(input).toContain('Authorization: Bearer local-access');
-    expect(input).toContain('X-Test: example-secret');
-    const msg = JSON.parse(JSON.parse(input.match(/^data-binary = (.*)$/m)[1]));
-    return { code: 0, stdout: 'HTTP/2 200\r\n\r\n' + JSON.stringify({ id: msg.id, result: { protocolVersion: '2025-06-18' } }) };
-  } } };
+  const platform = mockPlatform({
+    proc: {
+      async run(_cmd, args, opts) {
+        const input = opts?.input ?? '';
+        expect(args.join(' ')).not.toMatch(/local-access|test\+value|example-secret/);
+        expect(input).toContain('key=test+value');
+        expect(input).toContain('Authorization: Bearer local-access');
+        expect(input).toContain('X-Test: example-secret');
+        const msg = JSON.parse(JSON.parse(must(input.match(/^data-binary = (.*)$/m), 'data-binary line')[1])) as { id: number };
+        return mockExecResult({ code: 0, stdout: 'HTTP/2 200\r\n\r\n' + JSON.stringify({ id: msg.id, result: { protocolVersion: '2025-06-18' } }) });
+      },
+    },
+  });
   expect(await probeMcp(platform, cfg, '/work')).toEqual([]);
 });
 
@@ -217,7 +246,7 @@ test('delivered catalog skips repeats, sends deltas, and invalidates on edits or
   expect(edited.suffix).toContain(CATALOG_HEADER);
 
   // Toggling MCP on changes catalogKey and emits the ToolSearch hint.
-  const server = (await load('chat')).items.find(i => i.name === 'demo');
+  const server = findMcp((await load('chat')).items, 'demo');
   await server.toggle(true);
   const withMcp = await turn('halo', 'claude', { delivered: { catalogKey: edited.catalogKey, builtins: [] } });
   expect(withMcp.catalogKey).not.toBe(edited.catalogKey);

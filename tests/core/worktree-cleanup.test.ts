@@ -2,24 +2,26 @@ import { expect, test } from 'bun:test';
 import { realpath, unlink, writeFile } from 'node:fs/promises';
 import { createNodePlatform } from '../../src/platform/node.js';
 import { createConversation, createStore } from '../../src/ui/state.js';
-import { createWorktrees } from '../../src/ui/worktrees.js';
+import { createWorktrees, type WorktreesDeps } from '../../src/ui/worktrees.js';
 import { MAX_WORKTREES } from '../../src/core/worktree-cleanup.js';
 import {
   createWorktree, inspectRepo, readWorktreeSnapshot, removeWorktree, restoreWorktree, snapshotWorktree,
-  worktreeExists,
+  worktreeExists, type RepoInfo,
 } from '../../src/core/worktree.js';
+import type { Platform } from '../../src/platform/contract.js';
 import { inTemp } from '../temp.js';
+import { mockExecResult, must } from '../platform/mock.js';
 
-const git = (platform, cwd, ...args) => platform.proc.run('/usr/bin/git', [
+const git = (platform: Platform, cwd: string, ...args: string[]) => platform.proc.run('/usr/bin/git', [
   '-c', 'user.email=t@t', '-c', 'user.name=t', ...args,
 ], { cwd });
 
-function sandboxPlatform(home) {
+function sandboxPlatform(home: string): Platform {
   const base = createNodePlatform();
   return { ...base, fs: { ...base.fs, home: async () => home } };
 }
 
-async function initRepo(platform, root) {
+async function initRepo(platform: Platform, root: string): Promise<{ repo: string; info: RepoInfo }> {
   const repo = `${root}/repo`;
   await platform.fs.mkdirp(repo);
   await git(platform, repo, 'init', '-q');
@@ -28,25 +30,25 @@ async function initRepo(platform, root) {
   await writeFile(`${repo}/.gitignore`, 'rahasia.txt\n');
   await git(platform, repo, 'add', '-A');
   await git(platform, repo, 'commit', '-q', '-m', 'awal');
-  return { repo, info: await inspectRepo(platform, repo) };
+  return { repo, info: must(await inspectRepo(platform, repo), 'repo info') };
 }
 
-async function cleanupEnv(root, options = {}) {
+async function cleanupEnv(root: string, options: Partial<WorktreesDeps> = {}) {
   const platform = sandboxPlatform(root);
   const { repo, info } = await initRepo(platform, root);
   const store = createStore();
-  const updates = [];
-  const ended = [];
+  const updates: Array<Record<string, unknown>> = [];
+  const ended: Array<[string, unknown]> = [];
   const repoStore = {
-    updateConversation: async (id, patch) => { updates.push({ id, ...patch }); return { id, ...patch }; },
-    endAgentSessions: async (id, agents) => { ended.push([id, agents]); },
+    updateConversation: async (id: string, patch: Record<string, unknown>) => { updates.push({ id, ...patch }); return { id, ...patch }; },
+    endAgentSessions: async (id: string, agents: unknown) => { ended.push([id, agents]); },
     countUncopiedArtifacts: async () => 0,
   };
   const worktrees = createWorktrees({
     store, getPlatform: () => platform, getRepo: () => repoStore, getChats: () => ({}),
     ...options,
   });
-  const makeChat = async (id, { cwd = repo, pinned = false, updatedAt = Date.now() } = {}) => {
+  const makeChat = async (id: string, { cwd = repo, pinned = false, updatedAt = Date.now() } = {}) => {
     const conv = createConversation({
       id, persisted: true, cwd, activeModel: 'sonnet', pinned, createdAt: updatedAt, updatedAt,
     });
@@ -102,11 +104,12 @@ test('a settled turn keeps the chat worktree, its session, and its folder until 
   const root = await realpath(rawRoot);
   const env = await cleanupEnv(root);
   const conv = await env.makeChat('clean');
-  const path = conv.worktree.path;
+  const worktree = must(conv.worktree, 'worktree');
+  const path = worktree.path;
 
   // A clean worktree survives its turn: the chat stays in it and no session is ended.
   expect(await env.worktrees.cleanupAfterTurn(conv)).toEqual({ removed: false, snapshot: false });
-  expect(await worktreeExists(env.platform, conv.worktree)).toBe(true);
+  expect(await worktreeExists(env.platform, worktree)).toBe(true);
   expect(conv.worktree?.path).toBe(path);
   expect(conv.cwd).toBe(path);
   expect(env.updates.filter(update => update.worktreePath === null)).toEqual([]);
@@ -114,7 +117,7 @@ test('a settled turn keeps the chat worktree, its session, and its folder until 
   // Archiving a clean chat removes its worktree and returns it to the origin folder.
   conv.archived = true;
   expect(await env.worktrees.cleanupAfterTurn(conv)).toEqual({ removed: true, snapshot: false });
-  expect(await worktreeExists(env.platform, { ...conv.worktree, path })).toBe(false);
+  expect(await worktreeExists(env.platform, { ...worktree, path })).toBe(false);
   expect(conv.worktree).toBeNull();
   expect(conv.cwd).toBe(env.repo);
   expect(env.updates.at(-1)).toMatchObject({ id: conv.id, worktreePath: null, worktreeBase: null, worktreeRepo: null });
@@ -129,14 +132,16 @@ test('archiving snapshots a changed worktree and recover recreates it with the s
   expect(clean.cwd).toBe(env.repo);
 
   const changed = await env.makeChat('archive-changed');
-  const path = changed.worktree.path;
+  const changedWorktree = must(changed.worktree, 'changed worktree');
+  const path = changedWorktree.path;
   await writeFile(`${path}/note.md`, 'perubahan arsip\n');
   await writeFile(`${path}/baru.txt`, 'file baru\n');
 
   const pinned = await env.makeChat('archive-pinned', { pinned: true });
-  await writeFile(`${pinned.worktree.path}/note.md`, 'ubah\n');
+  const pinnedWorktree = must(pinned.worktree, 'pinned worktree');
+  await writeFile(`${pinnedWorktree.path}/note.md`, 'ubah\n');
   expect(await env.worktrees.cleanupArchived(pinned)).toEqual({ removed: false, snapshot: false });
-  expect(await worktreeExists(env.platform, pinned.worktree)).toBe(true);
+  expect(await worktreeExists(env.platform, pinnedWorktree)).toBe(true);
 
   changed.archived = true;
   expect(await env.worktrees.cleanupArchived(changed)).toEqual({ removed: true, snapshot: true });
@@ -146,7 +151,7 @@ test('archiving snapshots a changed worktree and recover recreates it with the s
   expect(changed.worktreeSnapshot).toBe(true);
   expect(await env.worktrees.check(changed)).toBe(false);
   expect(changed.worktreeSnapshot).toBe(true);
-  expect(await readWorktreeSnapshot(env.platform, changed.worktree)).not.toBeNull();
+  expect(await readWorktreeSnapshot(env.platform, changedWorktree)).not.toBeNull();
 
   await env.worktrees.recover(changed, 'recreate');
   expect(changed.worktreeMissing).toBe(false);
@@ -160,25 +165,26 @@ test('a failed snapshot leaves a changed worktree and its files intact on archiv
   const root = await realpath(rawRoot);
   const env = await cleanupEnv(root);
   const conv = await env.makeChat('snapshot-fail');
-  await writeFile(`${conv.worktree.path}/note.md`, 'jangan hilang\n');
+  const worktree = must(conv.worktree, 'worktree');
+  await writeFile(`${worktree.path}/note.md`, 'jangan hilang\n');
   const realRun = env.platform.proc.run.bind(env.platform.proc);
   env.platform.proc.run = (cmd, args, opts) => {
     if (cmd === '/usr/bin/git' && args.includes('bundle') && args.includes('create')) {
-      return Promise.resolve({ code: 1, stdout: '', stderr: 'bundle gagal', truncated: false, signal: null });
+      return Promise.resolve(mockExecResult({ code: 1, stderr: 'bundle gagal' }));
     }
     return realRun(cmd, args, opts);
   };
   expect(await env.worktrees.cleanupArchived(conv)).toEqual({ removed: false, snapshot: false });
-  expect(await env.platform.fs.exists(conv.worktree.path)).toBe(true);
-  expect(await env.platform.fs.readText(`${conv.worktree.path}/note.md`)).toBe('jangan hilang\n');
+  expect(await env.platform.fs.exists(worktree.path)).toBe(true);
+  expect(await env.platform.fs.readText(`${worktree.path}/note.md`)).toBe('jangan hilang\n');
   expect(conv.worktreeMissing).toBeUndefined();
 }));
 
 test('archived clean worktrees with queued tasks stay missing and use stage B recovery choices', () => inTemp(async rawRoot => {
   const root = await realpath(rawRoot);
-  const queued = [];
-  const calls = [];
-  const options = {
+  const queued: Array<{ id: string; conversationId: string; context: { cwd: string } }> = [];
+  const calls: Array<string[]> = [];
+  const options: Partial<WorktreesDeps> = {
     hasQueuedWork: conv => queued.some(item => item.conversationId === conv.id),
     listQueued: (id, cwd) => queued.filter(item => item.conversationId === id && item.context.cwd === cwd),
     moveQueued: async (id, fromCwd, toCwd) => {
@@ -196,7 +202,7 @@ test('archived clean worktrees with queued tasks stay missing and use stage B re
   };
   const env = await cleanupEnv(root, options);
   const conv = await env.makeChat('archive-queued');
-  const path = conv.worktree.path;
+  const path = must(conv.worktree, 'worktree').path;
   queued.push({ id: 'task-1', conversationId: conv.id, context: { cwd: path } });
 
   expect(await env.worktrees.cleanupArchived(conv)).toEqual({ removed: true, snapshot: false });
@@ -219,14 +225,16 @@ test('the worktree limit evicts oldest non-pinned worktrees, snapshotting change
   const root = await realpath(rawRoot);
   const env = await cleanupEnv(root, { maxWorktrees: 2 });
   const pinned = await env.makeChat('a-pinned', { pinned: true, updatedAt: 10 });
+  const pinnedWorktree = must(pinned.worktree, 'pinned worktree');
   const clean = await env.makeChat('b-clean', { updatedAt: 20 });
-  const cleanPath = clean.worktree.path;
+  const cleanPath = must(clean.worktree, 'clean worktree').path;
   const changed = await env.makeChat('c-changed', { updatedAt: 30 });
-  const changedPath = changed.worktree.path;
+  const changedPath = must(changed.worktree, 'changed worktree').path;
   await writeFile(`${changedPath}/note.md`, 'sebelum dibuang\n');
   const newest = await env.makeChat('d-newest', { updatedAt: 40 });
+  const newestWorktree = must(newest.worktree, 'newest worktree');
 
-  expect(await worktreeExists(env.platform, pinned.worktree)).toBe(true);
+  expect(await worktreeExists(env.platform, pinnedWorktree)).toBe(true);
   expect(clean.worktree).toBeNull();
   expect(clean.cwd).toBe(env.repo);
   expect(await env.platform.fs.exists(cleanPath)).toBe(false);
@@ -234,7 +242,7 @@ test('the worktree limit evicts oldest non-pinned worktrees, snapshotting change
   expect(changed.worktree).not.toBeNull();
   expect(changed.worktreeMissing).toBe(true);
   expect(changed.worktreeSnapshot).toBe(true);
-  expect(await worktreeExists(env.platform, newest.worktree)).toBe(true);
+  expect(await worktreeExists(env.platform, newestWorktree)).toBe(true);
 
   await env.worktrees.recover(changed, 'recreate');
   expect(await env.platform.fs.readText(`${changedPath}/note.md`)).toBe('sebelum dibuang\n');
@@ -244,18 +252,19 @@ test('a failed worktree removal restores the saved snapshot into the changed fol
   const root = await realpath(rawRoot);
   const env = await cleanupEnv(root);
   const conv = await env.makeChat('remove-fail');
-  const path = conv.worktree.path;
+  const worktree = must(conv.worktree, 'worktree');
+  const path = worktree.path;
   await writeFile(`${path}/note.md`, 'tetap aman\n');
   const realRun = env.platform.proc.run.bind(env.platform.proc);
   env.platform.proc.run = (cmd, args, opts) => {
     if (cmd === '/usr/bin/git' && args.includes('worktree') && args.includes('remove')) {
-      return Promise.resolve({ code: 1, stdout: '', stderr: 'hapus gagal', truncated: false, signal: null });
+      return Promise.resolve(mockExecResult({ code: 1, stderr: 'hapus gagal' }));
     }
     return realRun(cmd, args, opts);
   };
   expect(await env.worktrees.cleanupArchived(conv)).toEqual({ removed: false, snapshot: false });
   expect(await env.platform.fs.exists(path)).toBe(true);
   expect(await env.platform.fs.readText(`${path}/note.md`)).toBe('tetap aman\n');
-  expect(await readWorktreeSnapshot(env.platform, conv.worktree)).toBeNull();
+  expect(await readWorktreeSnapshot(env.platform, worktree)).toBeNull();
   expect(conv.worktreeMissing).toBeUndefined();
 }));

@@ -2,16 +2,21 @@ import { expect, test } from 'bun:test';
 import { estimateTokens } from '../../src/core/memory/limits.js';
 import {
   buildStablePrefix, composeContext, diffStablePrefix, replaySession, serializeScope, serializeSession, sessionLines,
+  type PrefixMemory,
 } from '../../src/core/memory/prefix.js';
 
-const mem = (name, extra = {}) => ({ name, type: 'user', description: `Fakta ${name}`, body: '', ...extra });
+import type { SessionMemoryRow } from '../../src/core/store/session-memories.js';
+
+const mem = (name: string, extra: Partial<PrefixMemory> = {}): PrefixMemory => ({
+  name, type: 'user', description: `Fakta ${name}`, body: '', ...extra,
+});
 let n = 0;
-const row = (kind, text, extra = {}) => ({
+const row = (kind: SessionMemoryRow['kind'], text: string, extra: Partial<SessionMemoryRow> = {}): SessionMemoryRow => ({
   id: `r${++n}`, seq: n, conversationId: 'c', kind, targetId: null, text, status: 'active', origin: 'manual',
   suggestedScope: null, createdAt: 1000 + n, ...extra,
 });
 
-function shuffle(list, seed) {
+function shuffle<T>(list: T[], seed: number): T[] {
   const out = [...list];
   for (let i = out.length - 1; i > 0; i -= 1) {
     seed = (seed * 9301 + 49297) % 233280;
@@ -110,7 +115,7 @@ test('diffStablePrefix returns only added, changed, and removed entries', () => 
 const STAGE_E_BIG = 'y'.repeat(1200);
 
 test('stage E: the full/index boundary sits exactly at 1500 estimated tokens', () => {
-  const size = length => estimateTokens(serializeScope([mem('a', { body: 'x'.repeat(length) })], 'Memori global:'));
+  const size = (length: number) => estimateTokens(serializeScope([mem('a', { body: 'x'.repeat(length) })], 'Memori global:'));
   let fit = 0;
   for (let length = 1; length <= 8000 && size(length) <= 1500; length += 1) fit = length;
   expect(size(fit)).toBe(1500);

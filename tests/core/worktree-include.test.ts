@@ -5,19 +5,22 @@ import { inspectRepo, createWorktree } from '../../src/core/worktree.js';
 import { carryUncommitted, copyWorktreeIncludes, matchesInclude, parseIncludePatterns } from '../../src/core/worktree-include.js';
 import { parseCommandLine, runSetupCommand } from '../../src/core/worktree-setup.js';
 import { inTemp } from '../temp.js';
+import type { Platform } from '../../src/platform/contract.js';
+import { must } from '../platform/mock.js';
 
-const git = (platform, cwd, ...args) => platform.proc.run('/usr/bin/git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd });
+const git = (platform: Platform, cwd: string, ...args: string[]) =>
+  platform.proc.run('/usr/bin/git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd });
 
-function sandboxPlatform(home, onRead) {
+function sandboxPlatform(home: string, onRead?: (path: string) => void) {
   const base = createNodePlatform();
-  const readText = async path => {
+  const readText = async (path: string) => {
     onRead?.(path);
     return base.fs.readText(path);
   };
   return { ...base, fs: { ...base.fs, home: async () => home, readText } };
 }
 
-async function initRepo(platform, repo, files) {
+async function initRepo(platform: Platform, repo: string, files: Record<string, string>) {
   await platform.fs.mkdirp(repo);
   await git(platform, repo, 'init', '-q');
   for (const [name, content] of Object.entries(files)) {
@@ -50,14 +53,14 @@ test('worktreeinclude patterns follow gitignore-style matching with negation and
 
 test('worktreeinclude copies only ignored regular files, never overwrites or follows symlinks, and never reads secrets', () => inTemp(async rawRoot => {
   const root = await realpath(rawRoot);
-  const reads = [];
+  const reads: string[] = [];
   const platform = sandboxPlatform(root, path => reads.push(path));
   const repo = `${root}/repo`;
-  const info = await initRepo(platform, repo, {
+  const info = must(await initRepo(platform, repo, {
     'tracked.txt': 'dari-commit\n',
     '.gitignore': '.env\nsecrets/\ndist/\n*.log\ntmp.log\nkeep.log\nlink.env\n',
     '.worktreeinclude': '.env\nsecrets/\ndist/\n*.log\n!keep.log\n!tmp.log\ntracked.txt\nlink.env\n',
-  });
+  }), 'repo info');
   const secret = 'RAHASIA-ENV-123';
   await writeFile(`${repo}/.env`, secret);
   await platform.fs.mkdirp(`${repo}/secrets`);
@@ -91,9 +94,9 @@ test('carryUncommitted recreates local edits, deletion, staged and untracked fil
   const root = await realpath(rawRoot);
   const platform = sandboxPlatform(root);
   const repo = `${root}/repo`;
-  const info = await initRepo(platform, repo, {
+  const info = must(await initRepo(platform, repo, {
     'a.txt': 'awal\n', 'b.txt': 'hapus\n', '.gitignore': '.env\n',
-  });
+  }), 'repo info');
   await writeFile(`${repo}/a.txt`, 'ubah\n');
   await writeFile(`${repo}/staged.txt`, 'baru-staged\n');
   await git(platform, repo, 'add', 'staged.txt');

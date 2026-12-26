@@ -3,6 +3,7 @@ import { createProjectService, DEFAULTS_SETTING } from '../../src/core/projects.
 import { openStore } from '../../src/core/store/repo.js';
 import { createNodePlatform } from '../../src/platform/node.js';
 import { withStoreDir } from '../store/fixture.js';
+import { must } from '../platform/mock.js';
 
 const platform = createNodePlatform();
 
@@ -12,33 +13,35 @@ test('validates project folders, layers defaults, and archives projects with the
   expect(await projects.resolveDefaults()).toEqual({
     agent: 'claude', model: undefined, effort: 'medium', permission: 'edit', cwd: '~', remote: false,
   });
-  const global = { agent: 'codex', model: 'gpt-6', effort: 'high', permission: 'edit', cwd: '~', remote: true };
+  const global = { agent: 'codex', model: 'gpt-6', effort: 'high', permission: 'edit', cwd: '~', remote: true } as const;
   await store.setSetting(DEFAULTS_SETTING, global);
   expect(await projects.resolveDefaults()).toEqual(global);
   expect(await projects.resolveDefaults('missing')).toEqual(global);
   await expect(projects.create({ name: 'Hilang', path: `${dir}/missing` })).rejects.toThrow('Folder proyek');
   await expect(projects.create({ name: 'Berkas', path: `${dir}/stasiunai.db` })).rejects.toThrow('Folder proyek');
 
-  const project = await projects.create({ name: 'Tim', path: dir, defaultEffort: 'low', permission: 'read-only' });
+  const project = must(await projects.create({ name: 'Tim', path: dir, defaultEffort: 'low', permission: 'read-only' }), 'project');
   expect(project.worktreePolicy).toBe('ask');
   expect(project.worktreeCarryChanges).toBe(false);
   expect(project.setupCommand).toBeNull();
-  await expect(projects.update(project.id, { worktreePolicy: 'always' })).rejects.toThrow('Kebijakan worktree');
-  await expect(projects.update(project.id, { worktreeCarryChanges: 'ya' })).rejects.toThrow('Opsi membawa');
+  // Intentionally invalid runtime values to verify validation.
+  await expect(projects.update(project.id, { worktreePolicy: 'always' as unknown as 'ask' })).rejects.toThrow('Kebijakan worktree');
+  await expect(projects.update(project.id, { worktreeCarryChanges: 'ya' as unknown as boolean })).rejects.toThrow('Opsi membawa');
   await expect(projects.update(project.id, { setupCommand: 'bun "install' })).rejects.toThrow('Perintah setup');
   await expect(projects.update(project.id, { setupCommand: 'echo a\nb' })).rejects.toThrow('Perintah setup');
   await projects.update(project.id, {
     worktreePolicy: 'auto', worktreeCarryChanges: true, setupCommand: null,
   });
-  expect((await projects.update(project.id, { setupCommand: 'bun install' })).setupCommand).toBe('bun install');
+  expect((await projects.update(project.id, { setupCommand: 'bun install' }))?.setupCommand).toBe('bun install');
   const auto = await projects.update(project.id, { setupCommand: 'bun install' });
   expect(auto).toMatchObject({ worktreePolicy: 'auto', worktreeCarryChanges: true, setupCommand: 'bun install' });
-  const chat = await store.createConversation({ projectId: project.id });
+  const chat = must(await store.createConversation({ projectId: project.id }), 'conversation');
   expect(await projects.resolveDefaults(project.id)).toEqual({
     ...global, effort: 'low', permission: 'read-only', cwd: dir, remote: false,
   });
   await expect(projects.update(project.id, { path: `${dir}/missing`, name: 'Ganti' })).rejects.toThrow('Folder proyek');
-  expect(await projects.list()).toEqual([auto]);
+  // update() returns ProjectRecord while list() returns narrowed ProjectView[].
+  expect(await projects.list()).toEqual([must(auto, 'updated project') as unknown as Awaited<ReturnType<typeof projects.list>>[number]]);
   await projects.update(project.id, {
     defaultAgent: 'agy', defaultModel: 'neon', defaultEffort: null, remote: true,
   });
@@ -62,7 +65,7 @@ test('ignores stored default choices that the app does not recognize', () => wit
   expect(await projects.resolveDefaults()).toEqual({
     agent: 'claude', model: undefined, effort: 'medium', permission: 'edit', cwd: '~', remote: false,
   });
-  const project = await projects.create({ name: 'Rusak', path: dir, defaultAgent: 'codex', defaultEffort: 'turbo', permission: 'root' });
+  const project = must(await projects.create({ name: 'Rusak', path: dir, defaultAgent: 'codex', defaultEffort: 'turbo', permission: 'root' }), 'project');
   expect(await projects.list()).toEqual([expect.objectContaining({
     defaultAgent: 'codex', defaultEffort: null, permission: null,
   })]);

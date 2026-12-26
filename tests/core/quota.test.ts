@@ -8,6 +8,10 @@ import {
   parseCodexRateLimits,
   selectAgyGroup,
 } from '../../src/core/quota.js';
+import type { DirEntry } from '../../src/platform/contract.js';
+import { mockExecResult, mockPlatform } from '../platform/mock.js';
+
+type QuotaLimitEvent = Parameters<typeof fromClaudeLimit>[0];
 
 const NOW = Date.parse('2026-12-15T02:30:00.000Z');
 
@@ -43,12 +47,15 @@ const REAL_CODEX_LINE = JSON.stringify({
   },
 });
 
-function memoryStorage() {
-  const map = new Map();
+function memoryStorage(): Storage {
+  const map = new Map<string, string>();
   return {
-    getItem: (k) => (map.has(k) ? map.get(k) : null),
-    setItem: (k, v) => { map.set(k, String(v)); },
-    removeItem: (k) => { map.delete(k); },
+    get length() { return map.size; },
+    clear: () => { map.clear(); },
+    key: (index: number) => [...map.keys()][index] ?? null,
+    getItem: (k: string) => (map.has(k) ? map.get(k) ?? null : null),
+    setItem: (k: string, v: string) => { map.set(k, String(v)); },
+    removeItem: (k: string) => { map.delete(k); },
   };
 }
 
@@ -141,13 +148,14 @@ describe('fromClaudeLimit', () => {
     expect(events).toHaveLength(1);
     const limit = events[0];
     expect(limit.type).toBe('limit');
-    expect(limit.windows?.five_hour).toEqual({
+    if (limit.type !== 'limit') throw new Error('Expected limit event');
+    expect((limit.windows as Record<string, unknown> | undefined)?.five_hour).toEqual({
       utilization: 0.15,
       resetsAt: new Date(1797283800 * 1000).toISOString(),
       status: 'allowed',
     });
 
-    const quota = fromClaudeLimit(limit, NOW);
+    const quota = fromClaudeLimit(limit as QuotaLimitEvent, NOW);
     expect(quota).toEqual({
       agent: 'claude',
       updatedAt: new Date(NOW).toISOString(),
@@ -182,7 +190,8 @@ describe('createQuotaStore', () => {
     const storage = memoryStorage();
     const store1 = createQuotaStore(null, { storage, now: () => NOW });
     const [limit] = claude.parseLine(REAL_CLAUDE_RATE_LIMIT, {});
-    store1.recordLimit(limit);
+    if (limit.type !== 'limit') throw new Error('Expected limit event');
+    store1.recordLimit(limit as QuotaLimitEvent);
 
     expect(storage.getItem('stasiunai:quota')).toContain('"remaining":0.85');
 
@@ -192,31 +201,30 @@ describe('createQuotaStore', () => {
 
   test('refreshes Codex via fs.list descending + /usr/bin/tail and Agy without overlap', async () => {
     const storage = memoryStorage();
-    const calls = [];
-    let releaseAgy;
-    const agyGate = new Promise((resolve) => { releaseAgy = resolve; });
+    const calls: Array<[string, string[]]> = [];
+    let releaseAgy: () => void = () => {};
+    const agyGate = new Promise<void>((resolve) => { releaseAgy = resolve; });
 
-    const dirs = {
+    const dirs: Record<string, DirEntry[]> = {
       '/Users/dev/.codex/sessions': [
-        { name: '2025', isDirectory: true, isFile: false },
-        { name: '2026', isDirectory: true, isFile: false },
+        { name: '2025', isDirectory: true, isFile: false, isSymbolicLink: false },
+        { name: '2026', isDirectory: true, isFile: false, isSymbolicLink: false },
       ],
       '/Users/dev/.codex/sessions/2026': [
-        { name: '11', isDirectory: true, isFile: false },
-        { name: '12', isDirectory: true, isFile: false },
+        { name: '11', isDirectory: true, isFile: false, isSymbolicLink: false },
+        { name: '12', isDirectory: true, isFile: false, isSymbolicLink: false },
       ],
       '/Users/dev/.codex/sessions/2026/12': [
-        { name: '14', isDirectory: true, isFile: false },
-        { name: '15', isDirectory: true, isFile: false },
+        { name: '14', isDirectory: true, isFile: false, isSymbolicLink: false },
+        { name: '15', isDirectory: true, isFile: false, isSymbolicLink: false },
       ],
       '/Users/dev/.codex/sessions/2026/12/15': [
-        { name: 'rollout-2026-12-15T08-00-00-old.jsonl', isDirectory: false, isFile: true },
-        { name: 'rollout-2026-12-15T09-30-00-new.jsonl', isDirectory: false, isFile: true },
+        { name: 'rollout-2026-12-15T08-00-00-old.jsonl', isDirectory: false, isFile: true, isSymbolicLink: false },
+        { name: 'rollout-2026-12-15T09-30-00-new.jsonl', isDirectory: false, isFile: true, isSymbolicLink: false },
       ],
     };
 
-    const platform = {
-      kind: 'fake',
+    const platform = mockPlatform({
       fs: {
         home: async () => '/Users/dev',
         list: async (path) => {
@@ -228,16 +236,16 @@ describe('createQuotaStore', () => {
         run: async (cmd, args) => {
           calls.push([cmd, args]);
           if (cmd === '/usr/bin/tail') {
-            return { stdout: REAL_CODEX_LINE, stderr: '', code: 0, signal: null, truncated: false };
+            return mockExecResult({ stdout: REAL_CODEX_LINE });
           }
           if (cmd === '/Users/dev/.local/bin/agy') {
             await agyGate;
-            return { stdout: REAL_AGY_USAGE, stderr: '', code: 0, signal: null, truncated: false };
+            return mockExecResult({ stdout: REAL_AGY_USAGE });
           }
           throw new Error(`unexpected cmd ${cmd}`);
         },
       },
-    };
+    });
 
     const store = createQuotaStore(platform, { storage, now: () => NOW });
 
@@ -263,8 +271,7 @@ describe('createQuotaStore', () => {
 
   test('returns null cleanly when platform commands fail or files are missing', async () => {
     const storage = memoryStorage();
-    const failingPlatform = {
-      kind: 'fake',
+    const failingPlatform = mockPlatform({
       fs: {
         home: async () => '/Users/dev',
         list: async () => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); },
@@ -272,7 +279,7 @@ describe('createQuotaStore', () => {
       proc: {
         run: async () => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); },
       },
-    };
+    });
 
     const store = createQuotaStore(failingPlatform, { storage, now: () => NOW });
     expect(await store.refresh('agy')).toBeNull();
@@ -293,8 +300,9 @@ test('Claude weekly updates without unified windows never replace the five-hour 
   const store = createQuotaStore(null, { storage: null, now: () => NOW });
   store.recordLimit({ agent: 'claude', utilization: 0.25, status: 'allowed' });
   const [event] = claude.parseLine(JSON.stringify({ type: 'rate_limit_event',
-    rate_limit_info: { rateLimitType: 'seven_day', status: 'rejected', utilization: 1 } }));
-  store.recordLimit(event);
-  expect(store.status('claude').window.kind).toBe('week');
-  expect(store.status('claude').group.windows.find(win => win.kind === '5h').remaining).toBe(0.75);
+    rate_limit_info: { rateLimitType: 'seven_day', status: 'rejected', utilization: 1 } }), {});
+  if (event.type !== 'limit') throw new Error('Expected limit event');
+  store.recordLimit(event as QuotaLimitEvent);
+  expect(store.status('claude')?.window?.kind).toBe('week');
+  expect(store.status('claude')?.group?.windows.find(win => win.kind === '5h')?.remaining).toBe(0.75);
 });
