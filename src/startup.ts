@@ -1,4 +1,5 @@
 import { probeDesktop, createPlatform as createDesktopPlatform, initDesktopWindow, requestInstall, openInstalledApp, setDockIcon } from './platform/desktop.js';
+import { createTauriPlatform, isTauri } from './platform/tauri.js';
 import { createDemoPlatform } from './ui/demo.js';
 import { renderAppIconDataUrl, watchIconMode } from './ui/icon.js';
 import { renderInstallGate } from './ui/gate.js';
@@ -8,13 +9,18 @@ import type { Store } from './ui/state.js';
 interface DetectPlatformOptions {
   root: HTMLElement | null;
   store: Store;
-  activate: (mode: 'desktop' | 'bridge' | 'demo' | 'fake', platform: Platform) => Promise<void>;
+  activate: (mode: 'desktop' | 'tauri' | 'bridge' | 'demo' | 'fake', platform: Platform) => Promise<void>;
 }
 
 /**
  * Detect and initialize platform: desktop -> bridge -> fake/demo, or install gate.
  */
 export async function detectPlatform({ root, store, activate }: DetectPlatformOptions) {
+  if (isTauri()) {
+    await activate('tauri', createTauriPlatform());
+    return;
+  }
+
   const loopback = ['127.0.0.1', 'localhost'].includes(location.hostname);
   const query = new URLSearchParams(location.search);
 

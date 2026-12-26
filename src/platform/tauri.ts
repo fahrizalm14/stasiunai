@@ -1,0 +1,200 @@
+import type { ExecResult, OutputChannel, Platform, ProcessHandle, PtyHandle, RunOptions, SpawnOptions } from './contract.js';
+
+type Channel<T> = { onmessage: (message: T) => void };
+interface TauriApi {
+  core: {
+    invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
+    Channel: new <T>() => Channel<T>;
+  };
+  event: {
+    listen<T>(event: string, listener: (event: { payload: T }) => void): Promise<() => void>;
+  };
+}
+
+function api() {
+  return (window as Window & { __TAURI__?: TauriApi }).__TAURI__;
+}
+
+export function isTauri() {
+  return location.protocol === 'tauri:' && location.hostname === 'localhost' && Boolean(api()?.core);
+}
+
+function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  return api()!.core.invoke<T>(command, args).catch((error: unknown) => {
+    const native = error as { code?: string; message?: string } | null;
+    throw Object.assign(new Error(native?.message ?? String(error)), { code: native?.code });
+  });
+}
+
+type Exit = [code: number | null, signal: string | null];
+type ProcessEvent = { event: OutputChannel; data: string }
+  | { event: 'truncated' }
+  | { event: 'exit'; code: number | null; signal: string | null };
+
+function stream<T>() {
+  const listeners: ((event: T) => void)[] = [];
+  const pending: T[] = [];
+  return {
+    emit(event: T) {
+      if (!listeners.length) pending.push(event);
+      for (const listener of listeners) listener(event);
+    },
+    listen(listener: (event: T) => void) {
+      listeners.push(listener);
+      for (const event of pending.splice(0)) listener(event);
+    },
+  };
+}
+
+function completion<T>() {
+  const listeners: ((value: T) => void)[] = [];
+  let result: { value: T } | undefined;
+  return {
+    done(value: T) {
+      result = { value };
+      for (const listener of listeners.splice(0)) listener(value);
+    },
+    listen(listener: (value: T) => void) {
+      const completed = result;
+      if (completed) queueMicrotask(() => listener(completed.value));
+      else listeners.push(listener);
+    },
+  };
+}
+
+function spawn(cmd: string, args: string[], opts: SpawnOptions & Pick<RunOptions, 'timeout'> = {}) {
+  if (!cmd.startsWith('/')) throw Object.assign(new Error('Path perintah harus absolut.'), { code: 'EINVAL' });
+
+  const output = { stdout: stream<string>(), stderr: stream<string>() };
+  const exit = completion<Exit>();
+  const error = completion<Error>();
+  let stopped = false;
+  let truncated = false;
+  const onEvent = new (api()!.core.Channel)<ProcessEvent>();
+  onEvent.onmessage = message => {
+    switch (message.event) {
+      case 'exit':
+        stopped = true;
+        exit.done([message.code, message.signal]);
+        break;
+      case 'truncated':
+        truncated = true;
+        break;
+      default:
+        output[message.event].emit(message.data);
+    }
+  };
+  let failed: Error | undefined;
+  const started = call<{ id: number; pid: number }>('proc_spawn', {
+    cmd, args, cwd: opts.cwd, env: opts.env, timeout: opts.timeout, onEvent,
+  }).catch(reason => {
+    failed = reason;
+    error.done(reason);
+    exit.done([null, null]);
+    return null;
+  });
+
+  async function control(command: string, args?: Record<string, unknown>) {
+    const info = await started;
+    if (command === 'proc_write' && failed) throw failed;
+    if (info && (!stopped || command === 'proc_write')) await call(command, { id: info.id, ...args });
+  }
+
+  const handle: ProcessHandle = {
+    pid: started.then(info => info?.pid ?? null),
+    onOutput: (event, listener) => output[event].listen(listener),
+    onExit: listener => exit.listen(values => listener(...values)),
+    onError: error.listen,
+    write: data => control('proc_write', { data }),
+    end: () => control('proc_end'),
+    kill: (signal = 'SIGTERM') => control('proc_kill', { signal }),
+  };
+  return Object.assign(handle, { wasTruncated: () => truncated });
+}
+
+async function run(cmd: string, args: string[], opts: RunOptions = {}): Promise<ExecResult> {
+  const handle = spawn(cmd, args, opts);
+  const output = { stdout: [] as string[], stderr: [] as string[] };
+  return new Promise((resolve, reject) => {
+    for (const event of ['stdout', 'stderr'] as const) {
+      handle.onOutput(event, chunk => output[event].push(chunk));
+    }
+    handle.onError(reject);
+    handle.onExit((code, signal) => resolve({
+      stdout: output.stdout.join(''), stderr: output.stderr.join(''), code, signal, truncated: handle.wasTruncated(),
+    }));
+    void (async () => {
+      try {
+        if (opts.input != null) await handle.write(opts.input);
+      } catch (error) {
+        if ((error as { code?: string }).code !== 'EPIPE') {
+          reject(error);
+          await handle.kill('SIGKILL').catch(() => {});
+        }
+      } finally {
+        await handle.end().catch(reject);
+      }
+    })();
+  });
+}
+
+const spawnPty: Platform['pty']['spawn'] = (opts = {}) => {
+  const data = stream<string>();
+  const exit = completion<{ exitCode: number }>();
+  const onEvent = new (api()!.core.Channel)<{ event: 'data'; data: string } | { event: 'exit'; code: number }>();
+  onEvent.onmessage = event => {
+    if (event.event === 'data') data.emit(event.data);
+    else exit.done({ exitCode: event.code });
+  };
+  const started = call<number>('pty_spawn', { ...opts, onEvent });
+  void started.catch(() => exit.done({ exitCode: 1 }));
+  async function control(command: string, args?: Record<string, unknown>) {
+    await call(command, { id: await started, ...args });
+  }
+  return {
+    onData: data.listen,
+    onExit: exit.listen,
+    write: data => control('pty_write', { data }),
+    resize: (cols, rows) => control('pty_resize', { cols, rows }),
+    kill: () => control('pty_kill'),
+  } satisfies PtyHandle;
+};
+
+export function createTauriPlatform(): Platform {
+  const granted = async () => 'granted' as const;
+  return {
+    kind: 'tauri',
+    accessState: granted,
+    requestAccess: granted,
+    proc: { spawn, run },
+    pty: { spawn: spawnPty },
+    fs: {
+      readText: path => call('fs_read_text', { path }),
+      writeText: (path, data) => call('fs_write_text', { path, data }),
+      appendText: (path, data) => call('fs_append_text', { path, data }),
+      list: path => call('fs_list', { path }),
+      exists: path => call('fs_exists', { path }),
+      mkdirp: path => call('fs_mkdirp', { path }),
+      trash: path => call('fs_trash', { path }),
+      rename: (from, to) => call('fs_rename', { from, to }),
+      home: () => call('fs_home'),
+    },
+    app: {
+      notify: text => call('app_notify', { text }),
+      setBadge: text => call('app_set_badge', { text }),
+      openPath: path => call('app_open_path', { path }),
+    },
+  };
+}
+
+export function putTauriPreview(html: string) {
+  return call<string>('preview_put', { html });
+}
+
+export function removeTauriPreview(url: string) {
+  return call<void>('preview_remove', { url });
+}
+
+export function listenForTauriDrop(listener: (paths: string[]) => void) {
+  return api()!.event.listen<{ paths: string[] }>('tauri://drag-drop', ({ payload }) => listener(payload.paths));
+}

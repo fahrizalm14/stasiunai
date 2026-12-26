@@ -172,7 +172,7 @@ export function createPersistence({
   }
 
   function init(platform: Platform): Promise<void> | undefined {
-    if (platform?.kind !== 'bridge' &&
+    if (platform?.kind !== 'bridge' && platform?.kind !== 'tauri' &&
         !(platform?.kind === 'desktop' && state.accessState === 'granted')) return;
     if (initialization || state.storageReady) return initialization ?? undefined;
     state.storageOpening = true;

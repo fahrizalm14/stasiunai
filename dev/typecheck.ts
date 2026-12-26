@@ -14,6 +14,10 @@ export const STRICT_PATHS = [
   'src/startup.ts',
   'dev/',
   'scripts/',
+  'tests/platform-contract.ts',
+  'tests/platform-contract.test.ts',
+  'tests/platform-contract-node.ts',
+  'tests/platform-contract-tauri.ts',
 ];
 
 const FILE_ERROR = /^(.+?)\(\d+,\d+\): error TS\d+:/;

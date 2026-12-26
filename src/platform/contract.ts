@@ -60,7 +60,7 @@ export interface PtyHandle {
 }
 
 export interface Platform {
-  kind: 'desktop' | 'node' | 'bridge' | 'fake';
+  kind: 'desktop' | 'node' | 'bridge' | 'fake' | 'tauri';
   /** State of the permission needed to run agents and touch files ("full-access" on desktop). */
   accessState: () => Promise<AccessState>;
   /** Ask for that permission. Call only from a user action (click). */

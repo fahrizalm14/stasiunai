@@ -1,0 +1,35 @@
+{
+  "identifier": "main",
+  "description": "Local main webview",
+  "local": true,
+  "webviews": [
+    "main"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-start-dragging",
+    "allow-proc-spawn",
+    "allow-proc-write",
+    "allow-proc-end",
+    "allow-proc-kill",
+    "allow-pty-spawn",
+    "allow-pty-write",
+    "allow-pty-resize",
+    "allow-pty-kill",
+    "allow-fs-read-text",
+    "allow-fs-write-text",
+    "allow-fs-append-text",
+    "allow-fs-list",
+    "allow-fs-exists",
+    "allow-fs-mkdirp",
+    "allow-fs-rename",
+    "allow-fs-trash",
+    "allow-fs-home",
+    "allow-app-notify",
+    "allow-app-set-badge",
+    "allow-app-open-path",
+    "allow-preview-put",
+    "allow-preview-remove"
+  ]
+}

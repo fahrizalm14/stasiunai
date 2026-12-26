@@ -53,7 +53,7 @@ dialog::backdrop {
   border-radius: var(--radius-control);
 }
 
-html[data-platform="desktop"] .panel-confirm-dialog {
+html:is([data-platform="desktop"], [data-platform="tauri"]) .panel-confirm-dialog {
   margin-block: var(--titlebar-height) auto;
   border-start-start-radius: 0;
   border-start-end-radius: 0;

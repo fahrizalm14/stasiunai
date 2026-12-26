@@ -15,7 +15,7 @@
 }
 
 /* The 52px rail only covers part of the 80px traffic-light inset. */
-html[data-platform="desktop"] .app-shell.is-sidebar-rail:not(.is-sidebar-collapsed) .chat-topbar {
+html:is([data-platform="desktop"], [data-platform="tauri"]) .app-shell.is-sidebar-rail:not(.is-sidebar-collapsed) .chat-topbar {
   padding-left: 28px;
 }
 
@@ -43,14 +43,14 @@ html[data-platform="desktop"] .app-shell.is-sidebar-rail:not(.is-sidebar-collaps
 }
 
 .app-shell.is-sidebar-rail .sidebar-brand,
-html[data-platform="desktop"] .app-shell.is-sidebar-rail .sidebar-brand {
+html:is([data-platform="desktop"], [data-platform="tauri"]) .app-shell.is-sidebar-rail .sidebar-brand {
   justify-content: center;
   padding: 0;
   width: 100%;
 }
 
 /* In the desktop window the traffic lights sit over the rail's top strip: keep it empty. */
-html[data-platform="desktop"] .app-shell.is-sidebar-rail .brand-identity,
+html:is([data-platform="desktop"], [data-platform="tauri"]) .app-shell.is-sidebar-rail .brand-identity,
 .app-shell.is-sidebar-rail .sidebar-brand-spacer,
 .app-shell.is-sidebar-rail .sidebar-toggle-btn,
 .app-shell.is-sidebar-rail .brand-name,
