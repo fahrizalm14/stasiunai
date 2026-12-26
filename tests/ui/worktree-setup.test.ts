@@ -3,18 +3,23 @@ import { realpath, writeFile } from 'node:fs/promises';
 import { createNodePlatform } from '../../src/platform/node.js';
 import { openStore } from '../../src/core/store/repo.js';
 import { createConversationService } from '../../src/core/conversations.js';
-import { createConversation, createStore } from '../../src/ui/state.js';
+import { createConversation, createStore, type Conversation, type Project } from '../../src/ui/state.js';
 import { createChatTurns } from '../../src/ui/turns.js';
-import { createTaskFeatures } from '../../src/ui/task-wiring.js';
+import { createTaskFeatures, type TaskFeaturesDeps } from '../../src/ui/task-wiring.js';
 import { withStoreDir } from '../store/fixture.js';
-import { withDOM } from './dom-fixture.js';
+import { requireItem, requireLast, withDOM } from './dom-fixture.js';
+import { partial } from './partial-fixtures.js';
+import type { AgentEvent, AgentId } from '../../src/core/types.js';
+import type { AgentOptions } from '../../src/core/agents/common.js';
+import type { Platform } from '../../src/platform/contract.js';
+import type { ProjectFields } from '../../src/core/store/records.js';
 
 const nodePlatform = createNodePlatform();
-const git = (platform, cwd, ...args) => platform.proc.run('/usr/bin/git', [
+const git = (platform: Platform, cwd: string, ...args: string[]) => platform.proc.run('/usr/bin/git', [
   '-c', 'user.email=t@t', '-c', 'user.name=t', ...args,
 ], { cwd });
 
-const until = async (check, label = 'condition') => {
+const until = async (check: () => unknown, label = 'condition') => {
   const deadline = Date.now() + 4_000;
   while (!check()) {
     if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
@@ -23,21 +28,21 @@ const until = async (check, label = 'condition') => {
 };
 
 function controlledAgent() {
-  const runs = [];
-  async function* startTurn(_platform, _agent, options) {
-    const gate = Promise.withResolvers();
-    const run = { options, release: (events = []) => gate.resolve(events) };
+  const runs: { options: AgentOptions; release: (events?: AgentEvent[]) => void }[] = [];
+  async function* startTurn(_platform: Platform, _agent: AgentId, options: AgentOptions): AsyncGenerator<AgentEvent> {
+    const gate = Promise.withResolvers<AgentEvent[]>();
+    const run = { options, release: (events: AgentEvent[] = []) => gate.resolve(events) };
     runs.push(run);
     yield { type: 'session', sessionId: options.sessionId ?? `session-${runs.length}` };
     yield* await gate.promise;
-    yield { type: 'done', status: options.signal.aborted ? 'stopped' : 'success' };
+    yield { type: 'done', status: options.signal?.aborted ? 'stopped' : 'success' };
   }
   return { runs, startTurn };
 }
 
-async function createEnv(dir, projectInput = {}) {
+async function createEnv(dir: string, projectInput: ProjectFields = {}) {
   const home = await realpath(dir);
-  const platform = { ...nodePlatform, fs: { ...nodePlatform.fs, home: async () => home } };
+  const platform: Platform = { ...nodePlatform, fs: { ...nodePlatform.fs, home: async () => home } };
   const repoDir = `${home}/repo`;
   await platform.fs.mkdirp(repoDir);
   await git(platform, repoDir, 'init', '-q');
@@ -54,14 +59,22 @@ async function createEnv(dir, projectInput = {}) {
   const project = await repo.createProject({
     name: 'Proyek', path: repoDir, worktreePolicy: 'auto', ...projectInput,
   });
-  store.state.projects.push(project);
+  if (!project) throw new Error('Expected created project');
+  store.state.projects.push(project as Project);
   const agent = controlledAgent();
-  const toasts = [];
-  let turns;
+  const toasts: { message: string; tone?: string }[] = [];
+  let turns!: ReturnType<typeof createChatTurns>;
   const features = createTaskFeatures({
     store, getTurns: () => turns,
-    persistence: { getRepo: () => repo, getChatsService: () => chats, ensureLoaded: async conv => { conv.loaded = true; } },
-    quota: { status: () => ({ state: 'available' }), attachRepo: async () => {} },
+    persistence: partial<TaskFeaturesDeps['persistence']>({
+      getRepo: () => repo,
+      getChatsService: () => chats,
+      ensureLoaded: async conv => { conv.loaded = true; },
+    }),
+    quota: partial<TaskFeaturesDeps['quota']>({
+      status: () => partial<ReturnType<TaskFeaturesDeps['quota']['status']>>({ state: 'available' }),
+      attachRepo: async () => {},
+    }),
     getPlatform: () => platform,
   });
   features.setToast((message, options) => toasts.push({ message, tone: options?.tone }));
@@ -70,7 +83,7 @@ async function createEnv(dir, projectInput = {}) {
     scheduleFrame: queueMicrotask, getPermissionEnv: () => ({ platformKind: 'bridge', accessState: 'granted' }),
     onTurnSettled: (conv, _agent, message, info) => features.queue.onSettled(conv, message, info),
   });
-  const chat = (extra = {}) => {
+  const chat = (extra: Partial<Conversation> = {}) => {
     const conv = createConversation({
       cwd: repoDir, projectId: project.id, activeModel: 'sonnet', activePermission: 'edit', ...extra,
     });
@@ -95,15 +108,15 @@ test('auto worktree copies ignored includes, carries uncommitted changes, and sh
     await until(() => env.agent.runs.length === 1, 'first run');
     await env.features.submit(b, { prompt: 'paralel' });
     await until(() => env.agent.runs.length === 2, 'auto worktree run');
-    const run = env.agent.runs.find(entry => entry.options.prompt.startsWith('paralel\n\nStasiunAI session: '));
-    const worktreePath = run.options.cwd;
+    const run = requireItem(env.agent.runs, entry => entry.options.prompt.startsWith('paralel\n\nStasiunAI session: '), 'auto worktree run');
+    const worktreePath = run.options.cwd ?? '';
     expect(await env.platform.fs.readText(`${worktreePath}/.env`)).toBe(secret);
     expect(await env.platform.fs.readText(`${worktreePath}/note.md`)).toBe('ubah-lokal\n');
     expect(await env.platform.fs.readText(`${worktreePath}/untracked.txt`)).toBe('baru\n');
     expect(await env.platform.fs.readText(`${env.repoDir}/note.md`)).toBe('ubah-lokal\n');
 
-    const assistant = b.messages.findLast(message => message.role === 'assistant');
-    expect(assistant.steps[0]).toMatchObject({
+    const assistant = requireItem(b.messages.toReversed(), message => message.role === 'assistant', 'assistant message');
+    expect(assistant.steps?.[0]).toMatchObject({
       kind: 'command', title: 'Setup proyek', detail: 'siap-setup', state: 'done',
       info: { op: 'command', command: '/bin/echo siap-setup' },
     });
@@ -111,11 +124,11 @@ test('auto worktree copies ignored includes, carries uncommitted changes, and sh
     expect(env.toasts.some(item => item.message.includes('ikut dibawa'))).toBe(true);
     expect(env.toasts.every(item => !item.message.includes(secret))).toBe(true);
 
-    env.agent.runs[1].release([{ type: 'text', delta: 'ok b' }]);
-    env.agent.runs[0].release([{ type: 'text', delta: 'ok a' }]);
+    env.agent.runs[1]?.release([{ type: 'text', delta: 'ok b' }]);
+    env.agent.runs[0]?.release([{ type: 'text', delta: 'ok a' }]);
     await until(() => !a.running && !b.running && !env.features.queue.all().length, 'idle');
     const stored = await env.repo.listMessages(b.id);
-    const storedAssistant = stored.find(message => message.role === 'assistant');
+    const storedAssistant = requireItem(stored, message => message.role === 'assistant', 'stored assistant');
     expect(storedAssistant.steps[0]).toMatchObject({ title: 'Setup proyek', detail: 'siap-setup' });
   });
 }));
@@ -129,10 +142,10 @@ test('a failing setup command records an error work step without blocking the tu
     await until(() => env.agent.runs.length === 1, 'first run');
     await env.features.submit(b, { prompt: 'paralel' });
     await until(() => env.agent.runs.length === 2, 'worktree run');
-    const assistant = b.messages.findLast(message => message.role === 'assistant');
-    expect(assistant.steps[0]).toMatchObject({ kind: 'command', state: 'error' });
-    env.agent.runs[1].release([{ type: 'text', delta: 'ok b' }]);
-    env.agent.runs[0].release([{ type: 'text', delta: 'ok a' }]);
+    const assistant = requireItem(b.messages.toReversed(), message => message.role === 'assistant', 'assistant message');
+    expect(assistant.steps?.[0]).toMatchObject({ kind: 'command', state: 'error' });
+    env.agent.runs[1]?.release([{ type: 'text', delta: 'ok b' }]);
+    env.agent.runs[0]?.release([{ type: 'text', delta: 'ok a' }]);
     await until(() => !a.running && !b.running && !env.features.queue.all().length, 'idle');
     expect(b.messages.find(message => message.id === assistant.id)?.status).toBe('done');
   });
@@ -148,11 +161,11 @@ test('without the carry option the dirty origin warning stays and local changes 
     await until(() => env.agent.runs.length === 1, 'first run');
     await env.features.submit(b, { prompt: 'paralel' });
     await until(() => env.agent.runs.length === 2, 'worktree run');
-    const worktreePath = env.agent.runs.find(entry => entry.options.prompt.startsWith('paralel\n\nStasiunAI session: ')).options.cwd;
+    const worktreePath = requireItem(env.agent.runs, entry => entry.options.prompt.startsWith('paralel\n\nStasiunAI session: '), 'auto worktree run').options.cwd ?? '';
     expect(await env.platform.fs.readText(`${worktreePath}/note.md`)).toBe('awal\n');
-    expect(env.toasts.at(-1).message).toContain('tetap di folder asal');
-    env.agent.runs[1].release([{ type: 'text', delta: 'ok b' }]);
-    env.agent.runs[0].release([{ type: 'text', delta: 'ok a' }]);
+    expect(requireLast(env.toasts, 'warning toast').message).toContain('tetap di folder asal');
+    env.agent.runs[1]?.release([{ type: 'text', delta: 'ok b' }]);
+    env.agent.runs[0]?.release([{ type: 'text', delta: 'ok a' }]);
     await until(() => !a.running && !b.running && !env.features.queue.all().length, 'idle');
   });
 }));

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { bindCloseGuard, shouldConfirmBeforeUnload } from '../../src/ui/close-guard.js';
 
-const idleState = (platformMode) => ({
+const idleState = (platformMode: string) => ({
   platformMode,
   runningCount: 0,
   hasBackgroundWork: false,
@@ -27,10 +27,12 @@ test('requests close confirmation in non-desktop modes when busy or dirty', () =
 });
 
 test('bindCloseGuard prevents beforeunload only when check returns true and supports unsubscribe', () => {
-  const listeners = new Map();
-  const target = {
-    addEventListener(type, fn) { listeners.set(type, fn); },
-    removeEventListener(type, fn) {
+  const listeners = new Map<string, (event: BeforeUnloadEvent) => void>();
+  const target: Pick<Window, 'addEventListener' | 'removeEventListener'> = {
+    addEventListener(type: string, fn: EventListenerOrEventListenerObject) {
+      if (typeof fn === 'function') listeners.set(type, fn as (event: BeforeUnloadEvent) => void);
+    },
+    removeEventListener(type: string, fn: EventListenerOrEventListenerObject) {
       if (listeners.get(type) === fn) listeners.delete(type);
     },
   };
@@ -42,20 +44,20 @@ test('bindCloseGuard prevents beforeunload only when check returns true and supp
 
   const idleEvent = {
     prevented: false,
-    returnValue: undefined,
+    returnValue: undefined as unknown,
     preventDefault() { this.prevented = true; },
   };
-  handler(idleEvent);
+  handler?.(idleEvent as unknown as BeforeUnloadEvent);
   expect(idleEvent.prevented).toBe(false);
   expect(idleEvent.returnValue).toBeUndefined();
 
   shouldConfirm = true;
   const confirmEvent = {
     prevented: false,
-    returnValue: undefined,
+    returnValue: undefined as unknown,
     preventDefault() { this.prevented = true; },
   };
-  handler(confirmEvent);
+  handler?.(confirmEvent as unknown as BeforeUnloadEvent);
   expect(confirmEvent.prevented).toBe(true);
   expect(confirmEvent.returnValue).toBe('');
 

@@ -1,47 +1,78 @@
 import { expect, test } from 'bun:test';
-import { createNodePlatform } from '../../src/platform/node.js';
-import { openStore } from '../../src/core/store/repo.js';
+import type { AgentOptions } from '../../src/core/agents/common.js';
 import { createConversationService } from '../../src/core/conversations.js';
-import { createConversation, createStore } from '../../src/ui/state.js';
-import { createChatTurns } from '../../src/ui/turns.js';
-import { createTaskQueue } from '../../src/ui/task-queue.js';
+import { openStore } from '../../src/core/store/repo.js';
+import type { AgentEvent, AgentId, StepInfo } from '../../src/core/types.js';
+import type { Platform } from '../../src/platform/contract.js';
+import { createNodePlatform } from '../../src/platform/node.js';
+import { createConversation, createStore, type Conversation } from '../../src/ui/state.js';
 import { mapStoredConversation, mapStoredMessage } from '../../src/ui/stored-chat.js';
+import { createTaskQueue, type TaskQueueDeps } from '../../src/ui/task-queue.js';
+import { createChatTurns } from '../../src/ui/turns.js';
 import { createWorktrees } from '../../src/ui/worktrees.js';
 import { withStoreDir } from '../store/fixture.js';
+import { makePartialPlatform } from './editor-platform-fixture.js';
+import { partial } from './partial-fixtures.js';
+
+type StoreRepo = NonNullable<Awaited<ReturnType<typeof openStore>>>;
+
+interface ControlledRun {
+  agent: AgentId;
+  options: AgentOptions;
+  events: AgentEvent[];
+  release: (events?: AgentEvent[]) => void;
+}
+
+interface InputRun {
+  options: AgentOptions;
+  added: { text: string; id: string }[];
+  read?: { text: string; id: string }[];
+  wake: (() => void) | null;
+  finish: (() => void) | null;
+}
 
 const nodePlatform = createNodePlatform();
 const FENCE = '`'.repeat(3);
 
+function requireValue<T>(value: T | null | undefined, label: string): T {
+  if (value === null || value === undefined) throw new Error(`Expected ${label}`);
+  return value;
+}
+
 /** A fake CLI whose turns finish when the test releases them. */
 function controlledAgent() {
-  const runs = [];
-  async function* startTurn(_platform, agent, options) {
-    const gate = Promise.withResolvers();
-    const run = { agent, options, events: [], release: (events = []) => gate.resolve(events) };
+  const runs: ControlledRun[] = [];
+  async function* startTurn(_platform: Platform, agent: AgentId, options: AgentOptions): AsyncGenerator<AgentEvent> {
+    const gate = Promise.withResolvers<AgentEvent[]>();
+    const run: ControlledRun = { agent, options, events: [], release: (events = []) => gate.resolve(events) };
     runs.push(run);
     yield { type: 'session', sessionId: options.sessionId ?? `session-${runs.length}` };
     const events = await gate.promise;
     yield* events;
-    if (!events.some(event => event.type === 'done')) yield { type: 'done', status: options.signal.aborted ? 'stopped' : 'success' };
+    if (!events.some(event => event.type === 'done')) yield { type: 'done', status: options.signal?.aborted ? 'stopped' : 'success' };
   }
   return { runs, startTurn };
 }
 
-async function setup(dir, { quotaState } = {}) {
+async function setup(dir: string, { quotaState }: { quotaState?: TaskQueueDeps['quotaState'] } = {}) {
   const repo = await openStore(nodePlatform, { dir });
   const chats = createConversationService(nodePlatform, repo);
   const store = createStore();
   store.state.platformMode = 'bridge';
   store.state.modelsByAgent.claude = [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }];
   const agent = controlledAgent();
-  let queue;
+  let queue: ReturnType<typeof createTaskQueue>;
   const turns = createChatTurns({
-    store, getPlatform: () => ({ kind: 'bridge' }), getChats: () => chats, startTurn: agent.startTurn,
-    scheduleFrame: queueMicrotask, getPermissionEnv: () => ({ platformKind: 'bridge', accessState: 'granted' }),
+    store,
+    getPlatform: () => makePartialPlatform({ kind: 'bridge' }),
+    getChats: () => chats,
+    startTurn: agent.startTurn,
+    scheduleFrame: queueMicrotask,
+    getPermissionEnv: () => ({ platformKind: 'bridge', accessState: 'granted' }),
     onTurnSettled: (conv, _agent, message, info) => queue.onSettled(conv, message, info),
   });
   queue = createTaskQueue({ store, turns, getRepo: () => repo, getChats: () => chats, quotaState });
-  const chat = (cwd) => {
+  const chat = (cwd: string) => {
     const conv = createConversation({ cwd, activeModel: 'sonnet', activePermission: 'edit' });
     store.state.conversations.push(conv);
     return conv;
@@ -49,7 +80,9 @@ async function setup(dir, { quotaState } = {}) {
   return { repo, chats, store, turns, queue, agent, chat };
 }
 
-const until = async (check, label = 'condition') => {
+type TestEnv = Awaited<ReturnType<typeof setup>>;
+
+const until = async (check: () => boolean, label = 'condition') => {
   const deadline = Date.now() + 3_000;
   while (!check()) {
     if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
@@ -168,9 +201,9 @@ test('after a reload, running turns are interrupted and queued messages wait for
   expect(after.queue.interruptedFor(conv.id)).toHaveLength(1);
   reopened.messages = (await after.repo.listMessages(conv.id)).map(mapStoredMessage);
   await after.queue.decorate(reopened);
-  const cut = reopened.messages.find(message => message.role === 'assistant');
+  const cut = requireValue(reopened.messages.find(message => message.role === 'assistant'), 'interrupted message');
   expect(cut.status).toBe('interrupted');
-  expect(cut.retryContext.prompt).toBe('berjalan');
+  expect(cut.retryContext?.prompt).toBe('berjalan');
   expect(after.agent.runs).toHaveLength(0);
 
   after.queue.resume(conv.id);
@@ -221,7 +254,7 @@ test('a question holds its chat, another chat keeps running, and a double answer
   await queue.submit(a, { prompt: 'pesan berikutnya' });
   agent.runs[0].release([{ type: 'text', delta: `Perlu konfirmasi.\n${FENCE}stasiunai-question\nWarna apa?\n- Merah\n- Biru\n${FENCE}\n` }]);
   await until(() => !a.running, 'A asks');
-  const asked = a.messages.at(-1);
+  const asked = requireValue(a.messages.at(-1), 'asked message');
   expect(asked.question).toMatchObject({ prompt: 'Warna apa?', options: ['Merah', 'Biru'], status: 'pending' });
   expect(queue.holdReason(a)).toBe('question');
   await queue.submit(b, { prompt: 'chat B' });
@@ -240,7 +273,7 @@ test('a question holds its chat, another chat keeps running, and a double answer
   const [stored] = await repo.listQuestions(a.id);
   expect(stored).toMatchObject({ status: 'answered', answer: 'Biru' });
   const done = await repo.listQueue({ conversationId: a.id, statuses: ['done'] });
-  expect(done.sort((p, q) => p.startedAt - q.startedAt).map(item => item.kind)).toEqual(['message', 'answer', 'message']);
+  expect(done.sort((p, q) => (p.startedAt ?? 0) - (q.startedAt ?? 0)).map(item => item.kind)).toEqual(['message', 'answer', 'message']);
 }));
 
 test('a read-only refusal offers Edit di folder and retries once with the same prompt', () => withStoreDir(async dir => {
@@ -254,7 +287,7 @@ test('a read-only refusal offers Edit di folder and retries once with the same p
     { type: 'denied', tool: 'Write', path: '/work/a/ringkasan.md', write: true },
   ]);
   await until(() => !conv.running, 'blocked');
-  const message = conv.messages.at(-1);
+  const message = requireValue(conv.messages.at(-1), 'blocked message');
   expect(message.status).toBe('done');
   expect(message.blocked).toMatchObject({ state: 'blocked', source: 'preset', actions: ['change-permission'], folder: '/work/a' });
   const [saved] = (await repo.listMessages(conv.id)).filter(row => row.role === 'assistant');
@@ -271,11 +304,11 @@ test('a read-only refusal offers Edit di folder and retries once with the same p
   agent.runs[1].release([{ type: 'step', kind: 'file', title: 'Write', detail: '/work/a/ringkasan.md', state: 'done',
     info: { op: 'create', path: '/work/a/ringkasan.md' } }]);
   await until(() => !conv.running, 'retry done');
-  expect(conv.messages.at(-1).blocked).toBeUndefined();
+  expect(conv.messages.at(-1)?.blocked).toBeUndefined();
 }));
 
 test('quota holds queued work until the user retries or quota is confirmed', () => withStoreDir(async dir => {
-  let state = 'blocked';
+  let state: ReturnType<NonNullable<TaskQueueDeps['quotaState']>> = 'blocked';
   const { queue, agent, chat } = await setup(dir, { quotaState: () => state });
   const conv = chat('/work/a');
   await queue.submit(conv, { prompt: 'tunggu kuota' });
@@ -296,10 +329,10 @@ test('Kirim sekarang stops the running turn and starts the chosen message next i
   await until(() => agent.runs.length === 1, 'first run');
   await queue.submit(a, { prompt: 'dua' });
   await queue.submit(a, { prompt: 'penting' });
-  const urgent = queue.queued(a.id).find(item => item.prompt === 'penting');
+  const urgent = requireValue(queue.queued(a.id).find(item => item.prompt === 'penting'), 'urgent item');
   expect(await queue.sendNow(urgent.id)).toBe(true);
   expect(queue.queued(a.id).map(item => item.prompt)).toEqual(['penting', 'dua']);
-  await until(() => agent.runs[0].options.signal.aborted, 'running turn stopped');
+  await until(() => Boolean(agent.runs[0].options.signal?.aborted), 'running turn stopped');
   agent.runs[0].release(); // a real CLI exits once aborted
   await until(() => agent.runs.length === 2, 'urgent run');
   expect(agent.runs[1].options.prompt).toBe('penting');
@@ -315,11 +348,11 @@ test('Kirim sekarang stops the running turn and starts the chosen message next i
 
 /** Fake turn that accepts added input like Claude Code with stream-json stdin. */
 function inputAgent() {
-  const runs = [];
-  async function* startTurn(_platform, agent, options) {
-    const run = { options, added: [], wake: null, finish: null };
+  const runs: InputRun[] = [];
+  async function* startTurn(_platform: Platform, _agent: AgentId, options: AgentOptions): AsyncGenerator<AgentEvent> {
+    const run: InputRun = { options, added: [], wake: null, finish: null };
     runs.push(run);
-    const done = new Promise(resolve => { run.finish = resolve; });
+    const done = new Promise<void>(resolve => { run.finish = resolve; });
     options.onInput?.((text, id) => {
       run.added.push({ text, id });
       run.wake?.();
@@ -327,13 +360,13 @@ function inputAgent() {
     });
     yield { type: 'session', sessionId: `session-${runs.length}` };
     while (true) {
-      const next = await Promise.race([done.then(() => 'done'), new Promise(resolve => { run.wake = () => resolve('input'); })]);
+      const next = await Promise.race([done.then(() => 'done'), new Promise<string>(resolve => { run.wake = () => resolve('input'); })]);
       if (next === 'done') break;
       run.wake = null;
     }
-    for (const { text, id } of run.read ?? []) yield { type: 'step', kind: 'input', title: 'Pesan tambahan', detail: text, state: 'done', info: { inputId: id } };
+    for (const { text, id } of run.read ?? []) yield { type: 'step', kind: 'input', title: 'Pesan tambahan', detail: text, state: 'done', info: partial<StepInfo>({ inputId: id }) };
     options.onInput?.(null);
-    yield { type: 'done', status: options.signal.aborted ? 'stopped' : 'success' };
+    yield { type: 'done', status: options.signal?.aborted ? 'stopped' : 'success' };
   }
   return { runs, startTurn };
 }
@@ -345,10 +378,14 @@ test('a message sent while Claude works joins the running turn; an unread one go
   store.state.platformMode = 'bridge';
   store.state.modelsByAgent.claude = [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }];
   const agent = inputAgent();
-  let queue;
+  let queue: ReturnType<typeof createTaskQueue>;
   const turns = createChatTurns({
-    store, getPlatform: () => ({ kind: 'bridge' }), getChats: () => chats, startTurn: agent.startTurn,
-    scheduleFrame: queueMicrotask, getPermissionEnv: () => ({ platformKind: 'bridge', accessState: 'granted' }),
+    store,
+    getPlatform: () => makePartialPlatform({ kind: 'bridge' }),
+    getChats: () => chats,
+    startTurn: agent.startTurn,
+    scheduleFrame: queueMicrotask,
+    getPermissionEnv: () => ({ platformKind: 'bridge', accessState: 'granted' }),
     onTurnSettled: (conv, _agent, message, info) => queue.onSettled(conv, message, info),
     onInputRead: (conv, id) => queue.onInputRead(conv, id),
   });
@@ -363,12 +400,12 @@ test('a message sent while Claude works joins the running turn; an unread one go
   expect(queue.queued(conv.id)).toEqual([]);
   expect(queue.added(conv.id)).toHaveLength(1);
   agent.runs[0].read = agent.runs[0].added;
-  agent.runs[0].finish();
+  agent.runs[0].finish?.();
   await until(() => !conv.running && !queue.all().length, 'turn done');
   expect(agent.runs).toHaveLength(1);
-  const message = conv.messages.findLast(item => item.role === 'assistant');
+  const message = requireValue(conv.messages.findLast(item => item.role === 'assistant'), 'assistant message');
   expect(message.status).toBe('done');
-  expect(message.steps.filter(step => step.kind === 'input').map(step => step.detail)).toEqual(['tambahan']);
+  expect((message.steps ?? []).filter(step => step.kind === 'input').map(step => step.detail)).toEqual(['tambahan']);
   expect(await repo.listQueue({ statuses: ['done'] })).toHaveLength(2);
 
   // Stopped before Claude read it: the message runs as the next turn.
@@ -376,15 +413,15 @@ test('a message sent while Claude works joins the running turn; an unread one go
   await until(() => turns.canInput(conv, 'claude'), 'second turn accepts input');
   await queue.submit(conv, { prompt: 'belum terbaca' });
   turns.stop(conv);
-  agent.runs[1].finish();
+  agent.runs[1].finish?.();
   await until(() => agent.runs.length === 3, 'unread message runs next');
   expect(agent.runs[2].options.prompt).toBe('belum terbaca');
-  agent.runs[2].finish();
+  agent.runs[2].finish?.();
   await until(() => !conv.running && !queue.all().length, 'idle');
 }));
 
 /** Worktree service wired to the test queue and a platform where only the origin exists. */
-function worktreeFixture(env, platform, changes = []) {
+function worktreeFixture(env: TestEnv, platform: Platform, changes: string[] = []) {
   const worktrees = createWorktrees({
     store: env.store, getPlatform: () => platform, getRepo: () => env.repo, getChats: () => env.chats,
     hasQueuedWork: conv => env.queue.queued(conv.id).length > 0, queue: env.queue,
@@ -393,7 +430,7 @@ function worktreeFixture(env, platform, changes = []) {
   return { worktrees, changes };
 }
 
-async function storedWorktreeChat(env, id, { cwd, base, repo }) {
+async function storedWorktreeChat(env: TestEnv, _id: string, { cwd, base, repo }: { cwd: string; base: string; repo: string }): Promise<Conversation> {
   const conv = env.chat(cwd);
   await env.repo.createConversation({ id: conv.id, title: 'Worktree hilang' });
   conv.persisted = true;
@@ -407,7 +444,10 @@ test('queued messages on a missing worktree stay held and move to the origin onl
   const project = '/project';
   const oldWorktree = '/old/worktree';
   const base = 'a'.repeat(40);
-  const platform = { kind: 'bridge', fs: { exists: async path => path !== oldWorktree } };
+  const platform = makePartialPlatform({
+    kind: 'bridge',
+    fs: { ...makePartialPlatform().fs, exists: async path => path !== oldWorktree },
+  });
 
   const first = await setup(dir);
   const conv = await storedWorktreeChat(first, 'chat-missing', { cwd: oldWorktree, base, repo: project });
@@ -424,7 +464,7 @@ test('queued messages on a missing worktree stay held and move to the origin onl
 
   // Reopen the app: missing worktree is marked before restore, and the queued messages wait for Lanjutkan antrean.
   const second = await setup(dir);
-  const reopened = mapStoredConversation(await second.repo.getConversation(conv.id));
+  const reopened = mapStoredConversation(requireValue(await second.repo.getConversation(conv.id), 'stored conversation'));
   reopened.loaded = true;
   second.store.state.conversations.push(reopened);
   const secondWt = worktreeFixture(second, platform);
@@ -458,7 +498,7 @@ test('queued messages on a missing worktree stay held and move to the origin onl
 
   // Reload again: the decision persisted. Continue the queue and both prompts run in the origin in order.
   const third = await setup(dir);
-  const stored = await third.repo.getConversation(conv.id);
+  const stored = requireValue(await third.repo.getConversation(conv.id), 'stored conversation');
   expect(stored).toMatchObject({ worktreePath: null, folderPath: project });
   const finalConv = mapStoredConversation(stored);
   finalConv.loaded = true;
@@ -489,7 +529,10 @@ test('cancelling queued work on a missing worktree leaves tasks in other folders
   const oldWorktree = '/old/worktree';
   const base = 'b'.repeat(40);
   const otherFolder = '/other/folder';
-  const platform = { kind: 'bridge', fs: { exists: async path => path !== oldWorktree } };
+  const platform = makePartialPlatform({
+    kind: 'bridge',
+    fs: { ...makePartialPlatform().fs, exists: async path => path !== oldWorktree },
+  });
   const env = await setup(dir);
   const conv = await storedWorktreeChat(env, 'chat-cancel', { cwd: oldWorktree, base, repo: project });
   const { worktrees, changes } = worktreeFixture(env, platform);
@@ -525,7 +568,10 @@ test('a failed SQLite retarget keeps queued work held on the missing worktree ac
   const project = '/project';
   const oldWorktree = '/old/worktree';
   const base = 'c'.repeat(40);
-  const platform = { kind: 'bridge', fs: { exists: async path => path !== oldWorktree } };
+  const platform = makePartialPlatform({
+    kind: 'bridge',
+    fs: { ...makePartialPlatform().fs, exists: async path => path !== oldWorktree },
+  });
   const env = await setup(dir);
   const conv = await storedWorktreeChat(env, 'chat-fail', { cwd: oldWorktree, base, repo: project });
   const { worktrees, changes } = worktreeFixture(env, platform);
@@ -549,7 +595,7 @@ test('a failed SQLite retarget keeps queued work held on the missing worktree ac
   ]);
 
   const after = await setup(dir);
-  const reopened = mapStoredConversation(await after.repo.getConversation(conv.id));
+  const reopened = mapStoredConversation(requireValue(await after.repo.getConversation(conv.id), 'stored conversation'));
   reopened.loaded = true;
   after.store.state.conversations.push(reopened);
   const afterWt = worktreeFixture(after, platform);
@@ -570,19 +616,22 @@ test('recreating a missing worktree keeps the queued cwd and runs once the folde
   const oldWorktree = '/home/.stasiunai/worktrees/repo-chat';
   const base = 'd'.repeat(40);
   let folderExists = false;
-  const platform = {
+  const defaults = makePartialPlatform();
+  const platform = makePartialPlatform({
     kind: 'bridge',
     fs: {
+      ...defaults.fs,
       home: async () => '/home',
       exists: async path => (path === oldWorktree ? folderExists : path === project),
     },
     proc: {
+      ...defaults.proc,
       run: async (_cmd, args) => {
         if (args.includes('worktree') && args.includes('add')) folderExists = true;
-        return { code: 0, stdout: '', stderr: '', truncated: false };
+        return { code: 0, stdout: '', stderr: '', signal: null, truncated: false };
       },
     },
-  };
+  });
   const env = await setup(dir);
   const conv = await storedWorktreeChat(env, 'chat-recreate', { cwd: oldWorktree, base, repo: project });
   const { worktrees, changes } = worktreeFixture(env, platform);
@@ -609,7 +658,10 @@ test('the moved context is written to SQLite before the scheduler starts the tas
   const project = '/project';
   const oldWorktree = '/old/worktree';
   const base = 'e'.repeat(40);
-  const platform = { kind: 'bridge', fs: { exists: async path => path !== oldWorktree } };
+  const platform = makePartialPlatform({
+    kind: 'bridge',
+    fs: { ...makePartialPlatform().fs, exists: async path => path !== oldWorktree },
+  });
   const env = await setup(dir);
   const conv = await storedWorktreeChat(env, 'chat-order', { cwd: oldWorktree, base, repo: project });
   const { worktrees } = worktreeFixture(env, platform);
@@ -642,25 +694,25 @@ test('the moved context is written to SQLite before the scheduler starts the tas
 }));
 
 /** Make the next `count` calls of one SQLite method fail, then let them through. */
-function failWrites(repo, method, count) {
-  const original = repo[method];
+function failWrites<K extends 'saveQuestion' | 'dismissQuestion'>(repo: StoreRepo, method: K, count: number): void {
+  const original = repo[method] as (...args: unknown[]) => Promise<unknown>;
   let left = count;
-  repo[method] = async (...args) => {
+  repo[method] = (async (...args: unknown[]) => {
     if (left > 0) { left -= 1; throw new Error('SQLite tidak bisa menulis'); }
     return original(...args);
-  };
+  }) as StoreRepo[K];
 }
 
 const QUESTION_TEXT = `Perlu konfirmasi.\n${FENCE}stasiunai-question\nWarna apa?\n- Merah\n- Biru\n${FENCE}\n`;
 
 /** Send one message whose turn ends with the question block; returns the asked message. */
-async function askAndFinish(queue, agent, conv, prompt) {
+async function askAndFinish(queue: TestEnv['queue'], agent: TestEnv['agent'], conv: Conversation, prompt: string) {
   const before = agent.runs.length;
   await queue.submit(conv, { prompt });
   await until(() => agent.runs.length === before + 1, 'asking run');
-  agent.runs.at(-1).release([{ type: 'text', delta: QUESTION_TEXT }]);
+  agent.runs.at(-1)?.release([{ type: 'text', delta: QUESTION_TEXT }]);
   await until(() => !conv.running, 'asked');
-  return conv.messages.at(-1);
+  return requireValue(conv.messages.at(-1), 'asked message');
 }
 
 test('cancelling a quota-held head starts the next message of another agent once (issue #27)', () => withStoreDir(async dir => {
@@ -715,7 +767,7 @@ test('a question whose save fails stays pending and answers once after the write
   expect(agent.runs).toHaveLength(1);
   expect(queue.holdReason(conv)).toBe('question');
   await expect(queue.answer(conv, asked, 'Biru')).rejects.toThrow('Jawaban belum tersimpan');
-  expect(asked.question.status).toBe('pending');
+  expect(asked.question?.status).toBe('pending');
   expect(await repo.listQuestions(conv.id)).toHaveLength(0);
   expect(agent.runs).toHaveLength(1);
   expect(queue.holdReason(conv)).toBe('question');
@@ -728,7 +780,7 @@ test('a question whose save fails stays pending and answers once after the write
   agent.runs[2].release();
   await until(() => !conv.running, 'follow-up done');
   const [stored] = await repo.listQuestions(conv.id);
-  expect(stored).toMatchObject({ id: asked.question.id, status: 'answered', answer: 'Biru' });
+  expect(stored).toMatchObject({ id: asked.question?.id, status: 'answered', answer: 'Biru' });
   const kinds = (await repo.listQueue({ conversationId: conv.id, statuses: ['done'] })).map(item => item.kind).sort();
   expect(kinds).toEqual(['answer', 'message', 'message']);
 }));
@@ -737,7 +789,7 @@ test('a question dismissed in another window releases its chat without a follow-
   const { queue, agent, chat, repo } = await setup(dir);
   const conv = chat('/work/a');
   const asked = await askAndFinish(queue, agent, conv, 'tanya aku');
-  await repo.dismissQuestion(asked.question.id);
+  await repo.dismissQuestion(requireValue(asked.question?.id, 'question id'));
   expect(await queue.answer(conv, asked, 'Biru')).toBe(false);
   expect(asked.question).toMatchObject({ status: 'dismissed' });
   await queue.submit(conv, { prompt: 'pesan berikutnya' });
@@ -757,13 +809,13 @@ test('a failed dismissal keeps the question pending and can be tried again (issu
   await queue.submit(conv, { prompt: 'pesan berikutnya' });
   failWrites(repo, 'dismissQuestion', 1);
   await expect(queue.dismissQuestion(conv, asked)).rejects.toThrow('belum bisa dilewati');
-  expect(asked.question.status).toBe('pending');
+  expect(asked.question?.status).toBe('pending');
   expect(queue.holdReason(conv)).toBe('question');
   await Bun.sleep(20);
   expect(agent.runs).toHaveLength(1);
 
   expect(await queue.dismissQuestion(conv, asked)).toBe(true);
-  expect(asked.question.status).toBe('dismissed');
+  expect(asked.question?.status).toBe('dismissed');
   await until(() => agent.runs.length === 2, 'held message runs after dismissal');
   agent.runs[1].release();
   await until(() => !conv.running, 'done');
@@ -782,7 +834,7 @@ test('a question whose row never reached SQLite stays on hold after a reload (is
   await after.queue.restore();
   reopened.messages = (await after.repo.listMessages(conv.id)).map(mapStoredMessage);
   await after.queue.decorate(reopened);
-  const asked = reopened.messages.find(message => message.question);
+  const asked = requireValue(reopened.messages.find(message => message.question), 'asked message');
   expect(asked.question).toMatchObject({ status: 'pending' });
   expect(await after.repo.listQuestions(conv.id)).toHaveLength(1);
   expect(after.queue.hasQuestion(conv.id)).toBe(true);
@@ -798,11 +850,15 @@ test('a changed permission never joins a running Claude turn with the previous p
   const conv = store.getActiveConversation();
   conv.activePermission = 'edit';
   const agent = inputAgent();
+  let queue: ReturnType<typeof createTaskQueue>;
   const turns = createChatTurns({
-    store, getPlatform: () => ({ kind: 'bridge' }), scheduleFrame: queueMicrotask, startTurn: agent.startTurn,
-    onTurnSettled: (conv, _agent, message, info) => queue.onSettled(conv, message, info),
+    store,
+    getPlatform: () => makePartialPlatform({ kind: 'bridge' }),
+    scheduleFrame: queueMicrotask,
+    startTurn: agent.startTurn,
+    onTurnSettled: (c, _agent, message, info) => queue.onSettled(c, message, info),
   });
-  const queue = createTaskQueue({ store, turns, getChats: () => null, getRepo: () => null });
+  queue = createTaskQueue({ store, turns, getChats: () => null, getRepo: () => null });
   await queue.submit(conv, { prompt: 'awal' });
   await until(() => turns.canInput(conv, 'claude'));
   conv.activePermission = 'ask';
@@ -810,9 +866,9 @@ test('a changed permission never joins a running Claude turn with the previous p
   expect(agent.runs[0].added).toHaveLength(0);
   expect(queue.queued(conv.id)).toHaveLength(1);
   expect(queue.canAdd(conv, queue.queued(conv.id)[0])).toBe(false);
-  agent.runs[0].finish();
+  agent.runs[0].finish?.();
   await until(() => agent.runs.length === 2);
   expect(agent.runs[1].options.permission).toBe('ask');
-  agent.runs[1].finish();
+  agent.runs[1].finish?.();
   await until(() => !conv.running);
 });

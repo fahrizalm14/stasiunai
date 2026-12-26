@@ -2,10 +2,18 @@ import { expect, test } from 'bun:test';
 import { createPopover, positionFloatingPanel } from '../../src/ui/popover.js';
 import { createSidebarResize, clampSidebarWidth, DEFAULT_SIDEBAR_WIDTH } from '../../src/ui/sidebar-resize.js';
 import { formatCwdLabel, formatRelativeTime } from '../../src/ui/time.js';
-import { withDOM } from './dom-fixture.js';
+import { requireAll, withDOM, type TestElement } from './dom-fixture.js';
 
-function dispatchKey(key, target = document) {
+function dispatchKey(key: string, target: EventTarget = document): void {
   target.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key }));
+}
+
+function rect(left: number, top: number, right: number, bottom: number): DOMRect {
+  return { left, top, right, bottom, width: right - left, height: bottom - top, x: left, y: top, toJSON: () => ({}) };
+}
+
+function testEl(tag: string): TestElement {
+  return document.createElement(tag) as TestElement;
 }
 
 test('formatRelativeTime formats Indonesian relative durations accurately', () => {
@@ -31,12 +39,12 @@ test('formatCwdLabel extracts the last path segment cleanly', () => {
 test('floating menu motion follows the anchor and resets on pointer placement', () => withDOM(() => {
   const panel = document.createElement('div');
   const anchor = document.createElement('button');
-  anchor.getBoundingClientRect = () => ({ left: 140, right: 340, top: 280, bottom: 310 });
+  anchor.getBoundingClientRect = () => rect(140, 280, 340, 310);
   positionFloatingPanel(panel, { anchor, align: 'right', preferAbove: true });
   expect(panel.style.transformOrigin).toBe('right bottom');
   positionFloatingPanel(panel, { anchor });
   expect(panel.style.transformOrigin).toBe('left top');
-  anchor.getBoundingClientRect = () => ({ left: 140, right: 340, top: 710, bottom: 740 });
+  anchor.getBoundingClientRect = () => rect(140, 710, 340, 740);
   positionFloatingPanel(panel, { anchor });
   expect(panel.style.transformOrigin).toBe('left bottom');
   positionFloatingPanel(panel, { x: 80, y: 120 });
@@ -44,13 +52,13 @@ test('floating menu motion follows the anchor and resets on pointer placement', 
 }));
 
 test('popover opens, handles keyboard navigation, Esc restores focus, and selection calls handler', () => withDOM(root => {
-  const trigger = document.createElement('button');
+  const trigger = testEl('button');
   trigger.className = 'pill-trigger';
   root.append(trigger);
   trigger.focus();
 
   const popover = createPopover(root);
-  const picked = [];
+  const picked: string[] = [];
 
   const openSample = () => popover.openMenu({
     anchor: trigger,
@@ -66,7 +74,7 @@ test('popover opens, handles keyboard navigation, Esc restores focus, and select
   expect(popover.isOpen(trigger)).toBe(true);
   expect(trigger.attrs.get('aria-expanded')).toBe('true');
 
-  const items = root.querySelectorAll('.popover-item');
+  const items = requireAll(root, '.popover-item');
   expect(items).toHaveLength(3);
   expect(items[0].attrs.get('role')).toBe('menuitemradio');
   expect(items[0].attrs.get('aria-checked')).toBe('true');
@@ -104,22 +112,23 @@ test('sidebar resize clamps width, supports keyboard arrows, double-click reset,
 
   const shell = document.createElement('div');
   shell.className = 'app-shell';
-  const toggleBtn = document.createElement('button');
-  const topbarToggleBtn = document.createElement('button');
+  const toggleBtn = document.createElement('button') as unknown as TestElement & HTMLButtonElement;
+  const topbarToggleBtn = document.createElement('button') as unknown as TestElement & HTMLButtonElement;
   root.append(shell, toggleBtn, topbarToggleBtn);
 
   const ctrl = createSidebarResize({ shell, toggleBtn, topbarToggleBtn });
+  const resizer = ctrl.resizer as unknown as TestElement;
   for (const button of [toggleBtn, topbarToggleBtn]) {
     button.addEventListener('click', () => ctrl.toggleCollapsed());
   }
   expect(ctrl.getWidth()).toBe(DEFAULT_SIDEBAR_WIDTH);
-  expect(ctrl.resizer.attrs.get('role')).toBe('separator');
-  expect(ctrl.resizer.attrs.get('aria-orientation')).toBe('vertical');
+  expect(resizer.attrs.get('role')).toBe('separator');
+  expect(resizer.attrs.get('aria-orientation')).toBe('vertical');
 
-  dispatchKey('ArrowRight', ctrl.resizer);
+  dispatchKey('ArrowRight', resizer);
   expect(ctrl.getWidth()).toBe(DEFAULT_SIDEBAR_WIDTH + 16);
 
-  dispatchKey('ArrowLeft', ctrl.resizer);
+  dispatchKey('ArrowLeft', resizer);
   expect(ctrl.getWidth()).toBe(DEFAULT_SIDEBAR_WIDTH);
 
   ctrl.setWidth(340);

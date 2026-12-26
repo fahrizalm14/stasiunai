@@ -71,3 +71,17 @@ export type UsageFields = NonNullable<ChatMessage['usage']> & {
 export function usageFixture(fields: UsageFields): NonNullable<ChatMessage['usage']> {
   return fields as NonNullable<ChatMessage['usage']>;
 }
+
+/** Every nested field optional; functions keep their signature. */
+export type DeepPartial<T> = T extends (...args: never[]) => unknown ? T
+  : T extends readonly (infer Item)[] ? DeepPartial<Item>[]
+    : T extends Map<unknown, unknown> | Set<unknown> | Promise<unknown> ? T
+      : T extends object ? { [Key in keyof T]?: DeepPartial<T[Key]> } : T;
+
+/**
+ * Views a fixture that sets only the fields a test reads as the full type. The fields given are still
+ * checked against `T`; the value is returned unchanged, so omitted fields stay `undefined` at runtime.
+ */
+export function partial<T>(fields: DeepPartial<T>): T {
+  return fields as T;
+}

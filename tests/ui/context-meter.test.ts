@@ -10,35 +10,53 @@ import { createNodePlatform } from '../../src/platform/node.js';
 import { createMemoryServices } from '../../src/ui/memory-services.js';
 import { createPersistence } from '../../src/ui/persist.js';
 import { createStore } from '../../src/ui/state.js';
+import type { StreamState } from '../../src/core/agents/stream-state.js';
+import type { AgentEvent } from '../../src/core/types.js';
+import type { Platform } from '../../src/platform/contract.js';
+import type { CompactOptions, ContextPopover, MeterUsage } from '../../src/ui/context-meter.js';
+import type { AgentId, Conversation } from '../../src/ui/state.js';
 import { withStoreDir } from '../store/fixture.js';
-import { withDOM } from './dom-fixture.js';
+import { requireAll, requireElement, requireItem, withDOM } from './dom-fixture.js';
+import type { TestElement } from './dom-fixture.js';
+import { chatMessage, conversationFixture, type ChatMessageFields } from './partial-fixtures.js';
 
-const samples = new URL('../../docs/reference/cli-samples/', import.meta.url);
-const fmt = n => n.toLocaleString('id-ID');
-
-/** Usage exactly as the app stores it on an assistant message: the last usage event of one recorded turn. */
-async function recordedUsage(adapter, file) {
-  const source = await readFile(new URL(file, samples), 'utf8');
-  const state = {};
-  const events = source.split(/\r?\n/).flatMap(line => adapter.parseLine(line, state));
-  return pickUsage(events.filter(event => event.type === 'usage').at(-1));
+interface MeterAdapter {
+  parseLine(line: string, state: StreamState): AgentEvent[];
 }
 
-function conversation(agent, usage, extra = []) {
-  return {
-    id: 'c1', persisted: true, running: false, activeAgent: agent, activeModel: null,
+type PopoverOpenOpts = Parameters<ContextPopover['openCustom']>[0];
+
+function defined<T>(value: T | null | undefined, label: string): T {
+  if (value == null) throw new Error(`Expected ${label} to be defined`);
+  return value;
+}
+
+const samples = new URL('../../docs/reference/cli-samples/', import.meta.url);
+const fmt = (n: number) => n.toLocaleString('id-ID');
+
+/** Usage exactly as the app stores it on an assistant message: the last usage event of one recorded turn. */
+async function recordedUsage(adapter: MeterAdapter, file: string): Promise<MeterUsage> {
+  const source = await readFile(new URL(file, samples), 'utf8');
+  const state: StreamState = {};
+  const events = source.split(/\r?\n/).flatMap(line => adapter.parseLine(line, state));
+  return defined(pickUsage(events.filter(event => event.type === 'usage').at(-1)), `usage in ${file}`) as MeterUsage;
+}
+
+function conversation(agent: AgentId, usage: MeterUsage, extra: ChatMessageFields[] = []): Conversation {
+  return conversationFixture({
+    id: 'c1', persisted: true, running: false, activeAgent: agent, activeModel: null as unknown as string,
     messages: [
-      { id: 'u1', role: 'user', agent: null, text: 'Tambah fitur' },
+      { id: 'u1', role: 'user', agent: undefined, text: 'Tambah fitur' },
       { id: 'a1', role: 'assistant', agent, status: 'done', usage },
       ...extra,
     ],
-  };
+  });
 }
 
-function mountMeter(root) {
+function mountMeter(root: TestElement) {
   const host = document.createElement('div');
   root.append(host);
-  let opened = null;
+  let opened: PopoverOpenOpts | null = null;
   const meter = createContextMeter(host, {
     popover: { openCustom(opts) { opened = opts; return true; }, close() { opened = null; } },
     async onCompact() {},
@@ -48,7 +66,7 @@ function mountMeter(root) {
 
 test('Claude edit recording: active context is the last request, not the turn total', async () => {
   const usage = await recordedUsage(claude, 'claude-edit.jsonl');
-  const stats = activeSessionContext(conversation('claude', usage));
+  const stats = defined(activeSessionContext(conversation('claude', usage)), 'claude stats');
   expect(stats.known).toBe(true);
   expect(stats.tokens).toBe(43_040);
   expect(stats.window).toBe(1_000_000);
@@ -59,7 +77,7 @@ test('Claude edit recording: active context is the last request, not the turn to
 
 test('Antigravity edit recording: active context comes from the last step', async () => {
   const usage = await recordedUsage(agy, 'agy-edit.jsonl');
-  const stats = activeSessionContext(conversation('agy', usage));
+  const stats = defined(activeSessionContext(conversation('agy', usage)), 'agy stats');
   expect(stats.known).toBe(true);
   expect(stats.tokens).toBe(14_011);
   expect(turnBreakdown(usage).totalIn).toBe(41_208);
@@ -68,7 +86,7 @@ test('Antigravity edit recording: active context comes from the last step', asyn
 test('Codex edit recording has no active context size, so the meter shows unknown and never a percentage of the total', async () => {
   const usage = await recordedUsage(codex, 'codex-edit.jsonl');
   expect(usage.inputTokens).toBe(67_216);
-  const stats = activeSessionContext(conversation('codex', usage));
+  const stats = defined(activeSessionContext(conversation('codex', usage)), 'codex stats');
   expect(stats.known).toBe(false);
   expect(stats.tokens).toBeNull();
   expect(stats.percent).toBe(0);
@@ -77,15 +95,15 @@ test('Codex edit recording has no active context size, so the meter shows unknow
   await withDOM(async root => {
     const { host, meter, opened } = mountMeter(root);
     meter.render(conversation('codex', usage));
-    const btn = host.querySelector('.context-meter-btn');
+    const btn = requireElement(host, '.context-meter-btn');
     expect(btn.hidden).toBe(false);
-    expect(btn.querySelector('.context-meter-label').textContent).toBe('—');
+    expect(requireElement(btn, '.context-meter-label').textContent).toBe('—');
     expect(btn.getAttribute('aria-label')).toBe('Konteks sesi belum diketahui');
     btn.dispatchEvent(new Event('click'));
-    const content = opened().content;
-    expect(content.querySelector('.context-popover-stat').textContent).toContain('Konteks belum diketahui');
+    const content = defined(opened(), 'opened popover').content;
+    expect(requireElement(content, '.context-popover-stat').textContent).toContain('Konteks belum diketahui');
     expect(content.querySelector('.context-popover-pct')).toBeNull();
-    const details = content.querySelector('.context-popover-details').textContent;
+    const details = requireElement(content, '.context-popover-details').textContent;
     expect(details).toContain(`Input giliran terakhirSemua permintaan${fmt(67_216)}`);
     expect(details).toContain(`Baca cache${fmt(58_368)}`);
     expect(details).not.toContain('34%');
@@ -94,7 +112,7 @@ test('Codex edit recording has no active context size, so the meter shows unknow
 });
 
 test('Antigravity uses the last request even when only one step reports usage', async () => {
-  for (const [file, tokens] of [['agy-turn1.jsonl', 14_043], ['agy-turn2.jsonl', 14_281]]) {
+  for (const [file, tokens] of [['agy-turn1.jsonl', 14_043], ['agy-turn2.jsonl', 14_281]] as const) {
     const usage = await recordedUsage(agy, file);
     expect(activeSessionContext(conversation('agy', usage))).toMatchObject({ known: true, tokens });
   }
@@ -105,10 +123,10 @@ test('recorded usage fills the popover with the context figure and separate turn
   await withDOM(async root => {
     const { host, meter, opened } = mountMeter(root);
     meter.render(conversation('claude', usage));
-    expect(host.querySelector('.context-meter-label').textContent).toBe('43K');
-    expect(host.querySelector('.context-meter-btn').title).not.toContain('%');
-    host.querySelector('.context-meter-btn').dispatchEvent(new Event('click'));
-    const details = opened().content.querySelector('.context-popover-details').textContent;
+    expect(requireElement(host, '.context-meter-label').textContent).toBe('43K');
+    expect(requireElement(host, '.context-meter-btn').title).not.toContain('%');
+    requireElement(host, '.context-meter-btn').dispatchEvent(new Event('click'));
+    const details = requireElement(defined(opened(), 'opened popover').content, '.context-popover-details').textContent;
     expect(details).toContain(`Input giliran terakhirSemua permintaan${fmt(124_803)}`);
     expect(details).toContain(`Baru${fmt(6)}`);
     expect(details).toContain(`Baca cache${fmt(104_450)}`);
@@ -127,23 +145,23 @@ test('usage from before a fresh session never feeds the meter after compaction o
   ]))).toBeNull();
   const afterSwitchTurn = conversation('claude', usage, [
     { id: 'd3', role: 'divider', fromAgent: 'codex', toAgent: 'claude', summary: 'Pindah' },
-    { id: 'a2', role: 'assistant', agent: 'claude', status: 'streaming', usage: { inputTokens: 900, contextTokens: 900 } },
+    { id: 'a2', role: 'assistant', agent: 'claude', status: 'streaming', usage: { inputTokens: 900, contextTokens: 900 } as MeterUsage },
   ]);
   expect(activeSessionContext(afterSwitchTurn)).toBeNull();
 });
 
 test('reopening a compacted chat hides stale usage for that agent and shows usage from the fresh session', () => withStoreDir(async dir => {
-  const platform = { ...createNodePlatform(), kind: 'bridge' };
+  const platform: Platform = { ...createNodePlatform(), kind: 'bridge' };
   const repo = await openStore(platform, { dir });
-  const chat = await repo.createConversation({});
-  for (const [agent, contextTokens] of [['agy', 14_011], ['claude', 43_040]]) {
-    const session = await repo.saveAgentSession({ conversationId: chat.id, agent, sessionId: `old-${agent}` });
+  const chat = defined(await repo.createConversation({}), 'created chat');
+  for (const [agent, contextTokens] of [['agy', 14_011], ['claude', 43_040]] as const) {
+    const session = defined(await repo.saveAgentSession({ conversationId: chat.id, agent, sessionId: `old-${agent}` }), 'saved session');
     await repo.addMessage({
       conversationId: chat.id, role: 'assistant', agent, agentSessionId: session.id, text: 'Jawaban lama',
       usage: { inputTokens: 124_803, contextTokens },
     });
   }
-  const oldClaude = await repo.getLastAgentSession(chat.id, 'claude');
+  const oldClaude = defined(await repo.getLastAgentSession(chat.id, 'claude'), 'old claude session');
   await repo.addMessage({
     conversationId: chat.id, role: 'assistant', agent: 'claude', agentSessionId: oldClaude.id,
     usage: { inputTokens: 200, contextTokens: 200 },
@@ -151,19 +169,19 @@ test('reopening a compacted chat hides stale usage for that agent and shows usag
   const memory = createMemoryServices({ getPlatform: () => platform, getRepo: () => repo, root: dir });
   await memory.compactConversation({ id: chat.id, persisted: true, activeAgent: 'claude' });
 
-  async function reopen() {
+  async function reopen(): Promise<Conversation> {
     const store = createStore();
     const persistence = createPersistence({ store, openStoreImpl: () => openStore(platform, { dir }) });
     await persistence.init(platform);
     await persistence.openConversation(chat.id);
-    return store.getActiveConversation();
+    return defined(store.getActiveConversation(), 'reopened conversation');
   }
   const reopened = await reopen();
   expect(reopened.messages.at(-1)).toMatchObject({ kind: 'compact', toAgent: 'claude' });
   expect(activeSessionContext(reopened)).toBeNull();
   expect(activeSessionContext({ ...reopened, activeAgent: 'agy' })?.tokens).toBe(14_011);
 
-  const fresh = await repo.saveAgentSession({ conversationId: chat.id, agent: 'claude', sessionId: 'fresh' });
+  const fresh = defined(await repo.saveAgentSession({ conversationId: chat.id, agent: 'claude', sessionId: 'fresh' }), 'fresh session');
   await repo.addMessage({
     conversationId: chat.id, role: 'assistant', agent: 'claude', agentSessionId: fresh.id, text: 'Jawaban baru',
     usage: { inputTokens: 500, contextTokens: 500 },
@@ -174,22 +192,22 @@ test('reopening a compacted chat hides stale usage for that agent and shows usag
 test('a streaming turn does not replace the last finished usage', async () => {
   const usage = await recordedUsage(claude, 'claude-edit.jsonl');
   const conv = conversation('claude', usage, [
-    { id: 'a2', role: 'assistant', agent: 'claude', status: 'streaming', usage: { inputTokens: 900, contextTokens: 900 } },
+    { id: 'a2', role: 'assistant', agent: 'claude', status: 'streaming', usage: { inputTokens: 900, contextTokens: 900 } as MeterUsage },
   ]);
-  expect(activeSessionContext(conv).tokens).toBe(43_040);
+  expect(defined(activeSessionContext(conv), 'active context').tokens).toBe(43_040);
 });
 
 test('reopening Codex history corrects legacy totals and labels unmatched usage', () => withStoreDir(async dir => {
-  const platform = { ...createNodePlatform(), kind: 'bridge' };
+  const platform: Platform = { ...createNodePlatform(), kind: 'bridge' };
   platform.fs.home = async () => dir;
   const repo = await openStore(platform, { dir });
-  const chat = await repo.createConversation({});
+  const chat = defined(await repo.createConversation({}), 'created chat');
   const threadId = '01a289b8-a3fd-7342-ba54-6bff7eb958fa';
-  const session = await repo.saveAgentSession({ conversationId: chat.id, agent: 'codex', sessionId: threadId });
+  const session = defined(await repo.saveAgentSession({ conversationId: chat.id, agent: 'codex', sessionId: threadId }), 'codex session');
   const rolloutDir = `${dir}/.codex/sessions/2026/12/18`;
   await mkdir(rolloutDir, { recursive: true });
   const records = [];
-  for (const [input, cached, output, lastInput] of [[206_612, 183_632, 1540, 34_354], [385_627, 360_402, 2346, 36_584]]) {
+  for (const [input, cached, output, lastInput] of [[206_612, 183_632, 1540, 34_354], [385_627, 360_402, 2346, 36_584]] as const) {
     records.push({ type: 'task_started' }, {
       type: 'token_count', info: {
         total_token_usage: { input_tokens: input, cached_input_tokens: cached, output_tokens: output },
@@ -216,18 +234,18 @@ test('reopening Codex history corrects legacy totals and labels unmatched usage'
   const persistence = createPersistence({ store, openStoreImpl: () => openStore(platform, { dir }) });
   await persistence.init(platform);
   await persistence.openConversation(chat.id);
-  const reopened = store.getActiveConversation();
-  expect(reopened.messages.map(message => message.usage?.usageScope)).toEqual(['turn', 'turn', 'turn', 'session']);
+  const reopened = defined(store.getActiveConversation(), 'reopened conversation');
+  expect(reopened.messages.map(message => (message.usage as MeterUsage | null | undefined)?.usageScope)).toEqual(['turn', 'turn', 'turn', 'session']);
   expect(reopened.messages[1].usage).toMatchObject({
     inputTokens: 179_015, cacheReadTokens: 176_770, outputTokens: 806, contextTokens: 36_584,
   });
-  expect(reopened.messages[2].usage.inputTokens).toBe(32_000);
-  expect((await repo.listMessages(chat.id))[1].usage.inputTokens).toBe(385_627);
+  expect(reopened.messages[2].usage?.inputTokens).toBe(32_000);
+  expect(((await repo.listMessages(chat.id))[1]?.usage as MeterUsage | null | undefined)?.inputTokens).toBe(385_627);
   await withDOM(async root => {
     const { host, meter, opened } = mountMeter(root);
     meter.render(reopened);
-    host.querySelector('.context-meter-btn').dispatchEvent(new Event('click'));
-    const details = opened().content.querySelector('.context-popover-details').textContent;
+    requireElement(host, '.context-meter-btn').dispatchEvent(new Event('click'));
+    const details = requireElement(defined(opened(), 'opened popover').content, '.context-popover-details').textContent;
     expect(details).toContain('Total sesi500.000');
   });
 }));
@@ -240,11 +258,11 @@ test('missing context shows the previous measurement as stale only within the ac
   await withDOM(async root => {
     const { host, meter, opened } = mountMeter(root);
     meter.render(conv);
-    host.querySelector('button').dispatchEvent(new Event('click'));
-    expect(opened().content.querySelector('.context-popover-stat').textContent).toContain('giliran sebelumnya: 80 token');
+    requireElement(host, 'button').dispatchEvent(new Event('click'));
+    expect(requireElement(defined(opened(), 'opened popover').content, '.context-popover-stat').textContent).toContain('giliran sebelumnya: 80 token');
   });
-  conv.messages.splice(2, 0, { role: 'divider', kind: 'compact', toAgent: 'codex' });
-  expect(activeSessionContext(conv).previousTokens).toBeUndefined();
+  conv.messages.splice(2, 0, chatMessage({ role: 'divider', kind: 'compact', toAgent: 'codex' }));
+  expect(defined(activeSessionContext(conv), 'active context').previousTokens).toBeUndefined();
 });
 
 test('missing cache data stays unknown and explicit zero survives persistence normalization', async () => {
@@ -252,12 +270,12 @@ test('missing cache data stays unknown and explicit zero survives persistence no
     totalIn: 500, fresh: null, cacheRead: null, cacheWrite: null, output: 20, thinking: 0,
   });
   const [usage] = usageEvent({ input_tokens: 500, cache_read_tokens: 0, cache_write_tokens: 0 });
-  expect(turnBreakdown(pickUsage(usage))).toMatchObject({ fresh: 500, cacheRead: 0, cacheWrite: 0 });
+  expect(turnBreakdown(defined(pickUsage(usage), 'normalized usage'))).toMatchObject({ fresh: 500, cacheRead: 0, cacheWrite: 0 });
   await withDOM(async root => {
     const { host, meter, opened } = mountMeter(root);
     meter.render(conversation('codex', { inputTokens: 500, cacheReadTokens: 0 }));
-    host.querySelector('.context-meter-btn').dispatchEvent(new Event('click'));
-    const details = opened().content.querySelector('.context-popover-details').textContent;
+    requireElement(host, '.context-meter-btn').dispatchEvent(new Event('click'));
+    const details = requireElement(defined(opened(), 'opened popover').content, '.context-popover-details').textContent;
     expect(details).toContain('Barutidak diketahui');
     expect(details).toContain('Baca cache0 (0%)');
     expect(details).toContain('Tulis cachetidak diketahui');
@@ -269,14 +287,14 @@ test('stage G: a double click on compact runs one compaction, and unknown contex
     let compacted = 0;
     const host = document.createElement('div');
     root.append(host);
-    let opened = null;
+    const popoverState: { opened: PopoverOpenOpts | null } = { opened: null };
     const meter = createContextMeter(host, {
-      popover: { openCustom(opts) { opened = opts; return true; }, close() {} },
+      popover: { openCustom(opts) { popoverState.opened = opts; return true; }, close() {} },
       async onCompact() { compacted += 1; await new Promise(resolve => setTimeout(resolve, 5)); },
     });
     meter.render(conversation('codex', { inputTokens: 67_216, outputTokens: 196 }));
-    host.querySelector('.context-meter-btn').dispatchEvent(new Event('click'));
-    const action = opened.content.querySelector('.context-compact-btn');
+    requireElement(host, '.context-meter-btn').dispatchEvent(new Event('click'));
+    const action = requireElement(defined(popoverState.opened, 'opened popover').content, '.context-compact-btn');
     expect(action).not.toBeNull();
     action.dispatchEvent(new Event('click'));
     action.dispatchEvent(new Event('click'));
@@ -289,40 +307,41 @@ test('compact reports chunk progress and can be cancelled without leaving the ac
   await withDOM(async root => {
     const host = document.createElement('div');
     root.append(host);
-    let opened;
-    let signal;
+    const popoverState: { opened: PopoverOpenOpts | null } = { opened: null };
+    let signal: AbortSignal | undefined;
     const meter = createContextMeter(host, {
-      popover: { openCustom(opts) { opened = opts; return true; }, close() {} },
-      async onCompact(conv, options) {
-        signal = options.signal;
-        options.onProgress({ current: 2, total: 4 });
-        await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+      popover: { openCustom(opts) { popoverState.opened = opts; return true; }, close() {} },
+      async onCompact(_conv, options?: CompactOptions) {
+        const opts = defined(options, 'compact options');
+        signal = opts.signal;
+        opts.onProgress({ current: 2, total: 4 });
+        await new Promise(resolve => opts.signal.addEventListener('abort', resolve, { once: true }));
       },
     });
     meter.render(conversation('codex', { inputTokens: 500 }));
-    host.querySelector('.context-meter-btn').dispatchEvent(new Event('click'));
-    const panel = opened.content;
-    const action = panel.querySelector('.context-compact-btn');
+    requireElement(host, '.context-meter-btn').dispatchEvent(new Event('click'));
+    const panel = defined(popoverState.opened, 'opened popover').content;
+    const action = requireElement(panel, '.context-compact-btn');
     action.dispatchEvent(new Event('click'));
-    expect(panel.querySelector('progress').getAttribute('value')).toBe('1');
-    expect(panel.querySelector('progress').getAttribute('max')).toBe('4');
-    expect(panel.querySelector('.context-compact-progress').textContent).toContain('bagian 2 dari 4');
-    const cancel = [...panel.querySelectorAll('button')].find(el => el.textContent === 'Batalkan pemadatan');
+    expect(requireElement(panel, 'progress').getAttribute('value')).toBe('1');
+    expect(requireElement(panel, 'progress').getAttribute('max')).toBe('4');
+    expect(requireElement(panel, '.context-compact-progress').textContent).toContain('bagian 2 dari 4');
+    const cancel = requireItem(requireAll(panel, 'button'), el => el.textContent === 'Batalkan pemadatan', 'cancel button');
     cancel.dispatchEvent(new Event('click'));
-    expect(signal.aborted).toBe(true);
+    expect(defined(signal, 'abort signal').aborted).toBe(true);
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(action.disabled).toBe(false);
     expect(cancel.hidden).toBe(true);
-    expect(panel.querySelector('progress').hidden).toBe(true);
+    expect(requireElement(panel, 'progress').hidden).toBe(true);
   });
 });
 
 test('switching chats dismisses the previous context and its compact action', () => withDOM(root => {
   const { host, meter, opened } = mountMeter(root);
   meter.render(conversation('claude', { contextTokens: 23000 }));
-  host.querySelector('.context-meter-btn').dispatchEvent(new Event('click'));
+  requireElement(host, '.context-meter-btn').dispatchEvent(new Event('click'));
   expect(opened()).toBeTruthy();
   meter.render(conversation('codex', { contextTokens: 9000 }));
   expect(opened()).toBeNull();
-  expect(host.querySelector('.context-meter-btn').textContent).toBe('9K');
+  expect(requireElement(host, '.context-meter-btn').textContent).toBe('9K');
 }));

@@ -8,13 +8,19 @@ import { createConversation, createStore } from '../../src/ui/state.js';
 import { createChatTurns } from '../../src/ui/turns.js';
 import { createMemoryServices } from '../../src/ui/memory-services.js';
 import { withStoreDir } from '../store/fixture.js';
+import type { AgentEvent, AgentId } from '../../src/core/types.js';
+import type { AgentOptions } from '../../src/core/agents/common.js';
+import type { Platform } from '../../src/platform/contract.js';
+import type { Project } from '../../src/ui/state.js';
+import { requireItem, requireLast } from './dom-fixture.js';
+import { makePartialPlatform } from './editor-platform-fixture.js';
 
 const nodePlatform = createNodePlatform();
-const git = (platform, cwd, ...args) => platform.proc.run('/usr/bin/git', [
+const git = (platform: Platform, cwd: string, ...args: string[]) => platform.proc.run('/usr/bin/git', [
   '-c', 'user.email=t@t', '-c', 'user.name=t', ...args,
 ], { cwd });
 
-const until = async (check, label = 'condition') => {
+const until = async (check: () => unknown, label = 'condition') => {
   const deadline = Date.now() + 4_000;
   while (!check()) {
     if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
@@ -24,7 +30,7 @@ const until = async (check, label = 'condition') => {
 
 test('every adapter starts a new worktree session with the context note once and keeps writes inside it', () => withStoreDir(async dir => {
   const home = await realpath(dir);
-  const platform = { ...nodePlatform, fs: { ...nodePlatform.fs, home: async () => home } };
+  const platform: Platform = { ...nodePlatform, fs: { ...nodePlatform.fs, home: async () => home } };
   const repoDir = `${home}/repo`;
   await platform.fs.mkdirp(repoDir);
   await git(platform, repoDir, 'init', '-q');
@@ -33,21 +39,24 @@ test('every adapter starts a new worktree session with the context note once and
   await git(platform, repoDir, 'add', '-A');
   await git(platform, repoDir, 'commit', '-q', '-m', 'awal');
   const base = await inspectRepo(platform, repoDir);
+  if (!base) throw new Error('Expected git repo info');
 
   const repo = await openStore(platform, { dir: `${home}/store` });
   const chats = createConversationService(platform, repo);
   const store = createStore();
   store.state.platformMode = 'bridge';
-  for (const agent of ['claude', 'codex', 'agy']) {
+  const agents: AgentId[] = ['claude', 'codex', 'agy'];
+  for (const agent of agents) {
     store.state.modelsByAgent[agent] = [{ id: 'model', label: 'Model', efforts: ['medium'] }];
   }
   const project = await repo.createProject({
     name: 'Proyek', path: repoDir, setupCommand: '/bin/echo siap-setup',
   });
-  store.state.projects.push(project);
+  if (!project) throw new Error('Expected created project');
+  store.state.projects.push(project as Project);
 
-  const runs = [];
-  async function* startTurn(_platform, agent, options) {
+  const runs: { agent: AgentId; options: AgentOptions }[] = [];
+  async function* startTurn(_platform: Platform, agent: AgentId, options: AgentOptions): AsyncGenerator<AgentEvent> {
     runs.push({ agent, options });
     const sessionId = options.sessionId ?? `session-${agent}-${runs.length}`;
     yield { type: 'session', sessionId };
@@ -57,11 +66,14 @@ test('every adapter starts a new worktree session with the context note once and
   const memory = createMemoryServices({ getPlatform: () => platform, getRepo: () => repo, root: `${home}/.stasiunai` });
   const turns = createChatTurns({
     store, getPlatform: () => platform, getChats: () => chats, startTurn,
-    prepareContext: input => memory.prepareContext(input),
+    prepareContext: async input => {
+      const ctx = await memory.prepareContext({ ...input, fromAgent: input.fromAgent ?? undefined });
+      return ctx ? { ...ctx, handoff: ctx.handoff ?? undefined } : ctx;
+    },
     scheduleFrame: queueMicrotask, getPermissionEnv: () => ({ platformKind: 'bridge', accessState: 'granted' }),
   });
 
-  for (const agent of ['claude', 'codex', 'agy']) {
+  for (const agent of agents) {
     const conv = createConversation({
       cwd: repoDir, projectId: project.id, activeAgent: agent, activeModel: 'model', activePermission: 'edit',
     });
@@ -73,11 +85,11 @@ test('every adapter starts a new worktree session with the context note once and
     conv.cwd = worktree.path;
 
     expect(turns.send(`halo ${agent}`)).toBe(true);
-    const run = () => runs.find(entry => entry.agent === agent);
-    await until(() => run(), `${agent} run`);
+    const findRun = () => runs.find(entry => entry.agent === agent);
+    await until(() => findRun(), `${agent} run`);
     await until(() => !conv.running, `${agent} done`);
 
-    const { options } = run();
+    const { options } = requireItem(runs, entry => entry.agent === agent, `${agent} run`);
     expect(options.cwd).toBe(worktree.path);
     expect(options.protectWrites).toBe(true);
     expect(options.prompt).toContain('Konteks worktree:');
@@ -93,7 +105,7 @@ test('every adapter starts a new worktree session with the context note once and
     expect(turns.send('lanjut')).toBe(true);
     await until(() => runs.length > before, 'resume run');
     await until(() => !conv.running, 'resume done');
-    expect(runs.at(-1).options).toMatchObject({
+    expect(requireLast(runs, 'resume run').options).toMatchObject({
       prompt: 'lanjut', sessionId: conv.sessions[agent], cwd: worktree.path, protectWrites: true,
     });
   }
@@ -109,15 +121,16 @@ test('protectWrites stays enabled when chat cwd differs only by a trailing slash
   conv.worktree = { path: '/tmp/wt', repo: '/tmp/repo', base: 'abcdef1234567890' };
   store.state.conversations.push(conv);
   store.state.activeConversationId = conv.id;
-  let captured = null;
+  let captured: AgentOptions | null = null;
   const turns = createChatTurns({
-    store, getPlatform: () => ({ kind: 'bridge' }), scheduleFrame: queueMicrotask,
-    startTurn: async function* (_platform, _agent, options) {
+    store, getPlatform: () => makePartialPlatform({ kind: 'bridge' }), scheduleFrame: queueMicrotask,
+    startTurn: async function* (_platform, _agent, options): AsyncGenerator<AgentEvent> {
       captured = options;
       yield { type: 'done', status: 'success' };
     },
   });
   expect(turns.send('cek izin')).toBe(true);
   await until(() => !conv.running, 'trailing slash turn');
-  expect(captured.protectWrites).toBe(true);
+  if (!captured) throw new Error('Expected captured turn options');
+  expect((captured as AgentOptions).protectWrites).toBe(true);
 });

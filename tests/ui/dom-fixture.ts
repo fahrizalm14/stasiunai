@@ -15,11 +15,26 @@ export interface FakeElementExtras {
   fragment?: boolean;
   nodeType?: number;
   _text: string;
-  open?: boolean;
+  // Properties of specific elements (inputs, buttons, dialogs, frames); the fake has one class for all of them.
+  value: string;
+  open: boolean;
+  disabled: boolean;
+  checked: boolean;
+  readOnly: boolean;
+  type: string;
+  name: string;
+  placeholder: string;
+  src: string;
+  srcdoc: string;
+  alt: string;
+  href: string;
+  // Fake queries return plain arrays of fake elements. Declared first so these overloads win over the DOM ones.
+  querySelector(selector: string): TestElement | null;
+  querySelectorAll(selector: string): TestElement[];
 }
 
-/** Element type used by tests: a real `HTMLElement` type plus the fake's extra members. */
-export type TestElement = HTMLElement & FakeElementExtras;
+/** Element type used by tests: the fake's members plus a real `HTMLElement` type. */
+export type TestElement = FakeElementExtras & HTMLElement;
 
 interface FakeClassList {
   add(name: string): void;

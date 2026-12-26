@@ -4,12 +4,14 @@ import { openModelMenu } from '../../src/ui/model-menu.js';
 import { createPopover } from '../../src/ui/popover.js';
 import { openQuotaPopover } from '../../src/ui/quota-popover.js';
 import { createSidebar } from '../../src/ui/sidebar.js';
-import { createStore } from '../../src/ui/state.js';
-import { withDOM } from './dom-fixture.js';
+import { createStore, type AppState } from '../../src/ui/state.js';
+import type { QuotaSnapshot } from '../../src/core/quota.js';
+import { requireElement, withDOM } from './dom-fixture.js';
+import { conversationFixture, partial, type DeepPartial } from './partial-fixtures.js';
 
 const NOW = Date.parse('2026-12-15T05:00:00.000Z');
 
-function sampleQuotaSnapshot(overrides = {}) {
+function sampleQuotaSnapshot(overrides: DeepPartial<QuotaSnapshot> = {}): QuotaSnapshot {
   return {
     data: {
       claude: {
@@ -62,7 +64,7 @@ function sampleQuotaSnapshot(overrides = {}) {
     },
     loading: { claude: false, codex: false, agy: false, ...(overrides.loading ?? {}) },
     exhausted: { claude: false, codex: false, agy: false, ...(overrides.exhausted ?? {}) },
-  };
+  } as QuotaSnapshot;
 }
 
 test('quota popover renders all 3 agents, warning bar below 20%, danger bar at 0%, and refresh action', () => withDOM((root) => {
@@ -100,7 +102,7 @@ test('quota popover renders all 3 agents, warning bar below 20%, danger bar at 0
   expect(dangerBars.length).toBe(1); // Codex 0% blocked
   expect(dangerBars[0].getAttribute('aria-valuenow')).toBe('0');
 
-  const refreshBtn = root.querySelector('.quota-refresh-btn');
+  const refreshBtn = requireElement(root, '.quota-refresh-btn');
   refreshBtn.dispatchEvent(new Event('click'));
   expect(refreshed).toBe(1);
 }));
@@ -130,7 +132,7 @@ test('model menu renders 5h thin quota bar, selects matching Antigravity group, 
   root.append(anchor);
   const popover = createPopover(root);
 
-  const state = {
+  const state = partial<AppState>({
     modelsByAgent: {
       claude: [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }],
       codex: [{ id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol', efforts: ['medium'] }],
@@ -141,8 +143,8 @@ test('model menu renders 5h thin quota bar, selects matching Antigravity group, 
     },
     loadingModels: { claude: false, codex: false, agy: false },
     modelErrors: { claude: false, codex: false, agy: false },
-  };
-  const conv = { activeAgent: 'agy', activeModel: 'claude-sonnet-4-5', activeEffort: 'medium' };
+  });
+  const conv = conversationFixture({ activeAgent: 'agy', activeModel: 'claude-sonnet-4-5', activeEffort: 'medium' });
 
   openModelMenu(popover, {
     anchor,
@@ -187,7 +189,7 @@ test('composer model pill shows "Kuota habis" badge when agent limit is rejected
   });
 
   composer.render(store.state, conv);
-  const badge = composerEl.querySelector('.pill-quota-badge');
+  const badge = requireElement(composerEl, '.pill-quota-badge');
   expect(badge.hidden).toBe(true);
 
   exhausted = true;
@@ -199,7 +201,7 @@ test('composer model pill shows "Kuota habis" badge when agent limit is rejected
 test('sidebar footer includes Kuota button next to Pengaturan and invokes onOpenQuota', () => withDOM((root) => {
   const sidebarEl = document.createElement('aside');
   root.append(sidebarEl);
-  let openedAnchor = null;
+  const opened: { anchor: HTMLElement | null } = { anchor: null };
 
   const sidebar = createSidebar(sidebarEl, {
     onNewChat: () => {},
@@ -211,20 +213,19 @@ test('sidebar footer includes Kuota button next to Pengaturan and invokes onOpen
     onEditProject: () => {},
     onArchiveProject: () => {},
     onOpenMenu: () => {},
-    onCycleTheme: () => {},
     onOpenSettings: () => {},
-    onOpenQuota: (anchor) => { openedAnchor = anchor; },
+    onOpenQuota: (anchor) => { opened.anchor = anchor; },
   });
 
   const store = createStore();
   sidebar.render(store.state);
 
-  const quotaBtn = sidebarEl.querySelector('.btn-quota');
+  const quotaBtn = requireElement(sidebarEl, '.btn-quota');
   expect(quotaBtn).not.toBeNull();
   expect(quotaBtn.getAttribute('aria-label')).toBe('Kuota: Kuota belum diketahui');
   expect(sidebarEl.querySelector('.btn-theme')).toBeNull();
   expect(sidebarEl.querySelector('.btn-memory')).toBeNull();
-  expect(quotaBtn.querySelector('.quota-text').textContent).toBe('–');
+  expect(requireElement(quotaBtn, '.quota-text').textContent).toBe('–');
   quotaBtn.dispatchEvent(new Event('click'));
-  expect(openedAnchor).toBe(quotaBtn);
+  expect(opened.anchor).toBe(quotaBtn);
 }));

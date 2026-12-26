@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { layoutGraph } from '../../src/ui/git-graph-layout.js';
 
-const c = (hash, ...parents) => ({ hash, parents });
+const c = (hash: string, ...parents: string[]) => ({ hash, parents });
 
 test('a linear history stays on one lane', () => {
   const { rows, maxCols } = layoutGraph([c('a', 'b'), c('b', 'c'), c('c')]);

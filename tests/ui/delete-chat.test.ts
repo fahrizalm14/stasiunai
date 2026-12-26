@@ -1,39 +1,53 @@
 import { expect, test } from 'bun:test';
 import { createDeleteChatDialog } from '../../src/ui/delete-chat-dialog.js';
-import { createPersistence } from '../../src/ui/persist.js';
+import { createPersistence, type PersistenceDeps } from '../../src/ui/persist.js';
 import { createStore } from '../../src/ui/state.js';
 import { getVisibleConversations } from '../../src/ui/stored-chat.js';
-import { waitFor, withDOM } from './dom-fixture.js';
+import type { BackgroundEvent } from '../../src/core/background-work.js';
+import type { ConversationRecord } from '../../src/core/store/records.js';
+import type { SidebarHandlers } from '../../src/ui/sidebar.js';
+import { requireElement, requireItem, requireLast, waitFor, withDOM } from './dom-fixture.js';
+import { makePartialPlatform } from './editor-platform-fixture.js';
+import { partial } from './partial-fixtures.js';
 
-const globalDefaults = { agent: 'claude', model: 'custom-model', cwd: '/global', permission: 'read-only', effort: 'low' };
-const row = (id, fields = {}) => ({ id, title: id, createdAt: 1, updatedAt: 1, ...fields });
+type Repo = Awaited<ReturnType<NonNullable<PersistenceDeps['openStoreImpl']>>>;
+type ChatService = ReturnType<NonNullable<PersistenceDeps['createChats']>>;
+type ProjectService = ReturnType<NonNullable<PersistenceDeps['createProjects']>>;
+type ResolvedDefaults = Awaited<ReturnType<ProjectService['resolveDefaults']>>;
+
+const globalDefaults = partial<ResolvedDefaults>({
+  agent: 'claude', model: 'custom-model', cwd: '/global', permission: 'read-only', effort: 'low',
+});
+const row = (id: string, fields: Partial<ConversationRecord> = {}) => partial<ConversationRecord>({
+  id, title: id, createdAt: 1, updatedAt: 1, ...fields,
+});
 
 test('confirming the delete dialog calls onConfirm with the chat id and closes', () => withDOM(async root => {
-  const calls = [];
+  const calls: string[] = [];
   const dialog = createDeleteChatDialog(root, { onConfirm: async id => { calls.push(id); } });
-  const el = root.querySelector('dialog');
+  const el = requireElement(root, 'dialog');
 
   dialog.open('c1', 'Rapat awal');
   expect(el.open).toBe(true);
-  expect(el.querySelector('.dialog-body').textContent).toContain('Rapat awal');
-  el.querySelector('.btn-secondary').dispatchEvent(new Event('click'));
+  expect(requireElement(el, '.dialog-body').textContent).toContain('Rapat awal');
+  requireElement(el, '.btn-secondary').dispatchEvent(new Event('click'));
   expect(el.open).toBe(false);
   expect(calls).toEqual([]);
 
   dialog.open('c2', 'Rapat berikut');
-  el.querySelector('.btn-primary').dispatchEvent(new Event('click'));
+  requireElement(el, '.btn-primary').dispatchEvent(new Event('click'));
   await waitFor(() => el.open, false);
   expect(calls).toEqual(['c2']);
 }));
 
 test('a failed delete keeps the dialog open with an error message', () => withDOM(async root => {
   const dialog = createDeleteChatDialog(root, { onConfirm: async () => { throw new Error('locked'); } });
-  const el = root.querySelector('dialog');
+  const el = requireElement(root, 'dialog');
   dialog.open('c1', 'Rapat');
-  el.querySelector('.btn-primary').dispatchEvent(new Event('click'));
-  await waitFor(() => el.querySelector('.is-error').hidden, false);
+  requireElement(el, '.btn-primary').dispatchEvent(new Event('click'));
+  await waitFor(() => requireElement(el, '.is-error').hidden, false);
   expect(el.open).toBe(true);
-  expect(el.querySelector('.is-error').textContent).toContain('Gagal menghapus');
+  expect(requireElement(el, '.is-error').textContent).toContain('Gagal menghapus');
 }));
 
 test('cleanup retries without deleting the same conversation a second time', () => withDOM(async root => {
@@ -44,8 +58,8 @@ test('cleanup retries without deleting the same conversation a second time', () 
     async onRetryCleanup() { retries++; return 0; },
   });
   dialog.open('c1', 'Rapat');
-  const el = root.querySelector('dialog');
-  const confirm = el.querySelector('.btn-primary');
+  const el = requireElement(root, 'dialog');
+  const confirm = requireElement(el, '.btn-primary');
   confirm.dispatchEvent(new Event('click'));
   await waitFor(() => confirm.textContent, 'Bersihkan lagi');
   expect(el.open).toBe(true);
@@ -55,26 +69,26 @@ test('cleanup retries without deleting the same conversation a second time', () 
 }));
 
 test('deleting a saved chat removes it from the sidebar state; a running chat is refused', async () => {
-  const deleted = [];
+  const deleted: string[] = [];
   const chats = [row('a'), row('b')];
   const store = createStore();
   store.state.platformMode = 'bridge';
   const persistence = createPersistence({
     store,
-    openStoreImpl: async () => ({ getSetting: async () => globalDefaults }),
-    createChats: () => ({
+    openStoreImpl: async () => partial<Repo>({ getSetting: async () => globalDefaults }),
+    createChats: () => partial<ChatService>({
       list: async () => chats.filter(item => !deleted.includes(item.id)),
       delete: async id => { deleted.push(id); return true; },
     }),
-    createProjects: () => ({ list: async () => [], resolveDefaults: async () => globalDefaults }),
+    createProjects: () => partial<ProjectService>({ list: async () => [], resolveDefaults: async () => globalDefaults }),
   });
-  await persistence.init({ kind: 'bridge' });
+  await persistence.init(makePartialPlatform({ kind: 'bridge' }));
 
-  store.state.conversations.find(conv => conv.id === 'a').running = true;
+  requireItem(store.state.conversations, conv => conv.id === 'a', 'conversation a').running = true;
   await expect(persistence.deleteConversation('a')).rejects.toThrow('Hentikan agen');
   expect(deleted).toEqual([]);
 
-  store.state.conversations.find(conv => conv.id === 'a').running = false;
+  requireItem(store.state.conversations, conv => conv.id === 'a', 'conversation a').running = false;
   await persistence.deleteConversation('b');
   expect(deleted).toEqual(['b']);
   const ids = getVisibleConversations(store.state).map(conv => conv.id);
@@ -83,25 +97,26 @@ test('deleting a saved chat removes it from the sidebar state; a running chat is
 });
 
 test('a background subtask still using a chat folder blocks deletion until it settles', async () => {
-  const deleted = [];
+  const deleted: string[] = [];
   const chats = [row('a'), row('b')];
   const store = createStore();
   store.state.platformMode = 'bridge';
   const persistence = createPersistence({
     store,
-    openStoreImpl: async () => ({ getSetting: async () => globalDefaults }),
-    createChats: () => ({
+    openStoreImpl: async () => partial<Repo>({ getSetting: async () => globalDefaults }),
+    createChats: () => partial<ChatService>({
       list: async () => chats.filter(item => !deleted.includes(item.id)),
       delete: async id => { deleted.push(id); return true; },
     }),
-    createProjects: () => ({ list: async () => [], resolveDefaults: async () => globalDefaults }),
+    createProjects: () => partial<ProjectService>({ list: async () => [], resolveDefaults: async () => globalDefaults }),
   });
-  await persistence.init({ kind: 'bridge' });
+  await persistence.init(makePartialPlatform({ kind: 'bridge' }));
   const event = { kind: 'tool', title: 'Subagen', key: 'task-1', background: true };
-  store.backgroundWork.start({ owner: 'turn-1', conversationId: 'a', cwd: '/work/a', event: { ...event, state: 'running' } });
+  // BackgroundEvent omits `state`, which start/settle ignore at runtime.
+  store.backgroundWork.start({ owner: 'turn-1', conversationId: 'a', cwd: '/work/a', event: { ...event, state: 'running' } as BackgroundEvent });
   await expect(persistence.deleteConversation('a')).rejects.toThrow('folder percakapan');
   expect(deleted).toEqual([]);
-  store.backgroundWork.settle('turn-1', { ...event, state: 'done' });
+  store.backgroundWork.settle('turn-1', { ...event, state: 'done' } as BackgroundEvent);
   await persistence.deleteConversation('a');
   expect(deleted).toEqual(['a']);
 });
@@ -114,12 +129,12 @@ test('the delete dialog explains when a background task still blocks the chat', 
       ), { code: 'EBUSY' });
     },
   });
-  const el = root.querySelector('dialog');
+  const el = requireElement(root, 'dialog');
   dialog.open('a', 'Rapat');
-  el.querySelector('.btn-primary').dispatchEvent(new Event('click'));
-  await waitFor(() => el.querySelector('.is-error').hidden, false);
-  expect(el.querySelector('.is-error').textContent).toContain('tugas latar belakang');
-  expect(el.querySelector('.is-error').textContent).toContain('folder percakapan');
+  requireElement(el, '.btn-primary').dispatchEvent(new Event('click'));
+  await waitFor(() => requireElement(el, '.is-error').hidden, false);
+  expect(requireElement(el, '.is-error').textContent).toContain('tugas latar belakang');
+  expect(requireElement(el, '.is-error').textContent).toContain('folder percakapan');
 }));
 
 test('the chat menu offers Hapus after Arsipkan and passes the chat id and title', () => withDOM(async root => {
@@ -128,26 +143,29 @@ test('the chat menu offers Hapus after Arsipkan and passes the chat id and title
   const conv = store.getActiveConversation();
   conv.persisted = true;
   conv.title = 'Rapat awal';
-  const menus = [];
-  const deletes = [];
+  const menus: Parameters<SidebarHandlers['onOpenMenu']>[0][] = [];
+  const deletes: [string, string][] = [];
   const sidebar = createSidebar(root, {
     onNewChat() {},
     onSelectConversation() {},
     onRenameConversation() {},
     onTogglePin() {},
     onArchiveConversation() {},
-    onDeleteConversation: (id, title) => deletes.push([id, title]),
+    onDeleteConversation: (id, title) => { deletes.push([id, title]); },
     onNewProject() {},
     onEditProject() {},
     onArchiveProject() {},
-    onOpenMenu: opts => menus.push(opts),
+    onOpenMenu: opts => { menus.push(opts); },
     onOpenSettings() {},
   });
   sidebar.render(store.state);
-  root.querySelector('.item-menu-btn').dispatchEvent(new Event('click'));
-  const labels = menus[0].items.map(item => item.label);
+  requireElement(root, '.item-menu-btn').dispatchEvent(new Event('click'));
+  const menu = requireItem(menus, () => true, 'opened menu');
+  const labels = menu.items.map(item => item.label);
   expect(labels.slice(-2)).toEqual(['Arsipkan', 'Hapus']);
-  menus[0].items.at(-1).onSelect();
+  const deleteItem = requireLast(menu.items, 'Hapus menu item');
+  if (!deleteItem.onSelect) throw new Error('Expected Hapus menu item handler');
+  deleteItem.onSelect();
   expect(deletes).toEqual([[conv.id, 'Rapat awal']]);
 }));
 
@@ -156,16 +174,16 @@ test('deleting the only active chat selects a draft before notifying views', asy
   const original = store.getActiveConversation();
   original.persisted = true;
   original.title = 'Chat terakhir';
-  const observed = [];
+  const observed: (string | undefined)[] = [];
   let deleted = false;
   const persistence = createPersistence({
     store,
-    openStoreImpl: async () => ({ getSetting: async () => globalDefaults }),
-    createChats: () => ({
+    openStoreImpl: async () => partial<Repo>({ getSetting: async () => globalDefaults }),
+    createChats: () => partial<ChatService>({
       list: async () => deleted ? [] : [row(original.id)],
       delete: async () => { deleted = true; return true; },
     }),
-    createProjects: () => ({
+    createProjects: () => partial<ProjectService>({
       list: async () => [],
       resolveDefaults: async () => {
         if (deleted) throw new Error('SQLite unavailable');
@@ -173,8 +191,8 @@ test('deleting the only active chat selects a draft before notifying views', asy
       },
     }),
   });
-  await persistence.init({ kind: 'bridge' });
-  store.subscribe(() => observed.push(store.getActiveConversation()?.id));
+  await persistence.init(makePartialPlatform({ kind: 'bridge' }));
+  store.subscribe(() => { observed.push(store.getActiveConversation()?.id); });
   await persistence.deleteConversation(original.id);
   const draft = store.getActiveConversation();
   expect(draft.id).not.toBe(original.id);

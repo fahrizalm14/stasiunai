@@ -1,22 +1,39 @@
 import { expect, test } from 'bun:test';
 import { createMessagesView } from '../../src/ui/messages.js';
+import type { MessageNodeHandlers } from '../../src/ui/message-node.js';
 import { createStepGroup } from '../../src/ui/step-group.js';
 import { createScrollChase } from '../../src/ui/scroll-chase.js';
 import { shellCommand } from '../../src/ui/step-activity.js';
-import { withDOM } from './dom-fixture.js';
+import { requireElement, withDOM, type TestElement } from './dom-fixture.js';
+import { agentStep, conversationFixture, partial } from './partial-fixtures.js';
+
+interface ObserverStub {
+  run?: () => void;
+}
+
+interface FoldStub {
+  open: boolean;
+  dataset: { state: string };
+  classList: { contains: (name: string) => boolean };
+}
 
 /** A chat whose content height is set by hand; `grow` acts as the layout observer. */
-function chat(root, observer) {
-  const view = createMessagesView(root, {});
-  view.render({ loaded: true, messages: [{ id: 'a', role: 'assistant', agent: 'claude', text: 'Halo', status: 'streaming' }] });
-  const scroller = root.querySelector('.messages-scroll');
-  Object.assign(scroller, { clientHeight: 300, scrollHeight: 900, scrollTop: 0 });
+function chat(root: TestElement, observer: ObserverStub) {
+  const view = createMessagesView(root, partial<MessageNodeHandlers>({}));
+  view.render(conversationFixture({
+    loaded: true,
+    messages: [{ id: 'a', role: 'assistant', agent: 'claude', text: 'Halo', status: 'streaming' }],
+  }));
+  const scroller = requireElement(root, '.messages-scroll');
+  Object.defineProperty(scroller, 'clientHeight', { value: 300, configurable: true, writable: true });
+  Object.defineProperty(scroller, 'scrollHeight', { value: 900, configurable: true, writable: true });
+  scroller.scrollTop = 0;
   view.scrollToBottom(true);
   return {
     scroller,
-    grow(height) { scroller.scrollHeight = height; observer.run(); },
-    scrollTo(top) { scroller.scrollTop = top; scroller.dispatchEvent(new Event('scroll')); },
-    click(fold) {
+    grow(height: number) { Object.defineProperty(scroller, 'scrollHeight', { value: height, configurable: true, writable: true }); observer.run?.(); },
+    scrollTo(top: number) { scroller.scrollTop = top; scroller.dispatchEvent(new Event('scroll')); },
+    click(fold: FoldStub) {
       const summary = { getAttribute: () => null, parentElement: fold };
       const event = new Event('click');
       Object.defineProperty(event, 'target', { value: { closest: () => summary } });
@@ -24,12 +41,12 @@ function chat(root, observer) {
     },
   };
 }
-const fold = (className, state, open = false) => ({
+const fold = (className: string, state: string, open = false): FoldStub => ({
   open, dataset: { state }, classList: { contains: name => name === className },
 });
-function setup() {
-  const observer = {};
-  return [observer, { ResizeObserver: class { constructor(run) { observer.run = run; } observe() {} } }];
+function setup(): [ObserverStub, { ResizeObserver: new (run: () => void) => { observe(): void } }] {
+  const observer: ObserverStub = {};
+  return [observer, { ResizeObserver: class { constructor(run: () => void) { observer.run = run; } observe() {} } }];
 }
 
 test('opening the running Work Block keeps the chat following, even while it holds the focus', () => {
@@ -60,7 +77,7 @@ test('opening a step or an older block holds the view, and reaching the bottom a
       expect(view.scroller.scrollTop).toBe(600);
       // Scrolling down to a bottom that has just moved a little further still counts.
       view.scrollTo(970);
-      observer.run();
+      observer.run?.();
       expect(view.scroller.scrollTop).toBe(1300);
     }, globals);
   }
@@ -88,17 +105,17 @@ test('selected text in the chat holds the view', () => {
   return withDOM(root => {
     const view = chat(root, observer);
     view.scrollTo(600);
-    document.getSelection = () => ({ isCollapsed: false, anchorNode: view.scroller });
+    document.getSelection = () => ({ isCollapsed: false, anchorNode: view.scroller }) as unknown as Selection;
     view.grow(1000);
     expect(view.scroller.scrollTop).toBe(600);
   }, globals);
 });
 
 test('a tall running step list follows its newest row unless the reader scrolled up in it', () => withDOM(() => {
-  const step = id => ({ id, kind: 'command', title: id, detail: 'x', state: 'running', info: { op: 'command', command: id } });
+  const step = (id: string) => agentStep({ id, kind: 'command', title: id, detail: 'x', state: 'running', info: { op: 'command', command: id } });
   const group = createStepGroup({});
   group.update([step('a'), step('b')]);
-  const list = group.el.querySelector('.step-group-list');
+  const list = requireElement(group.el, '.step-group-list');
   group.inline(true, true);
   Object.assign(list, { clientHeight: 100, scrollHeight: 200, scrollTop: 100 });
   group.update([step('a'), step('b'), step('c')]);
@@ -118,14 +135,14 @@ test('the shell around a Codex command is left out of what the reader sees', () 
 
 /** Frames run by hand, 16 ms apart. */
 function frames() {
-  const queue = new Map();
+  const queue = new Map<number, (time: number) => void>();
   let id = 0;
   let now = 0;
   return {
     globals: {
       matchMedia: () => ({ matches: true }),
-      requestAnimationFrame: run => { queue.set(++id, run); return id; },
-      cancelAnimationFrame: key => queue.delete(key),
+      requestAnimationFrame: (run: (time: number) => void) => { queue.set(++id, run); return id; },
+      cancelAnimationFrame: (key: number) => queue.delete(key),
     },
     tick(count = 1) {
       for (let i = 0; i < count; i += 1) {
@@ -143,8 +160,8 @@ test('new content is followed in one smooth movement, also when more arrives on 
   return withDOM(() => {
     const el = Object.assign(document.createElement('div'), { clientHeight: 300, scrollHeight: 900, scrollTop: 600 });
     const chase = createScrollChase(el);
-    const steps = [];
-    const run = count => {
+    const steps: number[] = [];
+    const run = (count: number) => {
       for (let i = 0; i < count; i += 1) {
         const from = el.scrollTop;
         clock.tick();
@@ -163,7 +180,7 @@ test('new content is followed in one smooth movement, also when more arrives on 
     expect(Math.min(...steps)).toBeGreaterThanOrEqual(0);
     expect(Math.max(...steps)).toBeLessThan(12);
     // The speed never jumps between two frames.
-    expect(Math.max(...steps.slice(1).map((step, i) => Math.abs(step - steps[i])))).toBeLessThan(4);
+    expect(Math.max(...steps.slice(1).map((step, i) => Math.abs(step - steps[i]!)))).toBeLessThan(4);
   }, clock.globals);
 });
 
@@ -172,7 +189,7 @@ test('scrolling up stops the glide at once, scrolling down does not', () => {
   const [observer, globals] = setup();
   return withDOM(root => {
     const view = chat(root, observer);
-    const wheel = deltaY => view.scroller.dispatchEvent(Object.assign(new Event('wheel'), { deltaY }));
+    const wheel = (deltaY: number) => view.scroller.dispatchEvent(Object.assign(new Event('wheel'), { deltaY }));
     // The first report only tells the pane's own size.
     view.grow(900);
     view.scrollTo(600);

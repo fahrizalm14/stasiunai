@@ -16,23 +16,37 @@ import { createCodeEditorWindow } from '../../src/ui/code-editor-window.js';
 import { createEditorSurface } from '../../src/ui/editor-surface.js';
 import { createPromptModal } from '../../src/ui/prompt-modal.js';
 import { createFilePicker } from '../../src/ui/file-picker.js';
-import { fixtureBytes, ooxmlLibs, JSZip, PDFLib } from '../core/documents/libs.js';
+import type { RunOptions } from '../../src/platform/contract.js';
+import type { Block } from '../../src/core/documents/docx-model.js';
+import type { PdfJs } from '../../src/ui/documents/doc-libs.js';
+import type { CodeMirrorDoc, CodeMirrorFactory } from '../../src/ui/editor-assets.js';
+import { fixtureBytes, ooxmlLibs, JSZip, pdfLib } from '../core/documents/libs.js';
 import { makeFakeEditorPlatform } from './editor-platform-fixture.js';
-import { waitFor, withDOM } from './dom-fixture.js';
+import { requireAll, requireElement, requireItem, waitFor, withDOM } from './dom-fixture.js';
 import { inTemp } from '../temp.js';
 
-function keyEvent(key, extra = {}) {
+function must<T>(value: T | null | undefined, label: string): T {
+  if (value == null) throw new Error(`Expected ${label}`);
+  return value;
+}
+
+function paragraphText(block: Block): string {
+  if (block.kind !== 'p') throw new Error(`Expected paragraph block, got ${block.kind}`);
+  return block.text;
+}
+
+function keyEvent(key: string, extra: Record<string, unknown> = {}) {
   return Object.assign(new Event('keydown', { bubbles: true, cancelable: true }), {
     key, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, isComposing: false, ...extra,
   });
 }
 
-function mouseEvent(type, extra = {}) {
+function mouseEvent(type: string, extra: Record<string, unknown> = {}) {
   return Object.assign(new Event(type, { bubbles: true, cancelable: true }), { button: 0, buttons: 1, clientX: 0, clientY: 0, ...extra });
 }
 
 // dom-fixture Element extends EventTarget without DOM bubbling; deliver delegated events directly.
-function dispatchBubbled(container, target, event) {
+function dispatchBubbled(container: EventTarget, target: EventTarget, event: Event) {
   Object.defineProperty(event, 'target', { value: target, configurable: true });
   container.dispatchEvent(event);
 }
@@ -40,7 +54,7 @@ function dispatchBubbled(container, target, event) {
 describe('issue #160: bounded spreadsheet/CSV rendering and single-undo block delete', () => {
   test('sheet with cell at XFD1 renders bounded columns (<= 40) and deletes a 210-cell block in 1 undo', () => withDOM(async root => {
     const zip = await JSZip.loadAsync(await fixtureBytes('sample.xlsx'));
-    let xml = await zip.file('xl/worksheets/sheet1.xml').async('string');
+    let xml = await must(zip.file('xl/worksheets/sheet1.xml'), 'sheet1.xml').async('string');
     xml = xml.replace('</sheetData>', '<row r="25"><c r="XFD25" t="inlineStr"><is><t>far</t></is></c></row></sheetData>');
     zip.file('xl/worksheets/sheet1.xml', xml);
     const bytes = await zip.generateAsync({ type: 'uint8array' });
@@ -49,25 +63,25 @@ describe('issue #160: bounded spreadsheet/CSV rendering and single-undo block de
     const editor = await createSheetEditor({ bytes, kind: 'xlsx', libs: ooxmlLibs, onChange: () => { dirtyChanges += 1; } });
     root.append(editor.el);
 
-    const headerCols = editor.el.querySelectorAll('.doc-grid-colhead');
+    const headerCols = requireAll(editor.el, '.doc-grid-colhead');
     expect(headerCols.length).toBe(40);
     // Row 25 (index 24) => 26 rows rendered x 40 bounded columns (not 16,384 XFD columns).
-    expect(editor.el.querySelectorAll('.doc-grid-cell').length).toBe(26 * 40);
+    expect(requireAll(editor.el, '.doc-grid-cell').length).toBe(26 * 40);
 
     // Fill 210 cells (30 rows x 7 cols) and delete all in one block via Shift+click + Delete
-    const pairs = [];
+    const pairs: [string, string][] = [];
     for (let r = 0; r < 30; r += 1) {
       for (let c = 0; c < 7; c += 1) pairs.push([`${String.fromCharCode(65 + c)}${r + 1}`, `v${r}-${c}`]);
     }
     editor.model.setCells(0, pairs);
     editor.model.history.markSaved();
 
-    const table = editor.el.querySelector('.doc-grid');
-    const a1 = editor.el.querySelectorAll('.doc-grid-cell').find(td => td.dataset.row === '0' && td.dataset.col === '0');
-    const g30 = editor.el.querySelectorAll('.doc-grid-cell').find(td => td.dataset.row === '29' && td.dataset.col === '6');
+    const table = requireElement(editor.el, '.doc-grid');
+    const a1 = requireItem(requireAll(editor.el, '.doc-grid-cell'), td => td.dataset.row === '0' && td.dataset.col === '0', 'cell A1');
+    const g30 = requireItem(requireAll(editor.el, '.doc-grid-cell'), td => td.dataset.row === '29' && td.dataset.col === '6', 'cell G30');
     dispatchBubbled(table, a1, mouseEvent('mousedown'));
     // Node survives mousedown without rebuild so dblclick works reliably.
-    const a1After = editor.el.querySelectorAll('.doc-grid-cell').find(td => td.dataset.row === '0' && td.dataset.col === '0');
+    const a1After = requireItem(requireAll(editor.el, '.doc-grid-cell'), td => td.dataset.row === '0' && td.dataset.col === '0', 'cell A1 after mousedown');
     expect(a1After).toBe(a1);
 
     dispatchBubbled(table, g30, mouseEvent('mousedown', { shiftKey: true }));
@@ -89,12 +103,12 @@ describe('issue #160: bounded spreadsheet/CSV rendering and single-undo block de
     const editor = await createSheetEditor({ bytes, kind: 'xlsx', libs: ooxmlLibs, onChange: () => {} });
     root.append(editor.el);
 
-    const table = editor.el.querySelector('.doc-grid');
-    const a1 = editor.el.querySelectorAll('.doc-grid-cell').find(td => td.dataset.row === '0' && td.dataset.col === '0');
-    const b1 = editor.el.querySelectorAll('.doc-grid-cell').find(td => td.dataset.row === '0' && td.dataset.col === '1');
+    const table = requireElement(editor.el, '.doc-grid');
+    const a1 = requireItem(requireAll(editor.el, '.doc-grid-cell'), td => td.dataset.row === '0' && td.dataset.col === '0', 'cell A1');
+    const b1 = requireItem(requireAll(editor.el, '.doc-grid-cell'), td => td.dataset.row === '0' && td.dataset.col === '1', 'cell B1');
     dispatchBubbled(table, a1, mouseEvent('mousedown'));
     dispatchBubbled(table, a1, mouseEvent('dblclick'));
-    const input = editor.el.querySelector('.doc-cell-input');
+    const input = requireElement<HTMLInputElement>(editor.el, '.doc-cell-input');
     expect(input).not.toBeNull();
     input.value = 'Ubah';
     input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -106,7 +120,7 @@ describe('issue #160: bounded spreadsheet/CSV rendering and single-undo block de
     expect(editor.el.querySelector('.doc-cell-input')).toBeNull();
 
     // Formula bar edit commits on blur.
-    const fx = editor.el.querySelector('.doc-formula-input');
+    const fx = requireElement<HTMLInputElement>(editor.el, '.doc-formula-input');
     fx.focus();
     fx.dispatchEvent(new Event('focus'));
     fx.value = 'Header B';
@@ -128,7 +142,7 @@ describe('issue #160: bounded spreadsheet/CSV rendering and single-undo block de
     expect(editor.statusText()).toBe('A1');
 
     // View-only filter must not emit document onChange.
-    const filter = editor.el.querySelector('.doc-grid-filter');
+    const filter = requireElement<HTMLInputElement>(editor.el, '.doc-grid-filter');
     filter.value = '1';
     filter.dispatchEvent(new Event('input', { bubbles: true }));
     expect(modelChanges).toBe(0);
@@ -176,9 +190,9 @@ describe('issue #161: preserve user focus when editing Word and PowerPoint', () 
     const editor = await createDocxEditor({ bytes: await fixtureBytes('sample.docx'), libs: ooxmlLibs, onChange: () => {} });
     root.append(editor.el);
 
-    const paras = editor.el.querySelectorAll('.doc-para');
-    const p0 = paras[0];
-    const p1 = paras[1];
+    const paras = requireAll(editor.el, '.doc-para');
+    const p0 = must(paras[0], 'paragraph 0');
+    const p1 = must(paras[1], 'paragraph 1');
     p0.focus();
     p0.textContent = 'Judul Diedit';
     p0.dispatchEvent(new Event('input', { bubbles: true }));
@@ -189,10 +203,15 @@ describe('issue #161: preserve user focus when editing Word and PowerPoint', () 
     expect(document.activeElement).toBe(p1);
     expect(editor.el.querySelectorAll('.doc-para')[0]).toBe(p0);
     expect(editor.el.querySelectorAll('.doc-para')[1]).toBe(p1);
-    expect((await editor.model.blocks())[0].text).toBe('Judul Diedit');
+    expect(paragraphText((await editor.model.blocks())[0])).toBe('Judul Diedit');
 
     // Escape restores committed text without detaching blur listener for future edits.
-    p1.blur = () => { if (document.activeElement === p1) { document.activeElement = null; p1.dispatchEvent(new Event('blur')); } };
+    p1.blur = () => {
+      if (document.activeElement === p1) {
+        (document as { activeElement: Element | null }).activeElement = null;
+        p1.dispatchEvent(new Event('blur'));
+      }
+    };
     p1.textContent = 'Sementara';
     p1.dispatchEvent(keyEvent('Escape'));
     expect(document.activeElement).not.toBe(p1);
@@ -202,7 +221,7 @@ describe('issue #161: preserve user focus when editing Word and PowerPoint', () 
     p1.textContent = 'Berubah Lagi';
     p1.dispatchEvent(new Event('input', { bubbles: true }));
     p1.dispatchEvent(new Event('blur'));
-    expect((await editor.model.blocks())[1].text).toBe('Berubah Lagi');
+    expect(paragraphText((await editor.model.blocks())[1])).toBe('Berubah Lagi');
     editor.destroy();
   }));
 
@@ -210,8 +229,8 @@ describe('issue #161: preserve user focus when editing Word and PowerPoint', () 
     const editor = await createPptxEditor({ bytes: await fixtureBytes('sample.pptx'), libs: ooxmlLibs, onChange: () => {} });
     root.append(editor.el);
 
-    const p0 = editor.el.querySelector('.doc-slide-para');
-    const imgBox = editor.el.querySelector('.is-image');
+    const p0 = requireElement(editor.el, '.doc-slide-para');
+    const imgBox = requireElement(editor.el, '.is-image');
     p0.focus();
     p0.textContent = 'Slide 1 Baru';
     p0.dispatchEvent(new Event('input', { bubbles: true }));
@@ -226,7 +245,7 @@ describe('issue #161: preserve user focus when editing Word and PowerPoint', () 
     expect((await editor.model.slide(0)).shapes[0].paragraphs[0].text).toBe('Slide 1 Baru');
 
     // Switch to slide 2, then undo slide 1 edit -> switches back to slide 1.
-    const nextBtn = editor.el.querySelectorAll('.doc-tool-btn').find(b => b.getAttribute('aria-label') === 'Slide berikutnya');
+    const nextBtn = requireItem(requireAll(editor.el, '.doc-tool-btn'), b => b.getAttribute('aria-label') === 'Slide berikutnya', 'next slide button');
     nextBtn.dispatchEvent(new Event('click'));
     await waitFor(() => editor.el.querySelector('.doc-slide-para')?.textContent, 'Poin satu');
     expect(editor.statusText()).toBe('Slide 2 / 2');
@@ -239,38 +258,45 @@ describe('issue #161: preserve user focus when editing Word and PowerPoint', () 
 
 describe('issue #162: code editor tab state persistence and duplicate tab prevention', () => {
   test('editor-surface preserves per-tab Doc, cursor, and scroll across tab switches and refreshes', async () => withDOM(async root => {
-    const docs = new Map();
-    let activeDoc = null;
+    type FakeDoc = CodeMirrorDoc & { getValue: () => string; setValue: (next: string) => void; marker: symbol };
+    const docs = new Map<string, FakeDoc | null>();
+    let activeDoc: FakeDoc | null = null;
     const scroll = { left: 0, top: 0 };
-    const options = {};
-    const makeDoc = text => {
+    const options: Record<string, unknown> = {};
+    const makeDoc = (text: string): FakeDoc => {
       let val = text;
-      const docObj = {
+      const docObj: FakeDoc = {
         getValue: () => val,
-        setValue: next => { val = next; },
+        setValue: (next: string) => { val = next; },
         marker: Symbol('doc'),
       };
       return docObj;
     };
-    const mockCM = Object.assign((_host, cfg) => {
-      activeDoc = makeDoc(cfg.value || '');
+    const mockCM: CodeMirrorFactory = Object.assign((_host: HTMLElement, cfg: { value: string }) => {
+      let doc = makeDoc(cfg.value || '');
+      activeDoc = doc;
       let cursor = { line: 0, ch: 0 };
       return {
         on() {},
-        getDoc: () => activeDoc,
-        swapDoc: next => { const prev = activeDoc; activeDoc = next; return prev; },
-        getValue: () => activeDoc.getValue(),
-        setValue: next => activeDoc.setValue(next),
-        setOption: (k, v) => { options[k] = v; },
-        setCursor: pos => { cursor = { ...pos }; },
+        getDoc: () => doc,
+        swapDoc: (next: CodeMirrorDoc) => {
+          const prev = doc;
+          doc = next as FakeDoc;
+          activeDoc = doc;
+          return prev;
+        },
+        getValue: () => doc.getValue(),
+        setValue: (next: string) => doc.setValue(next),
+        setOption: (k: string, v: unknown) => { options[k] = v; },
+        setCursor: (pos: { line: number; ch: number }) => { cursor = { ...pos }; },
         getCursor: () => ({ ...cursor }),
         getScrollInfo: () => ({ ...scroll }),
-        scrollTo: (l, t) => { scroll.left = l; scroll.top = t; },
+        scrollTo: (l: number, t: number) => { scroll.left = l; scroll.top = t; },
         clearHistory() {},
         focus() {},
         refresh() {},
       };
-    }, { Doc: (text) => makeDoc(text) });
+    }, { Doc: (text: string) => makeDoc(text) });
 
     const surface = createEditorSurface(root, { loadCoreImpl: async () => mockCM, loadModeImpl: async () => {} });
     await surface.setDocument({ content: 'line1\nline2\nline3\nline4', path: 'a.js' });
@@ -318,11 +344,11 @@ describe('issue #162: code editor tab state persistence and duplicate tab preven
 
 describe('PDF, dialogs, and fast disk digest', () => {
   test('PDF cancels concurrent renders cleanly, handles cancelled Note prompt, clears search, and aborts indexing on destroy', () => withDOM(async root => {
-    const toasts = [];
+    const toasts: string[] = [];
     let cancelledCount = 0;
     let getTextCalls = 0;
     const makeTask = () => {
-      let rejectFn;
+      let rejectFn!: (err: Error) => void;
       const promise = new Promise((_resolve, reject) => { rejectFn = reject; });
       return {
         promise,
@@ -337,7 +363,7 @@ describe('PDF, dialogs, and fast disk digest', () => {
       numPages: 3,
       async getPage() {
         return {
-          getViewport: ({ scale }) => ({ width: 400 * scale, height: 300 * scale, scale, transform: [scale, 0, 0, scale, 0, 0], convertToViewportRectangle: r => r, convertToPdfPoint: (x, y) => [x, y] }),
+          getViewport: ({ scale }: { scale: number }) => ({ width: 400 * scale, height: 300 * scale, scale, transform: [scale, 0, 0, scale, 0, 0], convertToViewportRectangle: (r: number[]) => r, convertToPdfPoint: (x: number, y: number) => [x, y] }),
           render() {
             taskCount += 1;
             // Initial render resolves immediately; page 2 render stays pending so zoom cancels it.
@@ -354,21 +380,23 @@ describe('PDF, dialogs, and fast disk digest', () => {
       async destroy() {},
     };
     const fakePdfjs = {
-      Util: { transform: (_a, b) => b },
+      GlobalWorkerOptions: { workerSrc: '' },
+      Util: { transform: (_a: number[], b: number[]) => b },
       getDocument: () => ({ promise: Promise.resolve(fakePdf), destroy() {} }),
-    };
+    } as unknown as PdfJs;
     const bytes = await fixtureBytes('sample.pdf');
     const editor = await createPdfEditor({
       bytes,
-      libs: { pdfjs: fakePdfjs, PDFLib },
+      libs: { pdfjs: fakePdfjs, PDFLib: pdfLib },
       onChange: () => {},
       toast: msg => toasts.push(msg),
       promptText: async () => null,
     });
     root.append(editor.el);
 
-    const nextBtn = editor.el.querySelectorAll('.doc-tool-btn').find(b => b.getAttribute('aria-label') === 'Halaman berikutnya');
-    const zoomInBtn = editor.el.querySelectorAll('.doc-tool-btn').find(b => b.getAttribute('aria-label') === 'Perbesar');
+    const toolBtns = requireAll(editor.el, '.doc-tool-btn');
+    const nextBtn = requireItem(toolBtns, b => b.getAttribute('aria-label') === 'Halaman berikutnya', 'next page button');
+    const zoomInBtn = requireItem(toolBtns, b => b.getAttribute('aria-label') === 'Perbesar', 'zoom in button');
     nextBtn.dispatchEvent(new Event('click'));
     await Bun.sleep(5);
     zoomInBtn.dispatchEvent(new Event('click'));
@@ -377,22 +405,22 @@ describe('PDF, dialogs, and fast disk digest', () => {
     expect(toasts).toEqual([]);
 
     // Cancelled note prompt must not add an annotation or hang.
-    const noteBtn = editor.el.querySelectorAll('.doc-tool-btn').find(b => b.getAttribute('aria-label') === 'Anotasi Catatan');
+    const noteBtn = requireItem(toolBtns, b => b.getAttribute('aria-label') === 'Anotasi Catatan', 'note annotation button');
     noteBtn.dispatchEvent(new Event('click'));
-    const overlay = editor.el.querySelector('.doc-pdf-overlay');
+    const overlay = requireElement(editor.el, '.doc-pdf-overlay');
     overlay.dispatchEvent(keyEvent('Enter'));
     await Bun.sleep(10);
     expect(editor.isDirty()).toBe(false);
 
     // Search clearing resets info immediately.
-    const searchInput = editor.el.querySelector('.doc-pdf-search');
+    const searchInput = requireElement<HTMLInputElement>(editor.el, '.doc-pdf-search');
     searchInput.value = 'halo';
     searchInput.value = '';
     searchInput.dispatchEvent(new Event('input', { bubbles: true }));
     expect(editor.el.querySelector('.doc-pdf-match')).toBeNull();
 
     // Pointercancel cleans up ghost rectangle.
-    const boxBtn = editor.el.querySelectorAll('.doc-tool-btn').find(b => b.getAttribute('aria-label') === 'Anotasi Kotak');
+    const boxBtn = requireItem(toolBtns, b => b.getAttribute('aria-label') === 'Anotasi Kotak', 'box annotation button');
     boxBtn.dispatchEvent(new Event('click'));
     overlay.dispatchEvent(Object.assign(new Event('pointerdown', { cancelable: true }), { button: 0, pointerId: 1, clientX: 80, clientY: 30 }));
     expect(editor.el.querySelector('.is-ghost')).not.toBeNull();
@@ -409,7 +437,7 @@ describe('PDF, dialogs, and fast disk digest', () => {
     let promptClosed = false;
     const prompt = createPromptModal(root, 'test-prompt');
     prompt({ title: 'Note', label: 'Text', confirmLabel: 'OK', onSubmit: async () => {}, onClose: () => { promptClosed = true; } });
-    const promptDlg = root.querySelector('dialog');
+    const promptDlg = requireElement<HTMLDialogElement>(root, 'dialog');
     promptDlg.close();
     expect(promptClosed).toBe(true);
     prompt.destroy();
@@ -435,14 +463,14 @@ describe('PDF, dialogs, and fast disk digest', () => {
       ...base,
       proc: {
         ...base.proc,
-        run(cmd, args, opts) {
+        run(cmd: string, args: string[], opts?: RunOptions) {
           if (args.some(a => a.includes('encode_base64'))) fullReadCalls += 1;
           return base.proc.run(cmd, args, opts);
         },
       },
     };
     const tabs = createDocumentTabs({ getPlatform: () => spy, getCwd: () => root, onChange: () => {} });
-    const tab = await tabs.open('book.xlsx');
+    const tab = must(await tabs.open('book.xlsx'), 'book.xlsx tab');
     expect(fullReadCalls).toBe(1);
     expect(await tabs.checkExternal(tab)).toBe('unchanged');
     expect(fullReadCalls).toBe(1); // Skipped full base64 read!

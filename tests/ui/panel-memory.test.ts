@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { waitFor, withDOM } from './dom-fixture.js';
+import { requireAll, requireElement, requireItem, requireLast, requireMatch, waitFor, withDOM, type TestElement } from './dom-fixture.js';
+import { partial } from './partial-fixtures.js';
 import { createMemoryTab } from '../../src/ui/panel-memory.js';
 import { createPanelNavigation } from '../../src/ui/panel-navigation.js';
 import { createConversationService } from '../../src/core/conversations.js';
@@ -10,57 +11,79 @@ import { createStore } from '../../src/ui/state.js';
 import { createChatTurns } from '../../src/ui/turns.js';
 import { PLAN_PERMISSION_INSTRUCTION } from '../../src/core/permission-block.js';
 import { withStoreDir } from '../store/fixture.js';
+import type { Memory, MemoryInput } from '../../src/core/memory/format.js';
+import type { SessionItem } from '../../src/core/memory/prefix.js';
+import type {
+  MemoryRef, MemoryScopes, PromoteResult, SessionAddResult, SessionEditResult, SessionRemoveResult, SessionScope,
+} from '../../src/core/memory/scopes.js';
+import type { MemoryStore, PutOptions, PutResult, RemoveResult } from '../../src/core/memory/store.js';
+import type { SessionMemoryRow } from '../../src/core/store/session-memories.js';
+import type { AgentId } from '../../src/core/types.js';
+import type { Platform } from '../../src/platform/contract.js';
 
-const click = el => el.dispatchEvent(new Event('click'));
-const key = (el, name) => el.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: name }));
-const texts = (root, cls) => root.querySelectorAll(cls).map(el => el.textContent);
-const button = (root, label) => root.querySelectorAll('button').find(b => b.textContent === label);
-const titles = root => texts(root, '.memory-section-title').map((_, i) =>
+type MemoryService = ReturnType<typeof createMemoryServices>;
+type MemoryServiceParts = NonNullable<ReturnType<MemoryService['services']>>;
+type ScopeKey = 'global' | 'project';
+
+const click = (el: EventTarget) => el.dispatchEvent(new Event('click'));
+const key = (el: EventTarget, name: string) => el.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: name }));
+const texts = (root: ParentNode, cls: string) => requireAll(root, cls).map(el => el.textContent);
+const button = (root: ParentNode, label: string) => requireMatch(root, 'button', b => b.textContent === label);
+const hasButton = (root: ParentNode, label: string) => requireAll(root, 'button').some(b => b.textContent === label);
+const titles = (root: ParentNode) => texts(root, '.memory-section-title').map((_, i) =>
   `${texts(root, '.memory-section-label')[i]} ${texts(root, '.memory-section-count')[i]}`);
+const isUndoToast = (value: object | undefined): value is { actionLabel?: string; onAction?: () => Promise<void> } =>
+  Boolean(value && 'actionLabel' in value && 'onAction' in value);
 
 function fakeMemory() {
-  const calls = [];
-  let rows = [
-    { id: 's1', text: 'Fokus modul memori', status: 'active', origin: 'manual', createdAt: Date.now() - 60_000 },
-    { id: 's2', text: 'Pengguna suka ringkas', status: 'pending', origin: 'auto', suggestedScope: 'global', createdAt: Date.now() },
+  const calls: Array<Array<string | undefined>> = [];
+  let rows: SessionItem[] = [
+    partial<SessionItem>({ id: 's1', text: 'Fokus modul memori', status: 'active', origin: 'manual', createdAt: Date.now() - 60_000 }),
+    partial<SessionItem>({ id: 's2', text: 'Pengguna suka ringkas', status: 'pending', origin: 'auto', suggestedScope: 'global', createdAt: Date.now() }),
   ];
-  const files = { global: [{ name: 'bahasa', description: 'Jawab dalam <b>Bahasa</b>', origin: 'manual' }], project: [] };
-  const fileStore = scope => ({
+  const files: Record<ScopeKey, Memory[]> = {
+    global: [{ name: 'bahasa', type: 'user', description: 'Jawab dalam <b>Bahasa</b>', body: '', origin: 'manual' }],
+    project: [],
+  };
+  const fileStore = (scope: ScopeKey): MemoryStore => partial<MemoryStore>({
     list: async () => files[scope],
-    get: async name => files[scope].find(m => m.name === name),
-    put: async m => { calls.push(['put', scope, m.description]); return { action: 'updated' }; },
-    remove: async name => { calls.push(['remove', scope, name]); files[scope] = files[scope].filter(m => m.name !== name); return { removed: true }; },
-    undo: async () => { calls.push(['undo', scope]); },
+    get: async name => files[scope].find(m => m.name === name) ?? null,
+    put: async m => { calls.push(['put', scope, String(m.description ?? '')]); return partial<PutResult>({ action: 'updated' }); },
+    remove: async name => { calls.push(['remove', scope, name]); files[scope] = files[scope].filter(m => m.name !== name); return partial<RemoveResult>({ removed: true }); },
+    undo: async () => { calls.push(['undo', scope]); return true; },
   });
-  const scopes = {
+  const scopes: MemoryScopes = partial<MemoryScopes>({
     global: fileStore('global'),
     project: () => fileStore('project'),
-    session: () => ({
+    session: () => partial<SessionScope>({
       list: async () => rows,
-      add: async text => { calls.push(['add', text]); return { action: 'created' }; },
-      edit: async (id, text) => { calls.push(['edit', id, text]); rows = rows.map(r => (r.id === id ? { ...r, text } : r)); },
-      remove: async id => { calls.push(['remove-session', id]); rows = rows.filter(r => r.id !== id); return { removed: true, previous: 'Fokus modul memori' }; },
-      restore: async (id, text) => { calls.push(['restore', id, text]); },
-      approve: async id => { calls.push(['approve', id]); rows = rows.map(r => (r.id === id ? { ...r, status: 'active' } : r)); },
-      dismiss: async id => { calls.push(['dismiss', id]); rows = rows.filter(r => r.id !== id); },
+      add: async text => { calls.push(['add', text]); return partial<SessionAddResult>({ action: 'created' }); },
+      edit: async (id, text) => { calls.push(['edit', id, text]); rows = rows.map(r => (r.id === id ? { ...r, text } : r)); return partial<SessionEditResult>({ action: 'updated' }); },
+      remove: async id => { calls.push(['remove-session', id]); rows = rows.filter(r => r.id !== id); return partial<SessionRemoveResult>({ removed: true, previous: 'Fokus modul memori' }); },
+      restore: async (id, text) => { calls.push(['restore', id, text]); return partial<SessionMemoryRow>({ id, text }); },
+      approve: async id => { calls.push(['approve', id]); rows = rows.map(r => (r.id === id ? { ...r, status: 'active' } : r)); return partial<SessionMemoryRow>({ id, status: 'active' }); },
+      dismiss: async id => { calls.push(['dismiss', id]); rows = rows.filter(r => r.id !== id); return true; },
     }),
-    promote: async (ref, target) => { calls.push(['promote', ref.id ?? ref.name, target]); return { action: 'created' }; },
-  };
+    promote: async (ref: MemoryRef, target) => {
+      calls.push(['promote', ref.scope === 'session' ? ref.id : ref.name, target]);
+      return partial<PromoteResult>({ action: 'created' });
+    },
+  });
   return {
     calls,
-    memory: {
-      services: () => ({ scopes }),
+    memory: partial<MemoryService>({
+      services: () => partial<MemoryServiceParts>({ scopes }),
       estimate: async () => 42,
       applyNow: async () => { calls.push(['apply']); return { applied: true }; },
-      cleanLegacy: async () => { calls.push(['clean']); return [{ status: 'removed' }]; },
-    },
+      cleanLegacy: async () => { calls.push(['clean']); return [{ path: '', status: 'removed' }]; },
+    }),
   };
 }
 
 test('memory tab shows pending approvals, three scopes with counts, cards and the token line', () => withDOM(async () => {
   const { memory, calls } = fakeMemory();
   const view = document.createElement('div');
-  const toasts = [];
+  const toasts: Array<[string, object | undefined]> = [];
   let count = 0;
   const tab = createMemoryTab(view, { memory, toast: (m, o) => toasts.push([m, o]), onCountChange: n => { count = n; }, getHome: () => '/home/x' });
   tab.setConversation({ id: 'c1', persisted: true, projectId: 'p1', title: 'Obrolan' });
@@ -74,10 +97,10 @@ test('memory tab shows pending approvals, three scopes with counts, cards and th
   expect(metas[0]).toContain('Otomatis');
   expect(metas[0]).toContain('Saran: jadikan global');
   expect(metas[1]).toContain('Dari kamu · Obrolan');
-  expect(view.querySelector('.memory-tokens').textContent).toBe('Dikirim ke agen tiap sesi baru: ~42 token (perkiraan)');
+  expect(requireElement(view, '.memory-tokens').textContent).toBe('Dikirim ke agen tiap sesi baru: ~42 token (perkiraan)');
   expect(count).toBe(3);
 
-  const pendingCard = view.querySelector('.memory-card');
+  const pendingCard = requireElement<HTMLElement>(view, '.memory-card');
   expect(pendingCard.tabIndex).toBe(0);
   expect(pendingCard.getAttribute('aria-label')).toBe('Memori: Pengguna suka ringkas');
   click(button(pendingCard, 'Setujui'));
@@ -88,7 +111,7 @@ test('memory tab shows pending approvals, three scopes with counts, cards and th
 test('memory card actions: edit inline, delete with undo, promote, dismiss, apply and legacy cleanup', () => withDOM(async () => {
   const { memory, calls } = fakeMemory();
   const view = document.createElement('div');
-  const toasts = [];
+  const toasts: Array<[string, object | undefined]> = [];
   const tab = createMemoryTab(view, { memory, toast: (m, o) => toasts.push([m, o]), getHome: () => '/home/x' });
   tab.setConversation({ id: 'c1', persisted: true, projectId: 'p1', title: 'Obrolan' });
   tab.onShow();
@@ -98,10 +121,10 @@ test('memory card actions: edit inline, delete with undo, promote, dismiss, appl
   await waitFor(() => titles(view).length, 3);
   expect(calls).toContainEqual(['dismiss', 's2']);
 
-  const sessionCard = view.querySelector('.memory-card');
+  const sessionCard = requireElement(view, '.memory-card');
   expect(button(sessionCard, 'Jadikan proyek')).toBeTruthy();
   click(button(sessionCard, 'Edit'));
-  const input = sessionCard.querySelector('.memory-edit-input');
+  const input = requireElement<TestElement>(sessionCard, '.memory-edit-input');
   expect(input.getAttribute('aria-label')).toBe('Isi memori');
   input.value = 'Fokus tab memori';
   key(input, 'Enter');
@@ -109,13 +132,14 @@ test('memory card actions: edit inline, delete with undo, promote, dismiss, appl
   expect(calls).toContainEqual(['edit', 's1', 'Fokus tab memori']);
   await waitFor(() => view.querySelector('.memory-card-text')?.textContent, 'Fokus tab memori');
 
-  click(button(view.querySelector('.memory-card'), 'Jadikan global'));
+  click(button(requireElement(view, '.memory-card'), 'Jadikan global'));
   await waitFor(() => calls.some(c => c[0] === 'promote'), true);
   expect(calls).toContainEqual(['promote', 's1', 'global']);
 
-  click(button(view.querySelector('.memory-card'), 'Hapus'));
+  click(button(requireElement(view, '.memory-card'), 'Hapus'));
   await waitFor(() => toasts.some(([m]) => m === 'Memori dihapus.'), true);
-  const [, undo] = toasts.find(([m]) => m === 'Memori dihapus.');
+  const [, undo] = requireItem(toasts, ([m]) => m === 'Memori dihapus.', 'Expected delete toast');
+  if (!isUndoToast(undo) || !undo.onAction) throw new Error('Expected undo toast action');
   expect(undo.actionLabel).toBe('Urungkan');
   await undo.onAction();
   expect(calls).toContainEqual(['restore', 's1', 'Fokus modul memori']);
@@ -124,7 +148,7 @@ test('memory card actions: edit inline, delete with undo, promote, dismiss, appl
   await waitFor(() => calls.some(c => c[0] === 'apply'), true);
 
   click(button(view, 'Bersihkan blok lama di file agen'));
-  const confirm = view.querySelector('.memory-confirm');
+  const confirm = requireElement<TestElement>(view, '.memory-confirm');
   expect(confirm.hidden).toBe(false);
   expect(texts(confirm, 'li')).toEqual(['/home/x/.claude/CLAUDE.md', '/home/x/.codex/AGENTS.md', '/home/x/.gemini/AGENTS.md']);
   expect(calls.some(c => c[0] === 'clean')).toBe(false);
@@ -135,9 +159,9 @@ test('memory card actions: edit inline, delete with undo, promote, dismiss, appl
 test('memory tool is registered in the right panel launcher with a count', () => withDOM(async shell => {
   const nav = createPanelNavigation({
     shell,
-    active: '', opened: [], onSelect() {}, onClosePanel() {}, openFile() {}, openWeb() {}, openArtifact() {},
+    active: '', opened: [], onSelect() {}, onClosePanel() {}, openFile() {}, openArtifact() {},
   });
-  const row = nav.body.querySelectorAll('.panel-launch-row').find(b => b.dataset.tool === 'memory');
+  const row = requireMatch<TestElement>(nav.body, '.panel-launch-row', b => b.dataset.tool === 'memory');
   expect(row.textContent).toContain('Memori');
   nav.setCount('memory', 3);
   expect(row.textContent).toContain('3 memori');
@@ -149,9 +173,9 @@ test('memory tool is registered in the right panel launcher with a count', () =>
 test('each launcher row names its own count', () => withDOM(shell => {
   const nav = createPanelNavigation({
     shell,
-    active: '', opened: [], onSelect() {}, onClosePanel() {}, openFile() {}, openWeb() {}, openArtifact() {},
+    active: '', opened: [], onSelect() {}, onClosePanel() {}, openFile() {}, openArtifact() {},
   });
-  const row = id => nav.body.querySelectorAll('.panel-launch-row').find(b => b.dataset.tool === id);
+  const row = (id: string) => requireMatch<TestElement>(nav.body, '.panel-launch-row', b => b.dataset.tool === id);
   nav.setCount('tasks', 0);
   expect(row('tasks').textContent).toContain('Tidak ada pekerjaan');
   nav.setCount('tasks', 2);
@@ -168,11 +192,12 @@ test('Terapkan sekarang sends each resumed CLI the memory missing from its own s
   const repo = await openStore(nodePlatform, { dir });
   const chats = createConversationService(nodePlatform, repo);
   let spawned = false;
-  const platform = {
+  const platform: Platform = {
     ...nodePlatform,
     kind: 'fake',
     fs: { ...nodePlatform.fs, home: async () => dir },
     proc: {
+      ...nodePlatform.proc,
       spawn() {
         spawned = true;
         throw new Error('Real agent processes are disabled in this test');
@@ -188,12 +213,15 @@ test('Terapkan sekarang sends each resumed CLI the memory missing from its own s
   conv.cwd = dir;
   conv.activePermission = 'read-only';
 
-  const runs = [];
+  const runs: Array<{ agent: AgentId; prompt: string; sessionId: string | null | undefined }> = [];
   const turns = createChatTurns({
     store,
     getPlatform: () => platform,
     getChats: () => chats,
-    prepareContext: input => memory.prepareContext(input),
+    prepareContext: async input => {
+      const prepared = await memory.prepareContext({ ...input, fromAgent: input.fromAgent ?? undefined });
+      return prepared ? { ...prepared, handoff: prepared.handoff ?? undefined } : null;
+    },
     async *startTurn(_platform, agent, { prompt, sessionId }) {
       runs.push({ agent, prompt, sessionId });
       yield { type: 'session', sessionId: sessionId ?? `test-${agent}` };
@@ -201,18 +229,20 @@ test('Terapkan sekarang sends each resumed CLI the memory missing from its own s
       yield { type: 'done', status: 'success' };
     },
   });
-  async function send(agent, prompt) {
+  async function send(agent: AgentId, prompt: string) {
     conv.activeAgent = agent;
     conv.activeModel = `${agent}-test`;
     expect(turns.send(prompt)).toBe(true);
     await waitFor(() => conv.running, false);
-    return runs.at(-1);
+    return requireLast(runs, 'Expected recorded run');
   }
 
   const agy = await send('agy', 'Mulai sesi lama.');
   expect(agy.prompt).not.toContain('Preferensi Alpha');
 
-  const { scopes } = memory.services();
+  const services = memory.services();
+  if (!services) throw new Error('Memory services unavailable');
+  const { scopes } = services;
   await scopes.global.put({ name: 'alpha', type: 'user', description: 'Preferensi Alpha' });
   const codex = await send('codex', 'Mulai sesi baru.');
   expect(codex.prompt).toContain('Preferensi Alpha');
@@ -220,11 +250,11 @@ test('Terapkan sekarang sends each resumed CLI the memory missing from its own s
 
   await scopes.global.put({ name: 'beta', type: 'user', description: 'Preferensi Beta' });
   const view = document.createElement('div');
-  const toasts = [];
+  const toasts: string[] = [];
   const tab = createMemoryTab(view, { memory, toast: message => toasts.push(message) });
   tab.setConversation(conv);
   tab.onShow();
-  await waitFor(() => Boolean(button(view, 'Terapkan sekarang')), true);
+  await waitFor(() => hasButton(view, 'Terapkan sekarang'), true);
   expect(conv.activeAgent).toBe('codex');
   click(button(view, 'Terapkan sekarang'));
   await waitFor(() => toasts.at(-1), 'Perubahan memori dikirim bersama pesanmu berikutnya.');
@@ -250,9 +280,9 @@ test('workspace launcher updates labels and counts when the language changes', (
   const { setLocale } = await import('../../src/core/i18n/index.js');
   const nav = createPanelNavigation({
     shell,
-    active: '', opened: [], onSelect() {}, onClosePanel() {}, openFile() {}, openWeb() {}, openArtifact() {},
+    active: '', opened: [], onSelect() {}, onClosePanel() {}, openFile() {}, openArtifact() {},
   });
-  const row = nav.body.querySelectorAll('.panel-launch-row').find(b => b.dataset.tool === 'memory');
+  const row = requireMatch<TestElement>(nav.body, '.panel-launch-row', b => b.dataset.tool === 'memory');
   nav.setCount('memory', 3);
   try {
     setLocale('en');
@@ -267,80 +297,95 @@ test('long global and project memories expand in place and edit their full body'
   const tail = ' BAGIAN_AKHIR_UTUH_TIDAK_HILANG';
   const fullGlobal = `${'Awal memori panjang. '.repeat(8).trim()}${tail}`;
   const fullProject = `${'Catatan proyek detail. '.repeat(8).trim()} AKHIR_PROYEK`;
-  const files = {
+  const files: Record<ScopeKey, Memory[]> = {
     global: [
-      { name: 'panjang', description: fullGlobal.slice(0, 140), body: fullGlobal, origin: 'manual' },
-      { name: 'lama', description: 'Memori lama tanpa body', origin: 'manual' },
+      { name: 'panjang', type: 'user', description: fullGlobal.slice(0, 140), body: fullGlobal, origin: 'manual' },
+      { name: 'lama', type: 'user', description: 'Memori lama tanpa body', body: '', origin: 'manual' },
     ],
     project: [
-      { name: 'proyek-panjang', description: fullProject.slice(0, 140), body: fullProject, origin: 'manual' },
+      { name: 'proyek-panjang', type: 'project', description: fullProject.slice(0, 140), body: fullProject, origin: 'manual' },
     ],
   };
-  const saved = [];
-  const fileStore = scope => ({
+  const saved: Array<{ scope: ScopeKey; m: MemoryInput; opts: PutOptions | undefined }> = [];
+  const savedBody = (index: number) => {
+    const body = saved[index].m.body;
+    if (typeof body !== 'string') throw new Error('Expected string body');
+    return body;
+  };
+  const fileStore = (scope: ScopeKey): MemoryStore => partial<MemoryStore>({
     list: async () => files[scope],
-    get: async name => files[scope].find(m => m.name === name),
+    get: async name => files[scope].find(m => m.name === name) ?? null,
     put: async (m, opts) => {
       saved.push({ scope, m, opts });
-      files[scope] = files[scope].map(item => (item.name === m.name ? { ...item, ...m } : item));
-      return { action: 'updated' };
+      files[scope] = files[scope].map(item => (item.name === m.name ? {
+        ...item,
+        name: typeof m.name === 'string' ? m.name : item.name,
+        description: typeof m.description === 'string' ? m.description : item.description,
+        body: typeof m.body === 'string' ? m.body : item.body,
+      } : item));
+      return partial<PutResult>({ action: 'updated' });
     },
-    remove: async () => ({ removed: true }),
-    undo: async () => {},
+    remove: async () => partial<RemoveResult>({ removed: true }),
+    undo: async () => true,
   });
-  const scopes = {
+  const scopes: MemoryScopes = partial<MemoryScopes>({
     global: fileStore('global'),
     project: () => fileStore('project'),
-    session: () => ({ list: async () => [] }),
-    promote: async () => ({ action: 'created' }),
-  };
+    session: () => partial<SessionScope>({ list: async () => [] }),
+    promote: async () => partial<PromoteResult>({ action: 'created' }),
+  });
   const view = document.createElement('div');
   const tab = createMemoryTab(view, {
-    memory: { services: () => ({ scopes }), estimate: async () => 12, applyNow: async () => ({ applied: true }), cleanLegacy: async () => [] },
+    memory: partial<MemoryService>({
+      services: () => partial<MemoryServiceParts>({ scopes }),
+      estimate: async () => 12,
+      applyNow: async () => ({ applied: true }),
+      cleanLegacy: async () => [],
+    }),
     toast: () => {},
   });
   tab.setConversation({ id: 'c1', persisted: true, projectId: 'p1', title: 'Obrolan' });
   tab.onShow();
   await waitFor(() => view.querySelectorAll('.memory-card').length, 3);
 
-  const cards = view.querySelectorAll('.memory-card');
-  const projectCard = cards.find(c => c.dataset.key === 'project:p1:proyek-panjang');
-  const globalCard = cards.find(c => c.dataset.key === 'global::panjang');
-  const legacyCard = cards.find(c => c.dataset.key === 'global::lama');
+  const cards = requireAll<TestElement>(view, '.memory-card');
+  const projectCard = requireItem(cards, c => c.dataset.key === 'project:p1:proyek-panjang', 'Expected project card');
+  const globalCard = requireItem(cards, c => c.dataset.key === 'global::panjang', 'Expected global card');
+  const legacyCard = requireItem(cards, c => c.dataset.key === 'global::lama', 'Expected legacy card');
 
-  expect(projectCard.querySelector('.memory-card-text').textContent).toBe(`${fullProject.slice(0, 140)}…`);
-  expect(globalCard.querySelector('.memory-card-text').textContent).toBe(`${fullGlobal.slice(0, 140)}…`);
+  expect(requireElement(projectCard, '.memory-card-text').textContent).toBe(`${fullProject.slice(0, 140)}…`);
+  expect(requireElement(globalCard, '.memory-card-text').textContent).toBe(`${fullGlobal.slice(0, 140)}…`);
   expect(legacyCard.querySelector('.memory-card-toggle')).toBeNull();
-  expect(legacyCard.querySelector('.memory-card-text').textContent).toBe('Memori lama tanpa body');
+  expect(requireElement(legacyCard, '.memory-card-text').textContent).toBe('Memori lama tanpa body');
 
-  const toggle = globalCard.querySelector('.memory-card-toggle');
+  const toggle = requireElement(globalCard, '.memory-card-toggle');
   expect(toggle.textContent).toBe('Selengkapnya');
   expect(toggle.getAttribute('aria-expanded')).toBe('false');
   click(toggle);
-  expect(globalCard.querySelector('.memory-card-text').textContent).toBe(fullGlobal);
+  expect(requireElement(globalCard, '.memory-card-text').textContent).toBe(fullGlobal);
   expect(toggle.textContent).toBe('Ringkas');
   expect(toggle.getAttribute('aria-expanded')).toBe('true');
   click(toggle);
-  expect(globalCard.querySelector('.memory-card-text').textContent).toBe(`${fullGlobal.slice(0, 140)}…`);
+  expect(requireElement(globalCard, '.memory-card-text').textContent).toBe(`${fullGlobal.slice(0, 140)}…`);
 
   // Editing while collapsed still loads the full body and preserves the untouched tail.
   click(button(globalCard, 'Edit'));
-  const input = globalCard.querySelector('.memory-edit-input');
+  const input = requireElement<TestElement>(globalCard, '.memory-edit-input');
   expect(input.value).toBe(fullGlobal);
   input.value = input.value.replace('Awal memori panjang.', 'Revisi awal memori.');
   key(input, 'Enter');
   await waitFor(() => saved.length, 1);
   expect(saved[0].opts).toEqual({ matchNameOnly: true });
-  expect(saved[0].m.body.startsWith('Revisi awal memori.')).toBe(true);
-  expect(saved[0].m.body.endsWith(tail)).toBe(true);
-  expect(saved[0].m.description).toBe(saved[0].m.body.replace(/\s+/g, ' ').trim().slice(0, 140));
-  await waitFor(() => view.querySelectorAll('.memory-card').find(c => c.dataset.key === 'global::panjang')
+  expect(savedBody(0).startsWith('Revisi awal memori.')).toBe(true);
+  expect(savedBody(0).endsWith(tail)).toBe(true);
+  expect(saved[0].m.description).toBe(savedBody(0).replace(/\s+/g, ' ').trim().slice(0, 140));
+  await waitFor(() => requireAll<TestElement>(view, '.memory-card').find(c => c.dataset.key === 'global::panjang')
     ?.querySelector('.memory-card-text')?.textContent?.startsWith('Revisi awal memori.'), true);
 
   // Legacy memory without body can still be edited normally.
-  const freshLegacy = view.querySelectorAll('.memory-card').find(c => c.dataset.key === 'global::lama');
+  const freshLegacy = requireMatch<TestElement>(view, '.memory-card', c => c.dataset.key === 'global::lama');
   click(button(freshLegacy, 'Edit'));
-  const legacyInput = freshLegacy.querySelector('.memory-edit-input');
+  const legacyInput = requireElement<TestElement>(freshLegacy, '.memory-edit-input');
   expect(legacyInput.value).toBe('Memori lama tanpa body');
   legacyInput.value = 'Memori lama diperbarui';
   key(legacyInput, 'Enter');

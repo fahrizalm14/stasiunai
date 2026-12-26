@@ -9,15 +9,19 @@ import { createMemoryServices } from '../../src/ui/memory-services.js';
 import { createMessageNode } from '../../src/ui/message-node.js';
 import { createStore } from '../../src/ui/state.js';
 import { chatActionRanges, parseMemoryRequest } from '../../src/core/chat-actions.js';
-import { finishChatOutputs } from '../../src/core/turn-artifacts.js';
+import { finishChatOutputs, type TurnOutputMessage } from '../../src/core/turn-artifacts.js';
+import type { AgentOptions } from '../../src/core/agents/common.js';
+import type { Platform } from '../../src/platform/contract.js';
+import type { AgentId, AgentStep, ChatMessage, Conversation, PermissionPreset } from '../../src/ui/state.js';
 import { mapStoredMessage } from '../../src/ui/stored-chat.js';
 import { withStoreDir } from '../store/fixture.js';
-import { waitFor, withDOM } from './dom-fixture.js';
+import { childElements, requireAll, requireElement, waitFor, withDOM } from './dom-fixture.js';
+import { chatMessage, partial } from './partial-fixtures.js';
 
-const renderedText = el => {
+const renderedText = (el: Element): string => {
   const parts = [el.textContent || ''];
-  const walk = node => {
-    for (const child of node.children || []) {
+  const walk = (node: Element) => {
+    for (const child of childElements(node)) {
       const md = child.shadowRoot?.querySelector('.plain-fallback')?.textContent;
       if (md) parts.push(md);
       walk(child);
@@ -27,26 +31,31 @@ const renderedText = el => {
   return parts.join('\n');
 };
 
-const fence = (name, body) => `\`\`\`${name}\n${body}\n\`\`\``;
+const fence = (name: string, body: string) => `\`\`\`${name}\n${body}\n\`\`\``;
 
-async function setup(home, respond) {
+type RespondFn = (args: { agent: AgentId; options: AgentOptions; conv: Conversation; platform: Platform }) => string | Promise<string>;
+
+async function setup(home: string, respond: RespondFn) {
   const platform = createNodePlatform();
   platform.fs.home = async () => home;
   const repo = await openStore(platform, { dir: `${home}/.stasiunai` });
   const chats = createConversationService(platform, repo);
   const store = createStore();
   store.state.platformMode = 'bridge';
-  for (const agent of ['claude', 'codex', 'agy']) {
+  for (const agent of ['claude', 'codex', 'agy'] as AgentId[]) {
     store.state.modelsByAgent[agent] = [{ id: `model-${agent}`, label: agent, efforts: [] }];
   }
   const memory = createMemoryServices({ getPlatform: () => platform, getRepo: () => repo });
   const conv = store.getActiveConversation();
   conv.cwd = `${home}/project`;
   await platform.fs.mkdirp(conv.cwd);
-  let settled;
+  let settled: PromiseWithResolvers<ChatMessage | null> | undefined;
   const turns = createChatTurns({
     store, getPlatform: () => platform, getChats: () => chats, scheduleFrame: queueMicrotask,
-    prepareContext: input => memory.prepareContext(input),
+    prepareContext: async input => {
+      const prepared = await memory.prepareContext({ ...input, fromAgent: input.fromAgent ?? undefined });
+      return { ...prepared, handoff: prepared.handoff ?? undefined };
+    },
     prepareMemoryAction: (conversation, request) => memory.prepareMemoryAction(conversation, request),
     onTurnSettled: (_, __, message) => settled?.resolve(message),
     async *startTurn(_, agent, options) {
@@ -54,21 +63,25 @@ async function setup(home, respond) {
       yield { type: 'done', status: 'success' };
     },
   });
-  async function send(agent, prompt, permission = 'edit') {
+  async function send(agent: AgentId, prompt: string, permission: PermissionPreset = 'edit') {
     conv.activeAgent = agent;
     conv.activeModel = `model-${agent}`;
     conv.activePermission = permission;
-    settled = Promise.withResolvers();
+    settled = Promise.withResolvers<ChatMessage | null>();
     expect(turns.send(prompt)).toBe(true);
     const message = await settled.promise;
+    if (!message) throw new Error('Expected settled message');
     expect(message.status).toBe('done');
-    return mapStoredMessage(await repo.getMessage(message.storedId));
+    if (!message.storedId) throw new Error('Expected storedId on settled message');
+    const stored = await repo.getMessage(message.storedId);
+    if (!stored) throw new Error('Expected stored message');
+    return mapStoredMessage(stored);
   }
   return { send, platform, conv, memory, repo };
 }
 
 test('an optional Plan document stays in the chat output, separate from project files and CLI artifacts', () => withStoreDir(async home => {
-  const seen = [];
+  const seen: AgentOptions[] = [];
   const { send, platform, conv, repo } = await setup(home, async ({ options, conv, platform }) => {
     seen.push(options);
     const output = `${home}/.stasiunai/artifacts/${conv.id}/output`;
@@ -102,66 +115,69 @@ test('an optional Plan document stays in the chat output, separate from project 
   expect((await workspace.list(conv.id, home)).map(row => row.path)).toEqual([planPath, planPath]);
   expect(await platform.fs.readText(planPath)).toBe('# Rencana revisi');
   await withDOM(root => {
-    const opened = [];
-    const reopened = createMessageNode(plan, { onOpenArtifact: path => opened.push(path) });
+    const opened: string[] = [];
+    const reopened = createMessageNode(plan, { onRetry: () => {}, onOpenArtifact: path => opened.push(path) });
     root.append(reopened.el);
-    expect(reopened.el.querySelector('.answer-files').hidden).toBe(false);
-    reopened.el.querySelector('.answer-file').dispatchEvent(new Event('click'));
+    expect(requireElement(reopened.el, '.answer-files').hidden).toBe(false);
+    requireElement(reopened.el, '.answer-file').dispatchEvent(new Event('click'));
     expect(opened).toEqual([planPath]);
     expect(reopened.el.textContent).not.toContain('stasiunai-plan-document');
-    reopened.cleanup();
+    reopened.cleanup?.();
   });
 }), 15_000);
 
 test('memory action survives history, waits for confirmation and shares one store across agents with extraction off', () => withStoreDir(async home => {
-  let requested = { action: 'add', scope: 'session', text: 'Gunakan laporan ringkas' };
+  let requested: { action: string; scope: string; text?: string; target?: string } = { action: 'add', scope: 'session', text: 'Gunakan laporan ringkas' };
   const { send, memory, conv, repo } = await setup(home, () =>
     `Saya siapkan perubahan memori.\n\n${fence('stasiunai-memory', JSON.stringify(requested))}`);
   expect(await memory.getExtractMode()).toBe('off');
   const added = await send('claude', 'Simpan ke memori sesi');
-  expect(added.memoryAction.status).toBe('pending');
-  const notes = memory.services().scopes.session(conv.id);
+  expect(added.memoryAction?.status).toBe('pending');
+  const parts = memory.services();
+  if (!parts) throw new Error('Expected memory services');
+  const notes = parts.scopes.session(conv.id);
   expect(await notes.list()).toEqual([]);
   await withDOM(async root => {
-    const card = createMessageNode(added, { onMemoryAction: async (id, approve) => {
+    const card = createMessageNode(added, { onRetry: () => {}, onMemoryAction: async (id, approve) => {
       const result = await memory.resolveMemoryAction(conv, id, approve);
       card.update({ ...added, memoryAction: result });
     } });
     root.append(card.el);
-    const save = [...root.querySelectorAll('button')].find(node => node.textContent === 'Simpan');
-    expect(save).toBeDefined();
+    const save = requireAll(root, 'button').find(node => node.textContent === 'Simpan');
+    if (!save) throw new Error('Expected Simpan button');
     save.dispatchEvent(new Event('click'));
     save.dispatchEvent(new Event('click'));
     await waitFor(() => root.querySelector('.turn-card-status')?.textContent, 'Perubahan disimpan.');
     expect(root.textContent).not.toContain('stasiunai-memory');
-    card.cleanup();
+    card.cleanup?.();
   });
   const [note] = await notes.list();
-  expect(note.text).toBe(requested.text);
+  expect(note.text).toBe('Gunakan laporan ringkas');
   await expect(memory.resolveMemoryAction(conv, added.id, true)).rejects.toThrow('sudah ditangani');
   requested = { action: 'edit', scope: 'session', target: note.text, text: 'Gunakan laporan terperinci' };
   const edited = await send('codex', 'Ubah memori sesi');
   expect((await memory.resolveMemoryAction(conv, edited.id, true)).status).toBe('applied');
-  expect((await notes.list())[0].text).toBe(requested.text);
+  expect((await notes.list())[0].text).toBe('Gunakan laporan terperinci');
   requested = { action: 'remove', scope: 'session', target: requested.text };
   const removed = await send('agy', 'Hapus memori sesi');
   await memory.resolveMemoryAction(conv, removed.id, true);
   expect(await notes.list()).toEqual([]);
-  expect((await repo.getMessage(removed.id)).meta.memoryAction.status).toBe('applied');
+  const removedRow = await repo.getMessage(removed.id);
+  expect((removedRow?.meta as { memoryAction?: { status?: string } } | undefined)?.memoryAction?.status).toBe('applied');
 }), 20_000);
 
 test('protocol blocks stay hidden in Work Block and during streaming across memory, skill, plan-document and permission', async () => {
   await withDOM(root => {
-    const base = {
+    const base: ChatMessage = chatMessage({
       id: 'm1',
       role: 'assistant',
       agent: 'claude',
       model: 'claude-sonnet',
       status: 'streaming',
       text: 'Memeriksa konteks.\n\n```stasiunai-mem',
-      steps: [{ id: 's1', kind: 'read', title: 'Membaca', detail: 'a.js', state: 'done', textOffset: 18 }],
-    };
-    const node = createMessageNode(base, {});
+      steps: [{ id: 's1', kind: 'read' as AgentStep['kind'], title: 'Membaca', detail: 'a.js', state: 'done', textOffset: 18 }],
+    });
+    const node = createMessageNode(base, { onRetry: () => {} });
     root.append(node.el);
     expect(renderedText(node.el)).not.toContain('stasiunai-mem');
 
@@ -191,7 +207,7 @@ test('protocol blocks stay hidden in Work Block and during streaming across memo
       ...base,
       status: 'done',
       text: inWorkBlock,
-      steps: [{ id: 's1', kind: 'read', title: 'Membaca', detail: 'a.js', state: 'done', textOffset: inWorkBlock.indexOf('Selesai.') }],
+      steps: [{ id: 's1', kind: 'read' as AgentStep['kind'], title: 'Membaca', detail: 'a.js', state: 'done', textOffset: inWorkBlock.indexOf('Selesai.') }],
     });
     expect(renderedText(node.el)).toContain('stasiunai-memory');
     expect(renderedText(node.el)).toContain('Selesai.');
@@ -205,21 +221,21 @@ test('protocol blocks stay hidden in Work Block and during streaming across memo
       steps: [],
     });
     expect(renderedText(node.el)).not.toContain('stasiunai-skill');
-    expect(node.el.querySelector('.ext-card')?.hidden).toBe(false);
+    expect(node.el.querySelector<HTMLElement>('.ext-card')?.hidden).toBe(false);
     expect(node.el.querySelector('.ext-card')?.textContent).toContain('contoh-skill');
-    node.cleanup();
+    node.cleanup?.();
   });
 });
 
 test('rejected memory actions name the reason and keep the block in the answer', async () => {
-  const request = text => JSON.stringify({ action: 'add', scope: 'project', text });
+  const request = (text: string) => JSON.stringify({ action: 'add', scope: 'project', text });
   expect(() => parseMemoryRequest(request('a'.repeat(501)))).toThrow('500 karakter');
   expect(() => parseMemoryRequest(request('password=rahasia123'))).toThrow('data sensitif');
   expect(() => parseMemoryRequest('{')).toThrow('format tidak valid');
   expect(parseMemoryRequest(request('a'.repeat(500))).text).toHaveLength(500);
 
-  const message = { status: 'done', text: fence('stasiunai-memory', request('a'.repeat(501))) };
-  await finishChatOutputs({}, message, { outputRoot: '', plan: false, prepareMemory: async value => value });
+  const message: TurnOutputMessage = { status: 'done', text: fence('stasiunai-memory', request('a'.repeat(501))) };
+  await finishChatOutputs(partial<Platform>({}), message, { outputRoot: '', plan: false, prepareMemory: async value => value });
   expect(message.appActionError).toContain('500 karakter');
   expect(message.appActionStart).toBeUndefined();
 });
@@ -236,12 +252,12 @@ test('streaming hides only blocks that can still become a card', () => {
 test('a permission block is hidden once its matching offer exists', async () => {
   await withDOM(root => {
     const text = `Perlu MCP.\n\n${fence('stasiunai-permission', 'mcp')}`;
-    const message = { id: 'p1', role: 'assistant', agent: 'claude', status: 'done', text, steps: [] };
-    const node = createMessageNode(message, {});
+    const message = chatMessage({ id: 'p1', role: 'assistant', agent: 'claude', status: 'done', text, steps: [] });
+    const node = createMessageNode(message, { onRetry: () => {} });
     root.append(node.el);
     expect(renderedText(node.el)).toContain('stasiunai-permission');
     node.update({ ...message, mcpIssue: { canRetry: false } });
     expect(renderedText(node.el)).not.toContain('stasiunai-permission');
-    node.cleanup();
+    node.cleanup?.();
   });
 });

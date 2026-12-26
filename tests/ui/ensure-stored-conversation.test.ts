@@ -1,16 +1,21 @@
 import { expect, test } from 'bun:test';
 import { ensureStoredConversation } from '../../src/ui/turns.js';
+import type { Conversation, Store } from '../../src/ui/state.js';
+import { conversationFixture, partial } from './partial-fixtures.js';
 
-function harness(conv) {
-  const created = [];
-  const store = { state: { conversations: [], activeConversationId: conv.id }, notify() {} };
-  const chats = {
-    create: async input => { created.push(input); return { id: 'stored-1' }; },
-  };
+type ChatRepo = Parameters<typeof ensureStoredConversation>[1];
+type CreateInput = NonNullable<Parameters<ChatRepo['create']>[0]>;
+
+function harness(conv: Conversation) {
+  const created: CreateInput[] = [];
+  const store = partial<Store>({ state: { conversations: [], activeConversationId: conv.id }, notify() {} });
+  const chats = partial<ChatRepo>({
+    create: async (input) => { if (input) created.push(input); return { id: 'stored-1' } as Awaited<ReturnType<ChatRepo['create']>>; },
+  });
   return { store, chats, created };
 }
 
-const draft = (overrides = {}) => ({
+const draft = (overrides: Partial<Conversation> = {}) => conversationFixture({
   id: 'draft-1', projectId: null, title: 'Percakapan baru', persisted: false, customTitle: false, ...overrides,
 });
 

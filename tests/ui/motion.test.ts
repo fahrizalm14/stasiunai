@@ -1,24 +1,42 @@
 import { expect, test } from 'bun:test';
+import { recordAgentStep } from '../../src/core/agent-steps.js';
+import type { ParseLine, StreamState } from '../../src/core/agents/stream-state.js';
+import type { RecordedStep } from '../../src/core/types.js';
 import { createMessageTimeline } from '../../src/ui/message-timeline.js';
 import { afterFold, easeHeight, glideColumns } from '../../src/ui/motion.js';
-import { recordAgentStep } from '../../src/core/agent-steps.js';
-import { withDOM } from './dom-fixture.js';
+import type { AgentStep } from '../../src/ui/state.js';
+import { childElements, requireAll, requireElement, withDOM, type TestElement } from './dom-fixture.js';
+import { importModule } from './import-module.js';
+
+interface MockRun {
+  frames: Keyframe[] | PropertyIndexedKeyframes | null;
+  options: number | KeyframeAnimationOptions | undefined;
+  cancelled?: boolean;
+  oncancel?: () => void;
+  onfinish?: () => void;
+  cancel(): void;
+}
+
+interface MockBox extends HTMLElement {
+  rect: Partial<DOMRect>;
+  runs: MockRun[];
+}
 
 const allowMotion = { matchMedia: () => ({ matches: true }) };
 const tokens = {
-  getComputedStyle: () => ({ getPropertyValue: name => (name === '--ease-out' ? 'ease-out' : '240ms') }),
+  getComputedStyle: () => ({ getPropertyValue: (name: string) => (name === '--ease-out' ? 'ease-out' : '240ms') }),
 };
 
 /** A box with a settable rect that records its animations. */
-function box(rect) {
-  const el = document.createElement('div');
+function box(rect: Partial<DOMRect>): MockBox {
+  const el = document.createElement('div') as unknown as MockBox;
   el.rect = rect;
-  el.getBoundingClientRect = () => el.rect;
+  el.getBoundingClientRect = () => el.rect as DOMRect;
   el.runs = [];
   el.animate = (frames, options) => {
-    const run = { frames, options, cancel() { run.cancelled = true; run.oncancel?.(); } };
+    const run: MockRun = { frames, options, cancel() { run.cancelled = true; run.oncancel?.(); } };
     el.runs.push(run);
-    return run;
+    return run as unknown as Animation;
   };
   return el;
 }
@@ -36,14 +54,14 @@ test('a height change eases from the height on screen and can be interrupted', (
   expect(el.runs[0].cancelled).toBe(true);
   expect(el.runs[1].frames).toEqual([{ height: '180px' }, { height: '100px' }]);
   expect(el.className).toContain('is-resizing-height');
-  el.runs[1].onfinish();
+  el.runs[1].onfinish?.();
   expect(el.className).not.toContain('is-resizing-height');
 }, { ...allowMotion, ...tokens }));
 
 test('reduced motion applies height and column changes at once', () => withDOM(root => {
   const el = box({ height: 100 });
   root.append(el);
-  const calls = [];
+  const calls: string[] = [];
   easeHeight(el, () => calls.push('height'));
   glideColumns(el, () => calls.push('columns'));
   easeHeight(null, () => calls.push('missing'));
@@ -55,20 +73,21 @@ test('reduced motion applies height and column changes at once', () => withDOM(r
 test('a closing step keeps its detail while the fold shrinks and drops it afterwards', () => withDOM(async () => {
   const timeline = createMessageTimeline();
   timeline.update('Selesai.', [{ id: 'a', kind: 'file', title: 'Baca', detail: 'isi', state: 'done', textOffset: 0 }]);
-  const row = timeline.revealWork('a');
-  const toggle = open => { row.open = open; row.dispatchEvent(new Event('toggle')); };
+  const row = timeline.revealWork('a') as TestElement | null;
+  if (!row) throw new Error('Expected step row for a');
+  const toggle = (open: boolean) => { row.open = open; row.dispatchEvent(new Event('toggle')); };
   toggle(true);
   toggle(false);
-  expect(row.querySelector('.step-detail').textContent).toBe('isi');
+  expect(requireElement(row, '.step-detail').textContent).toBe('isi');
   // Opened again before the fold ended: the detail stays.
   toggle(true);
   await Bun.sleep(80);
-  expect(row.querySelector('.step-detail').textContent).toBe('isi');
+  expect(requireElement(row, '.step-detail').textContent).toBe('isi');
   toggle(false);
   await Bun.sleep(80);
   expect(row.querySelector('.step-detail')).toBeNull();
-  const calls = [];
-  globalThis.CSS = undefined;
+  const calls: string[] = [];
+  Reflect.set(globalThis, 'CSS', undefined);
   afterFold(() => calls.push('at once'));
   expect(calls).toEqual(['at once']);
   timeline.cleanup();
@@ -79,17 +98,17 @@ test('text glides down when the Work Block first appears above it', () => withDO
   const timeline = createMessageTimeline();
   root.append(timeline.el);
   timeline.update('Saya cek dulu.', [], true);
-  timeline.el.children[0].getBoundingClientRect = () => ({ top: 10 });
-  const runs = [];
+  childElements(timeline.el)[0].getBoundingClientRect = () => ({ top: 10 }) as DOMRect;
+  const runs: (Keyframe[] | PropertyIndexedKeyframes | null)[] = [];
   const create = document.createElement;
-  document.createElement = tag => Object.assign(create(tag), {
-    getBoundingClientRect: () => ({ top: 64 }),
-    animate: frames => { runs.push(frames); return { cancel() {} }; },
-  });
-  const step = { id: 'a', kind: 'command', title: 'a', detail: 'x', state: 'running', textOffset: 14 };
+  document.createElement = ((tag: string) => Object.assign(create(tag), {
+    getBoundingClientRect: () => ({ top: 64 }) as DOMRect,
+    animate: (frames: Keyframe[] | PropertyIndexedKeyframes | null) => { runs.push(frames); return { cancel() {} }; },
+  })) as unknown as typeof document.createElement;
+  const step: AgentStep = { id: 'a', kind: 'command', title: 'a', detail: 'x', state: 'running', textOffset: 14 };
   timeline.update('Saya cek dulu.', [step], true);
   document.createElement = create;
-  expect(timeline.el.children[0].className).toContain('work-block');
+  expect(childElements(timeline.el)[0].className).toContain('work-block');
   expect(runs).toEqual([[{ transform: 'translateY(-54px)' }, { transform: 'none' }]]);
   timeline.cleanup();
 }, { ...allowMotion, ...tokens }));
@@ -97,34 +116,34 @@ test('text glides down when the Work Block first appears above it', () => withDO
 test('text glides up from its old place when an older narration folds into the block', () => withDOM(root => {
   const timeline = createMessageTimeline();
   root.append(timeline.el);
-  const step = (id, textOffset) => ({ id, kind: 'command', title: id, detail: 'x', state: 'done', textOffset });
+  const step = (id: string, textOffset: number): AgentStep => ({ id, kind: 'command', title: id, detail: 'x', state: 'done', textOffset });
   timeline.update('Satu. Dua. ', [step('a', 6)], true);
-  const [, first, second] = timeline.el.children;
-  second.getBoundingClientRect = () => ({ top: 90 });
-  const runs = [];
+  const [, first, second] = childElements(timeline.el);
+  second.getBoundingClientRect = () => ({ top: 90 }) as DOMRect;
+  const runs: (Keyframe[] | PropertyIndexedKeyframes | null)[] = [];
   const create = document.createElement;
-  document.createElement = tag => Object.assign(create(tag), {
-    getBoundingClientRect: () => ({ top: 40 }),
-    animate: frames => { runs.push(frames); return { cancel() {} }; },
-  });
+  document.createElement = ((tag: string) => Object.assign(create(tag), {
+    getBoundingClientRect: () => ({ top: 40 }) as DOMRect,
+    animate: (frames: Keyframe[] | PropertyIndexedKeyframes | null) => { runs.push(frames); return { cancel() {} }; },
+  })) as unknown as typeof document.createElement;
   timeline.update('Satu. Dua. ', [step('a', 6), step('b', 11)], true);
   document.createElement = create;
-  expect(timeline.el.querySelector('.work-block-body').contains(first)).toBe(true);
+  expect(requireElement(timeline.el, '.work-block-body').contains(first)).toBe(true);
   expect(runs).toEqual([[{ transform: 'translateY(50px)' }, { transform: 'none' }]]);
   timeline.cleanup();
 }, { ...allowMotion, ...tokens }));
 
 test('recorded turns of all three agents keep every step row openable at once, live and from history', async () => {
   for (const agent of ['claude', 'codex', 'agy']) {
-    const { parseLine } = await import(`../../src/core/agents/${agent}.js`);
+    const { parseLine } = await importModule<{ parseLine: ParseLine }>(`../../src/core/agents/${agent}.js`);
     const source = await Bun.file(new URL(`../../docs/reference/cli-samples/${agent}-edit.jsonl`, import.meta.url)).text();
-    const steps = [];
+    const steps: RecordedStep[] = [];
     let text = '';
-    let answerOffset;
-    const state = {};
+    let answerOffset: number | undefined;
+    const state: StreamState = {};
     await withDOM(() => {
       const live = createMessageTimeline();
-      let opened;
+      let opened: TestElement | undefined;
       for (const event of source.split('\n').filter(Boolean).flatMap(line => parseLine(line, state))) {
         if (event.type === 'text') {
           text += event.delta ?? '';
@@ -133,20 +152,22 @@ test('recorded turns of all three agents keep every step row openable at once, l
         else continue;
         live.update(text, [...steps], true, answerOffset);
         const first = steps.find(item => item.kind !== 'thinking');
-        if (first) opened ??= live.revealWork(first.id);
+        if (first) opened ??= (live.revealWork(first.id) as TestElement | null) ?? undefined;
       }
       live.update(text, steps, false, answerOffset);
       const history = createMessageTimeline();
       history.update(text, steps, false, answerOffset);
-      history.revealWork(steps.find(item => item.kind !== 'thinking').id);
-      const ids = [];
+      const firstHistory = steps.find(item => item.kind !== 'thinking');
+      if (!firstHistory) throw new Error(`Expected non-thinking step for ${agent}`);
+      history.revealWork(firstHistory.id);
+      const ids: (string | undefined)[][] = [];
       for (const view of [live, history]) {
-        for (const group of view.el.querySelectorAll('.step-group')) {
+        for (const group of requireAll(view.el, '.step-group')) {
           group.open = true;
           group.dispatchEvent(new Event('toggle'));
         }
-        const rows = view.el.querySelectorAll('.step-item')
-          .filter(row => row.querySelector('summary').getAttribute('aria-disabled') === 'false');
+        const rows = requireAll(view.el, '.step-item')
+          .filter(row => requireElement(row, 'summary').getAttribute('aria-disabled') === 'false');
         expect(rows.length).toBeGreaterThan(1);
         for (const row of rows) {
           row.open = true;
@@ -154,10 +175,11 @@ test('recorded turns of all three agents keep every step row openable at once, l
         }
         expect(rows.every(row => row.open)).toBe(true);
         ids.push(rows.map(row => row.dataset.stepId));
-        expect(view.el.children.at(-1).className).toBe('markdown-host');
+        expect(childElements(view.el).at(-1)?.className).toBe('markdown-host');
       }
       expect(ids[0]).toEqual(ids[1]);
-      expect(live.el.querySelectorAll('.step-item')).toContain(opened);
+      if (!opened) throw new Error(`Expected opened step row for ${agent}`);
+      expect(requireAll(live.el, '.step-item')).toContain(opened);
       live.cleanup();
       history.cleanup();
     });

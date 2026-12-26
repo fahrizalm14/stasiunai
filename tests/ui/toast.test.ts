@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test';
-import { createToaster } from '../../src/ui/toast.js';
-import { withDOM } from './dom-fixture.js';
+import { createToaster, type ToastTone } from '../../src/ui/toast.js';
+import { childElements, requireItem, withDOM, type TestElement } from './dom-fixture.js';
 
-const find = (el, cls) => el.children.find(child => child.className.split(/\s+/).includes(cls));
+const find = (el: TestElement, cls: string): TestElement =>
+  requireItem(childElements(el), child => child.className.split(/\s+/).includes(cls), `.${cls}`);
 
 test('toast shows text with an info tone by default and hides via the close button', () => withDOM(async root => {
   const toaster = createToaster(root);
@@ -26,7 +27,8 @@ test('error tone switches to an alert role; unknown tones fall back to info', ()
   toaster.show('Gagal', { tone: 'error' });
   expect(el.dataset.tone).toBe('error');
   expect(el.getAttribute('role')).toBe('alert');
-  toaster.show('Aneh', { tone: 'bogus' });
+  // Exercise runtime fallback for an unrecognized tone string.
+  toaster.show('Aneh', { tone: 'bogus' as ToastTone });
   expect(el.dataset.tone).toBe('info');
   expect(el.getAttribute('role')).toBe('status');
 }));

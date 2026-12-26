@@ -1,14 +1,17 @@
 import { expect, test } from 'bun:test';
 import { changesSince, inScope, scopePaths, turnsWithChanges } from '../../src/ui/panel-changes-scope.js';
+import type { GitStatusEntry } from '../../src/core/git.js';
+import type { AgentStep, ChatMessage } from '../../src/ui/state.js';
+import { agentStep, chatMessage } from './partial-fixtures.js';
 
-const edit = (path, op = 'edit') => ({ state: 'done', info: { op, path, added: 1, removed: 0 } });
-const failed = path => ({ state: 'error', info: { op: 'edit', path, added: 1, removed: 0 } });
+const edit = (path: string, op: 'edit' | 'create' = 'edit'): AgentStep => agentStep({ state: 'done', info: { op, path, added: 1, removed: 0 } });
+const failed = (path: string): AgentStep => agentStep({ state: 'error', info: { op: 'edit', path, added: 1, removed: 0 } });
 
-const messages = [
-  { id: 'u1', role: 'user', steps: [] },
-  { id: 'a1', role: 'assistant', steps: [edit('/repo/src/a.js'), failed('/repo/src/broken.js')] },
-  { id: 'a2', role: 'assistant', steps: [{ state: 'done', info: { op: 'read', path: '/repo/README.md' } }] },
-  { id: 'a3', role: 'assistant', steps: [edit('/repo/src/b.js'), edit('/repo/src/a.js', 'create')] },
+const messages: ChatMessage[] = [
+  chatMessage({ id: 'u1', role: 'user', steps: [] }),
+  chatMessage({ id: 'a1', role: 'assistant', steps: [edit('/repo/src/a.js'), failed('/repo/src/broken.js')] }),
+  chatMessage({ id: 'a2', role: 'assistant', steps: [{ state: 'done', info: { op: 'read', path: '/repo/README.md' } }] }),
+  chatMessage({ id: 'a3', role: 'assistant', steps: [edit('/repo/src/b.js'), edit('/repo/src/a.js', 'create')] }),
 ];
 
 test('turns with changes are numbered by assistant order and listed newest first', () => {
@@ -64,11 +67,11 @@ test('a renamed file matches when either its new or original path was touched', 
 });
 
 test('with a base commit, the chat scope keeps committed files and adds untracked ones only once', () => {
-  const status = [
+  const status: GitStatusEntry[] = [
     { path: 'src/a.js', x: ' ', y: 'M', kind: 'modified' },
     { path: 'notes/new.md', x: '?', y: '?', kind: 'untracked' },
   ];
-  const sinceBase = [
+  const sinceBase: GitStatusEntry[] = [
     { path: 'src/a.js', x: ' ', y: ' ', kind: 'modified' },
     { path: 'src/b.js', x: 'A', y: ' ', kind: 'added' },
   ];
@@ -76,6 +79,6 @@ test('with a base commit, the chat scope keeps committed files and adds untracke
 });
 
 test('without a base commit, the chat scope keeps the folder status as it is', () => {
-  const status = [{ path: 'src/a.js', x: ' ', y: 'M', kind: 'modified' }];
+  const status: GitStatusEntry[] = [{ path: 'src/a.js', x: ' ', y: 'M', kind: 'modified' }];
   expect(changesSince(status, null)).toBe(status);
 });

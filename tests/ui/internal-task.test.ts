@@ -1,12 +1,16 @@
 import { expect, test } from 'bun:test';
-import { createInternalTask } from '../../src/ui/internal-task.js';
-import { createUsageLedger, summarizeUsage } from '../../src/core/usage-ledger.js';
+import { createInternalTask, type InternalTaskDeps } from '../../src/ui/internal-task.js';
+import { createUsageLedger, summarizeUsage, type AttemptRecord } from '../../src/core/usage-ledger.js';
 import { createMemoryServices } from '../../src/ui/memory-services.js';
+import type { AgentEvent } from '../../src/core/types.js';
+import { makePartialPlatform } from './editor-platform-fixture.js';
 
-const platform = {};
+const platform = makePartialPlatform();
+
+type ScriptStep = AgentEvent | { type: 'error'; message: string; code?: string } | ((signal?: AbortSignal) => void | Promise<void>);
 
 /** A fake CLI stream: each step is an event, or a function that waits for the abort signal. */
-function fakeStart(scripts) {
+function fakeStart(scripts: ScriptStep[][]): NonNullable<InternalTaskDeps['start']> {
   let call = 0;
   return (_platform, _agent, params) => {
     const script = scripts[call];
@@ -14,18 +18,18 @@ function fakeStart(scripts) {
     return (async function* stream() {
       for (const step of script) {
         if (typeof step === 'function') await step(params.signal);
-        else yield step;
+        else yield step as AgentEvent;
       }
     })();
   };
 }
 
-const waitForAbort = signal => new Promise(resolve => {
-  if (signal.aborted) resolve();
-  else signal.addEventListener('abort', resolve, { once: true });
+const waitForAbort = (signal?: AbortSignal): Promise<void> => new Promise<void>(resolve => {
+  if (!signal || signal.aborted) resolve();
+  else signal.addEventListener('abort', () => resolve(), { once: true });
 });
 
-function taskWith(scripts, options = {}) {
+function taskWith(scripts: ScriptStep[][], options: Partial<InternalTaskDeps> = {}) {
   const ledger = createUsageLedger();
   const task = createInternalTask({
     getPlatform: () => platform,
@@ -109,7 +113,7 @@ test('records hold counts and usage only, never the prompt or the answer', async
   expect(serialized).not.toContain('JAWABAN_UJI');
 });
 
-function makeRecord(conversationId, inputTokens, outputTokens = 1) {
+function makeRecord(conversationId: string, inputTokens: number, outputTokens = 1): AttemptRecord {
   return {
     kind: 'handoff', conversationId, agent: 'codex', model: 'gpt-reserve', effort: 'low',
     status: 'success', reportedUsage: true, inputTokens, outputTokens,
@@ -123,7 +127,8 @@ test('usage ledger accepts initial records, replaces safely, and caps at 500 ent
   expect(ledger.list('chat-a')).toHaveLength(1);
   expect(ledger.list()).toHaveLength(2);
 
-  ledger.replace(/** @type {any} */ ('not-an-array'));
+  // Exercise runtime guard against corrupted non-array input.
+  ledger.replace('not-an-array' as unknown as AttemptRecord[]);
   expect(ledger.list()).toHaveLength(2);
 
   const many = Array.from({ length: 505 }, (_, i) => makeRecord('chat-c', i + 1, 1));
@@ -131,17 +136,17 @@ test('usage ledger accepts initial records, replaces safely, and caps at 500 ent
   const kept = ledger.list();
   expect(kept).toHaveLength(500);
   expect(kept[0].inputTokens).toBe(6);
-  expect(kept.at(-1).inputTokens).toBe(505);
+  expect(kept.at(-1)?.inputTokens).toBe(505);
 });
 
 test('memory services hydrate persisted internalUsageLedger:v1 records from repo settings', async () => {
   const saved = [makeRecord('chat-persisted', 120, 15), makeRecord('chat-other', 30, 5)];
   const repo = {
-    getSetting: async (key, fallback) => (key === 'internalUsageLedger:v1' ? saved : fallback),
+    getSetting: async (key: string, fallback?: unknown) => (key === 'internalUsageLedger:v1' ? saved : fallback),
     setSetting: async () => {},
   };
   const memory = createMemoryServices({
-    getPlatform: () => /** @type {any} */ ({}),
+    getPlatform: () => platform,
     getRepo: () => repo,
     isDemo: () => true,
   });

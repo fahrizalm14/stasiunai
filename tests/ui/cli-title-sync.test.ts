@@ -1,19 +1,27 @@
 import { expect, test } from 'bun:test';
 import { syncCliSessionTitle } from '../../src/ui/turns.js';
 import { createFakePlatform } from '../../src/platform/fake.js';
+import type { Conversation, Store } from '../../src/ui/state.js';
+import { conversationFixture, partial } from './partial-fixtures.js';
+
+type SyncOptions = Parameters<typeof syncCliSessionTitle>[2];
 
 const SID = '01a0193f-34ff-7e92-b55f-9953782ac9a9';
 
 // Let the background loop run to completion; the sleep stub resolves immediately.
 const flush = () => new Promise(resolve => setTimeout(resolve, 20));
 
-function harness({ files = {}, conv = {} } = {}) {
-  const renames = [];
-  const store = { notify() {} };
-  const chats = { rename: async (id, title) => { renames.push({ id, title }); } };
-  const conversation = { id: 'conv-1', persisted: true, title: 'Percakapan baru', customTitle: false, ...conv };
+function harness({ files = {}, conv = {} }: { files?: Record<string, string>; conv?: Partial<Conversation> } = {}) {
+  const renames: Array<{ id: string; title: string }> = [];
+  const store = partial<Store>({ notify() {} });
+  const chats = partial<NonNullable<SyncOptions['chats']>>({
+    rename: async (id: string, title: string) => { renames.push({ id, title }); return null; },
+  });
+  const conversation = conversationFixture({
+    id: 'conv-1', persisted: true, title: 'Percakapan baru', customTitle: false, ...conv,
+  });
   const platform = createFakePlatform({ files });
-  const run = (extra = {}) => syncCliSessionTitle(store, platform, {
+  const run = (extra: Partial<SyncOptions> = {}) => syncCliSessionTitle(store, platform, {
     conv: conversation, chats, agent: 'codex', sessionId: SID, delaysMs: [0, 0],
     sleep: async () => {}, ...extra,
   });

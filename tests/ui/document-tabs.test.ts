@@ -2,14 +2,27 @@ import { describe, expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createNodePlatform } from '../../src/platform/node.js';
+import type { RunOptions } from '../../src/platform/contract.js';
+import type { createGridEditor } from '../../src/ui/documents/grid-editor.js';
 import { createDocumentTabs } from '../../src/ui/documents/document-tabs.js';
 import { createCodeEditorWindow } from '../../src/ui/code-editor-window.js';
 import { SAMPLE_CSV } from '../fixtures/documents/generate.js';
 import { inTemp } from '../temp.js';
-import { waitFor, withDOM } from './dom-fixture.js';
+import { requireElement, waitFor, withDOM } from './dom-fixture.js';
 
-function tabsFor(root, platform = createNodePlatform()) {
-  const changes = [];
+type GridEditor = ReturnType<typeof createGridEditor>;
+
+function must<T>(value: T | null | undefined, label: string): T {
+  if (value === null || value === undefined) throw new Error(`Expected ${label}`);
+  return value;
+}
+
+function gridEditorOf(tab: { doc: { editor: unknown } }): GridEditor {
+  return must(tab.doc.editor, 'document editor') as GridEditor;
+}
+
+function tabsFor(root: string, platform = createNodePlatform()) {
+  const changes: string[] = [];
   const tabs = createDocumentTabs({ getPlatform: () => platform, getCwd: () => root, onChange: tab => changes.push(tab.relPath) });
   return { tabs, changes };
 }
@@ -18,8 +31,8 @@ describe('ui/document-tabs', () => {
   test('CSV: edit with filter active → undo → redo → save writes the right row in source order', () => withDOM(() => inTemp(async root => {
     await writeFile(join(root, 'data.csv'), SAMPLE_CSV);
     const { tabs, changes } = tabsFor(root);
-    const tab = await tabs.open('data.csv');
-    const { editor } = tab.doc;
+    const tab = must(await tabs.open('data.csv'), 'data.csv tab');
+    const editor = gridEditorOf(tab);
     const grid = editor.model;
     grid.setSort({ column: 0, direction: 'desc' });
     grid.setFilter('surabaya');
@@ -38,17 +51,17 @@ describe('ui/document-tabs', () => {
   test('external change: clean tab reloads, dirty tab gets a conflict and keeps its edits', () => withDOM(() => inTemp(async root => {
     await writeFile(join(root, 'a.csv'), 'x,y\n1,2\n');
     const { tabs } = tabsFor(root);
-    const tab = await tabs.open('a.csv');
+    const tab = must(await tabs.open('a.csv'), 'a.csv tab');
     await writeFile(join(root, 'a.csv'), 'x,y\n3,4\n');
     expect(await tabs.checkExternal(tab)).toBe('reloaded');
-    expect(tab.doc.editor.model.cell(1, 0)).toBe('3');
+    expect(gridEditorOf(tab).model.cell(1, 0)).toBe('3');
 
-    tab.doc.editor.model.setCell(1, 0, 'lokal');
+    gridEditorOf(tab).model.setCell(1, 0, 'lokal');
     await writeFile(join(root, 'a.csv'), 'x,y\n5,6\n');
     expect(await tabs.checkExternal(tab)).toBe('conflict');
     expect(tab.conflict).toBe(true);
     expect(await tabs.save(tab)).toEqual({ ok: false, conflict: true });
-    expect(tab.doc.editor.model.cell(1, 0)).toBe('lokal');
+    expect(gridEditorOf(tab).model.cell(1, 0)).toBe('lokal');
     expect(await readFile(join(root, 'a.csv'), 'utf8')).toBe('x,y\n5,6\n');
     expect(await tabs.save(tab, { force: true })).toEqual({ ok: true, conflict: false });
     expect(await readFile(join(root, 'a.csv'), 'utf8')).toBe('x,y\nlokal,4\n');
@@ -58,23 +71,23 @@ describe('ui/document-tabs', () => {
     await writeFile(join(root, 'a.csv'), 'x\n1\n');
     const base = createNodePlatform();
     let failWrites = true;
-    const platform = { ...base, proc: { ...base.proc, run: (cmd, args, opts) => (opts?.input && failWrites ? Promise.resolve({ stdout: '', stderr: 'izin ditolak', code: 1, signal: null, truncated: false }) : base.proc.run(cmd, args, opts)) } };
+    const platform = { ...base, proc: { ...base.proc, run: (cmd: string, args: string[], opts?: RunOptions) => (opts?.input && failWrites ? Promise.resolve({ stdout: '', stderr: 'izin ditolak', code: 1, signal: null, truncated: false }) : base.proc.run(cmd, args, opts)) } };
     const { tabs } = tabsFor(root, platform);
-    const tab = await tabs.open('a.csv');
-    tab.doc.editor.model.setCell(1, 0, '2');
+    const tab = must(await tabs.open('a.csv'), 'a.csv tab');
+    gridEditorOf(tab).model.setCell(1, 0, '2');
     await expect(tabs.save(tab)).rejects.toThrow('izin ditolak');
-    expect(tab.doc.editor.isDirty()).toBe(true);
+    expect(gridEditorOf(tab).isDirty()).toBe(true);
     failWrites = false;
     expect((await tabs.save(tab)).ok).toBe(true);
 
-    tab.doc.editor.saveBlockedReason = () => 'Tidak aman disimpan.';
+    must(tab.doc.editor, 'document editor').saveBlockedReason = () => 'Tidak aman disimpan.';
     await expect(tabs.save(tab)).rejects.toThrow('Tidak aman disimpan.');
   })));
 
   test('corrupt or oversized documents open as a readable problem instead of an editor', () => withDOM(() => inTemp(async root => {
     await writeFile(join(root, 'rusak.docx'), 'bukan zip');
     const { tabs } = tabsFor(root);
-    const tab = await tabs.open('rusak.docx');
+    const tab = must(await tabs.open('rusak.docx'), 'rusak.docx tab');
     expect(tab.doc.editor).toBeNull();
     expect(tab.doc.problem).toMatch(/rusak/);
   })));
@@ -90,17 +103,17 @@ describe('ui/code-editor-window documents', () => {
     editor.setConversation({ cwd: dir });
     editor.setOpen(true);
     expect(await editor.openFile('data.csv')).toBe(true);
-    const docHost = editor.el.querySelector('.editor-doc-host');
+    const docHost = requireElement(editor.el, '.editor-doc-host');
     await waitFor(() => docHost.hidden, false);
     expect(docHost.querySelector('.doc-grid-editor')).not.toBeNull();
-    expect(editor.el.querySelector('.editor-workspace').hidden).toBe(true);
-    const undo = editor.el.querySelector('.editor-doc-btn');
+    expect(requireElement(editor.el, '.editor-workspace').hidden).toBe(true);
+    const undo = requireElement<HTMLButtonElement>(editor.el, '.editor-doc-btn');
     expect(undo.hidden).toBe(false);
     expect(undo.disabled).toBe(true);
 
     expect(await editor.openFile('app.js')).toBe(true);
     expect(docHost.hidden).toBe(true);
-    expect(editor.el.querySelector('.editor-workspace').hidden).toBe(false);
+    expect(requireElement(editor.el, '.editor-workspace').hidden).toBe(false);
     expect(undo.hidden).toBe(true);
     editor.destroy();
   })));

@@ -2,18 +2,29 @@ import { expect, test } from 'bun:test';
 import { createStore } from '../../src/ui/state.js';
 import { createChatTurns } from '../../src/ui/turns.js';
 import { createDebouncer } from '../../src/ui/debounce.js';
-import { createPersistence } from '../../src/ui/persist.js';
+import { createPersistence, type PersistenceDeps } from '../../src/ui/persist.js';
 import { mapStoredConversation, mapStoredMessage } from '../../src/ui/stored-chat.js';
+import type { AgentEvent } from '../../src/core/types.js';
+import type { ProjectView } from '../../src/core/projects.js';
+import type { ConversationRecord } from '../../src/core/store/records.js';
+import { requireLast } from './dom-fixture.js';
+import { makePartialPlatform } from './editor-platform-fixture.js';
+import { chatMessage, partial, storedRow } from './partial-fixtures.js';
+
+type Repo = Awaited<ReturnType<NonNullable<PersistenceDeps['openStoreImpl']>>>;
+type ChatService = ReturnType<NonNullable<PersistenceDeps['createChats']>>;
+type ProjectService = ReturnType<NonNullable<PersistenceDeps['createProjects']>>;
+type ResolvedDefaults = Awaited<ReturnType<ProjectService['resolveDefaults']>>;
 
 test('mapStoredMessage converts user and assistant DB rows to ChatMessage', () => {
-  const user = mapStoredMessage({
+  const user = mapStoredMessage(storedRow({
     id: 'm1', role: 'user', text: 'Halo agen', createdAt: 1000,
-  });
+  }));
   expect(user).toEqual({
     id: 'm1', role: 'user', createdAt: 1000, text: 'Halo agen',
   });
 
-  const assistant = mapStoredMessage({
+  const assistant = mapStoredMessage(storedRow({
     id: 'm2',
     role: 'assistant',
     agent: 'codex',
@@ -24,7 +35,7 @@ test('mapStoredMessage converts user and assistant DB rows to ChatMessage', () =
     usage: { inputTokens: 120, outputTokens: 45 },
     status: 'done',
     createdAt: 2000,
-  });
+  }));
   expect(assistant).toEqual({
     id: 'm2',
     role: 'assistant',
@@ -39,9 +50,9 @@ test('mapStoredMessage converts user and assistant DB rows to ChatMessage', () =
     error: null,
   });
 
-  const failed = mapStoredMessage({
+  const failed = mapStoredMessage(storedRow({
     id: 'm3', role: 'assistant', agent: 'claude', status: 'error', createdAt: 3000,
-  });
+  }));
   expect(failed.status).toBe('error');
   expect(failed.error?.message).toBeTruthy();
 });
@@ -53,9 +64,9 @@ test('mapStoredConversation preserves running in-memory conversation state', () 
   existing.running = true;
   existing.messages.push({ id: 'm1', role: 'user', createdAt: 1, text: 'halo' });
 
-  const updated = mapStoredConversation({
+  const updated = mapStoredConversation(partial<ConversationRecord>({
     id: 'c-live', title: 'Judul baru', pinned: true, archived: false, projectId: 'p1', updatedAt: 5000,
-  }, existing);
+  }), existing);
 
   expect(updated).toBe(existing);
   expect(updated.title).toBe('Judul baru');
@@ -80,38 +91,42 @@ test('turns with persistent chats service calls create, beginTurn, and recordEve
     remote: true,
   });
 
-  const calls = { create: [], beginTurn: [], events: [] };
-  const fakeChats = {
+  const calls: {
+    create: unknown[];
+    beginTurn: unknown[];
+    events: { turnId: string; event: AgentEvent }[];
+  } = { create: [], beginTurn: [], events: [] };
+  const fakeChats = partial<ChatService>({
     async create(input) {
       calls.create.push(input);
-      return { id: 'db-conv-1', ...input };
+      return partial<ConversationRecord>({ id: 'db-conv-1', ...input });
     },
     async beginTurn(input) {
       calls.beginTurn.push(input);
-      return { ...input, assistantMessageId: 'ast-db-1' };
+      return { ...input, assistantMessageId: 'ast-db-1' } as Awaited<ReturnType<ChatService['beginTurn']>>;
     },
     recordEvent(turn, event) {
       calls.events.push({ turnId: turn.assistantMessageId, event });
       return Promise.resolve();
     },
-  };
+  });
 
   const turns = createChatTurns({
     store,
-    getPlatform: () => ({ kind: 'bridge' }),
+    getPlatform: () => makePartialPlatform({ kind: 'bridge' }),
     getChats: () => fakeChats,
     scheduleFrame: queueMicrotask,
-    startTurn: async () => [
-      { type: 'session', sessionId: 'agy-sess-1' },
-      { type: 'text', delta: 'Halo ' },
-      { type: 'text', delta: 'dunia' },
-      { type: 'usage', inputTokens: 10, outputTokens: 5 },
-      { type: 'done', status: 'success' },
-    ],
+    async *startTurn(): AsyncGenerator<AgentEvent> {
+      yield { type: 'session', sessionId: 'agy-sess-1' };
+      yield { type: 'text', delta: 'Halo ' };
+      yield { type: 'text', delta: 'dunia' };
+      yield { type: 'usage', inputTokens: 10, outputTokens: 5 };
+      yield { type: 'done', status: 'success' };
+    },
   });
 
   expect(turns.send('Tolong cek proyek ini')).toBe(true);
-  await new Promise((resolve) => {
+  await new Promise<void>((resolve) => {
     const off = store.subscribe(() => {
       if (!conv.running) {
         off();
@@ -136,8 +151,9 @@ test('turns with persistent chats service calls create, beginTurn, and recordEve
     prompt: 'Tolong cek proyek ini',
   }]);
   expect(calls.events.map((e) => e.event.type)).toEqual(['session', 'text', 'text', 'usage', 'meta', 'done']);
-  expect(conv.messages.at(-1).text).toBe('Halo dunia');
-  expect(conv.messages.at(-1).notes).toBeUndefined();
+  const last = requireLast(conv.messages, 'assistant message');
+  expect(last.text).toBe('Halo dunia');
+  expect(last.notes).toBeUndefined();
 });
 
 test('turns continue chatting and attach a small note when persistence fails', async () => {
@@ -147,25 +163,25 @@ test('turns continue chatting and attach a small note when persistence fails', a
   const conv = store.getActiveConversation();
   conv.activeModel = 'sonnet';
 
-  const failingChats = {
+  const failingChats = partial<ChatService>({
     async create() { throw new Error('disk full'); },
     async beginTurn() { throw new Error('disk full'); },
     recordEvent() { return Promise.reject(new Error('disk full')); },
-  };
+  });
 
   const turns = createChatTurns({
     store,
-    getPlatform: () => ({ kind: 'bridge' }),
+    getPlatform: () => makePartialPlatform({ kind: 'bridge' }),
     getChats: () => failingChats,
     scheduleFrame: queueMicrotask,
-    startTurn: async () => [
-      { type: 'text', delta: 'Tetap menjawab' },
-      { type: 'done', status: 'success' },
-    ],
+    async *startTurn(): AsyncGenerator<AgentEvent> {
+      yield { type: 'text', delta: 'Tetap menjawab' };
+      yield { type: 'done', status: 'success' };
+    },
   });
 
   expect(turns.send('Tes gagal simpan')).toBe(true);
-  await new Promise((resolve) => {
+  await new Promise<void>((resolve) => {
     const off = store.subscribe(() => {
       if (!conv.running) {
         off();
@@ -174,15 +190,15 @@ test('turns continue chatting and attach a small note when persistence fails', a
     });
   });
 
-  const reply = conv.messages.at(-1);
+  const reply = requireLast(conv.messages, 'assistant reply');
   expect(reply.status).toBe('done');
   expect(reply.text).toBe('Tetap menjawab');
   expect(reply.notes).toEqual(['Gagal menyimpan']);
 });
 
 test('createDebouncer delays and collapses rapid search queries', async () => {
-  const seen = [];
-  const debouncer = createDebouncer((q) => seen.push(q), 40);
+  const seen: string[] = [];
+  const debouncer = createDebouncer((q: string) => seen.push(q), 40);
   debouncer.run('a');
   debouncer.run('ab');
   debouncer.run('abc');
@@ -198,52 +214,55 @@ test('createDebouncer delays and collapses rapid search queries', async () => {
 
 test('persistence resolves project defaults for new chat and restores sessions on open', async () => {
   const store = createStore();
-  const settings = new Map([['defaults', { agent: 'claude', effort: 'low', permission: 'read-only', cwd: '~/work' }]]);
-  const projectRow = {
+  const settings = new Map<string, unknown>([['defaults', { agent: 'claude', effort: 'low', permission: 'read-only', cwd: '~/work' }]]);
+  const projectRow: ProjectView = {
     id: 'p1', name: 'Stasiun', path: '/Users/dev/stasiun', remote: true, archived: false,
-    defaultAgent: 'agy', defaultModel: 'gemini-4-neon-high', defaultEffort: 'high', permission: 'full',
+    defaultAgent: 'agy', defaultModel: 'gemini-4-neon-high', defaultEffort: 'high',
+    // Legacy stored value "full" is preserved here to verify normalization to Auto.
+    permission: 'full' as ProjectView['permission'],
+    worktreePolicy: 'ask', worktreeCarryChanges: false, setupCommand: null,
     createdAt: 1, updatedAt: 1,
   };
-  const storedConv = {
+  const storedConv = partial<ConversationRecord>({
     id: 'c1', projectId: 'p1', title: 'Riwayat lama', pinned: true, archived: false, createdAt: 10, updatedAt: 20,
-  };
+  });
 
-  const fakeRepo = {
-    async getSetting(key, fallback = null) { return settings.has(key) ? settings.get(key) : fallback; },
-    async setSetting(key, value) { settings.set(key, value); },
-  };
-  const fakeChats = {
+  const fakeRepo = partial<Repo>({
+    async getSetting(key: string, fallback: unknown = null) { return settings.has(key) ? settings.get(key) : fallback; },
+    async setSetting(key: string, value: unknown) { settings.set(key, value); },
+  });
+  const fakeChats = partial<ChatService>({
     async list() { return [storedConv]; },
-    async open(id) {
+    async open(id: string) {
       if (id !== 'c1') return null;
-      return {
+      return partial<Awaited<ReturnType<ChatService['open']>>>({
         conversation: storedConv,
         messages: [
           { id: 'u1', role: 'user', text: 'Halo', createdAt: 11 },
           { id: 'a1', role: 'assistant', agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium', text: 'Hai', steps: [], usage: null, status: 'done', createdAt: 12 },
         ],
         sessions: { codex: 'thread-999' },
-      };
+      });
     },
-    async rename() {},
-    async pin() {},
-    async archive() {},
-  };
-  const fakeProjects = {
+    async rename() { return null; },
+    async pin() { return null; },
+    async archive() { return storedConv; },
+  });
+  const fakeProjects = partial<ProjectService>({
     async list() { return [projectRow]; },
     async resolveDefaults(projectId) {
-      const global = settings.get('defaults');
+      const global = settings.get('defaults') as Partial<ResolvedDefaults> | undefined;
       const project = projectId === 'p1' ? projectRow : null;
       return {
         agent: project?.defaultAgent ?? global?.agent ?? 'claude',
-        model: project?.defaultModel ?? global?.model,
+        model: (project?.defaultModel ?? global?.model ?? null) as ResolvedDefaults['model'],
         effort: project?.defaultEffort ?? global?.effort ?? 'medium',
         permission: project?.permission ?? global?.permission ?? 'edit',
         cwd: project?.path ?? global?.cwd ?? '~',
         remote: project?.remote ?? global?.remote ?? false,
       };
     },
-  };
+  });
 
   const persistence = createPersistence({
     store,
@@ -252,7 +271,7 @@ test('persistence resolves project defaults for new chat and restores sessions o
     createProjects: () => fakeProjects,
   });
 
-  await persistence.init({ kind: 'bridge' });
+  await persistence.init(makePartialPlatform({ kind: 'bridge' }));
   expect(store.state.storageReady).toBe(true);
   expect(store.state.projects).toHaveLength(1);
   // Untouched initial draft receives global defaults
@@ -270,6 +289,7 @@ test('persistence resolves project defaults for new chat and restores sessions o
 
   // New chat inside project p1 resolves project defaults
   const projChat = await persistence.createNewChat('p1');
+  if (!projChat) throw new Error('Expected project chat');
   expect(projChat.projectId).toBe('p1');
   expect(projChat.activeAgent).toBe('agy');
   expect(projChat.activeModel).toBe('gemini-4-neon-high');
@@ -291,21 +311,32 @@ test('persistence failure sets storageError banner and keeps in-memory mode', as
     store,
     openStoreImpl: async () => {
       if (++attempts <= 4) throw new Error('sqlite unavailable');
-      return { getSetting: async () => null };
+      return partial<Repo>({ getSetting: async () => null });
     },
-    createChats: () => ({ list: async () => [] }),
-    createProjects: () => ({ list: async () => [], resolveDefaults: async () => ({}) }),
+    createChats: () => partial<ChatService>({ list: async () => [] }),
+    createProjects: () => partial<ProjectService>({
+      list: async () => [],
+      resolveDefaults: async () => ({
+        agent: 'claude',
+        // src gap: resolveDefaults declares model as string | undefined while fakes return null.
+        model: null as unknown as ResolvedDefaults['model'],
+        effort: 'medium',
+        permission: 'edit',
+        cwd: '~',
+        remote: false,
+      }),
+    }),
   });
 
-  await persistence.init({ kind: 'bridge' });
+  await persistence.init(makePartialPlatform({ kind: 'bridge' }));
   expect(store.state.storageReady).toBe(false);
   expect(store.state.storageError).toContain('Penyimpanan riwayat tidak tersedia');
   expect(persistence.getChatsService()).toBeNull();
   expect(attempts).toBe(3);
   const draft = store.getActiveConversation();
-  draft.messages.push({ id: 'local', role: 'user', text: 'Disimpan di memori' });
-  const retry = persistence.init({ kind: 'bridge' });
-  expect(persistence.init({ kind: 'bridge' })).toBe(retry);
+  draft.messages.push(chatMessage({ id: 'local', role: 'user', text: 'Disimpan di memori' }));
+  const retry = persistence.init(makePartialPlatform({ kind: 'bridge' }));
+  expect(persistence.init(makePartialPlatform({ kind: 'bridge' }))).toBe(retry);
   await retry;
   expect(store.state.storageReady).toBe(true);
   expect(attempts).toBe(5);

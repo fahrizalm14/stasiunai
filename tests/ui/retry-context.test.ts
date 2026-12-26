@@ -1,54 +1,75 @@
 import { expect, test } from 'bun:test';
-import { createNodePlatform } from '../../src/platform/node.js';
-import { openStore } from '../../src/core/store/repo.js';
 import { createConversationService } from '../../src/core/conversations.js';
-import { createConversation, createStore } from '../../src/ui/state.js';
-import { createChatTurns } from '../../src/ui/turns.js';
-import { withDOM } from './dom-fixture.js';
-import { createTaskFeatures } from '../../src/ui/task-wiring.js';
-import { createTaskQueue } from '../../src/ui/task-queue.js';
+import { openStore } from '../../src/core/store/repo.js';
+import type { AgentEvent, AgentId } from '../../src/core/types.js';
+import type { AgentOptions } from '../../src/core/agents/common.js';
+import { createNodePlatform } from '../../src/platform/node.js';
 import { chatNetworkContext, hasChatNetwork, setChatNetwork } from '../../src/ui/chat-network.js';
-import { applyTurnOutcome } from '../../src/ui/turn-outcome.js';
+import { createConversation, createStore, type Conversation, type Store } from '../../src/ui/state.js';
 import { mapStoredMessage } from '../../src/ui/stored-chat.js';
+import { createTaskQueue, type RetryConfirmDetails } from '../../src/ui/task-queue.js';
+import { createTaskFeatures, type TaskFeaturesDeps } from '../../src/ui/task-wiring.js';
+import { applyTurnOutcome, type MessageQuestion } from '../../src/ui/turn-outcome.js';
+import { createChatTurns, type TurnDeps } from '../../src/ui/turns.js';
 import { withStoreDir } from '../store/fixture.js';
+import { withDOM } from './dom-fixture.js';
+import { makePartialPlatform } from './editor-platform-fixture.js';
+import { chatMessage, partial } from './partial-fixtures.js';
+
+type StoreRepo = NonNullable<Awaited<ReturnType<typeof openStore>>>;
+
+interface TestRun {
+  agent: AgentId;
+  options: AgentOptions;
+  release: (events?: AgentEvent[]) => void;
+}
 
 const nodePlatform = createNodePlatform();
 
-function modelCatalog(store) {
+function requireValue<T>(value: T | null | undefined, label: string): T {
+  if (value === null || value === undefined) throw new Error(`Expected ${label}`);
+  return value;
+}
+
+function modelCatalog(store: Store) {
   store.state.modelsByAgent.claude = [
     { id: 'sonnet', label: 'Sonnet', efforts: ['low', 'medium'], variants: { low: 'sonnet-low', medium: 'sonnet' } },
   ];
   store.state.modelsByAgent.codex = [{ id: 'gpt', label: 'GPT', efforts: ['medium'] }];
 }
 
-async function setup(dir, startTurn) {
+async function setup(dir: string, startTurn?: TurnDeps['startTurn']) {
   const repo = await openStore(nodePlatform, { dir });
   const chats = createConversationService(nodePlatform, repo);
   const store = createStore();
   store.state.platformMode = 'bridge';
   modelCatalog(store);
-  const runs = [];
-  const agent = startTurn ?? (async function* (_platform, _agent, options) {
-    const gate = Promise.withResolvers();
-    const run = { agent: _agent, options, release: (events = []) => gate.resolve(events) };
+  const runs: TestRun[] = [];
+  const agent: TurnDeps['startTurn'] = startTurn ?? (async function* (_platform, agentId, options) {
+    const gate = Promise.withResolvers<AgentEvent[]>();
+    const run: TestRun = { agent: agentId, options, release: (events = []) => gate.resolve(events) };
     runs.push(run);
     yield { type: 'session', sessionId: options.sessionId ?? `session-${runs.length}` };
     const events = await gate.promise;
     yield* events;
     if (!events.some(event => event.type === 'done')) yield { type: 'done', status: 'success' };
   });
-  let queue;
+  let queue: ReturnType<typeof createTaskQueue>;
   const turns = createChatTurns({
-    store, getPlatform: () => ({ kind: 'bridge' }), getChats: () => chats, startTurn: agent,
-    scheduleFrame: queueMicrotask, getPermissionEnv: () => ({ platformKind: 'bridge', accessState: 'granted' }),
+    store,
+    getPlatform: () => makePartialPlatform({ kind: 'bridge' }),
+    getChats: () => chats,
+    startTurn: agent,
+    scheduleFrame: queueMicrotask,
+    getPermissionEnv: () => ({ platformKind: 'bridge', accessState: 'granted' }),
     onTurnSettled: (conv, _agent, message, info) => queue.onSettled(conv, message, info),
   });
-  const confirmations = [];
+  const confirmations: RetryConfirmDetails[] = [];
   queue = createTaskQueue({
     store, turns, getRepo: () => repo, getChats: () => chats,
-    onRetryNeedsConfirmation: details => confirmations.push(details),
+    onRetryNeedsConfirmation: details => { confirmations.push(details); },
   });
-  const chat = (fields = {}) => {
+  const chat = (fields: Partial<Conversation> = {}) => {
     const conv = createConversation({
       cwd: '/work/a', activeAgent: 'claude', activeModel: 'sonnet', activeEffort: 'low', activePermission: 'read-only', ...fields,
     });
@@ -58,7 +79,7 @@ async function setup(dir, startTurn) {
   return { repo, chats, store, queue, runs, chat, confirmations };
 }
 
-const until = async (check, label = 'condition') => {
+const until = async (check: () => boolean, label = 'condition') => {
   const deadline = Date.now() + 3_000;
   while (!check()) {
     if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
@@ -82,7 +103,7 @@ test('ordinary failed turn keeps full retry context and attachment paths across 
 
   const reopened = await setup(dir);
   const messages = (await reopened.repo.listMessages(conv.id)).map(mapStoredMessage);
-  const failed = messages.findLast(message => message.role === 'assistant');
+  const failed = requireValue(messages.findLast(message => message.role === 'assistant'), 'failed message');
   expect(failed.retryContext).toMatchObject({
     prompt: `Periksa gambar\n\nLampiran: ${files[0]}`, files, agent: 'claude',
     model: 'sonnet-low', modelVariants: { low: 'sonnet-low', medium: 'sonnet' },
@@ -91,7 +112,7 @@ test('ordinary failed turn keeps full retry context and attachment paths across 
 
   const mirror = reopened.chat({
     id: conv.id, persisted: true, loaded: true, cwd: '/work/b', activeAgent: 'codex',
-    activeModel: 'gpt', activePermission: 'full',
+    activeModel: 'gpt', activePermission: 'edit',
   });
   mirror.messages = messages;
   expect(await reopened.queue.retry(mirror, failed)).toBe(true);
@@ -128,14 +149,14 @@ test('Plan recovery retries the original request with Auto for one turn', () => 
   await until(() => runs.length === 1, 'plan run');
   runs[0].release([{ type: 'text', delta: 'Rencana selesai.\n\n\x60\x60\x60stasiunai-permission\nauto\n\x60\x60\x60' }]);
   await until(() => !conv.running, 'plan done');
-  const blocked = conv.messages.at(-1);
-  expect(blocked.blocked.actions).toEqual(['change-permission']);
-  expect(blocked.retryContext.files).toEqual(files);
+  const blocked = requireValue(conv.messages.at(-1), 'blocked message');
+  expect(blocked.blocked?.actions).toEqual(['change-permission']);
+  expect(blocked.retryContext?.files).toEqual(files);
 
   // An older pending question may be restored while the latest Plan result is in view.
-  const olderQuestion = { id: 'older-question', prompt: 'Pilih format', options: ['Markdown'], status: 'pending' };
-  conv.messages.unshift({ id: 'older-assistant', role: 'assistant', question: olderQuestion });
-  queue.onSettled(conv, { question: olderQuestion, status: 'done' });
+  const olderQuestion: MessageQuestion = { id: 'older-question', prompt: 'Pilih format', options: ['Markdown'], status: 'pending' };
+  conv.messages.unshift(chatMessage({ id: 'older-assistant', role: 'assistant', question: olderQuestion }));
+  queue.onSettled(conv, chatMessage({ question: olderQuestion, status: 'done' }));
   await queue.submit(conv, { prompt: 'Pesan biasa menunggu jawaban' });
   expect(queue.holdReason(conv)).toBe('question');
 
@@ -188,13 +209,13 @@ test('Codex Auto in a worktree offers network recovery for npm and gh connection
     'error connecting to api.github.com',
   ]) {
     for (const networkAccess of [false, true]) {
-      const message = { status: 'error', steps: [{ kind: 'command', state: 'error', detail }] };
-      expect(applyTurnOutcome(message, context, { protectWrites: true, networkAccess }).networkIssue)
+      const message = chatMessage({ status: 'error', steps: [{ kind: 'command', state: 'error', detail }] });
+      expect(applyTurnOutcome(message, context, { protectWrites: true, networkAccess })?.networkIssue)
         .toEqual({ canRetry: !networkAccess });
     }
   }
-  const message = { status: 'error', steps: [{ kind: 'command', state: 'error', detail: 'npm error EACCES: permission denied, mkdir /work/a/node_modules' }] };
-  expect(applyTurnOutcome(message, context, { protectWrites: true }).networkIssue).toBeUndefined();
+  const message = chatMessage({ status: 'error', steps: [{ kind: 'command', state: 'error', detail: 'npm error EACCES: permission denied, mkdir /work/a/node_modules' }] });
+  expect(applyTurnOutcome(message, context, { protectWrites: true })?.networkIssue).toBeUndefined();
 });
 
 test('a DNS failure keeps network recovery after reload and consumes the grant once', () => withStoreDir(async dir => {
@@ -209,9 +230,9 @@ test('a DNS failure keeps network recovery after reload and consumes the grant o
   ]);
   await until(() => !conv.running, 'first run done');
 
-  const failed = (await repo.listMessages(conv.id)).map(mapStoredMessage).at(-1);
+  const failed = requireValue((await repo.listMessages(conv.id)).map(mapStoredMessage).at(-1), 'failed message');
   expect(failed.networkIssue).toEqual({ canRetry: true });
-  expect(failed.retryContext.files).toEqual(files);
+  expect(failed.retryContext?.files).toEqual(files);
   expect(await queue.retry(conv, failed, { networkAccess: true })).toBe(true);
   await until(() => runs.length === 2, 'approved retry');
   expect(runs[1].options).toMatchObject({ prompt, permission: 'ask', networkAccess: true });
@@ -219,7 +240,7 @@ test('a DNS failure keeps network recovery after reload and consumes the grant o
   expect(queued).toMatchObject({ networkAccess: true, files });
   runs[1].release([{ type: 'error', code: 'ECLI', message: 'Could not resolve host: registry.example' }]);
   await until(() => !conv.running, 'approved retry done');
-  const again = conv.messages.at(-1);
+  const again = requireValue(conv.messages.at(-1), 'retried message');
   expect(again.networkIssue).toEqual({ canRetry: false });
 
   expect(await queue.retry(conv, again)).toBe(true);
@@ -230,7 +251,7 @@ test('a DNS failure keeps network recovery after reload and consumes the grant o
 }));
 
 test('a stream that ends without a terminal event still persists retry context', () => withStoreDir(async dir => {
-  const { repo, queue, chat } = await setup(dir, () => (async function* () { yield { type: 'text', delta: 'sebagian' }; })());
+  const { repo, queue, chat } = await setup(dir, () => (async function* (): AsyncGenerator<AgentEvent> { yield { type: 'text', delta: 'sebagian' }; })());
   const conv = chat();
   await queue.submit(conv, { prompt: 'tanpa terminal' });
   await until(() => !conv.running, 'no terminal');
@@ -242,16 +263,18 @@ test('a stream that ends without a terminal event still persists retry context',
 test('legacy failure uses linked queue row and asks before using an unrecorded folder', () => withStoreDir(async dir => {
   const { repo, queue, chat, runs, confirmations } = await setup(dir);
   const saved = await repo.createConversation({ title: 'lama' });
+  if (!saved) throw new Error('Expected saved conversation');
   const conv = chat({ id: saved.id, persisted: true, activeAgent: 'claude' });
   const queued = await repo.enqueueTurn({
     conversationId: conv.id, prompt: 'lama', files: ['/home/.stasiunai/uploads/u/a.png'],
     agent: 'claude', model: 'sonnet-low', effort: 'low', permission: 'edit', cwd: '/work/a',
   });
-  const turn = await repo.insertTurn({
+  const turnInput = {
     conversationId: conv.id, agent: 'claude', model: 'sonnet', effort: 'low', prompt: 'lama',
     files: queued.item.files, queueId: queued.item.id,
-  });
-  await repo.saveTurn({ ...turn, conversationId: conv.id }, { text: '', steps: [], usage: null, status: 'error' }, null);
+  };
+  const turn = await repo.insertTurn(turnInput);
+  await repo.saveTurn({ ...turnInput, ...turn }, { text: '', steps: [], usage: null, status: 'error' }, null);
   await repo.finishQueued(queued.item.id, 'error');
   const [failed] = (await repo.listMessages(conv.id)).filter(row => row.role === 'assistant').map(mapStoredMessage);
   conv.messages = [...(await repo.listMessages(conv.id)).map(mapStoredMessage)];
@@ -266,9 +289,9 @@ test('legacy failure uses linked queue row and asks before using an unrecorded f
   // No metadata and no queue row: only the historical agent/model/prompt/files are known.
   const legacy = chat({ activeAgent: 'codex', activeModel: 'gpt', cwd: '/work/b' });
   legacy.messages = [
-    { id: 'u1', role: 'user', createdAt: 1, text: 'lama\n\nLampiran: /home/.stasiunai/uploads/u/old.png' },
-    { id: 'a1', role: 'assistant', createdAt: 2, text: '', agent: 'claude', model: 'sonnet', effort: 'low',
-      status: 'error', error: { message: 'gagal' } },
+    chatMessage({ id: 'u1', role: 'user', createdAt: 1, text: 'lama\n\nLampiran: /home/.stasiunai/uploads/u/old.png' }),
+    chatMessage({ id: 'a1', role: 'assistant', createdAt: 2, text: '', agent: 'claude', model: 'sonnet', effort: 'low',
+      status: 'error', error: { message: 'gagal' } }),
   ];
   const target = legacy.messages[1];
   expect(await queue.retry(legacy, target)).toBe(false);
@@ -288,7 +311,7 @@ test('legacy failure uses linked queue row and asks before using an unrecorded f
   await until(() => !legacy.running, 'legacy done');
 }));
 
-const retryRows = async (repo, conversationId) => (await repo.listQueue({
+const retryRows = async (repo: StoreRepo, conversationId: string) => (await repo.listQueue({
   conversationId, statuses: ['queued', 'running', 'done', 'error', 'stopped', 'interrupted'],
 })).filter(row => row.kind === 'retry');
 
@@ -299,10 +322,10 @@ test('one retry inserts and spawns once even when clicked twice', () => withStor
   await until(() => runs.length === 1, 'first');
   runs[0].release([{ type: 'error', code: 'ECLI', message: 'gagal' }, { type: 'done', status: 'error' }]);
   await until(() => !conv.running, 'failed');
-  const failed = conv.messages.findLast(message => message.role === 'assistant');
+  const failed = requireValue(conv.messages.findLast(message => message.role === 'assistant'), 'failed message');
   const [first, second] = await Promise.all([queue.retry(conv, failed), queue.retry(conv, failed)]);
   expect([first, second].filter(Boolean)).toHaveLength(1);
-  expect((await repo.getMessage(failed.storedId)).status).toBe('superseded');
+  expect(requireValue(await repo.getMessage(requireValue(failed.storedId, 'storedId')), 'stored message').status).toBe('superseded');
   await until(() => runs.length === 2, 'one retry');
   expect(runs).toHaveLength(2);
   runs[1].release();
@@ -331,7 +354,7 @@ test('successful retry clears the interrupted alert after a reload', () => withS
   reloaded.messages = (await reopened.repo.listMessages(conv.id)).map(mapStoredMessage);
   await reopened.queue.decorate(reloaded);
   expect(reopened.queue.interruptedFor(conv.id)).toHaveLength(1);
-  const cut = reloaded.messages.findLast(message => message.role === 'assistant');
+  const cut = requireValue(reloaded.messages.findLast(message => message.role === 'assistant'), 'interrupted message');
   expect(cut.interruptedTaskId).toBeTruthy();
 
   expect(await reopened.queue.retry(reloaded, cut)).toBe(true);
@@ -353,18 +376,18 @@ test('declining network access survives reload without losing retry data', () =>
   await until(() => runs.length === 1);
   runs[0].release([{ type: 'error', code: 'EHOSTUNREACH', message: 'offline' }]);
   await until(() => !conv.running);
-  const message = conv.messages.at(-1);
-  const id = message.storedId;
-  expect(mapStoredMessage(await repo.getMessage(id)).networkIssue?.canRetry).toBe(true);
+  const message = requireValue(conv.messages.at(-1), 'failed message');
+  const id = requireValue(message.storedId, 'storedId');
+  expect(mapStoredMessage(requireValue(await repo.getMessage(id), 'stored message')).networkIssue?.canRetry).toBe(true);
   store.state.activeConversationId = conv.id;
   await withDOM(async () => {
-    const tasks = createTaskFeatures({ store, persistence: { getRepo: () => repo } });
-    expect(await tasks.messageHandlers.onDenyNetwork(message.id)).toBe(true);
+    const tasks = createTaskFeatures(partial<TaskFeaturesDeps>({ store, persistence: { getRepo: () => repo } }));
+    expect(await tasks.messageHandlers.onDenyNetwork?.(message.id)).toBe(true);
   });
   expect(message.networkIssue).toBeUndefined();
-  const restored = mapStoredMessage(await repo.getMessage(id));
+  const restored = mapStoredMessage(requireValue(await repo.getMessage(id), 'restored message'));
   expect(restored.networkIssue).toBeUndefined();
-  expect(restored.retryContext.prompt).toBe('Periksa situs');
+  expect(restored.retryContext?.prompt).toBe('Periksa situs');
   expect(await queue.retry(conv, restored, { networkAccess: true })).toBe(false);
 }));
 
@@ -376,7 +399,7 @@ test('a question after a network retry does not extend a one-turn grant', () => 
   expect(runs[0].options.networkAccess).toBe(true);
   runs[0].release([{ type: 'text', delta: '\x60\x60\x60stasiunai-question\nWarna?\n- Merah\n- Biru\n\x60\x60\x60' }]);
   await until(() => !conv.running);
-  expect(await queue.answer(conv, conv.messages.at(-1), 'Merah')).toBe(true);
+  expect(await queue.answer(conv, requireValue(conv.messages.at(-1), 'question message'), 'Merah')).toBe(true);
   await until(() => runs.length === 2);
   expect(runs[1].options.networkAccess).toBeUndefined();
   runs[1].release();

@@ -7,7 +7,7 @@ import {
   checkMermaidSource, cleanCss, isFenceClosed, renderMermaidEmbeds, sanitizeSvg,
 } from '../../src/ui/markdown-mermaid.js';
 import { markdownToHtml } from '../../src/ui/markdown-renderer.js';
-import { waitFor, withDOM } from './dom-fixture.js';
+import { requireElement, waitFor, withDOM } from './dom-fixture.js';
 
 test('code blocks number lines from 1 outside the code and keep fold and copy buttons in the header', () => {
   const html = markdownToHtml('```js\nconst a = 1;\nconst b = 2;\nconst c = 3;\n```');
@@ -47,7 +47,7 @@ test('tables sit in a block whose copy button is outside the scrolling area', ()
 });
 
 test('TSV keeps header, row order, and column order; tabs, line breaks, and quotes are quoted', () => {
-  const cells = text => ({ textContent: text });
+  const cells = (text: string) => ({ textContent: text });
   const table = { rows: [
     { cells: [cells('Nama'), cells('Catatan'), cells('Nilai')] },
     { cells: [cells('a\tb'), cells('baris 1\nbaris 2'), cells('3')] },
@@ -65,7 +65,7 @@ test('TSV keeps header, row order, and column order; tabs, line breaks, and quot
 
 let written = '';
 let fail = false;
-const clipboard = { writeText: async text => { if (fail) throw new Error('denied'); written = text; } };
+const clipboard = { writeText: async (text: string) => { if (fail) throw new Error('denied'); written = text; } };
 
 test('copy table writes TSV, reports success or failure, and has a status for screen readers', () => withDOM(async root => {
   const make = () => {
@@ -75,8 +75,8 @@ test('copy table writes TSV, reports success or failure, and has a status for sc
     button.className = 'table-copy-btn';
     button.textContent = 'Salin tabel';
     const table = document.createElement('table');
-    const cell = text => Object.assign(document.createElement('td'), { _text: text });
-    table.rows = [{ cells: [cell('H1'), cell('H2')] }, { cells: [cell('1'), cell('2')] }];
+    const cell = (text: string) => Object.assign(document.createElement('td'), { _text: text });
+    Object.defineProperty(table, 'rows', { value: [{ cells: [cell('H1'), cell('H2')] }, { cells: [cell('1'), cell('2')] }] });
     block.append(button, table);
     root.append(block);
     enhanceTables(root);
@@ -108,11 +108,12 @@ test('folding toggles one block, exposes its state, and survives a re-render of 
     }
     return container;
   };
-  const folded = new Set();
+  const folded = new Set<number>();
   const first = build();
   enhanceCodeFolding(first, folded);
   const [a, b] = first.querySelectorAll('.code-block');
-  const buttonB = b.querySelector('.fold-btn');
+  if (!a || !b) throw new Error('expected two code blocks');
+  const buttonB = requireElement(b, '.fold-btn');
   expect(buttonB.getAttribute('aria-expanded')).toBe('true');
   buttonB.dispatchEvent(new Event('click'));
   expect(b.className).toContain('is-folded');
@@ -125,9 +126,10 @@ test('folding toggles one block, exposes its state, and survives a re-render of 
   const second = build();
   enhanceCodeFolding(second, folded);
   const [a2, b2] = second.querySelectorAll('.code-block');
+  if (!a2 || !b2) throw new Error('expected two code blocks');
   expect(b2.className).toContain('is-folded');
   expect(a2.className).not.toContain('is-folded');
-  b2.querySelector('.fold-btn').dispatchEvent(new Event('click'));
+  requireElement(b2, '.fold-btn').dispatchEvent(new Event('click'));
   expect(b2.className).not.toContain('is-folded');
   expect(root).toBeDefined();
 }));
@@ -222,34 +224,37 @@ test('mermaid renders only after the closing fence and only for definitions that
 test('SVG from Mermaid is sanitized with a strict profile and CSS cannot load external files', () => {
   expect(cleanCss('@import url(https://x.test/a.css); .a { fill: url(#g); background: url("https://x.test/i.png") }'))
     .toBe(' .a { fill: url(#g); background: none }');
-  let seen;
-  const hooks = [];
+  let seen: { USE_PROFILES?: unknown; FORBID_TAGS?: string[] } | undefined;
+  type AttrHook = (node: object, data: { attrName: string; attrValue: string; keepAttr: boolean }) => void;
+  const hooks: [string, AttrHook][] = [];
   const purify = {
-    addHook: (name, fn) => hooks.push([name, fn]),
-    removeHook: name => { hooks.splice(hooks.findLastIndex(([hook]) => hook === name), 1); },
-    sanitize(_svg, options) {
+    addHook: (name: string, fn: AttrHook) => hooks.push([name, fn]),
+    removeHook: (name: string) => { hooks.splice(hooks.findLastIndex(([hook]) => hook === name), 1); },
+    sanitize(_svg: string, options: { USE_PROFILES?: unknown; FORBID_TAGS?: string[] }) {
       seen = options;
+      const hook = hooks.find(([name]) => name === 'uponSanitizeAttribute')?.[1];
+      if (!hook) throw new Error('expected uponSanitizeAttribute hook');
       const attr = { attrName: 'href', attrValue: 'https://x.test', keepAttr: true };
-      hooks.find(([name]) => name === 'uponSanitizeAttribute')[1]({}, attr);
+      hook({}, attr);
       expect(attr.keepAttr).toBe(false);
       const local = { attrName: 'xlink:href', attrValue: '#a', keepAttr: true };
-      hooks.find(([name]) => name === 'uponSanitizeAttribute')[1]({}, local);
+      hook({}, local);
       expect(local.keepAttr).toBe(true);
       const style = { attrName: 'style', attrValue: 'fill:url(https://x.test/a)', keepAttr: true };
-      hooks.find(([name]) => name === 'uponSanitizeAttribute')[1]({}, style);
+      hook({}, style);
       expect(style.attrValue).toBe('fill:none');
       return { childNodes: [{}] };
     },
   };
-  expect(sanitizeSvg('<svg></svg>', purify)).toEqual({ childNodes: [{}] });
+  expect(sanitizeSvg('<svg></svg>', purify as unknown as Parameters<typeof sanitizeSvg>[1])).toEqual({ childNodes: [{}] } as unknown as DocumentFragment);
   expect(hooks).toEqual([]);
-  expect(seen.USE_PROFILES).toEqual({ svg: true, svgFilters: true });
-  for (const tag of ['foreignobject', 'script', 'animate', 'set', 'a', 'image']) expect(seen.FORBID_TAGS).toContain(tag);
-  expect(sanitizeSvg('<svg></svg>', null)).toBeNull();
+  expect(seen?.USE_PROFILES).toEqual({ svg: true, svgFilters: true });
+  for (const tag of ['foreignobject', 'script', 'animate', 'set', 'a', 'image']) expect(seen?.FORBID_TAGS).toContain(tag);
+  expect(sanitizeSvg('<svg></svg>', null as unknown as Parameters<typeof sanitizeSvg>[1])).toBeNull();
 });
 
 test('a refused or failing diagram keeps its source readable, with a short message', () => withDOM(async root => {
-  const block = (source, cls = 'code-block is-mermaid') => {
+  const block = (source: string, cls = 'code-block is-mermaid') => {
     const el = document.createElement('div');
     el.className = cls;
     const stage = document.createElement('div');
@@ -267,18 +272,18 @@ test('a refused or failing diagram keeps its source readable, with a short messa
   const refused = block('%%{init: {}}%%\ngraph TD\nA-->B');
   renderMermaidEmbeds(root);
   expect(refused.el.className).toContain('is-failed');
-  expect(refused.stage.querySelector('.embed-error').textContent).toContain('Direktif');
+  expect(requireElement(refused.stage, '.embed-error').textContent).toContain('Direktif');
   expect(refused.body.getAttribute('hidden')).toBeNull();
 
   // The library fails to parse: the error message is short and the source stays visible.
   globalThis.mermaid = { initialize() {}, parse: async () => { throw new Error('Parse error on line 2\nExpecting X'); }, render: async () => ({ svg: '' }) };
   const broken = block('graph TD\nA--');
-  const settled = Promise.withResolvers();
+  const settled = Promise.withResolvers<void>();
   renderMermaidEmbeds(root, { onSettled: () => settled.resolve() });
   await settled.promise;
   renderMermaidEmbeds(root);
   expect(broken.el.className).toContain('is-failed');
-  const note = broken.stage.querySelector('.embed-error').textContent;
+  const note = requireElement(broken.stage, '.embed-error').textContent;
   expect(note).toContain('Parse error on line 2');
   expect(note).not.toContain('Expecting');
   expect(broken.body.getAttribute('hidden')).toBeNull();
@@ -286,7 +291,7 @@ test('a refused or failing diagram keeps its source readable, with a short messa
 }));
 
 test('a formula that fails or has no renderer keeps its original text', () => withDOM(() => {
-  const node = text => {
+  const node = (text: string) => {
     const el = document.createElement('span');
     el.className = 'math math-inline';
     el.textContent = text;
@@ -301,18 +306,21 @@ test('a formula that fails or has no renderer keeps its original text', () => wi
   expect(bad.el.className).toContain('math-error');
 
   // Hostile commands go to KaTeX with trust off; its output is still passed through DOMPurify.
-  let options;
-  let sanitized;
+  let options: Record<string, unknown> | undefined;
+  let sanitized: { markup: string; config: { USE_PROFILES?: unknown } } | undefined;
   const good = node('$x^2$');
   const purifier = {
-    sanitize(markup, config) {
+    sanitize(markup: string, config: { USE_PROFILES?: unknown }) {
       sanitized = { markup, config };
       return { childNodes: [{}], cloneNode: () => Object.assign(document.createElement('span'), { _text: 'x²' }) };
     },
   };
-  renderMathEmbeds(good.holder, { purifier, katex: { renderToString(tex, opts) { options = opts; return `<span>${tex}</span>`; } } });
+  renderMathEmbeds(good.holder, {
+    purifier: purifier as unknown as NonNullable<Parameters<typeof renderMathEmbeds>[1]>['purifier'],
+    katex: { renderToString(tex, opts) { options = opts; return `<span>${tex}</span>`; } },
+  });
   expect(options).toMatchObject({ trust: false, throwOnError: true, output: 'mathml', displayMode: false });
-  expect(sanitized.config.USE_PROFILES).toEqual({ html: true, mathMl: true });
+  expect(sanitized?.config.USE_PROFILES).toEqual({ html: true, mathMl: true });
   expect(good.el.className).toContain('is-rendered');
 }));
 
@@ -338,7 +346,7 @@ test('re-running renderMathEmbeds skips already rendered formulas and concurrent
   expect(mathEl.className).toContain('is-rendered');
   expect(mathEl.className).not.toContain('math-error');
 
-  const makeMermaidRoot = source => {
+  const makeMermaidRoot = (source: string) => {
     const holder = document.createElement('div');
     const block = document.createElement('div');
     block.className = 'code-block is-mermaid';
@@ -351,7 +359,7 @@ test('re-running renderMathEmbeds skips already rendered formulas and concurrent
     root.append(holder);
     return { holder, block };
   };
-  const gate = Promise.withResolvers();
+  const gate = Promise.withResolvers<void>();
   document.getElementById = () => null;
   globalThis.mermaid = {
     initialize() {},
@@ -360,8 +368,8 @@ test('re-running renderMathEmbeds skips already rendered formulas and concurrent
   };
   const first = makeMermaidRoot('graph TD\nX-->Y');
   const second = makeMermaidRoot('graph TD\nX-->Y');
-  const done1 = Promise.withResolvers();
-  const done2 = Promise.withResolvers();
+  const done1 = Promise.withResolvers<void>();
+  const done2 = Promise.withResolvers<void>();
   renderMermaidEmbeds(first.holder, { onSettled: () => done1.resolve() });
   renderMermaidEmbeds(second.holder, { onSettled: () => done2.resolve() });
   gate.resolve();

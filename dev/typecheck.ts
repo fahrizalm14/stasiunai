@@ -21,6 +21,7 @@ export const STRICT_PATHS = [
   'tests/live/',
   'tests/platform/',
   'tests/store/',
+  'tests/ui/',
   'tests/temp.ts',
 ];
 

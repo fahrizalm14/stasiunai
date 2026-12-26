@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { commandArgs, runManagement, summarizeInventory } from '../../src/core/cli-manager.js';
 import { skillStore } from '../../src/core/cli-skills.js';
 import { createNodePlatform } from '../../src/platform/node.js';
+import type { RunOptions } from '../../src/platform/contract.js';
+import { makePartialPlatform } from './editor-platform-fixture.js';
 
 const server = { section: 'mcp', action: 'add', name: 'demo', target: 'https://example.org/mcp' };
 
@@ -26,11 +28,15 @@ test('plugins use supported verbs and the Codex Bun launcher', async () => {
   expect(commandArgs({ ...request, agent: 'agy' })).toEqual(['plugin', 'install', 'one@market']);
   expect(commandArgs({ ...request, agent: 'claude', action: 'update' })).toEqual(['plugin', 'update', 'one@market']);
   expect(() => commandArgs({ ...request, agent: 'codex', action: 'enable' })).toThrow();
-  const calls = [];
-  const platform = { fs: { home: async () => '/user' }, proc: { run: async (...args) => {
-    calls.push(args);
-    return { code: 0 };
-  } } };
+  const calls: Array<[string, string[], RunOptions | undefined]> = [];
+  const defaults = makePartialPlatform();
+  const platform = makePartialPlatform({
+    fs: { ...defaults.fs, home: async () => '/user' },
+    proc: { ...defaults.proc, run: async (command: string, args: string[], options?: RunOptions) => {
+      calls.push([command, args, options]);
+      return { code: 0, stdout: '', stderr: '', signal: null, truncated: false };
+    } },
+  });
   await runManagement(platform, { ...request, agent: 'codex' });
   expect(calls[0][0]).toBe('/user/.bun/bin/bun');
   expect(calls[0][1].slice(1)).toEqual(['plugin', 'add', 'one@market']);
@@ -67,11 +73,15 @@ test('project skills reject traversal, stale writes and symlink redirects', asyn
 });
 
 test('Claude checks one server without displaying its private configuration', async () => {
-  const platform = { fs: { home: async () => '/home' }, proc: { run: async (cmd, args, opts) => {
-    expect(args).toEqual(['mcp', 'get', 'demo']);
-    expect(opts.cwd).toBe('/project');
-    return { code: 0, stdout: 'demo:\n  Status: ✓ Connected\n  Env: SECRET=hidden' };
-  } } };
+  const defaults = makePartialPlatform();
+  const platform = makePartialPlatform({
+    fs: { ...defaults.fs, home: async () => '/home' },
+    proc: { ...defaults.proc, run: async (_cmd: string, args: string[], opts?: RunOptions) => {
+      expect(args).toEqual(['mcp', 'get', 'demo']);
+      expect(opts?.cwd).toBe('/project');
+      return { code: 0, stdout: 'demo:\n  Status: ✓ Connected\n  Env: SECRET=hidden', stderr: '', signal: null, truncated: false };
+    } },
+  });
   expect(await runManagement(platform, { ...server, action: 'get', agent: 'claude', project: true }, '/project')).toBe('demo · Connected');
 });
 

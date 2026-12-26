@@ -30,9 +30,14 @@ test('details and summary render safely while attributes and other raw HTML rema
 });
 
 test('createMarkdownView allowlists details, summary, and open in DOMPurify', () => {
-  let seenOptions;
+  interface SanitizeOptions {
+    ALLOWED_TAGS?: string[];
+    ALLOWED_ATTR?: string[];
+    ALLOW_DATA_ATTR?: boolean;
+  }
+  let seenOptions: SanitizeOptions | undefined;
   const DOMPurify = {
-    sanitize(_html, options) {
+    sanitize(_html: string, options?: SanitizeOptions) {
       seenOptions = options;
       return { nodeType: 11, childNodes: [] };
     },
@@ -40,9 +45,9 @@ test('createMarkdownView allowlists details, summary, and open in DOMPurify', ()
   return withDOM(() => {
     const view = createMarkdownView();
     view.update('<details open><summary>Info</summary>\n\nIsi\n\n</details>');
-    expect(seenOptions.ALLOWED_TAGS).toContain('details');
-    expect(seenOptions.ALLOWED_TAGS).toContain('summary');
-    expect(seenOptions.ALLOWED_ATTR).toContain('open');
-    expect(seenOptions.ALLOW_DATA_ATTR).toBe(false);
+    expect(seenOptions?.ALLOWED_TAGS).toContain('details');
+    expect(seenOptions?.ALLOWED_TAGS).toContain('summary');
+    expect(seenOptions?.ALLOWED_ATTR).toContain('open');
+    expect(seenOptions?.ALLOW_DATA_ATTR).toBe(false);
   }, { purifier: DOMPurify });
 });

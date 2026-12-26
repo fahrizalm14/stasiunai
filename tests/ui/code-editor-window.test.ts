@@ -1,16 +1,23 @@
 import { describe, expect, test } from 'bun:test';
 import { createCodeEditorWindow } from '../../src/ui/code-editor-window.js';
 import { clampBounds } from '../../src/ui/floating-window.js';
+import type { CodeMirrorFactory } from '../../src/ui/editor-assets.js';
+import type { PopoverMenuItem } from '../../src/ui/popover.js';
 import { makeFakeEditorPlatform } from './editor-platform-fixture.js';
-import { waitFor, withDOM } from './dom-fixture.js';
+import { requireAll, requireElement, requireItem, waitFor, withDOM } from './dom-fixture.js';
 
-function makeKeyEvent(key, extra = {}) {
+function must<T>(value: T | null | undefined, label: string): T {
+  if (value == null) throw new Error(`Expected ${label}`);
+  return value;
+}
+
+function makeKeyEvent(key: string, extra: Record<string, unknown> = {}) {
   const event = new Event('keydown', { bubbles: true, cancelable: true });
   Object.assign(event, { key, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, isComposing: false }, extra);
   return event;
 }
 
-function makePointerEvent(type, extra = {}) {
+function makePointerEvent(type: string, extra: Record<string, unknown> = {}) {
   const event = new Event(type, { bubbles: true, cancelable: true });
   Object.assign(event, { button: 0, buttons: 1, clientX: 0, clientY: 0, pointerId: 1 }, extra);
   return event;
@@ -62,8 +69,8 @@ describe('ui/code-editor-window', () => {
     editor.setConversation({ cwd: '/proj' });
     editor.setOpen(true);
 
-    const header = editor.el.querySelector('.editor-win-header');
-    const handle = editor.el.querySelector('.editor-drag-handle');
+    const header = requireElement(editor.el, '.editor-win-header');
+    const handle = requireElement(editor.el, '.editor-drag-handle');
     const beforeLeft = parseInt(editor.el.style.left, 10);
     const beforeTop = parseInt(editor.el.style.top, 10);
 
@@ -101,25 +108,25 @@ describe('ui/code-editor-window', () => {
     editor.setOpen(true);
 
     await waitFor(() => editor.el.querySelectorAll('.editor-tree-btn').length === 2, true);
-    expect(editor.el.querySelectorAll('.editor-tree-btn').map(el => el.title))
+    expect(requireAll(editor.el, '.editor-tree-btn').map(el => el.title))
       .toEqual(['src', 'README.md']);
 
     // Expand src -> ui -> app.js
-    const srcBtn = editor.el.querySelectorAll('.editor-tree-btn').find(b => b.title === 'src');
+    const srcBtn = requireItem(requireAll(editor.el, '.editor-tree-btn'), b => b.title === 'src', 'src tree button');
     srcBtn.dispatchEvent(new Event('click'));
-    await waitFor(() => editor.el.querySelectorAll('.editor-tree-btn').some(b => b.title === 'src/ui'), true);
+    await waitFor(() => requireAll(editor.el, '.editor-tree-btn').some(b => b.title === 'src/ui'), true);
 
-    const uiBtn = editor.el.querySelectorAll('.editor-tree-btn').find(b => b.title === 'src/ui');
+    const uiBtn = requireItem(requireAll(editor.el, '.editor-tree-btn'), b => b.title === 'src/ui', 'src/ui tree button');
     uiBtn.dispatchEvent(new Event('click'));
-    await waitFor(() => editor.el.querySelectorAll('.editor-tree-btn').some(b => b.title === 'src/ui/app.js'), true);
+    await waitFor(() => requireAll(editor.el, '.editor-tree-btn').some(b => b.title === 'src/ui/app.js'), true);
 
     // Toggle hidden files
-    editor.el.querySelector('.editor-tool-hidden').dispatchEvent(new Event('click'));
-    await waitFor(() => editor.el.querySelectorAll('.editor-tree-btn').some(b => b.title === '.hidden'), true);
+    requireElement(editor.el, '.editor-tool-hidden').dispatchEvent(new Event('click'));
+    await waitFor(() => requireAll(editor.el, '.editor-tree-btn').some(b => b.title === '.hidden'), true);
 
     // Collapse all
-    editor.el.querySelector('.editor-tool-collapse').dispatchEvent(new Event('click'));
-    expect(editor.el.querySelectorAll('.editor-tree-btn').some(b => b.title === 'src/ui')).toBe(false);
+    requireElement(editor.el, '.editor-tool-collapse').dispatchEvent(new Event('click'));
+    expect(requireAll(editor.el, '.editor-tree-btn').some(b => b.title === 'src/ui')).toBe(false);
     editor.destroy();
   }));
 
@@ -138,13 +145,13 @@ describe('ui/code-editor-window', () => {
     editor.setOpen(true);
 
     await waitFor(() => editor.el.querySelectorAll('.editor-tree-btn').length === 1, true);
-    editor.el.querySelector('.editor-tree-btn').dispatchEvent(new Event('click'));
+    requireElement(editor.el, '.editor-tree-btn').dispatchEvent(new Event('click'));
     await waitFor(() => editor.el.querySelector('.editor-tab-btn') !== null, true);
 
-    const textarea = editor.el.querySelector('.code-editor-fallback');
+    const textarea = requireElement<HTMLTextAreaElement>(editor.el, '.code-editor-fallback');
     expect(textarea.hidden).toBe(false);
     expect(textarea.value).toBe('const a = 1;\n');
-    await waitFor(() => editor.el.querySelector('.editor-fallback-badge').hidden === false, true);
+    await waitFor(() => requireElement(editor.el, '.editor-fallback-badge').hidden === false, true);
 
     textarea.value = 'const a = 2;\n';
     textarea.dispatchEvent(new Event('input', { bubbles: true }));
@@ -162,15 +169,15 @@ describe('ui/code-editor-window', () => {
   test('mounts mock CodeMirror and loads language mode on demand', () => withDOM(async root => {
     const shell = document.createElement('div');
     root.append(shell);
-    const loadedModes = [];
-    const options = {};
+    const loadedModes: (string | null)[] = [];
+    const options: Record<string, unknown> = {};
     let value = '';
-    const listeners = new Map();
-    const mockCM = (_host, cfg) => {
+    const listeners = new Map<string, () => void>();
+    const mockCM: CodeMirrorFactory = (_host, cfg) => {
       Object.assign(options, cfg);
       value = cfg.value || '';
       return {
-        on: (event, fn) => listeners.set(event, fn),
+        on: (event, fn) => { listeners.set(event, fn); },
         getValue: () => value,
         setValue: next => { value = next; listeners.get('change')?.(); },
         setOption: (k, v) => { options[k] = v; },
@@ -196,8 +203,8 @@ describe('ui/code-editor-window', () => {
     await waitFor(() => loadedModes.includes('javascript'), true);
     expect(value).toBe('const n: number = 42;\n');
     expect(options.mode).toEqual({ name: 'javascript', typescript: true });
-    expect(editor.el.querySelector('.editor-cm-host').hidden).toBe(false);
-    expect(editor.el.querySelector('.code-editor-fallback').hidden).toBe(true);
+    expect(requireElement(editor.el, '.editor-cm-host').hidden).toBe(false);
+    expect(requireElement(editor.el, '.code-editor-fallback').hidden).toBe(true);
     editor.destroy();
   }));
 
@@ -214,20 +221,20 @@ describe('ui/code-editor-window', () => {
     editor.setOpen(true);
     await editor.openFile('note.md');
 
-    const textarea = editor.el.querySelector('.code-editor-fallback');
+    const textarea = requireElement<HTMLTextAreaElement>(editor.el, '.code-editor-fallback');
     textarea.value = 'local edit';
     textarea.dispatchEvent(new Event('input', { bubbles: true }));
 
     // External modification on disk
     files.set('/proj/note.md', 'agent edit');
-    editor.el.querySelector('.editor-save-btn').dispatchEvent(new Event('click'));
+    requireElement(editor.el, '.editor-save-btn').dispatchEvent(new Event('click'));
 
-    const banner = editor.el.querySelectorAll('.editor-banner')[0];
+    const banner = must(requireAll(editor.el, '.editor-banner')[0], 'conflict banner');
     await waitFor(() => banner.hidden === false, true);
     expect(files.get('/proj/note.md')).toBe('agent edit');
 
     // Overwrite forces save
-    banner.querySelector('.panel-btn-primary').dispatchEvent(new Event('click'));
+    requireElement(banner, '.panel-btn-primary').dispatchEvent(new Event('click'));
     await waitFor(() => !editor.hasDirtyFiles(), true);
     expect(files.get('/proj/note.md')).toBe('local edit');
     expect(banner.hidden).toBe(true);
@@ -237,12 +244,12 @@ describe('ui/code-editor-window', () => {
   test('creates new file via prompt dialog, renames open tab, and trashes via confirm dialog', () => withDOM(async root => {
     const shell = document.createElement('div');
     root.append(shell);
-    let menuOpts = null;
+    const menu: { items: PopoverMenuItem[] } = { items: [] };
     const { platform, files, trashed } = makeFakeEditorPlatform({ '/proj/old.js': 'old' });
     const editor = createCodeEditorWindow({
       shell,
       getPlatform: () => platform,
-      openMenu: opts => { menuOpts = opts; return true; },
+      openMenu: opts => { menu.items = opts.items; return true; },
       loadCoreImpl: () => Promise.reject(new Error('offline')),
     });
     editor.setConversation({ cwd: '/proj' });
@@ -250,32 +257,32 @@ describe('ui/code-editor-window', () => {
     await waitFor(() => editor.el.querySelectorAll('.editor-tree-btn').length === 1, true);
 
     // Create new file
-    editor.el.querySelector('.editor-tool-new-file').dispatchEvent(new Event('click'));
-    const dialogs = shell.querySelectorAll('dialog');
-    const promptDlg = dialogs.find(d => d.querySelector('.editor-modal-input'));
-    const confirmDlg = dialogs.find(d => !d.querySelector('.editor-modal-input') && d !== editor.el);
+    requireElement(editor.el, '.editor-tool-new-file').dispatchEvent(new Event('click'));
+    const dialogs = requireAll<HTMLDialogElement>(shell, 'dialog');
+    const promptDlg = requireItem(dialogs, d => Boolean(d.querySelector('.editor-modal-input')), 'prompt dialog');
+    const confirmDlg = requireItem(dialogs, d => !d.querySelector('.editor-modal-input') && d !== editor.el, 'confirm dialog');
     expect(promptDlg.open).toBe(true);
-    const input = promptDlg.querySelector('.editor-modal-input');
+    const input = requireElement<HTMLInputElement>(promptDlg, '.editor-modal-input');
     input.value = 'created.js';
-    promptDlg.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }));
-    await waitFor(() => files.has('/proj/created.js') && editor.el.querySelectorAll('.editor-tab-btn').some(b => b.dataset.path === 'created.js'), true);
+    requireElement(promptDlg, 'form').dispatchEvent(new Event('submit', { cancelable: true }));
+    await waitFor(() => files.has('/proj/created.js') && requireAll(editor.el, '.editor-tab-btn').some(b => b.dataset.path === 'created.js'), true);
 
     // Rename via row menu
-    const createdRow = editor.el.querySelectorAll('.editor-tree-row').find(r => r.dataset.path === 'created.js');
-    createdRow.querySelector('.editor-tree-more').dispatchEvent(new Event('click'));
-    menuOpts.items.find(item => item.icon === 'pencil').onSelect();
+    const createdRow = requireItem(requireAll(editor.el, '.editor-tree-row'), r => r.dataset.path === 'created.js', 'created.js row');
+    requireElement(createdRow, '.editor-tree-more').dispatchEvent(new Event('click'));
+    must(requireItem(menu.items, item => item.icon === 'pencil', 'rename menu item').onSelect, 'rename onSelect')();
     input.value = 'renamed.js';
-    promptDlg.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }));
-    await waitFor(() => files.has('/proj/renamed.js') && editor.el.querySelectorAll('.editor-tab-btn').some(b => b.dataset.path === 'renamed.js'), true);
+    requireElement(promptDlg, 'form').dispatchEvent(new Event('submit', { cancelable: true }));
+    await waitFor(() => files.has('/proj/renamed.js') && requireAll(editor.el, '.editor-tab-btn').some(b => b.dataset.path === 'renamed.js'), true);
 
     // Trash via row menu + confirm modal
-    const renamedRow = editor.el.querySelectorAll('.editor-tree-row').find(r => r.dataset.path === 'renamed.js');
-    renamedRow.querySelector('.editor-tree-more').dispatchEvent(new Event('click'));
-    menuOpts.items.find(item => item.icon === 'trash').onSelect();
+    const renamedRow = requireItem(requireAll(editor.el, '.editor-tree-row'), r => r.dataset.path === 'renamed.js', 'renamed.js row');
+    requireElement(renamedRow, '.editor-tree-more').dispatchEvent(new Event('click'));
+    must(requireItem(menu.items, item => item.icon === 'trash', 'trash menu item').onSelect, 'trash onSelect')();
     expect(confirmDlg.open).toBe(true);
-    confirmDlg.querySelector('.btn-primary').dispatchEvent(new Event('click'));
+    requireElement(confirmDlg, '.btn-primary').dispatchEvent(new Event('click'));
     await waitFor(() => trashed.includes('/proj/renamed.js'), true);
-    expect(editor.el.querySelectorAll('.editor-tab-btn').some(b => b.dataset.path === 'renamed.js')).toBe(false);
+    expect(requireAll(editor.el, '.editor-tab-btn').some(b => b.dataset.path === 'renamed.js')).toBe(false);
     editor.destroy();
   }));
 
@@ -287,7 +294,7 @@ describe('ui/code-editor-window', () => {
     editor.setConversation({ cwd: '/projA' });
     editor.setOpen(true);
     await editor.openFile('app.js');
-    const textarea = editor.el.querySelector('.code-editor-fallback');
+    const textarea = requireElement<HTMLTextAreaElement>(editor.el, '.code-editor-fallback');
     textarea.value = 'dirty change';
     textarea.dispatchEvent(new Event('input', { bubbles: true }));
     expect(editor.hasDirtyFiles()).toBe(true);
@@ -296,8 +303,8 @@ describe('ui/code-editor-window', () => {
     expect(editor.getCwd()).toBe('/projA');
     expect(editor.tabCount()).toBe(1);
     expect(editor.hasDirtyFiles()).toBe(true);
-    expect(editor.el.querySelector('.editor-win-title').textContent).toContain('projA');
-    expect(shell.querySelectorAll('dialog').some(dialog => dialog !== editor.el && dialog.open)).toBe(false);
+    expect(requireElement(editor.el, '.editor-win-title').textContent).toContain('projA');
+    expect(requireAll<HTMLDialogElement>(shell, 'dialog').some(dialog => dialog !== editor.el && dialog.open)).toBe(false);
     editor.destroy();
   }));
 
@@ -308,19 +315,19 @@ describe('ui/code-editor-window', () => {
     const editor = createCodeEditorWindow({ shell, cwd: '/proj', getPlatform: () => platform, loadCoreImpl: () => Promise.reject(new Error('offline')) });
     editor.setOpen(true);
     await editor.openFile('app.js');
-    const edit = value => {
-      const textarea = editor.el.querySelector('.code-editor-fallback');
+    const edit = (value: string) => {
+      const textarea = requireElement<HTMLTextAreaElement>(editor.el, '.code-editor-fallback');
       textarea.value = value;
       textarea.dispatchEvent(new Event('input', { bubbles: true }));
     };
-    const dialog = () => shell.querySelectorAll('dialog').find(item => item.className.includes('editor-unsaved-dialog'));
-    const choose = label => dialog().querySelectorAll('button').find(button => button.textContent === label).dispatchEvent(new Event('click'));
-    const closeTab = () => editor.el.querySelector('.editor-tab-close').dispatchEvent(new Event('click'));
+    const dialog = () => requireItem(requireAll<HTMLDialogElement>(shell, 'dialog'), item => item.className.includes('editor-unsaved-dialog'), 'unsaved dialog');
+    const choose = (label: string) => requireItem(requireAll(dialog(), 'button'), button => button.textContent === label, label).dispatchEvent(new Event('click'));
+    const closeTab = () => requireElement(editor.el, '.editor-tab-close').dispatchEvent(new Event('click'));
 
     edit('one');
     closeTab();
     await waitFor(() => dialog().open, true);
-    expect(dialog().querySelectorAll('button').map(button => button.textContent)).toEqual(['Batal', 'Buang perubahan', 'Simpan']);
+    expect(requireAll(dialog(), 'button').map(button => button.textContent)).toEqual(['Batal', 'Buang perubahan', 'Simpan']);
     choose('Batal');
     await waitFor(() => dialog().open, false);
     expect(editor.tabCount()).toBe(1);
@@ -350,13 +357,13 @@ describe('ui/code-editor-window', () => {
     const editor = createCodeEditorWindow({ shell, cwd: '/proj', getPlatform: () => platform, loadCoreImpl: () => Promise.reject(new Error('offline')) });
     editor.setOpen(true);
     await editor.openFile('app.js');
-    const textarea = editor.el.querySelector('.code-editor-fallback');
+    const textarea = requireElement<HTMLTextAreaElement>(editor.el, '.code-editor-fallback');
     textarea.value = 'changed';
     textarea.dispatchEvent(new Event('input', { bubbles: true }));
-    const dialog = shell.querySelectorAll('dialog').find(item => item.className.includes('editor-unsaved-dialog'));
-    const choose = label => dialog.querySelectorAll('button').find(button => button.textContent === label).dispatchEvent(new Event('click'));
+    const dialog = requireItem(requireAll<HTMLDialogElement>(shell, 'dialog'), item => item.className.includes('editor-unsaved-dialog'), 'unsaved dialog');
+    const choose = (label: string) => requireItem(requireAll(dialog, 'button'), button => button.textContent === label, label).dispatchEvent(new Event('click'));
 
-    editor.el.querySelector('.editor-close-btn').dispatchEvent(new Event('click'));
+    requireElement(editor.el, '.editor-close-btn').dispatchEvent(new Event('click'));
     await waitFor(() => dialog.open, true);
     choose('Batal');
     await waitFor(() => dialog.open, false);
@@ -392,43 +399,43 @@ describe('ui/code-editor-window', () => {
 
       // .js hides view switcher
       await editor.openFile('app.js');
-      expect(editor.el.querySelector('.editor-view-switch').hidden).toBe(true);
+      expect(requireElement(editor.el, '.editor-view-switch').hidden).toBe(true);
 
       // .md shows view switcher, split updates live on input
       await editor.openFile('README.md');
-      const viewSwitch = editor.el.querySelector('.editor-view-switch');
+      const viewSwitch = requireElement(editor.el, '.editor-view-switch');
       expect(viewSwitch.hidden).toBe(false);
-      const [codeBtn, splitBtn, previewBtn] = viewSwitch.querySelectorAll('.editor-view-btn');
+      const [codeBtn, splitBtn, previewBtn] = requireAll(viewSwitch, '.editor-view-btn');
       splitBtn.dispatchEvent(new Event('click'));
-      const workspace = editor.el.querySelector('.editor-workspace');
+      const workspace = requireElement(editor.el, '.editor-workspace');
       expect(workspace.className).toContain('is-mode-split');
-      expect(editor.el.querySelector('.editor-surface-host').hidden).toBe(false);
-      expect(editor.el.querySelector('.editor-preview-host').hidden).toBe(false);
-      expect(editor.el.querySelector('.markdown-host').shadowRoot.textContent).toContain('# Hello Preview');
+      expect(requireElement(editor.el, '.editor-surface-host').hidden).toBe(false);
+      expect(requireElement(editor.el, '.editor-preview-host').hidden).toBe(false);
+      expect(must(requireElement(editor.el, '.markdown-host').shadowRoot, 'markdown shadowRoot').textContent).toContain('# Hello Preview');
 
-      const textarea = editor.el.querySelector('.code-editor-fallback');
+      const textarea = requireElement<HTMLTextAreaElement>(editor.el, '.code-editor-fallback');
       textarea.value = '# Live Updated';
       textarea.dispatchEvent(new Event('input', { bubbles: true }));
-      await waitFor(() => editor.el.querySelector('.markdown-host').shadowRoot.textContent.includes('# Live Updated'), true);
+      await waitFor(() => Boolean(must(requireElement(editor.el, '.markdown-host').shadowRoot, 'markdown shadowRoot').textContent?.includes('# Live Updated')), true);
 
       previewBtn.dispatchEvent(new Event('click'));
       expect(workspace.className).toContain('is-mode-preview');
-      expect(editor.el.querySelector('.editor-surface-host').hidden).toBe(true);
-      expect(editor.el.querySelector('.editor-preview-host').hidden).toBe(false);
+      expect(requireElement(editor.el, '.editor-surface-host').hidden).toBe(true);
+      expect(requireElement(editor.el, '.editor-preview-host').hidden).toBe(false);
       codeBtn.dispatchEvent(new Event('click'));
-      expect(editor.el.querySelector('.editor-preview-host').hidden).toBe(true);
+      expect(requireElement(editor.el, '.editor-preview-host').hidden).toBe(true);
 
       // .html and .svg render sandboxed iframe without allow-same-origin
       await editor.openFile('index.html');
-      editor.el.querySelectorAll('.editor-view-btn')[2].dispatchEvent(new Event('click'));
-      const htmlFrame = editor.el.querySelector('.editor-preview-frame');
+      must(requireAll(editor.el, '.editor-view-btn')[2], 'preview button').dispatchEvent(new Event('click'));
+      const htmlFrame = requireElement<HTMLIFrameElement>(editor.el, '.editor-preview-frame');
       expect(htmlFrame).not.toBeNull();
       expect(htmlFrame.getAttribute('sandbox')).toBe('allow-scripts');
       expect(htmlFrame.srcdoc).toContain('<h1>Hi HTML</h1>');
 
       await editor.openFile('icon.svg');
-      editor.el.querySelectorAll('.editor-view-btn')[2].dispatchEvent(new Event('click'));
-      const svgFrame = editor.el.querySelector('.editor-preview-frame');
+      must(requireAll(editor.el, '.editor-view-btn')[2], 'preview button').dispatchEvent(new Event('click'));
+      const svgFrame = requireElement<HTMLIFrameElement>(editor.el, '.editor-preview-frame');
       expect(svgFrame).not.toBeNull();
       expect(svgFrame.getAttribute('sandbox')).toBe('allow-scripts');
       expect(svgFrame.srcdoc).toContain('<svg viewBox="0 0 10 10"></svg>');
@@ -440,8 +447,8 @@ describe('ui/code-editor-window', () => {
   test('opens supported files in StasiunAI Artifacts from toolbar, binary state, and explorer menu', () => withDOM(async root => {
     const shell = document.createElement('div');
     root.append(shell);
-    const opened = [];
-    let menuOpts = null;
+    const opened: string[] = [];
+    const menu: { items: PopoverMenuItem[] } = { items: [] };
     const { platform } = makeFakeEditorPlatform({
       '/proj/README.md': '# Doc',
       '/proj/shot.png': 'PNG\x00DATA',
@@ -450,8 +457,8 @@ describe('ui/code-editor-window', () => {
     const editor = createCodeEditorWindow({
       shell,
       getPlatform: () => platform,
-      openMenu: opts => { menuOpts = opts; return true; },
-      onOpenInArtifacts: path => { opened.push(path); return true; },
+      openMenu: opts => { menu.items = opts.items; return true; },
+      onOpenInArtifacts: path => { opened.push(path); },
       loadCoreImpl: () => Promise.reject(new Error('offline')),
     });
     try {
@@ -461,32 +468,32 @@ describe('ui/code-editor-window', () => {
 
       // Toolbar button hidden for .js, visible for .md
       await editor.openFile('app.js');
-      expect(editor.el.querySelector('.editor-artifact-btn').hidden).toBe(true);
+      expect(requireElement(editor.el, '.editor-artifact-btn').hidden).toBe(true);
 
       await editor.openFile('README.md');
-      const artifactBtn = editor.el.querySelector('.editor-artifact-btn');
+      const artifactBtn = requireElement(editor.el, '.editor-artifact-btn');
       expect(artifactBtn.hidden).toBe(false);
       artifactBtn.dispatchEvent(new Event('click'));
       expect(opened).toEqual(['/proj/README.md']);
 
       // Unreadable binary image shows "Buka di Artefak" action
       await editor.openFile('shot.png');
-      const binaryArtifactBtn = editor.el.querySelector('.editor-unreadable-artifact-btn');
+      const binaryArtifactBtn = requireElement(editor.el, '.editor-unreadable-artifact-btn');
       expect(binaryArtifactBtn.hidden).toBe(false);
       binaryArtifactBtn.dispatchEvent(new Event('click'));
       expect(opened).toEqual(['/proj/README.md', '/proj/shot.png']);
 
       // File explorer row menu exposes "Buka di Artefak" for .md but not .js
-      const mdRow = editor.el.querySelectorAll('.editor-tree-row').find(r => r.dataset.path === 'README.md');
-      mdRow.querySelector('.editor-tree-more').dispatchEvent(new Event('click'));
-      const openItem = menuOpts.items.find(item => item.icon === 'layers');
+      const mdRow = requireItem(requireAll(editor.el, '.editor-tree-row'), r => r.dataset.path === 'README.md', 'README.md row');
+      requireElement(mdRow, '.editor-tree-more').dispatchEvent(new Event('click'));
+      const openItem = menu.items.find(item => item.icon === 'layers');
       expect(openItem).toBeDefined();
-      openItem.onSelect();
+      must(openItem?.onSelect, 'openItem.onSelect')();
       expect(opened).toEqual(['/proj/README.md', '/proj/shot.png', '/proj/README.md']);
 
-      const jsRow = editor.el.querySelectorAll('.editor-tree-row').find(r => r.dataset.path === 'app.js');
-      jsRow.querySelector('.editor-tree-more').dispatchEvent(new Event('click'));
-      expect(menuOpts.items.find(item => item.icon === 'layers')).toBeUndefined();
+      const jsRow = requireItem(requireAll(editor.el, '.editor-tree-row'), r => r.dataset.path === 'app.js', 'app.js row');
+      requireElement(jsRow, '.editor-tree-more').dispatchEvent(new Event('click'));
+      expect(menu.items.find(item => item.icon === 'layers')).toBeUndefined();
     } finally {
       editor.destroy();
     }
@@ -501,7 +508,7 @@ describe('ui/code-editor-window', () => {
     const editor = createCodeEditorWindow({
       shell,
       getPlatform: () => platform,
-      onOpenInArtifacts: () => true,
+      onOpenInArtifacts: () => {},
       loadCoreImpl: () => Promise.reject(new Error('offline')),
     });
     try {
@@ -509,16 +516,16 @@ describe('ui/code-editor-window', () => {
       editor.setOpen(true);
       await editor.openFile('banner.gif');
 
-      const img = editor.el.querySelector('.editor-preview-image');
+      const img = requireElement<HTMLImageElement>(editor.el, '.editor-preview-image');
       expect(img).not.toBeNull();
       expect(img.src.startsWith('data:image/gif;base64,')).toBe(true);
-      expect(editor.el.querySelector('.editor-preview-host').hidden).toBe(false);
-      expect(editor.el.querySelector('.editor-surface-host').hidden).toBe(true);
-      expect(editor.el.querySelector('.editor-view-switch').hidden).toBe(true);
-      expect(editor.el.querySelector('.editor-artifact-btn').hidden).toBe(false);
+      expect(requireElement(editor.el, '.editor-preview-host').hidden).toBe(false);
+      expect(requireElement(editor.el, '.editor-surface-host').hidden).toBe(true);
+      expect(requireElement(editor.el, '.editor-view-switch').hidden).toBe(true);
+      expect(requireElement(editor.el, '.editor-artifact-btn').hidden).toBe(false);
 
-      const zoomBtn = editor.el.querySelector('.editor-image-zoom-btn');
-      const stage = editor.el.querySelector('.editor-preview-image-stage');
+      const zoomBtn = requireElement(editor.el, '.editor-image-zoom-btn');
+      const stage = requireElement(editor.el, '.editor-preview-image-stage');
       zoomBtn.dispatchEvent(new Event('click'));
       expect(stage.className).toContain('is-original-size');
       expect(zoomBtn.getAttribute('aria-pressed')).toBe('true');
@@ -530,8 +537,8 @@ describe('ui/code-editor-window', () => {
   test('copies/pastes files and folders and copies relative & absolute paths', () => withDOM(async root => {
     const shell = document.createElement('div');
     root.append(shell);
-    const copiedTexts = [];
-    let menuOpts = null;
+    const copiedTexts: string[] = [];
+    const menu: { items: PopoverMenuItem[] } = { items: [] };
     const { platform, files } = makeFakeEditorPlatform({
       '/proj/src/app.js': 'console.log(1);',
       '/proj/README.md': '# Hi',
@@ -539,7 +546,7 @@ describe('ui/code-editor-window', () => {
     const editor = createCodeEditorWindow({
       shell,
       getPlatform: () => platform,
-      openMenu: opts => { menuOpts = opts; return true; },
+      openMenu: opts => { menu.items = opts.items; return true; },
       copyText: async text => { copiedTexts.push(text); return true; },
       loadCoreImpl: () => Promise.reject(new Error('offline')),
     });
@@ -549,30 +556,30 @@ describe('ui/code-editor-window', () => {
       await waitFor(() => editor.el.querySelectorAll('.editor-tree-row').length === 2, true);
 
       // Copy relative & absolute path from explorer row menu
-      const readmeRow = editor.el.querySelectorAll('.editor-tree-row').find(r => r.dataset.path === 'README.md');
-      readmeRow.querySelector('.editor-tree-more').dispatchEvent(new Event('click'));
-      menuOpts.items.find(item => item.label === 'Salin path relatif').onSelect();
-      menuOpts.items.find(item => item.label === 'Salin path absolut').onSelect();
+      const readmeRow = requireItem(requireAll(editor.el, '.editor-tree-row'), r => r.dataset.path === 'README.md', 'README.md row');
+      requireElement(readmeRow, '.editor-tree-more').dispatchEvent(new Event('click'));
+      must(requireItem(menu.items, item => item.label === 'Salin path relatif', 'copy rel path').onSelect, 'copy rel path onSelect')();
+      must(requireItem(menu.items, item => item.label === 'Salin path absolut', 'copy abs path').onSelect, 'copy abs path onSelect')();
       await waitFor(() => copiedTexts.length === 2, true);
       expect(copiedTexts).toEqual(['README.md', '/proj/README.md']);
 
       // Copy relative path from editor toolbar button
       await editor.openFile('README.md');
-      editor.el.querySelector('.editor-copy-path-btn').dispatchEvent(new Event('click'));
+      requireElement(editor.el, '.editor-copy-path-btn').dispatchEvent(new Event('click'));
       await waitFor(() => copiedTexts.length === 3, true);
       expect(copiedTexts[2]).toBe('README.md');
 
       // Copy file & paste via toolbar button into root
-      menuOpts.items.find(item => item.label === 'Salin').onSelect();
-      const pasteBtn = editor.el.querySelector('.editor-tool-paste');
+      must(requireItem(menu.items, item => item.label === 'Salin', 'copy item').onSelect, 'copy onSelect')();
+      const pasteBtn = requireElement(editor.el, '.editor-tool-paste');
       expect(pasteBtn.hidden).toBe(false);
       pasteBtn.dispatchEvent(new Event('click'));
       await waitFor(() => files.has('/proj/README copy.md'), true);
 
       // Copy folder & paste into root
-      const srcRow = editor.el.querySelectorAll('.editor-tree-row').find(r => r.dataset.path === 'src');
-      srcRow.querySelector('.editor-tree-more').dispatchEvent(new Event('click'));
-      menuOpts.items.find(item => item.label === 'Salin').onSelect();
+      const srcRow = requireItem(requireAll(editor.el, '.editor-tree-row'), r => r.dataset.path === 'src', 'src row');
+      requireElement(srcRow, '.editor-tree-more').dispatchEvent(new Event('click'));
+      must(requireItem(menu.items, item => item.label === 'Salin', 'copy folder').onSelect, 'copy folder onSelect')();
       pasteBtn.dispatchEvent(new Event('click'));
       await waitFor(() => files.has('/proj/src copy/app.js'), true);
     } finally {

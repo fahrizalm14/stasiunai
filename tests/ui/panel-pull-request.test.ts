@@ -1,23 +1,34 @@
 import { expect, test } from 'bun:test';
-import { withDOM } from './dom-fixture.js';
+import { requireElement, requireItem, withDOM } from './dom-fixture.js';
+import { makePartialPlatform } from './editor-platform-fixture.js';
+import { partial } from './partial-fixtures.js';
 import { createPullRequestIndicator } from '../../src/ui/panel-pull-request.js';
+import type { ExecResult, Platform } from '../../src/platform/contract.js';
+import type { createPopover } from '../../src/ui/popover.js';
+
+type Popover = ReturnType<typeof createPopover>;
+type OpenCustomOpts = Parameters<Popover['openCustom']>[0];
 
 /** Popover stand-in that records what the indicator asked to open. */
 function fakePopover() {
-  const opened = [];
-  return {
-    opened,
-    openCustom(opts) { opened.push(opts); return true; },
+  const opened: OpenCustomOpts[] = [];
+  const popover = partial<Popover>({
+    openCustom(opts: OpenCustomOpts) { opened.push(opts); return true; },
     close() {},
-  };
+  });
+  return { opened, popover };
 }
 
 /** Platform whose gh call answers with the given result. */
-function platformReplying(result) {
-  return {
-    fs: { home: async () => '/home/tester' },
-    proc: { run: async () => result },
-  };
+function platformReplying(result: Partial<ExecResult>): Platform {
+  const base = makePartialPlatform();
+  return makePartialPlatform({
+    fs: { ...base.fs, home: async () => '/home/tester' },
+    proc: {
+      ...base.proc,
+      run: async () => ({ code: 0, stdout: '', stderr: '', signal: null, truncated: false, ...result }),
+    },
+  });
 }
 
 const okJson = JSON.stringify({
@@ -33,24 +44,24 @@ test('indicator shows the PR number and a failing-CI dot for an open PR', () => 
   const host = document.createElement('div');
   root.append(host);
   const pr = createPullRequestIndicator({
-    popover: fakePopover(),
+    popover: fakePopover().popover,
     getPlatform: () => platformReplying({ code: 0, stdout: okJson, stderr: '' }),
   });
   root.append(pr.el);
   await pr.refresh('/repo');
 
   expect(pr.el.hidden).toBe(false);
-  expect(pr.el.querySelector('.panel-pr-label').textContent).toBe('#85');
-  expect(pr.el.querySelector('.panel-pr-dot').className).toContain('is-failed');
+  expect(requireElement(pr.el, '.panel-pr-label').textContent).toBe('#85');
+  expect(requireElement(pr.el, '.panel-pr-dot').className).toContain('is-failed');
   expect(pr.el.dataset.state).toBe('open');
   expect(pr.el.title).toContain('fix: side chat');
 }));
 
 test('indicator without a PR stays icon-only and offers creation only inside a worktree', () => withDOM(async root => {
-  const popover = fakePopover();
+  const fake = fakePopover();
   let created = 0;
   const pr = createPullRequestIndicator({
-    popover,
+    popover: fake.popover,
     getPlatform: () => platformReplying({ code: 1, stdout: '', stderr: 'no pull requests found for branch "x"' }),
     canCreate: () => true,
     onCreate: () => { created += 1; },
@@ -58,40 +69,43 @@ test('indicator without a PR stays icon-only and offers creation only inside a w
   root.append(pr.el);
   await pr.refresh('/repo');
 
-  expect(pr.el.querySelector('.panel-pr-label').textContent).toBe('');
+  expect(requireElement(pr.el, '.panel-pr-label').textContent).toBe('');
   pr.el.dispatchEvent(new Event('click'));
-  expect(popover.opened).toHaveLength(1);
-  const create = popover.opened[0].content.querySelector('.panel-btn-ghost');
+  expect(fake.opened).toHaveLength(1);
+  const create = requireElement(fake.opened[0].content, '.panel-btn-ghost');
   expect(create.textContent).toBe('Buat PR');
   create.dispatchEvent(new Event('click'));
   expect(created).toBe(1);
 }));
 
 test('a PR title with HTML is shown as text in the popover, not as markup', () => withDOM(async root => {
-  const popover = fakePopover();
+  const fake = fakePopover();
   const json = JSON.stringify({
     number: 7, title: '<img src=x onerror="boom()">', url: 'https://github.com/o/r/pull/7',
     state: 'MERGED', statusCheckRollup: [],
   });
   const pr = createPullRequestIndicator({
-    popover,
+    popover: fake.popover,
     getPlatform: () => platformReplying({ code: 0, stdout: json, stderr: '' }),
   });
   root.append(pr.el);
   await pr.refresh('/repo');
   pr.el.dispatchEvent(new Event('click'));
 
-  const title = popover.opened[0].content.querySelector('.panel-pr-title');
+  const title = requireElement(fake.opened[0].content, '.panel-pr-title');
   expect(title.textContent).toBe('#7 <img src=x onerror="boom()">');
   expect(title.querySelector('img')).toBeNull();
   // Merged PRs cannot be queued for merge.
-  const merge = [...popover.opened[0].content.querySelectorAll('button')]
-    .find(button => button.textContent === 'Merge when ready');
+  const merge = requireItem(
+    [...fake.opened[0].content.querySelectorAll<HTMLButtonElement>('button')],
+    button => button.textContent === 'Merge when ready',
+    'Merge when ready button',
+  );
   expect(merge.disabled).toBe(true);
 }));
 
 test('hide() removes the indicator for folders that are not repositories', () => withDOM(async root => {
-  const pr = createPullRequestIndicator({ popover: fakePopover(), getPlatform: () => null });
+  const pr = createPullRequestIndicator({ popover: fakePopover().popover, getPlatform: () => null });
   root.append(pr.el);
   pr.hide();
   expect(pr.el.hidden).toBe(true);

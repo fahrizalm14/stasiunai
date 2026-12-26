@@ -1,13 +1,13 @@
 import { expect, test } from 'bun:test';
-import { withDOM } from './dom-fixture.js';
-import { createSideChatTab } from '../../src/ui/panel-side-chat.js';
+import { requireElement, withDOM } from './dom-fixture.js';
+import { createSideChatTab, type SideChatMessageView, type SideChatView } from '../../src/ui/panel-side-chat.js';
 
-function makeChat(messages) {
+function makeChat(messages: SideChatMessageView[]): SideChatView {
   return { conversationId: 'chat-1', busy: false, messages };
 }
 
 /** Plain keydown event; the test DOM has no KeyboardEvent constructor. */
-function keyEvent(key, extra = {}) {
+function keyEvent(key: string, extra: Record<string, unknown> = {}) {
   return Object.assign(new Event('keydown'), { key }, extra);
 }
 
@@ -18,9 +18,9 @@ test('side chat tab shows a hint when the chat has no side chat yet', () => with
   tab.render(null);
   expect(view.textContent).toContain('/btw');
   expect(view.querySelector('.side-chat-list')).toBeNull();
-  expect(view.querySelector('.side-chat-close').hidden).toBe(true);
+  expect(requireElement(view, '.side-chat-close').hidden).toBe(true);
   tab.render(makeChat([]));
-  expect(view.querySelector('.side-chat-close').hidden).toBe(true);
+  expect(requireElement(view, '.side-chat-close').hidden).toBe(true);
 }));
 
 test('side chat tab keeps questions as plain text and renders answers through Markdown', () => withDOM(root => {
@@ -35,7 +35,7 @@ test('side chat tab keeps questions as plain text and renders answers through Ma
 
   const items = view.querySelectorAll('.side-chat-message');
   expect(items).toHaveLength(2);
-  const question = items[0].querySelector('.side-chat-text');
+  const question = requireElement(items[0], '.side-chat-text');
   expect(question.textContent).toBe('<img src=x onerror="boom()">');
   expect(question.querySelector('img')).toBeNull();
   expect(items[1].querySelector('.markdown-host')).not.toBeNull();
@@ -57,19 +57,19 @@ test('side chat tab shows errors as plain text and calls onClose from the close 
   let closed = 0;
   const tab = createSideChatTab(view, { onClose: () => { closed += 1; } });
   tab.render(makeChat([{ id: 'a1', role: 'assistant', text: 'Gagal keras', state: 'error' }]));
-  const item = view.querySelector('.side-chat-error');
-  expect(item.querySelector('.side-chat-text').textContent).toBe('Gagal keras');
-  view.querySelector('.side-chat-close').dispatchEvent(new Event('click'));
+  const item = requireElement(view, '.side-chat-error');
+  expect(requireElement(item, '.side-chat-text').textContent).toBe('Gagal keras');
+  requireElement(view, '.side-chat-close').dispatchEvent(new Event('click'));
   expect(closed).toBe(1);
 }));
 
 test('side chat input sends trimmed text on Enter and keeps Shift+Enter as a newline', () => withDOM(root => {
   const view = document.createElement('div');
   root.append(view);
-  const sent = [];
+  const sent: string[] = [];
   const tab = createSideChatTab(view, { onClose() {}, onSend: text => sent.push(text) });
   tab.render(makeChat([]));
-  const input = view.querySelector('.side-chat-input');
+  const input = requireElement(view, '.side-chat-input');
   input.value = '  apa itu?  ';
   input.dispatchEvent(keyEvent('Enter', { shiftKey: true }));
   expect(sent).toEqual([]);
@@ -81,16 +81,16 @@ test('side chat input sends trimmed text on Enter and keeps Shift+Enter as a new
 test('side chat input ignores empty text and does not send while the chat is busy', () => withDOM(root => {
   const view = document.createElement('div');
   root.append(view);
-  const sent = [];
+  const sent: string[] = [];
   const tab = createSideChatTab(view, { onClose() {}, onSend: text => sent.push(text) });
   tab.render(makeChat([]));
-  const input = view.querySelector('.side-chat-input');
+  const input = requireElement(view, '.side-chat-input');
   input.value = '   ';
   input.dispatchEvent(keyEvent('Enter'));
   expect(sent).toEqual([]);
 
   tab.render({ ...makeChat([]), busy: true });
-  expect(view.querySelector('.side-chat-send').disabled).toBe(true);
+  expect(requireElement(view, '.side-chat-send').disabled).toBe(true);
   input.value = 'tunggu';
   input.dispatchEvent(keyEvent('Enter'));
   expect(sent).toEqual([]);
@@ -102,7 +102,7 @@ test('side chat keeps the typed draft when messages re-render while streaming', 
   root.append(view);
   const tab = createSideChatTab(view, { onClose() {}, onSend() {} });
   tab.render(makeChat([{ id: 'a1', role: 'assistant', text: 'Satu', state: 'running' }]));
-  const input = view.querySelector('.side-chat-input');
+  const input = requireElement(view, '.side-chat-input');
   input.value = 'draf pertanyaan';
   tab.render(makeChat([{ id: 'a1', role: 'assistant', text: 'Satu dua', state: 'running' }]));
   expect(view.querySelector('.side-chat-input')).toBe(input);

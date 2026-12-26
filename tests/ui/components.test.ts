@@ -25,7 +25,7 @@ test('composer is disabled while loading and preserves a draft until send is acc
   let accept = false;
   const composer = createComposer(root, { onStop() {}, onSend(text) { sent.push(text); return accept; } });
   const send = requireElement<TestElement & HTMLButtonElement>(root, '.btn-send');
-  const textarea = requireElement<HTMLTextAreaElement>(root, '.composer-textarea');
+  const textarea = requireElement(root, '.composer-textarea');
   composer.render(store.state, conv);
   expect(textarea.disabled).toBe(true);
   expect(send.disabled).toBe(true);
@@ -98,8 +98,8 @@ test('a prepared prompt is added below the typed draft once', () => withDOM(root
   const store = createStore();
   store.state.platformMode = 'demo';
   const composer = createComposer(root, { onStop() {}, onSend: () => true });
-  const textarea = requireElement<HTMLTextAreaElement>(root, '.composer-textarea');
-  textarea.setSelectionRange ??= () => {};
+  const textarea = requireElement(root, '.composer-textarea');
+  (textarea as unknown as HTMLTextAreaElement).setSelectionRange ??= () => {};
   composer.render(store.state, store.getActiveConversation());
   textarea.value = 'Catatan saya';
   composer.editText('Kerjakan #7', { keepDraft: true });
@@ -114,7 +114,7 @@ test('the same composer input keeps its draft and focus through the first messag
   store.state.platformMode = 'demo';
   const conv = store.getActiveConversation();
   const composer = createComposer(root, { onStop() {}, onSend: () => true });
-  const textarea = requireElement<HTMLTextAreaElement>(root, '.composer-textarea');
+  const textarea = requireElement(root, '.composer-textarea');
 
   composer.render(store.state, conv);
   const header = requireElement<HTMLElement>(root, '.composer-start-header');
@@ -590,7 +590,7 @@ test('bridge Codex keeps both replies, sends composer choices and resumes with a
       const folderPill = requireElement(root, '.pill-folder');
       const modelPill = requireElement(root, '.pill-model');
       const permPill = requireElement(root, '.pill-permission');
-      const textarea = requireElement<HTMLTextAreaElement>(root, '.composer-textarea');
+      const textarea = requireElement(root, '.composer-textarea');
       const send = requireElement<TestElement & HTMLButtonElement>(root, '.btn-send');
       const text = (row: TestElement) => requireAll(row, '.markdown-host').map(host => {
         if (!host.shadowRoot) throw new Error('Test element has no shadow root');
@@ -650,7 +650,7 @@ test('bridge Codex keeps both replies, sends composer choices and resumes with a
         .toEqual(['work-block', 'markdown-host']);
       const group = requireElement(timeline, '.step-group');
       expect(group.querySelector('.step-item')).toBeNull();
-      const work = requireElement<HTMLDetailsElement>(timeline, '.work-block');
+      const work = requireElement(timeline, '.work-block');
       work.open = true;
       work.dispatchEvent(new Event('toggle'));
       const step = requireElement<HTMLDetailsElement>(group, '.step-item');
@@ -705,7 +705,7 @@ test('step groups are lazy, retain their position and focus, and keep several de
     expect(requireElement(group, '.step-group-label').textContent).toBe('Menjalankan 1 perintah, 1 langkah lain');
     expect(requireElement(group, '.step-group-preview').textContent).toBe('Daftar file');
     expect(group.querySelector('.step-item')).toBeNull();
-    const work = requireElement<HTMLDetailsElement>(timeline, '.work-block');
+    const work = requireElement(timeline, '.work-block');
     work.open = true;
     work.dispatchEvent(new Event('toggle'));
 
@@ -966,7 +966,7 @@ function readyComposer(root: HTMLElement, onSend: (text: string) => boolean | Pr
   const conv = store.getActiveConversation();
   conv.activeModel = 'sonnet';
   const composer = createComposer(root, { onStop() {}, onSend });
-  const textarea = requireElement<HTMLTextAreaElement>(root, '.composer-textarea');
+  const textarea = requireElement(root, '.composer-textarea');
   const chips = () => requireAll(root, '.attachment-chip-name').map(el => el.textContent);
   const attach = async (name: string) => composer.handleFiles([{
     name, size: 4, type: 'text/plain', text: async () => 'isi',

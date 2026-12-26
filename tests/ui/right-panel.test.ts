@@ -1,11 +1,16 @@
 import { describe, expect, test } from 'bun:test';
 import { requireAll, requireElement, requireMatch, waitFor, withDOM } from './dom-fixture.js';
+import type { TestElement } from './dom-fixture.js';
+import { makePartialPlatform } from './editor-platform-fixture.js';
+import { agentStep, chatMessage, conversationFixture } from './partial-fixtures.js';
 import { createMessageTimeline } from '../../src/ui/message-timeline.js';
 import { createRightPanel, isInModalDialog } from '../../src/ui/right-panel.js';
 import { renderDiffLines } from '../../src/ui/panel-changes.js';
 import { createTerminalTab } from '../../src/ui/panel-terminal.js';
 import { createBackgroundWork } from '../../src/core/background-work.js';
-import type { Platform } from '../../src/platform/contract.js';
+import type { BackgroundEvent } from '../../src/core/background-work.js';
+import type { Platform, PtyHandle } from '../../src/platform/contract.js';
+import type { AgentStep } from '../../src/ui/state.js';
 import type { XtermModule } from '../../src/ui/terminal-assets.js';
 
 interface PanelPlatformOptions {
@@ -14,6 +19,20 @@ interface PanelPlatformOptions {
   gitDiff?: string;
   hasHead?: boolean;
   gitError?: string;
+}
+
+type FakePtyHandle = PtyHandle & { onError?: (listener: (error: Error) => void) => void };
+
+function makeFakePty(overrides: Partial<FakePtyHandle> = {}): PtyHandle {
+  const handle: FakePtyHandle = {
+    onData() {},
+    onExit() {},
+    async write() {},
+    async resize() {},
+    async kill() {},
+    ...overrides,
+  };
+  return handle;
 }
 
 /** Loader stub for the xterm module. The fake classes implement only the methods these tests call. */
@@ -31,9 +50,10 @@ function makeLocalStorage() {
 }
 
 function makeFakePanelPlatform({ files = {}, gitStatus = '', gitDiff = '', hasHead = true, gitError = '' }: PanelPlatformOptions = {}): Platform {
-  return {
-    kind: 'fake',
+  const base = makePartialPlatform();
+  return makePartialPlatform({
     proc: {
+      spawn: base.proc.spawn,
       async run(cmd: string, args: string[]) {
         if (cmd === '/usr/bin/git' && args.includes('status')) {
           return { stdout: gitStatus, stderr: gitError, code: gitError ? 128 : 0, signal: null, truncated: false };
@@ -47,6 +67,7 @@ function makeFakePanelPlatform({ files = {}, gitStatus = '', gitDiff = '', hasHe
       },
     },
     fs: {
+      ...base.fs,
       async home() { return '/Users/dev'; },
       async readText(path: string) {
         if (!(path in files)) throw new Error(`ENOENT: ${path}`);
@@ -63,16 +84,17 @@ function makeFakePanelPlatform({ files = {}, gitStatus = '', gitDiff = '', hasHe
       },
     },
     app: {
+      ...base.app,
       async openPath() {},
     },
-  } as Platform;
+  });
 }
 
 describe('ui/right-panel', () => {
   test('opens Tugas for the selected chat and keeps a subtask row as its status changes', () => withDOM(root => {
     const shell = document.createElement('div');
     root.append(shell);
-    const opened = [];
+    const opened: string[] = [];
     const panel = createRightPanel({
       shell,
       getPlatform: () => makeFakePanelPlatform(),
@@ -86,9 +108,9 @@ describe('ui/right-panel', () => {
     expect(panel.getTab()).toBe('tasks');
     const pane = requireMatch(panel.el, '.panel-tab-pane', item => item.id === 'workspace-pane-tasks');
     expect(pane.textContent).toContain('Belum ada pekerjaan latar belakang');
-    const task = { id: 'task', title: 'Jalankan tes', state: 'running', background: true };
+    const task: Partial<AgentStep> = { id: 'task', title: 'Jalankan tes', state: 'running', background: true };
     const message = { id: 'reply', steps: [task, { id: 'foreground', title: 'Langkah biasa' }] };
-    const active = { id: 'active', messages: [message] };
+    const active = conversationFixture({ id: 'active', messages: [message] });
     panel.setConversation(active);
     const row = requireElement(pane, 'button');
     expect(row.textContent).toContain('Berjalan');
@@ -100,7 +122,7 @@ describe('ui/right-panel', () => {
     expect(opened).toEqual([]);
     requireElement(pane, '.panel-task-open-chat').dispatchEvent(new Event('click'));
     expect(opened).toEqual(['reply']);
-    panel.setConversation({ id: 'other', messages: [] });
+    panel.setConversation(conversationFixture({ id: 'other', messages: [] }));
     panel.updateTurn({ conversation: active, stepsChanged: true });
     expect(pane.querySelector('button')).toBeNull();
   }));
@@ -110,16 +132,16 @@ describe('ui/right-panel', () => {
     root.appendChild(shell);
     const panel = createRightPanel({ shell, getPlatform: () => makeFakePanelPlatform() });
     shell.append(panel.el);
-    const active = { id: 'active', cwd: '/Users/dev/project', messages: [{ steps: [] }] };
-    const background = { id: 'background', cwd: '/Users/dev/project', messages: [{ steps: [{
+    const active = conversationFixture({ id: 'active', cwd: '/Users/dev/project', messages: [{ steps: [] }] });
+    const background = conversationFixture({ id: 'background', cwd: '/Users/dev/project', messages: [{ steps: [{
       id: 'bg', kind: 'plan', state: 'done', title: 'Rencana chat lama', detail: 'Tidak ditampilkan',
-    }] }] };
+    }] }] });
     panel.setOpen(false);
     panel.setConversation(active);
-    active.messages[0].steps.push({
+    active.messages[0].steps?.push(agentStep({
       id: 'a', kind: 'plan', state: 'running', title: 'Rencana chat aktif',
       info: { op: 'todo', todos: [{ text: 'Periksa file', status: 'in_progress' }] },
-    });
+    }));
     panel.updateTurn({ conversation: active, planChanged: true, artifactsChanged: false });
     expect(panel.isOpen()).toBe(false);
     panel.onTurnDone(background);
@@ -134,7 +156,7 @@ describe('ui/right-panel', () => {
     root.appendChild(shell);
     const panel = createRightPanel({ shell, getPlatform: () => makeFakePanelPlatform() });
     shell.append(panel.el);
-    const conv = {
+    const conv = conversationFixture({
       id: 'limit-chat',
       cwd: '/Users/dev/project',
       running: true,
@@ -150,7 +172,7 @@ describe('ui/right-panel', () => {
           info: { op: 'todo', todos: [{ text: 'Edit file', status: 'in_progress' }] },
         }],
       }],
-    };
+    });
     panel.setOpen(true);
     panel.setTab('plan');
     panel.setConversation(conv);
@@ -170,13 +192,13 @@ describe('ui/right-panel', () => {
     const platform = makeFakePanelPlatform({ files: { [path]: 'GIF89a', [outside]: 'GIF89a' } });
     const panel = createRightPanel({ shell, getPlatform: () => platform });
     shell.append(panel.el);
-    panel.setConversation({
+    panel.setConversation(conversationFixture({
       id: 'chat', cwd: '/Users/dev/p', messages: [{ role: 'user', text: `Lampiran: ${path}\n\nLampiran: ${outside}` }],
-    });
+    }));
 
     expect(await panel.openArtifact(path)).toBe(true);
     expect(panel.getTab()).toBe('artifacts');
-    await waitFor(() => panel.el.querySelector('.artifact-image')?.src, 'data:image/gif;base64,R0lGODlh');
+    await waitFor(() => panel.el.querySelector<TestElement>('.artifact-image')?.src, 'data:image/gif;base64,R0lGODlh');
     expect(await panel.openArtifact(outside)).toBe(false);
   }));
 
@@ -214,7 +236,7 @@ describe('ui/right-panel', () => {
       const trigger = requireElement(panel.el, '.panel-tools-btn');
       const menu = requireElement(shell, '.popover-menu');
       const openMenu = () => trigger.dispatchEvent(new Event('click'));
-      const chooseTool = label => requireMatch(menu, 'button', button => button.textContent === label)
+      const chooseTool = (label: string) => requireMatch(menu, 'button', button => button.textContent === label)
         .dispatchEvent(new Event('click'));
       expect(trigger.title).toBe('Buka menu alat');
       expect(trigger.getAttribute('aria-label')).toBe('Buka menu alat');
@@ -233,7 +255,7 @@ describe('ui/right-panel', () => {
       openMenu();
       chooseTool('Perubahan');
       expect(requireAll(panel.el, '.panel-tab-btn').map(btn => btn.dataset.tab)).toEqual(['plan', 'changes']);
-      expect(JSON.parse(storage.getItem('stasiunai:panel-tabs'))).toEqual(['plan', 'changes']);
+      expect(JSON.parse(storage.getItem('stasiunai:panel-tabs') ?? 'null')).toEqual(['plan', 'changes']);
       openMenu();
       chooseTool('Rencana');
       expect(panel.getTab()).toBe('plan');
@@ -241,13 +263,13 @@ describe('ui/right-panel', () => {
       openMenu();
       chooseTool('Perubahan');
 
-      document.activeElement.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'ArrowLeft' }));
+      document.activeElement?.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'ArrowLeft' }));
       expect(panel.getTab()).toBe('plan');
-      document.activeElement.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Delete' }));
+      document.activeElement?.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Delete' }));
       expect(panel.getTab()).toBe('changes');
       requireElement(panel.el, '.panel-tab-close').dispatchEvent(new Event('click'));
       expect(launcher.hidden).toBe(false);
-      expect(JSON.parse(storage.getItem('stasiunai:panel-tabs'))).toEqual([]);
+      expect(JSON.parse(storage.getItem('stasiunai:panel-tabs') ?? 'null')).toEqual([]);
 
       // Close panel -> sidebar rail class removed
       panel.toggle();
@@ -266,9 +288,9 @@ describe('ui/right-panel', () => {
       root.append(shell);
       const panel = createRightPanel({ shell, getPlatform: () => makeFakePanelPlatform() });
       shell.append(panel.toggleBtn, panel.resizer, panel.el);
-      const history = { id: 'history', persisted: true, messages: [] };
-      const draft = { id: 'draft', messages: [] };
-      const projectDraft = { id: 'project-draft', projectId: 'project', messages: [] };
+      const history = conversationFixture({ id: 'history', persisted: true, messages: [] });
+      const draft = conversationFixture({ id: 'draft', messages: [] });
+      const projectDraft = conversationFixture({ id: 'project-draft', projectId: 'project', messages: [] });
 
       panel.setConversation(draft);
       expect(panel.el.hidden).toBe(true);
@@ -289,24 +311,24 @@ describe('ui/right-panel', () => {
       panel.setConversation(history);
       expect(panel.isOpen()).toBe(true);
       panel.setConversation(draft);
-      draft.messages.push({ role: 'user', text: 'Halo' });
+      draft.messages.push(chatMessage({ role: 'user', text: 'Halo' }));
       panel.setConversation(draft);
       expect(panel.isOpen()).toBe(true);
       expect(panel.resizer.hidden).toBe(false);
       expect(panel.toggleBtn.getAttribute('aria-expanded')).toBe('true');
 
       panel.toggle();
-      const closedDraft = { id: 'closed-draft', messages: [] };
+      const closedDraft = conversationFixture({ id: 'closed-draft', messages: [] });
       panel.setConversation(closedDraft);
-      closedDraft.messages.push({ role: 'user', text: 'Halo' });
+      closedDraft.messages.push(chatMessage({ role: 'user', text: 'Halo' }));
       panel.setConversation(closedDraft);
       expect(panel.isOpen()).toBe(false);
       expect(storage.getItem('stasiunai:panel-open')).toBe('0');
 
-      const manualDraft = { id: 'manual-draft', messages: [] };
+      const manualDraft = conversationFixture({ id: 'manual-draft', messages: [] });
       panel.setConversation(manualDraft);
       panel.toggle();
-      manualDraft.messages.push({ role: 'user', text: 'Halo' });
+      manualDraft.messages.push(chatMessage({ role: 'user', text: 'Halo' }));
       panel.setConversation(manualDraft);
       expect(panel.isOpen()).toBe(true);
       expect(storage.getItem('stasiunai:panel-open')).toBe('0');
@@ -346,7 +368,7 @@ describe('ui/right-panel', () => {
       shell.append(panel.resizer, panel.el);
 
       panel.setOpen(true);
-      panel.setConversation({
+      panel.setConversation(conversationFixture({
         id: 'conv-1',
         cwd: '/Users/dev/proj',
         sessions: {},
@@ -357,7 +379,7 @@ describe('ui/right-panel', () => {
             { id: 's2', kind: 'file', title: 'Write', detail: 'icon.svg', state: 'done' },
           ],
         }],
-      });
+      }));
 
       const artifactLauncher = requireElement(panel.el, '.panel-launch-artifacts');
       await waitFor(() => artifactLauncher.querySelectorAll('.panel-launch-row').length, 2);
@@ -392,7 +414,7 @@ describe('ui/right-panel', () => {
       // Click SVG artifact -> also sandboxed iframe, never injected directly into DOM
       requireMatch(panel.el, '.artifact-row-btn', btn => btn.title.endsWith('/icon.svg'))
         .dispatchEvent(new Event('click'));
-      await waitFor(() => panel.el.querySelector('.artifact-iframe')?.srcdoc.includes('<svg>'), true);
+      await waitFor(() => panel.el.querySelector<TestElement>('.artifact-iframe')?.srcdoc.includes('<svg>'), true);
       const svgIframe = requireElement(panel.el, '.artifact-iframe');
       expect(svgIframe).not.toBeNull();
       expect(svgIframe.getAttribute('sandbox')).toBe('allow-scripts');
@@ -408,7 +430,7 @@ describe('ui/right-panel', () => {
       root.appendChild(shell);
 
       const platform = makeFakePanelPlatform();
-      const fakeXterm = async () => ({
+      const fakeXterm = fakeXtermLoader({
         Terminal: class {
           loadAddon() {}
           open() {}
@@ -425,7 +447,7 @@ describe('ui/right-panel', () => {
       panel.setOpen(true);
       panel.setTab('plan');
 
-      panel.setConversation({
+      panel.setConversation(conversationFixture({
         id: 'conv-2',
         cwd: '/Users/dev/proj',
         sessions: {},
@@ -446,7 +468,7 @@ describe('ui/right-panel', () => {
             },
           ],
         }],
-      });
+      }));
 
       const items = panel.el.querySelectorAll('.plan-item');
       expect(items.length).toBe(3);
@@ -467,32 +489,32 @@ describe('ui/right-panel', () => {
 });
 
 
-function setupPanel(root, platform, loadXtermImpl) {
+function setupPanel(root: HTMLElement, platform: Platform, loadXtermImpl?: () => Promise<XtermModule>) {
   const shell = document.createElement('div');
   root.appendChild(shell);
   const panel = createRightPanel({ shell, getPlatform: () => platform, loadXtermImpl });
   shell.append(panel.toggleBtn, panel.resizer, panel.el);
-  panel.setConversation({ id: 'test', cwd: '/Users/dev/proj', sessions: {}, messages: [] });
+  panel.setConversation(conversationFixture({ id: 'test', cwd: '/Users/dev/proj', sessions: {}, messages: [] }));
   return panel;
 }
 
 const terminalUnavailable = 'Terminal tidak tersedia di mode ini (butuh app desktop atau node-pty).';
 
 test('terminal folder menu opens the chosen folder without changing the chat worktree', () => withDOM(async root => {
-  const started = [];
+  const started: (string | undefined)[] = [];
   const platform = makeFakePanelPlatform();
-  platform.pty.spawn = ({ cwd }) => {
+  platform.pty.spawn = ({ cwd } = {}) => {
     started.push(cwd);
-    return { onData() {}, onExit() {}, async resize() {}, async kill() {} };
+    return makeFakePty();
   };
   const main = '/Users/dev/project folder';
   const worktree = { repo: '/Users/dev', path: '/Users/dev/worktrees/chat', base: 'abc' };
   const panel = createRightPanel({
     shell: root, getPlatform: () => platform, getOriginFolder: () => main,
-    loadXtermImpl: async () => ({ Terminal: class { open() {} onData() {} }, FitAddon: class { fit() {} } }),
+    loadXtermImpl: fakeXtermLoader({ Terminal: class { open() {} onData() {} }, FitAddon: class { fit() {} } }),
   });
   root.append(panel.terminalBtn, panel.el);
-  const conv = { id: 'folder-menu', cwd: worktree.path, worktree, messages: [] };
+  const conv = conversationFixture({ id: 'folder-menu', cwd: worktree.path, worktree, messages: [] });
   panel.setConversation(conv);
   const selected = () => requireAll(panel.el, '.term-tab-btn').find(btn => btn.getAttribute('aria-selected') === 'true')?.title;
   function openMenu() {
@@ -518,9 +540,9 @@ test('terminal folder menu opens the chosen folder without changing the chat wor
   expect(conv.cwd).toBe(worktree.path);
   expect(conv.worktree).toBe(worktree);
 
-  panel.setConversation({ ...conv, worktreeMissing: true });
+  panel.setConversation(conversationFixture({ ...conv, worktreeMissing: true }));
   expect(openMenu()[1].disabled).toBe(true);
-  panel.setConversation({ id: 'ordinary', cwd: main, messages: [] });
+  panel.setConversation(conversationFixture({ id: 'ordinary', cwd: main, messages: [] }));
   const [ordinaryMain, ordinaryWorktree] = openMenu();
   expect(ordinaryWorktree.disabled).toBe(true);
   ordinaryMain.dispatchEvent(new Event('click'));
@@ -530,9 +552,9 @@ test('terminal folder menu opens the chosen folder without changing the chat wor
 test('open and active workspace tabs follow each conversation and restore after reload', () => withDOM(root => {
   const makePanel = () => createRightPanel({ shell: document.createElement('div'), getPlatform: () => null });
   const panel = makePanel();
-  const first = { id: 'first', persisted: true, messages: [] };
-  const second = { id: 'second', persisted: true, messages: [] };
-  const tabs = panel => requireAll(panel.el, '.panel-tab-btn').map(btn => btn.dataset.tab);
+  const first = conversationFixture({ id: 'first', persisted: true, messages: [] });
+  const second = conversationFixture({ id: 'second', persisted: true, messages: [] });
+  const tabs = (target: ReturnType<typeof createRightPanel>) => requireAll(target.el, '.panel-tab-btn').map(btn => btn.dataset.tab);
   panel.setConversation(first);
   panel.setTab('plan');
   panel.setTab('changes');
@@ -546,28 +568,28 @@ test('open and active workspace tabs follow each conversation and restore after 
   panel.setConversation(second);
   expect(tabs(panel)).toEqual(['memory']);
   const reloaded = makePanel();
-  reloaded.setConversation({ ...first });
+  reloaded.setConversation(conversationFixture({ ...first }));
   expect(tabs(reloaded)).toEqual(['plan', 'changes']);
   expect(reloaded.getTab()).toBe('changes');
-  reloaded.setConversation({ ...second });
+  reloaded.setConversation(conversationFixture({ ...second }));
   expect(reloaded.getTab()).toBe('memory');
 }, { localStorage: makeLocalStorage() }));
 
 test('a chat switching to a worktree gets its own tabs and Terminal opens in the destination folder', () => withDOM(async root => {
   const platform = makeFakePanelPlatform();
-  const started = [];
-  platform.pty.spawn = ({ cwd }) => {
+  const started: (string | undefined)[] = [];
+  platform.pty.spawn = ({ cwd } = {}) => {
     started.push(cwd);
-    return { onData() {}, onExit() {}, async resize() {}, async kill() {} };
+    return makeFakePty();
   };
-  const createPanel = shell => createRightPanel({
+  const createPanel = (shell: HTMLElement) => createRightPanel({
     shell, getPlatform: () => platform,
-    loadXtermImpl: async () => ({ Terminal: class { open() {} onData() {} }, FitAddon: class { fit() {} } }),
+    loadXtermImpl: fakeXtermLoader({ Terminal: class { open() {} onData() {} }, FitAddon: class { fit() {} } }),
   });
   const panel = createPanel(root);
   root.append(panel.el);
-  const conv = { id: 'moving-chat', cwd: '/Users/dev/proj', persisted: true, messages: [] };
-  const tabs = target => requireAll(target.el, '.panel-tab-btn').map(btn => btn.dataset.tab);
+  const conv = conversationFixture({ id: 'moving-chat', cwd: '/Users/dev/proj', persisted: true, messages: [] });
+  const tabs = (target: ReturnType<typeof createRightPanel>) => requireAll(target.el, '.panel-tab-btn').map(btn => btn.dataset.tab);
   const selectedTerminal = () => requireAll(panel.el, '.term-tab-btn').find(btn => btn.getAttribute('aria-selected') === 'true')?.textContent;
   panel.setConversation(conv);
   panel.setOpen(true);
@@ -599,9 +621,9 @@ test('a chat switching to a worktree gets its own tabs and Terminal opens in the
 
   panel.setOpen(false);
   const reloaded = createPanel(document.createElement('div'));
-  reloaded.setConversation({ ...conv });
+  reloaded.setConversation(conversationFixture({ ...conv }));
   expect(tabs(reloaded)).toEqual(['terminal']);
-  reloaded.setConversation({ ...conv, cwd: '/Users/dev/proj' });
+  reloaded.setConversation(conversationFixture({ ...conv, cwd: '/Users/dev/proj' }));
   expect(reloaded.getTab()).toBe('changes');
 }, { localStorage: makeLocalStorage() }));
 
@@ -630,7 +652,7 @@ test('shows additions in an unborn repo and disables both destructive staged-fil
   await waitFor(() => root.querySelector('.diff-code')?.textContent, 'versi kerja');
   requireElement(root, '.change-row-btn').dispatchEvent(new Event('click'));
   await waitFor(() => root.querySelector('.diff-code')?.textContent, 'versi kerja');
-  expect(requireElement(root, '.diff-line-add').querySelector('.diff-sign').textContent).toBe('+');
+  expect(requireElement(requireElement(root, '.diff-line-add'), '.diff-sign').textContent).toBe('+');
   const discard = requireElement(root, '.change-discard-btn');
   expect(discard.disabled).toBe(true);
   expect(discard.title).toBe('Belum ada commit; batalkan tidak tersedia');
@@ -644,7 +666,7 @@ test('shows Git errors as text in the panel', () => withDOM(async root => {
   const panel = setupPanel(root, makeFakePanelPlatform({ gitError: message }));
   panel.setTab('changes');
   panel.setOpen(true);
-  const status = requireElement(panel.el, '.panel-changes').querySelector('.panel-status-msg');
+  const status = requireElement(requireElement(panel.el, '.panel-changes'), '.panel-status-msg');
   await waitFor(() => status.textContent, message);
   expect(status.children).toHaveLength(0);
 }, { localStorage: makeLocalStorage() }));
@@ -659,13 +681,13 @@ test('bulk discard confirmation names the file count and the Trash count', () =>
   expect(dialog.open).toBe(true);
   expect(requireElement(dialog, '.dialog-body').textContent).toBe('Perubahan pada 3 file akan dibatalkan. 2 file akan dipindah ke Sampah.');
   expect(requireElement(dialog, '.btn-primary').textContent).toBe('Batalkan 3 perubahan');
-  expect(document.activeElement.textContent).toBe('Batal');
+  expect(document.activeElement?.textContent).toBe('Batal');
 }, { localStorage: makeLocalStorage() }));
 
 test('the Browser tab is separate from Artefak and keeps its page per chat', () => withDOM(async root => {
   const panel = setupPanel(root, makeFakePanelPlatform());
   panel.setOpen(true);
-  const first = { id: 'one', cwd: '/Users/dev/proj', messages: [] };
+  const first = conversationFixture({ id: 'one', cwd: '/Users/dev/proj', messages: [] });
   panel.setConversation(first);
   panel.setOpen(true);
   panel.setTab('browser');
@@ -676,7 +698,7 @@ test('the Browser tab is separate from Artefak and keeps its page per chat', () 
   const artifacts = requireMatch(panel.el, '.panel-tab-pane', node => node.id === 'workspace-pane-artifacts');
   expect(artifacts.querySelector('input')).toBeNull();
 
-  panel.setConversation({ id: 'two', cwd: '/Users/dev/proj', messages: [] });
+  panel.setConversation(conversationFixture({ id: 'two', cwd: '/Users/dev/proj', messages: [] }));
   expect(panel.el.querySelector('.browser-frame')).toBeNull();
   panel.setConversation(first);
   panel.setOpen(true);
@@ -687,21 +709,20 @@ test('the Browser tab is separate from Artefak and keeps its page per chat', () 
 
 test('reports fast nonzero PTY exit and asynchronous errors, and retries without leaving finished tabs', () => withDOM(async root => {
   const platform = makeFakePanelPlatform();
-  const writes = [];
+  const writes: string[] = [];
   let attempts = 0;
   platform.pty.spawn = () => {
     const attempt = ++attempts;
-    return {
+    return makeFakePty({
       onData(listener) { if (attempt === 3) queueMicrotask(() => listener('<test>')); },
       onExit(listener) { if (attempt === 1) queueMicrotask(() => listener({ exitCode: 1 })); },
       onError(listener) { if (attempt === 2) queueMicrotask(() => listener(new Error('ENOSYS'))); },
-      async kill() {},
-    };
+    });
   };
-  const panel = setupPanel(root, platform, async () => ({
+  const panel = setupPanel(root, platform, fakeXtermLoader({
     Terminal: class {
       open() {}
-      write(text) { writes.push(text); }
+      write(text: string) { writes.push(text); }
       onData() {}
     },
     FitAddon: class { fit() {} },
@@ -722,20 +743,20 @@ test('reports fast nonzero PTY exit and asynchronous errors, and retries without
 
 test('opens the latest project after terminal loading and keeps the selected session when reopened', () => withDOM(async root => {
   const platform = makeFakePanelPlatform();
-  const assets = Promise.withResolvers();
-  const started = [];
-  const killed = [];
-  platform.pty.spawn = ({ cwd }) => {
+  const assets = Promise.withResolvers<XtermModule>();
+  const started: (string | undefined)[] = [];
+  const killed: (string | undefined)[] = [];
+  platform.pty.spawn = ({ cwd } = {}) => {
     started.push(cwd);
-    let onExit;
-    return {
+    let onExit: ((exit: { exitCode: number }) => void) | undefined;
+    return makeFakePty({
       onData() {},
       onExit(listener) { onExit = listener; },
       async kill() {
         killed.push(cwd);
-        onExit({ exitCode: 1 });
+        onExit?.({ exitCode: 1 });
       },
-    };
+    });
   };
 
   const terminal = createTerminalTab(root, {
@@ -746,7 +767,7 @@ test('opens the latest project after terminal loading and keeps the selected ses
   terminal.setCwd('/Users/dev/proj');
   terminal.onShow();
   terminal.setCwd('/Users/dev/second');
-  assets.resolve({ Terminal: class { open() {} onData() {} }, FitAddon: class { fit() {} } });
+  assets.resolve({ Terminal: class { open() {} onData() {} }, FitAddon: class { fit() {} } } as unknown as XtermModule);
   await waitFor(selected, 'second');
   expect(started).toEqual(['/Users/dev/proj', '/Users/dev/second']);
   expect(killed).toEqual(['/Users/dev/proj']);
@@ -763,11 +784,11 @@ test('opens the latest project after terminal loading and keeps the selected ses
 }));
 
 test('global shortcuts only stand down inside modal dialogs, not the docked artifact viewer', () => {
-  const dialog = (modal) => ({
-    matches: (selector) => selector === ':modal' && modal,
+  const dialog = (modal: boolean) => ({
+    matches: (selector: string) => selector === ':modal' && modal,
     getAttribute: () => (modal ? null : 'region'),
   });
-  const inside = (found) => ({ closest: (selector) => (selector === 'dialog[open]' ? found : null) });
+  const inside = (found: object | null) => ({ closest: (selector: string) => (selector === 'dialog[open]' ? found : null) }) as unknown as EventTarget;
   expect(isInModalDialog(inside(dialog(false)))).toBe(false);
   expect(isInModalDialog(inside(dialog(true)))).toBe(true);
   expect(isInModalDialog(inside(null))).toBe(false);
@@ -789,11 +810,11 @@ test('the tasks tab only shows Berjalan while the live background owner exists',
   panel.setOpen(true);
   panel.setTab('tasks');
   const pane = requireMatch(panel.el, '.panel-tab-pane', item => item.id === 'workspace-pane-tasks');
-  const task = { id: 'task', key: 'sub-1', title: 'Subagen', state: 'running', background: true };
-  const conv = { id: 'chat-a', cwd: '/work/a', messages: [{ id: 'reply', steps: [task] }] };
+  const task: Partial<AgentStep> = { id: 'task', key: 'sub-1', title: 'Subagen', state: 'running', background: true };
+  const conv = conversationFixture({ id: 'chat-a', cwd: '/work/a', messages: [chatMessage({ id: 'reply', steps: [agentStep(task)] })] });
   work.start({
     owner: 'turn-1', conversationId: 'chat-a', cwd: '/work/a',
-    event: { kind: 'tool', title: 'Subagen', key: 'sub-1', background: true, state: 'running' },
+    event: { kind: 'tool', title: 'Subagen', key: 'sub-1', background: true, state: 'running' } as BackgroundEvent,
   });
   panel.setConversation(conv);
   expect(requireElement(pane, '.panel-launch-row').textContent).toContain('Berjalan');
@@ -806,9 +827,9 @@ test('the tasks tab only shows Berjalan while the live background owner exists',
 test('Background Task reveals the clicked step, explains missing stop, and stops one row only', () => withDOM(async root => {
   const shell = document.createElement('div');
   root.append(shell);
-  const revealed = [];
-  const stopped = [];
-  let release;
+  const revealed: [string, string | undefined][] = [];
+  const stopped: string[] = [];
+  let release: (() => void) | undefined;
   const panel = createRightPanel({
     shell,
     getPlatform: () => makeFakePanelPlatform(),
@@ -818,9 +839,9 @@ test('Background Task reveals the clicked step, explains missing stop, and stops
   panel.setOpen(true);
   panel.setTab('tasks');
   const pane = requireMatch(panel.el, '.panel-tab-pane', item => item.id === 'workspace-pane-tasks');
-  const a = { id: 'a', title: 'Subagen A', state: 'running', background: true };
-  const b = { id: 'b', title: 'Subagen B', state: 'running', background: true };
-  const conv = { id: 'chat', messages: [{ id: 'reply', steps: [a, b, { id: 'fg', title: 'Biasa' }] }] };
+  const a = agentStep({ id: 'a', title: 'Subagen A', state: 'running', background: true });
+  const b = agentStep({ id: 'b', title: 'Subagen B', state: 'running', background: true });
+  const conv = conversationFixture({ id: 'chat', messages: [chatMessage({ id: 'reply', steps: [a, b, agentStep({ id: 'fg', title: 'Biasa' })] })] });
   panel.setConversation(conv);
   const rows = () => pane.querySelectorAll('.panel-launch-row');
   expect(rows().length).toBe(2);
@@ -842,7 +863,7 @@ test('Background Task reveals the clicked step, explains missing stop, and stops
   const panel2 = createRightPanel({
     shell,
     getPlatform: () => makeFakePanelPlatform(),
-    taskControls: { stop: (_conv, task) => new Promise(done => { stopped.push(task.step.id); release = done; }) },
+    taskControls: { stop: (_conv, task) => new Promise<void>(done => { stopped.push(task.step.id); release = done; }) },
   });
   shell.append(panel2.el);
   panel2.setOpen(true);
@@ -856,7 +877,7 @@ test('Background Task reveals the clicked step, explains missing stop, and stops
   expect(stops[0].textContent).toBe('Menghentikan…');
   expect(stops[1].textContent).toBe('Hentikan');
   a.state = 'error';
-  release();
+  release?.();
   await Promise.resolve();
   panel2.updateTurn({ conversation: conv, stepsChanged: true });
   expect(pane2.querySelectorAll('.panel-launch-row')[0].textContent).toContain('Gagal');
@@ -864,23 +885,25 @@ test('Background Task reveals the clicked step, explains missing stop, and stops
 }));
 
 test('Background Task explains the window-close limit unless the host keeps sessions', () => withDOM(root => {
-  const build = platform => {
+  const build = (platform: Platform) => {
     const shell = document.createElement('div');
     root.append(shell);
     const panel = createRightPanel({ shell, getPlatform: () => platform });
     shell.append(panel.el);
     panel.setOpen(true);
     panel.setTab('tasks');
-    panel.setConversation({ id: 'c', messages: [] });
-    return requireMatch(panel.el, '.panel-tab-pane', item => item.id === 'workspace-pane-tasks')
-      .querySelector('.panel-task-limit');
+    panel.setConversation(conversationFixture({ id: 'c', messages: [] }));
+    return requireElement(
+      requireMatch(panel.el, '.panel-tab-pane', item => item.id === 'workspace-pane-tasks'),
+      '.panel-task-limit',
+    );
   };
   expect(build(makeFakePanelPlatform()).hidden).toBe(false);
-  expect(build({ ...makeFakePanelPlatform(), sessions: {} }).hidden).toBe(true);
+  expect(build({ ...makeFakePanelPlatform(), sessions: {} } as Platform).hidden).toBe(true);
 }));
 
 test('a running turn shows an icon stop button until it ends', () => withDOM(root => {
-  const stopped = [];
+  const stopped: [string, string][] = [];
   const panel = createRightPanel({
     shell: root, getPlatform: () => makeFakePanelPlatform(),
     taskControls: { stopTurn: (conv, message) => stopped.push([conv.id, message.id]) },
@@ -888,9 +911,9 @@ test('a running turn shows an icon stop button until it ends', () => withDOM(roo
   root.append(panel.el);
   panel.setOpen(true);
   panel.setTab('tasks');
-  for (const agent of ['codex', 'claude', 'agy']) {
-    const message = { id: agent, role: 'assistant', agent, status: 'streaming', steps: [] };
-    const conv = { id: 'chat', messages: [message], running: true };
+  for (const agent of ['codex', 'claude', 'agy'] as const) {
+    const message = chatMessage({ id: agent, role: 'assistant', agent, status: 'streaming', steps: [] });
+    const conv = conversationFixture({ id: 'chat', messages: [message], running: true });
     panel.setConversation(conv);
     panel.updateTurn({ conversation: conv, stepsChanged: true });
     const stop = requireElement(panel.el, '.panel-task-stop');
@@ -960,7 +983,7 @@ test('openWorkspaceArtifact previews allowed workspace files and rejects outside
       '/outside/secret.md': '# Nope',
     },
   }));
-  panel.setConversation({ id: 'conv-ws', cwd: '/Users/dev/proj', messages: [] });
+  panel.setConversation(conversationFixture({ id: 'conv-ws', cwd: '/Users/dev/proj', messages: [] }));
   panel.setOpen(false);
 
   expect(await panel.openWorkspaceArtifact('/outside/secret.md')).toBe(false);
@@ -974,13 +997,15 @@ test('openWorkspaceArtifact previews allowed workspace files and rejects outside
 }, { localStorage: makeLocalStorage() }));
 
 test('terminal menu opens the chat folder in the Mac Terminal app', () => withDOM(async root => {
-  const calls = [];
-  const platform = {
-    ...makeFakePanelPlatform(),
+  const calls: [string, string[]][] = [];
+  const base = makeFakePanelPlatform();
+  const platform: Platform = {
+    ...base,
     kind: 'desktop',
-    fs: { home: async () => '/Users/dev' },
+    fs: { ...base.fs, home: async () => '/Users/dev' },
     proc: {
-      async run(cmd, args) {
+      ...base.proc,
+      async run(cmd: string, args: string[]) {
         calls.push([cmd, args]);
         return { stdout: '', stderr: '', code: 0, signal: null, truncated: false };
       },
@@ -988,7 +1013,7 @@ test('terminal menu opens the chat folder in the Mac Terminal app', () => withDO
   };
   const panel = createRightPanel({ shell: root, getPlatform: () => platform });
   root.append(panel.terminalBtn, panel.el);
-  panel.setConversation({ id: 'mac-terminal', cwd: '~/project folder', messages: [] });
+  panel.setConversation(conversationFixture({ id: 'mac-terminal', cwd: '~/project folder', messages: [] }));
   panel.terminalBtn.dispatchEvent(new Event('click'));
   const item = requireMatch(root, '.popover-menu', menu => menu.id === panel.terminalBtn.getAttribute('aria-controls'))
     .querySelectorAll('.popover-item')[2];

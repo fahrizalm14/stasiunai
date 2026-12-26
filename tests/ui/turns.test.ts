@@ -6,30 +6,72 @@ import { CATALOG_HEADER, SELECTED_SKILL_HEADER } from '../../src/core/extensions
 import { APP_NOTE } from '../../src/core/memory/prefix.js';
 import { createNodePlatform } from '../../src/platform/node.js';
 import { planStep } from '../../src/core/plans.js';
-import { withDOM } from './dom-fixture.js';
+import { requireElement, withDOM } from './dom-fixture.js';
+import { agentStep, chatMessage, conversationFixture, partial, recordedStep, storedRow } from './partial-fixtures.js';
+import { makePartialPlatform } from './editor-platform-fixture.js';
 import { createMessageTimeline } from '../../src/ui/message-timeline.js';
 import { createPlanTab } from '../../src/ui/panel-plan.js';
 import { mapStoredMessage } from '../../src/ui/stored-chat.js';
-import { createStore } from '../../src/ui/state.js';
-import { createChatTurns } from '../../src/ui/turns.js';
+import {
+  createStore,
+  type AgentStep,
+  type AppState,
+  type ChatMessage,
+  type PermissionPreset,
+  type TurnUpdate,
+} from '../../src/ui/state.js';
+import { createChatTurns, type TurnDeps } from '../../src/ui/turns.js';
 import { loadAgentModels } from '../../src/ui/agents.js';
 import { runDemoAgent } from '../../src/ui/demo.js';
 import { createFakePlatform } from '../../src/platform/fake.js';
 import { createHandoffService } from '../../src/core/handoff.js';
+import type { AgentOptions } from '../../src/core/agents/common.js';
+import type { Model } from '../../src/core/agents/models.js';
+import type { SettingsRepo } from '../../src/core/chat-extensions.js';
+import type { Handoff, HandoffInput } from '../../src/core/store/handoffs.js';
+import type { AgentEvent, AgentId, RecordedStep, StepEvent } from '../../src/core/types.js';
+import type { Platform } from '../../src/platform/contract.js';
 
-function setup(startTurn, scheduleFrame = queueMicrotask, getExtensionRepo = () => null) {
+type ChatRepo = NonNullable<ReturnType<NonNullable<TurnDeps['getChats']>>>;
+type DoneStatus = Extract<AgentEvent, { type: 'done' }>['status'];
+type StartTurnResult = AsyncIterable<AgentEvent> | Iterable<AgentEvent> | Promise<Iterable<AgentEvent>>;
+type TestStartTurn = (
+  platform: Platform,
+  agent: AgentId,
+  params: AgentOptions,
+  isDemo?: boolean,
+) => StartTurnResult;
+
+const syncStartTurn = (fn: TestStartTurn): TurnDeps['startTurn'] => fn as unknown as TurnDeps['startTurn'];
+// Keep { kind: 'bridge' } minimal: turns.ts branches on typeof platform.fs?.home === 'function'.
+const bridgePlatform = () => partial<Platform>({ kind: 'bridge' });
+const requireLast = <T>(items: readonly T[], label: string): T => {
+  const item = items.at(-1);
+  if (item === undefined) throw new Error(`Missing last ${label}`);
+  return item;
+};
+const requireTodos = (step: AgentStep | RecordedStep) => {
+  if (!step.info?.todos) throw new Error('Expected step.info.todos');
+  return step.info.todos;
+};
+
+function setup(
+  startTurn: TestStartTurn,
+  scheduleFrame: (callback: () => void) => unknown = queueMicrotask,
+  getExtensionRepo: () => SettingsRepo | null = () => null,
+) {
   const store = createStore();
   store.state.platformMode = 'bridge';
   store.state.modelsByAgent.claude = [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }];
-  const platform = { kind: 'bridge' };
+  const platform = bridgePlatform();
   const turns = createChatTurns({
-    store, startTurn, getPlatform: () => platform, scheduleFrame, getExtensionRepo,
+    store, startTurn: syncStartTurn(startTurn), getPlatform: () => platform, scheduleFrame, getExtensionRepo,
   });
   const conv = store.getActiveConversation();
   conv.activeModel = 'sonnet';
   function idle() {
     if (!conv.running) return Promise.resolve();
-    return new Promise(resolve => {
+    return new Promise<void>(resolve => {
       const unsubscribe = store.subscribe(() => {
         if (conv.running) return;
         unsubscribe();
@@ -43,7 +85,7 @@ function setup(startTurn, scheduleFrame = queueMicrotask, getExtensionRepo = () 
 test('a broken UI subscriber leaves other views able to receive turn updates', () => {
   const store = createStore();
   const log = spyOn(console, 'error').mockImplementation(() => {});
-  const received = [];
+  const received: (TurnUpdate | undefined)[] = [];
   const update = { conversation: store.getActiveConversation(), stepsChanged: true };
   store.subscribe(() => { throw new Error('render failed'); });
   store.subscribe(value => received.push(value));
@@ -57,41 +99,41 @@ test('a broken UI subscriber leaves other views able to receive turn updates', (
 });
 
 test('streaming batches message updates and flags changed steps for the panel', async () => {
-  const frames = [];
-  const textReady = Promise.withResolvers();
-  const stepsReady = Promise.withResolvers();
-  const nextBatch = Promise.withResolvers();
-  const finish = Promise.withResolvers();
+  const frames: (() => void)[] = [];
+  const textReady = Promise.withResolvers<void>();
+  const stepsReady = Promise.withResolvers<void>();
+  const nextBatch = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
   const { turns, store, conv, idle } = setup(async function* () {
     yield { type: 'session', sessionId: 'stream-session' };
     yield { type: 'text', delta: 'one' };
     yield { type: 'text', delta: ' two' };
     textReady.resolve();
     await nextBatch.promise;
-    yield { type: 'step', kind: 'plan', title: 'Plan' };
+    yield { type: 'step', kind: 'plan', title: 'Plan', detail: '', state: 'running' };
     yield { type: 'text', delta: ' three' };
     stepsReady.resolve();
     await finish.promise;
     yield { type: 'done', status: 'success' };
   }, frame => frames.push(frame));
-  const updates = [];
+  const updates: (TurnUpdate | undefined)[] = [];
   const unsubscribe = store.subscribe(update => updates.push(update));
   expect(turns.send('stream')).toBe(true);
   await textReady.promise;
   expect(updates).toEqual([undefined]);
   expect(frames).toHaveLength(1);
-  frames.shift()();
+  frames.shift()?.();
   expect(updates[1]).toMatchObject({ conversation: conv, message: conv.messages.at(-1), stepsChanged: false });
-  expect(updates[1].message.text).toBe('one two');
+  expect(updates[1]?.message?.text).toBe('one two');
 
   nextBatch.resolve();
   await stepsReady.promise;
   expect(frames).toHaveLength(1);
-  frames.shift()();
-  expect(updates[2].stepsChanged).toBe(true);
-  expect(updates[2].planChanged).toBe(true);
-  expect(updates[2].artifactsChanged).toBe(false);
-  expect(updates[2].message.text).toBe('one two three');
+  frames.shift()?.();
+  expect(updates[2]?.stepsChanged).toBe(true);
+  expect(updates[2]?.planChanged).toBe(true);
+  expect(updates[2]?.artifactsChanged).toBe(false);
+  expect(updates[2]?.message?.text).toBe('one two three');
 
   finish.resolve();
   await idle();
@@ -100,22 +142,23 @@ test('streaming batches message updates and flags changed steps for the panel', 
 });
 
 test('publishes a streamed fallback checklist after a plain plan step', async () => {
-  const finish = Promise.withResolvers();
-  const seen = Promise.withResolvers();
+  const finish = Promise.withResolvers<void>();
+  const seen = Promise.withResolvers<TurnUpdate>();
   const { turns, conv, store, idle } = setup(async function* () {
-    yield { type: 'step', kind: 'plan', title: 'Rencana mode baca', detail: 'Periksa kode' };
+    yield { type: 'step', kind: 'plan', title: 'Rencana mode baca', detail: 'Periksa kode', state: 'running' };
     yield { type: 'text', delta: '`'.repeat(3) + 'stasiunai-plan\n- [~] Periksa\n' };
     yield { type: 'text', delta: '`'.repeat(3) + 'Mulai memeriksa.' };
     await finish.promise;
     yield { type: 'done', status: 'success' };
   });
   const unsubscribe = store.subscribe(update => {
-    if (update?.planChanged && update.message.steps.some(step => step.info?.op === 'todo')) seen.resolve(update);
+    if (update?.planChanged && update.message?.steps?.some(step => step.info?.op === 'todo')) seen.resolve(update);
   });
   expect(turns.send('Buat rencana')).toBe(true);
   const update = await seen.promise;
   expect(conv.running).toBe(true);
-  expect(update.message.steps.at(-1).info).toMatchObject({ todos: [{ text: 'Periksa', status: 'in_progress' }] });
+  const steps = update.message?.steps ?? [];
+  expect(requireLast(steps, 'step').info).toMatchObject({ todos: [{ text: 'Periksa', status: 'in_progress' }] });
   expect(update.artifactsChanged).toBe(false);
   finish.resolve();
   await idle();
@@ -123,11 +166,15 @@ test('publishes a streamed fallback checklist after a plain plan step', async ()
 });
 
 test('matching streamed blocks update native task status in place and survive reopening', async () => {
-  const snapshots = [];
+  const snapshots: AgentStep[] = [];
   const { turns, conv, idle } = setup(async function* () {
     yield planStep([{ taskId: '7', text: 'Baca', status: 'in_progress' },
-      { taskId: '8', text: 'Uji', status: 'pending' }], 'session');
-    const snapshot = () => snapshots.push(structuredClone(conv.messages.at(-1).steps[0]));
+      { taskId: '8', text: 'Uji', status: 'pending' }], 'session') as StepEvent;
+    const snapshot = () => {
+      const step = requireLast(conv.messages, 'assistant message').steps?.[0];
+      if (!step) throw new Error('Missing plan step');
+      snapshots.push(structuredClone(step));
+    };
     snapshot();
     yield { type: 'text', delta: '```stasiunai-plan\n- [x] Baca\n' };
     snapshot();
@@ -143,25 +190,26 @@ test('matching streamed blocks update native task status in place and survive re
   await idle();
   expect(snapshots[1]).toEqual(snapshots[0]);
   expect(snapshots[2]).toEqual(snapshots[0]);
-  expect(snapshots[3].info.todos.map(item => item.status)).toEqual(['completed', 'in_progress']);
-  const reopened = mapStoredMessage(JSON.parse(JSON.stringify(conv.messages.at(-1))));
+  expect(requireTodos(snapshots[3]).map(item => item.status)).toEqual(['completed', 'in_progress']);
+  const reopened = mapStoredMessage(storedRow(JSON.parse(JSON.stringify(requireLast(conv.messages, 'assistant message')))));
   expect(reopened.steps).toHaveLength(1);
-  const [plan] = reopened.steps;
+  const [plan] = reopened.steps ?? [];
+  if (!plan) throw new Error('Missing reopened plan step');
   expect(plan.id).toBe(snapshots[0].id);
-  expect(plan.info.planSessionId).toBe('session');
-  expect(plan.info.todos).toEqual([
+  expect(plan.info?.planSessionId).toBe('session');
+  expect(plan.info?.todos).toEqual([
     { taskId: '7', text: 'Baca', status: 'completed' },
     { taskId: '8', text: 'Uji', status: 'completed' },
   ]);
-  expect(JSON.parse(plan.detail).todos).toEqual(plan.info.todos);
+  expect(JSON.parse(plan.detail).todos).toEqual(plan.info?.todos);
   await withDOM(root => {
     const timeline = createMessageTimeline();
     const panel = createPlanTab(root);
     for (const [index, step] of [snapshots[0], snapshots[3], plan].entries()) {
       const live = index < 2;
-      timeline.update(live ? '' : reopened.text, [step], live);
-      panel.render({ id: 'chat', messages: [{ status: live ? 'streaming' : 'done', steps: [step] }] });
-      expect(timeline.el.querySelector('.todo-card-title').textContent).toBe(`Rencana · ${index}/2 selesai`);
+      timeline.update(live ? '' : (reopened.text ?? ''), [step], live);
+      panel.render(conversationFixture({ id: 'chat', messages: [{ status: live ? 'streaming' : 'done', steps: [step] }] }));
+      expect(requireElement(timeline.el, '.todo-card-title').textContent).toBe(`Rencana · ${index}/2 selesai`);
       expect(root.querySelectorAll('.plan-item').filter(row => row.className.includes('is-done'))).toHaveLength(index);
     }
     timeline.cleanup();
@@ -169,26 +217,30 @@ test('matching streamed blocks update native task status in place and survive re
 });
 
 test('a stopped fallback update retains the remaining tasks and step identity', async () => {
-  const snapshots = [];
+  const snapshots: AgentStep[] = [];
   const { turns, conv, idle } = setup(async function* () {
     yield { type: 'text', delta: '```stasiunai-plan\n- [~] A\n- [ ] B\n- [ ] C\n```\n' };
-    snapshots.push(structuredClone(conv.messages.at(-1).steps[0]));
+    const first = requireLast(conv.messages, 'assistant message').steps?.[0];
+    if (!first) throw new Error('Missing first fallback step');
+    snapshots.push(structuredClone(first));
     yield { type: 'text', delta: '```stasiunai-plan\n- [x] A\n- [~] B\n- [ ]' };
-    snapshots.push(structuredClone(conv.messages.at(-1).steps[0]));
+    const second = requireLast(conv.messages, 'assistant message').steps?.[0];
+    if (!second) throw new Error('Missing second fallback step');
+    snapshots.push(structuredClone(second));
     yield { type: 'done', status: 'stopped' };
   });
   turns.send('Perbarui rencana');
   await idle();
-  const steps = conv.messages.at(-1).steps;
+  const steps = requireLast(conv.messages, 'assistant message').steps ?? [];
   expect(steps).toHaveLength(1);
   for (const step of [snapshots[1], steps[0]]) {
     expect(step.id).toBe(snapshots[0].id);
-    expect(step.info.todos).toEqual([
+    expect(step.info?.todos).toEqual([
       { text: 'A', status: 'completed' },
       { text: 'B', status: 'in_progress' },
       { text: 'C', status: 'pending' },
     ]);
-    expect(JSON.parse(step.detail).todos).toEqual(step.info.todos);
+    expect(JSON.parse(step.detail).todos).toEqual(step.info?.todos);
   }
 });
 
@@ -200,15 +252,17 @@ test('a successful turn saves the last checkbox even without a closing fence or 
   });
   turns.send('Uji pembaruan rencana');
   await idle();
-  const reopened = mapStoredMessage(JSON.parse(JSON.stringify(conv.messages.at(-1))));
+  const reopened = mapStoredMessage(storedRow(JSON.parse(JSON.stringify(requireLast(conv.messages, 'assistant message')))));
   expect(reopened.steps).toHaveLength(1);
-  expect(reopened.steps[0].info.todos.map(item => item.status)).toEqual(['completed', 'completed']);
+  const [step] = reopened.steps ?? [];
+  if (!step) throw new Error('Missing reopened step');
+  expect(requireTodos(step).map(item => item.status)).toEqual(['completed', 'completed']);
   await withDOM(root => {
     const timeline = createMessageTimeline();
     const panel = createPlanTab(root);
-    timeline.update(reopened.text, reopened.steps);
-    panel.render({ id: 'chat', messages: [reopened] });
-    expect(timeline.el.querySelector('.todo-card-title').textContent).toBe('Rencana · 2/2 selesai');
+    timeline.update(reopened.text ?? '', reopened.steps ?? []);
+    panel.render(conversationFixture({ id: 'chat', messages: [reopened] }));
+    expect(requireElement(timeline.el, '.todo-card-title').textContent).toBe('Rencana · 2/2 selesai');
     expect(timeline.el.querySelector('.markdown-host')).toBeNull();
     expect(root.querySelectorAll('.plan-item').filter(row => row.className.includes('is-done'))).toHaveLength(2);
     timeline.cleanup();
@@ -217,23 +271,25 @@ test('a successful turn saves the last checkbox even without a closing fence or 
 
 test('a saved chat recovers completion from its later textual update', () => {
   const text = 'Awal.\n~~~~stasiunai-plan\n- [x] Baca\n- [x] Uji\n~~~~';
-  const step = {
-    ...planStep([{ taskId: '1', text: 'Baca', status: 'completed' },
-      { taskId: '2', text: 'Uji', status: 'pending' }], 'session'),
+  const base = planStep([{ taskId: '1', text: 'Baca', status: 'completed' },
+    { taskId: '2', text: 'Uji', status: 'pending' }], 'session');
+  const step = recordedStep({
+    ...(base as unknown as Omit<StepEvent, 'type'>),
     id: 'plan', state: 'done', textOffset: 'Awal.\n'.length,
-  };
-  const [reopened] = mapStoredMessage({ status: 'done', text, steps: [step] }).steps;
+  });
+  const [reopened] = mapStoredMessage(storedRow({ status: 'done', text, steps: [step] })).steps ?? [];
+  if (!reopened) throw new Error('Missing reopened plan step');
   expect(reopened.id).toBe(step.id);
-  expect(reopened.info.todos).toEqual([
+  expect(reopened.info?.todos).toEqual([
     { taskId: '1', text: 'Baca', status: 'completed' },
     { taskId: '2', text: 'Uji', status: 'completed' },
   ]);
-  expect(step.info.todos[1].status).toBe('pending');
+  expect(requireTodos(step)[1].status).toBe('pending');
 });
 
 test('a second send during pending startup cannot replace the running controller', async () => {
-  const startup = Promise.withResolvers();
-  const calls = [];
+  const startup = Promise.withResolvers<AgentEvent[]>();
+  const calls: AgentOptions[] = [];
   const { turns, conv, idle } = setup((_platform, _agent, options) => {
     calls.push(options);
     return startup.promise;
@@ -243,17 +299,18 @@ test('a second send during pending startup cannot replace the running controller
   expect(turns.send('duplicate')).toBe(false);
   expect(calls).toHaveLength(1);
   turns.stop();
-  expect(calls[0].signal.aborted).toBe(true);
+  expect(calls[0].signal?.aborted).toBe(true);
   startup.resolve([{ type: 'done', status: 'stopped' }]);
   await idle();
   expect(conv.messages.map(msg => msg.role)).toEqual(['user', 'assistant']);
-  expect(conv.messages.at(-1).status).toBe('stopped');
+  expect(requireLast(conv.messages, 'assistant message').status).toBe('stopped');
 });
 
 test('finishing one conversation leaves another conversation stoppable', async () => {
-  const starts = new Map();
+  type PendingStream = PromiseWithResolvers<AgentEvent[]> & { signal?: AbortSignal };
+  const starts = new Map<string, PendingStream>();
   const { turns, store, conv } = setup((_platform, _agent, { prompt, signal }) => {
-    const stream = Promise.withResolvers();
+    const stream = Promise.withResolvers<AgentEvent[]>();
     starts.set(prompt, { ...stream, signal });
     return stream.promise;
   });
@@ -262,26 +319,26 @@ test('finishing one conversation leaves another conversation stoppable', async (
   // A different folder: two chats in one folder must not run together (issue #17).
   other.cwd = '/work/other';
   turns.send('other', 'other', [], other);
-  const firstIdle = new Promise(resolve => {
+  const firstIdle = new Promise<void>(resolve => {
     const unsubscribe = store.subscribe(() => {
       if (conv.running) return;
       unsubscribe();
       resolve();
     });
   });
-  starts.get('first').resolve([{ type: 'done', status: 'success' }]);
+  starts.get('first')?.resolve([{ type: 'done', status: 'success' }]);
   await firstIdle;
   expect(other.running).toBe(true);
   turns.stop();
-  expect(starts.get('other').signal.aborted).toBe(true);
-  const otherIdle = new Promise(resolve => {
+  expect(starts.get('other')?.signal?.aborted).toBe(true);
+  const otherIdle = new Promise<void>(resolve => {
     const unsubscribe = store.subscribe(() => {
       if (other.running) return;
       unsubscribe();
       resolve();
     });
   });
-  starts.get('other').resolve([{ type: 'done', status: 'stopped' }]);
+  starts.get('other')?.resolve([{ type: 'done', status: 'stopped' }]);
   await otherIdle;
 });
 
@@ -294,7 +351,8 @@ test('sends are locked while loading and until desktop access is granted', async
   store.state.platformMode = 'loading';
   expect(turns.send('draft')).toBe(false);
   store.state.platformMode = 'desktop';
-  for (const accessState of ['unknown', 'prompt', 'denied', 'unavailable']) {
+  const accessStates: AppState['accessState'][] = ['unknown', 'prompt', 'denied', 'unavailable'];
+  for (const accessState of accessStates) {
     store.state.accessState = accessState;
     expect(turns.send('draft')).toBe(false);
   }
@@ -307,15 +365,16 @@ test('sends are locked while loading and until desktop access is granted', async
 });
 
 test('switching A to B to A resumes the stored A session', async () => {
-  const calls = [];
+  const calls: [AgentId, string | undefined][] = [];
   const { conv, store, turns, idle } = setup((_platform, agent, { sessionId }) => {
     calls.push([agent, sessionId]);
     return [{ type: 'session', sessionId: sessionId ?? `${agent}-new` }, { type: 'done', status: 'success' }];
   });
   store.state.modelsByAgent.agy = [{ id: 'gemini-4-neon-medium', label: 'Gemini', efforts: ['medium'] }];
-  for (const [agent, model, prompt] of [
+  const turnsPlan: [AgentId, string, string][] = [
     ['claude', 'sonnet', 'first'], ['agy', 'gemini-4-neon-medium', 'switch'], ['claude', 'sonnet', 'return'],
-  ]) {
+  ];
+  for (const [agent, model, prompt] of turnsPlan) {
     Object.assign(conv, { activeAgent: agent, activeModel: model });
     expect(turns.send(prompt)).toBe(true);
     await idle();
@@ -326,7 +385,7 @@ test('switching A to B to A resumes the stored A session', async () => {
 });
 
 test('retry reuses the failed turn context even after selections and session have changed', async () => {
-  const calls = [];
+  const calls: (Omit<AgentOptions, 'signal' | 'onInput' | 'onApproval' | 'onBackgroundStep'> & { agent: AgentId })[] = [];
   const { turns, conv, store, idle } = setup((_platform, agent, { signal, onInput, onApproval, onBackgroundStep, ...options }) => {
     calls.push({ agent, ...options });
     return [{ type: 'done', status: calls.length === 1 ? 'error' : 'success' }];
@@ -336,9 +395,9 @@ test('retry reuses the failed turn context even after selections and session hav
   conv.sessions.claude = 'original-session';
   turns.send('try this');
   await idle();
-  const failed = conv.messages.at(-1);
+  const failed = requireLast(conv.messages, 'failed message');
   expect(failed.status).toBe('error');
-  expect(failed.error.message).toBeTruthy();
+  expect(failed.error?.message).toBeTruthy();
   Object.assign(conv, { activeAgent: 'codex', activePermission: 'full', activeEffort: 'max', cwd: '/different' });
   conv.sessions.claude = 'different-session';
   expect(turns.retry(failed.id)).toBe(true);
@@ -354,12 +413,15 @@ test('retry reuses the failed turn context even after selections and session hav
 });
 
 test('a failed catalog leaves a message unsent if the composer has no model', async () => {
-  const host = {
-    fs: { home: async () => '/test' },
-    proc: { run: async () => ({ code: 1, stderr: 'unavailable' }) },
-  };
+  const host = makePartialPlatform({
+    fs: { ...makePartialPlatform().fs, home: async () => '/test' },
+    proc: {
+      ...makePartialPlatform().proc,
+      run: async () => ({ code: 1, stdout: '', stderr: 'unavailable', signal: null, truncated: false }),
+    },
+  });
   await expect(loadAgentModels(host, 'agy')).rejects.toThrow('unavailable');
-  const calls = [];
+  const calls: AgentOptions[] = [];
   const { turns, store, conv } = setup((_platform, _agent, options) => {
     calls.push(options);
     return [{ type: 'done', status: 'success' }];
@@ -388,10 +450,10 @@ test('defaults use the CLI model or the named catalog entry regardless of order'
     'gemini-4-neon-low  Neon (Low)',
     'gemini-4-neon-medium  Neon (Medium)',
   ];
-  host.proc.run = async () => ({ code: 0, stdout: models.join('\n') });
+  host.proc.run = async () => ({ code: 0, stdout: models.join('\n'), stderr: '', signal: null, truncated: false });
   const agy = await loadAgentModels(host, 'agy');
   expect(agy.defaultModel).toBe('gemini-4-neon-medium');
-  expect(agy.models.find(model => model.id === agy.defaultModel)?.variants.medium).toBe('gemini-4-neon-medium');
+  expect(agy.models.find(model => model.id === agy.defaultModel)?.variants?.medium).toBe('gemini-4-neon-medium');
   const missingMedium = createFakePlatform({ delay: 0 });
   expect((await loadAgentModels(missingMedium, 'agy')).defaultModel).toBe('');
   expect((await loadAgentModels(missingMedium, 'codex')).defaultModel).toBe('');
@@ -400,7 +462,7 @@ test('defaults use the CLI model or the named catalog entry regardless of order'
 test('reloading models bypasses the cached catalog', async () => {
   const host = createFakePlatform({ delay: 0 });
   let output = 'gemini-old-low  Old';
-  host.proc.run = async () => ({ code: 0, stdout: output });
+  host.proc.run = async () => ({ code: 0, stdout: output, stderr: '', signal: null, truncated: false });
   await loadAgentModels(host, 'agy');
   output = 'gemini-new-low  New';
   expect((await loadAgentModels(host, 'agy')).models[0].id).toBe('gemini-old-low');
@@ -408,8 +470,8 @@ test('reloading models bypasses the cached catalog', async () => {
 });
 
 test('demo emits the same terminal statuses as CLI adapters', async () => {
-  const done = async (prompt, signal) => {
-    let last;
+  const done = async (prompt: string, signal?: AbortSignal) => {
+    let last: AgentEvent | undefined;
     for await (const event of runDemoAgent('claude', { prompt, signal })) last = event;
     return last;
   };
@@ -420,38 +482,38 @@ test('demo emits the same terminal statuses as CLI adapters', async () => {
 
 test('running steps finalize when a turn ends and pathological auto-titles are capped', async () => {
   const { turns, conv, idle } = setup(() => [
-    { type: 'step', kind: 'command', title: 'bun test', state: 'running' },
+    { type: 'step', kind: 'command', title: 'bun test', detail: '', state: 'running' },
     { type: 'done', status: 'stopped' },
   ]);
   const hugePrompt = 'a'.repeat(500);
   expect(turns.send(hugePrompt)).toBe(true);
   await idle();
   expect(conv.title.length).toBe(240);
-  expect(conv.messages.at(-1).steps[0].state).toBe('error');
+  expect(requireLast(conv.messages, 'assistant message').steps?.[0].state).toBe('error');
 
   const ok = setup(() => [
-    { type: 'step', kind: 'tool', title: 'Read', state: 'running' },
+    { type: 'step', kind: 'tool', title: 'Read', detail: '', state: 'running' },
     { type: 'done', status: 'success' },
   ]);
   expect(ok.turns.send('ok')).toBe(true);
   await ok.idle();
-  expect(ok.conv.messages.at(-1).steps[0].state).toBe('done');
+  expect(requireLast(ok.conv.messages, 'assistant message').steps?.[0].state).toBe('done');
 });
 
 test('agent receives the prepared prompt while history keeps what the user typed, and the divider gets the summary', async () => {
-  const received = [];
+  const received: string[] = [];
   const store = createStore();
   store.state.platformMode = 'bridge';
   store.state.modelsByAgent.claude = [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }];
-  const begun = [];
+  const begun: string[] = [];
   const chats = {
     create: async () => ({ id: 'c1' }),
-    beginTurn: async input => { begun.push(input.prompt); return {}; },
+    beginTurn: async (input: { prompt: string }) => { begun.push(input.prompt); return {}; },
     recordEvent: async () => {},
-  };
-  const prepared = [];
+  } as unknown as ChatRepo;
+  const prepared: Parameters<NonNullable<TurnDeps['prepareContext']>>[0][] = [];
   const turns = createChatTurns({
-    store, getChats: () => chats, getPlatform: () => ({ kind: 'bridge' }), scheduleFrame: queueMicrotask,
+    store, getChats: () => chats, getPlatform: bridgePlatform, scheduleFrame: queueMicrotask,
     startTurn: async function* (_platform, _agent, params) {
       received.push(params.prompt);
       yield { type: 'done', status: 'success' };
@@ -465,7 +527,7 @@ test('agent receives the prepared prompt while history keeps what the user typed
   conv.activeModel = 'sonnet';
   conv.lastMessageAgent = 'codex';
   expect(turns.send('halo')).toBe(true);
-  await new Promise(resolve => {
+  await new Promise<void>(resolve => {
     const off = store.subscribe(() => { if (!conv.running) { off(); resolve(); } });
   });
   expect(received).toHaveLength(1);
@@ -473,15 +535,15 @@ test('agent receives the prepared prompt while history keeps what the user typed
   expect(received[0]).toContain('"agent":"Claude Code"');
   expect(begun).toEqual(['halo']);
   expect(prepared[0]).toMatchObject({ conversationId: 'c1', toAgent: 'claude', fromAgent: 'codex', prompt: 'halo' });
-  expect(conv.messages.find(m => m.role === 'user').text).toBe('halo');
-  expect(conv.messages.find(m => m.role === 'divider').summary).toBe('Ringkas.');
+  expect(conv.messages.find(m => m.role === 'user')?.text).toBe('halo');
+  expect(conv.messages.find(m => m.role === 'divider')?.summary).toBe('Ringkas.');
 });
 
 test('Stop cancels the active handoff summary and skips remaining chunks', async () => {
   const store = createStore();
   store.state.platformMode = 'bridge';
   store.state.modelsByAgent.claude = [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }];
-  const firstChunk = Promise.withResolvers();
+  const firstChunk = Promise.withResolvers<AbortSignal | undefined>();
   const messages = Array.from({ length: 20 }, (_, index) => ({
     id: `m${index}`, role: 'user', text: 'Konteks percakapan. '.repeat(60),
   }));
@@ -493,24 +555,25 @@ test('Stop cancels the active handoff summary and skips remaining chunks', async
       listMessages: async () => messages,
       getLastAgentSession: async () => null,
       getLatestHandoff: async () => null,
-      addHandoff: async entry => { handoffs += 1; return entry; },
+      addHandoff: async (entry: HandoffInput) => { handoffs += 1; return partial<Handoff>(entry); },
     },
     async runTask(_prompt, signal) {
       attempts += 1;
       firstChunk.resolve(signal);
-      if (signal) await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+      if (signal) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
       return 'Ringkasan.';
     },
   });
   const chats = {
     create: async () => ({ id: 'c1' }), beginTurn: async () => ({}), recordEvent: async () => {},
-  };
-  const settled = Promise.withResolvers();
+  } as unknown as ChatRepo;
+  const settled = Promise.withResolvers<void>();
   const turns = createChatTurns({
-    store, getChats: () => chats, getPlatform: () => ({ kind: 'bridge' }), scheduleFrame: queueMicrotask,
-    prepareContext: input => handoff.prepare(input),
-    onTurnSettled: settled.resolve,
-    startTurn: () => { starts += 1; return []; },
+    store, getChats: () => chats, getPlatform: bridgePlatform, scheduleFrame: queueMicrotask,
+    // PrepareResult.handoff allows null, while TurnDeps' PreparedContext.handoff is optional without null.
+    prepareContext: input => handoff.prepare(input) as unknown as ReturnType<NonNullable<TurnDeps['prepareContext']>>,
+    onTurnSettled: () => settled.resolve(),
+    startTurn: syncStartTurn(() => { starts += 1; return []; }),
   });
   const conv = store.getActiveConversation();
   conv.lastMessageAgent = 'codex';
@@ -520,28 +583,31 @@ test('Stop cancels the active handoff summary and skips remaining chunks', async
   turns.stop(conv);
   await settled.promise;
   expect(signal?.aborted).toBe(true);
-  expect(conv.messages.at(-1).status).toBe('stopped');
+  expect(requireLast(conv.messages, 'assistant message').status).toBe('stopped');
   expect({ attempts, handoffs, starts }).toEqual({ attempts: 1, handoffs: 0, starts: 0 });
 });
 
 test('quota continuation stays with the originating chat while models are loading', async () => {
   const store = createStore();
   store.state.platformMode = 'bridge';
-  store.state.modelsByAgent.codex = [{ id: 'sol', efforts: ['medium'] }];
-  const models = Promise.withResolvers();
-  const received = [];
+  store.state.modelsByAgent.codex = [partial<Model>({ id: 'sol', efforts: ['medium'] })];
+  const models = Promise.withResolvers<void>();
+  const received: (AgentOptions & { agent: AgentId })[] = [];
   const turns = createChatTurns({
-    store, getPlatform: () => ({ kind: 'bridge' }), scheduleFrame: queueMicrotask,
+    store, getPlatform: bridgePlatform, scheduleFrame: queueMicrotask,
     ensureModelsLoaded: () => models.promise,
     alignModel: conv => { conv.activeModel = 'sol'; },
-    startTurn: (_platform, agent, options) => {
+    startTurn: syncStartTurn((_platform, agent, options) => {
       received.push({ agent, ...options });
       return [{ type: 'done', status: 'success' }];
-    },
+    }),
   });
   const source = store.getActiveConversation();
   source.cwd = '/first-project';
-  source.messages.push({ id: 'limited', role: 'assistant', retryContext: { prompt: 'prompt pertama' } });
+  source.messages.push(chatMessage({
+    id: 'limited', role: 'assistant',
+    retryContext: partial<NonNullable<ChatMessage['retryContext']>>({ prompt: 'prompt pertama' }),
+  }));
 
   const continuation = turns.continueWith('codex', 'limited');
   const other = store.addConversation({ cwd: '/second-project' });
@@ -570,21 +636,21 @@ test('session details are reused only after success with the same CLI session an
   conv.activeModel = 'sonnet';
   conv.activePermission = 'edit';
   const platform = createFakePlatform({ home: '/h' });
-  const prompts = [];
-  let settled;
-  let status = 'success';
+  const prompts: string[] = [];
+  let settled: PromiseWithResolvers<void>;
+  let status: DoneStatus = 'success';
   const turns = createChatTurns({
     store, getPlatform: () => platform, scheduleFrame: queueMicrotask,
     prepareContext: async ({ prompt }) => ({ prompt }),
     onTurnSettled: () => settled.resolve(),
-    async *startTurn(_, agent, options) {
+    async *startTurn(_, _agent, options) {
       prompts.push(options.prompt);
       if (!options.sessionId) yield { type: 'session', sessionId: 'one' };
       yield { type: 'done', status };
     },
   });
   async function send() {
-    settled = Promise.withResolvers();
+    settled = Promise.withResolvers<void>();
     expect(turns.send('Lanjut')).toBe(true);
     await settled.promise;
     return prompts.at(-1);
@@ -603,10 +669,10 @@ test('session details are reused only after success with the same CLI session an
   expect(await send()).toContain('"workspace":"/h/new"');
   status = 'error';
   await send();
-  const failed = conv.messages.at(-1);
+  const failed = requireLast(conv.messages, 'failed message');
   conv.sessions.claude = 'three';
   status = 'success';
-  settled = Promise.withResolvers();
+  settled = Promise.withResolvers<void>();
   expect(turns.retry(failed.id)).toBe(true);
   await settled.promise;
   expect(await send()).toContain('"workspace":"/h/new"');
@@ -616,9 +682,9 @@ test('retry preserves a newly created sessionId and stop acknowledges an accepte
   const store = createStore();
   store.state.platformMode = 'bridge';
   store.state.modelsByAgent.claude = [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }];
-  const calls = [];
-  const acked = [];
-  const prompts = [];
+  const calls: (string | undefined)[] = [];
+  const acked: string[] = [];
+  const prompts: string[] = [];
   const fake = createFakePlatform({ home: '/h' });
   const turns = createChatTurns({
     store,
@@ -627,13 +693,13 @@ test('retry preserves a newly created sessionId and stop acknowledges an accepte
       async create() { return { id: 'c-output' }; },
       async beginTurn() { return { id: 't1' }; },
       recordEvent() {},
-    }),
+    } as unknown as ChatRepo),
     prepareContext: async ({ prompt }) => ({
       prompt,
       acknowledge: async sid => { acked.push(sid); },
     }),
     scheduleFrame: queueMicrotask,
-    startTurn: (_platform, _agent, options) => {
+    startTurn: syncStartTurn((_platform, _agent, options) => {
       calls.push(options.sessionId);
       prompts.push(options.prompt);
       if (calls.length === 1) {
@@ -645,12 +711,12 @@ test('retry preserves a newly created sessionId and stop acknowledges an accepte
         ];
       }
       return [{ type: 'done', status: 'stopped' }];
-    },
+    }),
   });
   const conv = store.getActiveConversation();
   conv.activeModel = 'sonnet';
   conv.cwd = '/h';
-  const waitIdle = () => new Promise(resolve => {
+  const waitIdle = () => new Promise<void>(resolve => {
     if (!conv.running) return resolve();
     const off = store.subscribe(() => { if (!conv.running) { off(); resolve(); } });
   });
@@ -661,7 +727,7 @@ test('retry preserves a newly created sessionId and stop acknowledges an accepte
   expect(prompts[0]).toContain('"output":"/h/.stasiunai/artifacts/c-output/output"');
   expect(acked).toEqual(['created-s1']);
 
-  const failed = conv.messages.at(-1);
+  const failed = requireLast(conv.messages, 'failed message');
   expect(turns.retry(failed.id)).toBe(true);
   await waitIdle();
   expect(calls).toEqual([undefined, 'created-s1']);
@@ -673,10 +739,10 @@ test('a finished turn keeps background subtask ownership until the late terminal
   const store = createStore();
   store.state.platformMode = 'bridge';
   store.state.modelsByAgent.claude = [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }];
-  let emitBackground = null;
+  let emitBackground: AgentOptions['onBackgroundStep'];
   const turns = createChatTurns({
     store,
-    getPlatform: () => ({ kind: 'bridge' }),
+    getPlatform: bridgePlatform,
     scheduleFrame: queueMicrotask,
     startTurn: async function* (_platform, _agent, options) {
       emitBackground = options.onBackgroundStep;
@@ -687,7 +753,7 @@ test('a finished turn keeps background subtask ownership until the late terminal
   });
   const conv = store.getActiveConversation();
   Object.assign(conv, { activeModel: 'sonnet', cwd: '/work/a' });
-  const idle = () => new Promise(resolve => {
+  const idle = () => new Promise<void>(resolve => {
     if (!conv.running) return resolve();
     const off = store.subscribe(() => { if (!conv.running) { off(); resolve(); } });
   });
@@ -698,6 +764,7 @@ test('a finished turn keeps background subtask ownership until the late terminal
   expect(store.hasBackgroundWork()).toBe(true);
   expect(store.backgroundWork.forFolder('/work/a')).toHaveLength(1);
 
+  if (!emitBackground) throw new Error('Missing onBackgroundStep handler');
   emitBackground({ type: 'step', kind: 'tool', title: 'Subagen', detail: 'selesai', key: 'sub-1', background: true, state: 'done' });
   expect(store.hasBackgroundWork()).toBe(false);
 });
@@ -706,16 +773,16 @@ test('Claude answer after a finished background task is appended to its original
   const store = createStore();
   store.state.platformMode = 'bridge';
   store.state.modelsByAgent.claude = [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }];
-  let emitLate = null;
-  const recorded = [];
+  let emitLate: AgentOptions['onBackgroundStep'];
+  const recorded: [string, AgentEvent][] = [];
   const turns = createChatTurns({
     store,
     getChats: () => ({
       create: async () => ({ id: 'chat' }),
       beginTurn: async () => ({ assistantMessageId: 'original' }),
-      recordEvent: (turn, event) => recorded.push([turn.assistantMessageId, event]),
-    }),
-    getPlatform: () => ({ kind: 'bridge' }),
+      recordEvent: (turn: { assistantMessageId: string }, event: AgentEvent) => recorded.push([turn.assistantMessageId, event]),
+    } as unknown as ChatRepo),
+    getPlatform: bridgePlatform,
     scheduleFrame: queueMicrotask,
     startTurn: async function* (_platform, _agent, options) {
       emitLate = options.onBackgroundStep;
@@ -725,7 +792,7 @@ test('Claude answer after a finished background task is appended to its original
   });
   const conv = store.getActiveConversation();
   Object.assign(conv, { activeModel: 'sonnet', cwd: '/work/a' });
-  const idle = () => new Promise(resolve => {
+  const idle = () => new Promise<void>(resolve => {
     if (!conv.running) return resolve();
     const off = store.subscribe(() => { if (!conv.running) { off(); resolve(); } });
   });
@@ -733,8 +800,10 @@ test('Claude answer after a finished background task is appended to its original
   expect(turns.send('mulai')).toBe(true);
   await idle();
   const reply = conv.messages.findLast(message => message.role === 'assistant');
+  if (!reply) throw new Error('Missing assistant reply');
   expect(reply.text).toBe('Mulai');
 
+  if (!emitLate) throw new Error('Missing onBackgroundStep handler');
   emitLate({ type: 'text', delta: ' lanjutan' });
   emitLate({ type: 'done', status: 'success' });
   expect(reply.text).toBe('Mulai lanjutan');
@@ -742,8 +811,9 @@ test('Claude answer after a finished background task is appended to its original
 });
 
 test('interrupted checklist is supplied as background to each agent on continuation', async () => {
-  for (const agent of ['claude', 'codex', 'agy']) {
-    const calls = [];
+  const agents: AgentId[] = ['claude', 'codex', 'agy'];
+  for (const agent of agents) {
+    const calls: { selected: AgentId; prompt: string }[] = [];
     const { turns, conv, store, idle } = setup(async function* (_platform, selected, options) {
       calls.push({ selected, prompt: options.prompt });
       yield { type: 'done', status: 'success' };
@@ -751,9 +821,9 @@ test('interrupted checklist is supplied as background to each agent on continuat
     store.state.modelsByAgent[agent] = [{ id: 'model', label: 'Model', efforts: [] }];
     conv.activeAgent = agent;
     conv.activeModel = 'model';
-    conv.messages.push({ role: 'assistant', status: 'stopped', steps: [{ kind: 'plan', info: {
+    conv.messages.push(chatMessage({ role: 'assistant', status: 'stopped', steps: [agentStep({ kind: 'plan', info: {
       op: 'todo', todos: [{ text: 'Periksa', status: 'completed' }, { text: 'Perbaiki', status: 'in_progress' }],
-    } }] });
+    } })] }));
     expect(turns.send('Lanjutkan')).toBe(true);
     await idle();
     expect(calls[0].selected).toBe(agent);
@@ -763,12 +833,12 @@ test('interrupted checklist is supplied as background to each agent on continuat
 });
 
 test('replayed approval events are answered only once for a pending request', async () => {
-  const ready = Promise.withResolvers();
-  const finish = Promise.withResolvers();
-  const replies = [];
+  const ready = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const replies: [string, boolean][] = [];
   const { turns, conv, idle } = setup(async function* (_platform, _agent, options) {
-    options.onApproval((id, allow) => { replies.push([id, allow]); return true; });
-    const request = { type: 'approval', id: 'a', tool: 'Bash', detail: 'ls' };
+    options.onApproval?.((id, allow) => { replies.push([id, allow]); return true; });
+    const request: AgentEvent = { type: 'approval', id: 'a', tool: 'Bash', detail: 'ls', write: true };
     yield request;
     yield request;
     ready.resolve();
@@ -777,10 +847,10 @@ test('replayed approval events are answered only once for a pending request', as
   });
   turns.send('Periksa folder');
   await ready.promise;
-  expect(conv.messages.at(-1).approvals).toHaveLength(1);
+  expect(requireLast(conv.messages, 'assistant message').approvals).toHaveLength(1);
   expect(turns.answerApproval(conv, 'unknown', true)).toBe(false);
   expect(turns.answerApproval(conv, 'a', false)).toBe(true);
-  expect(conv.messages.at(-1).notes).toContain('Anda menolak tindakan Bash.');
+  expect(requireLast(conv.messages, 'assistant message').notes).toContain('Anda menolak tindakan Bash.');
   expect(turns.answerApproval(conv, 'a', true)).toBe(false);
   expect(replies).toEqual([['a', false]]);
   finish.resolve();
@@ -788,32 +858,32 @@ test('replayed approval events are answered only once for a pending request', as
 });
 
 test('a permission request mid-stream notifies the chat so its card can render before the turn ends', async () => {
-  const frames = [];
-  const ready = Promise.withResolvers();
-  const finish = Promise.withResolvers();
+  const frames: (() => void)[] = [];
+  const ready = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
   const { turns, store, conv, idle } = setup(async function* () {
     yield { type: 'text', delta: 'Saya cek dulu.' };
-    yield { type: 'approval', id: 'a', tool: 'Bash', detail: 'ls' };
+    yield { type: 'approval', id: 'a', tool: 'Bash', detail: 'ls', write: true };
     ready.resolve();
     await finish.promise;
     yield { type: 'done', status: 'success' };
   }, frame => frames.push(frame));
-  const updates = [];
+  const updates: (TurnUpdate | undefined)[] = [];
   const unsubscribe = store.subscribe(update => updates.push(update));
   turns.send('Periksa folder');
   await ready.promise;
   expect(frames).toHaveLength(1);
-  frames.shift()();
+  frames.shift()?.();
   expect(updates.at(-1)).toMatchObject({ conversation: conv, message: conv.messages.at(-1), approvalsChanged: true });
-  expect(conv.messages.at(-1).approvals).toHaveLength(1);
+  expect(requireLast(conv.messages, 'assistant message').approvals).toHaveLength(1);
   finish.resolve();
   await idle();
   unsubscribe();
 });
 
 test('a denied tool is visible while the agent is still streaming', async () => {
-  const ready = Promise.withResolvers();
-  const finish = Promise.withResolvers();
+  const ready = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
   const { turns, conv, idle } = setup(async function* () {
     yield { type: 'denied', tool: 'Write', path: '/p/demo.md', write: true };
     ready.resolve();
@@ -823,7 +893,7 @@ test('a denied tool is visible while the agent is still streaming', async () => 
   turns.send('Simpan catatan');
   await ready.promise;
   try {
-    expect(conv.messages.at(-1).notes).toContain('Izin ditolak untuk Write · /p/demo.md');
+    expect(requireLast(conv.messages, 'assistant message').notes).toContain('Izin ditolak untuk Write · /p/demo.md');
   } finally {
     finish.resolve();
     await idle();
@@ -832,12 +902,12 @@ test('a denied tool is visible while the agent is still streaming', async () => 
 
 test('a chat turn loads folder MCP settings and expands a selected skill without changing the user message', async () => {
   const server = { name: 'demo', args: [], target: '/bin/test', enabled: true };
-  const repo = { getSetting: async (key, fallback) => {
+  const repo = partial<SettingsRepo>({ getSetting: async (key: string, fallback?: unknown) => {
     if (key === 'cli.skills.v1') return [{ name: 'demo', text: 'Instruksi dari pustaka' }];
     if (key === 'cli.mcp.v1:claude:/project') return [server];
     return fallback;
-  } };
-  let options;
+  } });
+  let options: AgentOptions | undefined;
   const { turns, conv, idle } = setup(async function* (_platform, _agent, input) {
     options = input;
     yield { type: 'done', status: 'success' };
@@ -847,26 +917,27 @@ test('a chat turn loads folder MCP settings and expands a selected skill without
   const prompt = '/skill demo tinjau proyek';
   turns.send(prompt);
   await idle();
+  if (!options) throw new Error('Expected startTurn options');
   expect(options.prompt).toContain('Instruksi dari pustaka');
   expect(options.prompt).toContain(prompt);
   expect(options.mcpServers).toEqual([server]);
   expect(options.keepAlive).toBe(false);
-  expect(conv.messages.find(item => item.role === 'user').text).toBe(prompt);
+  expect(conv.messages.find(item => item.role === 'user')?.text).toBe(prompt);
 });
 
 test('turns keep APP_NOTE first, deduplicate unchanged catalogs, expand stasiunai-create-skills once, and resend on retry or toggle', async () => {
   const home = realpathSync(await mkdtemp(tmpdir() + '/turns-ext-'));
   const folder = home + '/project';
   await mkdir(folder);
-  const settings = new Map();
-  const repo = {
+  const settings = new Map<string, unknown>();
+  const repo: SettingsRepo = {
     getSetting: async (k, fallback) => settings.get(k) ?? fallback,
-    setSetting: async (k, v) => settings.set(k, v),
+    setSetting: async (k, v) => { settings.set(k, v); },
   };
   const platform = createNodePlatform();
   platform.fs.home = async () => home;
-  const prompts = [];
-  let nextStatus = 'success';
+  const prompts: string[] = [];
+  let nextStatus: DoneStatus = 'success';
   const store = createStore();
   store.state.platformMode = 'bridge';
   store.state.modelsByAgent.claude = [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }];
@@ -887,7 +958,7 @@ test('turns keep APP_NOTE first, deduplicate unchanged catalogs, expand stasiuna
   });
   const conv = store.getActiveConversation();
   Object.assign(conv, { activeModel: 'sonnet', activePermission: 'edit', cwd: folder });
-  const idle = () => new Promise(resolve => {
+  const idle = () => new Promise<void>(resolve => {
     if (!conv.running) return resolve();
     const off = store.subscribe(() => { if (!conv.running) { off(); resolve(); } });
   });
@@ -923,7 +994,7 @@ test('turns keep APP_NOTE first, deduplicate unchanged catalogs, expand stasiuna
     expect(turns.send('coba gagal')).toBe(true);
     await idle();
     expect(prompts[4]).toBe('coba gagal');
-    const failed = conv.messages.at(-1);
+    const failed = requireLast(conv.messages, 'failed message');
     nextStatus = 'success';
     expect(turns.retry(failed.id)).toBe(true);
     await idle();
@@ -933,10 +1004,14 @@ test('turns keep APP_NOTE first, deduplicate unchanged catalogs, expand stasiuna
     // Turn 6: switching to Plan with withheld MCP sends only the compact MCP request instruction (no repeated catalog).
     const { catalog } = await import('../../src/core/extensions.js');
     const loaded = await catalog(platform, repo, folder, conv.id);
-    await loaded.scopes[1].mcp.save('demo', 'https://example.com/mcp');
+    const scope = loaded.scopes[1];
+    if (!scope?.mcp) throw new Error('Missing project MCP scope');
+    await scope.mcp.save('demo', 'https://example.com/mcp');
     const server = (await catalog(platform, repo, folder, conv.id)).items.find(i => i.name === 'demo');
+    if (!server) throw new Error('Missing demo MCP server');
     await server.toggle(true);
-    conv.activePermission = 'read';
+    // PermissionPreset omits legacy 'read', while turns.ts still handles it at runtime.
+    conv.activePermission = 'read' as unknown as PermissionPreset;
     expect(turns.send('cek plan')).toBe(true);
     await idle();
     expect(prompts[6]).not.toContain(CATALOG_HEADER);
@@ -954,7 +1029,7 @@ test('turns keep APP_NOTE first, deduplicate unchanged catalogs, expand stasiuna
     expect(prompts[7]).toContain('\n\n---\npakai mcp\n\nStasiunAI session: ');
 
     // Simulated reload: a new createChatTurns instance with the same repo keeps delivered catalog/session state.
-    const reloadedPrompts = [];
+    const reloadedPrompts: string[] = [];
     const reloadedTurns = createChatTurns({
       store,
       getPlatform: () => platform,
@@ -973,7 +1048,7 @@ test('turns keep APP_NOTE first, deduplicate unchanged catalogs, expand stasiuna
     store.state.conversations = [reloadedConv];
     store.state.activeConversationId = reloadedConv.id;
     expect(reloadedTurns.send('setelah reload')).toBe(true);
-    await new Promise(resolve => {
+    await new Promise<void>(resolve => {
       if (!reloadedConv.running) return resolve();
       const off = store.subscribe(() => { if (!reloadedConv.running) { off(); resolve(); } });
     });

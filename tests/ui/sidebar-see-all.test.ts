@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test';
-import { createSidebar } from '../../src/ui/sidebar.js';
-import { createConversation, createStore } from '../../src/ui/state.js';
-import { withDOM } from './dom-fixture.js';
+import { createSidebar, type SidebarHandlers } from '../../src/ui/sidebar.js';
+import { createConversation, createStore, type Project, type Store } from '../../src/ui/state.js';
+import { requireElement, withDOM } from './dom-fixture.js';
+import { partial } from './partial-fixtures.js';
 
-function seed(store, count) {
+function seed(store: Store, count: number) {
   store.state.conversations = [];
   for (let i = 0; i < count; i += 1) {
     store.state.conversations.push(createConversation({
@@ -18,10 +19,10 @@ function seed(store, count) {
 
 test('sidebar shows skeletons until storage finishes opening', () => withDOM(root => {
   const store = createStore();
-  const sidebar = createSidebar(root, {
+  const sidebar = createSidebar(root, partial<SidebarHandlers>({
     onOpenMenu() {},
     onSelectConversation() {},
-  });
+  }));
   store.state.storageOpening = true;
   sidebar.render(store.state);
   expect(root.querySelectorAll('.sidebar-list-loading')).toHaveLength(2);
@@ -35,13 +36,13 @@ test('sidebar shows skeletons until storage finishes opening', () => withDOM(roo
 test('sidebar shows a limited list of conversations and toggles the full list', () => withDOM(root => {
   const store = createStore();
   seed(store, 12);
-  const sidebar = createSidebar(root, {
+  const sidebar = createSidebar(root, partial<SidebarHandlers>({
     onOpenMenu: () => {},
     onSelectConversation: () => {},
-  });
+  }));
   sidebar.render(store.state);
 
-  const toggle = root.querySelector('.sidebar-more-btn');
+  const toggle = requireElement(root, '.sidebar-more-btn');
   const items = () => root.querySelectorAll('.conv-item').length;
   expect(toggle.hidden).toBe(false);
   expect(toggle.textContent).toBe('Lihat semua (12)');
@@ -60,13 +61,13 @@ test('sidebar shows a limited list of conversations and toggles the full list', 
 test('sidebar hides the see-all toggle when the list fits the limit', () => withDOM(root => {
   const store = createStore();
   seed(store, 10);
-  const sidebar = createSidebar(root, {
+  const sidebar = createSidebar(root, partial<SidebarHandlers>({
     onOpenMenu: () => {},
     onSelectConversation: () => {},
-  });
+  }));
   sidebar.render(store.state);
 
-  expect(root.querySelector('.sidebar-more-btn').hidden).toBe(true);
+  expect(requireElement(root, '.sidebar-more-btn').hidden).toBe(true);
   expect(root.querySelectorAll('.conv-item').length).toBe(10);
 }));
 
@@ -74,19 +75,19 @@ test('project chat lists also limit rows and toggle the full list', () => withDO
   const store = createStore();
   seed(store, 12);
   for (const conv of store.state.conversations) conv.projectId = 'pa';
-  store.state.projects = [{ id: 'pa', name: 'A' }];
-  const sidebar = createSidebar(root, {
+  store.state.projects = [partial<Project>({ id: 'pa', name: 'A' })];
+  const sidebar = createSidebar(root, partial<SidebarHandlers>({
     onOpenMenu: () => {},
     onSelectConversation: () => {},
-  });
+  }));
   sidebar.render(store.state);
 
-  const group = root.querySelector('.project-group-item');
-  const toggle = group.querySelector('.project-more-btn');
+  const group = requireElement(root, '.project-group-item');
+  const toggle = requireElement(group, '.project-more-btn');
   const items = () => group.querySelectorAll('.conv-item').length;
   // Projects start collapsed; expand to inspect the limited chat list.
   expect(toggle.hidden).toBe(true);
-  group.querySelector('.project-item').dispatchEvent(new Event('click'));
+  requireElement(group, '.project-item').dispatchEvent(new Event('click'));
   expect(toggle.hidden).toBe(false);
   expect(toggle.textContent).toBe('Lihat semua (12)');
   expect(items()).toBe(10);

@@ -1,7 +1,11 @@
 import { expect, test } from 'bun:test';
-import { waitFor, withDOM } from './dom-fixture.js';
+import { requireAll, requireElement, requireItem, waitFor, withDOM, type TestElement } from './dom-fixture.js';
+import { makePartialPlatform } from './editor-platform-fixture.js';
+import { conversationFixture, partial } from './partial-fixtures.js';
 import { createRightPanel } from '../../src/ui/right-panel.js';
 import { applyWorktree } from '../../src/ui/stored-chat.js';
+import type { ExecResult, Platform, RunOptions } from '../../src/platform/contract.js';
+import type { ConversationRecord } from '../../src/core/store/records.js';
 
 const worktree = {
   path: '/Users/dev/.stasiunai/worktrees/Proyek-a1',
@@ -10,11 +14,19 @@ const worktree = {
 };
 
 function makePlatform({ conflict = false } = {}) {
-  const state = { branch: null, calls: [], ghArgs: null, pushed: false, conflict, ptyCwds: [] };
-  const result = (over = {}) => ({ stdout: '', stderr: '', code: 0, signal: null, truncated: false, ...over });
-  const platform = {
+  const state: {
+    branch: string | null;
+    calls: { cmd: string; args: string[]; opts: RunOptions }[];
+    ghArgs: string[] | null;
+    pushed: boolean;
+    conflict: boolean;
+    ptyCwds: (string | undefined)[];
+  } = { branch: null, calls: [], ghArgs: null, pushed: false, conflict, ptyCwds: [] };
+  const result = (over: Partial<ExecResult> = {}): ExecResult => ({ stdout: '', stderr: '', code: 0, signal: null, truncated: false, ...over });
+  const platform = makePartialPlatform({
     kind: 'bridge',
     proc: {
+      spawn: () => { throw new Error('Fake platform: proc.spawn is not implemented'); },
       async run(cmd, args, opts = {}) {
         state.calls.push({ cmd, args, opts });
         if (cmd === '/usr/bin/git') {
@@ -32,7 +44,7 @@ function makePlatform({ conflict = false } = {}) {
           }
           if (args.includes('show-ref')) return result({ code: 1 });
           if (args.includes('checkout') && args.includes('-b')) {
-            state.branch = args.at(-1);
+            state.branch = args.at(-1) ?? null;
             return result();
           }
           if (args.includes('remote') && args.includes('get-url')) return result({ stdout: 'https://example.com/repo.git' });
@@ -62,22 +74,28 @@ function makePlatform({ conflict = false } = {}) {
       async exists() { return true; },
       async readText() { throw new Error('ENOENT'); },
       async writeText() {},
+      async appendText() {},
       async mkdirp() {},
       async list() { return []; },
       async trash() {},
+      async rename() {},
     },
     pty: {
-      spawn({ cwd }) {
-        state.ptyCwds.push(cwd);
+      spawn(opts) {
+        state.ptyCwds.push(opts?.cwd);
         throw new Error('ENOSYS: node-pty tidak tersedia.');
       },
     },
-    app: { async openPath() {} },
-  };
+    app: {
+      async notify() {},
+      async setBadge() {},
+      async openPath() {},
+    },
+  });
   return { platform, state };
 }
 
-function setup(root, platform) {
+function setup(root: TestElement, platform: Platform) {
   const shell = document.createElement('div');
   root.append(shell);
   const panel = createRightPanel({ shell, getPlatform: () => platform });
@@ -87,7 +105,7 @@ function setup(root, platform) {
   return { shell, panel };
 }
 
-async function waitUntil(read, label = 'condition') {
+async function waitUntil(read: () => unknown, label = 'condition') {
   const deadline = Date.now() + 2_000;
   while (!read()) {
     if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
@@ -95,93 +113,94 @@ async function waitUntil(read, label = 'condition') {
   }
 }
 
-function buttonByText(container, text) {
-  return container.querySelectorAll('button').find(button => button.textContent === text);
+function buttonByText(container: ParentNode, text: string): TestElement {
+  return requireItem(requireAll(container, 'button'), button => button.textContent === text, `button "${text}"`);
 }
 
 test('worktree actions appear only for worktree chats and run branch, PR, and handoff flows', () => withDOM(async root => {
   const { platform, state } = makePlatform({ conflict: true });
   const { shell, panel } = setup(root, platform);
-  const section = panel.el.querySelector('.panel-worktree-actions');
+  const section = requireElement(panel.el, '.panel-worktree-actions');
   expect(section.hidden).toBe(true);
 
-  const conv = {
+  const conv = conversationFixture({
     id: 'wt-chat', title: 'Perbaiki Login', cwd: worktree.path, worktree,
     sessions: {}, messages: [],
-  };
+  });
   panel.setConversation(conv);
   expect(section.hidden).toBe(false);
-  const meta = section.querySelector('.panel-worktree-meta');
+  const meta = requireElement(section, '.panel-worktree-meta');
   await waitFor(() => meta.textContent, 'HEAD terlepas · 1234567');
   expect(section.textContent).toContain(worktree.path);
 
   // Handoff shows a conflict without closing the dialog or touching the project folder.
   buttonByText(section, 'Handoff ke folder proyek').dispatchEvent(new Event('click'));
-  const dialog = shell.querySelector('.worktree-action-dialog');
+  const dialog = requireElement(shell, '.worktree-action-dialog');
   expect(dialog.open).toBe(true);
-  expect(dialog.querySelector('.dialog-title').textContent).toBe('Handoff ke folder proyek?');
-  dialog.querySelector('.btn-primary').dispatchEvent(new Event('click'));
-  await waitUntil(() => !dialog.querySelector('.panel-status-msg').hidden, 'handoff conflict');
-  expect(dialog.querySelector('.panel-status-msg').textContent).toContain('Konflik handoff');
-  expect(dialog.querySelector('.panel-status-msg').textContent).toContain('note.md');
+  expect(requireElement(dialog, '.dialog-title').textContent).toBe('Handoff ke folder proyek?');
+  requireElement(dialog, '.btn-primary').dispatchEvent(new Event('click'));
+  await waitUntil(() => !requireElement(dialog, '.panel-status-msg').hidden, 'handoff conflict');
+  expect(requireElement(dialog, '.panel-status-msg').textContent).toContain('Konflik handoff');
+  expect(requireElement(dialog, '.panel-status-msg').textContent).toContain('note.md');
   expect(dialog.open).toBe(true);
-  dialog.querySelector('.btn-secondary').dispatchEvent(new Event('click'));
+  requireElement(dialog, '.btn-secondary').dispatchEvent(new Event('click'));
   expect(dialog.open).toBe(false);
 
   // A successful handoff reports what was applied into the project folder.
   state.conflict = false;
   buttonByText(section, 'Handoff ke folder proyek').dispatchEvent(new Event('click'));
-  dialog.querySelector('.btn-primary').dispatchEvent(new Event('click'));
-  await waitUntil(() => dialog.open === false && panel.el.querySelector('.panel-changes').querySelector('.panel-status-msg').textContent.includes('Handoff selesai'), 'handoff done');
-  expect(panel.el.querySelector('.panel-changes').querySelector('.panel-status-msg').textContent).toContain('folder proyek');
+  requireElement(dialog, '.btn-primary').dispatchEvent(new Event('click'));
+  const changesStatus = () => requireElement(requireElement(panel.el, '.panel-changes'), '.panel-status-msg').textContent ?? '';
+  await waitUntil(() => dialog.open === false && changesStatus().includes('Handoff selesai'), 'handoff done');
+  expect(changesStatus()).toContain('folder proyek');
 
   // PR is refused while the worktree is still on a detached HEAD.
   buttonByText(section, 'Buat PR').dispatchEvent(new Event('click'));
   expect(dialog.open).toBe(true);
-  dialog.querySelector('.btn-primary').dispatchEvent(new Event('click'));
-  await waitUntil(() => !dialog.querySelector('.panel-status-msg').hidden, 'PR without branch');
-  expect(dialog.querySelector('.panel-status-msg').textContent).toContain('Buat branch terlebih dahulu sebelum membuat PR.');
+  requireElement(dialog, '.btn-primary').dispatchEvent(new Event('click'));
+  await waitUntil(() => !requireElement(dialog, '.panel-status-msg').hidden, 'PR without branch');
+  expect(requireElement(dialog, '.panel-status-msg').textContent).toContain('Buat branch terlebih dahulu sebelum membuat PR.');
   expect(state.ghArgs).toBeNull();
-  dialog.querySelector('.btn-secondary').dispatchEvent(new Event('click'));
+  requireElement(dialog, '.btn-secondary').dispatchEvent(new Event('click'));
 
   // Branch dialog proposes a slug from the chat title and updates the worktree label.
   buttonByText(section, 'Buat branch').dispatchEvent(new Event('click'));
-  const branchInput = dialog.querySelector('.panel-input');
+  const branchInput = requireElement(dialog, '.panel-input');
   expect(branchInput.value).toBe('worktree/perbaiki-login');
-  dialog.querySelector('.btn-primary').dispatchEvent(new Event('click'));
+  requireElement(dialog, '.btn-primary').dispatchEvent(new Event('click'));
   await waitFor(() => meta.textContent, 'Branch worktree/perbaiki-login · 1234567');
   expect(state.branch).toBe('worktree/perbaiki-login');
   expect(dialog.open).toBe(false);
 
   // PR dialog pushes the branch and calls gh with validated arguments.
   buttonByText(section, 'Buat PR').dispatchEvent(new Event('click'));
-  expect(dialog.querySelector('.panel-input').value).toBe('Perbaiki Login');
-  dialog.querySelector('.btn-primary').dispatchEvent(new Event('click'));
-  await waitUntil(() => panel.el.querySelector('.panel-changes').querySelector('.panel-status-msg').textContent.includes('Pull request dibuat'), 'PR done');
+  expect(requireElement(dialog, '.panel-input').value).toBe('Perbaiki Login');
+  requireElement(dialog, '.btn-primary').dispatchEvent(new Event('click'));
+  await waitUntil(() => changesStatus().includes('Pull request dibuat'), 'PR done');
   expect(state.pushed).toBe(true);
   expect(state.ghArgs).toEqual([
     'gh', 'pr', 'create', '--base=main', '--head=worktree/perbaiki-login',
     '--title=Perbaiki Login', '--body=',
   ]);
-  expect(panel.el.querySelector('.panel-changes').querySelector('.panel-status-msg').textContent).toContain('https://github.com/example/repo/pull/9');
+  expect(changesStatus()).toContain('https://github.com/example/repo/pull/9');
 
   // Switching back to a normal chat hides the worktree actions.
-  panel.setConversation({ id: 'plain', title: 'Biasa', cwd: '/Users/dev/project', worktree: null, sessions: {}, messages: [] });
+  panel.setConversation(conversationFixture({ id: 'plain', title: 'Biasa', cwd: '/Users/dev/project', worktree: null, sessions: {}, messages: [] }));
   expect(section.hidden).toBe(true);
 }, { localStorage: { getItem: () => null, setItem() {}, removeItem() {} } }));
 
 test('after reopening a stored chat, panels target the worktree folder and show its actions', () => withDOM(async root => {
   const { platform, state } = makePlatform();
   const { panel } = setup(root, platform);
-  const restored = applyWorktree({ id: 'restored', title: 'Dipulihkan', persisted: true, sessions: {}, messages: [] }, {
+  const restored = applyWorktree(conversationFixture({ id: 'restored', title: 'Dipulihkan', persisted: true, sessions: {}, messages: [] }), partial<ConversationRecord>({
     worktreePath: worktree.path, worktreeBase: worktree.base, worktreeRepo: worktree.repo,
-  });
+  }));
   panel.setConversation(restored);
   panel.setTab('changes');
   await waitUntil(() => state.calls.some(call =>
     call.cmd === '/usr/bin/git' && call.args.includes('status') && call.opts.cwd === worktree.path), 'status in worktree');
-  expect(panel.el.querySelector('.panel-worktree-actions').hidden).toBe(false);
-  await waitFor(() => panel.el.querySelector('.panel-worktree-meta').textContent, 'HEAD terlepas · 1234567');
+  expect(requireElement(panel.el, '.panel-worktree-actions').hidden).toBe(false);
+  await waitFor(() => requireElement(panel.el, '.panel-worktree-meta').textContent, 'HEAD terlepas · 1234567');
 
   // Terminal spawns inside the restored worktree folder as well.
   panel.setTab('terminal');

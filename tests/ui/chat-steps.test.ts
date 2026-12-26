@@ -6,7 +6,12 @@ import { createMessageNode } from '../../src/ui/message-node.js';
 import { mapStoredMessage } from '../../src/ui/stored-chat.js';
 import { changedFiles, displayPath, parseTestResult, summarizeSteps } from '../../src/ui/step-summary.js';
 import { createCommandView, createDiffView, languageForPath } from '../../src/ui/step-views.js';
-import { withDOM } from './dom-fixture.js';
+import type { StreamState } from '../../src/core/agents/stream-state.js';
+import type { MessageRecord } from '../../src/core/store/records.js';
+import type { RecordedStep } from '../../src/core/types.js';
+import type { AgentStep } from '../../src/ui/state.js';
+import { childElements, requireAll, requireElement, withDOM } from './dom-fixture.js';
+import { agentStep, partial, storedRow } from './partial-fixtures.js';
 
 test('lineDiff keeps shared lines and counts additions and removals', () => {
   expect(lineDiff('a\nb\nc\n', 'a\nB\nc\nd\n')).toEqual({
@@ -26,14 +31,14 @@ test('Claude tool input becomes structured step info that survives the tool resu
     { text: 'Cari event', status: 'in_progress' }, { text: 'Tes', status: 'pending' },
   ] });
 
-  const state = {};
+  const state: StreamState = {};
   const events = [
     { type: 'assistant', message: { id: 'm', content: [
       { type: 'tool_use', id: 't1', name: 'Edit', input: { file_path: '/p/a.js', old_string: 'a', new_string: 'b' } },
     ] } },
     { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: 'updated' }] } },
   ].flatMap(record => claude.parseLine(JSON.stringify(record), state)).filter(event => event.type === 'step');
-  const steps = [];
+  const steps: RecordedStep[] = [];
   let id = 0;
   for (const event of events) recordAgentStep(steps, event, 0, () => `s${id++}`);
   expect(steps).toHaveLength(1);
@@ -41,8 +46,8 @@ test('Claude tool input becomes structured step info that survives the tool resu
 });
 
 test('overlapping tool calls with the same label retain their own outcomes and positions', () => {
-  const steps = [];
-  const append = (key, state, detail, offset) => recordAgentStep(steps,
+  const steps: RecordedStep[] = [];
+  const append = (key: string, state: RecordedStep['state'], detail: string, offset: number) => recordAgentStep(steps,
     { type: 'step', key, state, detail, kind: 'file', title: 'Baca' }, offset, () => String(steps.length));
   append('a', 'running', 'a.md', 0);
   append('b', 'running', 'b.md', 5);
@@ -56,7 +61,7 @@ test('overlapping tool calls with the same label retain their own outcomes and p
 });
 
 test('legacy text plan steps without keys still merge by the running fallback', () => {
-  const steps = [{
+  const steps: RecordedStep[] = [{
     id: 'old-plan', kind: 'plan', title: 'Rencana', detail: 'Rencana lama', state: 'running', textOffset: 4,
   }];
   recordAgentStep(steps, {
@@ -72,7 +77,7 @@ test('Codex items map to file lists, commands and an in-progress todo', () => {
     .toEqual({ op: 'edit', path: '/p/a', files: [{ path: '/p/a', op: 'create' }, { path: '/p/b', op: 'edit' }] });
   expect(codexStepInfo({ type: 'todo_list', items: [
     { text: 'satu', completed: true }, { text: 'dua', completed: false }, { text: 'tiga', completed: false },
-  ] }).todos.map(todo => todo.status)).toEqual(['completed', 'in_progress', 'pending']);
+  ] })?.todos?.map(todo => todo.status)).toEqual(['completed', 'in_progress', 'pending']);
 });
 
 test('stored step info is sanitized and test output is summarized', () => {
@@ -83,7 +88,7 @@ test('stored step info is sanitized and test output is summarized', () => {
   expect(parseTestResult('Tests: 1 failed, 4 passed, 5 total')).toEqual({ passed: 4, skipped: 0, failed: 1 });
   expect(displayPath('/repo/src/a.js', '/repo')).toBe('src/a.js');
 
-  const steps = [
+  const steps: AgentStep[] = [
     { id: '1', kind: 'file', title: 'Edit', detail: '', state: 'done', info: { op: 'edit', path: '/r/a.js', added: 3, removed: 1 } },
     { id: '2', kind: 'file', title: 'Edit', detail: '', state: 'done', info: { op: 'edit', path: '/r/a.js', added: 1, removed: 0 } },
     { id: '3', kind: 'file', title: 'Write', detail: '', state: 'done', info: { op: 'create', path: '/r/b.js', added: 5 } },
@@ -98,67 +103,67 @@ test('stored step info is sanitized and test output is summarized', () => {
 });
 
 test('assistant messages render diffs, command blocks, a todo card and the changed-files card', () => withDOM(root => {
-  const opened = [];
+  const opened: (string | undefined)[] = [];
   const longOutput = Array.from({ length: 20 }, (_, i) => `line ${i}`).join('\n');
-  const message = mapStoredMessage({
+  const message = mapStoredMessage(storedRow({
     id: 'a', role: 'assistant', text: 'Selesai.', status: 'done',
     steps: [
-      { id: 't', kind: 'plan', title: 'TodoWrite', state: 'done', textOffset: 0,
-        info: { op: 'todo', todos: [{ text: 'Baca', status: 'completed' }, { text: 'Tulis', status: 'in_progress' }] } },
+      partial<RecordedStep>({ id: 't', kind: 'plan', title: 'TodoWrite', state: 'done', textOffset: 0,
+        info: { op: 'todo', todos: [{ text: 'Baca', status: 'completed' }, { text: 'Tulis', status: 'in_progress' }] } }),
       { id: 'e', kind: 'file', title: 'Edit', detail: 'ok', state: 'done', textOffset: 0,
         info: { op: 'edit', path: '/r/src/a.js', added: 1, removed: 1, diff: ['-a', '+b'] } },
       { id: 'c', kind: 'command', title: 'Bash', detail: longOutput, state: 'done', textOffset: 0,
         info: { op: 'command', command: 'ls' } },
-      ...['b', 'c', 'd', 'e'].map(name => ({ id: `w${name}`, kind: 'file', title: 'Write', detail: '', state: 'done',
+      ...['b', 'c', 'd', 'e'].map((name): RecordedStep => ({ id: `w${name}`, kind: 'file', title: 'Write', detail: '', state: 'done',
         textOffset: 0, info: { op: 'create', path: `/r/${name}.js`, added: 2 } })),
     ],
-  });
+  }));
   const record = createMessageNode(message, {
     onRetry() {}, onOpenChanges: path => opened.push(path), displayPath: path => path.replace('/r/', ''),
   });
   root.append(record.el);
 
-  const timeline = record.el.querySelector('.message-timeline');
-  expect(timeline.children.map(el => el.className)).toEqual(['work-block', 'todo-card', 'markdown-host']);
-  expect(record.el.querySelector('.todo-card-title').textContent).toBe('Rencana · 1/2 selesai');
-  expect(record.el.querySelectorAll('.todo-item').map(item => item.dataset.status)).toEqual(['completed', 'in_progress']);
+  const timeline = requireElement(record.el, '.message-timeline');
+  expect(childElements(timeline).map(el => el.className)).toEqual(['work-block', 'todo-card', 'markdown-host']);
+  expect(requireElement(record.el, '.todo-card-title').textContent).toBe('Rencana · 1/2 selesai');
+  expect(requireAll(record.el, '.todo-item').map(item => item.dataset.status)).toEqual(['completed', 'in_progress']);
 
-  const group = timeline.querySelector('.step-group');
-  expect(group.querySelector('.step-group-label').textContent)
+  const group = requireElement(timeline, '.step-group');
+  expect(requireElement(group, '.step-group-label').textContent)
     .toBe('Mengedit 1 file, membuat 4 file, menjalankan 1 perintah');
-  expect(group.querySelector('.step-stats').textContent).toBe('+9−1');
+  expect(requireElement(group, '.step-stats').textContent).toBe('+9−1');
   group.open = true;
   group.dispatchEvent(new Event('toggle'));
-  const [edit, command] = group.querySelectorAll('.step-item');
-  expect(edit.querySelector('.step-title').textContent).toBe('src/a.js');
+  const [edit, command] = requireAll(group, '.step-item');
+  expect(requireElement(edit, '.step-title').textContent).toBe('src/a.js');
   edit.open = true;
   edit.dispatchEvent(new Event('toggle'));
-  expect(edit.querySelectorAll('.step-diff-line').map(line => line.className))
+  expect(requireAll(edit, '.step-diff-line').map(line => line.className))
     .toEqual(['step-diff-line is-del', 'step-diff-line is-add']);
   command.open = true;
   command.dispatchEvent(new Event('toggle'));
   expect(command.dataset.kind).toBe('command');
-  expect(command.querySelector('.step-command-line-text').textContent).toBe('$ ls');
-  const output = command.querySelector('.step-command-output-text');
+  expect(requireElement(command, '.step-command-line-text').textContent).toBe('$ ls');
+  const output = requireElement(command, '.step-command-output-text');
   expect(output.textContent).toBe(longOutput.split('\n').slice(0, 6).join('\n'));
-  const more = command.querySelector('.step-more');
+  const more = requireElement(command, '.step-more');
   expect(more.textContent).toBe('Tampilkan semua (20 baris)');
   more.dispatchEvent(new Event('click'));
   expect(output.textContent).toBe(longOutput);
   expect(document.activeElement).toBe(output);
 
-  const card = record.el.querySelector('.turn-changes');
+  const card = requireElement(record.el, '.turn-changes');
   expect(card.hidden).toBe(false);
-  expect(card.querySelector('.turn-changes-label').textContent).toBe('5 file diubah');
-  expect(card.querySelector('.turn-changes-title').querySelector('.step-stats')).toBeTruthy();
+  expect(requireElement(card, '.turn-changes-label').textContent).toBe('5 file diubah');
+  expect(requireElement(card, '.turn-changes-title').querySelector('.step-stats')).toBeTruthy();
   expect(card.querySelector('.turn-changes-open')).toBeNull();
-  expect(card.querySelectorAll('.turn-changes-file')).toHaveLength(3);
-  const showMore = card.querySelector('.turn-changes-more');
+  expect(requireAll(card, '.turn-changes-file')).toHaveLength(3);
+  const showMore = requireElement(card, '.turn-changes-more');
   expect(showMore.textContent).toBe('Tampilkan 2 lagi');
   showMore.dispatchEvent(new Event('click'));
-  expect(card.querySelectorAll('.turn-changes-file')).toHaveLength(5);
+  expect(requireAll(card, '.turn-changes-file')).toHaveLength(5);
   expect(showMore.hidden).toBe(true);
-  const firstFile = card.querySelector('.turn-changes-name');
+  const firstFile = requireElement(card, '.turn-changes-name');
   firstFile.dispatchEvent(new Event('click'));
   expect(opened).toEqual([firstFile.title]);
 
@@ -167,16 +172,16 @@ test('assistant messages render diffs, command blocks, a todo card and the chang
 }));
 
 test('diff and command lines are syntax-coloured through DOMPurify, plain without the libraries', () => {
-  const calls = [];
+  const calls: string[] = [];
   const hljs = {
-    getLanguage: language => ['javascript', 'bash'].includes(language),
-    highlight(text, { language }) {
+    getLanguage: (language: string) => ['javascript', 'bash'].includes(language),
+    highlight(text: string, { language }: { language: string }) {
       calls.push(language);
       return { value: `<span class="hljs-keyword">${text}</span>` };
     },
   };
   const DOMPurify = {
-    sanitize(html, options) {
+    sanitize(html: string, options: object) {
       expect(options).toMatchObject({ ALLOWED_TAGS: ['span'], ALLOWED_ATTR: ['class'], RETURN_DOM_FRAGMENT: true });
       const span = document.createElement('span');
       span.className = 'hljs-keyword';
@@ -190,16 +195,16 @@ test('diff and command lines are syntax-coloured through DOMPurify, plain withou
     expect(languageForPath('/r/src/a.test.js')).toBe('javascript');
     expect(languageForPath('/r/Makefile')).toBe('');
     const diff = createDiffView(['-const a = 1;', '+const a = 2;', '@…'], '/r/a.js');
-    const codes = diff.querySelectorAll('.step-diff-code');
-    expect(codes[0].querySelector('.hljs-keyword').textContent).toBe('const a = 1;');
+    const codes = requireAll(diff, '.step-diff-code');
+    expect(requireElement(codes[0], '.hljs-keyword').textContent).toBe('const a = 1;');
     expect(codes[2].querySelector('.hljs-keyword')).toBeNull();
     const command = createCommandView('cd /r && bun test', '', 'done');
-    expect(command.querySelector('.step-command-prompt').textContent).toBe('$ ');
-    expect(command.querySelector('.hljs-keyword').textContent).toBe('cd /r && bun test');
+    expect(requireElement(command, '.step-command-prompt').textContent).toBe('$ ');
+    expect(requireElement(command, '.hljs-keyword').textContent).toBe('cd /r && bun test');
     expect(calls).toEqual(['javascript', 'javascript', 'bash']);
     const plain = createDiffView(['+x'], '/r/notes.unknownext');
     expect(plain.querySelector('.hljs-keyword')).toBeNull();
-    expect(plain.querySelector('.step-diff-code').textContent).toBe('x');
+    expect(requireElement(plain, '.step-diff-code').textContent).toBe('x');
   }, { highlighter: hljs, purifier: DOMPurify });
 });
 
@@ -213,7 +218,7 @@ test('Codex diffs and Antigravity write_file/edit_file schemas produce consisten
     }],
   });
   expect(codex).toMatchObject({ op: 'edit', path: '/r/styles/layout.css', added: 2, removed: 1 });
-  expect(changedFiles([{ id: 'cx', kind: 'file', title: 'Perubahan file', state: 'done', info: codex }]))
+  expect(changedFiles([agentStep({ id: 'cx', kind: 'file', title: 'Perubahan file', state: 'done', info: codex })]))
     .toEqual([{ path: '/r/styles/layout.css', op: 'edit', added: 2, removed: 1 }]);
 
   expect(agyStepInfo('write_file', { Path: '/r/a.js', Content: 'const a = 1;\n' }))
@@ -235,16 +240,20 @@ test('Codex diffs and Antigravity write_file/edit_file schemas produce consisten
 });
 
 test('changed workspace files are not duplicated in the Artefak card, and Artefak summary keeps a space', () => withDOM(root => {
+  // Keep `managedArtifacts` at top level as written; mapStoredMessage reads `row.meta`, not this field.
   const message = mapStoredMessage({
-    id: 'dup', role: 'assistant', status: 'done', managedArtifacts: true,
-    text: 'Selesai.\n\nArtefak: /r/styles/layout.css\nArtefak: /out/report.html',
-    steps: [
-      { id: 'e', kind: 'file', title: 'Edit', detail: 'ok', state: 'done', textOffset: 0,
-        info: { op: 'edit', path: '/r/styles/layout.css', added: 1, removed: 0, diff: ['+a'] } },
-      { id: 'o1', kind: 'file', title: 'Artefak dihasilkan', detail: '/r/styles/layout.css', state: 'done', output: true },
-      { id: 'o2', kind: 'file', title: 'Artefak dihasilkan', detail: '/out/report.html', state: 'done', output: true },
-    ],
-  });
+    ...storedRow({
+      id: 'dup', role: 'assistant', status: 'done',
+      text: 'Selesai.\n\nArtefak: /r/styles/layout.css\nArtefak: /out/report.html',
+      steps: [
+        { id: 'e', kind: 'file', title: 'Edit', detail: 'ok', state: 'done', textOffset: 0,
+          info: { op: 'edit', path: '/r/styles/layout.css', added: 1, removed: 0, diff: ['+a'] } },
+        { id: 'o1', kind: 'file', title: 'Artefak dihasilkan', detail: '/r/styles/layout.css', state: 'done', output: true },
+        { id: 'o2', kind: 'file', title: 'Artefak dihasilkan', detail: '/out/report.html', state: 'done', output: true },
+      ],
+    }),
+    managedArtifacts: true,
+  } as MessageRecord);
   const record = createMessageNode(message, {
     onRetry() {},
     onOpenChanges() {},
@@ -252,12 +261,12 @@ test('changed workspace files are not duplicated in the Artefak card, and Artefa
     displayPath: path => path.replace('/r/', ''),
   });
   root.append(record.el);
-  const deliveries = record.el.querySelector('.answer-files');
-  const changes = record.el.querySelector('.turn-changes');
+  const deliveries = requireElement(record.el, '.answer-files');
+  const changes = requireElement(record.el, '.turn-changes');
   expect(deliveries.hidden).toBe(false);
-  expect(deliveries.querySelector('summary').textContent).toContain('Artefak 1');
-  expect(deliveries.querySelectorAll('code').map(node => node.textContent)).toEqual(['/out/report.html']);
+  expect(requireElement(deliveries, 'summary').textContent).toContain('Artefak 1');
+  expect(requireAll(deliveries, 'code').map(node => node.textContent)).toEqual(['/out/report.html']);
   expect(changes.hidden).toBe(false);
-  expect(changes.querySelector('.turn-changes-label').textContent).toBe('1 file diubah');
-  expect(changes.querySelector('.turn-changes-name').textContent).toBe('styles/layout.css');
+  expect(requireElement(changes, '.turn-changes-label').textContent).toBe('1 file diubah');
+  expect(requireElement(changes, '.turn-changes-name').textContent).toBe('styles/layout.css');
 }));

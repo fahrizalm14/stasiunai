@@ -2,27 +2,27 @@ import { expect, test } from 'bun:test';
 import { continueList, toggleWrap } from '../../src/ui/composer-format.js';
 import { renderUserText } from '../../src/ui/user-text.js';
 import { handleComposerShortcut } from '../../src/ui/composer-shortcuts.js';
-import { withDOM } from './dom-fixture.js';
+import { childElements, withDOM } from './dom-fixture.js';
 
-/** @param {string} value */
-function fakeTextarea(value) {
-  return {
+function fakeTextarea(value: string): HTMLTextAreaElement {
+  const box = {
     value,
     selectionStart: value.length,
     selectionEnd: value.length,
-    setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
-    dispatchEvent() {},
+    setSelectionRange(start: number, end: number) { box.selectionStart = start; box.selectionEnd = end; },
+    dispatchEvent() { return true; },
   };
+  return box as unknown as HTMLTextAreaElement;
 }
 
-/** @param {Partial<KeyboardEvent>} init */
-function key(init) {
-  return { key: 'Enter', shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, isComposing: false,
-    defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...init };
+function key(init: Partial<KeyboardEvent>): KeyboardEvent {
+  const ev = { key: 'Enter', shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, isComposing: false,
+    defaultPrevented: false, preventDefault() { ev.defaultPrevented = true; }, ...init };
+  return ev as unknown as KeyboardEvent;
 }
 
 test('⌘+Enter adds a line or list item, plain Enter is left to send', () => {
-  globalThis.Event ??= class { constructor(type) { this.type = type; } };
+  globalThis.Event ??= class { type: string; constructor(type: string) { this.type = type; } } as unknown as typeof Event;
   const textarea = fakeTextarea('- satu');
   expect(handleComposerShortcut(textarea, key({ metaKey: true }))).toBe(true);
   expect(textarea.value).toBe('- satu\n• ');
@@ -50,6 +50,7 @@ test('continueList starts the next bullet and numbered item', () => {
     .toEqual({ value: '- satu\n• ', start: 9, end: 9 });
   const numbered = 'intro\n  2. dua';
   const next = continueList(numbered, numbered.length, numbered.length);
+  if (!next) throw new Error('expected next list edit');
   expect(next.value).toBe('intro\n  2. dua\n  3. ');
   expect(next.start).toBe(next.value.length);
 });
@@ -74,12 +75,15 @@ test('renderUserText keeps plain text as text and builds lists without HTML pars
   expect(plain.textContent).toBe('Cek <b>ini</b>.');
   expect(plain.children.length).toBe(0);
 
-  document.createTextNode = text => Object.assign(document.createElement('#text'), { textContent: text });
+  document.createTextNode = text => Object.assign(document.createElement('#text'), { textContent: text }) as unknown as Text;
   const rich = document.createElement('div');
   renderUserText(rich, 'Langkah:\n• satu <i>\n- **dua**\n\n3. tiga');
-  expect(rich.children.map(child => child.tag)).toEqual(['p', 'ul', 'ol']);
-  const [, ul, ol] = rich.children;
-  expect(ul.children.map(li => li.textContent)).toEqual(['satu <i>', 'dua']);
-  expect(ul.children[1].children[0].tag).toBe('strong');
+  const blocks = childElements(rich);
+  expect(blocks.map(child => child.tag)).toEqual(['p', 'ul', 'ol']);
+  const [, ul, ol] = blocks;
+  if (!ul || !ol) throw new Error('expected ul and ol elements');
+  const items = childElements(ul);
+  expect(items.map(li => li.textContent)).toEqual(['satu <i>', 'dua']);
+  expect(childElements(items[1]!)[0]?.tag).toBe('strong');
   expect(ol.attrs.get('start')).toBe('3');
 }));
