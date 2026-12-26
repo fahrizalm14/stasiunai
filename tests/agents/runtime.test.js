@@ -420,7 +420,7 @@ for (const keepAlive of [false, true]) {
     io.emit({ type: 'assistant', message: { content: [{ type: 'text', text: 'Pesan otomatis' }] } });
     io.emit({ type: 'result', subtype: 'success', result: 'Hasil otomatis' });
     expect(late).toContainEqual(expect.objectContaining({ key: 'test-task', detail: 'Tes selesai', state: 'done' }));
-    expect(late.filter(event => event.type === 'text').map(event => event.delta).join('')).toBe('Pesan otomatis');
+    expect(late.filter(event => event.type === 'text').map(event => event.delta).join('')).toBe('\n\nPesan otomatis');
     expect(late.filter(event => event.type === 'done')).toEqual([{ type: 'done', status: 'success' }]);
     if (keepAlive) {
       const next = await collect(claude.run(fake, { cwd: '/test', prompt: 'Lanjut', sessionId: 'background-session', keepAlive, warmIdleMs: 20 }));

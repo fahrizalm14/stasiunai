@@ -1,5 +1,6 @@
 import { panelLabel, refreshPanelLabels } from './panel-language.js';
 import { getLocale, onLocaleChange, t } from '../core/i18n/index.js';
+import { createUiButton } from './primitives.js';
 // Topbar context usage progress bar and compact popover for the active agent session.
 
 export const CONTEXT_WARN_TOKENS = 60_000;
@@ -169,6 +170,30 @@ export function createContextMeter(container, { popover, onCompact }) {
     const hint = document.createElement('p');
     hint.className = 'context-popover-hint';
 
+    function appendDetailRow(list, label, value, { note = '', sub = false, divider = false } = {}) {
+      const row = document.createElement('div');
+      row.className = 'context-detail-row';
+      if (sub) row.classList.add('is-sub');
+      if (divider) row.classList.add('is-divider');
+      const dt = document.createElement('dt');
+      dt.className = 'context-detail-label';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'context-detail-name';
+      nameEl.textContent = label;
+      dt.append(nameEl);
+      if (note) {
+        const subEl = document.createElement('span');
+        subEl.className = 'context-detail-note';
+        subEl.textContent = note;
+        dt.append(subEl);
+      }
+      const dd = document.createElement('dd');
+      dd.className = 'context-detail-val';
+      dd.textContent = value;
+      row.append(dt, dd);
+      list.append(row);
+    }
+
     function translateDetails() {
       summary.textContent = stats.known
         ? t('extra.dynamic.7', { tokens: fmt(stats.tokens), window: fmt(stats.window) })
@@ -176,20 +201,37 @@ export function createContextMeter(container, { popover, onCompact }) {
           ? t('followup.dynamic.6', { count: fmt(stats.previousTokens) })
           : t('extra.localization.24');
       const b = turnBreakdown(stats.usage);
-      const lines = [];
+      const list = document.createElement('dl');
+      list.className = 'context-detail-list';
       if (b.totalIn > 0) {
         const display = count => count === null ? t('extra.localization.25') : fmt(count);
         const hitRate = b.cacheRead === null ? '' : ` (${Math.round((b.cacheRead / b.totalIn) * 100)}%)`;
-        lines.push(t(stats.usage.usageScope === 'session' ? 'usage.session_input' : 'followup.dynamic.7', { count: fmt(b.totalIn) }));
-        lines.push(t('context.cache', { fresh: display(b.fresh), read: display(b.cacheRead), hitRate, write: display(b.cacheWrite) }));
+        const isSession = stats.usage.usageScope === 'session';
+        appendDetailRow(list, t(isSession ? 'context.row.session_total' : 'context.row.last_turn'), fmt(b.totalIn), {
+          note: isSession ? '' : t('context.row.last_turn_note'),
+        });
+        appendDetailRow(list, t('context.row.fresh'), display(b.fresh), { sub: true });
+        appendDetailRow(list, t('context.row.cache_read'), `${display(b.cacheRead)}${hitRate}`, { sub: true });
+        appendDetailRow(list, t('context.row.cache_write'), display(b.cacheWrite), { sub: true });
         if (b.cacheRead > 0 && b.fresh !== null && b.cacheWrite !== null) {
-          lines.push(t('context.non_cached', { count: fmt(b.fresh + b.cacheWrite) }));
+          appendDetailRow(list, t('context.row.non_cached'), fmt(b.fresh + b.cacheWrite), {
+            note: t('context.row.non_cached_note'),
+            sub: true,
+          });
         }
       }
-      if (b.output > 0) lines.push(t('followup.dynamic.8', { count: fmt(b.output) }));
-      if (b.thinking > 0) lines.push(t('followup.dynamic.9', { count: fmt(b.thinking) }));
-      details.textContent = lines.join('\n');
-      details.hidden = !lines.length;
+      if (b.output > 0) {
+        appendDetailRow(list, t('context.row.output'), fmt(b.output), { divider: b.totalIn > 0 });
+      }
+      if (b.thinking > 0) {
+        appendDetailRow(list, t('context.row.reasoning'), fmt(b.thinking), {
+          note: t('context.row.reasoning_note'),
+          sub: true,
+          divider: b.totalIn > 0 && !(b.output > 0),
+        });
+      }
+      details.replaceChildren(list);
+      details.hidden = !list.children.length;
       hint.textContent = !stats.known
         ? t('extra.localization.26')
         : stats.level !== 'normal'
@@ -198,9 +240,11 @@ export function createContextMeter(container, { popover, onCompact }) {
     }
     translateDetails();
 
-    const action = document.createElement('button');
-    action.type = 'button';
-    action.className = 'context-compact-btn';
+    const action = createUiButton({
+      variant: 'primary',
+      size: 'sm',
+      className: 'context-compact-btn',
+    });
     panelLabel(action, 'textContent', compacting ? 'extra.localization.29' : 'extra.localization.30');
     action.disabled = compacting || conv.running || !conv.persisted;
     const progress = document.createElement('p');
@@ -211,8 +255,11 @@ export function createContextMeter(container, { popover, onCompact }) {
     compactBar.className = 'context-compact-bar';
     panelLabel(compactBar, 'aria-label', 'extra.localization.31');
     compactBar.hidden = true;
-    const cancel = document.createElement('button');
-    cancel.type = 'button';
+    const cancel = createUiButton({
+      variant: 'secondary',
+      size: 'sm',
+      className: 'context-cancel-btn',
+    });
     panelLabel(cancel, 'textContent', 'extra.localization.32');
     cancel.hidden = true;
     let controller;

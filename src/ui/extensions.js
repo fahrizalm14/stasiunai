@@ -90,9 +90,11 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
       const dialog = el('dialog', '', 'stasiun-dialog panel-confirm-dialog');
       const footer = el('div', '', 'dialog-footer');
       const deleting = message.startsWith('Hapus ');
+      const title = deleting ? 'Hapus plugin' : 'Izinkan koneksi';
+      dialog.setAttribute('aria-label', title);
       footer.append(button('Batal', () => dialog.close()),
         button(deleting ? 'Hapus' : 'Izinkan', () => dialog.close('yes'), deleting ? 'btn-primary is-danger' : 'btn-primary'));
-      dialog.append(el('p', message, 'dialog-body'), footer);
+      dialog.append(el('h2', title, 'dialog-title'), el('p', message, 'dialog-body'), footer);
       dialog.onclose = () => { dialog.remove(); resolve(dialog.returnValue === 'yes'); };
       main.append(dialog);
       dialog.showModal();

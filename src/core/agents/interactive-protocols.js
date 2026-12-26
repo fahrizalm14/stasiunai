@@ -1,72 +1,17 @@
 // Single-turn RPC clients. The process owner runs the handshake exactly once, including across UI reloads.
 import { normalizeTodos, planStep } from '../plans.js';
 import { isInsidePath, normalizeAbsolutePath } from '../scoped-files.js';
-import { agyStepInfo, codexAppItemInfo } from '../step-info.js';
 import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.js';
 import { inclusiveInput } from './agy-usage.js';
-import { step } from './common.js';
-import { compactStep } from './context-limit.js';
+import { failureEvents, step } from './common.js';
+import { acpStepInfo, acpToolKind, createAcpBackground, isAcpMcpTool, isAcpWebTool } from './acp-tools.js';
+import { codexAppEvents } from './codex-app-events.js';
 
 const text = value => typeof value === 'string' ? value : '';
 const lines = (...items) => items.map(text).filter(Boolean).join('\n');
+const codexErrorCode = error => typeof error?.codexErrorInfo === 'string' ? error.codexErrorInfo : undefined;
 const done = status => ({ type: 'done', status });
 const keyOf = id => typeof id + ':' + id;
-const ACP_WEB_TOOL_RE = /^(?:web_?fetch|web_?search|read_url(?:_content)?|search_web|fetch_?url|http_?get)$/i;
-const ACP_WEB_TITLE_RE = /\b(?:search[ _-]web|web[ _-]search|web[ _-]fetch|read[ _-]url|fetch[ _-]url)\b/i;
-const ACP_BUILTIN_NON_MCP_RE = /^(?:read_file|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|run_command|manage_task|update_steps|send_message|schedule|invoke_subagent|define_subagent|manage_subagents|run_workflow|swarm|ask_question|exit_plan_mode|search_web|read_url(?:_content)?)$/i;
-
-function isAcpWebTool(tool, write, command) {
-  if (write || command || tool.kind === 'execute') return false;
-  if (tool.kind === 'fetch') return true;
-  const title = text(tool.title).trim();
-  return ACP_WEB_TOOL_RE.test(title) || ACP_WEB_TITLE_RE.test(title);
-}
-
-function isAcpMcpTool(tool, write, command, allPaths, servers) {
-  if (!servers?.length || write || command || tool.kind === 'execute' || allPaths.length) return false;
-  const title = text(tool.title).trim();
-  if (!title || ACP_BUILTIN_NON_MCP_RE.test(title)) return false;
-  if (/^mcp[_:/-]/i.test(title) || tool._meta?.mcp || tool._meta?.serverName) return true;
-  const names = servers.map(s => text(s?.name)).filter(Boolean);
-  if (names.some(name => new RegExp(`(?:^|[\\s(:/])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:$|[\\s):/._-])`, 'i').test(title))) {
-    return true;
-  }
-  return !tool.kind || tool.kind === 'other' || tool.kind === 'tool';
-}
-
-function acpToolKind(kind) {
-  if (kind === 'execute') return 'command';
-  if (['edit', 'delete', 'move', 'read', 'search'].includes(kind)) return 'file';
-  if (kind === 'think') return 'thinking';
-  return 'tool';
-}
-
-/** @returns {any} */
-function acpStepInfo(item) {
-  const command = text(item.rawInput?.CommandLine) || text(item.rawInput?.command);
-  if (item.kind === 'execute') return command ? { op: 'command', command: command.slice(0, 400) } : undefined;
-  const path = (Array.isArray(item.locations) ? item.locations.map(loc => text(loc?.path)).find(Boolean) : '')
-    || text(item.rawInput?.TargetFile) || text(item.rawInput?.AbsolutePath)
-    || text(item.rawInput?.Path) || text(item.rawInput?.path) || text(item.rawInput?.file_path);
-  if (item.kind === 'read') return path ? { op: 'read', path } : undefined;
-  if (item.kind === 'search') return path ? { op: 'search', path } : undefined;
-  if (item.kind === 'delete') return path ? { op: 'delete', path } : undefined;
-  if (['edit', 'move'].includes(item.kind)) {
-    const raw = item.rawInput;
-    if (raw && typeof raw === 'object') {
-      const hasEdit = Array.isArray(raw.ReplacementChunks) || Array.isArray(raw.Edits)
-        || Object.hasOwn(raw, 'TargetContent') || Object.hasOwn(raw, 'ReplacementContent')
-        || Object.hasOwn(raw, 'Target') || Object.hasOwn(raw, 'Replacement');
-      const hasCreate = !hasEdit && (Object.hasOwn(raw, 'CodeContent') || Object.hasOwn(raw, 'Content'));
-      if (hasCreate || hasEdit) {
-        const fromRaw = agyStepInfo(hasCreate ? 'write' : 'edit', raw);
-        if (fromRaw) return fromRaw;
-      }
-    }
-    return path ? { op: 'edit', path } : undefined;
-  }
-  return agyStepInfo(text(item.title) || text(item.kind), item.rawInput);
-}
 
 export function interactiveProtocol(options, send, emit, finish) {
   const codex = options.agent === 'codex';
@@ -88,16 +33,16 @@ export function interactiveProtocol(options, send, emit, finish) {
   const tools = new Map();
   let active = false;
   let session;
-  let turn;
   let stage = 'init';
   let configQueue = [];
-  let outputLength = 0;
+  let lastPlan = '';
   let acpContextTokens = 0;
   let acpContextWindow = 0;
   let thoughtIndex = 0;
   let thoughtActive = false;
   let thoughtText = '';
   const seenRequests = new Set();
+  const background = createAcpBackground(emit);
   function finishThought() {
     if (!thoughtActive) return;
     emit({ type: 'step', key: `thought-${thoughtIndex}`, kind: 'thinking', state: 'done', title: 'Penalaran', detail: thoughtText });
@@ -126,7 +71,6 @@ export function interactiveProtocol(options, send, emit, finish) {
   }
   function append(delta) {
     if (!delta) return;
-    outputLength += delta.length;
     emit({ type: 'text', delta });
   }
   const call = (id, method, params) => send({ id, method, params });
@@ -137,7 +81,26 @@ export function interactiveProtocol(options, send, emit, finish) {
     emit({ type: 'error', code, message: textMessage });
     finish(done('error'));
   };
-  const policy = { approvalPolicy: 'on-request', approvalsReviewer: 'user' };
+  // Auto never asks: like `codex exec`, a worktree chat stays in the workspace sandbox and others run without one.
+  const auto = codex && preset === 'edit';
+  const sandboxed = !auto || Boolean(options.protectWrites);
+  const policy = { approvalPolicy: auto ? 'never' : 'on-request', approvalsReviewer: 'user' };
+  const codexEvents = codex ? codexAppEvents({
+    emit, tools, publishPlan, finish,
+    fail: error => {
+      for (const event of failureEvents('codex', { message: error?.message, code: codexErrorCode(error) }, 'EPROTO')) emit(event);
+      finish(done('error'));
+    },
+    resolved(requestId) {
+      const id = keyOf(requestId);
+      if (pending.delete(id)) emit({ type: 'approval-resolved', id });
+    },
+    refused: item => {
+      if (!auto || !sandboxed) return;
+      const path = item.changes?.map(change => text(change?.path)).find(outsideWritable);
+      if (path || item.status === 'declined') emit({ type: 'denied', tool: 'Perubahan file', write: true, path: path || text(item.changes?.[0]?.path) });
+    },
+  }) : null;
 
   function start() {
     call('init', 'initialize', codex
@@ -152,22 +115,39 @@ export function interactiveProtocol(options, send, emit, finish) {
     if (codex) {
       call('run', 'turn/start', {
         threadId: session, cwd, ...policy, model, effort, input: [{ type: 'text', text: prompt }],
-        sandboxPolicy: { type: 'workspaceWrite', writableRoots: [cwd, options.artifactOutput].filter(Boolean), networkAccess: options.networkAccess === true },
+        sandboxPolicy: sandboxed ? { type: 'workspaceWrite', writableRoots: [cwd, options.artifactOutput].filter(Boolean),
+          networkAccess: options.networkAccess === true } : { type: 'dangerFullAccess' },
       });
     } else call('run', 'session/prompt', { sessionId: session, prompt: [{ type: 'text', text: prompt }] });
   }
 
+  function openThread(config) {
+    stage = 'open';
+    // `app-server` cannot skip the user's config.toml, so only the servers chosen in the app stay enabled.
+    const names = Object.keys(config?.mcp_servers ?? {});
+    const allowed = new Set(options.serverNames ?? []);
+    const servers = Object.fromEntries(names.map(name => [name, { enabled: allowed.has(name) }]));
+    call('open', sessionId ? 'thread/resume' : 'thread/start', {
+      ...policy, cwd, model, sandbox: sandboxed ? 'workspace-write' : 'danger-full-access',
+      ...(names.length ? { config: { mcp_servers: servers } } : {}), ...(sessionId ? { threadId: sessionId } : {}),
+    });
+  }
+
   function response({ id, error, result }) {
     if (id !== stage) return;
+    // An older CLI without `config/read` still opens the thread, with the server list it already has.
+    if (id === 'settings') {
+      if (error) emit({ type: 'info', message: 'Versi Codex ini tidak dapat membaca konfigurasi, jadi server MCP pribadi ikut dimuat.' });
+      return openThread(result?.config);
+    }
     if (error || !result) return fail(/authentication required/i.test(error?.message)
       ? 'Masuk ke akun CLI terlebih dahulu untuk melanjutkan.' : text(error?.message));
     if (id === 'init') {
       stage = 'open';
       if (codex) {
         send({ method: 'initialized' });
-        call('open', sessionId ? 'thread/resume' : 'thread/start', {
-          ...policy, cwd, model, sandbox: 'workspace-write', ...(sessionId ? { threadId: sessionId } : {}),
-        });
+        stage = 'settings';
+        call('settings', 'config/read', { cwd, includeLayers: false });
       } else {
         const mcpServers = options.servers ?? [];
         if (mcpServers.some(server => server.type === 'http') && !result.agentCapabilities?.mcpCapabilities?.http) {
@@ -183,7 +163,8 @@ export function interactiveProtocol(options, send, emit, finish) {
       session = codex ? result.thread?.id : fork ? result.sessionId : sessionId || result.sessionId;
       if (!text(session) || (!fork && sessionId && session !== sessionId)) return fail('ID sesi agen tidak cocok.');
       if (fork && session === sessionId) return fail('ACP gagal membuat fork sesi terpisah.');
-      if (!codex) {
+      if (codex) codexEvents.open(session);
+      else {
         const optionsList = Array.isArray(result.configOptions) ? result.configOptions : [];
         const findOpt = (idOrCat) => optionsList.find(item => item.category === idOrCat || item.id === idOrCat);
         const hasVal = (cfg, val) => !Array.isArray(cfg?.options) || cfg.options.some(opt => opt.value === val);
@@ -222,7 +203,7 @@ export function interactiveProtocol(options, send, emit, finish) {
       begin();
     } else if (id === 'model') begin();
     else if (id === 'run' && codex) {
-      turn = result.turn?.id;
+      codexEvents.turnStarted(result.turn?.id);
       stage = 'running';
     } else if (id === 'run') {
       finishThought();
@@ -238,7 +219,7 @@ export function interactiveProtocol(options, send, emit, finish) {
     seenRequests.add(key);
     let card;
     let decide;
-    const relevant = active && (codex ? p.threadId === session && (!turn || p.turnId === turn) : p.sessionId === session);
+    const relevant = active && (codex ? codexEvents.owns(p) : p.sessionId === session);
     if (codex && ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'].includes(method)) {
       const file = method.includes('fileChange');
       const item = tools.get(p.itemId);
@@ -322,6 +303,7 @@ export function interactiveProtocol(options, send, emit, finish) {
       }
       if (u.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text') {
         finishThought();
+        background.advance();
         append(text(u.content.text));
       }
       if (u.sessionUpdate === 'plan') publishPlan(u.entries);
@@ -334,78 +316,30 @@ export function interactiveProtocol(options, send, emit, finish) {
         finishThought();
         const item = { ...tools.get(u.toolCallId), ...u };
         tools.set(item.toolCallId, item);
+        background.advance(item.toolCallId);
+        if (item.name === 'update_steps') {
+          if (item.status !== 'failed') publishPlan(item.rawInput?.steps ?? item.args?.steps);
+          return;
+        }
         const state = ({ completed: 'done', failed: 'error' })[item.status] || 'running';
         const kind = acpToolKind(item.kind);
         const info = acpStepInfo(item);
         const commandDetail = text(item.rawInput?.CommandLine) || text(item.rawInput?.command);
-        emit({ ...step(kind, text(item.title) || 'Alat',
+        emit(background.track(item, { ...step(kind, text(item.title) || 'Alat',
           lines(commandDetail, item.content?.map(part => text(part.content?.text)).join('\n')), state, info),
-        key: item.toolCallId });
+        key: item.toolCallId }));
       }
       return;
     }
-    if (p.threadId !== session || (turn && p.turnId && p.turnId !== turn)) return;
-    if (method === 'turn/started' && !turn) turn = p.turn?.id;
-    if (method === 'serverRequest/resolved') {
-      const id = keyOf(p.requestId);
-      if (pending.delete(id)) emit({ type: 'approval-resolved', id });
-    }
-    if (method === 'turn/plan/updated') publishPlan(p.plan);
-    if (method === 'thread/tokenUsage/updated' && p.tokenUsage?.total) {
-      const usage = p.tokenUsage.total;
-      const { last, modelContextWindow } = p.tokenUsage;
-      emit({ type: 'usage', inputTokens: usage.inputTokens, outputTokens: usage.outputTokens,
-        cacheReadTokens: usage.cachedInputTokens,
-        // Reasoning is part of the cumulative key used to locate this turn in the rollout.
-        ...(usage.reasoningOutputTokens > 0 ? { thinkingTokens: usage.reasoningOutputTokens } : {}),
-        ...(last?.inputTokens > 0 ? { contextTokens: last.inputTokens } : {}),
-        ...(modelContextWindow > 0 ? { contextWindow: modelContextWindow } : {}),
-      });
-    }
-    if (method === 'item/agentMessage/delta') {
-      const item = tools.get(p.itemId) ?? {};
-      item.streamed = (item.streamed ?? '') + text(p.delta);
-      tools.set(p.itemId, item);
-      append(text(p.delta));
-    }
-    if (method === 'item/started' || method === 'item/completed') {
-      const item = p.item;
-      if (!item?.id) return;
-      const complete = method === 'item/completed';
-      const previous = tools.get(item.id);
-      tools.set(item.id, item);
-      if (item.type === 'agentMessage') {
-        if (!complete && outputLength) append('\n');
-        item.offset = previous?.offset ?? outputLength;
-        if (item.phase === 'final_answer') emit({ type: 'text', delta: '', answerOffset: item.offset });
-        if (complete && item.text && item.text.startsWith(previous?.streamed || '')) {
-          const delta = item.text.slice(previous?.streamed?.length || 0);
-          append(delta);
-        }
-        return;
-      }
-      if (item.type === 'contextCompaction') {
-        emit(compactStep(item.id, { state: complete ? 'done' : 'running' }));
-        return;
-      }
-      const kind = ({ commandExecution: 'command', fileChange: 'file', mcpToolCall: 'tool', webSearch: 'tool', reasoning: 'thinking' })[item.type];
-      if (!kind) return;
-      const failed = ['failed', 'declined'].includes(item.status) || Boolean(item.exitCode);
-      const info = codex ? codexAppItemInfo(item) : undefined;
-      const state = complete ? failed ? 'error' : 'done' : 'running';
-      const title = text(item.command || item.tool) || (kind === 'file' ? 'Perubahan file' : kind === 'thinking' ? 'Penalaran' : 'Alat');
-      const detail = lines(item.aggregatedOutput, item.query, item.changes?.map(change => change.path).join('\n'));
-      emit({ ...step(kind, title, detail, state, info), key: item.id });
-    }
-    if (method === 'turn/completed' && (!turn || p.turn?.id === turn)) {
-      if (p.turn?.status === 'failed') return fail(text(p.turn.error?.message));
-      finish(done(p.turn?.status === 'interrupted' ? 'stopped' : 'success'));
-    }
+    codexEvents.notify(method, p);
   }
 
   function publishPlan(items) {
     const todos = normalizeTodos(items);
-    if (todos?.length) emit(planStep(todos, session));
+    const signature = JSON.stringify(todos);
+    if (!todos?.length || signature === lastPlan) return;
+    lastPlan = signature;
+    emit(planStep(todos, session));
   }
 
   return {
@@ -422,6 +356,12 @@ export function interactiveProtocol(options, send, emit, finish) {
       decide(allow === true);
       return true;
     },
-
+    /** @param {string} reason */
+    abandon: reason => codexEvents?.abandon(reason),
+    /** Ask Codex to end the turn itself; a bare signal would orphan the commands it started. */
+    interrupt() {
+      const turnId = codexEvents?.turnId();
+      if (session && turnId) call('stop', 'turn/interrupt', { threadId: session, turnId });
+    },
   };
 }

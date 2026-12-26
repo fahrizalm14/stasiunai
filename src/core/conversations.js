@@ -143,7 +143,7 @@ export function createConversationService(platform, store) {
         }
         return state.finalWrite;
       }
-      if (event.type !== 'step' || !event.background) return;
+      if (event.type !== 'step' || (!event.background && !state.acceptsFollowup)) return;
       recordAgentStep(output.steps, event, output.text.length, () => crypto.randomUUID());
       state.finalWrite = Promise.resolve(state.finalWrite).catch(() => {}).then(async () => {
         const steps = [...output.steps];
