@@ -147,7 +147,7 @@ bun run dev
 
 Tambahkan `&demo=1` ke URL bridge untuk mencoba antarmuka dengan aliran tiruan, tanpa memanggil CLI dan tanpa memakai kuota.
 
-[Prototipe Tauri](prototypes/tauri/README.md) digunakan untuk pengujian migrasi.
+Aplikasi macOS mandiri (Tauri) masih dikembangkan. Untuk mencobanya dengan data kosong di folder sementara, jalankan `bun run build && bun dev/tauri-contract.ts --manual`. Perintah ini memerlukan Rust.
 
 ## Data
 

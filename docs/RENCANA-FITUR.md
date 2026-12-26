@@ -12,7 +12,7 @@ Host artifact desktop menghentikan proses saat jendela ditutup atau dimuat ulang
 
 **Kriteria penerimaan.** Dua pesan di chat yang sama berjalan berurutan. Chat lain di folder berbeda tetap bisa berjalan. Pindah chat, klik kirim ganda, dan muat ulang aplikasi masing-masing menjaga agar eksekusi dan riwayat tercatat satu kali per kiriman.
 
-[Kontrak desktop](reference/desktop-api.md) · [Alur giliran](../src/ui/turns.js)
+[Kontrak desktop](reference/desktop-api.md) · [Alur giliran](../src/ui/turns.ts)
 
 ## 2. Pertanyaan interaktif
 
@@ -22,7 +22,7 @@ Host artifact desktop menghentikan proses saat jendela ditutup atau dimuat ulang
 
 **Kriteria penerimaan.** Pertanyaan di chat A tetap bisa dijawab setelah aplikasi dibuka ulang, chat B tetap berjalan, dan pengiriman jawaban dua kali hanya menghasilkan satu giliran lanjutan.
 
-[Protokol CLI](reference/cli-protocols.md) · [Runtime agen](../src/core/agents/common.js) · [Codex App Server](https://learn.chatgpt.com/docs/app-server#toolrequestuserinput)
+[Protokol CLI](reference/cli-protocols.md) · [Runtime agen](../src/core/agents/common.ts) · [Codex App Server](https://learn.chatgpt.com/docs/app-server#toolrequestuserinput)
 
 ### Pemulihan saat izin memblokir tugas
 
@@ -38,7 +38,7 @@ Gunakan informasi izin efektif dan event adapter untuk menentukan aksi yang ters
 
 **Kriteria penerimaan.** Percobaan simpan pada preset **Hanya baca** menawarkan **Edit di folder** ketika platform mendukungnya. Konfirmasi menjalankan satu percobaan dengan izin baru dan lampiran yang sama. Penolakan oleh kebijakan host menampilkan aksi yang sesuai dengan kemampuan aplikasi. Log teknis dapat dibuka dari detail, dan status **Selesai** tetap tersedia bila agen berhasil mencapai hasil yang diminta.
 
-[Backlog persetujuan per aksi](BACKLOG.md) · [Preset Codex](../src/core/agents/codex.js) · [Alur Coba lagi](../src/ui/turns.js)
+[Backlog persetujuan per aksi](BACKLOG.md) · [Preset Codex](../src/core/agents/codex.ts) · [Alur Coba lagi](../src/ui/turns.ts)
 
 ## 3. Worktree per percakapan
 
@@ -66,7 +66,7 @@ Pada jam reset, ubah label menjadi **Menunggu pembaruan kuota** dan jalankan sat
 
 **Kriteria penerimaan.** Indikator, popover, dan chat menunjukkan kuota dan reset yang konsisten untuk model aktif. Reset jendela pendek tetap menampilkan blokir dari jendela mingguan yang masih habis. Pergantian kelompok Antigravity atau akun memperbarui cakupan indikator. Jam reset yang lewat, koneksi terputus, dan data kosong menampilkan status yang sesuai. Antrean melanjutkan tugas yang belum mulai setelah kuota dikonfirmasi, dengan urutan dan pengaturan tugas tetap tercatat.
 
-[Store kuota](../src/core/quota.js) · [Protokol CLI](reference/cli-protocols.md) · [Codex App Server](https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt)
+[Store kuota](../src/core/quota.ts) · [Protokol CLI](reference/cli-protocols.md) · [Codex App Server](https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt)
 
 ## Verifikasi implementasi
 
