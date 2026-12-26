@@ -8,7 +8,7 @@ export const codeMirrorCore = [
   'addon/search/searchcursor.js', 'addon/search/search.js', 'addon/mode/simple.js',
 ];
 
-export const codeMirrorModeDeps = {
+export const codeMirrorModeDeps: Record<string, string[]> = {
   javascript: [],
   css: [],
   xml: [],
@@ -28,10 +28,9 @@ export const codeMirrorModeDeps = {
   swift: [],
 };
 
-/** @param {string} key */
-export const codeMirrorModePath = key => `mode/${key}/${key}.js`;
+export const codeMirrorModePath = (key: string) => `mode/${key}/${key}.js`;
 
-const EXTENSION_MODES = {
+const EXTENSION_MODES: Record<string, ReturnType<typeof modeForPath>> = {
   js: { key: 'javascript', mode: 'javascript', label: 'JavaScript' },
   mjs: { key: 'javascript', mode: 'javascript', label: 'JavaScript' },
   cjs: { key: 'javascript', mode: 'javascript', label: 'JavaScript' },
@@ -74,20 +73,16 @@ const EXTENSION_MODES = {
   swift: { key: 'swift', mode: 'swift', label: 'Swift' },
 };
 
-const FILENAME_MODES = {
+const FILENAME_MODES: Record<string, ReturnType<typeof modeForPath>> = {
   dockerfile: { key: 'dockerfile', mode: 'dockerfile', label: 'Dockerfile' },
   makefile: { key: 'shell', mode: 'shell', label: 'Makefile' },
   '.gitignore': { key: 'shell', mode: 'shell', label: 'Gitignore' },
   '.worktreeinclude': { key: 'shell', mode: 'shell', label: 'Ignore' },
 };
 
-/**
- * Determine the CodeMirror mode descriptor and human-readable label for a file path.
- * @param {string} filePath
- * @returns {{ key: string | null, mode: string | { name: string, json?: boolean, typescript?: boolean } | null, label: string }}
- */
-export function modeForPath(filePath) {
-  const base = String(filePath || '').split('/').pop().toLowerCase();
+/** Determine the CodeMirror mode descriptor and human-readable label for a file path. */
+export function modeForPath(filePath: string): { key: string | null, mode: string | { name: string, json?: boolean, typescript?: boolean } | null, label: string } {
+  const base = String(filePath || '').split('/').at(-1)?.toLowerCase() ?? '';
   if (Object.hasOwn(FILENAME_MODES, base)) return FILENAME_MODES[base];
   const dot = base.lastIndexOf('.');
   if (dot > 0) {
@@ -97,20 +92,17 @@ export function modeForPath(filePath) {
   return { key: null, mode: null, label: 'Plain Text' };
 }
 
-/** @type {Promise<any> | null} */
-let corePromise = null;
-/**
- * Lazily load CodeMirror 5 core CSS, script, and essential addons.
- * @returns {Promise<any>}
- */
-export function loadCodeMirrorCore() {
+let corePromise: Promise<CodeMirrorFactory> | null = null;
+/** Lazily load CodeMirror 5 core CSS, script, and essential addons. */
+export function loadCodeMirrorCore(): Promise<CodeMirrorFactory> {
   if (corePromise) return corePromise;
   corePromise = (async () => {
     for (const path of codeMirrorCore) await loadAssetOnce(base + path);
-    if (typeof window === 'undefined' || typeof /** @type {any} */ (window).CodeMirror !== 'function') {
+    const factory: unknown = typeof window === 'undefined' ? undefined : (window as Window & { CodeMirror?: unknown }).CodeMirror;
+    if (typeof factory !== 'function') {
       throw new Error('CodeMirror tidak tersedia setelah dimuat.');
     }
-    return /** @type {any} */ (window).CodeMirror;
+    return factory as CodeMirrorFactory;
   })().catch(err => {
     corePromise = null;
     throw err;
@@ -118,13 +110,40 @@ export function loadCodeMirrorCore() {
   return corePromise;
 }
 
-/**
- * Lazily load a CodeMirror 5 syntax mode and any prerequisite modes in dependency order.
- * @param {string | null} modeKey
- * @returns {Promise<void>}
- */
-export async function loadCodeMirrorMode(modeKey) {
+/** Lazily load a CodeMirror 5 syntax mode and any prerequisite modes in dependency order. */
+export async function loadCodeMirrorMode(modeKey: string | null): Promise<void> {
   if (!modeKey || !Object.hasOwn(codeMirrorModeDeps, modeKey)) return;
   for (const dep of codeMirrorModeDeps[modeKey]) await loadCodeMirrorMode(dep);
   await loadAssetOnce(base + codeMirrorModePath(modeKey));
+}
+
+// Only the CodeMirror 5 surface and addons used by the workspace editor.
+type Cursor = { line: number, ch: number };
+export type CodeMirrorDoc = { getValue?: () => string, setValue?: (text: string) => void };
+export interface CodeMirrorEditor {
+  getValue(): string;
+  setValue?(text: string): void;
+  getCursor?(): Cursor;
+  setCursor?(cursor: Cursor): void;
+  getScrollInfo?(): { left: number, top: number };
+  scrollTo?(left: number, top: number): void;
+  getDoc?(): CodeMirrorDoc;
+  swapDoc?(doc: CodeMirrorDoc): void;
+  clearHistory?(): void;
+  setOption?(key: 'mode' | 'lineWrapping' | 'readOnly', value: ReturnType<typeof modeForPath>['mode'] | boolean): void;
+  on?(event: 'change' | 'cursorActivity', listener: () => void): void;
+  focus?(): void;
+  refresh?(): void;
+  somethingSelected?(): boolean;
+  indentSelection?(direction: 'add' | 'subtract'): void;
+  replaceSelection?(text: string, direction: 'end'): void;
+}
+
+export interface CodeMirrorFactory {
+  (host: HTMLElement, options: {
+    value: string, lineNumbers: boolean, styleActiveLine: boolean, matchBrackets: boolean,
+    autoCloseBrackets: boolean, indentUnit: number, tabSize: number, indentWithTabs: boolean,
+    lineWrapping: boolean, readOnly: boolean, extraKeys: Record<string, (editor: CodeMirrorEditor) => void>,
+  }): CodeMirrorEditor;
+  Doc?(text: string, mode: null): CodeMirrorDoc;
 }

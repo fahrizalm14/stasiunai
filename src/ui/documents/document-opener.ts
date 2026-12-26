@@ -3,24 +3,16 @@
 
 import { locateDocument, locateOutsideDocument } from '../../core/documents/document-location.js';
 
-/**
- * @param {{
- *   getPlatform: () => import('../../platform/contract.js').Platform | null,
- *   getConversation: () => { id: string, cwd?: string } | null | undefined,
- *   openFile: (relPath: string, cwd: string) => Promise<boolean>,
- *   askAccess: (request: { name: string, folder: string }) => Promise<boolean>,
- * }} deps
- */
-export function createDocumentOpener({ getPlatform, getConversation, openFile, askAccess }) {
-  /** @type {Set<string>} */
-  const granted = new Set();
+export function createDocumentOpener({ getPlatform, getConversation, openFile, askAccess }: {
+  getPlatform: () => import('../../platform/contract.js').Platform | null,
+  getConversation: () => { id: string, cwd?: string } | null | undefined,
+  openFile: (relPath: string, cwd: string) => Promise<boolean>,
+  askAccess: (request: { name: string, folder: string }) => Promise<boolean>,
+}) {
+  const granted: Set<string> = new Set();
 
   return {
-    /**
-     * @param {string} absPath
-     * @returns {Promise<boolean | 'denied'>} 'denied' when the user refused access to the folder.
-     */
-    async open(absPath) {
+    async open(absPath: string): Promise<boolean | 'denied'> {
       const platform = getPlatform();
       const conv = getConversation();
       if (!platform || !conv) return false;
@@ -36,6 +28,6 @@ export function createDocumentOpener({ getPlatform, getConversation, openFile, a
       return openFile(outside.relPath, outside.cwd);
     },
     /** Folders opened by permission; finished turns refresh their windows too. */
-    isGranted: folder => granted.has(folder),
+    isGranted: (folder: string) => granted.has(folder),
   };
 }

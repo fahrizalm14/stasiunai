@@ -7,26 +7,17 @@ import { buildFolderPicker, orderedPickerEntries, pickerEntryIcon } from './fold
 import { createFilePickerThumbnails } from './file-picker-thumbnails.js';
 import { createSpinner, setButtonBusy } from './spinner.js';
 
-/**
- * Join a folder and an entry name into an absolute POSIX path.
- * @param {string} dir
- * @param {string} name
- */
-function joinPath(dir, name) {
+/** Join a folder and an entry name into an absolute POSIX path. */
+function joinPath(dir: string, name: string) {
   return dir === '/' ? `/${name}` : `${dir}/${name}`;
 }
 
-/** @param {string} path */
-function parentPath(path) {
+function parentPath(path: string) {
   const idx = path.lastIndexOf('/');
   return idx <= 0 ? '/' : path.slice(0, idx);
 }
 
-/**
- * @param {string} raw
- * @param {string} home
- */
-function normalizePath(raw, home) {
+function normalizePath(raw: string, home: string) {
   let p = String(raw || '').trim();
   if (!p || p === '~') return home;
   if (p.startsWith('~/')) p = `${home.replace(/\/+$/, '')}/${p.slice(2)}`;
@@ -35,12 +26,8 @@ function normalizePath(raw, home) {
   return p || '/';
 }
 
-/**
- * Create the attachment file picker dialog.
- * @param {HTMLElement} mountPoint
- * @param {{ getPlatform: () => import('../platform/contract.js').Platform | null }} deps
- */
-export function createFilePicker(mountPoint, deps) {
+/** Create the attachment file picker dialog. */
+export function createFilePicker(mountPoint: HTMLElement, deps: { getPlatform: () => import('../platform/contract.js').Platform | null }) {
   const view = buildFolderPicker(mountPoint);
   const { dialog, closeBtn, homeBtn, upBtn, hiddenCheck, breadcrumbs, recentSection,
     statusEl, listEl, listWrap, manualForm, manualInput, cancelBtn, selectBtn } = view;
@@ -63,23 +50,18 @@ export function createFilePicker(mountPoint, deps) {
   let showHidden = false;
   let busy = false;
   let loadSeq = 0;
-  /** @type {import('../platform/contract.js').DirEntry[] | null} */
-  let entries = null;
-  /** @type {Set<string>} */
-  const selected = new Set();
-  /** @type {((paths: string[]) => void | Promise<void>) | null} */
-  let onPick = null;
-  /** @type {(() => void) | null} */
-  let onClose = null;
-  /** @type {HTMLElement | null} */
-  let triggerEl = null;
+  let entries: import('../platform/contract.js').DirEntry[] | null = null;
+  const selected: Set<string> = new Set();
+  let onPick: ((paths: string[]) => void | Promise<void>) | null = null;
+  let onClose: (() => void) | null = null;
+  let triggerEl: HTMLElement | null = null;
 
   function updateSelectButton() {
     selectBtn.textContent = selected.size ? `Lampirkan (${selected.size})` : 'Lampirkan';
     selectBtn.disabled = !selected.size;
   }
 
-  function showStatus(text, { loading = false, error = false } = {}) {
+  function showStatus(text: string, { loading = false, error = false } = {}) {
     statusEl.hidden = false;
     statusEl.className = error ? 'folder-list-status is-error' : 'folder-list-status';
     if (!loading) {
@@ -94,7 +76,7 @@ export function createFilePicker(mountPoint, deps) {
   function renderBreadcrumbs() {
     const frag = document.createDocumentFragment();
     let acc = '';
-    const crumb = (label, target) => {
+    const crumb = (label: string, target: string) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'folder-crumb';
@@ -113,8 +95,7 @@ export function createFilePicker(mountPoint, deps) {
     manualInput.value = currentPath;
   }
 
-  /** @param {import('../platform/contract.js').DirEntry} entry */
-  function buildEntry(entry, platform, thumbnail) {
+  function buildEntry(entry: import('../platform/contract.js').DirEntry, platform: import('../platform/contract.js').Platform | null, thumbnail: boolean) {
     const path = joinPath(currentPath, entry.name);
     const li = document.createElement('li');
     li.className = 'folder-entry-wrap';
@@ -166,8 +147,7 @@ export function createFilePicker(mountPoint, deps) {
     listEl.replaceChildren(frag);
   }
 
-  /** @param {string} target */
-  async function navigate(target) {
+  async function navigate(target: string) {
     const seq = ++loadSeq;
     currentPath = normalizePath(target, home);
     entries = null;
@@ -241,13 +221,10 @@ export function createFilePicker(mountPoint, deps) {
     done?.();
   });
 
-  /**
-   * Open the picker.
-   * @param {{ initialPath?: string, onPick: (paths: string[]) => void | Promise<void>, onClose?: (() => void) | null }} opts
-   */
-  async function open(opts) {
+  /** Open the picker. */
+  async function open(opts: { initialPath?: string, onPick: (paths: string[]) => void | Promise<void>, onClose?: (() => void) | null }) {
     if (dialog.open) return;
-    triggerEl = /** @type {HTMLElement | null} */ (document.activeElement);
+    triggerEl = (document.activeElement as HTMLElement | null);
     onPick = opts.onPick;
     onClose = opts.onClose ?? null;
     selected.clear();
@@ -275,8 +252,7 @@ export function createFilePicker(mountPoint, deps) {
     await navigate(opts.initialPath || home);
   }
 
-  /** @param {boolean} [restoreFocus] */
-  function close(restoreFocus = true) {
+  function close(restoreFocus: boolean = true) {
     if (!dialog.open || busy) return;
     loadSeq++;
     thumbnails.clear();

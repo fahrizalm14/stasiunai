@@ -80,7 +80,7 @@ class Element extends EventTarget {
   setAttribute(key, value) { this.attrs.set(key, value); }
   getAttribute(key) { return this.attrs.get(key) ?? null; }
   removeAttribute(key) { this.attrs.delete(key); }
-  getContext() { return null; }
+  getContext(type) { return this.tag === 'canvas' && type === '2d' ? { canvas: this } : null; }
   focus() {
     const previous = document.activeElement;
     if (previous === this) return;

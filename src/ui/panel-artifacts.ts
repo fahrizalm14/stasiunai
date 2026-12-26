@@ -1,3 +1,7 @@
+import type { ArtifactItem, ArtifactSnapshot } from '../core/artifacts.js';
+import type { WorkspaceFiles } from '../core/workspace-files.js';
+import type { Platform } from '../platform/contract.js';
+import type { Conversation } from './state.js';
 import { panelLabel } from './panel-language.js';
 import { t } from '../core/i18n/index.js';
 // Artifacts tab: step & Antigravity artifact discovery, version history, and sandboxed previews.
@@ -17,17 +21,16 @@ import { createDocumentNote, openArtifact, renderFilePreview } from './artifact-
 import { createSpinner } from './spinner.js';
 import { createArtifactViewer } from './artifact-viewer.js';
 
-/**
- * Create the Artifact tab view.
- * @param {HTMLElement} container
- * @param {{
- *   getPlatform: () => import('../platform/contract.js').Platform | null,
- *   onItemsChange?: (items: import('../core/artifacts.js').ArtifactItem[]) => void,
- *   onOpenDocument?: (absPath: string) => Promise<boolean | 'denied'> | boolean,
- *   getWorkspace?: any,
- * }} opts
- */
-export function createArtifactsTab(container, opts) {
+type PanelArtifact = Omit<ArtifactItem, 'source'> & { source?: ArtifactItem['source']|'workspace' };
+type Version = Pick<ArtifactSnapshot, 'version'|'snapshotPath'|'content'>;
+
+/** Create the Artifact tab view. */
+export function createArtifactsTab(container: HTMLElement, opts: {
+  getPlatform: () => Platform | null,
+  onItemsChange?: (items: PanelArtifact[]) => void,
+  onOpenDocument?: (absPath: string) => Promise<boolean | 'denied'> | boolean,
+  getWorkspace?: () => Pick<WorkspaceFiles, 'list'|'capture'>|null,
+}) {
   const doc = container.ownerDocument ?? document;
   container.className = 'panel-tab-view panel-artifacts';
 
@@ -56,15 +59,12 @@ export function createArtifactsTab(container, opts) {
   const { pane: previewPane, title: previewTitle, versionSelect, openAppBtn, finderBtn, body: previewBody } = viewer;
   container.replaceChildren(toolbar, listWrap, emptyEl, previewPane);
 
-  /** @type {import('./state.js').Conversation | null} */
-  let activeConv = null;
+  let activeConv: Conversation | null = null;
   let activeConversationId = '';
   let activeCwd = '~';
   let scope = { cwd: '~', home: '' };
-  /** @type {import('../core/artifacts.js').ArtifactItem[]} */
-  let items = [];
-  /** @type {Map<string, import('../core/artifacts.js').ArtifactItem>} */
-  const openedWorkspace = new Map();
+  let items: PanelArtifact[] = [];
+  const openedWorkspace: Map<string, PanelArtifact> = new Map();
   let selectedPath = '';
   // 'opened' while the selected document shows in the Editor window, 'denied' when the user refused access to
   // its folder. The panel then only shows a note.
@@ -76,21 +76,22 @@ export function createArtifactsTab(container, opts) {
    * Per-conversation version history:
    * Map<convId, Map<filePath, Array<{ version: number, snapshotPath: string|null, content?: string }>>>
    */
-  const historyByConv = new Map();
+  const historyByConv = new Map<string, Map<string, Version[]>>();
 
-  function getHistory(convId, filePath) {
+  function getHistory(convId: string|undefined, filePath: string) {
     if (!convId || !filePath) return [];
     return historyByConv.get(convId)?.get(filePath) || [];
   }
 
-  function recordVersion(convId, filePath, entry) {
-    if (!historyByConv.has(convId)) historyByConv.set(convId, new Map());
-    const convMap = historyByConv.get(convId);
-    if (!convMap.has(filePath)) convMap.set(filePath, []);
-    convMap.get(filePath).push(entry);
+  function recordVersion(convId: string, filePath: string, entry: Version) {
+    const convMap = historyByConv.get(convId) ?? new Map<string, Version[]>();
+    const versions = convMap.get(filePath) ?? [];
+    versions.push(entry);
+    convMap.set(filePath, versions);
+    historyByConv.set(convId, convMap);
   }
 
-  function populateVersions(filePath, selectedVersion = 'latest') {
+  function populateVersions(filePath: string, selectedVersion = 'latest') {
     // Binary documents are recorded without a copy, so only versions with content can be picked.
     const versions = getHistory(activeConv?.id, filePath).filter(v => v.snapshotPath || !documentKindForPath(filePath));
     if (!versions.length) {
@@ -116,7 +117,7 @@ export function createArtifactsTab(container, opts) {
     versionSelect.value = versions.some(v => String(v.version) === selectedVersion) ? selectedVersion : 'latest';
   }
 
-  async function selectedSnapshot(platform, path, versionKey) {
+  async function selectedSnapshot(platform: Platform, path: string, versionKey: string) {
     const versions = getHistory(activeConv?.id, path);
     if (versionKey === 'latest') {
       return versions.length && !(await platform.fs.exists(path)) ? versions.at(-1)?.snapshotPath : null;
@@ -125,7 +126,7 @@ export function createArtifactsTab(container, opts) {
   }
 
   /** Show the header and a loading row for an item; the returned number identifies this preview. */
-  function beginPreview(item) {
+  function beginPreview(item: PanelArtifact) {
     viewer.show();
     previewTitle.textContent = item.name;
     previewTitle.title = item.path;
@@ -141,7 +142,7 @@ export function createArtifactsTab(container, opts) {
   }
 
   /** Show the latest version: documents open straight in their editor, other kinds in the panel. */
-  async function showLatest(item) {
+  async function showLatest(item: PanelArtifact) {
     documentStatus = '';
     if (opts.onOpenDocument && documentKindForPath(item.path)) {
       const seq = beginPreview(item);
@@ -152,7 +153,7 @@ export function createArtifactsTab(container, opts) {
     await renderArtifactPreview(item);
   }
 
-  async function renderArtifactPreview(item, versionKey = 'latest') {
+  async function renderArtifactPreview(item: PanelArtifact, versionKey = 'latest') {
     const platform = opts.getPlatform();
     if (!platform || !item) return;
     const seq = beginPreview(item);
@@ -169,14 +170,14 @@ export function createArtifactsTab(container, opts) {
     }
   }
 
-  function showPreviewError(err) {
+  function showPreviewError(err: unknown) {
     const message = doc.createElement('div');
     message.className = 'panel-empty is-error';
-    message.textContent = err?.message || t('panel.remaining.1');
+    message.textContent = err instanceof Error && err.message ? err.message : t('panel.remaining.1');
     previewBody.replaceChildren(message);
   }
 
-  async function openSelected(reveal) {
+  async function openSelected(reveal: boolean) {
     const platform = opts.getPlatform();
     if (!platform || !selectedPath) return;
     const seq = previewSeq;
@@ -192,7 +193,7 @@ export function createArtifactsTab(container, opts) {
     }
   }
 
-  function selectArtifact(path) {
+  function selectArtifact(path: string) {
     const item = items.find(candidate => candidate.path === path);
     if (!item) return;
     selectedPath = path;
@@ -251,13 +252,15 @@ export function createArtifactsTab(container, opts) {
       scope = { cwd: collected.cwd, home: collected.home };
       if (saved) {
         historyByConv.delete(conv.id);
-        const combined = new Map(collected.items.map(item => [item.path, item]));
+        const combined = new Map<string, PanelArtifact>(collected.items.map(item => [item.path, item]));
         for (const row of saved) {
+          const kind = getArtifactKind(row.path);
+          if (!kind || kind !== row.kind) continue;
           recordVersion(conv.id, row.path, row);
           const existing = combined.get(row.path);
           combined.set(row.path, {
-            ...existing, path: row.path, projectRoot: row.projectRoot, kind: row.kind,
-            name: row.path.split('/').at(-1),
+            ...existing, path: row.path, projectRoot: row.projectRoot, kind,
+            name: row.path.split('/').at(-1) || row.path,
           });
         }
         items = [...combined.values()];
@@ -290,7 +293,7 @@ export function createArtifactsTab(container, opts) {
     }
   }
 
-  async function onTurnDone(conv) {
+  async function onTurnDone(conv: Conversation|null) {
     const platform = opts.getPlatform();
     if (!platform || !conv) return;
     const workspace = conv.persisted && opts.getWorkspace?.();
@@ -320,7 +323,7 @@ export function createArtifactsTab(container, opts) {
     if (typeof document !== 'undefined' && conv === activeConv) await refreshFinishedConversation(conv);
   }
 
-  async function refreshFinishedConversation(conv) {
+  async function refreshFinishedConversation(conv: Conversation) {
     await refresh(conv);
     if (conv !== activeConv || typeof document === 'undefined') return;
     const current = items.find(i => i.path === selectedPath);
@@ -340,14 +343,14 @@ export function createArtifactsTab(container, opts) {
   return {
     selectArtifact,
     /** Refresh the list (the file may be new), then show it. Resolves false when it is not an allowed artifact. */
-    async openPath(path) {
+    async openPath(path: string) {
       if (activeConv) await refresh(activeConv);
       if (!items.some(item => item.path === path)) return false;
       selectArtifact(path);
       return true;
     },
     /** Open a validated workspace file directly in the Artifacts viewer (e.g. from Code Editor Lite). */
-    async openWorkspaceFile(filePath) {
+    async openWorkspaceFile(filePath: string) {
       const platform = opts.getPlatform();
       if (!platform || !filePath || isCredentialPath(filePath)) return false;
       const kind = getArtifactKind(filePath);
@@ -363,7 +366,7 @@ export function createArtifactsTab(container, opts) {
         if (conv !== activeConv || conversationId !== activeConversationId || folder !== activeCwd) return false;
         if (getArtifactKind(canonical) !== kind || isCredentialPath(canonical)) return false;
         scope = nextScope;
-        const item = { path: canonical, name: canonical.split('/').pop() || canonical, kind, source: /** @type {any} */ ('workspace') };
+        const item: PanelArtifact = { path: canonical, name: canonical.split('/').pop() || canonical, kind, source: 'workspace' };
         openedWorkspace.set(canonical, item);
         if (!items.some(existing => existing.path === canonical)) {
           items = [...items, item];
@@ -375,7 +378,7 @@ export function createArtifactsTab(container, opts) {
         return false;
       }
     },
-    setConversation(conv, { refreshNow = true } = {}) {
+    setConversation(conv: Conversation|null, { refreshNow = true } = {}) {
       const id = conv?.id ?? '';
       const cwd = conv?.cwd || '~';
       const switched = id !== activeConversationId || cwd !== activeCwd;

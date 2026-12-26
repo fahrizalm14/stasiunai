@@ -2,26 +2,18 @@
 
 import { createIcon } from '../icons.js';
 
-/**
- * @param {string} tag
- * @param {string} [className]
- * @param {string} [text]
- * @returns {HTMLElement}
- */
-export function el(tag, className = '', text) {
+export type DocumentToast = (message: string, options?: { tone?: 'info'|'success'|'warning'|'error' }) => void;
+
+export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string = '', text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
 }
 
-/**
- * Toolbar button with an accessible name; icon-only when `icon` is set and `showLabel` false.
- * @param {{ label: string, icon?: string, showLabel?: boolean, onClick: () => void, pressed?: boolean, className?: string }} opts
- * @returns {HTMLButtonElement}
- */
-export function toolButton({ label, icon, showLabel = !icon, onClick, pressed, className = '' }) {
-  const btn = /** @type {HTMLButtonElement} */ (el('button', `doc-tool-btn ${className}`.trim()));
+/** Toolbar button with an accessible name; icon-only when `icon` is set and `showLabel` false. */
+export function toolButton({ label, icon, showLabel = !icon, onClick, pressed, className = '' }: { label: string, icon?: string, showLabel?: boolean, onClick: () => void, pressed?: boolean, className?: string }): HTMLButtonElement {
+  const btn = (el('button', `doc-tool-btn ${className}`.trim()) as HTMLButtonElement);
   btn.type = 'button';
   btn.title = label;
   btn.setAttribute('aria-label', label);
@@ -32,25 +24,21 @@ export function toolButton({ label, icon, showLabel = !icon, onClick, pressed, c
   return btn;
 }
 
-/**
- * Role=toolbar group with roving arrow-key focus between its buttons.
- * @param {string} label
- * @param {...HTMLElement} children
- */
-export function toolbar(label, ...children) {
+/** Role=toolbar group with roving arrow-key focus between its buttons. */
+export function toolbar(label: string, ...children: HTMLElement[]) {
   const bar = el('div', 'doc-toolbar');
   bar.setAttribute('role', 'toolbar');
   bar.setAttribute('aria-label', label);
   bar.append(...children);
   bar.addEventListener('keydown', event => {
     if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
-    if (/** @type {HTMLElement} */ (event.target).matches('input, select, textarea')) return;
+    if ((event.target as HTMLElement).matches('input, select, textarea')) return;
     const items = [...bar.querySelectorAll('button:not([disabled]), select, input')];
-    const idx = items.indexOf(/** @type {Element} */ (event.target));
+    const idx = items.indexOf((event.target as Element));
     if (idx === -1) return;
     event.preventDefault();
     const next = items[(idx + (event.key === 'ArrowRight' ? 1 : items.length - 1)) % items.length];
-    /** @type {HTMLElement} */ (next).focus();
+    (next as HTMLElement).focus();
   });
   return bar;
 }
@@ -62,37 +50,28 @@ export function separator() {
   return sep;
 }
 
-/**
- * Notice line (warning/info) shown above a document.
- * @param {string} text
- * @param {'info'|'warning'|'error'} [tone]
- */
-export function notice(text, tone = 'info') {
+/** Notice line (warning/info) shown above a document. */
+export function notice(text: string, tone: 'info'|'warning'|'error' = 'info') {
   const box = el('div', `doc-notice is-${tone}`, text);
   box.setAttribute('role', tone === 'error' ? 'alert' : 'status');
   return box;
 }
 
-/**
- * Walk upward from `node` to find the first element matching `predicate` (works in real and synthetic DOMs).
- * @param {any} node
- * @param {(el: any) => boolean} predicate
- * @param {any} [stopAt]
- * @returns {any}
- */
-export function findAncestor(node, predicate, stopAt = null) {
+/** Walk upward from `node` to find the first element matching `predicate` (works in real and synthetic DOMs). */
+export function findAncestor(node: unknown, predicate: (el: HTMLElement) => boolean, stopAt: HTMLElement|null = null): HTMLElement|null {
   let cur = node;
-  while (cur && cur !== stopAt) {
-    if (predicate(cur)) return cur;
-    cur = cur.parentNode ?? cur.parent ?? null;
+  while (cur && typeof cur === 'object' && cur !== stopAt) {
+    const element = cur as HTMLElement;
+    if (predicate(element)) return element;
+    cur = element.parentNode ?? ('parent' in cur ? cur.parent : null);
   }
   return null;
 }
 
 /** Return true when a keyboard event targets an editable field (native undo applies there). */
-export function isTypingTarget(target) {
-  const node = /** @type {any} */ (target);
-  if (!node) return false;
+export function isTypingTarget(target: unknown) {
+  if (!target || typeof target !== 'object') return false;
+  const node = target as Partial<HTMLElement> & { tag?: string };
   if (node.isContentEditable) return true;
   if (typeof node.matches === 'function') return Boolean(node.matches('input, textarea, select'));
   const tag = String(node.tagName || node.tag || '').toUpperCase();

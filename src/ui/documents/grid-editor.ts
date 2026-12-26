@@ -1,6 +1,8 @@
 // CSV/TSV grid editor: bounded rows and columns, delegated events, view-only sort/filter,
 // and multiline cell editing targeting source rows so sorting never reorders the file.
 
+import type { DocumentToast } from './doc-ui.js';
+
 import { createGridModel } from '../../core/documents/grid-model.js';
 import { decodeDelimitedBytes, encodeDelimitedText } from '../../core/documents/csv.js';
 import { columnName } from '../../core/documents/cell-refs.js';
@@ -9,10 +11,7 @@ import { el, findAncestor, notice, separator, toolButton, toolbar } from './doc-
 const PAGE_ROWS = 200;
 const PAGE_COLS = 40;
 
-/**
- * @param {{ bytes: Uint8Array, kind: 'csv'|'tsv', onChange: () => void, toast?: (msg: string, o?: any) => void }} opts
- */
-export function createGridEditor({ bytes, kind, onChange, toast }) {
+export function createGridEditor({ bytes, kind, onChange, toast }: { bytes: Uint8Array, kind: 'csv'|'tsv', onChange: () => void, toast?: DocumentToast }) {
   let suppressRender = false;
   let pendingDirty = false;
   let lastReportedDirty = false;
@@ -20,7 +19,7 @@ export function createGridEditor({ bytes, kind, onChange, toast }) {
     lastReportedDirty = model.history.isDirty() || pendingDirty;
     onChange();
   };
-  const setPendingDirty = next => {
+  const setPendingDirty = (next: boolean) => {
     pendingDirty = Boolean(next);
     const nowDirty = model.history.isDirty() || pendingDirty;
     if (nowDirty !== lastReportedDirty) emitChange();
@@ -35,14 +34,13 @@ export function createGridEditor({ bytes, kind, onChange, toast }) {
   let limit = PAGE_ROWS;
   let colLimit = PAGE_COLS;
   let active = model.rowCount > 0 ? { row: 0, col: 0 } : { row: -1, col: 0 };
-  let editing = null;
-  let filterTimer = null;
-  /** @type {Map<string, HTMLElement>} */
-  const cellNodes = new Map();
-  let activeCellNode = null;
+  let editing: { row: number, col: number, area: HTMLTextAreaElement, finish: (commit: boolean, moveDelta?: [number, number]|null, restoreFocus?: boolean) => void }|null = null;
+  let filterTimer: ReturnType<typeof setTimeout>|null = null;
+  const cellNodes: Map<string, HTMLElement> = new Map();
+  let activeCellNode: HTMLElement|null = null;
   let renderedCols = 0;
 
-  const filterInput = /** @type {HTMLInputElement} */ (el('input', 'doc-input doc-grid-filter'));
+  const filterInput = (el('input', 'doc-input doc-grid-filter') as HTMLInputElement);
   filterInput.type = 'search';
   filterInput.placeholder = 'Filter baris…';
   filterInput.setAttribute('aria-label', 'Filter baris (hanya tampilan)');
@@ -116,7 +114,7 @@ export function createGridEditor({ bytes, kind, onChange, toast }) {
     delRowBtn.disabled = active.row < 0 || active.row >= model.rowCount;
   }
 
-  function cellEl(row, col) {
+  function cellEl(row: number, col: number) {
     return cellNodes.get(`${row}:${col}`) ?? null;
   }
 
@@ -135,7 +133,7 @@ export function createGridEditor({ bytes, kind, onChange, toast }) {
 
   function focusActive() { activeCellNode?.focus(); }
 
-  function cellNode(row, col, text, isHeader) {
+  function cellNode(row: number, col: number, text: string, isHeader: boolean) {
     const td = el(isHeader ? 'th' : 'td', 'doc-grid-cell', text);
     td.setAttribute('role', isHeader ? 'columnheader' : 'gridcell');
     td.tabIndex = -1;
@@ -145,7 +143,7 @@ export function createGridEditor({ bytes, kind, onChange, toast }) {
     return td;
   }
 
-  function sortButton(col) {
+  function sortButton(col: number) {
     const sort = model.sort;
     const dir = sort?.column === col ? sort.direction : null;
     const th = el('th', 'doc-grid-colhead');
@@ -209,7 +207,7 @@ export function createGridEditor({ bytes, kind, onChange, toast }) {
     return [...(model.hasHeader && model.rowCount ? [0] : []), ...model.viewRows().slice(0, limit)];
   }
 
-  function move(dRow, dCol) {
+  function move(dRow: number, dCol: number) {
     const order = displayOrder();
     if (!order.length) return;
     const idx = Math.max(0, order.indexOf(active.row));
@@ -227,18 +225,18 @@ export function createGridEditor({ bytes, kind, onChange, toast }) {
     if (editing) editing.finish(true);
   }
 
-  function startEdit(row, col, initial) {
+  function startEdit(row: number, col: number, initial?: string) {
     const td = cellEl(row, col);
     if (!td || editing) return;
     active = { row, col };
     syncTabStops();
-    const area = /** @type {HTMLTextAreaElement} */ (el('textarea', 'doc-cell-input'));
+    const area = (el('textarea', 'doc-cell-input') as HTMLTextAreaElement);
     const original = model.cell(row, col);
     area.value = initial ?? original;
     area.rows = Math.min(6, Math.max(1, area.value.split('\n').length));
     area.setAttribute('aria-label', `Sunting sel ${columnName(col)}${row + 1}. Enter simpan, Alt+Enter baris baru, Esc batal.`);
     let done = false;
-    const finish = (commit, moveDelta = null, restoreFocus = false) => {
+    const finish = (commit: boolean, moveDelta: [number, number]|null = null, restoreFocus = false) => {
       if (done) return;
       done = true;
       editing = null;
@@ -248,7 +246,7 @@ export function createGridEditor({ bytes, kind, onChange, toast }) {
       if (commit && value !== original) {
         if (inPlace) suppressRender = true;
         try { model.setCell(row, col, value); }
-        catch (error) { toast?.(error.message, { tone: 'error' }); }
+        catch (error) { toast?.(error instanceof Error ? error.message : String(error), { tone: 'error' }); }
         finally { suppressRender = false; }
       }
       const host = cellEl(row, col);
@@ -279,7 +277,7 @@ export function createGridEditor({ bytes, kind, onChange, toast }) {
     area.addEventListener('blur', () => finish(true));
   }
 
-  const findCell = target => findAncestor(target, n => n.dataset?.row !== undefined && n.dataset?.col !== undefined, table);
+  const findCell = (target: EventTarget|null) => findAncestor(target, n => n.dataset?.row !== undefined && n.dataset?.col !== undefined, table);
   table.addEventListener('click', event => {
     if (editing && editing.area === event.target) return;
     const td = findCell(event.target);
@@ -296,12 +294,13 @@ export function createGridEditor({ bytes, kind, onChange, toast }) {
   });
   table.addEventListener('keydown', event => {
     if (editing || event.isComposing || !findCell(event.target)) return;
-    const keys = { ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowRight: [0, 1], ArrowLeft: [0, -1] };
-    if (keys[event.key]) { event.preventDefault(); move(...keys[event.key]); return; }
+    const keys: Partial<Record<string, [number, number]>> = { ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowRight: [0, 1], ArrowLeft: [0, -1] };
+    const delta = keys[event.key];
+    if (delta) { event.preventDefault(); move(...delta); return; }
     if (event.key === 'Enter' || event.key === 'F2') { event.preventDefault(); startEdit(active.row, active.col); return; }
     if (event.key === 'Delete' || event.key === 'Backspace') {
       event.preventDefault();
-      try { model.setCell(active.row, active.col, ''); } catch (error) { toast?.(error.message, { tone: 'error' }); }
+      try { model.setCell(active.row, active.col, ''); } catch (error) { toast?.(error instanceof Error ? error.message : String(error), { tone: 'error' }); }
       focusActive();
       return;
     }
@@ -327,7 +326,6 @@ export function createGridEditor({ bytes, kind, onChange, toast }) {
     statusText: () => (active.row >= 0 ? `${columnName(active.col)}${active.row + 1}` : ''),
     focus: focusActive,
     destroy() { if (filterTimer) clearTimeout(filterTimer); },
-    /** @internal test hook */
     model,
   };
 }

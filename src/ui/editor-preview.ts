@@ -9,7 +9,7 @@ import { createMarkdownView } from './markdown.js';
 
 const FRAME_DEBOUNCE_MS = 220;
 
-const PREVIEW_EXTENSIONS = {
+const PREVIEW_EXTENSIONS: Record<string, Exclude<ReturnType<typeof previewKindForPath>, null>> = {
   '.md': 'markdown',
   '.markdown': 'markdown',
   '.html': 'html',
@@ -17,12 +17,8 @@ const PREVIEW_EXTENSIONS = {
   '.svg': 'svg',
 };
 
-/**
- * Return the in-editor preview kind for a file path, or null when unsupported.
- * @param {string} filePath
- * @returns {'markdown' | 'html' | 'svg' | null}
- */
-export function previewKindForPath(filePath) {
+/** Return the in-editor preview kind for a file path, or null when unsupported. */
+export function previewKindForPath(filePath: string): 'markdown' | 'html' | 'svg' | null {
   if (typeof filePath !== 'string') return null;
   const base = filePath.split('/').pop() || '';
   const dot = base.lastIndexOf('.');
@@ -31,28 +27,20 @@ export function previewKindForPath(filePath) {
   return Object.hasOwn(PREVIEW_EXTENSIONS, ext) ? PREVIEW_EXTENSIONS[ext] : null;
 }
 
-/**
- * Create a live preview surface inside container for the active Code Editor document.
- * @param {HTMLElement} container
- * @param {{
- *   getPlatform: () => import('../platform/contract.js').Platform | null,
- *   getCwd: () => string,
- * }} opts
- */
-export function createEditorPreview(container, opts) {
+/** Create a live preview surface inside container for the active Code Editor document. */
+export function createEditorPreview(container: HTMLElement, opts: {
+  getPlatform: () => import('../platform/contract.js').Platform | null,
+  getCwd: () => string,
+}) {
   const doc = container.ownerDocument ?? document;
   const pane = doc.createElement('div');
   pane.className = 'editor-preview-pane';
   container.replaceChildren(pane);
 
-  /** @type {ReturnType<typeof createMarkdownView> | null} */
-  let mdView = null;
-  /** @type {HTMLElement | null} */
-  let mdWrap = null;
-  /** @type {ReturnType<typeof setTimeout> | null} */
-  let frameTimer = null;
-  /** @type {'markdown' | 'html' | 'svg' | 'image' | null} */
-  let lastKind = null;
+  let mdView: ReturnType<typeof createMarkdownView> | null = null;
+  let mdWrap: HTMLElement | null = null;
+  let frameTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastKind: 'markdown' | 'html' | 'svg' | 'image' | null = null;
   let lastContent = '';
   let lastImageUrl = '';
   let lastAbsPath = '';
@@ -78,12 +66,12 @@ export function createEditorPreview(container, opts) {
     pane.replaceChildren();
   }
 
-  function renderMarkdown(content, absPath, streaming) {
+  function renderMarkdown(content: string, absPath: string, streaming: boolean) {
     cancelTimer();
     if (!mdView || !mdWrap || lastKind !== 'markdown' || lastAbsPath !== absPath) {
       mdView?.cleanup();
       const targetPath = absPath;
-      const resolveImage = async src => {
+      const resolveImage = async (src: string) => {
         const platform = opts.getPlatform();
         if (!platform || !targetPath) return null;
         const home = normalizePath(await platform.fs.home());
@@ -100,7 +88,7 @@ export function createEditorPreview(container, opts) {
     mdView.update(content, streaming);
   }
 
-  function renderFrame(kind, content, name) {
+  function renderFrame(kind: 'html' | 'svg', content: string, name: string) {
     if (mdView) {
       mdView.cleanup();
       mdView = null;
@@ -112,7 +100,7 @@ export function createEditorPreview(container, opts) {
     pane.replaceChildren(frame);
   }
 
-  function renderImage(imageUrl, name) {
+  function renderImage(imageUrl: string, name: string) {
     if (mdView) {
       mdView.cleanup();
       mdView = null;
@@ -161,18 +149,15 @@ export function createEditorPreview(container, opts) {
     pane.replaceChildren(wrap);
   }
 
-  /**
-   * Update the preview content. Markdown and images render immediately; HTML/SVG debounce during typing.
-   * @param {{
-   *   kind: 'markdown' | 'html' | 'svg' | 'image' | null,
-   *   content?: string,
-   *   imageUrl?: string,
-   *   absPath: string,
-   *   name: string,
-   *   immediate?: boolean,
-   * }} next
-   */
-  function update({ kind, content = '', imageUrl = '', absPath, name, immediate = false }) {
+  /** Update the preview content. Markdown and images render immediately; HTML/SVG debounce during typing. */
+  function update({ kind, content = '', imageUrl = '', absPath, name, immediate = false }: {
+    kind: 'markdown' | 'html' | 'svg' | 'image' | null,
+    content?: string,
+    imageUrl?: string,
+    absPath: string,
+    name: string,
+    immediate?: boolean,
+  }) {
     if (!kind) {
       clear();
       return;
