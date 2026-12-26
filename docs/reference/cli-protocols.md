@@ -4,7 +4,15 @@ Versi di judul bagian adalah versi yang terakhir diuji langsung. Rekaman di `cli
 
 `cli-samples/` memuat keluaran JSONL untuk dua giliran serta empat skenario per agen (`read`, `ls`, `edit`, `invalid-model`). File `.meta.json` menyimpan stderr, kode keluar, sinyal, dan penanda pemotongan. Daftar alat dan katalog panjang dalam JSONL dipadatkan menjadi `"[N items removed]"`.
 
+Contoh perintah di bagian rekaman menggambarkan cara fixture diambil. Jalur runtime yang aktif dijelaskan di bawah.
+
 Adapter mengubah keluaran menjadi event StasiunAI. Status terminal `done.status` memakai `success`, `error`, atau `stopped`.
+
+## Jalur runtime saat ini
+
+- Claude Code menerima prompt melalui stdin dalam mode `--input-format stream-json` dan mengembalikan JSONL. Pada Tanya, `--permission-prompt-tool stdio` mengaktifkan `control_request` dengan subtipe `can_use_tool`.
+- Codex memakai `exec --json` pada Plan, side chat, tugas internal, dan remote. Tanya dan Auto memakai JSON-RPC lewat `app-server --stdio`, membuka thread dengan `thread/start` atau `thread/resume`, lalu memulai giliran dengan `turn/start`. Adapter menanggapi permintaan izin perintah dan perubahan file dengan keputusan untuk satu tindakan.
+- Antigravity lokal memakai `agy acp`. Adapter memuat sesi dengan `session/new` atau `session/load`, mengirim prompt lewat `session/prompt`, dan menerima teks serta pembaruan alat lewat `session/update`. Jalur Tanya menanggapi `session/request_permission` dengan pilihan sekali pakai. Remote memakai keluaran JSONL di bagian rekaman Antigravity.
 
 ## Claude Code 2.1.358
 
@@ -22,7 +30,7 @@ claude -p --output-format stream-json --verbose --include-partial-messages [--mo
 
 ## Codex 0.179.0
 
-Mode Plan, tugas internal, dan giliran remote memakai `exec`. Mode Tanya dan Auto memakai `app-server` (lihat [bagian berikutnya](#codex-app-server-tanya-dan-auto)).
+Mode Plan, side chat, tugas internal, dan giliran remote memakai `exec`. Mode Tanya dan Auto memakai `app-server` (lihat [bagian berikutnya](#codex-app-server-tanya-dan-auto)).
 
 ```sh
 bun ~/.bun/install/global/node_modules/@openai/codex/bin/codex.js exec --json --skip-git-repo-check -C <cwd> -s workspace-write -c 'approval_policy="never"' -- "<prompt>"
@@ -94,4 +102,4 @@ printf ".parameter set :n 'nilai'\nselect :n as v;\n" | /usr/bin/sqlite3 -json d
 
 - `/btw` tidak tersedia di mode `-p` stream-json. Dengan dan tanpa `--disable-slash-commands`, CLI membalas `/btw isn't available in this environment` dan tidak menjalankan apa pun. Jangan mengirim `/btw` sebagai prompt CLI.
 - Side chat memakai `--resume <id> --fork-session --no-session-persistence`. Uji live: jawaban mengingat konteks induk, ID sesi fork berbeda dari induk, dan transkrip induk di `~/.claude/projects/*/<id>.jsonl` identik byte per byte (SHA-256 sama) sebelum dan sesudah.
-- Codex tidak punya fork non-interaktif: `codex fork` hanya TUI tanpa `--json`, dan `exec resume` menambah entri ke thread induk. Side chat untuk Codex ditolak sebelum proses dimulai.
+- Codex tidak punya fork non-interaktif: `codex fork` hanya TUI tanpa `--json`, dan `exec resume` menambah entri ke thread induk. Implementasi saat ini menjalankan sesi Codex sementara yang menerima cuplikan riwayat chat utama sebagai konteks. Antigravity memakai `session/fork` melalui ACP.

@@ -32,14 +32,15 @@ StasiunAI is an open-source macOS chat app for AI coding agents. It runs **Claud
 
 - 🧩 **Multiple AI coding agents in one chat**: Claude Code, OpenAI Codex CLI, and Antigravity.
 - 🔁 **Agent handoff**: when a quota runs out, a summary moves the work to the next agent.
-- ♻️ **Resumable sessions** with `--resume`, `exec resume`, and `--conversation`.
+- ♻️ **Resumable sessions** continue the same agent session on the next turn.
 - 🧱 **Work Block** folds commands, file edits, and tool calls, keeping final answers and checklists visible.
-- 🪟 **Right panel** with Changes, Plan, Terminal, Artifacts, and Memory.
+- 🪟 **Workspace panel** with Changes, Git Graph, Issue, Plan, Background Task, Terminal, Artifacts, Browser, Memory, and Side chat. GitHub issues require a GitHub remote and a signed-in `gh`.
+- 🛠️ **CLI management** for permissions, MCP, skills, and plugins. Supported operations vary by agent.
 - 🧠 **Shared memory** (global, project, session) sent to whichever agent you use.
 - 🌿 **Git worktree per chat** with `.worktreeinclude`, setup commands, and Branch, Commit, and PR actions.
 - 🔒 **Local-first data**: SQLite and full-text search in `~/.stasiunai/`.
 
-The app UI is in Bahasa Indonesia by default. English is planned; see the [backlog](docs/BACKLOG.md).
+The main interface defaults to Bahasa Indonesia. Select English in **Pengaturan → Tampilan & bahasa**.
 
 ## FAQ
 
@@ -67,14 +68,6 @@ StasiunAI has no server of its own. Prompts go to the CLI you chose, which talks
 **How do I report a bug or a security issue?**
 Open an issue with the bug template. For security problems, follow [SECURITY.md](SECURITY.md) instead of filing a public issue.
 
-- **One chat, many agents.** Pick the agent, model, reasoning level, and permission preset per chat. When you switch agents (for example when a quota runs out), StasiunAI sends a handoff summary so the next agent can carry on.
-- **Resumable sessions.** Replying to the same agent continues the same CLI session (`--resume`, `exec resume`, `--conversation`).
-- **Tidy work view.** Agent steps (commands, files, tools) fold into a single **Work Block**. Final answers and checklists stay visible in the chat.
-- **Workspace.** The right panel holds **Changes**, **Plan**, **Terminal**, **Artifacts**, and **Memory**.
-- **Shared memory.** Global, project, and session memory go to whichever agent you are using.
-
-The app UI is in Bahasa Indonesia.
-
 ## How it works
 
 ```text
@@ -87,14 +80,14 @@ The app UI is in Bahasa Indonesia.
  (Claude app)  (browser + Bun)   (no CLI)
      └─────────────┬──────────────────┘
                    │ spawn process, no shell
-     claude  ·  codex  ·  agy   →  JSONL stream
+     claude  ·  codex  ·  agy   →  JSONL / JSON-RPC
                    │
    adapters (src/core/agents) → uniform AgentEvent
                    │
    SQLite (~/.stasiunai/stasiunai.db) · memory · artifacts
 ```
 
-1. You send a message. StasiunAI runs the selected agent's CLI in JSON streaming mode, with an absolute path and an argument array, and no shell.
+1. You send a message. StasiunAI runs the selected agent's CLI using a JSONL stream or a JSON-RPC session, with an absolute path and an argument array, and no shell.
 2. A per-agent **adapter** reads that stream and turns it into uniform events: `text`, `step`, `usage`, `limit`, `done`, and others. A step keeps its identity when its status changes, so the Work Block updates in place.
 3. The UI renders events while they stream, and the store saves them to SQLite. Reopened history reads the same data as the live view.
 4. CLI sessions, handoff summaries, memory, and artifact versions are recorded in `~/.stasiunai/`. Work output stays in your project folder.
@@ -126,7 +119,7 @@ You need macOS, and at least one of the `claude`, `codex`, or `agy` CLIs install
 
 This uses the **artifact desktop app** feature of Claude Desktop. An artifact with the `desktop` capability can be installed as a macOS app with its own window, Dock icon, notifications, and access to local processes and files.
 
-**Quickest way:** open the published artifact at <https://claude.ai/artifact/HnNdHQk9wGGq6fbovpkydg> in Claude Desktop, choose **Install as app** (*Pasang sebagai app*), and skip to step 4. It is built from `main` of this repo.
+**Quickest way:** open the published artifact at <https://claude.ai/artifact/HnNdHQk9wGGq6fbovpkydg> in Claude Desktop, choose **Install as app** (*Pasang sebagai app*), and skip to step 4.
 
 To publish your own copy instead:
 
@@ -153,6 +146,8 @@ bun run dev
 ### 3. Demo mode
 
 Append `&demo=1` to the bridge URL to try the interface with simulated streams. It calls no CLI and uses no quota.
+
+The [Tauri prototype](prototypes/tauri/README.md) is used for migration testing.
 
 ## Data
 

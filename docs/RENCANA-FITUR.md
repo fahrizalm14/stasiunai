@@ -1,8 +1,10 @@
 # Rencana fitur StasiunAI
 
+Dokumen ini mencatat rancangan dan kriteria penerimaan. Untuk perilaku yang tersedia saat ini, lihat [spesifikasi](SPEC.md) dan [backlog verifikasi](BACKLOG.md).
+
 ## 1. Tugas latar dan antrean persisten
 
-Tugas latar berjalan selama jendela StasiunAI terbuka. Kontrak desktop menghentikan proses saat jendela ditutup atau dimuat ulang. Menjalankan tugas setelah aplikasi ditutup memerlukan kajian runtime tersendiri.
+Host artifact desktop menghentikan proses saat jendela ditutup atau dimuat ulang. Pada mode bridge, UI dapat mengadopsi kembali giliran berantre selama proses host masih hidup. Batas adopsi dijelaskan di [kontrak desktop dan bridge](reference/desktop-api.md#sesi-bertahan-bridge-dan-background-task).
 
 - Pengguna dapat pindah chat saat agen bekerja dan memantau semua tugas dari sidebar. Tampilkan status, tautan ke chat asal, dan aksi **Hentikan**. Streaming, Work Block, Rencana, jawaban akhir, dan Artefak mengikuti chat asal. Gunakan izin notifikasi desktop yang sudah tersedia untuk memberi tahu pengguna saat tugas selesai.
 - Simpan prompt, lampiran, agen, model, izin, dan identitas folder kerja di SQLite saat pengguna mengirim. Ambil ID sesi saat tugas mulai agar pesan berikutnya memakai sesi dari giliran sebelumnya. Jalankan FIFO per chat, dengan satu tugas aktif per chat dan folder kerja. Chat di folder lain dapat memakai slot yang tersedia. Pengguna dapat membatalkan pesan yang masih mengantre.
@@ -16,7 +18,7 @@ Tugas latar berjalan selama jendela StasiunAI terbuka. Kontrak desktop menghenti
 
 - Tampilkan kartu **Butuh jawaban** di chat dengan pilihan atau isian bebas. Simpan pertanyaan, status, dan jawaban agar kartu tersedia setelah pindah chat atau buka ulang. Saat menunggu, tugas melepas slot agen dan antrean chat terkait tertahan. Setelah dijawab, lanjutkan sesi yang sama dengan jawaban pengguna sebelum mengambil pesan biasa berikutnya.
 - Uji format pertanyaan terstruktur di akhir giliran pada Claude Code, Codex, dan Antigravity, mengikuti pola cadangan Rencana. Parser menerima blok valid dari pesan agen dan menampilkan blok yang gagal diparse sebagai teks.
-- Uji dukungan interaktif di tengah giliran per adapter. Runtime bersama saat ini menutup `stdin` setelah input awal. Codex mendokumentasikan permintaan input native melalui App Server sebagai fitur eksperimental.
+- Uji dukungan interaktif di tengah giliran per adapter. Gunakan [protokol CLI](reference/cli-protocols.md#jalur-runtime-saat-ini) untuk membedakan dukungan input di setiap jalur. Jalur persetujuan alat dan alur pertanyaan pengguna punya kriteria uji tersendiri.
 
 **Kriteria penerimaan.** Pertanyaan di chat A tetap bisa dijawab setelah aplikasi dibuka ulang, chat B tetap berjalan, dan pengiriman jawaban dua kali hanya menghasilkan satu giliran lanjutan.
 
@@ -32,7 +34,7 @@ Jika adapter dapat memastikan bahwa penolakan izin menghalangi hasil yang dimint
 | Izin desktop dapat diubah oleh pengguna | **Kelola izin** membuka pengaturan izin desktop. Setelah pengguna kembali, periksa status izin sebelum menawarkan **Coba lagi**. |
 | Kebijakan sesi atau host memblokir penulisan | Jelaskan batasannya dan tampilkan **Buka pengaturan izin** jika aplikasi dapat membuka pengaturan yang relevan. Jika pengaturan dikelola di luar aplikasi, jelaskan bahwa tugas perlu dilanjutkan di sesi yang mengizinkan penulisan ke folder proyek. |
 
-Gunakan informasi izin efektif dan event adapter untuk menentukan aksi yang tersedia. Pesan log saja belum cukup untuk menentukan sumber pembatasan. Simpan status dan konteks pemulihan agar kartu masih berfungsi saat riwayat dibuka kembali. Setelah pengguna memilih izin, perbarui konteks percobaan yang diblokir dan pertahankan izin untuk tugas lain. Persetujuan saat proses masih berjalan memerlukan jalur dua arah yang telah diverifikasi pada CLI terkait. Adapter Codex saat ini menjalankan `exec` dengan `approval_policy="never"`.
+Gunakan informasi izin efektif dan event adapter untuk menentukan aksi yang tersedia. Pesan log saja belum cukup untuk menentukan sumber pembatasan. Simpan status dan konteks pemulihan agar kartu masih berfungsi saat riwayat dibuka kembali. Setelah pengguna memilih izin, perbarui konteks percobaan yang diblokir dan pertahankan izin untuk tugas lain. Persetujuan saat proses masih berjalan memerlukan jalur dua arah yang telah diverifikasi pada CLI terkait. Jalur `codex exec` memakai `approval_policy="never"`. Pada Tanya, adapter memakai App Server untuk persetujuan per aksi.
 
 **Kriteria penerimaan.** Percobaan simpan pada preset **Hanya baca** menawarkan **Edit di folder** ketika platform mendukungnya. Konfirmasi menjalankan satu percobaan dengan izin baru dan lampiran yang sama. Penolakan oleh kebijakan host menampilkan aksi yang sesuai dengan kemampuan aplikasi. Log teknis dapat dibuka dari detail, dan status **Selesai** tetap tersedia bila agen berhasil mencapai hasil yang diminta.
 

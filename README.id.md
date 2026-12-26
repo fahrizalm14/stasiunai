@@ -32,14 +32,15 @@ StasiunAI adalah aplikasi chat macOS open-source untuk agen AI coding. Aplikasi 
 
 - 🧩 **Banyak agen AI coding dalam satu chat**: Claude Code, OpenAI Codex CLI, dan Antigravity.
 - 🔁 **Handoff antaragen**: saat kuota habis, ringkasan memindahkan pekerjaan ke agen berikutnya.
-- ♻️ **Sesi bisa dilanjutkan** dengan `--resume`, `exec resume`, dan `--conversation`.
+- ♻️ **Sesi bisa dilanjutkan** saat Anda mengirim giliran berikutnya ke agen yang sama.
 - 🧱 **Work Block** melipat perintah, perubahan file, dan pemanggilan alat, sementara jawaban akhir dan checklist tetap terlihat.
-- 🪟 **Panel kanan** berisi Perubahan, Rencana, Terminal, Artefak, dan Memori.
+- 🪟 **Panel ruang kerja** berisi Perubahan, Git Graph, Issue, Rencana, Background Task, Terminal, Artefak, Browser, Memori, dan Side chat. Issue GitHub memerlukan remote GitHub dan `gh` yang sudah login.
+- 🛠️ **Pengelolaan CLI** untuk izin, MCP, skill, dan plugin. Dukungan operasi berbeda menurut agen.
 - 🧠 **Memori bersama** (global, proyek, sesi) yang dikirim ke agen mana pun yang Anda pakai.
 - 🌿 **Git worktree per chat** dengan `.worktreeinclude`, perintah setup, dan aksi Branch, Commit, serta PR.
 - 🔒 **Data tersimpan lokal**: SQLite dan pencarian teks penuh di `~/.stasiunai/`.
 
-UI aplikasi memakai Bahasa Indonesia secara bawaan. Dukungan Bahasa Inggris direncanakan; lihat [backlog](docs/BACKLOG.md).
+Antarmuka utama memakai Bahasa Indonesia secara bawaan. Pilih English lewat **Pengaturan → Tampilan & bahasa**.
 
 ## Tanya Jawab (FAQ)
 
@@ -67,12 +68,6 @@ StasiunAI tidak punya server sendiri. Prompt dikirim ke CLI yang Anda pilih, yan
 **Bagaimana melaporkan bug atau masalah keamanan?**
 Buka issue dengan template bug. Untuk masalah keamanan, ikuti [SECURITY.md](SECURITY.md) dan jangan membuat issue publik.
 
-- **Satu chat, banyak agen.** Pilih agen, model, tingkat reasoning, dan preset izin per chat. Saat berpindah agen (misalnya karena kuota habis), StasiunAI mengirim ringkasan handoff supaya agen berikutnya bisa melanjutkan pekerjaan.
-- **Melanjutkan sesi.** Balasan ke agen yang sama memakai sesi CLI yang sama (`--resume`, `exec resume`, `--conversation`).
-- **Proses kerja yang rapi.** Langkah agen (perintah, file, alat) dilipat ke satu **Work Block**. Jawaban akhir dan checklist tetap terlihat di chat.
-- **Ruang kerja.** Panel kanan berisi **Perubahan**, **Rencana**, **Terminal**, **Artefak**, dan **Memori**.
-- **Memori bersama.** Memori global, proyek, dan sesi dikirim ke agen mana pun yang sedang dipakai.
-
 ## Cara kerja
 
 ```text
@@ -85,14 +80,14 @@ Buka issue dengan template bug. Untuk masalah keamanan, ikuti [SECURITY.md](SECU
  (app Claude)  (browser + Bun)   (tanpa CLI)
      └─────────────┬──────────────────┘
                    │ spawn proses, tanpa shell
-     claude  ·  codex  ·  agy   →  JSONL stream
+     claude  ·  codex  ·  agy   →  JSONL / JSON-RPC
                    │
    adapter (src/core/agents) → AgentEvent seragam
                    │
    SQLite (~/.stasiunai/stasiunai.db) · memori · artefak
 ```
 
-1. Anda mengirim pesan. StasiunAI menjalankan CLI agen yang dipilih dengan mode keluaran JSON stream, path absolut, dan array argumen, tanpa shell.
+1. Anda mengirim pesan. StasiunAI menjalankan CLI agen yang dipilih melalui aliran JSONL atau sesi JSON-RPC, path absolut, dan array argumen, tanpa shell.
 2. **Adapter** untuk tiap agen membaca stream itu dan mengubahnya menjadi event seragam: `text`, `step`, `usage`, `limit`, `done`, dan lainnya. Langkah yang statusnya berubah tetap memakai identitas yang sama, jadi Work Block diperbarui di tempat.
 3. UI menampilkan event saat streaming, dan store menyimpannya ke SQLite. Riwayat yang dibuka ulang memakai data yang sama dengan tampilan live.
 4. Sesi CLI, ringkasan handoff, memori, dan versi artefak tercatat di `~/.stasiunai/`. File hasil kerja tetap berada di folder proyek Anda.
@@ -124,7 +119,7 @@ Persyaratan umum: macOS, serta minimal satu dari CLI `claude`, `codex`, atau `ag
 
 Cara ini memakai fitur **app desktop artifact** di Claude Desktop. Artifact dengan capability `desktop` bisa dipasang sebagai app macOS yang punya jendela sendiri, ikon di Dock, notifikasi, dan akses ke proses serta file lokal.
 
-**Cara tercepat:** buka artifact yang sudah di-publish di <https://claude.ai/artifact/HnNdHQk9wGGq6fbovpkydg> lewat Claude Desktop, pilih **Pasang sebagai app**, lalu lanjut ke langkah 4. Artifact ini dibuat dari branch `main` repo ini.
+**Cara tercepat:** buka artifact yang sudah di-publish di <https://claude.ai/artifact/HnNdHQk9wGGq6fbovpkydg> lewat Claude Desktop, pilih **Pasang sebagai app**, lalu lanjut ke langkah 4.
 
 Kalau ingin mem-publish salinan sendiri:
 
@@ -151,6 +146,8 @@ bun run dev
 ### 3. Mode demo
 
 Tambahkan `&demo=1` ke URL bridge untuk mencoba antarmuka dengan aliran tiruan, tanpa memanggil CLI dan tanpa memakai kuota.
+
+[Prototipe Tauri](prototypes/tauri/README.md) digunakan untuk pengujian migrasi.
 
 ## Data
 
