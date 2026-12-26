@@ -1,9 +1,8 @@
 // Document editor file classification: which extensions open a dedicated document editor.
 
-/** @typedef {'csv'|'tsv'|'xlsx'|'xls'|'docx'|'pptx'|'pdf'} DocumentKind */
+export type DocumentKind = 'csv' | 'tsv' | 'xlsx' | 'xls' | 'docx' | 'pptx' | 'pdf';
 
-/** @type {Record<string, DocumentKind>} */
-export const DOCUMENT_EXTENSIONS = {
+export const DOCUMENT_EXTENSIONS: Record<string, DocumentKind> = {
   '.csv': 'csv',
   '.tsv': 'tsv',
   '.xlsx': 'xlsx',
@@ -15,8 +14,7 @@ export const DOCUMENT_EXTENSIONS = {
 
 // Base64 output of the bounded reader passes through proc.run (16 MiB stdout cap),
 // so binary files must stay below ~12 MiB after encoding overhead.
-/** @type {Record<DocumentKind, number>} */
-export const MAX_DOCUMENT_BYTES = {
+export const MAX_DOCUMENT_BYTES: Record<DocumentKind, number> = {
   csv: 5 * 1024 * 1024,
   tsv: 5 * 1024 * 1024,
   xlsx: 10 * 1024 * 1024,
@@ -26,41 +24,25 @@ export const MAX_DOCUMENT_BYTES = {
   pdf: 10 * 1024 * 1024,
 };
 
-/**
- * Return the lowercase extension (with dot) of a path's basename.
- * @param {string} filePath
- * @returns {string}
- */
-export function extensionOf(filePath) {
+/** Return the lowercase extension (with dot) of a path's basename. */
+export function extensionOf(filePath: string): string {
   const base = String(filePath ?? '').split('/').pop() || '';
   const dot = base.lastIndexOf('.');
   return dot > 0 ? base.slice(dot).toLowerCase() : '';
 }
 
-/**
- * Determine which document editor handles a path, or null for the text editor.
- * @param {string} filePath
- * @returns {DocumentKind | null}
- */
-export function documentKindForPath(filePath) {
+/** Determine which document editor handles a path, or null for the text editor. */
+export function documentKindForPath(filePath: string): DocumentKind | null {
   return DOCUMENT_EXTENSIONS[extensionOf(filePath)] ?? null;
 }
 
-/**
- * Return true when the document kind is stored as binary (zip/OLE/PDF) rather than text.
- * @param {DocumentKind | null} kind
- * @returns {boolean}
- */
-export function isBinaryDocumentKind(kind) {
+/** Return true when the document kind is stored as binary (zip/OLE/PDF) rather than text. */
+export function isBinaryDocumentKind(kind: DocumentKind | null): boolean {
   return kind === 'xlsx' || kind === 'xls' || kind === 'docx' || kind === 'pptx' || kind === 'pdf';
 }
 
-/**
- * Detect the real container format from leading bytes.
- * @param {Uint8Array} bytes
- * @returns {'zip'|'ole'|'pdf'|'unknown'}
- */
-export function sniffContainer(bytes) {
+/** Detect the real container format from leading bytes. */
+export function sniffContainer(bytes: Uint8Array): 'zip' | 'ole' | 'pdf' | 'unknown' {
   const b = bytes || new Uint8Array();
   if (b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04) return 'zip';
   if (b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0) return 'ole';
@@ -73,11 +55,8 @@ export function sniffContainer(bytes) {
 /**
  * Explain why bytes cannot be opened as the expected kind, or return null when they look valid.
  * OOXML files that are OLE containers are password-protected (encrypted) packages.
- * @param {DocumentKind} kind
- * @param {Uint8Array} bytes
- * @returns {string | null}
  */
-export function containerProblem(kind, bytes) {
+export function containerProblem(kind: DocumentKind, bytes: Uint8Array): string | null {
   if (kind === 'csv' || kind === 'tsv') return null;
   if (!bytes?.length) return 'File kosong atau tidak dapat dibaca.';
   const container = sniffContainer(bytes);

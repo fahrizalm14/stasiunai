@@ -1,25 +1,22 @@
 // RFC 4180-style CSV/TSV parsing and serialization that round-trips unchanged files byte-for-byte.
 
-/**
- * @typedef {{
- *   rows: string[][],
- *   quoted: boolean[][],
- *   delimiter: string,
- *   lineEnding: '\n'|'\r\n'|'\r',
- *   bom: boolean,
- *   trailingNewline: boolean,
- *   literal?: boolean,
- * }} DelimitedDoc
- */
+export type LineEnding = '\n' | '\r\n' | '\r';
+
+export interface DelimitedDoc {
+  rows: string[][];
+  quoted: boolean[][];
+  delimiter: string;
+  lineEnding: LineEnding;
+  bom: boolean;
+  trailingNewline: boolean;
+  literal?: boolean;
+}
 
 /**
  * Pick the delimiter: TSV is always tab; CSV uses ';' only when the first record has more
  * unquoted semicolons than commas (common in locales with decimal commas).
- * @param {string} text
- * @param {'csv'|'tsv'} kind
- * @returns {string}
  */
-export function detectDelimiter(text, kind) {
+export function detectDelimiter(text: string, kind: 'csv' | 'tsv'): string {
   if (kind === 'tsv') return '\t';
   let commas = 0;
   let semis = 0;
@@ -34,7 +31,7 @@ export function detectDelimiter(text, kind) {
   return semis > commas ? ';' : ',';
 }
 
-function detectLineEnding(text) {
+function detectLineEnding(text: string): LineEnding {
   let inQuotes = false;
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i];
@@ -48,22 +45,20 @@ function detectLineEnding(text) {
 /**
  * Parse delimited text. Quoted fields may contain delimiters, quotes ("") and newlines.
  * With quotes=false (literal TSV) quote characters are ordinary text.
- * @param {string} input
- * @param {{ kind?: 'csv'|'tsv', delimiter?: string, quotes?: boolean }} [opts]
- * @returns {DelimitedDoc}
  */
-export function parseDelimited(input, { kind = 'csv', delimiter, quotes = true } = {}) {
+export function parseDelimited(
+  input: string,
+  { kind = 'csv', delimiter, quotes = true }: { kind?: 'csv' | 'tsv'; delimiter?: string; quotes?: boolean } = {},
+): DelimitedDoc {
   let text = String(input ?? '');
   const bom = text.charCodeAt(0) === 0xfeff;
   if (bom) text = text.slice(1);
   const delim = delimiter || detectDelimiter(text, kind);
   const lineEnding = detectLineEnding(text);
-  /** @type {string[][]} */
-  const rows = [];
-  /** @type {boolean[][]} */
-  const quoted = [];
-  let row = [];
-  let rowQuoted = [];
+  const rows: string[][] = [];
+  const quoted: boolean[][] = [];
+  let row: string[] = [];
+  let rowQuoted: boolean[] = [];
   let field = '';
   let fieldQuoted = false;
   let inQuotes = false;
@@ -99,26 +94,18 @@ export function parseDelimited(input, { kind = 'csv', delimiter, quotes = true }
   return { rows, quoted, delimiter: delim, lineEnding, bom, trailingNewline, literal: !quotes };
 }
 
-/**
- * Quote a field when required, or when it was quoted in the source file.
- * @param {string} value
- * @param {string} delimiter
- * @param {boolean} wasQuoted
- * @returns {string}
- */
-export function formatField(value, delimiter, wasQuoted = false) {
+/** Quote a field when required, or when it was quoted in the source file. */
+export function formatField(value: string, delimiter: string, wasQuoted = false): string {
   const text = String(value ?? '');
   const needs = text.includes(delimiter) || text.includes('"') || text.includes('\n') || text.includes('\r');
   if (!needs && !wasQuoted) return text;
   return `"${text.replace(/"/g, '""')}"`;
 }
 
-/**
- * Serialize rows back to text using the source file's delimiter, line ending, and BOM.
- * @param {Pick<DelimitedDoc, 'rows'|'delimiter'|'lineEnding'|'bom'|'trailingNewline'|'literal'> & { quoted?: boolean[][] }} doc
- * @returns {string}
- */
-export function serializeDelimited(doc) {
+/** Serialize rows back to text using the source file's delimiter, line ending, and BOM. */
+export function serializeDelimited(
+  doc: Pick<DelimitedDoc, 'rows' | 'delimiter' | 'lineEnding' | 'bom' | 'trailingNewline' | 'literal'> & { quoted?: boolean[][] },
+): string {
   const { rows, delimiter, lineEnding, bom, trailingNewline } = doc;
   const quoted = doc.quoted || [];
   const body = rows
@@ -127,19 +114,11 @@ export function serializeDelimited(doc) {
   return `${bom ? '\uFEFF' : ''}${body}${trailingNewline && rows.length ? lineEnding : ''}`;
 }
 
-/**
- * Decode CSV bytes as UTF-8 while keeping a leading BOM as U+FEFF (TextDecoder strips it by default).
- * @param {Uint8Array} bytes
- * @returns {string}
- */
-export function decodeDelimitedBytes(bytes) {
+/** Decode CSV bytes as UTF-8 while keeping a leading BOM as U+FEFF (TextDecoder strips it by default). */
+export function decodeDelimitedBytes(bytes: Uint8Array): string {
   return new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes);
 }
 
-/**
- * @param {string} text
- * @returns {Uint8Array}
- */
-export function encodeDelimitedText(text) {
+export function encodeDelimitedText(text: string): Uint8Array {
   return new TextEncoder().encode(text);
 }

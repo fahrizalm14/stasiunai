@@ -1,9 +1,15 @@
 // Namespace-aware XML helpers for OOXML parts. The parser is injected so core code runs
 // in the browser (DOMParser) and in Bun tests (@xmldom/xmldom) alike.
 
-/**
- * @typedef {{ parse: (text: string) => Document, serialize: (doc: Document) => string }} XmlCodec
- */
+export interface XmlCodec {
+  parse: (text: string) => Document;
+  serialize: (doc: Document) => string;
+}
+
+export interface XmlCodecImpl {
+  DOMParser: new () => { parseFromString: (text: string, mimeType: string) => Document };
+  XMLSerializer: new () => { serializeToString: (doc: Document) => string };
+}
 
 export const NS = {
   main: 'http://schemas.openxmlformats.org/spreadsheetml/2006/main',
@@ -19,87 +25,60 @@ export const NS = {
   xdr: 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing',
 };
 
-/**
- * Build a codec from DOMParser/XMLSerializer-compatible constructors.
- * @param {{ DOMParser: any, XMLSerializer: any }} impl
- * @returns {XmlCodec}
- */
-export function createXmlCodec({ DOMParser, XMLSerializer }) {
+/** Build a codec from DOMParser/XMLSerializer-compatible constructors. */
+export function createXmlCodec({ DOMParser, XMLSerializer }: XmlCodecImpl): XmlCodec {
   return {
-    parse(text) {
+    parse(text: string) {
       const doc = new DOMParser().parseFromString(String(text), 'application/xml');
       const err = doc.getElementsByTagName('parsererror')[0];
       if (err || !doc.documentElement) throw new Error('Bagian XML dokumen rusak.');
       return doc;
     },
-    serialize(doc) {
+    serialize(doc: Document) {
       const out = new XMLSerializer().serializeToString(doc);
       return out.startsWith('<?xml') ? out : `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${out}`;
     },
   };
 }
 
-/**
- * Direct element children with the given namespace and local name ('*' matches any).
- * @param {Element|Document|null|undefined} el
- * @param {string} ns
- * @param {string} local
- * @returns {Element[]}
- */
-export function kids(el, ns, local) {
-  const out = [];
+/** Direct element children with the given namespace and local name ('*' matches any). */
+export function kids(el: Element | Document | null | undefined, ns: string, local: string): Element[] {
+  const out: Element[] = [];
   for (let node = el?.firstChild; node; node = node.nextSibling) {
     if (node.nodeType !== 1) continue;
-    const elem = /** @type {Element} */ (node);
+    const elem = node as Element;
     if ((ns === '*' || elem.namespaceURI === ns) && (local === '*' || elem.localName === local)) out.push(elem);
   }
   return out;
 }
 
-/** @returns {Element|null} */
-export function kid(el, ns, local) {
+export function kid(el: Element | Document | null | undefined, ns: string, local: string): Element | null {
   return kids(el, ns, local)[0] ?? null;
 }
 
-/**
- * Descendants in document order.
- * @param {Element|Document|null|undefined} el
- * @param {string} ns
- * @param {string} local
- * @returns {Element[]}
- */
-export function all(el, ns, local) {
+/** Descendants in document order. */
+export function all(el: Element | Document | null | undefined, ns: string, local: string): Element[] {
   if (!el) return [];
   return Array.from(el.getElementsByTagNameNS(ns, local));
 }
 
 /** First descendant or null. */
-export function find(el, ns, local) {
+export function find(el: Element | Document | null | undefined, ns: string, local: string): Element | null {
   return all(el, ns, local)[0] ?? null;
 }
 
-/**
- * Walk a path of [ns, local] pairs through direct children.
- * @param {Element|Document|null} el
- * @param {...[string, string]} steps
- * @returns {Element|null}
- */
-export function path(el, ...steps) {
-  let cur = el;
+/** Walk a path of [ns, local] pairs through direct children. */
+export function path(el: Element | Document | null, ...steps: [string, string][]): Element | null {
+  let cur: Element | Document | null = el;
   for (const [ns, local] of steps) {
     cur = kid(cur, ns, local);
     if (!cur) return null;
   }
-  return /** @type {Element|null} */ (cur);
+  return cur as Element | null;
 }
 
-/**
- * Namespaced attribute or plain attribute value.
- * @param {Element|null} el
- * @param {string} name e.g. 'val' or 'r:id'
- * @returns {string|null}
- */
-export function attr(el, name) {
+/** Namespaced attribute or plain attribute value. */
+export function attr(el: Element | null, name: string): string | null {
   if (!el) return null;
   if (name.startsWith('r:')) {
     const val = el.getAttributeNS(NS.rel, name.slice(2));
@@ -112,35 +91,24 @@ export function attr(el, name) {
   return el.hasAttribute(name) ? el.getAttribute(name) : null;
 }
 
-/**
- * Create a namespaced element using the document's existing prefix for that namespace.
- * @param {Document} doc
- * @param {string} ns
- * @param {string} local
- * @returns {Element}
- */
-export function make(doc, ns, local) {
+/** Create a namespaced element using the document's existing prefix for that namespace. */
+export function make(doc: Document, ns: string, local: string): Element {
   const prefix = doc.documentElement.lookupPrefix(ns);
   return doc.createElementNS(ns, prefix ? `${prefix}:${local}` : local);
 }
 
 /** Remove every child node. */
-export function clear(el) {
+export function clear(el: Node): void {
   while (el.firstChild) el.removeChild(el.firstChild);
 }
 
 /** Remove an element from its parent. */
-export function detach(el) {
+export function detach(el: Node | null | undefined): void {
   el?.parentNode?.removeChild(el);
 }
 
-/**
- * Resolve a relationship target relative to the part that owns the .rels file.
- * @param {string} partPath e.g. 'xl/worksheets/sheet1.xml'
- * @param {string} target e.g. '../drawings/drawing1.xml'
- * @returns {string}
- */
-export function resolvePartPath(partPath, target) {
+/** Resolve a relationship target relative to the part that owns the .rels file. */
+export function resolvePartPath(partPath: string, target: string): string {
   if (target.startsWith('/')) return target.slice(1);
   const parts = partPath.split('/').slice(0, -1);
   for (const seg of target.split('/')) {
@@ -151,7 +119,7 @@ export function resolvePartPath(partPath, target) {
 }
 
 /** Path of the .rels part for a given part. */
-export function relsPathFor(partPath) {
+export function relsPathFor(partPath: string): string {
   const idx = partPath.lastIndexOf('/');
   return `${partPath.slice(0, idx + 1)}_rels/${partPath.slice(idx + 1)}.rels`;
 }

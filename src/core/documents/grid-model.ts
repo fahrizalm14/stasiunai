@@ -4,13 +4,17 @@
 import { createHistory } from './history.js';
 import { parseDelimited, serializeDelimited } from './csv.js';
 
-/**
- * @typedef {{ column: number, direction: 'asc'|'desc' } | null} GridSort
- */
+export type GridSort = { column: number; direction: 'asc' | 'desc' } | null;
+
+export interface GridModelOptions {
+  kind?: 'csv' | 'tsv';
+  onChange?: () => void;
+  onViewChange?: () => void;
+}
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
-function compareCells(a, b) {
+function compareCells(a: string, b: string): number {
   const na = Number(a);
   const nb = Number(b);
   const aNum = a.trim() !== '' && Number.isFinite(na);
@@ -21,11 +25,7 @@ function compareCells(a, b) {
   return collator.compare(a, b);
 }
 
-/**
- * @param {string} text
- * @param {{ kind?: 'csv'|'tsv', onChange?: () => void, onViewChange?: () => void }} [opts]
- */
-export function createGridModel(text, { kind = 'csv', onChange, onViewChange = onChange } = {}) {
+export function createGridModel(text: string, { kind = 'csv', onChange, onViewChange = onChange }: GridModelOptions = {}) {
   let doc = parseDelimited(text, { kind });
   // Literal TSV (no quoting) when quote-aware parsing cannot reproduce the file exactly.
   if (kind === 'tsv' && serializeDelimited(doc) !== text) {
@@ -35,24 +35,21 @@ export function createGridModel(text, { kind = 'csv', onChange, onViewChange = o
   // False when saving would normalize quoting or mixed line endings even without edits.
   const exactRoundTrip = serializeDelimited(doc) === text;
   let hasHeader = doc.rows.length > 1;
-  /** @type {GridSort} */
-  let sort = null;
+  let sort: GridSort = null;
   let filter = '';
-  /** @type {number[] | null} */
-  let cachedView = null;
-  /** @type {number | null} */
-  let cachedCols = null;
+  let cachedView: number[] | null = null;
+  let cachedCols: number | null = null;
   const invalidateData = () => { cachedView = null; cachedCols = null; };
   const invalidateView = () => { cachedView = null; };
   const history = createHistory({ onChange: () => { invalidateData(); onChange?.(); } });
 
-  const columnCount = () => {
+  const columnCount = (): number => {
     if (cachedCols === null) cachedCols = doc.rows.reduce((max, row) => Math.max(max, row.length), 0);
     return cachedCols;
   };
-  const cell = (row, col) => doc.rows[row]?.[col] ?? '';
+  const cell = (row: number, col: number): string => doc.rows[row]?.[col] ?? '';
 
-  function writeCell(row, col, value) {
+  function writeCell(row: number, col: number, value: string): void {
     const target = doc.rows[row];
     while (target.length <= col) {
       target.push('');
@@ -70,23 +67,18 @@ export function createGridModel(text, { kind = 'csv', onChange, onViewChange = o
     columnCount,
     cell,
     get hasHeader() { return hasHeader; },
-    setHasHeader(next) { hasHeader = Boolean(next); invalidateView(); onViewChange?.(); },
+    setHasHeader(next: boolean) { hasHeader = Boolean(next); invalidateView(); onViewChange?.(); },
     get sort() { return sort; },
     get filter() { return filter; },
-    /** @param {GridSort} next */
-    setSort(next) { sort = next; invalidateView(); onViewChange?.(); },
-    /** @param {string} next */
-    setFilter(next) { filter = String(next ?? ''); invalidateView(); onViewChange?.(); },
+    setSort(next: GridSort) { sort = next; invalidateView(); onViewChange?.(); },
+    setFilter(next: string) { filter = String(next ?? ''); invalidateView(); onViewChange?.(); },
 
-    /**
-     * Source row indices in display order (header excluded), after filter and sort.
-     * @returns {number[]}
-     */
-    viewRows() {
+    /** Source row indices in display order (header excluded), after filter and sort. */
+    viewRows(): number[] {
       if (cachedView) return cachedView;
       const start = hasHeader ? 1 : 0;
       const query = filter.trim().toLocaleLowerCase();
-      const out = [];
+      const out: number[] = [];
       for (let r = start; r < doc.rows.length; r += 1) {
         if (!query || doc.rows[r].some(value => value.toLocaleLowerCase().includes(query))) out.push(r);
       }
@@ -99,14 +91,8 @@ export function createGridModel(text, { kind = 'csv', onChange, onViewChange = o
       return out;
     },
 
-    /**
-     * Set a cell addressed by source row index.
-     * @param {number} row
-     * @param {number} col
-     * @param {string} value
-     * @returns {boolean} true when the value changed.
-     */
-    setCell(row, col, value) {
+    /** Set a cell addressed by source row index. Returns true when the value changed. */
+    setCell(row: number, col: number, value: string): boolean {
       if (!doc.rows[row] || col < 0) return false;
       const before = cell(row, col);
       const after = String(value ?? '');
@@ -130,17 +116,17 @@ export function createGridModel(text, { kind = 'csv', onChange, onViewChange = o
     },
 
     /** Append an empty row (source order) and return its index. */
-    addRow() {
+    addRow(): number {
       const width = Math.max(columnCount(), 1);
       const index = doc.rows.length;
-      const apply = () => { doc.rows.push(Array(width).fill('')); doc.quoted.push(Array(width).fill(false)); };
+      const apply = () => { doc.rows.push(Array<string>(width).fill('')); doc.quoted.push(Array<boolean>(width).fill(false)); };
       apply();
       history.push({ label: 'add-row', undo: () => { doc.rows.pop(); doc.quoted.pop(); }, redo: apply });
       return index;
     },
 
-    /** @param {number} row Source row index. */
-    deleteRow(row) {
+    /** @param row Source row index. */
+    deleteRow(row: number): boolean {
       if (!doc.rows[row]) return false;
       const saved = doc.rows[row];
       const savedQuoted = doc.quoted[row];

@@ -3,25 +3,43 @@
 
 import { NS, attr, kid, kids, make } from './xml.js';
 import { formatNumber, isError } from './formula-functions.js';
+import type { FormulaScalar } from './formula-functions.js';
 
-/** @typedef {{ bold: boolean, italic: boolean, underline: boolean, fill: string, align: string, numFmt: string }} CellLook */
-/** @typedef {{ bold?: boolean, italic?: boolean, underline?: boolean, fill?: string, align?: string }} FormatChange */
+export interface CellLook {
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  fill: string;
+  align: string;
+  numFmt: string;
+}
 
-const BUILTIN_FORMATS = {
+export interface FormatChange {
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  fill?: string;
+  align?: string;
+}
+
+export interface StyleBook {
+  look: (index: number) => CellLook;
+  derive: (base: number, change: FormatChange) => number;
+  available: boolean;
+}
+
+const BUILTIN_FORMATS: Record<number, string> = {
   0: 'General', 1: '0', 2: '0.00', 3: '#,##0', 4: '#,##0.00', 9: '0%', 10: '0.00%',
   14: 'yyyy-mm-dd', 15: 'd-mmm-yy', 16: 'd-mmm', 17: 'mmm-yy', 22: 'yyyy-mm-dd hh:mm',
 };
 
-function rgbOf(colorEl) {
+function rgbOf(colorEl: Element | null): string {
   const rgb = attr(colorEl, 'rgb');
   if (!rgb) return '';
   return `#${rgb.length === 8 ? rgb.slice(2) : rgb}`.toUpperCase();
 }
 
-/**
- * @param {Document|null} doc styles.xml
- */
-export function createStyleBook(doc) {
+export function createStyleBook(doc: Document | null): StyleBook {
   const root = doc?.documentElement ?? null;
   const cellXfsEl = kid(root, NS.main, 'cellXfs');
   const fontsEl = kid(root, NS.main, 'fonts');
@@ -30,37 +48,31 @@ export function createStyleBook(doc) {
   const xfList = kids(cellXfsEl, NS.main, 'xf');
   const fontList = kids(fontsEl, NS.main, 'font');
   const fillList = kids(fillsEl, NS.main, 'fill');
-  /** @type {Map<number, string>} */
-  const numFmtMap = new Map();
+  const numFmtMap = new Map<number, string>();
   for (const n of kids(numFmtsEl, NS.main, 'numFmt')) {
     numFmtMap.set(Number(attr(n, 'numFmtId')), attr(n, 'formatCode') || 'General');
   }
-  /** @type {Map<number, CellLook>} */
-  const lookCache = new Map();
-  /** @type {Map<string, number>} */
-  const derivedCache = new Map();
+  const lookCache = new Map<number, CellLook>();
+  const derivedCache = new Map<string, number>();
 
-  function numFmtCode(id) {
+  function numFmtCode(id: number): string {
     return BUILTIN_FORMATS[id] || numFmtMap.get(id) || 'General';
   }
 
-  /**
-   * Display formatting for a style index.
-   * @param {number} index
-   * @returns {CellLook}
-   */
-  function look(index) {
-    if (lookCache.has(index)) return lookCache.get(index);
-    const xf = xfList[index];
-    const font = fontList[Number(attr(xf, 'fontId') || 0)];
-    const fill = fillList[Number(attr(xf, 'fillId') || 0)];
+  /** Display formatting for a style index. */
+  function look(index: number): CellLook {
+    const cached = lookCache.get(index);
+    if (cached) return cached;
+    const xf = xfList[index] ?? null;
+    const font = fontList[Number(attr(xf, 'fontId') || 0)] ?? null;
+    const fill = fillList[Number(attr(xf, 'fillId') || 0)] ?? null;
     const pattern = kid(fill, NS.main, 'patternFill');
     const solid = attr(pattern, 'patternType') === 'solid';
-    const flag = name => {
+    const flag = (name: string) => {
       const el = kid(font, NS.main, name);
       return Boolean(el) && attr(el, 'val') !== '0' && attr(el, 'val') !== 'false' && attr(el, 'val') !== 'none';
     };
-    const result = {
+    const result: CellLook = {
       bold: flag('b'),
       italic: flag('i'),
       underline: flag('u'),
@@ -72,31 +84,30 @@ export function createStyleBook(doc) {
     return result;
   }
 
-  function appendTo(container, list, el) {
+  function appendTo(container: Element, list: Element[], el: Element): number {
     container.appendChild(el);
     list.push(el);
     container.setAttribute('count', String(list.length));
     return list.length - 1;
   }
 
-  /**
-   * Create (or reuse) a cell format derived from base with the given changes.
-   * @param {number} base
-   * @param {FormatChange} change
-   * @returns {number} new style index
-   */
-  function derive(base, change) {
-    if (!root || !cellXfsEl) throw new Error('Workbook tidak memiliki tabel gaya yang dapat diubah.');
+  /** Create (or reuse) a cell format derived from base with the given changes. */
+  function derive(base: number, change: FormatChange): number {
+    if (!doc || !root || !cellXfsEl || !fontsEl || !fillsEl) {
+      throw new Error('Workbook tidak memiliki tabel gaya yang dapat diubah.');
+    }
     const cacheKey = `${base}|${change.bold ?? ''}|${change.italic ?? ''}|${change.underline ?? ''}|${change.fill ?? ''}|${change.align ?? ''}`;
-    if (derivedCache.has(cacheKey)) return derivedCache.get(cacheKey);
+    const cached = derivedCache.get(cacheKey);
+    if (cached !== undefined) return cached;
     const baseXf = xfList[base] || xfList[0] || make(doc, NS.main, 'xf');
-    const xf = /** @type {Element} */ (baseXf.cloneNode(true));
+    const xf = baseXf.cloneNode(true) as Element;
     const current = look(base);
 
     if (change.bold !== undefined || change.italic !== undefined || change.underline !== undefined) {
       const baseFont = fontList[Number(attr(baseXf, 'fontId') || 0)] || fontList[0] || make(doc, NS.main, 'font');
-      const font = /** @type {Element} */ (baseFont.cloneNode(true));
-      for (const [key, tag] of [['bold', 'b'], ['italic', 'i'], ['underline', 'u']]) {
+      const font = baseFont.cloneNode(true) as Element;
+      const flags: ['bold' | 'italic' | 'underline', string][] = [['bold', 'b'], ['italic', 'i'], ['underline', 'u']];
+      for (const [key, tag] of flags) {
         if (change[key] === undefined) continue;
         for (const old of kids(font, NS.main, tag)) font.removeChild(old);
         if (change[key]) font.insertBefore(make(doc, NS.main, tag), font.firstChild);
@@ -140,23 +151,18 @@ export function createStyleBook(doc) {
   return { look, derive, available: Boolean(root && cellXfsEl && fontsEl && fillsEl) };
 }
 
-function excelSerialToDate(serial) {
+function excelSerialToDate(serial: number): Date {
   const ms = Math.round((serial - 25569) * 86400 * 1000);
   return new Date(ms);
 }
 
-function isDateFormat(code) {
+function isDateFormat(code: string): boolean {
   const clean = code.replace(/"[^"]*"|\[[^\]]*\]|\\./g, '');
   return /[dy]/i.test(clean) || /m{3,}/i.test(clean) || /h|s/i.test(clean);
 }
 
-/**
- * Format a computed cell value for display with basic number format support.
- * @param {any} value
- * @param {string} numFmt
- * @returns {string}
- */
-export function formatCellValue(value, numFmt = 'General') {
+/** Format a computed cell value for display with basic number format support. */
+export function formatCellValue(value: FormulaScalar | undefined, numFmt = 'General'): string {
   if (value === null || value === undefined) return '';
   if (isError(value)) return value.error;
   if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';

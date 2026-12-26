@@ -6,14 +6,20 @@ import { safeArtifactName } from '../artifacts.js';
 import { documentKindForPath } from './document-kinds.js';
 import { isInsidePath, realPath } from '../scoped-files.js';
 import { isCredentialPath, resolveWorkspaceRoot } from '../workspace-editor.js';
+import type { Platform } from '../../platform/contract.js';
+
+export interface DocumentLocation {
+  cwd: string;
+  relPath: string;
+}
 
 /** Path suffix (below the home folder) of the folder a chat delivers its files to. */
-export function chatOutputSuffix(conversationId) {
+export function chatOutputSuffix(conversationId: string): string {
   return `${SNAPSHOT_DIR}/${safeArtifactName(conversationId)}/output`;
 }
 
 /** Return true when an absolute folder is some chat's output folder. */
-export function isChatOutputFolder(folder) {
+export function isChatOutputFolder(folder: string): boolean {
   const parts = String(folder ?? '').split(`/${SNAPSHOT_DIR}/`);
   return parts.length === 2 && /^[^/]+\/output$/.test(parts[1]);
 }
@@ -21,12 +27,12 @@ export function isChatOutputFolder(folder) {
 /**
  * Find the editor folder and relative path for a document, or null when it is outside both allowed folders.
  * Links are resolved first, so a link that leaves an allowed folder is refused.
- * @param {import('../../platform/contract.js').Platform} platform
- * @param {string} filePath Absolute path.
- * @param {{ cwd?: string, conversationId?: string }} scope
- * @returns {Promise<{ cwd: string, relPath: string } | null>}
  */
-export async function locateDocument(platform, filePath, { cwd = '', conversationId = '' }) {
+export async function locateDocument(
+  platform: Platform,
+  filePath: string,
+  { cwd = '', conversationId = '' }: { cwd?: string; conversationId?: string },
+): Promise<DocumentLocation | null> {
   const path = normalizePath(filePath);
   if (!path.startsWith('/')) return null;
   const canonical = await realPath(platform, path, { file: true }).catch(() => '');
@@ -46,11 +52,8 @@ export async function locateDocument(platform, filePath, { cwd = '', conversatio
 /**
  * Describe a document outside the allowed folders by its real folder, so permission is asked for the place that
  * will actually be read and written. Null for missing files, credentials, and anything that is not a document.
- * @param {import('../../platform/contract.js').Platform} platform
- * @param {string} filePath Absolute path.
- * @returns {Promise<{ cwd: string, relPath: string } | null>}
  */
-export async function locateOutsideDocument(platform, filePath) {
+export async function locateOutsideDocument(platform: Platform, filePath: string): Promise<DocumentLocation | null> {
   const path = normalizePath(filePath);
   if (!path.startsWith('/')) return null;
   const canonical = await realPath(platform, path, { file: true }).catch(() => '');

@@ -4,10 +4,11 @@
 import { NS, all, attr, detach, kid, kids, make } from './xml.js';
 import { cellRef, parseCellRef } from './cell-refs.js';
 import { isError } from './formula-functions.js';
+import type { FormulaScalar } from './formula-functions.js';
+import type { OoxmlPackage } from './ooxml-package.js';
+import type { CellRecord } from './xlsx-read.js';
 
-/** @typedef {import('./xlsx-read.js').CellRecord} CellRecord */
-
-function findOrCreateRow(doc, sheetData, rowNum) {
+function findOrCreateRow(doc: Document, sheetData: Element, rowNum: number): Element {
   const rows = kids(sheetData, NS.main, 'row');
   for (const row of rows) {
     const r = Number(attr(row, 'r'));
@@ -25,8 +26,9 @@ function findOrCreateRow(doc, sheetData, rowNum) {
   return el;
 }
 
-function findOrCreateCell(doc, row, ref) {
+function findOrCreateCell(doc: Document, row: Element, ref: string): Element {
   const target = parseCellRef(ref);
+  if (!target) throw new Error(`Referensi sel tidak valid: ${ref}`);
   row.removeAttribute('spans'); // Optional hint that would no longer match the row's cells.
   for (const c of kids(row, NS.main, 'c')) {
     const p = parseCellRef(attr(c, 'r') || '');
@@ -46,7 +48,7 @@ function findOrCreateCell(doc, row, ref) {
 }
 
 /** Map a computed value to cell type attribute + <v> text. */
-function valueParts(value) {
+function valueParts(value: FormulaScalar | undefined): { t: string; v: string } | null {
   if (value === null || value === undefined) return null;
   if (isError(value)) return { t: 'e', v: value.error };
   if (typeof value === 'boolean') return { t: 'b', v: value ? '1' : '0' };
@@ -54,14 +56,8 @@ function valueParts(value) {
   return { t: 'str', v: String(value) };
 }
 
-/**
- * Rewrite one cell element from its record.
- * @param {Document} doc
- * @param {Element} c
- * @param {CellRecord} cell
- * @param {any} computed formula result (undefined when unsupported → no cached value)
- */
-function writeCellElement(doc, c, cell, computed) {
+/** Rewrite one cell element from its record (computed is undefined when unsupported → no cached value). */
+function writeCellElement(doc: Document, c: Element, cell: CellRecord, computed: FormulaScalar | undefined): void {
   for (const child of [...kids(c, NS.main, 'f'), ...kids(c, NS.main, 'v'), ...kids(c, NS.main, 'is')]) detach(child);
   c.removeAttribute('t');
   if (cell.style) c.setAttribute('s', String(cell.style));
@@ -98,12 +94,8 @@ function writeCellElement(doc, c, cell, computed) {
   c.insertBefore(v, before);
 }
 
-/**
- * Update only the cached <v> of an untouched formula cell.
- * @param {Element} c
- * @param {any} computed
- */
-function writeCachedValue(doc, c, computed) {
+/** Update only the cached <v> of an untouched formula cell. */
+function writeCachedValue(doc: Document, c: Element, computed: FormulaScalar | undefined): void {
   const parts = valueParts(computed);
   for (const v of kids(c, NS.main, 'v')) detach(v);
   c.removeAttribute('t');
@@ -117,20 +109,23 @@ function writeCachedValue(doc, c, computed) {
 
 /**
  * Apply edits to a worksheet document.
- * @param {Document} doc worksheet XML
- * @param {{ cells: Map<string, CellRecord> }} sheet
- * @param {Set<string>} touched refs edited by the user
- * @param {Map<string, any>} cacheUpdates refs of untouched formula cells → new computed value
- * @param {(ref: string) => any} computedFor computed value for a touched formula cell (undefined = unsupported)
- * @param {Set<string>} [styleOnly] touched refs whose content is unchanged (only the style index differs)
+ * `computedFor` returns the computed value for a touched formula cell (undefined = unsupported).
+ * `styleOnly` lists touched refs whose content is unchanged (only the style index differs).
  */
-export function applySheetEdits(doc, sheet, touched, cacheUpdates, computedFor, styleOnly = new Set()) {
+export function applySheetEdits(
+  doc: Document,
+  sheet: { cells: Map<string, CellRecord> },
+  touched: Set<string>,
+  cacheUpdates: Map<string, FormulaScalar | undefined>,
+  computedFor: (ref: string) => FormulaScalar | undefined,
+  styleOnly: Set<string> = new Set(),
+): void {
   const sheetData = all(doc, NS.main, 'sheetData')[0];
   if (!sheetData) throw new Error('Worksheet tidak memiliki data sel.');
-  const byRef = new Map(all(sheetData, NS.main, 'c').map(c => [attr(c, 'r'), c]));
+  const byRef = new Map<string | null, Element>(all(sheetData, NS.main, 'c').map(c => [attr(c, 'r'), c]));
 
   // A touched shared-formula master would orphan its dependents: give them explicit formulas.
-  const brokenGroups = new Set();
+  const brokenGroups = new Set<string | null>();
   for (const ref of touched) {
     const el = byRef.get(ref);
     const f = el && kid(el, NS.main, 'f');
@@ -140,7 +135,7 @@ export function applySheetEdits(doc, sheet, touched, cacheUpdates, computedFor, 
     for (const [ref, el] of byRef) {
       const f = kid(el, NS.main, 'f');
       if (!f || attr(f, 't') !== 'shared' || !brokenGroups.has(attr(f, 'si'))) continue;
-      const formula = sheet.cells.get(ref)?.formula;
+      const formula = ref !== null ? sheet.cells.get(ref)?.formula : undefined;
       if (formula == null) continue;
       for (const a of ['t', 'si', 'ref']) f.removeAttribute(a);
       f.textContent = formula;
@@ -160,7 +155,9 @@ export function applySheetEdits(doc, sheet, touched, cacheUpdates, computedFor, 
       else existing.removeAttribute('s');
       continue;
     }
-    const row = existing?.parentNode || findOrCreateRow(doc, sheetData, p.row + 1);
+    if (!p) continue;
+    const parent = existing?.parentNode;
+    const row = parent && parent.nodeType === 1 ? (parent as Element) : findOrCreateRow(doc, sheetData, p.row + 1);
     const c = existing || findOrCreateCell(doc, row, ref);
     writeCellElement(doc, c, cell, cell.formula !== null ? computedFor(ref) : undefined);
   }
@@ -172,14 +169,20 @@ export function applySheetEdits(doc, sheet, touched, cacheUpdates, computedFor, 
   updateDimension(doc, sheet);
 }
 
-function updateDimension(doc, sheet) {
+function updateDimension(doc: Document, sheet: { cells: Map<string, CellRecord> }): void {
   const dim = all(doc, NS.main, 'dimension')[0];
   if (!dim) return;
-  let c1 = Infinity; let r1 = Infinity; let c2 = 0; let r2 = 0;
+  let c1 = Infinity;
+  let r1 = Infinity;
+  let c2 = 0;
+  let r2 = 0;
   for (const ref of sheet.cells.keys()) {
     const p = parseCellRef(ref);
     if (!p) continue;
-    c1 = Math.min(c1, p.col); r1 = Math.min(r1, p.row); c2 = Math.max(c2, p.col); r2 = Math.max(r2, p.row);
+    c1 = Math.min(c1, p.col);
+    r1 = Math.min(r1, p.row);
+    c2 = Math.max(c2, p.col);
+    r2 = Math.max(r2, p.row);
   }
   if (c1 === Infinity) return;
   const a = cellRef(c1, r1);
@@ -190,12 +193,10 @@ function updateDimension(doc, sheet) {
 /**
  * Ask spreadsheet apps to recalculate on open, and drop the calc chain when formulas
  * were added or removed (a stale chain makes Excel offer to repair the file).
- * @param {any} pkg
- * @param {string} workbookPart
- * @param {boolean} formulasChanged
  */
-export async function markWorkbookForRecalc(pkg, workbookPart, formulasChanged) {
+export async function markWorkbookForRecalc(pkg: OoxmlPackage, workbookPart: string, formulasChanged: boolean): Promise<void> {
   const wb = await pkg.part(workbookPart);
+  if (!wb) return;
   let calcPr = all(wb, NS.main, 'calcPr')[0];
   if (!calcPr) {
     calcPr = make(wb, NS.main, 'calcPr');
@@ -209,15 +210,20 @@ export async function markWorkbookForRecalc(pkg, workbookPart, formulasChanged) 
   const rels = await pkg.rels(workbookPart);
   const chainRel = rels.find(rel => rel.type.endsWith('/calcChain'));
   if (!chainRel) return;
-  const relsDoc = await pkg.part(workbookPart.replace(/([^/]+)$/, '_rels/$1.rels'));
-  for (const el of kids(relsDoc.documentElement, NS.pkgRel, 'Relationship')) {
-    if (attr(el, 'Id') === chainRel.id) detach(el);
+  const relsPart = workbookPart.replace(/([^/]+)$/, '_rels/$1.rels');
+  const relsDoc = await pkg.part(relsPart);
+  if (relsDoc) {
+    for (const el of kids(relsDoc.documentElement, NS.pkgRel, 'Relationship')) {
+      if (attr(el, 'Id') === chainRel.id) detach(el);
+    }
+    pkg.touch(relsPart);
   }
-  pkg.touch(workbookPart.replace(/([^/]+)$/, '_rels/$1.rels'));
   const ct = await pkg.part('[Content_Types].xml');
-  for (const el of kids(ct.documentElement, NS.ct, 'Override')) {
-    if (attr(el, 'PartName') === `/${chainRel.path}`) detach(el);
+  if (ct) {
+    for (const el of kids(ct.documentElement, NS.ct, 'Override')) {
+      if (attr(el, 'PartName') === `/${chainRel.path}`) detach(el);
+    }
+    pkg.touch('[Content_Types].xml');
   }
-  pkg.touch('[Content_Types].xml');
   pkg.removePart(chainRel.path);
 }

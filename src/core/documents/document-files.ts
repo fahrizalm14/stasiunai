@@ -6,8 +6,44 @@ import { isCredentialPath, resolveSafePath, resolveWorkspaceRoot, validateRelPat
 import { readBoundedFile, normalizeAbsolutePath } from '../scoped-files.js';
 import { getImageMime } from '../artifacts.js';
 import { MAX_DOCUMENT_BYTES, containerProblem, documentKindForPath } from './document-kinds.js';
+import type { DocumentKind } from './document-kinds.js';
+import type { Platform } from '../../platform/contract.js';
 
-/** @typedef {import('../../platform/contract.js').Platform} Platform */
+export interface DocumentDigestResult {
+  relPath: string;
+  path: string;
+  kind: DocumentKind;
+  digest: string;
+  tooLarge: boolean;
+}
+
+export interface DocumentFileResult {
+  relPath: string;
+  path: string;
+  kind: DocumentKind;
+  bytes: Uint8Array;
+  digest: string;
+  problem: string | null;
+}
+
+export interface SaveDocumentOptions {
+  baseDigest?: string;
+  force?: boolean;
+  createOnly?: boolean;
+}
+
+export interface SaveDocumentResult {
+  saved: boolean;
+  conflict: boolean;
+  digest?: string;
+  diskDigest?: string;
+  relPath?: string;
+}
+
+interface RawBytesResult {
+  bytes: Uint8Array;
+  tooLarge: boolean;
+}
 
 const PERL = '/usr/bin/perl';
 // Fake (in-memory) platform stores binary payloads as tagged base64 text.
@@ -29,11 +65,7 @@ const WRITE_ATOMIC = `
   rename($tmp, $path) or do { unlink $tmp; die "$!\\n" };
 `;
 
-/**
- * @param {Uint8Array} bytes
- * @returns {string}
- */
-export function bytesToBase64(bytes) {
+export function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
   for (let offset = 0; offset < bytes.length; offset += 8192) {
     binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
@@ -62,30 +94,23 @@ const DIGEST_BOUNDED = `
   print '0' . $sha->hexdigest;
 `;
 
-/**
- * @param {string} base64
- * @returns {Uint8Array}
- */
-export function base64ToBytes(base64) {
+export function base64ToBytes(base64: string): Uint8Array {
   if (!base64) return new Uint8Array();
-  if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(base64);
+  const ctor = Uint8Array as Uint8ArrayConstructor & { fromBase64?: (input: string) => Uint8Array };
+  if (typeof ctor.fromBase64 === 'function') return ctor.fromBase64(base64);
   const bin = atob(base64);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
   return bytes;
 }
 
-/**
- * SHA-256 hex digest of raw bytes.
- * @param {Uint8Array} bytes
- * @returns {Promise<string>}
- */
-export async function digestBytes(bytes) {
-  const hash = await crypto.subtle.digest('SHA-256', /** @type {BufferSource} */ (bytes));
+/** SHA-256 hex digest of raw bytes. */
+export async function digestBytes(bytes: Uint8Array): Promise<string> {
+  const hash = await crypto.subtle.digest('SHA-256', bytes as BufferSource);
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-async function readRawBytes(platform, path, limit) {
+async function readRawBytes(platform: Platform, path: string, limit: number): Promise<RawBytesResult> {
   if (platform.kind === 'fake') {
     const text = await platform.fs.readText(path);
     const bytes = text.startsWith(FAKE_BINARY_TAG)
@@ -97,7 +122,7 @@ async function readRawBytes(platform, path, limit) {
   return truncated ? { bytes: new Uint8Array(), tooLarge: true } : { bytes: base64ToBytes(base64), tooLarge: false };
 }
 
-async function readFileDigest(platform, path, limit) {
+async function readFileDigest(platform: Platform, path: string, limit: number): Promise<{ digest: string; tooLarge: boolean }> {
   if (platform.kind === 'fake') {
     const { bytes, tooLarge } = await readRawBytes(platform, path, limit);
     return tooLarge ? { digest: '', tooLarge: true } : { digest: await digestBytes(bytes), tooLarge: false };
@@ -115,13 +140,8 @@ async function readFileDigest(platform, path, limit) {
   throw new Error('Data ringkasan file tidak valid.');
 }
 
-/**
- * Write bytes to an absolute, already-validated path.
- * @param {Platform} platform
- * @param {string} path
- * @param {Uint8Array} bytes
- */
-export async function writeBytesAtomic(platform, path, bytes) {
+/** Write bytes to an absolute, already-validated path. */
+export async function writeBytesAtomic(platform: Platform, path: string, bytes: Uint8Array): Promise<void> {
   if (platform.kind === 'fake') {
     await platform.fs.writeText(path, FAKE_BINARY_TAG + bytesToBase64(bytes));
     return;
@@ -132,14 +152,8 @@ export async function writeBytesAtomic(platform, path, bytes) {
   if (result.code !== 0) throw new Error((result.stderr || '').trim() || 'Gagal menyimpan file.');
 }
 
-/**
- * Read only the SHA-256 digest of a workspace document without transferring its bytes.
- * @param {Platform} platform
- * @param {string} cwd
- * @param {string} relPath
- * @returns {Promise<{ relPath: string, path: string, kind: import('./document-kinds.js').DocumentKind, digest: string, tooLarge: boolean }>}
- */
-export async function readDocumentDigest(platform, cwd, relPath) {
+/** Read only the SHA-256 digest of a workspace document without transferring its bytes. */
+export async function readDocumentDigest(platform: Platform, cwd: string, relPath: string): Promise<DocumentDigestResult> {
   const kind = documentKindForPath(relPath);
   if (!kind) throw new Error('Jenis file ini tidak memiliki editor dokumen.');
   const safe = await resolveSafePath(platform, cwd, relPath, { mustExist: true, file: true });
@@ -147,14 +161,8 @@ export async function readDocumentDigest(platform, cwd, relPath) {
   return { relPath: safe.relPath, path: safe.path, kind, digest, tooLarge };
 }
 
-/**
- * Read a document file from the workspace as raw bytes.
- * @param {Platform} platform
- * @param {string} cwd
- * @param {string} relPath
- * @returns {Promise<{ relPath: string, path: string, kind: import('./document-kinds.js').DocumentKind, bytes: Uint8Array, digest: string, problem: string|null }>}
- */
-export async function readDocumentFile(platform, cwd, relPath) {
+/** Read a document file from the workspace as raw bytes. */
+export async function readDocumentFile(platform: Platform, cwd: string, relPath: string): Promise<DocumentFileResult> {
   const kind = documentKindForPath(relPath);
   if (!kind) throw new Error('Jenis file ini tidak memiliki editor dokumen.');
   const safe = await resolveSafePath(platform, cwd, relPath, { mustExist: true, file: true });
@@ -171,14 +179,14 @@ export async function readDocumentFile(platform, cwd, relPath) {
 /**
  * Save document bytes, refusing to overwrite when the file changed since baseDigest (unless force).
  * The caller's in-memory edits are untouched on any failure.
- * @param {Platform} platform
- * @param {string} cwd
- * @param {string} relPath
- * @param {Uint8Array} bytes
- * @param {{ baseDigest?: string, force?: boolean, createOnly?: boolean }} [opts]
- * @returns {Promise<{ saved: boolean, conflict: boolean, digest?: string, diskDigest?: string, relPath?: string }>}
  */
-export async function saveDocumentFile(platform, cwd, relPath, bytes, { baseDigest = '', force = false, createOnly = false } = {}) {
+export async function saveDocumentFile(
+  platform: Platform,
+  cwd: string,
+  relPath: string,
+  bytes: Uint8Array,
+  { baseDigest = '', force = false, createOnly = false }: SaveDocumentOptions = {},
+): Promise<SaveDocumentResult> {
   if (!(bytes instanceof Uint8Array)) throw new Error('Data dokumen tidak valid.');
   const cleanRel = validateRelPath(relPath);
   if (isCredentialPath(cleanRel)) throw new Error('File kredensial tidak dapat dibuka atau diubah di editor.');
@@ -211,13 +219,8 @@ export async function saveDocumentFile(platform, cwd, relPath, bytes, { baseDige
 
 const MAX_REPLACEMENT_IMAGE_BYTES = 10 * 1024 * 1024;
 
-/**
- * Read a raster image chosen by the user (for replacing a picture inside a document).
- * @param {Platform} platform
- * @param {string} absPath
- * @returns {Promise<Uint8Array>}
- */
-export async function readImageFileBytes(platform, absPath) {
+/** Read a raster image chosen by the user (for replacing a picture inside a document). */
+export async function readImageFileBytes(platform: Platform, absPath: string): Promise<Uint8Array> {
   const path = normalizeAbsolutePath(absPath);
   if (!path || isCredentialPath(path)) throw new Error('File gambar tidak valid.');
   if (!getImageMime(path)) throw new Error('Pilih file gambar PNG, JPEG, GIF, atau WebP.');
