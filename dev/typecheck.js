@@ -92,6 +92,18 @@ export const STRICT_PATHS = [
   'src/ui/step-views.ts', 'src/ui/stored-chat.ts', 'src/ui/task-queue.ts', 'src/ui/task-wiring.ts',
   'src/ui/turn-cards.ts', 'src/ui/turn-changes.ts', 'src/ui/turn-dock.ts', 'src/ui/turns.ts',
   'src/ui/user-text.ts', 'src/ui/work-block.ts',
+  'src/ui/close-guard.ts', 'src/ui/conv-menu.ts', 'src/ui/delete-chat-dialog.ts', 'src/ui/drawers.ts',
+  'src/ui/extension-chat-menu.ts', 'src/ui/extension-library.ts', 'src/ui/extension-location.ts',
+  'src/ui/extension-tools.ts', 'src/ui/extensions.ts', 'src/ui/folder-picker.ts', 'src/ui/gate.ts',
+  'src/ui/git-graph-layout.ts', 'src/ui/locale.ts', 'src/ui/mac-terminal.ts', 'src/ui/memory-card.ts',
+  'src/ui/memory-services.ts', 'src/ui/memory-setting.ts', 'src/ui/panel-browser.ts', 'src/ui/panel-changes.ts',
+  'src/ui/panel-changes-scope.ts', 'src/ui/panel-changes-view.ts', 'src/ui/panel-git-graph.ts',
+  'src/ui/panel-issues.ts', 'src/ui/panel-launcher.ts', 'src/ui/panel-memory.ts', 'src/ui/panel-navigation.ts',
+  'src/ui/panel-plan.ts', 'src/ui/panel-pull-request.ts', 'src/ui/panel-side-chat.ts', 'src/ui/panel-terminal.ts',
+  'src/ui/panel-worktree-actions.ts', 'src/ui/projects.ts', 'src/ui/right-panel.ts', 'src/ui/search-modal.ts',
+  'src/ui/settings-dialog.ts', 'src/ui/sidebar.ts', 'src/ui/sidebar-drag.ts', 'src/ui/sidebar-lists.ts',
+  'src/ui/sidebar-resize.ts', 'src/ui/task-panel.ts', 'src/ui/terminal-assets.ts', 'src/ui/toast.ts',
+  'src/ui/worktree-dialog.ts', 'src/ui/worktree-pill.ts', 'src/ui/worktrees.ts',
 ];
 
 const FILE_ERROR = /^(.+?)\(\d+,\d+\): error TS\d+:/;
