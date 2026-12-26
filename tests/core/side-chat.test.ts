@@ -138,6 +138,7 @@ test('askSideChat forks Antigravity via clean read-only ACP session', async () =
   const seen: Array<{ command: string; args: string[] }> = [];
   const sent: Array<{ id?: number; method?: string; params?: { cwd?: string; mcpServers?: unknown[]; sessionId?: string; prompt?: Array<{ text: string }> } }> = [];
   const fake = mockPlatform({
+    kind: 'desktop',
     fs: { home: async () => '/home/test' },
     proc: {
       spawn(command, args) {
