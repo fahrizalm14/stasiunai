@@ -35,8 +35,8 @@ Centang pekerjaan setelah hasilnya diverifikasi. Kriteria per tahap ada di [STAG
 
 ### Sesi bertahan dan adopsi giliran (#59, #60)
 
-- [x] **Konteks Claude saat replay (#59).** `sessionId` dan `planTasks` giliran sebelumnya dipulihkan saat adopsi, sehingga Rencana tetap benar setelah reload (`tests/agents/claude-plan.test.ts`, `tests/ui/turn-adopt.test.js`).
-- [x] **Stop dan notifikasi akhir setelah adopsi (#60).** Stop membatalkan aliran replay, giliran selesai melapor sekali, adopsi kedua untuk chat yang sama ditolak, dan dua pengikut satu sesi menerima tiap potongan sekali (`tests/ui/turn-adopt.test.js`, `tests/agents/bridge-sessions.test.ts`). Tabel pemilik proses, penyimpan hasil, dan penerima Stop ada di [desktop-api.md](reference/desktop-api.md).
+- [x] **Konteks Claude saat replay (#59).** `sessionId` dan `planTasks` giliran sebelumnya dipulihkan saat adopsi, sehingga Rencana tetap benar setelah reload (`tests/agents/claude-plan.test.ts`, `tests/ui/turn-adopt.test.ts`).
+- [x] **Stop dan notifikasi akhir setelah adopsi (#60).** Stop membatalkan aliran replay, giliran selesai melapor sekali, adopsi kedua untuk chat yang sama ditolak, dan dua pengikut satu sesi menerima tiap potongan sekali (`tests/ui/turn-adopt.test.ts`, `tests/agents/bridge-sessions.test.ts`). Tabel pemilik proses, penyimpan hasil, dan penerima Stop ada di [desktop-api.md](reference/desktop-api.md).
 - [x] **Adopsi live Claude dan Codex (#60).** `tests/live/adoption.live.test.ts` (`STASIUN_LIVE=1`) lulus untuk keduanya: reload tengah giliran, replay tanpa proses kedua, replay ulang giliran selesai, dan Stop setelah adopsi. Uji ini menemukan bug: replay Claude tidak pernah mengirim `done` karena stdin CLI tidak ditutup setelah `result`. Sudah diperbaiki di `attachAgent` (`tests/agents/bridge-sessions.test.ts`).
 - [ ] **Antigravity:** uji adopsi live belum bisa dijalankan karena kuota akun habis. Tes live yang sama sudah ada dan tinggal dijalankan ulang.
 - [ ] **Belum diverifikasi:** dua tab sungguhan pada satu bridge (transport tes memakai satu socket); jendela tersembunyi dengan host hidup di aplikasi terpasang; dampak warm pool pada giliran persisten (warm pool tetap mati untuk giliran persisten).
@@ -54,8 +54,8 @@ Centang pekerjaan setelah hasilnya diverifikasi. Kriteria per tahap ada di [STAG
 
 - [x] **Preset Plan dan Auto.** Plan dan Auto tersedia bersama Tanya. Preset Penuh dihapus; nilai lama `full` dijalankan sebagai Auto (`tests/agents/args-models.test.ts`, `tests/core/questions.test.ts`).
 - [x] **Izin per chat (penyimpanan).** Migrasi `013_conversation_permission`; override tersimpan, terbaca setelah buka ulang, dan kembali ke default saat null (`tests/store/repo.test.ts`). Alur pilihan **Dari pengaturan** di composer dan pemulihan setelah muat ulang belum punya tes.
-- [x] **Kartu izin bercakupan (giliran).** **Untuk giliran ini** pada kartu dan dock mengirim ulang prompt yang sama dengan izin baru (`tests/ui/turn-cards.test.js`). Jalur **Untuk chat ini** belum punya tes.
-- [x] **Cakupan panel Perubahan.** Folder kerja, Dari chat ini, Per giliran, dan Sejak commit awal. Pencocokan path memakai root repo sehingga proyek di subfolder juga cocok (`tests/ui/panel-changes-scope.test.js`).
+- [x] **Kartu izin bercakupan (giliran).** **Untuk giliran ini** pada kartu dan dock mengirim ulang prompt yang sama dengan izin baru (`tests/ui/turn-cards.test.ts`). Jalur **Untuk chat ini** belum punya tes.
+- [x] **Cakupan panel Perubahan.** Folder kerja, Dari chat ini, Per giliran, dan Sejak commit awal. Pencocokan path memakai root repo sehingga proyek di subfolder juga cocok (`tests/ui/panel-changes-scope.test.ts`).
 - [ ] Uji manual di aplikasi desktop untuk kartu izin bercakupan dan panel Perubahan dengan chat yang punya worktree.
 
 ### Antarmuka

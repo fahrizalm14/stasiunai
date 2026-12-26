@@ -23,7 +23,8 @@ Rencana lengkap ada di [issue #179](https://github.com/fahrizalm14/stasiunai/iss
 | 0 · Persiapan TypeScript | Selesai | `bun run typecheck` memeriksa `src/` (tanpa `src/vendor`) dan `dev/` tanpa error dalam mode non-strict, dan CI menjalankan typecheck serta tes. `tests/` belum diperiksa. |
 | 1 · Gerbang Tauri | Lulus pada prototipe | Gerbang isolasi iframe dan jawab/resume/stop ketiga CLI lulus dengan syarat lanjutan. Lingkungan, temuan, dan persyaratan lanjutan dicatat di [hasil gerbang Tauri](reference/tauri-gate.md). |
 | 2 · Build dan aset lokal | Selesai di repositori | Bun menghasilkan `dist/` dengan dependensi UI lokal dan bridge menyajikan hasil build. Uji ulang pemasangan artifact masih terbuka. |
-| Berikutnya | Mengikuti rencana migrasi | Prototipe Tauri dipakai untuk validasi teknis. Cara menjalankan aplikasi saat ini ada di [README](../README.id.md#menjalankan-stasiunai). |
+| 3 · Migrasi ke TypeScript | Selesai | `src/` (di luar `src/vendor`), `dev/`, `scripts/`, dan `tests/` memakai TypeScript dengan `strict: true`; `allowJs` dan `checkJs` telah dihapus. `bun run typecheck` menjalankan `tsc` langsung. |
+| Berikutnya (Tahap 4–6) | Mengikuti rencana migrasi | Platform Tauri, siklus hidup & data, serta rilis. Prototipe Tauri dipakai untuk validasi teknis. Cara menjalankan aplikasi saat ini ada di [README](../README.id.md#menjalankan-stasiunai). |
 
 ## Verifikasi
 
