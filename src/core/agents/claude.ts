@@ -1,10 +1,16 @@
+import type { AgentEvent, StepEvent } from '../types.js';
+import type { AgentOptions, HostPlatform } from './common.js';
+import type { ModelOptions } from './models.js';
+import type { StreamState } from './stream-state.js';
+import { array, finite, isRecord, record as object, records, text, type CliRecord } from './cli-data.js';
+import type { ClaudeTool } from './stream-state.js';
 import { serverConfig } from '../chat-extensions.js';
 import {
   deniedEvent, failureEvents, isWriteTool, limitEvent, parseRecord, claudeAsks, permissionPreset, runAgent, attachAgent, sessionEvent,
   step, terminalStatus, toolLabel, unknownStep, usageEvent,
 } from './common.js';
 import { AUTO_COMPACT_TOKENS, compactStep, limitsContext } from './context-limit.js';
-import { normalizeTodos, planStep } from '../plans.js';
+import { normalizeTodos, planStep } from './plan-step.js';
 import { claudeStepInfo } from '../step-info.js';
 import { listModels as catalog, mapEffort } from './models.js';
 
@@ -13,9 +19,8 @@ import { listModels as catalog, mapEffort } from './models.js';
  * Tanya (`ask`) uses the default mode, so each action outside Claude's auto-allowed set asks the app.
  * A worktree chat also runs with `bypassPermissions` (commands such as gh and npm work), and the write block
  * below keeps writes inside the worktree so it cannot touch the origin checkout (SPEC §3).
- * @param {any} opts
  */
-function permissionMode(opts) {
+function permissionMode(opts: AgentOptions) {
   const preset = permissionPreset(opts.permission);
   if (preset === 'read' || preset === 'ask') return 'default';
   return 'bypassPermissions';
@@ -25,7 +30,7 @@ function permissionMode(opts) {
  * The prompt goes through stdin as stream-json so the user can add messages while the turn runs.
  * Replayed user messages tell when Claude has read them.
  */
-export function buildArgs(opts) {
+export function buildArgs(opts: AgentOptions) {
   const preset = permissionPreset(opts.permission);
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--include-partial-messages', '--replay-user-messages',
@@ -49,7 +54,7 @@ export function buildArgs(opts) {
   // Without this flag the CLI denies prompts itself and never sends can_use_tool.
   if (claudeAsks(opts)) args.push('--permission-prompt-tool', 'stdio');
   // Worktree sessions must not write into the origin checkout outside their working directory.
-  const permissions = {};
+  const permissions: { blockWritesOutsideWorkingDirectories?: boolean; allow?: string[] } = {};
   if (opts.protectWrites && !opts.minimal) permissions.blockWritesOutsideWorkingDirectories = true;
   if (opts.networkAccess === true && !opts.minimal && !opts.remote) permissions.allow = ['WebFetch', 'WebSearch'];
   if (planMcp) permissions.allow = [...permissions.allow ?? [], ...Object.keys(mcpServers).map(name => 'mcp__' + name)];
@@ -69,10 +74,9 @@ export function buildArgs(opts) {
 /**
  * A permission prompt from the CLI. The host answers it over stdin, so a turn whose host cannot
  * answer (internal tasks) is denied here instead of waiting forever.
- * @param {any} record @param {any} state
  */
-function controlEvents(record, state) {
-  const request = record.request ?? {};
+function controlEvents(record: CliRecord, state: StreamState): AgentEvent[] {
+  const request = object(record.request);
   const id = typeof record.request_id === 'string' ? record.request_id : '';
   // The CLI names the request kind in `subtype`; `type` is accepted for older builds.
   const kind = request.subtype ?? request.type;
@@ -86,7 +90,8 @@ function controlEvents(record, state) {
   }
   const tool = typeof request.tool_name === 'string' && request.tool_name ? request.tool_name : 'Alat';
   const mcp = tool.startsWith('mcp__');
-  const path = mcp ? undefined : input.file_path ?? input.path ?? input.notebook_path;
+  const fields = object(input);
+  const path = mcp ? undefined : fields.file_path ?? fields.path ?? fields.notebook_path;
   // MCP tools have arbitrary argument shapes. Keep their preview transient and mask credential fields.
   const detail = mcp ? JSON.stringify(input, (key, value) => {
     if (/token|authorization|secret|passw|api.?key|cookie|credential|headers?/i.test(key)) return '[disembunyikan]';
@@ -97,17 +102,16 @@ function controlEvents(record, state) {
       } catch { return '[URL disembunyikan]'; }
     }
     return value;
-  }, 2) : input.command ?? input.url ?? input.query ?? path ?? '';
-  const event = /** @type {Extract<import('./common.js').AgentEvent, {type: 'approval'}>} */ (
-    { type: 'approval', id, tool, write: isWriteTool(tool) });
+  }, 2) : fields.command ?? fields.url ?? fields.query ?? path ?? '';
+  const event: Extract<AgentEvent, {type: 'approval'}> = { type: 'approval', id, tool, write: isWriteTool(tool) };
   if (typeof path === 'string' && path) event.path = path;
   if (typeof detail === 'string' && detail) event.detail = detail;
   return [event];
 }
 
-function claudeDenial(record, state) {
+function claudeDenial(record: CliRecord, state: StreamState) {
   if (typeof record.tool_name !== 'string' || !record.tool_name.trim()) return [];
-  const input = record.input ?? record.tool_input ?? {};
+  const input = object(record.input ?? record.tool_input);
   const event = deniedEvent({
     tool: record.tool_name, key: record.tool_use_id,
     path: input.file_path ?? input.notebook_path ?? input.path,
@@ -120,23 +124,22 @@ function claudeDenial(record, state) {
   return [event];
 }
 
-/** One stream-json user message line for stdin. @param {string} text */
-export function userLine(text) {
+/** One stream-json user message line for stdin. */
+export function userLine(text: string) {
   return `${JSON.stringify({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null })}\n`;
 }
 
-/** @param {any} content */
-function contentText(content) {
+function contentText(content: unknown) {
   if (typeof content === 'string') return content;
-  return Array.isArray(content) ? content.map(block => (block?.type === 'text' ? block.text : '')).join('') : '';
+  return records(content).map(block => block.type === 'text' ? text(block.text) : '').join('');
 }
 
 /**
  * A replayed user message: the first one is the prompt; later ones are messages the user added during
  * the turn, now read by Claude.
  */
-function replayedInput(record, state) {
-  const text = contentText(record.message?.content);
+function replayedInput(record: CliRecord, state: StreamState) {
+  const text = contentText(object(record.message).content);
   if (text.startsWith('<task-notification>')) return [];
   if (!state.promptReplayed) {
     state.promptReplayed = true;
@@ -145,36 +148,37 @@ function replayedInput(record, state) {
   const sent = state.pendingInput?.shift();
   if (!sent) return [];
   if (state.sawText) state.textBreak = true;
-  return [step('input', 'Pesan tambahan', text || sent.text, 'done', sent.id ? /** @type {import('../step-info.js').StepInfo} */ ({ inputId: sent.id }) : undefined)];
+  return [step('input', 'Pesan tambahan', text || sent.text, 'done', sent.id ? { inputId: sent.id } as import('../types.js').StepInfo : undefined)];
 }
 
 /** Start a new paragraph for text written after an added message, a tool call, or the end of the turn. */
-function withTextBreak(events, state) {
+function withTextBreak(events: AgentEvent[], state: StreamState): AgentEvent[] {
   if (!state.textBreak) return events;
   const index = events.findIndex(event => event.type === 'text' && event.delta);
   if (index < 0) return events;
   state.textBreak = false;
   const copy = [...events];
-  copy[index] = { ...copy[index], delta: `\n\n${copy[index].delta}` };
+  const event = copy[index];
+  if (event.type === 'text') copy[index] = { ...event, delta: `\n\n${event.delta}` };
   return copy;
 }
 
 const PLAN_TOOLS = /^(todowrite|taskcreate|taskupdate)$/i;
-const TODO_STATES = new Set(['pending', 'in_progress', 'completed']);
 
-function taskIdFromResult(block, toolUseResult) {
+function taskIdFromResult(block: CliRecord, toolUseResult: unknown) {
   const content = Array.isArray(block.content)
-    ? block.content.map(item => item?.text ?? '').join(' ') : block.content;
+    ? records(block.content).map(item => text(item.text)).join(' ') : block.content;
   let data = toolUseResult;
   if (!data && typeof content === 'string') {
     try { data = JSON.parse(content); } catch { /* Some CLI builds return a sentence. */ }
   }
-  const id = data?.task?.id ?? data?.taskId ?? data?.id
+  const fields = object(data);
+  const id = object(fields.task).id ?? fields.taskId ?? fields.id
     ?? (typeof content === 'string' ? /^Task #([^\s:]+) created\b/i.exec(content.trim())?.[1] : null);
   return typeof id === 'string' || Number.isSafeInteger(id) ? String(id) : '';
 }
 
-function applyPlanResult({ name, input }, block, state, toolUseResult) {
+function applyPlanResult({ name, input }: ClaudeTool, block: CliRecord, state: StreamState, toolUseResult: unknown): AgentEvent[] {
   const tasks = state.planTasks ??= new Map();
   switch (name.toLowerCase()) {
     case 'todowrite': {
@@ -189,12 +193,13 @@ function applyPlanResult({ name, input }, block, state, toolUseResult) {
       break;
     }
     case 'taskupdate': {
-      const id = String(input?.taskId ?? input?.id ?? '');
+      const value = input?.taskId ?? input?.id;
+      const id = typeof value === 'string' || finite(value) ? String(value) : '';
       const task = tasks.get(id);
       if (!task) return [];
       if (input?.status === 'deleted') tasks.delete(id);
       else {
-        if (TODO_STATES.has(input?.status)) task.status = input.status;
+        if (input?.status === 'pending' || input?.status === 'in_progress' || input?.status === 'completed') task.status = input.status;
         if (typeof input?.subject === 'string' && input.subject.trim()) task.text = input.subject.trim();
       }
       break;
@@ -204,7 +209,7 @@ function applyPlanResult({ name, input }, block, state, toolUseResult) {
 }
 
 /** Map a Claude tool name to the step kind shown in the Work Block. */
-function toolKind(name) {
+function toolKind(name: string): StepEvent['kind'] {
   if (/^(bash|shell|terminal)$/.test(name.toLowerCase())) return 'command';
   if (/^(read|write|edit|multiedit|notebookedit|glob|grep)$/i.test(name)) return 'file';
   return PLAN_TOOLS.test(name) || /plan|todo/i.test(name) ? 'plan' : 'tool';
@@ -214,7 +219,7 @@ function toolKind(name) {
  * A thinking block starts streaming: show the reasoning marker as running. The key is queued so the
  * complete thinking block (which arrives later, in order) upgrades this same step.
  */
-function startedThinking(state) {
+function startedThinking(state: StreamState) {
   state.thinkingCount = (state.thinkingCount ?? 0) + 1;
   const key = `thinking:${state.messageId ?? ''}:${state.thinkingCount}`;
   state.thinkingKeys ??= [];
@@ -226,8 +231,8 @@ function startedThinking(state) {
  * A tool call starts streaming: show it as running before its full input arrives. The complete
  * assistant record later upgrades the same step (same key) with its parameters and diff.
  */
-function startedTool(block, state) {
-  if (!block.id) return [];
+function startedTool(block: CliRecord, state: StreamState) {
+  if (typeof block.id !== 'string' || !block.id) return [];
   state.tools ??= new Map();
   if (state.tools.has(block.id)) return [];
   const name = typeof block.name === 'string' ? block.name : 'Aktivitas agen';
@@ -238,72 +243,77 @@ function startedTool(block, state) {
   return [{ ...step(kind, toolLabel(name), '', 'running'), key: block.id }];
 }
 
-function claudeTool(block, state) {
+function claudeTool(block: CliRecord, state: StreamState) {
+  const id = text(block.id);
+  const input = object(block.input);
   const name = typeof block.name === 'string' ? block.name : 'Aktivitas agen';
   const planTodo = PLAN_TOOLS.test(name);
   const kind = toolKind(name);
   state.tools ??= new Map();
-  if (block.id && state.tools.get(block.id)?.complete) return [];
+  if (id && state.tools.get(id)?.complete) return [];
   const delegated = /^(agent|task)$/i.test(name);
-  const background = Boolean(block.id && (delegated || block.input?.run_in_background === true));
-  const tool = { kind, name, input: block.input, planTodo, silent: kind === 'plan', background, complete: true };
-  if (block.id) state.tools.set(block.id, tool);
-  if (background) {
-    (state.backgroundTools ??= new Map()).set(block.id, tool);
-    const title = block.input?.description ?? (delegated ? 'Subagen' : 'Perintah');
+  const background = Boolean(id && (delegated || input.run_in_background === true));
+  const tool: ClaudeTool = { kind, name, input: isRecord(block.input) ? input : undefined, planTodo, silent: kind === 'plan', background, complete: true };
+  if (id) state.tools.set(id, tool);
+  if (id && background) {
+    (state.backgroundTools ??= new Map()).set(id, tool);
+    const title = input.description ?? (delegated ? 'Subagen' : 'Perintah');
     tool.title = title;
-    return [backgroundStep(block.id, tool, block.input?.prompt, 'running')];
+    return [backgroundStep(id, tool, input.prompt, 'running')];
   }
   if (planTodo) return [];
-  if (name === 'ExitPlanMode' && typeof block.input?.plan === 'string') {
-    return [step('plan', 'Rencana mode baca', block.input.plan, 'done')];
+  if (name === 'ExitPlanMode' && typeof input.plan === 'string') {
+    return [step('plan', 'Rencana mode baca', input.plan, 'done')];
   }
-  const detail = block.input?.command ?? block.input?.file_path ?? block.input;
+  const detail = input.command ?? input.file_path ?? block.input;
   const event = step(kind, toolLabel(name), detail, 'running', claudeStepInfo(name, block.input));
-  return [block.id ? { ...event, key: block.id } : event];
+  return [id ? { ...event, key: id } : event];
 }
 
-function backgroundStep(key, tool, detail, status) {
+function backgroundStep(key: string, tool: ClaudeTool, detail: unknown, status: StepEvent['state']): StepEvent {
   return { ...step(tool.kind, tool.title || toolLabel(tool.name), detail, status, claudeStepInfo(tool.name, tool.input)), key, background: true };
 }
 
-function backgroundNotice(record, state) {
+function backgroundNotice(record: CliRecord, state: StreamState) {
   const keys = state.backgroundTaskKeys ??= new Map();
-  if (record.tool_use_id && record.task_id) keys.set(record.task_id, record.tool_use_id);
-  const key = record.tool_use_id ?? keys.get(record.task_id);
+  const taskId = text(record.task_id);
+  const useId = text(record.tool_use_id);
+  if (useId && taskId) keys.set(taskId, useId);
+  const key = useId || keys.get(taskId);
   if (!key) return [];
   const tool = state.backgroundTools?.get(key);
   if (!tool || record.subtype !== 'task_notification') return [];
-  if (!['completed', 'failed', 'stopped', 'cancelled', 'canceled'].includes(record.status)) return [];
+  if (!['completed', 'failed', 'stopped', 'cancelled', 'canceled'].includes(text(record.status))) return [];
   const summary = typeof record.summary === 'string' ? record.summary : '';
   const detail = tool.transcript && !summary.includes(tool.transcript)
     ? [tool.transcript, summary].filter(Boolean).join('\n\n') : summary;
   return [backgroundStep(key, tool, detail, record.status === 'completed' ? 'done' : 'error')];
 }
 
-function textMessage(state, id) {
+function textMessage(state: StreamState, id?: string) {
   const messages = state.textMessages ??= new Map();
-  if (!messages.has(id)) messages.set(id, { partials: new Map(), nextSnapshot: 0 });
-  return messages.get(id);
+  const message = messages.get(id) ?? { partials: new Map<number, string>(), nextSnapshot: 0 };
+  messages.set(id, message);
+  return message;
 }
 
-function messageBlocks(record, state, role) {
-  const { message } = record;
-  const blocks = Array.isArray(message?.content) ? message.content : [];
-  if (role === 'assistant' && record.uuid) {
+function messageBlocks(record: CliRecord, state: StreamState, role: 'assistant' | 'user'): AgentEvent[] {
+  const message = object(record.message);
+  const blocks = records(message.content);
+  if (role === 'assistant' && typeof record.uuid === 'string' && record.uuid) {
     const snapshots = state.assistantSnapshots ??= new Set();
     if (snapshots.has(record.uuid)) return [];
     snapshots.add(record.uuid);
   }
-  return blocks.flatMap(block => {
+  return blocks.flatMap<AgentEvent>(block => {
     if (!block || typeof block !== 'object') return [];
     if (role === 'assistant') {
       if (block.type === 'text') {
-        const entry = textMessage(state, message.id ?? state.messageId);
+        const entry = textMessage(state, text(message.id) || state.messageId);
         // Verbose assistant records contain one completed block at a time.
         const streamed = [...entry.partials.values()][entry.nextSnapshot++] ?? '';
-        const text = typeof block.text === 'string' ? block.text : '';
-        const delta = text.startsWith(streamed) ? text.slice(streamed.length) : '';
+        const snapshot = text(block.text);
+        const delta = snapshot.startsWith(streamed) ? snapshot.slice(streamed.length) : '';
         state.sawText ||= Boolean(delta);
         return delta ? [{ type: 'text', delta }] : [];
       }
@@ -318,24 +328,25 @@ function messageBlocks(record, state, role) {
       return [unknownStep(block)];
     }
     if (block.type === 'tool_result') {
-      const tool = state.tools?.get(block.tool_use_id);
-      if (tool?.background) {
-        const result = record.tool_use_result;
+      const id = typeof block.tool_use_id === 'string' ? block.tool_use_id : undefined;
+      const tool = id === undefined ? undefined : state.tools?.get(id);
+      if (id !== undefined && tool?.background) {
+        const result = object(record.tool_use_result);
         if (!block.is_error && (result?.isAsync || result?.backgroundTaskId || tool.input?.run_in_background)) return [];
-        return [backgroundStep(block.tool_use_id, tool, block.content, block.is_error ? 'error' : 'done')];
+        return [backgroundStep(id, tool, block.content, block.is_error ? 'error' : 'done')];
       }
       // Plan results ("Todos have been modified…") would overwrite the checklist.
       if (tool?.planTodo) {
         const completed = state.completedPlanTools ??= new Set();
-        if (completed.has(block.tool_use_id)) return [];
-        completed.add(block.tool_use_id);
+        if (completed.has(id)) return [];
+        completed.add(id);
         if (block.is_error) return [step('tool', tool.name, block.content, 'error')];
         return applyPlanResult(tool, block, state, blocks.length === 1 ? record.tool_use_result : null);
       }
       if (tool?.silent && !block.is_error) return [];
       const event = step(tool?.kind ?? 'tool', toolLabel(tool?.name) || 'Hasil alat', block.content,
         block.is_error ? 'error' : 'done');
-      const events = [tool && block.tool_use_id ? { ...event, key: block.tool_use_id } : event];
+      const events = [tool && id ? { ...event, key: id } : event];
       if (state.readOnly && block.is_error && tool?.name === 'ExitPlanMode') {
         return [...events, ...claudeDenial({ tool_name: tool.name, tool_use_id: block.tool_use_id }, state)];
       }
@@ -345,24 +356,27 @@ function messageBlocks(record, state, role) {
   });
 }
 
-function partial(event, state) {
+function partial(value: unknown, state: StreamState): AgentEvent[] {
+  const event = object(value);
+  const messageId = text(object(event.message).id);
+  const block = object(event.content_block);
+  const delta = object(event.delta);
   switch (event?.type) {
     case 'message_start':
       // Text after a tool call comes in a new message; keep it out of the paragraph before the call.
-      if (state.sawText && event.message?.id && event.message.id !== state.messageId) state.textBreak = true;
-      state.messageId = event.message?.id ?? state.messageId;
+      if (state.sawText && messageId && messageId !== state.messageId) state.textBreak = true;
+      state.messageId = messageId || state.messageId;
       return [];
     case 'content_block_start':
     case 'content_block_delta': {
-      if (event.type === 'content_block_start' && event.content_block?.type !== 'text') {
-        const block = event.content_block;
+      if (event.type === 'content_block_start' && block.type !== 'text') {
         if (block?.type === 'thinking' || block?.type === 'redacted_thinking') return startedThinking(state);
         return block?.type === 'tool_use' || block?.type === 'server_tool_use' ? startedTool(block, state) : [];
       }
-      if (event.type === 'content_block_delta' && event.delta?.type && event.delta.type !== 'text_delta') return [];
-      const text = event.content_block?.text ?? event.delta?.text;
+      if (event.type === 'content_block_delta' && delta.type && delta.type !== 'text_delta') return [];
+      const text = block.text ?? delta.text;
       if (typeof text !== 'string') return [];
-      const key = event.index ?? 0;
+      const key = finite(event.index) ? event.index : 0;
       const { partials } = textMessage(state, state.messageId);
       partials.set(key, (partials.get(key) ?? '') + text);
       if (!text) return [];
@@ -379,7 +393,7 @@ function partial(event, state) {
   }
 }
 
-export function parseLine(line, state = {}) {
+export function parseLine(line: string, state: StreamState = {}): AgentEvent[] {
   // Each reply after the turn ended starts its own paragraph below the answer.
   if (state.backgroundOnly && !state.followupStarted) {
     state.followupStarted = true;
@@ -388,29 +402,30 @@ export function parseLine(line, state = {}) {
   return withTextBreak(parseClaudeLine(line, state), state);
 }
 
-const hasToolResult = record => Array.isArray(record.message?.content)
-  && record.message.content.some(block => block?.type === 'tool_result');
+const hasToolResult = (record: CliRecord) => records(object(record.message).content).some(block => block.type === 'tool_result');
 
-function parseClaudeLine(line, state) {
+function parseClaudeLine(line: string, state: StreamState): AgentEvent[] {
   const record = parseRecord(line);
   if (!record) return [];
   if (record.type === 'control_cancel_request') {
     const id = record.request_id;
-    return state.controlInputs?.delete(id) ? [{ type: 'approval-resolved', id }] : [];
+    return typeof id === 'string' && state.controlInputs?.delete(id) ? [{ type: 'approval-resolved', id }] : [];
   }
   // Acknowledges a control message the app sent; it carries nothing for the chat.
   if (record.type === 'control_response') return [];
   if (record.type === 'control_request') return controlEvents(record, state);
-  if (record.type === 'system' && ['task_started', 'task_notification'].includes(record.subtype)) {
+  if (record.type === 'system' && ['task_started', 'task_notification'].includes(text(record.subtype))) {
     return backgroundNotice(record, state);
   }
-  if (record.parent_tool_use_id) {
+  if (typeof record.parent_tool_use_id === 'string' && record.parent_tool_use_id) {
     const tool = state.backgroundTools?.get(record.parent_tool_use_id);
     if (!tool || record.type !== 'assistant') return [];
     const snapshots = tool.snapshots ??= new Set();
-    if (record.uuid && snapshots.has(record.uuid)) return [];
-    if (record.uuid) snapshots.add(record.uuid);
-    const text = contentText(record.message?.content);
+    if (typeof record.uuid === 'string' && record.uuid) {
+      if (snapshots.has(record.uuid)) return [];
+      snapshots.add(record.uuid);
+    }
+    const text = contentText(object(record.message).content);
     if (!text) return [];
     tool.transcript = [tool.transcript, text].filter(Boolean).join('\n').slice(0, 8_000);
     return [backgroundStep(record.parent_tool_use_id, tool, tool.transcript, 'running')];
@@ -418,14 +433,14 @@ function parseClaudeLine(line, state) {
   // On a reused stream, only the echo of our own prompt starts this turn. Claude can emit
   // another assistant reply and result for a background notification while the stream is idle.
   if (state.awaitingPromptEcho !== undefined) {
-    if (record.type !== 'user' || !record.isReplay || contentText(record.message?.content) !== state.awaitingPromptEcho) return [];
+    if (record.type !== 'user' || !record.isReplay || contentText(object(record.message).content) !== state.awaitingPromptEcho) return [];
     delete state.awaitingPromptEcho;
   }
   // After the reply ended, Claude may answer a finished background task; that answer still belongs to the turn.
   if (state.backgroundOnly) {
     if (record.type === 'result') state.followupStarted = false;
     // Tool results close the steps of that answer; replayed prompts and notifications stay out.
-    if (!['stream_event', 'assistant', 'result'].includes(record.type) && !(record.type === 'user' && hasToolResult(record))) return [];
+    if (!['stream_event', 'assistant', 'result'].includes(text(record.type)) && !(record.type === 'user' && hasToolResult(record))) return [];
   }
   switch (record.type) {
     case 'system':
@@ -435,13 +450,13 @@ function parseClaudeLine(line, state) {
       }
       if (record.subtype === 'permission_denied') return claudeDenial(record, state);
       if (record.subtype === 'compact_boundary') {
-        const { pre_tokens: before, post_tokens: after } = record.compact_metadata ?? {};
-        return [compactStep(record.uuid, { before, after })];
+        const { pre_tokens: before, post_tokens: after } = object(record.compact_metadata);
+        return [compactStep(text(record.uuid) || undefined, { before: finite(before) ? before : undefined, after: finite(after) ? after : undefined })];
       }
       // Task lifecycle notes and startup hook chatter are status for the panel, not chat rows.
       if (['background_tasks_changed', 'commands_changed', 'plugin_install', 'post_turn_summary',
-        'status', 'task_progress', 'task_summary', 'task_updated', 'thinking_tokens'].includes(record.subtype)
-        || String(record.subtype ?? '').startsWith('hook_')) return [];
+        'status', 'task_progress', 'task_summary', 'task_updated', 'thinking_tokens'].includes(text(record.subtype))
+        || text(record.subtype).startsWith('hook_')) return [];
       return [unknownStep(record)];
     case 'stream_event':
       return partial(record.event, state);
@@ -450,15 +465,15 @@ function parseClaudeLine(line, state) {
       if (record.type === 'user' && record.isReplay
         && !hasToolResult(record)) return replayedInput(record, state);
       return record.error ? failureEvents('claude', {
-        code: record.error?.code ?? record.error,
-        message: record.error?.message ?? record.message?.content?.[0]?.text,
+        code: object(record.error).code ?? record.error,
+        message: object(record.error).message ?? records(object(record.message).content)[0]?.text,
       }) : messageBlocks(record, state, record.type);
     case 'rate_limit_event': {
-      const info = record.rate_limit_info ?? {};
-      const window = info.unifiedWindows?.[info.rateLimitType ?? 'five_hour'] ?? {};
+      const info = object(record.rate_limit_info);
+      const window = object(object(info.unifiedWindows)[text(info.rateLimitType) || 'five_hour']);
       const event = limitEvent('claude', { ...window, ...info });
       if (info.unifiedWindows && typeof info.unifiedWindows === 'object') {
-        const windows = {};
+        const windows: Record<string, Pick<typeof event, 'utilization' | 'resetsAt' | 'status'>> = {};
         for (const [key, entry] of Object.entries(info.unifiedWindows)) {
           if (!entry || typeof entry !== 'object') continue;
           const normalized = limitEvent('claude', entry);
@@ -479,23 +494,21 @@ function parseClaudeLine(line, state) {
     case 'error':
       return failureEvents('claude', record.error ?? record);
     case 'result': {
-      const failed = record.is_error || record.errors?.length || (typeof record.subtype === 'string' && record.subtype.startsWith('error'));
+      const failed = record.is_error === true || array(record.errors).some(error => typeof error === 'string' || isRecord(error)) || (typeof record.subtype === 'string' && record.subtype.startsWith('error'));
       const terminal = record.terminal_reason ?? record.stop_reason ?? record.subtype;
       const stopped = terminalStatus(terminal) === 'stopped';
-      const iterations = Array.isArray(record.usage?.iterations) ? record.usage.iterations : [];
+      const iterations = records(object(record.usage).iterations);
       const lastIter = iterations.at(-1);
       const contextTokens = lastIter
-        ? (lastIter.input_tokens ?? 0) + (lastIter.cache_creation_input_tokens ?? 0) + (lastIter.cache_read_input_tokens ?? 0)
+        ? [lastIter.input_tokens, lastIter.cache_creation_input_tokens, lastIter.cache_read_input_tokens].filter(finite).reduce((sum, value) => sum + value, 0)
         : undefined;
-      const modelEntry = record.modelUsage && typeof record.modelUsage === 'object'
-        ? Object.values(record.modelUsage).find(entry => Number.isFinite(entry?.contextWindow) && entry.contextWindow > 0)
-        : null;
-      const events = /** @type {import('./common.js').AgentEvent[]} */ ([
+      const contextWindow = Object.values(object(record.modelUsage)).map(entry => object(entry).contextWindow)
+        .find(value => finite(value) && value > 0);
+      const events: AgentEvent[] = [
         ...sessionEvent(state, record.session_id),
-        ...usageEvent(record.usage, { inputIncludesCache: false, contextTokens, contextWindow: modelEntry?.contextWindow }),
-      ]);
-      for (const denial of Array.isArray(record.permission_denials) ? record.permission_denials : []) {
-        if (!denial || typeof denial !== 'object') continue;
+        ...usageEvent(record.usage, { inputIncludesCache: false, contextTokens, contextWindow: finite(contextWindow) ? contextWindow : undefined }),
+      ];
+      for (const denial of records(record.permission_denials)) {
         events.push(...claudeDenial(denial, state));
       }
       if (stopped) return [...events, { type: 'done', status: 'stopped' }];
@@ -518,17 +531,17 @@ function parseClaudeLine(line, state) {
   }
 }
 
-export function run(platform, opts) {
+export function run(platform: HostPlatform, opts: AgentOptions) {
   return runAgent(platform, opts, 'claude', async (host, options) => [
     options.command ?? `${await host.fs.home()}/.local/bin/claude`, buildArgs(options),
   ], parseLine, { initial: userLine(opts.prompt), encode: userLine });
 }
 
 /** Re-attach to a persistent turn started with `opts.sessionKey`. */
-export function attach(platform, opts) {
+export function attach(platform: HostPlatform, opts: AgentOptions) {
   return attachAgent(platform, opts, 'claude', parseLine);
 }
 
-export function listModels(platform, options) {
+export function listModels(platform?: HostPlatform, options?: ModelOptions) {
   return catalog('claude', platform, options);
 }

@@ -1,3 +1,10 @@
+import { finite, record as object, text, type CliRecord } from './cli-data.js';
+import type { AgentEvent, AgentOptions, Platform } from './common.js';
+import type { UsageEvent } from './stream-state.js';
+
+type Usage = Partial<Omit<UsageEvent, 'type'>>;
+type HistoryRow = { agent?: string | null; usage?: Usage | null; codexSessionId?: string | null };
+
 import { parseRecord, pickUsage, usageEvent } from './common.js';
 
 const SESSION_ID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
@@ -6,23 +13,23 @@ const TIMEOUT_MS = 2_000;
 // Match the record envelope so that tool output containing JSON never enters the parser.
 const TURN_RECORD = String.raw`^[[:space:]]*\{[[:space:]]*("timestamp"[[:space:]]*:[[:space:]]*"[^"]+"[[:space:]]*,[[:space:]]*)?("ordinal"[[:space:]]*:[[:space:]]*[0-9]+[[:space:]]*,[[:space:]]*)?"type"[[:space:]]*:[[:space:]]*"event_msg"[[:space:]]*,[[:space:]]*"payload"[[:space:]]*:[[:space:]]*\{[[:space:]]*"type"[[:space:]]*:[[:space:]]*"(task_started|turn_started|token_count|task_complete|turn_complete|turn_aborted)"`;
 
-const TOKEN_FIELDS = ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'thinkingTokens'];
+const TOKEN_FIELDS = ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'thinkingTokens'] as const;
 
-function usageKey(usage) {
+function usageKey(usage: Usage) {
   return TOKEN_FIELDS.map(field => usage[field] ?? 0).join(':');
 }
 
-function turnUsage(total, baseline, info) {
-  const usage = { type: 'usage', usageScope: 'turn' };
+function turnUsage(total: Usage, baseline: Usage | undefined, info: CliRecord): UsageEvent | null {
+  const usage: UsageEvent = { type: 'usage', usageScope: 'turn', inputTokens: 0, outputTokens: 0 };
   for (const field of TOKEN_FIELDS) {
     const count = (total[field] ?? 0) - (baseline?.[field] ?? 0);
     if (!Number.isSafeInteger(count) || count < 0) return null;
     if (total[field] !== undefined || baseline?.[field] !== undefined) usage[field] = count;
   }
-  const contextTokens = info.last_token_usage?.input_tokens;
+  const contextTokens = object(info.last_token_usage).input_tokens;
   const contextWindow = info.model_context_window;
-  if (Number.isFinite(contextTokens) && contextTokens > 0) usage.contextTokens = contextTokens;
-  if (Number.isFinite(contextWindow) && contextWindow > 0) usage.contextWindow = contextWindow;
+  if (finite(contextTokens) && contextTokens > 0) usage.contextTokens = contextTokens;
+  if (finite(contextWindow) && contextWindow > 0) usage.contextWindow = contextWindow;
   return usage;
 }
 
@@ -30,33 +37,34 @@ function turnUsage(total, baseline, info) {
  * Index completed turns by the cumulative counts Codex exec reports. Duplicate totals are ambiguous.
  * `open` is the last turn when it never completed: Codex reports no usage for a stopped turn.
  */
-function indexRolloutUsage(source) {
-  const turns = new Map();
+function indexRolloutUsage(source: string) {
+  const turns = new Map<string, UsageEvent | null>();
   let insideTurn = false;
-  let info;
-  let baseline;
-  let total;
+  let info: CliRecord | undefined;
+  let baseline: Usage | undefined;
+  let total: Usage | undefined;
   let startedAt = NaN;
-  let open = null;
+  let open: { startedAt: number; usage: UsageEvent | null } | null = null;
   for (const line of source.split(/\r?\n/)) {
     const record = parseRecord(line);
     if (record?.type !== 'event_msg') continue;
-    const { payload } = record;
+    const payload = object(record.payload);
     switch (payload?.type) {
       case 'task_started':
       case 'turn_started':
         insideTurn = true;
-        startedAt = Date.parse(record.timestamp);
+        startedAt = Date.parse(text(record.timestamp));
         open = null;
         baseline = total;
         info = undefined;
         break;
       case 'token_count': {
-        const [reported] = usageEvent(payload.info?.total_token_usage);
+        const infoPayload = object(payload.info);
+        const [reported] = usageEvent(infoPayload.total_token_usage);
         if (reported) {
           total = reported;
           if (insideTurn) {
-            info = payload.info;
+            info = infoPayload;
             open = { startedAt, usage: turnUsage(total, baseline, info) };
           }
         }
@@ -79,7 +87,7 @@ function indexRolloutUsage(source) {
   return { turns, open };
 }
 
-function matchedUsage(index, reported) {
+function matchedUsage(index: ReturnType<typeof indexRolloutUsage> | undefined, reported: Usage) {
   const usage = index?.turns.get(usageKey(reported));
   // Some CLI versions include a zero cache-write count only in turn.completed.
   return usage && {
@@ -88,8 +96,7 @@ function matchedUsage(index, reported) {
   };
 }
 
-/** @param {import('../../platform/contract.js').Platform} platform */
-async function readRolloutUsage(platform, sessionId) {
+async function readRolloutUsage(platform: Platform, sessionId?: string | null) {
   if (!SESSION_ID.test(sessionId ?? '')) return undefined;
   try {
     const home = await platform.fs.home();
@@ -109,8 +116,8 @@ async function readRolloutUsage(platform, sessionId) {
 }
 
 /** Correct legacy usage when opening history, reading each session rollout at most once. */
-export async function restoreCodexHistoryUsage(platform, messages) {
-  const indexes = new Map();
+export async function restoreCodexHistoryUsage<Row extends HistoryRow>(platform: Platform, messages: Row[]): Promise<Row[]> {
+  const indexes = new Map<string | null | undefined, Awaited<ReturnType<typeof readRolloutUsage>>>();
   const restored = [];
   for (const row of messages) {
     if (row.agent !== 'codex' || !row.usage || row.usage.usageScope === 'turn') {
@@ -130,9 +137,9 @@ export async function restoreCodexHistoryUsage(platform, messages) {
 }
 
 /** Normalize completed Codex usage before persistence, including host replays. */
-export async function* withCodexContext(platform, opts, events) {
+export async function* withCodexContext(platform: Platform, opts: AgentOptions, events: AsyncIterable<AgentEvent>): AsyncGenerator<AgentEvent> {
   let sessionId = opts.sessionId;
-  let usage;
+  let usage: UsageEvent | undefined;
   // Rollout timestamps come from the same clock; the margin covers rounding.
   const startedAt = Date.now() - 1_000;
   for await (const event of events) {

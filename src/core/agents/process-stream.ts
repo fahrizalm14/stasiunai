@@ -1,16 +1,22 @@
+import type { AgentEvent, AgentId, StepEvent } from '../types.js';
+import type { ProcessHandle } from '../../platform/contract.js';
+import type { AgentOptions, StreamInput } from './common.js';
+import type { DoneEvent, ParseLine, StreamState } from './stream-state.js';
+import type { SessionHandle } from '../../platform/sessions.js';
+
+type StreamHandle = ProcessHandle | SessionHandle;
 import { bindClaudeControl } from './claude-control.js';
 // Drain one-shot and stream-input CLI processes, including work that outlives the reply.
 import { failureEvents, lineBuffer, limitEvent, quotaError, STOP_GRACE_MS, stopProcess } from './common.js';
 import { codexDiagnostics } from './codex-diagnostics.js';
 import { createBackgroundSteps } from './background-steps.js';
 
-/** @typedef {import('./common.js').StreamInput} StreamInput */
-
-export function processEvents(handle, agent, parseLine, opts, release, state, onDone = null) {
+export function processEvents(handle: StreamHandle, agent: AgentId, parseLine: ParseLine, opts: AgentOptions,
+  release: () => void, state: StreamState, onDone: (() => void) | null = null) {
   const { signal, onBackgroundStep } = opts;
   const lines = lineBuffer();
-  const pending = [];
-  const late = [];
+  const pending: AgentEvent[] = [];
+  const late: AgentEvent[] = [];
   const background = createBackgroundSteps();
   const stopper = stopProcess(handle, signal, STOP_GRACE_MS, () => finish(null, null, null, true));
   let stderr = '';
@@ -20,19 +26,19 @@ export function processEvents(handle, agent, parseLine, opts, release, state, on
   let foregroundConsumed = false;
   let gotResult = false;
   let sawBackground = false;
-  let wake;
-  let status;
+  let wake: (() => void) | undefined;
+  let status: DoneEvent['status'] | undefined;
   let reportedError = false;
   let hasLimit = false;
-  const notes = new Set();
+  const notes = new Set<string>();
 
-  function deliverBackground(event) {
+  function deliverBackground(event: StepEvent) {
     if (!detached) pending.push(event);
     else if (foregroundConsumed) onBackgroundStep?.(event);
     else late.push(event);
   }
 
-  function queue(events) {
+  function queue(events: AgentEvent[]) {
     for (const event of events) {
       if (background.handle(event, detached ? null : deliverBackground)) {
         sawBackground = true;
@@ -70,7 +76,7 @@ export function processEvents(handle, agent, parseLine, opts, release, state, on
     wake?.();
   }
 
-  function parse(line) {
+  function parse(line: string) {
     try {
       queue(parseLine(line, state));
     } catch {
@@ -81,7 +87,7 @@ export function processEvents(handle, agent, parseLine, opts, release, state, on
     }
   }
 
-  function finish(code, exitSignal, error, stopTimedOut = false) {
+  function finish(code: number | null, exitSignal: string | null, error?: unknown, stopTimedOut = false) {
     if (closed) return;
     closed = true;
     onDone?.();
@@ -131,7 +137,7 @@ export function processEvents(handle, agent, parseLine, opts, release, state, on
     async *[Symbol.asyncIterator]() {
       try {
         while ((!closed && !detached) || pending.length) {
-          if (!pending.length) await new Promise(resolve => { wake = resolve; });
+          if (!pending.length) await new Promise<void>(resolve => { wake = resolve; });
           wake = undefined;
           for (const event of pending.splice(0)) yield event;
         }
@@ -148,9 +154,9 @@ export function processEvents(handle, agent, parseLine, opts, release, state, on
  * Keep stdin open while the turn runs so the user can add messages; the agent reads them after its
  * current tool calls. stdin closes on the final result (the parser holds it back while sent messages
  * are unread), so the process exits like a one-shot turn.
- * @param {StreamInput} input
  */
-export function streamingTurn(handle, agent, parseLine, opts, release, state, input) {
+export function streamingTurn(handle: StreamHandle, agent: AgentId, parseLine: ParseLine, opts: AgentOptions,
+  release: () => void, state: StreamState, input: StreamInput) {
   let open = true;
   state.pendingInput = [];
   const close = () => {
@@ -162,12 +168,12 @@ export function streamingTurn(handle, agent, parseLine, opts, release, state, in
     void Promise.resolve().then(() => handle.end()).catch(() => {});
   };
   const events = processEvents(handle, agent, parseLine, opts, release, state, close);
-  const write = text => Promise.resolve().then(() => handle.write(text));
+  const write = (text: string) => Promise.resolve().then(() => handle.write(text));
   void write(input.initial).catch(close);
   if (agent === 'claude') bindClaudeControl(state, opts, write, () => !open, close);
   opts.onInput?.((text, id) => {
     if (!open || state.backgroundOnly || opts.signal?.aborted || typeof text !== 'string' || !text.trim()) return false;
-    state.pendingInput.push({ id, text });
+    state.pendingInput?.push({ id, text });
     void write(input.encode(text)).catch(close);
     return true;
   });

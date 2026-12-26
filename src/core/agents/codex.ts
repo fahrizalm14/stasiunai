@@ -1,6 +1,11 @@
+import type { AgentEvent, StepEvent } from '../types.js';
+import type { AgentOptions, HostPlatform } from './common.js';
+import type { ModelOptions } from './models.js';
+import type { StreamState } from './stream-state.js';
+import { array, finite, isRecord, record as object, records, text, type CliRecord } from './cli-data.js';
 import { codexServers, serverConfig } from '../chat-extensions.js';
 import { useAppServer } from './interactive-process.js';
-import { normalizeTodos, planStep } from '../plans.js';
+import { normalizeTodos, planStep } from './plan-step.js';
 import {
   absoluteCommand, deniedEvent, failureEvents, limitEvent, parseRecord, permissionPreset, runAgent, attachAgent, sessionEvent,
   snapshotDelta, step, stepState, terminalStatus, toolLabel, unknownStep, usageEvent,
@@ -19,19 +24,18 @@ const READ_ONLY_WRITE_FAILURE = /\bread[- ]only file system\b|^(?:(?:[^\s:]+\/)?
  * Auto runs without a sandbox so reads, writes, and commands also work outside the folder. Tanya stays in
  * `workspace-write` because `codex exec` has no approval channel. A worktree chat keeps `workspace-write`
  * so it cannot touch the origin checkout (SPEC §3).
- * @param {any} opts
  */
-function sandboxMode(opts) {
+function sandboxMode(opts: AgentOptions) {
   const preset = permissionPreset(opts.permission);
   if (preset === 'read') return modes.read;
   if (preset === 'ask' || opts.protectWrites) return modes.edit;
   return 'danger-full-access';
 }
 
-function messageEvents(item, state) {
+function messageEvents(item: CliRecord, state: StreamState) {
   const messages = state.messages ??= new Map();
   const offsets = state.messageOffsets ??= new Map();
-  const key = item.id ?? item.phase ?? 'message';
+  const key = text(item.id) || text(item.phase) || 'message';
   const startsMessage = messages.size > 0 && !messages.has(key);
   const events = snapshotDelta(messages, key, item.text);
   if (events.length) {
@@ -49,9 +53,9 @@ function messageEvents(item, state) {
   return events;
 }
 
-const contextArgs = opts => limitsContext(opts) ? ['-c', `model_auto_compact_token_limit=${AUTO_COMPACT_TOKENS.codex}`] : [];
+const contextArgs = (opts: AgentOptions) => limitsContext(opts) ? ['-c', `model_auto_compact_token_limit=${AUTO_COMPACT_TOKENS.codex}`] : [];
 
-export function buildArgs(opts) {
+export function buildArgs(opts: AgentOptions) {
   const sandbox = sandboxMode(opts);
   // The resume subcommand uses the process cwd and accepts sandbox_mode via config.
   const args = opts.sessionId
@@ -75,7 +79,7 @@ export function buildArgs(opts) {
 }
 
 /** `app-server` always reads the user's config.toml, so its plugins, hooks, apps, and notifier are switched off here. */
-export function buildServerArgs(opts) {
+export function buildServerArgs(opts: AgentOptions) {
   const auto = permissionPreset(opts.permission) === 'edit';
   const approval = auto ? 'never' : 'on-request';
   // Auto's granular policy rejects MCP prompts, so tools of the servers chosen in the app are approved up front.
@@ -85,22 +89,23 @@ export function buildServerArgs(opts) {
     '-c', codexServers(opts), ...approvedTools, '-c', `approval_policy="${approval}"`, ...contextArgs(opts)];
 }
 
-function collaborationEvents(item, status, state) {
+function collaborationEvents(item: CliRecord, status: StepEvent['state'], state: StreamState): StepEvent[] {
   const agents = state.backgroundAgents ??= new Map();
-  const events = [];
+  const events: StepEvent[] = [];
   if (item.tool === 'spawn_agent') {
-    for (const receiver of item.receiver_thread_ids ?? []) {
+    for (const receiver of array(item.receiver_thread_ids)) {
       if (typeof receiver !== 'string' || agents.has(receiver)) continue;
       const key = `subagent:${receiver}`;
       const event = { ...step('tool', 'Subagen', item.prompt, status === 'error' ? 'error' : 'running'), background: true, key };
       agents.set(receiver, event);
       events.push(event);
     }
-    if (!events.length && status === 'error' && typeof item.id === 'string' && !item.receiver_thread_ids?.length) {
+    if (!events.length && status === 'error' && typeof item.id === 'string' && !array(item.receiver_thread_ids).length) {
       events.push({ ...step('tool', 'Subagen', item.error, 'error'), key: item.id, background: true });
     }
   }
-  for (const [receiver, agent] of Object.entries(item.agents_states ?? {})) {
+  for (const [receiver, value] of Object.entries(object(item.agents_states))) {
+    const agent = object(value);
     const previous = agents.get(receiver);
     if (!previous || typeof agent?.status !== 'string') continue;
     const next = stepState(agent.status, agent.status === 'shutdown' || agent.status === 'not_found' ? 'error' : 'running');
@@ -112,7 +117,7 @@ function collaborationEvents(item, status, state) {
   return events;
 }
 
-function trackCommandOverlap(event, commands) {
+function trackCommandOverlap(event: CliRecord, commands: Map<string, StepEvent>) {
   const updates = [];
   if (event.type !== 'agent_message' && event.type !== 'reasoning') {
     for (const command of commands.values()) {
@@ -124,9 +129,9 @@ function trackCommandOverlap(event, commands) {
   return updates;
 }
 
-function itemEvents(record, state) {
+function itemEvents(record: CliRecord, state: StreamState): AgentEvent[] {
   const item = record.item;
-  if (!item || typeof item !== 'object') return [unknownStep(record)];
+  if (!isRecord(item)) return [unknownStep(record)];
   const fallback = record.type === 'item.completed' ? 'done' : 'running';
   const status = stepState(item.status, fallback);
   switch (item.type) {
@@ -138,14 +143,14 @@ function itemEvents(record, state) {
     case 'local_shell_call': {
       const commands = state.activeCommands ??= new Map();
       const key = typeof item.id === 'string' ? item.id : undefined;
-      const background = item.run_in_background === true || commands.get(key)?.background;
+      const background = item.run_in_background === true || (key && commands.get(key)?.background);
       const command = { ...step('command', item.command ?? 'Perintah', item.aggregated_output ?? item.output,
         item.exit_code != null && item.exit_code !== 0 ? 'error' : status, codexStepInfo(item)),
       ...(key ? { key } : {}), ...(background ? { background: true } : {}) };
       if (key && command.state === 'running') commands.set(key, { ...command });
-      else commands.delete(key);
+      else if (key) commands.delete(key);
       if (state.readOnly && record.type === 'item.completed' && command.state === 'error'
-        && READ_ONLY_WRITE_FAILURE.test(item.aggregated_output ?? item.output ?? '')) {
+        && READ_ONLY_WRITE_FAILURE.test(text(item.aggregated_output ?? item.output))) {
         return [command, deniedEvent({ tool: 'Bash', write: true, key })];
       }
       return [command];
@@ -153,8 +158,8 @@ function itemEvents(record, state) {
     case 'file_change':
     case 'patch_apply': {
       const info = codexStepInfo(item);
-      /** @type {import('./common.js').AgentEvent[]} */
-      const events = [step('file', 'Perubahan file', item.changes ?? item.path, status, info)];
+
+      const events: AgentEvent[] = [step('file', 'Perubahan file', item.changes ?? item.path, status, info)];
       // With approval_policy="never" a failed patch is a refusal only when the sandbox is read-only
       // or Codex says so; other failures (a patch that does not apply) stay ordinary errors.
       const refused = state.readOnly || /sandbox|read-only|permission|not permitted|denied/i
@@ -186,7 +191,7 @@ function itemEvents(record, state) {
     case 'error': {
       const warning = resumeWarning(item.error ?? item);
       if (warning) return [warning];
-      if (/^Model metadata for .* not found\. Defaulting to fallback metadata/.test(item.message ?? '')) {
+      if (/^Model metadata for .* not found\. Defaulting to fallback metadata/.test(text(item.message))) {
         return [step('tool', 'Katalog model', item.message)];
       }
       return failureEvents('codex', item.error ?? item);
@@ -196,7 +201,7 @@ function itemEvents(record, state) {
   }
 }
 
-export function parseLine(line, state = {}) {
+export function parseLine(line: string, state: StreamState = {}): AgentEvent[] {
   const record = parseRecord(line);
   if (!record) return [];
   switch (record.type) {
@@ -207,13 +212,15 @@ export function parseLine(line, state = {}) {
     case 'item.started':
     case 'item.updated':
     case 'item.completed': {
-      const overlap = record.type === 'item.started' && record.item && state.activeCommands
+      const overlap = record.type === 'item.started' && isRecord(record.item) && state.activeCommands
         ? trackCommandOverlap(record.item, state.activeCommands) : [];
       const events = itemEvents(record, state);
       for (const event of events) {
+        if (event.type !== 'step') continue;
         const checklist = event.kind === 'plan' && event.info?.op === 'todo';
-        if (event.type === 'step' && !checklist && event.key === undefined && typeof record.item?.id === 'string') {
-          event.key = record.item.id;
+        const id = object(record.item).id;
+        if (!checklist && event.key === undefined && typeof id === 'string') {
+          event.key = id;
         }
       }
       return [...overlap, ...events];
@@ -225,9 +232,10 @@ export function parseLine(line, state = {}) {
       const error = record.error ?? record;
       const warning = record.type === 'error' && resumeWarning(error);
       if (warning) return [warning];
-      const status = terminalStatus(error.status ?? error.code ?? error);
+      const fields = object(error);
+      const status = terminalStatus(fields.status ?? fields.code ?? error);
       if (status === 'stopped') return [{ type: 'done', status }];
-      const signature = JSON.stringify([error.code, error.message ?? (typeof error === 'string' ? error : null)]);
+      const signature = JSON.stringify([fields.code, fields.message ?? (typeof error === 'string' ? error : null)]);
       const events = signature === state.lastError ? [] : failureEvents('codex', error);
       state.lastError = signature;
       if (record.type === 'turn.failed') events.push({ type: 'done', status });
@@ -235,13 +243,13 @@ export function parseLine(line, state = {}) {
     }
     case 'rate_limit':
     case 'rate_limits.updated':
-      return [limitEvent('codex', record.rate_limits?.primary ?? record.rate_limits ?? record)];
+      return [limitEvent('codex', object(record.rate_limits).primary ?? record.rate_limits ?? record)];
     default:
       return [unknownStep(record)];
   }
 }
 
-export function run(platform, opts) {
+export function run(platform: HostPlatform, opts: AgentOptions) {
   const interactiveRpc = useAppServer(opts, platform);
   const settings = interactiveRpc ? { ...opts, interactiveRpc, effort: mapEffort('codex', opts.effort) } : { ...opts, interactiveRpc };
   const events = runAgent(platform, settings, 'codex', async (host, options) => {
@@ -255,10 +263,10 @@ export function run(platform, opts) {
 }
 
 /** Re-attach to a persistent turn started with `opts.sessionKey`. */
-export function attach(platform, opts) {
+export function attach(platform: HostPlatform, opts: AgentOptions) {
   return withCodexContext(platform, opts, attachAgent(platform, opts, 'codex', parseLine));
 }
 
-export function listModels(platform, options) {
+export function listModels(platform?: HostPlatform, options?: ModelOptions) {
   return catalog('codex', platform, options);
 }

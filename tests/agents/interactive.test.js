@@ -688,3 +688,36 @@ test('Codex app-server compaction updates one readable step', () => {
   expect(events.filter(event => event.key === 'k').map(({ title, state }) => [title, state]))
     .toEqual([['Konteks dipadatkan', 'running'], ['Konteks dipadatkan', 'done']]);
 });
+
+test('unexpected RPC fields leave the active turn and its step identity intact', () => {
+  for (const agent of ['codex', 'agy']) {
+    const events = [];
+    const client = interactiveProtocol({ agent, cwd: '/wt', prompt: 'Periksa' }, () => {},
+      event => events.push(event), event => events.push(event));
+    client.start();
+    client.receive({ id: 'init', result: {} });
+    if (agent === 'codex') client.receive({ id: 'settings', result: {} });
+    client.receive({ id: 'open', result: agent === 'codex' ? { thread: { id: 's' } } : { sessionId: 's' } });
+    client.receive(null);
+    client.receive({ method: 42, params: {} });
+    if (agent === 'codex') {
+      client.receive({ id: 'run', result: { turn: { id: 't' } } });
+      const notify = (method, params) => client.receive({ method, params: { threadId: 's', turnId: 't', ...params } });
+      notify('item/started', { item: { id: 'file', type: 'fileChange', changes: 'unexpected' } });
+      notify('item/completed', { item: { id: 'unknown', type: 'constructor' } });
+      notify('thread/tokenUsage/updated', { tokenUsage: { total: true } });
+      notify('item/completed', { item: { id: 'file', type: 'fileChange', changes: [null, { path: '/wt/a.js' }] } });
+      notify('turn/completed', { turn: { id: 't', status: 'completed' } });
+    } else {
+      const update = data => client.receive({ method: 'session/update', params: { sessionId: 's', update: data } });
+      update({ sessionUpdate: 'tool_call', toolCallId: 'file', kind: 'edit', locations: { path: '/wt/a.js' } });
+      update({ sessionUpdate: 'usage_update', _meta: { antigravity: { turnUsage: { inputTokens: { toString: null } } } } });
+      update({ sessionUpdate: 'tool_call_update', toolCallId: 'file', status: 'completed', content: { text: 'unexpected' } });
+      client.receive({ id: 'run', result: { stopReason: 'end_turn' } });
+    }
+    expect(events.filter(event => event?.type === 'step')).toMatchObject([
+      { key: 'file', state: 'running' }, { key: 'file', state: 'done' },
+    ]);
+    expect(events.filter(event => event?.type === 'done' || event?.type === 'error')).toEqual([{ type: 'done', status: 'success' }]);
+  }
+});

@@ -1,10 +1,24 @@
+import { array, record, records, text } from './cli-data.js';
+import type { AgentId } from '../types.js';
+import type { Platform } from './common.js';
 import { absoluteCommand } from './common.js';
 
-/** @typedef {import('../../platform/contract.js').Platform} Platform */
-/** @typedef {'low'|'medium'|'high'|'max'} Effort */
-/** @typedef {{id: string, label: string, efforts: Effort[], variants?: Partial<Record<Effort, string>>}} Model */
+export type Effort = 'low' | 'medium' | 'high' | 'max';
 
-export const EFFORTS = /** @type {Effort[]} */ (['low', 'medium', 'high', 'max']);
+export interface ModelOptions {
+  refresh?: boolean;
+  command?: string;
+  timeout?: number;
+}
+
+export interface Model {
+  id: string;
+  label: string;
+  efforts: Effort[];
+  variants?: Partial<Record<Effort, string>>;
+}
+
+export const EFFORTS: Effort[] = ['low', 'medium', 'high', 'max'];
 
 const effortByAgent = {
   claude: { low: 'low', medium: 'medium', high: 'high', max: 'max' },
@@ -12,39 +26,43 @@ const effortByAgent = {
   agy: { low: 'low', medium: 'medium', high: 'high', max: 'xhigh' },
 };
 const agySuffix = /-(low|medium|high|xhigh|max)$/i;
-const modelCache = new WeakMap();
+const modelCache = new WeakMap<Platform, Map<string, Promise<Model[]>>>();
 
-export function mapEffort(agent, effort) {
-  return Object.hasOwn(effortByAgent[agent] ?? {}, effort) ? effortByAgent[agent][effort] : undefined;
+function isEffort(value: unknown): value is Effort {
+  return EFFORTS.some(effort => effort === value);
 }
 
-export function agyModel(model, effort, variants) {
+export function mapEffort(agent: AgentId, effort?: string) {
+  return isEffort(effort) ? effortByAgent[agent][effort] : undefined;
+}
+
+export function agyModel(model?: string, effort?: string, variants?: Model['variants']) {
   if (effort === 'max' && /-max$/i.test(model ?? '')) return model;
-  if (variants) return variants[effort] ?? model;
+  if (variants) return (isEffort(effort) ? variants[effort] : undefined) ?? model;
   const suffix = mapEffort('agy', effort);
   return model && suffix && agySuffix.test(model) ? model.replace(agySuffix, `-${suffix}`) : model;
 }
 
-export function parseCodexModels(text) {
-  const models = JSON.parse(text)?.models;
-  if (!Array.isArray(models)) return [];
-  return models.filter(model => typeof model?.slug === 'string' && isSelectableCodexModel(model)).map(model => {
-    const levels = (Array.isArray(model.supported_reasoning_levels) ? model.supported_reasoning_levels : [])
-      .map(level => typeof level === 'string' ? level : level?.effort);
-    return {
-      id: model.slug,
-      label: model.display_name || model.slug,
+export function parseCodexModels(source: string): Model[] {
+  const data: unknown = JSON.parse(source);
+  return records(record(data).models).flatMap(model => {
+    const { slug, visibility } = model;
+    if (typeof slug !== 'string' || !isSelectableCodexModel({ slug, visibility })) return [];
+    const levels = array(model.supported_reasoning_levels)
+      .map(level => typeof level === 'string' ? level : record(level).effort);
+    return [{
+      id: slug,
+      label: text(model.display_name) || slug,
       efforts: EFFORTS.filter(effort => levels.includes(mapEffort('codex', effort))),
-    };
+    }];
   });
 }
 
-/** @param {{slug: string, visibility?: string}} model */
-export function isSelectableCodexModel({ slug, visibility }) {
+export function isSelectableCodexModel({ slug, visibility }: { slug: string; visibility?: unknown }) {
   return slug !== 'codex-auto-review' && visibility !== 'hide' && visibility !== 'never';
 }
 
-function parseCodexDefaultModel(config) {
+function parseCodexDefaultModel(config: string): string {
   // Codex's default is a top-level TOML string, separate from profile overrides.
   let multiline = '';
   for (const line of config.split(/\r?\n/)) {
@@ -54,30 +72,29 @@ function parseCodexDefaultModel(config) {
     }
     if (/^\s*\[/.test(line)) break;
     const value = line.match(/^\s*(?:model|"model"|'model')\s*=\s*("(?:[^"\\]|\\.)*"|'[^']*')\s*(?:#.*)?$/)?.[1];
-    if (value) return value[0] === "'" ? value.slice(1, -1) : JSON.parse(value);
+    if (value) return value[0] === "'" ? value.slice(1, -1) : text(JSON.parse(value) as unknown);
     const opening = line.match(/^[^#=]+=[ \t]*("""|''')/)?.[1];
     if (opening && line.indexOf(opening) === line.lastIndexOf(opening)) multiline = opening;
   }
   return '';
 }
 
-/** @param {Platform} platform */
-export async function readCodexDefaultModel(platform) {
+export async function readCodexDefaultModel(platform: Platform) {
   try {
     return parseCodexDefaultModel(await platform.fs.readText('~/.codex/config.toml'));
   } catch (error) {
-    if (error.code === 'ENOENT') return '';
+    if (record(error).code === 'ENOENT') return '';
     throw error;
   }
 }
 
-function modelName(line) {
+function modelName(line: string) {
   return line.trim().replace(/^[│|]\s*|\s*[│|]$/g, '').trim();
 }
 
-export function parseAgyModels(text) {
+export function parseAgyModels(text: string): Model[] {
   const rows = text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').split(/\r?\n/);
-  const models = new Map();
+  const models = new Map<string, Omit<Model, 'efforts'>>();
   for (const row of rows) {
     const clean = modelName(row).replace(/^[-*]\s+/, '');
     if (/^(?:model[ _-]?id|id|model|available models)\b(?:\s|:|$)/i.test(clean)) continue;
@@ -87,11 +104,11 @@ export function parseAgyModels(text) {
     if (!id || !/^[a-z\d]+(?:[._:/-][a-z\d]+)*$/i.test(id)) continue;
     if (columns.length === 1 && !/[-:/]/.test(id)) continue;
     const name = columns[1] ?? clean.slice(id.length).replace(/^\s*(?::|[-–—])?\s*/, '');
-    const variant = id.match(agySuffix)?.[1].toLowerCase();
+    const variant = id.match(agySuffix)?.[1]?.toLowerCase();
     const base = variant ? id.replace(agySuffix, '') : id;
     const group = models.get(base) ?? { id, label: name || base };
-    if (variant) {
-      const effort = variant === 'xhigh' || variant === 'max' ? 'max' : variant;
+    const effort = variant === 'xhigh' ? 'max' : variant;
+    if (isEffort(effort)) {
       const variants = group.variants ??= {};
       if (!variants[effort] || variant === 'xhigh') variants[effort] = id;
       if (variant === 'low' || !agySuffix.test(group.id)) {
@@ -107,16 +124,16 @@ export function parseAgyModels(text) {
   }));
 }
 
-export function parseClaudeModels(models) {
-  if (!Array.isArray(models)) return [];
-  return models.filter(entry => typeof entry?.value === 'string' && entry.value && entry.value !== 'default'
-    && entry.overflow !== true).map(entry => {
-    const levels = entry.supportsEffort && Array.isArray(entry.supportedEffortLevels) ? entry.supportedEffortLevels : [];
-    return {
-      id: entry.value,
-      label: entry.displayName || entry.resolvedModel || entry.value,
+export function parseClaudeModels(models: unknown): Model[] {
+  return records(models).flatMap(entry => {
+    const { value } = entry;
+    if (typeof value !== 'string' || !value || value === 'default' || entry.overflow === true) return [];
+    const levels = entry.supportsEffort ? array(entry.supportedEffortLevels) : [];
+    return [{
+      id: value,
+      label: text(entry.displayName) || text(entry.resolvedModel) || value,
       efforts: EFFORTS.filter(effort => levels.includes(mapEffort('claude', effort))),
-    };
+    }];
   });
 }
 
@@ -133,18 +150,17 @@ const claudeProbe = { type: 'control_request', request_id: 'probe-models', reque
  * Ask the CLI for its model list through the `initialize` control request, then stop it.
  * The response also carries account data: only `models` may leave this function, and raw output
  * must never reach logs or error messages.
- * @param {Platform} platform @param {string|undefined} command @param {number} timeout
  */
-async function probeClaudeModels(platform, command, timeout) {
+async function probeClaudeModels(platform: Platform, command: string | undefined, timeout: number) {
   const home = await platform.fs.home();
   // An app-owned folder keeps the "project" settings source free of any user project.
   const cwd = `${home}/.stasiunai`;
   await platform.fs.mkdirp(cwd);
   const handle = platform.proc.spawn(absoluteCommand(command ?? `${home}/.local/bin/claude`), claudeProbeArgs, { cwd });
-  return new Promise((resolve, reject) => {
+  return new Promise<Model[]>((resolve, reject) => {
     let buffer = '';
     let settled = false;
-    const finish = (models) => {
+    const finish = (models?: Model[]) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -157,16 +173,18 @@ async function probeClaudeModels(platform, command, timeout) {
     handle.onOutput('stdout', chunk => {
       if (settled) return;
       const lines = (buffer + chunk).split('\n');
-      buffer = lines.pop();
+      buffer = lines.pop() ?? '';
       for (const line of lines) {
-        let record;
+        let data: unknown;
         try {
-          record = JSON.parse(line);
+          data = JSON.parse(line);
         } catch {
           continue;
         }
-        if (record?.type !== 'control_response' || record.response?.request_id !== claudeProbe.request_id) continue;
-        finish(parseClaudeModels(record.response.response?.models));
+        const message = record(data);
+        const response = record(message.response);
+        if (message.type !== 'control_response' || response.request_id !== claudeProbe.request_id) continue;
+        finish(parseClaudeModels(record(response.response).models));
         return;
       }
     });
@@ -176,13 +194,13 @@ async function probeClaudeModels(platform, command, timeout) {
   });
 }
 
-async function loadModels(agent, platform, command, timeout) {
+async function loadModels(agent: AgentId, platform: Platform, command: string | undefined, timeout: number): Promise<Model[]> {
   if (agent === 'claude') return probeClaudeModels(platform, command, timeout);
   if (agent === 'codex') {
     try {
       return parseCodexModels(await platform.fs.readText('~/.codex/models_cache.json'));
     } catch (error) {
-      if (error.code === 'ENOENT') return [];
+      if (record(error).code === 'ENOENT') return [];
       throw error;
     }
   }
@@ -192,21 +210,16 @@ async function loadModels(agent, platform, command, timeout) {
   return parseAgyModels(result.stdout);
 }
 
-/**
- * @param {'claude'|'codex'|'agy'} agent
- * @param {Platform} [platform]
- * @param {{refresh?: boolean, command?: string, timeout?: number}} [options] `timeout` applies to the Claude probe.
- * @returns {Promise<Model[]>}
- */
-export async function listModels(agent, platform, { refresh = false, command, timeout = 15_000 } = {}) {
+export async function listModels(agent: AgentId, platform?: Platform, { refresh = false, command, timeout = 15_000 }: ModelOptions = {}): Promise<Model[]> {
   if (!platform || typeof platform !== 'object') {
     if (agent === 'claude') return claudeModels();
     throw Object.assign(new Error('Platform diperlukan untuk memuat daftar model.'), { code: 'EINVAL' });
   }
-  const cache = modelCache.get(platform) ?? new Map();
+  const cache = modelCache.get(platform) ?? new Map<string, Promise<Model[]>>();
   modelCache.set(platform, cache);
   const key = `${agent}:${command ?? ''}`;
-  if (!refresh && cache.has(key)) return cache.get(key);
+  const cached = cache.get(key);
+  if (!refresh && cached) return cached;
   const pending = loadModels(agent, platform, command, timeout);
   cache.set(key, pending);
   try {

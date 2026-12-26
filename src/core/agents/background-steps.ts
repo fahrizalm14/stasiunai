@@ -1,14 +1,14 @@
-/** @typedef {Extract<import('./common.js').AgentEvent, {type: 'step'}>} StepEvent */
+import type { AgentEvent, StepEvent } from '../types.js';
 
 /** Keep process-scoped task identities attached to the turn that launched them. */
 export function createBackgroundSteps() {
-  /** @type {Map<string, {step: StepEvent, deliver: (step: StepEvent) => void}>} */
-  const running = new Map();
+
+  const running = new Map<string, {step: StepEvent; deliver: (step: StepEvent) => void}>();
 
   return {
     get size() { return running.size; },
-    /** @param {import('./common.js').AgentEvent} event @param {((step: StepEvent) => void) | null} deliver */
-    handle(event, deliver = null) {
+
+    handle(event: AgentEvent, deliver: ((step: StepEvent) => void) | null = null) {
       if (event.type !== 'step' || !event.background || !event.key) return false;
       const owner = running.get(event.key)?.deliver ?? deliver;
       if (!owner) return true;

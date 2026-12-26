@@ -683,3 +683,27 @@ test('Claude automatic compaction becomes one readable step without raw metadata
   }]);
   expect(parse(claude, [{ ...record, compact_metadata: undefined }])[0].detail).toBe('');
 });
+
+test('unexpected stream-json fields do not interrupt any adapter or replace its answer', () => {
+  const cases = [
+    [claude, [
+      { type: 'system', subtype: { toString: null } },
+      { type: 'assistant', message: { content: [null, { type: 'text', text: ['ignored'] }] } },
+    ], { type: 'result', result: 'jawaban' }],
+    [codex, [
+      { type: 'item.completed', item: { type: 'collab_tool_call', receiver_thread_ids: 42, agents_states: { worker: null } } },
+      { type: 'item.completed', item: { type: 'agent_message', text: { unexpected: true } } },
+      { type: 'item.completed', item: { type: 'agent_message', id: 'answer', text: 'jawaban' } },
+    ], { type: 'turn.completed', usage: 'unexpected' }],
+    [agy, [
+      { event: 'step_update', step_update: { step_index: 3, step_type: 'tool_call', tool_info: { name: 'update_steps',
+        parameters: { steps: [null, { text: 'Periksa', status: { toString: null } }] } } } },
+      { event: 'step_update', step_update: { step_type: 'command', tool_info: { arguments: { WaitMsBeforeAsync: { toString: null } } } } },
+    ], { event: 'result', result: { status: 'SUCCESS', response: 'jawaban' } }],
+  ];
+  for (const [adapter, records, result] of cases) {
+    const events = parse(adapter, [42, null, ...records, result]);
+    expect(events.filter(e => e.type === 'error' || e.type === 'done')).toEqual([{ type: 'done', status: 'success' }]);
+    expect(answer(events)).toBe('jawaban');
+  }
+});

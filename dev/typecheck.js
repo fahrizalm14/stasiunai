@@ -8,6 +8,7 @@ const ROOT = join(import.meta.dir, '..');
 /** Migrated folders (ending in '/') and files. */
 export const STRICT_PATHS = [
   'src/platform/',
+  'src/core/agents/',
   'src/core/types.ts',
   'src/core/store/rows.ts',
 ];

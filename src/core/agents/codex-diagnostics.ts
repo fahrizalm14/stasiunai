@@ -1,5 +1,8 @@
-export function resumeWarning(error) {
-  const message = typeof error === 'string' ? error : error?.message;
+import type { AgentEvent } from '../types.js';
+import { record } from './cli-data.js';
+
+export function resumeWarning(error: unknown): Extract<AgentEvent, { type: "info" }> | null {
+  const message = typeof error === 'string' ? error : record(error).message;
   return typeof message === 'string' && /^(?:\[ECLI\]\s*)?This session was recorded with model .+ but is resuming with /i.test(message.trim())
     ? { type: 'info', message: message.trim() } : null;
 }
@@ -9,7 +12,7 @@ const internalLog = /^(?:\d{4}-\d\d-\d\dT\S+\s+)?(?:TRACE|DEBUG|INFO|WARN|ERROR)
 const stdinNotice = /^Reading additional input from stdin(?:\.|…|$)/i;
 
 /** Keep only recognized notices after success. On failure preserve plain CLI errors. */
-export function codexDiagnostics(stderr, { failed = false, truncated = false } = {}) {
+export function codexDiagnostics(stderr: string, { failed = false, truncated = false } = {}) {
   const result = [];
   // A bounded buffer may start mid-command, with its log prefix already lost.
   let inTrace = truncated;
