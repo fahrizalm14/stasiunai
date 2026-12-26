@@ -245,8 +245,10 @@ export function createConversationService(platform: Platform, store: Store) {
         store.listMessages(id, { includeCodexSessionId: true }), store.listLatestAgentSessions(id), store.listHandoffs(id),
         store.listCompactions(id),
       ]);
+      // Stored usage is untrusted JSON, so check its shape before correcting legacy rows.
+      const history = messages.map(row => ({ ...row, usage: pickUsage(row.usage) }));
       return {
-        conversation, messages: await restoreCodexHistoryUsage(platform, restoreAgyHistoryUsage(messages)), handoffs, compactions,
+        conversation, messages: await restoreCodexHistoryUsage(platform, restoreAgyHistoryUsage(history)), handoffs, compactions,
         sessions: Object.fromEntries(latest.map(row => [row.agent, row.sessionId])),
       };
     },

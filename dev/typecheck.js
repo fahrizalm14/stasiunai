@@ -69,6 +69,9 @@ export const STRICT_PATHS = [
   'src/core/worktree-setup.ts',
   'src/core/worktree-snapshot.ts',
   'src/core/worktree.ts',
+  'src/core/agents/',
+  'src/core/types.ts',
+  'src/core/documents/',
 ];
 
 const FILE_ERROR = /^(.+?)\(\d+,\d+\): error TS\d+:/;
