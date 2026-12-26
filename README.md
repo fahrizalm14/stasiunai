@@ -108,7 +108,7 @@ src/core/agents/   Claude Code, Codex, Antigravity adapters
 src/core/store/    SQLite, search, sessions, artifact versions
 src/core/memory/   Memory, extraction, context, built-in instructions
 src/platform/      desktop · bridge · node · fake
-dev/bridge.js      Local dev server for browser mode
+dev/bridge.ts      Local dev server for browser mode
 ```
 
 ## Running StasiunAI

@@ -31,9 +31,9 @@
   "scripts": {
     "test": "bun test",
     "test:live": "STASIUN_LIVE=1 bun test",
-    "build": "bun dev/build.js",
-    "dev": "bun dev/bridge.js",
-    "typecheck": "bun dev/typecheck.js"
+    "build": "bun dev/build.ts",
+    "dev": "bun dev/bridge.ts",
+    "typecheck": "bun dev/typecheck.ts"
   },
   "devDependencies": {
     "@types/bun": "1.5.0",
