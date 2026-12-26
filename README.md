@@ -74,7 +74,7 @@ Open an issue with the bug template. For security problems, follow [SECURITY.md]
 ┌─────────────── UI (src/ui) ───────────────┐
 │ chat · Work Block · right panel · memory  │
 └──────────────────┬────────────────────────┘
-                   │ platform contract (src/platform/contract.js)
+                   │ platform contract (src/platform/contract.ts)
      ┌─────────────┼──────────────────┐
   desktop       bridge             demo
  (Claude app)  (browser + Bun)   (no CLI)
@@ -97,7 +97,7 @@ Full details are in the [specification](docs/SPEC.md) and [CLI protocols](docs/r
 ## How it's built
 
 - **JavaScript ES modules, moving to TypeScript in stages.** Types are JSDoc, checked with `bun run typecheck`. Bun bundles the browser app and its local assets into `dist/`.
-- **One platform contract, several implementations.** `src/platform/desktop.js` uses the Claude artifact desktop API (`claude.use("desktop")`), `bridge.js` forwards calls to a local Bun server over WebSocket, and `fake.js` and demo mode cover tests and previews.
+- **One platform contract, several implementations.** `src/platform/desktop.ts` uses the Claude artifact desktop API (`claude.use("desktop")`), `bridge.ts` forwards calls to a local Bun server over WebSocket, and `fake.ts` and demo mode cover tests and previews.
 - **Storage:** the macOS system `/usr/bin/sqlite3` with FTS5 and bound parameters. Migrations are numbered in `src/core/store/migrations/`.
 - **Local libraries:** Bun bundles the Markdown renderer and ships terminal, editor, diagram, and document assets with the app. All agent output is treated as data and rendered through `textContent` or sanitized HTML.
 - **Built with AI coding agents.** Development uses agents such as Claude Code, guided by the rules in [AGENTS.md](AGENTS.md). Stages and backlog live in [docs/](docs/).

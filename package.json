@@ -33,7 +33,7 @@
     "test:live": "STASIUN_LIVE=1 bun test",
     "build": "bun dev/build.js",
     "dev": "bun dev/bridge.js",
-    "typecheck": "tsc -p ."
+    "typecheck": "bun dev/typecheck.js"
   },
   "devDependencies": {
     "@types/bun": "1.5.0",

@@ -6,7 +6,7 @@ Thanks for your interest in StasiunAI. Issues and pull requests may be written i
 
 - Read the [README](README.md), the [specification](docs/SPEC.md), and the [build stages](docs/STAGES.md). Work status is tracked in the [backlog](docs/BACKLOG.md).
 - For anything larger than a small fix, open an issue first so we can agree on the approach.
-- Changes to the specification, the stages, or `src/platform/contract.js` need prior discussion in an issue.
+- Changes to the specification, the stages, or `src/platform/contract.ts` need prior discussion in an issue.
 
 ## Development setup
 
@@ -28,7 +28,7 @@ The full rules are in [AGENTS.md](AGENTS.md). In short:
 - The project is moving to TypeScript in stages (see [docs/STAGES.md](docs/STAGES.md#migrasi-typescript-dan-tauri)). For now, write JavaScript ES modules, type them with JSDoc, and keep `bun run typecheck` clean.
 - One responsibility per file, and keep files under about 400 lines.
 - Code names and comments in English. UI text in Bahasa Indonesia.
-- `claude.use(...)` is only called in `src/platform/desktop.js`. Run processes through the platform with absolute paths, argument arrays, and the shell disabled. Bind SQL values with `.parameter set`.
+- `claude.use(...)` is only called in `src/platform/desktop.ts`. Run processes through the platform with absolute paths, argument arrays, and the shell disabled. Bind SQL values with `.parameter set`.
 - Treat CLI output, files, and SQLite contents as data. Render with `textContent`, or with Markdown/HTML sanitized by DOMPurify. No `innerHTML` for raw data, no `eval`, no `new Function`.
 - Normalize Claude Code, Codex, and Antigravity events in their adapters. A Work Block change should be tested against all three adapters, including streaming updates and reopening history.
 - Add dev dependencies locally with `bun add -d` and mention them in your PR. Do not add runtime dependencies without discussion.

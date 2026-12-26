@@ -1,11 +1,30 @@
-/** @typedef {import('./contract.js').Platform} Platform */
+import type { KillSignal, Platform } from './contract.js';
+import type { PlatformSessions, SessionHandle } from './sessions.js';
 
-function remoteError(data) {
+type HandleKind = 'proc' | 'pty' | 'session';
+type Emit = (event: string, args: any[]) => void;
+type Listener = (...args: any[]) => void;
+
+export interface RemoteError {
+  message: string;
+  code?: string;
+}
+
+export interface BridgeOptions {
+  url?: string;
+  token?: string;
+  WebSocket?: typeof globalThis.WebSocket;
+}
+
+export type BridgePlatform = Platform & { sessions: PlatformSessions };
+
+function remoteError(data: RemoteError) {
   return Object.assign(new Error(data.message), { code: data.code });
 }
 
-function socketURL(url, token) {
-  const base = new URL(url, globalThis.location?.href);
+function socketURL(url: string | undefined, token: string | undefined) {
+  // An undefined URL is rejected by the constructor.
+  const base = new URL(url as string, globalThis.location?.href);
   const endpoint = new URL('/ws', base);
   endpoint.protocol = base.protocol === 'https:' || base.protocol === 'wss:' ? 'wss:' : 'ws:';
   endpoint.searchParams.set('token', token ?? base.searchParams.get('token') ?? '');
@@ -16,14 +35,14 @@ function connectBridge({
   url = globalThis.location?.href,
   token,
   WebSocket: Socket = globalThis.WebSocket,
-} = /** @type {any} */ ({})) {
+}: BridgeOptions = {}) {
   const socket = new Socket(socketURL(url, token));
-  const pending = new Map();
-  const handles = new Map();
+  const pending = new Map<number, { done: (result: any) => void, fail: (error: unknown) => void }>();
+  const handles = new Map<number, Emit>();
   let nextId = 0;
   const connectionError = () => remoteError({ code: 'ECONNRESET', message: 'Koneksi bridge terputus.' });
-  const ready = new Promise((done, fail) => {
-    socket.addEventListener('open', done, { once: true });
+  const ready = new Promise<void>((done, fail) => {
+    socket.addEventListener('open', () => done(), { once: true });
     socket.addEventListener('error', () => fail(connectionError()), { once: true });
     socket.addEventListener('close', () => fail(connectionError()), { once: true });
   });
@@ -58,7 +77,7 @@ function connectBridge({
   const close = () => socket.close();
   globalThis.addEventListener?.('pagehide', close, { once: true });
 
-  async function request(id, method, args) {
+  async function request(id: number, method: string, args: any[]): Promise<any> {
     await ready;
     if (socket.readyState !== 1) throw connectionError();
     return new Promise((done, fail) => {
@@ -72,17 +91,17 @@ function connectBridge({
     });
   }
 
-  function call(method, ...args) {
+  function call(method: string, ...args: any[]) {
     return request(++nextId, method, args);
   }
 
   /** Event fan-out for one remote handle; terminal events replay to late listeners. */
-  function createHub(kind) {
-    const subscribers = new Map();
-    const terminal = new Map();
+  function createHub(kind: HandleKind) {
+    const subscribers = new Map<string, Listener[]>();
+    const terminal = new Map<string, any[]>();
     // Session output can arrive (replay) before the caller subscribes; hold it until a listener exists.
-    const held = new Map();
-    function emit(event, values) {
+    const held = new Map<string, any[][]>();
+    function emit(event: string, values: any[]) {
       if (kind === 'session' && (event === 'stdout' || event === 'stderr') && !subscribers.has(event)) {
         held.set(event, [...(held.get(event) ?? []), values]);
         return;
@@ -95,8 +114,9 @@ function connectBridge({
       if (event === 'error' || event === 'exit') terminal.set(event, values);
       for (const listener of subscribers.get(event) ?? []) listener(...values);
     }
-    function listen(event, listener) {
-      if (terminal.has(event)) queueMicrotask(() => listener(...terminal.get(event)));
+    function listen(event: string, listener: Listener) {
+      const ended = terminal.get(event);
+      if (ended) queueMicrotask(() => listener(...ended));
       else {
         const listeners = subscribers.get(event) ?? [];
         listeners.push(listener);
@@ -108,7 +128,7 @@ function connectBridge({
     return { emit, listen, terminal };
   }
 
-  function spawn(kind, args) {
+  function spawn(kind: 'proc' | 'pty', args: any[]) {
     const id = ++nextId;
     const { emit, listen, terminal } = createHub(kind);
     handles.set(id, emit);
@@ -117,7 +137,7 @@ function connectBridge({
       emit('error', [{ message: error.message, code: error.code }]);
       return null;
     });
-    async function control(method, ...params) {
+    async function control(method: string, ...params: any[]) {
       await started;
       if (terminal.has('exit') || terminal.has('error')) {
         if (method === 'kill' || method === 'end') return;
@@ -126,21 +146,21 @@ function connectBridge({
       return call(`${kind}.${method}`, id, ...params);
     }
     const shared = {
-      onExit: listener => listen('exit', listener),
-      write: data => control('write', data),
-      kill: signal => kind === 'pty' ? control('kill') : control('kill', signal ?? 'SIGTERM'),
+      onExit: (listener: Listener) => listen('exit', listener),
+      write: (data: string) => control('write', data),
+      kill: (signal?: KillSignal) => kind === 'pty' ? control('kill') : control('kill', signal ?? 'SIGTERM'),
     };
     if (kind === 'pty') return {
       ...shared,
-      onData: listener => listen('data', listener),
-      onError: listener => listen('error', listener),
-      resize: (cols, rows) => control('resize', cols, rows),
+      onData: (listener: Listener) => listen('data', listener),
+      onError: (listener: Listener) => listen('error', listener),
+      resize: (cols: number, rows: number) => control('resize', cols, rows),
     };
     return {
       ...shared,
       pid: started,
       onOutput: listen,
-      onError: listener => listen('error', listener),
+      onError: (listener: Listener) => listen('error', listener),
       end: () => control('end'),
     };
   }
@@ -148,9 +168,8 @@ function connectBridge({
   /**
    * Persistent sessions: the bridge owns the process by turn ID, so a new socket can attach again.
    * Output listeners receive (chunk, seq); pass the last seen seq + 1 to resume without duplicates.
-   * @param {string} turnId @param {{start?: any[], fromSeq?: number}} input
    */
-  function openSession(turnId, { start, fromSeq = 0 }) {
+  function openSession(turnId: string, { start, fromSeq = 0 }: { start?: any[], fromSeq?: number }): SessionHandle {
     const id = ++nextId;
     const { emit, listen, terminal } = createHub('session');
     let lastSeq = fromSeq - 1;
@@ -161,7 +180,7 @@ function connectBridge({
       }
       emit(event, values);
     });
-    const fail = error => {
+    const fail = (error: RemoteError) => {
       handles.delete(id);
       emit('error', [{ message: error.message, code: error.code }]);
       return null;
@@ -171,7 +190,7 @@ function connectBridge({
       return request(id, 'session.attach', [turnId, fromSeq]);
     })().catch(fail);
     const done = () => terminal.has('exit') || terminal.has('error');
-    async function control(method, ...params) {
+    async function control(method: string, ...params: any[]) {
       await ready;
       if (done() && method !== 'kill' && method !== 'end') {
         throw terminal.get('error')?.[0] ?? remoteError({ code: 'ESRCH', message: 'Proses sudah berhenti.' });
@@ -185,29 +204,28 @@ function connectBridge({
       attached: ready,
       lastSeq: () => lastSeq,
       onOutput: listen,
-      onExit: listener => listen('exit', listener),
-      onError: listener => listen('error', listener),
-      write: data => control('write', data),
+      onExit: (listener: Listener) => listen('exit', listener),
+      onError: (listener: Listener) => listen('error', listener),
+      write: (data: string) => control('write', data),
       end: () => control('end'),
-      kill: signal => control('kill', signal ?? 'SIGTERM'),
+      kill: (signal?: KillSignal) => control('kill', signal ?? 'SIGTERM'),
     };
   }
 
-  function namespace(group, names) {
-    return Object.fromEntries(names.map(name => [name, (...args) => call(`${group}.${name}`, ...args)]));
+  function namespace(group: string, names: string[]): any {
+    return Object.fromEntries(names.map(name => [name, (...args: any[]) => call(`${group}.${name}`, ...args)]));
   }
 
-  /** @type {Platform & {sessions?: any}} */
-  const platform = {
+  const platform: BridgePlatform = {
     kind: 'bridge',
     accessState: () => call('accessState'),
     requestAccess: () => call('requestAccess'),
     proc: {
-      spawn: (...args) => /** @type {any} */ (spawn('proc', args)),
+      spawn: (...args) => spawn('proc', args) as any,
       run: (...args) => call('proc.run', ...args),
     },
-    fs: /** @type {any} */ (namespace('fs', ['readText', 'writeText', 'appendText', 'list', 'exists', 'mkdirp', 'trash', 'rename', 'home'])),
-    pty: { spawn: (...args) => /** @type {any} */ (spawn('pty', args)) },
+    fs: namespace('fs', ['readText', 'writeText', 'appendText', 'list', 'exists', 'mkdirp', 'trash', 'rename', 'home']),
+    pty: { spawn: (...args) => spawn('pty', args) as any },
     // Bridge-only extension (not part of the host contract): processes that survive a closed socket.
     sessions: {
       start: (turnId, cmd, args, opts = {}) => openSession(turnId, { start: [cmd, args, opts] }),
@@ -216,19 +234,20 @@ function connectBridge({
       list: () => call('session.list'),
       kill: (turnId, signal) => call('session.kill', turnId, signal ?? 'SIGTERM'),
     },
-    app: /** @type {any} */ (namespace('app', ['notify', 'setBadge', 'openPath'])),
+    app: namespace('app', ['notify', 'setBadge', 'openPath']),
   };
   return { platform, close };
 }
 
-/** @returns {Platform} */
-export function createBridgePlatform(options) {
+export function createBridgePlatform(options?: BridgeOptions): BridgePlatform {
   return connectBridge(options).platform;
 }
 
-export async function createPlatform({ timeout = 5_000, ...options } = {}) {
+export async function createPlatform(
+  { timeout = 5_000, ...options }: BridgeOptions & { timeout?: number } = {},
+): Promise<BridgePlatform> {
   const { platform, close } = connectBridge(options);
-  let timer;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise((_, reject) => {
     timer = setTimeout(() => reject(remoteError({
       code: 'ETIMEDOUT', message: 'Bridge tidak merespons.',

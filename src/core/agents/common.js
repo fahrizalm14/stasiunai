@@ -11,30 +11,9 @@ import { processEvents, streamingTurn } from './process-stream.js';
 import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.js';
 
 /** `sessions` is a bridge-only extension outside the host contract.
- * @typedef {import('../../platform/contract.js').Platform & {sessions?: any}} HostPlatform */
+ * @typedef {import('../../platform/sessions.js').HostPlatform} HostPlatform */
 
-/**
- * @typedef {(
- *   {type: 'session', sessionId: string, model?: string} |
- *   {type: 'text', delta: string, answerOffset?: number} |
- *   {type: 'step', kind: 'tool'|'command'|'file'|'plan'|'thinking'|'input', title: string,
- *     detail: string, state: 'running'|'done'|'error', key?: string, output?: boolean,
- *     background?: boolean, backgroundInterrupted?: boolean,
- *     info?: import('../step-info.js').StepInfo} |
- *   {type: 'usage', inputTokens: number, outputTokens: number, cacheWriteTokens?: number,
- *     cacheReadTokens?: number, thinkingTokens?: number, contextTokens?: number, contextWindow?: number,
- *     usageScope?: 'turn'|'session'} |
- *   {type: 'limit', agent: 'claude'|'codex'|'agy', resetsAt: string|null, utilization: number|null,
- *     status: string|null, windows?: object} |
- *   {type: 'info', message: string} |
- *   {type: 'denied', tool: string, path?: string, write: boolean, key?: string} |
- *   {type: 'approval-resolved', id: string} |
- *   {type: 'approval', id: string, tool: string, path?: string, detail?: string, write: boolean} |
- *   {type: 'error', code: string, message: string} |
- *   {type: 'done', status: 'success'|'error'|'stopped'} |
- *   {type: 'meta', meta?: object}
- * )} AgentEvent
- */
+/** @typedef {import('../types.js').AgentEvent} AgentEvent */
 
 /**
  * @typedef {Object} AgentOptions

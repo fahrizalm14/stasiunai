@@ -1,40 +1,43 @@
 // Thin desktop platform adapter mapping claude.use("desktop") to the Platform contract.
 // This is the ONLY file in StasiunAI allowed to call claude.use(...).
 
+import type {
+  AccessState, ExecResult, KillSignal, Platform, ProcessHandle, PtyHandle, RunOptions, SpawnOptions,
+} from './contract.js';
 import { createProcessQueue, processPriority } from './process-queue.js';
 
 const TIMEOUT_KILL_GRACE_MS = 2000;
 const TIMEOUT_EXIT_GRACE_MS = 250;
 
-/** @typedef {import('./contract.js').Platform} Platform */
-/** @typedef {import('./contract.js').ProcessHandle} ProcessHandle */
-/** @typedef {import('./contract.js').ExecResult} ExecResult */
-/** @typedef {import('./contract.js').DirEntry} DirEntry */
-/** @typedef {import('./contract.js').PtyHandle} PtyHandle */
+// The artifact host ships no types; its shape is documented in docs/reference/desktop-api.md.
+type DesktopHost = any;
+type InstallState = 'available' | 'installed' | 'unavailable';
 
-/** @type {Promise<any> | null} */
-let desktopPromise = null;
+/** Host extras the contract does not list. `notify` resolves to whether it was shown. */
+export type DesktopApp = Omit<Platform['app'], 'notify'> & {
+  notify: (text: string) => Promise<boolean>;
+  notificationAccessState: () => Promise<AccessState>;
+  requestNotificationAccess: () => Promise<AccessState>;
+};
+
+let desktopPromise: Promise<DesktopHost | null> | null = null;
 let windowConfigured = false;
 
-/**
- * Resolve the Claude artifact desktop capability if available.
- * @returns {Promise<any | null>}
- */
-export async function getDesktopHandle() {
-  if (typeof window === 'undefined' || typeof /** @type {any} */ (window).claude?.use !== 'function') {
+/** Resolve the Claude artifact desktop capability if available. */
+export async function getDesktopHandle(): Promise<DesktopHost | null> {
+  if (typeof window === 'undefined' || typeof (window as any).claude?.use !== 'function') {
     return null;
   }
   if (!desktopPromise) {
-    desktopPromise = Promise.resolve(/** @type {any} */ (window).claude.use('desktop')).catch(() => null);
+    desktopPromise = Promise.resolve((window as any).claude.use('desktop')).catch(() => null);
   }
   return desktopPromise;
 }
 
-/**
- * Inspect whether we are running inside an installed desktop app or artifact preview.
- * @returns {Promise<{ desktop: any | null, installed: boolean, installState: 'available'|'installed'|'unavailable' }>}
- */
-export async function probeDesktop() {
+/** Inspect whether we are running inside an installed desktop app or artifact preview. */
+export async function probeDesktop(): Promise<{
+  desktop: DesktopHost | null, installed: boolean, installState: InstallState,
+}> {
   const desktop = await getDesktopHandle();
   if (!desktop) {
     return { desktop: null, installed: false, installState: 'unavailable' };
@@ -42,8 +45,7 @@ export async function probeDesktop() {
   if (desktop.fs) {
     return { desktop, installed: true, installState: 'installed' };
   }
-  /** @type {'available'|'installed'|'unavailable'} */
-  let installState = 'unavailable';
+  let installState: InstallState = 'unavailable';
   try {
     const state = await desktop.install?.state?.();
     if (state === 'available' || state === 'installed') {
@@ -55,22 +57,16 @@ export async function probeDesktop() {
   return { desktop, installed: false, installState };
 }
 
-/**
- * Trigger install flow from a user click.
- * @param {any} desktop
- */
-export async function requestInstall(desktop) {
+/** Trigger install flow from a user click. */
+export async function requestInstall(desktop: DesktopHost) {
   if (typeof desktop?.install?.request === 'function') {
     return desktop.install.request();
   }
   return null;
 }
 
-/**
- * Open the installed desktop app from a user click.
- * @param {any} desktop
- */
-export async function openInstalledApp(desktop) {
+/** Open the installed desktop app from a user click. */
+export async function openInstalledApp(desktop: DesktopHost) {
   if (typeof desktop?.install?.open === 'function') {
     return desktop.install.open();
   }
@@ -79,10 +75,9 @@ export async function openInstalledApp(desktop) {
 
 /**
  * Set the macOS dock icon. Best effort: hosts without a dock API are ignored.
- * @param {any} desktop
- * @param {string} iconDataUrl PNG data URL
+ * @param iconDataUrl PNG data URL
  */
-export async function setDockIcon(desktop, iconDataUrl) {
+export async function setDockIcon(desktop: DesktopHost, iconDataUrl?: string) {
   if (!iconDataUrl || typeof desktop?.app?.dock?.setIcon !== 'function') return;
   try {
     await desktop.app.dock.setIcon(iconDataUrl);
@@ -91,12 +86,8 @@ export async function setDockIcon(desktop, iconDataUrl) {
   }
 }
 
-/**
- * Configure desktop window options (once with fixed options), dock icon, and menu.
- * @param {any} desktop
- * @param {string} [iconDataUrl]
- */
-export async function initDesktopWindow(desktop, iconDataUrl) {
+/** Configure desktop window options (once with fixed options), dock icon, and menu. */
+export async function initDesktopWindow(desktop: DesktopHost, iconDataUrl?: string) {
   if (!desktop) return;
 
   if (!windowConfigured && typeof desktop.window?.setOptions === 'function') {
@@ -135,27 +126,23 @@ export async function initDesktopWindow(desktop, iconDataUrl) {
   }
 }
 
-/**
- * Wrap a desktop childProcess handle into the Platform ProcessHandle contract.
- * @param {any} child
- * @returns {ProcessHandle}
- */
-function wrapProcess(child) {
+/** Wrap a desktop childProcess handle into the Platform ProcessHandle contract. */
+function wrapProcess(child: any): ProcessHandle {
   return {
     pid: Promise.resolve(typeof child.pid === 'number' ? child.pid : null),
     onOutput(event, listener) {
       const stream = event === 'stderr' ? child.stderr : child.stdout;
-      stream?.on?.('data', (chunk) => {
+      stream?.on?.('data', (chunk: unknown) => {
         listener(typeof chunk === 'string' ? chunk : String(chunk ?? ''));
       });
     },
     onExit(listener) {
-      child.on?.('exit', (code, signal) => {
+      child.on?.('exit', (code?: number | null, signal?: string | null) => {
         listener(code ?? null, signal ?? null);
       });
     },
     onError(listener) {
-      child.on?.('error', (err) => {
+      child.on?.('error', (err: unknown) => {
         listener(err instanceof Error ? err : new Error(String(err)));
       });
     },
@@ -165,18 +152,14 @@ function wrapProcess(child) {
     async end() {
       await child.stdin?.end?.();
     },
-    async kill(signal = 'SIGTERM') {
+    async kill(signal: KillSignal = 'SIGTERM') {
       await child.kill?.(signal);
     },
   };
 }
 
-/**
- * Create a Platform implementation backed by claude.use("desktop").
- * @param {any} [existingDesktop]
- * @returns {Promise<Platform>}
- */
-export async function createPlatform(existingDesktop) {
+/** Create a Platform implementation backed by claude.use("desktop"). */
+export async function createPlatform(existingDesktop?: DesktopHost): Promise<Platform> {
   const desktop = existingDesktop ?? (await getDesktopHandle());
   if (!desktop?.fs) {
     throw new Error('Desktop runtime tidak tersedia di lingkungan ini.');
@@ -184,8 +167,7 @@ export async function createPlatform(existingDesktop) {
 
   const queue = createProcessQueue();
 
-  /** @param {string} cmd @param {string[]} args @param {{cwd?: string, env?: Record<string,string>}} [opts] */
-  function rawSpawn(cmd, args, opts = {}) {
+  function rawSpawn(cmd: string, args: string[], opts: SpawnOptions = {}) {
     const child = desktop.childProcess.spawn(cmd, args, {
       cwd: opts.cwd,
       env: opts.env,
@@ -194,10 +176,9 @@ export async function createPlatform(existingDesktop) {
     return wrapProcess(child);
   }
 
-  /** @param {string} cmd @param {string[]} args @param {{cwd?: string, env?: Record<string,string>}} [opts] */
-  function spawnProc(cmd, args, opts = {}) {
+  function spawnProc(cmd: string, args: string[], opts: SpawnOptions = {}) {
     const release = queue.trackSpawn();
-    let handle;
+    let handle: ProcessHandle;
     try {
       handle = rawSpawn(cmd, args, opts);
     } catch (error) {
@@ -209,28 +190,17 @@ export async function createPlatform(existingDesktop) {
     return handle;
   }
 
-  /**
-   * Run a command to completion without invoking a shell.
-   * @param {string} cmd
-   * @param {string[]} args
-   * @param {{cwd?: string, env?: Record<string,string>, input?: string, timeout?: number}} [opts]
-   * @returns {Promise<ExecResult>}
-   */
-  function runProc(cmd, args, opts = {}) {
+  /** Run a command to completion without invoking a shell. */
+  function runProc(cmd: string, args: string[], opts: RunOptions = {}): Promise<ExecResult> {
     return new Promise((resolve, reject) => {
       let stdout = '';
       let stderr = '';
       let settled = false;
-      /** @type {ReturnType<typeof setTimeout> | null} */
-      let timer = null;
-      /** @type {ReturnType<typeof setTimeout> | null} */
-      let killTimer = null;
-      /** @type {ReturnType<typeof setTimeout> | null} */
-      let settleTimer = null;
-      /** @type {ProcessHandle | null} */
-      let handle = null;
-      /** @type {(() => void) | null} */
-      let releaseSlot = null;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      let killTimer: ReturnType<typeof setTimeout> | null = null;
+      let settleTimer: ReturnType<typeof setTimeout> | null = null;
+      let handle: ProcessHandle | null = null;
+      let releaseSlot: (() => void) | null = null;
 
       const clearTimers = () => {
         if (timer) { clearTimeout(timer); timer = null; }
@@ -238,7 +208,7 @@ export async function createPlatform(existingDesktop) {
         if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
       };
 
-      const finish = (result) => {
+      const finish = (result: ExecResult) => {
         if (settled) return;
         settled = true;
         clearTimers();
@@ -247,7 +217,7 @@ export async function createPlatform(existingDesktop) {
         resolve(result);
       };
 
-      const fail = (err) => {
+      const fail = (err: Error) => {
         if (settled) return;
         settled = true;
         clearTimers();
@@ -307,8 +277,44 @@ export async function createPlatform(existingDesktop) {
     });
   }
 
-  /** @type {Platform} */
-  const platform = {
+  const app: DesktopApp = {
+    async notify(text) {
+      try {
+        const state = await desktop.permissions?.state?.('notifications');
+        if (state === 'granted' && desktop.notification?.show) {
+          await desktop.notification?.show?.({ body: text });
+          return true;
+        }
+      } catch {
+        // Best-effort notifications.
+      }
+      return false;
+    },
+    async notificationAccessState() {
+      try { return await desktop.permissions?.state?.('notifications') ?? 'unavailable'; }
+      catch { return 'unavailable'; }
+    },
+    async requestNotificationAccess() {
+      try {
+        if (await app.notificationAccessState() === 'prompt') {
+          await desktop.permissions?.request?.(['notifications']);
+        }
+        return await app.notificationAccessState();
+      } catch { return 'unavailable'; }
+    },
+    async setBadge(text) {
+      try {
+        await desktop.app?.dock?.setBadge?.(text);
+      } catch {
+        // Best-effort badge.
+      }
+    },
+    async openPath(path) {
+      await desktop.shell?.openPath?.(path);
+    },
+  };
+
+  const platform: Platform = {
     kind: 'desktop',
 
     async accessState() {
@@ -355,7 +361,7 @@ export async function createPlatform(existingDesktop) {
       },
       async list(path) {
         const entries = await desktop.fs.readdir(path);
-        return (entries || []).map((entry) => ({
+        return (entries || []).map((entry: any) => ({
           name: String(entry.name ?? ''),
           isFile: Boolean(entry.isFile),
           isDirectory: Boolean(entry.isDirectory),
@@ -386,8 +392,7 @@ export async function createPlatform(existingDesktop) {
           cols: opts.cols,
           rows: opts.rows,
         });
-        /** @type {PtyHandle & { onError: (listener: (error: Error) => void) => void }} */
-        return {
+        const handle: PtyHandle & { onError: (listener: (error: Error) => void) => void } = {
           onData(listener) { term.onData?.(listener); },
           onError(listener) { term.onError?.(listener); },
           onExit(listener) { term.onExit?.(listener); },
@@ -395,46 +400,12 @@ export async function createPlatform(existingDesktop) {
           async resize(cols, rows) { await term.resize?.(cols, rows); },
           async kill() { await term.kill?.(); },
         };
+        return handle;
       },
     },
 
-    // notify returns whether it was shown and two access methods are host extras; the contract lists neither.
-    app: /** @type {any} */ ({
-      async notify(text) {
-        try {
-          const state = await desktop.permissions?.state?.('notifications');
-          if (state === 'granted' && desktop.notification?.show) {
-            await desktop.notification?.show?.({ body: text });
-            return true;
-          }
-        } catch {
-          // Best-effort notifications.
-        }
-        return false;
-      },
-      async notificationAccessState() {
-        try { return await desktop.permissions?.state?.('notifications') ?? 'unavailable'; }
-        catch { return 'unavailable'; }
-      },
-      async requestNotificationAccess() {
-        try {
-          if (await /** @type {any} */ (platform.app).notificationAccessState() === 'prompt') {
-            await desktop.permissions?.request?.(['notifications']);
-          }
-          return await /** @type {any} */ (platform.app).notificationAccessState();
-        } catch { return 'unavailable'; }
-      },
-      async setBadge(text) {
-        try {
-          await desktop.app?.dock?.setBadge?.(text);
-        } catch {
-          // Best-effort badge.
-        }
-      },
-      async openPath(path) {
-        await desktop.shell?.openPath?.(path);
-      },
-    }),
+    // The contract's notify resolves to nothing; callers that know the desktop extras use DesktopApp.
+    app: app as unknown as Platform['app'],
   };
 
   return platform;
