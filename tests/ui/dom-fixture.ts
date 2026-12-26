@@ -16,16 +16,6 @@ export interface FakeElementExtras {
   nodeType?: number;
   _text: string;
   open?: boolean;
-  /** Form-control state; the fake keeps these on every element, so tests can read them without casts. */
-  value: string;
-  disabled: boolean;
-  /** The fake always has text, so the nullable `HTMLElement` type is narrowed here. */
-  textContent: string;
-  /** Layout values the fake lets tests set; the DOM lib marks them read-only. */
-  scrollHeight: number;
-  clientHeight: number;
-  /** Text inputs only; optional because most fake elements do not implement it. */
-  setSelectionRange?: () => void;
 }
 
 /** Element type used by tests: a real `HTMLElement` type plus the fake's extra members. */
@@ -163,12 +153,9 @@ function fakeDocument(): FakeDocument {
   return (globalThis as unknown as { document: FakeDocument }).document;
 }
 
-/**
- * Views a fake element as the element type tests use. The fake only implements the members tests touch.
- * This is the only place the fake's runtime shape is asserted to the test type.
- */
-function asTestElement(el: unknown): TestElement {
-  return el as TestElement;
+/** Views a fake element as the element type tests use. The fake only implements the members tests touch. */
+function asTestElement(el: FakeElement): TestElement {
+  return el as unknown as TestElement;
 }
 
 function stubLibrary(library: object, stubs: object = {}): () => void {
@@ -237,18 +224,12 @@ export async function withDOM(
 export function requireElement(root: ParentNode, selector: string): TestElement {
   const el = root.querySelector(selector);
   if (!el) throw new Error(`Test element not found: ${selector}`);
-  return asTestElement(el);
+  return el as TestElement;
 }
 
 /** Returns every element matching `selector` as test elements. */
 export function requireAll(root: ParentNode, selector: string): TestElement[] {
-  return [...root.querySelectorAll(selector)].map(el => asTestElement(el));
-}
-
-/** Returns the shadow root of `host`, or throws when the component did not attach one. */
-export function requireShadow(host: Element): TestElement {
-  if (!host.shadowRoot) throw new Error('Test shadow root not found');
-  return asTestElement(host.shadowRoot);
+  return [...root.querySelectorAll(selector)] as TestElement[];
 }
 
 export function enter(el: EventTarget): void {
