@@ -126,6 +126,13 @@ await check('Browser iframe denies native command', async () => {
 });
 
 await check('double-clicking the title zooms the window and restores it', async () => {
+  // CI screens are smaller than the window, so a zoom cannot enlarge it there. Check only that the page may ask.
+  if (screen.availWidth <= 1200 || screen.availHeight <= 780) {
+    const { core } = (window as unknown as { __TAURI__: { core: { invoke(command: string): Promise<void> } } }).__TAURI__;
+    await core.invoke('plugin:window|internal_toggle_maximize');
+    await core.invoke('plugin:window|internal_toggle_maximize');
+    return;
+  }
   const bar = document.createElement('header');
   bar.setAttribute('data-tauri-drag-region', 'deep');
   const title = document.createElement('div');
