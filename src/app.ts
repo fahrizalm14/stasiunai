@@ -77,6 +77,17 @@ function isToastTone(value: unknown): value is ToastTone {
   return value === 'info' || value === 'success' || value === 'warning' || value === 'error';
 }
 
+function isMemoryAction(value: unknown): value is NonNullable<ChatMessage['memoryAction']> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  const validAction = record.action === 'add' || record.action === 'edit' || record.action === 'remove';
+  const validScope = record.scope === 'session' || record.scope === 'project' || record.scope === 'global';
+  const validStatus = typeof record.status === 'string' && record.status !== '';
+  const optionalStrings = ['target', 'previous', 'text', 'projectId']
+    .every(key => record[key] === undefined || typeof record[key] === 'string');
+  return validAction && validScope && validStatus && optionalStrings;
+}
+
 function showToast(message: string, options?: Omit<ToastOptions, 'tone'> & { tone?: string }) {
   if (!toaster) return;
   if (!options) { toaster.show(message); return; }
@@ -618,8 +629,8 @@ function mountChatShell() {
         if (approve && conv === store.getActiveConversation()) rightPanel?.refreshMemory();
       } catch (error) {
         const row = await persistence.getRepo()?.getMessage(message.storedId ?? message.id).catch(() => null);
-        if (row?.meta?.memoryAction) {
-          message.memoryAction = row.meta.memoryAction as NonNullable<ChatMessage['memoryAction']>;
+        if (isMemoryAction(row?.meta?.memoryAction)) {
+          message.memoryAction = row.meta.memoryAction;
         }
         throw error;
       } finally { store.notify(); }

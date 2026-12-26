@@ -2,7 +2,7 @@
 // WebSocket, so a closed or reloaded UI no longer kills it and can attach again by turn ID.
 // State lives in memory: if the bridge itself restarts, sessions are gone and report "missing".
 
-import { lineBuffer, parseRecord } from '../src/core/agents/common.js';
+import { lineBuffer, parseRecord, type AgentOptions } from '../src/core/agents/common.js';
 import { interactiveProcess } from '../src/core/agents/interactive-process.js';
 import type { InteractiveOptions } from '../src/core/agents/interactive-protocols.js';
 import type { KillSignal, OutputChannel, Platform, ProcessHandle, SpawnOptions } from '../src/platform/contract.js';
@@ -49,6 +49,112 @@ interface SessionStartOptions extends SpawnOptions {
 }
 
 const DEFAULT_LIMITS = { bufferBytes: 4 * 1024 * 1024, retainMs: 10 * 60_000, maxSessions: 16 };
+const PERMISSIONS = new Set<string>(['read-only', 'workspace-write', 'ask', 'full', 'read', 'edit']);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function errorCode(error: unknown): string | undefined {
+  return isRecord(error) && typeof error.code === 'string' ? error.code : undefined;
+}
+
+function optionalString(value: unknown, label: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') throw rpcError('EINVAL', `${label} harus berupa teks.`);
+  return value;
+}
+
+function optionalBoolean(value: unknown, label: string): boolean | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'boolean') throw rpcError('EINVAL', `${label} harus berupa boolean.`);
+  return value;
+}
+
+function isPermission(value: string): value is NonNullable<AgentOptions['permission']> {
+  return PERMISSIONS.has(value);
+}
+
+function parseEnv(value: unknown): Record<string, string> | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) throw rpcError('EINVAL', 'Variabel env harus berupa objek.');
+  const env: Record<string, string> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item !== 'string') throw rpcError('EINVAL', 'Nilai env harus berupa teks.');
+    env[key] = item;
+  }
+  return env;
+}
+
+function parseInteractiveOptions(value: unknown): InteractiveOptions | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) throw rpcError('EINVAL', 'Opsi interaktif harus berupa objek.');
+  if (value.agent !== 'codex' && value.agent !== 'agy') throw rpcError('EINVAL', 'Agen interaktif tidak valid.');
+  if (typeof value.cwd !== 'string' || typeof value.prompt !== 'string') {
+    throw rpcError('EINVAL', 'cwd dan prompt sesi interaktif wajib berupa teks.');
+  }
+  const permission = optionalString(value.permission, 'permission');
+  if (permission !== undefined && !isPermission(permission)) {
+    throw rpcError('EINVAL', 'Permission sesi interaktif tidak valid.');
+  }
+  const serverNames = value.serverNames === undefined ? undefined : value.serverNames;
+  if (serverNames !== undefined && (!Array.isArray(serverNames) || serverNames.some(item => typeof item !== 'string'))) {
+    throw rpcError('EINVAL', 'serverNames harus berupa daftar teks.');
+  }
+  let servers: (Record<string, unknown> & { name: string })[] | undefined;
+  if (value.servers !== undefined) {
+    if (!Array.isArray(value.servers)) throw rpcError('EINVAL', 'servers harus berupa daftar objek.');
+    servers = value.servers.map(item => {
+      if (!isRecord(item) || typeof item.name !== 'string') throw rpcError('EINVAL', 'Entri server harus memiliki nama teks.');
+      return { ...item, name: item.name };
+    });
+  }
+  const sessionId = optionalString(value.sessionId, 'sessionId');
+  const model = optionalString(value.model, 'model');
+  const effort = optionalString(value.effort, 'effort');
+  const artifactOutput = optionalString(value.artifactOutput, 'artifactOutput');
+  const sideChat = optionalBoolean(value.sideChat, 'sideChat');
+  const protectWrites = optionalBoolean(value.protectWrites, 'protectWrites');
+  const networkAccess = optionalBoolean(value.networkAccess, 'networkAccess');
+  const mcpAccess = optionalBoolean(value.mcpAccess, 'mcpAccess');
+  return {
+    agent: value.agent,
+    cwd: value.cwd,
+    prompt: value.prompt,
+    ...(sessionId !== undefined ? { sessionId } : {}),
+    ...(model !== undefined ? { model } : {}),
+    ...(effort !== undefined ? { effort } : {}),
+    ...(permission !== undefined ? { permission } : {}),
+    ...(sideChat !== undefined ? { sideChat } : {}),
+    ...(protectWrites !== undefined ? { protectWrites } : {}),
+    ...(networkAccess !== undefined ? { networkAccess } : {}),
+    ...(mcpAccess !== undefined ? { mcpAccess } : {}),
+    ...(artifactOutput !== undefined ? { artifactOutput } : {}),
+    ...(servers !== undefined ? { servers } : {}),
+    ...(serverNames !== undefined ? { serverNames } : {}),
+  };
+}
+
+function parseStartOptions(value: unknown): SessionStartOptions {
+  if (value === undefined) return {};
+  if (!isRecord(value)) throw rpcError('EINVAL', 'Opsi sesi harus berupa objek.');
+  const cwd = optionalString(value.cwd, 'cwd');
+  const env = parseEnv(value.env);
+  const interactive = parseInteractiveOptions(value.interactive);
+  const claudeControl = optionalBoolean(value.claudeControl, 'claudeControl');
+  return {
+    ...(cwd !== undefined ? { cwd } : {}),
+    ...(env !== undefined ? { env } : {}),
+    ...(interactive !== undefined ? { interactive } : {}),
+    ...(claudeControl !== undefined ? { claudeControl } : {}),
+  };
+}
+
+function parseApprovalEvent(data: string): ApprovalEvent | null {
+  const record = parseRecord(data);
+  if (!record) return null;
+  return { type: record.type, id: record.id };
+}
 
 function rpcError(code: string, message: string) {
   return Object.assign(new Error(message), { code });
@@ -88,13 +194,13 @@ export function createSessionHost({ platform, limits = {} }: { platform: Platfor
      * Start one process for a persistent turn ID. A second start for the same ID is rejected, so a
      * reconnecting UI can never spawn the turn twice.
      */
-    start(id: string, cmd: string, args: string[], opts: SessionStartOptions = {}) {
+    start(id: string, cmd: string, args: string[], opts: unknown = {}) {
       const key = String(id ?? '').trim();
       if (!key) throw rpcError('EINVAL', 'ID giliran wajib diisi.');
       if (sessions.has(key)) throw rpcError('EEXIST', 'Giliran ini sudah berjalan atau sudah selesai.');
       const running = [...sessions.values()].filter(item => !item.exit && !item.error).length;
       if (running >= maxSessions) throw rpcError('EAGAIN', 'Terlalu banyak sesi yang berjalan.');
-      const { interactive, claudeControl, ...spawnOptions } = opts;
+      const { interactive, claudeControl, ...spawnOptions } = parseStartOptions(opts);
       const raw = platform.proc.spawn(cmd, args, spawnOptions);
       const handle: SessionHandle = interactive ? interactiveProcess(raw, interactive) : raw;
       const session: Session = {
@@ -135,7 +241,7 @@ export function createSessionHost({ platform, limits = {} }: { platform: Platfor
           const record = parseRecord(data);
           if (record?.type !== 'control_response') return handle.write(data);
           const response = record.response;
-          const id = response && typeof response === 'object' ? (response as { request_id?: unknown }).request_id : undefined;
+          const id = isRecord(response) ? response.request_id : undefined;
           if (typeof id !== 'string' || !id || answering.has(id) || !session.events.some(row => row.approvalId === id)) return;
           answering.add(id);
           try {
@@ -146,7 +252,7 @@ export function createSessionHost({ platform, limits = {} }: { platform: Platfor
       }
       handle.onOutput('stdout', data => {
         if (lines) lines.push(data).forEach(claudeLine);
-        else publish('stdout', data, interactive ? (JSON.parse(data) as ApprovalEvent | null) : null);
+        else publish('stdout', data, interactive ? parseApprovalEvent(data) : null);
       });
       handle.onOutput('stderr', data => publish('stderr', data));
       handle.onExit((code, signal) => {
@@ -156,8 +262,7 @@ export function createSessionHost({ platform, limits = {} }: { platform: Platfor
         scheduleRemoval(session);
       });
       handle.onError(error => {
-        const code = (error as { code?: unknown }).code;
-        session.error = { message: error.message, code: typeof code === 'string' ? code : undefined };
+        session.error = { message: error.message, code: errorCode(error) };
         emit(session, 'error', [session.error]);
         scheduleRemoval(session);
       });

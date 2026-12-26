@@ -24,15 +24,111 @@ type BridgeServeOptions = ServeOptions<SocketData>;
 type BridgeServe = (options: BridgeServeOptions) => Server<SocketData>;
 
 const blockedName = /^(?:\.|auth\.json$|oauth_creds\.json$)/i;
+const KILL_SIGNALS = new Set<string>(['SIGTERM', 'SIGKILL', 'SIGINT', 'SIGHUP']);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function errorCode(error: unknown): string | undefined {
+  return isRecord(error) && typeof error.code === 'string' ? error.code : undefined;
+}
+
+function requireString(value: unknown, label: string): string {
+  if (typeof value !== 'string') throw rpcError('EINVAL', `${label} harus berupa teks.`);
+  return value;
+}
+
+function optionalString(value: unknown, label: string): string | undefined {
+  if (value === undefined) return undefined;
+  return requireString(value, label);
+}
+
+function requireStringArray(value: unknown, label: string): string[] {
+  if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) {
+    throw rpcError('EINVAL', `${label} harus berupa daftar teks.`);
+  }
+  return value;
+}
+
+function requireSafeInt(value: unknown, label: string): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value)) {
+    throw rpcError('EINVAL', `${label} harus berupa bilangan bulat.`);
+  }
+  return value;
+}
+
+function requireFiniteNumber(value: unknown, label: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw rpcError('EINVAL', `${label} harus berupa angka.`);
+  }
+  return value;
+}
+
+function isKillSignal(value: string): value is KillSignal {
+  return KILL_SIGNALS.has(value);
+}
+
+function optionalKillSignal(value: unknown): KillSignal | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !isKillSignal(value)) {
+    throw rpcError('EINVAL', 'Sinyal proses tidak valid.');
+  }
+  return value;
+}
+
+function parseEnv(value: unknown): Record<string, string> | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) throw rpcError('EINVAL', 'Variabel env harus berupa objek.');
+  const env: Record<string, string> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item !== 'string') throw rpcError('EINVAL', 'Nilai env harus berupa teks.');
+    env[key] = item;
+  }
+  return env;
+}
+
+function parseSpawnOptions(value: unknown): SpawnOptions | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) throw rpcError('EINVAL', 'Opsi proses harus berupa objek.');
+  const cwd = optionalString(value.cwd, 'cwd');
+  const env = parseEnv(value.env);
+  return { ...(cwd !== undefined ? { cwd } : {}), ...(env !== undefined ? { env } : {}) };
+}
+
+function parseRunOptions(value: unknown): RunOptions | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) throw rpcError('EINVAL', 'Opsi run harus berupa objek.');
+  const base = parseSpawnOptions(value);
+  const input = optionalString(value.input, 'input');
+  const timeout = value.timeout === undefined ? undefined : requireFiniteNumber(value.timeout, 'timeout');
+  return {
+    ...base,
+    ...(input !== undefined ? { input } : {}),
+    ...(timeout !== undefined ? { timeout } : {}),
+  };
+}
+
+function parsePtyOptions(value: unknown): PtyOptions | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) throw rpcError('EINVAL', 'Opsi PTY harus berupa objek.');
+  const cwd = optionalString(value.cwd, 'cwd');
+  const cols = value.cols === undefined ? undefined : requireFiniteNumber(value.cols, 'cols');
+  const rows = value.rows === undefined ? undefined : requireFiniteNumber(value.rows, 'rows');
+  return {
+    ...(cwd !== undefined ? { cwd } : {}),
+    ...(cols !== undefined ? { cols } : {}),
+    ...(rows !== undefined ? { rows } : {}),
+  };
+}
 
 function send(socket: BridgeSocket, message: unknown) {
   if (socket.readyState === 1) socket.send(JSON.stringify(message));
 }
 
 function sendError(socket: BridgeSocket, id: number, error: unknown) {
-  const err = error && typeof error === 'object' ? error as { message?: unknown; code?: unknown } : null;
-  const message = typeof err?.message === 'string' ? err.message : String(error);
-  const code = typeof err?.code === 'string' ? err.code : undefined;
+  const message = isRecord(error) && typeof error.message === 'string' ? error.message : String(error);
+  const code = errorCode(error);
   send(socket, { id, error: { message, code } });
 }
 
@@ -64,8 +160,7 @@ function methods(socket: BridgeSocket, platform: Platform, sessions: SessionHost
     });
     handle.onError(error => {
       handles.delete(id);
-      const code = (error as { code?: unknown }).code;
-      send(socket, { handle: id, event: 'error', args: [{ message: error.message, code: typeof code === 'string' ? code : undefined }] });
+      send(socket, { handle: id, event: 'error', args: [{ message: error.message, code: errorCode(error) }] });
     });
     return handle.pid;
   }
@@ -86,9 +181,9 @@ function methods(socket: BridgeSocket, platform: Platform, sessions: SessionHost
   function controlProc(method: 'write' | 'end' | 'kill', handleId: number, args: unknown[]) {
     const entry = handles.get(handleId);
     if (entry?.kind === 'proc') {
-      if (method === 'write') return entry.handle.write(args[0] as string);
+      if (method === 'write') return entry.handle.write(requireString(args[0], 'Data stdin'));
       if (method === 'end') return entry.handle.end();
-      return entry.handle.kill(args[0] as KillSignal | undefined);
+      return entry.handle.kill(optionalKillSignal(args[0]));
     }
     if (method !== 'kill' && method !== 'end') throw rpcError('ESRCH', 'Proses sudah berhenti.');
   }
@@ -96,8 +191,10 @@ function methods(socket: BridgeSocket, platform: Platform, sessions: SessionHost
   function controlPty(method: 'write' | 'resize' | 'kill', handleId: number, args: unknown[]) {
     const entry = handles.get(handleId);
     if (entry?.kind === 'pty') {
-      if (method === 'write') return entry.handle.write(args[0] as string);
-      if (method === 'resize') return entry.handle.resize(args[0] as number, args[1] as number);
+      if (method === 'write') return entry.handle.write(requireString(args[0], 'Data PTY'));
+      if (method === 'resize') {
+        return entry.handle.resize(requireFiniteNumber(args[0], 'cols'), requireFiniteNumber(args[1], 'rows'));
+      }
       return entry.handle.kill();
     }
     if (method !== 'kill') throw rpcError('ESRCH', 'Proses sudah berhenti.');
@@ -114,41 +211,55 @@ function methods(socket: BridgeSocket, platform: Platform, sessions: SessionHost
   }
 
   return {
-    'session.start': (_, ...args) => sessions.start(...(args as Parameters<SessionHost['start']>)),
-    'session.attach': (callId, turnId, fromSeq) => attachSession(callId, turnId as string, fromSeq as number),
-    'session.status': (_, id) => sessions.status(id as string),
+    'session.start': (_, id, cmd, args, opts) => sessions.start(
+      requireString(id, 'ID sesi'),
+      requireString(cmd, 'Perintah sesi'),
+      requireStringArray(args, 'Argumen sesi'),
+      opts,
+    ),
+    'session.attach': (callId, turnId, fromSeq) => attachSession(
+      callId,
+      requireString(turnId, 'ID giliran'),
+      fromSeq === undefined ? 0 : requireSafeInt(fromSeq, 'fromSeq'),
+    ),
+    'session.status': (_, id) => sessions.status(requireString(id, 'ID sesi')),
     'session.list': () => sessions.list(),
-    'session.write': (_, id, data) => sessions.write(id as string, data as string),
-    'session.end': (_, id) => sessions.end(id as string),
-    'session.kill': (_, id, signal) => sessions.kill(id as string, signal as KillSignal | undefined),
+    'session.write': (_, id, data) => sessions.write(requireString(id, 'ID sesi'), requireString(data, 'Data stdin')),
+    'session.end': (_, id) => sessions.end(requireString(id, 'ID sesi')),
+    'session.kill': (_, id, signal) => sessions.kill(requireString(id, 'ID sesi'), optionalKillSignal(signal)),
     accessState: () => platform.accessState(),
     requestAccess: () => platform.requestAccess(),
-    'proc.spawn': (id, cmd, args, opts) => watchProcess(id, cmd as string, args as string[], opts as SpawnOptions | undefined),
+    'proc.spawn': (id, cmd, args, opts) => watchProcess(
+      id,
+      requireString(cmd, 'Perintah proses'),
+      requireStringArray(args, 'Argumen proses'),
+      parseSpawnOptions(opts),
+    ),
     'proc.run': (_, cmd, args, opts) => collectProcess(
       (...spawnArgs) => trackProcess(socket, platform, ...spawnArgs),
-      cmd as string,
-      args as string[],
-      opts as RunOptions | undefined,
+      requireString(cmd, 'Perintah proses'),
+      requireStringArray(args, 'Argumen proses'),
+      parseRunOptions(opts),
     ),
-    'proc.write': (_, id, ...args) => controlProc('write', id as number, args),
-    'proc.end': (_, id, ...args) => controlProc('end', id as number, args),
-    'proc.kill': (_, id, ...args) => controlProc('kill', id as number, args),
-    'pty.spawn': (id, opts) => watchPty(id, opts as PtyOptions | undefined),
-    'pty.write': (_, id, ...args) => controlPty('write', id as number, args),
-    'pty.resize': (_, id, ...args) => controlPty('resize', id as number, args),
-    'pty.kill': (_, id, ...args) => controlPty('kill', id as number, args),
-    'fs.readText': (_, path) => platform.fs.readText(path as string),
-    'fs.writeText': (_, path, data) => platform.fs.writeText(path as string, data as string),
-    'fs.appendText': (_, path, data) => platform.fs.appendText(path as string, data as string),
-    'fs.list': (_, path) => platform.fs.list(path as string),
-    'fs.exists': (_, path) => platform.fs.exists(path as string),
-    'fs.mkdirp': (_, path) => platform.fs.mkdirp(path as string),
-    'fs.trash': (_, path) => platform.fs.trash(path as string),
-    'fs.rename': (_, from, to) => platform.fs.rename(from as string, to as string),
+    'proc.write': (_, id, ...args) => controlProc('write', requireSafeInt(id, 'ID proses'), args),
+    'proc.end': (_, id, ...args) => controlProc('end', requireSafeInt(id, 'ID proses'), args),
+    'proc.kill': (_, id, ...args) => controlProc('kill', requireSafeInt(id, 'ID proses'), args),
+    'pty.spawn': (id, opts) => watchPty(id, parsePtyOptions(opts)),
+    'pty.write': (_, id, ...args) => controlPty('write', requireSafeInt(id, 'ID PTY'), args),
+    'pty.resize': (_, id, ...args) => controlPty('resize', requireSafeInt(id, 'ID PTY'), args),
+    'pty.kill': (_, id, ...args) => controlPty('kill', requireSafeInt(id, 'ID PTY'), args),
+    'fs.readText': (_, path) => platform.fs.readText(requireString(path, 'Path file')),
+    'fs.writeText': (_, path, data) => platform.fs.writeText(requireString(path, 'Path file'), requireString(data, 'Isi file')),
+    'fs.appendText': (_, path, data) => platform.fs.appendText(requireString(path, 'Path file'), requireString(data, 'Isi file')),
+    'fs.list': (_, path) => platform.fs.list(requireString(path, 'Path folder')),
+    'fs.exists': (_, path) => platform.fs.exists(requireString(path, 'Path file')),
+    'fs.mkdirp': (_, path) => platform.fs.mkdirp(requireString(path, 'Path folder')),
+    'fs.trash': (_, path) => platform.fs.trash(requireString(path, 'Path file')),
+    'fs.rename': (_, from, to) => platform.fs.rename(requireString(from, 'Path asal'), requireString(to, 'Path tujuan')),
     'fs.home': () => platform.fs.home(),
-    'app.notify': (_, text) => platform.app.notify(text as string),
-    'app.setBadge': (_, text) => platform.app.setBadge(text as string),
-    'app.openPath': (_, path) => platform.app.openPath(path as string),
+    'app.notify': (_, text) => platform.app.notify(requireString(text, 'Teks notifikasi')),
+    'app.setBadge': (_, text) => platform.app.setBadge(requireString(text, 'Teks badge')),
+    'app.openPath': (_, path) => platform.app.openPath(requireString(path, 'Path file')),
   };
 }
 
@@ -159,9 +270,9 @@ async function onMessage(socket: BridgeSocket, raw: string | Buffer) {
   } catch {
     return;
   }
-  const body = request && typeof request === 'object' ? request as { id?: unknown; method?: unknown; args?: unknown } : null;
-  if (!body || typeof body.id !== 'number' || !Number.isSafeInteger(body.id) || !Array.isArray(body.args)) return;
-  const { id, method, args } = body;
+  if (!isRecord(request)) return;
+  const { id, method, args } = request;
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || !Array.isArray(args)) return;
   const { calls, seen } = socket.data;
   if (!calls) return;
   if (seen.has(id)) {
