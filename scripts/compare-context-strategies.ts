@@ -35,42 +35,55 @@ const resumedContext = `${APP_NOTE}\n\n${history}`;
 const activeTokens = estimateTokens(resumedContext);
 const previousPrompt = `${APP_NOTE}\n\n${history.slice(0, history.lastIndexOf('\n'))}`;
 
-function commonPrefixLength(previous, current) {
+interface Usage {
+  calls: number;
+  input: number;
+  read: number;
+  write: number;
+  output: number;
+}
+
+function commonPrefixLength(previous: string, current: string) {
   const end = Math.min(previous.length, current.length);
   let index = 0;
   while (index < end && previous[index] === current[index]) index += 1;
   return index;
 }
 
-function requestUsage(prompt, output, previous, cacheEnabled) {
+function requestUsage(prompt: string, output: string, previous: string, cacheEnabled: boolean): Usage {
   const input = estimateTokens(prompt);
   const read = cacheEnabled ? Math.floor(commonPrefixLength(previous, prompt) / 4) : 0;
   const write = cacheEnabled ? input - read : 0;
   return { calls: 1, input, read, write, output: estimateTokens(output) };
 }
 
-function addUsage(total, request) {
-  for (const key of Object.keys(request)) total[key] += request[key];
+function addUsage(total: Usage, request: Usage) {
+  for (const key of Object.keys(request) as (keyof Usage)[]) total[key] += request[key];
 }
 
-function emptyUsage() {
+function emptyUsage(): Usage {
   return { calls: 0, input: 0, read: 0, write: 0, output: 0 };
 }
 
-function weightedUsage({ input, read, write, output }) {
+function weightedUsage({ input, read, write, output }: Usage) {
   return input - read - write + read * CACHE_READ_WEIGHT + write * CACHE_WRITE_WEIGHT + output;
 }
 
-function simulatedSummary(prompt) {
+function simulatedSummary(prompt: string) {
   const active = prompt.lastIndexOf(ACTIVE_RULE) > prompt.lastIndexOf(OLD_RULE)
     ? ACTIVE_RULE
     : prompt.includes(OLD_RULE) ? OLD_RULE : '';
   return ['Migrasi pengaturan.', active, prompt.includes(CONSTRAINT) ? CONSTRAINT : ''].filter(Boolean).join(' ');
 }
 
-async function compactContext(internal) {
+async function compactContext(internal: Usage) {
   const service = createHandoffService({
-    store: { listMessages: async () => messages },
+    store: {
+      listMessages: async () => messages,
+      getLastAgentSession: async () => null,
+      getLatestHandoff: async () => null,
+      addHandoff: async () => undefined,
+    },
     async runTask(prompt) {
       const summary = simulatedSummary(prompt);
       addUsage(internal, requestUsage(prompt, summary, '', false));
@@ -78,10 +91,11 @@ async function compactContext(internal) {
     },
   });
   const packet = await service.compact({ conversationId: 'benchmark' });
+  if (!packet) throw new Error('Pemadatan gagal.');
   return `${APP_NOTE}\n\n---\n\n${COMPACT_PREAMBLE}\n${contextData('pemadatan', packet.summary)}`;
 }
 
-function shouldCompact(turns, cacheEnabled) {
+function shouldCompact(turns: number, cacheEnabled: boolean) {
   if (activeTokens / CONTEXT_WINDOW < ADAPTIVE_THRESHOLD) return false;
   const estimatedPacket = estimateTokens(APP_NOTE) + estimateTokens(COMPACT_PREAMBLE) +
     estimateTokens(' '.repeat(MAX_SUMMARY_CHARS + COMPACT_TAIL_MESSAGES * (MAX_TAIL_MESSAGE_CHARS + 4)));
@@ -91,7 +105,7 @@ function shouldCompact(turns, cacheEnabled) {
   return (activeTokens - estimatedPacket) * turns * stableCost > estimatedSummaryWork + estimatedPacket * resetCost;
 }
 
-async function compare(strategy, turns, cacheEnabled) {
+async function compare(strategy: string, turns: number, cacheEnabled: boolean) {
   const compact = strategy === 'manual' || (strategy === 'adaptif' && shouldCompact(turns, cacheEnabled));
   const internal = emptyUsage();
   const main = emptyUsage();

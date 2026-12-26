@@ -2,38 +2,67 @@
 // WebSocket, so a closed or reloaded UI no longer kills it and can attach again by turn ID.
 // State lives in memory: if the bridge itself restarts, sessions are gone and report "missing".
 
-/** @typedef {import('../src/platform/contract.js').Platform} Platform */
-/**
- * @typedef {{ seq: number, channel: 'stdout' | 'stderr', data: string, approvalId?: string }} OutputEvent
- * @typedef {{
- *   id: string, handle: any, write: (data: string) => Promise<void>, pid: number | null, events: OutputEvent[], bytes: number, nextSeq: number,
- *   dropped: boolean, exit: [number | null, string | null] | null, error: {message: string, code?: string} | null,
- *   listeners: Set<(event: string, args: any[]) => void>, timer: any,
- * }} Session
- */
-
 import { lineBuffer, parseRecord } from '../src/core/agents/common.js';
 import { interactiveProcess } from '../src/core/agents/interactive-process.js';
+import type { InteractiveOptions } from '../src/core/agents/interactive-protocols.js';
+import type { KillSignal, OutputChannel, Platform, ProcessHandle, SpawnOptions } from '../src/platform/contract.js';
+
+interface OutputEvent {
+  seq: number;
+  channel: OutputChannel;
+  data: string;
+  approvalId?: string;
+}
+
+interface ApprovalEvent {
+  type?: unknown;
+  id?: unknown;
+}
+
+interface SessionError {
+  message: string;
+  code?: string;
+}
+
+type SessionListener = (event: string, args: unknown[]) => void;
+
+type SessionHandle = ProcessHandle & { interactive?: true };
+
+interface Session {
+  id: string;
+  handle: SessionHandle;
+  write: (data: string) => Promise<void>;
+  pid: number | null;
+  events: OutputEvent[];
+  bytes: number;
+  nextSeq: number;
+  dropped: boolean;
+  exit: [number | null, string | null] | null;
+  error: SessionError | null;
+  listeners: Set<SessionListener>;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+interface SessionStartOptions extends SpawnOptions {
+  interactive?: InteractiveOptions;
+  claudeControl?: boolean;
+}
 
 const DEFAULT_LIMITS = { bufferBytes: 4 * 1024 * 1024, retainMs: 10 * 60_000, maxSessions: 16 };
 
-function rpcError(code, message) {
+function rpcError(code: string, message: string) {
   return Object.assign(new Error(message), { code });
 }
 
-/**
- * @param {{ platform: Platform, limits?: Partial<typeof DEFAULT_LIMITS> }} options
- */
-export function createSessionHost({ platform, limits = {} }) {
+export function createSessionHost({ platform, limits = {} }: { platform: Platform; limits?: Partial<typeof DEFAULT_LIMITS> }) {
   const { bufferBytes, retainMs, maxSessions } = { ...DEFAULT_LIMITS, ...limits };
-  /** @type {Map<string, Session>} */
-  const sessions = new Map();
+  const sessions = new Map<string, Session>();
 
-  function emit(session, event, args) {
+  function emit(session: Session, event: string, args: unknown[]) {
     for (const listener of [...session.listeners]) listener(event, args);
   }
 
-  function trim(session) {
+  function trim(session: Session) {
     while (session.bytes > bufferBytes && session.events.length > 1) {
       // Pending cards must survive truncation so a reattached UI can still answer.
       const index = session.events.findIndex(item => !item.approvalId);
@@ -43,12 +72,12 @@ export function createSessionHost({ platform, limits = {} }) {
     }
   }
 
-  function scheduleRemoval(session) {
+  function scheduleRemoval(session: Session) {
     session.timer = setTimeout(() => sessions.delete(session.id), retainMs);
     session.timer.unref?.();
   }
 
-  function get(id) {
+  function get(id: string) {
     const session = sessions.get(String(id));
     if (!session) throw rpcError('ESRCH', 'Sesi tidak ditemukan atau sudah dibersihkan.');
     return session;
@@ -58,9 +87,8 @@ export function createSessionHost({ platform, limits = {} }) {
     /**
      * Start one process for a persistent turn ID. A second start for the same ID is rejected, so a
      * reconnecting UI can never spawn the turn twice.
-     * @param {string} id @param {string} cmd @param {string[]} args @param {any} [opts]
      */
-    start(id, cmd, args, opts = {}) {
+    start(id: string, cmd: string, args: string[], opts: SessionStartOptions = {}) {
       const key = String(id ?? '').trim();
       if (!key) throw rpcError('EINVAL', 'ID giliran wajib diisi.');
       if (sessions.has(key)) throw rpcError('EEXIST', 'Giliran ini sudah berjalan atau sudah selesai.');
@@ -68,15 +96,14 @@ export function createSessionHost({ platform, limits = {} }) {
       if (running >= maxSessions) throw rpcError('EAGAIN', 'Terlalu banyak sesi yang berjalan.');
       const { interactive, claudeControl, ...spawnOptions } = opts;
       const raw = platform.proc.spawn(cmd, args, spawnOptions);
-      const handle = interactive ? interactiveProcess(raw, interactive) : raw;
-      /** @type {Session} */
-      const session = {
+      const handle: SessionHandle = interactive ? interactiveProcess(raw, interactive) : raw;
+      const session: Session = {
         id: key, handle, write: data => handle.write(data), pid: null, events: [], bytes: 0, nextSeq: 0, dropped: false,
         exit: null, error: null, listeners: new Set(), timer: null,
       };
       sessions.set(key, session);
       void Promise.resolve(handle.pid).then(pid => { session.pid = pid ?? null; }, () => {});
-      function publish(channel, data, event) {
+      function publish(channel: OutputChannel, data: string, event: ApprovalEvent | null = null) {
         if (event?.type === 'approval-resolved') {
           const previous = session.events.find(item => item.approvalId === event.id);
           if (previous) {
@@ -86,29 +113,30 @@ export function createSessionHost({ platform, limits = {} }) {
           }
         }
         const seq = session.nextSeq++;
-        const row = { seq, channel, data };
-        if (event?.type === 'approval') row.approvalId = event.id;
+        const row: OutputEvent = { seq, channel, data };
+        if (event?.type === 'approval' && typeof event.id === 'string') row.approvalId = event.id;
         session.events.push(row);
         session.bytes += data.length;
         trim(session);
         emit(session, channel, [data, seq]);
       }
       const lines = claudeControl ? lineBuffer() : null;
-      function claudeLine(line) {
+      function claudeLine(line: string) {
         const record = parseRecord(line);
         const id = record?.request_id;
         const type = record?.type === 'control_request' ? 'approval'
           : record?.type === 'control_cancel_request' ? 'approval-resolved' : null;
-        publish('stdout', line + '\n', type && id ? { type, id } : null);
+        publish('stdout', line + '\n', type && typeof id === 'string' ? { type, id } : null);
       }
       if (lines) {
         // Retain only unanswered Claude requests, including when another tab replies.
-        const answering = new Set();
+        const answering = new Set<string>();
         session.write = async data => {
           const record = parseRecord(data);
           if (record?.type !== 'control_response') return handle.write(data);
-          const id = record.response?.request_id;
-          if (!id || answering.has(id) || !session.events.some(row => row.approvalId === id)) return;
+          const response = record.response;
+          const id = response && typeof response === 'object' ? (response as { request_id?: unknown }).request_id : undefined;
+          if (typeof id !== 'string' || !id || answering.has(id) || !session.events.some(row => row.approvalId === id)) return;
           answering.add(id);
           try {
             await handle.write(data);
@@ -118,7 +146,7 @@ export function createSessionHost({ platform, limits = {} }) {
       }
       handle.onOutput('stdout', data => {
         if (lines) lines.push(data).forEach(claudeLine);
-        else publish('stdout', data, interactive ? JSON.parse(data) : null);
+        else publish('stdout', data, interactive ? (JSON.parse(data) as ApprovalEvent | null) : null);
       });
       handle.onOutput('stderr', data => publish('stderr', data));
       handle.onExit((code, signal) => {
@@ -127,8 +155,9 @@ export function createSessionHost({ platform, limits = {} }) {
         emit(session, 'exit', session.exit);
         scheduleRemoval(session);
       });
-      handle.onError((/** @type {any} */ error) => {
-        session.error = { message: error.message, code: error.code };
+      handle.onError(error => {
+        const code = (error as { code?: unknown }).code;
+        session.error = { message: error.message, code: typeof code === 'string' ? code : undefined };
         emit(session, 'error', [session.error]);
         scheduleRemoval(session);
       });
@@ -138,11 +167,14 @@ export function createSessionHost({ platform, limits = {} }) {
     /**
      * Replay buffered output from `fromSeq`, then follow live events with no gap and no duplicate:
      * both happen synchronously, so no chunk can arrive in between.
-     * @param {string} id @param {number} fromSeq
-     * @param {(event: string, args: any[]) => void} listener
-     * @returns {{ detach: () => void, firstSeq: number, lastSeq: number, truncated: boolean }}
      */
-    attach(id, fromSeq, listener) {
+    attach(id: string, fromSeq: number, listener: SessionListener): {
+      detach: () => void;
+      interactive?: true;
+      firstSeq: number;
+      lastSeq: number;
+      truncated: boolean;
+    } {
       const session = get(id);
       const from = Number.isSafeInteger(fromSeq) && fromSeq > 0 ? fromSeq : 0;
       const firstSeq = session.events[0]?.seq ?? session.nextSeq;
@@ -156,18 +188,17 @@ export function createSessionHost({ platform, limits = {} }) {
       else session.listeners.add(listener);
       return {
         detach: () => session.listeners.delete(listener),
-        ...(session.handle.interactive ? { interactive: true } : {}),
+        ...(session.handle.interactive ? { interactive: true as const } : {}),
         firstSeq, lastSeq: session.nextSeq - 1,
         // Output the UI asked for was already evicted from the ring buffer.
         truncated: session.dropped && (from < firstSeq || session.handle.interactive === true),
       };
     },
 
-    /** @param {string} id */
-    status(id) {
+    status(id: string) {
       const session = sessions.get(String(id));
-      if (!session) return { state: 'missing' };
-      const state = session.error ? 'error' : session.exit ? 'exited' : 'running';
+      if (!session) return { state: 'missing' as const };
+      const state = session.error ? 'error' as const : session.exit ? 'exited' as const : 'running' as const;
       return { state, pid: session.pid, lastSeq: session.nextSeq - 1, exit: session.exit, error: session.error };
     },
 
@@ -175,12 +206,10 @@ export function createSessionHost({ platform, limits = {} }) {
       return [...sessions.keys()].map(id => ({ id, ...this.status(id) }));
     },
 
-    /** @param {string} id @param {string} data */
-    write: (id, data) => get(id).write(data),
-    /** @param {string} id */
-    end: id => get(id).handle.end(),
-    /** Stop exactly this turn; other sessions are untouched. @param {string} id @param {string} [signal] */
-    async kill(id, signal = 'SIGTERM') {
+    write: (id: string, data: string) => get(id).write(data),
+    end: (id: string) => get(id).handle.end(),
+    /** Stop exactly this turn; other sessions are untouched. */
+    async kill(id: string, signal: KillSignal = 'SIGTERM') {
       const session = sessions.get(String(id));
       if (!session || session.exit || session.error) return;
       await session.handle.kill(signal);
@@ -189,7 +218,7 @@ export function createSessionHost({ platform, limits = {} }) {
     /** Kill everything when the bridge service itself stops. */
     dispose() {
       for (const session of sessions.values()) {
-        clearTimeout(session.timer);
+        if (session.timer) clearTimeout(session.timer);
         if (!session.exit && !session.error) void Promise.resolve(session.handle.kill('SIGKILL')).catch(() => {});
       }
       sessions.clear();

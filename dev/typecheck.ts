@@ -125,19 +125,10 @@ export const STRICT_PATHS = [
 
 const FILE_ERROR = /^(.+?)\(\d+,\d+\): error TS\d+:/;
 
-/**
- * Split `tsc --pretty false` output into errors inside `paths` and errors without a file, such as a bad config.
- * Indented continuation lines stay with their error.
- * @param {string} output
- * @param {string[]} paths
- */
-export function filterStrictErrors(output, paths) {
-  /** @type {string[]} */
-  const errors = [];
-  /** @type {string[]} */
-  const fatal = [];
-  /** @type {string[] | null} */
-  let target = null;
+export function filterStrictErrors(output: string, paths: string[]) {
+  const errors: string[] = [];
+  const fatal: string[] = [];
+  let target: string[] | null = null;
   for (const line of output.split('\n')) {
     if (!line.trim()) continue;
     if (/^\s/.test(line)) {
@@ -152,8 +143,7 @@ export function filterStrictErrors(output, paths) {
   return { errors, fatal };
 }
 
-/** @param {string[]} args */
-async function tsc(args) {
+async function tsc(args: string[]) {
   const child = Bun.spawn([process.execPath, 'x', 'tsc', '-p', '.', '--pretty', 'false', ...args], {
     cwd: ROOT, stdout: 'pipe', stderr: 'inherit',
   });

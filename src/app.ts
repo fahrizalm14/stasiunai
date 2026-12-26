@@ -4,7 +4,8 @@ import { detectPlatform } from './startup.js';
 import { getLocale, setLocale, t } from './core/i18n/index.js';
 import { readSavedLocale, saveLocale } from './ui/locale.js';
 import { createQuotaStore, quotaLevel } from './core/quota.js';
-import { canSend, createStore, nextId, selectedModel } from './ui/state.js';
+import { canSend, createStore, nextId, selectedModel, type AgentId, type ChatMessage, type Conversation } from './ui/state.js';
+import type { Platform } from './platform/contract.js';
 import { runUiUpdate } from './ui/ui-update.js';
 import { mountExtensions } from './ui/extensions.js';
 import { createIcon } from './ui/icons.js';
@@ -17,7 +18,7 @@ import { createTaskFeatures } from './ui/task-wiring.js';
 import { sidebarConversationStatus } from './ui/task-panel.js';
 import { createMemoryServices } from './ui/memory-services.js';
 import { createMemoryTab } from './ui/panel-memory.js';
-import { createToaster } from './ui/toast.js';
+import { createToaster, type ToastOptions, type ToastTone } from './ui/toast.js';
 import { suggestAgent } from './core/limit-switch.js';
 import { artifactPathForStep, getArtifactKind, normalizePath, readImageDataUrl } from './core/artifacts.js';
 import { openLocalLink } from './ui/local-link.js';
@@ -56,16 +57,32 @@ import {
 const root = document.getElementById('app');
 const store = createStore();
 
-/** @type {import('./platform/contract.js').Platform | null} */
-let activePlatform = null;
+let activePlatform: Platform | null = null;
 let platformError = '';
-/** @type {ReturnType<typeof createRightPanel> | null} */
-let rightPanel = null;
-/** @type {ReturnType<typeof createCodeEditorManager> | null} */
-let codeEditor = null;
+let rightPanel: ReturnType<typeof createRightPanel> | null = null;
+let codeEditor: ReturnType<typeof createCodeEditorManager> | null = null;
 /** Home folder, resolved once the platform is active; needed to resolve artifact paths in steps. */
 let homeDir = '';
-let toaster = null;
+let toaster: ReturnType<typeof createToaster> | null = null;
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string') {
+    return error.message;
+  }
+  return '';
+}
+
+function isToastTone(value: unknown): value is ToastTone {
+  return value === 'info' || value === 'success' || value === 'warning' || value === 'error';
+}
+
+function showToast(message: string, options?: Omit<ToastOptions, 'tone'> & { tone?: string }) {
+  if (!toaster) return;
+  if (!options) { toaster.show(message); return; }
+  const { tone, ...rest } = options;
+  toaster.show(message, isToastTone(tone) ? { ...rest, tone } : rest);
+}
 const quota = createQuotaStore(() => (canSend(store.state) ? activePlatform : null));
 const persistence = createPersistence({
   store,
@@ -73,7 +90,7 @@ const persistence = createPersistence({
   ensureModelsLoaded,
   onStorageReady: repo => tasks.onStorageReady(repo),
   onConversationLoaded: conv => tasks.onConversationLoaded(conv),
-  onArchiveConversation: conv => /** @type {Promise<any>} */ (tasks.worktrees.cleanupArchived(conv)),
+  onArchiveConversation: conv => tasks.worktrees.cleanupArchived(conv) as Promise<unknown>,
 });
 const memory = createMemoryServices({
   getPlatform: () => (canSend(store.state) ? activePlatform : null),
@@ -82,7 +99,10 @@ const memory = createMemoryServices({
 });
 const turns = createChatTurns({
   store,
-  prepareContext: input => memory.prepareContext(input),
+  prepareContext: async input => {
+    const result = await memory.prepareContext({ ...input, fromAgent: input.fromAgent ?? undefined });
+    return { ...result, handoff: result.handoff ?? undefined };
+  },
   prepareMemoryAction: (conv, request) => memory.prepareMemoryAction(conv, request),
   getPlatform: () => activePlatform,
   getChats: persistence.getChatsService,
@@ -103,7 +123,7 @@ const turns = createChatTurns({
   },
   onInputRead: (conv, id) => tasks.queue.onInputRead(conv, id),
   onBackgroundSettled: (conv, step) => tasks.notifyBackgroundSettled(conv, step),
-  notify: (message, options) => toaster?.show(message, options),
+  notify: showToast,
   onApprovalRequested: (conv, request) => tasks.notifyApproval(conv, request),
 });
 const tasks = createTaskFeatures({
@@ -125,7 +145,7 @@ store.subscribe(() => prewarmer.schedule());
 quota.onChange(() => void tasks.queue.pump());
 
 /** Compact the chat's active session. Resolves true when the next turn starts from the summary, null when skipped. */
-async function compactChat(conv, options) {
+async function compactChat(conv: Conversation, options?: Parameters<typeof memory.compactConversation>[1]) {
   if (!conv || conv.running || !conv.persisted) return null;
   const toAgent = conv.activeAgent;
   try {
@@ -139,11 +159,11 @@ async function compactChat(conv, options) {
       createdAt: Date.now(),
       summary: result.summary,
     });
-    toaster.show('Konteks dipadatkan. Giliran berikutnya dimulai dengan sesi baru yang lebih ringkas.');
+    toaster?.show('Konteks dipadatkan. Giliran berikutnya dimulai dengan sesi baru yang lebih ringkas.');
     store.notify();
     return true;
   } catch (error) {
-    toaster.show(options?.signal?.aborted ? 'Pemadatan dibatalkan. Sesi lama tetap tersedia.' : error?.message || 'Gagal memadatkan konteks.');
+    toaster?.show(options?.signal?.aborted ? 'Pemadatan dibatalkan. Sesi lama tetap tersedia.' : errorMessage(error) || 'Gagal memadatkan konteks.');
     return false;
   }
 }
@@ -156,11 +176,8 @@ function loadHomeDir() {
     .catch(() => {});
 }
 
-/**
- * Apply theme attribute to document root.
- * @param {''|'light'|'dark'} theme
- */
-function applyTheme(theme) {
+/** Apply theme attribute to document root. */
+function applyTheme(theme: '' | 'light' | 'dark') {
   if (theme === 'light' || theme === 'dark') {
     document.documentElement.setAttribute('data-theme', theme);
   } else {
@@ -176,17 +193,17 @@ function syncDockBadge() {
   activePlatform?.app?.setBadge?.(count > 0 ? String(count) : '').catch(() => {});
 }
 
-const pendingModels = new Map();
+const pendingModels = new Map<AgentId, Promise<void>>();
 
 /**
  * Ensure models are loaded for an agent and pick a valid default model & effort.
  * In desktop mode prior to permission grant, avoid invoking CLI-backed model discovery.
- * @param {import('./ui/state.js').AgentId} agent
  */
-function ensureModelsLoaded(agent, { refresh = false } = {}) {
+function ensureModelsLoaded(agent: AgentId, { refresh = false }: { refresh?: boolean } = {}) {
   const { state } = store;
   if (!activePlatform || !canSend(state) || (!refresh && state.modelsByAgent[agent].length)) return Promise.resolve();
-  if (pendingModels.has(agent)) return pendingModels.get(agent);
+  const existing = pendingModels.get(agent);
+  if (existing) return existing;
   state.loadingModels[agent] = true;
   const loading = Promise.resolve().then(() => loadModels(agent, refresh)).finally(() => {
     pendingModels.delete(agent);
@@ -198,8 +215,9 @@ function ensureModelsLoaded(agent, { refresh = false } = {}) {
   return loading;
 }
 
-async function loadModels(agent, refresh) {
+async function loadModels(agent: AgentId, refresh: boolean) {
   const { state } = store;
+  if (!activePlatform) return;
   try {
     const { models, defaultModel } = await loadAgentModels(activePlatform, agent, state.platformMode === 'demo', { refresh });
     state.modelsByAgent[agent] = models;
@@ -213,7 +231,7 @@ async function loadModels(agent, refresh) {
   }
 }
 
-function alignModel(conv) {
+function alignModel(conv: Conversation) {
   if (!store.state.modelsByAgent[conv.activeAgent].length) return;
   conv.activeModel = selectedModel(store.state, conv)?.id ?? store.state.defaultModels[conv.activeAgent];
   const chosen = selectedModel(store.state, conv);
@@ -290,11 +308,11 @@ function mountChatShell() {
     onWorkOnIssue: createIssueChat({
       store, createNewChat: persistence.createNewChat,
       editText: (text, options) => composer.editText(text, options),
-      toast: (message, options) => toaster.show(message, options),
+      toast: showToast,
     }),
     onOpenDocument: absPath => documentOpener.open(absPath),
     createMemoryTab: (view, deps) => createMemoryTab(view, {
-      ...deps, memory, getHome: () => homeDir || '~', toast: (message, options) => toaster.show(message, options),
+      ...deps, memory, getHome: () => homeDir || '~', toast: showToast,
     }),
   });
   // Artefak and chat links → document editor. Folders outside the chat are opened only with permission.
@@ -309,7 +327,7 @@ function mountChatShell() {
     isGrantedFolder: documentOpener.isGranted,
     getPlatform: () => (canSend(store.state) ? activePlatform : null),
     openMenu: menuOpts => popoverMenu.open(menuOpts),
-    toast: (message, options) => toaster?.show(message, options),
+    toast: showToast,
     onFilesChanged: () => rightPanel?.refreshChanges(),
     onOpenInArtifacts: path => rightPanel?.openWorkspaceArtifact(path),
     // Document editors replace pictures with an image picked through the in-app browser.
@@ -317,7 +335,7 @@ function mountChatShell() {
       const platform = canSend(store.state) ? activePlatform : null;
       if (!platform?.fs?.list) { resolve(null); return; }
       let settled = false;
-      const done = val => {
+      const done = (val: Awaited<ReturnType<typeof readImageFileBytes>> | null) => {
         if (settled) return;
         settled = true;
         resolve(val);
@@ -326,7 +344,7 @@ function mountChatShell() {
         initialPath: cwd || '~',
         async onPick(paths) {
           try { done(paths[0] ? await readImageFileBytes(platform, paths[0]) : null); }
-          catch (err) { toaster?.show(err?.message || 'Gambar gagal dibaca.', { tone: 'error' }); done(null); }
+          catch (err) { toaster?.show(errorMessage(err) || 'Gambar gagal dibaca.', { tone: 'error' }); done(null); }
         },
         onClose: () => done(null),
       });
@@ -352,6 +370,7 @@ function mountChatShell() {
   retryStorage.className = 'btn btn-secondary';
   retryStorage.textContent = 'Coba lagi';
   retryStorage.addEventListener('click', async () => {
+    if (!activePlatform) return;
     await persistence.init(activePlatform);
     if (store.state.storageReady) { quota.start(); loadHomeDir(); }
   });
@@ -371,9 +390,8 @@ function mountChatShell() {
   root.replaceChildren(shell);
 
   const popoverMenu = createPopoverMenu(shell);
-  /** @type {{ refresh: () => void } | null} */
-  let activeQuotaPopover = null;
-  function showQuotaPopover(anchor) {
+  let activeQuotaPopover: { refresh: () => void } | null = null;
+  function showQuotaPopover(anchor: HTMLElement) {
     activeQuotaPopover = openQuotaPopover(popoverMenu, {
       anchor,
       getSnapshot: quota.getSnapshot,
@@ -385,7 +403,7 @@ function mountChatShell() {
     store.notify({ scope: 'quota' });
   });
   /** Why the chat's working folder cannot change now, or '' when it can. */
-  function folderChangeBlock(conv) {
+  function folderChangeBlock(conv: Conversation) {
     if (conv.worktree) return 'Chat ini bekerja di worktree. Hapus worktree dari menu worktree dulu untuk memilih folder lain.';
     if (conv.running || tasks.queue.queued(conv.id).length || store.backgroundWork.hasConversation(conv.id)) {
       return 'Tunggu tugas chat ini selesai sebelum memilih folder lain.';
@@ -396,30 +414,29 @@ function mountChatShell() {
   /**
    * Point the chat at another folder. Its CLI sessions belong to the old folder, so they end here and the
    * next turn starts fresh in the new one. The change is refused while the chat has work in the old folder.
-   * @param {import('./ui/state.js').Conversation} conv @param {string} chosen
    */
-  async function changeChatFolder(conv, chosen) {
+  async function changeChatFolder(conv: Conversation, chosen: string) {
     if (!chosen || chosen === conv.cwd) return;
     const blocked = folderChangeBlock(conv);
     if (blocked) {
-      toaster.show(blocked, { tone: 'warning' });
+      toaster?.show(blocked, { tone: 'warning' });
       return;
     }
     if (conv.persisted) {
       try {
         await persistence.getRepo()?.endAgentSessions?.(conv.id, ['claude', 'codex', 'agy']);
       } catch {
-        toaster.show('Gagal memindahkan folder chat. Coba lagi.', { tone: 'error' });
+        toaster?.show('Gagal memindahkan folder chat. Coba lagi.', { tone: 'error' });
         return;
       }
     }
     // Work may have started while the sessions were ending; the folder then stays where it is.
     const late = folderChangeBlock(conv);
     if (late) {
-      toaster.show(late, { tone: 'warning' });
+      toaster?.show(late, { tone: 'warning' });
       return;
     }
-    for (const agent of Object.keys(conv.sessions ?? {})) delete conv.sessions[agent];
+    for (const agent of Object.keys(conv.sessions ?? {}) as AgentId[]) delete conv.sessions[agent];
     conv.cwd = chosen;
     void persistence.setConversationFolder(conv.id, chosen);
     store.notify();
@@ -432,7 +449,7 @@ function mountChatShell() {
   const filePicker = createFilePicker(shell, {
     getPlatform: () => activePlatform,
   });
-  function selectChat(id) {
+  function selectChat(id: string) {
     // Selecting the current chat does not change the conversation identity.
     syncExtensions.close();
     void persistence.openConversation(id);
@@ -445,7 +462,7 @@ function mountChatShell() {
   const deleteChatDialog = createDeleteChatDialog(shell, {
     async onConfirm(id) {
       const pending = await persistence.deleteConversation(id, conversationId => memory.cancelExtraction(conversationId));
-      toaster.show('Percakapan dihapus dari StasiunAI.', {
+      toaster?.show('Percakapan dihapus dari StasiunAI.', {
         actionLabel: 'Tinjau memori terkait', onAction: () => rightPanel?.reviewMemory(id),
       });
       return pending;
@@ -466,8 +483,9 @@ function mountChatShell() {
   const settingsDialog = createSettingsDialog(shell, {
     getTheme: () => store.state.theme,
     onSetTheme(next) {
-      store.setTheme(/** @type {any} */ (next));
-      applyTheme(/** @type {any} */ (next));
+      const theme = next === 'light' || next === 'dark' ? next : '';
+      store.setTheme(theme);
+      applyTheme(theme);
       rightPanel?.refreshTheme();
       codeEditor?.refreshTheme();
     },
@@ -489,7 +507,7 @@ function mountChatShell() {
     popover: popoverMenu,
     async onCompact(conv, options) { await compactChat(conv, options); },
   });
-  tasks.setToast((message, options) => toaster.show(message, options));
+  tasks.setToast((message, options) => toaster?.show(message, options));
 
   // Optional (off by default): extract pending session memories when the user leaves a conversation.
   // Shared suggestions wait for explicit promotion in the Memori tab.
@@ -507,7 +525,7 @@ function mountChatShell() {
       if (skipped === null || skipped === 'too-small') extractedMessageCounts.set(left.id, messageCount);
       const pending = saved.filter(item => item.row?.status === 'pending');
       if (pending.length) {
-        toaster.show(`${pending.length} memori dari "${left.title || 'percakapan sebelumnya'}" menunggu persetujuanmu di tab Memori percakapan itu.`);
+        toaster?.show(`${pending.length} memori dari "${left.title || 'percakapan sebelumnya'}" menunggu persetujuanmu di tab Memori percakapan itu.`);
       }
       saved = saved.filter(item => item.row?.status === 'active');
       if (!saved.length) {
@@ -516,19 +534,19 @@ function mountChatShell() {
       }
       const label = { session: 'sesi', project: 'proyek', global: 'global' };
       const where = [...new Set(saved.map(item => label[item.scope]))].join(', ');
-      toaster.show(`${saved.length} memori disimpan otomatis (${where}).`, {
+      toaster?.show(`${saved.length} memori disimpan otomatis (${where}).`, {
         tone: 'success',
         actionLabel: 'Urungkan',
         onAction: () => {
           void memory.undoSaved(saved).then(() => rightPanel?.refreshMemory())
-            .catch(() => toaster.show('Gagal mengurungkan memori.', { tone: 'error' }));
+            .catch(() => toaster?.show('Gagal mengurungkan memori.', { tone: 'error' }));
         },
       });
       rightPanel?.refreshMemory();
     }).catch(() => {});
   });
 
-  async function newChat(projectId = null) {
+  async function newChat(projectId: string | null = null) {
     syncExtensions.close();
     if (await persistence.createNewChat(projectId)) composer.focusInput();
   }
@@ -578,7 +596,7 @@ function mountChatShell() {
   });
 
   /** Folder scope for artifact checks: the chat's folder plus its project folder, if any. */
-  function artifactScope(home) {
+  function artifactScope(home: string) {
     const conv = store.getActiveConversation();
     const projectRoot = store.state.projects.find(project => project.id === conv?.projectId)?.path ?? '';
     return { cwd: conv?.cwd || '~', home, projectRoot: projectRoot ? normalizePath(projectRoot, home) : '' };
@@ -600,12 +618,15 @@ function mountChatShell() {
         if (approve && conv === store.getActiveConversation()) rightPanel?.refreshMemory();
       } catch (error) {
         const row = await persistence.getRepo()?.getMessage(message.storedId ?? message.id).catch(() => null);
-        if (row?.meta?.memoryAction) message.memoryAction = row.meta.memoryAction;
+        if (row?.meta?.memoryAction) {
+          message.memoryAction = row.meta.memoryAction as NonNullable<ChatMessage['memoryAction']>;
+        }
         throw error;
       } finally { store.notify(); }
     },
     onEditMessage: text => { composer.editText(text); },
     async loadImage(path) {
+      if (!activePlatform) throw new Error('Platform belum siap.');
       const scope = await imageScope();
       return readImageDataUrl(activePlatform, path, scope);
     },
@@ -613,11 +634,12 @@ function mountChatShell() {
     // Chat thumbnails preview in the lightbox; if the image cannot be read, fall back to the panel and then the system viewer.
     async onOpenImage(path) {
       try {
+        if (!activePlatform) throw new Error('Platform belum siap.');
         imageLightbox.open(path, await readImageDataUrl(activePlatform, path, await imageScope()));
         return;
       } catch { /* Fall through to the panel. */ }
       if (await rightPanel?.openArtifact(path).catch(() => false)) return;
-      await openArtifact(activePlatform, path, await imageScope(), false).catch(() => {});
+      if (activePlatform) await openArtifact(activePlatform, path, await imageScope(), false).catch(() => {});
     },
     onOpenArtifact: path => void rightPanel?.openArtifact(path).catch(() => {}),
     onOpenChanges: path => rightPanel?.openChanges(path),
@@ -637,21 +659,21 @@ function mountChatShell() {
         // The chat's own folder picks the editor window (or opens one), so the same relative path in two
         // folders always opens the right file.
         openEditor: async relPath => (codeEditor ? codeEditor.openFile(relPath, cwd) : false),
-        toast: (message, options) => toaster?.show(message, options),
+        toast: showToast,
       });
     },
     displayPath: path => displayPath(path, store.getActiveConversation().cwd || ''),
-    describeQuota: (agent, model) => describeModelQuota(quota.getSnapshot(), agent, model ?? ''),
+    describeQuota: (agent, model) => agent ? describeModelQuota(quota.getSnapshot(), agent, model ?? '') : '',
     artifactForStep: step => artifactPathForStep(step, artifactScope(homeDir)),
-    suggestAgent: current => suggestAgent({
+    suggestAgent: current => current ? suggestAgent({
       snapshot: quota.getSnapshot(), current, models: store.state.defaultModels,
-    })?.agent ?? null,
-    onContinueWith: (agent, messageId) => void turns.continueWith(agent, messageId),
+    })?.agent ?? null : null,
+    onContinueWith: (agent, messageId) => { if (agent) void turns.continueWith(agent, messageId); },
   });
 
   const sideChats = createSideChats({
     store, getPlatform: () => (canSend(store.state) ? activePlatform : null),
-    notify: (message, options) => toaster.show(message, options),
+    notify: showToast,
   });
   store.subscribe(() => {
     const conv = store.getActiveConversation();
@@ -664,7 +686,7 @@ function mountChatShell() {
     onRequestModels: ensureModelsLoaded,
     getQuota: quota.getSnapshot,
     onOpenQuota: showQuotaPopover,
-    onSendError: message => toaster.show(message, { tone: 'error' }),
+    onSendError: message => toaster?.show(typeof message === 'string' ? message : errorMessage(message), { tone: 'error' }),
     onSend(text, attachments) {
       const conv = store.getActiveConversation();
       if (sideChats.handles(text)) {
@@ -677,7 +699,7 @@ function mountChatShell() {
       return (async () => {
         if (!attachments?.length) return tasks.submit(conv, { prompt: text });
         const isDemoOrFake = store.state.platformMode === 'demo' || store.state.platformMode === 'fake';
-        const files = [];
+        const files: string[] = [];
         const fullPrompt = await buildPromptWithAttachments(activePlatform, text, attachments, isDemoOrFake, path => files.push(path));
         return tasks.submit(conv, { prompt: fullPrompt, titleText: text, files });
       })();
@@ -711,12 +733,12 @@ function mountChatShell() {
       void persistence.setConversationPermission(conv, perm);
       const tokens = modeSwitchTokens(conv, previous, conv.activePermission);
       if (!tokens) return;
-      toaster.show(t('mode_switch.cost', { count: formatCompactTokens(tokens) }), {
+      toaster?.show(t('mode_switch.cost', { count: formatCompactTokens(tokens) }), {
         actionLabel: t('mode_switch.compact'), ms: 15_000,
         onAction() {
-          toaster.show(t('mode_switch.compacting'), { ms: 60_000 });
+          toaster?.show(t('mode_switch.compacting'), { ms: 60_000 });
           void compactChat(conv).then(done => {
-            if (done === null) toaster.show(t('mode_switch.compact_skipped'), { tone: 'warning' });
+            if (done === null) toaster?.show(t('mode_switch.compact_skipped'), { tone: 'warning' });
           });
         },
       });
@@ -731,7 +753,7 @@ function mountChatShell() {
         async onPick(paths) {
           const { files, errors } = await pickedFiles(platform, paths);
           await composer.handleFiles(files, conv);
-          if (errors.length) toaster.show(errors[0], { tone: 'error' });
+          if (errors.length) toaster?.show(errors[0], { tone: 'error' });
         },
       });
       return true;
@@ -740,7 +762,7 @@ function mountChatShell() {
       const conv = store.getActiveConversation();
       const blocked = folderChangeBlock(conv);
       if (blocked) {
-        toaster.show(blocked, { tone: 'warning' });
+        toaster?.show(blocked, { tone: 'warning' });
         return;
       }
       void folderPicker.open({
@@ -765,8 +787,12 @@ function mountChatShell() {
       }
     },
     main: mainEl, sidebar: sidebarEl, composer: composerEl, rightPanel, popover: popoverMenu, closeDrawer: closeDrawerIfNarrow,
-    notify: message => toaster.show(message),
-    persist: conv => ensureStoredConversation(store, persistence.getChatsService(), conv),
+    notify: message => toaster?.show(message),
+    persist: conv => {
+      const chats = persistence.getChatsService();
+      if (!chats) return Promise.resolve(null);
+      return ensureStoredConversation(store, chats, conv);
+    },
     pickFolder: (initialPath, onSelect) => folderPicker.open({ initialPath: initialPath || '~', onSelect }),
     context: () => {
       const scope = artifactScope(homeDir);
@@ -804,8 +830,9 @@ function mountChatShell() {
     const sessionLabel = sid ? `Sesi: ${sid.slice(0, 14)}` : '';
     if (topbarSession.textContent !== sessionLabel) topbarSession.textContent = sessionLabel;
     if (update) {
-      runUiUpdate('message', () => messagesView.updateMessage(update.message));
-      if (update.stepsChanged) runUiUpdate('right panel', () => rightPanel?.updateTurn(/** @type {any} */ (update)));
+      const msg = update.message;
+      if (msg) runUiUpdate('message', () => messagesView.updateMessage(msg));
+      if (update.stepsChanged) runUiUpdate('right panel', () => rightPanel?.updateTurn({ ...update, conversation: conv }));
       // Streamed updates skip the full render, so the permission card needs its own refresh.
       if (update.approvalsChanged) runUiUpdate('tasks', () => tasks.render(conv));
       return;
@@ -833,7 +860,7 @@ function mountChatShell() {
 
   // Keyboard shortcuts
   window.addEventListener('keydown', (event) => {
-    if (event.defaultPrevented || /** @type {any} */ (event.target)?.closest?.('dialog')) return;
+    if (event.defaultPrevented || (event.target instanceof Element && event.target.closest('dialog'))) return;
     const mod = event.metaKey || event.ctrlKey;
     if (mod && event.key.toLowerCase() === 'n') {
       event.preventDefault();
@@ -857,7 +884,7 @@ function mountChatShell() {
   }));
 }
 
-async function activate(mode, platform) {
+async function activate(mode: 'desktop' | 'bridge' | 'demo' | 'fake', platform: Platform) {
   const access = mode === 'desktop' ? await platform.accessState() : 'granted';
   activePlatform = platform;
   store.state.accessState = access;
@@ -881,7 +908,7 @@ document.documentElement.lang = getLocale();
 applyTheme(store.state.theme);
 mountChatShell();
 detectPlatform({ root, store, activate }).catch(error => {
-  platformError = error?.message || 'Gagal menyiapkan StasiunAI.';
+  platformError = errorMessage(error) || 'Gagal menyiapkan StasiunAI.';
   store.state.platformMode = 'unavailable';
   store.notify();
 });

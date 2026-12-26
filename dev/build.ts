@@ -1,6 +1,7 @@
 import { cp, mkdir, mkdtemp, readdir, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { BunPlugin } from 'bun';
 import { codeMirrorCore, codeMirrorModeDeps, codeMirrorModePath } from '../src/ui/editor-assets.js';
 
 const projectRoot = fileURLToPath(new URL('../', import.meta.url));
@@ -18,17 +19,12 @@ const localAssets = {
   ],
 };
 
-/** @param {string} from @param {string} to */
-async function copy(from, to) {
+async function copy(from: string, to: string) {
   await mkdir(dirname(to), { recursive: true });
   await cp(join(projectRoot, from), to);
 }
 
-/**
- * @param {string} outdir
- * @param {import('bun').BunPlugin[]} plugins
- */
-async function writeBuild(outdir, plugins) {
+async function writeBuild(outdir: string, plugins: BunPlugin[]) {
   const result = await Bun.build({
     entrypoints: [join(projectRoot, 'index.html')],
     outdir,
@@ -62,8 +58,7 @@ async function writeBuild(outdir, plugins) {
   ]);
 }
 
-/** @param {{outdir?: string, plugins?: import('bun').BunPlugin[]}} [options] */
-export async function buildApp({ outdir = distRoot, plugins = [] } = {}) {
+export async function buildApp({ outdir = distRoot, plugins = [] }: { outdir?: string; plugins?: BunPlugin[] } = {}) {
   const destination = resolve(outdir);
   const parent = dirname(destination);
   await mkdir(parent, { recursive: true });

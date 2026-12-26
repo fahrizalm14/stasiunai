@@ -1,25 +1,46 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { realpath, stat } from 'node:fs/promises';
 import { resolve, relative, isAbsolute, sep } from 'node:path';
+import type { Server, ServerWebSocket, ServeOptions } from 'bun';
 import { buildApp, distRoot } from './build.js';
 import { createSessionHost } from './bridge-sessions.js';
+import type { KillSignal, OutputChannel, Platform, ProcessHandle, PtyHandle, PtyOptions, RunOptions, SpawnOptions } from '../src/platform/contract.js';
 import { collectProcess, createNodePlatform } from '../src/platform/node.js';
+
+type HandleEntry = { kind: 'proc'; handle: ProcessHandle } | { kind: 'pty'; handle: PtyHandle };
+type RpcHandler = (id: number, ...args: unknown[]) => unknown;
+type SessionHost = ReturnType<typeof createSessionHost>;
+
+interface SocketData {
+  handles: Map<number, HandleEntry>;
+  active: Set<() => unknown>;
+  detachSessions: Set<() => void>;
+  seen: Set<number>;
+  calls: Record<string, RpcHandler> | null;
+}
+
+type BridgeSocket = ServerWebSocket<SocketData>;
+type BridgeServeOptions = ServeOptions<SocketData>;
+type BridgeServe = (options: BridgeServeOptions) => Server<SocketData>;
 
 const blockedName = /^(?:\.|auth\.json$|oauth_creds\.json$)/i;
 
-function send(socket, message) {
+function send(socket: BridgeSocket, message: unknown) {
   if (socket.readyState === 1) socket.send(JSON.stringify(message));
 }
 
-function sendError(socket, id, error) {
-  send(socket, { id, error: { message: error?.message ?? String(error), code: error?.code } });
+function sendError(socket: BridgeSocket, id: number, error: unknown) {
+  const err = error && typeof error === 'object' ? error as { message?: unknown; code?: unknown } : null;
+  const message = typeof err?.message === 'string' ? err.message : String(error);
+  const code = typeof err?.code === 'string' ? err.code : undefined;
+  send(socket, { id, error: { message, code } });
 }
 
-function rpcError(code, message) {
+function rpcError(code: string, message: string) {
   return Object.assign(new Error(message), { code });
 }
 
-function trackProcess(socket, platform, cmd, args, opts) {
+function trackProcess(socket: BridgeSocket, platform: Platform, cmd: string, args: string[], opts?: SpawnOptions) {
   const handle = platform.proc.spawn(cmd, args, opts);
   const dispose = () => handle.kill('SIGKILL');
   socket.data.active.add(dispose);
@@ -28,13 +49,13 @@ function trackProcess(socket, platform, cmd, args, opts) {
   return handle;
 }
 
-function methods(socket, platform, sessions) {
+function methods(socket: BridgeSocket, platform: Platform, sessions: SessionHost): Record<string, RpcHandler> {
   const { handles, active } = socket.data;
 
-  function watchProcess(id, ...args) {
-    const handle = trackProcess(socket, platform, ...args);
+  function watchProcess(id: number, cmd: string, args: string[], opts?: SpawnOptions) {
+    const handle = trackProcess(socket, platform, cmd, args, opts);
     handles.set(id, { kind: 'proc', handle });
-    for (const channel of ['stdout', 'stderr']) {
+    for (const channel of ['stdout', 'stderr'] as OutputChannel[]) {
       handle.onOutput(channel, chunk => send(socket, { handle: id, event: channel, args: [chunk] }));
     }
     handle.onExit((code, signal) => {
@@ -43,12 +64,13 @@ function methods(socket, platform, sessions) {
     });
     handle.onError(error => {
       handles.delete(id);
-      send(socket, { handle: id, event: 'error', args: [{ message: error.message, code: error.code }] });
+      const code = (error as { code?: unknown }).code;
+      send(socket, { handle: id, event: 'error', args: [{ message: error.message, code: typeof code === 'string' ? code : undefined }] });
     });
     return handle.pid;
   }
 
-  function watchPty(id, opts) {
+  function watchPty(id: number, opts?: PtyOptions) {
     const handle = platform.pty.spawn(opts);
     const dispose = () => handle.kill();
     active.add(dispose);
@@ -61,15 +83,29 @@ function methods(socket, platform, sessions) {
     });
   }
 
-  function control(kind, method, handleId, args) {
+  function controlProc(method: 'write' | 'end' | 'kill', handleId: number, args: unknown[]) {
     const entry = handles.get(handleId);
-    if (entry?.kind === kind) return entry.handle[method](...args);
+    if (entry?.kind === 'proc') {
+      if (method === 'write') return entry.handle.write(args[0] as string);
+      if (method === 'end') return entry.handle.end();
+      return entry.handle.kill(args[0] as KillSignal | undefined);
+    }
     if (method !== 'kill' && method !== 'end') throw rpcError('ESRCH', 'Proses sudah berhenti.');
   }
 
+  function controlPty(method: 'write' | 'resize' | 'kill', handleId: number, args: unknown[]) {
+    const entry = handles.get(handleId);
+    if (entry?.kind === 'pty') {
+      if (method === 'write') return entry.handle.write(args[0] as string);
+      if (method === 'resize') return entry.handle.resize(args[0] as number, args[1] as number);
+      return entry.handle.kill();
+    }
+    if (method !== 'kill') throw rpcError('ESRCH', 'Proses sudah berhenti.');
+  }
+
   // Persistent sessions outlive this socket: closing only detaches the listener, it never kills.
-  const attached = new Map();
-  function attachSession(callId, turnId, fromSeq) {
+  const attached = new Map<number, { detach: () => void }>();
+  function attachSession(callId: number, turnId: string, fromSeq: number) {
     attached.get(callId)?.detach();
     const info = sessions.attach(turnId, fromSeq, (event, args) => send(socket, { handle: callId, event, args }));
     attached.set(callId, info);
@@ -77,45 +113,57 @@ function methods(socket, platform, sessions) {
     return { ...(info.interactive ? { interactive: true } : {}), firstSeq: info.firstSeq, lastSeq: info.lastSeq, truncated: info.truncated };
   }
 
-  const calls = {
-    'session.start': (_, ...args) => sessions.start(...args),
-    'session.attach': attachSession,
-    'session.status': (_, id) => sessions.status(id),
+  return {
+    'session.start': (_, ...args) => sessions.start(...(args as Parameters<SessionHost['start']>)),
+    'session.attach': (callId, turnId, fromSeq) => attachSession(callId, turnId as string, fromSeq as number),
+    'session.status': (_, id) => sessions.status(id as string),
     'session.list': () => sessions.list(),
-    'session.write': (_, id, data) => sessions.write(id, data),
-    'session.end': (_, id) => sessions.end(id),
-    'session.kill': (_, id, signal) => sessions.kill(id, signal),
-    accessState: (_, ...args) => platform.accessState(...args),
-    requestAccess: (_, ...args) => platform.requestAccess(...args),
-    'proc.spawn': watchProcess,
-    'proc.run': (_, cmd, args, opts) => collectProcess((...spawnArgs) => trackProcess(socket, platform, ...spawnArgs), cmd, args, opts),
-    'pty.spawn': watchPty,
+    'session.write': (_, id, data) => sessions.write(id as string, data as string),
+    'session.end': (_, id) => sessions.end(id as string),
+    'session.kill': (_, id, signal) => sessions.kill(id as string, signal as KillSignal | undefined),
+    accessState: () => platform.accessState(),
+    requestAccess: () => platform.requestAccess(),
+    'proc.spawn': (id, cmd, args, opts) => watchProcess(id, cmd as string, args as string[], opts as SpawnOptions | undefined),
+    'proc.run': (_, cmd, args, opts) => collectProcess(
+      (...spawnArgs) => trackProcess(socket, platform, ...spawnArgs),
+      cmd as string,
+      args as string[],
+      opts as RunOptions | undefined,
+    ),
+    'proc.write': (_, id, ...args) => controlProc('write', id as number, args),
+    'proc.end': (_, id, ...args) => controlProc('end', id as number, args),
+    'proc.kill': (_, id, ...args) => controlProc('kill', id as number, args),
+    'pty.spawn': (id, opts) => watchPty(id, opts as PtyOptions | undefined),
+    'pty.write': (_, id, ...args) => controlPty('write', id as number, args),
+    'pty.resize': (_, id, ...args) => controlPty('resize', id as number, args),
+    'pty.kill': (_, id, ...args) => controlPty('kill', id as number, args),
+    'fs.readText': (_, path) => platform.fs.readText(path as string),
+    'fs.writeText': (_, path, data) => platform.fs.writeText(path as string, data as string),
+    'fs.appendText': (_, path, data) => platform.fs.appendText(path as string, data as string),
+    'fs.list': (_, path) => platform.fs.list(path as string),
+    'fs.exists': (_, path) => platform.fs.exists(path as string),
+    'fs.mkdirp': (_, path) => platform.fs.mkdirp(path as string),
+    'fs.trash': (_, path) => platform.fs.trash(path as string),
+    'fs.rename': (_, from, to) => platform.fs.rename(from as string, to as string),
+    'fs.home': () => platform.fs.home(),
+    'app.notify': (_, text) => platform.app.notify(text as string),
+    'app.setBadge': (_, text) => platform.app.setBadge(text as string),
+    'app.openPath': (_, path) => platform.app.openPath(path as string),
   };
-  for (const [group, names] of Object.entries({
-    fs: ['readText', 'writeText', 'appendText', 'list', 'exists', 'mkdirp', 'trash', 'rename', 'home'],
-    app: ['notify', 'setBadge', 'openPath'],
-  })) {
-    for (const name of names) calls[`${group}.${name}`] = (_, ...args) => platform[group][name](...args);
-  }
-  for (const [kind, names] of Object.entries({
-    proc: ['write', 'end', 'kill'],
-    pty: ['write', 'resize', 'kill'],
-  })) {
-    for (const name of names) calls[`${kind}.${name}`] = (_, id, ...args) => control(kind, name, id, args);
-  }
-  return calls;
 }
 
-async function onMessage(socket, raw) {
-  let request;
+async function onMessage(socket: BridgeSocket, raw: string | Buffer) {
+  let request: unknown;
   try {
-    request = JSON.parse(raw);
+    request = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8'));
   } catch {
     return;
   }
-  if (!request || !Number.isSafeInteger(request.id) || !Array.isArray(request.args)) return;
-  const { id, method, args } = request;
+  const body = request && typeof request === 'object' ? request as { id?: unknown; method?: unknown; args?: unknown } : null;
+  if (!body || typeof body.id !== 'number' || !Number.isSafeInteger(body.id) || !Array.isArray(body.args)) return;
+  const { id, method, args } = body;
   const { calls, seen } = socket.data;
+  if (!calls) return;
   if (seen.has(id)) {
     sendError(socket, id, rpcError('EINVAL', 'ID panggilan sudah digunakan.'));
     return;
@@ -133,7 +181,7 @@ async function onMessage(socket, raw) {
   }
 }
 
-async function staticFile(request, root, pathname, sessionCookie) {
+async function staticFile(request: Request, root: string, pathname: string, sessionCookie: string | undefined) {
   const missing = () => new Response('File tidak tersedia.', { status: 404 });
   try {
     root = await realpath(root);
@@ -159,7 +207,7 @@ async function staticFile(request, root, pathname, sessionCookie) {
   }
 }
 
-function hasToken(value, token) {
+function hasToken(value: string | null | undefined, token: string) {
   const provided = Buffer.from(value ?? '');
   const expected = Buffer.from(token);
   return provided.length === expected.length && timingSafeEqual(provided, expected);
@@ -170,7 +218,13 @@ export async function startBridge({
   token = randomBytes(32).toString('hex'),
   root = distRoot,
   platform = createNodePlatform(),
-  serve = options => Bun.serve(options),
+  serve = (options: BridgeServeOptions) => Bun.serve<SocketData>(options),
+}: {
+  port?: number;
+  token?: string;
+  root?: string;
+  platform?: Platform;
+  serve?: BridgeServe;
 } = {}) {
   const folder = resolve(root);
   const sessions = createSessionHost({ platform });
@@ -182,7 +236,7 @@ export async function startBridge({
     port,
     fetch(request, server) {
       const expectedHost = `127.0.0.1:${server.port}`;
-      const forbidden = message => new Response(message, {
+      const forbidden = (message?: string) => new Response(message, {
         status: 403,
         headers: { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' },
       });
@@ -192,7 +246,7 @@ export async function startBridge({
       if (url.pathname === '/ws') {
         const origin = request.headers.get('origin');
         if (!validToken || (origin && origin !== `http://${expectedHost}`)) return forbidden();
-        const data = { handles: new Map(), active: new Set(), detachSessions: new Set(), seen: new Set(), calls: null };
+        const data: SocketData = { handles: new Map(), active: new Set(), detachSessions: new Set(), seen: new Set(), calls: null };
         if (server.upgrade(request, { data })) return;
         return new Response(null, { status: 426 });
       }
