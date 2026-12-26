@@ -1,4 +1,4 @@
-// Regenerate the non-secret document fixtures: `bun tests/fixtures/documents/generate.js`.
+// Regenerate the non-secret document fixtures: `bun tests/fixtures/documents/generate.ts`.
 
 import * as PDFLib from 'pdf-lib';
 import { buildDocx, buildPptx, buildXlsx } from './ooxml-fixtures.js';

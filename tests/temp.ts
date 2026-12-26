@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 const testRoot = fileURLToPath(new URL('../.stasiunai-test/', import.meta.url));
 
-export async function inTemp(task) {
+export async function inTemp<T>(task: (cwd: string) => Promise<T> | T): Promise<T> {
   await mkdir(testRoot, { recursive: true });
   const cwd = await mkdtemp(join(testRoot, 'run-'));
   try {

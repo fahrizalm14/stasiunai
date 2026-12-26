@@ -8,11 +8,11 @@ export const xml = createXmlCodec({ DOMParser, XMLSerializer });
 export const ooxmlLibs = { JSZip, xml };
 export { JSZip, PDFLib };
 
-export async function fixtureBytes(name) {
+export async function fixtureBytes(name: string): Promise<Uint8Array> {
   return new Uint8Array(await Bun.file(new URL(`../../fixtures/documents/${name}`, import.meta.url)).arrayBuffer());
 }
 
-export async function zipText(bytes, part) {
+export async function zipText(bytes: Uint8Array | ArrayBuffer, part: string): Promise<string | null> {
   const zip = await JSZip.loadAsync(bytes);
   return zip.file(part)?.async('string') ?? null;
 }
