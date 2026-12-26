@@ -24,7 +24,9 @@ Rencana lengkap ada di [issue #179](https://github.com/fahrizalm14/stasiunai/iss
 | 1 · Gerbang Tauri | Lulus pada prototipe | Gerbang isolasi iframe dan jawab/resume/stop ketiga CLI lulus dengan syarat lanjutan. Lingkungan, temuan, dan persyaratan lanjutan dicatat di [hasil gerbang Tauri](reference/tauri-gate.md). |
 | 2 · Build dan aset lokal | Selesai di repositori | Bun menghasilkan `dist/` dengan dependensi UI lokal dan bridge menyajikan hasil build. Uji ulang pemasangan artifact masih terbuka. |
 | 3 · Migrasi ke TypeScript | Selesai | `src/` (di luar `src/vendor`), `dev/`, `scripts/`, dan `tests/` memakai TypeScript dengan `strict: true`; `allowJs` dan `checkJs` telah dihapus. `bun run typecheck` menjalankan `tsc` langsung. |
-| Berikutnya (Tahap 4–6) | Mengikuti rencana migrasi | Platform Tauri, siklus hidup & data, serta rilis. Prototipe Tauri dipakai untuk validasi teknis. Cara menjalankan aplikasi saat ini ada di [README](../README.id.md#menjalankan-stasiunai). |
+| 4 · Platform Tauri | Selesai di repositori | `src/platform/tauri.ts` dan host Rust lulus kontrak yang sama dengan platform Node. Trash asli, notifikasi, badge Dock, menu, tautan eksternal, drop file, dan area seret masih perlu uji manual. |
+| 5 · Siklus hidup dan data | Selesai di repositori | Giliran bertahan saat jendela ditutup dan UI dimuat ulang, keluar meminta konfirmasi, satu aplikasi per folder data, dan database dicadangkan sebelum pembukaan pertama. Rincian ada di [siklus hidup aplikasi Tauri](reference/desktop-api.md#siklus-hidup-aplikasi-tauri). Giliran CLI asli di aplikasi Tauri belum diuji. |
+| Berikutnya (Tahap 6) | Mengikuti rencana migrasi | Rilis aplikasi macOS. Cara menjalankan aplikasi saat ini ada di [README](../README.id.md#menjalankan-stasiunai). |
 
 ## Verifikasi
 

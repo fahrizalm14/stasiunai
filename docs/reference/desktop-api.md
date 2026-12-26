@@ -29,7 +29,7 @@ const r = await desktop.childProcess.exec(command, { cwd, env, timeout, input })
 - Perintah yang dipilih halaman sendiri dan bisa menghapus/menimpa data pengguna harus ditampilkan dulu dan menunggu satu klik konfirmasi di halaman (`confirm()` tidak berfungsi).
 
 ## Sesi bertahan (bridge) dan Background Task
-Hanya host bridge (`dev/bridge.ts`, `platform.sessions`) menyimpan giliran setelah UI hilang. Host desktop tidak punya `platform.sessions`: prosesnya mati bersama jendela (lihat di atas), jadi tidak ada adopsi.
+Host bridge (`dev/bridge.ts`) dan aplikasi Tauri menyediakan `platform.sessions`, yang menyimpan giliran setelah UI hilang. Keduanya memakai `src/platform/session-host.ts`. Host desktop tidak punya `platform.sessions`: prosesnya mati bersama jendela (lihat di atas), jadi tidak ada adopsi.
 
 | Kondisi | Pemilik proses | Penyimpan hasil | Penerima Stop |
 |---|---|---|---|
@@ -43,6 +43,17 @@ Aturan adopsi:
 - Giliran tanpa baris antrean tidak punya ID persisten dan tidak diadopsi.
 - Dua pengikut pada satu sesi menerima tiap potongan dan satu event akhir. Notifikasi akhir dikirim per jendela UI, bukan per host; dua jendela terbuka pada bridge yang sama menotifikasi masing-masing.
 - Bridge yang restart kehilangan semua sesi (`missing`); baris `running` ditandai `interrupted`.
+
+## Siklus hidup aplikasi Tauri
+- **Pemilik giliran:** halaman tersembunyi `session-host.html` memiliki proses agen dan state protokol interaktif Codex serta Antigravity. UI berbicara dengannya lewat relay native (`src-tauri/src/relay.rs`), jadi memuat ulang UI tidak menghentikan giliran. Proses lain dan terminal milik UI dihentikan saat UI dimuat ulang.
+- **Tutup jendela:** jendela disembunyikan dan giliran tetap berjalan. Klik ikon Dock atau membuka aplikasi lagi menampilkannya.
+- **Keluar:** Cmd+Q, menu Dock, dan logout melewati `applicationShouldTerminate`. Dialog muncul bila ada agen, tugas latar belakang, antrean, atau file yang belum disimpan. Setelah itu semua proses turunan menerima `SIGTERM`, lalu `SIGKILL` setelah 1,5 detik. Proses yang sudah terlepas dari induknya sebelum aplikasi keluar tidak terlacak.
+- **Satu instance:** `~/.stasiunai/app-instance.lock` dikunci selama aplikasi berjalan. Salinan kedua menampilkan jendela yang pertama, lalu keluar.
+- **Kunci data:** aplikasi Tauri dan artifact menahan transaksi pada `~/.stasiunai/app-lock.db`. Aplikasi kedua menampilkan pesan dan tidak membuka database. Artifact yang terbit sebelum perubahan ini dan bridge tidak ikut mengunci.
+- **Cadangan:** sebelum pembukaan pertama, Tauri menyalin database ke `~/.stasiunai/stasiunai.before-tauri.db`. Database tidak dibuka bila salinan gagal.
+- **Preferensi:** tema, bahasa, lebar panel, dan folder terbaru ada di `localStorage`, jadi kembali ke nilai awal satu kali saat pindah dari artifact.
+
+`bun dev/tauri-contract.ts` menguji semua butir di atas kecuali cadangan dan preferensi, dengan home sementara.
 
 ## Terminal
 `desktop.pty.spawn(file?, args?, {cols, rows, cwd, env})` → `onData`, `onExit`, `onError`, `write`, `resize`, `kill`. Shell login pengguna bila `file` kosong.

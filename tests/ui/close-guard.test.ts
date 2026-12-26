@@ -14,7 +14,7 @@ test('always requests close confirmation in desktop mode even when idle', () => 
 });
 
 test('skips close confirmation when idle in non-desktop modes', () => {
-  for (const mode of ['bridge', 'fake', 'demo', 'loading', 'install', 'unavailable']) {
+  for (const mode of ['tauri', 'bridge', 'fake', 'demo', 'loading', 'install', 'unavailable']) {
     expect(shouldConfirmBeforeUnload(idleState(mode))).toBe(false);
   }
 });

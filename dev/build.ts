@@ -26,7 +26,7 @@ async function copy(from: string, to: string) {
 
 async function writeBuild(outdir: string, plugins: BunPlugin[]) {
   const result = await Bun.build({
-    entrypoints: [join(projectRoot, 'index.html')],
+    entrypoints: ['index.html', 'session-host.html'].map(page => join(projectRoot, page)),
     outdir,
     target: 'browser',
     splitting: true,

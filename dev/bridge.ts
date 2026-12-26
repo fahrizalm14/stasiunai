@@ -3,20 +3,21 @@ import { realpath, stat } from 'node:fs/promises';
 import { resolve, relative, isAbsolute, sep } from 'node:path';
 import type { Server, ServerWebSocket, ServeOptions } from 'bun';
 import { buildApp, distRoot } from './build.js';
-import { createSessionHost } from './bridge-sessions.js';
-import type { KillSignal, OutputChannel, Platform, ProcessHandle, PtyHandle, PtyOptions, RunOptions, SpawnOptions } from '../src/platform/contract.js';
+import type { OutputChannel, Platform, ProcessHandle, PtyHandle, PtyOptions, RunOptions, SpawnOptions } from '../src/platform/contract.js';
 import { collectProcess, createNodePlatform } from '../src/platform/node.js';
+import {
+  answerRpc, errorCode, isRecord, optionalKillSignal, requireSafeInt, requireString, requireStringArray, rpcError, type RpcMethods,
+} from '../src/platform/rpc.js';
+import { createSessionHost, sessionMethods, type SessionHost } from '../src/platform/session-host.js';
 
 type HandleEntry = { kind: 'proc'; handle: ProcessHandle } | { kind: 'pty'; handle: PtyHandle };
-type RpcHandler = (id: number, ...args: unknown[]) => unknown;
-type SessionHost = ReturnType<typeof createSessionHost>;
 
 interface SocketData {
   handles: Map<number, HandleEntry>;
   active: Set<() => unknown>;
-  detachSessions: Set<() => void>;
+  detachSessions: () => void;
   seen: Set<number>;
-  calls: Record<string, RpcHandler> | null;
+  calls: RpcMethods | null;
 }
 
 type BridgeSocket = ServerWebSocket<SocketData>;
@@ -24,55 +25,15 @@ type BridgeServeOptions = ServeOptions<SocketData>;
 type BridgeServe = (options: BridgeServeOptions) => Server<SocketData>;
 
 const blockedName = /^(?:\.|auth\.json$|oauth_creds\.json$)/i;
-const KILL_SIGNALS = new Set<string>(['SIGTERM', 'SIGKILL', 'SIGINT', 'SIGHUP']);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function errorCode(error: unknown): string | undefined {
-  return isRecord(error) && typeof error.code === 'string' ? error.code : undefined;
-}
-
-function requireString(value: unknown, label: string): string {
-  if (typeof value !== 'string') throw rpcError('EINVAL', `${label} harus berupa teks.`);
-  return value;
-}
 
 function optionalString(value: unknown, label: string): string | undefined {
   if (value === undefined) return undefined;
   return requireString(value, label);
 }
 
-function requireStringArray(value: unknown, label: string): string[] {
-  if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) {
-    throw rpcError('EINVAL', `${label} harus berupa daftar teks.`);
-  }
-  return value;
-}
-
-function requireSafeInt(value: unknown, label: string): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value)) {
-    throw rpcError('EINVAL', `${label} harus berupa bilangan bulat.`);
-  }
-  return value;
-}
-
 function requireFiniteNumber(value: unknown, label: string): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     throw rpcError('EINVAL', `${label} harus berupa angka.`);
-  }
-  return value;
-}
-
-function isKillSignal(value: string): value is KillSignal {
-  return KILL_SIGNALS.has(value);
-}
-
-function optionalKillSignal(value: unknown): KillSignal | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== 'string' || !isKillSignal(value)) {
-    throw rpcError('EINVAL', 'Sinyal proses tidak valid.');
   }
   return value;
 }
@@ -126,16 +87,6 @@ function send(socket: BridgeSocket, message: unknown) {
   if (socket.readyState === 1) socket.send(JSON.stringify(message));
 }
 
-function sendError(socket: BridgeSocket, id: number, error: unknown) {
-  const message = isRecord(error) && typeof error.message === 'string' ? error.message : String(error);
-  const code = errorCode(error);
-  send(socket, { id, error: { message, code } });
-}
-
-function rpcError(code: string, message: string) {
-  return Object.assign(new Error(message), { code });
-}
-
 function trackProcess(socket: BridgeSocket, platform: Platform, cmd: string, args: string[], opts?: SpawnOptions) {
   const handle = platform.proc.spawn(cmd, args, opts);
   const dispose = () => handle.kill('SIGKILL');
@@ -145,7 +96,7 @@ function trackProcess(socket: BridgeSocket, platform: Platform, cmd: string, arg
   return handle;
 }
 
-function methods(socket: BridgeSocket, platform: Platform, sessions: SessionHost): Record<string, RpcHandler> {
+function methods(socket: BridgeSocket, platform: Platform, sessions: SessionHost): RpcMethods {
   const { handles, active } = socket.data;
 
   function watchProcess(id: number, cmd: string, args: string[], opts?: SpawnOptions) {
@@ -201,32 +152,11 @@ function methods(socket: BridgeSocket, platform: Platform, sessions: SessionHost
   }
 
   // Persistent sessions outlive this socket: closing only detaches the listener, it never kills.
-  const attached = new Map<number, { detach: () => void }>();
-  function attachSession(callId: number, turnId: string, fromSeq: number) {
-    attached.get(callId)?.detach();
-    const info = sessions.attach(turnId, fromSeq, (event, args) => send(socket, { handle: callId, event, args }));
-    attached.set(callId, info);
-    socket.data.detachSessions.add(info.detach);
-    return { ...(info.interactive ? { interactive: true } : {}), firstSeq: info.firstSeq, lastSeq: info.lastSeq, truncated: info.truncated };
-  }
+  const persistent = sessionMethods(sessions, message => send(socket, message));
+  socket.data.detachSessions = persistent.detachAll;
 
   return {
-    'session.start': (_, id, cmd, args, opts) => sessions.start(
-      requireString(id, 'ID sesi'),
-      requireString(cmd, 'Perintah sesi'),
-      requireStringArray(args, 'Argumen sesi'),
-      opts,
-    ),
-    'session.attach': (callId, turnId, fromSeq) => attachSession(
-      callId,
-      requireString(turnId, 'ID giliran'),
-      fromSeq === undefined ? 0 : requireSafeInt(fromSeq, 'fromSeq'),
-    ),
-    'session.status': (_, id) => sessions.status(requireString(id, 'ID sesi')),
-    'session.list': () => sessions.list(),
-    'session.write': (_, id, data) => sessions.write(requireString(id, 'ID sesi'), requireString(data, 'Data stdin')),
-    'session.end': (_, id) => sessions.end(requireString(id, 'ID sesi')),
-    'session.kill': (_, id, signal) => sessions.kill(requireString(id, 'ID sesi'), optionalKillSignal(signal)),
+    ...persistent.methods,
     accessState: () => platform.accessState(),
     requestAccess: () => platform.requestAccess(),
     'proc.spawn': (id, cmd, args, opts) => watchProcess(
@@ -264,32 +194,8 @@ function methods(socket: BridgeSocket, platform: Platform, sessions: SessionHost
 }
 
 async function onMessage(socket: BridgeSocket, raw: string | Buffer) {
-  let request: unknown;
-  try {
-    request = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8'));
-  } catch {
-    return;
-  }
-  if (!isRecord(request)) return;
-  const { id, method, args } = request;
-  if (typeof id !== 'number' || !Number.isSafeInteger(id) || !Array.isArray(args)) return;
   const { calls, seen } = socket.data;
-  if (!calls) return;
-  if (seen.has(id)) {
-    sendError(socket, id, rpcError('EINVAL', 'ID panggilan sudah digunakan.'));
-    return;
-  }
-  seen.add(id);
-  try {
-    if (typeof method !== 'string' || !Object.hasOwn(calls, method)) {
-      throw rpcError('ENOSYS', 'Metode bridge tidak tersedia.');
-    }
-    send(socket, { id, result: await calls[method](id, ...args) });
-  } catch (error) {
-    sendError(socket, id, error);
-  } finally {
-    seen.delete(id);
-  }
+  if (calls) await answerRpc(typeof raw === 'string' ? raw : raw.toString('utf8'), calls, seen, message => send(socket, message));
 }
 
 async function staticFile(request: Request, root: string, pathname: string, sessionCookie: string | undefined) {
@@ -357,7 +263,7 @@ export async function startBridge({
       if (url.pathname === '/ws') {
         const origin = request.headers.get('origin');
         if (!validToken || (origin && origin !== `http://${expectedHost}`)) return forbidden();
-        const data: SocketData = { handles: new Map(), active: new Set(), detachSessions: new Set(), seen: new Set(), calls: null };
+        const data: SocketData = { handles: new Map(), active: new Set(), detachSessions: () => {}, seen: new Set(), calls: null };
         if (server.upgrade(request, { data })) return;
         return new Response(null, { status: 426 });
       }
@@ -377,8 +283,7 @@ export async function startBridge({
       close(socket) {
         for (const dispose of socket.data.active) void Promise.resolve().then(dispose).catch(() => {});
         socket.data.active.clear();
-        for (const detach of socket.data.detachSessions) detach();
-        socket.data.detachSessions.clear();
+        socket.data.detachSessions();
         socket.data.handles.clear();
       },
     },

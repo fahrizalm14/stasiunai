@@ -42,6 +42,10 @@ impl Ptys {
         self.map.lock().unwrap().get(&id).cloned()
     }
 
+    pub fn groups(&self) -> Vec<i32> {
+        self.map.lock().unwrap().values().map(|pty| pty.pid).collect()
+    }
+
     pub fn kill_all(&self) {
         for pty in self.map.lock().unwrap().values() {
             let _ = pty.signal(libc::SIGHUP);

@@ -132,7 +132,7 @@ test('a missing session reports missing and the attach fails instead of respawni
 });
 
 test('output beyond the buffer limit is dropped oldest-first and flagged as truncated', async () => {
-  const { createSessionHost } = await import('../../dev/bridge-sessions.js');
+  const { createSessionHost } = await import('../../src/platform/session-host.js');
   const listeners: Partial<Record<OutputChannel, (chunk: string) => void>> = {};
   const fake = mockPlatform({
     proc: {
@@ -197,7 +197,7 @@ test('an agent turn started with a session key can be re-attached after the UI s
 });
 
 test('two followers of one session each get every chunk once and one terminal event', async () => {
-  const { createSessionHost } = await import('../../dev/bridge-sessions.js');
+  const { createSessionHost } = await import('../../src/platform/session-host.js');
   const listeners: Partial<Record<OutputChannel, (chunk: string) => void>> = {};
   const exitBox: { fn: ((code: number | null, signal: string | null) => void) | null } = { fn: null };
   const kills: Array<KillSignal | undefined> = [];

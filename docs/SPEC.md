@@ -26,7 +26,8 @@ src/ui/                 Chat, panel kanan, pengaturan, dan state percakapan
 src/core/agents/        Adapter JSONL dan JSON-RPC untuk Claude Code, Codex, dan Antigravity
 src/core/store/         SQLite, pencarian FTS5, sesi, dan versi Artefak
 src/core/memory/        Memori, ekstraksi, konteks sesi, dan instruksi bawaan
-src/platform/           Desktop, bridge, Node, dan platform tiruan
+src/platform/           Desktop, bridge, Node, Tauri, dan platform tiruan
+src-tauri/              Host native aplikasi macOS
 ```
 
 UI membaca state percakapan melalui store dan memperbarui komponen yang terkait pada frame berikutnya. Aliran penyimpanan berjalan bersama pembaruan UI. Hanya `src/platform/desktop.ts` yang mengakses `claude.use("desktop")`. Bridge menyambungkan browser ke platform Node lewat WebSocket lokal bertoken.
@@ -42,7 +43,7 @@ Tiap adapter menyediakan `run(platform, options)` yang mengalirkan `AgentEvent` 
 | Melanjutkan | `--resume` | `exec resume` atau `thread/resume` | `session/load` atau `--conversation` |
 | Kuota | Event kuota | Data kuota dari sesi lokal | `agy usage` |
 
-Rincian dan sampel ada di [protokol CLI](reference/cli-protocols.md). Proses dijalankan memakai path absolut dan array argumen, dengan shell dimatikan. Stop memakai `SIGINT`, lalu `SIGKILL` jika proses masih berjalan setelah lima detik. Pada App Server, adapter mengirim `turn/interrupt` lalu `SIGTERM` sebagai pengganti `SIGINT`. Proses App Server tetap hidup setelah jawaban selama tugas latar belakang berjalan, dan ditutup saat pesan baru dikirim ke sesi yang sama. StasiunAI membatasi delapan agen aktif. Desktop punya 32 slot bersama dan menghentikan proses saat jendela ditutup atau dimuat ulang. Bridge dapat mengadopsi kembali giliran tertentu selama host masih hidup, sesuai [kontrak desktop dan bridge](reference/desktop-api.md#sesi-bertahan-bridge-dan-background-task).
+Rincian dan sampel ada di [protokol CLI](reference/cli-protocols.md). Proses dijalankan memakai path absolut dan array argumen, dengan shell dimatikan. Stop memakai `SIGINT`, lalu `SIGKILL` jika proses masih berjalan setelah lima detik. Pada App Server, adapter mengirim `turn/interrupt` lalu `SIGTERM` sebagai pengganti `SIGINT`. Proses App Server tetap hidup setelah jawaban selama tugas latar belakang berjalan, dan ditutup saat pesan baru dikirim ke sesi yang sama. StasiunAI membatasi delapan agen aktif. Desktop punya 32 slot bersama dan menghentikan proses saat jendela ditutup atau dimuat ulang. Bridge dan aplikasi Tauri dapat mengadopsi kembali giliran tertentu selama host masih hidup, sesuai [kontrak desktop dan bridge](reference/desktop-api.md#sesi-bertahan-bridge-dan-background-task). Di aplikasi Tauri, menutup jendela hanya menyembunyikannya, dan keluar meminta konfirmasi bila ada pekerjaan aktif, sesuai [siklus hidup aplikasi Tauri](reference/desktop-api.md#siklus-hidup-aplikasi-tauri).
 
 | Preset | Claude Code | Codex | Antigravity lokal |
 |---|---|---|---|

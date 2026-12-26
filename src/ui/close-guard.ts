@@ -14,10 +14,11 @@ export interface CloseGuardState {
 /**
  * Determine whether closing or reloading the window should ask for confirmation.
  * In desktop mode, always confirm so the app does not close immediately (closing stops local agents).
- * In other modes (bridge, fake, demo), confirm only while work is active or files are unsaved.
+ * In other modes, confirm only while work is active or files are unsaved.
+ * The Tauri app hides its window on close and asks before quitting instead (quit-guard.ts).
  */
 export function shouldConfirmBeforeUnload(state: CloseGuardState): boolean {
-  if (state.platformMode === 'desktop' || state.platformMode === 'tauri') return true;
+  if (state.platformMode === 'desktop') return true;
   return (
     state.runningCount > 0 ||
     state.hasBackgroundWork ||

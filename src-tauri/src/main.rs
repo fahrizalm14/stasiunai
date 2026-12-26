@@ -1,15 +1,20 @@
 mod files;
+mod lifecycle;
 mod preview;
 mod proc;
 mod pty;
+mod reap;
+mod relay;
 
 use serde::Serialize;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::{Arc, OnceLock};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
-use tauri::{Manager, RunEvent, State, TitleBarStyle, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::utils::config::BackgroundThrottlingPolicy;
+use tauri::{AppHandle, Manager, RunEvent, State, TitleBarStyle, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 #[derive(Debug, Serialize)]
 pub struct Fail {
@@ -49,6 +54,9 @@ pub struct Host {
     procs: Arc<proc::Procs>,
     ptys: Arc<pty::Ptys>,
     preview: preview::Preview,
+    relay: relay::Relay,
+    data_lock: Mutex<Option<Child>>,
+    quit_guard: Mutex<Option<lifecycle::QuitGuard>>,
 }
 
 impl Host {
@@ -141,6 +149,17 @@ fn entry_page() -> &'static str {
     if cfg!(feature = "contract-test") { "platform-contract.html" } else { "index.html" }
 }
 
+/// A page that loads again lost its handles, so stop what the previous one started. Agent turns belong to
+/// the session page and keep running when only the visible page reloads.
+fn release_page(app: &AppHandle, label: &str) {
+    let host = app.state::<Host>();
+    host.relay.disconnect(label);
+    host.procs.kill_owned(label);
+    if label == relay::MAIN {
+        host.ptys.kill_all();
+    }
+}
+
 fn main() {
     let mock = std::env::var_os("STASIUN_TAURI_TEST_HOME").map(PathBuf::from);
     #[cfg(feature = "contract-test")]
@@ -148,12 +167,17 @@ fn main() {
     let mock_home = mock.is_some();
     let home = mock.or_else(|| std::env::var_os("HOME").map(PathBuf::from)).expect("home directory");
     assert!(home.is_absolute() && home.is_dir(), "invalid home directory");
+    let instance = lifecycle::Instance::claim(&home.join(".stasiunai")).expect("claim the app instance");
+    let Some(instance) = instance else { return };
     let host = Host {
         home, mock_home,
         path: Arc::default(),
         procs: Arc::default(),
         ptys: Arc::default(),
         preview: preview::Preview::start().expect("start loopback preview server"),
+        relay: relay::Relay::default(),
+        data_lock: Mutex::default(),
+        quit_guard: Mutex::default(),
     };
     host.cache_login_path();
 
@@ -165,20 +189,45 @@ fn main() {
             files::fs_read_text, files::fs_write_text, files::fs_append_text, files::fs_list,
             files::fs_exists, files::fs_mkdirp, files::fs_trash, files::fs_rename, files::fs_home,
             app_notify, app_set_badge, app_open_path, preview::preview_put, preview::preview_remove,
+            lifecycle::app_lock_data, lifecycle::app_set_quit_guard, relay::relay_listen, relay::relay_send,
         ])
-        .setup(|app| {
+        .setup(move |app| {
+            instance.show_on_wake(app.handle().clone())?;
+            app.manage(instance);
+            #[cfg(target_os = "macos")]
+            lifecycle::quit::install(app.handle());
+            #[cfg(all(feature = "contract-test", target_os = "macos"))]
+            lifecycle::follow_test_requests(app.handle().clone());
+            let shown = AtomicBool::new(false);
             app.set_menu(tauri::menu::Menu::default(app.handle())?)?;
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::App(entry_page().into()))
+            // Never shown. It is a separate page because the UI may reload or crash while agents work.
+            WebviewWindowBuilder::new(app, relay::SESSIONS, WebviewUrl::App("session-host.html".into()))
+                .visible(false)
+                .focused(false)
+                .background_throttling(BackgroundThrottlingPolicy::Disabled)
+                .on_page_load(|window, payload| {
+                    if matches!(payload.event(), PageLoadEvent::Started) {
+                        release_page(window.app_handle(), relay::SESSIONS);
+                    }
+                })
+                .on_navigation(|url| url.scheme() == "tauri" && url.host_str() == Some("localhost"))
+                .on_new_window(|_, _| NewWindowResponse::Deny)
+                .build()?;
+            WebviewWindowBuilder::new(app, relay::MAIN, WebviewUrl::App(entry_page().into()))
                 .title("StasiunAI")
                 .inner_size(1200.0, 780.0)
                 .min_inner_size(900.0, 600.0)
                 .title_bar_style(TitleBarStyle::Overlay)
                 .hidden_title(true)
                 .visible(false)
-                .on_page_load(|window, payload| {
-                    if matches!(payload.event(), PageLoadEvent::Finished) {
+                // Turns are saved by this page, so it keeps running while its window is hidden.
+                .background_throttling(BackgroundThrottlingPolicy::Disabled)
+                .on_page_load(move |window, payload| match payload.event() {
+                    PageLoadEvent::Started => release_page(window.app_handle(), relay::MAIN),
+                    // A reload in the background must not bring the window forward.
+                    PageLoadEvent::Finished => if !shown.swap(true, Ordering::Relaxed) {
                         let _ = window.show();
-                    }
+                    },
                 })
                 // Wry applies this callback to subframes too. The sandbox and ACL
                 // constrain the web content allowed by the app's frame-src.
@@ -195,10 +244,19 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("start StasiunAI")
-        .run(|app, event| {
-            if let RunEvent::Exit = event {
-                app.state::<Host>().procs.kill_all();
-                app.state::<Host>().ptys.kill_all();
+        .run(|app, event| match event {
+            RunEvent::WindowEvent { label, event: WindowEvent::CloseRequested { api, .. }, .. } if label == relay::MAIN => {
+                api.prevent_close();
+                lifecycle::hide(app);
             }
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { .. } => lifecycle::show(app),
+            RunEvent::Exit => {
+                let host = app.state::<Host>();
+                host.ptys.kill_all();
+                let groups = [host.procs.groups(), host.ptys.groups()].concat();
+                reap::stop_descendants(std::process::id() as i32, &groups);
+            }
+            _ => {}
         });
 }

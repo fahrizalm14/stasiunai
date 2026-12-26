@@ -9,9 +9,11 @@ use std::process::{ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
-use tauri::{ipc::Channel, State};
+use tauri::{ipc::Channel, State, Webview};
 
 pub struct Proc {
+    /// Page that started it; a reloaded page loses its processes.
+    owner: String,
     pid: i32,
     stdin: Mutex<Option<ChildStdin>>,
     done: Mutex<bool>,
@@ -28,10 +30,14 @@ impl Procs {
         self.map.lock().unwrap().get(&id).cloned()
     }
 
-    pub fn kill_all(&self) {
-        for proc in self.map.lock().unwrap().values() {
+    pub fn kill_owned(&self, owner: &str) {
+        for proc in self.map.lock().unwrap().values().filter(|proc| proc.owner == owner) {
             let _ = signal(proc, libc::SIGKILL);
         }
+    }
+
+    pub fn groups(&self) -> Vec<i32> {
+        self.map.lock().unwrap().values().map(|proc| proc.pid).collect()
     }
 }
 
@@ -121,6 +127,7 @@ pub(crate) fn pump(mut pipe: impl Read, mut emit: impl FnMut(String)) {
 #[tauri::command(async)]
 #[allow(clippy::too_many_arguments)]
 pub fn proc_spawn(
+    webview: Webview,
     gate: State<'_, Host>,
     cmd: String,
     args: Vec<String>,
@@ -145,7 +152,7 @@ pub fn proc_spawn(
     let mut child = command.spawn()?;
     let pid = child.id() as i32;
     let id = gate.procs.next.fetch_add(1, Ordering::SeqCst) + 1;
-    let proc = Arc::new(Proc { pid, stdin: Mutex::new(child.stdin.take()), done: Mutex::new(false) });
+    let proc = Arc::new(Proc { owner: webview.label().into(), pid, stdin: Mutex::new(child.stdin.take()), done: Mutex::new(false) });
     gate.procs.map.lock().unwrap().insert(id, proc.clone());
 
     let (stdout, stderr) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
