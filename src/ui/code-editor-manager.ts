@@ -9,28 +9,24 @@ import { createIcon } from './icons.js';
 import { isInModalDialog } from './right-panel.js';
 
 /** Stable key of a folder: no trailing slash, `~` for the home folder. */
-export function folderKey(cwd) {
+export function folderKey(cwd?: string | null) {
   const raw = String(cwd || '~');
   const clean = raw.replace(/\/+$/, '');
   return clean || (raw.startsWith('/') ? '/' : '~');
 }
 
-/**
- * @param {Parameters<typeof createCodeEditorWindow>[0] & { isGrantedFolder?: (folder: string) => boolean }} opts Same options as one window; `cwd` is set per window.
- */
-export function createCodeEditorManager(opts) {
+export function createCodeEditorManager(opts: Parameters<typeof createCodeEditorWindow>[0] & { isGrantedFolder?: (folder: string) => boolean }) {
   const toggleBtn = document.createElement('button');
   toggleBtn.type = 'button';
   toggleBtn.className = 'topbar-panel-btn editor-topbar-btn';
   toggleBtn.setAttribute('aria-expanded', 'false');
   toggleBtn.appendChild(createIcon('code', { size: 16 }));
 
-  /** @type {Map<string, { editor: ReturnType<typeof createCodeEditorWindow>, slot: number }>} */
-  const windows = new Map();
+  const windows: Map<string, { editor: ReturnType<typeof createCodeEditorWindow>, slot: number }> = new Map();
   let currentCwd = '~';
 
   /** Put one window above the others, so a file never opens behind another editor. */
-  function bringToFront(editor) {
+  function bringToFront(editor: ReturnType<typeof createCodeEditorWindow>) {
     for (const entry of windows.values()) entry.editor.el.classList.toggle('is-front', entry.editor === editor);
   }
 
@@ -46,7 +42,7 @@ export function createCodeEditorManager(opts) {
   }
 
   /** A hidden window with no tabs has nothing to keep; drop it so its editor is released. */
-  function prune(key) {
+  function prune(key: string) {
     const entry = windows.get(key);
     if (!entry || entry.editor.isOpen() || entry.editor.tabCount() > 0) return;
     entry.editor.destroy();
@@ -54,7 +50,7 @@ export function createCodeEditorManager(opts) {
     syncToggle();
   }
 
-  function ensure(cwd) {
+  function ensure(cwd: string) {
     const key = folderKey(cwd);
     const known = windows.get(key);
     if (known) return known.editor;
@@ -77,7 +73,7 @@ export function createCodeEditorManager(opts) {
     return editor;
   }
 
-  function setOpen(next, cwd = currentCwd) {
+  function setOpen(next: boolean, cwd = currentCwd) {
     if (next) {
       const editor = ensure(cwd);
       editor.setOpen(true);
@@ -88,7 +84,7 @@ export function createCodeEditorManager(opts) {
 
   const toggle = () => setOpen(!current()?.isOpen());
   toggleBtn.addEventListener('click', toggle);
-  const onGlobalKeydown = event => {
+  const onGlobalKeydown = (event: KeyboardEvent) => {
     if (event.defaultPrevented || isInModalDialog(event.target)) return;
     if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey && event.key?.toLowerCase() === 'e') {
       event.preventDefault();
@@ -105,7 +101,7 @@ export function createCodeEditorManager(opts) {
     toggle,
     isOpen: (cwd = currentCwd) => Boolean(windows.get(folderKey(cwd))?.editor.isOpen()),
     /** Open a file in the window of `cwd` (default: the showing chat's folder), creating that window if needed. */
-    async openFile(relPath, cwd = currentCwd) {
+    async openFile(relPath: string, cwd = currentCwd) {
       const editor = ensure(cwd);
       if (!editor.isOpen()) editor.setOpen(true);
       bringToFront(editor);
@@ -113,20 +109,20 @@ export function createCodeEditorManager(opts) {
       return editor.openFile(relPath);
     },
     /** The showing chat only decides which window the button and shortcut act on. */
-    setConversation(conv) {
+    setConversation(conv: { cwd?: string | null } | null) {
       currentCwd = conv?.cwd || '~';
       syncToggle();
     },
     hasDirtyFiles: () => [...windows.values()].some(entry => entry.editor.hasDirtyFiles()),
     refreshTheme: () => { for (const entry of windows.values()) entry.editor.refreshTheme(); },
-    async onTurnDone(conv) {
+    async onTurnDone(conv: { id?: string, cwd?: string | null } | null) {
       // A turn can change the chat's working folder, the folder it delivers files to, and folders the user allowed.
       const output = conv?.id ? `/${chatOutputSuffix(conv.id)}` : '';
       const changed = [...windows].filter(([key]) => key === folderKey(conv?.cwd) || (output && key.endsWith(output))
         || opts.isGrantedFolder?.(key));
       await Promise.all(changed.map(([key, entry]) => entry.editor.onTurnDone({ ...conv, cwd: key })));
     },
-    getWindow: cwd => windows.get(folderKey(cwd))?.editor ?? null,
+    getWindow: (cwd?: string) => windows.get(folderKey(cwd))?.editor ?? null,
     windowCount: () => windows.size,
     destroy() {
       offLocale();

@@ -1,14 +1,10 @@
 // Unified editing surface backed by lazy-loaded CodeMirror 5 with an immediate textarea fallback.
 
+import type { CodeMirrorDoc, CodeMirrorEditor, CodeMirrorFactory } from './editor-assets.js';
 import { loadCodeMirrorCore, loadCodeMirrorMode, modeForPath } from './editor-assets.js';
 
-/**
- * Compute 1-indexed line and column for a character offset in text.
- * @param {string} text
- * @param {number} offset
- * @returns {{ line: number, col: number }}
- */
-function cursorFromOffset(text, offset) {
+/** Compute 1-indexed line and column for a character offset in text. */
+function cursorFromOffset(text: string, offset: number): { line: number, col: number } {
   const safeOffset = Math.max(0, Math.min(offset ?? 0, text.length));
   const before = text.slice(0, safeOffset);
   const lastNl = before.lastIndexOf('\n');
@@ -20,13 +16,8 @@ function cursorFromOffset(text, offset) {
   return { line, col: safeOffset - lastNl };
 }
 
-/**
- * Clamp a 0-indexed CodeMirror cursor position inside the given text.
- * @param {string} text
- * @param {{ line?: number, ch?: number } | null | undefined} cursor
- * @returns {{ line: number, ch: number }}
- */
-function clampCursor(text, cursor) {
+/** Clamp a 0-indexed CodeMirror cursor position inside the given text. */
+function clampCursor(text: string, cursor: { line?: number, ch?: number } | null | undefined): { line: number, ch: number } {
   const lines = String(text ?? '').split('\n');
   const maxLine = Math.max(0, lines.length - 1);
   const line = Math.max(0, Math.min(cursor?.line ?? 0, maxLine));
@@ -34,20 +25,16 @@ function clampCursor(text, cursor) {
   return { line, ch };
 }
 
-/**
- * Create the code editor surface inside container.
- * Uses a monospace textarea immediately and upgrades to CodeMirror 5 when assets load.
- * @param {HTMLElement} container
- * @param {{
- *   loadCoreImpl?: () => Promise<any>,
- *   loadModeImpl?: (modeKey: string | null) => Promise<void>,
- *   onChange?: (value: string) => void,
- *   onSave?: () => void,
- *   onCursorChange?: (pos: { line: number, col: number }) => void,
- *   onFallbackChange?: (usingFallback: boolean) => void,
- * }} [opts]
- */
-export function createEditorSurface(container, opts = {}) {
+/** Create the code editor surface inside container.
+Uses a monospace textarea immediately and upgrades to CodeMirror 5 when assets load. */
+export function createEditorSurface(container: HTMLElement, opts: {
+  loadCoreImpl?: () => Promise<CodeMirrorFactory>,
+  loadModeImpl?: (modeKey: string | null) => Promise<void>,
+  onChange?: (value: string) => void,
+  onSave?: () => void,
+  onCursorChange?: (pos: { line: number, col: number }) => void,
+  onFallbackChange?: (usingFallback: boolean) => void,
+} = {}) {
   const doc = container.ownerDocument ?? document;
   const loadCore = opts.loadCoreImpl || loadCodeMirrorCore;
   const loadMode = opts.loadModeImpl || loadCodeMirrorMode;
@@ -70,23 +57,19 @@ export function createEditorSurface(container, opts = {}) {
   root.append(cmHost, fallback);
   container.replaceChildren(root);
 
-  /** @type {any} */
-  let cm = null;
-  /** @type {any} */
-  let cmCtor = null;
+  let cm: CodeMirrorEditor | null = null;
+  let cmCtor: CodeMirrorFactory | null = null;
   let cmFailed = false;
-  /** @type {Promise<void> | null} */
-  let enginePromise = null;
+  let enginePromise: Promise<void> | null = null;
   let destroyed = false;
   let suppressChange = false;
   let currentPath = '';
   let currentReadOnly = false;
   let wordWrap = false;
   let lastModeKey = '';
-  /** @type {Map<string, { doc?: any, scrollLeft: number, scrollTop: number, selectionStart: number, selectionEnd: number, cursor: { line: number, ch: number } }>} */
-  const tabStates = new Map();
+  const tabStates: Map<string, { doc?: CodeMirrorDoc, scrollLeft: number, scrollTop: number, selectionStart: number, selectionEnd: number, cursor: { line: number, ch: number } }> = new Map();
 
-  function saveCurrentState(path) {
+  function saveCurrentState(path: string) {
     if (!path) return;
     const prev = tabStates.get(path);
     const scroll = cm?.getScrollInfo?.();
@@ -113,7 +96,7 @@ export function createEditorSurface(container, opts = {}) {
     opts.onCursorChange?.(cursorFromOffset(fallback.value, fallback.selectionStart));
   }
 
-  function applyMode(path) {
+  function applyMode(path: string) {
     const spec = modeForPath(path);
     if (!cm) return Promise.resolve();
     const targetPath = path;
@@ -126,7 +109,7 @@ export function createEditorSurface(container, opts = {}) {
       .then(() => {
         if (destroyed || !cm || currentPath !== targetPath) return;
         cm.setOption?.('mode', spec.mode);
-        lastModeKey = spec.key;
+        lastModeKey = spec.key ?? '';
       })
       .catch(() => {
         if (!destroyed && cm && currentPath === targetPath && lastModeKey !== spec.key) {
@@ -135,7 +118,7 @@ export function createEditorSurface(container, opts = {}) {
       });
   }
 
-  function mountCodeMirror(CodeMirror) {
+  function mountCodeMirror(CodeMirror: CodeMirrorFactory) {
     if (destroyed || cm) return;
     cmCtor = CodeMirror;
     const savedValue = fallback.value;
@@ -168,11 +151,11 @@ export function createEditorSurface(container, opts = {}) {
 
     cm.on?.('change', () => {
       if (suppressChange || destroyed) return;
-      opts.onChange?.(cm.getValue());
+      if (cm) opts.onChange?.(cm.getValue());
     });
     cm.on?.('cursorActivity', () => {
       if (destroyed) return;
-      const cursor = cm.getCursor?.();
+      const cursor = cm?.getCursor?.();
       if (cursor) opts.onCursorChange?.({ line: (cursor.line ?? 0) + 1, col: (cursor.ch ?? 0) + 1 });
     });
 
@@ -250,8 +233,7 @@ export function createEditorSurface(container, opts = {}) {
     }
   });
 
-  /** @type {ResizeObserver | null} */
-  let resizeObserver = null;
+  let resizeObserver: ResizeObserver | null = null;
   if (typeof ResizeObserver === 'function') {
     resizeObserver = new ResizeObserver(() => {
       if (cm) cm.refresh?.();
@@ -259,13 +241,10 @@ export function createEditorSurface(container, opts = {}) {
     resizeObserver.observe(root);
   }
 
-  /**
-   * Load a document into the surface without triggering onChange.
-   * Preserves per-tab document history, cursor, and scroll across switches and refreshes.
-   * Returns a promise that settles once the engine/mode attempt finishes.
-   * @param {{ content: string, path: string, readOnly?: boolean }} docOpts
-   */
-  function setDocument({ content, path, readOnly = false }) {
+  /** Load a document into the surface without triggering onChange.
+Preserves per-tab document history, cursor, and scroll across switches and refreshes.
+Returns a promise that settles once the engine/mode attempt finishes. */
+  function setDocument({ content, path, readOnly = false }: { content: string, path: string, readOnly?: boolean }) {
     const switched = path !== currentPath;
     if (switched && currentPath) saveCurrentState(currentPath);
     const prevFallback = !switched
@@ -341,13 +320,13 @@ export function createEditorSurface(container, opts = {}) {
     return ensureEngine();
   }
 
-  function dropDocument(path) {
+  function dropDocument(path: string) {
     if (!path) return;
     tabStates.delete(path);
     if (currentPath === path) currentPath = '';
   }
 
-  function renameDocument(oldPath, newPath) {
+  function renameDocument(oldPath: string, newPath: string) {
     if (!oldPath || !newPath || oldPath === newPath) return;
     const saved = tabStates.get(oldPath);
     if (saved) {
@@ -361,7 +340,7 @@ export function createEditorSurface(container, opts = {}) {
     return cm ? String(cm.getValue?.() ?? '') : fallback.value;
   }
 
-  function setWordWrap(enabled) {
+  function setWordWrap(enabled: boolean) {
     wordWrap = Boolean(enabled);
     fallback.classList.toggle('is-wrapped', wordWrap);
     fallback.setAttribute('wrap', wordWrap ? 'soft' : 'off');

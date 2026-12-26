@@ -45,8 +45,6 @@ export interface XlsxDocumentModel {
   warnings: string[];
   sheets: XlsxSheetSummary[];
   stylesEditable: boolean;
-  /** Optional to align the union type with XlsDocumentModel in sheet-editor.js. */
-  saveBlockedReason?: string;
   dims: (index: number) => { rows: number; cols: number };
   cell: (index: number, ref: string) => XlsxCellView;
   setCellInput: (index: number, ref: string, input: string) => boolean;
@@ -56,7 +54,6 @@ export interface XlsxDocumentModel {
   isDirty: () => boolean;
   markSaved: () => void;
   save: () => Promise<Uint8Array>;
-  saveAsXlsx?: () => Uint8Array;
 }
 
 interface CellChange {

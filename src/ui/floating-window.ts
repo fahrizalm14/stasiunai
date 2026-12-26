@@ -13,11 +13,11 @@ const KEEP_VISIBLE_Y = 48;
 const MAXIMIZED_INSET = 12;
 const CASCADE_STEP = 32;
 
-function hasClass(el, name) {
+function hasClass(el: Element | null, name: string) {
   return String(el?.className || '').split(/\s+/).includes(name);
 }
 
-function readStorage(key) {
+function readStorage(key: string) {
   try {
     return localStorage.getItem(key);
   } catch {
@@ -25,7 +25,7 @@ function readStorage(key) {
   }
 }
 
-function writeStorage(key, value) {
+function writeStorage(key: string, value: string) {
   try {
     localStorage.setItem(key, value);
   } catch {
@@ -40,13 +40,8 @@ function viewportSize() {
   };
 }
 
-/**
- * Clamp floating window geometry so the header and drag controls stay reachable in the viewport.
- * @param {{ left: number, top: number, width: number, height: number }} bounds
- * @param {number} vw
- * @param {number} vh
- */
-export function clampBounds(bounds, vw, vh) {
+/** Clamp floating window geometry so the header and drag controls stay reachable in the viewport. */
+export function clampBounds(bounds: { left: number, top: number, width: number, height: number }, vw: number, vh: number) {
   const maxW = Math.max(280, vw - 16);
   const maxH = Math.max(220, vh - 16);
   const minW = Math.min(MIN_WINDOW_WIDTH, maxW);
@@ -61,7 +56,7 @@ export function clampBounds(bounds, vw, vh) {
   return { left, top, width, height };
 }
 
-function defaultBounds(vw, vh, slot = 0) {
+function defaultBounds(vw: number, vh: number, slot = 0) {
   const width = Math.min(820, Math.round(vw * 0.72));
   const height = Math.min(500, Math.round(vh * 0.62));
   const cappedHeight = Math.max(MIN_WINDOW_HEIGHT, Math.min(height, Math.max(MIN_WINDOW_HEIGHT, vh - 160)));
@@ -77,10 +72,10 @@ function defaultBounds(vw, vh, slot = 0) {
 function loadSavedBounds(storageKey = BOUNDS_STORAGE_KEY, slot = 0) {
   const { vw, vh } = viewportSize();
   try {
-    const raw = JSON.parse(readStorage(storageKey) || 'null');
-    if (raw && typeof raw.width === 'number' && typeof raw.height === 'number'
+    const raw: unknown = JSON.parse(readStorage(storageKey) || 'null');
+    if (raw && typeof raw === 'object' && 'width' in raw && 'height' in raw && 'left' in raw && 'top' in raw && typeof raw.width === 'number' && typeof raw.height === 'number'
       && typeof raw.left === 'number' && typeof raw.top === 'number') {
-      return { bounds: clampBounds(raw, vw, vh), maximized: Boolean(raw.maximized) };
+      return { bounds: clampBounds({ width: raw.width, height: raw.height, left: raw.left, top: raw.top }, vw, vh), maximized: 'maximized' in raw && Boolean(raw.maximized) };
     }
   } catch {
     // Fall back to default bounds.
@@ -88,7 +83,7 @@ function loadSavedBounds(storageKey = BOUNDS_STORAGE_KEY, slot = 0) {
   return { bounds: defaultBounds(vw, vh, slot), maximized: false };
 }
 
-function headerButton(icon, label, className = '') {
+function headerButton(icon: string, label: string, className = '') {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = `editor-win-btn ${className}`.trim();
@@ -98,14 +93,9 @@ function headerButton(icon, label, className = '') {
   return btn;
 }
 
-/**
- * Create a floating non-modal window mounted inside host.
- * @param {HTMLElement} host
- * @param {{ titleId?: string, slot?: number, storageKey?: string, onResize?: () => void, onClose?: () => void,
- *   onBeforeClose?: () => boolean | void }} [opts]
- *   `slot` offsets the first position of an extra window; `onBeforeClose` may return false to keep it open.
- */
-export function createFloatingWindow(host, opts = {}) {
+/** Create a floating non-modal window mounted inside host. */
+export function createFloatingWindow(host: HTMLElement, opts: { titleId?: string, slot?: number, storageKey?: string, onResize?: () => void, onClose?: () => void,
+  onBeforeClose?: () => boolean | void } = {}) {
   const doc = host.ownerDocument ?? document;
   const titleId = opts.titleId || 'code-editor-title';
 
@@ -153,8 +143,7 @@ export function createFloatingWindow(host, opts = {}) {
 
   dialog.append(header, body, liveRegion);
 
-  /** @type {Array<'e'|'s'|'w'|'se'|'sw'>} */
-  const edges = ['e', 's', 'w', 'se', 'sw'];
+  const edges: Array<'e'|'s'|'w'|'se'|'sw'> = ['e', 's', 'w', 'se', 'sw'];
   const resizeHandles = edges.map(edge => {
     const handle = doc.createElement('div');
     handle.className = `editor-resize-handle is-${edge}`;
@@ -171,13 +160,13 @@ export function createFloatingWindow(host, opts = {}) {
   let bounds = initial.bounds;
   let maximized = initial.maximized;
   let isOpenState = false;
-  let announceTimer = null;
+  let announceTimer: ReturnType<typeof setTimeout> | null = null;
 
   function persist() {
     writeStorage(storageKey, JSON.stringify({ ...bounds, maximized }));
   }
 
-  function announceMove(text) {
+  function announceMove(text: string) {
     liveRegion.textContent = text;
     if (announceTimer) clearTimeout(announceTimer);
     announceTimer = setTimeout(() => { liveRegion.textContent = ''; }, 900);
@@ -211,7 +200,7 @@ export function createFloatingWindow(host, opts = {}) {
     opts.onResize?.();
   }
 
-  function setMaximized(next, save = true) {
+  function setMaximized(next: boolean, save = true) {
     maximized = Boolean(next);
     updateMaximizeButton();
     applyGeometry(bounds);
@@ -220,18 +209,18 @@ export function createFloatingWindow(host, opts = {}) {
 
   maxBtn.addEventListener('click', () => setMaximized(!maximized));
   header.addEventListener('dblclick', event => {
-    if (typeof /** @type {any} */ (event.target)?.closest === 'function' && /** @type {any} */ (event.target).closest('button')) return;
+    if (typeof (event.target as Element | null)?.closest === 'function' && (event.target as Element).closest('button')) return;
     setMaximized(!maximized);
   });
 
   // Dragging (header or dedicated handle) using Pointer Events with capture and safe cleanup.
   let dragActive = false;
-  let dragPointerId = null;
+  let dragPointerId: number | null = null;
   let dragStartX = 0;
   let dragStartY = 0;
   let dragOriginLeft = 0;
   let dragOriginTop = 0;
-  let pendingBounds = null;
+  let pendingBounds: ReturnType<typeof clampBounds> | null = null;
   let moveFrame = 0;
 
   function flushPendingBounds() {
@@ -242,7 +231,7 @@ export function createFloatingWindow(host, opts = {}) {
     applyGeometry(next);
   }
 
-  function scheduleBounds(next) {
+  function scheduleBounds(next: ReturnType<typeof clampBounds>) {
     pendingBounds = next;
     if (typeof window.requestAnimationFrame !== 'function') flushPendingBounds();
     else if (!moveFrame) moveFrame = window.requestAnimationFrame(flushPendingBounds);
@@ -263,8 +252,8 @@ export function createFloatingWindow(host, opts = {}) {
 
   header.addEventListener('pointerdown', event => {
     if (maximized || (event.button && event.button !== 0)) return;
-    const control = typeof /** @type {any} */ (event.target)?.closest === 'function'
-      ? /** @type {any} */ (event.target).closest('button, input, select, textarea, a')
+    const control = typeof (event.target as Element | null)?.closest === 'function'
+      ? (event.target as Element).closest('button, input, select, textarea, a')
       : null;
     if (control && control !== dragHandle) return;
     event.preventDefault();
@@ -295,12 +284,13 @@ export function createFloatingWindow(host, opts = {}) {
 
   dragHandle.addEventListener('keydown', event => {
     if (maximized) return;
-    const delta = {
+    const deltas: Record<string, [number, number, string]> = {
       ArrowLeft: [-KEYBOARD_MOVE_STEP, 0, t('editor.moved_left')],
       ArrowRight: [KEYBOARD_MOVE_STEP, 0, t('editor.moved_right')],
       ArrowUp: [0, -KEYBOARD_MOVE_STEP, t('editor.moved_up')],
       ArrowDown: [0, KEYBOARD_MOVE_STEP, t('editor.moved_down')],
-    }[event.key];
+    };
+    const delta = deltas[event.key];
     if (!delta) return;
     event.preventDefault();
     applyGeometry({ ...bounds, left: bounds.left + delta[0], top: bounds.top + delta[1] });
@@ -310,12 +300,11 @@ export function createFloatingWindow(host, opts = {}) {
 
   // Resizing via edge and corner handles.
   let resizeEdge = '';
-  let resizePointerId = null;
+  let resizePointerId: number | null = null;
   let resizeStartX = 0;
   let resizeStartY = 0;
   let resizeOrigin = bounds;
-  /** @type {HTMLElement | null} */
-  let activeResizeEl = null;
+  let activeResizeEl: HTMLElement | null = null;
 
   function endResize() {
     if (!resizeEdge) return;
@@ -390,8 +379,7 @@ export function createFloatingWindow(host, opts = {}) {
     }
   }
 
-  /** @param {{ force?: boolean }} [options] `force` skips `onBeforeClose`. */
-  function close(options = {}) {
+  function close(options: { force?: boolean } = {}) {
     if (!isOpenState) return;
     if (!options.force && opts.onBeforeClose?.() === false) return;
     isOpenState = false;
@@ -430,7 +418,7 @@ export function createFloatingWindow(host, opts = {}) {
     setMaximized,
     isMaximized: () => maximized,
     getBounds: () => ({ ...bounds }),
-    setTitle(text) {
+    setTitle(text: string) {
       titleEl.textContent = text;
       titleEl.title = text;
     },

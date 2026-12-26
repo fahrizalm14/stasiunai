@@ -1,6 +1,10 @@
 // Spreadsheet editor for .xlsx (lossless save) and .xls (read + Save As .xlsx): bounded
 // grid rendering, delegated events, formula bar, formatting, range selection, and charts.
 
+import type { DocumentToast } from './doc-ui.js';
+
+import type { FormatChange } from '../../core/documents/xlsx-styles.js';
+import type { OoxmlLibraries, XlsLibraries } from './doc-libs.js';
 import { openXlsx } from '../../core/documents/xlsx-model.js';
 import { openXls } from '../../core/documents/xls-model.js';
 import { cellRef, columnName } from '../../core/documents/cell-refs.js';
@@ -12,17 +16,14 @@ const PAGE_COLS = 40;
 const FILLS = [['', 'Tanpa isian'], ['#FFF2CC', 'Kuning'], ['#E2EFDA', 'Hijau'], ['#DDEBF7', 'Biru'], ['#FCE4D6', 'Oranye'], ['#EDEDED', 'Abu-abu']];
 const HEX = /^#[0-9A-F]{6}$/i;
 
-/**
- * @param {{ bytes: Uint8Array, kind: 'xlsx'|'xls', libs: any, onChange: () => void, toast?: (m: string, o?: any) => void }} opts
- */
-export async function createSheetEditor({ bytes, kind, libs, onChange, toast }) {
+export async function createSheetEditor({ bytes, kind, libs, onChange, toast }: { bytes: Uint8Array, kind: 'xlsx'|'xls', libs: OoxmlLibraries|XlsLibraries, onChange: () => void, toast?: DocumentToast }) {
   let pendingDirty = false;
   let lastReportedDirty = false;
   const emitChange = () => {
     lastReportedDirty = model.isDirty() || pendingDirty;
     onChange();
   };
-  const setPendingDirty = next => {
+  const setPendingDirty = (next: boolean) => {
     pendingDirty = Boolean(next);
     const nowDirty = model.isDirty() || pendingDirty;
     if (nowDirty !== lastReportedDirty) emitChange();
@@ -34,9 +35,14 @@ export async function createSheetEditor({ bytes, kind, libs, onChange, toast }) 
     syncBar();
     emitChange();
   };
-  const model = kind === 'xls'
+  const legacyModel = kind === 'xls' && 'XLSX' in libs
     ? openXls(bytes, { XLSX: libs.XLSX, onChange: notify })
-    : await openXlsx(bytes, { JSZip: libs.JSZip, xml: libs.xml, onChange: notify });
+    : null;
+  const workbook = legacyModel ?? ('JSZip' in libs && kind === 'xlsx'
+    ? await openXlsx(bytes, { ...libs, onChange: notify })
+    : null);
+  if (!workbook) throw new Error('Pustaka spreadsheet tidak tersedia.');
+  const model = workbook;
 
   const firstVisible = model.sheets.findIndex(s => s.kind === 'worksheet' && !s.hidden);
   const firstWorksheet = model.sheets.findIndex(s => s.kind === 'worksheet');
@@ -45,26 +51,23 @@ export async function createSheetEditor({ bytes, kind, libs, onChange, toast }) 
   let active = { col: 0, row: 0 };
   let rowLimit = PAGE_ROWS;
   let colLimit = PAGE_COLS;
-  let editing = null;
-  /** @type {{ sheet: number, row: number, col: number, original: string } | null} */
-  let formulaEdit = null;
+  let editing: { row: number, col: number, input: HTMLInputElement, finish: (save: boolean, move?: [number, number]|null) => void }|null = null;
+  let formulaEdit: { sheet: number, row: number, col: number, original: string } | null = null;
   let dragging = false;
-  /** @type {Map<string, HTMLElement>} */
-  const cellNodes = new Map();
-  /** @type {Set<HTMLElement>} */
-  const selectedNodes = new Set();
+  const cellNodes: Map<string, HTMLElement> = new Map();
+  const selectedNodes: Set<HTMLElement> = new Set();
   let renderedRows = 0;
   let renderedCols = 0;
-  let activeCellNode = null;
+  let activeCellNode: HTMLElement|null = null;
   let lastChartsHidden = true;
 
   const root = el('div', 'doc-editor doc-sheet-editor');
   for (const w of model.warnings) root.appendChild(notice(w, kind === 'xls' ? 'warning' : 'info'));
 
-  const sheetSelect = /** @type {HTMLSelectElement} */ (el('select', 'doc-input doc-sheet-select'));
+  const sheetSelect = (el('select', 'doc-input doc-sheet-select') as HTMLSelectElement);
   sheetSelect.setAttribute('aria-label', 'Pilih sheet');
   model.sheets.forEach((s, i) => {
-    const opt = /** @type {HTMLOptionElement} */ (el('option', '', `${s.name}${s.hidden ? ' (tersembunyi)' : ''}${s.kind !== 'worksheet' ? ' (grafik)' : ''}`));
+    const opt = (el('option', '', `${s.name}${s.hidden ? ' (tersembunyi)' : ''}${s.kind !== 'worksheet' ? ' (grafik)' : ''}`) as HTMLOptionElement);
     opt.value = String(i);
     opt.disabled = s.kind !== 'worksheet';
     sheetSelect.appendChild(opt);
@@ -83,9 +86,9 @@ export async function createSheetEditor({ bytes, kind, libs, onChange, toast }) 
     emitChange();
   });
 
-  const fmt = change => () => {
+  const fmt = (change: FormatChange) => () => {
     commitPending();
-    try { model.applyFormat(sheet, selectedRefs(), change); } catch (error) { toast?.(error.message, { tone: 'error' }); }
+    try { model.applyFormat(sheet, selectedRefs(), change); } catch (error) { toast?.(error instanceof Error ? error.message : String(error), { tone: 'error' }); }
   };
   const boldBtn = toolButton({ label: 'Tebal', onClick: () => fmt({ bold: !currentLook().bold })(), pressed: false, className: 'is-bold' });
   boldBtn.textContent = 'B';
@@ -93,22 +96,22 @@ export async function createSheetEditor({ bytes, kind, libs, onChange, toast }) 
   italicBtn.textContent = 'I';
   const underlineBtn = toolButton({ label: 'Garis bawah', onClick: () => fmt({ underline: !currentLook().underline })(), pressed: false, className: 'is-underline' });
   underlineBtn.textContent = 'U';
-  const alignSelect = /** @type {HTMLSelectElement} */ (el('select', 'doc-input'));
+  const alignSelect = (el('select', 'doc-input') as HTMLSelectElement);
   alignSelect.setAttribute('aria-label', 'Perataan');
   for (const [v, l] of [['', 'Rata otomatis'], ['left', 'Rata kiri'], ['center', 'Rata tengah'], ['right', 'Rata kanan']]) {
-    const o = /** @type {HTMLOptionElement} */ (el('option', '', l)); o.value = v; alignSelect.appendChild(o);
+    const o = (el('option', '', l) as HTMLOptionElement); o.value = v; alignSelect.appendChild(o);
   }
   alignSelect.addEventListener('change', () => fmt({ align: alignSelect.value })());
-  const fillSelect = /** @type {HTMLSelectElement} */ (el('select', 'doc-input'));
+  const fillSelect = (el('select', 'doc-input') as HTMLSelectElement);
   fillSelect.setAttribute('aria-label', 'Warna isian');
-  for (const [v, l] of FILLS) { const o = /** @type {HTMLOptionElement} */ (el('option', '', l)); o.value = v; fillSelect.appendChild(o); }
+  for (const [v, l] of FILLS) { const o = (el('option', '', l) as HTMLOptionElement); o.value = v; fillSelect.appendChild(o); }
   fillSelect.addEventListener('change', () => fmt({ fill: fillSelect.value })());
   const formatControls = [boldBtn, italicBtn, underlineBtn, alignSelect, fillSelect];
   if (!model.stylesEditable) for (const c of formatControls) { c.setAttribute('disabled', ''); c.title = 'Formatting tidak tersedia untuk file ini.'; }
   root.appendChild(toolbar('Alat spreadsheet', sheetSelect, separator(), ...formatControls));
 
   const refLabel = el('span', 'doc-formula-ref');
-  const formulaInput = /** @type {HTMLInputElement} */ (el('input', 'doc-input doc-formula-input'));
+  const formulaInput = (el('input', 'doc-input doc-formula-input') as HTMLInputElement);
   formulaInput.setAttribute('aria-label', 'Isi atau formula sel aktif (awali formula dengan =)');
   formulaInput.addEventListener('focus', () => {
     const info = model.cell(sheet, cellRef(active.col, active.row));
@@ -174,9 +177,9 @@ export async function createSheetEditor({ bytes, kind, libs, onChange, toast }) 
     return out;
   }
 
-  function commitAt(targetSheet, at, value) {
+  function commitAt(targetSheet: number, at: { row: number, col: number }, value: string) {
     try { model.setCellInput(targetSheet, cellRef(at.col, at.row), value); }
-    catch (error) { toast?.(error.message, { tone: 'error' }); }
+    catch (error) { toast?.(error instanceof Error ? error.message : String(error), { tone: 'error' }); }
   }
 
   function commitPending() {
@@ -193,7 +196,7 @@ export async function createSheetEditor({ bytes, kind, libs, onChange, toast }) 
     }
   }
 
-  function applyCellVisual(td, r, c) {
+  function applyCellVisual(td: HTMLElement, r: number, c: number) {
     if (editing && editing.row === r && editing.col === c) return;
     const info = model.cell(sheet, cellRef(c, r));
     if (td.textContent !== info.text) td.textContent = info.text;
@@ -234,7 +237,7 @@ export async function createSheetEditor({ bytes, kind, libs, onChange, toast }) 
     if (activeCellNode) activeCellNode.tabIndex = 0;
   }
 
-  function renderMore(rows, cols) {
+  function renderMore(rows: number, cols: number) {
     moreHost.replaceChildren();
     if (rows > renderedRows) {
       moreHost.appendChild(toolButton({
@@ -327,23 +330,23 @@ export async function createSheetEditor({ bytes, kind, libs, onChange, toast }) 
     fillSelect.value = FILLS.some(([v]) => v === info.look.fill) ? info.look.fill : '';
   }
 
-  const cellEl = (r, c) => cellNodes.get(`${r}:${c}`) ?? null;
+  const cellEl = (r: number, c: number) => cellNodes.get(`${r}:${c}`) ?? null;
   function focusActive() { cellEl(active.row, active.col)?.focus(); }
-  const findCell = target => findAncestor(target, n => n.dataset?.row !== undefined && n.dataset?.col !== undefined, table);
+  const findCell = (target: EventTarget|null) => findAncestor(target, n => n.dataset?.row !== undefined && n.dataset?.col !== undefined, table);
 
-  function startEdit(initial) {
+  function startEdit(initial?: string) {
     const td = cellEl(active.row, active.col);
     const info = model.cell(sheet, cellRef(active.col, active.row));
     if (!td || editing) return;
     if (info.locked) { toast?.(info.locked, { tone: 'info' }); return; }
-    const input = /** @type {HTMLInputElement} */ (el('input', 'doc-cell-input'));
+    const input = (el('input', 'doc-cell-input') as HTMLInputElement);
     const original = info.input;
     input.value = initial ?? original;
     input.setAttribute('aria-label', `Sunting sel ${cellRef(active.col, active.row)}`);
     const at = { ...active };
     const targetSheet = sheet;
     let done = false;
-    const finish = (save, move = null) => {
+    const finish = (save: boolean, move: [number, number]|null = null) => {
       if (done) return;
       done = true;
       editing = null;
@@ -378,7 +381,7 @@ export async function createSheetEditor({ bytes, kind, libs, onChange, toast }) 
     input.addEventListener('blur', () => finish(true));
   }
 
-  function moveBy(dRow, dCol, extend = false) {
+  function moveBy(dRow: number, dCol: number, extend = false) {
     const { rows, cols } = model.dims(sheet);
     const nextRow = Math.min(rows - 1, Math.max(0, active.row + dRow));
     const nextCol = Math.min(cols - 1, Math.max(0, active.col + dCol));
@@ -440,14 +443,15 @@ export async function createSheetEditor({ bytes, kind, libs, onChange, toast }) 
 
   table.addEventListener('keydown', event => {
     if (editing || event.isComposing) return;
-    const keys = { ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowRight: [0, 1], ArrowLeft: [0, -1] };
-    if (keys[event.key]) { event.preventDefault(); moveBy(...keys[event.key], event.shiftKey); return; }
+    const keys: Partial<Record<string, [number, number]>> = { ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowRight: [0, 1], ArrowLeft: [0, -1] };
+    const delta = keys[event.key];
+    if (delta) { event.preventDefault(); moveBy(...delta, event.shiftKey); return; }
     if (event.key === 'Enter' || event.key === 'F2') { event.preventDefault(); startEdit(); return; }
     if (event.key === 'Delete' || event.key === 'Backspace') {
       event.preventDefault();
       const refs = selectedRefs();
       try { model.setCells(sheet, refs.map(ref => [ref, ''])); }
-      catch (error) { toast?.(error.message, { tone: 'error' }); }
+      catch (error) { toast?.(error instanceof Error ? error.message : String(error), { tone: 'error' }); }
       focusActive();
       return;
     }
@@ -477,10 +481,10 @@ export async function createSheetEditor({ bytes, kind, libs, onChange, toast }) 
     undo: () => { commitPending(); model.history.undo(); },
     redo: () => { commitPending(); model.history.redo(); },
     commitPending,
-    saveBlockedReason: () => model.saveBlockedReason ?? null,
+    saveBlockedReason: () => legacyModel?.saveBlockedReason ?? null,
     serialize: () => model.save(),
     afterSave: () => model.markSaved?.(),
-    saveAs: kind === 'xls' ? { label: 'Simpan Sebagai .xlsx', ext: 'xlsx', run: async () => model.saveAsXlsx() } : null,
+    saveAs: legacyModel ? { label: 'Simpan Sebagai .xlsx', ext: 'xlsx', run: async () => legacyModel.saveAsXlsx() } : null,
     statusText: () => {
       const name = model.sheets[sheet]?.name || '';
       const ref = refLabel.textContent || cellRef(active.col, active.row);

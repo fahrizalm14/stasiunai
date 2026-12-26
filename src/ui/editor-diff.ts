@@ -7,14 +7,11 @@ import { createIcon } from './icons.js';
 import { renderDiffLines } from './panel-changes-view.js';
 import { createSpinner } from './spinner.js';
 
-/**
- * @param {{
- *   getPlatform: () => import('../platform/contract.js').Platform | null,
- *   getCwd: () => string,
- *   onClose?: () => void,
- * }} opts
- */
-export function createEditorDiff(opts) {
+export function createEditorDiff(opts: {
+  getPlatform: () => import('../platform/contract.js').Platform | null,
+  getCwd: () => string,
+  onClose?: () => void,
+}) {
   const el = document.createElement('section');
   el.className = 'editor-diff';
   el.hidden = true;
@@ -52,18 +49,14 @@ export function createEditorDiff(opts) {
     opts.onClose?.();
   }
 
-  function message(text, isError = false) {
+  function message(text: string, isError = false) {
     const line = document.createElement('p');
     line.className = isError ? 'panel-diff-empty is-error' : 'panel-diff-empty';
     line.textContent = text;
     content.replaceChildren(line);
   }
 
-  /**
-   * @param {string} relPath
-   * @param {{ untracked?: boolean, unsaved?: boolean }} [options]
-   */
-  async function show(relPath, { untracked = false, unsaved = false } = {}) {
+  async function show(relPath: string, { untracked = false, unsaved = false }: { untracked?: boolean, unsaved?: boolean } = {}) {
     const platform = opts.getPlatform();
     if (!platform) return;
     open = true;

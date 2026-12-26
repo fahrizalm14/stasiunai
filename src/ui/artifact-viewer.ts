@@ -1,7 +1,7 @@
 import { createExpandablePane } from './expandable-pane.js';
 import { createIcon } from './icons.js';
 
-function viewerButton(icon, label, className = '') {
+function viewerButton(icon: string, label: string, className = '') {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'panel-icon-btn ' + className;

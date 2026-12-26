@@ -6,12 +6,9 @@ import * as git from '../core/git.js';
 import { EMPTY_MARKS, MARK_LABEL_KEYS, buildGitMarks } from '../core/git-marks.js';
 import { createFileIcon } from './language-icons.js';
 
-/**
- * Status mark for one file, or for a folder that contains changes. The letter is visible text and the status
- * is also spelled out for screen readers, so color is never the only cue.
- * @param {import('../core/git-marks.js').GitMark | 'folder'} mark
- */
-export function createGitBadge(mark) {
+/** Status mark for one file, or for a folder that contains changes. The letter is visible text and the status
+is also spelled out for screen readers, so color is never the only cue. */
+export function createGitBadge(mark: import('../core/git-marks.js').GitMark | 'folder') {
   const badge = document.createElement('span');
   badge.className = mark === 'folder' ? 'editor-git-mark is-folder' : 'editor-git-mark';
   badge.dataset.mark = mark === 'folder' ? 'dot' : mark;
@@ -27,16 +24,13 @@ export function createGitBadge(mark) {
   return badge;
 }
 
-/**
- * @param {{
- *   getPlatform: () => import('../platform/contract.js').Platform | null,
- *   getCwd: () => string,
- *   onChange?: (marks: ReturnType<typeof buildGitMarks>, repo: boolean) => void,
- *   onOpenFile: (relPath: string) => void,
- *   onShowDiff: (relPath: string, mark: string) => void,
- * }} opts
- */
-export function createEditorGit(opts) {
+export function createEditorGit(opts: {
+  getPlatform: () => import('../platform/contract.js').Platform | null,
+  getCwd: () => string,
+  onChange?: (marks: ReturnType<typeof buildGitMarks>, repo: boolean) => void,
+  onOpenFile: (relPath: string) => void,
+  onShowDiff: (relPath: string, mark: string) => void,
+}) {
   const el = document.createElement('details');
   el.className = 'editor-changes';
   el.hidden = true;

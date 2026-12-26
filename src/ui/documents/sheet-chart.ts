@@ -7,20 +7,20 @@ const W = 420;
 const H = 240;
 const PAD = { l: 44, r: 12, t: 12, b: 36 };
 
-function node(tag, attrs = {}, text) {
+function node<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string|number> = {}, text?: string) {
   const n = document.createElementNS(SVG, tag);
   for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
   if (text !== undefined) n.textContent = text;
   return n;
 }
 
-function niceMax(v) {
+function niceMax(v: number) {
   if (v <= 0) return 1;
   const p = 10 ** Math.floor(Math.log10(v));
   return Math.ceil(v / p) * p;
 }
 
-function axisFrame(svg, min, max) {
+function axisFrame(svg: SVGSVGElement, min: number, max: number) {
   const plotH = H - PAD.t - PAD.b;
   for (let i = 0; i <= 4; i += 1) {
     const value = min + ((max - min) * i) / 4;
@@ -30,7 +30,9 @@ function axisFrame(svg, min, max) {
   }
 }
 
-function cartesian(svg, type, series) {
+type ChartSeries = Parameters<typeof renderChart>[0]['series'];
+
+function cartesian(svg: SVGSVGElement, type: string, series: ChartSeries) {
   const cats = series[0]?.cats?.length ? series[0].cats : (series[0]?.vals || []).map((_, i) => String(i + 1));
   const all = series.flatMap(s => s.vals.filter(v => typeof v === 'number'));
   const min = Math.min(0, ...all);
@@ -38,7 +40,7 @@ function cartesian(svg, type, series) {
   axisFrame(svg, min, max);
   const plotW = W - PAD.l - PAD.r;
   const plotH = H - PAD.t - PAD.b;
-  const yOf = v => PAD.t + plotH - ((v - min) / (max - min || 1)) * plotH;
+  const yOf = (v: number) => PAD.t + plotH - ((v - min) / (max - min || 1)) * plotH;
   const n = Math.max(cats.length, 1);
   const band = plotW / n;
   cats.forEach((cat, i) => {
@@ -57,12 +59,12 @@ function cartesian(svg, type, series) {
       });
       return;
     }
-    const pts = s.vals.map((v, i) => (typeof v === 'number' ? [PAD.l + band * (i + 0.5), yOf(v)] : null)).filter(Boolean);
+    const pts = s.vals.map<[number, number]|null>((v, i) => (typeof v === 'number' ? [PAD.l + band * (i + 0.5), yOf(v)] : null)).filter(point => point !== null);
     if (!pts.length) return;
     const d = pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
     if (type === 'area') {
       const base = yOf(Math.max(min, 0)).toFixed(1);
-      svg.appendChild(node('path', { d: `${d} L${pts.at(-1)[0].toFixed(1)},${base} L${pts[0][0].toFixed(1)},${base} Z`, fill: color, 'fill-opacity': 0.35, stroke: color }));
+      svg.appendChild(node('path', { d: `${d} L${pts[pts.length - 1][0].toFixed(1)},${base} L${pts[0][0].toFixed(1)},${base} Z`, fill: color, 'fill-opacity': 0.35, stroke: color }));
     } else if (type === 'line') {
       svg.appendChild(node('path', { d, fill: 'none', stroke: color, 'stroke-width': 2 }));
     }
@@ -70,7 +72,7 @@ function cartesian(svg, type, series) {
   });
 }
 
-function horizontalBars(svg, series) {
+function horizontalBars(svg: SVGSVGElement, series: ChartSeries) {
   const cats = series[0]?.cats?.length ? series[0].cats : (series[0]?.vals || []).map((_, i) => String(i + 1));
   const all = series.flatMap(s => s.vals.filter(v => typeof v === 'number'));
   const max = niceMax(Math.max(0, ...all));
@@ -87,7 +89,7 @@ function horizontalBars(svg, series) {
   });
 }
 
-function pie(svg, series, hole) {
+function pie(svg: SVGSVGElement, series: ChartSeries, hole: boolean) {
   const s = series[0];
   if (!s) return;
   const vals = s.vals.map(v => (typeof v === 'number' && v > 0 ? v : 0));
@@ -100,7 +102,7 @@ function pie(svg, series, hole) {
     const slice = (v / total) * Math.PI * 2;
     const end = angle + slice;
     const large = slice > Math.PI ? 1 : 0;
-    const p = (a, rad) => `${(cx + rad * Math.cos(a)).toFixed(1)},${(cy + rad * Math.sin(a)).toFixed(1)}`;
+    const p = (a: number, rad: number) => `${(cx + rad * Math.cos(a)).toFixed(1)},${(cy + rad * Math.sin(a)).toFixed(1)}`;
     const d = slice >= Math.PI * 2 - 1e-6
       ? `M${cx - r},${cy} a${r},${r} 0 1,0 ${2 * r},0 a${r},${r} 0 1,0 ${-2 * r},0`
       : `M${cx},${cy} L${p(angle, r)} A${r},${r} 0 ${large} 1 ${p(end, r)} Z`;
@@ -113,11 +115,7 @@ function pie(svg, series, hole) {
   if (hole) svg.appendChild(node('circle', { cx, cy, r: r * 0.5, fill: 'var(--surface, #fff)' }));
 }
 
-/**
- * @param {{ title: string, type: string|null, rawType: string, anchor: string, series: { name: string, cats: string[], vals: (number|null)[] }[] }} chart
- * @returns {HTMLElement}
- */
-export function renderChart(chart) {
+export function renderChart(chart: { title: string, type: string|null, rawType: string, anchor: string, series: { name: string, cats: string[], vals: (number|null)[] }[] }): HTMLElement {
   const fig = document.createElement('figure');
   fig.className = 'doc-chart';
   const cap = document.createElement('figcaption');

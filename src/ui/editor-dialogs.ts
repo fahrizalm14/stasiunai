@@ -5,7 +5,7 @@ import { t } from '../core/i18n/index.js';
 import { manageDialog } from './dialog-lifecycle.js';
 import { setButtonBusy } from './spinner.js';
 
-export function createConfirmModal(host) {
+export function createConfirmModal(host: HTMLElement) {
   const dialog = document.createElement('dialog');
   dialog.className = 'stasiun-dialog editor-modal-dialog';
 
@@ -33,10 +33,8 @@ export function createConfirmModal(host) {
   host.appendChild(dialog);
 
   const ctrl = manageDialog(dialog, titleEl, confirmBtn, 'editor-confirm-title');
-  /** @type {(() => Promise<void>) | null} */
-  let handler = null;
-  /** @type {(() => void) | null} */
-  let dismissed = null;
+  let handler: (() => Promise<void>) | null = null;
+  let dismissed: (() => void) | null = null;
 
   dialog.addEventListener('close', () => {
     dialog.returnValue = '';
@@ -62,7 +60,7 @@ export function createConfirmModal(host) {
     }
   });
 
-  const open = ({ title, body, confirmLabel, danger = false, onConfirm, onClose = null }) => {
+  const open = ({ title, body, confirmLabel, danger = false, onConfirm, onClose = null }: { title: string, body: string, confirmLabel: string, danger?: boolean, onConfirm: () => Promise<void>, onClose?: (() => void) | null }) => {
     dismissed?.();
     dismissed = onClose;
     titleEl.textContent = title;
@@ -78,12 +76,8 @@ export function createConfirmModal(host) {
   return open;
 }
 
-/**
- * Ask before the editor opens a folder outside the chat. Dismissing the dialog in any way is a refusal.
- * @param {HTMLElement} host
- * @returns {(request: { name: string, folder: string }) => Promise<boolean>}
- */
-export function createAccessDialog(host) {
+/** Ask before the editor opens a folder outside the chat. Dismissing the dialog in any way is a refusal. */
+export function createAccessDialog(host: HTMLElement): (request: { name: string, folder: string }) => Promise<boolean> {
   const confirm = createConfirmModal(host);
   return ({ name, folder }) => new Promise(resolve => confirm({
     title: t('editor.access_title', { name }),
@@ -94,13 +88,9 @@ export function createAccessDialog(host) {
   }));
 }
 
-/**
- * Three-way decision for unsaved edits. Resolves to 'save', 'discard', or 'cancel'; dismissing the dialog
- * (Escape, clicking outside) is a cancel, so closing never loses edits by accident.
- * @param {HTMLElement} host
- * @returns {(options: { title: string, body: string, saveLabel?: string }) => Promise<'save'|'discard'|'cancel'>}
- */
-export function createUnsavedDialog(host) {
+/** Three-way decision for unsaved edits. Resolves to 'save', 'discard', or 'cancel'; dismissing the dialog
+(Escape, clicking outside) is a cancel, so closing never loses edits by accident. */
+export function createUnsavedDialog(host: HTMLElement) {
   const dialog = document.createElement('dialog');
   dialog.className = 'stasiun-dialog editor-modal-dialog editor-unsaved-dialog';
   const titleEl = document.createElement('h2');
@@ -124,9 +114,8 @@ export function createUnsavedDialog(host) {
   host.appendChild(dialog);
 
   const ctrl = manageDialog(dialog, titleEl, saveBtn, 'editor-unsaved-title');
-  /** @type {((choice: 'save'|'discard'|'cancel') => void) | null} */
-  let settle = null;
-  const finish = choice => {
+  let settle: ((choice: 'save'|'discard'|'cancel') => void) | null = null;
+  const finish = (choice: 'save'|'discard'|'cancel') => {
     const done = settle;
     settle = null;
     done?.(choice);
@@ -142,7 +131,7 @@ export function createUnsavedDialog(host) {
   discardBtn.addEventListener('click', () => finish('discard'));
   saveBtn.addEventListener('click', () => finish('save'));
 
-  const open = ({ title, body, saveLabel }) => new Promise(resolve => {
+  const open = ({ title, body, saveLabel }: { title: string, body: string, saveLabel?: string }) => new Promise<'save'|'discard'|'cancel'>(resolve => {
     settle?.('cancel');
     settle = resolve;
     titleEl.textContent = title;

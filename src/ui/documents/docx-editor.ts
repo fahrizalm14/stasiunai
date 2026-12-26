@@ -1,14 +1,18 @@
 // Word (.docx) editor: page view with editable paragraphs, basic tables, and images.
 // Paragraph edits commit in place without rebuilding the page or hijacking user focus.
 
+import type { Block, ImageView, ParagraphView, RunView } from '../../core/documents/docx-model.js';
+import type { OoxmlLibraries } from './doc-libs.js';
+import type { DocumentToast } from './doc-ui.js';
+
 import { openDocx } from '../../core/documents/docx-model.js';
 import { el, notice, separator, toolButton, toolbar } from './doc-ui.js';
 
-function readNodeText(node) {
+function readNodeText(node: HTMLElement) {
   return String(node.innerText ?? node.textContent ?? '').replace(/\r\n?/g, '\n').replace(/\n$/, '');
 }
 
-function renderRuns(node, runs) {
+function renderRuns(node: HTMLElement, runs: RunView[]) {
   const nodes = runs.map(r => {
     const span = el('span', '', r.text);
     if (r.bold) span.style.fontWeight = '700';
@@ -19,22 +23,18 @@ function renderRuns(node, runs) {
   node.replaceChildren(...nodes);
 }
 
-/**
- * @param {{ bytes: Uint8Array, libs: any, onChange: () => void, toast?: (m: string, o?: any) => void, pickImage?: () => Promise<Uint8Array|null> }} opts
- */
-export async function createDocxEditor({ bytes, libs, onChange, toast, pickImage }) {
+export async function createDocxEditor({ bytes, libs, onChange, toast, pickImage }: { bytes: Uint8Array, libs: OoxmlLibraries, onChange: () => void, toast?: DocumentToast, pickImage?: () => Promise<Uint8Array|null> }) {
   let renderToken = 0;
   let suppressRender = false;
   let pendingDirty = false;
   let lastReportedDirty = false;
-  /** @type {{ node: HTMLElement, block: any, commit: () => void } | null} */
-  let activeEdit = null;
+  let activeEdit: { node: HTMLElement, block: ParagraphView, commit: () => void } | null = null;
 
   const emitChange = () => {
     lastReportedDirty = model.isDirty() || pendingDirty;
     onChange();
   };
-  const setPendingDirty = next => {
+  const setPendingDirty = (next: boolean) => {
     pendingDirty = Boolean(next);
     const nowDirty = model.isDirty() || pendingDirty;
     if (nowDirty !== lastReportedDirty) emitChange();
@@ -45,10 +45,10 @@ export async function createDocxEditor({ bytes, libs, onChange, toast, pickImage
     xml: libs.xml,
     onChange: () => { if (!suppressRender) void render(); emitChange(); },
   });
-  /** @type {{ type: 'p'|'image', id: string, tableId?: string, row?: number, order: number } | null} */
-  let active = null;
+  type Selection = { type: 'p'|'image', id: string, tableId?: string, row?: number, order: number };
+  let active: Selection|null = null;
   let restoreOrder = -1;
-  let selectedImgNode = null;
+  let selectedImgNode: HTMLElement|null = null;
 
   const commitPending = () => {
     activeEdit?.commit();
@@ -56,9 +56,9 @@ export async function createDocxEditor({ bytes, libs, onChange, toast, pickImage
 
   const root = el('div', 'doc-editor doc-docx-editor');
   for (const w of model.warnings) root.appendChild(notice(w, 'info'));
-  const run = fn => async () => {
+  const run = (fn: () => void|Promise<void>) => async () => {
     commitPending();
-    try { await fn(); } catch (error) { toast?.(error.message, { tone: 'error' }); }
+    try { await fn(); } catch (error) { toast?.(error instanceof Error ? error.message : String(error), { tone: 'error' }); }
   };
   const newParaBtn = toolButton({ label: 'Paragraf baru', icon: 'plus', showLabel: true, onClick: run(() => { if (active?.type === 'p') { restoreOrder = active.order + 1; model.insertParagraphAfter(active.id); } }) });
   const delParaBtn = toolButton({ label: 'Hapus paragraf', icon: 'trash', onClick: run(() => { if (active?.type === 'p') { restoreOrder = Math.max(0, active.order - 1); model.deleteParagraph(active.id); } }) });
@@ -101,14 +101,15 @@ export async function createDocxEditor({ bytes, libs, onChange, toast, pickImage
   let order = 0;
   let totalParagraphs = 0;
   /** Active target before a re-render; re-resolved by document order afterwards. */
-  let pendingActive = null;
-  function paragraphEl(block, ctx) {
+  const pending: { active: Selection|null } = { active: null };
+  type ParagraphContext = { tableId?: string, row?: number };
+  function paragraphEl(block: ParagraphView, ctx: ParagraphContext) {
     const tag = block.style === 'title' || block.style === 'h1' ? 'h1' : block.style === 'h2' ? 'h2' : block.style === 'h3' ? 'h3' : 'p';
     const node = el(tag, `doc-para${block.list ? ' is-list' : ''}${block.editable ? '' : ' is-locked'}`);
     if (['center', 'right', 'both', 'end'].includes(block.align)) node.style.textAlign = block.align === 'both' ? 'justify' : block.align === 'end' ? 'right' : block.align;
     const myOrder = order++;
     node.dataset.order = String(myOrder);
-    if (pendingActive?.type === 'p' && pendingActive.order === myOrder) active = { type: 'p', id: block.id, order: myOrder, ...ctx };
+    if (pending.active?.type === 'p' && pending.active.order === myOrder) active = { type: 'p', id: block.id, order: myOrder, ...ctx };
     renderRuns(node, block.runs);
     for (const img of block.images) node.appendChild(imageEl(img, myOrder));
     const setActive = () => {
@@ -145,7 +146,7 @@ export async function createDocxEditor({ bytes, libs, onChange, toast, pickImage
           block.runs = text ? [{ text, bold: first.bold, italic: first.italic, underline: first.underline }] : [];
           node.setAttribute('aria-label', text ? `Paragraf: ${text.slice(0, 40)}` : 'Paragraf kosong');
         } catch (error) {
-          toast?.(error.message, { tone: 'error' });
+          toast?.(error instanceof Error ? error.message : String(error), { tone: 'error' });
         } finally {
           suppressRender = false;
         }
@@ -167,7 +168,7 @@ export async function createDocxEditor({ bytes, libs, onChange, toast, pickImage
           event.preventDefault();
           commit();
           restoreOrder = myOrder + 1;
-          try { model.insertParagraphAfter(block.id); } catch (error) { toast?.(error.message, { tone: 'error' }); }
+          try { model.insertParagraphAfter(block.id); } catch (error) { toast?.(error instanceof Error ? error.message : String(error), { tone: 'error' }); }
         } else if (event.key === 'Escape') {
           event.preventDefault();
           cancelling = true;
@@ -187,10 +188,10 @@ export async function createDocxEditor({ bytes, libs, onChange, toast, pickImage
     return node;
   }
 
-  function imageEl(img, paraOrder) {
+  function imageEl(img: ImageView, paraOrder: number) {
     const wrap = el('span', 'doc-img-wrap');
     wrap.dataset.imgOrder = String(paraOrder);
-    if (pendingActive?.type === 'image' && pendingActive.order === paraOrder) {
+    if (pending.active?.type === 'image' && pending.active.order === paraOrder) {
       active = { type: 'image', id: img.id, order: paraOrder };
       wrap.classList.add('is-selected');
       selectedImgNode = wrap;
@@ -199,7 +200,7 @@ export async function createDocxEditor({ bytes, libs, onChange, toast, pickImage
     wrap.setAttribute('role', 'button');
     wrap.setAttribute('aria-label', 'Gambar. Pilih untuk mengganti atau mengubah ukuran.');
     if (img.src) {
-      const image = /** @type {HTMLImageElement} */ (el('img', 'doc-img'));
+      const image = (el('img', 'doc-img') as HTMLImageElement);
       image.src = img.src;
       image.alt = '';
       image.style.width = `${img.widthPx}px`;
@@ -221,7 +222,7 @@ export async function createDocxEditor({ bytes, libs, onChange, toast, pickImage
     return wrap;
   }
 
-  function blocksEl(blocks, ctx = {}) {
+  function blocksEl(blocks: Block[], ctx: ParagraphContext = {}) {
     const frag = document.createDocumentFragment();
     for (const block of blocks) {
       if (block.kind === 'p') frag.appendChild(paragraphEl(block, ctx));
@@ -252,25 +253,27 @@ export async function createDocxEditor({ bytes, libs, onChange, toast, pickImage
     const blocks = await model.blocks();
     if (token !== renderToken) return;
     order = 0;
-    pendingActive = active;
+    pending.active = active;
     active = null;
     activeEdit = null;
     selectedImgNode = null;
     page.replaceChildren(blocksEl(blocks));
     totalParagraphs = order;
-    pendingActive = null;
+    pending.active = null;
     scroller.scrollTop = savedScrollTop;
     scroller.scrollLeft = savedScrollLeft;
     syncButtons();
     if (restoreOrder >= 0) {
       const targetOrder = restoreOrder;
       restoreOrder = -1;
-      const target = Array.from(/** @type {NodeListOf<HTMLElement>} */ (page.querySelectorAll('[tabindex="0"]'))).find(n => n.dataset?.order === String(targetOrder));
+      const target = Array.from((page.querySelectorAll('[tabindex="0"]') as NodeListOf<HTMLElement>)).find(n => n.dataset?.order === String(targetOrder));
       target?.focus();
-    } else if (hadFocusInPage && active) {
-      const target = active.type === 'image'
-        ? Array.from(/** @type {NodeListOf<HTMLElement>} */ (page.querySelectorAll('.doc-img-wrap'))).find(n => n.dataset?.imgOrder === String(active.order))
-        : Array.from(/** @type {NodeListOf<HTMLElement>} */ (page.querySelectorAll('[tabindex="0"]'))).find(n => n.dataset?.order === String(active.order));
+    } else if (hadFocusInPage) {
+      const selection = active as Selection|null;
+      if (!selection) return;
+      const target = selection.type === 'image'
+        ? Array.from((page.querySelectorAll('.doc-img-wrap') as NodeListOf<HTMLElement>)).find(n => n.dataset?.imgOrder === String(selection.order))
+        : Array.from((page.querySelectorAll('[tabindex="0"]') as NodeListOf<HTMLElement>)).find(n => n.dataset?.order === String(selection.order));
       target?.focus();
     }
   }
@@ -289,7 +292,7 @@ export async function createDocxEditor({ bytes, libs, onChange, toast, pickImage
     serialize: () => model.save(),
     afterSave: () => model.markSaved(),
     statusText: () => (totalParagraphs ? `${totalParagraphs} paragraf` : ''),
-    focus: () => /** @type {HTMLElement|null} */ (page.querySelector('[tabindex="0"]'))?.focus(),
+    focus: () => (page.querySelector('[tabindex="0"]') as HTMLElement|null)?.focus(),
     destroy() { renderToken += 1; },
     model,
   };
