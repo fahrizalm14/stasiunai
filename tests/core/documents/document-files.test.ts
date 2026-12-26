@@ -54,7 +54,7 @@ describe('core/documents/document-files', () => {
     const base = createNodePlatform();
     await writeFile(join(root, 'keep.docx'), await fixtureBytes('sample.docx'));
     const read = await readDocumentFile(base, root, 'keep.docx');
-    const platform = {
+    const platform: typeof base = {
       ...base,
       proc: {
         ...base.proc,
@@ -62,7 +62,7 @@ describe('core/documents/document-files', () => {
       },
     };
     await expect(saveDocumentFile(platform, root, 'keep.docx', Uint8Array.from([1, 2, 3]), { baseDigest: read.digest })).rejects.toThrow('disk penuh');
-    expect(new Uint8Array(await readFile(join(root, 'keep.docx')))).toEqual(read.bytes);
+    expect(new Uint8Array(await readFile(join(root, 'keep.docx')))).toEqual(new Uint8Array(read.bytes));
   }));
 
   test('stays inside the workspace and refuses credentials, symlinks, and existing targets for Save As', () => inTemp(async dir => {

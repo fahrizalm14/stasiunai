@@ -4,9 +4,11 @@ import { openXlsx } from '../../../src/core/documents/xlsx-model.js';
 import { openXls, XLS_SAVE_BLOCKED } from '../../../src/core/documents/xls-model.js';
 import { evaluateFormula, parseFormula, shiftFormula, FormulaUnsupported } from '../../../src/core/documents/formula.js';
 import { formatCellValue } from '../../../src/core/documents/xlsx-styles.js';
+import { must } from '../../platform/mock.js';
 import { fixtureBytes, ooxmlLibs, zipText, JSZip } from './libs.js';
 
-const evalWith = (src, cells = {}) => evaluateFormula(src, { sheet: 'S', getValue: (sheet, ref) => cells[`${sheet}!${ref}`] ?? cells[ref] ?? null });
+const evalWith = (src: string, cells: Record<string, string | number> = {}) =>
+  evaluateFormula(src, { sheet: 'S', getValue: (sheet, ref) => cells[`${sheet}!${ref}`] ?? cells[ref] ?? null });
 
 describe('formula engine', () => {
   test('arithmetic, precedence, comparison, text, and common functions', () => {
@@ -87,7 +89,7 @@ describe('xlsx model', () => {
       expect(await zipText(saved, part)).toBe(await zipText(original, part));
     }
     // The dependent sheet only gets a refreshed cached result.
-    expect(await zipText(saved, 'xl/worksheets/sheet2.xml')).toBe((await zipText(original, 'xl/worksheets/sheet2.xml')).replace('<v>120</v>', '<v>130</v>'));
+    expect(await zipText(saved, 'xl/worksheets/sheet2.xml')).toBe(must(await zipText(original, 'xl/worksheets/sheet2.xml'), 'sheet2.xml').replace('<v>120</v>', '<v>130</v>'));
     // Style-only edits keep shared strings.
     expect(await zipText(saved, 'xl/worksheets/sheet1.xml')).toMatch(/<c r="A3" t="s" s="\d+"><v>3<\/v><\/c>/);
   });

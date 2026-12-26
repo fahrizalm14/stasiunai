@@ -4,7 +4,7 @@ import { isChatOutputFolder, locateDocument, locateOutsideDocument } from '../..
 import { createNodePlatform } from '../../../src/platform/node.js';
 import { inTemp } from '../../temp.js';
 
-async function setup(dir) {
+async function setup(dir: string) {
   const home = await realpath(dir);
   const platform = createNodePlatform();
   platform.fs.home = async () => home;
