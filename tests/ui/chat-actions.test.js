@@ -8,9 +8,24 @@ import { createChatTurns } from '../../src/ui/turns.js';
 import { createMemoryServices } from '../../src/ui/memory-services.js';
 import { createMessageNode } from '../../src/ui/message-node.js';
 import { createStore } from '../../src/ui/state.js';
+import { chatActionRanges, parseMemoryRequest } from '../../src/core/chat-actions.js';
+import { finishChatOutputs } from '../../src/core/turn-artifacts.js';
 import { mapStoredMessage } from '../../src/ui/stored-chat.js';
 import { withStoreDir } from '../store/fixture.js';
 import { waitFor, withDOM } from './dom-fixture.js';
+
+const renderedText = el => {
+  const parts = [el.textContent || ''];
+  const walk = node => {
+    for (const child of node.children || []) {
+      const md = child.shadowRoot?.querySelector('.plain-fallback')?.textContent;
+      if (md) parts.push(md);
+      walk(child);
+    }
+  };
+  walk(el);
+  return parts.join('\n');
+};
 
 const fence = (name, body) => `\`\`\`${name}\n${body}\n\`\`\``;
 
@@ -134,3 +149,99 @@ test('memory action survives history, waits for confirmation and shares one stor
   expect(await notes.list()).toEqual([]);
   expect((await repo.getMessage(removed.id)).meta.memoryAction.status).toBe('applied');
 }), 20_000);
+
+test('protocol blocks stay hidden in Work Block and during streaming across memory, skill, plan-document and permission', async () => {
+  await withDOM(root => {
+    const base = {
+      id: 'm1',
+      role: 'assistant',
+      agent: 'claude',
+      model: 'claude-sonnet',
+      status: 'streaming',
+      text: 'Memeriksa konteks.\n\n```stasiunai-mem',
+      steps: [{ id: 's1', kind: 'read', title: 'Membaca', detail: 'a.js', state: 'done', textOffset: 18 }],
+    };
+    const node = createMessageNode(base, {});
+    root.append(node.el);
+    expect(renderedText(node.el)).not.toContain('stasiunai-mem');
+
+    // Unclosed memory block while streaming stays hidden
+    node.update({
+      ...base,
+      text: 'Memeriksa konteks.\n\n```stasiunai-memory\n{"action":"add","scope":"session"',
+    });
+    expect(renderedText(node.el)).not.toContain('stasiunai-memory');
+
+    // Unclosed skill and permission blocks while streaming stay hidden
+    node.update({
+      ...base,
+      text: 'Memeriksa konteks.\n\n```stasiunai-sk',
+    });
+    expect(renderedText(node.el)).not.toContain('stasiunai-sk');
+
+    node.update({
+      ...base,
+      text: 'Memeriksa konteks.\n\n```stasiunai-permission\nauto',
+    });
+    expect(renderedText(node.el)).not.toContain('stasiunai-permission');
+
+    // A block followed by more work produces no card, so it stays readable once the turn settles
+    const inWorkBlock = 'Catatan awal.\n\n```stasiunai-memory\n{"action":"add","scope":"session","text":"Tes"}\n```\n\nSelesai.';
+    node.update({
+      ...base,
+      status: 'done',
+      text: inWorkBlock,
+      steps: [{ id: 's1', kind: 'read', title: 'Membaca', detail: 'a.js', state: 'done', textOffset: inWorkBlock.indexOf('Selesai.') }],
+    });
+    expect(renderedText(node.el)).toContain('stasiunai-memory');
+    expect(renderedText(node.el)).toContain('Selesai.');
+
+    // 4-backtick skill block containing inner 3-backtick code fence renders skill card cleanly
+    const skillText = 'Skill siap ditinjau.\n\n````stasiunai-skill\n---\nname: contoh-skill\ndescription: Deskripsi contoh\n---\n\n```js\nconsole.log(1);\n```\n````';
+    node.update({
+      ...base,
+      status: 'done',
+      text: skillText,
+      steps: [],
+    });
+    expect(renderedText(node.el)).not.toContain('stasiunai-skill');
+    expect(node.el.querySelector('.ext-card')?.hidden).toBe(false);
+    expect(node.el.querySelector('.ext-card')?.textContent).toContain('contoh-skill');
+    node.cleanup();
+  });
+});
+
+test('rejected memory actions name the reason and keep the block in the answer', async () => {
+  const request = text => JSON.stringify({ action: 'add', scope: 'project', text });
+  expect(() => parseMemoryRequest(request('a'.repeat(501)))).toThrow('500 karakter');
+  expect(() => parseMemoryRequest(request('password=rahasia123'))).toThrow('data sensitif');
+  expect(() => parseMemoryRequest('{')).toThrow('format tidak valid');
+  expect(parseMemoryRequest(request('a'.repeat(500))).text).toHaveLength(500);
+
+  const message = { status: 'done', text: fence('stasiunai-memory', request('a'.repeat(501))) };
+  await finishChatOutputs({}, message, { outputRoot: '', plan: false, prepareMemory: async value => value });
+  expect(message.appActionError).toContain('500 karakter');
+  expect(message.appActionStart).toBeUndefined();
+});
+
+test('streaming hides only blocks that can still become a card', () => {
+  const block = fence('stasiunai-memory', '{}');
+  expect(chatActionRanges(`Siap.\n\n${block}`)).toHaveLength(1);
+  expect(chatActionRanges(`${block}\n\n${fence('stasiunai-plan', '- [x] a')}`)).toHaveLength(1);
+  expect(chatActionRanges(`Contoh:\n\n${block}\n\nItu formatnya.`)).toEqual([]);
+  expect(chatActionRanges('Kode:\n\n```s')).toEqual([]);
+  expect(chatActionRanges('Kode:\n\n```stasiunai-sk')).toHaveLength(1);
+});
+
+test('a permission block is hidden once its matching offer exists', async () => {
+  await withDOM(root => {
+    const text = `Perlu MCP.\n\n${fence('stasiunai-permission', 'mcp')}`;
+    const message = { id: 'p1', role: 'assistant', agent: 'claude', status: 'done', text, steps: [] };
+    const node = createMessageNode(message, {});
+    root.append(node.el);
+    expect(renderedText(node.el)).toContain('stasiunai-permission');
+    node.update({ ...message, mcpIssue: { canRetry: false } });
+    expect(renderedText(node.el)).not.toContain('stasiunai-permission');
+    node.cleanup();
+  });
+});

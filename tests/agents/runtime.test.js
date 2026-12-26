@@ -673,3 +673,33 @@ test('Codex one-shot releases the main answer at turn.completed and keeps subtas
   expect(backgroundSteps.at(-1)).toEqual(expect.objectContaining({ key: 'subagent:sub-1', state: 'done', background: true }));
   expect(backgroundSteps.filter(step => step.state === 'done')).toHaveLength(1);
 });
+
+test('a background prompt after an Auto turn is denied instead of left waiting', async () => {
+  const fake = createFakePlatform({ delay: 0 });
+  const written = [];
+  let output;
+  fake.proc.spawn = () => ({
+    onOutput(type, fn) { if (type === 'stdout') output = fn; },
+    onExit() {}, onError() {},
+    async write(data) {
+      const line = JSON.parse(data);
+      written.push(line);
+      if (line.type !== 'user') return;
+      for (const record of [
+        { type: 'system', subtype: 'init', session_id: 'idle-session' },
+        replay(line.message.content),
+        { type: 'result', subtype: 'success', result: 'Selesai' },
+      ]) output(`${JSON.stringify(record)}\n`);
+    },
+    async end() {}, async kill() {},
+  });
+  await collect(claude.run(fake, {
+    cwd: '/test', prompt: 'Mulai', permission: 'edit', keepAlive: true, warmIdleMs: 50, onApproval: () => {},
+  }));
+  output(`${JSON.stringify({ type: 'control_request', request_id: 'late',
+    request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'x' } } })}\n`);
+  await Bun.sleep(0);
+  expect(written.at(-1)).toMatchObject({
+    type: 'control_response', response: { request_id: 'late', response: { behavior: 'deny' } },
+  });
+});

@@ -1,6 +1,6 @@
 import { serverConfig } from '../chat-extensions.js';
 import {
-  deniedEvent, failureEvents, isWriteTool, limitEvent, parseRecord, permissionPreset, runAgent, attachAgent, sessionEvent,
+  deniedEvent, failureEvents, isWriteTool, limitEvent, parseRecord, claudeAsks, permissionPreset, runAgent, attachAgent, sessionEvent,
   step, terminalStatus, toolLabel, unknownStep, usageEvent,
 } from './common.js';
 import { AUTO_COMPACT_TOKENS, compactStep, limitsContext } from './context-limit.js';
@@ -41,10 +41,13 @@ export function buildArgs(opts) {
     const tools = ['Read', 'Glob', 'Grep', ...(opts.networkAccess === true && !opts.remote ? ['WebFetch', 'WebSearch'] : [])];
     args.push('--restricted', '--tools', tools.join(','));
   }
-  args.push('--disallowedTools', (preset === 'read' && !planMcp) || opts.minimal ? 'Artifact,Skill,mcp__*' : 'Artifact,Skill');
+  // The prompt channel also unlocks question and plan-mode tools, which Auto has no screen for.
+  const channelTools = preset === 'edit' && claudeAsks(opts)
+    ? ',AskUserQuestion,EnterPlanMode,ExitPlanMode,SendToProject,SendToProjectContext' : '';
+  args.push('--disallowedTools', (preset === 'read' && !planMcp) || opts.minimal ? 'Artifact,Skill,mcp__*' : `Artifact,Skill${channelTools}`);
   if (opts.artifactOutput && preset !== 'read') args.push('--add-dir', opts.artifactOutput);
   // Without this flag the CLI denies prompts itself and never sends can_use_tool.
-  if (preset === 'ask' && !opts.minimal && opts.onApproval) args.push('--permission-prompt-tool', 'stdio');
+  if (claudeAsks(opts)) args.push('--permission-prompt-tool', 'stdio');
   // Worktree sessions must not write into the origin checkout outside their working directory.
   const permissions = {};
   if (opts.protectWrites && !opts.minimal) permissions.blockWritesOutsideWorkingDirectories = true;

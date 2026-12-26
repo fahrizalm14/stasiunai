@@ -81,10 +81,13 @@ export function interactiveProtocol(options, send, emit, finish) {
     emit({ type: 'error', code, message: textMessage });
     finish(done('error'));
   };
-  // Auto never asks: like `codex exec`, a worktree chat stays in the workspace sandbox and others run without one.
+  // Like `codex exec`, an Auto worktree chat stays in the workspace sandbox and others run without one. Auto still asks
+  // about commands that Codex's own rules guard (`rm -f`), which `never` rejects without any event; leaving the
+  // sandbox stays refused.
   const auto = codex && preset === 'edit';
   const sandboxed = !auto || Boolean(options.protectWrites);
-  const policy = { approvalPolicy: auto ? 'never' : 'on-request', approvalsReviewer: 'user' };
+  const policy = { approvalPolicy: auto
+    ? { granular: { sandbox_approval: false, rules: true, mcp_elicitations: false } } : 'on-request', approvalsReviewer: 'user' };
   const codexEvents = codex ? codexAppEvents({
     emit, tools, publishPlan, finish,
     fail: error => {
@@ -104,7 +107,8 @@ export function interactiveProtocol(options, send, emit, finish) {
 
   function start() {
     call('init', 'initialize', codex
-      ? { clientInfo: { name: 'stasiunai', title: 'StasiunAI', version: '0.1.0' } }
+      // The granular approval policy is part of the experimental API.
+      ? { clientInfo: { name: 'stasiunai', title: 'StasiunAI', version: '0.1.0' }, ...(auto ? { capabilities: { experimentalApi: true } } : {}) }
       : { protocolVersion: 1, clientCapabilities: {} });
   }
 
@@ -126,10 +130,11 @@ export function interactiveProtocol(options, send, emit, finish) {
     // `app-server` cannot skip the user's config.toml, so only the servers chosen in the app stay enabled.
     const names = Object.keys(config?.mcp_servers ?? {});
     const allowed = new Set(options.serverNames ?? []);
-    const servers = Object.fromEntries(names.map(name => [name, { enabled: allowed.has(name) }]));
+    // Dotted keys switch off one server each. A `mcp_servers` table would replace the chosen servers from `-c`.
+    const disabled = Object.fromEntries(names.filter(name => !allowed.has(name)).map(name => [`mcp_servers.${name}.enabled`, false]));
     call('open', sessionId ? 'thread/resume' : 'thread/start', {
       ...policy, cwd, model, sandbox: sandboxed ? 'workspace-write' : 'danger-full-access',
-      ...(names.length ? { config: { mcp_servers: servers } } : {}), ...(sessionId ? { threadId: sessionId } : {}),
+      ...(Object.keys(disabled).length ? { config: disabled } : {}), ...(sessionId ? { threadId: sessionId } : {}),
     });
   }
 

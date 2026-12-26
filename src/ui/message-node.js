@@ -2,7 +2,7 @@ import { skillCard } from './extensions.js';
 import { getLocale, t } from '../core/i18n/index.js';
 import { createMessageTimeline } from './message-timeline.js';
 import { readChatAction } from '../core/chat-actions.js';
-import { planPermissionRange } from '../core/permission-block.js';
+import { planPermissionKind, planPermissionRange } from '../core/permission-block.js';
 import { createTurnChanges } from './turn-changes.js';
 import { enableCopy } from './clipboard.js';
 import { getAgentLabel } from './agents.js';
@@ -358,6 +358,11 @@ export function createMessageNode(msg, handlers) {
       lastSnap.status === nextMsg.status &&
       lastSnap.text === nextMsg.text &&
       lastSnap.answerOffset === nextMsg.answerOffset &&
+      lastSnap.appActionError === nextMsg.appActionError &&
+      lastSnap.blocked === nextMsg.blocked &&
+      lastSnap.mcpIssue === nextMsg.mcpIssue &&
+      lastSnap.networkIssue === nextMsg.networkIssue &&
+      lastSnap.appActionStart === nextMsg.appActionStart &&
       lastSnap.steps.length === steps.length &&
       steps.every((item, index) => item === lastSnap.steps[index]) &&
       lastSnap.durationMs === nextMsg.durationMs &&
@@ -377,6 +382,11 @@ export function createMessageNode(msg, handlers) {
       status: nextMsg.status,
       text: nextMsg.text,
       answerOffset: nextMsg.answerOffset,
+      appActionError: nextMsg.appActionError,
+      blocked: nextMsg.blocked,
+      mcpIssue: nextMsg.mcpIssue,
+      networkIssue: nextMsg.networkIssue,
+      appActionStart: nextMsg.appActionStart,
       steps: [...steps],
       durationMs: nextMsg.durationMs,
       error: nextMsg.error,
@@ -429,9 +439,11 @@ export function createMessageNode(msg, handlers) {
     workLabel.hidden = isStreaming || typeof nextMsg.durationMs !== 'number';
     if (!workLabel.hidden) workLabel.textContent = formatDuration(nextMsg.durationMs);
 
-    // Plan replies (Auto or MCP requests) hide their trailing permission block; the dock shows the choice.
-    const permissionRange = ['read-only', 'read'].includes(nextMsg.blocked?.permission ?? nextMsg.retryContext?.permission)
-      ? planPermissionRange(copyText) : null;
+    // A trailing permission block is hidden once the dock offers its choice: Plan turns, or a matching issue.
+    const requestKind = planPermissionKind(copyText);
+    const offered = ['read-only', 'read'].includes(nextMsg.blocked?.permission ?? nextMsg.retryContext?.permission)
+      || Boolean({ mcp: nextMsg.mcpIssue, network: nextMsg.networkIssue, auto: nextMsg.blocked }[requestKind ?? '']);
+    const permissionRange = offered ? planPermissionRange(copyText) : null;
     const paths = nextMsg.managedArtifacts && !isStreaming
       ? [...new Set(steps.filter(step => step.output && step.kind === 'file').map(step => step.detail))] : [];
     const showPath = handlers.displayPath ?? (path => path);
