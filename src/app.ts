@@ -27,7 +27,7 @@ import { openArtifact } from './ui/artifact-preview.js';
 import { createPopoverMenu } from './ui/conv-menu.js';
 import { createFolderPicker } from './ui/folder-picker.js';
 import { createFilePicker } from './ui/file-picker.js';
-import { listenForTauriDrop } from './platform/tauri.js';
+import { listenForTauriDrop, setTauriQuitGuard } from './platform/tauri.js';
 import { pickedFiles } from './ui/picked-files.js';
 import { createProjectDialog } from './ui/projects.js';
 import { createDeleteChatDialog } from './ui/delete-chat-dialog.js';
@@ -50,6 +50,7 @@ import { createSideChats } from './ui/side-chat.js';
 import { displayPath } from './ui/step-summary.js';
 import { wireNarrowDrawers } from './ui/drawers.js';
 import { bindCloseGuard, shouldConfirmBeforeUnload } from './ui/close-guard.js';
+import { bindQuitGuard, quitGuard } from './ui/quit-guard.js';
 import {
   createPermissionBanner,
   createSettingsDialog,
@@ -887,9 +888,19 @@ function mountChatShell() {
     }
   });
 
-  function bindNativeDrop() {
+  function busyState() {
+    return {
+      runningCount: store.countRunning(),
+      hasBackgroundWork: store.hasBackgroundWork(),
+      queuedCount: tasks.queue.all().filter(item => item.status === 'queued').length,
+      hasDirtyFiles: Boolean(codeEditor?.hasDirtyFiles()),
+    };
+  }
+
+  function bindTauriWindow() {
     if (store.state.platformMode !== 'tauri') return;
     unsubscribe();
+    bindQuitGuard(store.subscribe, () => quitGuard(busyState()), setTauriQuitGuard);
     void listenForTauriDrop(paths => {
       const platform = activePlatform;
       if (!platform || !canSend(store.state)) return;
@@ -900,15 +911,11 @@ function mountChatShell() {
       }).catch(() => toaster?.show(t('composer.error.attachment'), { tone: 'error' }));
     }).catch(() => toaster?.show(t('composer.error.attachment'), { tone: 'error' }));
   }
-  const unsubscribe = store.subscribe(bindNativeDrop);
+  const unsubscribe = store.subscribe(bindTauriWindow);
 
   // Always confirm before closing/reloading in desktop mode; otherwise warn only when busy or dirty (SPEC §4).
   bindCloseGuard(window, () => shouldConfirmBeforeUnload({
-    platformMode: store.state.platformMode,
-    runningCount: store.countRunning(),
-    hasBackgroundWork: store.hasBackgroundWork(),
-    queuedCount: tasks.queue.all().length,
-    hasDirtyFiles: Boolean(codeEditor?.hasDirtyFiles()),
+    platformMode: store.state.platformMode, ...busyState(),
   }));
 }
 

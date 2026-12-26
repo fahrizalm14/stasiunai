@@ -1,4 +1,6 @@
-import { createTauriPlatform } from '../src/platform/tauri.js';
+import { lockData, LOCK_FILE, LOCK_SQL } from '../src/platform/data-lock.js';
+import { createRelaySessions } from '../src/platform/relay-sessions.js';
+import { createTauriPlatform, createTauriRelay, setTauriQuitGuard } from '../src/platform/tauri.js';
 import { createArtifactFrame, releaseArtifactPreview } from '../src/ui/artifact-preview.js';
 import { createBrowserTab } from '../src/ui/panel-browser.js';
 import { contractCases } from './platform-contract.js';
@@ -6,6 +8,19 @@ import { contractCases } from './platform-contract.js';
 const platform = createTauriPlatform();
 const home = await platform.fs.home();
 const results: Record<string, string> = {};
+const sessions = createRelaySessions(createTauriRelay());
+
+// The first load starts a turn and a plain process, then reloads. The second load runs every check.
+if (!sessionStorage.getItem('reloaded')) {
+  const turn = sessions.start('reload-turn', '/bin/sh', ['-c', 'echo one; read line; echo "$line"; read line; echo "$line"']);
+  await new Promise<void>(resolve => turn.onOutput('stdout', () => resolve()));
+  await turn.write('two\n');
+  const plain = platform.proc.spawn('/bin/sleep', ['300']);
+  sessionStorage.setItem('plain-pid', String(await plain.pid));
+  sessionStorage.setItem('reloaded', '1');
+  location.reload();
+  await new Promise(() => {});
+}
 
 async function check(name: string, run: () => Promise<void>) {
   try {
@@ -108,6 +123,38 @@ await check('Browser iframe denies native command', async () => {
   if (!iframe) throw new Error('Browser tab did not mount an iframe');
   await checkFrame(iframe, container);
 });
+
+await check('a turn survives a page reload and other processes end', async () => {
+  const turn = sessions.attach('reload-turn');
+  let text = '';
+  const done = new Promise<number | null>(resolve => turn.onExit(resolve));
+  turn.onOutput('stdout', chunk => { text += chunk; });
+  await turn.write('three\n');
+  if (await done !== 0 || text !== 'one\ntwo\nthree\n') throw new Error(JSON.stringify(text));
+  const plain = await platform.proc.run('/bin/kill', ['-0', sessionStorage.getItem('plain-pid')!]);
+  if (plain.code === 0) throw new Error('The process of the old page is still running');
+});
+
+await check('the native data lock keeps other apps out', async () => {
+  const folder = `${home}/.stasiunai`;
+  if (!await lockData(platform, folder) || !await lockData(platform, folder)) throw new Error('Not locked');
+  const other = await platform.proc.run('/usr/bin/sqlite3', ['-batch', '-init', '/dev/null', '--', `${folder}/${LOCK_FILE}`], { input: LOCK_SQL });
+  if (other.code === 0 || !other.stderr.includes('database is locked')) throw new Error(JSON.stringify(other));
+});
+
+// Work that dev/tauri-contract.ts watches while it hides the window and quits. The command ignores SIGTERM and
+// leaves the process group, like a command of Codex.
+const busy = sessions.start('busy-turn', '/usr/bin/perl', ['-e',
+  '$| = 1; if (!fork) { setpgrp; $SIG{TERM} = "IGNORE"; print "pid $$\\n"; sleep 60 while 1 } while (1) { print "tick\\n"; select(undef, undef, undef, 0.2) }']);
+let saved = Promise.resolve();
+const save = (file: string, text: string) => { saved = saved.then(() => platform.fs.appendText(`${home}/${file}`, text)); };
+busy.onOutput('stdout', chunk => {
+  for (const line of chunk.trim().split('\n')) save(line === 'tick' ? 'ticks' : 'command-pid', `${line.replace('pid ', '')}\n`);
+});
+save('visibility', `${document.visibilityState}\n`);
+document.addEventListener('visibilitychange', () => save('visibility', `${document.visibilityState}\n`));
+await setTauriQuitGuard({ title: 'Contract', message: 'Busy', quit: 'Quit', cancel: 'Cancel' });
+setInterval(() => void platform.fs.exists(`${home}/allow-quit`).then(allowed => allowed ? setTauriQuitGuard(null) : undefined), 250);
 
 const report = `${home}/contract-results.json`;
 await platform.fs.writeText(`${report}.tmp`, JSON.stringify(results, null, 2));

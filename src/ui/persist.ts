@@ -1,4 +1,6 @@
-import { openStore } from '../core/store/repo.js';
+import type { openStore } from '../core/store/repo.js';
+import { openAppStore } from '../core/store/open-app-store.js';
+import { t } from '../core/i18n/index.js';
 import { createConversationService } from '../core/conversations.js';
 import { createProjectService, DEFAULTS_SETTING } from '../core/projects.js';
 import { createWorkspaceFiles, type WorkspaceFiles } from '../core/workspace-files.js';
@@ -37,7 +39,7 @@ interface MoveResult {
 
 export interface PersistenceDeps {
   store: Store;
-  openStoreImpl?: typeof openStore;
+  openStoreImpl?: (platform: Platform) => ReturnType<typeof openStore>;
   createChats?: typeof createConversationService;
   createProjects?: typeof createProjectService;
   onAlignModel?: (conv: Conversation) => void;
@@ -127,7 +129,7 @@ function conversationDefaults(defaults: GlobalDefaults = {}): ConversationDefaul
 
 export function createPersistence({
   store,
-  openStoreImpl = openStore,
+  openStoreImpl = openAppStore,
   createChats = createConversationService,
   createProjects = createProjectService,
   onAlignModel = () => {},
@@ -178,15 +180,18 @@ export function createPersistence({
     state.storageOpening = true;
     state.storageError = '';
     initialization = (async () => {
+      let code: unknown;
       for (const delay of [500, 1500, null]) {
         try {
           await initialize(platform);
           return;
-        } catch {
+        } catch (error) {
+          code = (error as { code?: unknown } | null)?.code;
           if (delay !== null) await waitForStorageRetry(delay);
         }
       }
-      state.storageError = 'Penyimpanan riwayat tidak tersedia. Percakapan berjalan di memori sementara.';
+      state.storageError = code === 'ELOCKED' ? t('storage.locked') : code === 'EBACKUP' ? t('storage.backup')
+        : 'Penyimpanan riwayat tidak tersedia. Percakapan berjalan di memori sementara.';
     })().finally(() => {
       initialization = null;
       state.storageOpening = false;

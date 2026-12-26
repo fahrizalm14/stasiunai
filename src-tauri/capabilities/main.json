@@ -30,6 +30,10 @@
     "allow-app-set-badge",
     "allow-app-open-path",
     "allow-preview-put",
-    "allow-preview-remove"
+    "allow-preview-remove",
+    "allow-app-lock-data",
+    "allow-app-set-quit-guard",
+    "allow-relay-listen",
+    "allow-relay-send"
   ]
 }

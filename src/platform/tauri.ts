@@ -1,3 +1,4 @@
+import type { Relay } from './relay-sessions.js';
 import type { ExecResult, OutputChannel, Platform, ProcessHandle, PtyHandle, RunOptions, SpawnOptions } from './contract.js';
 
 type Channel<T> = { onmessage: (message: T) => void };
@@ -210,4 +211,33 @@ export function removeTauriPreview(url: string) {
 
 export function listenForTauriDrop(listener: (paths: string[]) => void) {
   return api()!.event.listen<{ paths: string[] }>('tauri://drag-drop', ({ payload }) => listener(payload.paths));
+}
+
+/** Channel between the visible page and the hidden session page (src-tauri/src/relay.rs). */
+export function createTauriRelay(): Relay {
+  return {
+    listen(onMessages) {
+      const onMessage = new (api()!.core.Channel)<string[]>();
+      onMessage.onmessage = onMessages;
+      return call('relay_listen', { onMessage });
+    },
+    send: messages => call('relay_send', { messages }),
+  };
+}
+
+/** Held by the native process, so it outlives a page reload. */
+export function lockTauriData() {
+  return call<boolean>('app_lock_data');
+}
+
+export interface QuitGuard {
+  title: string;
+  message: string;
+  quit: string;
+  cancel: string;
+}
+
+/** Text of the dialog shown before quitting; null quits without asking. */
+export function setTauriQuitGuard(guard: QuitGuard | null) {
+  return call<void>('app_set_quit_guard', { guard });
 }

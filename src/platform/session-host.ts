@@ -1,11 +1,15 @@
-// Bridge-owned persistent process sessions. A session belongs to the bridge service, not to a
-// WebSocket, so a closed or reloaded UI no longer kills it and can attach again by turn ID.
-// State lives in memory: if the bridge itself restarts, sessions are gone and report "missing".
+// Host-owned persistent process sessions. A session belongs to the host (the dev bridge service or the
+// hidden Tauri session page), not to the UI, so a closed or reloaded UI no longer kills it and can attach
+// again by turn ID. State lives in memory: if the host itself restarts, sessions are gone and report "missing".
 
-import { lineBuffer, parseRecord, type AgentOptions } from '../src/core/agents/common.js';
-import { interactiveProcess } from '../src/core/agents/interactive-process.js';
-import type { InteractiveOptions } from '../src/core/agents/interactive-protocols.js';
-import type { KillSignal, OutputChannel, Platform, ProcessHandle, SpawnOptions } from '../src/platform/contract.js';
+import { lineBuffer, parseRecord, type AgentOptions } from '../core/agents/common.js';
+import { interactiveProcess } from '../core/agents/interactive-process.js';
+import type { InteractiveOptions } from '../core/agents/interactive-protocols.js';
+import type { KillSignal, OutputChannel, Platform, ProcessHandle, SpawnOptions } from './contract.js';
+import {
+  errorCode, isRecord, optionalKillSignal, requireSafeInt, requireString, requireStringArray, rpcError,
+  type RpcMethods, type RpcSend,
+} from './rpc.js';
 
 interface OutputEvent {
   seq: number;
@@ -50,14 +54,6 @@ interface SessionStartOptions extends SpawnOptions {
 
 const DEFAULT_LIMITS = { bufferBytes: 4 * 1024 * 1024, retainMs: 10 * 60_000, maxSessions: 16 };
 const PERMISSIONS = new Set<string>(['read-only', 'workspace-write', 'ask', 'full', 'read', 'edit']);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function errorCode(error: unknown): string | undefined {
-  return isRecord(error) && typeof error.code === 'string' ? error.code : undefined;
-}
 
 function optionalString(value: unknown, label: string): string | undefined {
   if (value === undefined) return undefined;
@@ -164,10 +160,6 @@ function parseApprovalEvent(data: string): ApprovalEvent | null {
   const record = parseRecord(data);
   if (!record) return null;
   return { type: record.type, id: record.id };
-}
-
-function rpcError(code: string, message: string) {
-  return Object.assign(new Error(message), { code });
 }
 
 export function createSessionHost({ platform, limits = {} }: { platform: Platform; limits?: Partial<typeof DEFAULT_LIMITS> }) {
@@ -337,6 +329,45 @@ export function createSessionHost({ platform, limits = {} }: { platform: Platfor
         if (!session.exit && !session.error) void Promise.resolve(session.handle.kill('SIGKILL')).catch(() => {});
       }
       sessions.clear();
+    },
+  };
+}
+
+export type SessionHost = ReturnType<typeof createSessionHost>;
+
+/** RPC methods for one connected UI. `detachAll` only stops its listeners; the sessions keep running. */
+export function sessionMethods(sessions: SessionHost, send: RpcSend): { methods: RpcMethods; detachAll: () => void } {
+  const attached = new Map<number, () => void>();
+
+  function attach(callId: number, turnId: string, fromSeq: number) {
+    attached.get(callId)?.();
+    const { detach, ...info } = sessions.attach(turnId, fromSeq, (event, args) => send({ handle: callId, event, args }));
+    attached.set(callId, detach);
+    return info;
+  }
+
+  return {
+    methods: {
+      'session.start': (_, id, cmd, args, opts) => sessions.start(
+        requireString(id, 'ID sesi'),
+        requireString(cmd, 'Perintah sesi'),
+        requireStringArray(args, 'Argumen sesi'),
+        opts,
+      ),
+      'session.attach': (callId, turnId, fromSeq) => attach(
+        callId,
+        requireString(turnId, 'ID giliran'),
+        fromSeq === undefined ? 0 : requireSafeInt(fromSeq, 'fromSeq'),
+      ),
+      'session.status': (_, id) => sessions.status(requireString(id, 'ID sesi')),
+      'session.list': () => sessions.list(),
+      'session.write': (_, id, data) => sessions.write(requireString(id, 'ID sesi'), requireString(data, 'Data stdin')),
+      'session.end': (_, id) => sessions.end(requireString(id, 'ID sesi')),
+      'session.kill': (_, id, signal) => sessions.kill(requireString(id, 'ID sesi'), optionalKillSignal(signal)),
+    },
+    detachAll() {
+      for (const detach of attached.values()) detach();
+      attached.clear();
     },
   };
 }

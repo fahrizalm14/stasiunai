@@ -26,6 +26,8 @@ Centang pekerjaan setelah hasilnya diverifikasi. Kriteria per tahap ada di [STAG
 
 - [x] **Build dan aset lokal (#179 tahap 2).** Bun menghasilkan `dist/`, bridge menyajikan hasil build, dan pustaka antarmuka dimuat dari modul atau aset lokal. Uji ulang pemasangan artifact Claude Desktop masih terbuka.
 
+- [x] **Siklus hidup dan data Tauri (#179 tahap 5).** Jendela disembunyikan saat ditutup, konfirmasi keluar, sesi bertahan saat UI dimuat ulang, satu instance, kunci data bersama artifact, dan cadangan database. Diuji dengan `bun dev/tauri-contract.ts` dan salinan database lama. Belum diuji: giliran CLI asli di aplikasi Tauri, dialog keluar dengan mouse, logout macOS, dan kunci dari artifact terpasang.
+
 ### Ruang kerja dan riwayat
 
 - [x] Perbarui Rencana saat event tiba dan pertahankan chat aktif ketika chat lain selesai.

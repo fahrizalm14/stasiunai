@@ -1,0 +1,16 @@
+{
+  "identifier": "sessions",
+  "description": "Hidden page that owns agent turns",
+  "local": true,
+  "webviews": [
+    "sessions"
+  ],
+  "permissions": [
+    "allow-proc-spawn",
+    "allow-proc-write",
+    "allow-proc-end",
+    "allow-proc-kill",
+    "allow-relay-listen",
+    "allow-relay-send"
+  ]
+}

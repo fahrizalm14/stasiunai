@@ -22,6 +22,10 @@ fn main() {
         "app_open_path",
         "preview_put",
         "preview_remove",
+        "app_lock_data",
+        "app_set_quit_guard",
+        "relay_listen",
+        "relay_send",
     ];
     tauri_build::try_build(tauri_build::Attributes::new()
         .app_manifest(tauri_build::AppManifest::new().commands(commands)))

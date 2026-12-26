@@ -21,6 +21,8 @@ async function startFixture() {
     outdir: assets,
   });
   if (!built.success) throw new AggregateError(built.logs);
+  const host = await Bun.build({ entrypoints: [join(root, 'session-host.html')], target: 'browser', outdir: assets });
+  if (!host.success) throw new AggregateError(host.logs);
   await writeFile(join(assets, 'platform-contract.html'), '<!doctype html><html><head><meta charset="utf-8"><script type="module" src="./platform-contract-tauri.js"></script></head><body></body></html>');
 
   const server = Bun.serve({
@@ -70,6 +72,19 @@ try {
 <key>CFBundleName</key><string>${name}</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 </dict></plist>`);
+  await launch();
+  if (manual) console.log(`App opened with mock home: ${home}`);
+  else {
+    const results = await readFixtureReport();
+    Object.assign(results, await checkLifecycle());
+    console.log(results);
+    process.exitCode = Number(Object.values(results).some(value => value !== 'pass'));
+  }
+} finally {
+  server?.stop(true);
+}
+
+async function launch() {
   const opened = Bun.spawn([
     '/usr/bin/open', '-n',
     '--env', `HOME=${home}`,
@@ -82,12 +97,7 @@ try {
     stdout: 'inherit',
   });
   if (await opened.exited !== 0) throw new Error('LaunchServices could not open the fixture app');
-  if (manual) console.log(`App opened with mock home: ${home}`);
-  else await readFixtureReport();
-} finally {
-  server?.stop(true);
 }
-
 
 async function readFixtureReport() {
   const report = join(home, 'contract-results.json');
@@ -95,12 +105,64 @@ async function readFixtureReport() {
   while (Date.now() < deadline) {
     const content = await readFile(report, 'utf8').catch(() => '');
     if (content) {
-      const results: Record<string, string> = JSON.parse(content);
-      console.log(results);
-      process.exitCode = Number(Object.values(results).some(value => value !== 'pass'));
-      return;
+      return JSON.parse(content) as Record<string, string>;
     }
     await Bun.sleep(250);
   }
   throw new Error(`Fixture timed out: ${report}`);
+}
+
+/** Hide the window, start the app again, and quit, while a turn started by the fixture page keeps working. */
+async function checkLifecycle() {
+  const results: Record<string, string> = {};
+  const lines = async (file: string) => (await readFile(join(home, file), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean);
+  const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const request = (name: string) => writeFile(join(home, `request-${name}`), '');
+  async function until(ready: () => unknown, label: string) {
+    const deadline = Date.now() + 10_000;
+    while (!await ready()) {
+      if (Date.now() > deadline) throw new Error(`Timed out: ${label}`);
+      await Bun.sleep(100);
+    }
+  }
+  async function check(name: string, run: () => Promise<void>) {
+    try { await run(); results[name] = 'pass'; } catch (error) { results[name] = String(error); }
+  }
+  await until(async () => (await lines('command-pid')).length && (await lines('ticks')).length, 'fixture turn');
+  const app = Number((await lines('.stasiunai/app-instance.lock'))[0]);
+  const command = Number((await lines('command-pid'))[0]);
+  const visibility = async () => (await lines('visibility')).at(-1);
+
+  await check('closing the window hides it and the turn keeps running', async () => {
+    await request('close');
+    await until(async () => await visibility() === 'hidden', 'hidden window');
+    // Long enough to notice timers or pages that macOS slows down in the background.
+    const before = (await lines('ticks')).length;
+    await Bun.sleep(20_000);
+    const ticks = (await lines('ticks')).length - before;
+    if (ticks < 70) throw new Error(`Only ${ticks} of about 100 ticks arrived while hidden`);
+  });
+  await check('starting the app again shows the first copy', async () => {
+    await launch();
+    await until(async () => await visibility() === 'visible', 'visible window');
+    if (Number((await lines('.stasiunai/app-instance.lock'))[0]) !== app || !alive(app)) throw new Error('Another copy took over');
+  });
+  await check('quitting asks while work is active, and cancel keeps it', async () => {
+    await request('quit');
+    await Bun.sleep(3_000);
+    if (!alive(app)) throw new Error('Quit without asking');
+    await request('dismiss');
+    const before = (await lines('ticks')).length;
+    await until(async () => (await lines('ticks')).length > before + 5, 'turn after cancel');
+  });
+  await check('quitting stops every descendant process', async () => {
+    await writeFile(join(home, 'allow-quit'), '');
+    await Bun.sleep(1_000);
+    await request('quit');
+    await until(() => !alive(app), 'app exit');
+    await until(() => !alive(command), 'command exit');
+  });
+  // Leave nothing behind when a check failed.
+  for (const pid of [app, command]) if (pid > 1 && alive(pid)) process.kill(pid, 'SIGKILL');
+  return results;
 }
