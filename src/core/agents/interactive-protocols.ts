@@ -1,5 +1,5 @@
 // Single-turn RPC clients. The process owner runs the handshake exactly once, including across UI reloads.
-import { normalizeTodos, planStep } from '../plans.js';
+import { normalizeTodos, planStep } from './plan-step.js';
 import { isInsidePath, normalizeAbsolutePath } from '../scoped-files.js';
 import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.js';
 import { inclusiveInput } from './agy-usage.js';
@@ -7,13 +7,37 @@ import { failureEvents, step } from './common.js';
 import { acpStepInfo, acpToolKind, createAcpBackground, isAcpMcpTool, isAcpWebTool } from './acp-tools.js';
 import { codexAppEvents } from './codex-app-events.js';
 
-const text = value => typeof value === 'string' ? value : '';
-const lines = (...items) => items.map(text).filter(Boolean).join('\n');
-const codexErrorCode = error => typeof error?.codexErrorInfo === 'string' ? error.codexErrorInfo : undefined;
-const done = status => ({ type: 'done', status });
-const keyOf = id => typeof id + ':' + id;
+import { array, finite, isRecord, numeric, record, records, text, type CliRecord } from './cli-data.js';
+import type { AgentEvent, AgentOptions } from './common.js';
+import type { DoneEvent } from './stream-state.js';
 
-export function interactiveProtocol(options, send, emit, finish) {
+export type RpcId = string | number;
+export type RpcFinish = (event: DoneEvent | null, hold?: boolean) => void;
+type RpcWrite = (message: CliRecord) => void;
+type Emit = (event: AgentEvent) => void;
+
+export interface InteractiveOptions {
+  agent: 'codex' | 'agy';
+  cwd: string;
+  prompt: string;
+  sessionId?: string;
+  model?: string;
+  effort?: string;
+  permission?: AgentOptions['permission'];
+  sideChat?: boolean;
+  protectWrites?: boolean;
+  networkAccess?: boolean;
+  mcpAccess?: boolean;
+  artifactOutput?: string;
+  servers?: (CliRecord & { name: string })[];
+  serverNames?: string[];
+}
+const lines = (...items: unknown[]) => items.map(text).filter(Boolean).join('\n');
+
+const done = (status: DoneEvent['status']): DoneEvent => ({ type: 'done', status });
+const keyOf = (id: RpcId) => typeof id + ':' + id;
+
+export function interactiveProtocol(options: InteractiveOptions, send: RpcWrite, emit: Emit, finish: RpcFinish) {
   const codex = options.agent === 'codex';
   const { sessionId, cwd, prompt, model, effort } = options;
   const fork = !codex && Boolean(options.sideChat && sessionId);
@@ -22,26 +46,26 @@ export function interactiveProtocol(options, send, emit, finish) {
       : 'ask';
   const baseRoot = normalizeAbsolutePath(cwd);
   const writableRoots = [cwd, options.artifactOutput].map(normalizeAbsolutePath).filter(Boolean);
-  function outsideWritable(target) {
+  function outsideWritable(target: unknown) {
     const raw = text(target).trim();
     if (!raw || !writableRoots.length) return false;
     const resolved = normalizeAbsolutePath(raw.startsWith('/') ? raw : baseRoot ? `${baseRoot}/${raw}` : '');
     if (!resolved) return true;
     return !writableRoots.some(root => resolved === root || isInsidePath(root, resolved));
   }
-  const pending = new Map();
-  const tools = new Map();
+  const pending = new Map<string, (allow: boolean) => void>();
+  const tools = new Map<string, CliRecord>();
   let active = false;
-  let session;
+  let session = '';
   let stage = 'init';
-  let configQueue = [];
+  const configQueue: { configId: string; value: string }[] = [];
   let lastPlan = '';
   let acpContextTokens = 0;
   let acpContextWindow = 0;
   let thoughtIndex = 0;
   let thoughtActive = false;
   let thoughtText = '';
-  const seenRequests = new Set();
+  const seenRequests = new Set<string>();
   const background = createAcpBackground(emit);
   function finishThought() {
     if (!thoughtActive) return;
@@ -50,32 +74,33 @@ export function interactiveProtocol(options, send, emit, finish) {
     thoughtText = '';
     thoughtIndex += 1;
   }
-  function emitAcpUsage(usage) {
-    if (!usage && !(acpContextTokens > 0)) return;
-    const uncachedTokens = Number(usage?.inputTokens ?? 0);
-    const outputTokens = Number(usage?.outputTokens ?? 0);
+  function emitAcpUsage(value: unknown) {
+    if (!isRecord(value) && !(acpContextTokens > 0)) return;
+    const usage = record(value);
+    const uncachedTokens = numeric(usage.inputTokens ?? 0);
+    const outputTokens = numeric(usage.outputTokens ?? 0);
     const cacheReadTokens = usage?.cachedReadTokens ?? usage?.cacheReadTokens;
     const cacheWriteTokens = usage?.cachedWriteTokens ?? usage?.cacheWriteTokens;
-    const thinkingTokens = Number(usage?.thoughtTokens ?? usage?.thinkingTokens ?? 0);
+    const thinkingTokens = numeric(usage.thoughtTokens ?? usage?.thinkingTokens ?? 0);
     emit({
       type: 'usage',
       usageScope: 'turn',
       inputTokens: inclusiveInput(uncachedTokens, cacheReadTokens, cacheWriteTokens),
       outputTokens: Number.isFinite(outputTokens) ? outputTokens : 0,
-      ...(Number.isFinite(cacheReadTokens) && cacheReadTokens >= 0 ? { cacheReadTokens } : {}),
-      ...(Number.isFinite(cacheWriteTokens) && cacheWriteTokens >= 0 ? { cacheWriteTokens } : {}),
+      ...(finite(cacheReadTokens) && cacheReadTokens >= 0 ? { cacheReadTokens } : {}),
+      ...(finite(cacheWriteTokens) && cacheWriteTokens >= 0 ? { cacheWriteTokens } : {}),
       ...(Number.isFinite(thinkingTokens) && thinkingTokens > 0 ? { thinkingTokens } : {}),
       ...(acpContextTokens > 0 ? { contextTokens: acpContextTokens } : {}),
       ...(acpContextWindow > 0 ? { contextWindow: acpContextWindow } : {}),
     });
   }
-  function append(delta) {
+  function append(delta: string) {
     if (!delta) return;
     emit({ type: 'text', delta });
   }
-  const call = (id, method, params) => send({ id, method, params });
-  const reply = (id, result) => send({ id, result });
-  const fail = message => {
+  const call = (id: RpcId, method: string, params: CliRecord) => send({ id, method, params });
+  const reply = (id: RpcId, result: CliRecord) => send({ id, result });
+  const fail = (message: string) => {
     const textMessage = message || (preset === 'ask' ? 'Agen tidak dapat memulai mode Tanya.' : 'Agen tidak dapat memulai sesi.');
     const code = isMissingSessionError(options.agent, textMessage) ? MISSING_SESSION_CODE : 'EPROTO';
     emit({ type: 'error', code, message: textMessage });
@@ -91,7 +116,8 @@ export function interactiveProtocol(options, send, emit, finish) {
   const codexEvents = codex ? codexAppEvents({
     emit, tools, publishPlan, finish,
     fail: error => {
-      for (const event of failureEvents('codex', { message: error?.message, code: codexErrorCode(error) }, 'EPROTO')) emit(event);
+      const { message, codexErrorInfo } = record(error);
+      for (const event of failureEvents('codex', { message, code: text(codexErrorInfo) || undefined }, 'EPROTO')) emit(event);
       finish(done('error'));
     },
     resolved(requestId) {
@@ -100,8 +126,8 @@ export function interactiveProtocol(options, send, emit, finish) {
     },
     refused: item => {
       if (!auto || !sandboxed) return;
-      const path = item.changes?.map(change => text(change?.path)).find(outsideWritable);
-      if (path || item.status === 'declined') emit({ type: 'denied', tool: 'Perubahan file', write: true, path: path || text(item.changes?.[0]?.path) });
+      const path = records(item.changes).map(change => text(change.path)).find(outsideWritable);
+      if (path || item.status === 'declined') emit({ type: 'denied', tool: 'Perubahan file', write: true, path: path || text(records(item.changes)[0]?.path) });
     },
   }) : null;
 
@@ -125,10 +151,10 @@ export function interactiveProtocol(options, send, emit, finish) {
     } else call('run', 'session/prompt', { sessionId: session, prompt: [{ type: 'text', text: prompt }] });
   }
 
-  function openThread(config) {
+  function openThread(config: CliRecord) {
     stage = 'open';
     // `app-server` cannot skip the user's config.toml, so only the servers chosen in the app stay enabled.
-    const names = Object.keys(config?.mcp_servers ?? {});
+    const names = Object.keys(record(config.mcp_servers));
     const allowed = new Set(options.serverNames ?? []);
     // Dotted keys switch off one server each. A `mcp_servers` table would replace the chosen servers from `-c`.
     const disabled = Object.fromEntries(names.filter(name => !allowed.has(name)).map(name => [`mcp_servers.${name}.enabled`, false]));
@@ -138,14 +164,16 @@ export function interactiveProtocol(options, send, emit, finish) {
     });
   }
 
-  function response({ id, error, result }) {
+  function response({ id, error: wireError, result: wireResult }: CliRecord) {
+    const result = record(wireResult);
+    const error = record(wireError);
     if (id !== stage) return;
     // An older CLI without `config/read` still opens the thread, with the server list it already has.
     if (id === 'settings') {
-      if (error) emit({ type: 'info', message: 'Versi Codex ini tidak dapat membaca konfigurasi, jadi server MCP pribadi ikut dimuat.' });
-      return openThread(result?.config);
+      if (wireError) emit({ type: 'info', message: 'Versi Codex ini tidak dapat membaca konfigurasi, jadi server MCP pribadi ikut dimuat.' });
+      return openThread(record(result.config));
     }
-    if (error || !result) return fail(/authentication required/i.test(error?.message)
+    if (wireError || !isRecord(wireResult)) return fail(/authentication required/i.test(text(error.message))
       ? 'Masuk ke akun CLI terlebih dahulu untuk melanjutkan.' : text(error?.message));
     if (id === 'init') {
       stage = 'open';
@@ -155,60 +183,62 @@ export function interactiveProtocol(options, send, emit, finish) {
         call('settings', 'config/read', { cwd, includeLayers: false });
       } else {
         const mcpServers = options.servers ?? [];
-        if (mcpServers.some(server => server.type === 'http') && !result.agentCapabilities?.mcpCapabilities?.http) {
+        const capabilities = record(result.agentCapabilities);
+        if (mcpServers.some(server => server.type === 'http') && !record(capabilities.mcpCapabilities).http) {
           return fail('ACP tidak mendukung server MCP HTTP yang aktif. Nonaktifkan server tersebut dahulu.');
         }
-        if (fork && !result.agentCapabilities?.sessionCapabilities?.fork && !result.agentCapabilities?.session_capabilities?.fork) {
+        if (fork && !record(capabilities.sessionCapabilities).fork && !record(capabilities.session_capabilities).fork) {
           return fail('Versi CLI Antigravity ini belum mendukung fork sesi untuk /btw.');
         }
         const method = fork ? 'session/fork' : sessionId ? 'session/load' : 'session/new';
         call('open', method, { cwd, mcpServers, sessionId });
       }
     } else if (id === 'open') {
-      session = codex ? result.thread?.id : fork ? result.sessionId : sessionId || result.sessionId;
+      session = codex ? text(record(result.thread).id) : fork ? text(result.sessionId) : sessionId || text(result.sessionId);
       if (!text(session) || (!fork && sessionId && session !== sessionId)) return fail('ID sesi agen tidak cocok.');
       if (fork && session === sessionId) return fail('ACP gagal membuat fork sesi terpisah.');
-      if (codex) codexEvents.open(session);
+      if (codexEvents) codexEvents.open(session);
       else {
-        const optionsList = Array.isArray(result.configOptions) ? result.configOptions : [];
-        const findOpt = (idOrCat) => optionsList.find(item => item.category === idOrCat || item.id === idOrCat);
-        const hasVal = (cfg, val) => !Array.isArray(cfg?.options) || cfg.options.some(opt => opt.value === val);
+        const optionsList = records(result.configOptions).filter(item => typeof item.id === 'string');
+        const findOpt = (idOrCat: string) => optionsList.find(item => item.category === idOrCat || item.id === idOrCat);
+        const hasVal = (cfg: CliRecord, val: string) => !Array.isArray(cfg.options) || records(cfg.options).some(opt => opt.value === val);
         const modelCfg = findOpt('model');
         if (model && modelCfg) {
           const base = model.replace(/-(?:low|medium|high|xhigh|max)$/i, '');
           const desired = hasVal(modelCfg, model) ? model : hasVal(modelCfg, base) ? base : '';
-          if (desired && modelCfg.currentValue !== desired) configQueue.push({ configId: modelCfg.id, value: desired });
+          if (desired && modelCfg.currentValue !== desired) configQueue.push({ configId: text(modelCfg.id), value: desired });
         }
         const thoughtCfg = findOpt('thought_level');
         if (thoughtCfg) {
           const rawEffort = effort === 'max' ? 'xhigh' : effort || model?.match(/-(low|medium|high|xhigh|max)$/i)?.[1]?.toLowerCase();
           const desiredThought = rawEffort === 'max' ? 'xhigh' : rawEffort;
           if (desiredThought && hasVal(thoughtCfg, desiredThought) && thoughtCfg.currentValue !== desiredThought) {
-            configQueue.push({ configId: thoughtCfg.id, value: desiredThought });
+            configQueue.push({ configId: text(thoughtCfg.id), value: desiredThought });
           }
         }
         const modeCfg = findOpt('mode');
         const desiredMode = preset === 'read' ? 'plan' : preset === 'edit' ? 'auto' : '';
         if (modeCfg && desiredMode && hasVal(modeCfg, desiredMode) && modeCfg.currentValue !== desiredMode) {
-          configQueue.push({ configId: modeCfg.id, value: desiredMode });
+          configQueue.push({ configId: text(modeCfg.id), value: desiredMode });
         }
         if (configQueue.length) {
           stage = 'config';
           return call('config', 'session/set_config_option', { sessionId: session, ...configQueue.shift() });
         }
-        if (model && !modelCfg && result.models?.currentModelId !== model && result.models?.availableModels?.length) {
+        const models = record(result.models);
+        if (model && !modelCfg && models.currentModelId !== model && array(models.availableModels).length) {
           stage = 'model';
           return call('model', 'session/set_model', { sessionId: session, modelId: model });
         }
-        if (model && !modelCfg && result.models?.currentModelId !== model) emit({ type: 'info', message: 'ACP memakai model bawaan sesi.' });
+        if (model && !modelCfg && models.currentModelId !== model) emit({ type: 'info', message: 'ACP memakai model bawaan sesi.' });
       }
       begin();
     } else if (id === 'config') {
       if (configQueue.length) return call('config', 'session/set_config_option', { sessionId: session, ...configQueue.shift() });
       begin();
     } else if (id === 'model') begin();
-    else if (id === 'run' && codex) {
-      codexEvents.turnStarted(result.turn?.id);
+    else if (id === 'run' && codexEvents) {
+      codexEvents.turnStarted(record(result.turn).id);
       stage = 'running';
     } else if (id === 'run') {
       finishThought();
@@ -217,25 +247,25 @@ export function interactiveProtocol(options, send, emit, finish) {
     }
   }
 
-  /** @param {{method: string, id: any, params?: any}} message */
-  function request({ method, id, params: p = {} }) {
+  function request(method: string, id: RpcId, p: CliRecord) {
     const key = keyOf(id);
     if (seenRequests.has(key)) return;
     seenRequests.add(key);
-    let card;
-    let decide;
-    const relevant = active && (codex ? codexEvents.owns(p) : p.sessionId === session);
+    let card: { tool: string; write: boolean; detail: string };
+    let decide: (allow: boolean) => CliRecord;
+    const relevant = active && (codexEvents ? codexEvents.owns(p) : p.sessionId === session);
     if (codex && ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'].includes(method)) {
       const file = method.includes('fileChange');
-      const item = tools.get(p.itemId);
+      const item = tools.get(text(p.itemId));
       const command = text(p.command) || text(item?.command);
       const changes = item?.changes ?? p.changes;
-      const changePaths = Array.isArray(changes) ? changes.map(change => text(change.path)).filter(Boolean) : [];
+      const grantRoot = text(p.grantRoot);
+      const changePaths = records(changes).map(change => text(change.path)).filter(Boolean);
       const paths = changePaths.join('\n');
-      const host = text(p.networkApprovalContext?.host);
-      if (!relevant || !(file ? paths || p.grantRoot : command || host)) return reply(id, { decision: 'decline' });
+      const host = text(record(p.networkApprovalContext).host);
+      if (!relevant || !(file ? paths || grantRoot : command || host)) return reply(id, { decision: 'decline' });
       if (options.protectWrites) {
-        const targets = file ? [...changePaths, text(p.grantRoot)].filter(Boolean) : [text(p.cwd), text(p.grantRoot)].filter(Boolean);
+        const targets = file ? [...changePaths, grantRoot].filter(Boolean) : [text(p.cwd), text(p.grantRoot)].filter(Boolean);
         const blockedPath = targets.find(outsideWritable);
         if (blockedPath) {
           emit({ type: 'denied', tool: file ? 'Perubahan file' : 'Perintah Codex', path: blockedPath, write: file });
@@ -250,42 +280,45 @@ export function interactiveProtocol(options, send, emit, finish) {
       emit({ type: 'info', message: 'Izin tambahan untuk seluruh giliran ditolak. Tanya hanya menyetujui satu tindakan.' });
       return reply(id, { permissions: {}, scope: 'turn' });
     } else if (!codex && method === 'session/request_permission') {
-      const tool = p.toolCall ?? {};
-      const option = kind => p.options?.find(item => item.kind === kind)?.optionId;
+      const tool = record(p.toolCall);
+      const raw = record(tool.rawInput);
+      const title = text(tool.title);
+      const option = (kind: string) => text(records(p.options).find(item => item.kind === kind)?.optionId);
       const yes = option('allow_once');
       const no = option('reject_once');
       decide = allow => {
         const optionId = allow ? yes : no;
         return { outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' } };
       };
-      if (!relevant || !yes || !text(tool.title)) return reply(id, decide(false));
-      const write = ['edit', 'delete', 'move'].includes(tool.kind);
-      const command = text(tool.rawInput?.command) || text(tool.rawInput?.CommandLine);
-      const locations = Array.isArray(tool.locations) ? tool.locations.map(loc => text(loc?.path)).filter(Boolean) : [];
-      const inputPaths = [tool.rawInput?.path, tool.rawInput?.file_path, tool.rawInput?.Path, tool.rawInput?.TargetFile, tool.rawInput?.AbsolutePath].map(text).filter(Boolean);
+      if (!relevant || !yes || !title) return reply(id, decide(false));
+      const write = ['edit', 'delete', 'move'].includes(text(tool.kind));
+      const command = text(raw.command) || text(raw.CommandLine);
+      const locations = records(tool.locations).map(loc => text(loc.path)).filter(Boolean);
+      const inputPaths = [raw.path, raw.file_path, raw.Path, raw.TargetFile, raw.AbsolutePath].map(text).filter(Boolean);
       const allPaths = [...new Set([...locations, ...inputPaths])];
-      const execCwd = text(tool.rawInput?.cwd) || text(tool.rawInput?.Cwd);
+      const execCwd = text(raw.cwd) || text(raw.Cwd);
       if (options.protectWrites) {
         const blockedPath = (write ? allPaths : [execCwd].filter(Boolean)).find(outsideWritable);
         if (blockedPath) {
-          emit({ type: 'denied', tool: tool.title, path: blockedPath, write });
+          emit({ type: 'denied', tool: title, path: blockedPath, write });
           return reply(id, decide(false));
         }
       }
       if (preset === 'read') {
         if (isAcpWebTool(tool, write, command)) {
           if (options.networkAccess === true) return reply(id, decide(true));
-          emit({ type: 'denied', tool: tool.title, path: allPaths[0], write: false, web: true });
+          const denied = { type: 'denied', tool: title, path: allPaths[0], write: false, web: true } as const;
+          emit(denied);
           return reply(id, decide(false));
         }
         if (options.mcpAccess === true && isAcpMcpTool(tool, write, command, allPaths, options.servers)) {
           return reply(id, decide(true));
         }
-        emit({ type: 'denied', tool: tool.title, path: allPaths[0], write });
+        emit({ type: 'denied', tool: title, path: allPaths[0], write });
         return reply(id, decide(false));
       }
       if (preset === 'edit') return reply(id, decide(true));
-      card = { tool: tool.title, write, detail: lines(command, allPaths.join('\n')) };
+      card = { tool: title, write, detail: lines(command, allPaths.join('\n')) };
     } else {
       return send({ id, error: { code: -32601, message: 'Permintaan tidak didukung.' } });
     }
@@ -293,53 +326,57 @@ export function interactiveProtocol(options, send, emit, finish) {
     emit({ type: 'approval', id: key, ...card });
   }
 
-  function notify(method, p) {
+  function notify(method: string, p: CliRecord) {
     if (!active) return; // ACP session/load replays earlier messages before its response.
     if (!codex) {
       if (method !== 'session/update' || p.sessionId !== session) return;
-      const u = p.update ?? {};
-      if (u.sessionUpdate === 'agent_thought_chunk' && u.content?.type === 'text') {
-        const chunk = text(u.content.text);
+      const u = record(p.update);
+      const content = record(u.content);
+      if (u.sessionUpdate === 'agent_thought_chunk' && content.type === 'text') {
+        const chunk = text(content.text);
         if (chunk) {
           thoughtActive = true;
           thoughtText += chunk;
           emit({ type: 'step', key: `thought-${thoughtIndex}`, kind: 'thinking', state: 'running', title: 'Penalaran', detail: thoughtText });
         }
       }
-      if (u.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text') {
+      if (u.sessionUpdate === 'agent_message_chunk' && content.type === 'text') {
         finishThought();
         background.advance();
-        append(text(u.content.text));
+        append(text(content.text));
       }
       if (u.sessionUpdate === 'plan') publishPlan(u.entries);
       if (u.sessionUpdate === 'usage_update') {
-        if (Number.isFinite(u.used) && u.used > 0) acpContextTokens = u.used;
-        if (Number.isFinite(u.size) && u.size > 0) acpContextWindow = u.size;
-        if (u._meta?.antigravity?.turnUsage || acpContextTokens > 0) emitAcpUsage(u._meta?.antigravity?.turnUsage);
+        if (finite(u.used) && u.used > 0) acpContextTokens = u.used;
+        if (finite(u.size) && u.size > 0) acpContextWindow = u.size;
+        const turnUsage = record(record(u._meta).antigravity).turnUsage;
+        if (turnUsage || acpContextTokens > 0) emitAcpUsage(turnUsage);
       }
-      if (['tool_call', 'tool_call_update'].includes(u.sessionUpdate) && u.toolCallId) {
+      if (['tool_call', 'tool_call_update'].includes(text(u.sessionUpdate)) && typeof u.toolCallId === 'string' && u.toolCallId) {
         finishThought();
-        const item = { ...tools.get(u.toolCallId), ...u };
-        tools.set(item.toolCallId, item);
-        background.advance(item.toolCallId);
+        const id = u.toolCallId;
+        const item = { ...tools.get(id), ...u };
+        const raw = record(item.rawInput);
+        tools.set(id, item);
+        background.advance(id);
         if (item.name === 'update_steps') {
-          if (item.status !== 'failed') publishPlan(item.rawInput?.steps ?? item.args?.steps);
+          if (item.status !== 'failed') publishPlan(raw.steps ?? record(item.args).steps);
           return;
         }
-        const state = ({ completed: 'done', failed: 'error' })[item.status] || 'running';
+        const state = item.status === 'completed' ? 'done' : item.status === 'failed' ? 'error' : 'running';
         const kind = acpToolKind(item.kind);
         const info = acpStepInfo(item);
-        const commandDetail = text(item.rawInput?.CommandLine) || text(item.rawInput?.command);
+        const commandDetail = text(raw.CommandLine) || text(raw.command);
         emit(background.track(item, { ...step(kind, text(item.title) || 'Alat',
-          lines(commandDetail, item.content?.map(part => text(part.content?.text)).join('\n')), state, info),
-        key: item.toolCallId }));
+          lines(commandDetail, records(item.content).map(part => text(record(part.content).text)).join('\n')), state, info),
+        key: id }));
       }
       return;
     }
-    codexEvents.notify(method, p);
+    codexEvents?.notify(method, p);
   }
 
-  function publishPlan(items) {
+  function publishPlan(items: unknown) {
     const todos = normalizeTodos(items);
     const signature = JSON.stringify(todos);
     if (!todos?.length || signature === lastPlan) return;
@@ -349,20 +386,22 @@ export function interactiveProtocol(options, send, emit, finish) {
 
   return {
     start,
-    receive(message) {
-      if (!message.method) response(message);
-      else if (message.id != null) request(message);
-      else notify(message.method, message.params ?? {});
+    receive(value: unknown) {
+      if (!isRecord(value)) return;
+      const { id, method, params } = value;
+      if (method === undefined) response(value);
+      else if (typeof method === 'string' && (typeof id === 'string' || finite(id))) request(method, id, record(params));
+      else if (typeof method === 'string' && id == null) notify(method, record(params));
     },
-    answer(id, allow) {
+    answer(id: string, allow: unknown) {
       const decide = pending.get(id);
       if (!decide) return false;
       pending.delete(id);
       decide(allow === true);
       return true;
     },
-    /** @param {string} reason */
-    abandon: reason => codexEvents?.abandon(reason),
+
+    abandon: (reason: string) => codexEvents?.abandon(reason),
     /** Ask Codex to end the turn itself; a bare signal would orphan the commands it started. */
     interrupt() {
       const turnId = codexEvents?.turnId();

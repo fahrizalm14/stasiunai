@@ -1,5 +1,10 @@
+import type { AgentEvent, StepEvent } from '../types.js';
+import type { AgentOptions, HostPlatform } from './common.js';
+import type { ModelOptions } from './models.js';
+import type { StreamState } from './stream-state.js';
+import { array, finite, isRecord, numeric, record as object, records, text, type CliRecord } from './cli-data.js';
 import { canAsk } from './interactive-process.js';
-import { normalizeTodos, planStep } from '../plans.js';
+import { normalizeTodos, planStep } from './plan-step.js';
 import {
   absoluteCommand, deniedEvent, failureEvents, limitEvent, parseRecord, permissionPreset, prewarmAgent, runAgent,
   attachAgent, sessionEvent, snapshotDelta, step, stepState, terminalStatus, toolLabel, unknownStep, usageEvent,
@@ -16,11 +21,11 @@ const PLAN_DENY = [...READ_ONLY_DENY, 'write_file(*)', 'command(*)', 'mcp(*)', '
 // multi-argument commands, which `*` alone misses in agy 1.5.30 (verified by probe).
 const AUTO_COMMAND_RULES = ['command(*)', 'command(**)'];
 
-export function userLine(text) {
+export function userLine(text: string) {
   return `${JSON.stringify({ event: 'user', message: { role: 'user', content: text } })}\n`;
 }
 
-export function buildArgs(opts) {
+export function buildArgs(opts: AgentOptions) {
   const args = opts.minimal
     ? [`-p=${opts.prompt}`, '--output-format', 'stream-json', '--disable-slash-commands', `--add-dir=${opts.cwd}`]
     : ['--input-format', 'stream-json', '--output-format', 'stream-json', '--disable-slash-commands', `--add-dir=${opts.cwd}`];
@@ -59,12 +64,8 @@ export function buildArgs(opts) {
  * Builds the Work Block detail of a subagent step: the snapshot text followed by the streamed
  * output of every child registered under that step, in registration order. Children missing from
  * a later snapshot keep their output.
- * @param {any} state
- * @param {string} key parent step key
- * @param {string} base snapshot text for the parent step
- * @returns {string}
  */
-function subagentDetail(state, key, base) {
+function subagentDetail(state: StreamState, key: string, base: string) {
   const parts = [base];
   for (const [conversation, owner] of state.subagentSteps ?? []) {
     const text = state.subagentText?.get(conversation);
@@ -73,35 +74,36 @@ function subagentDetail(state, key, base) {
   return parts.filter(Boolean).join('\n\n');
 }
 
-function stepUpdate(update, state) {
+function stepUpdate(update: CliRecord, state: StreamState): AgentEvent[] {
   const type = typeof update.step_type === 'string' ? update.step_type.toLowerCase() : '';
   if (type === 'subagent') {
-    const subagents = update.subagent_info?.subagents;
+    const subagents = records(object(update.subagent_info).subagents);
     const byConversation = state.subagentSteps ??= new Map();
     const labels = state.subagentLabels ??= new Map();
     const bases = state.subagentBase ??= new Map();
-    const descriptions = Array.isArray(subagents) ? subagents.flatMap(agent => {
+    const descriptions = subagents.map(agent => {
       const name = agent?.role ?? agent?.type_name;
       const description = agent?.result ?? agent?.initial_prompt;
       return [name, description].filter(value => typeof value === 'string' && value).join(': ');
-    }).join('\n') : '';
+    }).join('\n');
     const parent = { ...step('tool', 'Subagen', descriptions, stepState(update.state)), background: true };
-    if (Array.isArray(subagents) && Number.isInteger(update.step_index)) {
+    if (Array.isArray(object(update.subagent_info).subagents) && Number.isInteger(update.step_index)) {
       const key = String(update.step_index);
-      parent.key = key;
+      const keyed = { ...parent, key };
       bases.set(key, descriptions);
       subagents.forEach((agent, index) => {
         if (typeof agent?.conversation_id !== 'string') return;
-        byConversation.set(agent.conversation_id, parent);
-        labels.set(agent.conversation_id, `${agent?.role ?? agent?.type_name ?? 'Subagen'} ${index + 1}`);
+        byConversation.set(agent.conversation_id, keyed);
+        labels.set(agent.conversation_id, `${text(agent.role) || text(agent.type_name) || 'Subagen'} ${index + 1}`);
       });
-      parent.detail = subagentDetail(state, key, descriptions);
+      keyed.detail = subagentDetail(state, key, descriptions);
+      return [keyed];
     }
     return [parent];
   }
   if (type === 'agent_response') {
     const responses = state.responses ??= new Map();
-    const key = update.step_index ?? 'response';
+    const key = typeof update.step_index === 'number' ? update.step_index : 'response';
     const prefix = () => {
       if (!state.needsTextBreak) return '';
       state.needsTextBreak = false;
@@ -121,26 +123,26 @@ function stepUpdate(update, state) {
   }
   if (type === 'user_input') {
     const seen = state.seenUserInputs ??= new Set();
-    const key = update.step_index ?? seen.size;
+    const key = typeof update.step_index === 'number' ? update.step_index : seen.size;
     if (seen.has(key)) return [];
     seen.add(key);
     if (seen.size === 1) return [];
-    if (state.pendingInput?.length) {
-      const added = state.pendingInput.shift();
+    const added = state.pendingInput?.shift();
+    if (added) {
       state.needsTextBreak = Boolean(state.sawText);
-      return [step('input', 'Pesan tambahan', added.text || '', 'done', added.id ? /** @type {import('../step-info.js').StepInfo} */ ({ inputId: added.id }) : undefined)];
+      return [step('input', 'Pesan tambahan', added.text || '', 'done', added.id ? { inputId: added.id } as import('../types.js').StepInfo : undefined)];
     }
     return [];
   }
   if (['system_message', 'checkpoint'].includes(type)) return [];
-  const tool = update.tool_info ?? update.tool_call ?? update.tool ?? {};
+  const tool = object(update.tool_info ?? update.tool_call ?? update.tool);
   const name = typeof tool.name === 'string' ? tool.name
     : typeof update.tool_name === 'string' ? update.tool_name : '';
   const category = `${type} ${name}`.toLowerCase();
-  const params = tool.parameters ?? tool.arguments ?? tool.input ?? {};
+  const params = object(tool.parameters ?? tool.arguments ?? tool.input);
   const error = update.error ?? tool.error;
   const status = error ? 'error' : stepState(update.state);
-  const detail = error?.message ?? error ?? update.output ?? tool.output ?? update.text_delta
+  const detail = object(error).message ?? error ?? update.output ?? tool.output ?? update.text_delta
     ?? update.text ?? update.command ?? update.path ?? params.CommandLine ?? params.TargetFile
     ?? params.AbsolutePath ?? params.Path ?? update.content ?? params;
   if (/think|reasoning/.test(category)) return [step('thinking', 'Penalaran', detail, status)];
@@ -150,7 +152,8 @@ function stepUpdate(update, state) {
     if (typeof output === 'string') {
       try { output = JSON.parse(output); } catch { /* Plain-text tool output. */ }
     }
-    const items = Array.isArray(output) ? output : output?.items ?? output?.todos ?? output?.steps ?? output?.Todos
+    const fields = object(output);
+    const items = Array.isArray(output) ? output : fields.items ?? fields.todos ?? fields.steps ?? fields.Todos
       ?? update.items ?? update.todos ?? update.steps ?? params.items ?? params.todos ?? params.Todos ?? params.steps;
     const todos = normalizeTodos(items);
     if (!todos && name === 'update_steps') return [];
@@ -160,9 +163,9 @@ function stepUpdate(update, state) {
   if (/command|terminal|shell/.test(category)) {
     const index = update.step_index;
     const backgroundCommands = state.backgroundCommands ??= new Set();
-    if (Number.isInteger(index) && (Number(params.WaitMsBeforeAsync) > 0 || params.IsDaemon === true)) backgroundCommands.add(index);
-    const background = backgroundCommands.has(index);
-    if (status !== 'running') backgroundCommands.delete(index);
+    if (typeof index === 'number' && Number.isInteger(index) && (numeric(params.WaitMsBeforeAsync) > 0 || params.IsDaemon === true)) backgroundCommands.add(index);
+    const background = typeof index === 'number' && backgroundCommands.has(index);
+    if (status !== 'running' && typeof index === 'number') backgroundCommands.delete(index);
     return [{ ...step('command', toolLabel(name) || 'Perintah', detail, status, info), ...(background ? { background: true } : {}) }];
   }
   if (/file|patch|directory|grep/.test(category)) return [step('file', toolLabel(name) || 'File', detail, status, info)];
@@ -170,13 +173,13 @@ function stepUpdate(update, state) {
   return [unknownStep(update)];
 }
 
-function resultEvents(record, state) {
-  const result = record.result ?? record;
+function resultEvents(record: CliRecord, state: StreamState): AgentEvent[] {
+  const result = isRecord(record.result) ? record.result : record;
   const stepUsage = [...(state.usageByStep?.values() ?? [])];
-  const contextTokens = state.usageByStep?.get(state.latestResponseStep)?.inputTokens;
+  const contextTokens = state.latestResponseStep === undefined ? undefined : state.usageByStep?.get(state.latestResponseStep)?.inputTokens;
   state.usageByStep?.clear();
   state.latestResponseStep = undefined;
-  const turnUsage = stepUsage.reduce((total, event) => ({
+  const totals = stepUsage.reduce((total, event) => ({
     input_tokens: total.input_tokens + event.inputTokens,
     output_tokens: total.output_tokens + event.outputTokens,
     cache_write_tokens: total.cache_write_tokens + (event.cacheWriteTokens ?? 0),
@@ -184,18 +187,21 @@ function resultEvents(record, state) {
     thinking_tokens: total.thinking_tokens + (event.thinkingTokens ?? 0),
   }), { input_tokens: 0, output_tokens: 0, cache_write_tokens: 0, cache_read_tokens: 0, thinking_tokens: 0 });
   // A partial breakdown cannot describe the whole turn.
-  if (stepUsage.some(event => event.cacheWriteTokens === undefined)) delete turnUsage.cache_write_tokens;
-  if (stepUsage.some(event => event.cacheReadTokens === undefined)) delete turnUsage.cache_read_tokens;
-  const useStepTotal = Boolean((result.num_turns > 1 && stepUsage.length) || (!result.usage && stepUsage.length));
-  const usage = useStepTotal ? turnUsage : result.usage ?? null;
-  /** @type {import('./common.js').AgentEvent[]} */
-  const events = [
+  const { cache_write_tokens, cache_read_tokens, ...turnUsage } = totals;
+  const stepTotals = {
+    ...turnUsage,
+    ...(stepUsage.every(event => event.cacheWriteTokens !== undefined) ? { cache_write_tokens } : {}),
+    ...(stepUsage.every(event => event.cacheReadTokens !== undefined) ? { cache_read_tokens } : {}),
+  };
+  const useStepTotal = Boolean((numeric(result.num_turns) > 1 && stepUsage.length) || (!result.usage && stepUsage.length));
+  const usage = useStepTotal ? stepTotals : result.usage ?? null;
+
+  const events: AgentEvent[] = [
     ...sessionEvent(state, result.conversation_id ?? record.conversation_id),
     ...usageEvent(usage, { inputIncludesCache: useStepTotal, contextTokens }),
   ];
-  for (const denial of Array.isArray(result.denied_actions) ? result.denied_actions : []) {
-    if (!denial || typeof denial !== 'object') continue;
-    const action = String(denial.action ?? '');
+  for (const denial of records(result.denied_actions)) {
+    const action = text(denial.action);
     events.push(deniedEvent({
       tool: denial.display_name ?? denial.tool ?? action, path: denial.path ?? denial.file ?? denial.target,
       write: /write|edit|create|delete|file_change/i.test(action) || undefined,
@@ -203,7 +209,7 @@ function resultEvents(record, state) {
   }
   if (typeof result.status === 'string' && /^(success|completed|ok)$/i.test(result.status)) {
     const response = typeof result.response === 'string' ? result.response : '';
-    if (!state.sawText && !response.trim() && result.denied_actions?.length) {
+    if (!state.sawText && !response.trim() && array(result.denied_actions).length) {
       return [...events, ...failureEvents('agy', {
         code: 'EPERM', message: 'Antigravity tidak dapat menjalankan alat yang diperlukan tanpa izin.',
       }), { type: 'done', status: 'error' }];
@@ -221,21 +227,22 @@ function resultEvents(record, state) {
   }
   const status = terminalStatus(result.status);
   if (status === 'error') events.push(...failureEvents('agy', {
-    code: result.error?.code ?? result.code ?? result.status,
-    message: result.error?.message ?? result.error ?? result.message ?? result.response,
+    code: object(result.error).code ?? result.code ?? result.status,
+    message: object(result.error).message ?? result.error ?? result.message ?? result.response,
     resetsAt: result.resetsAt, utilization: result.utilization,
   }));
   return [...events, { type: 'done', status }];
 }
 
-export function parseLine(line, state = {}) {
+export function parseLine(line: string, state: StreamState = {}): AgentEvent[] {
   const record = parseRecord(line);
   if (!record) return [];
   const event = record.event ?? (record.status && Object.hasOwn(record, 'conversation_id') ? 'result' : undefined);
-  const update = record.step_update ?? record;
+  const update = isRecord(record.step_update) ? record.step_update : record;
+  const index = finite(update.step_index) ? update.step_index : undefined;
   const parentConversation = state.sessionId ?? state.parentConversation;
   // Terminal records carry their conversation in `result`, or at the top level for error and limit records.
-  const source = event === 'result' ? (record.result?.conversation_id ?? record.conversation_id) : update.conversation_id;
+  const source = event === 'result' ? (object(record.result).conversation_id ?? record.conversation_id) : update.conversation_id;
   if (parentConversation && typeof source === 'string' && source && source !== parentConversation && event !== 'init') {
     // Records from another conversation never change the parent's session, text, or terminal status.
     // Only registered subagent children may decorate their own parent step.
@@ -246,7 +253,7 @@ export function parseLine(line, state = {}) {
       if (update.step_type !== 'agent_response' || typeof update.text_delta !== 'string') return [];
       deltas.set(source, ((deltas.get(source) ?? '') + update.text_delta).slice(0, 8_000));
     } else if (event === 'result') {
-      const response = (record.result ?? record).response;
+      const response = (isRecord(record.result) ? record.result : record).response;
       if (typeof response === 'string' && response.trim() && !deltas.has(source)) deltas.set(source, response.slice(0, 8_000));
     } else {
       return [];
@@ -255,27 +262,28 @@ export function parseLine(line, state = {}) {
   }
   if (event === 'step_update' && update.step_type === 'user_input' && !state.backgroundOnly) {
     const inputs = state.observedAgyInputs ??= new Set();
-    if (!inputs.has(update.step_index)) state.awaitingUserInput = false;
-    if (Number.isInteger(update.step_index)) inputs.add(update.step_index);
+    if (index === undefined || !inputs.has(index)) state.awaitingUserInput = false;
+    if (index !== undefined && Number.isInteger(index)) inputs.add(index);
   }
   if (state.awaitingUserInput || state.backgroundOnly) {
-    if (event !== 'step_update' || !(update.step_type === 'subagent' || state.backgroundCommands?.has(update.step_index))) return [];
+    if (event !== 'step_update' || !(update.step_type === 'subagent' || (index !== undefined && state.backgroundCommands?.has(index)))) return [];
   }
   switch (event) {
     case 'init':
-      return sessionEvent(state, record.conversation_id ?? record.init?.conversation_id);
+      return sessionEvent(state, record.conversation_id ?? object(record.init).conversation_id);
     case 'step_update': {
       const [usage] = usageEvent(update.usage, { inputIncludesCache: false });
-      const key = update.step_index ?? 'latest';
+      const key = index ?? 'latest';
       if (usage) (state.usageByStep ??= new Map()).set(key, usage);
       if (update.step_type === 'agent_response') {
         const latest = state.latestResponseStep;
-        if (!Number.isInteger(latest) || !Number.isInteger(key) || key >= latest) state.latestResponseStep = key;
+        if (typeof latest !== 'number' || !Number.isInteger(latest) || typeof key !== 'number' || !Number.isInteger(key) || key >= latest) state.latestResponseStep = key;
       }
-      const events = /** @type {any[]} */ (stepUpdate(update, state));
+      const events = stepUpdate(update, state);
       for (const event of events) {
+        if (event.type !== 'step') continue;
         const checklist = event.kind === 'plan' && event.info?.op === 'todo';
-        if (event.type === 'step' && !checklist && Number.isInteger(update.step_index)) {
+        if (!checklist && Number.isInteger(update.step_index)) {
           event.key = String(update.step_index);
         }
       }
@@ -293,11 +301,11 @@ export function parseLine(line, state = {}) {
   }
 }
 
-async function command(platform, opts) {
+async function command(platform: HostPlatform, opts: Pick<AgentOptions, 'command'>) {
   return absoluteCommand(opts.command ?? `${await platform.fs.home()}/.local/bin/agy`);
 }
 
-export function buildAcpArgs(opts) {
+export function buildAcpArgs(opts: AgentOptions) {
   const permission = opts.minimal ? 'read' : permissionPreset(opts.permission);
   const args = ['acp', '--include-default-customizations=false'];
   if (permission === 'edit' && !opts.protectWrites) args.push('--dangerously-skip-permissions');
@@ -308,18 +316,18 @@ export function buildAcpArgs(opts) {
 }
 
 /** The CLI reads its compaction limit only from the environment; `env` keeps the inherited variables on every host. */
-/** @returns {[string, string[]]} */
-export function launchCommand(cmd, args, opts) {
+
+export function launchCommand(cmd: string, args: string[], opts: AgentOptions): [string, string[]] {
   return limitsContext(opts)
     ? ['/usr/bin/env', [`AGY_CLI_AUTO_COMPACT_OVERRIDE=${AUTO_COMPACT_TOKENS.agy}`, cmd, ...args]] : [cmd, args];
 }
 
-export function useAcp(opts, platform) {
+export function useAcp(opts: AgentOptions, platform: HostPlatform) {
   if (canAsk(opts)) return true;
   return !opts.remote && platform?.kind !== 'fake';
 }
 
-export function run(platform, opts) {
+export function run(platform: HostPlatform, opts: AgentOptions) {
   if (useAcp(opts, platform)) {
     const model = agyModel(opts.model, opts.effort, opts.modelVariants);
     return runAgent(platform, { ...opts, model, interactiveRpc: true }, 'agy', async (host, options) =>
@@ -330,22 +338,22 @@ export function run(platform, opts) {
 }
 
 /** Pre-warm an idle agy stream-json process before the user sends a prompt. */
-export function prewarm(platform, opts) {
+export function prewarm(platform: HostPlatform, opts: AgentOptions) {
   if (useAcp(opts, platform)) return Promise.resolve(false);
   return prewarmAgent(platform, opts, 'agy', async (host, options) =>
     launchCommand(await command(host, options), buildArgs(options), options), parseLine);
 }
 
 /** Re-attach to a persistent turn started with `opts.sessionKey`. */
-export function attach(platform, opts) {
+export function attach(platform: HostPlatform, opts: AgentOptions) {
   return attachAgent(platform, opts, 'agy', parseLine);
 }
 
-export function listModels(platform, options) {
+export function listModels(platform?: HostPlatform, options?: ModelOptions) {
   return catalog('agy', platform, options);
 }
 
-export async function listUsage(platform, options = {}) {
+export async function listUsage(platform: HostPlatform, options: Pick<AgentOptions, 'command'> = {}) {
   const result = await platform.proc.run(await command(platform, options), ['usage'], { timeout: 30_000 });
   if (result.code !== 0) throw new Error(result.stderr.trim() || 'Kuota Antigravity gagal dimuat.');
   return result.stdout.split(/\r?\n/).flatMap(line => {

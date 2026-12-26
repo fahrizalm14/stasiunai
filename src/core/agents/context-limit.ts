@@ -10,16 +10,14 @@ export const AUTO_COMPACT_TOKENS = { claude: 120_000, codex: 100_000, agy: 100_0
 
 /**
  * One-shot tasks never grow, and a side chat is an unsaved fork that would pay for a summary it discards.
- * @param {{ minimal?: boolean, sideChat?: boolean }} opts
  */
-export const limitsContext = opts => !opts.minimal && !opts.sideChat;
+export const limitsContext = (opts: { minimal?: boolean; sideChat?: boolean }) => !opts.minimal && !opts.sideChat;
 
 /**
  * Work Block row for a compaction made by the CLI.
- * @param {string} [key] @param {{ before?: number, after?: number, state?: 'running'|'done' }} [info]
  */
-export function compactStep(key, { before, after, state = 'done' } = {}) {
-  const format = count => count.toLocaleString('id-ID');
+export function compactStep(key?: string, { before = 0, after = 0, state = 'done' }: { before?: number; after?: number; state?: 'running' | 'done' } = {}) {
+  const format = (count: number) => count.toLocaleString('id-ID');
   const detail = !(before > 0) ? ''
     : after > 0 ? `${format(before)} menjadi ${format(after)} token` : `${format(before)} token sebelum dipadatkan`;
   const event = step('tool', 'Konteks dipadatkan', detail, state);

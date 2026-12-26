@@ -1,3 +1,7 @@
+import type { AgentEvent, AgentId, StepEvent } from '../types.js';
+import type { ProcessHandle } from '../../platform/contract.js';
+import type { AgentOptions, StreamInput } from './common.js';
+import type { DoneEvent, ParseLine, StreamState } from './stream-state.js';
 import { bindClaudeControl } from './claude-control.js';
 // Warm process pool for stream-json agents (agy, claude): keeps an idle process alive between
 // turns of the same session so turn 2+ skips CLI startup completely.
@@ -9,30 +13,26 @@ export const DEFAULT_WARM_IDLE_MS = 5 * 60_000;
 export const DEFAULT_PREWARM_IDLE_MS = 60_000;
 const MAX_WARM_PER_PLATFORM = 2;
 
-/**
- * @typedef {{
- *   handle: import('../../platform/contract.js').ProcessHandle,
- *   agent: string,
- *   key: string,
- *   sessionId: string | null,
- *   prewarmed?: boolean,
- *   lines: ReturnType<typeof lineBuffer>,
- *   closed: boolean,
- *   stderr: string,
- *   active: null | { onLine: (line: string) => void, onExit: (code: number|null, signal: string|null, error?: any) => void },
- *   onIdleLine: null | ((line: string) => void),
- *   background: ReturnType<typeof createBackgroundSteps>,
- *   parserTasks: Record<string, Map<any, any> | Set<any>>,
- *   idleTimer: ReturnType<typeof setTimeout> | null,
- *   lastUsed: number,
- * }} WarmEntry
- */
+type WarmEntry = {
+  handle: ProcessHandle;
+  agent: AgentId;
+  key: string;
+  sessionId: string | null;
+  prewarmed?: boolean;
+  lines: ReturnType<typeof lineBuffer>;
+  closed: boolean;
+  stderr: string;
+  active: null | { onLine: (line: string) => void; onExit: (code: number | null, signal: string | null, error?: unknown) => void };
+  onIdleLine: null | ((line: string) => void);
+  background: ReturnType<typeof createBackgroundSteps>;
+  parserTasks: Pick<StreamState, 'backgroundTools' | 'backgroundTaskKeys' | 'backgroundCommands' | 'observedAgyInputs' | 'subagentSteps' | 'subagentText'>;
+  idleTimer: ReturnType<typeof setTimeout> | null;
+  lastUsed: number;
+};
 
-/** @type {WeakMap<object, Set<WarmEntry>>} */
-const pools = new WeakMap();
+const pools = new WeakMap<object, Set<WarmEntry>>();
 
-/** @param {object} platform */
-function poolOf(platform) {
+function poolOf(platform: object) {
   let set = pools.get(platform);
   if (!set) {
     set = new Set();
@@ -41,8 +41,7 @@ function poolOf(platform) {
   return set;
 }
 
-/** @param {string} agent @param {string} cwd @param {import('./common.js').AgentOptions} opts */
-export function warmPoolKey(agent, cwd, opts) {
+export function warmPoolKey(agent: AgentId, cwd: string, opts: AgentOptions) {
   return JSON.stringify([
     agent,
     cwd,
@@ -58,8 +57,7 @@ export function warmPoolKey(agent, cwd, opts) {
   ]);
 }
 
-/** @param {object} platform @param {WarmEntry} entry */
-function disposeEntry(platform, entry) {
+function disposeEntry(platform: object, entry: WarmEntry) {
   if (entry.idleTimer !== null) {
     clearTimeout(entry.idleTimer);
     entry.idleTimer = null;
@@ -74,10 +72,8 @@ function disposeEntry(platform, entry) {
 
 /**
  * Close all warm idle processes for a platform (or those matching a predicate).
- * @param {object} platform
- * @param {(entry: WarmEntry) => boolean} [predicate]
  */
-export function closeWarmProcesses(platform, predicate = () => true) {
+export function closeWarmProcesses(platform: object, predicate: (entry: WarmEntry) => boolean = () => true) {
   const set = pools.get(platform);
   if (!set) return;
   for (const entry of [...set]) {
@@ -87,10 +83,8 @@ export function closeWarmProcesses(platform, predicate = () => true) {
 
 /**
  * Whether an alive idle entry already matches the given config + sessionId (or pre-warmed key).
- * @param {object} platform @param {string} key @param {string | undefined} sessionId
- * @returns {boolean}
  */
-export function hasWarmEntry(platform, key, sessionId) {
+export function hasWarmEntry(platform: object, key: string, sessionId?: string) {
   const set = pools.get(platform);
   if (!set) return false;
   for (const entry of set) {
@@ -102,10 +96,8 @@ export function hasWarmEntry(platform, key, sessionId) {
 
 /**
  * Take a matching warm idle process for the given config + sessionId (or a pre-warmed fresh process), if available.
- * @param {object} platform @param {string} key @param {string | undefined} sessionId
- * @returns {WarmEntry | null}
  */
-export function takeWarmEntry(platform, key, sessionId) {
+export function takeWarmEntry(platform: object, key: string, sessionId?: string) {
   const set = pools.get(platform);
   if (!set) return null;
   for (const entry of [...set]) {
@@ -136,9 +128,8 @@ export function takeWarmEntry(platform, key, sessionId) {
 /**
  * Park a pre-warmed process before its first turn. Captures any early `init` session ID while idle
  * and keeps at most one pre-warmed slot per platform.
- * @param {object} platform @param {WarmEntry} entry @param {Function} parseLine @param {number} [idleMs]
  */
-export function parkPrewarmEntry(platform, entry, parseLine, idleMs = DEFAULT_PREWARM_IDLE_MS) {
+export function parkPrewarmEntry(platform: object, entry: WarmEntry, parseLine: ParseLine, idleMs = DEFAULT_PREWARM_IDLE_MS) {
   if (entry.closed) {
     disposeEntry(platform, entry);
     return;
@@ -174,9 +165,8 @@ export function parkPrewarmEntry(platform, entry, parseLine, idleMs = DEFAULT_PR
 
 /**
  * Park an alive process in the warm pool with an idle timeout and LRU cap.
- * @param {object} platform @param {WarmEntry} entry @param {number} [idleMs]
  */
-function parkWarmEntry(platform, entry, idleMs = DEFAULT_WARM_IDLE_MS) {
+function parkWarmEntry(platform: object, entry: WarmEntry, idleMs = DEFAULT_WARM_IDLE_MS) {
   if (entry.closed || !entry.sessionId) {
     disposeEntry(platform, entry);
     return;
@@ -200,13 +190,10 @@ function parkWarmEntry(platform, entry, idleMs = DEFAULT_WARM_IDLE_MS) {
 
 /**
  * Wrap a freshly spawned process handle into a multiplexed WarmEntry.
- * @param {object} platform @param {import('../../platform/contract.js').ProcessHandle} handle
- * @param {string} agent @param {string} key @param {string | null} sessionId
- * @returns {WarmEntry}
  */
-export function createWarmEntry(platform, handle, agent, key, sessionId) {
-  /** @type {WarmEntry} */
-  const entry = {
+export function createWarmEntry(platform: object, handle: ProcessHandle, agent: AgentId, key: string, sessionId: string | null) {
+
+  const entry: WarmEntry = {
     handle, agent, key, sessionId,
     lines: lineBuffer(),
     closed: false,
@@ -263,19 +250,17 @@ export function createWarmEntry(platform, handle, agent, key, sessionId) {
 
 /**
  * Run a single turn over a WarmEntry, keeping the underlying process alive on clean success.
- * @param {object} platform @param {WarmEntry} entry @param {Function} parseLine
- * @param {import('./common.js').AgentOptions} opts @param {() => void} release
- * @param {Record<string, any>} state @param {{ initial: string, encode: (text: string) => string }} input
  */
-export function runWarmTurn(platform, entry, parseLine, opts, release, state, input) {
-  const pending = [];
-  let wake;
+export function runWarmTurn(platform: object, entry: WarmEntry, parseLine: ParseLine, opts: AgentOptions,
+  release: () => void, state: StreamState, input: StreamInput) {
+  const pending: AgentEvent[] = [];
+  let wake: (() => void) | undefined;
   let finished = false;
-  let status;
+  let status: DoneEvent['status'] | undefined;
   let reportedError = false;
   let hasLimit = false;
-  const notes = new Set();
-  const late = [];
+  const notes = new Set<string>();
+  const late: AgentEvent[] = [];
   let foregroundConsumed = false;
   const wasPrewarmed = Boolean(entry.prewarmed);
   entry.prewarmed = false;
@@ -296,7 +281,7 @@ export function runWarmTurn(platform, entry, parseLine, opts, release, state, in
     complete(null, null, null, true);
   });
 
-  function queue(events) {
+  function queue(events: AgentEvent[]) {
     for (const event of events) {
       if (entry.background.handle(event, deliverBackground)) continue;
       if (event.type === 'session' && event.sessionId) entry.sessionId = event.sessionId;
@@ -320,7 +305,7 @@ export function runWarmTurn(platform, entry, parseLine, opts, release, state, in
     wake?.();
   }
 
-  function deliverBackground(event) {
+  function deliverBackground(event: StepEvent) {
     if (finished) {
       if (foregroundConsumed) opts.onBackgroundStep?.(event);
       else late.push(event);
@@ -331,12 +316,12 @@ export function runWarmTurn(platform, entry, parseLine, opts, release, state, in
     }
   }
 
-  function deliverLate(event) {
+  function deliverLate(event: AgentEvent) {
     if (foregroundConsumed) opts.onBackgroundStep?.(event);
     else late.push(event);
   }
 
-  function finishTurn(keepWarm) {
+  function finishTurn(keepWarm: boolean) {
     if (finished) return;
     finished = true;
     stopper.finish();
@@ -376,7 +361,7 @@ export function runWarmTurn(platform, entry, parseLine, opts, release, state, in
     wake?.();
   }
 
-  function complete(code, exitSignal, error, stopTimedOut = false) {
+  function complete(code: number | null, exitSignal: string | null, error?: unknown, stopTimedOut = false) {
     if (finished) return;
     for (const line of entry.lines.flush()) {
       try { queue(parseLine(line, state)); } catch { /* ignore flush errors on exit */ }
@@ -417,14 +402,14 @@ export function runWarmTurn(platform, entry, parseLine, opts, release, state, in
     },
   };
 
-  const write = text => Promise.resolve().then(() => entry.handle.write(text));
+  const write = (text: string) => Promise.resolve().then(() => entry.handle.write(text));
   void write(input.initial).catch(error => complete(null, null, error));
   if (entry.agent === 'claude') {
     bindClaudeControl(state, opts, write, () => finished || entry.closed, error => complete(null, null, error));
   }
   opts.onInput?.((text, id) => {
     if (finished || entry.closed || opts.signal?.aborted || typeof text !== 'string' || !text.trim()) return false;
-    state.pendingInput.push({ id, text });
+    state.pendingInput?.push({ id, text });
     void write(input.encode(text)).catch(() => finishTurn(false));
     return true;
   });
@@ -433,7 +418,7 @@ export function runWarmTurn(platform, entry, parseLine, opts, release, state, in
     async *[Symbol.asyncIterator]() {
       try {
         while (!finished || pending.length) {
-          if (!pending.length) await new Promise(resolve => { wake = resolve; });
+          if (!pending.length) await new Promise<void>(resolve => { wake = resolve; });
           wake = undefined;
           for (const event of pending.splice(0)) yield event;
         }

@@ -6,18 +6,13 @@
 
 export const MISSING_SESSION_CODE = 'ESESSIONMISSING';
 
-const PATTERNS = {
+const PATTERNS: Readonly<Record<string, RegExp>> = {
   claude: /No conversation found with session ID/i,
   codex: /no rollout found for thread id/i,
   agy: /conversation "[^"]+" not found|Session not found:/i,
 };
 
-/**
- * @param {string} agent
- * @param {unknown} message
- * @returns {boolean}
- */
-export function isMissingSessionError(agent, message) {
-  const pattern = PATTERNS[agent];
+export function isMissingSessionError(agent: string, message: unknown) {
+  const pattern = Object.hasOwn(PATTERNS, agent) ? PATTERNS[agent] : undefined;
   return Boolean(pattern && typeof message === 'string' && pattern.test(message));
 }
