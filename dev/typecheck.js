@@ -11,6 +11,7 @@ export const STRICT_PATHS = [
   'src/core/agents/',
   'src/core/types.ts',
   'src/core/store/rows.ts',
+  'src/core/documents/',
 ];
 
 const FILE_ERROR = /^(.+?)\(\d+,\d+\): error TS\d+:/;

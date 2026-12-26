@@ -3,31 +3,75 @@
 
 import { NS, all, attr, kids, make, relsPathFor, resolvePartPath } from './xml.js';
 
-/** @typedef {import('./xml.js').XmlCodec} XmlCodec */
-/** @typedef {{ id: string, type: string, target: string, external: boolean, path: string }} Relationship */
+import type { XmlCodec } from './xml.js';
 
-/**
- * Open a package. JSZip is injected (CDN global in the app, npm package in tests).
- * @param {Uint8Array} bytes
- * @param {{ JSZip: any, xml: XmlCodec }} libs
- */
-export async function openPackage(bytes, { JSZip, xml }) {
-  let zip;
+export type { XmlCodec };
+
+export interface Relationship {
+  id: string;
+  type: string;
+  target: string;
+  external: boolean;
+  path: string;
+}
+
+export interface JSZipFileLike {
+  dir?: boolean;
+  async: {
+    (type: 'string'): Promise<string>;
+    (type: 'uint8array'): Promise<Uint8Array>;
+  };
+}
+
+export interface JSZipInstanceLike {
+  files: Record<string, JSZipFileLike>;
+  file: {
+    (name: string): JSZipFileLike | null;
+    (name: string, data: string | Uint8Array): unknown;
+  };
+  remove: (name: string) => unknown;
+  generateAsync: (options: { type: 'uint8array'; compression: string; compressionOptions: { level: number } }) => Promise<Uint8Array>;
+}
+
+export interface JSZipLike {
+  loadAsync: (bytes: Uint8Array) => Promise<JSZipInstanceLike>;
+}
+
+export interface OoxmlPackage {
+  xml: XmlCodec;
+  has: (name: string) => boolean;
+  names: () => string[];
+  part: (name: string) => Promise<Document | null>;
+  partSync: (name: string) => Document | null;
+  rels: (name: string) => Promise<Relationship[]>;
+  relById: (name: string, id: string) => Promise<Relationship | null>;
+  relsOfType: (name: string, suffix: string) => Promise<Relationship[]>;
+  bytesOf: (name: string) => Promise<Uint8Array | null>;
+  setBytes: (name: string, data: Uint8Array) => void;
+  removePart: (name: string) => void;
+  touch: (name: string) => void;
+  setPartText: (name: string, text: string) => void;
+  serializePart: (name: string) => string;
+  ensureDefaultContentType: (ext: string, contentType: string) => Promise<void>;
+  save: () => Promise<Uint8Array>;
+}
+
+/** Open a package. JSZip is injected (local bundle in the app, npm package in tests). */
+export async function openPackage(bytes: Uint8Array, { JSZip, xml }: { JSZip: JSZipLike; xml: XmlCodec }): Promise<OoxmlPackage> {
+  let zip: JSZipInstanceLike;
   try {
     zip = await JSZip.loadAsync(bytes);
   } catch {
     throw new Error('File rusak atau bukan dokumen Office yang valid.');
   }
-  /** @type {Map<string, Document>} */
-  const parts = new Map();
-  /** @type {Set<string>} */
-  const dirty = new Set();
+  const parts = new Map<string, Document>();
+  const dirty = new Set<string>();
 
-  const has = name => Boolean(zip.file(name));
+  const has = (name: string) => Boolean(zip.file(name));
   const names = () => Object.keys(zip.files).filter(name => !zip.files[name].dir);
 
-  async function part(name) {
-    if (parts.has(name)) return parts.get(name);
+  async function part(name: string): Promise<Document | null> {
+    if (parts.has(name)) return parts.get(name) ?? null;
     const file = zip.file(name);
     if (!file) return null;
     const doc = xml.parse(await file.async('string'));
@@ -35,12 +79,8 @@ export async function openPackage(bytes, { JSZip, xml }) {
     return doc;
   }
 
-  /**
-   * Relationships of a part (external targets are listed but never fetched).
-   * @param {string} name
-   * @returns {Promise<Relationship[]>}
-   */
-  async function rels(name) {
+  /** Relationships of a part (external targets are listed but never fetched). */
+  async function rels(name: string): Promise<Relationship[]> {
     const doc = await part(relsPathFor(name));
     if (!doc) return [];
     return kids(doc.documentElement, NS.pkgRel, 'Relationship').map(el => {
@@ -56,50 +96,41 @@ export async function openPackage(bytes, { JSZip, xml }) {
     });
   }
 
-  async function relById(name, id) {
+  async function relById(name: string, id: string): Promise<Relationship | null> {
     return (await rels(name)).find(rel => rel.id === id) || null;
   }
 
-  async function relsOfType(name, suffix) {
+  async function relsOfType(name: string, suffix: string): Promise<Relationship[]> {
     return (await rels(name)).filter(rel => rel.type.endsWith(`/${suffix}`));
   }
 
-  /** @param {string} name */
-  async function bytesOf(name) {
+  async function bytesOf(name: string): Promise<Uint8Array | null> {
     const file = zip.file(name);
     return file ? file.async('uint8array') : null;
   }
 
-  /**
-   * Replace a binary part (e.g. media) in place.
-   * @param {string} name
-   * @param {Uint8Array} data
-   */
-  function setBytes(name, data) {
+  /** Replace a binary part (e.g. media) in place. */
+  function setBytes(name: string, data: Uint8Array): void {
     parts.delete(name);
     dirty.delete(name);
     zip.file(name, data);
   }
 
   /** Delete a part from the package. */
-  function removePart(name) {
+  function removePart(name: string): void {
     parts.delete(name);
     dirty.delete(name);
     zip.remove(name);
   }
 
   /** Mark a parsed part changed so it is serialized on save. */
-  function touch(name) {
+  function touch(name: string): void {
     if (!parts.has(name)) throw new Error(`Bagian ${name} belum dibaca.`);
     dirty.add(name);
   }
 
-  /**
-   * Ensure [Content_Types].xml declares a default for an extension.
-   * @param {string} ext without dot
-   * @param {string} contentType
-   */
-  async function ensureDefaultContentType(ext, contentType) {
+  /** Ensure [Content_Types].xml declares a default for an extension (without dot). */
+  async function ensureDefaultContentType(ext: string, contentType: string): Promise<void> {
     const doc = await part('[Content_Types].xml');
     if (!doc) return;
     const exists = all(doc, NS.ct, 'Default').some(el => (attr(el, 'Extension') || '').toLowerCase() === ext.toLowerCase());
@@ -112,14 +143,17 @@ export async function openPackage(bytes, { JSZip, xml }) {
   }
 
   /** Serialize dirty parts and build the zip. */
-  async function save() {
-    for (const name of dirty) zip.file(name, xml.serialize(parts.get(name)));
+  async function save(): Promise<Uint8Array> {
+    for (const name of dirty) {
+      const doc = parts.get(name);
+      if (doc) zip.file(name, xml.serialize(doc));
+    }
     dirty.clear();
     return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', compressionOptions: { level: 6 } });
   }
 
   /** Re-read a part from the zip, dropping in-memory changes (used by snapshot undo). */
-  function setPartText(name, text) {
+  function setPartText(name: string, text: string): void {
     parts.set(name, xml.parse(text));
     dirty.add(name);
   }
@@ -129,7 +163,7 @@ export async function openPackage(bytes, { JSZip, xml }) {
     has,
     names,
     part,
-    partSync: name => parts.get(name) ?? null,
+    partSync: (name: string) => parts.get(name) ?? null,
     rels,
     relById,
     relsOfType,
@@ -138,42 +172,38 @@ export async function openPackage(bytes, { JSZip, xml }) {
     removePart,
     touch,
     setPartText,
-    serializePart: name => xml.serialize(parts.get(name)),
+    serializePart: (name: string) => {
+      const doc = parts.get(name);
+      if (!doc) throw new Error(`Bagian ${name} belum dibaca.`);
+      return xml.serialize(doc);
+    },
     ensureDefaultContentType,
     save,
   };
 }
 
 /** Return true when the package carries a VBA project (macros are kept but never run). */
-export function hasMacros(pkg) {
+export function hasMacros(pkg: OoxmlPackage): boolean {
   return pkg.names().some(name => /vbaProject\.bin$/i.test(name));
 }
 
-const MIME_BY_EXT = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
+const MIME_BY_EXT: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
 
 /** Image MIME type for a media part path, or '' when the browser cannot show it. */
-export function mediaMime(name) {
+export function mediaMime(name: string): string {
   const ext = name.split('.').pop()?.toLowerCase() || '';
   return MIME_BY_EXT[ext] || '';
 }
 
-/**
- * Build a data URL for an image part (images in the artifact frame must be data:/blob:).
- * @param {Uint8Array} bytes
- * @param {string} mime
- */
-export function dataUrlFor(bytes, mime) {
+/** Build a data URL for an image part (images in the artifact frame must be data:/blob:). */
+export function dataUrlFor(bytes: Uint8Array, mime: string): string {
   let binary = '';
   for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
   return `data:${mime};base64,${btoa(binary)}`;
 }
 
-/**
- * Detect an image MIME from magic bytes.
- * @param {Uint8Array} b
- * @returns {string}
- */
-export function sniffImageMime(b) {
+/** Detect an image MIME from magic bytes. */
+export function sniffImageMime(b: Uint8Array): string {
   if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
   if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
   if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) return 'image/gif';
@@ -181,13 +211,8 @@ export function sniffImageMime(b) {
   return '';
 }
 
-/**
- * Replace an image part with new bytes of the same format (keeps rels and content types valid).
- * @param {ReturnType<typeof openPackage> extends Promise<infer P> ? P : never} pkg
- * @param {string} mediaPath
- * @param {Uint8Array} bytes
- */
-export async function replaceMedia(pkg, mediaPath, bytes) {
+/** Replace an image part with new bytes of the same format (keeps rels and content types valid). */
+export async function replaceMedia(pkg: OoxmlPackage, mediaPath: string, bytes: Uint8Array): Promise<Uint8Array | null> {
   const expected = mediaMime(mediaPath);
   const actual = sniffImageMime(bytes);
   if (!actual) throw new Error('Gambar pengganti harus berformat PNG, JPEG, GIF, atau WebP.');

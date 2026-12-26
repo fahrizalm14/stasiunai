@@ -5,6 +5,8 @@
 import { openPackage, dataUrlFor, mediaMime, replaceMedia } from './ooxml-package.js';
 import { NS, all, attr, detach, find, kid, kids, make } from './xml.js';
 import { createHistory } from './history.js';
+import type { JSZipLike, XmlCodec } from './ooxml-package.js';
+import type { HistoryStack } from './history.js';
 
 const DOC_PART_FALLBACK = 'word/document.xml';
 const TWIPS_PER_PX = 15;
@@ -13,19 +15,77 @@ const TEXT_CONTAINERS = new Set(['hyperlink', 'fldSimple', 'ins', 'del', 'moveTo
 const PLAIN_RUN_CHILDREN = new Set(['rPr', 't', 'tab', 'br', 'cr', 'noBreakHyphen', 'softHyphen', 'lastRenderedPageBreak']);
 const IGNORABLE = new Set(['pPr', 'bookmarkStart', 'bookmarkEnd', 'proofErr', 'permStart', 'permEnd', 'commentRangeStart', 'commentRangeEnd']);
 
-/**
- * @typedef {{ text: string, bold: boolean, italic: boolean, underline: boolean }} RunView
- * @typedef {{ id: string, src: string, widthPx: number, heightPx: number, external: boolean }} ImageView
- * @typedef {{ kind: 'p', id: string, text: string, style: string, align: string, list: boolean, runs: RunView[], images: ImageView[], editable: boolean, lock: string }} ParagraphView
- * @typedef {{ kind: 'table', id: string, rows: { cells: Block[][] }[] }} TableView
- * @typedef {ParagraphView | TableView | { kind: 'other', id: string, label: string }} Block
- */
+export interface RunView {
+  text: string;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+}
 
-function runText(run) {
+export interface ImageView {
+  id: string;
+  src: string;
+  widthPx: number;
+  heightPx: number;
+  external: boolean;
+}
+
+export interface ParagraphView {
+  kind: 'p';
+  id: string;
+  text: string;
+  style: string;
+  align: string;
+  list: boolean;
+  runs: RunView[];
+  images: ImageView[];
+  editable: boolean;
+  lock: string;
+}
+
+export interface TableView {
+  kind: 'table';
+  id: string;
+  rows: { cells: Block[][] }[];
+}
+
+export interface OtherBlockView {
+  kind: 'other';
+  id: string;
+  label: string;
+}
+
+export type Block = ParagraphView | TableView | OtherBlockView;
+
+export interface DocxPage {
+  widthPx: number;
+  marginLeftPx: number;
+  marginRightPx: number;
+  marginTopPx: number;
+}
+
+export interface DocxDocumentModel {
+  history: HistoryStack;
+  page: DocxPage;
+  warnings: string[];
+  blocks: () => Promise<Block[]>;
+  setParagraphText: (id: string, text: string) => boolean;
+  insertParagraphAfter: (id: string) => string;
+  deleteParagraph: (id: string) => boolean;
+  addTableRow: (id: string) => boolean;
+  deleteTableRow: (id: string, rowIndex: number) => boolean;
+  resizeImage: (id: string, factor: number) => boolean;
+  replaceImage: (id: string, newBytes: Uint8Array) => Promise<boolean>;
+  isDirty: () => boolean;
+  markSaved: () => void;
+  save: () => Promise<Uint8Array>;
+}
+
+function runText(run: Element): string {
   let out = '';
   for (const child of kids(run, NS.w, '*')) {
     const name = child.localName;
-    if (name === 't') out += child.textContent;
+    if (name === 't') out += child.textContent ?? '';
     else if (name === 'tab') out += '\t';
     else if (name === 'br' || name === 'cr') out += '\n';
     else if (name === 'noBreakHyphen') out += '-';
@@ -33,50 +93,59 @@ function runText(run) {
   return out;
 }
 
-const runFlag = (run, tag) => {
+const runFlag = (run: Element, tag: string): boolean => {
   const el = kid(kid(run, NS.w, 'rPr'), NS.w, tag);
   if (!el) return false;
   const val = attr(el, 'w:val');
   return val !== '0' && val !== 'false' && val !== 'none';
 };
 
-function headingStyle(p) {
+function headingStyle(p: Element): string {
   const val = attr(kid(kid(p, NS.w, 'pPr'), NS.w, 'pStyle'), 'w:val') || '';
   if (/^title$/i.test(val)) return 'title';
   const m = /^(?:heading|judul)\s*([1-6])$/i.exec(val);
   return m ? `h${Math.min(Number(m[1]), 3)}` : 'p';
 }
 
-/**
- * @param {Uint8Array} bytes
- * @param {{ JSZip: any, xml: import('./xml.js').XmlCodec, onChange?: () => void }} libs
- */
-export async function openDocx(bytes, { JSZip, xml, onChange }) {
+export async function openDocx(
+  bytes: Uint8Array,
+  { JSZip, xml, onChange }: { JSZip: JSZipLike; xml: XmlCodec; onChange?: () => void },
+): Promise<DocxDocumentModel> {
   const pkg = await openPackage(bytes, { JSZip, xml });
   const mainRel = (await pkg.rels('')).find(rel => rel.type.endsWith('/officeDocument'));
   const docPart = mainRel?.path || DOC_PART_FALLBACK;
   if (!(await pkg.part(docPart))) throw new Error('Isi dokumen Word tidak ditemukan.');
   const history = createHistory({ onChange });
   const rels = await pkg.rels(docPart);
-  /** @type {Map<string, string>} media path → data URL */
-  const imageCache = new Map();
-  let ids = new Map();
-  let byId = new Map();
+  /** media path → data URL */
+  const imageCache = new Map<string, string>();
+  let ids = new Map<Element, string>();
+  let byId = new Map<string, Element>();
   let seq = 0;
 
-  const doc = () => pkg.partSync(docPart);
-  const body = () => kid(doc().documentElement, NS.w, 'body');
-  function idOf(el) {
-    if (!ids.has(el)) { const id = `n${++seq}`; ids.set(el, id); byId.set(id, el); }
-    return ids.get(el);
+  const doc = (): Document => {
+    const d = pkg.partSync(docPart);
+    if (!d) throw new Error('Isi dokumen Word tidak ditemukan.');
+    return d;
+  };
+  const body = (): Element | null => kid(doc().documentElement, NS.w, 'body');
+
+  function idOf(el: Element): string {
+    const existing = ids.get(el);
+    if (existing !== undefined) return existing;
+    const id = `n${++seq}`;
+    ids.set(el, id);
+    byId.set(id, el);
+    return id;
   }
-  function elOf(id, local) {
+
+  function elOf(id: string, local: string): Element {
     const el = byId.get(id);
     if (!el || (local && el.localName !== local)) throw new Error('Elemen dokumen tidak ditemukan. Muat ulang tampilan.');
     return el;
   }
 
-  async function imageSrc(relId) {
+  async function imageSrc(relId: string): Promise<{ src: string; external: boolean; path: string }> {
     const rel = rels.find(r => r.id === relId);
     if (!rel || rel.external) return { src: '', external: Boolean(rel?.external), path: '' };
     if (!imageCache.has(rel.path)) {
@@ -84,12 +153,12 @@ export async function openDocx(bytes, { JSZip, xml, onChange }) {
       const mime = mediaMime(rel.path);
       imageCache.set(rel.path, data && mime ? dataUrlFor(data, mime) : '');
     }
-    return { src: imageCache.get(rel.path), external: false, path: rel.path };
+    return { src: imageCache.get(rel.path) ?? '', external: false, path: rel.path };
   }
 
-  async function paragraphView(p) {
-    const runs = [];
-    const images = [];
+  async function paragraphView(p: Element): Promise<ParagraphView> {
+    const runs: RunView[] = [];
+    const images: ImageView[] = [];
     let lock = '';
     for (const child of kids(p, '*', '*')) {
       const name = child.localName;
@@ -101,8 +170,11 @@ export async function openDocx(bytes, { JSZip, xml, onChange }) {
           const extent = find(drawing, NS.wp, 'extent');
           const src = await imageSrc(attr(blip, 'r:embed') || attr(blip, 'r:link') || '');
           images.push({
-            id: idOf(drawing), src: src.src, external: src.external || Boolean(attr(blip, 'r:link')),
-            widthPx: Math.round(Number(attr(extent, 'cx') || 0) / EMU_PER_PX), heightPx: Math.round(Number(attr(extent, 'cy') || 0) / EMU_PER_PX),
+            id: idOf(drawing),
+            src: src.src,
+            external: src.external || Boolean(attr(blip, 'r:link')),
+            widthPx: Math.round(Number(attr(extent, 'cx') || 0) / EMU_PER_PX),
+            heightPx: Math.round(Number(attr(extent, 'cy') || 0) / EMU_PER_PX),
           });
         }
         if (kids(child, '*', '*').some(el => !PLAIN_RUN_CHILDREN.has(el.localName) && el.localName !== 'drawing')) {
@@ -113,7 +185,7 @@ export async function openDocx(bytes, { JSZip, xml, onChange }) {
         continue;
       }
       if (TEXT_CONTAINERS.has(name)) {
-        const text = all(child, NS.w, 't').map(t => t.textContent).join('');
+        const text = all(child, NS.w, 't').map(t => t.textContent ?? '').join('');
         if (name !== 'del' && name !== 'moveFrom' && text) runs.push({ text, bold: false, italic: false, underline: name === 'hyperlink' });
         lock ||= name === 'hyperlink' ? 'Paragraf berisi tautan.' : 'Paragraf berisi revisi, field, atau kontrol konten.';
         continue;
@@ -124,21 +196,28 @@ export async function openDocx(bytes, { JSZip, xml, onChange }) {
     if (images.length && text) lock ||= 'Paragraf berisi teks dan gambar sekaligus.';
     const pPr = kid(p, NS.w, 'pPr');
     return {
-      kind: /** @type {'p'} */ ('p'), id: idOf(p), text, style: headingStyle(p),
-      align: attr(kid(pPr, NS.w, 'jc'), 'w:val') || '', list: Boolean(kid(pPr, NS.w, 'numPr')),
-      runs, images, editable: !lock && !(images.length && !text), lock: lock ? `${lock} Sunting bagian ini di Word.` : '',
+      kind: 'p',
+      id: idOf(p),
+      text,
+      style: headingStyle(p),
+      align: attr(kid(pPr, NS.w, 'jc'), 'w:val') || '',
+      list: Boolean(kid(pPr, NS.w, 'numPr')),
+      runs,
+      images,
+      editable: !lock && !(images.length && !text),
+      lock: lock ? `${lock} Sunting bagian ini di Word.` : '',
     };
   }
 
-  async function blocksOf(container) {
-    const out = [];
+  async function blocksOf(container: Element | null): Promise<Block[]> {
+    const out: Block[] = [];
     for (const el of kids(container, '*', '*')) {
       if (el.namespaceURI !== NS.w) continue;
       if (el.localName === 'p') out.push(await paragraphView(el));
       else if (el.localName === 'tbl') {
-        const rows = [];
+        const rows: { cells: Block[][] }[] = [];
         for (const tr of kids(el, NS.w, 'tr')) {
-          const cells = [];
+          const cells: Block[][] = [];
           for (const tc of kids(tr, NS.w, 'tc')) cells.push(await blocksOf(tc));
           rows.push({ cells });
         }
@@ -152,24 +231,24 @@ export async function openDocx(bytes, { JSZip, xml, onChange }) {
 
   let lastXml = pkg.serializePart(docPart);
   /** Run a document.xml mutation as one undoable step (serializing once per edit). */
-  function mutate(label, fn) {
+  function mutate<T>(label: string, fn: () => T): T {
     const before = lastXml;
     const result = fn();
-    if (result === false) return false;
+    if (result === false) return result;
     const after = pkg.serializePart(docPart);
     lastXml = after;
     pkg.touch(docPart);
-    const restore = text => () => {
+    const restore = (text: string) => () => {
       pkg.setPartText(docPart, text);
       lastXml = text;
       ids = new Map();
       byId = new Map();
     };
     history.push({ label, undo: restore(before), redo: restore(after) });
-    return result ?? true;
+    return result;
   }
 
-  function writeParagraphText(p, text) {
+  function writeParagraphText(p: Element, text: string): void {
     const textRuns = kids(p, NS.w, 'r').filter(r => kids(r, '*', '*').every(el => PLAIN_RUN_CHILDREN.has(el.localName)));
     const templateRPr = kid(textRuns.find(r => runText(r)) || textRuns[0] || null, NS.w, 'rPr');
     const insertBefore = textRuns.length ? textRuns[0] : null;
@@ -191,11 +270,11 @@ export async function openDocx(bytes, { JSZip, xml, onChange }) {
     for (const r of textRuns) detach(r);
   }
 
-  function emptyParagraphLike(p) {
+  function emptyParagraphLike(p: Element): Element {
     const np = make(doc(), NS.w, 'p');
     const pPr = kid(p, NS.w, 'pPr');
     if (pPr) {
-      const clone = /** @type {Element} */ (pPr.cloneNode(true));
+      const clone = pPr.cloneNode(true) as Element;
       for (const sect of kids(clone, NS.w, 'sectPr')) detach(sect);
       np.appendChild(clone);
     }
@@ -205,11 +284,11 @@ export async function openDocx(bytes, { JSZip, xml, onChange }) {
   const sect = kid(body(), NS.w, 'sectPr');
   const pgSz = kid(sect, NS.w, 'pgSz');
   const pgMar = kid(sect, NS.w, 'pgMar');
-  const clamp = (val, min, max, fallback) => {
+  const clamp = (val: string | null, min: number, max: number, fallback: number): number => {
     const n = Number(val);
     return Number.isFinite(n) && n > 0 ? Math.max(min, Math.min(max, Math.round(n / TWIPS_PER_PX))) : fallback;
   };
-  const page = {
+  const page: DocxPage = {
     widthPx: clamp(attr(pgSz, 'w:w'), 320, 1400, 794),
     marginLeftPx: clamp(attr(pgMar, 'w:left'), 16, 160, 96),
     marginRightPx: clamp(attr(pgMar, 'w:right'), 16, 160, 96),
@@ -220,9 +299,8 @@ export async function openDocx(bytes, { JSZip, xml, onChange }) {
     history,
     page,
     warnings: pkg.names().some(n => /vbaProject\.bin$/i.test(n)) ? ['Dokumen berisi macro. Macro tidak dijalankan dan tetap dipertahankan.'] : [],
-    /** @returns {Promise<Block[]>} */
     blocks: () => blocksOf(body()),
-    setParagraphText(id, text) {
+    setParagraphText(id: string, text: string): boolean {
       const p = elOf(id, 'p');
       return mutate('text', () => {
         const current = kids(p, NS.w, 'r').map(runText).join('');
@@ -232,26 +310,31 @@ export async function openDocx(bytes, { JSZip, xml, onChange }) {
         return true;
       });
     },
-    insertParagraphAfter(id) {
+    insertParagraphAfter(id: string): string {
       const p = elOf(id, 'p');
+      const parent = p.parentNode;
+      if (!parent) throw new Error('Elemen dokumen tidak ditemukan. Muat ulang tampilan.');
       return mutate('insert', () => {
         const np = emptyParagraphLike(p);
-        p.parentNode.insertBefore(np, p.nextSibling);
+        parent.insertBefore(np, p.nextSibling);
         return idOf(np);
       });
     },
-    deleteParagraph(id) {
+    deleteParagraph(id: string): boolean {
       const p = elOf(id, 'p');
       if (kid(kid(p, NS.w, 'pPr'), NS.w, 'sectPr')) throw new Error('Paragraf ini menyimpan pemisah bagian dan tidak dapat dihapus.');
-      if (kids(p.parentNode, NS.w, 'p').length + kids(p.parentNode, NS.w, 'tbl').length <= 1) throw new Error('Bagian ini harus memiliki minimal satu paragraf.');
+      const parent = p.parentNode && p.parentNode.nodeType === 1 ? (p.parentNode as Element) : null;
+      if (!parent || kids(parent, NS.w, 'p').length + kids(parent, NS.w, 'tbl').length <= 1) {
+        throw new Error('Bagian ini harus memiliki minimal satu paragraf.');
+      }
       return mutate('delete', () => { detach(p); return true; });
     },
-    addTableRow(id) {
+    addTableRow(id: string): boolean {
       const tbl = elOf(id, 'tbl');
       const last = kids(tbl, NS.w, 'tr').at(-1);
       if (!last) return false;
       return mutate('add-row', () => {
-        const row = /** @type {Element} */ (last.cloneNode(true));
+        const row = last.cloneNode(true) as Element;
         for (const tc of kids(row, NS.w, 'tc')) {
           const ps = kids(tc, NS.w, 'p');
           for (const extra of [...kids(tc, NS.w, 'tbl'), ...ps.slice(1)]) detach(extra);
@@ -261,15 +344,16 @@ export async function openDocx(bytes, { JSZip, xml, onChange }) {
         return true;
       });
     },
-    deleteTableRow(id, rowIndex) {
+    deleteTableRow(id: string, rowIndex: number): boolean {
       const tbl = elOf(id, 'tbl');
       const rows = kids(tbl, NS.w, 'tr');
       if (rows.length <= 1) throw new Error('Tabel harus memiliki minimal satu baris.');
-      if (!rows[rowIndex]) return false;
-      return mutate('delete-row', () => { detach(rows[rowIndex]); return true; });
+      const target = rows[rowIndex];
+      if (!target) return false;
+      return mutate('delete-row', () => { detach(target); return true; });
     },
     /** Scale an image by a factor (e.g. 1.25 or 0.8). */
-    resizeImage(id, factor) {
+    resizeImage(id: string, factor: number): boolean {
       const drawing = elOf(id, 'drawing');
       return mutate('resize', () => {
         for (const ext of [find(drawing, NS.wp, 'extent'), find(find(drawing, NS.pic, 'spPr'), NS.a, 'ext')]) {
@@ -283,14 +367,18 @@ export async function openDocx(bytes, { JSZip, xml, onChange }) {
       });
     },
     /** Replace an image's bytes (same format). Affects every place that shares the media file. */
-    async replaceImage(id, newBytes) {
+    async replaceImage(id: string, newBytes: Uint8Array): Promise<boolean> {
       const drawing = elOf(id, 'drawing');
       const relId = attr(find(drawing, NS.a, 'blip'), 'r:embed');
       const rel = rels.find(r => r.id === relId);
       if (!rel || rel.external) throw new Error('Gambar ini tertaut ke sumber luar dan tidak dapat diganti.');
       const before = await replaceMedia(pkg, rel.path, newBytes);
       const mime = mediaMime(rel.path);
-      const swap = data => () => { pkg.setBytes(rel.path, data); imageCache.set(rel.path, dataUrlFor(data, mime)); };
+      const swap = (data: Uint8Array | null) => () => {
+        if (!data) return;
+        pkg.setBytes(rel.path, data);
+        imageCache.set(rel.path, dataUrlFor(data, mime));
+      };
       swap(newBytes)();
       history.push({ label: 'image', undo: swap(before), redo: swap(newBytes) });
       return true;
@@ -298,7 +386,7 @@ export async function openDocx(bytes, { JSZip, xml, onChange }) {
     isDirty: () => history.isDirty(),
     /** Call after the bytes from save() were written to disk successfully. */
     markSaved: () => history.markSaved(),
-    async save() {
+    async save(): Promise<Uint8Array> {
       return pkg.save();
     },
   };
