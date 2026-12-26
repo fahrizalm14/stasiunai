@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
-import { mkdir, readdir, writeFile } from 'node:fs/promises';
-import { BACKUP_FILE, openAppStore } from '../../src/core/store/open-app-store.js';
+import { Database } from 'bun:sqlite';
+import { chmod, copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { BACKUP_FILE, findRecoveryBackup, openAppStore, restoreAppStore } from '../../src/core/store/open-app-store.js';
 import { migrate, migrations } from '../../src/core/store/migrate.js';
 import { openStore } from '../../src/core/store/repo.js';
 import { createSqlite } from '../../src/core/store/sqlite.js';
@@ -99,7 +100,7 @@ test('a damaged database is neither opened nor recorded as backed up', async () 
     await mkdir(`${home}/.stasiunai`);
     await writeFile(`${home}/.stasiunai/stasiunai.db`, 'not a database, but long enough to be read as one'.repeat(20));
     await withTauriLock(true, async () => {
-      await expect(openAppStore(app('tauri', home).platform)).rejects.toMatchObject({ code: 'EBACKUP' });
+      await expect(openAppStore(app('tauri', home).platform)).rejects.toMatchObject({ code: 'EDBCORRUPT' });
     });
     expect(await readdir(`${home}/.stasiunai`)).not.toContain(BACKUP_FILE);
   });
@@ -116,3 +117,120 @@ test('the banner names the reason when the data is in use or cannot be copied', 
     expect(store.state.storageError).toContain(text);
   }
 }, 20_000);
+
+test('Tauri rejects a newer schema before changing the database or taking a backup', () => inTemp(async home => {
+  const { platform } = app('tauri', home);
+  const folder = `${home}/.stasiunai`;
+  const path = `${folder}/stasiunai.db`;
+  await mkdir(folder);
+  await createSqlite(platform, path).transaction('CREATE TABLE schema_version(version INTEGER); INSERT INTO schema_version VALUES (99);');
+  const before = await readFile(path);
+  const mtime = (await stat(path)).mtimeMs;
+  await withTauriLock(true, async () => {
+    await expect(openAppStore(platform)).rejects.toMatchObject({ code: 'EDBNEWER' });
+  });
+  await expect(migrate(createSqlite(platform, path))).rejects.toMatchObject({ code: 'EDBNEWER' });
+  expect(await readFile(path)).toEqual(before);
+  expect((await stat(path)).mtimeMs).toBe(mtime);
+  expect(await readdir(folder)).toEqual(['stasiunai.db']);
+}));
+
+test('a newer version committed only in WAL leaves the entire database family unchanged', () => inTemp(async home => {
+  const { platform } = app('bridge', home);
+  const folder = `${home}/.stasiunai`;
+  await mkdir(folder);
+  const original = `${home}/live.db`;
+  const writer = new Database(original);
+  try {
+    writer.exec('CREATE TABLE schema_version(version INTEGER); PRAGMA journal_mode=WAL; INSERT INTO schema_version VALUES (99);');
+    const path = `${folder}/stasiunai.db`;
+    const suffixes = ['', '-wal', '-shm'];
+    await Promise.all(suffixes.map(suffix => copyFile(original + suffix, path + suffix)));
+    const before = await Promise.all(suffixes.map(suffix => readFile(path + suffix)));
+    await expect(openAppStore(platform)).rejects.toMatchObject({ code: 'EDBNEWER' });
+    expect(await Promise.all(suffixes.map(suffix => readFile(path + suffix)))).toEqual(before);
+    expect((await readdir(folder)).sort()).toEqual(['stasiunai.db', 'stasiunai.db-shm', 'stasiunai.db-wal']);
+  } finally {
+    writer.close();
+  }
+}));
+
+test('startup identifies a data folder without write permission', () => inTemp(async home => {
+  const { platform } = app('bridge', home);
+  const folder = `${home}/.stasiunai`;
+  await mkdir(folder);
+  await chmod(folder, 0o500);
+  try {
+    await expect(openAppStore(platform)).rejects.toMatchObject({ code: 'EDBACCESS' });
+    const persistence = createPersistence({ store: createStore() });
+    await persistence.init(platform);
+    expect(persistence.storageIssue().message).toContain(folder);
+    expect(persistence.storageIssue().message).toContain('izin');
+  } finally {
+    await chmod(folder, 0o700);
+  }
+}));
+
+for (const action of ['restore', 'cancel', 'fail before publish', 'fail after publish'] as const) {
+  test(`backup recovery can ${action} while preserving the original database family`, () => inTemp(async home => {
+    const first = app('desktop', home);
+    const second = app('desktop', home);
+    const folder = `${home}/.stasiunai`;
+    const path = `${folder}/stasiunai.db`;
+    const backupPath = `${folder}/${BACKUP_FILE}`;
+    const originals = [['', 'damaged database'.repeat(100)], ['-wal', 'original wal'], ['-shm', 'original shm']] as const;
+    try {
+      await mkdir(folder);
+      const backupDb = createSqlite(first.platform, backupPath);
+      await migrate(backupDb, migrations.slice(0, 3));
+      await backupDb.write("INSERT INTO conversations(id, title, created_at, updated_at) VALUES ('backup-chat', 'Cadangan', 1, 1);");
+      for (const [suffix, contents] of originals) await writeFile(path + suffix, contents);
+      // Verify that only an intact backup is offered, and that its original date is used.
+      const backup = await findRecoveryBackup(first.platform);
+      expect(backup?.timestamp).toBe(Math.floor((await stat(backupPath)).mtimeMs / 1000) * 1000);
+      if (!backup) throw new Error('Backup missing');
+      const backupBytes = await readFile(backupPath);
+      const rename = first.platform.fs.rename;
+      const mkdirp = first.platform.fs.mkdirp;
+      let checkedLock = false;
+      first.platform.fs.rename = async (from, to) => {
+        if (from === path) {
+          await expect(openAppStore(second.platform)).rejects.toMatchObject({ code: 'ELOCKED' });
+          checkedLock = true;
+        }
+        const publishing = to === path && from.includes('/staged/');
+        if (action === 'fail before publish' && publishing) throw new Error('Restore interrupted');
+        await rename(from, to);
+        if (action === 'fail after publish' && publishing) {
+          first.platform.fs.mkdirp = async target => {
+            if (target === folder) throw new Error('Restore interrupted');
+            await mkdirp(target);
+          };
+        }
+      };
+      if (action === 'cancel') {
+        const before = await readdir(folder);
+        await restoreAppStore(first.platform, null);
+        expect(await readdir(folder)).toEqual(before);
+      } else if (action.startsWith('fail')) {
+        await expect(restoreAppStore(first.platform, backup)).rejects.toThrow('Restore interrupted');
+      } else {
+        await restoreAppStore(first.platform, backup);
+      }
+      expect(await readFile(backupPath)).toEqual(backupBytes);
+      expect(checkedLock).toBe(action !== 'cancel');
+      const archive = (await readdir(folder)).find(name => name.startsWith('recovery-'));
+      for (const [suffix, contents] of originals) {
+        const old = action === 'restore' ? `${folder}/${archive}/stasiunai.db` : path;
+        expect(await readFile(old + suffix, 'utf8')).toBe(contents);
+      }
+      if (action === 'restore') expect((await (await openAppStore(first.platform)).getConversation('backup-chat'))?.title).toBe('Cadangan');
+      await rm(backupPath);
+      await writeFile(backupPath, 'damaged backup');
+      expect(await findRecoveryBackup(first.platform)).toBeNull();
+    } finally {
+      await first.quit();
+      await second.quit();
+    }
+  }), 15_000);
+}

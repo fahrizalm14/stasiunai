@@ -1,4 +1,8 @@
 import { expect, test } from 'bun:test';
+import { createConversationService } from '../../src/core/conversations.js';
+import { openStore } from '../../src/core/store/repo.js';
+import { createNodePlatform } from '../../src/platform/node.js';
+import { withStoreDir } from '../store/fixture.js';
 import { createStore } from '../../src/ui/state.js';
 import { createChatTurns } from '../../src/ui/turns.js';
 import { createDebouncer } from '../../src/ui/debounce.js';
@@ -344,3 +348,89 @@ test('persistence failure sets storageError banner and keeps in-memory mode', as
   expect(store.getActiveConversation()).toBe(draft);
   expect(draft.messages).toHaveLength(1);
 });
+
+for (const failure of ['checkpoint', 'final', 'begin', 'queued begin', 'create'] as const) {
+  test(`retry saving after disk full during ${failure} preserves one turn and one step`, () => withStoreDir(async dir => {
+    const platform = createNodePlatform();
+    const repo = await openStore(platform, { dir });
+    let full = true;
+    const diskFull = () => Object.assign(new Error('database or disk is full'), { code: 'ENOSPC' });
+    const chats = createConversationService(platform, {
+      ...repo,
+      async createConversation(...args) {
+        const row = await repo.createConversation(...args);
+        // A failure reported after persistence must reuse the same chat ID.
+        if (failure === 'create' && full) throw diskFull();
+        return row;
+      },
+      async insertTurn(...args) {
+        if (failure === 'queued begin' && full) throw diskFull();
+        const row = await repo.insertTurn(...args);
+        // Simulate losing the response after an otherwise successful transaction.
+        if (failure === 'begin' && full) throw diskFull();
+        return row;
+      },
+      async saveTurn(...args) {
+        if ((failure === 'checkpoint' || (failure === 'final' && args[1].status === 'done')) && full) throw diskFull();
+        return repo.saveTurn(...args);
+      },
+    });
+    const store = createStore();
+    store.state.platformMode = 'bridge';
+    store.state.modelsByAgent.claude = [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }];
+    const conv = store.getActiveConversation();
+    conv.activeModel = 'sonnet';
+    let queueId: string | undefined;
+    if (failure === 'queued begin') {
+      const row = await repo.createConversation();
+      if (!row) throw new Error('Could not create the queued chat.');
+      conv.id = row.id;
+      conv.persisted = true;
+      const { item } = await repo.enqueueTurn({ conversationId: conv.id, agent: 'claude', cwd: dir, prompt: 'Tolong cek' });
+      queueId = item.id;
+    }
+    const finish = Promise.withResolvers<void>();
+    const failed = Promise.withResolvers<void>();
+    const settled = Promise.withResolvers<void>();
+    const turns = createChatTurns({
+      store,
+      getPlatform: () => makePartialPlatform({ kind: 'bridge' }),
+      getChats: () => chats,
+      scheduleFrame: queueMicrotask,
+      onTurnSettled: () => settled.resolve(),
+      async *startTurn() {
+        yield { type: 'text', delta: 'Paruh ' };
+        yield { type: 'step', kind: 'command', key: 'cmd', title: 'ls', detail: '', state: 'running' };
+        await finish.promise;
+        yield { type: 'step', kind: 'command', key: 'cmd', title: 'ls', detail: '', state: 'done' };
+        yield { type: 'text', delta: 'kedua' };
+        yield { type: 'done', status: 'success' };
+      },
+    });
+    store.subscribe(() => { if (turns.saveRetries.status().full) failed.resolve(); });
+    expect(turns.send('Tolong cek', undefined, undefined, conv, { queueId })).toBe(true);
+    if (failure === 'final') finish.resolve();
+    await failed.promise;
+    expect(turns.saveRetries.status()).toMatchObject({ pending: true, full: true });
+    if (failure === 'checkpoint') {
+      full = false;
+      await turns.saveRetries.retry();
+      expect(turns.saveRetries.status().pending).toBe(false);
+      const [, reply] = await repo.listMessages(conv.id);
+      expect(reply).toMatchObject({ text: 'Paruh ', status: 'streaming' });
+    }
+    finish.resolve();
+    await settled.promise;
+    full = false;
+    await Promise.all([turns.saveRetries.retry(), turns.saveRetries.retry()]);
+    await turns.saveRetries.retry();
+    expect(turns.saveRetries.status()).toMatchObject({ pending: false, full: false });
+    expect(await repo.listConversations()).toHaveLength(1);
+    const messages = await repo.listMessages(conv.id);
+    expect(messages).toHaveLength(2);
+    expect(messages[0]).toMatchObject({ role: 'user', text: 'Tolong cek' });
+    expect(messages[1]).toMatchObject({ role: 'assistant', text: 'Paruh kedua', status: 'done' });
+    expect(messages[1].steps).toMatchObject([{ title: 'ls', state: 'done' }]);
+    if (queueId) expect(await repo.getQueued(queueId)).toMatchObject({ status: 'done', assistantMessageId: messages[1].id });
+  }), 10_000);
+}

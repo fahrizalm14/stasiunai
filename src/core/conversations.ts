@@ -29,6 +29,7 @@ interface PendingTurn {
   output: Output;
   savedSteps?: RecordedStep[];
   savedStatus?: Output['status'];
+  textQueued?: boolean;
   sessionId: string | null;
   dirty: boolean;
   failed: boolean;
@@ -36,7 +37,9 @@ interface PendingTurn {
   write: Promise<void> | null;
   finalWrite: Promise<void> | null;
   acceptsFollowup?: boolean;
-  textQueued?: boolean;
+  retryWrite?: Promise<void>;
+  checkpointFailed?: boolean;
+  onCheckpoint?: (error?: unknown) => void;
 }
 
 const batchDelay = 500;
@@ -62,26 +65,38 @@ export function createConversationService(platform: Platform, store: Store) {
     const { output, sessionId } = state;
     state.dirty = false;
     // Snapshot the array because step events can arrive during an asynchronous write.
-    const snapshot = { ...output, steps: [...output.steps] };
+    const snapshot = {
+      ...output, steps: [...output.steps],
+      // Late text/diff saves must preserve metadata changes made independently after finalization.
+      meta: output.status !== 'streaming' && output.status === state.savedStatus ? undefined : output.meta,
+    };
     const stepChanges = state.savedSteps && changedSteps(snapshot.steps, state.savedSteps);
     const write = Promise.resolve().then(() => store.saveTurn(turn, snapshot, sessionId, stepChanges));
     state.write = write;
     void write.then(() => {
       state.savedSteps = snapshot.steps;
       state.savedStatus = snapshot.status;
+      if (state.checkpointFailed) {
+        state.checkpointFailed = false;
+        state.onCheckpoint?.();
+      }
       if (state.sessionId === sessionId) state.sessionId = null;
       state.write = null;
       if (state.dirty && state.output.status === 'streaming') schedule(turn, state);
-    }, () => {
+    }, error => {
       state.dirty = true;
       state.write = null;
-      if (state.output.status === 'streaming') schedule(turn, state, batchDelay * 4);
+      if (state.output.status === 'streaming') {
+        state.checkpointFailed = true;
+        state.onCheckpoint?.(error);
+        schedule(turn, state, batchDelay * 4);
+      }
     });
     return write;
   }
 
   function schedule(turn: Turn, state: PendingTurn, delay = batchDelay): void {
-    if (state.timer !== null || state.write) return;
+    if (state.timer !== null || state.write || state.retryWrite) return;
     state.timer = setTimeout(() => {
       state.timer = null;
       void persist(turn, state);
@@ -107,13 +122,23 @@ export function createConversationService(platform: Platform, store: Store) {
       if (state.output.status === 'streaming') {
         schedule(turn, state);
       } else {
-        const snapshot = [...state.output.steps];
-        state.finalWrite = Promise.resolve(state.finalWrite).catch(() => {}).then(async () => {
-          await store.updateMessage(turn.assistantMessageId, { steps: snapshot });
-        }).catch(() => {});
+        void persistLate(turn, state).catch(error => {
+          state.checkpointFailed = true;
+          state.onCheckpoint?.(error);
+        });
       }
       onStepInfo?.(next);
     }, () => {});
+  }
+
+  function persistLate(turn: Turn, state: PendingTurn, beforeWrite?: () => void): Promise<void> {
+    const retry = state.retryWrite;
+    state.finalWrite = Promise.resolve(state.finalWrite).catch(() => {}).then(async () => {
+      await retry?.catch(() => {});
+      beforeWrite?.();
+      await persist(turn, state);
+    });
+    return state.finalWrite;
   }
 
   function recordEvent(
@@ -140,7 +165,8 @@ export function createConversationService(platform: Platform, store: Store) {
         && output.steps.some(step => step.background);
       clearTimeout(state.timer ?? undefined);
       state.timer = null;
-      state.finalWrite = (async () => {
+      const finalWrite = (async () => {
+        await state.retryWrite?.catch(() => {});
         await state.write?.catch(() => {});
         for (const delay of [250, 1000, null]) {
           try {
@@ -153,10 +179,11 @@ export function createConversationService(platform: Platform, store: Store) {
         }
         releaseIfFinished();
       })().catch(error => {
-        state.finalWrite = null;
+        if (state.finalWrite === finalWrite) state.finalWrite = null;
         throw error;
       });
-      return state.finalWrite;
+      state.finalWrite = finalWrite;
+      return finalWrite;
     }
 
     if (output.status !== 'streaming') {
@@ -165,26 +192,13 @@ export function createConversationService(platform: Platform, store: Store) {
         // Coalesce chunks that arrive while the previous SQLite write is pending.
         if (!state.textQueued) {
           state.textQueued = true;
-          state.finalWrite = Promise.resolve(state.finalWrite).catch(() => {}).then(async () => {
-            state.textQueued = false;
-            if (state.savedStatus === output.status) {
-              await store.updateMessage(turn.assistantMessageId, { text: output.text });
-            } else await persist(turn, state);
-          });
+          persistLate(turn, state, () => { state.textQueued = false; });
         }
         return state.finalWrite;
       }
       if (event.type !== 'step' || (!event.background && !state.acceptsFollowup)) return undefined;
       recordAgentStep(output.steps, event, output.text.length, () => crypto.randomUUID());
-      state.finalWrite = Promise.resolve(state.finalWrite).catch(() => {}).then(async () => {
-        const steps = [...output.steps];
-        if (state.savedSteps && state.savedStatus === output.status) {
-          await store.saveTurnStepChanges(turn.assistantMessageId, changedSteps(steps, state.savedSteps));
-          state.savedSteps = steps;
-        } else await persist(turn, state);
-        releaseIfFinished();
-      });
-      return state.finalWrite;
+      return persistLate(turn, state).then(releaseIfFinished);
     }
     switch (event.type) {
       case 'meta':
@@ -228,7 +242,9 @@ export function createConversationService(platform: Platform, store: Store) {
       const { query = '', ...filter } = options;
       return searchTerms(query).length ? store.searchConversations(query, filter) : store.listConversations(filter);
     },
-    create(input: { projectId?: string | null, title?: string } = {}) { return store.createConversation(input); },
+    create(input: Parameters<Store['createConversation']>[0] = {}, id?: string) {
+      return store.createConversation({ ...input, ...(id ? { id } : {}) });
+    },
     rename(id: string, title: string) { return store.updateConversation(id, { title }); },
     /** The chat's own permission; null follows the project or global default. */
     setPermission(id: string, permission: string | null) { return store.updateConversation(id, { permission }); },
@@ -252,9 +268,9 @@ export function createConversationService(platform: Platform, store: Store) {
         sessions: Object.fromEntries(latest.map(row => [row.agent, row.sessionId])),
       };
     },
-    async beginTurn(input: ChatTurnInput & { initialSteps?: RecordedStep[] }): Promise<Turn> {
+    async beginTurn(input: ChatTurnInput & { initialSteps?: RecordedStep[] }, identity?: Parameters<Store['insertTurn']>[1]): Promise<Turn> {
       const { initialSteps = [], ...turnInput } = input;
-      const turn: Turn = { ...turnInput, ...await store.insertTurn(turnInput) };
+      const turn: Turn = { ...turnInput, ...await store.insertTurn(turnInput, identity) };
       pendingTurns.set(turn, {
         output: { text: '', steps: Array.isArray(initialSteps) ? [...initialSteps] : [], usage: null, status: 'streaming' },
         timer: null, write: null, finalWrite: null, dirty: false, failed: false, sessionId: null,
@@ -272,6 +288,26 @@ export function createConversationService(platform: Platform, store: Store) {
         timer: null, write: null, finalWrite: null, dirty: false, failed: false, sessionId: null,
       });
       return turn;
+    },
+    watchSave(turn: Turn, onCheckpoint: (error?: unknown) => void) {
+      const state = pendingTurns.get(turn);
+      if (state) state.onCheckpoint = onCheckpoint;
+    },
+    async retrySave(turn: Turn, outcome?: Exclude<Output['status'], 'streaming'>): Promise<void> {
+      const state = pendingTurns.get(turn);
+      if (state) {
+        if (!state.retryWrite) {
+          const prior = state.finalWrite ?? state.write;
+          clearTimeout(state.timer ?? undefined);
+          state.timer = null;
+          state.retryWrite = Promise.resolve(prior).catch(() => {}).then(() => persist(turn, state)).finally(() => {
+            state.retryWrite = undefined;
+            if (state.dirty && state.output.status === 'streaming') schedule(turn, state);
+          });
+        }
+        await state.retryWrite;
+      }
+      if (turn.queueId && outcome) await store.finishQueued(turn.queueId, outcome);
     },
     recordEvent,
   };
