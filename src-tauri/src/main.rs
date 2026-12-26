@@ -213,12 +213,16 @@ fn main() {
                 .on_navigation(|url| url.scheme() == "tauri" && url.host_str() == Some("localhost"))
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .build()?;
+            #[cfg(feature = "contract-test")]
+            let opened = app.state::<Host>().home.clone();
             WebviewWindowBuilder::new(app, relay::MAIN, WebviewUrl::App(entry_page().into()))
                 .title("StasiunAI")
                 .inner_size(1200.0, 780.0)
                 .min_inner_size(900.0, 600.0)
                 .title_bar_style(TitleBarStyle::Overlay)
                 .hidden_title(true)
+                // The native handler consumes every drag, including chats dragged onto a project.
+                .disable_drag_drop_handler()
                 .visible(false)
                 // Turns are saved by this page, so it keeps running while its window is hidden.
                 .background_throttling(BackgroundThrottlingPolicy::Disabled)
@@ -233,8 +237,11 @@ fn main() {
                 // constrain the web content allowed by the app's frame-src.
                 .on_navigation(|url| matches!(url.scheme(), "http" | "https" | "about")
                     || (url.scheme() == "tauri" && url.host_str() == Some("localhost")))
-                .on_new_window(|url, _| {
+                .on_new_window(move |url, _| {
                     if matches!(url.scheme(), "http" | "https") && url.username().is_empty() && url.password().is_none() {
+                        #[cfg(feature = "contract-test")]
+                        let _ = std::fs::write(opened.join("opened-link"), url.as_str());
+                        #[cfg(not(feature = "contract-test"))]
                         let _ = Command::new("/usr/bin/open").arg(url.as_str()).spawn();
                     }
                     NewWindowResponse::Deny

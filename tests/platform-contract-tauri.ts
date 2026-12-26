@@ -1,8 +1,9 @@
 import { lockData, LOCK_FILE, LOCK_SQL } from '../src/platform/data-lock.js';
 import { createRelaySessions } from '../src/platform/relay-sessions.js';
-import { createTauriPlatform, createTauriRelay, setTauriQuitGuard } from '../src/platform/tauri.js';
+import { createTauriPlatform, createTauriRelay, keepTauriLinksOutside, setTauriQuitGuard } from '../src/platform/tauri.js';
 import { createArtifactFrame, releaseArtifactPreview } from '../src/ui/artifact-preview.js';
 import { createBrowserTab } from '../src/ui/panel-browser.js';
+import { createMarkdownView } from '../src/ui/markdown.js';
 import { contractCases } from './platform-contract.js';
 
 const platform = createTauriPlatform();
@@ -122,6 +123,48 @@ await check('Browser iframe denies native command', async () => {
   const iframe = container.querySelector('iframe');
   if (!iframe) throw new Error('Browser tab did not mount an iframe');
   await checkFrame(iframe, container);
+});
+
+await check('double-clicking the title zooms the window and restores it', async () => {
+  const bar = document.createElement('header');
+  bar.setAttribute('data-tauri-drag-region', 'deep');
+  const title = document.createElement('div');
+  bar.append(title);
+  document.body.append(bar);
+  const size = () => `${window.innerWidth}x${window.innerHeight}`;
+  const doubleClick = async (done: () => boolean) => {
+    for (const type of ['mousedown', 'mouseup']) {
+      title.dispatchEvent(new MouseEvent(type, { bubbles: true, composed: true, button: 0, detail: 2, clientX: 5, clientY: 5 }));
+    }
+    for (let attempt = 0; !done(); attempt += 1) {
+      if (attempt === 50) throw new Error(`Window stayed at ${size()}`);
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  };
+  const before = size();
+  try {
+    await doubleClick(() => window.innerWidth > 1200 && window.innerHeight > 780);
+    // The zoom animation must end before the next double-click.
+    await new Promise(resolve => setTimeout(resolve, 500));
+    await doubleClick(() => size() === before);
+  } finally {
+    bar.remove();
+  }
+});
+
+await check('a web link in a chat opens outside and the app stays', async () => {
+  keepTauriLinksOutside();
+  const view = createMarkdownView();
+  document.body.append(view.host);
+  view.update('[Contoh](https://example.com/chat)');
+  const link = view.host.shadowRoot?.querySelector('a');
+  if (link?.target !== '_blank') throw new Error('The link would replace the app');
+  link.click();
+  for (let attempt = 0; await platform.fs.readText(`${home}/opened-link`).catch(() => '') !== 'https://example.com/chat'; attempt += 1) {
+    if (attempt === 50) throw new Error('The link was not opened');
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  view.host.remove();
 });
 
 await check('a turn survives a page reload and other processes end', async () => {

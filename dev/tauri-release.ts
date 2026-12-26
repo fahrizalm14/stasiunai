@@ -22,10 +22,18 @@ function equal(actual: string, expected: string, label: string) {
 
 await rm(bundles, { recursive: true, force: true });
 // CI=true skips the Finder script that arranges the .dmg window; it would ask for control over Finder.
-const build = Bun.spawn([join(root, 'node_modules', '.bin', 'tauri'), 'build', '--', '--locked'], {
-  cwd: root, env: { ...process.env, CI: 'true' }, stdout: 'inherit', stderr: 'inherit',
-});
-if (await build.exited !== 0) throw new Error('App build failed');
+async function tauri(...args: string[]) {
+  const command = Bun.spawn([join(root, 'node_modules', '.bin', 'tauri'), ...args], {
+    cwd: root, env: { ...process.env, CI: 'true' }, stdout: 'inherit', stderr: 'inherit',
+  });
+  return await command.exited === 0;
+}
+if (!await tauri('build', '--bundles', 'app', '--', '--locked')) throw new Error('App build failed');
+// macOS sometimes keeps the new disk image busy when hdiutil ejects it, so only this step is tried again.
+for (let attempt = 1; !await tauri('bundle', '--bundles', 'dmg'); attempt += 1) {
+  if (attempt === 3) throw new Error('The .dmg could not be built');
+  await Bun.sleep(5_000);
+}
 
 const folder = await realpath(await mkdtemp(join(tmpdir(), 'stasiun-release-')));
 const volume = join(folder, 'volume');

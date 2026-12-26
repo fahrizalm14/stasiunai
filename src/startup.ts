@@ -1,6 +1,6 @@
 import { probeDesktop, createPlatform as createDesktopPlatform, initDesktopWindow, requestInstall, openInstalledApp, setDockIcon } from './platform/desktop.js';
 import { createRelaySessions } from './platform/relay-sessions.js';
-import { createTauriPlatform, createTauriRelay, isTauri } from './platform/tauri.js';
+import { createTauriPlatform, createTauriRelay, isTauri, keepTauriLinksOutside } from './platform/tauri.js';
 import { createDemoPlatform } from './ui/demo.js';
 import { renderAppIconDataUrl, watchIconMode } from './ui/icon.js';
 import { renderInstallGate } from './ui/gate.js';
@@ -19,6 +19,7 @@ interface DetectPlatformOptions {
  */
 export async function detectPlatform({ root, store, activate }: DetectPlatformOptions) {
   if (isTauri()) {
+    keepTauriLinksOutside();
     const platform: HostPlatform = { ...createTauriPlatform(), sessions: createRelaySessions(createTauriRelay()) };
     await activate('tauri', platform);
     return;

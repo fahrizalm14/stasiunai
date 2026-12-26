@@ -1,6 +1,8 @@
 // Turns a non-https Markdown link from the chat (file:///abs/path#L10, /abs/path, src/x.js) into a
 // workspace path. Opening is left to the caller, which validates the path against the project scope.
 
+import { resolveBrowserUrl } from '../core/browser-url.js';
+
 export interface LocalLinkTarget {
   absPath: string;
   /** Empty when the file lies outside cwd. */
@@ -44,6 +46,19 @@ export function resolveLocalLink(href: string, cwd: string): LocalLinkTarget | n
   const absPath = `/${parts.join('/')}`;
   const relPath = root && absPath.startsWith(`${root}/`) ? absPath.slice(root.length + 1) : '';
   return { absPath, relPath, line };
+}
+
+/**
+ * Handle an http link from the chat; Markdown already turns https into ordinary links to the default browser.
+ * Servers on this computer open in the Browser tab. Other sites, such as GitHub, mostly refuse to load in a frame.
+ * @returns Whether the link was a web link.
+ */
+export function openWebLink(href: string, deps: { openInPanel: (url: string) => void; openOutside: (url: string) => void }): boolean {
+  if (!/^https?:\/\//i.test(href) || !URL.canParse(href)) return false;
+  const target = resolveBrowserUrl(href);
+  if ('url' in target && target.local) deps.openInPanel(target.url);
+  else deps.openOutside(href);
+  return true;
 }
 
 export interface LocalLinkDeps {
