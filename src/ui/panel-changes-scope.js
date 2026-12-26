@@ -67,7 +67,7 @@ export function changesSince(status, sinceBase) {
  * (it already strips `prefix`, the folder's place inside the repo), so an absolute step path is compared with
  * `root/prefix/path`, and a relative step path is compared with the entry path as is.
  * @param {{path: string, origPath?: string}} entry
- * @param {{root?: string, prefix?: string}} repo
+ * @param {{repo?: boolean, root?: string, prefix?: string}} repo
  * @param {Set<string>} paths
  */
 export function inScope(entry, repo, paths) {

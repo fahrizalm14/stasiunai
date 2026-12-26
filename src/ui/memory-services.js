@@ -307,8 +307,9 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
         if (result.scope === 'session') {
           await parts.repo.removeSessionFactIfUnchanged(result.conversationId, result.row.id, result.row.text);
         }
-        else if (result.scope === 'project') await parts.scopes.project(result.projectId).undo(result);
-        else await parts.scopes.global.undo(result);
+        // Only session items are saved by extraction; these casts keep the saved-item shape out of the store types.
+        else if (result.scope === 'project') await parts.scopes.project(result.projectId).undo(/** @type {any} */ (result));
+        else await parts.scopes.global.undo(/** @type {any} */ (result));
       }
     },
 

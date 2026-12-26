@@ -261,6 +261,8 @@ export function createMemoryTab(container, { memory, toast, onCountChange = () =
     }
   }
 
+  // Session and memory stores have different methods; callers pick by scope, so the union is typed as any.
+  /** @type {(item: any) => any} */
   const storeFor = item => {
     const { scopes } = memory.services();
     if (item.scope === 'session') return scopes.session(item.conversationId);

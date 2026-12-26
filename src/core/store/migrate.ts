@@ -1,0 +1,75 @@
+import init001 from './migrations/001_init.js';
+import init002 from './migrations/002_sidebar.js';
+import init003 from './migrations/003_handoff.js';
+import init004 from './migrations/004_session_memory.js';
+import init005 from './migrations/005_workspace.js';
+import init006 from './migrations/006_answer_offset.js';
+import init007 from './migrations/007_tasks.js';
+import init008 from './migrations/008_compact_context.js';
+import init009 from './migrations/009_handoff_reuse.js';
+import init010 from './migrations/010_conversation_folder.js';
+import init011 from './migrations/011_project_worktree.js';
+import init012 from './migrations/012_project_worktree_setup.js';
+import init013 from './migrations/013_conversation_permission.js';
+import init014 from './migrations/014_permission_ask.js';
+import init017 from './migrations/017_chat_git_base.js';
+import type { SqliteClient } from './sqlite.js';
+
+/**
+ * `foreignKeysOff` runs the migration in a session where foreign keys are disabled, for table rebuilds.
+ */
+export interface Migration {
+  version: number;
+  sql: string;
+  foreignKeysOff?: boolean;
+}
+
+// Migrations are bundled as modules: the published desktop app cannot fetch .sql files at runtime.
+export const migrations: Migration[] = [
+  { version: 1, sql: init001 },
+  { version: 2, sql: init002 },
+  { version: 3, sql: init003 },
+  { version: 4, sql: init004 },
+  { version: 5, sql: init005 },
+  { version: 6, sql: init006 },
+  { version: 7, sql: init007 },
+  { version: 8, sql: init008 },
+  { version: 9, sql: init009 },
+  { version: 10, sql: init010 },
+  { version: 11, sql: init011 },
+  { version: 12, sql: init012 },
+  { version: 13, sql: init013 },
+  { version: 14, sql: init014, foreignKeysOff: true },
+  { version: 15, sql: `
+    DELETE FROM conversations_fts;
+    INSERT INTO conversations_fts (rowid, title) SELECT rowid, title FROM conversations;
+  ` },
+  { version: 16, sql: 'ALTER TABLE turn_queue ADD COLUMN network_access INTEGER NOT NULL DEFAULT 0 CHECK(network_access IN (0, 1));' },
+  { version: 17, sql: init017 },
+  { version: 18, sql: 'ALTER TABLE turn_queue ADD COLUMN mcp_access INTEGER NOT NULL DEFAULT 0 CHECK(mcp_access IN (0, 1));' },
+];
+
+export async function migrate(db: SqliteClient, list: Migration[] = migrations): Promise<void> {
+  const [journal] = await db.write<{ journal_mode?: string }>('PRAGMA journal_mode=WAL;');
+  if (journal?.journal_mode !== 'wal') throw new Error('Mode WAL SQLite gagal diaktifkan.');
+  await db.write('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY);');
+  const applied = new Set((await db.query<{ version: number }>('SELECT version FROM schema_version;')).map(row => row.version));
+
+  for (const { version, sql, foreignKeysOff } of list) {
+    if (applied.has(version)) continue;
+    try {
+      if (foreignKeysOff) {
+        // PRAGMA foreign_keys is a no-op inside a transaction, so it is set in the same session before BEGIN.
+        // Each write starts a fresh session with foreign keys on; the script's own COMMIT ends this one.
+        await db.write(`PRAGMA foreign_keys=OFF;\nBEGIN IMMEDIATE;\nINSERT INTO schema_version (version) VALUES (:version);\n${sql}\n;\nCOMMIT;`, { version });
+        continue;
+      }
+      // Claim the version inside the same transaction, before running the DDL.
+      await db.transaction(`INSERT INTO schema_version (version) VALUES (:version);\n${sql}`, { version });
+    } catch (error) {
+      // A concurrent opener may have committed this version after our read.
+      const current = await db.query('SELECT version FROM schema_version WHERE version = :version;', { version });
+      if (!current.length) throw error;
+    }
+  }
+}
