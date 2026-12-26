@@ -2,6 +2,11 @@ import { expect } from 'bun:test';
 import DOMPurify from 'dompurify';
 import hljs from 'highlight.js';
 
+/** @param {Element | null} el */
+function setActiveElement(el) {
+  Object.defineProperty(document, 'activeElement', { value: el, configurable: true, writable: true });
+}
+
 // Minimal DOM surface for rendering and dispatching events in Bun.
 class Element extends EventTarget {
   children = [];
@@ -59,7 +64,7 @@ class Element extends EventTarget {
     if (!this.parent) return;
     this.parent.children = this.parent.children.filter(child => child !== this);
     this.parent = null;
-    if (this.contains(document.activeElement)) document.activeElement = null;
+    if (this.contains(document.activeElement)) setActiveElement(null);
   }
   contains(child) { return child === this || this.children.some(el => el.contains(child)); }
   get isConnected() { return Boolean(this.parent); }
@@ -83,8 +88,8 @@ class Element extends EventTarget {
   getContext(type) { return this.className === 'doc-pdf-canvas' && type === '2d' ? { canvas: this } : null; }
   focus() {
     const previous = document.activeElement;
-    if (previous === this) return;
-    document.activeElement = this;
+    if (previous === /** @type {unknown} */ (this)) return;
+    setActiveElement(this);
     previous?.dispatchEvent(new Event('blur'));
   }
   select() {}
@@ -92,17 +97,27 @@ class Element extends EventTarget {
   close() { this.open = false; this.dispatchEvent(new Event('close')); }
 }
 
+/**
+ * @template {object} T
+ * @param {T} library
+ * @param {Record<string, unknown>} [stubs]
+ */
 function stubLibrary(library, stubs = {}) {
+  /** @type {Array<[string, PropertyDescriptor | undefined]>} */
   const original = Object.keys(stubs).map(key => [key, Object.getOwnPropertyDescriptor(library, key)]);
   Object.assign(library, stubs);
   return () => {
     for (const [key, descriptor] of original) {
       if (descriptor) Object.defineProperty(library, key, descriptor);
-      else delete library[key];
+      else delete /** @type {Record<string, unknown>} */ (library)[key];
     }
   };
 }
 
+/**
+ * @param {(root: Element) => unknown} task
+ * @param {{ purifier?: Record<string, unknown>, highlighter?: Record<string, unknown>, [key: string]: unknown }} [options]
+ */
 export async function withDOM(task, { purifier, highlighter, ...overrides } = {}) {
   const root = new Element();
   const bindings = {
