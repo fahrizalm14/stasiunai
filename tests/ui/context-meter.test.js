@@ -86,8 +86,8 @@ test('Codex edit recording has no active context size, so the meter shows unknow
     expect(content.querySelector('.context-popover-stat').textContent).toContain('Konteks belum diketahui');
     expect(content.querySelector('.context-popover-pct')).toBeNull();
     const details = content.querySelector('.context-popover-details').textContent;
-    expect(details).toContain(`Total giliran terakhir (semua permintaan): ${fmt(67_216)} masuk`);
-    expect(details).toContain(`Baca cache: ${fmt(58_368)}`);
+    expect(details).toContain(`Input giliran terakhirSemua permintaan${fmt(67_216)}`);
+    expect(details).toContain(`Baca cache${fmt(58_368)}`);
     expect(details).not.toContain('34%');
     expect(content.querySelector('.context-compact-btn')).not.toBeNull();
   });
@@ -109,10 +109,11 @@ test('recorded usage fills the popover with the context figure and separate turn
     expect(host.querySelector('.context-meter-btn').title).not.toContain('%');
     host.querySelector('.context-meter-btn').dispatchEvent(new Event('click'));
     const details = opened().content.querySelector('.context-popover-details').textContent;
-    expect(details).toContain(`Total giliran terakhir (semua permintaan): ${fmt(124_803)} masuk`);
-    expect(details).toContain(`Baru: ${fmt(6)} · Baca cache: ${fmt(104_450)}`);
-    expect(details).toContain(`Keluaran: ${fmt(826)} token`);
-    expect(details).toContain('sudah termasuk keluaran');
+    expect(details).toContain(`Input giliran terakhirSemua permintaan${fmt(124_803)}`);
+    expect(details).toContain(`Baru${fmt(6)}`);
+    expect(details).toContain(`Baca cache${fmt(104_450)}`);
+    expect(details).toContain(`Keluaran${fmt(826)}`);
+    expect(details).toContain('Termasuk keluaran');
   });
 });
 
@@ -227,7 +228,7 @@ test('reopening Codex history corrects legacy totals and labels unmatched usage'
     meter.render(reopened);
     host.querySelector('.context-meter-btn').dispatchEvent(new Event('click'));
     const details = opened().content.querySelector('.context-popover-details').textContent;
-    expect(details).toContain('Total sesi: 500.000 masuk');
+    expect(details).toContain('Total sesi500.000');
   });
 }));
 
@@ -257,7 +258,9 @@ test('missing cache data stays unknown and explicit zero survives persistence no
     meter.render(conversation('codex', { inputTokens: 500, cacheReadTokens: 0 }));
     host.querySelector('.context-meter-btn').dispatchEvent(new Event('click'));
     const details = opened().content.querySelector('.context-popover-details').textContent;
-    expect(details).toContain('Baru: tidak diketahui · Baca cache: 0 (0%) · Tulis cache: tidak diketahui');
+    expect(details).toContain('Barutidak diketahui');
+    expect(details).toContain('Baca cache0 (0%)');
+    expect(details).toContain('Tulis cachetidak diketahui');
   });
 });
 
