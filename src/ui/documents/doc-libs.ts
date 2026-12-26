@@ -52,6 +52,13 @@ export function loadPdfJs() {
     const entry = new URL(pdfEntry, document.baseURI).href;
     const workerEntry = new URL(pdfWorker, document.baseURI).href;
     pdfJsPromise = Promise.all([import(entry), import(workerEntry)]).then(([lib, worker]: [unknown, unknown]) => {
+      if (!lib || typeof lib !== 'object'
+        || !('getDocument' in lib) || typeof lib.getDocument !== 'function'
+        || !('GlobalWorkerOptions' in lib) || typeof lib.GlobalWorkerOptions !== 'function'
+        || !('Util' in lib) || typeof lib.Util !== 'function'
+        || !('transform' in lib.Util) || typeof lib.Util.transform !== 'function') {
+        throw new Error('Modul PDF tidak valid.');
+      }
       const pdfjs = lib as PdfJs;
       Object.assign(globalThis, { pdfjsWorker: worker });
       pdfjs.GlobalWorkerOptions.workerSrc = workerEntry;

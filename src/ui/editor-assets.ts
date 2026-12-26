@@ -99,6 +99,9 @@ export function loadCodeMirrorCore(): Promise<CodeMirrorFactory> {
   corePromise = (async () => {
     for (const path of codeMirrorCore) await loadAssetOnce(base + path);
     const factory: unknown = typeof window === 'undefined' ? undefined : (window as Window & { CodeMirror?: unknown }).CodeMirror;
+    if (typeof factory !== 'function') {
+      throw new Error('CodeMirror tidak tersedia setelah dimuat.');
+    }
     return factory as CodeMirrorFactory;
   })().catch(err => {
     corePromise = null;
