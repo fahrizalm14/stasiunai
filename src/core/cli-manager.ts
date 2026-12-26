@@ -1,6 +1,7 @@
 // Native configuration commands only. Never forward arbitrary subcommands or raw configuration.
 import type { Platform } from '../platform/contract.js';
 import { field, isList, isRecord } from './untrusted.js';
+import { isCliName, locateCli } from './agents/cli-locate.js';
 
 const actions: Record<string, Record<string, string[]>> = {
   claude: { mcp: ['list', 'get', 'add', 'remove'], plugin: ['list', 'available', 'details', 'install', 'update', 'enable', 'disable', 'uninstall'] },
@@ -115,10 +116,10 @@ export async function runManagement(platform: Platform, request: CommandRequest,
   const args = commandArgs(request);
   const home = await platform.fs.home();
   if (request.project && !root) throw new Error('Pilih proyek dahulu.');
-  const codex = request.agent === 'codex';
-  const command = codex ? home + '/.bun/bin/bun' : home + '/.local/bin/' + request.agent;
-  if (codex) args.unshift(home + '/.bun/install/global/node_modules/@openai/codex/bin/codex.js');
-  const result = await platform.proc.run(command, args, { cwd: request.project ? root : home, timeout: 60000 });
+  if (!isCliName(request.agent)) throw new Error('Agen tidak dikenal.');
+  const location = await locateCli(platform, request.agent);
+  args.unshift(...location.prefix);
+  const result = await platform.proc.run(location.command, args, { cwd: request.project ? root : home, timeout: 60000 });
   if (result.code !== 0) throw new Error('Perintah gagal. Periksa versi CLI, nama, cakupan, dan koneksi.');
   if (result.truncated) throw new Error('Keluaran CLI terlalu panjang. Periksa ulang daftar.');
   if (request.action === 'get') {

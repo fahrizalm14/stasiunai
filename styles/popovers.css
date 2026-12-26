@@ -169,6 +169,16 @@
   font-size: var(--text-sm);
 }
 
+.popover-install-command {
+  display: block;
+  padding: 3px 10px;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--text-secondary);
+}
+
 .popover-permission {
   min-width: 310px;
   max-width: min(360px, calc(100vw - 16px));

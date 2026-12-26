@@ -31,7 +31,7 @@ test('plugins use supported verbs and the Codex Bun launcher', async () => {
   const calls: Array<[string, string[], RunOptions | undefined]> = [];
   const defaults = makePartialPlatform();
   const platform = makePartialPlatform({
-    fs: { ...defaults.fs, home: async () => '/user' },
+    fs: { ...defaults.fs, home: async () => '/user', exists: async () => true },
     proc: { ...defaults.proc, run: async (command: string, args: string[], options?: RunOptions) => {
       calls.push([command, args, options]);
       return { code: 0, stdout: '', stderr: '', signal: null, truncated: false };
@@ -75,7 +75,7 @@ test('project skills reject traversal, stale writes and symlink redirects', asyn
 test('Claude checks one server without displaying its private configuration', async () => {
   const defaults = makePartialPlatform();
   const platform = makePartialPlatform({
-    fs: { ...defaults.fs, home: async () => '/home' },
+    fs: { ...defaults.fs, home: async () => '/home', exists: async () => true },
     proc: { ...defaults.proc, run: async (_cmd: string, args: string[], opts?: RunOptions) => {
       expect(args).toEqual(['mcp', 'get', 'demo']);
       expect(opts?.cwd).toBe('/project');

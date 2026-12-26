@@ -2,7 +2,7 @@
 
 import { onLocaleChange, t } from '../core/i18n/index.js';
 import type { QuotaSnapshot } from '../core/quota.js';
-import { AGENTS, EFFORTS } from './agents.js';
+import { AGENTS, EFFORTS, installCommandsFor } from './agents.js';
 import type { ModelInfo } from './agents.js';
 import { createAgentIcon, createIcon } from './icons.js';
 import type { createPopover } from './popover.js';
@@ -253,6 +253,7 @@ export function openModelMenu(popover: Popover, opts: ModelMenuOptions): ModelMe
       const models = currentState.modelsByAgent[agent.id] || [];
       const loading = Boolean(currentState.loadingModels[agent.id]);
       const hasError = Boolean(currentState.modelErrors[agent.id]);
+      const missing = Boolean(currentState.missingClis[agent.id]);
       const custom = currentConv.activeAgent === agent.id && activeChosen && !models.includes(activeChosen)
         ? activeChosen : null;
       const list = custom ? [custom, ...models] : models;
@@ -264,6 +265,34 @@ export function openModelMenu(popover: Popover, opts: ModelMenuOptions): ModelMe
         labelSpan.textContent = t('extra.localization.17');
         status.append(createSpinner({ size: 13 }), labelSpan);
         frag.appendChild(status);
+      } else if (missing && !list.length) {
+        const missingWrap = document.createElement('div');
+        missingWrap.className = 'popover-status is-error';
+        missingWrap.textContent = t('cli.missing.short');
+        frag.appendChild(missingWrap);
+        const hint = document.createElement('div');
+        hint.className = 'popover-status';
+        hint.textContent = t('cli.missing.hint');
+        frag.appendChild(hint);
+        // Commands are shown as text only; the app never runs them.
+        for (const command of installCommandsFor(agent.id)) {
+          const code = document.createElement('code');
+          code.className = 'popover-install-command';
+          code.textContent = command;
+          frag.appendChild(code);
+        }
+        if (onRequestModels) {
+          const recheckBtn = document.createElement('button');
+          recheckBtn.type = 'button';
+          recheckBtn.className = 'popover-item popover-retry-item';
+          recheckBtn.setAttribute('role', 'menuitem');
+          recheckBtn.textContent = t('cli.missing.recheck');
+          recheckBtn.addEventListener('click', (event) => {
+            event.stopPropagation();
+            onRequestModels(agent.id, { refresh: true });
+          });
+          frag.appendChild(recheckBtn);
+        }
       } else if (hasError && !list.length) {
         const errWrap = document.createElement('div');
         errWrap.className = 'popover-status is-error';

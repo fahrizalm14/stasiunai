@@ -602,7 +602,7 @@ test('agy ACP emits thinking steps, file/command step info, and ESESSIONMISSING 
 test('interactiveProcess masks teardown SIGTERM/SIGKILL after a completed turn so ECLI is never emitted', async () => {
   const platform = mockPlatform({
     kind: 'desktop',
-    fs: { home: async () => '/home/test' },
+    fs: { home: async () => '/home/test', exists: async () => true },
     proc: {
       spawn() {
         const listeners: Array<(chunk: string) => void> = [];
