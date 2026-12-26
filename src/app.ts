@@ -142,6 +142,8 @@ const turns = createChatTurns({
   notify: showToast,
   onApprovalRequested: (conv, request) => tasks.notifyApproval(conv, request),
 });
+/** Set once the shell is mounted, because the folder picker lives there. */
+let openChatFolderPicker: ((conv: Conversation, currentCwd: string) => void) | null = null;
 const tasks = createTaskFeatures({
   store, getTurns: () => turns, persistence, quota,
   getPlatform: () => (canSend(store.state) ? activePlatform : null),
@@ -151,6 +153,9 @@ const tasks = createTaskFeatures({
       rightPanel?.setConversation(conv);
       codeEditor?.setConversation(conv);
     }
+  },
+  onChooseFolder: (conv, currentCwd) => {
+    if (!conv.worktreeMissing) openChatFolderPicker?.(conv, currentCwd);
   },
 });
 const prewarmer = createAgentPrewarmer({
@@ -460,6 +465,12 @@ function mountChatShell() {
     getPlatform: () => activePlatform,
     canCreateFolder: () => canSend(store.state) && store.state.platformMode !== 'demo',
   });
+  openChatFolderPicker = (conv, currentCwd) => {
+    void folderPicker.open({
+      initialPath: currentCwd || '~',
+      onSelect(chosen) { void changeChatFolder(conv, chosen); },
+    });
+  };
   const filePicker = createFilePicker(shell, {
     getPlatform: () => activePlatform,
   });

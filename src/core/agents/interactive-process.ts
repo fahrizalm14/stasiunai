@@ -92,7 +92,6 @@ export function interactiveProcess(raw: ProcessHandle, options: InteractiveOptio
     clearTimeout(startup);
     clearTimeout(termTimer);
     clearTimeout(shutdown);
-    if (!ended && !settled && !stopping) emit({ type: 'error', code: 'EPROTO', message: 'CLI berhenti sebelum giliran selesai.' });
     ended = true;
   }
   raw.onExit(cleanup);

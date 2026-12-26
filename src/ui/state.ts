@@ -99,6 +99,8 @@ export interface ChatMessage {
   interruptedTaskId?: string;
   /** Transient UI phase while a turn is streaming. */
   activity?: 'preparing'|'waiting'|'working';
+  /** Transient flag shown when the CLI sends no events for several minutes. */
+  stalled?: boolean;
   startedAt?: number;
   durationMs?: number;
   networkIssue?: {canRetry: boolean};

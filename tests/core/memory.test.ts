@@ -27,7 +27,11 @@ function recordingPlatform(home: string): { platform: Platform; writes: string[]
   fs.home = async () => home;
   fs.writeText = async (path, text) => { writes.push(path); return base.fs.writeText(path, text); };
   fs.rename = async (from, to) => { writes.push(to); return base.fs.rename(from, to); };
-  return { platform: { ...base, fs }, writes };
+  // An empty login PATH keeps the CLI lookup away from the CLIs installed on this machine.
+  const run: Platform['proc']['run'] = async (cmd, args, options) => cmd === '/usr/bin/env' && !args.length
+    ? { stdout: 'PATH=\n', stderr: '', code: 0, signal: null, truncated: false }
+    : base.proc.run(cmd, args, options);
+  return { platform: { ...base, fs, proc: { ...base.proc, run } }, writes };
 }
 
 test('store creates, deduplicates, updates, removes and undoes without touching unchanged files', () => withStoreDir(async dir => {

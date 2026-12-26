@@ -2,6 +2,7 @@
 import { normalizeTodos, planStep } from './plan-step.js';
 import { isInsidePath, normalizeAbsolutePath } from '../scoped-files.js';
 import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.js';
+import { CLI_AUTH_CODE, isCliAuthError, sanitizeErrorMessage } from './turn-errors.js';
 import { inclusiveInput } from './agy-usage.js';
 import { failureEvents, step } from './common.js';
 import { acpStepInfo, acpToolKind, createAcpBackground, isAcpMcpTool, isAcpWebTool } from './acp-tools.js';
@@ -101,9 +102,11 @@ export function interactiveProtocol(options: InteractiveOptions, send: RpcWrite,
   const call = (id: RpcId, method: string, params: CliRecord) => send({ id, method, params });
   const reply = (id: RpcId, result: CliRecord) => send({ id, result });
   const fail = (message: string) => {
-    const textMessage = message || (preset === 'ask' ? 'Agen tidak dapat memulai mode Tanya.' : 'Agen tidak dapat memulai sesi.');
-    const code = isMissingSessionError(options.agent, textMessage) ? MISSING_SESSION_CODE : 'EPROTO';
-    emit({ type: 'error', code, message: textMessage });
+    const rawMessage = message || (preset === 'ask' ? 'Agen tidak dapat memulai mode Tanya.' : 'Agen tidak dapat memulai sesi.');
+    const code = isMissingSessionError(options.agent, rawMessage) ? MISSING_SESSION_CODE
+      : isCliAuthError(options.agent, '', rawMessage) ? CLI_AUTH_CODE
+        : 'EPROTO';
+    emit({ type: 'error', code, message: sanitizeErrorMessage(rawMessage) });
     finish(done('error'));
   };
   // Like `codex exec`, an Auto worktree chat stays in the workspace sandbox and others run without one. Auto still asks

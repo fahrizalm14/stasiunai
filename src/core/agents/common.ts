@@ -12,6 +12,10 @@ import {
 } from './warm-pool.js';
 import { processEvents, streamingTurn } from './process-stream.js';
 import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.js';
+import {
+  CLI_AUTH_CODE, CLI_BROKEN_CODE, CWD_MISSING_CODE, isCliAuthError, isCliBrokenError,
+  sanitizeErrorMessage,
+} from './turn-errors.js';
 
 export type { Platform, ProcessHandle } from '../../platform/contract.js';
 export type { HostPlatform } from '../../platform/sessions.js';
@@ -307,14 +311,32 @@ export function failureEvents(agent: AgentId, value: unknown, fallback = 'ECLI')
   const source = record(value);
   const details = source?.message ?? source?.detail ?? source?.error
     ?? (typeof value === 'string' ? value : '');
-  const message = (Array.isArray(details) ? details.map(asText).join('\n') : asText(details))
+  const rawMessage = (Array.isArray(details) ? details.map(asText).join('\n') : asText(details))
     || 'Agen gagal menjalankan permintaan.';
-  const code = isMissingSessionError(agent, message) ? MISSING_SESSION_CODE
-    : asText(source?.code ?? source?.error_code ?? source?.status ?? fallback);
-  const reset = message.match(/\d{4}-\d{2}-\d{2}T[\d:.]+(?:Z|[+-]\d{2}:\d{2})/i)?.[0];
+  const rawCode = asText(source?.code ?? source?.error_code ?? source?.status ?? fallback);
+  const message = sanitizeErrorMessage(rawMessage);
+  const code = isMissingSessionError(agent, rawMessage) ? MISSING_SESSION_CODE
+    : isCliAuthError(agent, rawCode, rawMessage) ? CLI_AUTH_CODE
+      : rawCode;
+  const reset = rawMessage.match(/\d{4}-\d{2}-\d{2}T[\d:.]+(?:Z|[+-]\d{2}:\d{2})/i)?.[0];
   const info = { ...source, status: 'blocked', resetsAt: source?.resetsAt ?? source?.resets_at ?? source?.reset_at ?? reset };
-  const limit = quotaError(code, message) ? [limitEvent(agent, info)] : [];
+  const limit = quotaError(code, rawMessage) ? [limitEvent(agent, info)] : [];
   return [...limit, { type: 'error', code, message }];
+}
+
+/** Classify a process-level spawn/exec error into normalized agent failure events. */
+export function processFailureEvents(agent: AgentId, error: unknown, fallback = 'ECLI'): AgentEvent[] {
+  const source = record(error);
+  const rawCode = asText(source?.code ?? '');
+  const rawMessage = asText(source?.message ?? (typeof error === 'string' ? error : ''));
+  if (isCliBrokenError(rawCode, rawMessage)) {
+    return [{
+      type: 'error',
+      code: CLI_BROKEN_CODE,
+      message: 'File CLI tidak dapat dijalankan. Pasang ulang CLI lalu coba lagi.',
+    }];
+  }
+  return failureEvents(agent, error, fallback);
 }
 
 export function terminalStatus(status: unknown) {
@@ -487,6 +509,18 @@ export async function* runAgent(platform: HostPlatform, opts: AgentOptions, agen
       throw Object.assign(new Error('Mode remote hanya tersedia untuk Antigravity.'), { code: 'ENOSYS' });
     }
     const cwd = await workingDirectory(platform, opts.cwd);
+    // The demo platform uses made-up folders, so only a real host can tell that one is missing.
+    if (platform.kind !== 'fake' && typeof platform.fs?.exists === 'function') {
+      let exists = true;
+      try {
+        exists = await platform.fs.exists(cwd);
+      } catch {
+        exists = true;
+      }
+      if (!exists) {
+        throw Object.assign(new Error(`Folder kerja tidak ditemukan: ${cwd}`), { code: CWD_MISSING_CODE });
+      }
+    }
     if (opts.mcpServers?.length && opts.sessionId) {
       closeWarmProcesses(platform, entry => entry.agent === agent && entry.sessionId === opts.sessionId && !entry.background.size);
     }
@@ -517,7 +551,7 @@ export async function* runAgent(platform: HostPlatform, opts: AgentOptions, agen
     }
   } catch (error) {
     release?.();
-    if (!opts.signal?.aborted) yield* failureEvents(agent, error);
+    if (!opts.signal?.aborted) yield* processFailureEvents(agent, error);
     yield { type: 'done', status: opts.signal?.aborted ? 'stopped' : 'error' };
     return;
   }

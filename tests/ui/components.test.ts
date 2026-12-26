@@ -203,7 +203,7 @@ test('error callouts show the code as a badge and keep retry actions grouped', (
   expect(code.textContent).toBe('rate_limit');
   expect(text.textContent).toBe('Terlalu banyak permintaan.');
   expect(text.textContent).not.toContain('[rate_limit]');
-  expect(requireElement(root, '.msg-error-actions').querySelectorAll('button').length).toBe(3);
+  expect(requireElement(root, '.msg-error-actions').querySelectorAll('button').length).toBe(4);
 
   msg.error = { message: 'Tanpa kode.' };
   view.render(conv);

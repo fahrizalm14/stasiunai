@@ -90,10 +90,16 @@ export function applyTurnOutcome(message: ChatMessage, context: TurnContext, env
       status: 'pending',
     };
   }
-  // A stale session id must survive a reload, or the recovery action would disappear with it.
+  // A stale session id or error explanation must survive a reload without a database migration.
   const sessionMissing = message.error?.code === MISSING_SESSION_CODE;
+  const turnError = message.error && !sessionMissing
+    ? {
+      ...(message.error.code ? { code: String(message.error.code) } : {}),
+      message: String(message.error.message ?? ''),
+    }
+    : null;
   const retryableFailure = ['error', 'stopped', 'interrupted'].includes(message.status ?? '');
-  const needsRetry = blocked || networkIssue || mcpIssue || parsed || sessionMissing || retryableFailure;
+  const needsRetry = blocked || networkIssue || mcpIssue || parsed || sessionMissing || Boolean(turnError) || retryableFailure;
   if (!needsRetry && !Object.keys(app).length) return null;
   const retry = needsRetry ? retryFields(context) : null;
   return {
@@ -103,6 +109,7 @@ export function applyTurnOutcome(message: ChatMessage, context: TurnContext, env
     ...(networkIssue ? { networkIssue } : {}),
     ...(mcpIssue ? { mcpIssue } : {}),
     ...(sessionMissing ? { sessionMissing: { message: String(message.error?.message ?? '') } } : {}),
+    ...(turnError ? { turnError } : {}),
     ...(parsed ? {
       question: {
         id: message.question?.id, prompt: parsed.prompt, options: parsed.options,
@@ -156,7 +163,7 @@ function restoredItem(item: unknown): QuestionItem {
 /** Restore outcome fields on a message read back from SQLite. `meta` is stored data, so each field is checked. */
 export function restoreTurnOutcome<Message extends Partial<ChatMessage>>(message: Message, meta: unknown): Message {
   if (!isRecord(meta)) return message;
-  const { appActionStart, appActionError, memoryAction, blocked, networkIssue, mcpIssue, sessionMissing, denials, question } = meta;
+  const { appActionStart, appActionError, memoryAction, blocked, networkIssue, mcpIssue, sessionMissing, turnError, denials, question } = meta;
   if (meta.managedArtifacts === true) message.managedArtifacts = true;
   if (typeof appActionStart === 'number' && Number.isSafeInteger(appActionStart)) message.appActionStart = appActionStart;
   if (typeof appActionError === 'string') message.appActionError = appActionError;
@@ -173,6 +180,10 @@ export function restoreTurnOutcome<Message extends Partial<ChatMessage>>(message
   }
   if (isRecord(sessionMissing)) {
     message.error = { code: MISSING_SESSION_CODE, message: String(sessionMissing.message ?? '') };
+  } else if (isRecord(turnError) && (typeof turnError.message === 'string' || typeof turnError.code === 'string')) {
+    const code = typeof turnError.code === 'string' && turnError.code ? turnError.code : undefined;
+    const errMsg = typeof turnError.message === 'string' ? turnError.message : '';
+    message.error = { ...(code ? { code } : {}), message: errMsg };
   }
   if (isList(denials)) message.denials = denials.filter(isDenial);
   if (isRecord(question) && question.prompt) {
