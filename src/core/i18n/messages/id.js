@@ -424,6 +424,7 @@ export const messages = {
   "quota.exhausted_reset_countdown": "Kuota habis · reset {reset} ({countdown})",
   "quota.reset_unknown_percent": "{percent} · Waktu reset belum diketahui",
   "context.cache": "Baru: {fresh} · Baca cache: {read}{hitRate} · Tulis cache: {write}",
+  "context.non_cached": "Tanpa cache (baru + tulis cache): {count} masuk",
   "context.tooltip": "Konteks sesi: {used} / {window} token — klik untuk rincian atau padatkan",
   "context.summary_aria": "Konteks sesi {label}",
   "chat.quota_reset": " Reset sekitar {time}.",

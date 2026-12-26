@@ -93,7 +93,10 @@ function formatUsage(usage) {
   if (cacheWrite > 0 || cacheRead > 0) {
     const details = fresh === null ? [] : [t('remaining.dynamic.1', { count: fmt(fresh) })];
     if (cacheWrite > 0) details.push(t('remaining.dynamic.2', { count: fmt(cacheWrite) }));
-    if (cacheRead > 0) details.push(t('remaining.dynamic.3', { count: fmt(cacheRead) }));
+    if (cacheRead > 0) {
+      const hitRate = inTok > 0 ? ` (${Math.round((cacheRead / inTok) * 100)}%)` : '';
+      details.push(`${t('remaining.dynamic.3', { count: fmt(cacheRead) })}${hitRate}`);
+    }
     inPart = `${inPart} (${details.join(' · ')})`;
   }
   const outPart = thinking > 0

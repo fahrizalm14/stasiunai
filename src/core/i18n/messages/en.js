@@ -423,6 +423,7 @@ export const messages = {
   "quota.exhausted_reset_countdown": "Quota exhausted · resets {reset} ({countdown})",
   "quota.reset_unknown_percent": "{percent} · Reset time unknown",
   "context.cache": "New: {fresh} · Cache read: {read}{hitRate} · Cache write: {write}",
+  "context.non_cached": "Non-cached (new + cache write): {count} input",
   "context.tooltip": "Session context: {used} / {window} tokens — click for details or to compact",
   "context.summary_aria": "Session context {label}",
   "chat.quota_reset": " Resets around {time}.",

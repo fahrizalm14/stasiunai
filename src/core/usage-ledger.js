@@ -14,10 +14,13 @@ export const USAGE_KEYS = ['inputTokens', 'outputTokens', 'cacheReadTokens', 'ca
  * }} AttemptRecord
  */
 
-/** @returns {{ add(record: AttemptRecord): void, list(conversationId?: string|null): AttemptRecord[] }} */
-export function createUsageLedger() {
+/**
+ * @param {AttemptRecord[]} [initial]
+ * @returns {{ add(record: AttemptRecord): void, list(conversationId?: string|null): AttemptRecord[], replace(next: AttemptRecord[]): void }}
+ */
+export function createUsageLedger(initial = []) {
   /** @type {AttemptRecord[]} */
-  const records = [];
+  const records = Array.isArray(initial) ? initial.slice(-MAX_RECORDS) : [];
   return {
     add(record) {
       records.push(record);
@@ -25,6 +28,10 @@ export function createUsageLedger() {
     },
     list(conversationId = undefined) {
       return conversationId === undefined ? [...records] : records.filter(record => record.conversationId === conversationId);
+    },
+    replace(next) {
+      if (!Array.isArray(next)) return;
+      records.splice(0, records.length, ...next.slice(-MAX_RECORDS));
     },
   };
 }
