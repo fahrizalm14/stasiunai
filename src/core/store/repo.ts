@@ -6,6 +6,7 @@ import { createHandoffStore } from './handoffs.js';
 import { createSessionMemoryStore } from './session-memories.js';
 import { createTurnStore } from './turns.js';
 import { createWorkspaceStore } from './workspace.js';
+import { createArtifactRetentionStore } from './artifact-retention.js';
 import { createQueueStore } from './queue.js';
 import { createQuestionStore } from './questions.js';
 import { createQuotaSnapshotStore } from './quota-snapshots.js';
@@ -70,6 +71,7 @@ export async function openStore(
     ...createHandoffStore(db),
     ...createSessionMemoryStore(db),
     ...createWorkspaceStore(db),
+    ...createArtifactRetentionStore(db),
     ...createQueueStore(db),
     ...createQuestionStore(db),
     ...createQuotaSnapshotStore(db),

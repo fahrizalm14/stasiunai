@@ -14,15 +14,41 @@ const IMAGE_SIGNATURES: Readonly<Record<string, (header: string) => boolean>> = 
   'image/webp': header => header.startsWith('RIFF') && header.slice(8, 12) === 'WEBP',
 };
 
+export class ArtifactTooLargeError extends Error {
+  constructor() {
+    super('Ukuran artifact melebihi batas 10 MB.');
+  }
+}
+
 async function readArtifactData(platform: Platform, path: string): Promise<string> {
   const { base64, truncated } = await readBoundedFile(platform, path, MAX_IMAGE_BYTES);
-  if (truncated) throw new Error('Ukuran artifact melebihi batas 10 MB.');
+  if (truncated) throw new ArtifactTooLargeError();
   return base64;
 }
 
 export async function readArtifactText(platform: Platform, filePath: unknown, scope: ArtifactScope): Promise<string> {
   const path = await checkedArtifactPath(platform, filePath, scope, { file: true });
   return decodeFileText(await readArtifactData(platform, path));
+}
+
+/** Text above this size is shown as a plain-text beginning until the user asks for a full render. */
+export const LARGE_TEXT_BYTES = 300 * 1024;
+export const PREVIEW_HEAD_BYTES = 100 * 1024;
+
+export type ArtifactTextPreview =
+  | { oversize: false, text: string, bytes: number }
+  /** Above the read limit: only the beginning is available. */
+  | { oversize: true, head: string };
+
+export async function readArtifactTextPreview(platform: Platform, filePath: unknown, scope: ArtifactScope): Promise<ArtifactTextPreview> {
+  const path = await checkedArtifactPath(platform, filePath, scope, { file: true });
+  const { base64, truncated } = await readBoundedFile(platform, path, MAX_IMAGE_BYTES);
+  if (truncated) {
+    const head = await readBoundedFile(platform, path, PREVIEW_HEAD_BYTES, { clip: true });
+    return { oversize: true, head: decodeFileText(head.base64) };
+  }
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+  return { oversize: false, text: decodeFileText(base64), bytes: base64.length / 4 * 3 - padding };
 }
 
 /** Read a supported raster image into a data URL. */

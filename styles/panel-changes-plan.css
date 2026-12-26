@@ -23,6 +23,29 @@
   display: none;
 }
 
+.change-list-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px 2px;
+}
+
+.change-list-tools[hidden] {
+  display: none;
+}
+
+.change-list-note {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
+}
+
+.change-list-more {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0;
+}
+
 .change-row {
   display: flex;
   align-items: center;
@@ -258,6 +281,13 @@
   white-space: pre;
 }
 
+/* Stays in view while long lines scroll the diff sideways. */
+.diff-more {
+  position: sticky;
+  left: 8px;
+  margin: 6px 8px;
+}
+
 .panel-commit-form {
   flex-shrink: 0;
   padding: 8px 10px;
@@ -484,4 +514,19 @@
   resize: vertical;
   min-height: 72px;
   font-family: inherit;
+}
+
+.panel-discard-progress[hidden],
+.panel-discard-failures[hidden],
+.panel-discard-stop[hidden] {
+  display: none;
+}
+
+.panel-discard-failures {
+  max-height: 180px;
+  margin: 0 0 12px;
+  padding-left: 18px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 12px;
 }

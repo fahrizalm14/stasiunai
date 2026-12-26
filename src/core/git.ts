@@ -1,6 +1,7 @@
 // Git workspace operations over Platform.proc.run (no shell, strict path validation, never pushes).
 
 import type { ExecResult, Platform } from '../platform/contract.js';
+import { batchPaths } from './path-batches.js';
 import { decodeFileText, isInsidePath, normalizeAbsolutePath, readBoundedFile, realPath } from './scoped-files.js';
 
 const GIT_BIN = '/usr/bin/git';
@@ -8,6 +9,7 @@ const GIT_OPTIONS = ['--literal-pathspecs', '-c', 'core.fsmonitor=false', '-c', 
 export const GIT_TIMEOUT_MS = 15_000;
 export const NO_HEAD_DISCARD = 'Belum ada commit; batalkan tidak tersedia';
 export const MAX_UNTRACKED_BYTES = 256 * 1024;
+const LARGE_COMMIT_TIMEOUT_MS = 120_000;
 
 export type GitFileKind = 'modified' | 'added' | 'deleted' | 'untracked' | 'renamed';
 
@@ -188,7 +190,7 @@ export function gitError(result: Pick<ExecResult, 'stderr' | 'code'>, command: s
   return new Error((result.stderr || '').trim() || `git ${command} gagal (kode ${result.code}).`);
 }
 
-async function hasHead(platform: Platform, cwd: string): Promise<boolean> {
+export async function hasHead(platform: Platform, cwd: string): Promise<boolean> {
   const result = await runGit(platform, cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']);
   if (result.code === 0) return true;
   if (result.code === 1 && !result.stderr?.trim()) return false;
@@ -344,12 +346,19 @@ export async function commit(
   const validated = paths.map((p) => validateRelPath(p));
   const absCwd = await resolveCwd(platform, cwd);
 
-  const addRes = await runGit(platform, absCwd, ['add', '--', ...validated]);
+  // Thousands of paths would overflow the argument list, so large selections go through stdin.
+  const large = batchPaths(validated).length > 1;
+  const run = (args: string[]) => (large
+    ? runGit(platform, absCwd, [...args, '--pathspec-from-file=-', '--pathspec-file-nul'],
+      validated.map(path => `${path}\0`).join(''), LARGE_COMMIT_TIMEOUT_MS)
+    : runGit(platform, absCwd, [...args, '--', ...validated]));
+
+  const addRes = await run(['add']);
   if (addRes.code !== 0) {
     throw new Error((addRes.stderr || '').trim() || `git add gagal (kode ${addRes.code}).`);
   }
 
-  const commitRes = await runGit(platform, absCwd, ['commit', '--no-gpg-sign', '-m', cleanMessage, '--', ...validated]);
+  const commitRes = await run(['commit', '--no-gpg-sign', '-m', cleanMessage]);
   if (commitRes.code !== 0) {
     throw new Error(
       (commitRes.stderr || commitRes.stdout || '').trim() || `git commit gagal (kode ${commitRes.code}).`,

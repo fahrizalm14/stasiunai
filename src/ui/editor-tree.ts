@@ -16,6 +16,7 @@ import {
 import { createIcon } from './icons.js';
 import { createGitBadge } from './editor-git.js';
 import { createFileIcon } from './language-icons.js';
+import { clearSelectedRow, replaceBranch } from './editor-tree-branch.js';
 
 function folderNameFromCwd(cwd: string) {
   const clean = String(cwd || '~').replace(/\/+$/, '');
@@ -180,7 +181,7 @@ export function createEditorTree(container: HTMLElement, opts: {
     return selectedIsDir ? selectedRelPath : splitRelPath(selectedRelPath).parentRel;
   }
 
-  async function loadDirectory(relDir: string, { renderAfter = true } = {}) {
+  async function loadDirectory(relDir: string, { renderAfter = true, redraw = renderTree } = {}) {
     const platform = opts.getPlatform();
     if (!platform?.fs?.list) {
       showStatus(t('editor.error_unavailable'), true);
@@ -189,7 +190,7 @@ export function createEditorTree(container: HTMLElement, opts: {
     const cwd = currentCwd;
     const seq = loadSeq;
     loadingDirs.add(relDir);
-    if (renderAfter && rootLoaded) renderTree();
+    if (renderAfter && rootLoaded) redraw();
     try {
       const result = await listDir(platform, cwd, relDir, { showHidden });
       if (destroyed || seq !== loadSeq || cwd !== currentCwd) return false;
@@ -207,7 +208,7 @@ export function createEditorTree(container: HTMLElement, opts: {
       return false;
     } finally {
       loadingDirs.delete(relDir);
-      if (!destroyed && seq === loadSeq && renderAfter) renderTree();
+      if (!destroyed && seq === loadSeq && renderAfter) redraw();
     }
   }
 
@@ -384,19 +385,26 @@ export function createEditorTree(container: HTMLElement, opts: {
   }
 
   async function toggleDirectory(entry: import('../core/workspace-editor.js').EditorDirEntry) {
+    clearSelectedRow(listEl);
     selectedRelPath = entry.relPath;
     selectedIsDir = true;
+    const redraw = () => renderBranch(entry);
     if (expanded.has(entry.relPath)) {
       expanded.delete(entry.relPath);
-      renderTree();
+      redraw();
       return;
     }
     expanded.add(entry.relPath);
     if (!dirCache.has(entry.relPath)) {
-      await loadDirectory(entry.relPath);
+      await loadDirectory(entry.relPath, { redraw });
     } else {
-      renderTree();
+      redraw();
     }
+  }
+
+  function renderBranch(entry: import('../core/workspace-editor.js').EditorDirEntry) {
+    const found = replaceBranch(doc, listEl, entry.relPath, (frag, depth) => renderEntry(frag, entry, depth));
+    if (!found) renderTree();
   }
 
   function buildRow(entry: import('../core/workspace-editor.js').EditorDirEntry, depth: number) {
@@ -509,19 +517,22 @@ export function createEditorTree(container: HTMLElement, opts: {
       frag.appendChild(empty);
       return;
     }
-    for (const entry of entries) {
-      frag.appendChild(buildRow(entry, depth));
-      if (entry.isDirectory && expanded.has(entry.relPath)) {
-        if (loadingDirs.has(entry.relPath) && !dirCache.has(entry.relPath)) {
-          const loading = doc.createElement('div');
-          loading.className = 'editor-tree-loading';
-          loading.style.paddingLeft = `${26 + depth * 14}px`;
-          loading.textContent = t('editor.loading');
-          frag.appendChild(loading);
-        } else {
-          renderLevel(frag, entry.relPath, depth + 1);
-        }
-      }
+    for (const entry of entries) renderEntry(frag, entry, depth);
+  }
+
+  /** One row and, when it is an open folder, everything inside it. */
+  function renderEntry(frag: DocumentFragment, entry: import('../core/workspace-editor.js').EditorDirEntry, depth: number) {
+    frag.appendChild(buildRow(entry, depth));
+    if (!entry.isDirectory || !expanded.has(entry.relPath)) return;
+    if (loadingDirs.has(entry.relPath) && !dirCache.has(entry.relPath)) {
+      const loading = doc.createElement('div');
+      loading.className = 'editor-tree-loading';
+      loading.dataset.depth = String(depth + 1);
+      loading.style.paddingLeft = `${26 + depth * 14}px`;
+      loading.textContent = t('editor.loading');
+      frag.appendChild(loading);
+    } else {
+      renderLevel(frag, entry.relPath, depth + 1);
     }
   }
 

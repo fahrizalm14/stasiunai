@@ -19,6 +19,7 @@ export {
   ARTIFACT_EXTENSIONS, getArtifactKind, getImageMime, isArtifactPath, isTextArtifactKind, safeArtifactName, versionedFilename,
 } from './artifact-kinds.js';
 export type { ArtifactItem, ArtifactKind, ArtifactSource } from './artifact-kinds.js';
+export { ArtifactTooLargeError, LARGE_TEXT_BYTES, PREVIEW_HEAD_BYTES, readArtifactTextPreview } from './artifact-reader.js';
 export { MAX_IMAGE_BYTES, readArtifactText, readImageDataUrl, readRasterImageDataUrl } from './artifact-reader.js';
 
 /** The step fields artifact discovery reads. Chat steps carry more; only these are inspected. */

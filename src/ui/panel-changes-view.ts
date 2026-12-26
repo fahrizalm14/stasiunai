@@ -4,7 +4,6 @@ import { createIcon } from './icons.js';
 import { createFileIcon } from './language-icons.js';
 import { manageDialog } from './dialog-lifecycle.js';
 
-import type { DiffLine } from '../core/git.js';
 import type { IconName } from './primitives.js';
 
 export interface ChangeFileEntry {
@@ -27,35 +26,7 @@ function splitPath(relPath: string) {
   return { name: relPath.slice(idx + 1), dir: relPath.slice(0, idx) };
 }
 
-/** Render diff lines strictly via textContent (never innerHTML). */
-export function renderDiffLines(target: HTMLElement, lines: DiffLine[]): void {
-  const rows = document.createElement('div');
-  rows.className = 'diff-rows';
-  for (const line of lines) {
-    const row = document.createElement('div');
-    row.className = `diff-line diff-line-${line.type}`;
-
-    const oldEl = document.createElement('span');
-    oldEl.className = 'diff-ln';
-    oldEl.textContent = line.oldLine == null ? '' : String(line.oldLine);
-
-    const newEl = document.createElement('span');
-    newEl.className = 'diff-ln';
-    newEl.textContent = line.newLine == null ? '' : String(line.newLine);
-
-    const signEl = document.createElement('span');
-    signEl.className = 'diff-sign';
-    signEl.textContent = line.type === 'add' ? '+' : line.type === 'del' ? '−' : ' ';
-
-    const codeEl = document.createElement('span');
-    codeEl.className = 'diff-code';
-    codeEl.textContent = line.text;
-
-    row.append(oldEl, newEl, signEl, codeEl);
-    rows.appendChild(row);
-  }
-  target.replaceChildren(rows);
-}
+export { renderDiffLines } from './diff-lines.js';
 
 export function fillChangeButton(selectBtn: HTMLElement, file: ChangeFileEntry): void {
   const info = STATUS_BADGE[file.kind as keyof typeof STATUS_BADGE] || STATUS_BADGE.modified;

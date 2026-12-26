@@ -6,16 +6,20 @@ import { t } from '../core/i18n/index.js';
 
 import * as git from '../core/git.js';
 import { createSpinner, setButtonBusy } from './spinner.js';
-import { buildChangesView, createDiscardDialog, fillChangeButton, renderDiffLines } from './panel-changes-view.js';
+import { buildChangesView } from './panel-changes-view.js';
+import { createDiscardFlow } from './panel-discard.js';
 import { createWorktreeActions } from './panel-worktree-actions.js';
 import { createPopover } from './popover.js';
+import { createChangeList } from './panel-changes-list.js';
 import { createPullRequestIndicator } from './panel-pull-request.js';
 import { SCOPES, changesSince, inScope, scopePaths, turnsWithChanges, type ChangeScope } from './panel-changes-scope.js';
 import type { GitStatusEntry } from '../core/git.js';
 import type { Platform } from '../platform/contract.js';
 import type { Conversation } from './state.js';
 
-export { renderDiffLines } from './panel-changes-view.js';
+import { renderDiffLines } from './diff-lines.js';
+
+export { renderDiffLines };
 
 const EMPTY_TEXT: Record<ChangeScope, string> = {
   get folder() { return t('panel.remaining.4'); },
@@ -28,6 +32,8 @@ export interface ChangesTabOptions {
   getPlatform: () => Platform | null;
   dialogHost?: HTMLElement;
   onCountChange?: (count: number) => void;
+  /** False while the list is off screen; it then only keeps the count and draws nothing. */
+  isVisible?: () => boolean;
 }
 
 /**
@@ -39,18 +45,28 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
     scopePill, scopeLabel, turnPill, turnLabel, scopeNote } = buildChangesView(container);
   const popover = createPopover(opts.dialogHost || container);
 
-  const { dlgCtrl, dlgDesc, dlgError, dlgCancel, dlgConfirm } = createDiscardDialog(opts.dialogHost || container);
+  const discardFlow = createDiscardFlow(opts.dialogHost || container, {
+    getPlatform: opts.getPlatform,
+    getCwd: () => currentCwd,
+    isBusy: () => busy,
+    setBusy: (value) => {
+      busy = value;
+      updateCommitButton();
+    },
+    onFinished: async (cwd, error) => {
+      await refresh();
+      if (error && cwd === currentCwd) setStatus(error, true);
+    },
+  });
 
   let currentCwd = '~';
   let isRepo = true;
   let hasHead = false;
-  let pendingCwd = '';
   let files: GitStatusEntry[] = [];
   let selectedPath = '';
   let refreshSeq = 0;
   let diffSeq = 0;
   let busy = false;
-  let pendingDiscard: GitStatusEntry[] = [];
   let scope: ChangeScope = 'folder';
   let turnId = '';
   let activeConv: Conversation | null = null;
@@ -85,53 +101,8 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
   function openDiscardConfirm(entries: GitStatusEntry[], all = false): void {
     if (scope !== 'folder') return;
     if (!entries.length || busy || (!hasHead && (all || entries.some(f => f.kind !== 'untracked')))) return;
-    pendingDiscard = [...entries];
-    pendingCwd = currentCwd;
-    dlgError.hidden = true;
-    dlgError.textContent = '';
-
-    if (all) {
-      const trashCount = entries.filter(file => file.kind === 'untracked').length;
-      dlgDesc.textContent = t('changes.discard_many', { count: entries.length, trash: trashCount });
-      dlgConfirm.textContent = t('changes.discard_count', { count: entries.length });
-    } else {
-      const f = entries[0];
-      dlgDesc.textContent = f.kind === 'untracked'
-        ? `File baru "${f.path}" akan dipindah ke Sampah.`
-        : t('changes.restore_head', { path: f.path });
-      dlgConfirm.textContent = t('changes.discard');
-    }
-    dlgCtrl.open(dlgCancel);
+    discardFlow.open(entries, all);
   }
-
-  dlgConfirm.addEventListener('click', async () => {
-    const platform = opts.getPlatform();
-    if (!platform || !pendingDiscard.length || pendingCwd !== currentCwd || busy) return;
-    const cwd = pendingCwd;
-    busy = true;
-    dlgCancel.disabled = true;
-    updateCommitButton();
-    setButtonBusy(dlgConfirm, true, 'Membatalkan…');
-    dlgError.hidden = true;
-
-    try {
-      while (pendingDiscard.length) {
-        const entry = pendingDiscard[0];
-        await git.discard(platform, cwd, entry.path, { untracked: entry.kind === 'untracked' });
-        pendingDiscard.shift();
-      }
-    } catch (err) {
-      dlgError.textContent = err instanceof Error && err.message ? err.message : t('panel.remaining.8');
-      dlgError.hidden = false;
-    } finally {
-      busy = false;
-      dlgCancel.disabled = false;
-      setButtonBusy(dlgConfirm, false);
-      dlgCtrl.close();
-      await refresh();
-      if (!dlgError.hidden && cwd === currentCwd) setStatus(dlgError.textContent ?? '', true);
-    }
-  });
 
   async function loadDiff(entry: GitStatusEntry): Promise<void> {
     const platform = opts.getPlatform();
@@ -185,12 +156,22 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
     }
   }
 
+  const changeList = createChangeList(fileList, {
+    onSelect: (file) => {
+      setStatus('');
+      selectedPath = file.path;
+      changeList.select(selectedPath);
+      void loadDiff(file);
+    },
+    onDiscard: (file) => openDiscardConfirm([file]),
+  });
+
   function renderFileList(): void {
     const editable = scope === 'folder';
     if (!isRepo) {
       emptyEl.textContent = t('changes.not_repo');
       emptyEl.hidden = false;
-      fileList.replaceChildren();
+      changeList.clear();
       diffWrap.hidden = true;
       discardAllBtn.hidden = true;
       commitForm.hidden = true;
@@ -202,7 +183,7 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
     if (files.length === 0) {
       emptyEl.textContent = EMPTY_TEXT[scope];
       emptyEl.hidden = false;
-      fileList.replaceChildren();
+      changeList.clear();
       diffWrap.hidden = true;
       discardAllBtn.hidden = true;
       commitForm.hidden = true;
@@ -218,46 +199,8 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
     commitForm.hidden = !editable;
     panelLabel(summaryEl, 'textContent', 'changes.count', { count: files.length });
 
-    const frag = document.createDocumentFragment();
-    for (const file of files) {
-      const li = document.createElement('li');
-      li.className = file.path === selectedPath ? 'change-row is-selected' : 'change-row';
-
-      const selectBtn = document.createElement('button');
-      selectBtn.type = 'button';
-      selectBtn.className = 'change-row-btn';
-
-      fillChangeButton(selectBtn, file);
-      selectBtn.addEventListener('click', () => {
-        setStatus('');
-        selectedPath = file.path;
-        renderFileList();
-        void loadDiff(file);
-      });
-      li.append(selectBtn);
-
-      if (editable) {
-        const discardBtn = document.createElement('button');
-        discardBtn.type = 'button';
-        discardBtn.className = 'change-discard-btn';
-        const needsHead = !hasHead && file.kind !== 'untracked';
-        discardBtn.disabled = needsHead || busy;
-        discardBtn.title = needsHead ? git.NO_HEAD_DISCARD : t('changes.discard_path', { path: file.path });
-        discardBtn.textContent = t('changes.discard_short');
-        discardBtn.addEventListener('click', (event) => {
-          event.stopPropagation();
-          openDiscardConfirm([file]);
-        });
-
-        const discardControl = document.createElement('span');
-        discardControl.className = 'change-discard-control';
-        if (needsHead) discardControl.title = git.NO_HEAD_DISCARD;
-        discardControl.appendChild(discardBtn);
-        li.append(discardControl);
-      }
-      frag.appendChild(li);
-    }
-    fileList.replaceChildren(frag);
+    if (opts.isVisible?.() === false) changeList.clear();
+    else changeList.render(files, { selectedPath, editable, hasHead, busy });
     updateCommitButton();
   }
 
@@ -293,6 +236,7 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
           if (item.id === scope) return;
           scope = item.id;
           selectedPath = '';
+          changeList.reset();
           renderScopeControls();
           void refresh();
         },
@@ -425,6 +369,7 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
         turnId = '';
         selectedPath = '';
         files = [];
+        changeList.reset();
         refreshBtn.disabled = false;
         setStatus('');
         opts.onCountChange?.(0);
@@ -437,6 +382,7 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
       if (next !== currentCwd) {
         currentCwd = next;
         selectedPath = '';
+        changeList.reset();
         refreshSeq++;
         diffSeq++;
         files = [];
@@ -444,7 +390,7 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
         setStatus('');
         opts.onCountChange?.(0);
         hasHead = false;
-        dlgCtrl.close();
+        discardFlow.close();
         worktreeActions.closeDialog();
         renderFileList();
       }

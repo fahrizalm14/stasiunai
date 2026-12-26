@@ -122,6 +122,7 @@ class FakeElement extends EventTarget {
     return child === this || this.children.some(el => el.contains(child));
   }
   get isConnected(): boolean { return Boolean(this.parent); }
+  get parentElement() { return this.parent; }
   getBoundingClientRect(): { left: number; top: number; right: number; bottom: number } {
     return { left: 70, top: 18, right: 190, bottom: 50 };
   }
