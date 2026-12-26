@@ -3,20 +3,31 @@ import { readdir, readFile } from 'node:fs/promises';
 import * as agy from '../../src/core/agents/agy.js';
 import * as claude from '../../src/core/agents/claude.js';
 import * as codex from '../../src/core/agents/codex.js';
+import type { AgentEvent, StepEvent } from '../../src/core/agents/common.js';
+import type { StreamState } from '../../src/core/agents/stream-state.js';
 import { recordAgentStep } from '../../src/core/agent-steps.js';
 import { pendingQuestionRanges, questionRanges } from '../../src/core/questions.js';
+import type { AgentId, RecordedStep, StepInfo } from '../../src/core/types.js';
+import type { ChatMessage } from '../../src/ui/state.js';
 import { applyTurnOutcome } from '../../src/ui/turn-outcome.js';
+import { must } from '../platform/mock.js';
 
-const adapters = { agy, claude, codex };
+interface Adapter {
+  parseLine: typeof claude.parseLine;
+}
+
+const adapters: Record<AgentId, Adapter> = { agy, claude, codex };
+const agentIds: AgentId[] = ['agy', 'claude', 'codex'];
 const samples = new URL('../../docs/reference/cli-samples/', import.meta.url);
 const fixtures = await readdir(samples);
-const parse = (adapter, records) => {
-  const state = {};
+const parse = (adapter: Adapter, records: unknown[]): AgentEvent[] => {
+  const state: StreamState = {};
   return records.flatMap(record => adapter.parseLine(JSON.stringify(record), state));
 };
-const answer = events => events.filter(event => event.type === 'text').map(event => event.delta).join('');
+const isStep = (event: AgentEvent): event is StepEvent => event.type === 'step';
+const answer = (events: AgentEvent[]) => events.filter(event => event.type === 'text').map(event => event.delta).join('');
 
-const questionChunks = {
+const questionChunks: Record<AgentId, (first: string, last: string) => unknown[]> = {
   claude: (first, last) => [first, last].map(text => ({
     type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
   })),
@@ -28,19 +39,20 @@ const questionChunks = {
   })),
 };
 
-for (const [agent, adapter] of Object.entries(adapters)) {
+for (const agent of agentIds) {
+  const adapter = adapters[agent];
   test(`${agent} streams a question with indented fences and multi mode after the options`, () => {
     const fence = '`'.repeat(3);
     const first = `  ${fence}stasiunai-qu`;
     const last = `estion\r\nFitur?\r\n- Chat\r\n- Export\r\nMode: multi\r\n---\r\nLanjut?\r\n- Ya\r\n  ${fence}`;
     const events = parse(adapter, questionChunks[agent](first, last));
     const text = answer(events);
-    expect(events[0].delta).toBe(first);
+    expect(events[0]?.type === 'text' ? events[0].delta : undefined).toBe(first);
     expect(pendingQuestionRanges(first)).toEqual([[0, first.length]]);
     expect(text).toBe(first + last);
     expect(pendingQuestionRanges(text)).toEqual([]);
     expect(questionRanges(text)).toEqual([[0, text.length]]);
-    const message = { text, status: 'done' };
+    const message: ChatMessage = { id: 'm1', role: 'assistant', createdAt: 0, text, status: 'done' };
     applyTurnOutcome(message, { agent });
     expect(message.question).toMatchObject({ status: 'pending', items: [
       { prompt: 'Fitur?', options: ['Chat', 'Export'], multi: true },
@@ -49,12 +61,13 @@ for (const [agent, adapter] of Object.entries(adapters)) {
   });
 }
 
-for (const [agent, adapter] of Object.entries(adapters)) {
+for (const agent of agentIds) {
+  const adapter = adapters[agent];
   describe(agent, () => {
     for (const file of fixtures.filter(name => name.startsWith(agent + '-') && name.endsWith('.jsonl'))) {
       test(`parses ${file}`, async () => {
         const source = await readFile(new URL(file, samples), 'utf8');
-        const state = {};
+        const state: StreamState = {};
         const events = source.split(/\r?\n/).flatMap(line => adapter.parseLine(line, state));
         expect(events.every(event => ['session', 'text', 'step', 'usage', 'limit', 'info', 'error', 'denied', 'done'].includes(event.type)))
           .toBe(true);
@@ -68,7 +81,7 @@ for (const [agent, adapter] of Object.entries(adapters)) {
           if (file.endsWith('turn1.jsonl')) expect(text.trim()).toBe('pong');
           else expect(text).toContain('pong');
         } else {
-          const meta = JSON.parse(await readFile(new URL(file.replace('.jsonl', '.meta.json'), samples), 'utf8'));
+          const meta = JSON.parse(await readFile(new URL(file.replace('.jsonl', '.meta.json'), samples), 'utf8')) as { code: number };
           const deniedCommand = file === 'agy-ls.jsonl';
           const hasFailed = meta.code !== 0 || deniedCommand;
           expect(events.at(-1)).toEqual({ type: 'done', status: hasFailed ? 'error' : 'success' });
@@ -83,9 +96,9 @@ for (const [agent, adapter] of Object.entries(adapters)) {
             expect(events.find(event => event.type === 'error')?.message).toMatch(/model/i);
           } else {
             const kind = agent === 'codex' || file.endsWith('ls.jsonl') ? 'command' : 'file';
-            const action = events.findLast(event => event.type === 'step' && event.kind === kind);
+            const action = events.findLast((event): event is StepEvent => event.type === 'step' && event.kind === kind);
             expect(action?.state).toBe(deniedCommand ? 'error' : 'done');
-            if (deniedCommand) expect(action.detail).toContain('denied permission');
+            if (deniedCommand) expect(action?.detail).toContain('denied permission');
           }
         }
       });
@@ -147,7 +160,7 @@ test('Claude partial text, tool-result pairing, quota window and usage', () => {
     { type: 'result', result: 'pong', usage: { input_tokens: 2, output_tokens: 4 } },
   ]);
   expect(events.filter(event => event.type === 'text').map(event => event.delta)).toEqual(['po', 'ng']);
-  expect(events.filter(event => event.type === 'step').map(event => [event.kind, event.state]))
+  expect(events.filter(isStep).map(event => [event.kind, event.state]))
     .toEqual([['command', 'running'], ['file', 'running'], ['thinking', 'done'], ['command', 'done'], ['file', 'error']]);
   expect(events).toContainEqual({
     type: 'limit',
@@ -171,8 +184,8 @@ test('Claude error result produces an error and terminal status', () => {
     { type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['Unknown model'] },
   ]);
   expect(events.map(event => event.type)).toEqual(['error', 'done']);
-  expect(events[0].message).toContain('Unknown model');
-  expect(events[1].status).toBe('error');
+  expect(events[0]?.type === 'error' ? events[0].message : undefined).toContain('Unknown model');
+  expect(events[1]?.type === 'done' ? events[1].status : undefined).toBe('error');
 });
 
 test('Codex item snapshots, reasoning, commands, files and plan', () => {
@@ -186,7 +199,7 @@ test('Codex item snapshots, reasoning, commands, files and plan', () => {
     { type: 'item.completed', item: { type: 'todo_list', items: [{ text: 'Read notes', completed: true }] } },
   ]);
   expect(events.filter(event => event.type === 'text').map(event => event.delta)).toEqual(['po', 'ng']);
-  expect(events.filter(event => event.type === 'step').map(event => [event.kind, event.state]))
+  expect(events.filter(isStep).map(event => [event.kind, event.state]))
     .toEqual([['command', 'running'], ['file', 'done'], ['thinking', 'done'], ['plan', 'running']]);
 });
 
@@ -197,11 +210,18 @@ test('Codex tool_call items become named tool rows instead of raw JSON', () => {
     { type: 'item.completed', item: { id: 'item_4', type: 'tool_call', tool: 'exec', status: 'failed', error: 'gagal' } },
     { type: 'item.completed', item: { id: 'item_5', type: 'tool_call' } },
   ]);
-  expect(events.filter(event => event.type === 'step').map(event => [event.kind, event.title, event.detail, event.state]))
+  expect(events.filter(isStep).map(event => [event.kind, event.title, event.detail, event.state]))
     .toEqual([['tool', 'exec', 'gagal', 'error'], ['tool', 'Alat', '', 'done']]);
 });
 
-const textPlanCases = [
+interface TextPlanCase {
+  agent: AgentId;
+  expectedKeys: [string, string];
+  identities: [string | number, string | number];
+  parse: (state: StreamState, stage: string, identity: string | number | undefined, text: string) => AgentEvent[];
+}
+
+const textPlanCases: TextPlanCase[] = [
   {
     agent: 'codex',
     expectedKeys: ['plan-a', 'plan-b'],
@@ -223,20 +243,20 @@ const textPlanCases = [
   },
 ];
 
-for (const { agent, expectedKeys, identities, parse } of textPlanCases) {
+for (const { agent, expectedKeys, identities, parse: parsePlan } of textPlanCases) {
   test(`${agent} overlapping text plan steps keep separate identities, positions and offsets`, () => {
-    const state = {};
-    const steps = [];
+    const state: StreamState = {};
+    const steps: RecordedStep[] = [];
     let nextId = 0;
-    const apply = (stage, slot, offset) => {
-      const events = parse(state, stage, identities[slot], `Rencana ${slot === 0 ? 'A' : 'B'}`);
+    const apply = (stage: string, slot: 0 | 1, offset: number) => {
+      const events = parsePlan(state, stage, identities[slot], `Rencana ${slot === 0 ? 'A' : 'B'}`);
       expect(events).toHaveLength(1);
-      const [step] = events;
+      const step = must(events[0], 'plan event');
       expect(step).toMatchObject({
         type: 'step', kind: 'plan', title: 'Rencana', detail: `Rencana ${slot === 0 ? 'A' : 'B'}`,
         key: expectedKeys[slot],
       });
-      recordAgentStep(steps, step, offset, () => `step-${nextId++}`);
+      if (isStep(step)) recordAgentStep(steps, step, offset, () => `step-${nextId++}`);
     };
     const snapshot = () => steps.map(({ id, key, state: stepState, detail, textOffset }) => ({
       id, key, state: stepState, detail, textOffset,
@@ -264,14 +284,15 @@ for (const { agent, expectedKeys, identities, parse } of textPlanCases) {
   });
 
   test(`${agent} text plans without an identity keep the legacy positional fallback`, () => {
-    const state = {};
-    const steps = [];
+    const state: StreamState = {};
+    const steps: RecordedStep[] = [];
     let nextId = 0;
-    const feed = (stage, offset) => {
-      const events = parse(state, stage, undefined, 'Rencana tanpa ID');
+    const feed = (stage: string, offset: number) => {
+      const events = parsePlan(state, stage, undefined, 'Rencana tanpa ID');
       expect(events).toHaveLength(1);
-      expect(events[0].key).toBeUndefined();
-      recordAgentStep(steps, events[0], offset, () => `legacy-${nextId++}`);
+      const step = must(events[0], 'plan event');
+      expect(isStep(step) ? step.key : undefined).toBeUndefined();
+      if (isStep(step)) recordAgentStep(steps, step, offset, () => `legacy-${nextId++}`);
     };
     feed('started', 2);
     feed('completed', 20);
@@ -279,29 +300,29 @@ for (const { agent, expectedKeys, identities, parse } of textPlanCases) {
     expect(steps[0]).toMatchObject({
       id: 'legacy-0', kind: 'plan', title: 'Rencana', detail: 'Rencana tanpa ID', state: 'done', textOffset: 2,
     });
-    expect(steps[0].key).toBeUndefined();
+    expect(steps[0]?.key).toBeUndefined();
   });
 }
 
 test('structured checklist updates keep merging and stay keyless in Codex and Antigravity', () => {
-  const run = (adapter, inputs) => {
-    const steps = [];
-    const state = {};
+  const run = (adapter: Adapter, inputs: Array<[Record<string, unknown>, number]>) => {
+    const steps: RecordedStep[] = [];
+    const state: StreamState = {};
     let nextId = 0;
     for (const [input, offset] of inputs) {
       const events = adapter.parseLine(JSON.stringify(input), state);
       expect(events).toHaveLength(1);
-      const [event] = events;
+      const event = must(events[0], 'checklist event');
       expect(event).toMatchObject({ type: 'step', kind: 'plan', info: { op: 'todo' } });
-      expect(event.key).toBeUndefined();
-      recordAgentStep(steps, event, offset, () => `checklist-${nextId++}`);
+      expect(isStep(event) ? event.key : undefined).toBeUndefined();
+      if (isStep(event)) recordAgentStep(steps, event, offset, () => `checklist-${nextId++}`);
     }
-    return steps.map(step => [step.id, step.state, step.textOffset, step.info.todos[0].text]);
+    return steps.map(step => [step.id, step.state, step.textOffset, step.info?.todos?.[0]?.text]);
   };
-  const codexInput = (text) => ({
+  const codexInput = (text: string) => ({
     type: 'item.completed', item: { type: 'todo_list', id: 'todo-1', items: [{ text, completed: false }] },
   });
-  const agyInput = (text) => ({
+  const agyInput = (text: string) => ({
     event: 'step_update',
     step_update: {
       step_type: 'tool_call', tool_name: 'plan', step_index: 4, state: 'ACTIVE',
@@ -322,7 +343,7 @@ test('Codex quota errors are classified and duplicate failures are suppressed', 
 });
 
 test('Codex separates messages without separating chunks of the same message', () => {
-  const item = (stage, id, text) => ({ type: `item.${stage}`, item: { type: 'agent_message', id, text } });
+  const item = (stage: string, id: string, text: string) => ({ type: `item.${stage}`, item: { type: 'agent_message', id, text } });
   expect(answer(parse(codex, [
     item('completed', 'commentary', '4721.'),
     item('started', 'answer', ''),
@@ -388,19 +409,22 @@ test('Antigravity keeps context unknown when only an earlier response reports us
 test('Claude real streaming samples emit the complete answer exactly once', async () => {
   for (const scenario of ['read', 'ls', 'edit']) {
     const source = await readFile(new URL(`claude-${scenario}.jsonl`, samples), 'utf8');
-    const records = source.trim().split('\n').map(JSON.parse);
-    const expected = records.find(record => record.type === 'result').result;
+    const records = source.trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>);
+    const expected = records.find(record => record.type === 'result')?.result as string | undefined;
     expect(expected).toBeTruthy();
-    expect(answer(parse(claude, records))).toBe(expected);
+    expect(answer(parse(claude, records))).toBe(expected ?? '');
     if (scenario === 'ls') {
-      expect(records.some(record => record.event?.delta?.type === 'text_delta' && record.event.index === 1)).toBe(true);
+      expect(records.some(record => {
+        const event = record.event as { delta?: { type?: string }; index?: number } | undefined;
+        return event?.delta?.type === 'text_delta' && event.index === 1;
+      })).toBe(true);
     }
   }
 });
 
 test('Claude preserves multiple text blocks after thinking in the same message', () => {
-  const stream = event => ({ type: 'stream_event', event });
-  const snapshot = (uuid, text) => ({ type: 'assistant', uuid, message: { id: 'm', content: [{ type: 'text', text }] } });
+  const stream = (event: Record<string, unknown>) => ({ type: 'stream_event', event });
+  const snapshot = (uuid: string, text: string) => ({ type: 'assistant', uuid, message: { id: 'm', content: [{ type: 'text', text }] } });
   expect(answer(parse(claude, [
     stream({ type: 'message_start', message: { id: 'm' } }),
     stream({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'pong' } }),
@@ -424,9 +448,9 @@ test('Codex deduplicates repeated string errors and retains distinct messages', 
 });
 
 test('all three adapters report full token usage including cache write, cache read, and thinking', async () => {
-  const readUsage = async (adapter, file) => {
+  const readUsage = async (adapter: Adapter, file: string) => {
     const source = await readFile(new URL(file, samples), 'utf8');
-    const state = {};
+    const state: StreamState = {};
     return source.split(/\r?\n/).flatMap(line => adapter.parseLine(line, state)).find(event => event.type === 'usage');
   };
   expect(await readUsage(claude, 'claude-turn1.jsonl')).toEqual({
@@ -438,8 +462,8 @@ test('all three adapters report full token usage including cache write, cache re
     contextTokens: 40085,
     contextWindow: 1000000,
   });
-  const claudeEdit = await readUsage(claude, 'claude-edit.jsonl');
-  expect(claudeEdit.inputTokens).toBeGreaterThan(claudeEdit.contextTokens);
+  const claudeEdit = must(await readUsage(claude, 'claude-edit.jsonl'), 'claude edit usage');
+  expect(claudeEdit.inputTokens).toBeGreaterThan(must(claudeEdit.contextTokens, 'contextTokens'));
   expect(claudeEdit.contextWindow).toBe(1000000);
   expect(await readUsage(codex, 'codex-turn1.jsonl')).toEqual({
     type: 'usage',
@@ -503,7 +527,7 @@ test('Plan denials survive command failures and Claude permission notifications'
   expect(result.some(event => event.type === 'denied')).toBe(false);
 
   const command = { id: 'cmd-1', type: 'command_execution', command: 'touch test.txt', exit_code: 1 };
-  const feed = aggregated_output => codex.parseLine(JSON.stringify({
+  const feed = (aggregated_output: string) => codex.parseLine(JSON.stringify({
     type: 'item.completed', item: { ...command, aggregated_output },
   }), { readOnly: true });
   expect(feed('touch: test.txt: Read-only file system')).toMatchObject([
@@ -527,8 +551,8 @@ test('Plan denials survive command failures and Claude permission notifications'
 });
 
 test('Antigravity holds done while queued stdin input is pending and emits input step on the next user_input', () => {
-  const state = { pendingInput: [{ id: 'q-agy-1', text: 'Tambahan' }] };
-  const feed = record => agy.parseLine(JSON.stringify(record), state);
+  const state: StreamState = { pendingInput: [{ id: 'q-agy-1', text: 'Tambahan' }] };
+  const feed = (record: Record<string, unknown>) => agy.parseLine(JSON.stringify(record), state);
   expect(feed({ event: 'step_update', step_update: { step_index: 0, step_type: 'user_input', state: 'DONE' } })).toEqual([]);
   expect(feed({ event: 'step_update', step_update: { step_index: 1, step_type: 'agent_response', text_delta: 'Pertama.' } }))
     .toEqual([{ type: 'text', delta: 'Pertama.' }]);
@@ -536,7 +560,7 @@ test('Antigravity holds done while queued stdin input is pending and emits input
   expect(firstResult.some(event => event.type === 'done')).toBe(false);
 
   expect(feed({ event: 'step_update', step_update: { step_index: 2, step_type: 'user_input', state: 'DONE' } }))
-    .toEqual([{ type: 'step', kind: 'input', title: 'Pesan tambahan', detail: 'Tambahan', state: 'done', info: { inputId: 'q-agy-1' }, key: '2' }]);
+    .toEqual([{ type: 'step', kind: 'input', title: 'Pesan tambahan', detail: 'Tambahan', state: 'done', info: { inputId: 'q-agy-1' } as StepInfo, key: '2' }]);
   expect(feed({ event: 'step_update', step_update: { step_index: 3, step_type: 'agent_response', text_delta: 'Kedua.' } }))
     .toEqual([{ type: 'text', delta: '\n\nKedua.' }]);
   expect(feed({ event: 'result', result: { status: 'SUCCESS', response: 'Kedua.' } }).at(-1))
@@ -544,7 +568,7 @@ test('Antigravity holds done while queued stdin input is pending and emits input
 });
 
 test('Claude shows a streaming tool call as running before its complete record, without duplicates', () => {
-  const stream = event => ({ type: 'stream_event', event });
+  const stream = (event: Record<string, unknown>) => ({ type: 'stream_event', event });
   const events = parse(claude, [
     stream({ type: 'message_start', message: { id: 'm1' } }),
     stream({ type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 't9', name: 'Edit', input: {} } }),
@@ -554,40 +578,40 @@ test('Claude shows a streaming tool call as running before its complete record, 
     ] } },
     { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't9', content: 'ok' }] } },
   ]);
-  const steps = events.filter(event => event.type === 'step');
+  const steps = events.filter(isStep);
   expect(steps.map(step => [step.kind, step.state, step.key])).toEqual([
     ['file', 'running', 't9'],
     ['file', 'running', 't9'],
     ['file', 'done', 't9'],
   ]);
-  expect(steps[0].detail).toBe('');
-  expect(steps[1].info).toMatchObject({ op: 'edit', path: 'a.md', added: 1, removed: 1 });
+  expect(steps[0]?.detail).toBe('');
+  expect(steps[1]?.info).toMatchObject({ op: 'edit', path: 'a.md', added: 1, removed: 1 });
 });
 
 test('Claude reasoning shows a running marker that the complete (often empty) thinking block closes', () => {
-  const stream = event => ({ type: 'stream_event', event });
+  const stream = (event: Record<string, unknown>) => ({ type: 'stream_event', event });
   const steps = parse(claude, [
     stream({ type: 'message_start', message: { id: 'm2' } }),
     stream({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } }),
     { type: 'assistant', message: { id: 'm2', content: [{ type: 'thinking', thinking: '', signature: 'x' }] } },
     stream({ type: 'content_block_start', index: 1, content_block: { type: 'thinking', thinking: '' } }),
     { type: 'assistant', message: { id: 'm2', content: [{ type: 'thinking', thinking: 'Pikir dulu' }] } },
-  ]).filter(event => event.type === 'step');
+  ]).filter(isStep);
   expect(steps.map(step => [step.kind, step.title, step.state, step.detail])).toEqual([
     ['thinking', 'Penalaran', 'running', ''],
     ['thinking', 'Penalaran', 'done', ''],
     ['thinking', 'Penalaran', 'running', ''],
     ['thinking', 'Penalaran', 'done', 'Pikir dulu'],
   ]);
-  expect(steps[0].key).toBe(steps[1].key);
-  expect(steps[2].key).toBe(steps[3].key);
-  expect(steps[0].key).not.toBe(steps[2].key);
+  expect(steps[0]?.key).toBe(steps[1]?.key);
+  expect(steps[2]?.key).toBe(steps[3]?.key);
+  expect(steps[0]?.key).not.toBe(steps[2]?.key);
 });
 
 test('Claude recorded sample finishes each tool call and thinking block exactly once', async () => {
   const source = await readFile(new URL('claude-edit.jsonl', samples), 'utf8');
-  const state = {};
-  const steps = source.split(/\r?\n/).flatMap(line => claude.parseLine(line, state)).filter(event => event.type === 'step');
+  const state: StreamState = {};
+  const steps = source.split(/\r?\n/).flatMap(line => claude.parseLine(line, state)).filter(isStep);
   const keyed = steps.filter(step => step.key);
   const finished = keyed.filter(step => step.state !== 'running').map(step => step.key);
   expect(new Set(finished).size).toBe(finished.length);
@@ -599,22 +623,22 @@ test('Claude recorded sample finishes each tool call and thinking block exactly 
 });
 
 test('agy recorded samples map tool steps to Work Block titles, kinds and file info', async () => {
-  const readSteps = async file => {
+  const readSteps = async (file: string) => {
     const source = await readFile(new URL(file, samples), 'utf8');
-    const state = {};
-    return source.split(/\r?\n/).flatMap(line => agy.parseLine(line, state)).filter(event => event.type === 'step');
+    const state: StreamState = {};
+    return source.split(/\r?\n/).flatMap(line => agy.parseLine(line, state)).filter(isStep);
   };
   const edit = await readSteps('agy-edit.jsonl');
   expect(edit.filter(step => step.state === 'done').map(step => [step.kind, step.title, step.info?.op]))
     .toEqual([['file', 'Write', 'create'], ['file', 'Read', 'read'], ['file', 'Edit', 'edit']]);
-  expect(edit.find(step => step.title === 'Edit' && step.state === 'done').info.path).toMatch(/input\.txt$/);
+  expect(edit.find(step => step.title === 'Edit' && step.state === 'done')?.info?.path).toMatch(/input\.txt$/);
   const ls = await readSteps('agy-ls.jsonl');
-  expect(ls.find(step => step.kind === 'command').title).toBe('Bash');
+  expect(ls.find(step => step.kind === 'command')?.title).toBe('Bash');
 });
 
 test('Antigravity child conversation results never change the parent turn', () => {
-  const state = {};
-  const feed = record => agy.parseLine(JSON.stringify(record), state);
+  const state: StreamState = {};
+  const feed = (record: Record<string, unknown>) => agy.parseLine(JSON.stringify(record), state);
   feed({ event: 'init', conversation_id: 'parent' });
   feed({ event: 'step_update', step_update: { step_type: 'subagent', step_index: 1, state: 'ACTIVE',
     subagent_info: { subagents: [{ role: 'Peneliti', conversation_id: 'child' }] } } });
@@ -631,28 +655,28 @@ test('Antigravity child conversation results never change the parent turn', () =
 });
 
 test('Antigravity keeps each subagent output separate within one parent step', () => {
-  const state = {};
-  const feed = record => agy.parseLine(JSON.stringify(record), state);
+  const state: StreamState = {};
+  const feed = (record: Record<string, unknown>) => agy.parseLine(JSON.stringify(record), state);
   feed({ event: 'init', conversation_id: 'parent' });
   feed({ event: 'step_update', step_update: { step_type: 'subagent', step_index: 1, state: 'ACTIVE',
     subagent_info: { subagents: [
       { role: 'Peneliti', conversation_id: 'A' },
       { role: 'Peneliti', conversation_id: 'B' },
     ] } } });
-  const text = (conversation, delta) => feed({ event: 'step_update', step_update: { step_type: 'agent_response',
-    conversation_id: conversation, step_index: 1, text_delta: delta } });
+  const text = (conversation: string, delta: string) => feed({ event: 'step_update', step_update: { step_type: 'agent_response',
+    conversation_id: conversation, step_index: 1, text_delta: delta } }).filter(isStep);
   text('A', 'A1');
   const lastB = text('B', 'B1');
   expect(lastB[0]).toMatchObject({ key: '1' });
-  expect(lastB[0].detail).toContain('Peneliti 1:\nA1\n\nPeneliti 2:\nB1');
+  expect(lastB[0]?.detail).toContain('Peneliti 1:\nA1\n\nPeneliti 2:\nB1');
   const lastA = text('A', 'A2');
-  expect(lastA[0].detail).toContain('Peneliti 1:\nA1A2\n\nPeneliti 2:\nB1');
+  expect(lastA[0]?.detail).toContain('Peneliti 1:\nA1A2\n\nPeneliti 2:\nB1');
   // A later snapshot that only mentions A must not erase B's output.
   const snapshot = feed({ event: 'step_update', step_update: { step_type: 'subagent', step_index: 1, state: 'ACTIVE',
-    subagent_info: { subagents: [{ role: 'Peneliti', result: 'selesai', conversation_id: 'A' }] } } });
-  expect(snapshot[0].key).toBe('1');
-  expect(snapshot[0].detail).toContain('Peneliti 2:\nB1');
-  expect(snapshot[0].detail).toContain('Peneliti 1:\nA1A2');
+    subagent_info: { subagents: [{ role: 'Peneliti', result: 'selesai', conversation_id: 'A' }] } } }).filter(isStep);
+  expect(snapshot[0]?.key).toBe('1');
+  expect(snapshot[0]?.detail).toContain('Peneliti 2:\nB1');
+  expect(snapshot[0]?.detail).toContain('Peneliti 1:\nA1A2');
 });
 
 test('Antigravity updates one checklist from a structured call and a JSON result', () => {
@@ -664,11 +688,11 @@ test('Antigravity updates one checklist from a structured call and a JSON result
     { event: 'step_update', step_update: { step_index: 1, step_type: 'tool', state: 'DONE',
       tool_info: { name: 'write_todos', parameters: { Todos: [pending] },
         output: JSON.stringify({ todos: [{ ...pending, status: 'completed' }] }) } } },
-  ]).filter(event => event.type === 'step');
-  const steps = [];
-  recordAgentStep(steps, updates[0], 0, () => 'first');
-  expect(steps[0].info.todos[0].status).toBe('pending');
-  recordAgentStep(steps, updates[1], 10, () => 'second');
+  ]).filter(isStep);
+  const steps: RecordedStep[] = [];
+  recordAgentStep(steps, must(updates[0], 'first update'), 0, () => 'first');
+  expect(steps[0]?.info?.todos?.[0]?.status).toBe('pending');
+  recordAgentStep(steps, must(updates[1], 'second update'), 10, () => 'second');
   expect(JSON.parse(JSON.stringify(steps))).toMatchObject([
     { id: 'first', textOffset: 0, info: { todos: [{ text: 'Periksa kode', status: 'completed' }] } },
   ]);
@@ -681,11 +705,12 @@ test('Claude automatic compaction becomes one readable step without raw metadata
   expect(parse(claude, [record])).toEqual([{
     type: 'step', kind: 'tool', title: 'Konteks dipadatkan', detail: '370.699 menjadi 6.634 token', state: 'done', key: 'c1',
   }]);
-  expect(parse(claude, [{ ...record, compact_metadata: undefined }])[0].detail).toBe('');
+  const withoutMeta = parse(claude, [{ ...record, compact_metadata: undefined }])[0];
+  expect(withoutMeta?.type === 'step' ? withoutMeta.detail : undefined).toBe('');
 });
 
 test('unexpected stream-json fields do not interrupt any adapter or replace its answer', () => {
-  const cases = [
+  const cases: Array<[Adapter, unknown[], Record<string, unknown>]> = [
     [claude, [
       { type: 'system', subtype: { toString: null } },
       { type: 'assistant', message: { content: [null, { type: 'text', text: ['ignored'] }] } },

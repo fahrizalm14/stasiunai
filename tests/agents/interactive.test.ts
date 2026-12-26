@@ -2,12 +2,15 @@ import { expect, test } from 'bun:test';
 import * as claude from '../../src/core/agents/claude.js';
 import * as codex from '../../src/core/agents/codex.js';
 import * as agy from '../../src/core/agents/agy.js';
-import { interactiveProtocol } from '../../src/core/agents/interactive-protocols.js';
+import type { AgentEvent, AgentOptions, StepEvent } from '../../src/core/agents/common.js';
+import type { CliRecord } from '../../src/core/agents/cli-data.js';
+import { interactiveProtocol, type InteractiveOptions } from '../../src/core/agents/interactive-protocols.js';
 import { withCodexContext } from '../../src/core/agents/codex-context.js';
 import { canAsk } from '../../src/core/agents/interactive-process.js';
 import { createNodePlatform } from '../../src/platform/node.js';
 import { createBridgePlatform } from '../../src/platform/bridge.js';
 import { startBridge } from '../../dev/bridge.js';
+import { mockExecResult, mockPlatform, mockProcessHandle, must } from '../platform/mock.js';
 import { memoryTransport } from './bridge-transport.js';
 
 // Run only a fixture child. Its stdout deliberately contains history during ACP load.
@@ -56,24 +59,25 @@ for await (const line of console) {
 function localFixture() {
   const platform = createNodePlatform();
   const spawn = platform.proc.spawn;
-  const calls = [];
-  platform.proc.spawn = (cmd, args, opts) => {
+  const calls: string[][] = [];
+  platform.proc.spawn = (_cmd, args, opts) => {
     calls.push(args);
     return spawn(process.execPath, ['-e', fixture], opts);
   };
   return { platform, calls };
 }
 
-for (const [agent, adapter] of [['codex', codex], ['agy', agy]]) {
+for (const [agent, adapter] of [['codex', codex], ['agy', agy]] as const) {
   for (const allow of [true, false]) test(agent + ' answers once and streams the result, allow=' + allow, async () => {
     const { platform, calls } = localFixture();
-    let answer;
-    const events = [];
-    const options = { cwd: process.cwd(), prompt: 'test', permission: 'ask', sessionId: 's', keepAlive: true,
-      onApproval: fn => { answer = fn; } };
+    const state: { answer: ((id: string, allow: boolean, message?: string) => boolean) | null } = { answer: null };
+    const events: AgentEvent[] = [];
+    const options: AgentOptions = { cwd: process.cwd(), prompt: 'test', permission: 'ask', sessionId: 's', keepAlive: true,
+      onApproval: fn => { state.answer = fn; } };
     for await (const event of adapter.run(platform, options)) {
       events.push(event);
       if (event.type === 'approval') {
+        const answer = must(state.answer, 'approval responder');
         expect(answer(event.id, allow)).toBe(true);
         expect(answer(event.id, !allow)).toBe(false);
       }
@@ -84,47 +88,51 @@ for (const [agent, adapter] of [['codex', codex], ['agy', agy]]) {
     expect(events.filter(e => e.type === 'text').map(e => e.delta).join('')).toBe(
       agent === 'agy' ? allow ? 'yes' : 'no' : allow ? 'accept' : 'decline');
     if (agent === 'codex') {
-      expect(events.filter(e => e.key === 'c').map(e => e.state)).toEqual(['running', 'done']);
-      expect(events.find(e => e.kind === 'plan').info.todos[0].text).toBe('Test');
+      expect(events.filter((e): e is StepEvent => e.type === 'step' && e.key === 'c').map(e => e.state)).toEqual(['running', 'done']);
+      expect(events.find((e): e is StepEvent => e.type === 'step' && e.kind === 'plan')?.info?.todos?.[0]?.text).toBe('Test');
     }
     expect(events.at(-1)).toEqual({ type: 'done', status: 'success' });
-    expect(answer).toBeNull();
+    expect(state.answer).toBeNull();
   });
 
   test(agent + ' Stop cancels a pending approval', async () => {
     const { platform } = localFixture();
     const controller = new AbortController();
-    let answer;
-    const events = [];
+    const state: { answer: ((id: string, allow: boolean, message?: string) => boolean) | null } = { answer: null };
+    const events: AgentEvent[] = [];
     for await (const event of adapter.run(platform, { permission:'ask', prompt:'test', sessionId:'s',
-      cwd: process.cwd(), signal: controller.signal, onApproval: fn => { answer = fn; } })) {
+      cwd: process.cwd(), signal: controller.signal, onApproval: fn => { state.answer = fn; } })) {
       events.push(event);
       if (event.type === 'approval') {
         controller.abort();
-        expect(answer(event.id, true)).toBe(false);
+        expect(must(state.answer, 'approval responder')(event.id, true)).toBe(false);
       }
     }
-    expect(events.at(-1).status).toBe('stopped');
+    const last = events.at(-1);
+    expect(last?.type === 'done' ? last.status : undefined).toBe('stopped');
   });
 }
 
 test('interactive requests stay local to eligible chat turns', () => {
-  const base = { permission: 'ask', onApproval() {} };
+  const base: AgentOptions = { prompt: 'test', cwd: '/proj', permission: 'ask', onApproval() {} };
   expect(canAsk(base)).toBe(true);
   expect(canAsk({ ...base, protectWrites: true })).toBe(true);
-  for (const flags of [{ minimal: true }, { sideChat: true }, { remote: true },
-    { onApproval: null }, { permission: 'read-only' }, { permission: 'edit' }]) expect(canAsk({ ...base, ...flags })).toBeFalsy();
+  const disallowed: Array<Partial<AgentOptions>> = [
+    { minimal: true }, { sideChat: true }, { remote: true },
+    { onApproval: undefined }, { permission: 'read-only' }, { permission: 'edit' },
+  ];
+  for (const flags of disallowed) expect(canAsk({ ...base, ...flags })).toBeFalsy();
 });
 
 test('interactiveProtocol enforces worktree write boundaries when protectWrites is enabled', () => {
-  const runCodex = (cwd, artifactOutput) => {
-    const sent = [];
-    const events = [];
+  const runCodex = (cwd: string, artifactOutput: string) => {
+    const sent: CliRecord[] = [];
+    const events: AgentEvent[] = [];
     const client = interactiveProtocol(
       { agent: 'codex', cwd, artifactOutput, protectWrites: true, prompt: 'test' },
       data => sent.push(data),
       e => events.push(e),
-      e => events.push(e),
+      e => { if (e) events.push(e); },
     );
     client.start();
     client.receive({ id: 'init', result: {} });
@@ -170,13 +178,13 @@ test('interactiveProtocol enforces worktree write boundaries when protectWrites 
   expect(cx.events.filter(e => e.type === 'approval')).toHaveLength(2);
 
   // Antigravity ACP: allow inside cwd (formatting CommandLine/Path); deny write or cwd outside.
-  const sent = [];
-  const events = [];
+  const sent: CliRecord[] = [];
+  const events: AgentEvent[] = [];
   const agyClient = interactiveProtocol(
     { agent: 'agy', cwd: '/wt', artifactOutput: '/out', protectWrites: true, prompt: 'test' },
     data => sent.push(data),
     e => events.push(e),
-    e => events.push(e),
+    e => { if (e) events.push(e); },
   );
   agyClient.start();
   agyClient.receive({ id: 'init', result: {} });
@@ -203,52 +211,54 @@ test('interactiveProtocol enforces worktree write boundaries when protectWrites 
 });
 
 test('ACP never selects a persistent grant and rejects an unsupported HTTP transport', () => {
-  const sent = [];
-  const events = [];
-  const client = interactiveProtocol({ agent:'agy', cwd:'/tmp', prompt:'test' }, data => sent.push(data), e => events.push(e), e => events.push(e));
+  const sent: CliRecord[] = [];
+  const events: AgentEvent[] = [];
+  const client = interactiveProtocol({ agent:'agy', cwd:'/tmp', prompt:'test' }, data => sent.push(data), e => events.push(e), e => { if (e) events.push(e); });
   client.start();
   client.receive({ id:'init', result:{} });
   client.receive({ id:'open', result:{sessionId:'s'} });
   client.receive({ method:'session/request_permission', id:3, params:{ sessionId:'s', toolCall:{title:'write'},
     options:[{kind:'allow_always', optionId:'always'}] } });
-  expect(sent.at(-1).result.outcome.outcome).toBe('cancelled');
-  const http = interactiveProtocol({agent:'agy', servers:[{type:'http'}]}, () => {}, () => {}, e => events.push(e));
+  expect((sent.at(-1) as { result?: { outcome?: { outcome?: string } } })?.result?.outcome?.outcome).toBe('cancelled');
+  const http = interactiveProtocol({ agent: 'agy', cwd: '/tmp', prompt: 'test', servers: [{ name: 'ext', type: 'http' }] }, () => {}, () => {}, e => { if (e) events.push(e); });
   http.receive({id:'init',result:{}});
-  expect(events.at(-1).status).toBe('error');
+  const last = events.at(-1);
+  expect(last?.type === 'done' ? last.status : undefined).toBe('error');
 });
 
 test('bridge replays a pending card once, never the resolved card or a new prompt', async () => {
   const transport = memoryTransport();
-  const sockets = [];
+  const sockets: Array<{ close: () => void }> = [];
   class Socket extends transport.WebSocket {
-    constructor(url) { super(url); sockets.push(this); }
+    constructor(url: string | URL) { super(url); sockets.push(this); }
   }
   const { url, server, sessions } = await startBridge({ serve: options => transport.serve(options) });
-  const connect = () => createBridgePlatform({ url, WebSocket: Socket });
+  const connect = () => createBridgePlatform({ url, WebSocket: Socket as unknown as typeof WebSocket });
   try {
     const first = connect();
     const running = first.sessions.start('rpc', process.execPath, ['-e', fixture], { cwd: process.cwd(),
       interactive: { agent:'codex', cwd:process.cwd(), prompt:'test' } });
-    const ready = Promise.withResolvers();
+    const ready = Promise.withResolvers<void>();
     running.onOutput('stdout', chunk => { if (chunk.includes('"approval"')) ready.resolve(); });
     await ready.promise;
-    sockets[0].close();
+    sockets[0]?.close();
     const platform = connect();
     async function replay() {
-      const events = [];
-      let answer;
-      for await (const event of codex.attach(platform, { sessionKey:'rpc', permission:'ask', onApproval: fn => { answer = fn; } })) {
+      const events: AgentEvent[] = [];
+      const state: { answer: ((id: string, allow: boolean, message?: string) => boolean) | null } = { answer: null };
+      for await (const event of codex.attach(platform, { cwd: process.cwd(), prompt: '', sessionKey:'rpc', permission:'ask', onApproval: fn => { state.answer = fn; } })) {
         events.push(event);
-        if (event.type === 'approval') answer(event.id, true);
+        if (event.type === 'approval') must(state.answer, 'approval responder')(event.id, true);
       }
       return events;
     }
     const pending = await replay();
     expect(pending.filter(e => e.type === 'approval')).toHaveLength(1);
-    expect(pending.at(-1).status).toBe('success');
+    const pendingLast = pending.at(-1);
+    expect(pendingLast?.type === 'done' ? pendingLast.status : undefined).toBe('success');
     const completed = await replay();
     expect(completed.some(e => e.type === 'approval')).toBe(false);
-    expect(completed.filter(e => e.type === 'text' && e.delta).map(e => e.delta)).toEqual(['accept']);
+    expect(completed.flatMap(e => (e.type === 'text' && e.delta ? [e.delta] : []))).toEqual(['accept']);
     expect(sessions.list()).toHaveLength(1);
   } finally {
     sessions.dispose();
@@ -258,8 +268,8 @@ test('bridge replays a pending card once, never the resolved card or a new promp
 
 test('Codex Tanya matches cumulative reasoning counts to the resumed turn and its latest request', async () => {
   const sessionId = '01a28842-8e8c-7ed1-be79-a29f85bde52e';
-  const events = [];
-  const client = interactiveProtocol({ agent: 'codex', prompt: 'test' }, () => {}, event => events.push(event), () => {});
+  const events: AgentEvent[] = [];
+  const client = interactiveProtocol({ agent: 'codex', cwd: '/proj', prompt: 'test' }, () => {}, event => events.push(event), () => {});
   client.start();
   client.receive({ id: 'init', result: {} });
   client.receive({ id: 'settings', result: { config: {} } });
@@ -277,12 +287,13 @@ test('Codex Tanya matches cumulative reasoning counts to the resumed turn and it
     records.push({ type: 'task_started' }, { type: 'token_count', info: { total_token_usage } }, { type: 'task_complete' });
   }
   const stdout = records.map(payload => JSON.stringify({ type: 'event_msg', payload })).join('\n');
-  const platform = {
+  const platform = mockPlatform({
     fs: { home: async () => '/fixture' },
-    proc: { run: async cmd => ({ code: 0, stdout: cmd.endsWith('/find') ? '/fixture/log' : stdout }) },
-  };
+    proc: { run: async cmd => mockExecResult({ code: 0, stdout: cmd.endsWith('/find') ? '/fixture/log' : stdout }) },
+  });
   events.push({ type: 'done', status: 'success' });
-  const normalized = await Array.fromAsync(withCodexContext(platform, { sessionId }, events));
+  async function* eventStream(items: AgentEvent[]) { yield* items; }
+  const normalized = await Array.fromAsync(withCodexContext(platform, { cwd: '/proj', prompt: '', sessionId }, eventStream(events)));
   expect(normalized.at(-2)).toMatchObject({
     usageScope: 'turn', inputTokens: 45000, outputTokens: 300, cacheReadTokens: 30000, thinkingTokens: 50,
     contextTokens: 31000, contextWindow: 475000,
@@ -312,14 +323,15 @@ for (const keepAlive of [false, true]) {
         }
       }
     `], opts);
-    let answer;
-    const events = [];
+    const state: { answer: ((id: string, allow: boolean, message?: string) => boolean) | null } = { answer: null };
+    const events: AgentEvent[] = [];
     for await (const event of claude.run(platform, {
       prompt: 'test', cwd: process.cwd(), permission: 'ask', keepAlive, warmIdleMs: 10,
-      onApproval: fn => { answer = fn; },
+      onApproval: fn => { state.answer = fn; },
     })) {
       events.push(event);
       if (event.type === 'approval' && event.id === 'b') {
+        const answer = must(state.answer, 'approval responder');
         expect(answer('a', true)).toBe(false);
         expect(answer('b', false)).toBe(true);
         expect(answer('b', true)).toBe(false);
@@ -331,31 +343,31 @@ for (const keepAlive of [false, true]) {
 }
 
 test('agy uses ACP with --include-default-customizations=false for local Plan and Auto turns', async () => {
-  expect(agy.buildAcpArgs({ cwd: '/proj', permission: 'read-only', artifactOutput: '/out' }))
+  expect(agy.buildAcpArgs({ cwd: '/proj', prompt: '', permission: 'read-only', artifactOutput: '/out' }))
     .toEqual(['acp', '--include-default-customizations=false', '--sandbox', '--add-dir=/proj']);
-  expect(agy.buildAcpArgs({ cwd: '/proj', permission: 'edit', artifactOutput: '/out' }))
+  expect(agy.buildAcpArgs({ cwd: '/proj', prompt: '', permission: 'edit', artifactOutput: '/out' }))
     .toEqual(['acp', '--include-default-customizations=false', '--dangerously-skip-permissions', '--add-dir=/proj', '--add-dir=/out']);
-  expect(agy.buildAcpArgs({ cwd: '/wt', permission: 'edit', protectWrites: true, artifactOutput: '/out' }))
+  expect(agy.buildAcpArgs({ cwd: '/wt', prompt: '', permission: 'edit', protectWrites: true, artifactOutput: '/out' }))
     .toEqual(['acp', '--include-default-customizations=false', '--sandbox', '--add-dir=/wt', '--add-dir=/out']);
-  expect(agy.useAcp({ cwd: '/proj', permission: 'read-only' }, { kind: 'desktop' })).toBe(true);
-  expect(agy.useAcp({ cwd: '/proj', permission: 'edit' }, { kind: 'bridge' })).toBe(true);
-  expect(agy.useAcp({ cwd: '/proj', permission: 'edit', remote: true }, { kind: 'desktop' })).toBe(false);
-  expect(agy.useAcp({ cwd: '/proj', permission: 'edit', minimal: true }, { kind: 'desktop' })).toBe(true);
-  expect(agy.buildAcpArgs({ cwd: '/proj', permission: 'edit', artifactOutput: '/out', minimal: true }))
+  expect(agy.useAcp({ cwd: '/proj', prompt: '', permission: 'read-only' }, mockPlatform({ kind: 'desktop' }))).toBe(true);
+  expect(agy.useAcp({ cwd: '/proj', prompt: '', permission: 'edit' }, mockPlatform({ kind: 'bridge' }))).toBe(true);
+  expect(agy.useAcp({ cwd: '/proj', prompt: '', permission: 'edit', remote: true }, mockPlatform({ kind: 'desktop' }))).toBe(false);
+  expect(agy.useAcp({ cwd: '/proj', prompt: '', permission: 'edit', minimal: true }, mockPlatform({ kind: 'desktop' }))).toBe(true);
+  expect(agy.buildAcpArgs({ cwd: '/proj', prompt: '', permission: 'edit', artifactOutput: '/out', minimal: true }))
     .toEqual(['acp', '--include-default-customizations=false', '--sandbox', '--add-dir=/proj']);
 
   // Plan auto-denies permission requests; Auto auto-approves them; both configure base model, thought_level, and mode.
   for (const [permission, expectedMode, expectedOption, expectDenied] of [
     ['read-only', 'plan', 'no', true],
     ['edit', 'auto', 'yes', false],
-  ]) {
-    const sent = [];
-    const events = [];
+  ] as const) {
+    const sent: CliRecord[] = [];
+    const events: AgentEvent[] = [];
     const client = interactiveProtocol(
       { agent: 'agy', cwd: '/proj', prompt: 'halo', model: 'gemini-4-neon-medium', effort: 'medium', permission },
       data => sent.push(data),
       e => events.push(e),
-      e => events.push(e),
+      e => { if (e) events.push(e); },
     );
     client.start();
     client.receive({ id: 'init', result: { protocolVersion: 1 } });
@@ -415,26 +427,26 @@ test('agy uses ACP with --include-default-customizations=false for local Plan an
 });
 
 test('agy ACP sideChat forks the parent session and guards against missing fork support or unchanged session ID', () => {
-  expect(agy.useAcp({ cwd: '/proj', permission: 'read-only', sideChat: true }, { kind: 'desktop' })).toBe(true);
+  expect(agy.useAcp({ cwd: '/proj', prompt: '', permission: 'read-only', sideChat: true }, mockPlatform({ kind: 'desktop' }))).toBe(true);
 
-  const missingEvents = [];
+  const missingEvents: AgentEvent[] = [];
   const missingClient = interactiveProtocol(
     { agent: 'agy', cwd: '/proj', prompt: 'tanya', sessionId: 'parent-1', permission: 'read-only', sideChat: true },
     () => {},
     e => missingEvents.push(e),
-    e => missingEvents.push(e),
+    e => { if (e) missingEvents.push(e); },
   );
   missingClient.start();
   missingClient.receive({ id: 'init', result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: {} } } });
   expect(missingEvents.some(e => e.type === 'error' && /fork/i.test(e.message))).toBe(true);
   expect(missingEvents.at(-1)).toEqual({ type: 'done', status: 'error' });
 
-  const sameIdEvents = [];
+  const sameIdEvents: AgentEvent[] = [];
   const sameIdClient = interactiveProtocol(
     { agent: 'agy', cwd: '/proj', prompt: 'tanya', sessionId: 'parent-1', permission: 'read-only', sideChat: true },
     () => {},
     e => sameIdEvents.push(e),
-    e => sameIdEvents.push(e),
+    e => { if (e) sameIdEvents.push(e); },
   );
   sameIdClient.start();
   sameIdClient.receive({ id: 'init', result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { fork: {} } } } });
@@ -444,12 +456,12 @@ test('agy ACP sideChat forks the parent session and guards against missing fork 
 });
 
 test('agy ACP emits thinking steps, file/command step info, and ESESSIONMISSING on missing sessions', () => {
-  const events = [];
+  const events: AgentEvent[] = [];
   const client = interactiveProtocol(
     { agent: 'agy', cwd: '/proj', prompt: 'cek', permission: 'edit' },
     () => {},
     e => events.push(e),
-    e => events.push(e),
+    e => { if (e) events.push(e); },
   );
   client.start();
   client.receive({ id: 'init', result: { protocolVersion: 1 } });
@@ -573,12 +585,12 @@ test('agy ACP emits thinking steps, file/command step info, and ESESSIONMISSING 
   client.receive({ method: 'session/update', params: { sessionId: 'acp-work', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Selesai.' } } } });
   expect(events).toContainEqual({ type: 'step', key: 'thought-1', kind: 'thinking', state: 'done', title: 'Penalaran', detail: 'Siap jawab.' });
 
-  const missingEvents = [];
+  const missingEvents: AgentEvent[] = [];
   const missingClient = interactiveProtocol(
     { agent: 'agy', cwd: '/proj', prompt: 'lanjut', sessionId: 'gone-1', permission: 'edit' },
     () => {},
     e => missingEvents.push(e),
-    e => missingEvents.push(e),
+    e => { if (e) missingEvents.push(e); },
   );
   missingClient.start();
   missingClient.receive({ id: 'init', result: { protocolVersion: 1 } });
@@ -588,21 +600,20 @@ test('agy ACP emits thinking steps, file/command step info, and ESESSIONMISSING 
 });
 
 test('interactiveProcess masks teardown SIGTERM/SIGKILL after a completed turn so ECLI is never emitted', async () => {
-  const platform = {
+  const platform = mockPlatform({
     fs: { home: async () => '/home/test' },
     proc: {
       spawn() {
-        const listeners = [];
-        let exitFn;
-        const emit = record => listeners.forEach(cb => cb(`${JSON.stringify(record)}\n`));
-        return {
-          pid: 4242,
+        const listeners: Array<(chunk: string) => void> = [];
+        const exitBox: { fn: ((code: number | null, signal: string | null) => void) | null } = { fn: null };
+        const emit = (record: Record<string, unknown>) => listeners.forEach(cb => cb(`${JSON.stringify(record)}\n`));
+        return mockProcessHandle({
+          pid: Promise.resolve(4242),
           onOutput(type, fn) { if (type === 'stdout') listeners.push(fn); },
-          onExit(fn) { exitFn = fn; },
-          onError() {},
+          onExit(fn) { exitBox.fn = fn; },
           async write(chunk) {
             for (const line of chunk.split('\n').filter(Boolean)) {
-              const msg = JSON.parse(line);
+              const msg = JSON.parse(line) as { id?: string | number; method?: string };
               if (msg.method === 'initialize') emit({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1 } });
               else if (msg.method === 'session/new') emit({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'acp-teardown' } });
               else if (msg.method === 'session/prompt') {
@@ -613,12 +624,12 @@ test('interactiveProcess masks teardown SIGTERM/SIGKILL after a completed turn s
           },
           // Simulate agy acp ignoring stdin EOF until killed by teardown timer.
           async end() {},
-          async kill(sig) { queueMicrotask(() => exitFn?.(null, sig)); },
-        };
+          async kill(sig) { queueMicrotask(() => exitBox.fn?.(null, sig ?? null)); },
+        });
       },
     },
-  };
-  const events = [];
+  });
+  const events: AgentEvent[] = [];
   for await (const event of agy.run(platform, { cwd: '/proj', prompt: 'hi', permission: 'edit' })) events.push(event);
   expect(events.some(e => e.type === 'error')).toBe(false);
   expect(events).toContainEqual({ type: 'text', delta: 'Halo' });
@@ -627,21 +638,21 @@ test('interactiveProcess masks teardown SIGTERM/SIGKILL after a completed turn s
 
 test('agy ACP Plan mode enforces web and MCP grants while keeping edits and commands denied', () => {
   const options = [{ kind: 'reject_once', optionId: 'no' }, { kind: 'allow_once', optionId: 'yes' }];
-  const startPlan = extra => {
-    const sent = [];
-    const events = [];
+  const startPlan = (extra: Partial<InteractiveOptions>) => {
+    const sent: CliRecord[] = [];
+    const events: AgentEvent[] = [];
     const client = interactiveProtocol(
       { agent: 'agy', cwd: '/proj', prompt: 'cek', permission: 'read-only', ...extra },
       data => sent.push(data),
       e => events.push(e),
-      e => events.push(e),
+      e => { if (e) events.push(e); },
     );
     client.start();
     client.receive({ id: 'init', result: { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } } });
     client.receive({ id: 'open', result: { sessionId: 'acp-plan' } });
-    const ask = (id, toolCall) => {
+    const ask = (id: number, toolCall: Record<string, unknown>) => {
       client.receive({ id, method: 'session/request_permission', params: { sessionId: 'acp-plan', toolCall, options } });
-      return sent.at(-1)?.result?.outcome?.optionId;
+      return (sent.at(-1) as { result?: { outcome?: { optionId?: string } } })?.result?.outcome?.optionId;
     };
     return { ask, events };
   };
@@ -654,7 +665,9 @@ test('agy ACP Plan mode enforces web and MCP grants while keeping edits and comm
   expect(plain.events.at(-1)).toMatchObject({ type: 'denied', tool: 'Fetch URL', write: false, web: true });
   expect(plain.ask(3, { title: 'mcp__crm__list', kind: 'other' })).toBe('no');
   expect(plain.events.at(-1)).toMatchObject({ type: 'denied', tool: 'mcp__crm__list' });
-  expect(plain.events.at(-1).web).toBeUndefined();
+  const deniedMcp = plain.events.at(-1);
+  // AgentEvent omits `web?` even though interactive-protocols.ts emits it at runtime.
+  expect(deniedMcp?.type === 'denied' ? (deniedMcp as { web?: boolean }).web : undefined).toBeUndefined();
 
   // networkAccess approves web tools only; writes and commands stay denied.
   const net = startPlan({ networkAccess: true });
@@ -674,7 +687,7 @@ test('agy ACP Plan mode enforces web and MCP grants while keeping edits and comm
 });
 
 test('Codex app-server compaction updates one readable step', () => {
-  const events = [];
+  const events: AgentEvent[] = [];
   const client = interactiveProtocol({ agent: 'codex', permission: 'ask', prompt: 'x', cwd: '/proj', sessionId: 's' },
     () => {}, event => events.push(event), () => {});
   client.start();
@@ -685,15 +698,15 @@ test('Codex app-server compaction updates one readable step', () => {
   for (const method of ['item/started', 'item/completed']) {
     client.receive({ method, params: { threadId: 's', turnId: 't', item: { type: 'contextCompaction', id: 'k' } } });
   }
-  expect(events.filter(event => event.key === 'k').map(({ title, state }) => [title, state]))
+  expect(events.filter((event): event is StepEvent => event.type === 'step' && event.key === 'k').map(({ title, state }) => [title, state]))
     .toEqual([['Konteks dipadatkan', 'running'], ['Konteks dipadatkan', 'done']]);
 });
 
 test('unexpected RPC fields leave the active turn and its step identity intact', () => {
-  for (const agent of ['codex', 'agy']) {
-    const events = [];
+  for (const agent of ['codex', 'agy'] as const) {
+    const events: AgentEvent[] = [];
     const client = interactiveProtocol({ agent, cwd: '/wt', prompt: 'Periksa' }, () => {},
-      event => events.push(event), event => events.push(event));
+      event => events.push(event), event => { if (event) events.push(event); });
     client.start();
     client.receive({ id: 'init', result: {} });
     if (agent === 'codex') client.receive({ id: 'settings', result: {} });
@@ -702,14 +715,14 @@ test('unexpected RPC fields leave the active turn and its step identity intact',
     client.receive({ method: 42, params: {} });
     if (agent === 'codex') {
       client.receive({ id: 'run', result: { turn: { id: 't' } } });
-      const notify = (method, params) => client.receive({ method, params: { threadId: 's', turnId: 't', ...params } });
+      const notify = (method: string, params: Record<string, unknown>) => client.receive({ method, params: { threadId: 's', turnId: 't', ...params } });
       notify('item/started', { item: { id: 'file', type: 'fileChange', changes: 'unexpected' } });
       notify('item/completed', { item: { id: 'unknown', type: 'constructor' } });
       notify('thread/tokenUsage/updated', { tokenUsage: { total: true } });
       notify('item/completed', { item: { id: 'file', type: 'fileChange', changes: [null, { path: '/wt/a.js' }] } });
       notify('turn/completed', { turn: { id: 't', status: 'completed' } });
     } else {
-      const update = data => client.receive({ method: 'session/update', params: { sessionId: 's', update: data } });
+      const update = (data: Record<string, unknown>) => client.receive({ method: 'session/update', params: { sessionId: 's', update: data } });
       update({ sessionUpdate: 'tool_call', toolCallId: 'file', kind: 'edit', locations: { path: '/wt/a.js' } });
       update({ sessionUpdate: 'usage_update', _meta: { antigravity: { turnUsage: { inputTokens: { toString: null } } } } });
       update({ sessionUpdate: 'tool_call_update', toolCallId: 'file', status: 'completed', content: { text: 'unexpected' } });

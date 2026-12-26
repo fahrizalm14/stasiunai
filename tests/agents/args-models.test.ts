@@ -2,11 +2,17 @@ import { expect, test } from 'bun:test';
 import * as agy from '../../src/core/agents/agy.js';
 import * as claude from '../../src/core/agents/claude.js';
 import * as codex from '../../src/core/agents/codex.js';
+import type { AgentOptions } from '../../src/core/agents/common.js';
 import { mapEffort, parseAgyModels, parseClaudeModels, parseCodexModels } from '../../src/core/agents/models.js';
+import type { StreamState } from '../../src/core/agents/stream-state.js';
+import type { AgentId } from '../../src/core/types.js';
 import { createFakePlatform } from '../../src/platform/fake.js';
+import { must } from '../platform/mock.js';
 
 const prompt = '-Use cat notes.txt; $(pwd) literally';
 const base = { cwd: '/tmp/stasiun cwd', prompt, sessionId: 'previous-session' };
+const readSettingsArg = (args: string[]) =>
+  JSON.parse(must(args.find(arg => arg.startsWith('--settings=')), '--settings arg').slice('--settings='.length));
 
 test('Claude reads the prompt from stdin as stream-json and configures resume, model and effort', () => {
   const args = claude.buildArgs({ ...base, model: 'haiku', effort: 'max' });
@@ -36,7 +42,7 @@ test('Codex resume puts the ID first and uses its own sandbox option', () => {
 test('turn network grants preserve existing sandbox and command permissions', () => {
   const flag = 'sandbox_workspace_write.network_access=true';
   for (const sessionId of [undefined, base.sessionId]) {
-    const opts = { ...base, sessionId, protectWrites: true, permission: 'edit', networkAccess: true };
+    const opts: AgentOptions = { ...base, sessionId, protectWrites: true, permission: 'edit', networkAccess: true };
     const args = codex.buildArgs(opts);
     expect(args).toContain(sessionId ? 'sandbox_mode="workspace-write"' : 'workspace-write');
     expect(args).toContain(flag);
@@ -47,23 +53,22 @@ test('turn network grants preserve existing sandbox and command permissions', ()
     expect(codex.buildArgs({ ...opts, networkAccess: false })).not.toContain(flag);
     expect(codex.buildArgs({ ...opts, remote: true })).not.toContain(flag);
   }
-  const opts = { ...base, permission: 'edit' };
-  const settings = args => JSON.parse(args.find(arg => arg.startsWith('--settings=')).slice('--settings='.length));
+  const opts: AgentOptions = { ...base, permission: 'edit' };
   const grant = agy.buildArgs({ ...opts, networkAccess: true });
   expect(grant).toContain('--sandbox');
-  expect(settings(grant).permissions.allow).toEqual([
-    ...settings(agy.buildArgs(opts)).permissions.allow, 'read_url(*)',
+  expect(readSettingsArg(grant).permissions.allow).toEqual([
+    ...readSettingsArg(agy.buildArgs(opts)).permissions.allow, 'read_url(*)',
   ]);
-  expect(settings(agy.buildArgs({ ...opts, networkAccess: true, remote: true })).permissions.allow).not.toContain('read_url(*)');
-  const agyPlan = { ...opts, permission: 'read-only' };
-  expect(settings(agy.buildArgs({ ...agyPlan, networkAccess: true })).permissions).toEqual({
-    ...settings(agy.buildArgs(agyPlan)).permissions,
-    allow: [...settings(agy.buildArgs(agyPlan)).permissions.allow, 'read_url(*)'],
+  expect(readSettingsArg(agy.buildArgs({ ...opts, networkAccess: true, remote: true })).permissions.allow).not.toContain('read_url(*)');
+  const agyPlan: AgentOptions = { ...opts, permission: 'read-only' };
+  expect(readSettingsArg(agy.buildArgs({ ...agyPlan, networkAccess: true })).permissions).toEqual({
+    ...readSettingsArg(agy.buildArgs(agyPlan)).permissions,
+    allow: [...readSettingsArg(agy.buildArgs(agyPlan)).permissions.allow, 'read_url(*)'],
   });
   const claudePlan = claude.buildArgs({ ...opts, permission: 'read-only', protectWrites: true, networkAccess: true });
   expect(claudePlan).toContain('default');
   expect(claudePlan).toContain('Read,Glob,Grep,WebFetch,WebSearch');
-  expect(settings(claudePlan).permissions).toEqual({
+  expect(readSettingsArg(claudePlan).permissions).toEqual({
     blockWritesOutsideWorkingDirectories: true, allow: ['WebFetch', 'WebSearch'],
   });
   expect(claude.buildArgs({ ...opts, networkAccess: true, minimal: true }))
@@ -98,7 +103,7 @@ test('Antigravity arguments map model variant and include remote project only in
 });
 
 test('permission presets for all adapters', () => {
-  const matrix = [
+  const matrix: Array<[NonNullable<AgentOptions['permission']>, string, string, string]> = [
     ['read-only', 'default', 'read-only', '--sandbox'],
     // Tanya asks per action in Claude Code; Codex exec has no approval channel, so it stays in the folder.
     ['ask', 'default', 'workspace-write', 'accept-edits'],
@@ -115,12 +120,12 @@ test('permission presets for all adapters', () => {
     expect(agy.buildArgs(opts)).toContain(agyMode);
   }
   for (const adapter of [claude, codex, agy]) {
-    expect(() => adapter.buildArgs({ ...base, permission: 'typo' })).toThrow();
+    expect(() => adapter.buildArgs({ ...base, permission: 'typo' as AgentOptions['permission'] })).toThrow();
   }
 });
 
 test('all common reasoning values map to the supported CLI spellings', () => {
-  for (const agent of ['claude', 'codex', 'agy']) {
+  for (const agent of ['claude', 'codex', 'agy'] as AgentId[]) {
     expect(['low', 'medium', 'high', 'max'].map(effort => mapEffort(agent, effort)))
       .toEqual(['low', 'medium', 'high', agent === 'claude' ? 'max' : 'xhigh']);
   }
@@ -183,13 +188,13 @@ test('Claude model parser hides default and overflow entries and maps effort lev
   expect(parseClaudeModels(undefined)).toEqual([]);
 });
 
-function claudeProbePlatform(reply) {
+function claudeProbePlatform(reply?: (output: (chunk: string) => void, exit: (code: number | null, signal: string | null) => void) => void) {
   const platform = createFakePlatform();
-  const calls = [];
+  const calls: Array<{ cmd: string; args: string[]; input: string; killed: boolean }> = [];
   platform.proc.spawn = (cmd, args) => {
     const call = { cmd, args, input: '', killed: false };
-    let output = () => {};
-    let exit = () => {};
+    let output: (chunk: string) => void = () => {};
+    let exit: (code: number | null, signal: string | null) => void = () => {};
     calls.push(call);
     return {
       pid: Promise.resolve(1),
@@ -204,7 +209,7 @@ function claudeProbePlatform(reply) {
   return { platform, calls };
 }
 
-const controlResponse = models => JSON.stringify({ type: 'control_response',
+const controlResponse = (models: unknown[]) => JSON.stringify({ type: 'control_response',
   response: { subtype: 'success', request_id: 'probe-models', response: { models, account: { email: 'x@example.com' } } } }) + '\n';
 
 test('Claude model list probes the CLI once, stops it and caches the result', async () => {
@@ -218,18 +223,18 @@ test('Claude model list probes the CLI once, stops it and caches the result', as
   expect(JSON.stringify(models)).not.toContain('example.com');
   expect(await claude.listModels(platform)).toEqual(models);
   expect(calls).toHaveLength(1);
-  expect(calls[0].cmd).toBe('/home/stasiunai/.local/bin/claude');
-  expect(calls[0].args).toContain('--no-session-persistence');
-  expect(JSON.parse(calls[0].input).request).toEqual({ subtype: 'initialize' });
-  expect(calls[0].killed).toBe(true);
+  expect(calls[0]?.cmd).toBe('/home/stasiunai/.local/bin/claude');
+  expect(calls[0]?.args).toContain('--no-session-persistence');
+  expect(JSON.parse(must(calls[0]?.input, 'probe input')).request).toEqual({ subtype: 'initialize' });
+  expect(calls[0]?.killed).toBe(true);
   await claude.listModels(platform, { refresh: true });
   expect(calls).toHaveLength(2);
 });
 
 test('Claude model list falls back to aliases on failure without caching them', async () => {
-  const replies = {
+  const replies: Record<string, Parameters<typeof claudeProbePlatform>[0]> = {
     empty: output => output(controlResponse([])),
-    exit: (_output, exit) => exit(1),
+    exit: (_output, exit) => exit(1, null),
     timeout: undefined,
   };
   for (const reply of Object.values(replies)) {
@@ -245,7 +250,7 @@ test('Claude model list falls back to aliases on failure without caching them', 
 
 test('Antigravity quota fractions require an indicator and reject dates', async () => {
   const platform = createFakePlatform();
-  platform.proc.run = async () => ({ code: 0, stdout: [
+  platform.proc.run = async () => ({ code: 0, stderr: '', signal: null, truncated: false, stdout: [
     'Reset 12/15/2026', 'Date remaining 12 / 15 / 2026', 'Status 1/4',
     'Usage 2/10 used', 'Gemini 3 / 4 remaining', 'Gemini 50% remaining',
   ].join('\n') });
@@ -258,27 +263,27 @@ test('model list calls use platform and cache until explicitly refreshed', async
   const fake = createFakePlatform({ delay: 0 });
   expect((await claude.listModels()).map(model => model.id)).toEqual(['fable', 'opus', 'sonnet', 'haiku']);
   const original = await codex.listModels(fake);
-  expect(original[0].id).toBe('gpt-6.2-sol');
+  expect(original[0]?.id).toBe('gpt-6.2-sol');
   await fake.fs.writeText('~/.codex/models_cache.json', '{"models":[{"slug":"new"}]}');
   expect(await codex.listModels(fake)).toEqual(original);
-  expect((await codex.listModels(fake, { refresh: true }))[0].id).toBe('new');
-  expect((await agy.listModels(fake))[0].efforts).toEqual(['low', 'high']);
+  expect((await codex.listModels(fake, { refresh: true }))[0]?.id).toBe('new');
+  expect((await agy.listModels(fake))[0]?.efforts).toEqual(['low', 'high']);
   const [usage] = await agy.listUsage(fake);
   expect(usage).toMatchObject({ type: 'limit', agent: 'agy', resetsAt: null });
-  expect(usage.utilization).toBeCloseTo(0.2);
+  expect(usage?.utilization).toBeCloseTo(0.2);
 });
 
 test('agy presets never use plan mode and grant commands via settings', () => {
   const read = agy.buildArgs({ ...base, permission: 'read-only' });
   expect(read).not.toContain('plan');
   expect(read).not.toContain('accept-edits');
-  const readSettings = JSON.parse(read.find((a) => a.startsWith('--settings=')).slice(11));
+  const readSettings = readSettingsArg(read);
   expect(readSettings.agentMode).toBe('');
   expect(readSettings.permissions.allow).toEqual([]);
   expect(readSettings.permissions.deny).toContain('command(*)');
   expect(readSettings.permissions.deny).toContain('write_file(*)');
   const edit = agy.buildArgs({ ...base, permission: 'workspace-write' });
-  const editRules = JSON.parse(edit.find((a) => a.startsWith('--settings=')).slice(11)).permissions.allow;
+  const editRules = readSettingsArg(edit).permissions.allow;
   expect(edit).toContain('accept-edits');
   // Auto runs every command, so Bash is not limited to a read/dev allow-list.
   expect(editRules).toEqual(['command(*)', 'command(**)']);
@@ -288,7 +293,7 @@ test('agy presets never use plan mode and grant commands via settings', () => {
 });
 
 test('Tanya asks through the stdio prompt tool only when the host can answer', () => {
-  const ask = { ...base, permission: 'ask' };
+  const ask: AgentOptions = { ...base, permission: 'ask' };
   expect(claude.buildArgs({ ...ask, onApproval: () => {} })).toContain('--permission-prompt-tool');
   expect(claude.buildArgs({ ...ask, onApproval: () => {} })).toContain('stdio');
   expect(claude.buildArgs({ ...ask })).not.toContain('--permission-prompt-tool');
@@ -308,9 +313,9 @@ test('worktree protection blocks writes outside the working directory where supp
   const claudeArgs = claude.buildArgs({ ...base, protectWrites: true });
   expect(claudeArgs).toContain('bypassPermissions');
   expect(claudeArgs).not.toContain('acceptEdits');
-  const settings = JSON.parse(claudeArgs.find(arg => arg.startsWith('--settings=')).slice(11));
+  const settings = readSettingsArg(claudeArgs);
   expect(settings.permissions.blockWritesOutsideWorkingDirectories).toBe(true);
-  const normal = JSON.parse(claude.buildArgs(base).find(arg => arg.startsWith('--settings=')).slice(11));
+  const normal = readSettingsArg(claude.buildArgs(base));
   expect(normal.permissions.blockWritesOutsideWorkingDirectories).toBeUndefined();
   expect(normal.disableArtifact).toBe(true);
 
@@ -325,11 +330,11 @@ test('worktree protection blocks writes outside the working directory where supp
 });
 
 test('long sessions compact early, while one-shot tasks and side chats keep the CLI default', () => {
-  const window = opts => JSON.parse(claude.buildArgs(opts).find(arg => arg.startsWith('--settings=')).slice(11)).autoCompactWindow;
+  const window = (opts: AgentOptions) => readSettingsArg(claude.buildArgs(opts)).autoCompactWindow;
   const limit = 'model_auto_compact_token_limit=100000';
   const agyLimit = 'AGY_CLI_AUTO_COMPACT_OVERRIDE=100000';
   expect(agy.launchCommand('/bin/agy', ['acp'], base)).toEqual(['/usr/bin/env', [agyLimit, '/bin/agy', 'acp']]);
-  for (const permission of ['read-only', 'ask', 'edit']) {
+  for (const permission of ['read-only', 'ask', 'edit'] as const) {
     expect(window({ ...base, permission })).toBe(120_000);
     expect(codex.buildArgs({ ...base, permission })).toContain(limit);
     expect(codex.buildArgs({ ...base, sessionId: undefined, permission })).toContain(limit);
@@ -355,7 +360,7 @@ test('minimal mode disables tools and session persistence across adapters', () =
 
   const agyArgs = agy.buildArgs({ cwd: base.cwd, prompt: 'ringkas', permission: 'read-only', minimal: true });
   expect(agyArgs).toContain('--disable-slash-commands');
-  const agySettings = JSON.parse(agyArgs.find(a => a.startsWith('--settings=')).slice(11));
+  const agySettings = readSettingsArg(agyArgs);
   expect(agySettings.permissions.allow).toEqual([]);
   expect(agySettings.permissions.deny).toContain('write_to_file');
 
@@ -367,8 +372,8 @@ test('minimal mode disables tools and session persistence across adapters', () =
 });
 
 test('Claude approval requests read the CLI input field and reach the host', () => {
-  const answers = [];
-  const state = { interactive: true, respondControl: (id, allow) => { answers.push([id, allow]); return true; } };
+  const answers: Array<[string, boolean]> = [];
+  const state: StreamState = { interactive: true, respondControl: (id, allow) => { answers.push([id, allow]); return true; } };
   const events = claude.parseLine(JSON.stringify({
     type: 'control_request', request_id: 'r1',
     request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'gh --version' } },

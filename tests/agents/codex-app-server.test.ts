@@ -1,23 +1,35 @@
 import { expect, test } from 'bun:test';
+import { mockPlatform } from '../platform/mock.js';
 import * as codex from '../../src/core/agents/codex.js';
+import type { AgentOptions } from '../../src/core/agents/common.js';
 import { interactiveProtocol } from '../../src/core/agents/interactive-protocols.js';
 import { useAppServer } from '../../src/core/agents/interactive-process.js';
+import type { AgentEvent, StepEvent } from '../../src/core/types.js';
 import { createNodePlatform } from '../../src/platform/node.js';
+import { must } from '../platform/mock.js';
 
-function openClient(options = {}, config = {}) {
-  const sent = [];
-  const events = [];
-  const finished = [];
+interface SentMessage {
+  method?: string;
+  params?: Record<string, unknown>;
+}
+
+const isStep = (event: AgentEvent): event is StepEvent => event.type === 'step';
+
+function openClient(options: Partial<AgentOptions> & { serverNames?: string[] } = {}, config: Record<string, unknown> = {}) {
+  const sent: SentMessage[] = [];
+  const events: AgentEvent[] = [];
+  const finished: Array<[AgentEvent | null, boolean]> = [];
   const client = interactiveProtocol({ agent: 'codex', cwd: '/w', prompt: 'x', permission: 'edit', ...options },
-    data => sent.push(data), event => events.push(event), (event, hold = false) => { finished.push([event, hold]); if (event) events.push(event); });
+    data => sent.push(data as SentMessage), event => events.push(event), (event, hold = false) => { finished.push([event, hold]); if (event) events.push(event); });
   client.start();
   client.receive({ id: 'init', result: {} });
   client.receive({ id: 'settings', result: { config } });
   client.receive({ id: 'open', result: { thread: { id: options.sessionId ?? 's' } } });
   client.receive({ id: 'run', result: { turn: { id: 't' } } });
-  const notify = (method, params = {}, threadId = 's', turnId = 't') => client.receive({ method, params: { threadId, turnId, ...params } });
-  const find = method => sent.find(message => message.method === method)?.params;
-  return { client, sent, events, finished, notify, find, steps: key => events.filter(event => event.key === key) };
+  const notify = (method: string, params: Record<string, unknown> = {}, threadId = 's', turnId = 't') =>
+    client.receive({ method, params: { threadId, turnId, ...params } });
+  const find = (method: string) => must(sent.find(message => message.method === method)?.params, method);
+  return { client, sent, events, finished, notify, find, steps: (key: string) => events.filter(isStep).filter(event => event.key === key) };
 }
 const command = { id: 'c', type: 'commandExecution', command: 'sleep 9' };
 
@@ -49,7 +61,7 @@ test('a subagent keeps one row, shows its answer, and gets a new row when it run
   const { notify, finished, steps, events } = openClient();
   notify('item/completed', { item: { id: 'a1', type: 'subAgentActivity', kind: 'started', agentThreadId: 'sub', agentPath: '/root/hitung' } });
   notify('turn/completed', { turn: { id: 't', status: 'completed' } });
-  expect(finished.at(-1)[1]).toBe(true);
+  expect(finished.at(-1)?.[1]).toBe(true);
   notify('turn/started', { turn: { id: 'st' } }, 'sub', 'st');
   notify('item/completed', { item: { id: 'm', type: 'agentMessage', text: '42' } }, 'sub', 'st');
   notify('turn/completed', { turn: { id: 'st', status: 'completed' } }, 'sub', 'st');
@@ -59,7 +71,7 @@ test('a subagent keeps one row, shows its answer, and gets a new row when it run
   notify('turn/started', { turn: { id: 'st2' } }, 'sub', 'st2');
   expect(steps('subagent:sub:2')).toHaveLength(1);
   notify('turn/completed', { turn: { id: 'x', status: 'completed' } }, 'unknown', 'x');
-  expect(events.some(event => String(event.key).includes('unknown'))).toBe(false);
+  expect(events.filter(isStep).some(event => String(event.key).includes('unknown'))).toBe(false);
 });
 
 test('Auto matches the exec sandbox and asks only about guarded commands; Tanya keeps asking', () => {
@@ -94,18 +106,20 @@ test('a failed turn keeps the usage-limit signal', () => {
 });
 
 test('app-server serves Auto and Tanya chats only', () => {
-  const node = { kind: 'node' };
-  expect(useAppServer({ permission: 'edit' }, node)).toBe(true);
-  expect(useAppServer({ permission: 'ask', onApproval() {} }, node)).toBeTruthy();
-  for (const flags of [{ minimal: true }, { sideChat: true }, { remote: true }, { permission: 'read-only' }, { permission: 'ask' }]) {
-    expect(useAppServer({ permission: 'edit', ...flags }, node)).toBeFalsy();
+  const node = mockPlatform({ kind: 'node' });
+  const base: AgentOptions = { cwd: '/w', prompt: 'x', permission: 'edit' };
+  expect(useAppServer(base, node)).toBe(true);
+  expect(useAppServer({ ...base, permission: 'ask', onApproval() {} }, node)).toBeTruthy();
+  const cases: Array<Partial<AgentOptions>> = [{ minimal: true }, { sideChat: true }, { remote: true }, { permission: 'read-only' }, { permission: 'ask' }];
+  for (const flags of cases) {
+    expect(useAppServer({ ...base, ...flags }, node)).toBeFalsy();
   }
-  expect(useAppServer({ permission: 'edit' }, { kind: 'fake' })).toBe(false);
-  expect(codex.buildServerArgs({ permission: 'edit' })).toEqual(expect.arrayContaining(['plugins', 'hooks', 'apps', 'notify=[]', 'approval_policy="never"']));
+  expect(useAppServer(base, mockPlatform({ kind: 'fake' }))).toBe(false);
+  expect(codex.buildServerArgs(base)).toEqual(expect.arrayContaining(['plugins', 'hooks', 'apps', 'notify=[]', 'approval_policy="never"']));
   const mcpServers = [{ name: 'catatan', target: '/bin/catatan', args: [], enabled: true }];
   const approve = 'mcp_servers.catatan.default_tools_approval_mode="approve"';
-  expect(codex.buildServerArgs({ permission: 'edit', mcpServers })).toContain(approve);
-  expect(codex.buildServerArgs({ permission: 'ask', onApproval() {}, mcpServers })).not.toContain(approve);
+  expect(codex.buildServerArgs({ ...base, mcpServers })).toContain(approve);
+  expect(codex.buildServerArgs({ ...base, permission: 'ask', onApproval() {}, mcpServers })).not.toContain(approve);
 });
 
 // A child process that finishes its reply first and its command later.
@@ -131,17 +145,17 @@ for await (const line of console) {
   }
 }
 `;
-function run(mode, extra = {}) {
+function run(mode: string, extra: Partial<AgentOptions> = {}) {
   const platform = createNodePlatform();
   const spawn = platform.proc.spawn;
-  let exited;
-  const exit = new Promise(resolve => { exited = resolve; });
+  let exited!: (result: [number | null, string | null]) => void;
+  const exit = new Promise<[number | null, string | null]>(resolve => { exited = resolve; });
   platform.proc.spawn = (_cmd, _args, opts) => {
     const handle = spawn(process.execPath, ['-e', fixture, mode], opts);
     handle.onExit((code, signal) => exited([code, signal]));
     return handle;
   };
-  const late = [];
+  const late: AgentEvent[] = [];
   return { late, exit, stream: codex.run(platform, { cwd: process.cwd(), prompt: 'x', permission: 'edit',
     onBackgroundStep: event => late.push(event), ...extra }) };
 }
@@ -152,7 +166,7 @@ test('Auto releases the reply, then reports the background command and closes th
   expect(events.at(-1)).toEqual({ type: 'done', status: 'success' });
   expect(late).toHaveLength(0);
   expect(await exit).toEqual([0, null]);
-  expect(late.map(event => [event.key, event.state])).toEqual([['c', 'done']]);
+  expect(late.filter(isStep).map(event => [event.key, event.state])).toEqual([['c', 'done']]);
 });
 
 test('a process that dies while holding background work reports it as interrupted, not done', async () => {
@@ -179,10 +193,10 @@ test('a new turn on the same thread closes the held process first and says why',
 test('Stop interrupts the turn over RPC instead of signalling Codex first', async () => {
   const controller = new AbortController();
   const { stream, exit } = run('hang', { signal: controller.signal });
-  const events = [];
+  const events: AgentEvent[] = [];
   for await (const event of stream) {
     events.push(event);
-    if (event.key === 'c') controller.abort();
+    if (event.type === 'step' && event.key === 'c') controller.abort();
   }
   expect(events.at(-1)).toEqual({ type: 'done', status: 'stopped' });
   expect(events.some(event => event.type === 'error')).toBe(false);

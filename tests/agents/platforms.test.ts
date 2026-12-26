@@ -6,6 +6,7 @@ import { buildApp } from '../../dev/build.js';
 import { startBridge } from '../../dev/bridge.js';
 import { createBridgePlatform, createPlatform } from '../../src/platform/bridge.js';
 import { createNodePlatform } from '../../src/platform/node.js';
+import { must } from '../platform/mock.js';
 import { inTemp } from '../temp.js';
 import { memoryTransport } from './bridge-transport.js';
 
@@ -57,29 +58,31 @@ test('bridge serves project files and streams process RPC with a loopback token'
       return transport.serve(options);
     } });
     try {
-      const index = await transport.fetch(url);
+      const index = must(await transport.fetch(url), 'index response');
       expect(await index.text()).toContain('<title>Test</title>');
       expect(index.headers.get('Referrer-Policy')).toBe('no-referrer');
-      const setCookie = index.headers.get('Set-Cookie');
+      const setCookie = must(index.headers.get('Set-Cookie'), 'Set-Cookie header');
       expect(setCookie).toContain('HttpOnly; SameSite=Strict');
       expect(setCookie).not.toContain(token);
       const headers = { Cookie: setCookie.split(';', 1)[0] };
+      const status = async (target: string | URL, extra: Record<string, string> = {}, method?: string) =>
+        must(await transport.fetch(target, extra, method), `${method ?? 'GET'} ${target}`).status;
       for (const method of ['GET', 'HEAD']) {
-        expect((await transport.fetch('/', {}, method)).status).toBe(403);
-        expect((await transport.fetch('/app.js', {}, method)).status).toBe(403);
-        expect((await transport.fetch('/app.js?token=invalid', headers, method)).status).toBe(403);
-        expect((await transport.fetch('/app.js', headers, method)).status).toBe(200);
-        expect((await transport.fetch(url, {}, method)).status).toBe(200);
+        expect(await status('/', {}, method)).toBe(403);
+        expect(await status('/app.js', {}, method)).toBe(403);
+        expect(await status('/app.js?token=invalid', headers, method)).toBe(403);
+        expect(await status('/app.js', headers, method)).toBe(200);
+        expect(await status(url, {}, method)).toBe(200);
       }
-      expect(await (await transport.fetch('/app.js', headers)).text()).toContain('export');
-      expect(await (await transport.fetch('/app.js', headers, 'HEAD')).text()).toBe('');
-      expect((await transport.fetch('/.private', headers)).status).toBe(404);
-      expect((await transport.fetch(url, { Host: 'localhost:31999' })).status).toBe(403);
-      expect((await transport.fetch('/ws', headers)).status).toBe(403);
-      expect((await transport.fetch('/ws?token=invalid')).status).toBe(403);
+      expect(await must(await transport.fetch('/app.js', headers), 'GET /app.js').text()).toContain('export');
+      expect(await must(await transport.fetch('/app.js', headers, 'HEAD'), 'HEAD /app.js').text()).toBe('');
+      expect(await status('/.private', headers)).toBe(404);
+      expect(await status(url, { Host: 'localhost:31999' })).toBe(403);
+      expect(await status('/ws', headers)).toBe(403);
+      expect(await status('/ws?token=invalid')).toBe(403);
       const ws = new URL(url);
       ws.pathname = '/ws';
-      expect((await transport.fetch(ws, { Origin: 'https://example.test' })).status).toBe(403);
+      expect(await status(ws, { Origin: 'https://example.test' })).toBe(403);
 
       const bridge = createBridgePlatform({ url, WebSocket: transport.WebSocket });
       expect(await bridge.accessState()).toBe('granted');
@@ -127,15 +130,13 @@ test('bridge serves the compiled entry and local assets after token authenticati
     const transport = memoryTransport();
     const { url, server } = await startBridge({ root, serve: transport.serve });
     try {
-      const index = await transport.fetch(url);
+      const index = must(await transport.fetch(url), 'index response');
       const html = await index.text();
       expect(index.status).toBe(200);
       expect(html).toContain('claude-artifacts-manifest');
-      const script = html.match(/<script type="module"[^>]* src="(\.[^"]+\.js)"/)?.[1];
-      const css = html.match(/<link rel="stylesheet"[^>]* href="(\.[^"]+\.css)"/)?.[1];
-      expect(script).toBeDefined();
-      expect(css).toBeDefined();
-      const headers = { Cookie: index.headers.get('Set-Cookie').split(';', 1)[0] };
+      const script = must(html.match(/<script type="module"[^>]* src="(\.[^"]+\.js)"/)?.[1], 'script src');
+      const css = must(html.match(/<link rel="stylesheet"[^>]* href="(\.[^"]+\.css)"/)?.[1], 'css href');
+      const headers = { Cookie: must(index.headers.get('Set-Cookie'), 'Set-Cookie header').split(';', 1)[0] };
       const assets = [
         script, css,
         './assets/@xterm/xterm/css/xterm.css',
@@ -149,10 +150,10 @@ test('bridge serves the compiled entry and local assets after token authenticati
       ];
       for (const asset of assets) {
         const pathname = new URL(asset, url).pathname;
-        expect((await transport.fetch(pathname, headers, 'HEAD')).status).toBe(200);
+        expect(must(await transport.fetch(pathname, headers, 'HEAD'), asset).status).toBe(200);
       }
-      expect((await transport.fetch(new URL(script, url).pathname)).status).toBe(403);
-      expect((await transport.fetch('/src/app.js', headers)).status).toBe(404);
+      expect(must(await transport.fetch(new URL(script, url).pathname), 'unauthenticated script').status).toBe(403);
+      expect(must(await transport.fetch('/src/app.js', headers), 'source app.js').status).toBe(404);
     } finally {
       await server.stop(true);
     }
@@ -167,9 +168,13 @@ test('bridge initialization rejects a bad token or an unresponsive connection', 
       .rejects.toMatchObject({ code: 'ECONNRESET' });
     let closed = false;
     class SilentSocket extends EventTarget {
+      static readonly CONNECTING = 0;
+      static readonly OPEN = 1;
+      static readonly CLOSING = 2;
+      static readonly CLOSED = 3;
       close() { closed = true; this.dispatchEvent(new Event('close')); }
     }
-    await expect(createPlatform({ url, WebSocket: SilentSocket, timeout: 10 }))
+    await expect(createPlatform({ url, WebSocket: SilentSocket as unknown as typeof WebSocket, timeout: 10 }))
       .rejects.toMatchObject({ code: 'ETIMEDOUT' });
     expect(closed).toBe(true);
   } finally {
@@ -180,14 +185,18 @@ test('bridge initialization rejects a bad token or an unresponsive connection', 
 test('the bridge unregisters its pagehide handler when its socket closes', () => {
   const add = spyOn(globalThis, 'addEventListener');
   const remove = spyOn(globalThis, 'removeEventListener');
-  let socket;
+  let socket: EventTarget | undefined;
   class Socket extends EventTarget {
+    static readonly CONNECTING = 0;
+    static readonly OPEN = 1;
+    static readonly CLOSING = 2;
+    static readonly CLOSED = 3;
     constructor() { super(); socket = this; }
   }
   try {
-    createBridgePlatform({ url: 'http://127.0.0.1:31999/?token=fixture', WebSocket: Socket });
-    const [, handler] = add.mock.calls.find(([event]) => event === 'pagehide');
-    socket.dispatchEvent(new Event('close'));
+    createBridgePlatform({ url: 'http://127.0.0.1:31999/?token=fixture', WebSocket: Socket as unknown as typeof WebSocket });
+    const [, handler] = must(add.mock.calls.find(([event]) => event === 'pagehide'), 'pagehide listener');
+    must(socket, 'socket').dispatchEvent(new Event('close'));
     expect(remove).toHaveBeenCalledWith('pagehide', handler);
   } finally {
     add.mockRestore();

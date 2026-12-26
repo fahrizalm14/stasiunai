@@ -1,7 +1,13 @@
 import { expect, test } from 'bun:test';
 import { startBridge } from '../../dev/bridge.js';
+import type { AgentEvent } from '../../src/core/agents/common.js';
+import type { KillSignal, OutputChannel } from '../../src/platform/contract.js';
 import { createBridgePlatform } from '../../src/platform/bridge.js';
+import type { HostPlatform, SessionHandle } from '../../src/platform/sessions.js';
+import { mockPlatform, mockProcessHandle, must } from '../platform/mock.js';
 import { memoryTransport } from './bridge-transport.js';
+
+type BridgeSessions = Awaited<ReturnType<typeof startBridge>>['sessions'];
 
 const holdScript = `
   console.log('one');
@@ -9,7 +15,7 @@ const holdScript = `
   process.stdin.on('data', () => {});
   process.stdin.on('end', () => { console.log('two'); });
 `;
-const waitFor = async (check, label) => {
+const waitFor = async (check: () => unknown, label: string) => {
   for (let i = 0; i < 200; i += 1) {
     if (check()) return;
     await new Promise(done => setTimeout(done, 10));
@@ -17,17 +23,21 @@ const waitFor = async (check, label) => {
   throw new Error(`timeout: ${label}`);
 };
 
-async function withBridge(run) {
+async function withBridge(run: (ctx: {
+  connect: () => HostPlatform & Required<Pick<HostPlatform, 'sessions'>>;
+  sessions: BridgeSessions;
+  sockets: Array<{ close: () => void }>;
+}) => Promise<void>) {
   const transport = memoryTransport();
-  const sockets = [];
+  const sockets: Array<{ close: () => void }> = [];
   class Socket extends transport.WebSocket {
-    constructor(endpoint) {
+    constructor(endpoint: string | URL) {
       super(endpoint);
       sockets.push(this);
     }
   }
   const { server, url, sessions } = await startBridge({ serve: options => transport.serve(options) });
-  const connect = () => createBridgePlatform({ url, WebSocket: Socket });
+  const connect = () => createBridgePlatform({ url, WebSocket: Socket as unknown as typeof WebSocket });
   try {
     await run({ connect, sessions, sockets });
   } finally {
@@ -36,8 +46,15 @@ async function withBridge(run) {
   }
 }
 
-function collect(handle) {
-  const state = { stdout: '', seqs: [], exit: null, error: null };
+interface CollectedOutput {
+  stdout: string;
+  seqs: number[];
+  exit: { code: number | null; signal: string | null } | null;
+  error: (Error & { code?: string }) | null;
+}
+
+function collect(handle: SessionHandle): CollectedOutput {
+  const state: CollectedOutput = { stdout: '', seqs: [], exit: null, error: null };
   handle.onOutput('stdout', (chunk, seq) => { state.stdout += chunk; state.seqs.push(seq); });
   handle.onExit((code, signal) => { state.exit = { code, signal }; });
   handle.onError(error => { state.error = error; });
@@ -96,7 +113,7 @@ test('a turn ID cannot be spawned twice and stopping one session leaves the othe
 
     await platform.sessions.kill('a', 'SIGKILL');
     await waitFor(() => aState.exit, 'a stopped');
-    expect(aState.exit.signal).toBe('SIGKILL');
+    expect(aState.exit?.signal).toBe('SIGKILL');
     expect(sessions.status('b').state).toBe('running');
     expect(bState.exit).toBeNull();
   });
@@ -109,30 +126,31 @@ test('a missing session reports missing and the attach fails instead of respawni
     const handle = platform.sessions.attach('ghost');
     const state = collect(handle);
     expect(await handle.attached).toBeNull();
-    expect(state.error.code).toBe('ESRCH');
+    expect(state.error?.code).toBe('ESRCH');
     expect(sessions.list()).toEqual([]);
   });
 });
 
 test('output beyond the buffer limit is dropped oldest-first and flagged as truncated', async () => {
   const { createSessionHost } = await import('../../dev/bridge-sessions.js');
-  const listeners = {};
-  const fake = {
-    proc: { spawn: () => ({
-      pid: Promise.resolve(1),
-      onOutput: (channel, listener) => { listeners[channel] = listener; },
-      onExit: () => {}, onError: () => {}, kill: async () => {}, write: async () => {}, end: async () => {},
-    }) },
-  };
+  const listeners: Partial<Record<OutputChannel, (chunk: string) => void>> = {};
+  const fake = mockPlatform({
+    proc: {
+      spawn: () => mockProcessHandle({
+        pid: Promise.resolve(1),
+        onOutput: (channel, listener) => { listeners[channel] = listener; },
+      }),
+    },
+  });
   const host = createSessionHost({ platform: fake, limits: { bufferBytes: 6 } });
   host.start('t', '/bin/x', []);
-  for (const text of ['aaa', 'bbb', 'ccc']) listeners.stdout(text);
-  const seen = [];
+  for (const text of ['aaa', 'bbb', 'ccc']) must(listeners.stdout, 'stdout listener')(text);
+  const seen: Array<[string, unknown]> = [];
   const info = host.attach('t', 0, (event, args) => seen.push([event, args[0]]));
   expect(info.truncated).toBe(true);
   expect(info.firstSeq).toBe(1);
   expect(seen).toEqual([['stdout', 'bbb'], ['stdout', 'ccc']]);
-  listeners.stdout('ddd');
+  must(listeners.stdout, 'stdout listener')('ddd');
   expect(seen.at(-1)).toEqual(['stdout', 'ddd']);
 });
 
@@ -149,19 +167,19 @@ test('an agent turn started with a session key can be re-attached after the UI s
   const { parseLine } = await import('../../src/core/agents/codex.js');
   await withBridge(async ({ connect, sessions, sockets }) => {
     const first = connect();
-    const events = [];
+    const events: AgentEvent[] = [];
     const stream = runAgent(first, { prompt: 'x', cwd: '/tmp', sessionKey: 'turn-9' }, 'codex',
       async () => [process.execPath, ['-e', script]], parseLine, undefined);
     const reader = (async () => { for await (const event of stream) events.push(event); })();
-    await waitFor(() => sessions.list().length === 1 && sessions.status('turn-9').lastSeq >= 1, 'agent output');
-    sockets[0].close();
+    await waitFor(() => sessions.list().length === 1 && (sessions.status('turn-9').lastSeq ?? -1) >= 1, 'agent output');
+    sockets[0]?.close();
     await reader.catch(() => {});
     expect(sessions.list().length).toBe(1);
 
     const second = connect();
-    const replay = [];
+    const replay: AgentEvent[] = [];
     const attached = (async () => {
-      for await (const event of attachAgent(second, { sessionKey: 'turn-9' }, 'codex', parseLine)) replay.push(event);
+      for await (const event of attachAgent(second, { cwd: '/tmp', prompt: '', sessionKey: 'turn-9' }, 'codex', parseLine)) replay.push(event);
     })();
     await waitFor(() => replay.some(event => event.type === 'text'), 'replayed answer');
     await second.sessions.kill('turn-9', 'SIGKILL');
@@ -170,8 +188,8 @@ test('an agent turn started with a session key can be re-attached after the UI s
     expect(replay.filter(event => event.type === 'text').map(event => event.delta).join('')).toBe('jawaban');
     expect(sessions.list().length).toBe(1);
 
-    const ghost = [];
-    for await (const event of attachAgent(second, { sessionKey: 'nope' }, 'codex', parseLine)) ghost.push(event);
+    const ghost: AgentEvent[] = [];
+    for await (const event of attachAgent(second, { cwd: '/tmp', prompt: '', sessionKey: 'nope' }, 'codex', parseLine)) ghost.push(event);
     expect(ghost).toEqual([
       { type: 'error', code: 'ESRCH', message: expect.any(String) }, { type: 'done', status: 'error' },
     ]);
@@ -180,29 +198,33 @@ test('an agent turn started with a session key can be re-attached after the UI s
 
 test('two followers of one session each get every chunk once and one terminal event', async () => {
   const { createSessionHost } = await import('../../dev/bridge-sessions.js');
-  const listeners = {};
-  let exit;
-  const kills = [];
-  const fake = { proc: { spawn: () => ({
-    pid: Promise.resolve(1),
-    onOutput: (channel, listener) => { listeners[channel] = listener; },
-    onExit: listener => { exit = listener; }, onError: () => {},
-    kill: async signal => { kills.push(signal); }, write: async () => {}, end: async () => {},
-  }) } };
+  const listeners: Partial<Record<OutputChannel, (chunk: string) => void>> = {};
+  const exitBox: { fn: ((code: number | null, signal: string | null) => void) | null } = { fn: null };
+  const kills: Array<KillSignal | undefined> = [];
+  const fake = mockPlatform({
+    proc: {
+      spawn: () => mockProcessHandle({
+        pid: Promise.resolve(1),
+        onOutput: (channel, listener) => { listeners[channel] = listener; },
+        onExit: listener => { exitBox.fn = listener; },
+        kill: async signal => { kills.push(signal); },
+      }),
+    },
+  });
   const host = createSessionHost({ platform: fake });
   host.start('t', '/bin/x', []);
-  listeners.stdout('one');
-  const seen = { a: [], b: [] };
+  must(listeners.stdout, 'stdout listener')('one');
+  const seen: { a: Array<[string, unknown]>; b: Array<[string, unknown]> } = { a: [], b: [] };
   // Tab A follows from the start; tab B reloads later and replays from the beginning.
   host.attach('t', 0, (event, args) => seen.a.push([event, args[0]]));
-  listeners.stdout('two');
+  must(listeners.stdout, 'stdout listener')('two');
   host.attach('t', 0, (event, args) => seen.b.push([event, args[0]]));
-  listeners.stdout('three');
-  exit(0, null);
+  must(listeners.stdout, 'stdout listener')('three');
+  must(exitBox.fn, 'exit listener')(0, null);
   // A late attach after the end gets the replay and the single terminal event, with nothing to follow.
-  const late = [];
+  const late: Array<[string, unknown]> = [];
   host.attach('t', 0, (event, args) => late.push([event, args[0]]));
-  const expected = [['stdout', 'one'], ['stdout', 'two'], ['stdout', 'three'], ['exit', 0]];
+  const expected: Array<[string, unknown]> = [['stdout', 'one'], ['stdout', 'two'], ['stdout', 'three'], ['exit', 0]];
   expect(seen.a).toEqual(expected);
   expect(seen.b).toEqual(expected);
   expect(late).toEqual(expected);
@@ -217,7 +239,7 @@ test('Stop from a second tab after the first tab is gone ends the turn exactly o
     const run = first.sessions.start('turn-3', process.execPath, ['-e', holdScript]);
     const before = collect(run);
     await waitFor(() => before.stdout === 'one\n', 'first output');
-    sockets[0].close();
+    sockets[0]?.close();
     await waitFor(() => before.error?.code === 'ECONNRESET', 'connection error');
 
     const second = connect();
@@ -226,7 +248,7 @@ test('Stop from a second tab after the first tab is gone ends the turn exactly o
     await replay.attached;
     await second.sessions.kill('turn-3', 'SIGKILL');
     await waitFor(() => state.exit, 'stopped');
-    expect(state.exit.signal).toBe('SIGKILL');
+    expect(state.exit?.signal).toBe('SIGKILL');
     expect(sessions.list()).toHaveLength(1);
   });
 });
@@ -243,10 +265,14 @@ test('a replayed Claude turn ends after its result even though the CLI waits for
   await withBridge(async ({ connect, sessions }) => {
     const owner = connect();
     owner.sessions.start('claude-1', process.execPath, ['-e', script]);
-    await waitFor(() => sessions.status('claude-1').lastSeq >= 0, 'result output');
+    await waitFor(() => (sessions.status('claude-1').lastSeq ?? -1) >= 0, 'result output');
     await new Promise(done => setTimeout(done, 100));
-    const events = [];
-    const replay = (async () => { for await (const event of attachAgent(connect(), { sessionKey: 'claude-1' }, 'claude', parseLine)) events.push(event); })();
+    const events: AgentEvent[] = [];
+    const replay = (async () => {
+      for await (const event of attachAgent(connect(), { cwd: '/tmp', prompt: '', sessionKey: 'claude-1' }, 'claude', parseLine)) {
+        events.push(event);
+      }
+    })();
     await Promise.race([replay, new Promise((_, reject) => setTimeout(() => reject(new Error('replay hung')), 3000))]);
     expect(events.at(-1)).toEqual({ type: 'done', status: 'success' });
     expect(events.filter(event => event.type === 'done')).toHaveLength(1);
@@ -272,16 +298,17 @@ test('Claude Tanya after a reload can answer a pending request exactly once and 
     const run = first.sessions.start('ask', process.execPath, ['-e', script], { claudeControl: true });
     const before = collect(run);
     await waitFor(() => before.stdout.includes('control_request'), 'request');
-    sockets[0].close();
+    sockets[0]?.close();
     const next = connect();
     async function replay() {
-      let answer;
-      const events = [];
+      const state: { answer: ((id: string, allow: boolean, message?: string) => boolean) | null } = { answer: null };
+      const events: AgentEvent[] = [];
       for await (const event of claude.attach(next, {
-        sessionKey: 'ask', permission: 'ask', onApproval: fn => { answer = fn; },
+        cwd: '/tmp', prompt: '', sessionKey: 'ask', permission: 'ask', onApproval: fn => { state.answer = fn; },
       })) {
         events.push(event);
         if (event.type === 'approval') {
+          const answer = must(state.answer, 'approval responder');
           expect(answer(event.id, true)).toBe(true);
           expect(answer(event.id, true)).toBe(false);
         }
