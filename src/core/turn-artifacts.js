@@ -54,16 +54,17 @@ export async function finishChatOutputs(platform, message, { outputRoot, plan, p
   const action = readChatAction(message.text);
   const paths = new Set();
   if (action) {
-    message.appActionStart = action.start;
     try {
       if (action.kind === 'stasiunai-memory' && prepareMemory) {
         message.memoryAction = await prepareMemory(parseMemoryRequest(action.body));
       } else if (action.kind === 'stasiunai-plan-document' && plan && outputRoot) {
         paths.add(await savePlanDocument(platform, outputRoot, action.body));
       } else throw new Error('Aksi StasiunAI tidak tersedia pada giliran ini.');
+      // Only an accepted action leaves the answer; a rejected block stays readable next to its error.
+      message.appActionStart = action.start;
     } catch (error) { message.appActionError = error?.message || 'Aksi StasiunAI gagal.'; }
   }
-  const answer = message.text.slice(message.answerOffset ?? 0, message.appActionStart ?? message.text.length);
+  const answer = message.text.slice(message.answerOffset ?? 0, action?.start ?? message.text.length);
   const reported = artifactReportLines(answer);
   if (!reported.length) return [...paths];
   for (const path of await turnDeliveries(platform, outputRoot, reported).catch(() => [])) paths.add(path);

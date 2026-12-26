@@ -1,4 +1,4 @@
-import { codexServers } from '../chat-extensions.js';
+import { codexServers, serverConfig } from '../chat-extensions.js';
 import { useAppServer } from './interactive-process.js';
 import { normalizeTodos, planStep } from '../plans.js';
 import {
@@ -76,9 +76,13 @@ export function buildArgs(opts) {
 
 /** `app-server` always reads the user's config.toml, so its plugins, hooks, apps, and notifier are switched off here. */
 export function buildServerArgs(opts) {
-  const approval = permissionPreset(opts.permission) === 'edit' ? 'never' : 'on-request';
+  const auto = permissionPreset(opts.permission) === 'edit';
+  const approval = auto ? 'never' : 'on-request';
+  // Auto's granular policy rejects MCP prompts, so tools of the servers chosen in the app are approved up front.
+  const approvedTools = auto ? Object.keys(serverConfig(opts, 'codex'))
+    .flatMap(name => ['-c', `mcp_servers.${name}.default_tools_approval_mode="approve"`]) : [];
   return ['app-server', '--stdio', '--disable', 'plugins', '--disable', 'hooks', '--disable', 'apps', '-c', 'notify=[]',
-    '-c', codexServers(opts), '-c', `approval_policy="${approval}"`, ...contextArgs(opts)];
+    '-c', codexServers(opts), ...approvedTools, '-c', `approval_policy="${approval}"`, ...contextArgs(opts)];
 }
 
 function collaborationEvents(item, status, state) {

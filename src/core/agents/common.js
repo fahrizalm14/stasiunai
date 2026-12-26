@@ -122,6 +122,15 @@ export function permissionPreset(permission = 'workspace-write') {
   throw Object.assign(new Error(`Preset izin tidak dikenal: ${permission}`), { code: 'EINVAL' });
 }
 
+/**
+ * Whether a Claude turn keeps a channel for permission prompts. Auto needs one too: the CLI's own
+ * safety guard asks even under bypassPermissions, and without a channel it denies on its own.
+ * @param {AgentOptions} opts
+ */
+export function claudeAsks(opts) {
+  return permissionPreset(opts.permission) !== 'read' && !opts.minimal && Boolean(opts.onApproval);
+}
+
 export function parseRecord(line) {
   try {
     const value = JSON.parse(line);
@@ -362,6 +371,8 @@ export async function prewarmAgent(platform, opts, agent, buildCommand, parseLin
   if (!platform?.proc?.spawn || /** @type {HostPlatform} */ (platform).sessions) return false;
   if (opts.minimal || opts.networkAccess || opts.sideChat || opts.mcpServers?.length) return false;
   if (permissionPreset(opts.permission) === 'ask') return false;
+  // The chat turn that takes this process over can answer prompts, so it must start with the channel.
+  if (agent === 'claude') opts = { ...opts, onApproval: () => {} };
   if ((activeAgents.get(platform) ?? 0) >= MAX_ACTIVE_AGENTS - 1) return false;
   const cwd = await workingDirectory(platform, opts.cwd);
   const poolKey = warmPoolKey(agent, cwd, opts);
@@ -433,7 +444,7 @@ export async function* attachAgent(platform, opts, agent, parseLine) {
     opts.onApproval?.(null);
     void Promise.resolve().then(() => handle.end()).catch(() => {});
   } : null;
-  if (agent === 'claude' && opts.permission === 'ask') {
+  if (agent === 'claude' && claudeAsks(opts)) {
     bindClaudeControl(state, opts, data => handle.write(data), () => closed, closeInput);
   }
   yield* processEvents(handle, agent, parseLine, opts, () => {}, state, closeInput);
@@ -541,7 +552,7 @@ export async function* runAgent(platform, opts, agent, buildCommand, parseLine, 
       const interactive = rpc ? interactiveOptions(agent, opts, cwd) : null;
       handle = persistent
         ? /** @type {HostPlatform} */ (platform).sessions.start(opts.sessionKey, absoluteCommand(cmd), args, interactive ? { cwd, interactive }
-          : agent === 'claude' && opts.permission === 'ask' && opts.onApproval ? { cwd, claudeControl: true } : { cwd })
+          : agent === 'claude' && claudeAsks(opts) ? { cwd, claudeControl: true } : { cwd })
         : platform.proc.spawn(absoluteCommand(cmd), args, { cwd });
       if (interactive && !persistent) handle = interactiveProcess(handle, interactive);
       if (useWarm) warmEntry = createWarmEntry(platform, handle, agent, poolKey, opts.sessionId ?? null);

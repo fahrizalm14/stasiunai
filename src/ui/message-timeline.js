@@ -9,6 +9,7 @@ import { createWorkBlock } from './work-block.js';
 import { glideFrom } from './motion.js';
 import { readPlanBlocks } from '../core/plans.js';
 import { pendingQuestionRanges, questionRanges } from '../core/questions.js';
+import { chatActionRanges } from '../core/chat-actions.js';
 import { artifactReportLines } from '../core/turn-artifacts.js';
 
 function isDeliveredFile(step) {
@@ -47,6 +48,7 @@ export function createMessageTimeline(handlers = {}, options = {}) {
     // the dock question once the turn settles. Otherwise the block flashes as markdown and shifts layout.
     const ranges = [
       ...readPlanBlocks(text, 0, live).ranges,
+      ...(live ? chatActionRanges(text) : []),
       ...(hideQuestion || live ? questionRanges(text) : []),
       ...(live ? pendingQuestionRanges(text) : []),
       ...(deliveries?.length ? artifactReportLines(text).filter(item => deliveries.includes(item.path))

@@ -92,3 +92,21 @@ test('classifies refusals by effective permission instead of log text', () => {
   const planBlock = classifyPermissionBlock({ agent: 'agy', permission: 'read-only', denials: [{ tool: 'Edit', write: true, path: '/p/a.js' }], status: 'done', cwd: '/p', platformKind: 'bridge' });
   expect(planBlock).toMatchObject({ state: 'blocked', source: 'preset', actions: ['change-permission'], suggestedPermission: 'edit', folder: '/p' });
 });
+
+test('the Claude removal guard is not reported as an Auto preset refusal', () => {
+  const denials = [{ tool: 'Bash', write: false, key: 'k1' }];
+  const steps = [{ key: 'k1', state: 'error', detail: "... so it can't rule out a dangerous removal. This requires explicit approval." }];
+  const input = { agent: 'claude', permission: 'edit', denials, steps, platformKind: 'bridge' };
+  const done = classifyPermissionBlock({ ...input, status: 'done' });
+  expect(done).toMatchObject({ state: 'noted', source: 'host', actions: [] });
+  expect(done.message).toContain('Pengaman Claude Code');
+  expect(classifyPermissionBlock({ ...input, status: 'error' })).toMatchObject({ state: 'blocked', actions: [] });
+  expect(classifyPermissionBlock({ ...input, steps: [], status: 'done' }).source).toBe('preset');
+});
+
+test('a tool the user refused in the approval dialog shows no block card', () => {
+  expect(classifyPermissionBlock({
+    agent: 'claude', permission: 'edit', status: 'done', denials: [{ tool: 'Bash', write: false, key: 'k' }],
+    steps: [{ key: 'k', kind: 'command', state: 'error', detail: 'Ditolak dari StasiunAI.' }],
+  })).toBeNull();
+});

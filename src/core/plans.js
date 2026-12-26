@@ -1,3 +1,4 @@
+import { isQuoted, quotedRanges } from './fences.js';
 import { normalizeTodos, sanitizeStepInfo } from './step-info.js';
 
 export { normalizeTodos } from './step-info.js';
@@ -26,8 +27,10 @@ export function readPlanBlocks(text, offset = 0, includePartial = false, previou
   let position = offset;
   let todos;
   const ranges = [];
+  const quoted = quotedRanges(text);
   let header;
   while ((header = headers.exec(text))) {
+    if (isQuoted(quoted, header.index)) continue;
     let end = header.index + header[0].length;
     const fence = header[1][0] === '~' ? '~' : '\\x60';
     // Adjacent CLI messages can put the next opening fence directly after this one.
@@ -81,7 +84,7 @@ export function readPlanBlocks(text, offset = 0, includePartial = false, previou
   if (ranges.at(-1)?.[1] !== text.length) {
     const partial = /(?:`{3,}|~{3,})[ \t]*([a-z-]+)$/i.exec(text.slice(position));
     const label = partial?.[1].toLowerCase();
-    if (label && 'stasiunai-plan'.startsWith(label) && (includePartial || label.startsWith('stasiunai-'))) {
+    if (label && !isQuoted(quoted, position + partial.index) && 'stasiunai-plan'.startsWith(label) && (includePartial || label.startsWith('stasiunai-'))) {
       ranges.push([position + partial.index, text.length]);
     }
   }

@@ -51,7 +51,7 @@ bun ~/.bun/install/global/node_modules/@openai/codex/bin/codex.js exec resume <t
 codex app-server --stdio --disable plugins --disable hooks --disable apps -c 'notify=[]' -c <mcp_servers> -c 'approval_policy="never"'
 ```
 
-- Urutan RPC: `initialize`, `initialized`, `config/read`, `thread/start` atau `thread/resume`, lalu `turn/start`. Tanya memakai `approval_policy="on-request"`.
+- Urutan RPC: `initialize`, `initialized`, `config/read`, `thread/start` atau `thread/resume`, lalu `turn/start`. Tanya memakai `approval_policy="on-request"`. Auto mengirim kebijakan `granular` (`rules` aktif, `sandbox_approval` mati; perlu `capabilities.experimentalApi`) di `thread/start` dan `turn/start`, sehingga perintah yang dijaga Codex seperti `rm -f` memunculkan dialog, bukan ditolak diam-diam. `thread/start` mematikan server pribadi lewat kunci bertitik `mcp_servers.<nama>.enabled`; tabel `mcp_servers` akan menimpa server dari `-c`. Di Auto, server dari aplikasi diberi `default_tools_approval_mode="approve"`.
 - `app-server` selalu membaca `config.toml` pengguna; padanan `--ignore-user-config` tidak ada. Adapter mengambil nama server dari `config/read`, lalu mengirim `config.mcp_servers.<nama>.enabled` agar hanya server yang dipilih di aplikasi yang aktif. Isi konfigurasi server, termasuk header dan token, tidak dicatat. Model dan effort pribadi tetap berlaku bila aplikasi tidak mengirim nilainya.
 - Auto memakai `danger-full-access`. Chat worktree memakai `workspace-write` dan menolak perubahan di luar folder kerja.
 - `trust_level: "untrusted"` membuat `AGENTS.md` proyek tidak dimuat, jadi adapter tidak memakainya.

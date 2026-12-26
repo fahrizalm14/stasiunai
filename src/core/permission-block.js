@@ -63,6 +63,18 @@ function planPermissionRequest(text) {
   };
 }
 
+// Claude Code's own removal guard stays on in every permission mode; its refusal says so in the step output.
+const SHELL_GUARD = /rule out a dangerous removal/i;
+
+// The answer the app sends when the user presses the deny button (see turns.answerApproval).
+const USER_REFUSAL = /Ditolak dari StasiunAI\./;
+
+/** @param {Denial[]} denials @param {any[]} steps @param {RegExp} reason */
+function allRefusedWith(denials, steps, reason) {
+  return denials.length > 0 && denials.every(denial => denial.key
+    && steps.some(step => step.key === denial.key && reason.test(step.detail ?? '')));
+}
+
 /** @param {any} step */
 function writtenPaths(step) {
   if (step?.kind !== 'file' || step.state !== 'done' || !WRITE_OPS.has(step.info?.op)) return [];
@@ -90,7 +102,8 @@ export function reachedByOtherStep(denials, steps) {
 export function classifyPermissionBlock({
   agent, permission, denials = [], steps = [], status, cwd = '', platformKind = '', accessState = 'granted', requested = false,
 }) {
-  if (status === 'stopped') return null;
+  // The user's own answer needs no explanation card.
+  if (status === 'stopped' || allRefusedWith(denials, steps, USER_REFUSAL)) return null;
   let preset = 'edit';
   try { preset = permissionPreset(permission); } catch { /* Unknown presets are treated as editable. */ }
   const requestsAuto = requested && preset === 'read';
@@ -98,6 +111,15 @@ export function classifyPermissionBlock({
     ?? (requestsAuto ? { tool: 'Plan', write: true } : null);
   if (!first) return null;
   const name = AGENT_NAMES[agent] ?? agent;
+  if (allRefusedWith(denials, steps, SHELL_GUARD)) {
+    // Not a preset or host setting, so there is nothing to change. A finished answer only needs a note.
+    return {
+      agent, permission, tool: first.tool, path: first.path ?? null, write: first.write, source: 'host',
+      state: status === 'done' ? 'noted' : 'blocked', actions: [],
+      message: `Pengaman ${name} menahan perintah yang tidak bisa dipastikan aman. Ini berlaku juga pada izin Auto. `
+        + 'Minta agen mengulang dengan sintaks shell biasa.',
+    };
+  }
   const target = first.path ? `file ${first.path.split('/').pop()}` : first.write ? 'file ini' : `${first.tool}`;
   const desktopLocked = platformKind === 'desktop' && accessState !== 'granted';
   const presetBlocked = preset === 'read' || (preset === 'edit' && !first.write);

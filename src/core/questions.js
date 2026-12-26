@@ -1,4 +1,5 @@
 // Structured end-of-turn questions (`stasiunai-question` blocks) shared by all three adapters.
+import { isQuoted, quotedRanges } from './fences.js';
 
 const FENCE = '\x60\x60\x60';
 const OPENING = `^[ \\t]*${FENCE}stasiunai-question[ \\t]*\\r?\\n`;
@@ -76,7 +77,9 @@ export function parseQuestionBody(body) {
 export function readQuestion(text) {
   if (typeof text !== 'string' || !text.includes('stasiunai-question')) return null;
   let found = null;
+  const quoted = quotedRanges(text);
   for (const match of text.matchAll(BLOCK)) {
+    if (isQuoted(quoted, match.index)) continue;
     const parsed = parseQuestionBody(match[1]);
     const end = match.index + match[0].length;
     found = parsed ? { ...parsed, range: /** @type {[number, number]} */ ([match.index, end]) } : null;
@@ -103,6 +106,7 @@ function partialFenceRanges(text) {
   // A bare fence may open an ordinary code block, so require at least one keyword letter.
   if (trimmed.length <= FENCE.length || !trimmed.startsWith(FENCE)) return [];
   if (!`${FENCE}stasiunai-question`.startsWith(trimmed)) return [];
+  if (isQuoted(quotedRanges(text), lineStart)) return [];
   return [[lineStart, text.length]];
 }
 
@@ -116,7 +120,8 @@ export function pendingQuestionRanges(text) {
   if (typeof text !== 'string' || !text.includes(FENCE)) return [];
   const opening = new RegExp(OPENING, 'gm');
   let last = null;
-  for (const match of text.matchAll(opening)) last = match;
+  const quoted = quotedRanges(text);
+  for (const match of text.matchAll(opening)) if (!isQuoted(quoted, match.index)) last = match;
   if (!last) return partialFenceRanges(text);
   const body = text.slice(last.index + last[0].length);
   // The last block already closed; a new one may still be starting on the final line.

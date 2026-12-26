@@ -292,7 +292,16 @@ test('Tanya asks through the stdio prompt tool only when the host can answer', (
   expect(claude.buildArgs({ ...ask, onApproval: () => {} })).toContain('--permission-prompt-tool');
   expect(claude.buildArgs({ ...ask, onApproval: () => {} })).toContain('stdio');
   expect(claude.buildArgs({ ...ask })).not.toContain('--permission-prompt-tool');
-  expect(claude.buildArgs({ ...base, onApproval: () => {} })).not.toContain('--permission-prompt-tool');
+});
+
+test('Auto keeps the prompt channel for the CLI safety guard; Plan and internal turns do not', () => {
+  const host = { ...base, onApproval: () => {} };
+  expect(claude.buildArgs(host)).toContain('--permission-prompt-tool');
+  expect(claude.buildArgs(host)).toContain('bypassPermissions');
+  expect(claude.buildArgs(host).join(' ')).toContain('Artifact,Skill,AskUserQuestion,EnterPlanMode,ExitPlanMode');
+  expect(claude.buildArgs(base)).not.toContain('--permission-prompt-tool');
+  expect(claude.buildArgs({ ...host, permission: 'read-only' })).not.toContain('--permission-prompt-tool');
+  expect(claude.buildArgs({ ...host, minimal: true })).not.toContain('--permission-prompt-tool');
 });
 
 test('worktree protection blocks writes outside the working directory where supported', () => {

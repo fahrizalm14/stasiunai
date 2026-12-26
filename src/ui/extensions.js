@@ -1,5 +1,6 @@
 import { ALL, destinations, locationField } from './extension-location.js';
 import { catalog, httpServer, parseSkill } from '../core/extensions.js';
+import { readSkillBlock } from '../core/chat-actions.js';
 import { isBuiltinSkill } from '../core/builtin-skills.js';
 import { lineDiff } from '../core/step-info.js';
 import { setButtonBusy } from './spinner.js';
@@ -15,15 +16,15 @@ export function skillCard() {
   const node = el('section', '', 'memory-card ext-card');
   node.hidden = true;
   return { node, update(text) {
-    const match = text.match(/(?:^|\n)`{3}stasiunai-skill\r?\n([\s\S]*?)\r?\n`{3}\s*$/);
+    const block = readSkillBlock(text);
     node.hidden = true;
-    if (!match) return text;
+    if (!block) return text;
     try {
-      const skill = parseSkill(match[1]);
+      const skill = parseSkill(block.body);
       node.replaceChildren(el('strong', skill.name, 'memory-card-text'), el('p', skill.description, 'memory-card-text'),
         button('Tinjau skill', () => node.dispatchEvent(new CustomEvent('review-skill', { bubbles: true, detail: skill }))));
       node.hidden = false;
-      return text.slice(0, match.index);
+      return text.slice(0, block.start).replace(/\r?\n$/, '');
     } catch { return text; }
   } };
 }

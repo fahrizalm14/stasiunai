@@ -2,7 +2,7 @@ import { bindClaudeControl } from './claude-control.js';
 // Warm process pool for stream-json agents (agy, claude): keeps an idle process alive between
 // turns of the same session so turn 2+ skips CLI startup completely.
 
-import { failureEvents, lineBuffer, limitEvent, permissionPreset, quotaError, STOP_GRACE_MS, stopProcess } from './common.js';
+import { failureEvents, lineBuffer, limitEvent, claudeAsks, quotaError, STOP_GRACE_MS, stopProcess } from './common.js';
 import { createBackgroundSteps } from './background-steps.js';
 
 export const DEFAULT_WARM_IDLE_MS = 5 * 60_000;
@@ -54,7 +54,7 @@ export function warmPoolKey(agent, cwd, opts) {
     Boolean(opts.protectWrites),
     opts.mcpServers ?? [],
     opts.artifactOutput ?? '',
-    agent === 'claude' && permissionPreset(opts.permission) === 'ask' && Boolean(opts.onApproval),
+    agent === 'claude' && claudeAsks(opts),
   ]);
 }
 
@@ -343,10 +343,17 @@ export function runWarmTurn(platform, entry, parseLine, opts, release, state, in
     opts.onInput?.(null);
     opts.onApproval?.(null);
     state.respondControl = null;
+    state.interactive = false;
     entry.active = null;
     release();
     if (keepWarm && !entry.closed && entry.sessionId) {
       state.backgroundOnly = true;
+      // Nobody can answer a background task's prompt after the turn; deny it so the CLI never waits.
+      if (entry.agent === 'claude') state.respondControl = (requestId, _allow, message) => {
+        const response = { behavior: 'deny', message };
+        const record = { type: 'control_response', response: { subtype: 'success', request_id: requestId, response } };
+        void Promise.resolve().then(() => entry.handle.write(`${JSON.stringify(record)}\n`)).catch(() => {});
+      };
       entry.onIdleLine = line => {
         const hadBackground = Boolean(entry.background.size);
         try {

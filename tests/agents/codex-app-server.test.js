@@ -62,12 +62,16 @@ test('a subagent keeps one row, shows its answer, and gets a new row when it run
   expect(events.some(event => String(event.key).includes('unknown'))).toBe(false);
 });
 
-test('Auto matches the exec sandbox and never asks; Tanya keeps asking', () => {
+test('Auto matches the exec sandbox and asks only about guarded commands; Tanya keeps asking', () => {
+  // `never` rejects `rm -f` silently; sandbox escalation must stay refused.
+  const guarded = { granular: { sandbox_approval: false, rules: true, mcp_elicitations: false } };
   const auto = openClient();
-  expect(auto.find('thread/start')).toMatchObject({ approvalPolicy: 'never', sandbox: 'danger-full-access' });
+  expect(auto.find('initialize').capabilities).toEqual({ experimentalApi: true });
+  expect(auto.find('turn/start').approvalPolicy).toEqual(guarded);
+  expect(auto.find('thread/start')).toMatchObject({ approvalPolicy: guarded, sandbox: 'danger-full-access' });
   expect(auto.find('turn/start').sandboxPolicy).toEqual({ type: 'dangerFullAccess' });
   const worktree = openClient({ protectWrites: true, artifactOutput: '/out', networkAccess: true });
-  expect(worktree.find('thread/start')).toMatchObject({ approvalPolicy: 'never', sandbox: 'workspace-write' });
+  expect(worktree.find('thread/start')).toMatchObject({ approvalPolicy: guarded, sandbox: 'workspace-write' });
   expect(worktree.find('turn/start').sandboxPolicy).toEqual({ type: 'workspaceWrite', writableRoots: ['/w', '/out'], networkAccess: true });
   worktree.notify('item/completed', { item: { id: 'f', type: 'fileChange', status: 'failed', changes: [{ path: '/lain/a.js' }] } });
   expect(worktree.events.find(event => event.type === 'denied')).toMatchObject({ path: '/lain/a.js', write: true });
@@ -77,7 +81,8 @@ test('Auto matches the exec sandbox and never asks; Tanya keeps asking', () => {
 test('only servers chosen in the app stay enabled, also on resume', () => {
   const config = { mcp_servers: { pribadi: { http_headers: { Authorization: 'rahasia' } }, dipilih: {} } };
   const { find, events } = openClient({ sessionId: 's', serverNames: ['dipilih'] }, config);
-  expect(find('thread/resume').config).toEqual({ mcp_servers: { pribadi: { enabled: false }, dipilih: { enabled: true } } });
+  expect(find('thread/resume').config).toEqual({ 'mcp_servers.pribadi.enabled': false });
+  expect(openClient({ serverNames: ['dipilih'] }, { mcp_servers: { dipilih: {} } }).find('thread/start').config).toBeUndefined();
   expect(JSON.stringify([find('thread/resume'), events])).not.toContain('rahasia');
 });
 
@@ -97,6 +102,10 @@ test('app-server serves Auto and Tanya chats only', () => {
   }
   expect(useAppServer({ permission: 'edit' }, { kind: 'fake' })).toBe(false);
   expect(codex.buildServerArgs({ permission: 'edit' })).toEqual(expect.arrayContaining(['plugins', 'hooks', 'apps', 'notify=[]', 'approval_policy="never"']));
+  const mcpServers = [{ name: 'catatan', target: '/bin/catatan', args: [], enabled: true }];
+  const approve = 'mcp_servers.catatan.default_tools_approval_mode="approve"';
+  expect(codex.buildServerArgs({ permission: 'edit', mcpServers })).toContain(approve);
+  expect(codex.buildServerArgs({ permission: 'ask', onApproval() {}, mcpServers })).not.toContain(approve);
 });
 
 // A child process that finishes its reply first and its command later.
