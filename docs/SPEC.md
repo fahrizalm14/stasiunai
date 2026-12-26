@@ -37,18 +37,18 @@ Tiap adapter menyediakan `run(platform, options)` yang mengalirkan `AgentEvent` 
 
 | | Claude Code | Codex | Antigravity |
 |---|---|---|---|
-| Mode keluaran | JSONL dua arah (`stream-json`) | `exec --json` atau JSON-RPC `app-server --stdio` untuk Tanya | JSON-RPC `agy acp` untuk chat lokal, `stream-json` untuk remote |
+| Mode keluaran | JSONL dua arah (`stream-json`) | `exec --json` atau JSON-RPC `app-server --stdio` untuk Tanya dan Auto | JSON-RPC `agy acp` untuk chat lokal, `stream-json` untuk remote |
 | ID sesi | `system/init.session_id` | `thread.started.thread_id` atau ID thread App Server | `sessionId` dari ACP atau `init.conversation_id` dari stream JSONL |
 | Melanjutkan | `--resume` | `exec resume` atau `thread/resume` | `session/load` atau `--conversation` |
 | Kuota | Event kuota | Data kuota dari sesi lokal | `agy usage` |
 
-Rincian dan sampel ada di [protokol CLI](reference/cli-protocols.md). Proses dijalankan memakai path absolut dan array argumen, dengan shell dimatikan. Stop memakai `SIGINT`, lalu `SIGKILL` jika proses masih berjalan setelah lima detik bila proses masih berjalan. StasiunAI membatasi delapan agen aktif. Desktop punya 32 slot bersama dan menghentikan proses saat jendela ditutup atau dimuat ulang. Bridge dapat mengadopsi kembali giliran tertentu selama host masih hidup, sesuai [kontrak desktop dan bridge](reference/desktop-api.md#sesi-bertahan-bridge-dan-background-task).
+Rincian dan sampel ada di [protokol CLI](reference/cli-protocols.md). Proses dijalankan memakai path absolut dan array argumen, dengan shell dimatikan. Stop memakai `SIGINT`, lalu `SIGKILL` jika proses masih berjalan setelah lima detik. Pada App Server, adapter mengirim `turn/interrupt` lalu `SIGTERM` sebagai pengganti `SIGINT`. Proses App Server tetap hidup setelah jawaban selama tugas latar belakang berjalan, dan ditutup saat pesan baru dikirim ke sesi yang sama. StasiunAI membatasi delapan agen aktif. Desktop punya 32 slot bersama dan menghentikan proses saat jendela ditutup atau dimuat ulang. Bridge dapat mengadopsi kembali giliran tertentu selama host masih hidup, sesuai [kontrak desktop dan bridge](reference/desktop-api.md#sesi-bertahan-bridge-dan-background-task).
 
 | Preset | Claude Code | Codex | Antigravity lokal |
 |---|---|---|---|
 | Plan | Mode `default` dengan `--restricted` dan daftar alat baca | `exec` dengan sandbox `read-only` | ACP dengan `--sandbox`. Kebijakan izin Plan diterapkan saat permintaan ACP masuk. |
 | Tanya | Mode `default` dengan `--permission-prompt-tool stdio` | `app-server --stdio` dengan kebijakan `on-request` dan sandbox folder kerja | ACP dengan `--sandbox` dan persetujuan satu aksi |
-| Auto | Mode `bypassPermissions` dengan pembatasan tambahan untuk worktree | `exec` dengan `danger-full-access`, atau `workspace-write` pada worktree | ACP dengan `--dangerously-skip-permissions` di luar worktree, atau `--sandbox` pada worktree |
+| Auto | Mode `bypassPermissions` dengan pembatasan tambahan untuk worktree | `app-server --stdio` dengan kebijakan `never` dan `danger-full-access`, atau `workspace-write` pada worktree | ACP dengan `--dangerously-skip-permissions` di luar worktree, atau `--sandbox` pada worktree |
 
 Pada giliran chat lokal yang mendukung Tanya, kartu **Izinkan** dan **Tolak** merespons permintaan CLI untuk satu tindakan. Claude memakai `can_use_tool`, Codex memakai permintaan persetujuan App Server untuk perintah atau perubahan file, dan Antigravity memakai `session/request_permission`. Jalur `codex exec` tetap memakai `approval_policy="never"`. Daftar perintah pada jalur JSONL Antigravity ada di [adapter](../src/core/agents/agy.js).
 
