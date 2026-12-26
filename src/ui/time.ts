@@ -9,11 +9,8 @@ const YEAR = 365 * DAY;
 /**
  * Format a timestamp into a compact Indonesian relative time string.
  * Examples: "Baru saja", "9 mnt", "3 j", "2 h", "4 bln", "1 thn".
- * @param {number} timestamp
- * @param {number} [now=Date.now()]
- * @returns {string}
  */
-export function formatRelativeTime(timestamp, now = Date.now()) {
+export function formatRelativeTime(timestamp: number, now: number = Date.now()): string {
   if (!Number.isFinite(timestamp) || timestamp <= 0) return '';
   const diff = Math.max(0, now - timestamp);
   if (diff < MINUTE) return 'Baru saja';
@@ -27,10 +24,8 @@ export function formatRelativeTime(timestamp, now = Date.now()) {
 /**
  * Format an elapsed duration in whole seconds, with minutes for longer turns.
  * Examples: "3 dtk", "1 mnt", "1 mnt 30 dtk".
- * @param {number} ms
- * @returns {string}
  */
-export function formatDuration(ms) {
+export function formatDuration(ms: number): string {
   const seconds = Math.max(1, Math.floor((Number.isFinite(ms) ? ms : 0) / 1000));
   const minutes = Math.floor(seconds / 60);
   const remainder = seconds % 60;
@@ -41,10 +36,8 @@ export function formatDuration(ms) {
 /**
  * Extract the short display label (last path segment) from a working directory path.
  * Examples: "~/Developer/stasiunai" -> "stasiunai", "~" -> "~", "/" -> "/".
- * @param {string} cwd
- * @returns {string}
  */
-export function formatCwdLabel(cwd) {
+export function formatCwdLabel(cwd: string): string {
   const trimmed = (cwd || '').trim();
   if (!trimmed || trimmed === '~' || trimmed === '~/') return '~';
   const cleaned = trimmed.replace(/[\\/]+$/, '');

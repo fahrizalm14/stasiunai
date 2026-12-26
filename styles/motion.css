@@ -1,5 +1,5 @@
 /* Movement that explains a layout change: folds, side columns and the composer card.
-   Loaded last. Durations and easing come from tokens.css; src/ui/motion.js reads the same tokens. */
+   Loaded last. Durations and easing come from tokens.css; src/ui/motion.ts reads the same tokens. */
 
 @media (prefers-reduced-motion: no-preference) {
   /* Folds. The height is a transition, so a second click reverses it from where it is. */

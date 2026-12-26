@@ -1,15 +1,11 @@
 // Bind persistent panel labels without recreating terminal sessions, inputs, or previews.
 import { t } from '../core/i18n/index.js';
 
-const bindings = new WeakMap();
+type LabelParams = Record<string, string | number>;
 
-/**
- * @param {HTMLElement} node
- * @param {string} field
- * @param {string} key
- * @param {Record<string, string | number>} [params]
- */
-export function panelLabel(node, field, key, params) {
+const bindings = new WeakMap<Element, Map<string, { key: string, params?: LabelParams }>>();
+
+export function panelLabel(node: HTMLElement, field: string, key: string, params?: LabelParams) {
   let labels = bindings.get(node);
   if (!labels) {
     labels = new Map();
@@ -20,12 +16,12 @@ export function panelLabel(node, field, key, params) {
   writeLabel(node, field, t(key, params));
 }
 
-function writeLabel(node, field, value) {
+function writeLabel(node: Element, field: string, value: string) {
   if (field === 'aria-label') node.setAttribute(field, value);
-  else node[field] = value;
+  else Object.assign(node, { [field]: value });
 }
 
-export function refreshPanelLabels(root) {
+export function refreshPanelLabels(root: ParentNode) {
   for (const node of root.querySelectorAll('.panel-language-label')) {
     for (const [field, { key, params }] of bindings.get(node) ?? []) {
       writeLabel(node, field, t(key, params));

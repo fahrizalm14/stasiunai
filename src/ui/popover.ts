@@ -2,30 +2,36 @@
 
 import { createIcon } from './icons.js';
 
-/**
- * @typedef {{
- *   label?: string,
- *   description?: string,
- *   badge?: string,
- *   icon?: Parameters<typeof createIcon>[0],
- *   iconNode?: HTMLElement | SVGSVGElement,
- *   role?: 'menuitem' | 'menuitemradio',
- *   checked?: boolean,
- *   disabled?: boolean,
- *   danger?: boolean,
- *   separator?: boolean,
- *   sectionLabel?: string,
- *   onSelect?: () => void,
- * }} PopoverMenuItem
- */
+export interface PopoverMenuItem {
+  label?: string;
+  description?: string;
+  badge?: string;
+  icon?: Parameters<typeof createIcon>[0];
+  iconNode?: HTMLElement | SVGSVGElement;
+  role?: 'menuitem' | 'menuitemradio';
+  checked?: boolean;
+  disabled?: boolean;
+  danger?: boolean;
+  separator?: boolean;
+  sectionLabel?: string;
+  onSelect?: () => void;
+}
+
+export interface FloatingPanelPosition {
+  anchor?: HTMLElement;
+  x?: number;
+  y?: number;
+  align?: 'left' | 'right';
+  preferAbove?: boolean;
+  minWidth?: number;
+  estimatedHeight?: number;
+}
 
 /**
  * Compute viewport-clamped fixed coordinates for a floating panel.
  * Opens upward when space below is tight or preferAbove is set.
- * @param {HTMLElement} panel
- * @param {{ anchor?: HTMLElement, x?: number, y?: number, align?: 'left'|'right', preferAbove?: boolean, minWidth?: number, estimatedHeight?: number }} opts
  */
-export function positionFloatingPanel(panel, opts) {
+export function positionFloatingPanel(panel: HTMLElement, opts: FloatingPanelPosition) {
   const vw = window.innerWidth || 1024;
   const vh = window.innerHeight || 768;
   const width = panel.offsetWidth || opts.minWidth || 200;
@@ -61,49 +67,36 @@ export function positionFloatingPanel(panel, opts) {
   panel.style.top = `${Math.max(8, Math.min(top, maxTop))}px`;
 }
 
-/**
- * Return enabled focusable menu buttons within a container.
- * @param {HTMLElement} root
- * @returns {HTMLButtonElement[]}
- */
-export function getFocusableMenuButtons(root) {
+/** Return enabled focusable menu buttons within a container. */
+export function getFocusableMenuButtons(root: HTMLElement): HTMLButtonElement[] {
   return Array.from(root.querySelectorAll('button')).filter(
     (btn) => !btn.disabled && btn.dataset?.disabled !== 'true',
   );
 }
 
-/**
- * Create a single shared floating popover mounted in the app shell.
- * @param {HTMLElement} mountPoint
- * @param {{ restoreFocusOnDismiss?: boolean }} [options]
- */
-export function createPopover(mountPoint, { restoreFocusOnDismiss = false } = {}) {
+/** Create a single shared floating popover mounted in the app shell. */
+export function createPopover(mountPoint: HTMLElement, { restoreFocusOnDismiss = false }: { restoreFocusOnDismiss?: boolean } = {}) {
   const panel = document.createElement('div');
   panel.className = 'popover-menu';
   panel.setAttribute('role', 'menu');
   panel.hidden = true;
   mountPoint.appendChild(panel);
 
-  /** @type {HTMLElement | null} */
-  let activeAnchor = null;
-  /** @type {HTMLElement | null} */
-  let returnFocusEl = null;
-  /** @type {(() => void) | null} */
-  let onCloseHandler = null;
-  /** @type {((event: KeyboardEvent) => boolean) | null} */
-  let customKeyDown = null;
-  /** @type {Set<HTMLElement>} */
-  const extraPanels = new Set();
+  let activeAnchor: HTMLElement | null = null;
+  let returnFocusEl: HTMLElement | null = null;
+  let onCloseHandler: (() => void) | null = null;
+  let customKeyDown: ((event: KeyboardEvent) => boolean) | null = null;
+  const extraPanels: Set<HTMLElement> = new Set();
 
-  function registerExtraPanel(el) {
+  function registerExtraPanel(el: HTMLElement) {
     extraPanels.add(el);
   }
 
-  function unregisterExtraPanel(el) {
+  function unregisterExtraPanel(el: HTMLElement) {
     extraPanels.delete(el);
   }
 
-  function isInsideAnyPanel(target) {
+  function isInsideAnyPanel(target: EventTarget | null) {
     if (!(target instanceof Node)) return false;
     if (panel.contains(target)) return true;
     for (const extra of extraPanels) {
@@ -137,10 +130,9 @@ export function createPopover(mountPoint, { restoreFocusOnDismiss = false } = {}
     }
   }
 
-  /** @param {Event} event */
-  function onOutsidePointer(event) {
+  function onOutsidePointer(event: Event) {
     if (isInsideAnyPanel(event.target)) return;
-    if (restoreFocusOnDismiss && activeAnchor?.contains(/** @type {Node} */ (event.target))) return;
+    if (restoreFocusOnDismiss && activeAnchor?.contains(event.target as Node)) return;
     close(restoreFocusOnDismiss);
   }
 
@@ -148,8 +140,7 @@ export function createPopover(mountPoint, { restoreFocusOnDismiss = false } = {}
     close(restoreFocusOnDismiss);
   }
 
-  /** @param {KeyboardEvent} event */
-  function onKeyDown(event) {
+  function onKeyDown(event: KeyboardEvent) {
     if (customKeyDown && customKeyDown(event) === true) return;
     if (event.key === 'Escape') {
       event.preventDefault();
@@ -164,32 +155,16 @@ export function createPopover(mountPoint, { restoreFocusOnDismiss = false } = {}
     const buttons = getFocusableMenuButtons(panel);
     if (!buttons.length) return;
     event.preventDefault();
-    const index = buttons.indexOf(/** @type {HTMLButtonElement} */ (document.activeElement));
+    const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
     const delta = event.key === 'ArrowDown' ? 1 : -1;
     const next = index === -1 ? (delta > 0 ? 0 : buttons.length - 1) : (index + delta + buttons.length) % buttons.length;
     buttons[next].focus();
   }
 
-  /**
-   * Open a custom popover panel (e.g. folder path input or grouped model menu).
-   * @param {{
-   *   anchor?: HTMLElement,
-   *   x?: number,
-   *   y?: number,
-   *   content: HTMLElement | DocumentFragment,
-   *   className?: string,
-   *   role?: string,
-   *   label?: string,
-   *   align?: 'left' | 'right',
-   *   preferAbove?: boolean,
-   *   minWidth?: number,
-   *   estimatedHeight?: number,
-   *   focusSelector?: string,
-   *   onClose?: () => void,
-   *   onKeyDown?: (event: KeyboardEvent) => boolean,
-   * }} opts
-   */
-  function openCustom(opts) {
+  /** Open a custom popover panel (e.g. folder path input or grouped model menu). */
+  function openCustom(
+    opts: { anchor?: HTMLElement, x?: number, y?: number, content: HTMLElement | DocumentFragment, className?: string, role?: string, label?: string, align?: 'left' | 'right', preferAbove?: boolean, minWidth?: number, estimatedHeight?: number, focusSelector?: string, onClose?: () => void, onKeyDown?: (event: KeyboardEvent) => boolean },
+  ) {
     if (opts.anchor && !panel.hidden && activeAnchor === opts.anchor && opts.x === undefined) {
       close(true);
       return false;
@@ -197,7 +172,7 @@ export function createPopover(mountPoint, { restoreFocusOnDismiss = false } = {}
     close(false);
 
     activeAnchor = opts.anchor || null;
-    returnFocusEl = opts.anchor || /** @type {HTMLElement | null} */ (document.activeElement);
+    returnFocusEl = opts.anchor || (document.activeElement as HTMLElement | null);
     returnFocusEl?.setAttribute('aria-expanded', 'true');
     onCloseHandler = opts.onClose || null;
     customKeyDown = opts.onKeyDown || null;
@@ -219,7 +194,7 @@ export function createPopover(mountPoint, { restoreFocusOnDismiss = false } = {}
 
     if (opts.focusSelector) {
       const target = panel.querySelector(opts.focusSelector);
-      if (target && typeof /** @type {any} */ (target).focus === 'function') /** @type {HTMLElement} */ (target).focus();
+      if (target && 'focus' in target && typeof target.focus === 'function') target.focus();
     } else {
       const first = getFocusableMenuButtons(panel)[0];
       if (first && typeof first.focus === 'function') first.focus();
@@ -227,20 +202,10 @@ export function createPopover(mountPoint, { restoreFocusOnDismiss = false } = {}
     return true;
   }
 
-  /**
-   * Open a structured menu popover anchored to a trigger element or coordinates.
-   * @param {{
-   *   anchor?: HTMLElement,
-   *   x?: number,
-   *   y?: number,
-   *   items: PopoverMenuItem[],
-   *   title?: string,
-   *   align?: 'left' | 'right',
-   *   preferAbove?: boolean,
-   *   className?: string,
-   * }} opts
-   */
-  function openMenu(opts) {
+  /** Open a structured menu popover anchored to a trigger element or coordinates. */
+  function openMenu(
+    opts: { anchor?: HTMLElement, x?: number, y?: number, items: PopoverMenuItem[], title?: string, align?: 'left' | 'right', preferAbove?: boolean, className?: string },
+  ) {
     const items = opts.items || [];
     if (!items.length) return false;
 
@@ -342,13 +307,12 @@ export function createPopover(mountPoint, { restoreFocusOnDismiss = false } = {}
     });
   }
 
-  /** @param {HTMLElement} [anchor] */
-  function isOpen(anchor) {
+  function isOpen(anchor?: HTMLElement) {
     if (panel.hidden) return false;
     return anchor ? activeAnchor === anchor : true;
   }
 
-  function reposition(opts) {
+  function reposition(opts: FloatingPanelPosition) {
     if (!panel.hidden) positionFloatingPanel(panel, opts);
   }
 

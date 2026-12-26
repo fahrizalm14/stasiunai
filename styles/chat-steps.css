@@ -290,7 +290,7 @@ button.turn-changes-name:hover { text-decoration: underline; }
   .step-item > summary, .turn-changes-more { min-height: 44px; }
 }
 
-/* Syntax colours (same mapping as Markdown code blocks in src/ui/markdown.js) */
+/* Syntax colours (same mapping as Markdown code blocks in src/ui/markdown.ts) */
 .step-command-prompt { color: var(--text-muted); user-select: none; }
 .step-code-gutter { color: var(--text-muted); }
 :is(.step-diff, .step-command, .step-detail) :is(.hljs-keyword, .hljs-selector-tag, .hljs-meta) { color: var(--accent); }

@@ -5,12 +5,8 @@
 import highlighter from 'highlight.js';
 import { t } from '../core/i18n/index.js';
 
-/**
- * Escape HTML special characters so untrusted text can never inject markup.
- * @param {string} text
- * @returns {string}
- */
-export function escapeHtml(text) {
+/** Escape HTML special characters so untrusted text can never inject markup. */
+export function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -22,11 +18,10 @@ export function escapeHtml(text) {
 /**
  * Code block. Line numbers live in their own `aria-hidden` column outside `<code>`, so copying the code
  * (button or selection) never includes them, and a closed Mermaid fence gets a slot for its diagram.
- * @param {string} text
- * @param {string} [info] Fence info string; the first word is the language.
- * @param {{ closed?: boolean }} [options] `closed: false` while the closing fence has not arrived.
+ * @param info Fence info string; the first word is the language.
+ * @param options `closed: false` while the closing fence has not arrived.
  */
-export function renderCode(text, info = '', { closed = true } = {}) {
+export function renderCode(text: string, info: string = '', { closed = true }: { closed?: boolean } = {}) {
   const language = info.trim().split(/\s+/, 1)[0] || '';
   const diagram = closed && language.toLowerCase() === 'mermaid';
   let code = escapeHtml(text);
@@ -52,10 +47,9 @@ const CALLOUT_MARKER = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\n|$)
 
 /**
  * Recognize a GitHub-style callout marker on the first line of a quote's text.
- * @param {string} quoteText Quote content with the `>` prefixes already removed.
- * @returns {{ kind: string, rest: string } | null}
+ * @param quoteText Quote content with the `>` prefixes already removed.
  */
-export function matchCallout(quoteText) {
+export function matchCallout(quoteText: string): { kind: string, rest: string } | null {
   const match = CALLOUT_MARKER.exec(String(quoteText ?? '').replace(/^\s+/, ''));
   if (!match) return null;
   const body = String(quoteText).replace(/^\s+/, '');
@@ -63,17 +57,17 @@ export function matchCallout(quoteText) {
 }
 
 /**
- * @param {string} kind One of CALLOUT_KINDS.
- * @param {string} bodyHtml Already rendered (and still unsanitized) Markdown of the callout content.
+ * @param kind One of CALLOUT_KINDS.
+ * @param bodyHtml Already rendered (and still unsanitized) Markdown of the callout content.
  */
-export function calloutHtml(kind, bodyHtml) {
+export function calloutHtml(kind: string, bodyHtml: string) {
   const label = escapeHtml(t(`markdown.callout.${kind}`));
   return `<div class="callout callout-${kind}"><p class="callout-title"><span class="callout-icon"></span>` +
     `<strong class="callout-label">${label}</strong></p><div class="callout-body">${bodyHtml}</div></div>`;
 }
 
 /** Table with its copy action outside the horizontally scrolling area. */
-export function tableBlock(tableHtml) {
+export function tableBlock(tableHtml: string) {
   return '<div class="table-block"><div class="table-tools">' +
     `<button type="button" class="table-copy-btn">${escapeHtml(t('markdown.copy_table'))}</button></div>` +
     `<div class="table-scroll">${tableHtml}</div></div>`;

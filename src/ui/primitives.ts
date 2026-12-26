@@ -3,15 +3,14 @@
 
 import { createIcon } from './icons.js';
 
-/** @typedef {Parameters<typeof createIcon>[0]} IconName */
+export type IconName = Parameters<typeof createIcon>[0];
 
-/**
- * Position a floating popup directly under (or above) an anchor inside a fixed viewport.
- * @param {HTMLElement} popup
- * @param {HTMLElement} anchor
- * @param {{ minWidth?: number, maxHeight?: number }} [opts]
- */
-function positionPopup(popup, anchor, { minWidth = 0, maxHeight = 240 } = {}) {
+/** Position a floating popup directly under (or above) an anchor inside a fixed viewport. */
+function positionPopup(
+  popup: HTMLElement,
+  anchor: HTMLElement,
+  { minWidth = 0, maxHeight = 240 }: { minWidth?: number, maxHeight?: number } = {},
+) {
   const rect = anchor.getBoundingClientRect?.();
   if (!rect) return;
   const vw = window.innerWidth || 1024;
@@ -37,23 +36,10 @@ function positionPopup(popup, anchor, { minWidth = 0, maxHeight = 240 } = {}) {
   }
 }
 
-/**
- * Modern button primitive.
- * @param {{
- *   label?: string,
- *   variant?: 'primary' | 'secondary' | 'ghost' | 'danger' | 'icon',
- *   size?: 'sm' | 'md' | 'lg',
- *   type?: 'button' | 'submit' | 'reset',
- *   icon?: IconName,
- *   iconSize?: number,
- *   ariaLabel?: string,
- *   title?: string,
- *   className?: string,
- *   onClick?: (event: MouseEvent) => void,
- * }} [opts]
- * @returns {HTMLButtonElement}
- */
-export function createUiButton(opts = {}) {
+/** Modern button primitive. */
+export function createUiButton(
+  opts: { label?: string, variant?: 'primary' | 'secondary' | 'ghost' | 'danger' | 'icon', size?: 'sm' | 'md' | 'lg', type?: 'button' | 'submit' | 'reset', icon?: IconName, iconSize?: number, ariaLabel?: string, title?: string, className?: string, onClick?: (event: MouseEvent) => void } = {},
+): HTMLButtonElement {
   const {
     label = '',
     variant = 'secondary',
@@ -88,25 +74,10 @@ export function createUiButton(opts = {}) {
 /**
  * Modern text input with optional leading icon, monospace styling, clear button,
  * and a custom dropdown suggestions list (replaces native <datalist>).
- * @param {{
- *   id?: string,
- *   value?: string,
- *   placeholder?: string,
- *   type?: 'text' | 'search' | 'url' | 'password',
- *   mono?: boolean,
- *   icon?: IconName,
- *   clearable?: boolean,
- *   spellcheck?: boolean,
- *   autocomplete?: string,
- *   ariaLabel?: string,
- *   describedBy?: string,
- *   className?: string,
- *   getSuggestions?: () => Array<{ value: string, label?: string, description?: string }>,
- *   onInput?: (value: string) => void,
- *   onChange?: (value: string) => void,
- * }} [opts]
  */
-export function createUiInput(opts = {}) {
+export function createUiInput(
+  opts: { id?: string, value?: string, placeholder?: string, type?: 'text' | 'search' | 'url' | 'password', mono?: boolean, icon?: IconName, clearable?: boolean, spellcheck?: boolean, autocomplete?: string, ariaLabel?: string, describedBy?: string, className?: string, getSuggestions?: () => Array<{ value: string, label?: string, description?: string }>, onInput?: (value: string) => void, onChange?: (value: string) => void } = {},
+) {
   const wrap = document.createElement('div');
   wrap.className = ['ui-input-wrap', opts.mono ? 'is-mono' : '', opts.icon ? 'has-icon' : '', opts.className || '']
     .filter(Boolean).join(' ');
@@ -131,8 +102,7 @@ export function createUiInput(opts = {}) {
   if (opts.describedBy) input.setAttribute('aria-describedby', opts.describedBy);
   wrap.appendChild(input);
 
-  /** @type {HTMLButtonElement | null} */
-  let clearBtn = null;
+  let clearBtn: HTMLButtonElement | null = null;
   if (opts.clearable) {
     clearBtn = document.createElement('button');
     clearBtn.type = 'button';
@@ -155,14 +125,11 @@ export function createUiInput(opts = {}) {
     if (clearBtn) clearBtn.hidden = !input.value;
   }
 
-  /** @type {HTMLElement | null} */
-  let menu = null;
+  let menu: HTMLElement | null = null;
   let menuOpen = false;
   let activeIndex = -1;
-  /** @type {Array<{ value: string, label?: string, description?: string }>} */
-  let currentSuggestions = [];
-  /** @type {HTMLButtonElement | null} */
-  let chevronBtn = null;
+  let currentSuggestions: Array<{ value: string, label?: string, description?: string }> = [];
+  let chevronBtn: HTMLButtonElement | null = null;
 
   function ensureMenu() {
     if (menu) return menu;
@@ -184,14 +151,13 @@ export function createUiInput(opts = {}) {
     document.removeEventListener('pointerdown', onOutsidePointer, true);
   }
 
-  /** @param {Event} event */
-  function onOutsidePointer(event) {
-    const target = /** @type {Node | null} */ (event.target);
+  function onOutsidePointer(event: Event) {
+    const target = event.target as Node | null;
     if (target && wrap.contains(target)) return;
     closeSuggestions();
   }
 
-  function renderSuggestions(filterText) {
+  function renderSuggestions(filterText: string) {
     if (!opts.getSuggestions) return;
     const all = opts.getSuggestions() || [];
     const query = (filterText || '').trim().toLowerCase();
@@ -343,25 +309,15 @@ export function createUiInput(opts = {}) {
   };
 }
 
-/**
- * @typedef {{ value: string, label: string, description?: string, icon?: IconName, badge?: string }} UiSelectOption
- */
+export type UiSelectOption = { value: string, label: string, description?: string, icon?: IconName, badge?: string };
 
 /**
  * Custom accessible Select / Dropdown (replaces native OS <select>).
  * Keeps `id` on the focusable trigger button so <label htmlFor> and focus tests stay intact.
- * @param {{
- *   id?: string,
- *   options: UiSelectOption[],
- *   value?: string,
- *   placeholder?: string,
- *   ariaLabel?: string,
- *   describedBy?: string,
- *   className?: string,
- *   onChange?: (value: string) => void,
- * }} opts
  */
-export function createUiSelect(opts) {
+export function createUiSelect(
+  opts: { id?: string, options: UiSelectOption[], value?: string, placeholder?: string, ariaLabel?: string, describedBy?: string, className?: string, onChange?: (value: string) => void },
+) {
   const wrap = document.createElement('div');
   wrap.className = ['ui-select-wrap', opts.className || ''].filter(Boolean).join(' ');
 
@@ -387,8 +343,7 @@ export function createUiSelect(opts) {
 
   wrap.append(trigger, menu);
 
-  /** @type {UiSelectOption[]} */
-  let options = [...(opts.options || [])];
+  let options: UiSelectOption[] = [...(opts.options || [])];
   let selectedValue = opts.value ?? options[0]?.value ?? '';
   let isOpen = false;
   let activeIndex = -1;
@@ -490,8 +445,8 @@ export function createUiSelect(opts) {
     window.addEventListener('resize', onWindowChange);
   }
 
-  function onOutsidePointer(event) {
-    const target = /** @type {Node | null} */ (event.target);
+  function onOutsidePointer(event: Event) {
+    const target = event.target as Node | null;
     if (target && wrap.contains(target)) return;
     close(false);
   }
@@ -500,7 +455,7 @@ export function createUiSelect(opts) {
     close(false);
   }
 
-  function selectValue(nextValue, notify) {
+  function selectValue(nextValue: string, notify: boolean) {
     const changed = nextValue !== selectedValue;
     selectedValue = nextValue;
     syncTrigger();
@@ -510,7 +465,7 @@ export function createUiSelect(opts) {
     }
   }
 
-  function moveActive(delta) {
+  function moveActive(delta: number) {
     if (!options.length) return;
     activeIndex = (activeIndex + delta + options.length) % options.length;
     renderOptions();
@@ -565,7 +520,7 @@ export function createUiSelect(opts) {
       wrap.classList.toggle('is-disabled', Boolean(d));
       if (d) close(false);
     },
-    setOptions(nextOptions) {
+    setOptions(nextOptions: typeof options) {
       options = [...nextOptions];
       syncTrigger();
       if (isOpen) renderOptions();
@@ -575,19 +530,10 @@ export function createUiSelect(opts) {
   };
 }
 
-/**
- * Modern segmented control (pill track with crisp raised active item).
- * @param {{
- *   items: Array<{ value: string, label: string, icon?: IconName, dataset?: Record<string, string> }>,
- *   value?: string,
- *   labelledBy?: string,
- *   ariaLabel?: string,
- *   className?: string,
- *   itemClassName?: string,
- *   onChange?: (value: string) => void,
- * }} opts
- */
-export function createUiSegmented(opts) {
+/** Modern segmented control (pill track with crisp raised active item). */
+export function createUiSegmented(
+  opts: { items: Array<{ value: string, label: string, icon?: IconName, dataset?: Record<string, string> }>, value?: string, labelledBy?: string, ariaLabel?: string, className?: string, itemClassName?: string, onChange?: (value: string) => void },
+) {
   const group = document.createElement('div');
   group.className = ['ui-segmented', opts.className || ''].filter(Boolean).join(' ');
   group.setAttribute('role', 'group');
@@ -596,8 +542,7 @@ export function createUiSegmented(opts) {
 
   let current = opts.value ?? opts.items[0]?.value ?? '';
 
-  /** @type {Map<string, { btn: HTMLButtonElement, labelEl: HTMLElement }>} */
-  const buttonMap = new Map();
+  const buttonMap: Map<string, { btn: HTMLButtonElement, labelEl: HTMLElement }> = new Map();
 
   for (const item of opts.items) {
     const btn = document.createElement('button');
@@ -635,7 +580,7 @@ export function createUiSegmented(opts) {
     el: group,
     get value() { return current; },
     set value(v) { current = v; sync(); },
-    setItemLabel(val, text) {
+    setItemLabel(val: string, text: string) {
       const entry = buttonMap.get(val);
       if (entry) entry.labelEl.textContent = text;
     },
@@ -643,18 +588,10 @@ export function createUiSegmented(opts) {
   };
 }
 
-/**
- * Modern accessible toggle switch (replaces native checkbox for settings toggles).
- * @param {{
- *   id?: string,
- *   checked?: boolean,
- *   disabled?: boolean,
- *   label?: string,
- *   ariaLabel?: string,
- *   onChange?: (checked: boolean) => void,
- * }} [opts]
- */
-export function createUiSwitch(opts = {}) {
+/** Modern accessible toggle switch (replaces native checkbox for settings toggles). */
+export function createUiSwitch(
+  opts: { id?: string, checked?: boolean, disabled?: boolean, label?: string, ariaLabel?: string, onChange?: (checked: boolean) => void } = {},
+) {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'ui-switch';

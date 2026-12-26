@@ -1,11 +1,7 @@
 // Small accessible CSS spinner and async button busy-state helper.
 
-/**
- * Create an inline spinner element. Respects prefers-reduced-motion via CSS.
- * @param {{ size?: number, className?: string }} [opts]
- * @returns {HTMLSpanElement}
- */
-export function createSpinner(opts = {}) {
+/** Create an inline spinner element. Respects prefers-reduced-motion via CSS. */
+export function createSpinner(opts: { size?: number, className?: string } = {}): HTMLSpanElement {
   const size = opts.size ?? 14;
   const el = document.createElement('span');
   el.className = opts.className ? `ui-spinner ${opts.className}` : 'ui-spinner';
@@ -16,7 +12,7 @@ export function createSpinner(opts = {}) {
 }
 
 /** Create a decorative 12-square activity indicator. */
-export function createDotMatrix(opts = {}) {
+export function createDotMatrix(opts: { className?: string } = {}): HTMLSpanElement {
   const el = document.createElement('span');
   el.className = opts.className ? `ui-dot-matrix ${opts.className}` : 'ui-dot-matrix';
   el.setAttribute('aria-hidden', 'true');
@@ -28,17 +24,13 @@ export function createDotMatrix(opts = {}) {
   return el;
 }
 
-/** @type {WeakMap<HTMLButtonElement, { nodes: Node[], text: string }>} */
-const savedButtonState = new WeakMap();
+const savedButtonState: WeakMap<HTMLButtonElement, { nodes: Node[], text: string }> = new WeakMap();
 
 /**
  * Toggle busy state on a button: disables it and shows a spinner + label while busy.
  * Restores original children when busy is false.
- * @param {HTMLButtonElement} button
- * @param {boolean} busy
- * @param {string} [busyLabel]
  */
-export function setButtonBusy(button, busy, busyLabel) {
+export function setButtonBusy(button: HTMLButtonElement, busy: boolean, busyLabel?: string) {
   if (busy) {
     if (!savedButtonState.has(button)) {
       savedButtonState.set(button, {

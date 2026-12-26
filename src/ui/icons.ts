@@ -5,9 +5,8 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 /**
  * Shape definitions in a 24x24 viewBox (lucide-like stroke style).
  * Each entry is [tag, attrs].
- * @type {Record<string, Array<[string, Record<string, string>]>>}
  */
-const ICON_SHAPES = {
+const ICON_SHAPES: Record<string, Array<[string, Record<string, string>]>> = {
   plug: [
     ['path', { d: 'M14 4l-3 3m9 3-3 3M9 5l10 10M10 6l-4 4a5.66 5.66 0 0 0 8 8l4-4M6 18l-4 4' }],
   ],
@@ -318,13 +317,8 @@ const ICON_SHAPES = {
   ],
 };
 
-/**
- * Create a line-style SVG icon element.
- * @param {keyof typeof ICON_SHAPES} name
- * @param {{ size?: number, strokeWidth?: number, className?: string }} [opts]
- * @returns {SVGSVGElement}
- */
-export function createIcon(name, opts = {}) {
+/** Create a line-style SVG icon element. */
+export function createIcon(name: keyof typeof ICON_SHAPES, opts: { size?: number, strokeWidth?: number, className?: string } = {}): SVGSVGElement {
   const size = opts.size ?? 16;
   const strokeWidth = opts.strokeWidth ?? 1.65;
   const svg = document.createElementNS(SVG_NS, 'svg');
@@ -353,11 +347,8 @@ export function createIcon(name, opts = {}) {
 /**
  * Create a generic agent indicator icon (sparkle / terminal / bot) with a colored dot.
  * Avoids copying third-party brand logos while keeping agents visually distinct.
- * @param {string} agentId
- * @param {number} [size=16]
- * @returns {HTMLSpanElement}
  */
-export function createAgentIcon(agentId, size = 16) {
+export function createAgentIcon(agentId: string, size: number = 16): HTMLSpanElement {
   const wrap = document.createElement('span');
   wrap.className = `agent-icon agent-icon-${agentId || 'claude'}`;
   wrap.setAttribute('aria-hidden', 'true');
@@ -374,12 +365,8 @@ export function createAgentIcon(agentId, size = 16) {
   return wrap;
 }
 
-/**
- * Resume icon: a circular arrow with circuit nodes in the toolbar foreground color.
- * @param {number} [size=14]
- * @returns {SVGSVGElement}
- */
-export function createResumeIcon(size = 14) {
+/** Resume icon: a circular arrow with circuit nodes in the toolbar foreground color. */
+export function createResumeIcon(size: number = 14): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('width', String(size));
   svg.setAttribute('height', String(size));
@@ -388,8 +375,7 @@ export function createResumeIcon(size = 14) {
   svg.setAttribute('aria-hidden', 'true');
   svg.setAttribute('class', 'ui-icon resume-icon');
   const stroke = 'currentColor';
-  /** @type {[string, Record<string, string>][]} */
-  const shapes = [
+  const shapes: [string, Record<string, string>][] = [
     ['path', { d: 'M19.5 12a7.5 7.5 0 1 1-2.2-5.3', stroke, 'stroke-width': '1.8', 'stroke-linecap': 'round' }],
     ['path', { d: 'M19.5 4.5v4h-4', stroke, 'stroke-width': '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }],
     ['path', { d: 'M9 12h2.5l1.5-2', stroke, 'stroke-width': '1.4', 'stroke-linecap': 'round' }],

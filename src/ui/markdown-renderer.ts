@@ -8,10 +8,8 @@ const SAFE_DISCLOSURE_TAG = /<details(?:\s+open)?\s*>|<\/details\s*>|<summary\s*
 /**
  * Escape all raw HTML except bare <details>, <details open>, </details>, <summary>, and </summary> tags.
  * Attributes such as onclick or style never match and remain escaped as text.
- * @param {string} text
- * @returns {string}
  */
-function renderSafeHtml(text) {
+function renderSafeHtml(text: string): string {
   let out = '';
   let lastIndex = 0;
   for (const match of text.matchAll(SAFE_DISCLOSURE_TAG)) {
@@ -28,20 +26,17 @@ function renderSafeHtml(text) {
   return out + escapeHtml(text.slice(lastIndex));
 }
 
-let parser;
+let parser: Marked | undefined;
 
-/**
- * Convert Markdown to HTML for the view's DOMPurify allowlist.
- * @param {string} markdown
- */
-export function markdownToHtml(markdown) {
+/** Convert Markdown to HTML for the view's DOMPurify allowlist. */
+export function markdownToHtml(markdown: string) {
   // Formulas are lifted out first so the parser never reads `_` or `*` inside them as emphasis.
   const { text, items } = extractMath(markdown);
   return restoreMath(renderBody(text), items);
 }
 
-function renderBody(markdown) {
-  parser ??= new Marked({
+function renderBody(markdown: string): string {
+  const active: Marked = parser ??= new Marked({
     gfm: true,
     breaks: true,
     renderer: {
@@ -57,7 +52,7 @@ function renderBody(markdown) {
       blockquote(token) {
         const callout = matchCallout(token.text);
         return callout
-          ? calloutHtml(callout.kind, parser.parse(callout.rest))
+          ? calloutHtml(callout.kind, active.parse(callout.rest, { async: false }))
           : Renderer.prototype.blockquote.call(this, token);
       },
       link({ href, title, tokens }) {
@@ -70,6 +65,6 @@ function renderBody(markdown) {
       },
     },
   });
-  return parser.parse(markdown);
+  return active.parse(markdown, { async: false });
 }
 

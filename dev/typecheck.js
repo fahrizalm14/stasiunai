@@ -72,6 +72,14 @@ export const STRICT_PATHS = [
   'src/core/agents/',
   'src/core/types.ts',
   'src/core/documents/',
+  'src/ui/agents.ts', 'src/ui/chat-mcp.ts', 'src/ui/chat-network.ts', 'src/ui/clipboard.ts', 'src/ui/debounce.ts',
+  'src/ui/demo.ts', 'src/ui/dialog-lifecycle.ts', 'src/ui/expandable-pane.ts', 'src/ui/folder-picker-view.ts',
+  'src/ui/icon.ts', 'src/ui/icons.ts', 'src/ui/language-icon-data.ts', 'src/ui/language-icons.ts',
+  'src/ui/lazy-script.ts', 'src/ui/markdown.ts', 'src/ui/markdown-blocks.ts', 'src/ui/markdown-enhance.ts',
+  'src/ui/markdown-math.ts', 'src/ui/markdown-mermaid.ts', 'src/ui/markdown-renderer.ts',
+  'src/ui/markdown-styles.ts', 'src/ui/motion.ts', 'src/ui/panel-language.ts', 'src/ui/popover.ts',
+  'src/ui/primitives.ts', 'src/ui/prompt-modal.ts', 'src/ui/spinner.ts', 'src/ui/state.ts', 'src/ui/time.ts',
+  'src/ui/turn-outcome.ts', 'src/ui/ui-update.ts',
 ];
 
 const FILE_ERROR = /^(.+?)\(\d+,\d+\): error TS\d+:/;

@@ -14,9 +14,20 @@ const MAX_INLINE = 1000;
 const MAX_DISPLAY = 5000;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
-/** @typedef {{ display: boolean, raw: string, tex: string }} MathItem */
+export type MathItem = { display: boolean, raw: string, tex: string };
 
-function escapeText(text) {
+/** The part of KaTeX used here; the library is a script asset that sets a global. */
+interface KatexLibrary {
+  renderToString: (tex: string, options: Record<string, unknown>) => string;
+}
+
+declare global {
+  var katex: KatexLibrary | undefined;
+}
+
+type Purifier = Pick<typeof DOMPurify, 'sanitize'>;
+
+function escapeText(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
@@ -24,9 +35,9 @@ function escapeText(text) {
 /**
  * Find a closing inline `$`. The first unescaped `$` after the opener decides: it closes the formula only when
  * no space precedes it and no digit follows it, which keeps amounts such as `$5 and $10` as plain text.
- * @returns {number} Index of the closing dollar, or -1.
+ * @returns Index of the closing dollar, or -1.
  */
-function findInlineClose(text, from, limit) {
+function findInlineClose(text: string, from: number, limit: number): number {
   const end = Math.min(limit, from + MAX_INLINE);
   for (let k = from; k < end; k += 1) {
     const ch = text[k];
@@ -39,19 +50,18 @@ function findInlineClose(text, from, limit) {
   return -1;
 }
 
-/** @param {string} text @param {MathItem[]} items */
-function scanProse(text, items) {
+function scanProse(text: string, items: MathItem[]) {
   let out = '';
   let i = 0;
   let paragraphEnd = -1;
-  const endOfParagraph = from => {
+  const endOfParagraph = (from: number) => {
     if (paragraphEnd < from) {
       const rest = text.slice(from).search(/\n[ \t]*\n/);
       paragraphEnd = rest === -1 ? text.length : from + rest;
     }
     return paragraphEnd;
   };
-  const add = (display, raw, tex) => {
+  const add = (display: boolean, raw: string, tex: string) => {
     items.push({ display, raw, tex });
     return `${PREFIX}${items.length - 1}END`;
   };
@@ -111,19 +121,14 @@ function scanProse(text, items) {
   return out;
 }
 
-/**
- * Replace formulas with placeholders. Fenced code, indented code, and inline code are left alone.
- * @param {string} markdown
- * @returns {{ text: string, items: MathItem[] }}
- */
-export function extractMath(markdown) {
+/** Replace formulas with placeholders. Fenced code, indented code, and inline code are left alone. */
+export function extractMath(markdown: string): { text: string, items: MathItem[] } {
   if (!markdown.includes('$') || markdown.includes(PREFIX)) return { text: markdown, items: [] };
   const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
-  /** @type {MathItem[]} */
-  const items = [];
-  const out = [];
-  let prose = [];
-  let fence = null;
+  const items: MathItem[] = [];
+  const out: string[] = [];
+  let prose: string[] = [];
+  let fence: string | null = null;
   let indented = false;
   let previousBlank = true;
   const flush = () => {
@@ -166,9 +171,8 @@ export function extractMath(markdown) {
 /**
  * Put formulas back into rendered HTML as span elements whose text is the original source.
  * Placeholders that ended up inside a tag or a code element become plain escaped source instead.
- * @param {string} html @param {MathItem[]} items
  */
-export function restoreMath(html, items) {
+export function restoreMath(html: string, items: MathItem[]) {
   if (!items.length) return html;
   let codeDepth = 0;
   return html.split(/(<[^>]*>)/).map(part => {
@@ -187,20 +191,20 @@ export function restoreMath(html, items) {
   }).join('');
 }
 
-/** @type {Map<string, DocumentFragment | null>} */
-const typeset = new Map();
+const typeset: Map<string, DocumentFragment | null> = new Map();
 const MAX_CACHED = 300;
 
-function sanitizeMath(markup, purify) {
+function sanitizeMath(markup: string, purify: Purifier): DocumentFragment | null {
   if (!purify?.sanitize) return null;
   const fragment = purify.sanitize(markup, { USE_PROFILES: { html: true, mathMl: true }, RETURN_DOM_FRAGMENT: true });
   return fragment?.childNodes?.length ? fragment : null;
 }
 
-function typesetOne(katex, tex, display, purifier) {
+function typesetOne(katex: KatexLibrary, tex: string, display: boolean, purifier: Purifier): DocumentFragment | null {
   const key = `${display ? 'd' : 'i'}:${tex}`;
-  if (typeset.has(key)) return typeset.get(key);
-  let fragment = null;
+  const cached = typeset.get(key);
+  if (cached !== undefined) return cached;
+  let fragment: DocumentFragment | null = null;
   try {
     // MathML output needs no stylesheet or font files, so it renders inside the isolated Shadow DOM as is.
     fragment = sanitizeMath(katex.renderToString(tex, {
@@ -216,17 +220,18 @@ function typesetOne(katex, tex, display, purifier) {
 }
 
 /** Formula source from an element's fallback text, without its dollar signs. */
-export function formulaOf(raw, display) {
+export function formulaOf(raw: string, display: boolean): string {
   return (display ? raw.slice(2, -2) : raw.slice(1, -1)).trim();
 }
 
 /**
  * Typeset every `.math` element under `root`. Without KaTeX the library loads lazily and `onReady` runs once
  * it is available; a formula that fails keeps its original text.
- * @param {ParentNode} root
- * @param {{ katex?: any, purifier?: Pick<typeof DOMPurify, "sanitize">, onReady?: () => void }} [options]
  */
-export function renderMathEmbeds(root, { katex = globalThis.katex, purifier = DOMPurify, onReady } = {}) {
+export function renderMathEmbeds(
+  root: ParentNode,
+  { katex = globalThis.katex, purifier = DOMPurify, onReady }: { katex?: KatexLibrary, purifier?: Purifier, onReady?: () => void } = {},
+) {
   const nodes = [...root.querySelectorAll('.math')];
   if (!nodes.length) return;
   if (!katex) {

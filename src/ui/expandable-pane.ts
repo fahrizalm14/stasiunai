@@ -2,11 +2,10 @@
 // The element never moves in the DOM, so an iframe inside it keeps its page.
 
 /**
- * @param {HTMLDialogElement} pane
- * @param {HTMLElement} button focused after each toggle
- * @param {(expanded: boolean) => void} onChange updates the button label and icon
+ * @param button focused after each toggle
+ * @param onChange updates the button label and icon
  */
-export function createExpandablePane(pane, button, onChange) {
+export function createExpandablePane(pane: HTMLDialogElement, button: HTMLElement, onChange: (expanded: boolean) => void) {
   let expanded = false;
   pane.setAttribute('role', 'region');
 
