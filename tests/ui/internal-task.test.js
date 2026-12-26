@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { createInternalTask } from '../../src/ui/internal-task.js';
 import { createUsageLedger, summarizeUsage } from '../../src/core/usage-ledger.js';
+import { createMemoryServices } from '../../src/ui/memory-services.js';
 
 const platform = {};
 
@@ -106,4 +107,51 @@ test('records hold counts and usage only, never the prompt or the answer', async
   const serialized = JSON.stringify(ledger.list('chat-7'));
   expect(serialized).not.toContain(secret);
   expect(serialized).not.toContain('JAWABAN_UJI');
+});
+
+function makeRecord(conversationId, inputTokens, outputTokens = 1) {
+  return {
+    kind: 'handoff', conversationId, agent: 'codex', model: 'gpt-reserve', effort: 'low',
+    status: 'success', reportedUsage: true, inputTokens, outputTokens,
+    cacheReadTokens: null, cacheWriteTokens: null, thinkingTokens: null, durationMs: 10,
+  };
+}
+
+test('usage ledger accepts initial records, replaces safely, and caps at 500 entries', () => {
+  const initial = [makeRecord('chat-a', 10, 2), makeRecord('chat-b', 20, 4)];
+  const ledger = createUsageLedger(initial);
+  expect(ledger.list('chat-a')).toHaveLength(1);
+  expect(ledger.list()).toHaveLength(2);
+
+  ledger.replace(/** @type {any} */ ('not-an-array'));
+  expect(ledger.list()).toHaveLength(2);
+
+  const many = Array.from({ length: 505 }, (_, i) => makeRecord('chat-c', i + 1, 1));
+  ledger.replace(many);
+  const kept = ledger.list();
+  expect(kept).toHaveLength(500);
+  expect(kept[0].inputTokens).toBe(6);
+  expect(kept.at(-1).inputTokens).toBe(505);
+});
+
+test('memory services hydrate persisted internalUsageLedger:v1 records from repo settings', async () => {
+  const saved = [makeRecord('chat-persisted', 120, 15), makeRecord('chat-other', 30, 5)];
+  const repo = {
+    getSetting: async (key, fallback) => (key === 'internalUsageLedger:v1' ? saved : fallback),
+    setSetting: async () => {},
+  };
+  const memory = createMemoryServices({
+    getPlatform: () => /** @type {any} */ ({}),
+    getRepo: () => repo,
+    isDemo: () => true,
+  });
+  expect(memory.services()).not.toBeNull();
+  await new Promise(resolve => setTimeout(resolve, 0));
+
+  expect(memory.internalUsage('chat-persisted')).toMatchObject({
+    calls: 1, reportedCalls: 1, inputTokens: 120, outputTokens: 15,
+  });
+  expect(memory.internalUsage('chat-other')).toMatchObject({
+    calls: 1, reportedCalls: 1, inputTokens: 30, outputTokens: 5,
+  });
 });
