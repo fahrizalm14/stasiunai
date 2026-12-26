@@ -93,13 +93,23 @@ function parseInteractiveOptions(value: unknown): InteractiveOptions | undefined
   if (typeof value.cwd !== 'string' || typeof value.prompt !== 'string') {
     throw rpcError('EINVAL', 'cwd dan prompt sesi interaktif wajib berupa teks.');
   }
-  const permission = optionalString(value.permission, 'permission');
-  if (permission !== undefined && !isPermission(permission)) {
-    throw rpcError('EINVAL', 'Permission sesi interaktif tidak valid.');
+  const rawPermission = optionalString(value.permission, 'permission');
+  let permission: InteractiveOptions['permission'];
+  if (rawPermission !== undefined) {
+    if (!isPermission(rawPermission)) {
+      throw rpcError('EINVAL', 'Permission sesi interaktif tidak valid.');
+    }
+    permission = rawPermission;
   }
-  const serverNames = value.serverNames === undefined ? undefined : value.serverNames;
-  if (serverNames !== undefined && (!Array.isArray(serverNames) || serverNames.some(item => typeof item !== 'string'))) {
-    throw rpcError('EINVAL', 'serverNames harus berupa daftar teks.');
+  let serverNames: string[] | undefined;
+  if (value.serverNames !== undefined) {
+    if (!Array.isArray(value.serverNames)) {
+      throw rpcError('EINVAL', 'serverNames harus berupa daftar teks.');
+    }
+    serverNames = value.serverNames.map(item => {
+      if (typeof item !== 'string') throw rpcError('EINVAL', 'serverNames harus berupa daftar teks.');
+      return item;
+    });
   }
   let servers: (Record<string, unknown> & { name: string })[] | undefined;
   if (value.servers !== undefined) {
