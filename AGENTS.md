@@ -6,7 +6,7 @@ Baca [README.md](README.md), [spesifikasi](docs/SPEC.md), dan [tahap pembangunan
 
 - Kerjakan tugas yang diminta beserta file yang langsung diperlukan. Perubahan spesifikasi, tahapan, atau `src/platform/contract.ts` memerlukan permintaan eksplisit. Catat usulan di laporan akhir.
 - Commit, push, dan pembuatan branch memerlukan permintaan eksplisit. Pertahankan perubahan lokal pengguna. Instalasi dependensi global dilarang. Tambahkan dependensi dev lokal lewat `bun add -d` dan catat di laporan.
-- Proyek sedang bermigrasi bertahap ke TypeScript ([tahap migrasi](docs/STAGES.md#migrasi-typescript-dan-tauri)). Sampai tahap konversi, tulis JavaScript ES modules tanpa build, beri tipe dengan JSDoc, dan jaga `bun run typecheck` tetap bersih. Usahakan satu tanggung jawab dan kurang dari sekitar 400 baris per file. Gunakan nama dan komentar kode dalam bahasa Inggris serta teks UI dalam Bahasa Indonesia.
+- Proyek sedang bermigrasi bertahap ke TypeScript ([tahap migrasi](docs/STAGES.md#migrasi-typescript-dan-tauri)). Tulis file baru dalam TypeScript strict. File `.js` yang ada tetap JavaScript dengan tipe JSDoc sampai foldernya dikonversi lewat tugas migrasi. Daftarkan folder yang selesai dan file TypeScript baru di luar folder itu ke `STRICT_PATHS` di `dev/typecheck.js`, dan jaga `bun run typecheck` tetap bersih. Usahakan satu tanggung jawab dan kurang dari sekitar 400 baris per file. Gunakan nama dan komentar kode dalam bahasa Inggris serta teks UI dalam Bahasa Indonesia.
 
 ## Kontrak implementasi
 
