@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { createNodePlatform } from '../../src/platform/node.js';
 import { inTemp } from '../temp.js';
 import { createCodeEditorWindow } from '../../src/ui/code-editor-window.js';
-import { clampBounds } from '../../src/ui/floating-window.js';
+import { clampBounds, createFloatingWindow } from '../../src/ui/floating-window.js';
 import type { CodeMirrorFactory } from '../../src/ui/editor-assets.js';
 import type { PopoverMenuItem } from '../../src/ui/popover.js';
 import { makeFakeEditorPlatform } from './editor-platform-fixture.js';
@@ -93,6 +93,32 @@ describe('ui/code-editor-window', () => {
     expect(clamped.left).toBeGreaterThan(-600);
     expect(clamped.top).toBeLessThanOrEqual(700 - 48);
     editor.destroy();
+  }));
+
+  test('stays below the native window buttons in the desktop apps', () => withDOM(async root => {
+    const page = document.documentElement;
+    const previous = page.dataset.platform;
+    try {
+      for (const [platformMode, minTop, maximizedTop] of [['tauri', 36, 36], ['desktop', 36, 36], ['bridge', 0, 12]] as const) {
+        page.dataset.platform = platformMode;
+        const shell = document.createElement('div');
+        root.append(shell);
+        const win = createFloatingWindow(shell, { storageKey: `test:titlebar-${platformMode}` });
+        win.open();
+
+        for (let i = 0; i < 10; i += 1) win.dragHandle.dispatchEvent(makeKeyEvent('ArrowUp'));
+        expect(win.el.style.top).toBe(`${minTop}px`);
+
+        win.setMaximized(true);
+        expect(win.el.style.top).toBe(`${maximizedTop}px`);
+        const viewport = window.innerHeight > 0 ? window.innerHeight : 800;
+        expect(maximizedTop + parseInt(win.el.style.height, 10)).toBe(viewport - 12);
+        win.destroy();
+      }
+    } finally {
+      if (previous === undefined) delete page.dataset.platform;
+      else page.dataset.platform = previous;
+    }
   }));
 
   test('expands nested accordion tree lazily and toggles hidden files', () => withDOM(async root => {
