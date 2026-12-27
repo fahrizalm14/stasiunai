@@ -81,6 +81,27 @@ for (const [agent, model] of AGENTS) {
   }
 }
 
+test('a turn that failed before any output resends the original request to the existing session', () => withStoreDir(async dir => {
+  const { queue, runs, chat } = await setup(dir);
+  const conv = chat({ activeAgent: 'codex', activeModel: 'gpt', activePermission: 'ask' });
+  await queue.submit(conv, { prompt: 'Permintaan lama' });
+  await until(() => runs.length === 1, 'first run');
+  runs[0].release([{ type: 'text', delta: 'Selesai.' }]);
+  await until(() => !conv.running, 'first done');
+  await queue.submit(conv, { prompt: PROMPT });
+  await until(() => runs.length === 2, 'second run');
+  runs[1].release([{ type: 'error', code: 'ECLI', message: 'Could not resolve host: api.example' }]);
+  await until(() => !conv.running, 'second failed');
+  const failed = requireValue(conv.messages.at(-1), 'failed answer');
+  expect(failed.networkIssue).toEqual({ canRetry: true });
+  expect(await queue.retry(conv, failed, { networkAccess: true })).toBe(true);
+  await until(() => runs.length === 3, 'approved run');
+  expect(runs[2].options).toMatchObject({ sessionId: 'session-1', networkAccess: true });
+  expect(runs[2].options.prompt).toStartWith(PROMPT);
+  runs[2].release();
+  await until(() => !conv.running, 'done');
+}));
+
 test('the continuation names the blocked step and, for an older answer, the request', () => {
   const blocked = chatMessage({
     id: 'a1', role: 'assistant', denials: [{ tool: 'WebFetch', path: 'https://example.test', web: true, write: false }],

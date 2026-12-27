@@ -627,8 +627,10 @@ export function createTaskQueue({
         && message.blocked?.actions?.includes('change-permission');
       const approvedRetry = permissionRetry || overrides.networkAccess === true || overrides.mcpAccess === true;
       const keyPrefix = approvedRetry ? PERMISSION_RETRY_KEY : 'retry:';
+      // A turn that failed before any output may never have reached the session, so it gets the original request.
+      const started = message.status === 'done' || Boolean(message.text || message.steps?.length || message.blocked);
       // Read before the grant clears the fields that name the blocked step.
-      const continuation = approvedRetry
+      const continuation = approvedRetry && started
         ? grantContinuation(conv, message, overrides, retryContext.prompt) : undefined;
       const accepted = await submit(conv, {
         prompt: retryContext.prompt, files: retryContext.files ?? [], kind: background ? 'background' : 'retry',
