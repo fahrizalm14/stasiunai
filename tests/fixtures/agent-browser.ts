@@ -32,6 +32,10 @@ export function fakeAgentBrowser() {
       if (origins) granted.set(id, origins); else granted.delete(id);
     },
     async blocked(id) { const url = blocked.get(id) ?? null; blocked.delete(id); return url; },
+    async action(id, action) {
+      calls.push(action.kind + ':' + id);
+      return answer(id, action.kind === 'resize' ? '390x844' : 'ok');
+    },
     async read(id) { calls.push(`read:${id}`); return answer(id, JSON.stringify(page.read)); },
     async console(id, byAgent) { return answer(id, JSON.stringify(page.console), byAgent); },
     async screenshot(id) { calls.push(`screenshot:${id}`); return answer(id, 'aW1n'); },

@@ -50,6 +50,7 @@ fn main() {
         "browser_open_external",
         "browser_agent_allow",
         "browser_agent_blocked",
+        "browser_agent_action",
         "browser_agent_read",
         "browser_agent_console",
         "browser_agent_screenshot",

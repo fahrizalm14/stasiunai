@@ -173,7 +173,7 @@ fn main() {
             browser::browser_forward, browser::browser_reload, browser::browser_stop, browser::browser_find,
             browser::browser_close, browser::browser_state, browser::browser_clear_data, browser::browser_open_external,
             browser_agent::browser_agent_allow, browser_agent::browser_agent_blocked, browser_agent::browser_agent_read,
-            browser_agent::browser_agent_console, browser_agent::browser_agent_screenshot,
+            browser_agent::browser_agent_action, browser_agent::browser_agent_console, browser_agent::browser_agent_screenshot,
             lifecycle::app_lock_data, lifecycle::app_set_quit_guard, relay::relay_listen, relay::relay_send,
         ])
         .setup(move |app| {

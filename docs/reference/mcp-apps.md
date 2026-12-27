@@ -20,6 +20,14 @@ Setiap giliran Claude Code, Codex, dan Antigravity di aplikasi Tauri mendapat se
 | `browser_read` | Membaca teks, kontrol formulir, dan tautan |
 | `browser_screenshot` | Mengambil gambar bagian halaman yang terlihat |
 | `browser_console` | Membaca error console, exception, dan resource yang gagal dimuat |
+| `browser_click` | Mengeklik elemen HTML pertama yang cocok dengan selector CSS |
+| `browser_type` | Mengganti teks input atau textarea dan memicu event input serta change. Kolom password dikecualikan |
+| `browser_scroll` | Menggulir halaman atau elemen sejauh y piksel. Nilai negatif menggulir ke atas |
+| `browser_wait` | Menunggu elemen terlihat selama 5 detik secara bawaan, maksimal 15 detik |
+| `browser_resize` | Memilih ukuran HP (`phone`, maksimal 390 × 844 sesuai ruang panel) atau ukuran panel (`panel`) |
+
+Selector dari `browser_read` berlaku di dokumen utama. Klik memakai JavaScript sehingga sebagian aksi yang memerlukan interaksi fisik bisa ditolak oleh WebKit. Ukuran HP hanya mengubah luas tampilan dan kembali ke ukuran panel saat akses berakhir.
+
 
 - Server lokal boleh dibuka langsung. Situs lain, termasuk tujuan redirect dan link, memerlukan izin pengguna. Izin berlaku per chat dan hilang saat aplikasi ditutup.
 - Akses dimulai pada pemanggilan alat pertama dan berakhir bersama giliran. **Ambil alih** mengakhirinya saat itu juga.

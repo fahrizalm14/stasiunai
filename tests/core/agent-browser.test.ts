@@ -182,7 +182,54 @@ test('forged console entries are ignored and the newest errors are kept', () => 
 test('the server lists its tools and rejects unknown ones', async () => {
   const { server, signal } = setup();
   const tools = asList(field(await server.request('tools/list', {}, signal), 'tools')).map(tool => field(tool, 'name'));
-  expect(tools).toEqual(['browser_open', 'browser_read', 'browser_screenshot', 'browser_console']);
+  expect(tools).toEqual(['browser_open', 'browser_read', 'browser_screenshot', 'browser_console',
+    'browser_click', 'browser_type', 'browser_scroll', 'browser_wait', 'browser_resize']);
   await expect(server.request('tools/call', { name: 'nope' }, signal)).rejects.toMatchObject({ code: 'RPC' });
   await expect(server.request('resources/list', {}, signal)).rejects.toMatchObject({ code: 'RPC' });
+});
+
+test('actions use the granted chat, validate arguments and report only known errors', async () => {
+  const { native, call, access } = setup();
+  await call('browser_open', { url: LOCAL });
+  for (const [name, args] of [['browser_type', { selector: '#id', text: 'hello' }],
+    ['browser_click', { selector: 'button' }], ['browser_scroll', { y: -30 }]] as const) {
+    expect((await call(name, args)).isError).toBe(false);
+  }
+  expect(native.calls.filter(c => /^(type|click|scroll):/.test(c))).toEqual(['type:a', 'click:a', 'scroll:a']);
+  expect((await call('browser_resize', { mode: 'phone' })).text).toContain('390x844');
+  const count = native.calls.length;
+  expect((await call('browser_click', { selector: ' ' })).isError).toBe(true);
+  expect((await call('browser_scroll', { y: 0.5 })).isError).toBe(true);
+  expect((await call('browser_resize', { mode: 'large' })).isError).toBe(true);
+  expect(native.calls.length).toBe(count);
+  native.agentBrowser.action = async () => ({ url: LOCAL, value: 'missing' });
+  expect((await call('browser_click', { selector: '#bad' })).text).toContain('not found');
+  native.agentBrowser.action = async () => ({ url: LOCAL, value: 'untrusted page text' });
+  expect((await call('browser_click', { selector: '#bad' })).text).not.toContain('untrusted page text');
+  await access.stop();
+  expect((await call('browser_scroll', { y: 10 })).text).toContain('took over');
+});
+
+test('wait retries hidden elements, reports timeouts and stops polling on takeover', async () => {
+  const { native, call, access } = setup();
+  await call('browser_open', { url: LOCAL });
+  let attempts = 0;
+  native.agentBrowser.action = async () => ({ url: LOCAL, value: ++attempts === 2 ? 'ok' : 'hidden' });
+  expect((await call('browser_wait', { selector: 'button' })).text).toContain('Element visible');
+  expect((await call('browser_wait', { selector: 'button', timeoutMs: 10 })).text).toContain('within 10 ms');
+  const waiting = call('browser_wait', { selector: 'button' });
+  await Bun.sleep(10);
+  await access.stop();
+  expect((await waiting).text).toContain('took over');
+  const count = attempts;
+  await Bun.sleep(140);
+  expect(attempts).toBe(count);
+});
+
+test('a nonresponsive action releases the queue', async () => {
+  const { native, call } = setup({ limits: { call: 100, poll: 1 } });
+  await call('browser_open', { url: LOCAL });
+  native.agentBrowser.action = () => new Promise(() => {});
+  expect((await call('browser_click', { selector: 'button' })).text).toContain('did not respond');
+  expect((await call('browser_read')).text).toContain('Hello');
 });

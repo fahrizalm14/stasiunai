@@ -362,7 +362,7 @@ const agentUrl = new URL('/agent', fixtureBaseUrl).href;
 await check('Browser agent reads only a view it was given', async () => {
   await browser.navigate(activeBrowserId, agentUrl);
   await pageState(page => !page.loading && page.title === 'Agent', 'agent page');
-  for (const run of [agent.read(activeBrowserId), agent.console(activeBrowserId, true), agent.screenshot(activeBrowserId)]) {
+  for (const run of [agent.action(activeBrowserId, { kind: 'click', selector: '#submit' }), agent.read(activeBrowserId), agent.console(activeBrowserId, true), agent.screenshot(activeBrowserId)]) {
     const code = await refusal(run);
     if (!code.includes('EPERM')) throw new Error(`Read without access: ${code}`);
   }
@@ -392,6 +392,46 @@ await check('Browser agent takes a screenshot of a shown, hidden, and never show
   await agent.allow('agent-background', []);
   await shoot('never shown', 'agent-background');
   await browser.close('agent-background');
+});
+
+await check('Browser agent interacts with the main document and cannot click through to another site', async () => {
+  const act = async (action: Parameters<typeof agent.action>[1], expected = 'ok') => {
+    const { value } = await agent.action(activeBrowserId, action);
+    if (value !== expected) throw new Error(action.kind + ' returned ' + value);
+  };
+  await act({ kind: 'click', selector: '[' }, 'invalid');
+  await act({ kind: 'click', selector: '#missing' }, 'missing');
+  await act({ kind: 'wait', selector: 'output' }, 'hidden');
+  await act({ kind: 'type', selector: '[type=password]', text: 'test' }, 'editable');
+  await act({ kind: 'type', selector: '#query', text: "O'Brien (test)" });
+  await pageState(page => page.title === 'Typed', 'input event');
+  const read = (await agent.read(activeBrowserId)).value;
+  if (!read.includes("O'Brien (test)") || !read.includes('#submit')) throw new Error('Missing text or selector');
+  await act({ kind: 'click', selector: '#submit' });
+  await act({ kind: 'wait', selector: 'output' });
+  await act({ kind: 'scroll', y: 600 });
+  await pageState(page => page.title === 'Scrolled', 'scroll event');
+  await act({ kind: 'click', selector: '#leave' });
+  for (let i = 0; i < 40; i++) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+    if (await agent.blocked(activeBrowserId) === 'https://example.com/link') return;
+  }
+  throw new Error('Link was not blocked');
+});
+
+await check('Browser agent can fit a phone and restore the original size', async () => {
+  const id = 'phone-test';
+  await browser.navigate(id, agentUrl);
+  const original = await pageState(page => !page.loading && page.title === 'Agent', 'phone page', id);
+  await agent.allow(id, []);
+  await agent.action(id, { kind: 'resize', phone: true });
+  await pageState(page => page.width === 390, 'phone size', id);
+  await agent.action(id, { kind: 'resize', phone: false });
+  await pageState(page => page.width === original.width, 'panel size', id);
+  await agent.action(id, { kind: 'resize', phone: true });
+  await agent.allow(id, null);
+  await pageState(page => page.width === original.width, 'size after takeover', id);
+  await browser.close(id);
 });
 
 await check('Browser agent cannot leave local servers through a redirect or script', async () => {

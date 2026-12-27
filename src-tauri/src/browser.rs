@@ -75,12 +75,35 @@ struct BrowserEntry {
     // WebKit keeps its delegates weakly.
     _delegate: Retained<Delegate>,
     last_error: Option<LoadError>,
+    panel: NSRect,
+    phone: bool,
     pending_url: String,
     loading: bool,
     popups: HashMap<usize, browser_ui::PopupWindow>,
 }
 
+pub(crate) fn set_phone(id: &str, phone: bool) {
+    MANAGER.with_borrow_mut(|mgr| {
+        if let Some(entry) = mgr.pool.get_mut(id) {
+            entry.phone = phone;
+            entry.apply_size();
+        }
+    });
+}
+
 impl BrowserEntry {
+    fn apply_size(&self) {
+        let mut area = self.panel;
+        if self.phone {
+            let width = area.size.width.min(390.0);
+            let height = area.size.height.min(844.0);
+            area.origin.x += (area.size.width - width) / 2.0;
+            area.origin.y += (area.size.height - height) / 2.0;
+            area.size = NSSize::new(width, height);
+        }
+        self.view.setFrame(area);
+    }
+
     fn snapshot(&self) -> Page {
         let frame = self.view.frame();
         let current_url = unsafe { self.view.URL() }
@@ -539,9 +562,11 @@ fn create_entry(
     }
     BrowserEntry {
         id,
-        view,
+        view: view.clone(),
         _delegate: delegate,
         last_error: None,
+        panel: view.frame(),
+        phone: false,
         pending_url: String::new(),
         loading: false,
         popups: HashMap::new(),
@@ -668,7 +693,7 @@ pub fn browser_place(window: WebviewWindow, id: String, frame: Option<Frame>) ->
                     hide_view(&prev.view, Some(app_view));
                 }
             }
-            let Some(entry) = mgr.pool.get(&id) else { return };
+            let Some(entry) = mgr.pool.get_mut(&id) else { return };
             let Some(parent) = (unsafe { entry.view.superview() }) else { return };
             let y = if app_view.isFlipped() {
                 frame.y
@@ -676,7 +701,8 @@ pub fn browser_place(window: WebviewWindow, id: String, frame: Option<Frame>) ->
                 app_view.bounds().size.height - frame.y - frame.height
             };
             let area = NSRect::new(NSPoint::new(frame.x, y), NSSize::new(frame.width, frame.height));
-            entry.view.setFrame(app_view.convertRect_toView(area, Some(&parent)));
+            entry.panel = app_view.convertRect_toView(area, Some(&parent));
+            entry.apply_size();
             entry.view.setHidden(false);
             mgr.active_id = Some(id.clone());
             mgr.pool.touch(&id);

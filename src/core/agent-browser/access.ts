@@ -46,7 +46,7 @@ export interface PageAnswer extends PageResult { answer: AgentPageAnswer }
 
 export interface BrowserAccess {
   open: (input: string, signal: AbortSignal) => Promise<PageResult>;
-  use: (read: (id: string) => Promise<AgentPageAnswer>, signal: AbortSignal) => Promise<PageAnswer>;
+  use: (read: (id: string, op: Operation) => Promise<AgentPageAnswer>, signal: AbortSignal) => Promise<PageAnswer>;
   /** End the access for the rest of the turn. Resolves once the native side refuses the agent. */
   stop: () => Promise<void>;
 }
@@ -82,6 +82,7 @@ export function createBrowserAccess(deps: AccessDeps): BrowserAccess {
         if (ended) throw new AccessError(ENDED);
         if (signal.aborted) throw new AccessError('The call was cancelled.');
       };
+      const timer = setTimeout(() => halt(new AccessError('The Browser did not respond in time.')), limits.call);
       halts.add(halt);
       signal.addEventListener('abort', cancel);
       try {
@@ -95,6 +96,7 @@ export function createBrowserAccess(deps: AccessDeps): BrowserAccess {
           left: max => Math.max(0, Math.min(max, stopAt - Date.now())),
         });
       } finally {
+        clearTimeout(timer);
         halts.delete(halt);
         signal.removeEventListener('abort', cancel);
       }
@@ -177,7 +179,7 @@ export function createBrowserAccess(deps: AccessDeps): BrowserAccess {
     return state.loading ? ['The page is still loading, so its content may be incomplete.'] : [];
   }
 
-  async function use(op: Operation, read: (id: string) => Promise<AgentPageAnswer>): Promise<PageAnswer> {
+  async function use(op: Operation, read: (id: string, op: Operation) => Promise<AgentPageAnswer>): Promise<PageAnswer> {
     const page = deps.page();
     const last = page.url();
     const reload = async (): Promise<PageResult> => {
@@ -196,11 +198,11 @@ export function createBrowserAccess(deps: AccessDeps): BrowserAccess {
     }
     let answer: AgentPageAnswer;
     try {
-      answer = await op.until(read(page.id));
+      answer = await op.until(read(page.id, op));
     } catch (error) {
       if (errorCode(error) !== 'ENOENT' || result) throw explained(error);
       result = await reload();
-      answer = await op.until(read(page.id)).catch((failure: unknown) => { throw explained(failure); });
+      answer = await op.until(read(page.id, op)).catch((failure: unknown) => { throw explained(failure); });
     }
     const { state, notes } = result ?? { state: current, notes: stateNotes(current) };
     const next = await op.until(api.blocked(page.id));

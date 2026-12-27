@@ -97,6 +97,10 @@ async function startFixture() {
       }
       if (path === '/agent') {
         return html(`<title>Agent</title><style>html { background: rgb(200, 30, 30) }</style><h1>Halaman agen</h1>
+          <input id="query" oninput="document.title='Typed'">
+          <button id="submit" onclick="document.querySelector('output').hidden=false">Klik</button>
+          <output hidden>Selesai</output><a id="leave" href="https://example.com/link">Keluar</a>
+          <div style="height:1800px"></div><script>onscroll=()=>document.title='Scrolled'</script>
           <input type="password" name="kunci" value="rahasia-kontrak">
           <script>
             document.cookie = 'agent-cookie=rahasia-cookie; path=/';

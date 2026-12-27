@@ -23,16 +23,30 @@
   const text = parts.filter(Boolean).join('\n\n');
   const label = el => clean(el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].innerText)
     || el.placeholder || el.title || (/^(button|a)$/i.test(el.tagName) ? el.innerText : '') || el.name || el.id, 120);
+  const selector = el => {
+    if (el.getRootNode() !== document) return '';
+    const parts = [];
+    for (let node = el; node && parts.length < 20; node = node.parentElement) {
+      if (node.id && document.querySelector('#' + CSS.escape(node.id)) === node) {
+        parts.unshift('#' + CSS.escape(node.id));
+        break;
+      }
+      const index = node.parentElement ? Array.prototype.indexOf.call(node.parentElement.children, node) + 1 : 1;
+      parts.unshift(CSS.escape(node.localName) + ':nth-child(' + index + ')');
+    }
+    const path = parts.join('>');
+    return path.length <= 500 && document.querySelector(path) === el ? path : '';
+  };
   const fields = all('input, textarea, select');
   const controls = [...all('button, [role="button"]'), ...fields].filter(shown).slice(0, MAX_CONTROLS).map(el => {
     const tag = el.tagName.toLowerCase();
     const type = tag === 'input' ? el.type : tag;
-    const item = { type, label: label(el), disabled: Boolean(el.disabled) };
+    const item = { type, selector: selector(el), label: label(el), disabled: Boolean(el.disabled) };
     if (type === 'checkbox' || type === 'radio') item.checked = el.checked;
     else if (/^(input|textarea|select)$/.test(tag) && el.value) item.value = secret(el) ? '(disembunyikan)' : clean(el.value, 300);
     return item;
   });
-  const links = all('a[href]').filter(shown).slice(0, MAX_LINKS).map(el => ({ text: label(el), url: el.href.slice(0, 500) }));
+  const links = all('a[href]').filter(shown).slice(0, MAX_LINKS).map(el => ({ text: label(el), selector: selector(el), url: el.href.slice(0, 500) }));
   return JSON.stringify({
     text: text.slice(0, MAX_TEXT),
     cut: text.length > MAX_TEXT,

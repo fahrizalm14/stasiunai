@@ -96,7 +96,16 @@ pub fn install_console_log(mtm: MainThreadMarker, controller: &WKUserContentCont
 
 /// Start, change or (with `None`) end the agent's access to one view.
 #[tauri::command]
-pub fn browser_agent_allow(id: String, origins: Option<Vec<String>>) -> Result<(), Fail> {
+pub fn browser_agent_allow(window: WebviewWindow, id: String, origins: Option<Vec<String>>) -> Result<(), Fail> {
+    let reset = origins.is_none();
+    update_grant(id.clone(), origins)?;
+    if reset {
+        on_app_view(&window, move |_, _| crate::browser::set_phone(&id, false))?;
+    }
+    Ok(())
+}
+
+fn update_grant(id: String, origins: Option<Vec<String>>) -> Result<(), Fail> {
     if id.is_empty() {
         return Err(Fail::new("EINVAL", "ID tab browser tidak valid."));
     }
@@ -121,7 +130,7 @@ fn once(send: Sender<Reply>) -> impl Fn(Reply) + Clone {
     move |reply| { let _ = send.send(reply); }
 }
 
-fn evaluate(window: &WebviewWindow, id: String, script: &'static str, isolated: bool, by_agent: bool) -> Reply {
+fn evaluate(window: &WebviewWindow, id: String, script: String, isolated: bool, by_agent: bool) -> Reply {
     let (send, receive) = channel();
     on_app_view(window, move |mtm, _| {
         let reply = once(send);
@@ -150,7 +159,7 @@ fn evaluate(window: &WebviewWindow, id: String, script: &'static str, isolated: 
         });
         unsafe {
             view.evaluateJavaScript_inFrame_inContentWorld_completionHandler(
-                &NSString::from_str(script), None, &world, Some(&done),
+                &NSString::from_str(&script), None, &world, Some(&done),
             );
         }
     })?;
@@ -159,13 +168,44 @@ fn evaluate(window: &WebviewWindow, id: String, script: &'static str, isolated: 
 
 #[tauri::command]
 pub async fn browser_agent_read(window: WebviewWindow, id: String) -> Reply {
-    evaluate(&window, id, READ_JS, true, true)
+    evaluate(&window, id, READ_JS.into(), true, true)
+}
+
+#[derive(serde::Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Action {
+    Click { selector: String },
+    Type { selector: String, text: String },
+    Scroll { selector: Option<String>, y: i32 },
+    Wait { selector: String },
+    Resize { phone: bool },
+}
+
+#[tauri::command]
+pub async fn browser_agent_action(window: WebviewWindow, id: String, action: Action) -> Reply {
+    if let Action::Resize { phone } = action {
+        let (send, receive) = channel();
+        on_app_view(&window, move |_, _| {
+            let result = view_of(&id).ok_or_else(|| Fail::new("ENOENT", "Halaman sudah dilepas."))
+                .and_then(|view| {
+                    let url = visible_url(&id, &view)?;
+                    crate::browser::set_phone(&id, phone);
+                    let size = view.frame().size;
+                    Ok(Answer { url, value: format!("{}x{}", size.width.round(), size.height.round()) })
+                });
+            let _ = send.send(result);
+        })?;
+        return receive.recv_timeout(ANSWER_TIMEOUT).map_err(|_| Fail::new("ETIMEDOUT", "Halaman tidak merespons."))?;
+    }
+    let args = serde_json::to_string(&action).map_err(|_| Fail::new("EINVAL", "Aksi tidak valid."))?;
+    let script = format!("{}({args})", include_str!("browser_action.js"));
+    evaluate(&window, id, script, true, true)
 }
 
 /// Console errors of the current document. `by_agent` is false when the user asks for them.
 #[tauri::command]
 pub async fn browser_agent_console(window: WebviewWindow, id: String, by_agent: bool) -> Reply {
-    evaluate(&window, id, CONSOLE_READ_JS, false, by_agent)
+    evaluate(&window, id, CONSOLE_READ_JS.into(), false, by_agent)
 }
 
 fn jpeg_base64(image: &NSImage) -> Option<String> {
@@ -222,7 +262,7 @@ mod tests {
 
     #[test]
     fn a_grant_limits_only_its_own_view() {
-        browser_agent_allow("limited".into(), Some(vec!["https://docs.example".into()])).unwrap();
+        update_grant("limited".into(), Some(vec!["https://docs.example".into()])).unwrap();
         assert!(open("limited", "http://localhost:5173/a", true));
         assert!(open("limited", "https://docs.example/page", true));
         assert!(open("limited", "about:blank", true));
@@ -232,7 +272,7 @@ mod tests {
         assert_eq!(browser_agent_blocked("limited".into()), None);
         assert!(!open("limited", "https://frame.test/", false));
         assert!(!has_blocked("limited"));
-        browser_agent_allow("limited".into(), None).unwrap();
+        update_grant("limited".into(), None).unwrap();
         assert!(open("limited", "https://evil.test/", true));
     }
 }

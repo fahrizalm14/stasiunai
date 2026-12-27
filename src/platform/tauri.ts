@@ -218,6 +218,7 @@ function createAgentBrowserApi(): AgentBrowserApi {
   return {
     allow: (id, origins) => call<void>('browser_agent_allow', { id, origins }),
     blocked: id => call<string | null>('browser_agent_blocked', { id }),
+    action: (id, action) => call<AgentPageAnswer>('browser_agent_action', { id, action }),
     read: id => call<AgentPageAnswer>('browser_agent_read', { id }),
     console: (id, byAgent) => call<AgentPageAnswer>('browser_agent_console', { id, byAgent }),
     screenshot: id => call<AgentPageAnswer>('browser_agent_screenshot', { id }),

@@ -6,6 +6,7 @@ import { McpError } from '../mcp/protocol.js';
 import { markedLines, maskSecrets } from '../untrusted-text.js';
 import { asList, countValue, field, isRecord, str, type Loose } from '../untrusted.js';
 import { AccessError, type BrowserAccess, type PageAnswer, type PageResult } from './access.js';
+import { actionTools, runAction } from './actions.js';
 import { consoleErrors } from './console-log.js';
 
 export const AGENT_BROWSER = 'stasiunai-browser';
@@ -43,7 +44,8 @@ const TOOLS = [
     description: 'List the console errors, uncaught exceptions and failed resources since the current page was loaded.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
-].map(tool => ({ ...tool, annotations: { readOnlyHint: tool.name !== 'browser_open', openWorldHint: true } }));
+  ...actionTools,
+].map(tool => ({ ...tool, annotations: { readOnlyHint: ['browser_read', 'browser_console', 'browser_screenshot', 'browser_wait'].includes(tool.name), openWorldHint: true } }));
 
 const oneLine = (text: string, max = 500) => maskSecrets(text, HIDDEN).replace(/\s+/g, ' ').trim().slice(0, max);
 const reply = (lines: string[], extra: Loose[] = []): Loose => ({ content: [{ type: 'text', text: lines.join('\n') }, ...extra] });
@@ -72,13 +74,18 @@ function listLines(title: string, items: unknown, describe: (item: unknown) => s
   return lines.length ? ['', title, ...lines] : [];
 }
 
+function selectorHint(item: unknown) {
+  const selector = str(field(item, 'selector'));
+  return selector ? ' selector=' + JSON.stringify(maskSecrets(selector, HIDDEN)) : '';
+}
+
 function controlLine(item: unknown) {
   const value = str(field(item, 'value'));
   const checked = field(item, 'checked');
   return [oneLine(str(field(item, 'type')), 30), JSON.stringify(oneLine(str(field(item, 'label')), 120)),
     ...(value ? [`value=${JSON.stringify(oneLine(value, 300))}`] : []),
     ...(typeof checked === 'boolean' ? [checked ? 'checked' : 'unchecked'] : []),
-    ...(field(item, 'disabled') === true ? ['disabled'] : [])].join(' ');
+    ...(field(item, 'disabled') === true ? ['disabled'] : [])].join(' ') + selectorHint(item);
 }
 
 function readReply(result: PageAnswer, offset: number) {
@@ -94,7 +101,7 @@ function readReply(result: PageAnswer, offset: number) {
     '', text.slice(offset, end) || '(no visible text)',
     ...(offset ? [] : [
       ...listLines('Controls:', page.controls, controlLine),
-      ...listLines('Links:', page.links, item => `${oneLine(str(field(item, 'text')), 120)} ${oneLine(str(field(item, 'url')))}`),
+      ...listLines('Links:', page.links, item => `${oneLine(str(field(item, 'text')), 120)} ${oneLine(str(field(item, 'url')))}${selectorHint(item)}`),
     ]),
   ]));
 }
@@ -128,6 +135,10 @@ export function createBrowserServer(access: BrowserAccess, api: AgentBrowserApi)
     if (name === 'browser_read') return readReply(await access.use(id => api.read(id), signal), countValue(args.offset) ?? 0);
     if (name === 'browser_screenshot') return screenshot(signal);
     if (name === 'browser_console') return consoleReply(signal);
+    if (actionTools.some(tool => tool.name === name)) {
+      const result = await runAction(access, api, name, args, signal);
+      return reply(pageLines(result.answer.url, result, [result.message]));
+    }
     throw new McpError('RPC', 'Unknown tool.', -32602);
   }
 

@@ -8,7 +8,14 @@ export interface AgentPageAnswer {
   value: string;
 }
 
+export type BrowserAction =
+  | { kind: 'click' | 'wait'; selector: string }
+  | { kind: 'type'; selector: string; text: string }
+  | { kind: 'scroll'; selector?: string; y: number }
+  | { kind: 'resize'; phone: boolean };
+
 export interface AgentBrowserApi {
+  action: (id: string, action: BrowserAction) => Promise<AgentPageAnswer>;
   /** Give the agent one view, limited to local servers and `origins`. `null` ends its access at once. */
   allow: (id: string, origins: string[] | null) => Promise<void>;
   /** Take the last page address that was refused because of these limits. */
