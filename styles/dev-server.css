@@ -11,7 +11,7 @@
 
 .dev-server-bar > .ui-btn { flex: none; }
 /* `.ui-btn-icon` is also the icon-only button class, which would enlarge the SVG. */
-:is(.dev-server-run, .dev-server-add) svg.ui-btn-icon { width: 14px; height: 14px; }
+:is(.dev-server-run, .dev-server-fix, .dev-server-add) svg.ui-btn-icon { width: 14px; height: 14px; }
 .dev-server-menu { margin-left: auto; }
 .dev-server-run[aria-busy="true"] { opacity: 0.6; }
 
@@ -19,6 +19,8 @@
 .dev-server-bar[hidden],
 .browser-pane:modal .dev-server-bar,
 .dev-server-run[hidden],
+.dev-server-fix[hidden],
+.dev-server-log .btn-primary[hidden],
 .dev-server-indicator[hidden],
 .dev-server-log-tabs[hidden] { display: none; }
 

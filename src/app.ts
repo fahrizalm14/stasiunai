@@ -355,6 +355,12 @@ function mountChatShell() {
     openMenu: menuOpts => popoverMenu.openMenu(menuOpts),
     toast: showToast,
     openBrowser: url => rightPanel?.openBrowser(url),
+    fillDraft: text => {
+      const filled = composer.editText(text, { keepDraft: true });
+      // On a narrow window the panel covers the composer, so the draft would stay out of sight.
+      if (filled && window.innerWidth <= 760) rightPanel?.setOpen(false);
+      return filled;
+    },
   });
   rightPanel = createRightPanel({
     shell,

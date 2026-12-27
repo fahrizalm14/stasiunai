@@ -159,6 +159,13 @@ test('starting again after a crash only launches the missing server', async () =
   await servers.stopAll();
 });
 
+test('a server that ends by itself is reported even with exit code 0', async () => {
+  const { servers, processes, failed } = harness();
+  await servers.start('/p', [web]);
+  processes[0].exit(0);
+  expect([failed.length, servers.list('/p')[0].status]).toEqual([1, 'failed']);
+});
+
 test('stopping ends every process, opens nothing, and forces a stuck one', async () => {
   const { servers, processes, opened, failed } = harness({ ignoreTerm: true });
   await servers.start('/p', [web, api]);

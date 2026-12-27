@@ -32,6 +32,7 @@ export interface DevServerOptions {
   getPlatform: () => Platform | null;
   /** The folder's main address is ready. Called once for each start. */
   onReady?: (folder: string, url: string) => void;
+  /** A server ended without being asked to, whatever its exit code. */
   onFailed?: (folder: string, server: ServerView) => void;
   /** Time between SIGTERM and SIGKILL. */
   graceMs?: number;
@@ -103,11 +104,11 @@ export function createDevServers({
     for (const stream of ['stdout', 'stderr'] as const) {
       handle.onOutput(stream, chunk => { log.write(stream, chunk); emit('log'); });
     }
-    const end = (failed: boolean) => {
+    const end = () => {
       if (!isAlive(server)) return;
       clearTimeout(server.settle);
       log.flush();
-      const unexpected = failed && server.status !== 'stopping';
+      const unexpected = server.status !== 'stopping';
       server.status = unexpected ? 'failed' : 'stopped';
       server.url = '';
       finish();
@@ -121,8 +122,8 @@ export function createDevServers({
       server.status = 'running';
       emit('state');
     }, openDelayMs);
-    handle.onError(error => { log.write('stderr', `${error.message}\n`); end(true); });
-    handle.onExit((code, signal) => end(code !== 0 || Boolean(signal)));
+    handle.onError(error => { log.write('stderr', `${error.message}\n`); end(); });
+    handle.onExit(end);
     return server;
   }
 

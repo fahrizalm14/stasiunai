@@ -3,6 +3,7 @@
 import { normalizePath } from '../core/artifact-paths.js';
 import { createServerConfig } from '../core/dev-server/config.js';
 import { detectServers, type ServerCommand } from '../core/dev-server/detect.js';
+import { serverFixPrompt } from '../core/dev-server/fix-prompt.js';
 import { createDevServers, type DevServerOptions, type ServerView } from '../core/dev-server/manager.js';
 import { onLocaleChange, t } from '../core/i18n/index.js';
 import type { Platform } from '../platform/contract.js';
@@ -21,6 +22,8 @@ export interface DevServerControlsOptions {
   openMenu: (options: { anchor: HTMLElement; items: PopoverMenuItem[]; align: 'right' }) => void;
   toast: (message: string, options?: ToastOptions) => void;
   openBrowser: (url: string) => void;
+  /** Put a prompt in the active chat's draft without sending it. False when there is no usable composer. */
+  fillDraft: (text: string) => boolean;
   timing?: Pick<DevServerOptions, 'graceMs' | 'openDelayMs'>;
 }
 
@@ -38,7 +41,7 @@ export function serverFolder(
 }
 
 export function createDevServerControls({
-  host, getPlatform, getFolder, openMenu, toast, openBrowser, timing,
+  host, getPlatform, getFolder, openMenu, toast, openBrowser, fillDraft, timing,
 }: DevServerControlsOptions) {
   const config = createServerConfig(getPlatform);
   const servers = createDevServers({
@@ -47,12 +50,18 @@ export function createDevServerControls({
     // The Browser tab belongs to the active chat, so another folder's server never takes it over.
     onReady: (folder, url) => { if (folder === getFolder()) openBrowser(url); },
     onFailed: (folder, server) => toast(t('dev_server.failed', { name: serverName(folder, server) }), {
-      tone: 'error', actionLabel: t('dev_server.log'), onAction: () => showLog(folder, server.id),
+      tone: 'error',
+      ...(folder === getFolder()
+        ? { actionLabel: t('dev_server.ask_fix'), onAction: () => askFix(folder, [server]) }
+        : { actionLabel: t('dev_server.log'), onAction: () => showLog(folder, server.id) }),
     }),
   });
   const editCommands = createServerEditDialog(host);
   const askConflict = createServerConflictDialog(host);
-  const showLog = createServerLogDialog(host, servers, serverName);
+  const showLog = createServerLogDialog(host, servers, serverName, {
+    available: folder => folder === getFolder(),
+    ask: (folder, server) => askFix(folder, [server]),
+  });
   let busy = false;
 
   function serverName(folder: string, server: ServerView) {
@@ -61,6 +70,21 @@ export function createDevServerControls({
     return twins.length > 1 ? `${name}: ${server.command}` : name;
   }
 
+  function askFix(folder: string, broken: ServerView[]) {
+    if (!broken.length) return;
+    // The active chat may have changed since the button appeared; its agent works in another folder.
+    if (folder !== getFolder()) { showLog(folder, broken[0].id); return; }
+    const filled = fillDraft(serverFixPrompt(broken.map(server => ({
+      name: serverName(folder, server),
+      folder: server.dir ? `${folder}/${server.dir}` : folder,
+      command: server.command,
+      log: servers.log(folder, server.id),
+    }))));
+    if (!filled) toast(t('dev_server.ask_fix_failed'), { tone: 'error' });
+  }
+
+  const failedServers = (folder: string) => servers.list(folder).filter(server => server.status === 'failed');
+
   const bar = document.createElement('div');
   bar.className = 'dev-server-bar';
   bar.hidden = true;
@@ -68,10 +92,12 @@ export function createDevServerControls({
   const runLabel = runBtn.querySelector<HTMLElement>('.ui-btn-label');
   const chips = document.createElement('div');
   chips.className = 'dev-server-chips';
+  const fixBtn = createUiButton({ label: ' ', size: 'sm', icon: 'sparkle', className: 'dev-server-fix' });
+  const fixLabel = fixBtn.querySelector<HTMLElement>('.ui-btn-label');
   const menuBtn = createUiButton({ variant: 'icon', size: 'sm', icon: 'more-horizontal', className: 'dev-server-menu' });
   panelLabel(menuBtn, 'title', 'dev_server.menu');
   panelLabel(menuBtn, 'aria-label', 'dev_server.menu');
-  bar.append(runBtn, chips, menuBtn);
+  bar.append(runBtn, chips, fixBtn, menuBtn);
 
   const indicator = document.createElement('button');
   indicator.type = 'button';
@@ -163,6 +189,7 @@ export function createDevServerControls({
   }
 
   runBtn.addEventListener('click', () => { const folder = getFolder(); if (folder) void run(folder); });
+  fixBtn.addEventListener('click', () => { const folder = getFolder(); askFix(folder, failedServers(folder)); });
   menuBtn.addEventListener('click', () => {
     const folder = getFolder();
     if (folder) openMenu({ anchor: menuBtn, items: menuItems(folder), align: 'right' });
@@ -229,6 +256,8 @@ export function createDevServerControls({
     // Not `disabled`: the button must be able to take focus back when its dialog closes.
     runBtn.setAttribute('aria-busy', String(busy));
     if (runLabel) panelLabel(runLabel, 'textContent', 'dev_server.run');
+    fixBtn.hidden = !list.some(server => server.status === 'failed');
+    if (fixLabel) panelLabel(fixLabel, 'textContent', 'dev_server.ask_fix');
     chips.replaceChildren(...list.map(server => createChip(folder, server)));
     renderIndicator();
   }

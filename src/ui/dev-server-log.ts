@@ -11,6 +11,7 @@ export function createServerLogDialog(
   host: HTMLElement,
   servers: Pick<DevServers, 'list' | 'log' | 'onChange'>,
   labelOf: (folder: string, server: ServerView) => string,
+  fix: { available: (folder: string) => boolean; ask: (folder: string, server: ServerView) => void },
 ) {
   const { dialog, title, body, footer } = createDialogShell(host, 'dev-server-log');
   const tabs = document.createElement('div');
@@ -19,12 +20,14 @@ export function createServerLogDialog(
   output.className = 'dev-server-log-output';
   output.tabIndex = 0;
   const closeBtn = dialogButton('btn-secondary');
-  footer.append(closeBtn);
+  const fixBtn = dialogButton('btn-primary');
+  footer.append(closeBtn, fixBtn);
   dialog.append(title, tabs, body, output, footer);
   const ctrl = manageDialog(dialog, title, closeBtn, 'dev-server-log-title');
 
   let folder = '';
   let selected = '';
+  let asked: ServerView | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let unsubscribe: (() => void) | null = null;
 
@@ -48,6 +51,7 @@ export function createServerLogDialog(
       button.setAttribute('aria-pressed', String(button.dataset.id === selected));
     }
     const current = items.find(item => item.id === selected);
+    fixBtn.hidden = !current || !fix.available(folder);
     body.textContent = current ? `${current.command} · ${t(`dev_server.status_${current.status}`)}` : '';
   }
 
@@ -66,11 +70,19 @@ export function createServerLogDialog(
   }
 
   closeBtn.addEventListener('click', () => ctrl.close());
+  fixBtn.addEventListener('click', () => {
+    asked = servers.list(folder).find(item => item.id === selected) ?? null;
+    ctrl.close();
+  });
   dialog.addEventListener('close', () => {
     unsubscribe?.();
     unsubscribe = null;
     clearTimeout(timer);
     timer = undefined;
+    // Only now: closing gives focus back to the opener, and the draft needs it after that.
+    const server = asked;
+    asked = null;
+    if (server) fix.ask(folder, server);
   });
 
   return (nextFolder: string, id = '') => {
@@ -78,6 +90,7 @@ export function createServerLogDialog(
     selected = id;
     title.textContent = t('dev_server.log_title');
     closeBtn.textContent = t('dev_server.close');
+    fixBtn.textContent = t('dev_server.ask_fix');
     output.setAttribute('aria-label', t('dev_server.log_title'));
     unsubscribe ??= servers.onChange(() => { timer ??= setTimeout(render, REFRESH_MS); });
     ctrl.open(output);
