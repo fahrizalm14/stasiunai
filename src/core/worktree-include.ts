@@ -3,6 +3,7 @@
 
 import type { DirEntry, Platform } from '../platform/contract.js';
 import { runGit } from './git.js';
+import { withWorktreePatch } from './worktree-patch.js';
 
 /** One parsed line of a .worktreeinclude file. */
 export interface IncludeRule {
@@ -197,15 +198,13 @@ export async function carryUncommitted(
   platform: Platform,
   { repo, worktree }: { repo: string; worktree: string },
 ): Promise<{ applied: boolean; copied: number }> {
-  const diff = await runGit(platform, repo, ['diff', '--binary', 'HEAD']);
-  if (diff.code !== 0) throw new Error('Gagal membaca perubahan lokal yang belum di-commit.');
-  if (diff.truncated) throw new Error('Perubahan lokal terlalu besar untuk dibawa ke worktree.');
-  let applied = false;
-  if (diff.stdout) {
-    const patch = await runGit(platform, worktree, ['apply', '--binary', '--whitespace=nowarn', '-'], diff.stdout);
+  const applied = await withWorktreePatch(platform, { cwd: repo, commit: 'HEAD' }, async ({ diff, file }) => {
+    if (diff.code !== 0) throw new Error('Gagal membaca perubahan lokal yang belum di-commit.');
+    if (!file) return false;
+    const patch = await runGit(platform, worktree, ['apply', '--binary', '--whitespace=nowarn', file]);
     if (patch.code !== 0) throw new Error('Gagal menerapkan perubahan lokal di worktree.');
-    applied = true;
-  }
+    return true;
+  });
   const listing = await runGit(platform, repo, ['ls-files', '--others', '--exclude-standard', '-z']);
   if (listing.code !== 0) throw new Error('Gagal membaca file baru yang belum di-commit.');
   if (listing.truncated) throw new Error('Daftar file lokal terlalu panjang untuk dibawa ke worktree.');

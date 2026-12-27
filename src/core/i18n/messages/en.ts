@@ -748,4 +748,10 @@ export const messages: Record<string, string> = {
   "turn_error.stalled.body": "{agent} has not sent any output for several minutes. You can keep waiting or stop it.",
   "turn_error.stalled.wait": "Keep waiting",
   "turn_error.stalled.stop": "Stop",
+  'worktree.rollbackLeftover': '{error} The worktree folder was left at {path}.',
+  'worktree.handoffPartial': '{error} Reverting failed, so the project folder may be partly changed.',
+  'worktree.ignoredWarning': 'Git ignores these files ({count}). No snapshot holds them, so they will be permanently lost:',
+  'worktree.ignoredMore': 'and {count} more',
+  'worktree.ignoredConfirm': 'Delete with files',
+  'worktree.ignoredChanged': 'The list of Git-ignored files changed. Close this dialog and check again.',
 };

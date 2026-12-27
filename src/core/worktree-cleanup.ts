@@ -6,6 +6,7 @@ import type { ConversationRecord } from './store/records.js';
 import { backgroundWorkFor, type BackgroundWorkStore } from './background-work.js';
 import { gitError, runGit } from './git.js';
 import { removeWorktree, worktreeExists } from './worktree.js';
+import { importantIgnoredFiles } from './worktree-ignored.js';
 import { readWorktreeSnapshot, restoreWorktree, snapshotWorktree } from './worktree-snapshot.js';
 
 export interface CleanupWorktree {
@@ -121,6 +122,7 @@ export function createWorktreeCleanup({
 
   /**
    * Remove a worktree, snapshotting changes first. The caller has already resolved pinned/active ownership.
+   * A worktree with important ignored files is kept, even above the limit: no snapshot could restore them.
    */
   async function removeStored(platform: Platform, conv: CleanupConversation): Promise<CleanupResult> {
     const worktree = conv.worktree;
@@ -133,6 +135,11 @@ export function createWorktreeCleanup({
       } catch {
         return { removed: false, snapshot: true };
       }
+    }
+    try {
+      if ((await importantIgnoredFiles(platform, worktree)).length) return { removed: false, snapshot: false };
+    } catch {
+      return { removed: false, snapshot: false };
     }
     let changed = true;
     try {

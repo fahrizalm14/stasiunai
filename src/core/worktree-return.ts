@@ -3,7 +3,9 @@
 
 import type { ExecResult, Platform } from '../platform/contract.js';
 import { runGit, status } from './git.js';
+import { t } from './i18n/index.js';
 import { createEntryCache, isSafeRelativePath, pathComponentsSafe } from './worktree-include.js';
+import { withWorktreePatch, type WorktreePatch } from './worktree-patch.js';
 
 const PR_TIMEOUT_MS = 120_000;
 
@@ -89,23 +91,29 @@ export interface HandoffInput {
  */
 export async function handoffToProject(
   platform: Platform,
-  { path, repo, base }: HandoffInput,
+  input: HandoffInput,
 ): Promise<{ applied: boolean; copied: number }> {
+  const { path, repo, base } = input;
   if (!path || !repo || !base) throw new Error('Informasi worktree belum lengkap.');
   if (path === repo) throw new Error('Folder worktree sama dengan folder proyek.');
   if (!await platform.fs.exists(path)) throw new Error('Folder worktree tidak ditemukan.');
   if (!await platform.fs.exists(repo)) throw new Error('Folder proyek tidak ditemukan.');
 
-  const diff = await runGit(platform, path, ['diff', '--binary', '--no-ext-diff', '--no-textconv', base]);
+  return withWorktreePatch(platform, { cwd: path, commit: base }, patch => applyToProject(platform, input, patch));
+}
+
+async function applyToProject(
+  platform: Platform,
+  { path, repo }: HandoffInput,
+  { diff, file }: WorktreePatch,
+): Promise<{ applied: boolean; copied: number }> {
   if (diff.code !== 0) throw new Error(failureMessage(diff, 'Gagal membaca perubahan worktree.'));
-  if (diff.truncated) throw new Error('Perubahan worktree terlalu besar untuk dibawa pulang.');
-  const patch = diff.stdout || '';
 
   const listing = await runGit(platform, path, ['ls-files', '--others', '--exclude-standard', '-z']);
   if (listing.code !== 0) throw new Error(failureMessage(listing, 'Gagal membaca file baru di worktree.'));
   if (listing.truncated) throw new Error('Daftar file worktree terlalu panjang untuk dibawa pulang.');
   const untracked = listing.stdout.split('\0').filter(Boolean);
-  if (!patch && !untracked.length) throw new Error('Tidak ada perubahan worktree untuk dibawa pulang.');
+  if (!file && !untracked.length) throw new Error('Tidak ada perubahan worktree untuk dibawa pulang.');
 
   const sourceEntries = createEntryCache(platform);
   const destEntries = createEntryCache(platform);
@@ -126,8 +134,8 @@ export async function handoffToProject(
     copies.push(relPath);
   }
 
-  if (patch) {
-    const check = await runGit(platform, repo, ['apply', '--check', '--binary', '--whitespace=nowarn', '-'], patch);
+  if (file) {
+    const check = await runGit(platform, repo, ['apply', '--check', '--binary', '--whitespace=nowarn', file]);
     if (check.code !== 0) {
       const names = conflictNames(check.stderr);
       throw new Error(`Konflik handoff: perubahan bertabrakan dengan isi folder proyek${names.length ? ` (${names.join(', ')})` : ''}.`);
@@ -137,8 +145,8 @@ export async function handoffToProject(
   let applied = false;
   const copied: string[] = [];
   try {
-    if (patch) {
-      const apply = await runGit(platform, repo, ['apply', '--binary', '--whitespace=nowarn', '-'], patch);
+    if (file) {
+      const apply = await runGit(platform, repo, ['apply', '--binary', '--whitespace=nowarn', file]);
       if (apply.code !== 0) throw new Error(failureMessage(apply, 'Gagal menerapkan perubahan ke folder proyek.'));
       applied = true;
     }
@@ -148,11 +156,15 @@ export async function handoffToProject(
       copied.push(dest);
     }
   } catch (error) {
-    if (applied) {
-      await runGit(platform, repo, ['apply', '-R', '--binary', '--whitespace=nowarn', '-'], patch).catch(() => {});
+    let reverted = true;
+    if (applied && file) {
+      reverted = await runGit(platform, repo, ['apply', '-R', '--binary', '--whitespace=nowarn', file])
+        .then(result => result.code === 0, () => false);
     }
     for (const dest of copied.reverse()) await platform.fs.trash(dest).catch(() => {});
-    throw error;
+    if (reverted) throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(t('worktree.handoffPartial', { error: message }), { cause: error });
   }
   return { applied, copied: copied.length };
 }
