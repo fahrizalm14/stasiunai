@@ -47,17 +47,45 @@
 .mcp-app-actions { display: flex; flex: none; gap: 4px; }
 
 .mcp-app-notice {
+  container-type: inline-size;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  min-height: 0;
+  overflow: auto;
   border-bottom: 1px solid var(--border-divider);
   background: var(--surface-subtle);
   font-size: var(--text-sm);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
-.mcp-app-notice p { margin: 0; }
-.mcp-app-notice code { flex: 1 1 200px; min-width: 0; max-height: 80px; overflow: auto; overflow-wrap: anywhere; font-size: var(--text-xs); }
+.mcp-app-notice p {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0;
+  font-weight: var(--weight-strong);
+}
+.mcp-app-notice p svg { flex: none; margin-top: 1px; color: var(--accent); }
+.mcp-app-request {
+  min-height: 3em;
+  max-height: 10em;
+  overflow: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--bg-surface);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+.mcp-app-request code { display: block; white-space: pre-wrap; font: inherit; font-family: var(--font-mono); }
+.mcp-app-request span + code { margin-top: 2px; color: var(--text-primary); }
+.mcp-app-request code + code { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border-divider); }
+.mcp-app-notice .mcp-app-actions { justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+@container (max-width: 320px) {
+  .mcp-app-notice .ui-btn { flex: 1 1 auto; min-height: 32px; height: auto; white-space: normal; }
+}
 
 .mcp-app-body { display: flex; flex-direction: column; min-width: 0; overflow: auto; }
 .mcp-app-frame { display: block; flex: 1; width: 100%; min-height: 0; border: 0; background: transparent; }

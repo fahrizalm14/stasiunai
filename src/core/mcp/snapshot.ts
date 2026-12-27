@@ -2,12 +2,38 @@
 import type { Platform } from '../../platform/contract.js';
 import { decodeFileText, readBoundedFile } from '../scoped-files.js';
 import type { AppSnapshot } from '../types.js';
-import { APP_HTML_LIMIT } from './apps.js';
+import { field, isRecord, str } from '../untrusted.js';
+import { APP_HTML_LIMIT, safeOrigins } from './apps.js';
 import type { HubCall } from './hub.js';
 
 /** Results above this stay out of the chat history. The agent's text result is not affected. */
 export const SNAPSHOT_LIMIT = 256 * 1024;
 const HASH = /^[0-9a-f]{64}$/;
+
+/** Revalidate stored view metadata before it reaches the frame or its permission prompts. */
+export function restoreSnapshot(value: unknown): AppSnapshot | undefined {
+  if (!isRecord(value)) return;
+  const server = str(value.server);
+  const tool = str(value.tool);
+  const title = str(value.title);
+  if (!server || !tool || !title) return;
+  const base = { server, tool, title };
+  if (typeof value.error === 'string' && value.error) return { ...base, error: value.error };
+  const html = str(value.html);
+  if (!HASH.test(html)) return;
+  return {
+    ...base, html,
+    ...(typeof value.connectorId === 'string' ? { connectorId: value.connectorId } : {}),
+    ...(typeof value.session === 'string' ? { session: value.session } : {}),
+    ...(isRecord(value.args) ? { args: value.args } : {}),
+    ...(isRecord(value.result) ? { result: value.result } : {}),
+    border: value.border !== false,
+    csp: {
+      connect: safeOrigins(field(value.csp, 'connect')),
+      resource: safeOrigins(field(value.csp, 'resource')),
+    },
+  };
+}
 
 async function hash(text: string): Promise<string> {
   const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
