@@ -59,6 +59,8 @@ for await (const line of console) {
 function localFixture() {
   const platform = createNodePlatform();
   const spawn = platform.proc.spawn;
+  // The spawned process is a fixture, so the test must not depend on an installed CLI.
+  platform.fs.exists = async () => true;
   const calls: string[][] = [];
   platform.proc.spawn = (_cmd, args, opts) => {
     calls.push(args);
@@ -304,6 +306,8 @@ for (const keepAlive of [false, true]) {
   test(`Claude withdraws cancelled requests and accepts a single response (warm: ${keepAlive})`, async () => {
     const platform = createNodePlatform();
     const spawn = platform.proc.spawn;
+    // The spawned process is a fixture, so the test must not depend on an installed CLI.
+    platform.fs.exists = async () => true;
     platform.proc.spawn = (_cmd, _args, opts) => spawn(process.execPath, ['-e', `
       const emit = value => console.log(JSON.stringify(value));
       for await (const line of console) {

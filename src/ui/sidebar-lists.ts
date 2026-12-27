@@ -71,6 +71,7 @@ const STATUS_ICONS: Record<string, IconName> = {
   paused: 'pause',
   blocked: 'lock',
   interrupted: 'alert-triangle',
+  done: 'check-circle',
 };
 
 function readExpandedProjects(): Set<string> {
