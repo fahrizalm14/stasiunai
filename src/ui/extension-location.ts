@@ -24,6 +24,7 @@ export type LocationOpenMenu = (opts: {
   anchor: HTMLElement;
   align?: 'left' | 'right';
   items: PopoverMenuItem[];
+  className?: string;
 }) => unknown;
 
 export function destinations(
@@ -128,7 +129,7 @@ export function locationMenu(
         onSelect: () => pickFolder(active === ALL ? (data.folder ?? '') : active || (data.folder ?? ''), choose),
       });
     }
-    openMenu({ anchor: trigger, align: 'right', items });
+    openMenu({ anchor: trigger, align: 'right', items, className: 'popover-location-menu' });
   };
   return trigger;
 }

@@ -203,6 +203,9 @@
   app-region: no-drag;
 }
 
+/* The Claude Desktop window buttons float over the expanded preview header. */
+html[data-platform="desktop"] .artifact-preview-pane:modal .artifact-preview-header { padding-left: 84px; }
+
 .artifact-preview-title {
   font-size: var(--text-xs);
   font-weight: var(--weight-medium);

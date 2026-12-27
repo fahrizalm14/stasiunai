@@ -1,6 +1,8 @@
 # MCP Apps dan paket MCPB
 
-Konektor Streamable HTTP (`http://` atau `https://`) dan stdio dapat menyediakan tampilan interaktif. Jika alat yang dipanggil agen menunjuk ke sumber `ui://` bertipe `text/html;profile=mcp-app`, StasiunAI menampilkan hasilnya di bawah langkah alat. Hasil teks tetap tersedia saat tampilan gagal dimuat. Tampilan dapat dipindahkan ke panel kanan, layar penuh, dan kembali ke chat tanpa mengulang pemanggilan alat. Host mengiklankan `inline` dan `fullscreen`. Permintaan `pip` dijawab dengan mode yang sedang aktif.
+Konektor Streamable HTTP (`http://` atau `https://`) dan stdio dapat menyediakan tampilan interaktif. Jika alat yang dipanggil agen menunjuk ke sumber `ui://` bertipe `text/html;profile=mcp-app`, StasiunAI menampilkan hasilnya di bawah langkah alat. Hasil teks tetap tersedia saat tampilan gagal dimuat. Tampilan dapat dipindahkan ke panel kanan, layar penuh, dan kembali ke chat tanpa mengulang pemanggilan alat. Host mengiklankan `inline` dan `fullscreen`. Permintaan `pip` dijawab dengan mode yang sedang aktif. Tombol layar penuh disembunyikan jika tampilan mendeklarasikan `availableDisplayModes` tanpa `fullscreen`.
+
+Host mengirim tema, variabel warna dan huruf standar (`styles.variables`), serta ukuran wadah saat inisialisasi. Perubahan berikutnya dikirim lewat `ui/notifications/host-context-changed` dan hanya memuat bagian yang berubah.
 
 Tab **Aplikasi** di panel kanan memuat pintasan dari konektor aktif dan tepercaya pada lingkup yang sedang dibuka. **Tambah pintasan** menampilkan alat yang memiliki tampilan. Saat pintasan dibuka, isi formulir bila diperlukan, lalu pilih **Jalankan** untuk memanggil konektor langsung. Membuka riwayat memulihkan hasil yang sudah disimpan. Pemanggilan alat baru dari tampilan memerlukan sesi konektor asal yang masih hidup beserta izinnya.
 

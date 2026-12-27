@@ -138,3 +138,33 @@ test('the proxy carries a closed policy by default and only names given origins'
   expect(proxyDocument('http://localhost:5173', { connect: [], resource: [] })).toContain('target = "http://localhost:5173"');
   expect(proxyDocument('null', null)).toContain('target = "*"');
 });
+
+test('the view is only switched to display modes it declared', async () => {
+  const asked: string[] = [];
+  const declared: string[][] = [];
+  open({ requestMode: mode => { asked.push(mode); return mode; }, onModes: modes => { declared.push(modes); } });
+  receive(rpc('ui/notifications/sandbox-proxy-ready'));
+  receive(rpc('ui/initialize', { appCapabilities: { availableDisplayModes: ['inline', 'pip'] } }, 1));
+  receive(rpc('ui/notifications/initialized'));
+  receive(rpc('ui/request-display-mode', { mode: 'fullscreen' }, 2));
+  await settle();
+  expect(declared).toEqual([['inline']]);
+  expect(reply(2)?.result).toEqual({ mode: 'inline' });
+  expect(asked).toEqual([]);
+});
+
+test('context updates carry only what changed, including changes made during the handshake', async () => {
+  let context: Loose = { displayMode: 'inline', theme: 'dark' };
+  const updates = () => sent.filter(message => message.method === 'ui/notifications/host-context-changed').map(message => message.params);
+  open({ context: () => context });
+  receive(rpc('ui/notifications/sandbox-proxy-ready'));
+  receive(rpc('ui/initialize', {}, 1));
+  context = { displayMode: 'inline', theme: 'light' };
+  bridge?.setContext(context);
+  expect(updates()).toEqual([]);
+  receive(rpc('ui/notifications/initialized'));
+  expect(updates()).toEqual([{ theme: 'light' }]);
+  bridge?.setContext(context);
+  bridge?.setContext({ displayMode: 'fullscreen', theme: 'light' });
+  expect(updates()).toEqual([{ theme: 'light' }, { displayMode: 'fullscreen' }]);
+});

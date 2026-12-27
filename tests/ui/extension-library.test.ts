@@ -26,8 +26,9 @@ test('one plugin library filters MCP, global and project skills and searches des
     ],
   };
   let items: PopoverMenuItem[] = [];
+  let className: string | undefined;
   libraryPage(page, data, group, partial<ExtensionLibraryHandlers>({
-    openMenu: options => { items = options.items; },
+    openMenu: options => { items = options.items; className = (options as { className?: string }).className; },
     switchScope: async () => true,
   }));
   expect(requireElement(page, '.gate-title').textContent).toBe('Plugin');
@@ -47,6 +48,8 @@ test('one plugin library filters MCP, global and project skills and searches des
   expect(items.map(i => i.label)).toEqual(['Konektor MCP', 'Buat skill', 'Buat skill dengan AI']);
   fire(requireElement(page, '.ext-location-trigger'), 'onclick');
   expect(items.filter(i => i.label).map(i => [i.label, Boolean(i.checked)])).toEqual([['Semua lokasi', false], ['Global', false], ['Proyek', true]]);
+  // This class caps the menu height when there are many projects.
+  expect(className).toBe('popover-location-menu');
 }));
 
 test('long sections preview five rows and expand with Tampilkan semua', () => withDOM(page => {

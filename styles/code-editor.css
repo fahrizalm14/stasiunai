@@ -39,6 +39,13 @@
   border-radius: var(--radius-control);
 }
 
+/* The maximized window starts 12px from the edge, so its header sits under the native window buttons. */
+html:is([data-platform="desktop"], [data-platform="tauri"]) .code-editor-window.is-maximized .editor-win-header {
+  padding-left: 72px;
+  app-region: no-drag;
+  -webkit-app-region: no-drag;
+}
+
 .editor-win-header {
   display: flex;
   align-items: center;
