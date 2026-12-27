@@ -2,6 +2,7 @@ import { continuationNote, continuationPrompt, type Continuation } from '../core
 import { t } from '../core/i18n/index.js';
 import { createSaveRetries } from '../core/storage-retry.js';
 import { diagnosticFilter, extensionsForTurn } from '../core/extensions.js';
+import type { TurnExtensions } from '../core/extensions.js';
 import { chatExtensions, type SettingsRepo } from '../core/chat-extensions.js';
 import { hasChatNetwork } from './chat-network.js';
 import { finalizeAgentSteps, recordAgentStep } from '../core/agent-steps.js';
@@ -22,6 +23,7 @@ import { attachAgentTurn, getAgentLabel, startAgentTurn } from './agents.js';
 import { canGrantTurnNetwork } from '../core/turn-network.js';
 import { canGrantTurnMcp } from '../core/turn-mcp.js';
 import { hasChatMcp } from './chat-mcp.js';
+import { mcpHubFor, relayServers, withAppViews } from '../core/mcp/turn.js';
 import { applyTurnOutcome } from './turn-outcome.js';
 import { nextId, canSend, canSendTurn, selectedModel, type AgentStep, type ChatMessage, type Conversation, type Store, type TurnUpdate } from './state.js';
 import type { createConversationService } from '../core/conversations.js';
@@ -796,6 +798,8 @@ export function createChatTurns({
           ? await extensionsForTurn(platform, repo, folder, conv.id, prompt, agent, { ...turnOptions, delivered })
           : await chatExtensions(repo, agent, backgroundFolder, prompt, turnOptions);
         withheldMcp = extensions?.withheldMcp ?? [];
+        const unavailable = (extensions as Partial<TurnExtensions> | null)?.unavailableMcp ?? [];
+        if (unavailable.length) (message.notes ??= []).push(...unavailable);
         const extSuffix = extensions?.suffix?.trim() || '';
         agentPrompt = [promptPrefix, extSuffix, promptBody].filter(Boolean).join('\n\n---\n');
         const filterDiagnostic = diagnosticFilter(extensions?.mcpServers);
@@ -806,7 +810,13 @@ export function createChatTurns({
         sessionNotes.delete(conv);
         if (extSessionKey) convExtStates?.delete(extSessionKey);
         const pinned = pinnedModel(conv, { agent, sessionId: options.sessionId, model });
-        const stream = adoption
+        // App views need the app-owned MCP session. Side chats and remote agents never load MCP.
+        const mcpServers = (extensions?.mcpServers ?? []).filter(server => server.enabled);
+        const mediated = platform.kind !== 'fake' && store.state.platformMode !== 'demo' && !options.sideChat && !options.remote;
+        const relayed = mediated && !adoption && mcpServers.length
+          ? await relayServers(mcpHubFor(platform), mcpServers, conv.id, backgroundFolder) : { servers: mcpServers, notes: [] };
+        if (relayed.notes.length) (message.notes ??= []).push(...relayed.notes);
+        const source = adoption
           // Attaching ignores the prompt and folder: the host replays the output of the turn it kept running.
           ? attachTurn(platform, agent, {
             sessionKey, fromSeq: 0, permission: options.permission, signal: controller.signal,
@@ -822,7 +832,7 @@ export function createChatTurns({
             effort, signal: controller.signal, planTasks: previousPlan?.info?.todos,
             protectWrites,
             // validateServer checks that args are strings before a server enters a turn.
-            mcpServers: (extensions?.mcpServers ?? []) as AgentOptions['mcpServers'],
+            mcpServers: relayed.servers as AgentOptions['mcpServers'],
             ...(outputRoot && !plan ? { artifactOutput: outputRoot } : {}),
             keepAlive: !extensions?.mcpServers.length && platform.kind !== 'fake' && store.state.platformMode !== 'demo',
             onBackgroundStep: raw => {
@@ -849,6 +859,8 @@ export function createChatTurns({
               else approvals.delete(conv);
             },
           }, store.state.platformMode === 'demo');
+        const stream = mediated && (adoption || mcpServers.length)
+          ? withAppViews(source, { platform, hub: mcpHubFor(platform), owner: conv.id, turn: sessionKey ?? message.id }) : source;
         armIdleTimer();
         for await (const raw of stream) {
           const event = filterDiagnostic(raw);

@@ -2,6 +2,7 @@ import { ALL, locationMenu } from './extension-location.js';
 import { createIcon } from './icons.js';
 import type { IconName } from './primitives.js';
 import type { PopoverMenuItem } from './popover.js';
+import type { BundleRef } from '../core/mcp-store.js';
 
 export interface ExtensionLibraryItem {
   kind: 'MCP' | 'Skills';
@@ -15,6 +16,7 @@ export interface ExtensionLibraryItem {
   text?: string;
   authKey?: string;
   keyBase?: string;
+  bundle?: BundleRef;
   [key: string]: unknown;
 }
 
@@ -44,6 +46,8 @@ export interface ExtensionLibraryHandlers {
   edit: (kind: 'MCP' | 'Skills', item?: ExtensionLibraryItem | null, draft?: { name?: string; text?: string }) => void;
   makeToggle: (item: ExtensionLibraryItem) => HTMLInputElement;
   info?: (item: ExtensionLibraryItem) => void;
+  installPackage?: () => void;
+  updatePackage?: (item: ExtensionLibraryItem) => void;
   remove: (item: ExtensionLibraryItem) => void;
   openMenu: (opts: { anchor: HTMLElement; align?: 'left' | 'right'; items: PopoverMenuItem[] }) => unknown;
 }
@@ -156,7 +160,7 @@ function pluginRow(
   if (!builtin) name.append(statusBadge(item));
   const meta = el('span', '', 'ext-meta');
   if (builtin) meta.append(el('span', 'Bawaan', 'ext-badge'));
-  const type = builtin ? '' : skill ? 'Skill' : 'Konektor MCP';
+  const type = builtin ? '' : skill ? 'Skill' : item.bundle ? 'Paket MCPB · v' + item.bundle.version : 'Konektor MCP';
   const parts = [type, item.description || item.target].filter(Boolean);
   if (parts.length) meta.append(el('span', parts.join(' · ')));
   copy.append(name, meta);
@@ -174,6 +178,10 @@ function pluginRow(
     if (!skill && handlers.info) {
       const showInfo = handlers.info;
       items.unshift({ label: 'Info dan alat', icon: 'info', onSelect: () => showInfo(item) });
+    }
+    if (item.bundle && handlers.updatePackage) {
+      const update = handlers.updatePackage;
+      items.push({ label: 'Perbarui dari file…', icon: 'refresh', onSelect: () => update(item) });
     }
     if (skill) {
       const text = typeof item.text === 'string' ? item.text : '';
@@ -241,6 +249,7 @@ export function libraryPage(
   const location = locationMenu(data, group, handlers.switchScope, handlers.openMenu, undefined, { allowAll: true });
   const add = button('', () => handlers.openMenu({ anchor: add, align: 'right', items: [
     { label: 'Konektor MCP', icon: 'globe', disabled: !group.mcp, onSelect: () => handlers.edit('MCP') },
+    ...(handlers.installPackage ? [{ label: 'Pasang paket MCPB…', icon: 'file' as const, onSelect: handlers.installPackage }] : []),
     { label: 'Buat skill', icon: 'layers', onSelect: () => handlers.edit('Skills') },
     { label: 'Buat skill dengan AI', icon: 'sparkle', onSelect: handlers.start },
   ] }), 'btn-primary ext-add');

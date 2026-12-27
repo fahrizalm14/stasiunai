@@ -244,6 +244,12 @@ function startedTool(block: CliRecord, state: StreamState) {
   return [{ ...step(kind, toolLabel(name), '', 'running'), key: block.id }];
 }
 
+/** `mcp__<server>__<tool>`; the call ID is forwarded to the server in `_meta`. */
+function claudeMcp(id: string | undefined, name: string | undefined, input: unknown): Pick<StepEvent, 'mcp'> {
+  const match = /^mcp__(.+?)__(.+)$/.exec(name ?? '');
+  return match && id ? { mcp: { server: match[1], tool: match[2], args: object(input), callId: id } } : {};
+}
+
 function claudeTool(block: CliRecord, state: StreamState) {
   const id = text(block.id);
   const input = object(block.input);
@@ -347,7 +353,7 @@ function messageBlocks(record: CliRecord, state: StreamState, role: 'assistant' 
       if (tool?.silent && !block.is_error) return [];
       const event = step(tool?.kind ?? 'tool', toolLabel(tool?.name) || 'Hasil alat', block.content,
         block.is_error ? 'error' : 'done');
-      const events = [tool && id ? { ...event, key: id } : event];
+      const events = [tool && id ? { ...event, key: id, ...claudeMcp(id, tool.name, tool.input) } : event];
       if (state.readOnly && block.is_error && tool?.name === 'ExitPlanMode') {
         return [...events, ...claudeDenial({ tool_name: tool.name, tool_use_id: block.tool_use_id }, state)];
       }

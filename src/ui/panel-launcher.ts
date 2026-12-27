@@ -33,6 +33,7 @@ const COUNT_LABELS: Record<string, (count: number) => string> = {
   changes: count => (count ? t('panel.count.0', { count }) : t('panel.count.1')),
   tasks: count => (count ? t('panel.count.2', { count }) : t('panel.count.3')),
   memory: count => (count ? t('panel.count.4', { count }) : t('panel.count.5')),
+  apps: count => (count ? t('apps.count', { count }) : t('apps.tab_detail')),
   artifacts: count => (count ? t('panel.count.6', { count }) : t('panel.count.7')),
 };
 

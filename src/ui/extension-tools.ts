@@ -1,6 +1,8 @@
 // MCP tool list rendering, cached probe results and the read-only "Info MCP" dialog.
 import { httpServer } from '../core/extensions.js';
 import { probeMcp } from '../core/mcp-probe.js';
+import { openMcpSession } from '../core/mcp/session.js';
+import type { BundleRef } from '../core/mcp-store.js';
 import { setButtonBusy } from './spinner.js';
 import { createIcon } from './icons.js';
 import type { IconName } from './primitives.js';
@@ -38,6 +40,7 @@ export interface McpInfoItem {
   authKey: string;
   trusted?: boolean;
   enabled?: boolean;
+  bundle?: BundleRef;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -135,7 +138,8 @@ export async function loadTools(
 ): Promise<boolean> {
   renderTools(box, { state: 'loading' });
   try {
-    const raw = await probeMcp(data.platform, cfg, cwd, { details: true });
+    const raw = cfg.env === undefined ? await probeMcp(data.platform, cfg, cwd, { details: true })
+      : await listPackageTools(data.platform, cfg, cwd);
     const tools = normalizeTools(raw) ?? [];
     const at = Date.now();
     renderTools(box, { state: 'ok', tools, at });
@@ -146,6 +150,14 @@ export async function loadTools(
     renderTools(box, { state: 'error', message: timeout ? error.message : undefined });
     return false;
   }
+}
+
+async function listPackageTools(platform: Platform, cfg: McpTurnServer, cwd: string) {
+  const session = await openMcpSession({
+    platform, cwd, timeoutMs: 30_000,
+    server: { command: cfg.target, args: cfg.args.map(String), env: cfg.env },
+  });
+  try { return await session.listTools(); } finally { session.close(); }
 }
 
 /** Show the cached list for a saved server, or an idle hint. */
@@ -172,7 +184,7 @@ export async function openMcpInfo(
   mount: HTMLElement,
   data: McpToolsContext,
   item: McpInfoItem,
-  { cwd, onEdit }: { cwd: string; onEdit?: () => void },
+  { cwd, onEdit, resolveServer }: { cwd: string; onEdit?: () => void; resolveServer?: () => Promise<McpTurnServer> },
 ): Promise<HTMLDialogElement> {
   const auth = normalizeAuth(await data.repo.getSetting(item.authKey, {}));
   const cacheKey = toolsKey(item.keyBase, item.name, item.target);
@@ -190,11 +202,14 @@ export async function openMcpInfo(
   const fact = (label: string, value: string, cls = ''): void => {
     facts.append(el('dt', label), el('dd', value, cls));
   };
-  fact('URL', item.target, 'is-mono');
+  if (item.bundle) {
+    fact('Versi paket', item.bundle.version);
+    fact('Sumber lokal', item.bundle.source);
+  } else fact('URL', item.target, 'is-mono');
   fact('Status', !item.trusted ? 'Belum diizinkan' : item.enabled ? 'Aktif' : 'Nonaktif');
   const secrets = [auth.bearer && 'Bearer token', Object.keys(auth.headers ?? {}).length && 'Header',
     Object.keys(auth.query ?? {}).length && 'Parameter URL'].filter(Boolean);
-  fact('Autentikasi', secrets.length ? secrets.join(', ') + ' tersimpan' : 'Tidak ada');
+  if (!item.bundle) fact('Autentikasi', secrets.length ? secrets.join(', ') + ' tersimpan' : 'Tidak ada');
 
   const section = el('section', '', 'ext-info-tools');
   const sectionHead = el('div', '', 'ext-section-head');
@@ -203,11 +218,16 @@ export async function openMcpInfo(
   box.setAttribute('role', 'status');
   const refresh = button('', async () => {
     setButtonBusy(refresh, true);
-    try { await loadTools(data, httpServer(item.name, item.target, auth), cwd, box, cacheKey); }
+    try {
+      const cfg = resolveServer ? await resolveServer() : httpServer(item.name, item.target, auth);
+      await loadTools(data, cfg, cwd, box, cacheKey);
+    }
     catch (error) { renderTools(box, { state: 'error', message: error instanceof Error ? error.message : undefined }); }
     finally { setButtonBusy(refresh, false); }
   }, 'ext-show-all');
   refresh.append(createIcon('refresh', { size: 14 }), el('span', 'Muat ulang'));
+  refresh.disabled = Boolean(item.bundle && (!item.trusted || !item.enabled));
+  if (refresh.disabled) refresh.title = 'Aktifkan paket di Plugin untuk menguji koneksi.';
   sectionHead.append(refresh);
   section.append(sectionHead, box);
   const body = el('div', '', 'dialog-form ext-form');

@@ -4,8 +4,8 @@ import { isInsidePath, normalizeAbsolutePath } from '../scoped-files.js';
 import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.js';
 import { CLI_AUTH_CODE, isCliAuthError, sanitizeErrorMessage } from './turn-errors.js';
 import { inclusiveInput } from './agy-usage.js';
-import { failureEvents, step } from './common.js';
-import { acpStepInfo, acpToolKind, createAcpBackground, isAcpMcpTool, isAcpWebTool } from './acp-tools.js';
+import { failureEvents, step, toolLabel } from './common.js';
+import { acpMcpCall, acpStepInfo, acpToolKind, createAcpBackground, isAcpMcpTool, isAcpWebTool } from './acp-tools.js';
 import { codexAppEvents } from './codex-app-events.js';
 
 import { array, finite, isRecord, numeric, record, records, text, type CliRecord } from './cli-data.js';
@@ -367,12 +367,13 @@ export function interactiveProtocol(options: InteractiveOptions, send: RpcWrite,
           return;
         }
         const state = item.status === 'completed' ? 'done' : item.status === 'failed' ? 'error' : 'running';
-        const kind = acpToolKind(item.kind);
-        const info = acpStepInfo(item);
+        const mcp = acpMcpCall(item);
+        const kind = mcp ? 'tool' : acpToolKind(item.kind);
+        const info = mcp ? undefined : acpStepInfo(item);
         const commandDetail = text(raw.CommandLine) || text(raw.command);
-        emit(background.track(item, { ...step(kind, text(item.title) || 'Alat',
+        emit(background.track(item, { ...step(kind, mcp ? toolLabel(mcp.tool) : text(item.title) || 'Alat',
           lines(commandDetail, records(item.content).map(part => text(record(part.content).text)).join('\n')), state, info),
-        key: id }));
+        key: id, ...(mcp ? { mcp } : {}) }));
       }
       return;
     }

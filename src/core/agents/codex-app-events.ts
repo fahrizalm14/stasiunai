@@ -76,7 +76,9 @@ export function codexAppEvents({ emit, tools, publishPlan, finish, fail, resolve
     if (!kind) return;
     const failed = ['failed', 'declined'].includes(text(item.status)) || Boolean(item.exitCode);
     const state = complete ? failed ? 'error' : 'done' : 'running';
-    const event = { ...step(kind, itemTitle(item, kind), itemDetail(item), state, codexAppItemInfo(item)), key: id };
+    const event = { ...step(kind, itemTitle(item, kind), itemDetail(item), state, codexAppItemInfo(item)), key: id,
+      ...(item.type === 'mcpToolCall' && item.server && item.tool
+        ? { mcp: { server: text(item.server), tool: text(item.tool), args: record(item.arguments), callId: id } } : {}) };
     if (kind === 'command') background.command(event);
     else emit(event);
     if (item.type === 'fileChange' && state === 'error') refused(item);

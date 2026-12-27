@@ -1,5 +1,6 @@
 // Bridge-only extension outside the host contract: processes owned by the bridge service,
 // so they survive a closed UI and can be attached again by turn ID.
+import type { McpHub } from '../core/mcp/hub.js';
 import type { KillSignal, OutputChannel, Platform, ProcessHandle, SpawnOptions } from './contract.js';
 
 export interface AttachedSession {
@@ -34,4 +35,5 @@ export interface PlatformSessions {
   kill: (turnId: string, signal?: KillSignal) => Promise<any>;
 }
 
-export type HostPlatform = Platform & { sessions?: PlatformSessions };
+/** Interactive MCP sessions of the same service. */
+export type HostPlatform = Platform & { sessions?: PlatformSessions; mcp?: McpHub };

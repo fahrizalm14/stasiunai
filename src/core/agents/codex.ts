@@ -184,7 +184,10 @@ function itemEvents(record: CliRecord, state: StreamState): AgentEvent[] {
       const fallback = item.type === 'web_search' ? toolLabel('web_search')
         : item.type === 'tool_call' ? 'Alat' : 'Alat MCP';
       const title = item.tool ? toolLabel(item.tool) : fallback;
-      return [step('tool', title, item.error ?? item.result ?? item.query ?? item.arguments, status)];
+      const event = step('tool', title, item.error ?? item.result ?? item.query ?? item.arguments, status);
+      // `exec --json` numbers its items itself, so the server never sees this ID.
+      return [item.type === 'mcp_tool_call' && item.server && item.tool
+        ? { ...event, ...(typeof item.id === 'string' ? { key: item.id } : {}), mcp: { server: text(item.server), tool: text(item.tool), args: object(item.arguments) } } : event];
     }
     case 'agent_tool_call':
     case 'collab_tool_call':

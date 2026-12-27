@@ -32,8 +32,11 @@ export interface McpServer {
 
 /** An MCP server as passed in a turn, including optional HTTP query and headers. */
 export interface McpTurnServer extends McpServer {
+  connectorId?: string;
   query?: string;
   headers?: Record<string, string>;
+  /** Environment of a stdio server, used by the app-owned session and never passed in argv. */
+  env?: Record<string, string>;
 }
 
 export interface McpTurnOptions {
@@ -152,7 +155,8 @@ export function serverConfig(opts: McpTurnOptions, agent: string): Record<string
       || (opts.mcpAccess === true && canGrantTurnMcp({ ...opts, agent })))) {
     for (const item of opts.mcpServers ?? []) {
       const { name, target, args, enabled } = validateServer(item);
-      if (!enabled) continue;
+      // `env` can hold package secrets. Such a server only runs behind the relay, which passes no environment on.
+      if (!enabled || 'env' in item) continue;
       const local = target.startsWith('/');
       const { url, headers } = endpoint(item);
       const config: Record<string, unknown> = local ? { command: target, args } : { url };

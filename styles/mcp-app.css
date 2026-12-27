@@ -1,0 +1,130 @@
+/* Interactive MCP views in the chat, in the Aplikasi tab and full screen. */
+
+.mcp-app-list { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.mcp-app-list[hidden], .mcp-app [hidden] { display: none; }
+.mcp-app { min-width: 0; }
+
+.mcp-app-stage {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+.mcp-app-stage.has-border { border: 1px solid var(--border-subtle); }
+
+/* Lifted to the top layer. These rules replace the browser's popover defaults. */
+.mcp-app-stage[data-placement="panel"],
+.mcp-app-stage[data-placement="full"] {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  max-width: none;
+  max-height: none;
+}
+.mcp-app-stage[data-placement="full"] { inset: 0; width: 100vw; height: 100vh; }
+.mcp-app-stage[data-placement="panel"] .mcp-app-body,
+.mcp-app-stage[data-placement="full"] .mcp-app-body { flex: 1; height: auto !important; min-height: 0; }
+
+.mcp-app-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 2px 4px 2px 10px;
+  border-bottom: 1px solid var(--border-divider);
+  font-size: var(--text-sm);
+}
+.mcp-app-bar > svg { flex: none; color: var(--text-secondary); }
+.mcp-app-title, .mcp-app-server { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-app-title { color: var(--text-primary); }
+.mcp-app-server { flex: 1; color: var(--text-muted); font-size: var(--text-xs); }
+.mcp-app-actions { display: flex; flex: none; gap: 4px; }
+
+.mcp-app-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-divider);
+  background: var(--surface-subtle);
+  font-size: var(--text-sm);
+}
+.mcp-app-notice p { margin: 0; }
+.mcp-app-notice code { flex: 1 1 200px; min-width: 0; max-height: 80px; overflow: auto; overflow-wrap: anywhere; font-size: var(--text-xs); }
+
+.mcp-app-body { display: flex; flex-direction: column; min-width: 0; overflow: auto; }
+.mcp-app-frame { display: block; flex: 1; width: 100%; min-height: 0; border: 0; background: transparent; }
+
+.mcp-app-error {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: var(--text-sm);
+}
+.mcp-app-text {
+  margin: 0;
+  padding: 10px;
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--text-xs);
+}
+
+.mcp-app-away {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+/* ---------- Aplikasi tab ---------- */
+.panel-apps { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.panel-apps [hidden] { display: none; }
+.panel-apps-list, .panel-apps-form { display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow-y: auto; }
+.panel-apps-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.panel-apps-head h3 { margin: 0; font-size: var(--text-sm); color: var(--text-secondary); }
+.panel-apps-rows { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; border-radius: var(--radius-md); background: var(--surface-subtle); }
+.panel-apps-row { display: flex; align-items: center; gap: 4px; padding-right: 4px; }
+.panel-apps-row + .panel-apps-row { border-top: 1px solid var(--border-divider); }
+.panel-apps-open {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.panel-apps-open:hover { background: var(--surface-hover); }
+.panel-apps-open span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.panel-apps-open span + span, .panel-apps-note { color: var(--text-muted); font-size: var(--text-xs); }
+.panel-apps-note { margin: 0; }
+.panel-apps-field { display: flex; flex-direction: column; gap: 4px; font-size: var(--text-sm); }
+.panel-apps-view { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.panel-apps-view > .panel-apps-head { padding: 6px 8px; }
+.panel-apps-slot { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
+.panel-apps-slot > .mcp-app { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.panel-apps-slot > .mcp-app > .mcp-app-stage { flex: 1; min-height: 0; border: 0; border-radius: 0; }
+.panel-apps-slot .mcp-app-body { flex: 1; height: auto !important; min-height: 0; }

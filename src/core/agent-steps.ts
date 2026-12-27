@@ -14,7 +14,7 @@ export function recordAgentStep(
   const title = String(event.title || 'Langkah');
   const detail = limitStepDetail(kind, String(event.detail || ''));
   const state = event.state || 'done';
-  const { key, output, info, background, backgroundInterrupted } = event;
+  const { key, output, info, app, background, backgroundInterrupted } = event;
   const index = steps.findLastIndex(step =>
     step.kind === kind && (key === undefined
       ? step.key === undefined && step.state === 'running' && step.title === title
@@ -24,7 +24,7 @@ export function recordAgentStep(
       id: createId(), kind, title, detail, state, textOffset,
       ...(key === undefined ? {} : { key }), ...(output ? { output } : {}),
       ...(background ? { background } : {}), ...(backgroundInterrupted ? { backgroundInterrupted } : {}),
-      ...(info ? { info } : {}),
+      ...(info ? { info } : {}), ...(app ? { app } : {}),
     });
   } else {
     const previous = steps[index];
@@ -34,7 +34,7 @@ export function recordAgentStep(
       ...(output ? { output } : {}),
       ...(background ? { background } : {}), ...(background && !previous.background ? { title } : {}),
       ...(backgroundInterrupted ? { backgroundInterrupted } : {}),
-      ...(nextInfo ? { info: nextInfo } : {}) };
+      ...(nextInfo ? { info: nextInfo } : {}), ...(app ? { app } : {}) };
     const changed = (Object.keys(next) as (keyof RecordedStep)[])
       .some(field => next[field] !== previous[field]);
     if (changed) steps[index] = next;

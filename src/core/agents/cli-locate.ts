@@ -34,7 +34,7 @@ export interface CliLocateOptions {
   codexPath?: string;
 }
 
-const COMMON_BIN_DIRS = ['/opt/homebrew/bin', '/usr/local/bin'];
+export const COMMON_BIN_DIRS = ['/opt/homebrew/bin', '/usr/local/bin'];
 const PATH_PROBE_TIMEOUT_MS = 5_000;
 
 export function cliMissingError(cli: CliName) {
@@ -94,16 +94,18 @@ async function firstFound(platform: LocatorPlatform, candidates: string[]): Prom
   return null;
 }
 
-/** Looks up the program in the login PATH. A failed probe counts as "not found". */
-async function fromLoginPath(platform: LocatorPlatform, name: string): Promise<string | null> {
+/** Absolute folders of the login PATH. A failed probe counts as empty. */
+export async function loginPathDirs(platform: LocatorPlatform): Promise<string[]> {
   let stdout = '';
   try {
     ({ stdout } = await platform.proc.run('/usr/bin/env', [], { timeout: PATH_PROBE_TIMEOUT_MS }));
   } catch {
-    return null;
+    return [];
   }
   const line = stdout.split('\n').find(text => text.startsWith('PATH='));
-  if (!line) return null;
-  const dirs = line.slice('PATH='.length).split(':').filter(dir => dir.startsWith('/'));
-  return firstFound(platform, dirs.map(dir => `${dir}/${name}`));
+  return line ? line.slice('PATH='.length).split(':').filter(dir => dir.startsWith('/')) : [];
+}
+
+async function fromLoginPath(platform: LocatorPlatform, name: string): Promise<string | null> {
+  return firstFound(platform, (await loginPathDirs(platform)).map(dir => `${dir}/${name}`));
 }

@@ -1,5 +1,8 @@
 import { test, expect } from 'bun:test';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import type { Platform } from '../../src/platform/contract.js';
 import { createFakePlatform } from '../../src/platform/fake.js';
+import { createNodePlatform } from '../../src/platform/node.js';
 import { openComposerAddMenu } from '../../src/ui/composer-add-menu.js';
 import { createSidebar, type SidebarHandlers } from '../../src/ui/sidebar.js';
 import { createStore, createConversation, type AppState, type Conversation, type Project } from '../../src/ui/state.js';
@@ -18,6 +21,7 @@ import {
 } from './dom-fixture.js';
 import { partial } from './partial-fixtures.js';
 import { appProjectFolder } from '../../src/core/cli-skills.js';
+import { testPackage } from '../fixtures/mcp-apps/package.js';
 
 type TextareaWithSelection = TestElement & {
   selectionStart: number;
@@ -35,6 +39,8 @@ interface SetupOptions {
   onPageChange?: MountExtensionsOptions['onPageChange'];
   rightPanel?: MountExtensionsOptions['rightPanel'];
   pickFolder?: MountExtensionsOptions['pickFolder'];
+  pickPackage?: MountExtensionsOptions['pickPackage'];
+  platform?: Platform;
   projects?: Project[];
   folder?: string;
   conv?: Conversation;
@@ -58,7 +64,7 @@ function requireSelect(item: PopoverMenuItem | undefined, label: string): () => 
 }
 
 function setup(main: TestElement, options: SetupOptions = {}) {
-  const platform = createFakePlatform({ home: '/home' });
+  const platform = options.platform ?? createFakePlatform({ home: '/home' });
   const settings = new Map<string, unknown>();
   const repo = {
     getSetting: async (key: string, fallback: unknown) => settings.get(key) ?? fallback,
@@ -93,6 +99,7 @@ function setup(main: TestElement, options: SetupOptions = {}) {
     popover,
     rightPanel: options.rightPanel,
     pickFolder: options.pickFolder ?? (() => {}),
+    pickPackage: options.pickPackage,
     start: async () => undefined,
     sidebar: main,
     main,
@@ -100,7 +107,7 @@ function setup(main: TestElement, options: SetupOptions = {}) {
     closeDrawer() {},
     notify: msg => { notes.push(msg); },
     persist: async c => { c.id = 'saved'; c.persisted = true; },
-    context: () => ({ repo, conv, platform, folder: '/home', projects: [], ...options }),
+    context: () => ({ repo, conv, folder: '/home', projects: [], ...options, platform }),
   });
   const rowMenu = (name: string) => {
     const btn = requireMatch(
@@ -126,6 +133,32 @@ function setup(main: TestElement, options: SetupOptions = {}) {
     editor: requireElement(main, '.ext-editor'),
   };
 }
+
+test('the Plugin menu reviews a local MCPB package before installing it', async () => {
+  const home = realpathSync(mkdtempSync('/tmp/sai-plugin-'));
+  try {
+    const packageFile = home + '/fixture.mcpb';
+    writeFileSync(packageFile, await testPackage());
+    const platform = createNodePlatform();
+    platform.fs.home = async () => home;
+    await withDOM(async main => {
+      const choices: (() => Promise<void>)[] = [];
+      const { sidebar, page, editor, add, rowMenu } = setup(main, { platform, folder: home,
+        pickPackage: (_initialPath, select) => { choices.push(() => select(packageFile)); } });
+      await invokeClick(childElements(sidebar)[0]);
+      await add('Pasang paket MCPB…');
+      expect(choices).toHaveLength(1);
+      await choices[0]();
+      expect(editor.textContent).toContain('Tinjau paket MCPB');
+      expect(editor.textContent).toContain('Tabel uji');
+      expect(page.textContent).not.toContain('Paket MCPB · v1.0.0');
+      const approve = requireItem(requireAll(editor, 'button'), item => item.textContent === 'Izinkan dan pasang', 'MCPB approval');
+      await invokeClick(approve);
+      expect(page.textContent).toContain('Paket MCPB · v1.0.0');
+      expect(rowMenu('tabel-uji').map(item => item.label)).toContain('Perbarui dari file…');
+    });
+  } finally { rmSync(home, { recursive: true, force: true }); }
+}, 15_000);
 
 test('sidebar editor locks bundled skill and saves an authored skill to the global directory', () => withDOM(async main => {
   const { add, sidebar, page, editor, platform, notes } = setup(main);
@@ -455,4 +488,36 @@ test('row menu deletes user skills and MCP servers after confirmation, never bun
   expect(notes).toEqual(['demo dihapus.', 'crm dihapus.']);
   expect(page.textContent).not.toContain('crm');
   expect(page.textContent).toContain('docs');
+}));
+
+test('turning off, changing or removing a connector ends its running sessions', () => withDOM(async main => {
+  const { rowMenu, sidebar, sync, menu, editor, platform, settings } = setup(main, { conv: partial<Conversation>({ id: 'chat-1', persisted: true }) });
+  const base = '/home/.stasiunai', url = 'https://example.org/mcp';
+  const ended: unknown[][] = [];
+  Object.assign(platform, { mcp: { revoke: async (...args: unknown[]) => { ended.push(args); } } });
+  await platform.fs.mkdirp(base);
+  await platform.fs.writeText(base + '/mcp.json', JSON.stringify({ mcpServers: { crm: { type: 'http', url } } }));
+  const key = JSON.stringify([base, 'MCP', 'crm', url]);
+  settings.set('ext.trust.' + key, true).set('ext.default.' + key, true);
+
+  await sync.open('MCP');
+  const chatSwitch = requireElement(requireElement(menu, '.ext-card'), 'input');
+  chatSwitch.checked = false;
+  await invokeChange(chatSwitch);
+  expect(ended).toEqual([['crm', null, 'chat-1', 'ext.auth.' + key]]);
+
+  await invokeClick(childElements(sidebar)[0]);
+  await requireSelect(rowMenu('crm').find(i => i.label === 'Nonaktifkan'), 'Nonaktifkan')();
+  expect(ended[1]).toEqual(['crm', null, null, 'ext.auth.' + key]);
+
+  await requireSelect(rowMenu('crm').find(i => i.label === 'Edit'), 'Edit')();
+  await invokeClick(requireMatch(editor, 'button', b => b.textContent === 'Simpan MCP'));
+  expect(ended).toHaveLength(3);
+
+  const done = requireSelect(rowMenu('crm').find(i => i.label === 'Hapus'), 'Hapus')();
+  const dialog = requireElement(main, '.panel-confirm-dialog') as unknown as ConfirmDialogElement;
+  dialog.close = value => { dialog.returnValue = value ?? ''; dialog.onclose(); };
+  invokeClick(requireMatch(dialog, 'button', b => b.textContent === 'Hapus'));
+  await done;
+  expect(ended).toHaveLength(4);
 }));

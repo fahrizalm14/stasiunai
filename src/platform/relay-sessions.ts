@@ -1,10 +1,11 @@
 // Persistent sessions in the Tauri app. A hidden page owns the agent processes and the interactive protocol
 // state, so reloading the visible page never stops a turn. The two pages talk through a native relay, using the
 // same requests and events as the dev bridge.
-import { createBridgePlatform } from './bridge.js';
+import { createBridgePlatform, type BridgePlatform } from './bridge.js';
+import { mcpClient } from './mcp-host.js';
 import { answerRpc, rpcError } from './rpc.js';
 import { sessionMethods, type SessionHost } from './session-host.js';
-import type { PlatformSessions } from './sessions.js';
+import type { HostPlatform } from './sessions.js';
 
 export interface Relay {
   /** Receive message batches in order. `PEER` arrives each time the other page connects, including after a reload. */
@@ -75,10 +76,10 @@ export function serveRelaySessions(relay: Relay, sessions: SessionHost): Promise
 }
 
 /** UI side: the same session API as the bridge. A restarted host ends the open handles with an error. */
-export function createRelaySessions(relay: Relay, { timeout = HOST_TIMEOUT_MS } = {}): PlatformSessions {
+export function createRelaySessions(relay: Relay, { timeout = HOST_TIMEOUT_MS } = {}): Required<Pick<HostPlatform, 'sessions' | 'mcp'>> {
   let hostReady = false;
   let socket: RelaySocket | null = null;
-  let sessions: PlatformSessions | null = null;
+  let platform: BridgePlatform | null = null;
 
   /** The part of WebSocket that the bridge client uses. */
   class RelaySocket extends EventTarget {
@@ -114,7 +115,7 @@ export function createRelaySessions(relay: Relay, { timeout = HOST_TIMEOUT_MS } 
       if (this.readyState === 3) return;
       clearTimeout(this.#timer);
       this.readyState = 3;
-      if (socket === this) socket = sessions = null;
+      if (socket === this) socket = platform = null;
       this.dispatchEvent(new Event('close'));
     }
   }
@@ -130,14 +131,18 @@ export function createRelaySessions(relay: Relay, { timeout = HOST_TIMEOUT_MS } 
     }
   }).catch(() => socket?.close());
 
-  const current = () => sessions ??= createBridgePlatform({
+  const connected = () => platform ??= createBridgePlatform({
     url: 'http://relay.invalid/', token: '', WebSocket: RelaySocket as unknown as typeof WebSocket,
-  }).sessions;
+  });
+  const current = () => connected().sessions;
   return {
-    start: (...args) => current().start(...args),
-    attach: (...args) => current().attach(...args),
-    status: turnId => current().status(turnId),
-    list: () => current().list(),
-    kill: (turnId, signal) => current().kill(turnId, signal),
+    sessions: {
+      start: (...args) => current().start(...args),
+      attach: (...args) => current().attach(...args),
+      status: turnId => current().status(turnId),
+      list: () => current().list(),
+      kill: (turnId, signal) => current().kill(turnId, signal),
+    },
+    mcp: mcpClient(method => (...args) => (connected().mcp[method] as (...values: unknown[]) => Promise<unknown>)(...args)),
   };
 }

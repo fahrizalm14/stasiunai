@@ -21,6 +21,33 @@ export interface StepInfo {
   fallback?: boolean;
 }
 
+/** MCP call behind a step, as reported by the CLI. Adapters fill it only from structured fields. */
+export interface McpCallRef {
+  server: string;
+  tool: string;
+  args: Record<string, unknown>;
+  /** Present only when the CLI sends the same ID to the server. */
+  callId?: string;
+}
+
+/** What a chat keeps of one interactive view, so opening history never calls a tool. */
+export interface AppSnapshot {
+  server: string;
+  connectorId?: string;
+  tool: string;
+  title: string;
+  /** Hub session of the call. It ends with the app, the stored view does not. */
+  session?: string;
+  args?: Record<string, unknown>;
+  result?: Record<string, unknown>;
+  /** SHA-256 of the HTML kept in `~/.stasiunai/apps`. */
+  html?: string;
+  csp?: { connect: string[], resource: string[] };
+  border?: boolean;
+  /** Safe reason why the view could not be prepared; the text result stays visible. */
+  error?: string;
+}
+
 /** Normalized event that every adapter emits, whatever the CLI protocol looks like. */
 export type AgentEvent =
   | { type: 'session', sessionId: string, model?: string }
@@ -40,6 +67,9 @@ export type AgentEvent =
     /** The process closed without reporting the task outcome. */
     backgroundInterrupted?: boolean,
     info?: StepInfo,
+    /** Transient: used to find the executed call, never stored. */
+    mcp?: McpCallRef,
+    app?: AppSnapshot,
   }
   | {
     type: 'usage',
@@ -71,7 +101,7 @@ export type AgentEvent =
 export type StepEvent = Extract<AgentEvent, { type: 'step' }>;
 
 /** A step as kept in the chat history, in the order it first appeared. */
-export type RecordedStep = Omit<StepEvent, 'type'> & {
+export type RecordedStep = Omit<StepEvent, 'type' | 'mcp'> & {
   id: string,
   /** Character offset in the assistant text when the step started. */
   textOffset?: number,

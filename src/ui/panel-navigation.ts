@@ -40,6 +40,7 @@ const toolsForLocale = (): LauncherTool[] => [
   { id: 'artifacts', label: t('ui.extra.30'), icon: 'layers', detail: t('ui.extra.31') },
   { id: 'browser', label: t('ui.extra.39'), icon: 'globe', detail: t('panel.browser.detail') },
   { id: 'memory', label: t('ui.extra.32'), icon: 'sparkle', detail: t('ui.extra.33') },
+  { id: 'apps', label: t('apps.tab'), icon: 'plug', detail: t('apps.tab_detail') },
   { id: 'side', label: 'Side chat', icon: 'message', detail: t('ui.extra.34') },
 ];
 

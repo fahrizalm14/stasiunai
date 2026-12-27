@@ -24,6 +24,8 @@ import { createOpeningScreen } from './ui/opening-screen.js';
 import { createToaster, type ToastOptions, type ToastTone } from './ui/toast.js';
 import { suggestAgent } from './core/limit-switch.js';
 import { artifactPathForStep, getArtifactKind, normalizePath, readImageDataUrl } from './core/artifacts.js';
+import { createAppAccess } from './ui/mcp-app/access.js';
+import { createAppsTab } from './ui/panel-apps.js';
 import { openLocalLink, openWebLink } from './ui/local-link.js';
 import { isCredentialPath, resolveSafePath } from './core/workspace-editor.js';
 import { openArtifact } from './ui/artifact-preview.js';
@@ -330,6 +332,21 @@ function mountChatShell() {
   topbarSession.className = 'chat-topbar-session';
   const topbarContext = document.createElement('div');
   topbarContext.className = 'chat-topbar-context';
+  const appAccess = createAppAccess({
+    scope() {
+      const repo = persistence.getRepo();
+      const conv = store.getActiveConversation();
+      if (!activePlatform || !repo || !homeDir || conv?.remote) return null;
+      const { projectRoot, cwd } = artifactScope(homeDir);
+      return { platform: activePlatform, repo, folder: projectRoot || normalizePath(cwd, homeDir), chatId: conv?.id ?? '' };
+    },
+    preset: () => store.getActiveConversation()?.activePermission ?? '',
+    openLink: href => openWebLink(href, {
+      openInPanel: url => rightPanel?.openBrowser(url),
+      openOutside: url => { window.open(url, '_blank', 'noopener'); },
+    }),
+    dock: () => rightPanel?.appDock ?? null,
+  });
   rightPanel = createRightPanel({
     shell,
     getPlatform: () => (canSend(store.state) ? activePlatform : null),
@@ -354,6 +371,7 @@ function mountChatShell() {
     createMemoryTab: (view, deps) => createMemoryTab(view, {
       ...deps, memory, getHome: () => homeDir || '~', toast: showToast,
     }),
+    createAppsTab: (view, deps) => createAppsTab(view, { ...deps, ...appAccess.tab }),
   });
   // Artefak and chat links → document editor. Folders outside the chat are opened only with permission.
   const documentOpener = createDocumentOpener({
@@ -660,6 +678,7 @@ function mountChatShell() {
 
   const messagesView = createMessagesView(messagesEl, {
     ...tasks.messageHandlers,
+    createAppView: app => appAccess.chatView(app),
     async onMemoryAction(id, approve) {
       const conv = store.getActiveConversation();
       const message = conv?.messages.find(item => item.id === id);
@@ -854,6 +873,13 @@ function mountChatShell() {
       return ensureStoredConversation(store, chats, conv);
     },
     pickFolder: (initialPath, onSelect) => folderPicker.open({ initialPath: initialPath || '~', onSelect }),
+    pickPackage: (initialPath, onSelect) => {
+      void filePicker.open({
+        initialPath: initialPath || '~',
+        singleFile: { title: 'Pilih paket MCPB', accept: name => /\.mcpb$/i.test(name) },
+        async onPick([file]) { if (file) await onSelect(file); },
+      });
+    },
     context: () => {
       const scope = artifactScope(homeDir);
       return { platform: activePlatform, repo: persistence.getRepo(), conv: store.getActiveConversation(),
