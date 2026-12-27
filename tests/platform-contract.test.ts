@@ -18,5 +18,6 @@ for (const name of Object.keys(contractCases)) {
     } finally {
       await rm(home, { recursive: true, force: true });
     }
-  });
+  // Some cases wait for real process timeouts.
+  }, 30_000);
 }

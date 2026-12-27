@@ -1,5 +1,6 @@
 mod files;
 mod lifecycle;
+mod login_path;
 mod notifications;
 mod preview;
 mod browser;
@@ -10,11 +11,10 @@ mod reap;
 mod relay;
 
 use serde::Serialize;
-use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::utils::config::BackgroundThrottlingPolicy;
 use tauri::{AppHandle, Manager, RunEvent, State, TitleBarStyle, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
@@ -53,7 +53,7 @@ impl From<std::io::Error> for Fail {
 pub struct Host {
     home: PathBuf,
     mock_home: bool,
-    path: Arc<OnceLock<String>>,
+    path: Arc<login_path::LoginPath>,
     procs: Arc<proc::Procs>,
     ptys: Arc<pty::Ptys>,
     preview: preview::Preview,
@@ -84,37 +84,17 @@ impl Host {
     }
 
     fn cache_login_path(&self) {
-        let home = self.home.clone();
-        let path = self.path.clone();
-        let mock = self.mock_home;
-        std::thread::spawn(move || {
-            let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-            if !Path::new(&shell).is_absolute() {
-                return;
-            }
-            let mut command = Command::new(shell);
-            command
-                .args(["-ilc", r#"/usr/bin/printf '\n__STASIUN_PATH__%s\n' "$PATH""#])
-                .current_dir(&home)
-                .env("HOME", &home)
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null());
-            if mock {
-                command.env("ZDOTDIR", &home);
-            }
-            if let Ok(mut child) = command.spawn() {
-                let reader = BufReader::new(child.stdout.take().unwrap());
-                for line in reader.take(1024 * 1024).lines().map_while(Result::ok) {
-                    if let Some(value) = line.strip_prefix("__STASIUN_PATH__") {
-                        if !value.is_empty() {
-                            let _ = path.set(value.into());
-                        }
-                    }
-                }
-                let _ = child.wait();
-            }
-        });
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+        let mut command = Command::new(&shell);
+        command.current_dir(&self.home).env("HOME", &self.home);
+        if self.mock_home {
+            command.env("ZDOTDIR", &self.home);
+        }
+        // A relative SHELL is not trusted: run nothing and keep the default PATH.
+        if !Path::new(&shell).is_absolute() {
+            command = Command::new("/usr/bin/false");
+        }
+        self.path.load(command);
     }
 }
 
