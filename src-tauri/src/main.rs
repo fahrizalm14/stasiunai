@@ -1,5 +1,6 @@
 mod files;
 mod lifecycle;
+mod notifications;
 mod preview;
 mod proc;
 mod pty;
@@ -116,19 +117,6 @@ impl Host {
 }
 
 #[tauri::command(async)]
-fn app_notify(gate: State<'_, Host>, text: String) -> Result<bool, Fail> {
-    let mut command = Command::new("/usr/bin/osascript");
-    gate.configure(&mut command);
-    let result = command
-        .args(["-e", "on run argv", "-e", "display notification (item 1 of argv) with title \"StasiunAI\"", "-e", "end run", "--", &text])
-        .output()?;
-    if !result.status.success() {
-        return Err(Fail::new("EIO", "Notifikasi gagal dikirim."));
-    }
-    Ok(true)
-}
-
-#[tauri::command(async)]
 fn app_set_badge(window: WebviewWindow, text: String) -> Result<(), Fail> {
     window.set_badge_label((!text.is_empty()).then_some(text))
         .map_err(|error| Fail::new("EIO", &error.to_string()))
@@ -156,6 +144,7 @@ fn release_page(app: &AppHandle, label: &str) {
     host.relay.disconnect(label);
     host.procs.kill_owned(label);
     if label == relay::MAIN {
+        notifications::disconnect();
         host.ptys.kill_all();
     }
 }
@@ -181,6 +170,9 @@ fn main() {
     };
     host.cache_login_path();
 
+    if !mock_home {
+        notifications::install();
+    }
     tauri::Builder::default()
         .manage(host)
         .invoke_handler(tauri::generate_handler![
@@ -188,7 +180,8 @@ fn main() {
             pty::pty_spawn, pty::pty_write, pty::pty_resize, pty::pty_kill,
             files::fs_read_text, files::fs_write_text, files::fs_append_text, files::fs_list,
             files::fs_exists, files::fs_mkdirp, files::fs_trash, files::fs_rename, files::fs_home,
-            app_notify, app_set_badge, app_open_path, preview::preview_put, preview::preview_remove,
+            notifications::app_notify, notifications::notification_listen,
+            app_set_badge, app_open_path, preview::preview_put, preview::preview_remove,
             lifecycle::app_lock_data, lifecycle::app_set_quit_guard, relay::relay_listen, relay::relay_send,
         ])
         .setup(move |app| {
@@ -260,6 +253,7 @@ fn main() {
             RunEvent::Reopen { .. } => lifecycle::show(app),
             RunEvent::Exit => {
                 let host = app.state::<Host>();
+                notifications::disconnect();
                 host.ptys.kill_all();
                 let groups = [host.procs.groups(), host.ptys.groups()].concat();
                 reap::stop_descendants(std::process::id() as i32, &groups);

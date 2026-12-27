@@ -171,10 +171,20 @@ const spawnPty: Platform['pty']['spawn'] = (opts = {}) => {
   } satisfies PtyHandle;
 };
 
+export function listenForNotificationClicks(callback: (id: unknown) => void) {
+  const onClick = new (api()!.core.Channel)<unknown>();
+  onClick.onmessage = callback;
+  return call<void>('notification_listen', { onClick });
+}
+
 export function createTauriPlatform(): Platform {
   const granted = async () => 'granted' as const;
-  const app: Omit<Platform['app'], 'notify'> & { notify: (text: string) => Promise<boolean> } = {
+  const app: Omit<Platform['app'], 'notify'> & {
+    notify: (text: string) => Promise<boolean>;
+    notifyChat: (text: string, conversationId: string) => Promise<boolean>;
+  } = {
     notify: text => call<boolean>('app_notify', { text }),
+    notifyChat: (text, conversationId) => call<boolean>('app_notify', { text, conversationId }),
     setBadge: text => call('app_set_badge', { text }),
     openPath: path => call('app_open_path', { path }),
   };

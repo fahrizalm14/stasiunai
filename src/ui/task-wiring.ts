@@ -49,6 +49,7 @@ export type ToastFn = (message: string, options?: ToastOptions) => void;
  * so they are added here; the host may leave them out.
  */
 type NotifyApp = Platform['app'] & {
+  notifyChat?: (text: string, conversationId: string) => Promise<boolean>;
   notificationAccessState?: () => Promise<unknown>;
   requestNotificationAccess?: () => Promise<unknown>;
 };
@@ -164,14 +165,14 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     const platform = getPlatform();
     const hasOptions = Object.keys(options).length > 0;
     void (async () => {
+      const app = platform?.app as NotifyApp | undefined;
       let shown = false;
       try {
         // A host may answer with a boolean; a plain void result means the notice was not shown here.
-        const result: unknown = await platform?.app?.notify?.(text);
+        const result: unknown = app?.notifyChat ? await app.notifyChat(text, conversationId) : await app?.notify?.(text);
         shown = result === true;
       } catch { /* Use the in-app fallback. */ }
       if (shown) return;
-      const app = platform?.app as NotifyApp | undefined;
       let access: unknown = 'unavailable';
       try { access = await app?.notificationAccessState?.() ?? 'unavailable'; } catch { /* Use a plain toast. */ }
       if (!notificationOffered && access === 'prompt' && app?.requestNotificationAccess) {

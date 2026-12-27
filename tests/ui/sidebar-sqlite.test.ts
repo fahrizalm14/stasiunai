@@ -1,3 +1,4 @@
+import { openNotificationChat } from '../../src/ui/notification-click.js';
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { inTemp } from '../temp.js';
@@ -103,7 +104,11 @@ test('project and history actions use SQLite, with the final reply available to 
   });
   await restarted.init(platform);
   expect(restartedStore.state.archivedConversationRows.map(row => row.id)).toEqual([conv.id]);
-  await restarted.openConversation(conv.id);
+  let opening: Promise<void> | undefined;
+  openNotificationChat(restartedStore.state, conv.id, id => { opening = restarted.openConversation(id); }, message => {
+    throw new Error(message);
+  });
+  await opening;
   const archived = restartedStore.getActiveConversation();
   expect(archived).toMatchObject({ id: conv.id, archived: true, loaded: true });
   expect(requireLast(archived.messages, 'archived assistant message').text).toBe('Here is a unique answer');

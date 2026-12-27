@@ -1,4 +1,13 @@
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=src/notifications.m");
+        cc::Build::new()
+            .file("src/notifications.m")
+            .flag("-fobjc-arc")
+            .flag("-fblocks")
+            .compile("notifications");
+        println!("cargo:rustc-link-lib=framework=UserNotifications");
+    }
     let commands = &[
         "proc_spawn",
         "proc_write",
@@ -18,6 +27,7 @@ fn main() {
         "fs_trash",
         "fs_home",
         "app_notify",
+        "notification_listen",
         "app_set_badge",
         "app_open_path",
         "preview_put",

@@ -1,3 +1,4 @@
+import { openNotificationChat } from '../../src/ui/notification-click.js';
 import { expect, test } from 'bun:test';
 import { createComposer } from '../../src/ui/composer.js';
 import { createMessageNode, type MessageNodeHandlers } from '../../src/ui/message-node.js';
@@ -1265,4 +1266,21 @@ test('Tanya is available for local and worktree Codex and ACP chats, but stays l
   expect(pill.textContent).toBe('Terbatas');
   pill.dispatchEvent(new Event('click'));
   expect(requireAll(root, '.popover-item').find(node => (node.textContent ?? '').startsWith('Tanya'))).toBeUndefined();
+}));
+
+test('notification clicks preserve the composer draft across chats', () => withDOM(root => {
+  const { store, conv, composer, textarea } = readyComposer(root, async () => true);
+  const other = store.addConversation({ persisted: true, loaded: true });
+  store.selectConversation(conv.id);
+  composer.render(store.state, conv);
+  textarea.value = 'Draf belum dikirim';
+  textarea.dispatchEvent(new Event('input'));
+  const click = (id: string) => openNotificationChat(store.state, id, target => {
+    store.selectConversation(target);
+    composer.render(store.state, store.getActiveConversation());
+  }, message => { throw new Error(message); });
+  click(other.id);
+  expect(textarea.value).toBe('');
+  click(conv.id);
+  expect(textarea.value).toBe('Draf belum dikirim');
 }));
