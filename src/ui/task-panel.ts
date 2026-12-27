@@ -55,7 +55,9 @@ export function sidebarConversationStatus(conv: Conversation, queue: TaskQueue) 
   if (prompt?.kind === 'question') return { label: 'Butuh jawaban', tone: 'question', queued: status?.queued ?? 0 };
   if (prompt?.kind === 'network') return { label: 'Koneksi gagal', tone: 'blocked', queued: status?.queued ?? 0 };
   if (prompt?.kind === 'blocked') return { label: 'Terblokir oleh izin', tone: 'blocked', queued: status?.queued ?? 0 };
-  return status;
+  if (status) return status;
+  if (conv.unreadDone) return { label: 'Selesai', tone: 'done', queued: 0 };
+  return null;
 }
 
 export interface BackgroundTaskItem {

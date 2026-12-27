@@ -143,8 +143,9 @@ const turns = createChatTurns({
   notify: showToast,
   onApprovalRequested: (conv, request) => tasks.notifyApproval(conv, request),
 });
-/** Set once the shell is mounted, because the folder picker lives there. */
+/** Set once the shell is mounted, because the folder picker and chat selector live there. */
 let openChatFolderPicker: ((conv: Conversation, currentCwd: string) => void) | null = null;
+let openChatById: ((id: string) => void) | null = null;
 const tasks = createTaskFeatures({
   store, getTurns: () => turns, persistence, quota,
   getPlatform: () => (canSend(store.state) ? activePlatform : null),
@@ -158,6 +159,7 @@ const tasks = createTaskFeatures({
   onChooseFolder: (conv, currentCwd) => {
     if (!conv.worktreeMissing) openChatFolderPicker?.(conv, currentCwd);
   },
+  onSelectConversation: id => openChatById?.(id),
 });
 const prewarmer = createAgentPrewarmer({
   store,
@@ -480,6 +482,7 @@ function mountChatShell() {
     syncExtensions.close();
     void persistence.openConversation(id);
   }
+  openChatById = selectChat;
   const searchModal = createSearchModal(shell, {
     getState: () => store.state,
     searchStored: persistence.searchConversations,
@@ -535,6 +538,9 @@ function mountChatShell() {
     async onCompact(conv, options) { await compactChat(conv, options); },
   });
   tasks.setToast((message, options) => toaster?.show(message, options));
+  const clearUnreadOnFocus = () => tasks.clearActiveUnread();
+  window.addEventListener('focus', clearUnreadOnFocus);
+  document.addEventListener('visibilitychange', clearUnreadOnFocus);
 
   // Optional (off by default): extract pending session memories when the user leaves a conversation.
   // Shared suggestions wait for explicit promotion in the Memori tab.
