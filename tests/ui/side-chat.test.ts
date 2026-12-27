@@ -147,6 +147,43 @@ test('only one side question runs at a time', async () => {
   expect(side.get(conv.id)).toBeNull();
 });
 
+test('closing a reopened side chat stops its answer after the previous run exits', async () => {
+  const conv = makeConv();
+  const { fake, side } = makeEnv(conv);
+  const exits: (() => void)[] = [];
+  const stopped: number[] = [];
+  fake.proc.spawn = (): ProcessHandle => {
+    const index = exits.length;
+    return {
+      pid: Promise.resolve(null),
+      onOutput() {},
+      onExit(fn) { exits.push(() => fn(null, 'SIGINT')); },
+      onError() {},
+      async write() {},
+      async end() {},
+      async kill() { stopped.push(index); },
+    };
+  };
+
+  side.ask(conv, '/btw satu');
+  const first = requireSide(side, conv.id);
+  await until(() => exits.length === 1, 'first process');
+  side.close(conv.id);
+  side.ask(conv, '/btw dua');
+  try {
+    await until(() => exits.length === 2, 'second process');
+    exits[0]();
+    await until(() => !first.busy, 'first answer cleanup');
+
+    side.close(conv.id);
+    await Promise.resolve(); // The adapter sends SIGINT on the next microtask.
+    expect(stopped).toEqual([0, 1]);
+    expect(side.get(conv.id)).toBeNull();
+  } finally {
+    exits.forEach(exit => exit());
+  }
+});
+
 test('Codex uses an ephemeral read-only session and leaves the parent unchanged', async () => {
   const conv = makeConv({ activeAgent: 'codex', sessions: { codex: 'thread-9' }, messages: [
     { role: 'user', text: 'Konteks utama' }, { role: 'assistant', text: 'Jawaban utama' },

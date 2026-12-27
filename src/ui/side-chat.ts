@@ -130,7 +130,7 @@ export function createSideChats({ store, getPlatform, notify = () => {} }: SideC
       const current = chat.messages.find(item => item.id === answer.id);
       if (current?.state === 'running') sides.updateMessage(conv.id, answer.id, { state: 'error', text: 'Side chat dihentikan.' });
       chat.busy = false;
-      controllers.delete(conv.id);
+      if (controllers.get(conv.id) === controller) controllers.delete(conv.id);
       store.notify();
     }
   }
