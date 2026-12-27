@@ -2,6 +2,8 @@
 
 import { resolveBrowserUrl } from '../core/browser-url.js';
 import { t } from '../core/i18n/index.js';
+import { isTauri } from '../platform/tauri.js';
+import { createNativeBrowserSurface } from './native-browser.js';
 import { createExpandablePane } from './expandable-pane.js';
 import { createIcon } from './icons.js';
 import type { IconName } from './primitives.js';
@@ -98,7 +100,9 @@ export function createBrowserTab(
   const histories = new WeakMap<object, BrowserHistory>();
   const noChat = {};
   let owner: object = noChat;
-  let frame: HTMLIFrameElement | null = null;
+  let frame: HTMLElement | null = null;
+  // The Tauri app draws real web pages natively; other modes keep the iframe.
+  const native = isTauri() ? createNativeBrowserSurface() : null;
 
   function history(): BrowserHistory {
     let found = histories.get(owner);
@@ -127,7 +131,7 @@ export function createBrowserTab(
     reloadBtn.disabled = !page;
     external.hidden = !page;
     if (page) external.href = page.url;
-    note.hidden = !page || page.local;
+    note.hidden = Boolean(native) || !page || page.local;
     empty.hidden = Boolean(page);
     stage.hidden = !page;
     address.value = page?.url ?? '';
@@ -136,6 +140,7 @@ export function createBrowserTab(
 
   function clearFrame() {
     frame = null;
+    native?.setActive(false);
     stage.replaceChildren();
     setLoading(false);
   }
@@ -146,6 +151,12 @@ export function createBrowserTab(
     clearFrame();
     const { entries, index } = history();
     if (!entries[index]) return;
+    if (native) {
+      frame = native.element;
+      stage.append(frame);
+      native.load(entries[index].url);
+      return;
+    }
     const next = createBrowserFrame(entries[index].url);
     frame = next;
     setLoading(true);
@@ -196,11 +207,16 @@ export function createBrowserTab(
       restore();
       owner = next;
       clearFrame();
+      native?.close();
       render();
     },
     onShow() {
       if (!frame && history().entries.length) load();
+      else if (frame) native?.setActive(true);
     },
-    onHide: () => restore(),
+    onHide() {
+      restore();
+      native?.setActive(false);
+    },
   };
 }

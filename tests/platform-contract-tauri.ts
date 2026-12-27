@@ -1,6 +1,6 @@
 import { lockData, LOCK_FILE, LOCK_SQL } from '../src/platform/data-lock.js';
 import { createRelaySessions } from '../src/platform/relay-sessions.js';
-import { createTauriPlatform, createTauriRelay, keepTauriLinksOutside, setTauriQuitGuard } from '../src/platform/tauri.js';
+import { createTauriPlatform, createTauriRelay, keepTauriLinksOutside, setTauriQuitGuard, tauriBrowser } from '../src/platform/tauri.js';
 import { createArtifactFrame, releaseArtifactPreview } from '../src/ui/artifact-preview.js';
 import { createBrowserTab } from '../src/ui/panel-browser.js';
 import { createMarkdownView } from '../src/ui/markdown.js';
@@ -24,6 +24,7 @@ if (!sessionStorage.getItem('reloaded')) {
 }
 
 async function check(name: string, run: () => Promise<void>) {
+  await platform.fs.appendText(`${home}/progress`, `${new Date().toISOString()} ${name}\n`);
   try {
     await run();
     results[name] = 'pass';
@@ -115,14 +116,106 @@ await check('artifact iframe denies native command and runs script', async () =>
   }
 });
 
-await check('Browser iframe denies native command', async () => {
-  const url = await platform.fs.readText(`${home}/browser-fixture-url`);
+// The bundled fixture page has no styles; give the Browser tab a size for its native view.
+function mountBrowser() {
   const container = document.createElement('section');
-  const browser = createBrowserTab(container);
-  if (!browser.open(url)) throw new Error('Browser tab refused the fixture URL');
-  const iframe = container.querySelector('iframe');
-  if (!iframe) throw new Error('Browser tab did not mount an iframe');
-  await checkFrame(iframe, container);
+  container.style.cssText = 'position: fixed; left: 40px; top: 60px; width: 400px; height: 300px; display: flex';
+  const style = document.createElement('style');
+  style.textContent = '.browser-pane { all: unset; display: flex; flex: 1; flex-direction: column } .browser-stage { display: flex; height: 240px } .browser-native { flex: 1 } .browser-pane:modal { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none }';
+  // The Browser tab replaces the content of its container.
+  document.head.append(style);
+  document.body.append(container);
+  return { container, browser: createBrowserTab(container) };
+}
+
+async function pageState(ready: (state: Awaited<ReturnType<typeof tauriBrowser.state>>) => boolean, label: string) {
+  const deadline = Date.now() + 8000;
+  await platform.fs.appendText(`${home}/progress`, `  wait ${label}\n`);
+  let state = await tauriBrowser.state();
+  while (!ready(state)) {
+    if (Date.now() > deadline) throw new Error(`${label}: ${JSON.stringify(state)}`);
+    await new Promise(resolve => setTimeout(resolve, 100));
+    state = await tauriBrowser.state();
+  }
+  return state;
+}
+
+const browserTab = mountBrowser();
+
+await check('Browser native view shows a page that cannot reach native commands', async () => {
+  const url = await platform.fs.readText(`${home}/browser-fixture-url`);
+  if (!browserTab.browser.open(url)) throw new Error('Browser tab refused the fixture URL');
+  if (browserTab.container.querySelector('iframe')) throw new Error('The Tauri app mounted an iframe');
+  const state = await pageState(page => page.visible && ['blocked', 'reachable'].includes(page.title), 'fixture page');
+  if (state.title !== 'blocked') throw new Error('The page reached a native command');
+});
+
+await check('Browser native view follows its area', async () => {
+  const area = browserTab.container.querySelector('.browser-native')!;
+  const matches = () => {
+    const box = area.getBoundingClientRect();
+    return pageState(page => page.visible && Math.abs(page.width - box.width) < 1 && Math.abs(page.height - box.height) < 1
+      && Math.abs(page.x - box.left) < 1, 'area');
+  };
+  await matches();
+  browserTab.container.style.width = '300px';
+  browserTab.container.style.left = '90px';
+  await matches();
+});
+
+await check('Browser native view fills the window when expanded', async () => {
+  const button = browserTab.container.querySelector<HTMLButtonElement>('.browser-expand')!;
+  const pane = browserTab.container.querySelector<HTMLElement>('.browser-pane')!;
+  button.click();
+  await pageState(page => page.visible && Math.abs(pane.offsetWidth - innerWidth) < 1 && Math.abs(page.width - innerWidth) < 1, 'expanded');
+  button.click();
+  await pageState(page => page.visible && page.width < innerWidth / 2, 'docked again');
+});
+
+await check('Browser native view hides under HTML and with the tab', async () => {
+  const covers: [string, () => () => void][] = [
+    ['dialog', () => {
+      const dialog = document.createElement('dialog');
+      document.body.append(dialog);
+      dialog.showModal();
+      return () => dialog.remove();
+    }],
+    ...['popover-menu', 'ui-popover-list', 'resume-panel', 'toast'].map((name): [string, () => () => void] => [name, () => {
+      // Only a corner of the area, away from the sample points.
+      const cover = document.createElement('div');
+      cover.className = name;
+      cover.style.cssText = 'position: fixed; left: 100px; top: 150px; width: 30px; height: 20px; z-index: 50';
+      document.body.append(cover);
+      return () => cover.remove();
+    }]),
+    ['tab hidden', () => {
+      browserTab.browser.onHide();
+      return () => browserTab.browser.onShow();
+    }],
+  ];
+  for (const [name, cover] of covers) {
+    const remove = cover();
+    await pageState(page => !page.visible, name);
+    remove();
+    await pageState(page => page.visible, `after ${name}`);
+  }
+});
+
+await check('Browser native view rejects other addresses', async () => {
+  const own = location.href;
+  for (const url of ['file:///etc/hosts', 'tauri://localhost/', own, 'javascript:alert(1)', 'http://example.com/', 'https://u:p@example.com/']) {
+    const refused = await tauriBrowser.navigate(url).then(() => false, () => true);
+    if (!refused) throw new Error(`Accepted ${url}`);
+  }
+});
+
+await check('Browser native view opens github.com', async () => {
+  // Needs a network connection.
+  await tauriBrowser.navigate('https://github.com/');
+  await pageState(page => page.url.startsWith('https://github.com') && page.title.includes('GitHub'), 'GitHub');
+  browserTab.browser.setConversation({ id: 'other' } as Parameters<typeof browserTab.browser.setConversation>[0]);
+  await pageState(page => !page.url && !page.visible, 'closed view');
+  browserTab.container.remove();
 });
 
 await check('double-clicking the title zooms the window and restores it', async () => {

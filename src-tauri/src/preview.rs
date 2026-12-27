@@ -32,6 +32,10 @@ impl Preview {
         Ok(Self { address, documents })
     }
 
+    pub fn address(&self) -> &str {
+        &self.address
+    }
+
     fn put(&self, html: String) -> Result<String, Fail> {
         if html.len() > MAX_DOCUMENT {
             return Err(Fail::new("EFBIG", "Pratinjau HTML terlalu besar."));

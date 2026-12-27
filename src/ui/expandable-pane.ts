@@ -23,6 +23,10 @@ export function createExpandablePane(pane: HTMLDialogElement, button: HTMLElemen
     pane.open = false;
     pane.removeAttribute('role');
     pane.showModal();
+    // WKWebView keeps the docked size in the top layer until the pane is laid out from scratch.
+    pane.style.display = 'none';
+    void pane.offsetWidth;
+    pane.style.display = '';
     expanded = true;
     onChange(true);
     button.focus();
