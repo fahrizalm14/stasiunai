@@ -2,12 +2,18 @@
    Every color, size, radius, motion and layer used by the app comes from here.
    The two dark blocks (system preference + explicit data-theme) must stay identical. */
 
+/* Fira Code faces are registered at runtime from the copied asset (see src/ui/code-appearance.ts). */
 :root {
   color-scheme: light dark;
 
   /* Typography */
   --font-sans: "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --font-mono: "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+  /* Code surfaces only (editor, chat code, diff, file preview). UI text keeps --font-sans. */
+  --font-code: "Fira Code", "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+  --code-font-size: 13px;
+  --code-line-height: 1.5;
+  --code-ligatures: normal;
   --weight-regular: 400;
   --weight-medium: 500;
   --weight-strong: 600;
@@ -307,6 +313,100 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
+}
+
+/* Code palette (One Light / One Dark), used by the editor, chat code, diff and file previews.
+   Default follows the app theme. An explicit data-code-theme always wins over data-theme.
+   Light values live on :root, dark values on the dark selectors below. */
+:root,
+:root[data-code-theme="one-light"] {
+  --code-bg: #fafafa;
+  --code-fg: #383a42;
+  --code-comment: #a0a1a7;
+  --code-gutter: #9d9d9f;
+  --code-gutter-active: #383a42;
+  --code-active-line: #f0f0f1;
+  --code-selection: #e5e5e6;
+  --code-cursor: #526fff;
+  --code-match: #d7d7d8;
+  --code-indent: #e5e5e6;
+  --code-keyword: #a626a4;
+  --code-string: #50a14f;
+  --code-number: #986801;
+  --code-function: #4078f2;
+  --code-type: #c18401;
+  --code-variable: #e45649;
+  --code-operator: #0184bc;
+  --code-tag: #e45649;
+  --code-attribute: #986801;
+  --code-builtin: #c18401;
+  --code-regexp: #0184bc;
+  --code-meta: #4078f2;
+  --code-bracket-1: #4078f2;
+  --code-bracket-2: #a626a4;
+  --code-bracket-3: #0184bc;
+  --code-bracket-4: #986801;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-code-theme]) {
+    --code-bg: #282c34;
+    --code-fg: #abb2bf;
+    --code-comment: #5c6370;
+    --code-gutter: #495162;
+    --code-gutter-active: #abb2bf;
+    --code-active-line: #2c313c;
+    --code-selection: #3e4451;
+    --code-cursor: #528bff;
+    --code-match: #515a6b;
+    --code-indent: #3b4048;
+    --code-keyword: #c678dd;
+    --code-string: #98c379;
+    --code-number: #d19a66;
+    --code-function: #61afef;
+    --code-type: #e5c07b;
+    --code-variable: #e06c75;
+    --code-operator: #56b6c2;
+    --code-tag: #e06c75;
+    --code-attribute: #d19a66;
+    --code-builtin: #e5c07b;
+    --code-regexp: #56b6c2;
+    --code-meta: #61afef;
+    --code-bracket-1: #61afef;
+    --code-bracket-2: #c678dd;
+    --code-bracket-3: #56b6c2;
+    --code-bracket-4: #e5c07b;
+  }
+}
+
+:root[data-theme="dark"]:not([data-code-theme]),
+:root[data-code-theme="one-dark"] {
+  --code-bg: #282c34;
+  --code-fg: #abb2bf;
+  --code-comment: #5c6370;
+  --code-gutter: #495162;
+  --code-gutter-active: #abb2bf;
+  --code-active-line: #2c313c;
+  --code-selection: #3e4451;
+  --code-cursor: #528bff;
+  --code-match: #515a6b;
+  --code-indent: #3b4048;
+  --code-keyword: #c678dd;
+  --code-string: #98c379;
+  --code-number: #d19a66;
+  --code-function: #61afef;
+  --code-type: #e5c07b;
+  --code-variable: #e06c75;
+  --code-operator: #56b6c2;
+  --code-tag: #e06c75;
+  --code-attribute: #d19a66;
+  --code-builtin: #e5c07b;
+  --code-regexp: #56b6c2;
+  --code-meta: #61afef;
+  --code-bracket-1: #61afef;
+  --code-bracket-2: #c678dd;
+  --code-bracket-3: #56b6c2;
+  --code-bracket-4: #e5c07b;
 }
 
 @media (prefers-reduced-motion: reduce) {

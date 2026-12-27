@@ -37,6 +37,7 @@
     "typecheck": "tsc -p . --pretty false"
   },
   "devDependencies": {
+    "@fontsource/fira-code": "5",
     "@tauri-apps/cli": "2.13.1",
     "@types/bun": "1.5.0",
     "@xmldom/xmldom": "0.8.10",

@@ -120,23 +120,31 @@ export async function loadCodeMirrorMode(modeKey: string | null): Promise<void> 
 // Only the CodeMirror 5 surface and addons used by the workspace editor.
 type Cursor = { line: number, ch: number };
 export type CodeMirrorDoc = { getValue?: () => string, setValue?: (text: string) => void };
+/** One token from CodeMirror's lexer for a single line; `type` is the CM 5 style class list or null. */
+export type CodeMirrorLineToken = { start: number, end: number, string: string, type: string | null };
+export interface CodeMirrorMarker { clear(): void }
 export interface CodeMirrorEditor {
   getValue(): string;
   setValue?(text: string): void;
   getCursor?(): Cursor;
   setCursor?(cursor: Cursor): void;
-  getScrollInfo?(): { left: number, top: number };
+  getScrollInfo?(): { left: number, top: number, clientHeight?: number };
   scrollTo?(left: number, top: number): void;
   getDoc?(): CodeMirrorDoc;
   swapDoc?(doc: CodeMirrorDoc): void;
   clearHistory?(): void;
   setOption?(key: 'mode' | 'lineWrapping' | 'readOnly', value: ReturnType<typeof modeForPath>['mode'] | boolean): void;
-  on?(event: 'change' | 'cursorActivity', listener: () => void): void;
+  on?(event: 'change' | 'cursorActivity' | 'scroll', listener: () => void): void;
   focus?(): void;
   refresh?(): void;
   somethingSelected?(): boolean;
   indentSelection?(direction: 'add' | 'subtract'): void;
   replaceSelection?(text: string, direction: 'end'): void;
+  lineCount?(): number;
+  getLine?(line: number): string;
+  getLineTokens?(line: number): CodeMirrorLineToken[];
+  lineAtHeight?(height: number, mode: 'local'): number;
+  markText?(from: Cursor, to: Cursor, options: { className: string }): CodeMirrorMarker;
 }
 
 export interface CodeMirrorFactory {

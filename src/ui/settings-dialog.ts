@@ -8,13 +8,15 @@ import { manageDialog } from './dialog-lifecycle.js';
 import { setButtonBusy } from './spinner.js';
 import { createIcon } from './icons.js';
 import { createUiButton, createUiInput, createUiSegmented, createUiSelect } from './primitives.js';
+import { createCodeAppearanceFields, type CodeAppearanceSettingsHandlers } from './settings-code-appearance.js';
+import { settingsSection } from './settings-section.js';
 import { LOCALES, getLocale, onLocaleChange, t } from '../core/i18n/index.js';
 import type { Locale } from '../core/i18n/index.js';
 import type { ModelInfo } from './agents.js';
 import type { IconName } from './primitives.js';
 import type { AgentId, EffortLevel, GlobalDefaults, PermissionPreset } from './state.js';
 
-export interface SettingsDialogHandlers {
+export interface SettingsDialogHandlers extends CodeAppearanceSettingsHandlers {
   getModelsByAgent?: () => Record<string, ModelInfo[]>;
   onSaveDefaults?: (defaults: GlobalDefaults) => Promise<void>;
   getTheme?: () => string;
@@ -335,7 +337,8 @@ export function createSettingsDialog(mountPoint: HTMLElement, handlers: Settings
   const lifecycle = manageDialog(dialog, title, saveBtn, 'stasiun-gate-title');
   const { close } = lifecycle;
   const autoExtract = createExtractModeField(handlers);
-  const appearance = settingsSection('Tampilan & bahasa', 'Preferensi tampilan berlaku langsung tanpa perlu disimpan.', languageField, themeField);
+  const codeAppearance = createCodeAppearanceFields(handlers);
+  const appearance = settingsSection('Tampilan & bahasa', 'Preferensi tampilan berlaku langsung tanpa perlu disimpan.', languageField, themeField, ...codeAppearance.rows);
   appearance.id = 'settings-section-general';
   const memory = settingsSection('Penyimpanan memori', 'Atur bagaimana StasiunAI menyarankan dan menyimpan memori lintas sesi.', autoExtract.el);
   memory.id = 'settings-section-memory';
@@ -419,29 +422,4 @@ function makeRowMeta(id: string, text: string, desc: string) {
     wrap.appendChild(descEl);
   }
   return { wrap, label };
-}
-
-/**
- * Titled group of settings rendered as one calm card.
- */
-function settingsSection(heading: string, description: string, ...children: HTMLElement[]) {
-  const section = document.createElement('section');
-  section.className = 'settings-section';
-  const head = document.createElement('div');
-  head.className = 'settings-section-head';
-  const titleEl = document.createElement('h3');
-  titleEl.className = 'settings-section-title';
-  titleEl.textContent = heading;
-  head.append(titleEl);
-  if (description) {
-    const desc = document.createElement('p');
-    desc.className = 'settings-section-desc';
-    desc.textContent = description;
-    head.appendChild(desc);
-  }
-  const card = document.createElement('div');
-  card.className = 'settings-card';
-  card.append(...children);
-  section.append(head, card);
-  return section;
 }

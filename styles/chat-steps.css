@@ -108,7 +108,8 @@
   display: inline-flex;
   flex: none;
   gap: 6px;
-  font: 0.8rem/1 var(--font-mono);
+  font: var(--code-font-size)/1 var(--font-code);
+  font-variant-ligatures: var(--code-ligatures);
   font-variant-numeric: tabular-nums;
 }
 .step-stats[hidden] { display: none; }
@@ -122,8 +123,10 @@
   overflow: auto;
   border: 1px solid var(--border-divider);
   border-radius: var(--radius-sm);
-  background: var(--code-block-bg);
-  font: 0.78rem/1.6 var(--font-mono);
+  background: var(--code-bg);
+  color: var(--code-fg);
+  font: var(--code-font-size)/var(--code-line-height) var(--font-code);
+  font-variant-ligatures: var(--code-ligatures);
 }
 .step-diff-rows { width: max-content; min-width: 100%; padding-block: 4px; }
 .step-diff-line { display: grid; grid-template-columns: 22px max-content; padding-inline-end: 12px; white-space: pre; }
@@ -141,7 +144,8 @@
 .step-command pre {
   margin: 0;
   padding: 4px 8px;
-  font: 0.78rem/1.45 var(--font-mono);
+  font: var(--code-font-size)/var(--code-line-height) var(--font-code);
+  font-variant-ligatures: var(--code-ligatures);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   max-height: min(12rem, 35vh);

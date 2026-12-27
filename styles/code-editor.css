@@ -763,15 +763,21 @@
   border: 0;
   resize: none;
   outline: none;
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  font-family: var(--font-sans);
-  font-size: var(--text-xs);
+  background: var(--code-bg);
+  color: var(--code-fg);
+  caret-color: var(--code-cursor);
+  font-family: var(--font-code);
+  font-size: var(--code-font-size);
   font-weight: var(--weight-regular);
-  line-height: 1.5;
+  font-variant-ligatures: var(--code-ligatures);
+  line-height: var(--code-line-height);
   tab-size: 2;
   white-space: pre;
   overflow: auto;
+}
+
+.code-editor-fallback::selection {
+  background: var(--code-selection);
 }
 
 .code-editor-fallback.is-wrapped {
@@ -831,16 +837,18 @@
   white-space: nowrap;
 }
 
-/* CodeMirror 5 theme mapped strictly to design tokens */
+/* CodeMirror 5 theme. Code text uses the code variables from tokens.css (font, size, palette). */
 .editor-cm-host .CodeMirror {
   flex: 1;
   height: 100%;
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  font-family: var(--font-sans);
-  font-size: var(--text-xs);
+  background: var(--code-bg);
+  color: var(--code-fg);
+  font-family: var(--font-code);
+  font-size: var(--code-font-size);
   font-weight: var(--weight-regular);
-  line-height: 1.5;
+  font-variant-ligatures: var(--code-ligatures);
+  line-height: var(--code-line-height);
+  tab-size: 2;
 }
 
 .editor-cm-host .CodeMirror pre.CodeMirror-line,
@@ -850,67 +858,125 @@
   line-height: inherit;
 }
 
+/* Smooth only programmatic scrolls (cursor reveal, jump). Wheel and trackpad scrolling are native already. */
+@media (prefers-reduced-motion: no-preference) {
+  .editor-cm-host .CodeMirror-scroll {
+    scroll-behavior: smooth;
+  }
+}
+
 .editor-cm-host .cm-header {
   font-size: inherit;
 }
 
 .editor-cm-host .CodeMirror-gutters {
-  background: var(--bg-sidebar);
-  border-right: 1px solid var(--border-divider);
+  background: var(--code-bg);
+  border-right: 1px solid var(--code-indent);
+  font-family: var(--font-code);
+  font-size: var(--code-font-size);
+  line-height: var(--code-line-height);
 }
 
+/* Same size and line height as the text, so each number sits on its code row. */
 .editor-cm-host .CodeMirror-linenumber {
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: var(--text-3xs);
-}
-
-.editor-cm-host .CodeMirror-cursor {
-  border-left: 1.5px solid var(--accent);
+  color: var(--code-gutter);
+  font-family: var(--font-code);
+  font-size: var(--code-font-size);
+  line-height: var(--code-line-height);
+  font-variant-numeric: tabular-nums;
 }
 
 .editor-cm-host .CodeMirror-activeline-background {
-  background: var(--surface-subtle);
+  background: var(--code-active-line);
+}
+
+.editor-cm-host .CodeMirror-cursor {
+  border-left: 1.5px solid var(--code-cursor);
 }
 
 .editor-cm-host .CodeMirror-selected {
-  background: var(--accent-soft);
+  background: var(--code-selection);
 }
 
-.editor-cm-host .cm-keyword,
-.editor-cm-host .cm-meta,
-.editor-cm-host .cm-tag {
-  color: var(--accent);
+/* Token colors follow One Dark / One Light through the code palette. */
+.editor-cm-host .cm-keyword {
+  color: var(--code-keyword);
 }
 
 .editor-cm-host .cm-string,
-.editor-cm-host .cm-string-2,
-.editor-cm-host .cm-attribute {
-  color: var(--syntax-string);
+.editor-cm-host .cm-string-2 {
+  color: var(--code-string);
 }
 
 .editor-cm-host .cm-number,
-.editor-cm-host .cm-atom,
-.editor-cm-host .cm-variable-2,
-.editor-cm-host .cm-builtin {
-  color: var(--syntax-value);
+.editor-cm-host .cm-atom {
+  color: var(--code-number);
 }
 
 .editor-cm-host .cm-def,
-.editor-cm-host .cm-variable-3,
-.editor-cm-host .cm-property,
 .editor-cm-host .cm-qualifier {
-  color: var(--syntax-title);
+  color: var(--code-function);
+}
+
+.editor-cm-host .cm-variable-3,
+.editor-cm-host .cm-type {
+  color: var(--code-type);
+}
+
+.editor-cm-host .cm-builtin {
+  color: var(--code-builtin);
+}
+
+.editor-cm-host .cm-variable-2,
+.editor-cm-host .cm-property {
+  color: var(--code-variable);
+}
+
+.editor-cm-host .cm-operator {
+  color: var(--code-operator);
+}
+
+.editor-cm-host .cm-tag {
+  color: var(--code-tag);
+}
+
+.editor-cm-host .cm-attribute {
+  color: var(--code-attribute);
+}
+
+.editor-cm-host .cm-meta {
+  color: var(--code-meta);
+}
+
+.editor-cm-host .cm-string-2.cm-regexp,
+.editor-cm-host .cm-regexp {
+  color: var(--code-regexp);
 }
 
 .editor-cm-host .cm-comment {
-  color: var(--text-muted);
+  color: var(--code-comment);
   font-style: italic;
 }
 
+/* Indent guides: one line per indent unit, drawn by editor-decorations.ts. */
+.editor-cm-host .code-indent-guide {
+  box-shadow: inset 1px 0 0 var(--code-indent);
+}
+
+/* Bracket depth colors, applied to bracket characters outside strings and comments. */
+.editor-cm-host .code-bracket-depth-1 { color: var(--code-bracket-1); }
+.editor-cm-host .code-bracket-depth-2 { color: var(--code-bracket-2); }
+.editor-cm-host .code-bracket-depth-3 { color: var(--code-bracket-3); }
+.editor-cm-host .code-bracket-depth-4 { color: var(--code-bracket-4); }
+
 .editor-cm-host .CodeMirror-matchingbracket {
-  outline: 1px solid var(--border-strong);
-  color: var(--text-primary);
+  background: var(--code-match);
+  outline: 1px solid var(--code-comment);
+  color: inherit;
+}
+
+.editor-cm-host .CodeMirror-nonmatchingbracket {
+  color: var(--code-variable);
 }
 
 .editor-cm-host .CodeMirror-dialog {
@@ -1053,8 +1119,10 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-family: var(--font-code);
+  font-size: var(--code-font-size);
+  font-variant-ligatures: var(--code-ligatures);
+  line-height: var(--code-line-height);
 }
 
 .editor-bar-text-btn {

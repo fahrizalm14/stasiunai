@@ -699,13 +699,15 @@ html:is([data-platform="desktop"], [data-platform="tauri"]) .panel-confirm-dialo
   }
 }
 
-/* Storage usage page */
-.settings-storage { display: flex; flex-direction: column; gap: 12px; }
+/* Storage page: rows reuse .settings-card > .settings-row; only the value, cleanup actions, and states are specific. */
 .settings-storage[hidden] { display: none; }
-.settings-storage-list { margin: 0; padding: 4px 14px; list-style: none; }
-.settings-storage-row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; }
-.settings-storage-size { font-variant-numeric: tabular-nums; }
-.settings-storage-cleanup { padding: 12px 14px; }
-.settings-storage-note { margin: 0 0 8px; }
-.settings-storage-note:last-child { margin-bottom: 0; }
-.settings-storage-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.settings-storage-size {
+  flex-shrink: 0;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.settings-storage-cleanup .settings-row-meta { flex: 1 1 auto; }
+.settings-storage .form-label.is-error { color: var(--danger); }
+.settings-storage-actions { display: flex; flex-shrink: 0; gap: 8px; }
