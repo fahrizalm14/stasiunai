@@ -13,6 +13,8 @@ const KEEP_VISIBLE_X = 140;
 const KEEP_VISIBLE_Y = 48;
 const MAXIMIZED_INSET = 12;
 const CASCADE_STEP = 32;
+/** Same height as --titlebar-height in styles/tokens.css. */
+const TITLEBAR_HEIGHT = 36;
 
 function hasClass(el: Element | null, name: string) {
   return String(el?.className || '').split(/\s+/).includes(name);
@@ -41,19 +43,25 @@ function viewportSize() {
   };
 }
 
+/** Strip kept free for the native window buttons and the app's top bar; browsers have no such buttons. */
+function titlebarInset() {
+  const platform = document.documentElement?.dataset?.platform;
+  return platform === 'tauri' || platform === 'desktop' ? TITLEBAR_HEIGHT : 0;
+}
+
 /** Clamp floating window geometry so the header and drag controls stay reachable in the viewport. */
-export function clampBounds(bounds: { left: number, top: number, width: number, height: number }, vw: number, vh: number) {
+export function clampBounds(bounds: { left: number, top: number, width: number, height: number }, vw: number, vh: number, topInset = titlebarInset()) {
   const maxW = Math.max(280, vw - 16);
-  const maxH = Math.max(220, vh - 16);
+  const maxH = Math.max(220, vh - 16 - topInset);
   const minW = Math.min(MIN_WINDOW_WIDTH, maxW);
   const minH = Math.min(MIN_WINDOW_HEIGHT, maxH);
   const width = Math.max(minW, Math.min(Math.round(bounds.width), maxW));
   const height = Math.max(minH, Math.min(Math.round(bounds.height), maxH));
   const minLeft = Math.min(0, -(width - Math.min(KEEP_VISIBLE_X, width)));
   const maxLeft = Math.max(0, vw - Math.min(KEEP_VISIBLE_X, width));
-  const maxTop = Math.max(0, vh - Math.min(KEEP_VISIBLE_Y, height));
+  const maxTop = Math.max(topInset, vh - Math.min(KEEP_VISIBLE_Y, height));
   const left = Math.max(minLeft, Math.min(Math.round(bounds.left), maxLeft));
-  const top = Math.max(0, Math.min(Math.round(bounds.top), maxTop));
+  const top = Math.max(topInset, Math.min(Math.round(bounds.top), maxTop));
   return { left, top, width, height };
 }
 
@@ -183,9 +191,10 @@ export function createFloatingWindow(host: HTMLElement, opts: { titleId?: string
     const { vw, vh } = viewportSize();
     if (maximized) {
       const w = Math.max(280, vw - MAXIMIZED_INSET * 2);
-      const h = Math.max(220, vh - MAXIMIZED_INSET * 2);
+      const top = titlebarInset() || MAXIMIZED_INSET;
+      const h = Math.max(220, vh - top - MAXIMIZED_INSET);
       dialog.style.left = `${MAXIMIZED_INSET}px`;
-      dialog.style.top = `${MAXIMIZED_INSET}px`;
+      dialog.style.top = `${top}px`;
       dialog.style.width = `${w}px`;
       dialog.style.height = `${h}px`;
     } else {
