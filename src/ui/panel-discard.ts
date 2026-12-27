@@ -100,7 +100,12 @@ export function createDiscardFlow(host: HTMLElement, opts: DiscardFlowOptions) {
       result = await discardMany(
         platform,
         cwd,
-        entries.map(entry => ({ path: entry.path, untracked: entry.kind === 'untracked' })),
+        entries.map(entry => ({
+          path: entry.path,
+          untracked: entry.kind === 'untracked',
+          ...(entry.origPath && (entry.x === 'R' || entry.y === 'R') ? { origPath: entry.origPath } : {}),
+          ...(entry.x === 'A' ? { stagedAdded: true } : {}),
+        })),
         {
           shouldStop: () => stopping,
           onProgress: (done, total) => {
@@ -131,14 +136,15 @@ export function createDiscardFlow(host: HTMLElement, opts: DiscardFlowOptions) {
       pendingCwd = opts.getCwd();
       reset();
 
+      const goesToTrash = (file: GitStatusEntry) => file.kind === 'untracked' || file.x === 'A';
       if (all) {
-        const trashCount = entries.filter(file => file.kind === 'untracked').length;
+        const trashCount = entries.filter(goesToTrash).length;
         dlgDesc.textContent = t('changes.discard_many', { count: entries.length, trash: trashCount });
         dlgConfirm.textContent = t('changes.discard_count', { count: entries.length });
       } else {
         const file = entries[0];
-        dlgDesc.textContent = file.kind === 'untracked'
-          ? `File baru "${file.path}" akan dipindah ke Sampah.`
+        dlgDesc.textContent = goesToTrash(file)
+          ? t('changes.discard_trash', { path: file.path })
           : t('changes.restore_head', { path: file.path });
         dlgConfirm.textContent = t('changes.discard');
       }

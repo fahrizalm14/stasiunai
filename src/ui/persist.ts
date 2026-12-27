@@ -36,7 +36,11 @@ interface ConversationDefaults {
 interface MoveResult {
   defaults?: Partial<ConversationDefaults> | null;
   row?: ConversationRecord | null;
+  cwd?: string;
+  clearSessions?: boolean;
 }
+
+class MoveBlockedError extends Error {}
 
 export interface PersistenceDeps {
   store: Store;
@@ -481,7 +485,9 @@ export function createPersistence({
         if (state.storageReady) await refreshConversations();
       } catch (error) {
         if (propagate) throw error;
-        state.historyError = 'Gagal mengubah percakapan. Coba lagi.';
+        state.historyError = error instanceof MoveBlockedError
+          ? error.message
+          : 'Gagal mengubah percakapan. Coba lagi.';
       }
       store.notify();
     });
@@ -576,19 +582,47 @@ export function createPersistence({
   function moveConversation(id: string, projectId: string) {
     return mutateConversation<Promise<MoveResult | undefined>>(id, async conv => {
       if (conv.projectId === projectId) return;
-      if (!state.projects.some(project => project.id === projectId)) throw new Error('Missing project');
+      const project = state.projects.find(item => item.id === projectId);
+      if (!project) throw new Error('Missing project');
       if (!conv.persisted) {
         const defaults = !conv.messages.length && !conv.running && projects
           ? conversationDefaults(await resolveDefaults(projectId))
           : null;
         return { defaults };
       }
+      if (!conv.loaded) {
+        await ensureLoaded(conv);
+        if (!conv.loaded) throw new MoveBlockedError('Gagal memuat riwayat percakapan sebelum memindahkan folder.');
+      }
+      const targetCwd = conv.worktree
+        ? conv.cwd
+        : project.path || (projects ? (await resolveDefaults(projectId)).cwd : undefined) || '~';
+      const folderChanged = !conv.worktree && targetCwd !== conv.cwd;
+      const blockReason = () => (
+        conv.running || hasQueuedWork(conv.id) || store.backgroundWork.hasConversation(conv.id)
+          ? 'Tunggu tugas chat ini selesai sebelum memindahkan ke proyek dengan folder lain.'
+          : ''
+      );
+      if (folderChanged) {
+        const blocked = blockReason();
+        if (blocked) throw new MoveBlockedError(blocked);
+        if (typeof repo?.endAgentSessions === 'function') {
+          await repo.endAgentSessions(conv.id, ['claude', 'codex', 'agy']);
+        }
+        // Work may have started while the sessions were ending; keep the chat where it is.
+        const late = blockReason();
+        if (late) throw new MoveBlockedError(late);
+      }
       const row = await requireChats().move(conv.id, projectId);
       if (!row) throw new Error('Missing conversation');
-      return { row };
+      return { row, ...(folderChanged ? { cwd: targetCwd, clearSessions: true } : {}) };
     }, (conv, result) => {
       if (!result) return;
       conv.projectId = projectId;
+      if (result.clearSessions) {
+        for (const agent of Object.keys(conv.sessions ?? {}) as AgentId[]) delete conv.sessions[agent];
+        if (result.cwd) conv.cwd = result.cwd;
+      }
       if (result.defaults && !conv.messages.length && !conv.running) {
         if (conv.permissionOverride) delete result.defaults.activePermission;
         Object.assign(conv, result.defaults);

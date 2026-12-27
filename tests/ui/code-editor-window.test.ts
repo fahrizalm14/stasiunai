@@ -1,4 +1,8 @@
 import { describe, expect, test } from 'bun:test';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { createNodePlatform } from '../../src/platform/node.js';
+import { inTemp } from '../temp.js';
 import { createCodeEditorWindow } from '../../src/ui/code-editor-window.js';
 import { clampBounds } from '../../src/ui/floating-window.js';
 import type { CodeMirrorFactory } from '../../src/ui/editor-assets.js';
@@ -586,4 +590,45 @@ describe('ui/code-editor-window', () => {
       editor.destroy();
     }
   }));
+
+  test('shows encoding error and external open button for non-UTF-8 files on open and after onTurnDone', () => withDOM(async root => inTemp(async dir => {
+    const shell = document.createElement('div');
+    root.append(shell);
+    const latin1Bytes = Buffer.from('caf\xe9\n', 'latin1');
+    await writeFile(join(dir, 'latin1.txt'), latin1Bytes);
+    await writeFile(join(dir, 'notes.txt'), 'awal utf-8\n', 'utf8');
+
+    const platform = createNodePlatform();
+    const editor = createCodeEditorWindow({
+      shell,
+      getPlatform: () => platform,
+      loadCoreImpl: () => Promise.reject(new Error('offline')),
+    });
+    try {
+      editor.setConversation({ cwd: dir });
+      editor.setOpen(true);
+
+      await editor.openFile('latin1.txt');
+      const unreadable = requireElement(editor.el, '.editor-unreadable');
+      expect(unreadable.hidden).toBe(false);
+      expect(requireElement(editor.el, '.editor-workspace').hidden).toBe(true);
+      expect(requireElement(unreadable, 'p').textContent).toContain('UTF-8');
+      expect(requireElement(requireElement(unreadable, '.editor-unreadable-actions'), '.panel-btn-primary').hidden).toBe(false);
+      expect(await readFile(join(dir, 'latin1.txt'))).toEqual(latin1Bytes);
+
+      // Clean UTF-8 tab becomes non-UTF-8 externally after an agent turn finishes.
+      await editor.openFile('notes.txt');
+      expect(unreadable.hidden).toBe(true);
+      expect(requireElement(editor.el, '.editor-workspace').hidden).toBe(false);
+      await writeFile(join(dir, 'notes.txt'), latin1Bytes);
+      await editor.onTurnDone({ cwd: dir });
+      expect(unreadable.hidden).toBe(false);
+      expect(requireElement(editor.el, '.editor-workspace').hidden).toBe(true);
+      expect(requireElement(unreadable, 'p').textContent).toContain('UTF-8');
+      expect(requireElement(requireElement(unreadable, '.editor-unreadable-actions'), '.panel-btn-primary').hidden).toBe(false);
+      expect(await readFile(join(dir, 'notes.txt'))).toEqual(latin1Bytes);
+    } finally {
+      editor.destroy();
+    }
+  })));
 });
