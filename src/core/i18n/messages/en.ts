@@ -529,6 +529,7 @@ export const messages: Record<string, string> = {
   "changes.showing_all_actions": "Showing {shown} of {total} files. Discard all and commit still cover all {total} files.",
   "artifact.open_app": "Open in app",
   "artifact.render_full": "Render fully",
+  "artifact.render_estimate": "Full rendering may freeze the window; 3 MB of Markdown previously took about 11 seconds. Time depends on content and device.",
   "artifact.rendering": "Rendering…",
   "artifact.too_large": "This file is larger than 10 MB, so it is not previewed here.",
   "artifact.too_large_head": "This file is larger than 10 MB. Only its beginning is shown as plain text.",

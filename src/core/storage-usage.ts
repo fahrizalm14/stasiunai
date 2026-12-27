@@ -32,16 +32,20 @@ export async function diskUsage(platform: Platform, paths: string[]): Promise<nu
 export async function measureStorage(platform: Platform): Promise<StorageUsage[]> {
   const home = normalizePath(await platform.fs.home());
   const data = `${home}/.stasiunai`;
+  const backupPaths = await platform.fs.list(data).then(entries => entries
+    .filter(entry => !entry.isSymbolicLink && (entry.name === BACKUP_FILE || entry.name === 'backup'
+      || entry.name === 'backups' || entry.name.startsWith('backup-') || entry.name.startsWith('recovery-')))
+    .map(entry => `${data}/${entry.name}`)).catch(() => null);
   const groups: Array<[StorageKind, string[]]> = [
     ['database', ['stasiunai.db', 'stasiunai.db-wal', 'stasiunai.db-shm'].map(name => `${data}/${name}`)],
     ['artifacts', [`${home}/${SNAPSHOT_DIR}`]],
     ['uploads', [`${home}/${UPLOADS_DIR}`]],
     ['worktrees', [`${data}/worktrees`, `${data}/worktree-snapshots`]],
-    ['backups', [`${data}/${BACKUP_FILE}`]],
+    ['backups', backupPaths ?? []],
   ];
   const usage: StorageUsage[] = [];
   for (const [kind, paths] of groups) {
-    usage.push({ kind, bytes: await diskUsage(platform, paths).catch(() => null) });
+    usage.push({ kind, bytes: kind === 'backups' && backupPaths === null ? null : await diskUsage(platform, paths).catch(() => null) });
   }
   return usage;
 }

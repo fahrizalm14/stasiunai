@@ -530,6 +530,7 @@ export const messages: Record<string, string> = {
   "changes.showing_all_actions": "Menampilkan {shown} dari {total} file. Batalkan semua dan commit tetap mencakup {total} file.",
   "artifact.open_app": "Buka di aplikasi",
   "artifact.render_full": "Render penuh",
+  "artifact.render_estimate": "Render penuh dapat membekukan jendela; Markdown 3 MB pernah memerlukan sekitar 11 detik. Waktu bergantung pada isi dan perangkat.",
   "artifact.rendering": "Merender…",
   "artifact.too_large": "File ini lebih dari 10 MB sehingga tidak dipratinjau di sini.",
   "artifact.too_large_head": "File ini lebih dari 10 MB. Hanya bagian awalnya yang ditampilkan sebagai teks biasa.",

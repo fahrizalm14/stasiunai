@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { approveCleanup, previewCleanup, pruneApprovedVersions } from '../../src/core/artifact-retention.js';
-import { measureStorage } from '../../src/core/storage-usage.js';
+import { diskUsage, measureStorage } from '../../src/core/storage-usage.js';
 import { openStore } from '../../src/core/store/repo.js';
 import { createWorkspaceFiles } from '../../src/core/workspace-files.js';
 import { createNodePlatform } from '../../src/platform/node.js';
@@ -62,4 +62,21 @@ test('storage use is reported per type', () => withStoreDir(async home => {
   expect(usage.get('uploads')).toBe(0);
   expect(usage.get('worktrees')).toBe(0);
   expect(usage.get('backups')).toBe(0);
+}));
+
+test('backup usage includes backup and recovery directories without deleting them', () => withStoreDir(async home => {
+  const { platform } = await setup(home);
+  const data = `${home}/.stasiunai`;
+  const names = ['backup', 'backups', 'backup-old', 'recovery-test'];
+  for (const name of names) {
+    await mkdir(`${data}/${name}`);
+    await writeFile(`${data}/${name}/copy.db`, 'backup');
+  }
+  await writeFile(`${data}/stasiunai.before-tauri.db`, 'backup');
+  const usage = new Map((await measureStorage(platform)).map(row => [row.kind, row.bytes]));
+  const expected = await diskUsage(platform, [...names.map(name => `${data}/${name}`), `${data}/stasiunai.before-tauri.db`]);
+  expect(expected).toBeGreaterThan(0);
+  expect(usage.get('backups')).toBe(expected);
+  for (const name of names) expect(await platform.fs.exists(`${data}/${name}/copy.db`)).toBe(true);
+  expect(await platform.fs.exists(`${data}/stasiunai.before-tauri.db`)).toBe(true);
 }));

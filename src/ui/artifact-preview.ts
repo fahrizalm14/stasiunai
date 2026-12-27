@@ -142,7 +142,7 @@ export async function renderFilePreview(platform: import('../platform/contract.j
   const renderFull = () => renderText(platform, item, source.text, scope);
   if (source.bytes <= LARGE_TEXT_BYTES) return renderFull();
   return createLargeTextPreview({
-    note: t('artifact.large_text', { size: formatBytes(source.bytes) }),
+    note: t('artifact.large_text', { size: formatBytes(source.bytes) }) + (item.kind === 'markdown' ? ` ${t('artifact.render_estimate')}` : ''),
     head: source.text.slice(0, PREVIEW_HEAD_BYTES),
     onOpen,
     renderFull,
