@@ -59,13 +59,14 @@ function setup(
   startTurn: TestStartTurn,
   scheduleFrame: (callback: () => void) => unknown = queueMicrotask,
   getExtensionRepo: () => SettingsRepo | null = () => null,
+  deviceContext?: TurnDeps['deviceContext'],
 ) {
   const store = createStore();
   store.state.platformMode = 'bridge';
   store.state.modelsByAgent.claude = [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }];
   const platform = bridgePlatform();
   const turns = createChatTurns({
-    store, startTurn: syncStartTurn(startTurn), getPlatform: () => platform, scheduleFrame, getExtensionRepo,
+    store, startTurn: syncStartTurn(startTurn), getPlatform: () => platform, scheduleFrame, getExtensionRepo, deviceContext,
   });
   const conv = store.getActiveConversation();
   conv.activeModel = 'sonnet';
@@ -1113,4 +1114,22 @@ test('turns keep APP_NOTE first, deduplicate unchanged catalogs, expand stasiuna
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test('the agent sees the current device on each turn without adding it to user messages', async () => {
+  const prompts: string[] = [];
+  let selected = 'avd:Pixel';
+  const { turns, conv, idle } = setup(async function* (_, __, input) {
+    prompts.push(input.prompt);
+    yield { type: 'done', status: 'success' };
+  }, queueMicrotask, () => null, () => selected);
+  expect(turns.send('cek')).toBe(true);
+  await idle();
+  expect(prompts[0]).toContain('avd:Pixel');
+  expect(JSON.stringify(conv.messages.filter(m => m.role === 'user'))).not.toContain('avd:Pixel');
+  selected = 'serial:ABC';
+  expect(turns.send('lagi')).toBe(true);
+  await idle();
+  expect(prompts[1]).toContain('serial:ABC');
+  expect(prompts[1]).not.toContain('avd:Pixel');
 });

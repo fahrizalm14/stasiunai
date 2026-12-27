@@ -32,7 +32,7 @@ function mount(root: TestElement, folder: string, files: Record<string, string>,
     } satisfies ProcessHandle;
   };
   const platform: Platform = { ...base, proc: { ...base.proc, spawn } };
-  const state = { folder, opened: [] as string[], toasts: [] as string[], action: null as { label?: string; run?: () => void } | null, drafts: [] as string[], accepts: true, menu: [] as PopoverMenuItem[] };
+  const state = { folder, expoPorts: [] as number[], opened: [] as string[], toasts: [] as string[], action: null as { label?: string; run?: () => void } | null, drafts: [] as string[], accepts: true, menu: [] as PopoverMenuItem[] };
   const controls = createDevServerControls({
     host: root, getPlatform: () => platform, getFolder: () => state.folder,
     openMenu: ({ items }) => { state.menu = items; },
@@ -42,6 +42,7 @@ function mount(root: TestElement, folder: string, files: Record<string, string>,
     },
     fillDraft: text => { if (state.accepts) state.drafts.push(text); return state.accepts; },
     openBrowser: url => { state.opened.push(url); },
+    openExpo: port => state.expoPorts.push(port),
     getPageErrors,
     timing: { graceMs: 20, openDelayMs: 20 },
   });
@@ -278,6 +279,8 @@ test('an Expo Go address opens only its loopback web preview and survives a save
   await until(() => processes.length === 1);
   processes[0].print('Metro waiting on exp://10.0.0.3:8084\n');
   expect(state.opened).toEqual(['http://localhost:8084/']);
+  processes[0].print('Metro waiting on exp://10.0.0.3:8084\n');
+  expect(state.expoPorts).toEqual([8084]);
   click('.dev-server-menu');
   pick('Mulai ulang');
   await until(() => processes.length === 2);
@@ -285,6 +288,7 @@ test('an Expo Go address opens only its loopback web preview and survives a save
   click('.expo-qr');
   await until(() => dialog('.dev-server-expo').textContent.includes('exp://10.0.0.3:8090'));
   expect(state.opened.at(-1)).toBe('http://localhost:8090/');
+  expect(state.expoPorts).toEqual([8084, 8090]);
   processes[1].exit(1);
   expect(dialog('.dev-server-expo').open).toBe(false);
 }));

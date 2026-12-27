@@ -1,5 +1,6 @@
 // Project creation and editing <dialog> component using custom UI primitives.
 
+import { androidSetting, saveAndroidSetting } from './android-settings.js';
 import { AGENTS, EFFORTS, PERMISSIONS } from './agents.js';
 import { normalizePermission } from './state.js';
 import { manageDialog } from './dialog-lifecycle.js';
@@ -199,9 +200,18 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
   pathRow.append(pathInput.el, browseBtn);
 
   const identitySection = makeSection('Identitas');
+  const shortcut = createUiSelect({
+    id: 'proj-android', value: '',
+    options: [
+      { value: '', label: 'Otomatis untuk Expo' },
+      { value: 'show', label: 'Selalu tampilkan' },
+      { value: 'hide', label: 'Sembunyikan' },
+    ],
+  });
   identitySection.card.append(
     makeField('proj-name', 'Nama proyek', nameInput.el),
     makeField('proj-path', 'Folder proyek', pathRow),
+    makeField('proj-android', 'Tombol Perangkat Android', shortcut.el),
   );
 
   // Section 2: Agent defaults
@@ -396,6 +406,10 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
       } else {
         await handlers.onCreate(payload);
       }
+      if (shortcut.value !== androidSetting(path, 'shortcut')) {
+        saveAndroidSetting(path, 'shortcut', shortcut.value);
+        window.dispatchEvent(new Event('android-settings'));
+      }
       setButtonBusy(submitBtn, false);
       close();
     } catch (error) {
@@ -428,6 +442,7 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
     if (storageReady) {
       nameInput.value = project?.name || '';
       pathInput.value = project?.path || '';
+      shortcut.value = androidSetting(project?.path || '', 'shortcut');
       agentSelect.value = project?.defaultAgent || '';
       modelInput.value = project?.defaultModel || '';
       effortSelect.value = project?.defaultEffort || '';

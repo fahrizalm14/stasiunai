@@ -39,6 +39,7 @@ const toolsForLocale = (): LauncherTool[] => [
   { id: 'tasks', label: 'Background Task', icon: 'cpu', detail: t('ui.extra.28') },
   { id: 'terminal', label: 'Terminal', icon: 'terminal', detail: t('ui.extra.29') },
   { id: 'artifacts', label: t('ui.extra.30'), icon: 'layers', detail: t('ui.extra.31') },
+  { id: 'devices', label: 'Perangkat', icon: 'monitor', detail: 'Emulator Android dan HP USB' },
   { id: 'browser', label: t('ui.extra.39'), icon: 'globe', detail: t('panel.browser.detail') },
   { id: 'memory', label: t('ui.extra.32'), icon: 'sparkle', detail: t('ui.extra.33') },
   { id: 'side', label: 'Side chat', icon: 'message', detail: t('ui.extra.34') },

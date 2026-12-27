@@ -27,12 +27,14 @@ interface Group {
   servers: Server[];
   /** The address of this run already opened in the Browser tab. */
   opened: boolean;
+  openedExpo?: boolean;
   timer?: ReturnType<typeof setTimeout>;
 }
 
 export interface DevServerOptions {
   getPlatform: () => Platform | null;
   /** The folder's main address is ready. Called once for each start. */
+  onExpoReady?: (folder: string, port: number) => void;
   onReady?: (folder: string, url: string) => void;
   /** A server ended without being asked to, whatever its exit code. */
   onFailed?: (folder: string, server: ServerView) => void;
@@ -47,7 +49,7 @@ const isAlive = (server: ServerView) => !['stopped', 'failed'].includes(server.s
 const view = ({ id, dir, command, status, url, expo }: Server): ServerView => ({ id, dir, command, status, url, ...(expo ? { expo } : {}) });
 
 export function createDevServers({
-  getPlatform, onReady, onFailed, graceMs = 4000, openDelayMs = 8000,
+  getPlatform, onReady, onExpoReady, onFailed, graceMs = 4000, openDelayMs = 8000,
 }: DevServerOptions) {
   const groups = new Map<string, Group>();
   const listeners = new Set<(change: 'state' | 'log') => void>();
@@ -104,6 +106,10 @@ export function createDevServers({
       if (server.expo && !server.expo.port) {
         const port = Number(new URL(url).port);
         if (port) server.expo = { ...server.expo, port };
+      }
+      if (server.expo?.port && !group.openedExpo) {
+        group.openedExpo = true;
+        onExpoReady?.(folder, server.expo.port);
       }
       server.url = url;
       server.status = 'running';
@@ -176,6 +182,7 @@ export function createDevServers({
     const kept = group.servers.filter(isAlive);
     groups.set(folder, group);
     group.opened = false;
+    group.openedExpo = false;
     group.servers = [];
     try {
       for (const [id, item] of wanted) {

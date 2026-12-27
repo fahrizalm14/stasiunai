@@ -81,6 +81,7 @@ export interface TurnDeps {
   onApprovalRequested?: (conv: Conversation, request: ApprovalEvent) => void,
   prepareMemoryAction?: ((conv: Conversation, request: ParsedMemoryRequest) => unknown) | null,
   /** Give the agent the Browser of this chat for one turn. Null when the app cannot do that. */
+  deviceContext?: (conv: Conversation) => string,
   attachBrowser?: (conv: Conversation) => Promise<AgentBrowserTurn | null>,
   /** Idle duration before showing the non-destructive "no response yet" notice. Defaults to 3 minutes. */
   idleTimeoutMs?: number,
@@ -239,7 +240,7 @@ export function createChatTurns({
   startTurn = startAgentTurn, attachTurn = attachAgentTurn, ensureModelsLoaded = async () => {}, alignModel = () => {},
   getPermissionEnv = () => ({}), onInputRead = () => {}, onBackgroundSettled = () => {},
   backgroundWork = null, notify = () => {}, onApprovalRequested = () => {},
-  prepareMemoryAction = null, idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS, attachBrowser,
+  prepareMemoryAction = null, idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS, attachBrowser, deviceContext,
 }: TurnDeps) {
   const saveRetries = createSaveRetries(() => store.notify());
   const controllers = new Map<Conversation, AbortController>();
@@ -811,7 +812,7 @@ export function createChatTurns({
         const unavailable = (extensions as Partial<TurnExtensions> | null)?.unavailableMcp ?? [];
         if (unavailable.length) (message.notes ??= []).push(...unavailable);
         const extSuffix = extensions?.suffix?.trim() || '';
-        agentPrompt = [promptPrefix, extSuffix, promptBody].filter(Boolean).join('\n\n---\n');
+        agentPrompt = [promptPrefix, extSuffix, deviceContext?.(conv), promptBody].filter(Boolean).join('\n\n---\n');
         const filterDiagnostic = diagnosticFilter(extensions?.mcpServers);
         for (const name of extensions?.selected ?? []) {
           await recordStep({ type: 'step', kind: 'tool', title: 'Memuat skill', detail: name, state: 'done' });

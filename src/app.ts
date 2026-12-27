@@ -48,6 +48,8 @@ import { createContextMeter, formatCompactTokens } from './ui/context-meter.js';
 import { modeSwitchTokens } from './ui/mode-switch.js';
 import { createIssueChat } from './ui/issue-chat.js';
 import { createAgentBrowserControls } from './ui/agent-browser.js';
+import { androidContext } from './ui/android-settings.js';
+import { createAndroidPanel } from './ui/android-panel.js';
 import { createDevServerControls, serverFolder } from './ui/dev-server-controls.js';
 import { createRightPanel } from './ui/right-panel.js';
 import { createCodeEditorManager } from './ui/code-editor-manager.js';
@@ -129,6 +131,11 @@ const memory = createMemoryServices({
   getRepo: () => persistence.getRepo(),
   isDemo: () => store.state.platformMode === 'demo',
 });
+function androidProject(conv: Conversation) {
+  const folder = serverFolder(conv, homeDir);
+  return folder && (store.state.projects.find(p => p.id === conv.projectId)?.path || folder);
+}
+
 const agentBrowser = createAgentBrowserControls<Conversation>({
   getPlatform: () => (canSend(store.state) ? activePlatform : null),
   getPanel: () => rightPanel,
@@ -163,6 +170,7 @@ const turns = createChatTurns({
   onBackgroundSettled: (conv, step) => tasks.notifyBackgroundSettled(conv, step),
   notify: showToast,
   onApprovalRequested: (conv, request) => tasks.notifyApproval(conv, request),
+  deviceContext: conv => androidContext(androidProject(conv)),
   attachBrowser: conv => agentBrowser.attach(conv),
 });
 /** Set once the shell is mounted, because the folder picker and chat selector live there. */
@@ -356,7 +364,26 @@ function mountChatShell() {
     }),
     dock: () => rightPanel?.appDock ?? null,
   });
+  const devices = createAndroidPanel({
+    getPlatform: () => canSend(store.state) ? activePlatform : null,
+    folder: () => serverFolder(store.getActiveConversation(), homeDir),
+    project: () => androidProject(store.getActiveConversation()),
+    chat: store.getActiveConversation,
+    show: () => rightPanel?.showDevices(),
+    run: () => devServers.runExpo(),
+    attach: async file => {
+      await composer.handleFiles([file], store.getActiveConversation());
+      if (window.innerWidth <= 760) rightPanel?.setOpen(false);
+    },
+    draft: text => {
+      const filled = composer.editText(text, { keepDraft: true });
+      if (filled && window.innerWidth <= 760) rightPanel?.setOpen(false);
+      return filled;
+    },
+    toast: showToast,
+  });
   const devServers = createDevServerControls({
+    openExpo: port => void devices.openExpo(port),
     host: shell,
     getPlatform: () => (canSend(store.state) ? activePlatform : null),
     getFolder: () => serverFolder(store.getActiveConversation(), homeDir),
@@ -376,6 +403,7 @@ function mountChatShell() {
   });
   rightPanel = createRightPanel({
     shell,
+    devices,
     browserRunBar: devServers.bar,
     browserAgent: agentBrowser,
     getPlatform: () => (canSend(store.state) ? activePlatform : null),
@@ -437,7 +465,7 @@ function mountChatShell() {
       });
     }),
   });
-  topbarRight.append(devServers.indicator, topbarSession, topbarContext, codeEditor.toggleBtn, rightPanel.terminalBtn, rightPanel.toggleBtn);
+  topbarRight.append(devServers.indicator, devices.shortcut, topbarSession, topbarContext, codeEditor.toggleBtn, rightPanel.terminalBtn, rightPanel.toggleBtn);
   topbar.append(topbarLeft, topbarRight);
 
   const sidebarResize = createSidebarResize({ shell, toggleBtn: sidebarToggleBtn, topbarToggleBtn: topbarSidebarBtn });
@@ -967,6 +995,7 @@ function mountChatShell() {
     runUiUpdate('tasks', () => tasks.render(conv));
     runUiUpdate('right panel', () => rightPanel?.setConversation(conv));
     runUiUpdate('code editor', () => codeEditor?.setConversation(conv));
+    runUiUpdate('android', devices.render);
     runUiUpdate('dev servers', () => devServers.render());
     runUiUpdate('agent browser', () => agentBrowser.render());
   });

@@ -119,6 +119,7 @@ export interface RightPanelOptions {
   createMemoryTab?: (view: HTMLElement, deps: { onCountChange: (count: number) => void }) => RightPanelMemoryTab;
   createAppsTab?: (view: HTMLElement, deps: { show: () => void; onCountChange: (count: number) => void }) => AppsTab;
   /** Dev server controls for the Browser tab. */
+  devices?: { el: HTMLElement; onShow(): void; onHide(): void };
   browserRunBar?: HTMLElement;
   /** Agent access to the Browser tab. */
   browserAgent?: { bar: HTMLElement; beforeOpen: (owner: object, url: string) => Promise<void> | null };
@@ -336,6 +337,11 @@ export function createRightPanel(opts: RightPanelOptions) {
       : undefined,
     onItemsChange: items => navigation.setArtifacts(items),
   });
+  if (opts.devices) {
+    const view = navigation.getView('devices');
+    view.className = 'panel-tab-view';
+    view.append(opts.devices.el);
+  }
   const browserTab = createBrowserTab(navigation.getView('browser'), {
     getBrowser: () => getPlatform()?.browser ?? null,
     onTogglePanel: () => setOpen(!open, true),
@@ -387,6 +393,8 @@ export function createRightPanel(opts: RightPanelOptions) {
   let requestedChange = '';
   function notifyActiveTabVisibility() {
     const activeTab = open ? navigation.getActive() : null;
+    if (activeTab === 'devices') opts.devices?.onShow();
+    else opts.devices?.onHide();
     if (activeTab !== 'terminal') terminalTab.onHide();
     if (activeTab !== 'artifacts') artifactsTab.onHide();
     if (activeTab !== 'browser') browserTab.onHide();
@@ -655,6 +663,10 @@ export function createRightPanel(opts: RightPanelOptions) {
       if (!open) setOpen(true, true);
       navigation.select('browser');
       browserTab.open(url);
+    },
+    showDevices() {
+      navigation.select('devices');
+      if (!open) setOpen(true, true);
     },
     showBrowser() {
       if (!open) setOpen(true, true);

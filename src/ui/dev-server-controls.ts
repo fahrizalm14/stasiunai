@@ -22,6 +22,7 @@ export interface DevServerControlsOptions {
   getFolder: () => string;
   openMenu: (options: { anchor: HTMLElement; items: PopoverMenuItem[]; align: 'right' }) => void;
   toast: (message: string, options?: ToastOptions) => void;
+  openExpo?: (port: number) => void;
   openBrowser: (url: string) => void;
   /** Put a prompt in the active chat's draft without sending it. False when there is no usable composer. */
   fillDraft: (text: string) => boolean;
@@ -44,13 +45,14 @@ export function serverFolder(
 }
 
 export function createDevServerControls({
-  host, getPlatform, getFolder, openMenu, toast, openBrowser, fillDraft, getPageErrors, timing,
+  host, getPlatform, getFolder, openMenu, toast, openBrowser, openExpo, fillDraft, getPageErrors, timing,
 }: DevServerControlsOptions) {
   const config = createServerConfig(getPlatform);
   const servers = createDevServers({
     ...timing,
     getPlatform,
     // The Browser tab belongs to the active chat, so another folder's server never takes it over.
+    onExpoReady: (folder, port) => { if (folder === getFolder()) openExpo?.(port); },
     onReady: (folder, url) => { if (folder === getFolder()) openBrowser(url); },
     onFailed: (folder, server) => toast(t('dev_server.failed', { name: serverName(folder, server) }), {
       tone: 'error',
@@ -317,5 +319,14 @@ export function createDevServerControls({
   onLocaleChange(render);
   servers.onChange(change => { if (change === 'state') render(); });
   render();
-  return { bar, indicator, render };
+  function runExpo() {
+    const folder = getFolder();
+    if (!folder) return;
+    const live = servers.list(folder).filter(isAlive);
+    const port = live.find(server => server.expo?.port && server.status === 'running')?.expo?.port;
+    if (port) openExpo?.(port);
+    else if (!live.length) void run(folder);
+    else toast(live.some(server => server.expo) ? 'Menunggu alamat Expo…' : 'Periksa perintah server Expo di Browser.');
+  }
+  return { bar, indicator, render, runExpo };
 }

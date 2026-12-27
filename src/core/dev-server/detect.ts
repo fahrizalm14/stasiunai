@@ -158,3 +158,7 @@ export async function detectServers(platform: Platform, root: string): Promise<D
       suggested: rootRunsAll ? !item.dir : !item.onlyBuilds,
     }));
 }
+
+export async function detectExpo(platform: Platform, folder: string) {
+  return (await findPackages(platform, folder)).some(pkg => pkg.expo);
+}

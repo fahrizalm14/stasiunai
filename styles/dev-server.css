@@ -158,3 +158,26 @@
   outline: 1px solid var(--border-divider);
   border-radius: 2px;
 }
+
+.android-shortcut[hidden] { display: none; }
+.android-panel {
+  overflow: auto;
+  align-content: start;
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.android-device {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border-divider);
+  border-radius: 10px;
+  background: var(--bg-surface);
+}
+.android-panel p, .android-device strong { margin: 0; width: 100%; }
+.android-panel p { line-height: 1.5; color: var(--text-secondary); }
+.android-device [aria-pressed="true"] { outline: 1px solid currentColor; }
