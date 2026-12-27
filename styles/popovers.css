@@ -23,6 +23,15 @@
   display: none;
 }
 
+.popover-add-menu {
+  max-height: min(320px, 50dvh);
+  overscroll-behavior-y: contain;
+}
+
+.popover-add-menu > * {
+  flex-shrink: 0;
+}
+
 .popover-submenu {
   z-index: var(--z-popover-nested);
   min-width: 188px;

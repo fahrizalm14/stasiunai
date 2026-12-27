@@ -82,8 +82,15 @@ test('popover opens, handles keyboard navigation, Esc restores focus, and select
   expect(document.activeElement).toBe(items[0]);
 
   // ArrowDown skips disabled item and moves to 'Kedua'
+  Object.defineProperties(popover.panel, {
+    scrollHeight: { value: 120 },
+    clientHeight: { value: 60 },
+  });
+  let scrolledTo: ScrollIntoViewOptions | undefined;
+  items[2].scrollIntoView = opts => { if (typeof opts === 'object') scrolledTo = opts; };
   dispatchKey('ArrowDown');
   expect(document.activeElement).toBe(items[2]);
+  expect(scrolledTo).toEqual({ block: 'nearest' });
 
   // Escape closes and restores focus to trigger
   dispatchKey('Escape');
