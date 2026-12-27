@@ -504,11 +504,12 @@ export function createChatTurns({
         if (!message.notes.length) delete message.notes;
         scheduleNotify();
       }
+      delete message.savePending;
       saveRetries.clear(retrySave);
     }
 
     function markSaveError(error?: unknown) {
-      conv.localHistory = true;
+      message.savePending = true;
       const notes = (message.notes ??= []);
       if (!notes.includes(saveNote)) {
         notes.push(saveNote);

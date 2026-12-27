@@ -103,6 +103,7 @@ test('two messages in one chat run in order while a chat in another folder runs 
   expect(agent.runs.map(run => run.options.prompt.split('\n').at(-1))).toEqual(['satu', 'lain']);
   expect(queue.holdReason(c)).toBe('folder');
   expect(queue.queued(a.id).map(item => item.prompt)).toEqual(['dua']);
+  expect(queue.hasConversation(a.id)).toBe(true);
 
   agent.runs[0].release([{ type: 'text', delta: 'ok satu' }]);
   await until(() => agent.runs.length === 3, 'second message of chat A');
@@ -399,6 +400,7 @@ test('a message sent while Claude works joins the running turn; an unread one go
   expect(agent.runs[0].added.map(entry => entry.text)).toEqual(['tambahan']);
   expect(queue.queued(conv.id)).toEqual([]);
   expect(queue.added(conv.id)).toHaveLength(1);
+  expect(queue.hasConversation(conv.id)).toBe(true);
   agent.runs[0].read = agent.runs[0].added;
   agent.runs[0].finish?.();
   await until(() => !conv.running && !queue.all().length, 'turn done');

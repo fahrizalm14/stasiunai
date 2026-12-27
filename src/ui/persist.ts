@@ -39,6 +39,7 @@ interface MoveResult {
 
 export interface PersistenceDeps {
   store: Store;
+  hasQueuedWork?: (id: string) => boolean;
   openStoreImpl?: (platform: Platform) => ReturnType<typeof openStore>;
   createChats?: typeof createConversationService;
   createProjects?: typeof createProjectService;
@@ -129,6 +130,7 @@ function conversationDefaults(defaults: GlobalDefaults = {}): ConversationDefaul
 
 export function createPersistence({
   store,
+  hasQueuedWork = () => false,
   openStoreImpl = openAppStore,
   createChats = createConversationService,
   createProjects = createProjectService,
@@ -152,6 +154,30 @@ export function createPersistence({
   let navigationSeq = 0;
   const reads = new WeakMap<Conversation, Promise<void>>();
   const mutations = new WeakMap<Conversation, Promise<void>>();
+
+  // Keep conversation identity for the composer drafts, attachments and reading anchors.
+  const recent = new Set<Conversation>();
+  const unloaded = new WeakSet<Conversation>();
+  store.subscribe(update => {
+    if (update || !state.storageReady || state.restoringQueue) return;
+    const active = store.getActiveConversation();
+    if (!active) return;
+    recent.delete(active);
+    recent.add(active);
+    for (const oldest of recent) {
+      if (recent.size <= 5) break;
+      recent.delete(oldest);
+    }
+    for (const conv of state.conversations) {
+      if (!conv.loaded || !conv.persisted || recent.has(conv) || conv.running || conv.localHistory
+        || conv.creating || conv.deleting || reads.has(conv) || hasQueuedWork(conv.id)
+        || store.backgroundWork.hasConversation(conv.id)
+        || conv.messages.some(message => message.approvals?.length || message.savePending)) continue;
+      conv.messages = [];
+      conv.loaded = false;
+      unloaded.add(conv);
+    }
+  });
 
   /** Services exist only after storage is ready; callers that need them fail with a clear message. */
   function requireRepo(): Repo {
@@ -339,19 +365,26 @@ export function createPersistence({
       if (!opened) throw new Error('Missing conversation');
       const messages = withHistoryDividers(opened.messages.map(mapStoredMessage), opened.handoffs ?? [], opened.compactions ?? []);
       const last = messages.findLast(message => message.role === 'assistant');
-      Object.assign(conv, conversationDefaults(defaults), {
-        messages, sessions: { ...opened.sessions }, lastMessageAgent: last?.agent ?? null, loaded: true,
-      });
-      applyWorktree(conv, opened.conversation);
-      // A permission the chat chose outlives the reload; without one, the project or global default applies.
-      conv.permissionOverride = Boolean(opened.conversation?.permission);
-      if (conv.permissionOverride) conv.activePermission = normalizePermission(opened.conversation.permission);
-      if (last) {
-        if (last.agent !== defaults.agent) conv.activeModel = '';
-        conv.activeAgent = last.agent ?? conv.activeAgent;
-        conv.activeModel = last.model || conv.activeModel;
-        conv.configuredModel = Boolean(conv.activeModel);
-        conv.activeEffort = last.effort || conv.activeEffort;
+      if (unloaded.delete(conv)) {
+        // The user may have picked a different agent or model since the last reply.
+        conv.messages = messages;
+        conv.loaded = true;
+        if (!conv.permissionOverride) conv.activePermission = inheritedPermission(conv);
+      } else {
+        Object.assign(conv, conversationDefaults(defaults), {
+          messages, sessions: { ...opened.sessions }, lastMessageAgent: last?.agent ?? null, loaded: true,
+        });
+        applyWorktree(conv, opened.conversation);
+        // A permission the chat chose outlives the reload; without one, the project or global default applies.
+        conv.permissionOverride = Boolean(opened.conversation?.permission);
+        if (conv.permissionOverride) conv.activePermission = normalizePermission(opened.conversation.permission);
+        if (last) {
+          if (last.agent !== defaults.agent) conv.activeModel = '';
+          conv.activeAgent = last.agent ?? conv.activeAgent;
+          conv.activeModel = last.model || conv.activeModel;
+          conv.configuredModel = Boolean(conv.activeModel);
+          conv.activeEffort = last.effort || conv.activeEffort;
+        }
       }
     } catch {
       conv.loadError = 'Gagal membuka riwayat. Pilih percakapan ini lagi untuk mencoba ulang.';

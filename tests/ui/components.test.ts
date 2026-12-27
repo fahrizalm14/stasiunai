@@ -401,6 +401,11 @@ test('short upward scroll pauses streaming and survives a round trip between cha
   view.render(second);
   Object.assign(scroll, { clientHeight: 300 });
   expect(requireElement(root, '.messages-jump').hidden).toBe(true);
+  first.loaded = false;
+  first.messages = [];
+  view.render(first);
+  first.messages = [{ ...reply, id: 'stored-reply' }];
+  first.loaded = true;
   view.render(first);
   expect(scroll.scrollTop).toBe(560);
   expect(requireElement(root, '.messages-jump-label').textContent).toBe('Pesan terbaru');
@@ -1067,6 +1072,13 @@ test('an accepted attachment send only clears its origin chat and keeps another 
   composer.render(store.state, conv);
   expect(textarea.value).toBe('');
   expect(chips()).toEqual([]);
+  second.messages = [];
+  second.loaded = false;
+  composer.render(store.state, second);
+  second.loaded = true;
+  composer.render(store.state, second);
+  expect(textarea.value).toBe('draf B');
+  expect(chips()).toEqual(['b.txt']);
 }));
 
 test('newer text and attachments in the origin chat survive its completed send', () => withDOM(async root => {

@@ -412,6 +412,7 @@ for (const failure of ['checkpoint', 'final', 'begin', 'queued begin', 'create']
     if (failure === 'final') finish.resolve();
     await failed.promise;
     expect(turns.saveRetries.status()).toMatchObject({ pending: true, full: true });
+    expect(conv.messages.at(-1)?.savePending).toBe(true);
     if (failure === 'checkpoint') {
       full = false;
       await turns.saveRetries.retry();
@@ -425,6 +426,7 @@ for (const failure of ['checkpoint', 'final', 'begin', 'queued begin', 'create']
     await Promise.all([turns.saveRetries.retry(), turns.saveRetries.retry()]);
     await turns.saveRetries.retry();
     expect(turns.saveRetries.status()).toMatchObject({ pending: false, full: false });
+    expect(conv.messages.at(-1)?.savePending).toBeUndefined();
     expect(await repo.listConversations()).toHaveLength(1);
     const messages = await repo.listMessages(conv.id);
     expect(messages).toHaveLength(2);
@@ -433,4 +435,59 @@ for (const failure of ['checkpoint', 'final', 'begin', 'queued begin', 'create']
     expect(messages[1].steps).toMatchObject([{ title: 'ls', state: 'done' }]);
     if (queueId) expect(await repo.getQueued(queueId)).toMatchObject({ status: 'done', assistantMessageId: messages[1].id });
   }), 10_000);
+}
+
+test('evicts by last visit and reloads SQLite messages on the same conversation', () => withStoreDir(async dir => {
+  const platform = createNodePlatform();
+  const repo = await openStore(platform, { dir });
+  const ids: string[] = [];
+  for (let i = 0; i < 6; i++) {
+    const row = await repo.createConversation();
+    if (!row) throw new Error('Missing chat');
+    ids.push(row.id);
+    await repo.addMessage({ conversationId: row.id, role: 'user', text: String(i) });
+  }
+  const store = createStore();
+  const persistence = createPersistence({ store, openStoreImpl: async () => repo });
+  await persistence.init(makePartialPlatform({ kind: 'bridge' }));
+  for (const id of ids.slice(0, 5)) await persistence.openConversation(id);
+  const oldest = store.state.conversations.find(c => c.id === ids[1])!;
+  oldest.activeAgent = 'agy';
+  await persistence.openConversation(ids[0]);
+  await persistence.openConversation(ids[5]);
+  expect(store.getActiveConversation().messages[0].text).toBe('5');
+  expect(oldest.loaded).toBe(false);
+  expect(oldest.messages).toHaveLength(0);
+  expect(store.state.conversations.filter(c => c.messages.length)).toHaveLength(5);
+  await repo.addMessage({ conversationId: oldest.id, role: 'user', text: 'from SQLite' });
+  await persistence.openConversation(oldest.id);
+  expect(store.getActiveConversation()).toBe(oldest);
+  expect(oldest.activeAgent).toBe('agy');
+  expect(oldest.messages.map(m => m.text)).toEqual(['1', 'from SQLite']);
+}), 20000);
+
+for (const reason of ['running', 'queue', 'background', 'approval', 'localHistory', 'retry', 'unsaved']) {
+  test('keeps old messages protected by ' + reason, () => {
+    const store = createStore();
+    const chat = store.getActiveConversation();
+    createPersistence({ store, hasQueuedWork: id => reason === 'queue' && id === chat.id });
+    store.state.storageReady = true;
+    chat.persisted = reason !== 'unsaved';
+    chat.running = reason === 'running';
+    chat.localHistory = reason === 'localHistory';
+    chat.messages.push({ id: 'a', role: 'assistant', createdAt: 0, text: 'keep',
+      approvals: reason === 'approval' ? [{ id: 'p', tool: 'cmd', write: true }] : [],
+      savePending: reason === 'retry' });
+    if (reason === 'background') store.backgroundWork.start({ owner: {}, conversationId: chat.id,
+      cwd: '/tmp', event: { key: 'k', background: true } });
+    store.notify();
+    for (let i = 0; i < 6; i++) store.addConversation();
+    expect(chat.loaded).toBe(true);
+    expect(chat.messages[0]?.text).toBe('keep');
+    if (reason === 'retry') {
+      delete chat.messages[0].savePending;
+      store.notify();
+      expect(chat.loaded).toBe(false);
+    }
+  });
 }
