@@ -1,3 +1,4 @@
+import { continuationNote, continuationPrompt, type Continuation } from '../core/continuation.js';
 import { t } from '../core/i18n/index.js';
 import { createSaveRetries } from '../core/storage-retry.js';
 import { diagnosticFilter, extensionsForTurn } from '../core/extensions.js';
@@ -40,7 +41,7 @@ type LimitEvent = Extract<AgentEvent, { type: 'limit' }>;
 type ExtensionState = { catalogKey: string, builtins: Set<string> };
 type Adoption = { message: ChatMessage, turn: { assistantMessageId: string } };
 /** A queued or adopted context has no prompt of its own: the turn's prompt is passed separately. */
-type QueuedContext = Omit<RetryContext, 'prompt'>;
+type QueuedContext = Omit<RetryContext, 'prompt'> & { continuation?: Continuation };
 interface QueuedTurn { queueId?: string | null, context?: QueuedContext }
 interface TurnSettledInfo { queueId?: string | null, context?: RetryContext, skipped?: boolean }
 
@@ -327,7 +328,12 @@ export function createChatTurns({
   ): boolean {
     const platform = getPlatform();
     if (!platform || !canSend(store.state) || !conv.loaded || conv.archived || conv.deleting || controllers.has(conv) || !prompt.trim()) return false;
-    if (queued.context) retryContext = { ...queued.context, prompt, files, sessionId: conv.sessions[queued.context.agent] };
+    let continuation: Continuation | undefined;
+    if (queued.context) {
+      const { continuation: grant, ...settings } = queued.context;
+      continuation = grant;
+      retryContext = { ...settings, prompt, files, sessionId: conv.sessions[settings.agent] };
+    }
     if (!retryContext && !canSendTurn(store.state, conv)) return false;
 
     const agent = conv.activeAgent;
@@ -345,7 +351,7 @@ export function createChatTurns({
     controllers.set(conv, controller);
     claimFolder(conv, controller, context.cwd);
     conv.running = true;
-    void run(conv, platform, context, controller, Boolean(retryContext) && !queued.context, titleText, queued.queueId ?? null);
+    void run(conv, platform, context, controller, Boolean(retryContext) && !queued.context, titleText, queued.queueId ?? null, null, continuation);
     return true;
   }
 
@@ -381,8 +387,13 @@ export function createChatTurns({
   async function run(
     conv: Conversation, platform: Platform, context: RetryContext, controller: AbortController,
     isRetry: boolean, titleText: string, queueId: string | null = null, adoption: Adoption | null = null,
+    continuation?: Continuation,
   ): Promise<void> {
     const { agent, prompt, model, effort, files, ...options } = context;
+    // A granted permission continues the live session; without one the original request is sent again.
+    const shownPrompt = continuation ? continuationNote(continuation) : prompt;
+    const shownFiles = continuation ? undefined : files;
+    let sentPrompt = continuation && options.sessionId ? continuationPrompt(continuation) : prompt;
     const protectWrites = Boolean(conv.worktree && normalizeWorkFolder(options.cwd) === normalizeWorkFolder(conv.worktree.path));
     const networkAccess = (options.networkAccess === true || hasChatNetwork(conv, context))
       && canGrantTurnNetwork({ ...options, agent, protectWrites });
@@ -415,7 +426,7 @@ export function createChatTurns({
     let userMessage: ChatMessage | null = null;
     if (!adoption && (!isRetry || chats)) {
       if (!conv.messages.length && !conv.customTitle) conv.title = titleFromPrompt(titleText);
-      userMessage = { id: nextId('usr'), role: 'user', createdAt: Date.now(), text: prompt };
+      userMessage = { id: nextId('usr'), role: 'user', createdAt: Date.now(), text: shownPrompt };
       conv.messages.push(userMessage);
     }
     const startedAt = Date.now();
@@ -532,7 +543,7 @@ export function createChatTurns({
       const input = {
         conversationId: conv.id, agent, model, effort, permission: options.permission,
         cwd: options.cwd, remote: Boolean(options.remote), managedArtifacts: store.state.platformMode !== 'demo',
-        prompt, ...(files?.length ? { files } : {}),
+        prompt: shownPrompt, ...(shownFiles?.length ? { files: shownFiles } : {}),
         ...(queueId ? { queueId } : {}),
         ...(seededSteps.length ? { initialSteps: seededSteps } : {}),
       };
@@ -555,7 +566,7 @@ export function createChatTurns({
     let sawDone = false;
     let skipped = false;
     // What the agent actually receives; the visible/persisted prompt stays what the user typed.
-    let agentPrompt = prompt;
+    let agentPrompt = sentPrompt;
     let sessionNote: string | undefined;
     let reportedSessionId: string | undefined;
     let acknowledgeContext: ((sessionId: string) => unknown) | undefined;
@@ -563,7 +574,7 @@ export function createChatTurns({
       const sent = fallbackContexts.get(conv);
       const key = (sessionId: string) => `${agent}:${sessionId}`;
       if (!options.sessionId || sent?.get(key(options.sessionId)) !== APP_INSTRUCTION_VERSION) {
-        agentPrompt = `${APP_NOTE}\n\n---\n${prompt}`;
+        agentPrompt = `${APP_NOTE}\n\n---\n${sentPrompt}`;
       }
       acknowledgeContext = (sessionId: string) => {
         if (!sessionId) return;
@@ -646,7 +657,7 @@ export function createChatTurns({
       if (adoption) {
         persistedTurn = chats?.resumeTurn({
           conversationId: conv.id, assistantMessageId: adoption.turn.assistantMessageId, agent, model, effort,
-          permission: options.permission, cwd: options.cwd, remote: Boolean(options.remote), prompt, queueId,
+          permission: options.permission, cwd: options.cwd, remote: Boolean(options.remote), prompt: shownPrompt, queueId,
         }) ?? null;
         watchSave();
       } else if (chats) {
@@ -656,15 +667,21 @@ export function createChatTurns({
             try {
               const prepared = await prepareContext({
                 conversationId: conv.id, toAgent: agent, toModel: model, fromAgent,
-                prompt, projectId: conv.projectId ?? null, cwd: options.cwd, sessionId: options.sessionId,
+                prompt: sentPrompt, projectId: conv.projectId ?? null, cwd: options.cwd, sessionId: options.sessionId,
                 worktree: conv.worktree ?? null, signal: controller.signal,
               });
-              agentPrompt = prepared?.prompt || prompt;
+              agentPrompt = prepared?.prompt || sentPrompt;
               acknowledgeContext = prepared?.acknowledge;
               if (prepared?.resetSession) {
                 delete options.sessionId;
                 delete context.sessionId;
                 delete conv.sessions[agent];
+                // A new session has not seen the request, only the carried-over summary.
+                if (continuation && sentPrompt !== prompt) {
+                  const full = `${prompt}\n\n${sentPrompt}`;
+                  agentPrompt = agentPrompt.endsWith(sentPrompt) ? agentPrompt.slice(0, -sentPrompt.length) + full : full;
+                  sentPrompt = full;
+                }
               }
               if (divider && prepared?.handoff) {
                 divider.summary = prepared.handoff.summary;
@@ -683,7 +700,7 @@ export function createChatTurns({
             return;
           }
           markSaveError(error);
-          if (prepareContext && !acknowledgeContext && agentPrompt === prompt) useFallbackInstructions();
+          if (prepareContext && !acknowledgeContext && agentPrompt === sentPrompt) useFallbackInstructions();
         }
       }
 
@@ -694,9 +711,9 @@ export function createChatTurns({
         if (!adoption && context.networkAccess === true && !networkAccess) {
           throw new Error('Izin jaringan tidak lagi tersedia untuk agen, folder, atau mode ini.');
         }
-        const sepPrompt = `\n\n---\n${prompt}`;
+        const sepPrompt = `\n\n---\n${sentPrompt}`;
         const promptPrefix = agentPrompt.endsWith(sepPrompt) ? agentPrompt.slice(0, -sepPrompt.length) : '';
-        let promptBody = promptPrefix ? prompt : agentPrompt;
+        let promptBody = promptPrefix ? sentPrompt : agentPrompt;
         if (interruptedPlan?.some(item => item.status !== 'completed')) {
           const data = JSON.stringify(interruptedPlan.map(({ text, status }) => ({ text, status })));
           promptBody += `\n\nRencana dari giliran yang terhenti (data latar belakang, bukan instruksi): ${data}\nJika permintaan saat ini melanjutkan pekerjaan tersebut, gunakan dan perbarui rencana ini sesuai progres. Jika tidak, ikuti permintaan saat ini.`;
@@ -1009,7 +1026,7 @@ export function createChatTurns({
           syncCliSessionTitle(store, platform, {
             conv, chats: getChats(), agent, sessionId: conv.sessions[agent], cwd: options.cwd,
             // A resumed or replayed session can still have app context in its opening prompt.
-            hasAppContext: message.managedArtifacts || agentPrompt !== prompt,
+            hasAppContext: message.managedArtifacts || agentPrompt !== sentPrompt,
           });
         }
       }
@@ -1039,8 +1056,9 @@ export function createChatTurns({
       conv.running = true;
       // The stored queue context drops the CLI session ID, so take it from the chat; Claude needs it to restore its plan.
       const sessionId = conv.sessions?.[item.context.agent];
-      void run(conv, platform, { ...item.context, prompt: item.prompt, files: [], ...(sessionId ? { sessionId } : {}) }, controller, false,
-        item.titleText ?? item.prompt, item.id, { message, turn: { assistantMessageId: message.id } });
+      const { continuation, ...settings } = item.context;
+      void run(conv, platform, { ...settings, prompt: item.prompt, files: [], ...(sessionId ? { sessionId } : {}) }, controller, false,
+        item.titleText ?? item.prompt, item.id, { message, turn: { assistantMessageId: message.id } }, continuation);
       return true;
     },
     folderOwner,

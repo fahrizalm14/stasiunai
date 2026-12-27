@@ -147,6 +147,8 @@ export interface Conversation {
   sessions: Partial<Record<AgentId, string>>;
   messages: ChatMessage[];
   running: boolean;
+  /** True when a turn finished while this chat was not in view. */
+  unreadDone?: boolean;
   /** Per-chat Git worktree. */
   worktree?: {path: string, base: string, repo: string} | null;
   /** The worktree folder is gone; the queue waits for recovery. */
@@ -362,12 +364,17 @@ export function createStore() {
   }
 
   function selectConversation(id: string) {
-    if (state.activeConversationId === id) return;
-    if (state.conversations.some((c) => c.id === id)) {
-      state.activeConversationId = id;
-      pruneArchived();
-      notify();
+    const target = state.conversations.find((c) => c.id === id);
+    if (!target) return;
+    const clearedUnread = Boolean(target.unreadDone);
+    if (clearedUnread) target.unreadDone = false;
+    if (state.activeConversationId === id) {
+      if (clearedUnread) notify();
+      return;
     }
+    state.activeConversationId = id;
+    pruneArchived();
+    notify();
   }
 
   function countRunning(): number {

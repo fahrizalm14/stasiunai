@@ -173,6 +173,11 @@ const spawnPty: Platform['pty']['spawn'] = (opts = {}) => {
 
 export function createTauriPlatform(): Platform {
   const granted = async () => 'granted' as const;
+  const app: Omit<Platform['app'], 'notify'> & { notify: (text: string) => Promise<boolean> } = {
+    notify: text => call<boolean>('app_notify', { text }),
+    setBadge: text => call('app_set_badge', { text }),
+    openPath: path => call('app_open_path', { path }),
+  };
   return {
     kind: 'tauri',
     accessState: granted,
@@ -190,11 +195,8 @@ export function createTauriPlatform(): Platform {
       rename: (from, to) => call('fs_rename', { from, to }),
       home: () => call('fs_home'),
     },
-    app: {
-      notify: text => call('app_notify', { text }),
-      setBadge: text => call('app_set_badge', { text }),
-      openPath: path => call('app_open_path', { path }),
-    },
+    // The contract's notify resolves to nothing; callers that check delivery read the boolean result.
+    app: app as unknown as Platform['app'],
   };
 }
 

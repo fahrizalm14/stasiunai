@@ -26,6 +26,7 @@ import type { AgentId, AgentStep, ChatMessage } from './state.js';
 export interface MessageNodeHandlers extends TurnCardHandlers {
   onRetry: (messageId: string) => void;
   onRecoverSession?: (messageId: string) => void;
+  onRecoverMcp?: (messageId: string) => Promise<boolean> | void;
   onChooseFolder?: (messageId: string) => void;
   onKeepWaiting?: (messageId: string) => void;
   onStopStalled?: (messageId: string) => void;
@@ -440,10 +441,18 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
   questionNote.append(questionNoteLabel, questionNoteText);
   const blockedCard = createBlockedCard(handlers, () => msg.id);
   const memoryCard = createMemoryActionCard(handlers, () => msg.id);
+  // MCP offered after a finished answer: a quiet button under it instead of a card over the composer.
+  const mcpOffer = document.createElement('button');
+  mcpOffer.type = 'button';
+  mcpOffer.className = 'btn-secondary msg-mcp-offer';
+  mcpOffer.hidden = true;
+  mcpOffer.textContent = t('composer.mcp.offer');
+  mcpOffer.title = t('composer.mcp.detail_auto');
+  mcpOffer.addEventListener('click', () => handlers.onRecoverMcp?.(msg.id));
   const deliveries = createAnswerFiles({ onOpenArtifact: handlers.onOpenArtifact, displayPath: handlers.displayPath });
   deliveries.el.hidden = true;
   const proposal = skillCard();
-  article.append(header, timeline.el, proposal.node, imageStrip.el, deliveries.el, turnChanges.el, questionCard.el, questionNote, blockedCard.el, memoryCard.el,
+  article.append(header, timeline.el, proposal.node, imageStrip.el, deliveries.el, turnChanges.el, questionCard.el, questionNote, blockedCard.el, memoryCard.el, mcpOffer,
     notesEl, limitBox, errorBox, stalledBox, usageEl);
 
   let lastSnap: MessageSnapshot | null = null;
@@ -681,6 +690,8 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
       loginCommandText = '';
       errorBox.hidden = true;
     }
+
+    mcpOffer.hidden = isStreaming || superseded || !(nextMsg.mcpIssue?.auto && nextMsg.mcpIssue.canRetry);
 
     // Usage
     const usageText = nextMsg.status !== 'streaming' ? formatUsage(nextMsg.usage) : '';

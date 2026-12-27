@@ -116,7 +116,7 @@ impl Host {
 }
 
 #[tauri::command(async)]
-fn app_notify(gate: State<'_, Host>, text: String) -> Result<(), Fail> {
+fn app_notify(gate: State<'_, Host>, text: String) -> Result<bool, Fail> {
     let mut command = Command::new("/usr/bin/osascript");
     gate.configure(&mut command);
     let result = command
@@ -125,7 +125,7 @@ fn app_notify(gate: State<'_, Host>, text: String) -> Result<(), Fail> {
     if !result.status.success() {
         return Err(Fail::new("EIO", "Notifikasi gagal dikirim."));
     }
-    Ok(())
+    Ok(true)
 }
 
 #[tauri::command(async)]

@@ -1,91 +1,17 @@
 import { expect, test } from 'bun:test';
-import { createConversationService } from '../../src/core/conversations.js';
 import { openStore } from '../../src/core/store/repo.js';
-import type { AgentEvent, AgentId } from '../../src/core/types.js';
-import type { AgentOptions } from '../../src/core/agents/common.js';
-import { createNodePlatform } from '../../src/platform/node.js';
+import type { AgentEvent } from '../../src/core/types.js';
 import { chatNetworkContext, hasChatNetwork, setChatNetwork } from '../../src/ui/chat-network.js';
-import { createConversation, createStore, type Conversation, type Store } from '../../src/ui/state.js';
+import { createConversation } from '../../src/ui/state.js';
 import { mapStoredMessage } from '../../src/ui/stored-chat.js';
-import { createTaskQueue, type RetryConfirmDetails } from '../../src/ui/task-queue.js';
 import { createTaskFeatures, type TaskFeaturesDeps } from '../../src/ui/task-wiring.js';
 import { applyTurnOutcome, type MessageQuestion } from '../../src/ui/turn-outcome.js';
-import { createChatTurns, type TurnDeps } from '../../src/ui/turns.js';
 import { withStoreDir } from '../store/fixture.js';
 import { withDOM } from './dom-fixture.js';
-import { makePartialPlatform } from './editor-platform-fixture.js';
 import { chatMessage, partial } from './partial-fixtures.js';
+import { requireValue, setup, until } from './retry-fixture.js';
 
 type StoreRepo = NonNullable<Awaited<ReturnType<typeof openStore>>>;
-
-interface TestRun {
-  agent: AgentId;
-  options: AgentOptions;
-  release: (events?: AgentEvent[]) => void;
-}
-
-const nodePlatform = createNodePlatform();
-
-function requireValue<T>(value: T | null | undefined, label: string): T {
-  if (value === null || value === undefined) throw new Error(`Expected ${label}`);
-  return value;
-}
-
-function modelCatalog(store: Store) {
-  store.state.modelsByAgent.claude = [
-    { id: 'sonnet', label: 'Sonnet', efforts: ['low', 'medium'], variants: { low: 'sonnet-low', medium: 'sonnet' } },
-  ];
-  store.state.modelsByAgent.codex = [{ id: 'gpt', label: 'GPT', efforts: ['medium'] }];
-}
-
-async function setup(dir: string, startTurn?: TurnDeps['startTurn']) {
-  const repo = await openStore(nodePlatform, { dir });
-  const chats = createConversationService(nodePlatform, repo);
-  const store = createStore();
-  store.state.platformMode = 'bridge';
-  modelCatalog(store);
-  const runs: TestRun[] = [];
-  const agent: TurnDeps['startTurn'] = startTurn ?? (async function* (_platform, agentId, options) {
-    const gate = Promise.withResolvers<AgentEvent[]>();
-    const run: TestRun = { agent: agentId, options, release: (events = []) => gate.resolve(events) };
-    runs.push(run);
-    yield { type: 'session', sessionId: options.sessionId ?? `session-${runs.length}` };
-    const events = await gate.promise;
-    yield* events;
-    if (!events.some(event => event.type === 'done')) yield { type: 'done', status: 'success' };
-  });
-  let queue: ReturnType<typeof createTaskQueue>;
-  const turns = createChatTurns({
-    store,
-    getPlatform: () => makePartialPlatform({ kind: 'bridge' }),
-    getChats: () => chats,
-    startTurn: agent,
-    scheduleFrame: queueMicrotask,
-    getPermissionEnv: () => ({ platformKind: 'bridge', accessState: 'granted' }),
-    onTurnSettled: (conv, _agent, message, info) => queue.onSettled(conv, message, info),
-  });
-  const confirmations: RetryConfirmDetails[] = [];
-  queue = createTaskQueue({
-    store, turns, getRepo: () => repo, getChats: () => chats,
-    onRetryNeedsConfirmation: details => { confirmations.push(details); },
-  });
-  const chat = (fields: Partial<Conversation> = {}) => {
-    const conv = createConversation({
-      cwd: '/work/a', activeAgent: 'claude', activeModel: 'sonnet', activeEffort: 'low', activePermission: 'read-only', ...fields,
-    });
-    store.state.conversations.push(conv);
-    return conv;
-  };
-  return { repo, chats, store, queue, runs, chat, confirmations };
-}
-
-const until = async (check: () => boolean, label = 'condition') => {
-  const deadline = Date.now() + 3_000;
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
-    await Bun.sleep(5);
-  }
-};
 
 test('ordinary failed turn keeps full retry context and attachment paths across reload', () => withStoreDir(async dir => {
   const first = await setup(dir);
@@ -140,7 +66,7 @@ test('a stream that throws still persists retry context', () => withStoreDir(asy
   expect(failed.retryContext).toMatchObject({ prompt: 'lempar', agent: 'claude', cwd: '/work/a' });
 }));
 
-test('Plan recovery retries the original request with Auto for one turn', () => withStoreDir(async dir => {
+test('Plan recovery continues the session with Auto for one turn', () => withStoreDir(async dir => {
   const { queue, chat, runs } = await setup(dir);
   const conv = chat({ activeAgent: 'codex', activeModel: 'gpt' });
   const prompt = 'Buat catatan';
@@ -162,7 +88,9 @@ test('Plan recovery retries the original request with Auto for one turn', () => 
 
   expect(await queue.retry(conv, blocked, { permission: 'edit' })).toBe(true);
   await until(() => runs.length === 2, 'auto run');
-  expect(runs[1].options).toMatchObject({ prompt, permission: 'edit', cwd: '/work/a' });
+  expect(runs[1].options).toMatchObject({ permission: 'edit', cwd: '/work/a', sessionId: 'session-1' });
+  expect(runs[1].options.prompt).toContain('menyetujui pelaksanaan rencana');
+  expect(runs[1].options.prompt).not.toContain(prompt);
   expect(conv.activePermission).toBe('read-only');
   runs[1].release();
   await until(() => !conv.running, 'auto done');
@@ -235,7 +163,9 @@ test('a DNS failure keeps network recovery after reload and consumes the grant o
   expect(failed.retryContext?.files).toEqual(files);
   expect(await queue.retry(conv, failed, { networkAccess: true })).toBe(true);
   await until(() => runs.length === 2, 'approved retry');
-  expect(runs[1].options).toMatchObject({ prompt, permission: 'ask', networkAccess: true });
+  expect(runs[1].options).toMatchObject({ permission: 'ask', networkAccess: true });
+  expect(runs[1].options.prompt).toContain('memberi izin jaringan');
+  expect(runs[1].options.prompt).not.toContain(prompt);
   const [queued] = await repo.listQueue({ conversationId: conv.id, statuses: ['running'] });
   expect(queued).toMatchObject({ networkAccess: true, files });
   runs[1].release([{ type: 'error', code: 'ECLI', message: 'Could not resolve host: registry.example' }]);

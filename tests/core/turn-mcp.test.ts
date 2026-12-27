@@ -76,11 +76,12 @@ test('a Plan turn that withheld enabled MCP offers the grant even when the model
   const message: ChatMessage = { id: 'a2', role: 'assistant', createdAt: 0, status: 'done', text: prose, steps: [] };
   const meta = must(applyTurnOutcome(message, context, { withheldMcp: ['nexwage-crm'] }), 'turn meta');
   expect(meta.mcpIssue).toEqual({ canRetry: true, auto: true });
-  expect(activeTurnPrompt(convWith([message]))).toMatchObject({ kind: 'mcp' });
+  // Nothing was asked for, so the dock stays clear: the offer is a button under the answer.
+  expect(activeTurnPrompt(convWith([message]))).toBeNull();
   const restored: ChatMessage = { id: 'a2', role: 'assistant', createdAt: 0, status: 'done' };
   restoreTurnOutcome(restored, meta);
   expect(restored.mcpIssue).toEqual({ canRetry: true, auto: true });
-  // The agent's own question comes first; the offer waits behind it.
+  // The agent's own question still takes the dock.
   const asking: ChatMessage = { ...message, question: { prompt: 'Lanjut?', options: [], status: 'pending' } };
   expect(activeTurnPrompt(convWith([asking]))).toMatchObject({ kind: 'question' });
   // No offer without withheld servers, after a grant, outside Plan, or for a failed turn.

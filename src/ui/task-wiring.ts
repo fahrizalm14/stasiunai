@@ -61,6 +61,7 @@ export interface TaskFeaturesDeps {
   getPlatform: () => HostPlatform | null;
   onWorkdirChange?: (conv: Conversation) => void;
   onChooseFolder?: (conv: Conversation, currentCwd: string) => void;
+  onSelectConversation?: (id: string) => void;
   compactChat?: (conv: Conversation) => Promise<boolean | null>;
 }
 
@@ -77,7 +78,7 @@ function isLiveSession(value: unknown): value is { id: string } {
   return typeof value.id === 'string' && (value.state === 'running' || value.state === 'exited');
 }
 
-export function createTaskFeatures({ store, getTurns, persistence, quota, getPlatform, onWorkdirChange, onChooseFolder, compactChat }: TaskFeaturesDeps) {
+export function createTaskFeatures({ store, getTurns, persistence, quota, getPlatform, onWorkdirChange, onChooseFolder, onSelectConversation, compactChat }: TaskFeaturesDeps) {
   let toast: ToastFn = () => {};
   let notificationOffered = false;
   const turnsProxy: TaskTurns = {
@@ -90,11 +91,10 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
   };
 
   /**
-   * Whether the user is actually looking at this chat right now. A visible document can still
+   * Whether the StasiunAI window is currently visible and focused. A visible document can still
    * belong to an unfocused window, so the document must also report focus when supported.
    */
-  function isChatSeen(conv: Conversation): boolean {
-    if (conv.id !== store.state.activeConversationId) return false;
+  function isAppActive(): boolean {
     if (typeof document === 'undefined') return true;
     const visibility = document.visibilityState;
     if (visibility === 'hidden' || (visibility && visibility !== 'visible')) return false;
@@ -104,7 +104,21 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     return true;
   }
 
-  /** Notify when a turn needs a decision, or when a result arrives outside the chat in view. */
+  /** Whether the user is looking at this exact chat right now. */
+  function isChatSeen(conv: Conversation): boolean {
+    return conv.id === store.state.activeConversationId && isAppActive();
+  }
+
+  function openChatAction(convId: string): Pick<ToastOptions, 'actionLabel' | 'onAction'> {
+    return onSelectConversation
+      ? { actionLabel: 'Buka chat', onAction: () => onSelectConversation(convId) }
+      : {};
+  }
+
+  /**
+   * Route a settled turn to at most one surface: in-chat only when viewing it, in-app toast or
+   * sidebar mark when using another chat, and an OS notification only when the app is inactive.
+   */
   function notifyDone(conv: Conversation, message: ChatMessage): void {
     if (conv.deleting) return;
     const prompt = activeTurnPrompt(conv);
@@ -114,21 +128,41 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
       (prompt.kind === 'blocked' && message.blocked?.actions?.some(action =>
         action === 'change-permission' || action === 'manage-desktop'))
     );
-    const seen = isChatSeen(conv);
-    if (seen && !turnRequest) return;
+    const needsInput = Boolean(turnRequest || message.question?.status === 'pending');
+    const isBlocked = message.blocked?.state === 'blocked';
+    if (message.status === 'stopped' && !needsInput && !isBlocked) return;
+
+    const appActive = isAppActive();
+    const seen = conv.id === store.state.activeConversationId && appActive;
+    const isDone = !needsInput && !isBlocked && message.status === 'done';
+
+    if (isDone) {
+      if (seen) return;
+      conv.unreadDone = true;
+      store.notify();
+      if (appActive) return;
+      const agent = getAgentLabel(message.agent ?? conv.activeAgent);
+      notify(conv.id, `${agent} selesai: ${conv.title}`);
+      return;
+    }
+
+    if (seen) return;
     const agent = getAgentLabel(message.agent ?? conv.activeAgent);
     const outcome = message.question?.status === 'pending' ? 'butuh jawaban'
       : turnRequest ? 'butuh izin'
-      : message.blocked?.state === 'blocked' ? 'terblokir oleh izin'
-        : message.status === 'done' ? 'selesai' : message.status === 'stopped' ? 'dihentikan' : 'gagal';
+        : isBlocked ? 'terblokir oleh izin'
+          : 'gagal';
     const text = `${agent} ${outcome}: ${conv.title}`;
-    if (seen) toast(text, { turnRequest });
-    else notify(text, turnRequest);
+    const options: ToastOptions = needsInput
+      ? { turnRequest: true }
+      : { tone: isBlocked ? 'warning' : 'error' };
+    if (appActive) toast(text, { ...options, ...openChatAction(conv.id) });
+    else notify(conv.id, text, options);
   }
 
-  function notify(text: string, turnRequest = false): void {
+  function notify(conversationId: string, text: string, options: ToastOptions = {}): void {
     const platform = getPlatform();
-    const options: ToastOptions | undefined = turnRequest ? { turnRequest } : undefined;
+    const hasOptions = Object.keys(options).length > 0;
     void (async () => {
       let shown = false;
       try {
@@ -136,10 +170,7 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
         const result: unknown = await platform?.app?.notify?.(text);
         shown = result === true;
       } catch { /* Use the in-app fallback. */ }
-      if (shown) {
-        if (turnRequest) toast(text, { turnRequest });
-        return;
-      }
+      if (shown) return;
       const app = platform?.app as NotifyApp | undefined;
       let access: unknown = 'unavailable';
       try { access = await app?.notificationAccessState?.() ?? 'unavailable'; } catch { /* Use a plain toast. */ }
@@ -150,7 +181,10 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
         toast(`${text}. Izinkan notifikasi agar kabar tugas tampil saat aplikasi di latar belakang.`, {
           ...options, actionLabel: 'Izinkan', onAction: () => { void bridge.requestNotificationAccess?.(); },
         });
-      } else toast(text, options);
+      } else {
+        const fallback = { ...options, ...openChatAction(conversationId) };
+        toast(text, hasOptions || Object.keys(fallback).length > 0 ? fallback : undefined);
+      }
     })();
   }
 
@@ -379,11 +413,13 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
         const accepted = await queue.retry(conv, message, { mcpAccess: true });
         if (accepted) {
           if (scope === 'chat') setChatMcp(conv, context);
+          // The offer is used up: neither the dock nor the answer should propose it again.
+          message.mcpIssue = { ...message.mcpIssue, canRetry: false };
           store.notify();
         }
         return accepted;
       } catch {
-        toast('Gagal mengantrekan percobaan ulang dengan MCP.', { tone: 'error' });
+        toast('Gagal mengantrekan lanjutan dengan MCP.', { tone: 'error' });
         return false;
       }
     },
@@ -404,7 +440,7 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
         }
         return accepted;
       } catch {
-        toast('Gagal mengantrekan percobaan ulang dengan jaringan.', { tone: 'error' });
+        toast('Gagal mengantrekan lanjutan dengan jaringan.', { tone: 'error' });
         return false;
       }
     },
@@ -453,16 +489,16 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
           const accepted = await queue.retry(conv, message, { permission: action });
           if (accepted) {
             if (forChat) await persistence.setConversationPermission(conv, action);
-            toast(`Izin ${forChat ? 'chat ini' : 'giliran ini'} diubah ke ${label} dan percobaan ulang dimulai.`);
+            toast(`Izin ${forChat ? 'chat ini' : 'giliran ini'} diubah ke ${label} dan giliran dilanjutkan.`);
           } else {
-            toast('Percobaan ulang belum bisa dimulai. Coba lagi.', { tone: 'error' });
+            toast('Giliran belum bisa dilanjutkan. Coba lagi.', { tone: 'error' });
             message.blocked = previousBlocked;
             store.notify();
           }
         } catch {
           message.blocked = previousBlocked;
           store.notify();
-          toast('Gagal memulai percobaan ulang.', { tone: 'error' });
+          toast('Gagal melanjutkan giliran.', { tone: 'error' });
         }
         return;
       }
@@ -501,9 +537,17 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     /** A permission request waits for the user until answered. */
     notifyApproval(conv: Conversation, request: { tool: string }): void {
       if (conv.deleting) return;
+      if (isChatSeen(conv)) return;
       const text = `${getAgentLabel(conv.activeAgent)} butuh izin (${request.tool}): ${conv.title}`;
-      if (isChatSeen(conv)) toast(text, { turnRequest: true });
-      else notify(text, true);
+      if (isAppActive()) toast(text, { turnRequest: true, ...openChatAction(conv.id) });
+      else notify(conv.id, text, { turnRequest: true });
+    },
+    /** Clear the unseen-done mark once the user returns to the active chat. */
+    clearActiveUnread(): void {
+      const conv = store.getActiveConversation();
+      if (!conv?.unreadDone || !isAppActive()) return;
+      conv.unreadDone = false;
+      store.notify();
     },
     /** Put the worktree pill next to the composer's folder pill. */
     mountWorktreePill({ slot, popover, host }: { slot: HTMLElement, popover: WorktreePillPopover, host: HTMLElement }): WorktreePill {

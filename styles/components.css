@@ -400,6 +400,10 @@
   color: var(--danger);
 }
 
+.conv-status[data-tone="done"] {
+  color: var(--success);
+}
+
 .conv-time {
   /* Kept in the DOM (and as tooltip text) but hidden so titles can use the full row width. */
   display: none;

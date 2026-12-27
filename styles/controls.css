@@ -441,3 +441,7 @@ button.is-busy {
 .msg-error-box .btn-background .ui-icon {
   color: currentColor;
 }
+
+/* MCP offer under a finished answer. */
+.msg-mcp-offer { align-self: flex-start; }
+.msg-mcp-offer[hidden] { display: none; }
