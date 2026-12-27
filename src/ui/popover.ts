@@ -158,7 +158,9 @@ export function createPopover(mountPoint: HTMLElement, { restoreFocusOnDismiss =
     const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
     const delta = event.key === 'ArrowDown' ? 1 : -1;
     const next = index === -1 ? (delta > 0 ? 0 : buttons.length - 1) : (index + delta + buttons.length) % buttons.length;
-    buttons[next].focus();
+    const button = buttons[next];
+    button.focus();
+    if (panel.scrollHeight > panel.clientHeight) button.scrollIntoView({ block: 'nearest' });
   }
 
   /** Open a custom popover panel (e.g. folder path input or grouped model menu). */

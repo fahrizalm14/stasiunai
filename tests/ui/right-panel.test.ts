@@ -202,6 +202,28 @@ describe('ui/right-panel', () => {
     expect(await panel.openArtifact(outside)).toBe(false);
   }));
 
+  test('opens Apps from the launcher, tools menu and header without duplicating the tab', () => withDOM(async root => {
+    const platform = makeFakePanelPlatform();
+    const panel = createRightPanel({ shell: root, getPlatform: () => platform });
+    root.appendChild(panel.el);
+    panel.toggle();
+    const shortcut = requireElement(panel.el, '.panel-apps-btn');
+    const pane = requireMatch(panel.el, '.panel-tab-pane', item => item.id === shortcut.getAttribute('aria-controls'));
+    const click = (item: TestElement) => item.dispatchEvent(new Event('click'));
+    click(requireMatch(panel.el, '.panel-launch-row', item => item.dataset.tool === 'apps'));
+    expect(pane.hidden).toBe(false);
+    click(requireElement(panel.el, '.panel-tab-close'));
+    click(requireElement(panel.el, '.panel-tools-btn'));
+    click(requireMatch(root, '.popover-item', item => item.textContent === 'Aplikasi'));
+    expect(panel.getTab()).toBe('apps');
+    click(requireElement(panel.el, '.panel-tools-btn'));
+    click(requireMatch(root, '.popover-item', item => item.textContent === 'Rencana'));
+    expect(pane.hidden).toBe(true);
+    click(shortcut);
+    expect(pane.hidden).toBe(false);
+    expect(requireAll(panel.el, '.panel-tab-btn').map(item => item.dataset.tab)).toEqual(['apps', 'plan']);
+  }));
+
   test('opens/closes panel, toggles sidebar rail class, persists state, and switches tabs', async () => {
     const storage = makeLocalStorage();
     await withDOM(async (root) => {

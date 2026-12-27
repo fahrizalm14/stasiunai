@@ -55,6 +55,21 @@ export async function openStore(
   async function updateProject(id: string, patch: ProjectFields): Promise<ProjectRecord | null> {
     const { assignments, params } = updateFields(projectFields, patch);
     if (!assignments.length) return getProject(id);
+    if (patch.path !== undefined) {
+      // Sessions and comparison bases belong to the old folder. Move the project and
+      // retire them together, leaving chats with their own worktree in place.
+      const movedChats = `
+        SELECT id FROM conversations WHERE project_id = :id AND worktree_path IS NULL
+          AND EXISTS (SELECT 1 FROM projects WHERE id = :id AND path <> :path)`;
+      const [row] = await db.transaction<ProjectSelect>(`
+        UPDATE agent_sessions SET ended_at = :updatedAt
+          WHERE ended_at IS NULL AND conversation_id IN (${movedChats});
+        UPDATE conversations SET git_base_head = NULL WHERE id IN (${movedChats});
+        UPDATE projects SET ${assignments.join(', ')}, updated_at = MAX(updated_at, :updatedAt)
+          WHERE id = :id;
+        SELECT ${projectColumns} FROM projects WHERE id = :id;`, { ...params, id, updatedAt: Date.now() });
+      return asProject(row);
+    }
     const [row] = await db.write<ProjectSelect>(`
       UPDATE projects SET ${assignments.join(', ')}, updated_at = MAX(updated_at, :updatedAt)
       WHERE id = :id RETURNING ${projectColumns};`, { ...params, id, updatedAt: Date.now() });

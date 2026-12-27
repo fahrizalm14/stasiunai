@@ -4,9 +4,7 @@ import type { InputField } from '../../core/mcp/tool-input.js';
 import { createUiButton, createUiInput, createUiSelect } from '../primitives.js';
 
 export interface InputFormOptions {
-  title: string;
   note: string;
-  onBack: () => void;
   onRun: (answers: Record<string, string>) => Promise<void>;
 }
 
@@ -16,8 +14,6 @@ export function createInputForm(fields: InputField[], options: InputFormOptions)
   const prefix = `mcp-input-${++forms}`;
   const el = document.createElement('form');
   el.className = 'panel-apps-form';
-  const title = document.createElement('h3');
-  title.textContent = options.title;
   const note = document.createElement('p');
   note.className = 'panel-apps-note';
   note.textContent = options.note;
@@ -66,11 +62,10 @@ export function createInputForm(fields: InputField[], options: InputFormOptions)
   error.setAttribute('role', 'alert');
   error.hidden = true;
   const run = createUiButton({ label: t('apps.run'), variant: 'primary', size: 'sm', type: 'submit' });
-  const back = createUiButton({ label: t('apps.back'), variant: 'secondary', size: 'sm', onClick: options.onBack });
   const actions = document.createElement('div');
-  actions.className = 'mcp-app-actions';
-  actions.append(run, back);
-  el.append(title, note, ...nodes, error, actions);
+  actions.className = 'panel-toolbar-actions';
+  actions.append(run);
+  el.append(note, ...nodes, error, actions);
   el.addEventListener('submit', event => {
     event.preventDefault();
     if (run.disabled) return;

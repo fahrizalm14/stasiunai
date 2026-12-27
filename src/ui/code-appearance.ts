@@ -14,7 +14,7 @@ export interface CodeAppearance {
 
 export const CODE_APPEARANCE_STORAGE_KEY = 'stasiunai:code-appearance';
 export const CODE_THEME_CHOICES: readonly CodeThemeChoice[] = ['system', 'one-dark', 'one-light'];
-export const CODE_FONT_SIZES: readonly number[] = [12, 13, 14, 15, 16];
+export const CODE_FONT_SIZES: readonly number[] = [9, 10, 11, 12, 13, 14, 15, 16];
 export const CODE_LINE_HEIGHTS: readonly number[] = [1.4, 1.5, 1.6, 1.7];
 
 export const DEFAULT_CODE_APPEARANCE: Readonly<CodeAppearance> = Object.freeze({

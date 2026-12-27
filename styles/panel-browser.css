@@ -51,8 +51,8 @@
   -webkit-app-region: no-drag;
 }
 
-/* The macOS window buttons float over the top-left corner. */
-html:is([data-platform="desktop"], [data-platform="tauri"]) .browser-pane:modal .browser-bar { padding-left: 84px; }
+/* The Claude Desktop window buttons float over the expanded browser bar. */
+html[data-platform="desktop"] .browser-pane:modal .browser-bar { padding-left: 84px; }
 
 .browser-pane:modal .browser-bar .panel-icon-btn { width: 44px; height: 44px; }
 

@@ -60,7 +60,7 @@
     transform-origin: top;
   }
 
-  html:is([data-platform="desktop"], [data-platform="tauri"]) .panel-confirm-dialog {
+  html[data-platform="desktop"] .panel-confirm-dialog {
     --enter-from: translateY(-12px);
   }
 

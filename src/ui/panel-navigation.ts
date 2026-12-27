@@ -32,6 +32,7 @@ interface ToolRefs {
 
 const toolsForLocale = (): LauncherTool[] => [
   { id: 'changes', label: t('ui.extra.24'), icon: 'git-diff', detail: 'Status Git' },
+  { id: 'apps', label: t('apps.tab'), icon: 'plug', detail: t('apps.tab_detail') },
   { id: 'graph', label: 'Git Graph', icon: 'git-branch', detail: t('ui.extra.25') },
   { id: 'issues', label: 'Issue', icon: 'circle-dot', detail: t('panel.issues.detail') },
   { id: 'plan', label: t('ui.extra.26'), icon: 'list-checks', detail: t('ui.extra.27') },
@@ -40,7 +41,6 @@ const toolsForLocale = (): LauncherTool[] => [
   { id: 'artifacts', label: t('ui.extra.30'), icon: 'layers', detail: t('ui.extra.31') },
   { id: 'browser', label: t('ui.extra.39'), icon: 'globe', detail: t('panel.browser.detail') },
   { id: 'memory', label: t('ui.extra.32'), icon: 'sparkle', detail: t('ui.extra.33') },
-  { id: 'apps', label: t('apps.tab'), icon: 'plug', detail: t('apps.tab_detail') },
   { id: 'side', label: 'Side chat', icon: 'message', detail: t('ui.extra.34') },
 ];
 
@@ -94,9 +94,12 @@ export function createPanelNavigation({
       ],
     });
   });
+  const appsButton = iconButton(t('apps.tab_detail'), 'plug', 'panel-nav-btn panel-apps-btn');
+  appsButton.setAttribute('aria-controls', 'workspace-pane-apps');
+  appsButton.addEventListener('click', () => select('apps', { focus: true }));
   const close = iconButton(t('ui.extra.37'), 'x', 'right-panel-close');
   close.addEventListener('click', onClosePanel);
-  head.append(tabBar, menuButton, close);
+  head.append(tabBar, menuButton, appsButton, close);
 
   const body = document.createElement('div');
   body.className = 'right-panel-body';
@@ -235,7 +238,7 @@ export function createPanelNavigation({
   onLocaleChange(() => {
     tabBar.setAttribute('aria-label', t('ui.extra.35'));
     menu.close(true);
-    for (const [button, key] of [[menuButton, 'ui.extra.36'], [close, 'ui.extra.37']] as [HTMLButtonElement, string][]) {
+    for (const [button, key] of [[menuButton, 'ui.extra.36'], [appsButton, 'apps.tab_detail'], [close, 'ui.extra.37']] as [HTMLButtonElement, string][]) {
       button.title = t(key);
       button.setAttribute('aria-label', t(key));
     }

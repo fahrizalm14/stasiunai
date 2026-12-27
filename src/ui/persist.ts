@@ -758,7 +758,23 @@ export function createPersistence({
   }
 
   async function updateProject(id: string, patch: Parameters<ProjectService['update']>[1]): Promise<void> {
-    const updated = await requireProjects().update(id, patch);
+    const affectedChats = () => state.conversations.filter(conv => conv.projectId === id && !conv.worktree);
+    const currentPath = () => state.projects.find(project => project.id === id)?.path;
+    const updated = await requireProjects().update(id, patch, () => {
+      if (patch.path === undefined || patch.path === currentPath()) return;
+      if (affectedChats().some(conv => conv.running || hasQueuedWork(conv.id) || store.backgroundWork.hasConversation(conv.id))) {
+        throw new Error('Tunggu tugas chat proyek selesai sebelum mengubah folder proyek.');
+      }
+    });
+    if (updated && updated.path !== currentPath()) {
+      for (const conv of affectedChats()) {
+        conv.cwd = updated.path;
+        conv.sessions = {};
+        conv.chatBaseHead = null;
+        conv.gitBase = null;
+        conv.gitBaseFor = undefined;
+      }
+    }
     updateProjectList(updated ? toProject(updated) : null);
   }
 

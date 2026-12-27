@@ -117,9 +117,10 @@ export function createProjectService(platform: Platform, store: Store) {
       checkWorktreePolicy(input);
       return store.createProject(input);
     },
-    async update(id: string, patch: Partial<ProjectFields>) {
+    async update(id: string, patch: Partial<ProjectFields>, beforeSave?: () => void) {
       if (patch.path !== undefined) await validatePath(patch.path);
       checkWorktreePolicy(patch);
+      beforeSave?.();
       return store.updateProject(id, patch);
     },
     archive(id: string, archived = true) { return store.updateProject(id, { archived }); },
