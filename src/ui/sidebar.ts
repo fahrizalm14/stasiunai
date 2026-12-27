@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 // Left sidebar component: brand, icon nav (new chat, search modal trigger), collapsible projects, conversations, footer.
 
 import { createBrandMarkSvg } from './icon.js';
@@ -61,9 +62,7 @@ export function createSidebar(container: HTMLElement, handlers: SidebarHandlers)
   const actions = document.createElement('div');
   actions.className = 'sidebar-actions';
 
-  const newChatBtn = document.createElement('button');
-  newChatBtn.type = 'button';
-  newChatBtn.className = 'sidebar-nav-btn btn-new-chat';
+  const newChatBtn = createUiButton({ variant: 'custom', className: 'sidebar-nav-btn btn-new-chat' });
   const newChatLead = document.createElement('span');
   newChatLead.className = 'sidebar-nav-lead';
   newChatLead.append(createIcon('plus', { size: 16 }));
@@ -75,9 +74,7 @@ export function createSidebar(container: HTMLElement, handlers: SidebarHandlers)
   newChatBtn.append(newChatLead, newChatHint);
   newChatBtn.addEventListener('click', () => handlers.onNewChat());
 
-  const searchToggleBtn = document.createElement('button');
-  searchToggleBtn.type = 'button';
-  searchToggleBtn.className = 'sidebar-nav-btn btn-search-toggle';
+  const searchToggleBtn = createUiButton({ variant: 'custom', className: 'sidebar-nav-btn btn-search-toggle' });
   const searchLead = document.createElement('span');
   searchLead.className = 'sidebar-nav-lead';
   searchLead.append(createIcon('search', { size: 16 }));
@@ -105,9 +102,7 @@ export function createSidebar(container: HTMLElement, handlers: SidebarHandlers)
   const projectLabel = document.createElement('div');
   projectLabel.className = 'sidebar-section-label';
 
-  const newProjectBtn = document.createElement('button');
-  newProjectBtn.type = 'button';
-  newProjectBtn.className = 'btn-section-action';
+  const newProjectBtn = createUiButton({ variant: 'custom', className: 'btn-section-action' });
   newProjectBtn.appendChild(createIcon('plus', { size: 15 }));
   newProjectBtn.addEventListener('click', () => handlers.onNewProject());
 
@@ -145,9 +140,7 @@ export function createSidebar(container: HTMLElement, handlers: SidebarHandlers)
   recentListEl.setAttribute('role', 'list');
 
   // Shown only when the list is longer than its visible limit (see sidebar-lists.js).
-  const recentMoreBtn = document.createElement('button');
-  recentMoreBtn.type = 'button';
-  recentMoreBtn.className = 'sidebar-more-btn';
+  const recentMoreBtn = createUiButton({ variant: 'custom', className: 'sidebar-more-btn' });
   recentMoreBtn.hidden = true;
   recentMoreBtn.setAttribute('aria-expanded', 'false');
 
@@ -175,17 +168,13 @@ export function createSidebar(container: HTMLElement, handlers: SidebarHandlers)
   const footer = document.createElement('div');
   footer.className = 'sidebar-footer';
 
-  const settingsBtn = document.createElement('button');
-  settingsBtn.type = 'button';
-  settingsBtn.className = 'sidebar-footer-btn btn-settings';
+  const settingsBtn = createUiButton({ variant: 'custom', className: 'sidebar-footer-btn btn-settings' });
   settingsBtn.append(createIcon('settings', { size: 16 }));
   const settingsLabel = document.createElement('span');
   settingsBtn.appendChild(settingsLabel);
   settingsBtn.addEventListener('click', () => handlers.onOpenSettings());
 
-  const quotaBtn = document.createElement('button');
-  quotaBtn.type = 'button';
-  quotaBtn.className = 'sidebar-footer-icon-btn btn-quota has-text';
+  const quotaBtn = createUiButton({ variant: 'custom', className: 'sidebar-footer-icon-btn btn-quota has-text' });
   quotaBtn.title = 'Kuota';
   quotaBtn.setAttribute('aria-label', 'Kuota');
   quotaBtn.setAttribute('aria-haspopup', 'dialog');

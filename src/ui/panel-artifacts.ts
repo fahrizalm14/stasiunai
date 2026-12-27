@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 import type { ArtifactItem, ArtifactSnapshot } from '../core/artifacts.js';
 import type { WorkspaceFiles } from '../core/workspace-files.js';
 import type { Platform } from '../platform/contract.js';
@@ -95,25 +96,16 @@ export function createArtifactsTab(container: HTMLElement, opts: {
     // A version without a stored copy (too large, or recorded by an older app) cannot be shown again.
     const versions = getHistory(activeConv?.id, filePath).filter(v => v.snapshotPath);
     if (!versions.length) {
-      versionSelect.hidden = true;
-      versionSelect.replaceChildren();
+      versionSelect.el.hidden = true;
+      versionSelect.close();
+      versionSelect.setOptions([]);
       return;
     }
-    versionSelect.hidden = false;
-    const frag = doc.createDocumentFragment();
-    const latestOpt = doc.createElement('option');
-    latestOpt.value = 'latest';
-    panelLabel(latestOpt, 'textContent', 'panel.static.14');
-    frag.appendChild(latestOpt);
-
-    for (let i = versions.length - 1; i >= 0; i -= 1) {
-      const v = versions[i];
-      const opt = doc.createElement('option');
-      opt.value = String(v.version);
-      opt.textContent = `v${v.version}`;
-      frag.appendChild(opt);
-    }
-    versionSelect.replaceChildren(frag);
+    versionSelect.el.hidden = false;
+    versionSelect.setOptions([
+      { value: 'latest', label: t('panel.static.14') },
+      ...versions.reverse().map(v => ({ value: String(v.version), label: `v${v.version}` })),
+    ]);
     versionSelect.value = versions.some(v => String(v.version) === selectedVersion) ? selectedVersion : 'latest';
   }
 
@@ -216,9 +208,7 @@ export function createArtifactsTab(container: HTMLElement, opts: {
       const li = doc.createElement('li');
       li.className = item.path === selectedPath ? 'artifact-row is-selected' : 'artifact-row';
 
-      const btn = doc.createElement('button');
-      btn.type = 'button';
-      btn.className = 'artifact-row-btn';
+      const btn = createUiButton({ variant: 'custom', ownerDocument: doc, className: 'artifact-row-btn' });
       btn.title = item.path;
 
       const nameEl = doc.createElement('span');
@@ -333,10 +323,10 @@ export function createArtifactsTab(container: HTMLElement, opts: {
     await refresh(conv);
     if (conv !== activeConv || typeof document === 'undefined') return;
     const current = items.find(i => i.path === selectedPath);
-    if (current && (versionSelect.hidden || versionSelect.value === 'latest')) void renderArtifactPreview(current);
+    if (current && (versionSelect.el.hidden || versionSelect.value === 'latest')) void renderArtifactPreview(current);
   }
 
-  versionSelect.addEventListener('change', () => {
+  versionSelect.trigger.addEventListener('change', () => {
     const current = items.find((i) => i.path === selectedPath);
     if (!current) return;
     if (versionSelect.value === 'latest') void showLatest(current);

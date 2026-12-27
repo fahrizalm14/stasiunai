@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 // Safe in-editor live preview for Markdown, HTML, SVG, and raster image files.
 // Reuses StasiunAI's DOMPurify Shadow DOM Markdown view and sandboxed iframe helpers.
 
@@ -73,7 +74,7 @@ export function createEditorPreview(container: HTMLElement, opts: {
     replacePreview();
   }
 
-  function renderMarkdown(content: string, absPath: string, streaming: boolean) {
+  function renderMarkdown(content: string, absPath: string) {
     cancelTimer();
     if (!mdView || !mdWrap || lastKind !== 'markdown' || lastAbsPath !== absPath) {
       mdView?.cleanup();
@@ -92,7 +93,7 @@ export function createEditorPreview(container: HTMLElement, opts: {
       mdWrap.appendChild(mdView.host);
       replacePreview(mdWrap);
     }
-    mdView.update(content, streaming);
+    mdView.update(content, false);
   }
 
   function renderFrame(kind: 'html' | 'svg', content: string, name: string) {
@@ -135,9 +136,7 @@ export function createEditorPreview(container: HTMLElement, opts: {
     const bar = doc.createElement('div');
     bar.className = 'editor-preview-image-bar';
 
-    const zoomBtn = doc.createElement('button');
-    zoomBtn.type = 'button';
-    zoomBtn.className = 'panel-btn-ghost editor-image-zoom-btn';
+    const zoomBtn = createUiButton({ variant: 'ghost', ownerDocument: doc, className: 'panel-btn-ghost editor-image-zoom-btn' });
     zoomBtn.textContent = t('editor.image_actual_size');
     zoomBtn.setAttribute('aria-pressed', 'false');
 
@@ -172,7 +171,7 @@ export function createEditorPreview(container: HTMLElement, opts: {
     replacePreview(wrap);
   }
 
-  /** Update the preview content. Markdown and images render immediately; HTML/SVG debounce during typing. */
+  /** Show newly opened files immediately and coalesce edits to the same document. */
   function update({ kind, content = '', imageUrl = '', absPath, name, immediate = false }: {
     kind: 'markdown' | 'html' | 'svg' | 'image' | null,
     content?: string,
@@ -200,29 +199,22 @@ export function createEditorPreview(container: HTMLElement, opts: {
     }
 
     const text = String(content ?? '');
-    const unchanged = kind === lastKind && text === lastContent && absPath === lastAbsPath && name === lastName;
-    if (unchanged && pane.children.length > 0 && !immediate) return;
-
+    const sameFile = kind === lastKind && absPath === lastAbsPath && name === lastName;
+    if (sameFile && text === lastContent && (!immediate || frameTimer === null)) return;
+    if (!sameFile) clear();
+    else cancelTimer();
     lastKind = kind;
     lastContent = text;
-    lastImageUrl = '';
     lastAbsPath = absPath;
     lastName = name;
 
-    if (kind === 'markdown') {
-      renderMarkdown(text, absPath, !immediate);
-      return;
-    }
-
-    cancelTimer();
-    if (immediate) {
-      renderFrame(kind, text, name);
-      return;
-    }
-    frameTimer = setTimeout(() => {
+    const render = () => {
       frameTimer = null;
-      if (lastKind === kind) renderFrame(kind, lastContent, lastName);
-    }, FRAME_DEBOUNCE_MS);
+      if (kind === 'markdown') renderMarkdown(text, absPath);
+      else renderFrame(kind, text, name);
+    };
+    if (immediate || !sameFile) render();
+    else frameTimer = setTimeout(render, kind === 'markdown' ? 120 : FRAME_DEBOUNCE_MS);
   }
 
   function refreshTheme() {

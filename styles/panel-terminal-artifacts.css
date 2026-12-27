@@ -227,8 +227,10 @@ html[data-platform="desktop"] .artifact-preview-pane:modal .artifact-preview-hea
   height: 44px;
 }
 
-.artifact-version-select {
-  height: 24px;
+.artifact-version-select.ui-select-wrap { width: auto; max-width: 100%; }
+
+.artifact-version-select .ui-select-trigger {
+  min-height: 24px;
   padding: 0 6px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);

@@ -1,3 +1,4 @@
+import { createUiButton, createUiSwitch } from './primitives.js';
 // Confirmation dialog for worktree changes: moving an ongoing chat into a worktree, or removing one.
 
 import { manageDialog } from './dialog-lifecycle.js';
@@ -32,26 +33,20 @@ export function createWorktreeDialog(host: HTMLElement) {
   const actions = document.createElement('div');
   actions.className = 'dialog-footer';
 
-  const cancelBtn = document.createElement('button');
-  cancelBtn.type = 'button';
-  cancelBtn.className = 'btn-secondary';
+  const cancelBtn = createUiButton({ variant: 'secondary', className: 'btn-secondary' });
 
-  const secondaryBtn = document.createElement('button');
-  secondaryBtn.type = 'button';
-  secondaryBtn.className = 'btn-secondary';
+  const secondaryBtn = createUiButton({ variant: 'secondary', className: 'btn-secondary' });
   secondaryBtn.hidden = true;
 
-  const confirmBtn = document.createElement('button');
-  confirmBtn.type = 'button';
+  const confirmBtn = createUiButton({ variant: 'primary', className: 'btn-primary' });
 
   const checkRow = document.createElement('label');
   checkRow.className = 'form-checkbox-row';
   checkRow.hidden = true;
-  const checkInput = document.createElement('input');
-  checkInput.type = 'checkbox';
-  checkInput.className = 'form-checkbox';
+  const checkInput = createUiSwitch();
+  checkInput.el.classList.add('form-checkbox');
   const checkText = document.createElement('span');
-  checkRow.append(checkInput, checkText);
+  checkRow.append(checkInput.el, checkText);
 
   actions.append(cancelBtn, secondaryBtn, confirmBtn);
   dialog.append(title, body, error, actions);
@@ -117,10 +112,10 @@ export function createWorktreeDialog(host: HTMLElement) {
       const canSecondary = Boolean(options.secondaryLabel && options.onSecondary);
       confirmBtn.hidden = !canConfirm;
       confirmBtn.textContent = options.confirmLabel ?? 'Lanjutkan';
-      confirmBtn.className = options.danger ? 'btn-primary is-danger' : 'btn-primary';
+      confirmBtn.classList.toggle('is-danger', Boolean(options.danger));
       secondaryBtn.hidden = !canSecondary;
       secondaryBtn.textContent = options.secondaryLabel ?? '';
-      secondaryBtn.className = options.secondaryDanger ? 'btn-secondary is-danger' : 'btn-secondary';
+      secondaryBtn.classList.toggle('is-danger', Boolean(options.secondaryDanger));
       cancelBtn.textContent = canConfirm || canSecondary ? 'Batal' : 'Tutup';
       setBusy(false);
       ctrl.open(cancelBtn);

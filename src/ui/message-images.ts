@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 // Inline image strips for chat messages: generated images (file steps) and uploaded images.
 // Pixels come only from the caller's validated loader; nothing here fetches URLs.
 
@@ -39,9 +40,7 @@ export function createImageStrip(handlers: ImageStripHandlers): ImageStrip {
   const cards = new Map<string, HTMLElement>();
 
   function addCard(path: string): void {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'msg-image-card';
+    const button = createUiButton({ variant: 'custom', className: 'msg-image-card' });
     const name = path.split('/').pop() || path;
     button.title = name;
     button.setAttribute('aria-label', `Buka gambar ${name}`);

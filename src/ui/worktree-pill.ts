@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 // Composer pill next to the folder pill: shows whether the chat works in its own folder or in a
 // separate Git worktree, and opens a menu to switch, remove, or recover it. Works for new and ongoing chats.
 
@@ -41,9 +42,7 @@ export interface WorktreePillDeps {
 const MAX_LISTED_IGNORED = 100;
 
 export function createWorktreePill({ worktrees, popover, dialog, toast = () => {} }: WorktreePillDeps) {
-  const pill = document.createElement('button');
-  pill.type = 'button';
-  pill.className = 'composer-pill pill-worktree';
+  const pill = createUiButton({ variant: 'custom', className: 'composer-pill pill-worktree' });
   pill.setAttribute('aria-haspopup', 'menu');
   pill.hidden = true;
   const label = document.createElement('span');

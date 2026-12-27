@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 // End-of-turn card listing the files an agent changed: "7 file diubah +52 −1", per-file +/−
 // and "Tampilkan N lagi". Clicking a file opens its diff in the Changes tab.
 import { createIcon } from './icons.js';
@@ -31,9 +32,7 @@ export function createTurnChanges(handlers: TurnChangesHandlers = {}): TurnChang
   heading.append(headingLabel, headingStats);
   const list = document.createElement('ul');
   list.className = 'turn-changes-list';
-  const more = document.createElement('button');
-  more.type = 'button';
-  more.className = 'turn-changes-more';
+  const more = createUiButton({ variant: 'custom', className: 'turn-changes-more' });
   el.append(heading, list, more);
 
   let expanded = false;
@@ -51,8 +50,7 @@ export function createTurnChanges(handlers: TurnChangesHandlers = {}): TurnChang
       const onOpenChanges = handlers.onOpenChanges;
       let label: HTMLElement;
       if (onOpenChanges) {
-        const button = document.createElement('button');
-        button.type = 'button';
+        const button = createUiButton({ variant: 'custom' });
         button.addEventListener('click', () => onOpenChanges(file.path));
         label = button;
       } else {

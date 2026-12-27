@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 import { panelLabel } from './panel-language.js';
 import { t } from '../core/i18n/index.js';
 // Terminal tab: lazy-loaded xterm.js (with SRI) + FitAddon, PTY per folder, up to 4 concurrent terminals.
@@ -66,9 +67,7 @@ export function createTerminalTab(container: HTMLElement, opts: TerminalTabDeps)
   tabList.className = 'term-tablist';
   tabList.setAttribute('role', 'tablist');
 
-  const addBtn = document.createElement('button');
-  addBtn.type = 'button';
-  addBtn.className = 'panel-icon-btn term-add-btn';
+  const addBtn = createUiButton({ variant: 'custom', className: 'panel-icon-btn term-add-btn' });
   panelLabel(addBtn, 'aria-label', 'panel.static.25');
   panelLabel(addBtn, 'title', 'panel.static.25');
   addBtn.appendChild(createIcon('plus', { size: 14 }));
@@ -115,9 +114,7 @@ export function createTerminalTab(container: HTMLElement, opts: TerminalTabDeps)
     else message.textContent = text;
     statusWrap.replaceChildren(...(isSpinner ? [createSpinner({ size: 14 }), message] : [message]));
     if (retryCwd) {
-      const retry = document.createElement('button');
-      retry.type = 'button';
-      retry.className = 'panel-btn-ghost';
+      const retry = createUiButton({ variant: 'ghost', className: 'panel-btn-ghost' });
       panelLabel(retry, 'textContent', 'panel.static.26');
       retry.addEventListener('click', () => void spawnTerminal(retryCwd));
       statusWrap.appendChild(retry);
@@ -159,18 +156,14 @@ export function createTerminalTab(container: HTMLElement, opts: TerminalTabDeps)
       const item = document.createElement('div');
       item.className = sess.id === activeId ? 'term-tab is-active' : 'term-tab';
 
-      const selectBtn = document.createElement('button');
-      selectBtn.type = 'button';
-      selectBtn.className = 'term-tab-btn';
+      const selectBtn = createUiButton({ variant: 'custom', className: 'term-tab-btn' });
       selectBtn.setAttribute('role', 'tab');
       selectBtn.setAttribute('aria-selected', String(sess.id === activeId));
       selectBtn.title = sess.cwd;
       selectBtn.textContent = sess.exited ? `${sess.label} (selesai)` : sess.label;
       selectBtn.addEventListener('click', () => activateSession(sess.id));
 
-      const closeBtn = document.createElement('button');
-      closeBtn.type = 'button';
-      closeBtn.className = 'term-tab-close';
+      const closeBtn = createUiButton({ variant: 'custom', className: 'term-tab-close' });
       panelLabel(closeBtn, 'aria-label', 'terminal.close_named', { name: sess.label });
       panelLabel(closeBtn, 'title', 'panel.static.27');
       closeBtn.appendChild(createIcon('x', { size: 12 }));

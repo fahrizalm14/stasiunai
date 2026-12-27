@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 import { t, getLocale } from '../core/i18n/index.js';
 // Chat message stream renderer with incremental Shadow DOM Markdown updates,
 // loading skeleton, thinking/work-duration indicator, collapsible agent steps, and retryable errors.
@@ -46,9 +47,7 @@ export function createMessagesView(container: HTMLElement, handlers: MessageNode
   inner.className = 'messages-inner';
   scroller.append(inner);
 
-  const jump = document.createElement('button');
-  jump.type = 'button';
-  jump.className = 'messages-jump';
+  const jump = createUiButton({ variant: 'custom', className: 'messages-jump' });
   jump.hidden = true;
   const jumpLabel = document.createElement('span');
   jumpLabel.className = 'messages-jump-label';

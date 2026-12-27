@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 // Draggable, resizable non-modal floating window built on native <dialog> without showModal().
 // Keeps chat and composer behind it fully interactive while allowing dragging and keyboard repositioning.
 
@@ -84,8 +85,7 @@ function loadSavedBounds(storageKey = BOUNDS_STORAGE_KEY, slot = 0) {
 }
 
 function headerButton(icon: string, label: string, className = '') {
-  const btn = document.createElement('button');
-  btn.type = 'button';
+  const btn = createUiButton({ variant: 'custom' });
   btn.className = `editor-win-btn ${className}`.trim();
   btn.title = label;
   btn.setAttribute('aria-label', label);
@@ -109,9 +109,7 @@ export function createFloatingWindow(host: HTMLElement, opts: { titleId?: string
   const header = doc.createElement('div');
   header.className = 'editor-win-header';
 
-  const dragHandle = doc.createElement('button');
-  dragHandle.type = 'button';
-  dragHandle.className = 'editor-drag-handle';
+  const dragHandle = createUiButton({ variant: 'custom', ownerDocument: doc, className: 'editor-drag-handle' });
   dragHandle.setAttribute('aria-label', t('editor.drag_handle_aria'));
   dragHandle.title = t('editor.drag_handle_aria');
   dragHandle.appendChild(createIcon('code', { size: 14 }));

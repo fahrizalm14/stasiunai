@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 // Internal dialogs of the Code Editor: a two-button confirmation, and the Save / Discard / Cancel decision shown
 // when a tab or a window with unsaved edits is closed. Both are native <dialog> elements inside the app shell.
 
@@ -20,13 +21,9 @@ export function createConfirmModal(host: HTMLElement) {
 
   const footer = document.createElement('div');
   footer.className = 'dialog-footer';
-  const cancelBtn = document.createElement('button');
-  cancelBtn.type = 'button';
-  cancelBtn.className = 'btn-secondary';
+  const cancelBtn = createUiButton({ variant: 'secondary', className: 'btn-secondary' });
   cancelBtn.setAttribute('autofocus', '');
-  const confirmBtn = document.createElement('button');
-  confirmBtn.type = 'button';
-  confirmBtn.className = 'btn-primary';
+  const confirmBtn = createUiButton({ variant: 'primary', className: 'btn-primary' });
   footer.append(cancelBtn, confirmBtn);
 
   dialog.append(titleEl, bodyEl, errorEl, footer);
@@ -67,7 +64,7 @@ export function createConfirmModal(host: HTMLElement) {
     bodyEl.textContent = body;
     cancelBtn.textContent = t('editor.cancel');
     confirmBtn.textContent = confirmLabel;
-    confirmBtn.className = danger ? 'btn-primary is-danger' : 'btn-primary';
+    confirmBtn.classList.toggle('is-danger', Boolean(danger));
     errorEl.hidden = true;
     handler = onConfirm;
     ctrl.open(cancelBtn);
@@ -99,16 +96,10 @@ export function createUnsavedDialog(host: HTMLElement) {
   bodyEl.className = 'dialog-body';
   const footer = document.createElement('div');
   footer.className = 'dialog-footer';
-  const cancelBtn = document.createElement('button');
-  cancelBtn.type = 'button';
-  cancelBtn.className = 'btn-secondary';
+  const cancelBtn = createUiButton({ variant: 'secondary', className: 'btn-secondary' });
   cancelBtn.setAttribute('autofocus', '');
-  const discardBtn = document.createElement('button');
-  discardBtn.type = 'button';
-  discardBtn.className = 'btn-secondary is-danger';
-  const saveBtn = document.createElement('button');
-  saveBtn.type = 'button';
-  saveBtn.className = 'btn-primary';
+  const discardBtn = createUiButton({ variant: 'secondary', className: 'btn-secondary is-danger' });
+  const saveBtn = createUiButton({ variant: 'primary', className: 'btn-primary' });
   footer.append(cancelBtn, discardBtn, saveBtn);
   dialog.append(titleEl, bodyEl, footer);
   host.appendChild(dialog);

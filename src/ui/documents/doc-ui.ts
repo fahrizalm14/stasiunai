@@ -1,15 +1,11 @@
+import { createUiElement as el } from '../primitives.js';
 // Small DOM helpers shared by document editors (all text goes through textContent).
 
 import { createIcon } from '../icons.js';
 
 export type DocumentToast = (message: string, options?: { tone?: 'info'|'success'|'warning'|'error' }) => void;
 
-export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string = '', text?: string): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
+export { el };
 
 /** Toolbar button with an accessible name; icon-only when `icon` is set and `showLabel` false. */
 export function toolButton({ label, icon, showLabel = !icon, onClick, pressed, className = '' }: { label: string, icon?: string, showLabel?: boolean, onClick: () => void, pressed?: boolean, className?: string }): HTMLButtonElement {

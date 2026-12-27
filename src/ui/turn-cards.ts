@@ -1,3 +1,4 @@
+import { createUiElement as el } from './primitives.js';
 import { t } from '../core/i18n/index.js';
 import type { BlockSource, PermissionBlock } from '../core/permission-block.js';
 import type { MessageQuestion } from './turn-outcome.js';
@@ -25,12 +26,6 @@ export interface BlockedCardMessage {
   blocked?: PermissionBlock | null;
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text) node.textContent = text;
-  return node;
-}
 
 function button(text: string, onClick: () => void, className = 'panel-btn-primary'): HTMLButtonElement {
   const node = el('button', className, text);

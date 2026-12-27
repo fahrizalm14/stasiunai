@@ -315,7 +315,9 @@
   color: var(--text-secondary);
 }
 
-.folder-sort {
+.folder-sort.ui-select-wrap { width: auto; max-width: 100%; }
+
+.folder-sort .ui-select-trigger {
   min-height: var(--control-sm);
   padding: 0 6px;
   border: 1px solid var(--border-subtle);

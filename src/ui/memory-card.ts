@@ -1,3 +1,4 @@
+import { createUiButton, createUiTextarea } from './primitives.js';
 // One memory = one card: a sentence, small provenance text, and actions shown on hover/focus.
 // Memory text always goes through textContent.
 
@@ -33,8 +34,7 @@ const SCOPE_LABEL: Record<'project' | 'global', string> = { project: 'proyek', g
 const oneLine = (value: unknown): string => String(value ?? '').replace(/\s+/g, ' ').trim();
 
 export function smallButton(text: string, label: string, onClick: () => void, extra = ''): HTMLButtonElement {
-  const button = document.createElement('button');
-  button.type = 'button';
+  const button = createUiButton({ variant: 'custom' });
   button.className = `panel-btn-ghost memory-action${extra ? ` ${extra}` : ''}`;
   button.textContent = text;
   button.setAttribute('aria-label', label);
@@ -52,8 +52,7 @@ function iconAction(
   onClick: () => void,
   extra = '',
 ): HTMLButtonElement {
-  const button = document.createElement('button');
-  button.type = 'button';
+  const button = createUiButton({ variant: 'custom' });
   button.className = `memory-icon-btn${extra ? ` ${extra}` : ''}`;
   button.title = label;
   button.setAttribute('aria-label', label);
@@ -152,8 +151,7 @@ export function createMemoryCard(item: MemoryItem, actions: MemoryCardActions): 
   li.append(...viewNodes);
 
   function startEdit() {
-    const input = document.createElement('textarea');
-    input.className = 'memory-edit-input';
+    const input = createUiTextarea('memory-edit-input');
     input.rows = item.text.length > 140 || item.text.includes('\n') ? 4 : 2;
     input.value = item.text;
     input.setAttribute('aria-label', 'Isi memori');

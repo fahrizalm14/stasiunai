@@ -244,9 +244,7 @@ function appendDetailRow(list: HTMLElement, label: string, value: string, { note
  * Mount the topbar context indicator and popover menu.
  */
 export function createContextMeter(container: HTMLElement, { popover, onCompact }: ContextMeterHandlers): ContextMeter {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'context-meter-btn';
+  const button = createUiButton({ variant: 'custom', className: 'context-meter-btn' });
   button.hidden = true;
   button.setAttribute('aria-haspopup', 'dialog');
 

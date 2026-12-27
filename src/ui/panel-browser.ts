@@ -7,7 +7,7 @@ import type { BrowserApi, BrowserLoadError, BrowserPageState } from '../platform
 import { createNativeBrowserSurface } from './native-browser.js';
 import { createExpandablePane } from './expandable-pane.js';
 import { createIcon } from './icons.js';
-import { createUiButton, createUiInput, type IconName } from './primitives.js';
+import { createUiButton, createUiInput, createUiTextField, type IconName } from './primitives.js';
 import { panelLabel } from './panel-language.js';
 
 interface BrowserHistory {
@@ -44,9 +44,7 @@ function createBrowserFrame(url: string) {
 }
 
 function toolButton(icon: IconName, key: string) {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'panel-icon-btn';
+  const button = createUiButton({ variant: 'custom', className: 'panel-icon-btn' });
   panelLabel(button, 'title', key);
   panelLabel(button, 'aria-label', key);
   button.append(createIcon(icon, { size: 14 }));
@@ -83,9 +81,7 @@ export function createBrowserTab(
   const backBtn = toolButton('chevron-left', 'panel.browser.back');
   const forwardBtn = toolButton('chevron-right', 'panel.browser.forward');
   const reloadBtn = toolButton('refresh', 'panel.browser.reload');
-  const address = document.createElement('input');
-  address.type = 'text';
-  address.className = 'panel-input browser-address';
+  const address = createUiTextField('text', 'panel-input browser-address');
   address.placeholder = 'localhost:5173';
   address.spellcheck = false;
   address.setAttribute('inputmode', 'url');

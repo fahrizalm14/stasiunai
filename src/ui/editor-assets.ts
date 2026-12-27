@@ -134,7 +134,8 @@ export interface CodeMirrorEditor {
   swapDoc?(doc: CodeMirrorDoc): void;
   clearHistory?(): void;
   setOption?(key: 'mode' | 'lineWrapping' | 'readOnly', value: ReturnType<typeof modeForPath>['mode'] | boolean): void;
-  on?(event: 'change' | 'cursorActivity' | 'scroll', listener: () => void): void;
+  on?(event: 'change' | 'cursorActivity' | 'scroll', listener: (editor?: CodeMirrorEditor, change?: { from: Cursor }) => void): void;
+  operation?(run: () => void): void;
   focus?(): void;
   refresh?(): void;
   somethingSelected?(): boolean;

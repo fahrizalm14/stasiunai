@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 import { documentKindForPath } from '../core/documents/document-kinds.js';
 import { refreshPanelLabels } from './panel-language.js';
 import { onLocaleChange, t } from '../core/i18n/index.js';
@@ -135,9 +136,7 @@ export function createRightPanel(opts: RightPanelOptions) {
   const { shell, getPlatform } = opts;
 
   // Toggle button for chat topbar
-  const toggleBtn = document.createElement('button');
-  toggleBtn.type = 'button';
-  toggleBtn.className = 'topbar-panel-btn';
+  const toggleBtn = createUiButton({ variant: 'custom', className: 'topbar-panel-btn' });
   toggleBtn.appendChild(createIcon('panel-right', { size: 16 }));
 
   // Left-edge drag handle
@@ -250,9 +249,7 @@ export function createRightPanel(opts: RightPanelOptions) {
     getPlatform,
     loadXtermImpl: opts.loadXtermImpl,
   });
-  const terminalBtn = document.createElement('button');
-  terminalBtn.type = 'button';
-  terminalBtn.className = 'topbar-panel-btn terminal-folder-btn';
+  const terminalBtn = createUiButton({ variant: 'custom', className: 'topbar-panel-btn terminal-folder-btn' });
   terminalBtn.id = 'terminal-folder-button';
   terminalBtn.setAttribute('aria-haspopup', 'menu');
   terminalBtn.setAttribute('aria-expanded', 'false');

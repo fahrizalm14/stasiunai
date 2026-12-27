@@ -1,3 +1,4 @@
+import { createUiTextarea } from './primitives.js';
 // Unified editing surface backed by lazy-loaded CodeMirror 5 with an immediate textarea fallback.
 
 import type { CodeMirrorDoc, CodeMirrorEditor, CodeMirrorFactory } from './editor-assets.js';
@@ -48,8 +49,7 @@ export function createEditorSurface(container: HTMLElement, opts: {
   cmHost.className = 'editor-cm-host';
   cmHost.hidden = true;
 
-  const fallback = doc.createElement('textarea');
-  fallback.className = 'code-editor-fallback';
+  const fallback = createUiTextarea('code-editor-fallback', doc);
   fallback.setAttribute('spellcheck', 'false');
   fallback.setAttribute('autocomplete', 'off');
   fallback.setAttribute('autocorrect', 'off');
@@ -112,6 +112,7 @@ export function createEditorSurface(container: HTMLElement, opts: {
       .then(() => {
         if (destroyed || !cm || currentPath !== targetPath) return;
         cm.setOption?.('mode', spec.mode);
+        decorations?.schedule();
         lastModeKey = spec.key ?? '';
       })
       .catch(() => {
@@ -240,7 +241,7 @@ export function createEditorSurface(container: HTMLElement, opts: {
   let resizeObserver: ResizeObserver | null = null;
   if (typeof ResizeObserver === 'function') {
     resizeObserver = new ResizeObserver(() => {
-      if (cm) cm.refresh?.();
+      refresh();
     });
     resizeObserver.observe(root);
   }
@@ -364,7 +365,7 @@ Returns a promise that settles once the engine/mode attempt finishes. */
   function refresh() {
     if (cm) {
       cm.refresh?.();
-      decorations?.schedule();
+      decorations?.refresh();
     }
   }
 

@@ -1,3 +1,4 @@
+import { createUiButton } from './ui/primitives.js';
 // StasiunAI entry point: platform detection, persistent store, shell rendering, and chat orchestration.
 
 import { detectPlatform } from './startup.js';
@@ -329,13 +330,9 @@ function mountChatShell() {
   const topbarLeft = document.createElement('div');
   topbarLeft.className = 'chat-topbar-left';
   // The topbar copy stays available when the sidebar is hidden or reduced to an icon rail.
-  const sidebarToggleBtn = document.createElement('button');
-  sidebarToggleBtn.type = 'button';
-  sidebarToggleBtn.className = 'sidebar-toggle-btn';
+  const sidebarToggleBtn = createUiButton({ variant: 'custom', className: 'sidebar-toggle-btn' });
   sidebarToggleBtn.appendChild(createIcon('panel-left', { size: 16 }));
-  const topbarSidebarBtn = document.createElement('button');
-  topbarSidebarBtn.type = 'button';
-  topbarSidebarBtn.className = 'topbar-sidebar-btn';
+  const topbarSidebarBtn = createUiButton({ variant: 'custom', className: 'topbar-sidebar-btn' });
   topbarSidebarBtn.title = 'Tampilkan sidebar (⌘B)';
   topbarSidebarBtn.setAttribute('aria-label', 'Tampilkan sidebar');
   topbarSidebarBtn.appendChild(createIcon('panel-left', { size: 16 }));

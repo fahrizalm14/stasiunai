@@ -69,6 +69,8 @@
 .doc-tool-btn.is-underline { text-decoration: underline; }
 .doc-tool-sep { width: 1px; align-self: stretch; margin: 2px 4px; background: var(--border-divider); }
 
+.doc-toolbar .ui-select-wrap { width: auto; max-width: 100%; }
+.doc-toolbar .ui-select-trigger,
 .doc-input {
   min-height: var(--control-xs);
   padding: 0 6px;

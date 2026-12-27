@@ -418,8 +418,13 @@ describe('ui/code-editor-window', () => {
       expect(must(requireElement(editor.el, '.markdown-host').shadowRoot, 'markdown shadowRoot').textContent).toContain('# Hello Preview');
 
       const textarea = requireElement<HTMLTextAreaElement>(editor.el, '.code-editor-fallback');
+      textarea.value = '# Intermediate';
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+      const dirtyTab = requireElement(editor.el, '.editor-tab-dirty');
       textarea.value = '# Live Updated';
       textarea.dispatchEvent(new Event('input', { bubbles: true }));
+      expect(requireElement(editor.el, '.editor-tab-dirty')).toBe(dirtyTab);
+      expect(must(requireElement(editor.el, '.markdown-host').shadowRoot, 'markdown shadowRoot').textContent).toContain('# Hello Preview');
       await waitFor(() => Boolean(must(requireElement(editor.el, '.markdown-host').shadowRoot, 'markdown shadowRoot').textContent?.includes('# Live Updated')), true);
 
       previewBtn.dispatchEvent(new Event('click'));

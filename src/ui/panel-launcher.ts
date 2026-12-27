@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 import { t } from '../core/i18n/index.js';
 import { createIcon } from './icons.js';
 import type { IconName } from './primitives.js';
@@ -48,9 +49,7 @@ function makeRow({
   detail?: string;
   action: () => void;
 }): LauncherRow {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'panel-launch-row';
+  const button = createUiButton({ variant: 'custom', className: 'panel-launch-row' });
   const title = document.createElement('span');
   title.className = 'panel-launch-label';
   title.textContent = label;

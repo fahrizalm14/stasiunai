@@ -1,3 +1,4 @@
+import { createUiSelect } from '../primitives.js';
 // Spreadsheet editor for .xlsx (lossless save) and .xls (read + Save As .xlsx): bounded
 // grid rendering, delegated events, formula bar, formatting, range selection, and charts.
 
@@ -64,16 +65,14 @@ export async function createSheetEditor({ bytes, kind, libs, onChange, toast }: 
   const root = el('div', 'doc-editor doc-sheet-editor');
   for (const w of model.warnings) root.appendChild(notice(w, kind === 'xls' ? 'warning' : 'info'));
 
-  const sheetSelect = (el('select', 'doc-input doc-sheet-select') as HTMLSelectElement);
-  sheetSelect.setAttribute('aria-label', 'Pilih sheet');
-  model.sheets.forEach((s, i) => {
-    const opt = (el('option', '', `${s.name}${s.hidden ? ' (tersembunyi)' : ''}${s.kind !== 'worksheet' ? ' (grafik)' : ''}`) as HTMLOptionElement);
-    opt.value = String(i);
-    opt.disabled = s.kind !== 'worksheet';
-    sheetSelect.appendChild(opt);
+  const sheetSelect = createUiSelect({
+    className: 'doc-sheet-select', ariaLabel: 'Pilih sheet', value: String(sheet),
+    options: model.sheets.map((s, i) => ({
+      value: String(i), disabled: s.kind !== 'worksheet',
+      label: `${s.name}${s.hidden ? ' (tersembunyi)' : ''}${s.kind !== 'worksheet' ? ' (grafik)' : ''}`,
+    })),
   });
-  sheetSelect.value = String(sheet);
-  sheetSelect.addEventListener('change', () => {
+  sheetSelect.trigger.addEventListener('change', () => {
     commitPending();
     sheet = Number(sheetSelect.value);
     anchor = { col: 0, row: 0 };
@@ -96,19 +95,24 @@ export async function createSheetEditor({ bytes, kind, libs, onChange, toast }: 
   italicBtn.textContent = 'I';
   const underlineBtn = toolButton({ label: 'Garis bawah', onClick: () => fmt({ underline: !currentLook().underline })(), pressed: false, className: 'is-underline' });
   underlineBtn.textContent = 'U';
-  const alignSelect = (el('select', 'doc-input') as HTMLSelectElement);
-  alignSelect.setAttribute('aria-label', 'Perataan');
-  for (const [v, l] of [['', 'Rata otomatis'], ['left', 'Rata kiri'], ['center', 'Rata tengah'], ['right', 'Rata kanan']]) {
-    const o = (el('option', '', l) as HTMLOptionElement); o.value = v; alignSelect.appendChild(o);
+  const alignSelect = createUiSelect({
+    ariaLabel: 'Perataan',
+    options: [['', 'Rata otomatis'], ['left', 'Rata kiri'], ['center', 'Rata tengah'], ['right', 'Rata kanan']]
+      .map(([value, label]) => ({ value, label })),
+    onChange: align => fmt({ align })(),
+  });
+  const fillSelect = createUiSelect({
+    ariaLabel: 'Warna isian', options: FILLS.map(([value, label]) => ({ value, label })),
+    onChange: fill => fmt({ fill })(),
+  });
+  const buttons = [boldBtn, italicBtn, underlineBtn];
+  if (!model.stylesEditable) {
+    for (const c of [...buttons, alignSelect.trigger, fillSelect.trigger]) {
+      c.disabled = true;
+      c.title = 'Pemformatan tidak tersedia untuk file ini.';
+    }
   }
-  alignSelect.addEventListener('change', () => fmt({ align: alignSelect.value })());
-  const fillSelect = (el('select', 'doc-input') as HTMLSelectElement);
-  fillSelect.setAttribute('aria-label', 'Warna isian');
-  for (const [v, l] of FILLS) { const o = (el('option', '', l) as HTMLOptionElement); o.value = v; fillSelect.appendChild(o); }
-  fillSelect.addEventListener('change', () => fmt({ fill: fillSelect.value })());
-  const formatControls = [boldBtn, italicBtn, underlineBtn, alignSelect, fillSelect];
-  if (!model.stylesEditable) for (const c of formatControls) { c.setAttribute('disabled', ''); c.title = 'Formatting tidak tersedia untuk file ini.'; }
-  root.appendChild(toolbar('Alat spreadsheet', sheetSelect, separator(), ...formatControls));
+  root.appendChild(toolbar('Alat spreadsheet', sheetSelect.el, separator(), ...buttons, alignSelect.el, fillSelect.el));
 
   const refLabel = el('span', 'doc-formula-ref');
   const formulaInput = (el('input', 'doc-input doc-formula-input') as HTMLInputElement);
@@ -492,6 +496,7 @@ export async function createSheetEditor({ bytes, kind, libs, onChange, toast }: 
     },
     focus: focusActive,
     destroy() {
+      for (const select of [sheetSelect, alignSelect, fillSelect]) select.close();
       window.removeEventListener('mouseup', endDrag);
       window.removeEventListener('blur', endDrag);
     },

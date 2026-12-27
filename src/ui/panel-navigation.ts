@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 import { onLocaleChange, t } from '../core/i18n/index.js';
 import { createIcon } from './icons.js';
 import type { IconName } from './primitives.js';
@@ -46,8 +47,7 @@ const toolsForLocale = (): LauncherTool[] => [
 ];
 
 function iconButton(label: string, icon: IconName, className: string): HTMLButtonElement {
-  const button = document.createElement('button');
-  button.type = 'button';
+  const button = createUiButton({ variant: 'custom' });
   button.className = className;
   button.title = label;
   button.setAttribute('aria-label', label);
@@ -127,8 +127,7 @@ export function createPanelNavigation({
     const wrapper = document.createElement('div');
     wrapper.className = 'panel-tab-item';
     wrapper.setAttribute('role', 'presentation');
-    const button = document.createElement('button');
-    button.type = 'button';
+    const button = createUiButton({ variant: 'custom' });
     button.id = 'workspace-tab-' + tool.id;
     button.className = 'panel-tab-btn';
     button.dataset.tab = tool.id;

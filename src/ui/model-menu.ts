@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 // Multi-agent model selector popover with side reasoning submenu.
 
 import { onLocaleChange, t } from '../core/i18n/index.js';
@@ -124,8 +125,7 @@ export function openModelMenu(popover: Popover, opts: ModelMenuOptions): ModelMe
     for (const effort of EFFORTS) {
       const supported = model.efforts.includes(effort.id);
       const isChecked = isModelActive && currentConv.activeEffort === effort.id && supported;
-      const btn = document.createElement('button');
-      btn.type = 'button';
+      const btn = createUiButton({ variant: 'custom' });
       btn.className = ['popover-item', isChecked ? 'is-checked' : '', !supported ? 'is-disabled' : '']
         .filter(Boolean).join(' ');
       btn.setAttribute('role', 'menuitemradio');
@@ -282,9 +282,7 @@ export function openModelMenu(popover: Popover, opts: ModelMenuOptions): ModelMe
           frag.appendChild(code);
         }
         if (onRequestModels) {
-          const recheckBtn = document.createElement('button');
-          recheckBtn.type = 'button';
-          recheckBtn.className = 'popover-item popover-retry-item';
+          const recheckBtn = createUiButton({ variant: 'custom', className: 'popover-item popover-retry-item' });
           recheckBtn.setAttribute('role', 'menuitem');
           recheckBtn.textContent = t('cli.missing.recheck');
           recheckBtn.addEventListener('click', (event) => {
@@ -299,9 +297,7 @@ export function openModelMenu(popover: Popover, opts: ModelMenuOptions): ModelMe
         errWrap.textContent = t('extra.localization.18');
         frag.appendChild(errWrap);
         if (onRequestModels) {
-          const retryBtn = document.createElement('button');
-          retryBtn.type = 'button';
-          retryBtn.className = 'popover-item popover-retry-item';
+          const retryBtn = createUiButton({ variant: 'custom', className: 'popover-item popover-retry-item' });
           retryBtn.setAttribute('role', 'menuitem');
           retryBtn.textContent = t('model.retry_catalog', { agent: agent.label });
           retryBtn.addEventListener('click', (event) => {
@@ -330,8 +326,7 @@ export function openModelMenu(popover: Popover, opts: ModelMenuOptions): ModelMe
             ? getEffortLabel(isActive ? currentConv.activeEffort : resolveModelEffort(model, currentConv.activeEffort))
             : 'Bawaan';
 
-          const row = document.createElement('button');
-          row.type = 'button';
+          const row = createUiButton({ variant: 'custom' });
           row.className = isActive ? 'popover-item model-menu-item is-checked' : 'popover-item model-menu-item';
           row.setAttribute('role', 'menuitemradio');
           row.setAttribute('aria-checked', String(isActive));
@@ -416,8 +411,7 @@ export function openModelMenu(popover: Popover, opts: ModelMenuOptions): ModelMe
 
     if (onRequestModels) {
       const busy = AGENTS.some(agent => currentState.loadingModels[agent.id]);
-      const reloadRow = document.createElement('button');
-      reloadRow.type = 'button';
+      const reloadRow = createUiButton({ variant: 'custom' });
       reloadRow.className = busy ? 'popover-item model-reload-item is-disabled' : 'popover-item model-reload-item';
       reloadRow.setAttribute('role', 'menuitem');
       if (busy) {
@@ -437,8 +431,7 @@ export function openModelMenu(popover: Popover, opts: ModelMenuOptions): ModelMe
       frag.appendChild(reloadRow);
     }
 
-    const quotaRow = document.createElement('button');
-    quotaRow.type = 'button';
+    const quotaRow = createUiButton({ variant: 'custom' });
     quotaRow.className = onOpenQuota ? 'popover-item' : 'popover-item is-disabled';
     quotaRow.setAttribute('role', 'menuitem');
     if (!onOpenQuota) {

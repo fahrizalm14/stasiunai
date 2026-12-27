@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 // DOM pieces for rich agent steps: +/− stats, inline diffs, command blocks and the todo checklist.
 // All agent data goes in through textContent only.
 import purify from 'dompurify';
@@ -146,9 +147,7 @@ function collapsible(
   body.className = `${className}-text`;
   body.tabIndex = 0;
   body.setAttribute('aria-label', label);
-  const more = document.createElement('button');
-  more.type = 'button';
-  more.className = 'step-more';
+  const more = createUiButton({ variant: 'custom', className: 'step-more' });
   el.append(body);
   let full: string | undefined;
   let expanded = false;

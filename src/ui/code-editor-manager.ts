@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 // Code Editor windows, one per project folder or worktree. The topbar button and ⌘⇧E open the window of the
 // chat that is showing; switching chats, projects, or worktrees never moves, closes, or rewrites a window.
 // Opening a file from a chat uses that chat's folder to find its window, or opens a new one.
@@ -16,9 +17,7 @@ export function folderKey(cwd?: string | null) {
 }
 
 export function createCodeEditorManager(opts: Parameters<typeof createCodeEditorWindow>[0] & { isGrantedFolder?: (folder: string) => boolean }) {
-  const toggleBtn = document.createElement('button');
-  toggleBtn.type = 'button';
-  toggleBtn.className = 'topbar-panel-btn editor-topbar-btn';
+  const toggleBtn = createUiButton({ variant: 'custom', className: 'topbar-panel-btn editor-topbar-btn' });
   toggleBtn.setAttribute('aria-expanded', 'false');
   toggleBtn.appendChild(createIcon('code', { size: 16 }));
 

@@ -1,3 +1,4 @@
+import { createUiButton, createUiTextField } from './primitives.js';
 // Command-palette search modal (Cmd+K / Cari): recent conversations and debounced FTS/in-memory search.
 
 import { createDebouncer } from './debounce.js';
@@ -34,18 +35,14 @@ export function createSearchModal(mountPoint: HTMLElement, handlers: SearchModal
   inputRow.className = 'search-modal-header';
 
   const inputIcon = createIcon('search', { size: 18, className: 'search-modal-icon' });
-  const input = document.createElement('input');
-  input.type = 'search';
-  input.className = 'search-modal-input';
+  const input = createUiTextField('search', 'search-modal-input');
   input.setAttribute('autocomplete', 'off');
   input.setAttribute('role', 'combobox');
   input.setAttribute('aria-autocomplete', 'list');
   input.setAttribute('aria-controls', 'search-modal-list');
   input.setAttribute('aria-expanded', 'true');
 
-  const clearBtn = document.createElement('button');
-  clearBtn.type = 'button';
-  clearBtn.className = 'search-modal-clear';
+  const clearBtn = createUiButton({ variant: 'custom', className: 'search-modal-clear' });
   clearBtn.hidden = true;
   clearBtn.appendChild(createIcon('x', { size: 14 }));
 
@@ -163,8 +160,7 @@ export function createSearchModal(mountPoint: HTMLElement, handlers: SearchModal
       li.className = 'search-modal-item-wrap';
       li.setAttribute('role', 'presentation');
 
-      const btn = document.createElement('button');
-      btn.type = 'button';
+      const btn = createUiButton({ variant: 'custom' });
       btn.id = `search-modal-option-${index}`;
       btn.tabIndex = -1;
       btn.className = index === selectedIndex ? 'search-modal-item is-selected' : 'search-modal-item';

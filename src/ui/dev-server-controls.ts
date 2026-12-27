@@ -112,9 +112,7 @@ export function createDevServerControls({
   panelLabel(menuBtn, 'aria-label', 'dev_server.menu');
   bar.append(runBtn, chips, fixBtn, menuBtn);
 
-  const indicator = document.createElement('button');
-  indicator.type = 'button';
-  indicator.className = 'dev-server-chip dev-server-indicator';
+  const indicator = createUiButton({ variant: 'custom', className: 'dev-server-chip dev-server-indicator' });
   indicator.hidden = true;
   const indicatorText = document.createElement('span');
   indicatorText.className = 'dev-server-chip-text';
@@ -221,9 +219,7 @@ export function createDevServerControls({
   });
 
   function createChip(folder: string, server: ServerView) {
-    const chip = document.createElement('button');
-    chip.type = 'button';
-    chip.className = 'dev-server-chip';
+    const chip = createUiButton({ variant: 'custom', className: 'dev-server-chip' });
     chip.dataset.status = server.status;
     const name = serverName(folder, server);
     const text = document.createElement('span');

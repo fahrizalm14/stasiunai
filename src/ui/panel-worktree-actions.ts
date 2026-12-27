@@ -1,3 +1,4 @@
+import { createUiButton, createUiTextField, createUiTextarea } from './primitives.js';
 // Worktree actions in the Changes tab: handoff to the project folder, branch, and pull request.
 
 import {
@@ -46,14 +47,10 @@ function createActionDialog(host: HTMLElement) {
   const actionsEl = document.createElement('div');
   actionsEl.className = 'dialog-footer';
 
-  const cancelBtn = document.createElement('button');
-  cancelBtn.type = 'button';
-  cancelBtn.className = 'btn-secondary';
+  const cancelBtn = createUiButton({ variant: 'secondary', className: 'btn-secondary' });
   cancelBtn.textContent = 'Batal';
 
-  const confirmBtn = document.createElement('button');
-  confirmBtn.type = 'button';
-  confirmBtn.className = 'btn-primary';
+  const confirmBtn = createUiButton({ variant: 'primary', className: 'btn-primary' });
 
   actionsEl.append(cancelBtn, confirmBtn);
   bodyEl.append(descEl, fieldsEl);
@@ -106,12 +103,11 @@ function createActionDialog(host: HTMLElement) {
         label.textContent = field.label;
         let input: HTMLInputElement | HTMLTextAreaElement;
         if (field.multiline) {
-          const area = document.createElement('textarea');
+          const area = createUiTextarea('panel-input');
           area.rows = 4;
           input = area;
         } else {
-          const textInput = document.createElement('input');
-          textInput.type = 'text';
+          const textInput = createUiTextField('text');
           input = textInput;
         }
         input.className = 'panel-input';
@@ -124,7 +120,6 @@ function createActionDialog(host: HTMLElement) {
       fieldsEl.hidden = fields.length === 0;
       errorEl.hidden = true;
       confirmBtn.textContent = options.confirmLabel;
-      confirmBtn.className = 'btn-primary';
       current = {
         fields: fields.map(({ name, input }) => ({ name, input })),
         onSubmit: options.onSubmit,
@@ -165,19 +160,13 @@ export function createWorktreeActions(container: HTMLElement, { dialogHost, getP
   const buttons = document.createElement('div');
   buttons.className = 'panel-worktree-buttons';
 
-  const handoffBtn = document.createElement('button');
-  handoffBtn.type = 'button';
-  handoffBtn.className = 'panel-btn-ghost';
+  const handoffBtn = createUiButton({ variant: 'ghost', className: 'panel-btn-ghost' });
   handoffBtn.textContent = 'Handoff ke folder proyek';
 
-  const branchBtn = document.createElement('button');
-  branchBtn.type = 'button';
-  branchBtn.className = 'panel-btn-ghost';
+  const branchBtn = createUiButton({ variant: 'ghost', className: 'panel-btn-ghost' });
   branchBtn.textContent = 'Buat branch';
 
-  const prBtn = document.createElement('button');
-  prBtn.type = 'button';
-  prBtn.className = 'panel-btn-ghost';
+  const prBtn = createUiButton({ variant: 'ghost', className: 'panel-btn-ghost' });
   prBtn.textContent = 'Buat PR';
 
   buttons.append(handoffBtn, branchBtn, prBtn);

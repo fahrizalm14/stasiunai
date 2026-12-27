@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 // Reusable accessible floating popover for menus, radio pickers, and compact forms.
 
 import { createIcon } from './icons.js';
@@ -235,8 +236,7 @@ export function createPopover(mountPoint: HTMLElement, { restoreFocusOnDismiss =
         continue;
       }
 
-      const btn = document.createElement('button');
-      btn.type = 'button';
+      const btn = createUiButton({ variant: 'custom' });
       const classes = ['popover-item'];
       if (item.danger) classes.push('is-danger');
       if (item.checked) classes.push('is-checked');

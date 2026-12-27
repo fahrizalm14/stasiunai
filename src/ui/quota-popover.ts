@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 import { getLocale, onLocaleChange, t } from '../core/i18n/index.js';
 // Shared quota meter UI helpers and sidebar quota details popover for all three agents.
 
@@ -224,9 +225,7 @@ export function openQuotaPopover(
     title.className = 'quota-popover-title';
     title.textContent = t('extra.localization.8');
 
-    const refreshBtn = document.createElement('button');
-    refreshBtn.type = 'button';
-    refreshBtn.className = 'quota-refresh-btn';
+    const refreshBtn = createUiButton({ variant: 'custom', className: 'quota-refresh-btn' });
     refreshBtn.setAttribute('aria-label', t('extra.localization.9'));
     refreshBtn.title = t('extra.localization.9');
     refreshBtn.disabled = isAnyLoading;

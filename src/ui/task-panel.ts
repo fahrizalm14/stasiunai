@@ -1,3 +1,4 @@
+import { createUiElement as el } from './primitives.js';
 // Per-session background tasks for the workspace panel and queued messages for the composer.
 
 import { getAgentLabel } from './agents.js';
@@ -13,12 +14,6 @@ import type { createTaskQueue } from './task-queue.js';
 
 export type TaskQueue = ReturnType<typeof createTaskQueue>;
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text) node.textContent = text;
-  return node;
-}
 
 function button(text: string, onClick: () => void, className: string): HTMLButtonElement {
   const node = el('button', className, text);

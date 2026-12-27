@@ -1,9 +1,9 @@
+import { createUiButton, createUiSelect } from './primitives.js';
 import { createExpandablePane } from './expandable-pane.js';
 import { createIcon } from './icons.js';
 
 function viewerButton(icon: string, label: string, className = '') {
-  const button = document.createElement('button');
-  button.type = 'button';
+  const button = createUiButton({ variant: 'custom' });
   button.className = 'panel-icon-btn ' + className;
   button.title = label;
   button.setAttribute('aria-label', label);
@@ -25,17 +25,17 @@ export function createArtifactViewer() {
   const controls = document.createElement('div');
   controls.className = 'artifact-preview-controls';
 
-  const versionSelect = document.createElement('select');
-  versionSelect.className = 'artifact-version-select';
-  versionSelect.setAttribute('aria-label', 'Pilih versi artefak');
-  versionSelect.hidden = true;
+  const versionSelect = createUiSelect({
+    className: 'artifact-version-select', options: [], ariaLabel: 'Pilih versi artefak',
+  });
+  versionSelect.el.hidden = true;
 
   const openAppBtn = viewerButton('external-link', 'Buka di aplikasi bawaan');
   const finderBtn = viewerButton('folder-open', 'Tampilkan di Finder');
   const resizeBtn = viewerButton('maximize', 'Perbesar pratinjau', 'artifact-resize-btn');
   const body = document.createElement('div');
   body.className = 'artifact-preview-body';
-  controls.append(versionSelect, openAppBtn, finderBtn, resizeBtn);
+  controls.append(versionSelect.el, openAppBtn, finderBtn, resizeBtn);
   header.append(title, controls);
   pane.append(header, body);
 

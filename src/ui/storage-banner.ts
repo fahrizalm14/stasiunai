@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 import { getLocale, t } from '../core/i18n/index.js';
 import type { Platform } from '../platform/contract.js';
 import { manageDialog } from './dialog-lifecycle.js';
@@ -5,9 +6,7 @@ import type { createPersistence } from './persist.js';
 import type { createChatTurns } from './turns.js';
 
 function button(label: string): HTMLButtonElement {
-  const element = document.createElement('button');
-  element.type = 'button';
-  element.className = 'btn btn-secondary';
+  const element = createUiButton({ variant: 'custom', className: 'btn btn-secondary' });
   element.textContent = t(label);
   return element;
 }

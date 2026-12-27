@@ -1,6 +1,6 @@
 import { ALL, locationMenu } from './extension-location.js';
 import { createIcon } from './icons.js';
-import { createUiInput, type IconName } from './primitives.js';
+import { createUiElement, createUiInput, type IconName } from './primitives.js';
 import type { PopoverMenuItem } from './popover.js';
 import type { BundleRef } from '../core/mcp-store.js';
 
@@ -44,7 +44,7 @@ export interface ExtensionLibraryHandlers {
   start: () => void;
   switchScope: (root: string) => Promise<boolean>;
   edit: (kind: 'MCP' | 'Skills', item?: ExtensionLibraryItem | null, draft?: { name?: string; text?: string }) => void;
-  makeToggle: (item: ExtensionLibraryItem) => HTMLInputElement;
+  setEnabled: (item: ExtensionLibraryItem, enabled: boolean) => Promise<void>;
   info?: (item: ExtensionLibraryItem) => void;
   installPackage?: () => void;
   updatePackage?: (item: ExtensionLibraryItem) => void;
@@ -57,10 +57,7 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   text = '',
   cls = '',
 ): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  node.className = cls;
-  node.textContent = text;
-  return node;
+  return createUiElement(tag, cls, text);
 }
 
 export function button(
@@ -172,9 +169,7 @@ function pluginRow(
     const items: PopoverMenuItem[] = [
       { label: builtin ? 'Lihat' : 'Edit', icon: builtin ? 'file' : 'pencil', onSelect: edit },
       { label: item.enabled ? 'Nonaktifkan' : 'Aktifkan', icon: 'check', onSelect: async () => {
-        const toggle = handlers.makeToggle(item);
-        toggle.checked = !item.enabled;
-        await toggle.onchange?.(new Event('change'));
+        await handlers.setEnabled(item, !item.enabled);
         render();
       } },
     ];

@@ -4,13 +4,11 @@ import { checkServer, MAX_SERVERS } from '../core/dev-server/config.js';
 import type { DetectedServer, ServerCommand } from '../core/dev-server/detect.js';
 import { t } from '../core/i18n/index.js';
 import { manageDialog } from './dialog-lifecycle.js';
-import { createUiButton } from './primitives.js';
+import { createUiButton, createUiSwitch, createUiTextField } from './primitives.js';
 
 export function dialogButton(className: string, type: 'button' | 'submit' = 'button') {
-  const button = document.createElement('button');
-  button.type = type;
-  button.className = className;
-  return button;
+  const variant = className === 'btn-primary' ? 'primary' : className === 'btn-secondary' ? 'secondary' : 'custom';
+  return createUiButton({ variant, type, className });
 }
 
 /** Empty modal with the shared look. The caller fills the body and the footer. */
@@ -29,7 +27,7 @@ export function createDialogShell(host: HTMLElement, className: string) {
 
 interface Row {
   el: HTMLElement;
-  use: HTMLInputElement;
+  use: ReturnType<typeof createUiSwitch>;
   dir: HTMLInputElement;
   command: HTMLInputElement;
 }
@@ -71,14 +69,9 @@ export function createServerEditDialog(host: HTMLElement) {
   function addRow({ dir, command }: ServerCommand, checked: boolean, script = '') {
     const el = document.createElement('div');
     el.className = 'dev-server-row';
-    const use = document.createElement('input');
-    use.type = 'checkbox';
-    use.checked = checked;
-    use.setAttribute('aria-label', t('dev_server.use'));
+    const use = createUiSwitch({ checked, ariaLabel: t('dev_server.use') });
     const field = (value: string, key: string, placeholder: string) => {
-      const input = document.createElement('input');
-      input.type = 'text';
-      input.className = 'panel-input';
+      const input = createUiTextField('text', 'panel-input');
       input.value = value;
       input.placeholder = placeholder;
       input.spellcheck = false;
@@ -92,7 +85,7 @@ export function createServerEditDialog(host: HTMLElement) {
       dir: field(dir, 'dev_server.dir', t('dev_server.dir_root')),
       command: field(command, 'dev_server.command', 'npm run dev'),
     };
-    el.append(use, row.dir, row.command);
+    el.append(use.el, row.dir, row.command);
     if (script) {
       const hint = document.createElement('span');
       hint.className = 'dev-server-script';
