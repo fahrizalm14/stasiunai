@@ -122,13 +122,13 @@ type PreviewScope = NonNullable<Parameters<typeof checkedArtifactPath>[2]>;
 
 export async function renderFilePreview(platform: import('../platform/contract.js').Platform, item: PreviewItem, snapshotPath: string | null | undefined, scope: PreviewScope, onOpen: () => void): Promise<HTMLElement> {
   if (item.kind === 'pdf' || item.kind === 'document') {
-    await checkedArtifactPath(platform, item.path, scope, { file: true });
+    await checkedArtifactPath(platform, snapshotPath || item.path, scope, { file: true });
     return createOpenInAppBox(t('panel.document.unavailable'), onOpen);
   }
 
   if (item.kind === 'image') {
     try {
-      return renderImageArtifact(item.name, await readImageDataUrl(platform, item.path, scope));
+      return renderImageArtifact(item.name, await readImageDataUrl(platform, snapshotPath || item.path, scope));
     } catch (err) {
       if (!(err instanceof ArtifactTooLargeError)) throw err;
       return createOpenInAppBox(t('artifact.too_large'), onOpen);

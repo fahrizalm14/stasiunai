@@ -2,6 +2,7 @@
 
 import type { DirEntry, Platform } from '../platform/contract.js';
 import { BRAIN_DIR, CODEX_IMAGES_DIR, LEGACY_BRAIN_DIR, SNAPSHOT_DIR, UPLOADS_DIR, checkedArtifactPath, isAllowedArtifactPath, normalizePath, resolveArtifactPath, snapshotDirectory, type ArtifactScope } from './artifact-paths.js';
+import { copyBinaryVersion } from './artifact-binary.js';
 import { hideDuplicateImageCopies } from './artifact-copies.js';
 import { documentKindForPath } from './documents/document-kinds.js';
 import { isInsidePath, realPath } from './scoped-files.js';
@@ -298,10 +299,10 @@ async function imageDigest(platform: Platform, filePath: string, scope: Artifact
 
 /**
  * Snapshot a text artifact to ~/.stasiunai/artifacts/<conversationId>/<version>-<safe-name>.
- * Binary artifacts skip copying and return snapshotPath: null.
+ * Binary artifacts are copied only with `copyBinary`; otherwise they return snapshotPath: null.
  */
 export async function snapshotArtifactVersion(platform: Platform, {
-  conversationId, filePath, version, cwd, home, projectRoot = '', previousContent, previousDigest,
+  conversationId, filePath, version, cwd, home, projectRoot = '', previousContent, previousDigest, copyBinary = false,
 }: {
   conversationId: string | null | undefined;
   filePath: string;
@@ -311,11 +312,18 @@ export async function snapshotArtifactVersion(platform: Platform, {
   projectRoot?: string;
   previousContent?: string;
   previousDigest?: string;
+  copyBinary?: boolean;
 }): Promise<ArtifactSnapshot | null> {
   const scope = { cwd, home, projectRoot };
   if (!isTextArtifactKind(getArtifactKind(filePath))) {
-    await checkedArtifactPath(platform, filePath, scope, { file: true });
-    return { version, snapshotPath: null, binary: true };
+    const source = await checkedArtifactPath(platform, filePath, scope, { file: true });
+    if (!copyBinary) return { version, snapshotPath: null, binary: true };
+    const copy = await copyBinaryVersion(platform, source, {
+      directory: () => snapshotDirectory(platform, home, safeArtifactName(conversationId)),
+      filename: versionedFilename(version, filePath),
+      previousDigest,
+    });
+    return copy && { version, binary: true, ...copy };
   }
   const filename = versionedFilename(version, filePath);
   const content = await readArtifactText(platform, filePath, scope);
