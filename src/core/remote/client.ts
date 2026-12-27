@@ -16,6 +16,15 @@ export interface ParsedPairingQr {
   expiresAt: number;
 }
 
+export interface ParsedPairingInput {
+  challengeId: string;
+  token: string;
+  hostUrl: string;
+  hostId?: string;
+  hostName?: string;
+  expiresAt?: number;
+}
+
 export interface RemoteClientCredentials {
   hostUrl: string;
   hostId?: string;
@@ -122,6 +131,66 @@ export function parsePairingQrPayload(raw: string): ParsedPairingQr {
   };
 }
 
+/**
+ * Parse either a `#pair=<challengeId>.<token>` link/fragment (preferred for iOS/Android camera QR)
+ * or a legacy JSON QR payload. Secrets stay in the URL fragment so servers never receive them.
+ */
+export function parsePairingInput(raw: string, fallbackOrigin?: string): ParsedPairingInput {
+  const trimmed = raw.trim();
+  if (!trimmed) throw new Error('Data pairing tidak boleh kosong.');
+
+  if (trimmed.startsWith('{')) {
+    return parsePairingQrPayload(trimmed);
+  }
+
+  let hash = '';
+  let origin = '';
+  if (trimmed.startsWith('#pair=') || trimmed.startsWith('pair=')) {
+    hash = trimmed.startsWith('#') ? trimmed.slice(1) : trimmed;
+    origin = fallbackOrigin ? normalizeRemoteHostUrl(fallbackOrigin) : '';
+  } else {
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      throw new Error('Format link atau QR pairing tidak valid.');
+    }
+    origin = normalizeRemoteHostUrl(parsed.origin);
+    hash = parsed.hash.startsWith('#') ? parsed.hash.slice(1) : parsed.hash;
+  }
+
+  const params = new URLSearchParams(hash);
+  const pairValue = (params.get('pair') ?? '').trim();
+  const dot = pairValue.indexOf('.');
+  if (dot <= 0 || dot >= pairValue.length - 1) {
+    throw new Error('Link pairing tidak lengkap.');
+  }
+  const challengeId = pairValue.slice(0, dot).trim();
+  const token = pairValue.slice(dot + 1).trim();
+  if (!/^[a-zA-Z0-9_-]{4,128}$/.test(challengeId) || !/^[a-zA-Z0-9_-]{12,256}$/.test(token)) {
+    throw new Error('Format kode pairing tidak valid.');
+  }
+  if (!origin) {
+    throw new Error('URL host pairing tidak ditemukan.');
+  }
+  return { challengeId, token, hostUrl: origin };
+}
+
+/** Read `#pair=...` from location.hash once and immediately strip it from browser history. */
+export function consumePairingHashFromLocation(loc: Pick<Location, 'hash' | 'origin' | 'pathname' | 'search'> = window.location): ParsedPairingInput | null {
+  if (!loc.hash || !loc.hash.includes('pair=')) return null;
+  let parsed: ParsedPairingInput | null = null;
+  try {
+    parsed = parsePairingInput(loc.hash, loc.origin);
+  } catch {
+    parsed = null;
+  }
+  try {
+    window.history.replaceState(null, '', `${loc.pathname}${loc.search}`);
+  } catch { /* ignore history restrictions */ }
+  return parsed;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -138,6 +207,8 @@ export function createRemoteClient(options: RemoteClientOptions) {
   const hostUrl = normalizeRemoteHostUrl(options.hostUrl);
   const fetchFn = options.fetchImpl ?? fetch;
   const tracker = createReconnectTracker();
+  let hostId: string | undefined;
+  let hostName: string | undefined;
   let deviceId = options.deviceId;
   let deviceToken = options.deviceToken;
   let sessionToken = options.sessionToken;
@@ -146,6 +217,8 @@ export function createRemoteClient(options: RemoteClientOptions) {
   function notifyCreds(): void {
     options.onCredentialsChanged?.({
       hostUrl,
+      ...(hostId ? { hostId } : {}),
+      ...(hostName ? { hostName } : {}),
       ...(deviceId ? { deviceId } : {}),
       ...(deviceToken ? { deviceToken } : {}),
       ...(sessionToken ? { sessionToken } : {}),
@@ -183,6 +256,8 @@ export function createRemoteClient(options: RemoteClientOptions) {
     getCredentials(): RemoteClientCredentials {
       return {
         hostUrl,
+        ...(hostId ? { hostId } : {}),
+        ...(hostName ? { hostName } : {}),
         ...(deviceId ? { deviceId } : {}),
         ...(deviceToken ? { deviceToken } : {}),
         ...(sessionToken ? { sessionToken } : {}),
@@ -191,13 +266,13 @@ export function createRemoteClient(options: RemoteClientOptions) {
 
     getTracker: () => tracker,
 
-    async checkHealth(): Promise<RemoteClientResult<{ enabled: boolean; requiresPairing: boolean }>> {
+    async checkHealth(): Promise<RemoteClientResult<{ enabled: boolean; requiresPairing: boolean; service?: string; hostId?: string; hostName?: string }>> {
       const res = await fetchFn(`${hostUrl}/remote/health`, { method: 'GET' });
       return parseResponse(res);
     },
 
-    async requestPairing(qr: ParsedPairingQr, deviceName: string): Promise<RemoteClientResult<{ challengeId: string; expiresAt: number }>> {
-      if (Date.now() > qr.expiresAt) {
+    async requestPairing(qr: ParsedPairingInput, deviceName: string): Promise<RemoteClientResult<{ challengeId: string; expiresAt: number }>> {
+      if (qr.expiresAt && Date.now() > qr.expiresAt) {
         return { ok: false, status: 410, code: 'PAIRING_EXPIRED', message: 'Kode QR pairing sudah kedaluwarsa.' };
       }
       const res = await fetchFn(`${hostUrl}/remote/pair/request`, {
@@ -208,15 +283,17 @@ export function createRemoteClient(options: RemoteClientOptions) {
       return parseResponse(res);
     },
 
-    async claimPairing(challengeId: string, pairingToken: string): Promise<RemoteClientResult<{ deviceId: string; deviceToken: string }>> {
+    async claimPairing(challengeId: string, pairingToken: string): Promise<RemoteClientResult<{ deviceId: string; deviceToken: string; hostId?: string; hostName?: string }>> {
       const res = await fetchFn(`${hostUrl}/remote/pair/claim?challengeId=${encodeURIComponent(challengeId)}`, {
         method: 'GET',
         headers: { 'x-stasiun-pairing-token': pairingToken },
       });
-      const result = await parseResponse<{ deviceId: string; deviceToken: string }>(res);
+      const result = await parseResponse<{ deviceId: string; deviceToken: string; hostId?: string; hostName?: string }>(res);
       if (result.ok && result.data?.deviceToken && result.data?.deviceId) {
         deviceId = result.data.deviceId;
         deviceToken = result.data.deviceToken;
+        if (result.data.hostId) hostId = result.data.hostId;
+        if (result.data.hostName) hostName = result.data.hostName;
         sessionToken = undefined;
         notifyCreds();
       }
@@ -256,6 +333,14 @@ export function createRemoteClient(options: RemoteClientOptions) {
 
     async fetchWorkspace(): Promise<RemoteClientResult<{ host: { id: string; name: string }; workspace: HostWorkspaceSnapshot }>> {
       const res = await fetchFn(`${hostUrl}/remote/workspace`, {
+        method: 'GET',
+        headers: authHeaders(true),
+      });
+      return parseResponse(res);
+    },
+
+    async fetchConversation<T = unknown>(conversationId: string): Promise<RemoteClientResult<{ conversation: T }>> {
+      const res = await fetchFn(`${hostUrl}/remote/conversations/${encodeURIComponent(conversationId)}`, {
         method: 'GET',
         headers: authHeaders(true),
       });

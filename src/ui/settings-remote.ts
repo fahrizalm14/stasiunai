@@ -21,6 +21,7 @@ export interface PendingPairingRequest {
 export interface PairingPreview {
   id: string;
   qrPayload: string;
+  pairingUrl?: string;
   expiresAt: number;
   hostUrl: string;
 }
@@ -79,6 +80,69 @@ function statusChip(label: string, tone: 'ok' | 'warn' | 'danger' | 'muted'): HT
 function checkIndicator(ok: boolean, okLabel: string, failLabel: string): HTMLElement {
   const wrap = el('span', `remote-check-state ${ok ? 'is-ok' : 'is-warn'}`);
   wrap.append(createIcon(ok ? 'check-circle' : 'alert-circle', { size: 14 }), el('span', '', ok ? okLabel : failLabel));
+  return wrap;
+}
+
+function legacyCopyText(text: string): boolean {
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.position = 'fixed';
+  area.style.opacity = '0';
+  area.style.pointerEvents = 'none';
+  document.body.append(area);
+  area.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch {
+    ok = false;
+  }
+  area.remove();
+  return ok;
+}
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall back to synchronous execCommand below.
+  }
+  return legacyCopyText(text);
+}
+
+function createCopyControl(label: string, value: string, successLabel: string): HTMLElement {
+  const wrap = el('span', 'remote-copy-control');
+  const tip = el('span', 'remote-copy-tip');
+  tip.setAttribute('role', 'status');
+  tip.setAttribute('aria-live', 'polite');
+  let resetTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastAnnouncement = '';
+
+  const button = createUiButton({
+    label,
+    size: 'sm',
+    variant: 'ghost',
+    onClick: async () => {
+      const ok = await copyText(value);
+      const baseText = ok ? successLabel : 'Gagal menyalin';
+      // Alternate trailing NBSP so screen readers re-announce identical repeated copies.
+      const nextText = lastAnnouncement === baseText ? `${baseText}\u00A0` : baseText;
+      lastAnnouncement = nextText;
+      tip.textContent = nextText;
+      tip.classList.add('is-visible');
+      wrap.classList.add(ok ? 'is-copied' : 'is-error');
+      if (resetTimer) clearTimeout(resetTimer);
+      resetTimer = setTimeout(() => {
+        tip.classList.remove('is-visible');
+        wrap.classList.remove('is-copied', 'is-error');
+      }, 2_200);
+    },
+  });
+  wrap.append(button, tip);
   return wrap;
 }
 
@@ -365,11 +429,18 @@ export function createRemoteSettings(handlers: RemoteSettingsHandlers) {
       const qrImg = document.createElement('img');
       qrImg.className = 'settings-remote-qr';
       qrImg.alt = 'QR pairing StasiunAI';
-      qrImg.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(renderSVG(activePairing.qrPayload, { border: 3, pixelSize: 6 }))}`;
+      const qrTarget = activePairing.pairingUrl ?? activePairing.qrPayload;
+      qrImg.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(renderSVG(qrTarget, { border: 3, pixelSize: 6 }))}`;
       const qrMeta = el('div', 'settings-row-meta');
+      const qrCopyActions = el('div', 'settings-remote-actions');
+      if (activePairing.pairingUrl) {
+        qrCopyActions.append(createCopyControl('Salin link pairing', activePairing.pairingUrl, 'Link disalin'));
+      }
+      qrCopyActions.append(createCopyControl('Salin JSON QR', activePairing.qrPayload, 'JSON disalin'));
       qrMeta.append(
-        el('span', 'form-label', 'Pindai QR ini dari perangkat yang ingin dipasangkan'),
+        el('span', 'form-label', 'Pindai QR ini dari kamera HP atau tempel link di browser'),
         el('span', 'settings-row-desc', `Berlaku hingga ${formatExpiry(activePairing.expiresAt)} · ${activePairing.hostUrl}`),
+        qrCopyActions,
       );
       qrBox.append(qrImg, qrMeta);
       rows.push(qrBox);

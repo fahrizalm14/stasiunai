@@ -13,7 +13,8 @@ export interface HostWorkspaceSnapshot {
 }
 
 export interface HostCommand {
-  type: 'send_message' | 'stop_turn' | 'approve' | 'update_settings';
+  id?: string;
+  type: 'send_message' | 'stop_turn' | 'approve' | 'deny' | 'update_settings';
   payload: Record<string, unknown>;
 }
 

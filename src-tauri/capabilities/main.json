@@ -55,6 +55,24 @@
     "allow-browser-agent-screenshot",
     "allow-remote-set-keep-alive",
     "allow-remote-get-launch-agent-status",
-    "allow-remote-set-launch-agent"
+    "allow-remote-set-launch-agent",
+    "allow-remote-listen",
+    "allow-remote-get-state",
+    "allow-remote-set-enabled",
+    "allow-remote-update-settings",
+    "allow-remote-set-pin",
+    "allow-remote-create-challenge",
+    "allow-remote-get-pending-pairing",
+    "allow-remote-approve-pairing",
+    "allow-remote-reject-pairing",
+    "allow-remote-list-devices",
+    "allow-remote-disconnect-device",
+    "allow-remote-disconnect-all",
+    "allow-remote-revoke-device",
+    "allow-remote-unlock-device",
+    "allow-remote-publish-workspace",
+    "allow-remote-publish-conversation",
+    "allow-remote-publish-event",
+    "allow-remote-ack-command"
   ]
 }

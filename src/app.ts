@@ -68,6 +68,7 @@ import {
 } from './ui/gate.js';
 import { createStorageHandlers } from './ui/storage-handlers.js';
 import { createRemoteController } from './ui/remote-controller.js';
+import { buildConversationSnapshot } from './core/remote/conversation-snapshot.js';
 import { createRemoteClientDialog } from './ui/remote-client-dialog.js';
 import { createRemotePeerRuntime } from './ui/remote-peer-runtime.js';
 import type { ReconnectEvent } from './core/remote/background-service.js';
@@ -100,7 +101,7 @@ let openRemotePeerManageDialog: ((host: RemoteHostProfile) => void) | null = nul
 let openRemoteSideChat: ((prompt: string) => void) | null = null;
 let refreshRemoteUi: (() => void) | null = null;
 let handleRemoteHostSwitched: ((host: RemoteHostProfile) => void) | null = null;
-let handleRemoteCommand: ((deviceId: string, command: HostCommand) => Promise<void>) | null = null;
+let handleRemoteCommand: ((deviceId: string, command: HostCommand) => Promise<{ ok: boolean; message?: string } | void>) | null = null;
 
 function buildLocalWorkspaceSnapshot() {
   const cliStatus: Record<string, { installed: boolean; version?: string | null }> = {};
@@ -176,6 +177,28 @@ function syncRemoteCheckpoints() {
     }
   }
   void remoteController.publishRemoteEvents(events).catch(() => {});
+}
+
+let remotePublishTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleRemoteConversationPublish() {
+  if (!store.state.storageReady) return;
+  const state = remoteController.getState();
+  if (!state.enabled && !state.used) return;
+  if (remotePublishTimer) return;
+  remotePublishTimer = setTimeout(() => {
+    remotePublishTimer = null;
+    if (!store.state.storageReady) return;
+    const active = store.getActiveConversation();
+    if (active) {
+      void remoteController.publishConversation(active.id, buildConversationSnapshot(active)).catch(() => {});
+    }
+    for (const conv of store.state.conversations) {
+      if (conv.running && conv.id !== active?.id) {
+        void remoteController.publishConversation(conv.id, buildConversationSnapshot(conv)).catch(() => {});
+      }
+    }
+    syncRemoteCheckpoints();
+  }, 180);
 }
 
 const remoteController = createRemoteController({
@@ -1183,6 +1206,7 @@ function mountChatShell() {
     runUiUpdate('agent browser', () => agentBrowser.render());
     if (state.storageReady && remoteController.isLocalHostActive()) {
       remoteController.syncLocalWorkspace(buildLocalWorkspaceSnapshot());
+      scheduleRemoteConversationPublish();
     }
   });
   store.notify();
@@ -1220,35 +1244,58 @@ function mountChatShell() {
   const unsubscribe = store.subscribe(bindTauriWindow);
 
   handleRemoteCommand = async (_deviceId, command) => {
-    if (!canSend(store.state)) return;
+    if (!canSend(store.state)) return { ok: false, message: 'Host belum siap menjalankan perintah.' };
     if (command.type === 'send_message') {
       const text = typeof command.payload.text === 'string' ? command.payload.text.trim() : '';
-      if (!text || text.length > 20_000) return;
+      if (!text || text.length > 20_000) return { ok: false, message: 'Pesan tidak valid.' };
       const targetId = typeof command.payload.conversationId === 'string' ? command.payload.conversationId : '';
       const conv = (targetId && store.state.conversations.find(c => c.id === targetId)) || store.getActiveConversation();
-      if (!conv) return;
+      if (!conv) return { ok: false, message: 'Percakapan tidak ditemukan.' };
       await tasks.submit(conv, { prompt: text });
-      return;
+      void remoteController.publishConversation(conv.id, buildConversationSnapshot(conv)).catch(() => {});
+      return { ok: true, message: 'Pesan dikirim ke agen.' };
     }
     if (command.type === 'stop_turn') {
       const targetId = typeof command.payload.conversationId === 'string' ? command.payload.conversationId : '';
       const conv = (targetId && store.state.conversations.find(c => c.id === targetId)) || store.getActiveConversation();
-      if (conv?.running) turns.stop(conv);
-      return;
+      if (!conv?.running) return { ok: false, message: 'Tidak ada giliran aktif untuk dihentikan.' };
+      turns.stop(conv);
+      void remoteController.publishConversation(conv.id, buildConversationSnapshot(conv)).catch(() => {});
+      return { ok: true, message: 'Giliran dihentikan.' };
     }
-    if (command.type === 'approve') {
-      showToast('Permintaan persetujuan dari perangkat remote diterima.', { tone: 'info' });
-      return;
+    if (command.type === 'approve' || command.type === 'deny') {
+      const allow = command.type === 'approve';
+      const approvalId = typeof command.payload.approvalId === 'string' ? command.payload.approvalId : '';
+      if (!approvalId) return { ok: false, message: 'ID persetujuan wajib diisi.' };
+      const targetId = typeof command.payload.conversationId === 'string' ? command.payload.conversationId : '';
+      const explicitConv = targetId ? store.state.conversations.find(c => c.id === targetId) : undefined;
+      const conv = explicitConv
+        ?? store.state.conversations.find(c => c.messages.some(m => m.approvals?.some(a => a.id === approvalId)))
+        ?? store.getActiveConversation();
+      if (!conv) return { ok: false, message: 'Percakapan tidak ditemukan.' };
+      const accepted = turns.answerApproval(conv, approvalId, allow);
+      void remoteController.publishConversation(conv.id, buildConversationSnapshot(conv)).catch(() => {});
+      if (!accepted) {
+        return { ok: false, message: 'Permintaan persetujuan sudah selesai atau tidak ditemukan.' };
+      }
+      showToast(allow ? 'Tindakan disetujui dari perangkat remote.' : 'Tindakan ditolak dari perangkat remote.', { tone: 'info' });
+      return { ok: true, message: allow ? 'Tindakan disetujui.' : 'Tindakan ditolak.' };
     }
     if (command.type === 'update_settings') {
       const hostName = typeof command.payload.hostName === 'string' ? command.payload.hostName.trim().slice(0, 80) : '';
-      if (hostName) await remoteController.settingsHandlers.onUpdate({ hostName });
+      if (hostName) {
+        await remoteController.settingsHandlers.onUpdate({ hostName });
+        return { ok: true, message: 'Pengaturan host diperbarui.' };
+      }
+      return { ok: false, message: 'Nama host tidak valid.' };
     }
+    return { ok: false, message: 'Perintah remote tidak didukung.' };
   };
 
-  // Poll pending pairing approvals / queued commands when Remote is enabled, and peer health periodically.
+  // In non-Tauri mode, poll pending pairing approvals / queued commands from files.
+  // In Tauri single-host mode, the Rust gateway pushes commands & state via Channel.
   const remoteSyncTimer = setInterval(() => {
-    if (!store.state.storageReady || !remoteController.getState().enabled) return;
+    if (!store.state.storageReady || !remoteController.getState().enabled || remoteController.isTauriSingleHost()) return;
     void remoteController.refreshPendingPairing().catch(() => {});
     void remoteController.drainRemoteCommands().catch(() => {});
   }, 1_500);
@@ -1259,6 +1306,7 @@ function mountChatShell() {
   window.addEventListener('beforeunload', () => {
     clearInterval(remoteSyncTimer);
     clearInterval(peerHealthTimer);
+    if (remotePublishTimer) clearTimeout(remotePublishTimer);
     remotePeerRuntime.dispose();
   });
 
@@ -1284,6 +1332,11 @@ async function activate(mode: 'desktop' | 'tauri' | 'bridge' | 'demo' | 'fake', 
     loadHomeDir();
     void remoteController.init(platform).then(() => {
       remoteController.syncLocalWorkspace(buildLocalWorkspaceSnapshot());
+      for (const conv of store.state.conversations) {
+        if (conv.id === store.state.activeConversationId || conv.running) {
+          void remoteController.publishConversation(conv.id, buildConversationSnapshot(conv)).catch(() => {});
+        }
+      }
       syncRemoteCheckpoints();
     }).catch(() => {});
   }

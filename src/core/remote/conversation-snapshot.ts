@@ -1,0 +1,193 @@
+// Shared serializable snapshot of a StasiunAI conversation for the unified Remote host
+// and mobile browser client. Preserves step identity, order, checklist items, and approvals.
+import type { AgentStep, ChatMessage, Conversation } from '../../ui/state.js';
+
+export interface RemoteStepSnapshot {
+  id: string;
+  key?: string;
+  kind: AgentStep['kind'];
+  title: string;
+  detail: string;
+  state: string;
+  textOffset?: number;
+  background?: boolean;
+  output?: boolean;
+  added?: number;
+  removed?: number;
+  file?: string;
+  todos?: RemoteChecklistItem[];
+}
+
+export interface RemoteChecklistItem {
+  id: string;
+  text: string;
+  status: 'pending' | 'in_progress' | 'done';
+}
+
+export interface RemoteApprovalSnapshot {
+  id: string;
+  tool: string;
+  path?: string;
+  detail?: string;
+  write: boolean;
+}
+
+export interface RemoteMessageSnapshot {
+  id: string;
+  role: 'user' | 'assistant' | 'divider';
+  createdAt: number;
+  text: string;
+  answerOffset?: number;
+  agent?: string;
+  model?: string;
+  status?: ChatMessage['status'];
+  startedAt?: number;
+  durationMs?: number;
+  activity?: ChatMessage['activity'];
+  notes?: string[];
+  error?: { code?: string; message: string } | null;
+  steps?: RemoteStepSnapshot[];
+  checklist?: RemoteChecklistItem[];
+  approvals?: RemoteApprovalSnapshot[];
+}
+
+export interface RemoteConversationSnapshot {
+  id: string;
+  title: string;
+  projectId: string | null;
+  cwd: string;
+  activeAgent: string;
+  activeModel: string;
+  running: boolean;
+  updatedAt: number;
+  messages: RemoteMessageSnapshot[];
+  checklist: RemoteChecklistItem[];
+}
+
+const MAX_MESSAGES = 80;
+const MAX_STEPS_PER_MESSAGE = 120;
+const MAX_TEXT_CHARS = 32_000;
+const MAX_DETAIL_CHARS = 1_200;
+
+function truncate(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+function normalizeTodoStatus(raw: unknown): RemoteChecklistItem['status'] {
+  if (raw === 'completed' || raw === 'done' || raw === 'x') return 'done';
+  if (raw === 'in_progress' || raw === 'active' || raw === 'running' || raw === '~') return 'in_progress';
+  return 'pending';
+}
+
+function extractTodosFromStep(step: AgentStep): RemoteChecklistItem[] {
+  const info = step.info as Record<string, unknown> | undefined;
+  const rawTodos = info && Array.isArray(info.todos)
+    ? info.todos
+    : info && Array.isArray(info.items)
+      ? info.items
+      : null;
+  if (!rawTodos) return [];
+  const items: RemoteChecklistItem[] = [];
+  rawTodos.forEach((entry, index) => {
+    if (!entry || typeof entry !== 'object') return;
+    const rec = entry as Record<string, unknown>;
+    const text = typeof rec.content === 'string'
+      ? rec.content
+      : typeof rec.text === 'string'
+        ? rec.text
+        : typeof rec.title === 'string'
+          ? rec.title
+          : '';
+    if (!text.trim()) return;
+    const id = typeof rec.id === 'string' && rec.id.trim() ? rec.id : `${step.id}:todo:${index}`;
+    items.push({ id, text: truncate(text.trim(), 240), status: normalizeTodoStatus(rec.status) });
+  });
+  return items;
+}
+
+function snapshotStep(step: AgentStep): RemoteStepSnapshot {
+  const info = step.info as Record<string, unknown> | undefined;
+  const todos = extractTodosFromStep(step);
+  const file = typeof info?.path === 'string'
+    ? info.path
+    : typeof info?.file === 'string'
+      ? info.file
+      : undefined;
+  const added = typeof info?.added === 'number' && Number.isFinite(info.added) ? info.added : undefined;
+  const removed = typeof info?.removed === 'number' && Number.isFinite(info.removed) ? info.removed : undefined;
+  return {
+    id: step.id,
+    ...(step.key ? { key: step.key } : {}),
+    kind: step.kind,
+    title: truncate(step.title || '', 240),
+    detail: truncate(step.detail || '', MAX_DETAIL_CHARS),
+    state: step.state,
+    ...(typeof step.textOffset === 'number' ? { textOffset: step.textOffset } : {}),
+    ...(step.background ? { background: true } : {}),
+    ...(step.output ? { output: true } : {}),
+    ...(added !== undefined ? { added } : {}),
+    ...(removed !== undefined ? { removed } : {}),
+    ...(file ? { file: truncate(file, 260) } : {}),
+    ...(todos.length > 0 ? { todos } : {}),
+  };
+}
+
+function snapshotMessage(msg: ChatMessage): RemoteMessageSnapshot {
+  const rawSteps = Array.isArray(msg.steps) ? msg.steps.slice(-MAX_STEPS_PER_MESSAGE) : [];
+  const steps = rawSteps.map(snapshotStep);
+  const checklist = steps.reduce<RemoteChecklistItem[]>((acc, s) => (s.todos?.length ? s.todos : acc), []);
+  const approvals = Array.isArray(msg.approvals)
+    ? msg.approvals.map(a => ({
+      id: a.id,
+      tool: a.tool,
+      ...(a.path ? { path: truncate(a.path, 260) } : {}),
+      ...(a.detail ? { detail: truncate(a.detail, 600) } : {}),
+      write: Boolean(a.write),
+    }))
+    : [];
+  return {
+    id: msg.id,
+    role: msg.role,
+    createdAt: msg.createdAt,
+    text: truncate(msg.text ?? '', MAX_TEXT_CHARS),
+    ...(typeof msg.answerOffset === 'number' ? { answerOffset: msg.answerOffset } : {}),
+    ...(msg.agent ? { agent: msg.agent } : {}),
+    ...(msg.model ? { model: msg.model } : {}),
+    ...(msg.status ? { status: msg.status } : {}),
+    ...(typeof msg.startedAt === 'number' ? { startedAt: msg.startedAt } : {}),
+    ...(typeof msg.durationMs === 'number' ? { durationMs: msg.durationMs } : {}),
+    ...(msg.activity ? { activity: msg.activity } : {}),
+    ...(msg.notes?.length ? { notes: msg.notes.slice(-10).map(n => truncate(n, 300)) } : {}),
+    ...(msg.error ? { error: { ...(msg.error.code ? { code: msg.error.code } : {}), message: truncate(msg.error.message, 500) } } : {}),
+    ...(steps.length > 0 ? { steps } : {}),
+    ...(checklist.length > 0 ? { checklist } : {}),
+    ...(approvals.length > 0 ? { approvals } : {}),
+  };
+}
+
+/** Build a bounded, JSON-safe snapshot of a conversation keeping step order and identity intact. */
+export function buildConversationSnapshot(conv: Conversation): RemoteConversationSnapshot {
+  const messages = conv.messages.slice(-MAX_MESSAGES).map(snapshotMessage);
+  const latestChecklist = [...messages].reverse().find(m => m.checklist && m.checklist.length > 0)?.checklist ?? [];
+  return {
+    id: conv.id,
+    title: conv.title || 'Percakapan',
+    projectId: conv.projectId ?? null,
+    cwd: conv.cwd || '',
+    activeAgent: conv.activeAgent,
+    activeModel: conv.activeModel || '',
+    running: Boolean(conv.running),
+    updatedAt: conv.updatedAt,
+    messages,
+    checklist: latestChecklist,
+  };
+}
+
+/** Extract the final assistant text segment using answerOffset when present. */
+export function getFinalAssistantText(msg: Pick<RemoteMessageSnapshot, 'text' | 'answerOffset'>): string {
+  const text = msg.text ?? '';
+  if (typeof msg.answerOffset === 'number' && msg.answerOffset > 0 && msg.answerOffset <= text.length) {
+    return text.slice(msg.answerOffset).trimStart();
+  }
+  return text;
+}

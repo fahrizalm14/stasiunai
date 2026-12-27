@@ -1,7 +1,30 @@
 // App-level Remote runtime controller connecting persistent storage, pairing/PIN,
 // boot checkpoints, Tailscale checks, multi-host manager, Settings UI, and sidebar switcher.
 import type { Platform } from '../platform/contract.js';
-import { getTauriExecutablePath, setTauriKeepAliveOnClose, setTauriLaunchAgent } from '../platform/tauri.js';
+import {
+  ackTauriRemoteCommand,
+  approveTauriRemotePairing,
+  createTauriRemoteChallenge,
+  disconnectAllTauriRemoteDevices,
+  disconnectTauriRemoteDevice,
+  getTauriExecutablePath,
+  getTauriRemotePendingPairing,
+  getTauriRemoteState,
+  listenTauriRemote,
+  publishTauriRemoteConversation,
+  publishTauriRemoteEvent,
+  publishTauriRemoteWorkspace,
+  rejectTauriRemotePairing,
+  revokeTauriRemoteDevice,
+  setTauriKeepAliveOnClose,
+  setTauriLaunchAgent,
+  setTauriRemoteEnabled,
+  setTauriRemotePin,
+  unlockTauriRemoteDevice,
+  updateTauriRemoteSettings,
+  type TauriRemoteState,
+} from '../platform/tauri.js';
+import type { RemoteConversationSnapshot } from '../core/remote/conversation-snapshot.js';
 import {
   buildLaunchAgentPlist,
   createHostCheckpointStore,
@@ -35,6 +58,11 @@ import {
 import type { RemoteSettingsHandlers } from './settings-remote.js';
 import type { RemoteHostSwitcherHandlers } from './remote-host-switcher.js';
 
+export interface RemoteCommandResult {
+  ok: boolean;
+  message?: string;
+}
+
 export interface RemoteControllerOptions {
   defaultHostName?: string;
   bootId?: string;
@@ -48,7 +76,7 @@ export interface RemoteControllerOptions {
   onEditPeer?: (host: RemoteHostProfile) => void;
   onRemovePeer?: (host: RemoteHostProfile) => Promise<void> | void;
   onRefreshPeers?: () => Promise<void> | void;
-  onRemoteCommand?: (deviceId: string, command: HostCommand) => Promise<void> | void;
+  onRemoteCommand?: (deviceId: string, command: HostCommand) => Promise<RemoteCommandResult | void> | RemoteCommandResult | void;
   onHostSwitched?: (host: RemoteHostProfile, workspace: HostWorkspaceSnapshot) => void;
   onInterruptedTurns?: (turns: ActiveTurnCheckpoint[]) => void;
   localPort?: number;
@@ -149,6 +177,12 @@ export function createRemoteController(options: RemoteControllerOptions = {}) {
   let lastEventsJson = '';
   let drainingCommands = false;
   let pendingHandoff: PendingPairingHandoff | null = null;
+  let tauriActive = false;
+  let tauriState: TauriRemoteState | null = null;
+  let tauriPendingList: Array<{ challengeId: string; deviceName: string; expiresAt: number }> = [];
+  let tauriListenerBound = false;
+  const lastConversationJson = new Map<string, string>();
+  const sentEventKeys = new Set<string>();
   const trackedRunningTurns = new Map<string, Omit<ActiveTurnCheckpoint, 'bootId' | 'updatedAt'>>();
   let hostSettings = createRemoteSettingsStore(createMemoryStorage(), {
     defaultHostName: options.defaultHostName ?? 'Mac Lokal',
@@ -213,17 +247,100 @@ export function createRemoteController(options: RemoteControllerOptions = {}) {
     return { ok: true };
   }
 
+  function currentState(): RemoteSettingsState {
+    if (tauriActive && tauriState) return tauriState.settings;
+    return hostSettings.get();
+  }
+
+  function currentDevices() {
+    if (tauriActive && tauriState) return tauriState.devices;
+    return pairing.listDevices();
+  }
+
+  function currentActiveDeviceCount(): number {
+    if (tauriActive && tauriState) return tauriState.activeDevices;
+    return pairing.activeDeviceCount();
+  }
+
+  function currentHasPin(): boolean {
+    if (tauriActive && tauriState) return tauriState.hasPin;
+    return pairing.hasPin();
+  }
+
   function rebuildHostManager(state: RemoteSettingsState, peers: RemoteHostProfile[]): void {
+    const devices = currentDevices();
     hosts = createRemoteHostManager({
       localHost: {
         id: state.hostId,
         name: state.hostName,
         ...(state.funnelUrl ? { url: state.funnelUrl } : {}),
-        activeDevices: pairing.activeDeviceCount(),
+        activeDevices: currentActiveDeviceCount(),
       },
-      remoteUsed: state.used || state.enabled || peers.length > 0 || pairing.listDevices().some(d => !d.revoked),
+      remoteUsed: state.used || state.enabled || peers.length > 0 || devices.some(d => !d.revoked),
     });
     for (const peer of peers) hosts.upsertHost(peer);
+  }
+
+  async function refreshTauriState(): Promise<void> {
+    if (!tauriActive) return;
+    const [nextState, nextPending] = await Promise.all([
+      getTauriRemoteState(),
+      getTauriRemotePendingPairing().catch(() => []),
+    ]);
+    tauriState = nextState;
+    tauriPendingList = nextPending;
+    hosts.markUsed(
+      nextState.settings.used
+      || nextState.settings.enabled
+      || nextState.devices.some(d => !d.revoked),
+    );
+    hosts.upsertHost({
+      id: nextState.settings.hostId,
+      name: nextState.settings.hostName,
+      status: 'local',
+      isLocal: true,
+      ...(nextState.settings.funnelUrl ? { url: nextState.settings.funnelUrl } : {}),
+      activeDevices: nextState.activeDevices,
+    });
+    notify();
+  }
+
+  function bindTauriRemoteEvents(): void {
+    if (tauriListenerBound) return;
+    tauriListenerBound = true;
+    void listenTauriRemote((event) => {
+      if (event.kind === 'state') {
+        void refreshTauriState().catch(() => {});
+        return;
+      }
+      if (event.kind === 'command' && event.data?.command) {
+        const cmd: HostCommand = {
+          ...(event.data.command.id ? { id: event.data.command.id } : {}),
+          type: event.data.command.type,
+          payload: event.data.command.payload ?? {},
+        };
+        void (async () => {
+          let ok = false;
+          let message: string | undefined;
+          try {
+            const res = await options.onRemoteCommand?.(event.data!.deviceId, cmd);
+            ok = res ? res.ok : true;
+            message = res?.message;
+          } catch (error) {
+            ok = false;
+            message = error instanceof Error ? error.message : 'Gagal menjalankan perintah remote.';
+            options.onError?.(message);
+          }
+          if (cmd.id) {
+            await ackTauriRemoteCommand(cmd.id, ok, message).catch(() => {});
+          }
+        })();
+      }
+    }).catch((error) => {
+      tauriListenerBound = false;
+      const msg = error instanceof Error ? error.message : 'Gagal menghubungkan listener Remote native.';
+      options.onError?.(msg);
+    });
   }
 
   async function persistPeers(): Promise<void> {
@@ -259,17 +376,48 @@ export function createRemoteController(options: RemoteControllerOptions = {}) {
     });
     checkpoints = createHostCheckpointStore(storage.checkpoints, bootId);
 
-    const state = await hostSettings.load();
-    await pairing.load();
     const recovery = await checkpoints.loadAndRecover();
     interruptedTurns = recovery.interrupted;
     const peers = parsePeerHosts(await peerStorage.read());
-    rebuildHostManager(state, peers);
 
     if (platform.kind === 'tauri') {
-      if (state.launchAtLogin) await syncNativeBackground(state);
-      else await setTauriKeepAliveOnClose(state.keepAliveOnClose).catch(() => {});
+      tauriActive = true;
+      lastConversationJson.clear();
+      sentEventKeys.clear();
+      try {
+        const [initialState, initialPending] = await Promise.all([
+          getTauriRemoteState(),
+          getTauriRemotePendingPairing().catch(() => []),
+        ]);
+        tauriState = initialState;
+        tauriPendingList = initialPending;
+        rebuildHostManager(initialState.settings, peers);
+        bindTauriRemoteEvents();
+        if (initialState.settings.launchAtLogin) await syncNativeBackground(initialState.settings);
+        else await setTauriKeepAliveOnClose(initialState.settings.keepAliveOnClose).catch(() => {});
+        if (interruptedTurns.length > 0) {
+          options.onInterruptedTurns?.([...interruptedTurns]);
+        }
+        if (initialState.settings.enabled) {
+          lastTailscale = await probeTailscale(platform);
+          if (lastTailscale.funnelUrl && lastTailscale.funnelUrl !== initialState.settings.funnelUrl) {
+            tauriState = await updateTauriRemoteSettings({ funnelUrl: lastTailscale.funnelUrl });
+            rebuildHostManager(tauriState.settings, peers);
+          }
+        }
+        notify();
+        return;
+      } catch (error) {
+        tauriActive = false;
+        const msg = error instanceof Error ? error.message : 'Gagal memuat host Remote native.';
+        options.onError?.(msg);
+      }
     }
+
+    const state = await hostSettings.load();
+    await pairing.load();
+    rebuildHostManager(state, peers);
+
     if (interruptedTurns.length > 0) {
       options.onInterruptedTurns?.([...interruptedTurns]);
     }
@@ -294,9 +442,12 @@ export function createRemoteController(options: RemoteControllerOptions = {}) {
 
   const settingsHandlers: RemoteSettingsHandlers = {
     localPort,
-    getState: () => hostSettings.get(),
+    getState: () => currentState(),
     getTailscaleStatus: async () => {
       lastTailscale = await probeTailscale(activePlatform);
+      if (tauriActive && lastTailscale.funnelUrl && lastTailscale.funnelUrl !== currentState().funnelUrl) {
+        tauriState = await updateTauriRemoteSettings({ funnelUrl: lastTailscale.funnelUrl }).catch(() => tauriState);
+      }
       return lastTailscale;
     },
     onTestConnection: async () => {
@@ -310,9 +461,25 @@ export function createRemoteController(options: RemoteControllerOptions = {}) {
       if (!lastTailscale.funnelEnabled || !lastTailscale.funnelUrl) {
         return { ok: false, message: 'Tailscale siap, tetapi Funnel belum aktif. Tinjau autentikasi HTTP/WS sebelum mengaktifkan Funnel.' };
       }
+      if (tauriActive) {
+        tauriState = await updateTauriRemoteSettings({ funnelUrl: lastTailscale.funnelUrl }).catch(() => tauriState);
+        notify();
+      }
       return { ok: true, message: `Funnel aktif di ${lastTailscale.funnelUrl}` };
     },
     onSetEnabled: async (enabled) => {
+      if (tauriActive) {
+        tauriState = await setTauriRemoteEnabled(enabled);
+        if (enabled) {
+          lastTailscale = await probeTailscale(activePlatform);
+          if (lastTailscale.funnelUrl && lastTailscale.funnelUrl !== tauriState.settings.funnelUrl) {
+            tauriState = await updateTauriRemoteSettings({ funnelUrl: lastTailscale.funnelUrl });
+          }
+        }
+        hosts.markUsed(tauriState.settings.used || enabled);
+        notify();
+        return { state: tauriState.settings, localAccessPreserved: true };
+      }
       const result = await hostSettings.setEnabled(enabled);
       hosts.markUsed(result.state.used);
       if (enabled) {
@@ -323,6 +490,21 @@ export function createRemoteController(options: RemoteControllerOptions = {}) {
       return { state: hostSettings.get(), localAccessPreserved: result.localAccessPreserved };
     },
     onUpdate: async (patch) => {
+      if (tauriActive) {
+        tauriState = await updateTauriRemoteSettings(patch);
+        const next = tauriState.settings;
+        hosts.upsertHost({
+          id: next.hostId,
+          name: next.hostName,
+          status: 'local',
+          isLocal: true,
+          ...(next.funnelUrl ? { url: next.funnelUrl } : {}),
+          activeDevices: tauriState.activeDevices,
+        });
+        await syncNativeBackground(next);
+        notify();
+        return next;
+      }
       const next = await hostSettings.update(patch);
       hosts.upsertHost({
         id: next.hostId,
@@ -336,14 +518,30 @@ export function createRemoteController(options: RemoteControllerOptions = {}) {
       notify();
       return next;
     },
-    hasPin: () => pairing.hasPin(),
+    hasPin: () => currentHasPin(),
     onSetPin: async (pin) => {
+      if (tauriActive) {
+        await setTauriRemotePin(pin);
+        await refreshTauriState();
+        return;
+      }
       await pairing.setHostPin(pin);
       notify();
     },
     onCreatePairingChallenge: async () => {
-      const state = hostSettings.get();
+      const state = currentState();
       const hostUrl = state.funnelUrl ?? lastTailscale.funnelUrl ?? `http://127.0.0.1:${localPort}`;
+      if (tauriActive) {
+        const challenge = await createTauriRemoteChallenge(hostUrl);
+        await refreshTauriState();
+        return {
+          id: challenge.id,
+          qrPayload: challenge.qrPayload,
+          pairingUrl: challenge.pairingUrl,
+          expiresAt: challenge.expiresAt,
+          hostUrl: challenge.hostUrl,
+        };
+      }
       const challenge = pairing.createPairingChallenge({
         hostId: state.hostId,
         hostName: state.hostName,
@@ -359,6 +557,10 @@ export function createRemoteController(options: RemoteControllerOptions = {}) {
       };
     },
     getPendingPairing: () => {
+      if (tauriActive) {
+        const active = tauriPendingList.find(item => Date.now() <= item.expiresAt);
+        return active ?? null;
+      }
       const localPending = pairing.getPendingPairing();
       if (localPending) return localPending;
       if (pendingHandoff && pendingHandoff.status === 'pending' && Date.now() <= pendingHandoff.expiresAt) {
@@ -371,6 +573,11 @@ export function createRemoteController(options: RemoteControllerOptions = {}) {
       return null;
     },
     onApprovePairing: async (challengeId) => {
+      if (tauriActive) {
+        await approveTauriRemotePairing(challengeId);
+        await refreshTauriState();
+        return;
+      }
       if (pendingHandoff && pendingHandoff.challengeId === challengeId && pendingHandoff.status === 'pending') {
         const approved: PendingPairingHandoff = {
           ...pendingHandoff,
@@ -386,6 +593,11 @@ export function createRemoteController(options: RemoteControllerOptions = {}) {
       notify();
     },
     onRejectPairing: async (challengeId) => {
+      if (tauriActive) {
+        await rejectTauriRemotePairing(challengeId);
+        await refreshTauriState();
+        return;
+      }
       if (pendingHandoff && pendingHandoff.challengeId === challengeId) {
         const rejected: PendingPairingHandoff = {
           ...pendingHandoff,
@@ -399,20 +611,40 @@ export function createRemoteController(options: RemoteControllerOptions = {}) {
       }
       notify();
     },
-    listDevices: () => pairing.listDevices(),
+    listDevices: () => currentDevices(),
     onDisconnectDevice: async (deviceId) => {
+      if (tauriActive) {
+        await disconnectTauriRemoteDevice(deviceId);
+        await refreshTauriState();
+        return;
+      }
       await pairing.disconnectDevice(deviceId);
       notify();
     },
     onDisconnectAll: async () => {
+      if (tauriActive) {
+        await disconnectAllTauriRemoteDevices();
+        await refreshTauriState();
+        return;
+      }
       await pairing.disconnectAll();
       notify();
     },
     onRevokeDevice: async (deviceId) => {
+      if (tauriActive) {
+        await revokeTauriRemoteDevice(deviceId);
+        await refreshTauriState();
+        return;
+      }
       await pairing.revokeDevice(deviceId);
       notify();
     },
     onUnlockDevice: async (deviceId) => {
+      if (tauriActive) {
+        await unlockTauriRemoteDevice(deviceId);
+        await refreshTauriState();
+        return;
+      }
       await pairing.unlockDevice(deviceId);
       notify();
     },
@@ -420,7 +652,7 @@ export function createRemoteController(options: RemoteControllerOptions = {}) {
   };
 
   const switcherHandlers: RemoteHostSwitcherHandlers = {
-    isVisible: () => hosts.isVisible() || pairing.listDevices().some(d => !d.revoked),
+    isVisible: () => hosts.isVisible() || currentDevices().some(d => !d.revoked),
     listHosts: () => hosts.listHosts(),
     getActiveHostId: () => hosts.getActiveHostId(),
     onSelectHost: (hostId) => {
@@ -428,21 +660,41 @@ export function createRemoteController(options: RemoteControllerOptions = {}) {
       options.onHostSwitched?.(result.host, result.workspace);
       notify();
     },
-    listDevices: () => pairing.listDevices(),
-    activeDeviceCount: () => pairing.activeDeviceCount(),
+    listDevices: () => currentDevices(),
+    activeDeviceCount: () => currentActiveDeviceCount(),
     onDisconnectDevice: async (deviceId) => {
+      if (tauriActive) {
+        await disconnectTauriRemoteDevice(deviceId);
+        await refreshTauriState();
+        return;
+      }
       await pairing.disconnectDevice(deviceId);
       notify();
     },
     onDisconnectAll: async () => {
+      if (tauriActive) {
+        await disconnectAllTauriRemoteDevices();
+        await refreshTauriState();
+        return;
+      }
       await pairing.disconnectAll();
       notify();
     },
     onRevokeDevice: async (deviceId) => {
+      if (tauriActive) {
+        await revokeTauriRemoteDevice(deviceId);
+        await refreshTauriState();
+        return;
+      }
       await pairing.revokeDevice(deviceId);
       notify();
     },
     onUnlockDevice: async (deviceId) => {
+      if (tauriActive) {
+        await unlockTauriRemoteDevice(deviceId);
+        await refreshTauriState();
+        return;
+      }
       await pairing.unlockDevice(deviceId);
       notify();
     },
@@ -471,7 +723,7 @@ export function createRemoteController(options: RemoteControllerOptions = {}) {
     if (!removed) return false;
     await persistPeers();
     if (wasActive) {
-      const localId = hostSettings.get().hostId;
+      const localId = currentState().hostId;
       const switched = hosts.switchHost(localId);
       options.onHostSwitched?.(switched.host, switched.workspace);
     }
@@ -529,11 +781,15 @@ export function createRemoteController(options: RemoteControllerOptions = {}) {
   }
 
   async function persistWorkspaceSnapshot(snapshot: HostWorkspaceSnapshot): Promise<void> {
-    const state = hostSettings.get();
+    const state = currentState();
     if (!state.enabled && !state.used) return;
     const json = JSON.stringify(snapshot);
     if (json === lastWorkspaceJson) return;
     lastWorkspaceJson = json;
+    if (tauriActive) {
+      await publishTauriRemoteWorkspace(snapshot).catch(() => {});
+      return;
+    }
     await workspaceStorage.write(json).catch(() => {});
   }
 
@@ -541,25 +797,32 @@ export function createRemoteController(options: RemoteControllerOptions = {}) {
     init,
     settingsHandlers,
     switcherHandlers,
-    getState: () => hostSettings.get(),
+    isTauriSingleHost: () => tauriActive,
+    getState: () => currentState(),
     getStorageDir: () => hostDir,
     getInterruptedTurns: () => [...interruptedTurns],
     hasPeerHosts: () => hosts.listHosts().some(h => !h.isLocal),
     listPeerHosts: () => hosts.listHosts().filter(h => !h.isLocal),
-    isLocalHostActive: () => hosts.getActiveHostId() === hostSettings.get().hostId,
+    isLocalHostActive: () => hosts.getActiveHostId() === currentState().hostId,
     getActiveHost: () => hosts.getActiveHost(),
     getActiveHostWorkspace: () => hosts.getWorkspace(hosts.getActiveHostId()),
     switchToLocalHost(): void {
-      const switched = hosts.switchHost(hostSettings.get().hostId);
+      const switched = hosts.switchHost(currentState().hostId);
       options.onHostSwitched?.(switched.host, switched.workspace);
       notify();
     },
     async refreshPendingPairing(): Promise<PendingPairingHandoff | null> {
+      if (tauriActive) {
+        tauriPendingList = await getTauriRemotePendingPairing().catch(() => []);
+        notify();
+        return null;
+      }
       pendingHandoff = parsePendingPairingHandoff(await pendingPairingStorage.read());
       notify();
       return pendingHandoff;
     },
     async drainRemoteCommands(): Promise<number> {
+      if (tauriActive) return 0;
       if (drainingCommands) return 0;
       drainingCommands = true;
       try {
@@ -581,17 +844,40 @@ export function createRemoteController(options: RemoteControllerOptions = {}) {
         drainingCommands = false;
       }
     },
+    async publishConversation(conversationId: string, snapshot: RemoteConversationSnapshot): Promise<void> {
+      if (!tauriActive) return;
+      const state = currentState();
+      if (!state.enabled && !state.used) return;
+      const json = JSON.stringify(snapshot);
+      if (lastConversationJson.get(conversationId) === json) return;
+      lastConversationJson.set(conversationId, json);
+      await publishTauriRemoteConversation(conversationId, snapshot).catch(() => {});
+    },
     async publishRemoteEvents(events: ReconnectEvent[]): Promise<void> {
-      const state = hostSettings.get();
+      const state = currentState();
       if (!state.enabled && !state.used) return;
       const bounded = events.slice(-MAX_SYNC_EVENTS);
+      if (tauriActive) {
+        for (const event of bounded) {
+          const rec = event as unknown as Record<string, unknown>;
+          const key = `${event.turnId}|${event.seq}|${String(rec.status ?? '')}|${String(rec.label ?? '')}`;
+          if (sentEventKeys.has(key)) continue;
+          sentEventKeys.add(key);
+          if (sentEventKeys.size > 2_000) {
+            const first = sentEventKeys.values().next().value;
+            if (typeof first === 'string') sentEventKeys.delete(first);
+          }
+          await publishTauriRemoteEvent(event).catch(() => {});
+        }
+        return;
+      }
       const json = JSON.stringify(bounded);
       if (json === lastEventsJson) return;
       lastEventsJson = json;
       await eventsStorage.write(json).catch(() => {});
     },
     syncLocalWorkspace(snapshot: HostWorkspaceSnapshot): void {
-      hosts.setWorkspace(hostSettings.get().hostId, snapshot);
+      hosts.setWorkspace(currentState().hostId, snapshot);
       void persistWorkspaceSnapshot(snapshot);
     },
     async addPeerHost(peer: RemoteHostProfile, workspace?: HostWorkspaceSnapshot): Promise<void> {
