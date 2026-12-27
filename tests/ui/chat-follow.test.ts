@@ -3,6 +3,7 @@ import { createMessagesView } from '../../src/ui/messages.js';
 import type { MessageNodeHandlers } from '../../src/ui/message-node.js';
 import { createStepGroup } from '../../src/ui/step-group.js';
 import { createScrollChase } from '../../src/ui/scroll-chase.js';
+import { createScrollRoom } from '../../src/ui/scroll-follow.js';
 import { shellCommand } from '../../src/ui/step-activity.js';
 import { requireElement, withDOM, type TestElement } from './dom-fixture.js';
 import { agentStep, conversationFixture, partial } from './partial-fixtures.js';
@@ -210,3 +211,63 @@ test('scrolling up stops the glide at once, scrolling down does not', () => {
     expect(view.scroller.scrollTop).toBe(held);
   }, { ...clock.globals, ...globals });
 });
+
+test('text that folds away and grows back keeps the chat following, yet a scroll up still stops it', () => {
+  const clock = frames();
+  const [observer, globals] = setup();
+  return withDOM(root => {
+    const view = chat(root, observer);
+    const size = (height: number) => Object.assign(view.scroller, { scrollHeight: height });
+    view.grow(900);
+    view.scrollTo(600);
+    // The browser clamps the position, and more text lands before it reports the move.
+    size(860);
+    view.scroller.scrollTop = 560;
+    size(980);
+    view.scroller.dispatchEvent(new Event('scroll'));
+    observer.run?.();
+    clock.tick(80);
+    expect(view.scroller.scrollTop).toBe(680);
+    expect(requireElement(root, '.messages-jump').hidden).toBe(true);
+    // Halfway through a glide, content above shrinks and the observer hears of it first.
+    view.grow(1200);
+    clock.tick(4);
+    size(1150);
+    view.scroller.scrollTop -= 50;
+    observer.run?.();
+    view.scroller.dispatchEvent(new Event('scroll'));
+    clock.tick(80);
+    expect(view.scroller.scrollTop).toBe(850);
+    // The reader's wheel wins even though the size changes in the same moment.
+    size(1300);
+    view.scroller.dispatchEvent(Object.assign(new Event('wheel'), { deltaY: -40 }));
+    view.scrollTo(800);
+    observer.run?.();
+    clock.tick(80);
+    expect(view.scroller.scrollTop).toBe(800);
+    expect(requireElement(root, '.messages-jump').hidden).toBe(false);
+  }, { ...clock.globals, ...globals });
+});
+
+test('free room takes up a brief loss of height, is used by new text and stays small', () => withDOM(() => {
+  const inner = document.createElement('div');
+  let content = 500;
+  const padding = () => parseFloat(inner.style.paddingBottom) || 0;
+  Object.defineProperty(inner, 'offsetHeight', { get: () => content + padding() });
+  const room = createScrollRoom(inner);
+  room.keep(() => {
+    content = 440;
+    expect(inner.offsetHeight).toBeGreaterThanOrEqual(500);
+  });
+  expect(inner.offsetHeight).toBe(500);
+  content = 480;
+  room.settle();
+  expect(padding()).toBe(20);
+  content = 560;
+  room.settle();
+  expect(padding()).toBe(0);
+  room.keep(() => { content = 100; });
+  expect(padding()).toBe(96);
+  room.release();
+  expect(padding()).toBe(0);
+}));

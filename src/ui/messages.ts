@@ -7,6 +7,7 @@ import { createIcon } from './icons.js';
 import { motionAllowed } from './motion.js';
 import { createReadingHold } from './reading-hold.js';
 import { createScrollChase } from './scroll-chase.js';
+import { createReaderScroll, createScrollRoom } from './scroll-follow.js';
 import type { ChatMessage, Conversation } from './state.js';
 
 /** Rows laid out for real from a restored reading position down; enough to fill a tall window. */
@@ -80,6 +81,7 @@ export function createMessagesView(container: HTMLElement, handlers: MessageNode
   const unseenUpdatedIds = new Set<string>();
   let latestMessageId: string | undefined;
   let latestMessageText: string | undefined;
+  let latestStreaming = false;
 
   /** Message row element -> message id, so a reading position survives estimated row heights. */
   const idOfRow = new WeakMap<Element, string>();
@@ -93,8 +95,11 @@ export function createMessagesView(container: HTMLElement, handlers: MessageNode
     scroller.scrollTop = value;
     programmaticTop = scroller.scrollTop;
     previousTop = programmaticTop;
+    reader.measure();
   }
+  const reader = createReaderScroll(scroller);
   const chase = createScrollChase(scroller, setTop);
+  const room = createScrollRoom(inner);
 
   /** First message row still visible at the top, with how far the viewport has moved into it. */
   function readingAnchor(): ReadingAnchor {
@@ -182,11 +187,14 @@ export function createMessagesView(container: HTMLElement, handlers: MessageNode
     } else {
       pendingAnchor = null;
       const movedUp = scroller.scrollTop < previousTop;
-      // Moving down while the chat glides to the bottom is going the same way.
-      if (movedUp || !chase.active()) trackPosition(movedUp ? bottomTolerance : returnTolerance);
+      // While following, only the reader moving up leaves the bottom. Content that shrinks or shifts
+      // moves the view too, and by now more text may have pushed the bottom away again.
+      const following = shouldFollowBottom() && ((!movedUp && chase.active()) || reader.movedByLayout());
+      if (!following) trackPosition(movedUp ? bottomTolerance : returnTolerance);
       if (userNearBottom && !movedUp) reading.release();
     }
     previousTop = scroller.scrollTop;
+    reader.measure();
   }, { passive: true });
 
   function shouldFollowBottom() {
@@ -262,11 +270,24 @@ export function createMessagesView(container: HTMLElement, handlers: MessageNode
       // The composer resizing the pane keeps the text glued to its edge; new content glides in.
       const paneResized = scroller.clientHeight !== paneHeight;
       paneHeight = scroller.clientHeight;
+      // The scroll event for a move made by this layout is still to come; it is not the reader's.
+      if (reader.movedByLayout()) previousTop = scroller.scrollTop;
+      reader.measure();
+      if (latestStreaming && shouldFollowBottom()) room.settle();
       if (pendingAnchor) restoreAnchor(pendingAnchor);
       else scrollToBottom(false, chase.active() || (!paneResized && jumpFrame === undefined));
     });
     layout.observe(scroller);
     layout.observe(inner);
+  }
+
+  /** Update rows; while an answer streams at the bottom, brief losses of height do not move the view. */
+  function changeContent(latest: ChatMessage | undefined, change: () => void) {
+    const wasStreaming = latestStreaming;
+    latestStreaming = latest?.status === 'streaming';
+    if ((latestStreaming || wasStreaming) && shouldFollowBottom()) room.keep(change);
+    else change();
+    if (!latestStreaming) room.release();
   }
 
   function clearRenderedNodes() {
@@ -314,6 +335,8 @@ export function createMessagesView(container: HTMLElement, handlers: MessageNode
       userNearBottom = true;
       clearRenderedNodes();
       inner.replaceChildren();
+      latestStreaming = false;
+      room.release(true);
     }
 
     if (!conv.loaded) {
@@ -360,7 +383,7 @@ export function createMessagesView(container: HTMLElement, handlers: MessageNode
       }
     }
 
-    conv.messages.forEach((message, index) => {
+    changeContent(latest, () => conv.messages.forEach((message, index) => {
       let record = renderedNodes.get(message.id);
       if (record) {
         record.update(message);
@@ -371,7 +394,7 @@ export function createMessagesView(container: HTMLElement, handlers: MessageNode
       }
       const current = inner.children[index] ?? null;
       if (current !== record.el) inner.insertBefore(record.el, current);
-    });
+    }));
 
     const entering = switchedConv || historyBecameReady;
     const saved = entering ? readingPositions.get(conv) : undefined;
@@ -394,7 +417,8 @@ export function createMessagesView(container: HTMLElement, handlers: MessageNode
       latestMessageText = message.text;
       if (!shouldFollowBottom() && !unseenNewIds.has(message.id)) unseenUpdatedIds.add(message.id);
     }
-    record.update(message);
+    if (message.id === latestMessageId) changeContent(message, () => record.update(message));
+    else record.update(message);
     if (observesLayout) {
       if (!userNearBottom || unseenUpdatedIds.size) syncJumpButton();
     } else scrollToBottom();
