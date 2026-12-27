@@ -311,3 +311,18 @@ export interface QuitGuard {
 export function setTauriQuitGuard(guard: QuitGuard | null) {
   return call<void>('app_set_quit_guard', { guard });
 }
+
+/** Control whether closing the main window hides it (keep host alive) or quits. */
+export function setTauriKeepAliveOnClose(keepAlive: boolean) {
+  return call<void>('remote_set_keep_alive', { keepAlive });
+}
+
+/** Install or remove the macOS LaunchAgent plist for starting StasiunAI at login. */
+export function setTauriLaunchAgent(enabled: boolean, label: string, plistXml: string | null) {
+  return call<boolean>('remote_set_launch_agent', { enabled, label, plistXml });
+}
+
+/** Check whether the LaunchAgent plist is currently installed. */
+export function getTauriLaunchAgentStatus(label: string) {
+  return call<boolean>('remote_get_launch_agent_status', { label });
+}

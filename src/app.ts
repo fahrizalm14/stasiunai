@@ -67,6 +67,7 @@ import {
   createSettingsDialog,
 } from './ui/gate.js';
 import { createStorageHandlers } from './ui/storage-handlers.js';
+import { createRemoteController } from './ui/remote-controller.js';
 import {
   applyCodeAppearance,
   loadCodeFonts,
@@ -87,6 +88,23 @@ let codeAppearance: CodeAppearance = readCodeAppearance();
 /** Home folder, resolved once the platform is active; needed to resolve artifact paths in steps. */
 let homeDir = '';
 let toaster: ReturnType<typeof createToaster> | null = null;
+let openRemoteSettings: (() => void) | null = null;
+let openRemoteSideChat: ((prompt: string) => void) | null = null;
+let refreshRemoteUi: (() => void) | null = null;
+
+const remoteController = createRemoteController({
+  onChanged: () => refreshRemoteUi?.(),
+  onOpenSettings: () => openRemoteSettings?.(),
+  onOpenSideChat: (prompt) => openRemoteSideChat?.(prompt),
+  onInterruptedTurns: (turns) => {
+    if (turns.length) {
+      showToast(`${turns.length} pekerjaan sebelumnya terputus karena komputer dimulai ulang.`, { tone: 'warning' });
+    }
+  },
+  onHostSwitched: (host) => {
+    showToast(`Beralih ke komputer: ${host.name}`, { tone: 'info' });
+  },
+});
 
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -620,7 +638,15 @@ function mountChatShell() {
     getExtractMode: () => memory.getExtractMode(),
     onSetExtractMode: mode => memory.setExtractMode(mode),
     storage: createStorageHandlers(() => activePlatform, persistence),
+    remote: remoteController.settingsHandlers,
   });
+  openRemoteSettings = () => {
+    settingsDialog.open({
+      storageReady: store.state.storageReady,
+      defaults: store.state.globalDefaults,
+      tab: 'remote',
+    });
+  };
 
   toaster = createToaster(shell);
   const contextMeter = createContextMeter(topbarContext, {
@@ -712,7 +738,9 @@ function mountChatShell() {
       });
     },
     onOpenQuota: showQuotaPopover,
+    remote: remoteController.switcherHandlers,
   });
+  refreshRemoteUi = () => sidebar.render(store.state);
 
   const permBanner = createPermissionBanner(permBannerEl, {
     onRequestAccess: handleRequestAccess,
@@ -808,6 +836,13 @@ function mountChatShell() {
     store, getPlatform: () => (canSend(store.state) ? activePlatform : null),
     notify: showToast,
   });
+  openRemoteSideChat = (prompt: string) => {
+    const conv = store.getActiveConversation();
+    if (!conv) return;
+    settingsDialog.close();
+    const handled = sideChats.ask(conv, `/btw ${prompt}`);
+    if (handled && sideChats.get(conv.id)?.messages.length) rightPanel?.showSideChat();
+  };
   store.subscribe(() => {
     const conv = store.getActiveConversation();
     rightPanel?.renderSideChat(conv ? sideChats.get(conv.id) : null);
@@ -1047,7 +1082,22 @@ async function activate(mode: 'desktop' | 'tauri' | 'bridge' | 'demo' | 'fake', 
     store.notify();
     await ensureModelsLoaded(store.getActiveConversation().activeAgent);
   }
-  if (canSend(store.state) && !store.state.storageError) { quota.start(); loadHomeDir(); }
+  if (canSend(store.state) && !store.state.storageError) {
+    quota.start();
+    loadHomeDir();
+    void remoteController.init(platform).then(() => {
+      remoteController.syncLocalWorkspace({
+        projects: store.state.projects.map(p => ({ id: p.id, name: p.name, path: p.path })),
+        conversations: store.state.conversations.map(c => ({ id: c.id, title: c.title, projectId: c.projectId })),
+        cliStatus: {},
+        settings: {
+          defaultAgent: store.state.globalDefaults?.agent ?? 'claude',
+          defaultCwd: homeDir || '~',
+          hostName: remoteController.getState().hostName,
+        },
+      });
+    }).catch(() => {});
+  }
   if (!store.state.preloadingModels) return;
   if (!store.state.storageError) {
     const catalogs = Promise.all((['claude', 'codex', 'agy'] as const).map(agent => ensureModelsLoaded(agent)));

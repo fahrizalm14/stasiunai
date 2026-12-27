@@ -12,6 +12,7 @@ mod proc;
 mod pty;
 mod reap;
 mod relay;
+mod remote;
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -63,6 +64,7 @@ pub struct Host {
     relay: relay::Relay,
     data_lock: Mutex<Option<Child>>,
     quit_guard: Mutex<Option<lifecycle::QuitGuard>>,
+    keep_alive_on_close: AtomicBool,
 }
 
 impl Host {
@@ -154,6 +156,7 @@ fn main() {
         relay: relay::Relay::default(),
         data_lock: Mutex::default(),
         quit_guard: Mutex::default(),
+        keep_alive_on_close: AtomicBool::new(true),
     };
     host.cache_login_path();
 
@@ -175,6 +178,7 @@ fn main() {
             browser_agent::browser_agent_allow, browser_agent::browser_agent_blocked, browser_agent::browser_agent_read,
             browser_agent::browser_agent_action, browser_agent::browser_agent_console, browser_agent::browser_agent_screenshot,
             lifecycle::app_lock_data, lifecycle::app_set_quit_guard, relay::relay_listen, relay::relay_send,
+            remote::remote_set_keep_alive, remote::remote_get_launch_agent_status, remote::remote_set_launch_agent,
         ])
         .setup(move |app| {
             instance.show_on_wake(app.handle().clone())?;
@@ -238,8 +242,10 @@ fn main() {
         .expect("start StasiunAI")
         .run(|app, event| match event {
             RunEvent::WindowEvent { label, event: WindowEvent::CloseRequested { api, .. }, .. } if label == relay::MAIN => {
-                api.prevent_close();
-                lifecycle::hide(app);
+                if app.state::<Host>().keep_alive_on_close.load(Ordering::Relaxed) {
+                    api.prevent_close();
+                    lifecycle::hide(app);
+                }
             }
             #[cfg(target_os = "macos")]
             RunEvent::Reopen { .. } => lifecycle::show(app),

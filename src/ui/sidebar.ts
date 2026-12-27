@@ -211,7 +211,7 @@ export function createSidebar(container: HTMLElement, handlers: SidebarHandlers)
   quotaBtn.append(quotaMeter, quotaText);
   quotaBtn.addEventListener('click', () => handlers.onOpenQuota?.(quotaBtn));
 
-  const remoteSwitcher = handlers.remote ? createRemoteHostSwitcher(handlers.remote, container.ownerDocument.body) : null;
+  const remoteSwitcher = handlers.remote ? createRemoteHostSwitcher(handlers.remote, container.ownerDocument?.body) : null;
 
   footer.append(settingsBtn, quotaBtn);
 

@@ -195,6 +195,29 @@ export function createRemotePairingService(storage: RemoteStorageAdapter, option
       return { ok: true, status: 200, challengeId: challenge.id };
     },
 
+    /** Return the newest pending pairing request waiting for explicit local approval. */
+    getPendingPairing(now = Date.now()): { challengeId: string; deviceName: string; expiresAt: number } | null {
+      for (const challenge of challenges.values()) {
+        if (!challenge.consumed && now <= challenge.expiresAt && challenge.pendingDeviceName) {
+          return {
+            challengeId: challenge.id,
+            deviceName: challenge.pendingDeviceName,
+            expiresAt: challenge.expiresAt,
+          };
+        }
+      }
+      return null;
+    },
+
+    /** Explicitly reject and discard a pending pairing challenge on the local host. */
+    rejectPairing(challengeId: string): boolean {
+      const challenge = challenges.get(challengeId);
+      if (!challenge) return false;
+      challenge.consumed = true;
+      challenges.delete(challengeId);
+      return true;
+    },
+
     /** Explicit local-host approval: consumes the one-time QR challenge and registers the device. */
     async approvePairing(challengeId: string, deviceNameOverride?: string, now = Date.now()): Promise<ApprovedPairingResult> {
       const challenge = challenges.get(challengeId);

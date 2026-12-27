@@ -52,6 +52,9 @@
     "allow-browser-agent-action",
     "allow-browser-agent-read",
     "allow-browser-agent-console",
-    "allow-browser-agent-screenshot"
+    "allow-browser-agent-screenshot",
+    "allow-remote-set-keep-alive",
+    "allow-remote-get-launch-agent-status",
+    "allow-remote-set-launch-agent"
   ]
 }

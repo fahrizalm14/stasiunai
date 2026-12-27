@@ -377,7 +377,7 @@ export function createSettingsDialog(mountPoint: HTMLElement, handlers: Settings
   mountPoint.appendChild(dialog);
 
   return {
-    open({ storageReady = false, defaults = null }: { storageReady?: boolean; defaults?: GlobalDefaults | null } = {}) {
+    open({ storageReady = false, defaults = null, tab }: { storageReady?: boolean; defaults?: GlobalDefaults | null; tab?: string } = {}) {
       if (dialog.open) return;
       syncTheme();
       syncLanguage();
@@ -402,12 +402,13 @@ export function createSettingsDialog(mountPoint: HTMLElement, handlers: Settings
         effortSelect.value = defaults?.effort || 'medium';
         permSelect.value = normalizePermission(defaults?.permission);
         cwdInput.value = defaults?.cwd || '~';
-        setActiveNav('defaults');
+        setActiveNav(tab || 'defaults');
       } else {
-        setActiveNav('general');
+        setActiveNav(tab || 'general');
       }
 
-      lifecycle.open(storageReady ? agentSelect.trigger : okBtn);
+      const initialFocus = tab === 'remote' ? closeBtn : storageReady ? agentSelect.trigger : okBtn;
+      lifecycle.open(initialFocus);
     },
     close,
   };

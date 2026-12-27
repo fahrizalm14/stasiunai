@@ -72,7 +72,7 @@ export function createRemoteHostSwitcher(handlers: RemoteHostSwitcherHandlers, p
 
   slot.append(trigger);
 
-  const popover = createPopover(popoverMount ?? slot.ownerDocument.body, { restoreFocusOnDismiss: true });
+  const popover = createPopover(popoverMount ?? slot.ownerDocument?.body ?? document.body ?? slot, { restoreFocusOnDismiss: true });
   let confirmRevokeId: string | null = null;
   let openState = false;
   let contentRoot: HTMLElement | null = null;
