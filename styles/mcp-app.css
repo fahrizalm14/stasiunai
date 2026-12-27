@@ -40,6 +40,14 @@
   border-bottom: 1px solid var(--border-divider);
   font-size: var(--text-sm);
 }
+/* The full-screen bar covers the title bar: leave room for the native window buttons and take clicks, not window drags. */
+.mcp-app-stage[data-placement="full"] .mcp-app-bar {
+  flex: none;
+  box-sizing: border-box;
+  min-height: var(--titlebar-height);
+  app-region: no-drag;
+  -webkit-app-region: no-drag;
+}
 html:is([data-platform="desktop"], [data-platform="tauri"]) .mcp-app-stage[data-placement="full"] .mcp-app-bar {
   padding-left: 80px;
 }
