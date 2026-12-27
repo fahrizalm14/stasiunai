@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { MAX_BINARY_VERSION_BYTES } from '../../src/core/artifact-binary.js';
 import { createWorkspaceFiles } from '../../src/core/workspace-files.js';
 import { createNodePlatform } from '../../src/platform/node.js';
 import { openStore } from '../../src/core/store/repo.js';
@@ -82,4 +83,38 @@ test('chat deletion keeps shared uploads, clears chat metadata, and retries fail
   expect(await createWorkspaceFiles(platform, reopened).retryCleanup()).toBe(0);
   expect(await platform.fs.exists(path)).toBe(false);
   expect(await repo.listWorkspaceCleanup()).toEqual([]);
+}));
+
+test('binary artifacts keep one copy per content and skip oversized files and uploads', () => withStoreDir(async home => {
+  const platform = createNodePlatform();
+  platform.fs.home = async () => home;
+  const repo = await openStore(platform, { dir: `${home}/.stasiunai` });
+  const chat = must(await repo.createConversation({}), 'conversation');
+  const cwd = `${home}/work`;
+  const uploads = `${home}/.stasiunai/uploads/${crypto.randomUUID()}`;
+  await mkdir(cwd);
+  await mkdir(uploads, { recursive: true });
+  const image = `${cwd}/logo.png`;
+  const huge = `${cwd}/besar.pdf`;
+  const upload = `${uploads}/foto.png`;
+  await writeFile(image, 'satu');
+  await writeFile(huge, new Uint8Array(MAX_BINARY_VERSION_BYTES + 1));
+  await writeFile(upload, 'unggahan');
+  const conv = { ...chat, cwd, messages: [
+    { role: 'user', text: `Lampiran: ${upload}` },
+    { role: 'assistant', text: `Artefak: ${image}\nArtefak: ${huge}` },
+  ] };
+  const service = createWorkspaceFiles(platform, repo);
+  await service.capture(conv);
+  await service.capture(conv);
+  await writeFile(image, 'dua');
+  await service.capture(conv);
+
+  const rows = await service.list(chat.id, home);
+  const copies = rows.filter(row => row.path === image).map(row => must(row.snapshotPath, 'snapshotPath'));
+  expect(await Promise.all(copies.map(path => readFile(path, 'utf8')))).toEqual(['satu', 'dua']);
+  expect(rows.filter(row => row.path === huge).map(row => row.snapshotPath)).toEqual([null]);
+  expect(rows.filter(row => row.path === upload).map(row => row.snapshotPath)).toEqual([null]);
+  const folder = `${home}/.stasiunai/artifacts/${chat.id}`;
+  expect((await platform.fs.list(folder)).map(entry => entry.name).sort()).toEqual(copies.map(path => path.split('/').pop()!).sort());
 }));

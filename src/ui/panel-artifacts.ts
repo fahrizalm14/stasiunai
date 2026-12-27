@@ -92,8 +92,8 @@ export function createArtifactsTab(container: HTMLElement, opts: {
   }
 
   function populateVersions(filePath: string, selectedVersion = 'latest') {
-    // Binary documents are recorded without a copy, so only versions with content can be picked.
-    const versions = getHistory(activeConv?.id, filePath).filter(v => v.snapshotPath || !documentKindForPath(filePath));
+    // A version without a stored copy (too large, or recorded by an older app) cannot be shown again.
+    const versions = getHistory(activeConv?.id, filePath).filter(v => v.snapshotPath);
     if (!versions.length) {
       versionSelect.hidden = true;
       versionSelect.replaceChildren();

@@ -93,10 +93,11 @@ export function createWorkspaceFiles(platform: Platform, repo: WorkspaceRepo): W
           await checkedArtifactPath(platform, item.path, { home }, { file: true });
           await repo.addConversationFile(id, item.path);
         }
-        if (previous?.digest === 'reference') continue;
         snapshot = await snapshotArtifactVersion(platform, {
           conversationId: id, filePath: item.path, version: (previous?.version ?? 0) + 1, cwd, home,
           projectRoot: root, previousDigest: previous?.digest ?? undefined,
+          // Uploads live in their own unique folder and are never rewritten by an agent.
+          copyBinary: !isInsidePath(`${home}/${UPLOADS_DIR}`, item.path),
         });
         if (!snapshot) continue;
         const version = await repo.addArtifactVersion({
