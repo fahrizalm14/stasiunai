@@ -33,6 +33,14 @@ html:is([data-platform="desktop"], [data-platform="tauri"]) .browser-pane:modal 
   min-height: 0;
 }
 
+/* Area the native view covers; the margin keeps the panel resizer grabbable. */
+.browser-native {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  margin-left: 4px;
+}
+
 .browser-frame {
   flex: 1;
   width: 100%;

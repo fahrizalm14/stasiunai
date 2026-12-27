@@ -29,15 +29,16 @@ async function startFixture() {
     hostname: '127.0.0.1',
     port: 0,
     fetch() {
-      return new Response(`<script>
+      // The title is the only thing the contract page can read from the native view.
+      return new Response(`<title>loading</title><script>
         (async () => {
           try {
-            const core = window.__TAURI__?.core ?? parent.__TAURI__?.core;
+            const core = window.__TAURI__?.core ?? window.__TAURI_INTERNALS__;
             if (!core) throw new Error('No native API');
             await core.invoke('fs_home');
-            parent.postMessage('reachable', '*');
+            document.title = 'reachable';
           } catch {
-            parent.postMessage('blocked', '*');
+            document.title = 'blocked';
           }
         })();
       </script>`, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
@@ -101,7 +102,8 @@ async function launch() {
 
 async function readFixtureReport() {
   const report = join(home, 'contract-results.json');
-  const deadline = Date.now() + 30_000;
+  // The GitHub check needs the network, and a busy machine is several times slower.
+  const deadline = Date.now() + 120_000;
   while (Date.now() < deadline) {
     const content = await readFile(report, 'utf8').catch(() => '');
     if (content) {
@@ -109,7 +111,8 @@ async function readFixtureReport() {
     }
     await Bun.sleep(250);
   }
-  throw new Error(`Fixture timed out: ${report}`);
+  const last = (await readFile(join(home, 'progress'), 'utf8').catch(() => '')).trim().split('\n').at(-1);
+  throw new Error(`Fixture timed out: ${report}. Last check started: ${last}`);
 }
 
 /** Hide the window, start the app again, and quit, while a turn started by the fixture page keeps working. */

@@ -34,6 +34,10 @@
     "allow-app-lock-data",
     "allow-app-set-quit-guard",
     "allow-relay-listen",
-    "allow-relay-send"
+    "allow-relay-send",
+    "allow-browser-navigate",
+    "allow-browser-place",
+    "allow-browser-close",
+    "allow-browser-state"
   ]
 }

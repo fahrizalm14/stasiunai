@@ -14,7 +14,8 @@ function api() {
 }
 
 export function isTauri() {
-  return location.protocol === 'tauri:' && location.hostname === 'localhost' && Boolean(api()?.core);
+  // Also asked by UI code whose tests run without a page address.
+  return typeof location !== 'undefined' && location.protocol === 'tauri:' && location.hostname === 'localhost' && Boolean(api()?.core);
 }
 
 function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
@@ -217,6 +218,16 @@ export function putTauriPreview(html: string) {
 export function removeTauriPreview(url: string) {
   return call<void>('preview_remove', { url });
 }
+
+export interface BrowserArea { x: number; y: number; width: number; height: number }
+
+/** Native web view of the Browser tab (src-tauri/src/browser.rs); it is drawn above the page. */
+export const tauriBrowser = {
+  navigate: (url: string) => call<void>('browser_navigate', { url }),
+  place: (frame: BrowserArea | null) => call<void>('browser_place', { frame }),
+  close: () => call<void>('browser_close'),
+  state: () => call<BrowserArea & { visible: boolean; title: string; url: string }>('browser_state'),
+};
 
 /** Web links open in the default browser through the host's new-window handler; they never replace the app. */
 export function keepTauriLinksOutside() {
