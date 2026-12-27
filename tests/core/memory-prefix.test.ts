@@ -179,3 +179,11 @@ test('global and project indexes share the budget while rules stay intact', () =
   expect(narrow).toContain(rule.body);
   expect(narrow).not.toContain('fact-');
 });
+
+test('truncated descriptions do not duplicate the opening of approved memories', () => {
+  const body = 'Gunakan komponen bersama.\nPertahankan aksesibilitas.';
+  for (const description of ['Gunakan kompo', 'Gunakan kompo…', 'Gunakan kompo...']) {
+    expect(serializeScope([mem('ui', { description, body, origin: 'auto' })], 'Aturan')).toBe(
+      'Aturan\n- ui: [Ekstraksi chat disetujui] Gunakan komponen bersama.\n  Pertahankan aksesibilitas.\n');
+  }
+});

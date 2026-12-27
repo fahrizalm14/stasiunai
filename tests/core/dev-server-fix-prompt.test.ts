@@ -14,9 +14,9 @@ test('only the end of a long log is included', () => {
   const prompt = serverFixPrompt([{ ...server, log: lines.join('\n') }]);
   expect(prompt).toContain('Bagian akhir log:');
   expect(prompt).toContain('line 499.');
-  expect(prompt).not.toContain('line 379.');
+  expect(prompt).not.toContain('line 439.');
   const wide = serverFixPrompt([{ ...server, log: `${'x'.repeat(1999)}\n`.repeat(50) + 'last' }]);
-  expect(wide.length).toBeLessThan(9000);
+  expect(wide.length).toBeLessThan(5000);
   expect(wide).toContain('last\n</server-log>');
 });
 

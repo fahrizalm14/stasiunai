@@ -60,3 +60,20 @@ test('hides invalid lines inside an explicitly closed plan without inventing tas
   expect(plan.todos).toBeUndefined();
   expect(plan.ranges).toEqual([[0, block.length]]);
 });
+
+test('compact plan updates are atomic across chunks and preserve other steps', () => {
+  const initial = '```stasiunai-plan\n- [~] A\n- [ ] B\n- [ ] C\n```\n';
+  const previous = must(readPlanBlocks(initial).todos, 'initial');
+  const delta = '```stasiunai-plan\n@1x 2~\n```';
+  const partial = readPlanBlocks(delta.slice(0, -1), 0, true, previous);
+  expect(partial.todos).toBeUndefined();
+  expect(partial.position).toBe(0);
+  const updated = readPlanBlocks(delta, 0, true, previous);
+  expect(updated.ranges).toEqual([[0, delta.length]]);
+  expect(updated.todos).toEqual([{ text: 'A', status: 'completed' }, { text: 'B', status: 'in_progress' }, previous[2]]);
+  expect(previous[0].status).toBe('in_progress');
+  expect(readPlanBlocks(initial + delta).todos).toEqual(updated.todos);
+  for (const invalid of ['@1x 4~', '@1x 1_', '@0x', '@2?', '@1x\n@2~']) {
+    expect(readPlanBlocks(initial + delta.replace('@1x 2~', invalid)).todos).toEqual(previous);
+  }
+});

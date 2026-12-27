@@ -1,3 +1,4 @@
+import { promptEstimates } from '../../src/ui/prompt-estimate.js';
 import { expect, spyOn, test } from 'bun:test';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
@@ -1009,6 +1010,7 @@ test('turns keep APP_NOTE first, deduplicate unchanged catalogs, expand stasiuna
     startTurn: async function* (_platform, _agent, input) {
       prompts.push(input.prompt);
       if (!input.sessionId) yield { type: 'session', sessionId: 'sess-1' };
+      yield { type: 'usage', inputTokens: 100, outputTokens: 5 };
       yield { type: 'done', status: nextStatus };
     },
   });
@@ -1026,11 +1028,16 @@ test('turns keep APP_NOTE first, deduplicate unchanged catalogs, expand stasiuna
     expect(prompts[0].startsWith(APP_NOTE + '\n\n---\n' + CATALOG_HEADER)).toBe(true);
     expect(prompts[0]).toContain('\n\n---\nhalo\n\nStasiunAI session: ');
     expect(prompts[0]).not.toContain('stasiunai-skill');
+    const latestEstimate = () => promptEstimates.get(requireLast(conv.messages, 'assistant').usage ?? {});
+    expect(latestEstimate()?.total).toBe(Math.ceil(prompts[0].length / 4));
+    expect(latestEstimate()?.parts.instructions).toBe(Math.ceil(APP_NOTE.length / 4));
+    expect(latestEstimate()?.parts.extensions).toBeGreaterThan(0);
 
     // Turn 2: resumed with unchanged catalog -> only the user prompt.
     expect(turns.send('lanjut')).toBe(true);
     await idle();
     expect(prompts[1]).toBe('lanjut');
+    expect(latestEstimate()).toMatchObject({ total: 2, parts: { instructions: 0, extensions: 0, session: 0, request: 2 } });
 
     // Turn 3: skill request expands stasiunai-create-skills only (no repeated catalog).
     expect(turns.send('buatkan skillnya')).toBe(true);

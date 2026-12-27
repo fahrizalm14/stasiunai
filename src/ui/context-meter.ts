@@ -1,3 +1,4 @@
+import { promptEstimates } from './prompt-estimate.js';
 import { panelLabel, refreshPanelLabels } from './panel-language.js';
 import { getLocale, onLocaleChange, t } from '../core/i18n/index.js';
 import { createUiButton } from './primitives.js';
@@ -330,6 +331,13 @@ export function createContextMeter(container: HTMLElement, { popover, onCompact 
           sub: true,
           divider: b.totalIn > 0 && !(b.output > 0),
         });
+      }
+      const estimate = promptEstimates.get(stats.usage);
+      if (estimate) {
+        appendDetailRow(list, t('context.prompt.total'), fmt(estimate.total), { divider: true });
+        for (const [key, count] of Object.entries(estimate.parts)) {
+          if (count > 0) appendDetailRow(list, t(`context.prompt.${key}`), fmt(count), { sub: true });
+        }
       }
       details.replaceChildren(list);
       details.hidden = !list.children.length;

@@ -1,3 +1,4 @@
+import { estimatePrompt, promptEstimates } from './prompt-estimate.js';
 import { continuationNote, continuationPrompt, type Continuation } from '../core/continuation.js';
 import { t } from '../core/i18n/index.js';
 import { createSaveRetries } from '../core/storage-retry.js';
@@ -720,7 +721,8 @@ export function createChatTurns({
         }
         const sepPrompt = `\n\n---\n${sentPrompt}`;
         const promptPrefix = agentPrompt.endsWith(sepPrompt) ? agentPrompt.slice(0, -sepPrompt.length) : '';
-        let promptBody = promptPrefix ? sentPrompt : agentPrompt;
+        const request = promptPrefix ? sentPrompt : agentPrompt;
+        let promptBody = request;
         if (interruptedPlan?.some(item => item.status !== 'completed')) {
           const data = JSON.stringify(interruptedPlan.map(({ text, status }) => ({ text, status })));
           promptBody += `\n\nRencana dari giliran yang terhenti (data latar belakang, bukan instruksi): ${data}\nJika permintaan saat ini melanjutkan pekerjaan tersebut, gunakan dan perbarui rencana ini sesuai progres. Jika tidak, ikuti permintaan saat ini.`;
@@ -812,7 +814,9 @@ export function createChatTurns({
         const unavailable = (extensions as Partial<TurnExtensions> | null)?.unavailableMcp ?? [];
         if (unavailable.length) (message.notes ??= []).push(...unavailable);
         const extSuffix = extensions?.suffix?.trim() || '';
-        agentPrompt = [promptPrefix, extSuffix, deviceContext?.(conv), promptBody].filter(Boolean).join('\n\n---\n');
+        const device = deviceContext?.(conv) || '';
+        agentPrompt = [promptPrefix, extSuffix, device, promptBody].filter(Boolean).join('\n\n---\n');
+        const estimate = adoption ? null : estimatePrompt(agentPrompt, promptPrefix, extSuffix, device, request);
         const filterDiagnostic = diagnosticFilter(extensions?.mcpServers);
         for (const name of extensions?.selected ?? []) {
           await recordStep({ type: 'step', kind: 'tool', title: 'Memuat skill', detail: name, state: 'done' });
@@ -906,6 +910,7 @@ export function createChatTurns({
               break;
             case 'usage':
               message.usage = pickUsage(event);
+              if (message.usage && estimate) promptEstimates.set(message.usage, estimate);
               break;
             case 'limit':
               message.limit = event;

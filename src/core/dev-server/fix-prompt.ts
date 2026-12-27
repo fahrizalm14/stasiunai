@@ -3,8 +3,8 @@
 import { t } from '../i18n/index.js';
 import { markedLines, maskSecrets } from '../untrusted-text.js';
 
-const MAX_LINES = 120;
-const MAX_CHARS = 8000;
+const MAX_LINES = 60;
+const MAX_CHARS = 4000;
 
 export interface BrokenServer {
   name: string;
@@ -25,8 +25,9 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 /** The end of the log, where the error usually is, cut at a line start when possible. */
 function lastPart(log: string) {
   const full = log.trimEnd();
-  const text = maskSecrets(full.split('\n').slice(-MAX_LINES).join('\n'), t('dev_server.prompt.hidden'));
-  if (text.length <= MAX_CHARS) return { text, cut: full.split('\n').length > MAX_LINES };
+  const lines = full.split('\n');
+  const text = maskSecrets(lines.slice(-MAX_LINES).join('\n'), t('dev_server.prompt.hidden'));
+  if (text.length <= MAX_CHARS) return { text, cut: lines.length > MAX_LINES };
   const tail = text.slice(-MAX_CHARS);
   const lineStart = tail.indexOf('\n') + 1;
   return { text: tail.slice(lineStart).replace(/^[\uDC00-\uDFFF]/, ''), cut: true };

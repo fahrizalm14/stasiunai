@@ -402,6 +402,8 @@ html:is([data-platform="desktop"], [data-platform="tauri"]) .app-shell.is-sideba
 }
 
 .context-popover {
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
   width: min(312px, calc(100vw - 32px));
   padding: 14px;
   display: flex;

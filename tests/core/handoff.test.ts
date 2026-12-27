@@ -267,7 +267,8 @@ test('condenseMessage keeps start, middle, and end within the character budget',
 test('handoff and compaction redact inputs and fallback while preserving recorded work status', async () => {
   const messages: Msg[] = [
     { id: '1', role: 'user', text: 'api_key=SYNTHETIC_VALUE\nSENSITIVE_NEIGHBOR' },
-    { id: '2', role: 'assistant', text: longDetail.repeat(2), steps: [
+    { id: '2', role: 'assistant', text: '```stasiunai-plan\n- [x] OLD_PLAN\n```\n' + longDetail.repeat(2), steps: [
+      { kind: 'command', state: 'done', info: { op: 'command', command: 'OLD_SUCCESS' } },
       { kind: 'command', state: 'error', info: { op: 'command', command: 'bun test' } },
       { kind: 'plan', info: { op: 'todo', todos: [{ text: 'Perbaiki tes', status: 'pending' }] } },
     ] },
@@ -287,6 +288,8 @@ test('handoff and compaction redact inputs and fallback while preserving recorde
   for (const value of [...modelPrompts, prepared.prompt, compacted.summary]) {
     expect(value).not.toContain('SYNTHETIC_VALUE');
     expect(value).not.toContain('SENSITIVE_NEIGHBOR');
+    expect(value).not.toContain('OLD_PLAN');
+    expect(value).not.toContain('OLD_SUCCESS');
   }
   expect(must(prepared.handoff, 'prepared.handoff').summary).toContain('[gagal] bun test');
   expect(must(prepared.handoff, 'prepared.handoff').summary).toContain('[ ] Perbaiki tes');
