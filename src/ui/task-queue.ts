@@ -3,6 +3,8 @@
 
 import type { AgentOptions } from '../core/agents/common.js';
 import type { createConversationService } from '../core/conversations.js';
+import { continuationNote, readContinuation, type Continuation } from '../core/continuation.js';
+import { grantContinuation } from './grant-continuation.js';
 import { AGENT_IDS } from '../core/limit-switch.js';
 import { MISSING_SESSION_CODE } from '../core/agents/missing-session.js';
 import type { QuestionRow } from '../core/store/questions.js';
@@ -40,6 +42,8 @@ export type TaskContext = Omit<AgentOptions, 'prompt' | 'files' | 'permission' |
   remote?: boolean;
   networkAccess?: boolean;
   mcpAccess?: boolean;
+  /** Set for a turn that only continues the session after a permission grant. */
+  continuation?: Continuation;
 };
 
 export interface TaskItem {
@@ -146,12 +150,13 @@ export function captureContext(state: AppState, conv: Conversation): TaskContext
 /** Map one stored row to a queue item. Returns null when the row holds an agent or kind this app does not know. */
 function parseRow(row: QueueItem): TaskItem | null {
   if (!isOneOf(AGENT_IDS, row.agent) || !isOneOf(TASK_KINDS, row.kind)) return null;
+  const continuation = readContinuation(row.continuation);
   return {
     id: row.id, conversationId: row.conversationId, kind: row.kind, priority: row.priority, clientKey: row.clientKey,
     prompt: row.prompt, titleText: row.titleText ?? row.prompt, files: row.files,
     context: {
       agent: row.agent, ...(row.model ? { model: row.model } : {}), ...(row.effort ? { effort: row.effort } : {}),
-      permission: rowPermission(row.permission), cwd: row.cwd, ...(row.networkAccess ? { networkAccess: true } : {}), ...(row.mcpAccess ? { mcpAccess: true } : {}), ...(row.remote ? { remote: true } : {}),
+      permission: rowPermission(row.permission), cwd: row.cwd, ...(row.networkAccess ? { networkAccess: true } : {}), ...(row.mcpAccess ? { mcpAccess: true } : {}), ...(row.remote ? { remote: true } : {}), ...(continuation ? { continuation } : {}),
     },
     status: row.status, assistantMessageId: row.assistantMessageId, createdAt: row.createdAt, persisted: true,
   };
@@ -175,11 +180,11 @@ function resolveRetry(value: unknown): ResolvedRetry | null {
   return fields ? withDefaults(fields) : null;
 }
 
-type StrippableRetry = RetryFields & { signal?: AbortSignal; planTasks?: unknown; networkAccess?: boolean; mcpAccess?: boolean };
+type StrippableRetry = RetryFields & { signal?: AbortSignal; planTasks?: unknown; networkAccess?: boolean; mcpAccess?: boolean; continuation?: Continuation };
 
 /** The settings a queued turn keeps. The prompt, files, session, and live handles belong to the turn itself. */
 function strip<T extends StrippableRetry>({
-  prompt: _p, files: _f, sessionId: _s, signal: _sig, planTasks: _t, networkAccess: _network, mcpAccess: _mcp, ...context
+  prompt: _p, files: _f, sessionId: _s, signal: _sig, planTasks: _t, networkAccess: _network, mcpAccess: _mcp, continuation: _continuation, ...context
 }: T) {
   return context;
 }
@@ -285,6 +290,7 @@ export function createTaskQueue({
         kind: kind as QueueInput['kind'], priority, clientKey: clientKey ?? null,
         agent: captured.agent, model: captured.model ?? null, effort: captured.effort ?? null,
         permission: captured.permission, cwd: captured.cwd, remote: Boolean(captured.remote), networkAccess: captured.networkAccess === true, mcpAccess: captured.mcpAccess === true,
+        continuation: captured.continuation ? JSON.stringify(captured.continuation) : null,
       });
       if (!created) return true;
       const parsed = parseRow(row);
@@ -621,8 +627,13 @@ export function createTaskQueue({
         && message.blocked?.actions?.includes('change-permission');
       const approvedRetry = permissionRetry || overrides.networkAccess === true || overrides.mcpAccess === true;
       const keyPrefix = approvedRetry ? PERMISSION_RETRY_KEY : 'retry:';
+      // Read before the grant clears the fields that name the blocked step.
+      const continuation = approvedRetry
+        ? grantContinuation(conv, message, overrides, retryContext.prompt) : undefined;
       const accepted = await submit(conv, {
-        prompt: retryContext.prompt, files: retryContext.files ?? [], kind: background ? 'background' : 'retry', context,
+        prompt: retryContext.prompt, files: retryContext.files ?? [], kind: background ? 'background' : 'retry',
+        context: { ...context, ...(continuation ? { continuation } : {}) },
+        ...(continuation ? { titleText: continuationNote(continuation) } : {}),
         priority: approvedRetry ? PERMISSION_RETRY_PRIORITY : 1,
         // Unique per attempt: a finished or lost earlier retry must not silently block a new one.
         clientKey: `${keyPrefix}${message.id}:${crypto.randomUUID()}`,

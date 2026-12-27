@@ -61,11 +61,10 @@ export function activeTurnPrompt(conv: Conversation | null, deniedNetwork?: { ha
   if (networkIssue?.canRetry) return { kind: 'network', message: lastAssistant };
   const mcpIssue = !conv.running && lastAssistant.status !== 'superseded' && lastAssistant.mcpIssue?.canRetry
     && !deniedNetwork?.has(lastAssistant) ? lastAssistant.mcpIssue : null;
+  // An offer the model did not ask for sits under the answer instead, see message-node.
   if (mcpIssue && !mcpIssue.auto) return { kind: 'mcp', message: lastAssistant };
   const pendingQuestion = conv.messages.findLast(msg => msg.role === 'assistant' && msg.question?.status === 'pending');
   if (pendingQuestion) return { kind: 'question', message: pendingQuestion };
-  // Offered without the model asking: waits behind the agent's own question.
-  if (mcpIssue) return { kind: 'mcp', message: lastAssistant };
   if (!conv.running && lastAssistant.blocked?.state === 'blocked') {
     return { kind: 'blocked', message: lastAssistant };
   }
@@ -392,7 +391,7 @@ export function createTurnDock(handlers: TurnDockHandlers) {
     const { agent, cwd }: Partial<RetryFields> = message.retryContext ?? {};
     const { form } = createNetworkPermissionForm({
       aria: t('composer.mcp.form_aria'),
-      detail: [agent, cwd].filter(Boolean).join(' · ') + '\n' + t(message.mcpIssue?.auto ? 'composer.mcp.detail_auto' : 'composer.mcp.detail'),
+      detail: [agent, cwd].filter(Boolean).join(' · ') + '\n' + t('composer.mcp.detail'),
       onConfirm: () => handlers.onRecoverMcp?.(message.id),
       onConfirmChat: () => handlers.onRecoverMcp?.(message.id, 'chat'),
       async onDeny() {
