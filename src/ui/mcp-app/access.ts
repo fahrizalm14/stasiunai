@@ -4,7 +4,7 @@ import type { McpItem } from '../../core/extensions.js';
 import type { McpHub } from '../../core/mcp/hub.js';
 import { readSnapshotHtml } from '../../core/mcp/snapshot.js';
 import {
-  addShortcut, listShortcuts, prepareShortcut, removeShortcut, runShortcut, shortcutCandidates, 
+  addShortcut, listShortcuts, prepareShortcut, removeShortcut, runShortcut, shortcutCandidates,
   type AppShortcut, type OpenedTool, type PreparedTool,
 } from '../../core/mcp/shortcuts.js';
 import { mcpHubFor } from '../../core/mcp/turn.js';

@@ -95,4 +95,3 @@ export async function runShortcut(hub: McpHub, prepared: PreparedTool, args: Loo
   const resource = await hub.view(session, uri);
   return { ...prepared, args, resource, result: await hub.call(session, tool.name, args, 'host') };
 }
-
