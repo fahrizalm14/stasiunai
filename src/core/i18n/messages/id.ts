@@ -751,4 +751,10 @@ export const messages: Record<string, string> = {
   "turn_error.stalled.body": "{agent} belum mengirim keluaran selama beberapa menit. Anda bisa tetap menunggu atau menghentikannya.",
   "turn_error.stalled.wait": "Tetap tunggu",
   "turn_error.stalled.stop": "Hentikan",
+  'worktree.rollbackLeftover': '{error} Folder worktree tertinggal di {path}.',
+  'worktree.handoffPartial': '{error} Pembatalan perubahan gagal, jadi folder proyek mungkin berubah sebagian.',
+  'worktree.ignoredWarning': 'File berikut diabaikan Git ({count}), tidak masuk snapshot, dan akan hilang permanen:',
+  'worktree.ignoredMore': 'dan {count} lainnya',
+  'worktree.ignoredConfirm': 'Hapus beserta file',
+  'worktree.ignoredChanged': 'Daftar file yang diabaikan Git berubah. Tutup dialog ini lalu periksa lagi.',
 };

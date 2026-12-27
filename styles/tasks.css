@@ -130,6 +130,9 @@
 .worktree-dialog-reasons {
   margin: 0;
   padding-left: 18px;
+  max-height: 240px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
   color: var(--text-secondary);
 }
 
