@@ -6,6 +6,7 @@ import { createProjectService, DEFAULTS_SETTING } from '../core/projects.js';
 import { createWorkspaceFiles, type WorkspaceFiles } from '../core/workspace-files.js';
 import { applyWorktree, getVisibleConversations, mapStoredConversation, mapStoredMessage } from './stored-chat.js';
 import { ensureStoredConversation } from './turns.js';
+import { activeTurnPrompt } from './turn-dock.js';
 import { backgroundWorkFor } from '../core/background-work.js';
 import { createConversation, isEmptyDraft, normalizePermission } from './state.js';
 import type {
@@ -156,6 +157,7 @@ export function createPersistence({
   const mutations = new WeakMap<Conversation, Promise<void>>();
 
   // Keep conversation identity for the composer drafts, attachments and reading anchors.
+  // A chat waiting for the user keeps its messages: the sidebar reads the waiting status from them.
   const recent = new Set<Conversation>();
   const unloaded = new WeakSet<Conversation>();
   store.subscribe(update => {
@@ -172,7 +174,7 @@ export function createPersistence({
       if (!conv.loaded || !conv.persisted || recent.has(conv) || conv.running || conv.localHistory
         || conv.creating || conv.deleting || reads.has(conv) || hasQueuedWork(conv.id)
         || store.backgroundWork.hasConversation(conv.id)
-        || conv.messages.some(message => message.approvals?.length || message.savePending)) continue;
+        || activeTurnPrompt(conv) || conv.messages.some(message => message.savePending)) continue;
       conv.messages = [];
       conv.loaded = false;
       unloaded.add(conv);

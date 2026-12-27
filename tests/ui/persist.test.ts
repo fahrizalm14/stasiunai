@@ -466,7 +466,7 @@ test('evicts by last visit and reloads SQLite messages on the same conversation'
   expect(oldest.messages.map(m => m.text)).toEqual(['1', 'from SQLite']);
 }), 20000);
 
-for (const reason of ['running', 'queue', 'background', 'approval', 'localHistory', 'retry', 'unsaved']) {
+for (const reason of ['running', 'queue', 'background', 'approval', 'blocked', 'network', 'localHistory', 'retry', 'unsaved']) {
   test('keeps old messages protected by ' + reason, () => {
     const store = createStore();
     const chat = store.getActiveConversation();
@@ -477,6 +477,9 @@ for (const reason of ['running', 'queue', 'background', 'approval', 'localHistor
     chat.localHistory = reason === 'localHistory';
     chat.messages.push({ id: 'a', role: 'assistant', createdAt: 0, text: 'keep',
       approvals: reason === 'approval' ? [{ id: 'p', tool: 'cmd', write: true }] : [],
+      ...(reason === 'blocked' ? { blocked: { state: 'blocked', tool: 'Plan', path: '', folder: '/tmp', permission: 'read-only',
+        source: 'preset', agent: 'claude', write: false, message: 'Perlu izin', actions: ['change-permission'] } } : {}),
+      ...(reason === 'network' ? { networkIssue: { canRetry: true } } : {}),
       savePending: reason === 'retry' });
     if (reason === 'background') store.backgroundWork.start({ owner: {}, conversationId: chat.id,
       cwd: '/tmp', event: { key: 'k', background: true } });
