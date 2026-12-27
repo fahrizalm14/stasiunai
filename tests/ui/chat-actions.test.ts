@@ -7,7 +7,8 @@ import { createNodePlatform } from '../../src/platform/node.js';
 import { createChatTurns } from '../../src/ui/turns.js';
 import { createMemoryServices } from '../../src/ui/memory-services.js';
 import { createMessageNode } from '../../src/ui/message-node.js';
-import { createStore } from '../../src/ui/state.js';
+import { createConversation, createStore } from '../../src/ui/state.js';
+import { activeTurnPrompt } from '../../src/ui/turn-dock.js';
 import { chatActionRanges, parseMemoryRequest } from '../../src/core/chat-actions.js';
 import { finishChatOutputs, type TurnOutputMessage } from '../../src/core/turn-artifacts.js';
 import type { AgentOptions } from '../../src/core/agents/common.js';
@@ -261,3 +262,31 @@ test('a permission block is hidden once its matching offer exists', async () => 
     node.cleanup?.();
   });
 });
+
+test('an MCP offer after a finished answer is a button under it, not a dock card', async () => {
+  await withDOM(root => {
+    const message = chatMessage({
+      id: 'o1', role: 'assistant', agent: 'claude', status: 'done', text: 'Selesai.', steps: [],
+      mcpIssue: { canRetry: true, auto: true },
+    });
+    const clicked: string[] = [];
+    const node = createMessageNode(message, { onRetry: () => {}, onRecoverMcp: id => { clicked.push(id); } });
+    root.append(node.el);
+    const offer = node.el.querySelector<HTMLButtonElement>('.msg-mcp-offer');
+    expect(offer?.hidden).toBe(false);
+    offer?.dispatchEvent(new Event('click'));
+    expect(clicked).toEqual(['o1']);
+
+    const conv = createConversation({});
+    conv.messages = [message];
+    expect(activeTurnPrompt(conv)).toBeNull();
+    // Asked for by the agent: still a card, without the button.
+    const asked = { ...message, mcpIssue: { canRetry: true } };
+    conv.messages = [asked];
+    expect(activeTurnPrompt(conv)?.kind).toBe('mcp');
+    node.update(asked);
+    expect(offer?.hidden).toBe(true);
+    node.cleanup?.();
+  });
+});
+

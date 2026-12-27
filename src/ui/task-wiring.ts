@@ -413,11 +413,13 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
         const accepted = await queue.retry(conv, message, { mcpAccess: true });
         if (accepted) {
           if (scope === 'chat') setChatMcp(conv, context);
+          // The offer is used up: neither the dock nor the answer should propose it again.
+          message.mcpIssue = { ...message.mcpIssue, canRetry: false };
           store.notify();
         }
         return accepted;
       } catch {
-        toast('Gagal mengantrekan percobaan ulang dengan MCP.', { tone: 'error' });
+        toast('Gagal mengantrekan lanjutan dengan MCP.', { tone: 'error' });
         return false;
       }
     },
@@ -438,7 +440,7 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
         }
         return accepted;
       } catch {
-        toast('Gagal mengantrekan percobaan ulang dengan jaringan.', { tone: 'error' });
+        toast('Gagal mengantrekan lanjutan dengan jaringan.', { tone: 'error' });
         return false;
       }
     },
@@ -487,16 +489,16 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
           const accepted = await queue.retry(conv, message, { permission: action });
           if (accepted) {
             if (forChat) await persistence.setConversationPermission(conv, action);
-            toast(`Izin ${forChat ? 'chat ini' : 'giliran ini'} diubah ke ${label} dan percobaan ulang dimulai.`);
+            toast(`Izin ${forChat ? 'chat ini' : 'giliran ini'} diubah ke ${label} dan giliran dilanjutkan.`);
           } else {
-            toast('Percobaan ulang belum bisa dimulai. Coba lagi.', { tone: 'error' });
+            toast('Giliran belum bisa dilanjutkan. Coba lagi.', { tone: 'error' });
             message.blocked = previousBlocked;
             store.notify();
           }
         } catch {
           message.blocked = previousBlocked;
           store.notify();
-          toast('Gagal memulai percobaan ulang.', { tone: 'error' });
+          toast('Gagal melanjutkan giliran.', { tone: 'error' });
         }
         return;
       }

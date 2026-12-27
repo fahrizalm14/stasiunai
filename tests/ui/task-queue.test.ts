@@ -276,7 +276,7 @@ test('a question holds its chat, another chat keeps running, and a double answer
   expect(done.sort((p, q) => (p.startedAt ?? 0) - (q.startedAt ?? 0)).map(item => item.kind)).toEqual(['message', 'answer', 'message']);
 }));
 
-test('a read-only refusal offers Edit di folder and retries once with the same prompt', () => withStoreDir(async dir => {
+test('a read-only refusal offers Edit di folder and continues once', () => withStoreDir(async dir => {
   const { queue, agent, chat, repo } = await setup(dir);
   const conv = chat('/work/a');
   conv.activePermission = 'read-only';
@@ -299,7 +299,9 @@ test('a read-only refusal offers Edit di folder and retries once with the same p
   expect(agent.runs[1].options).toMatchObject({ permission: 'edit', sessionId: 'session-1' });
   const [retryRow] = await repo.listQueue({ conversationId: conv.id, statuses: ['running'] });
   expect(retryRow).toMatchObject({ kind: 'retry', permission: 'edit', files: ['/work/a/lampiran.png'] });
-  expect(agent.runs[1].options.prompt).toBe('Simpan ringkasan');
+  expect(agent.runs[1].options.prompt).toContain('menyetujui pelaksanaan rencana');
+  expect(agent.runs[1].options.prompt).toContain('Write /work/a/ringkasan.md');
+  expect(agent.runs[1].options.prompt).not.toContain('Simpan ringkasan');
   expect(conv.activePermission).toBe('read-only');
   agent.runs[1].release([{ type: 'step', kind: 'file', title: 'Write', detail: '/work/a/ringkasan.md', state: 'done',
     info: { op: 'create', path: '/work/a/ringkasan.md' } }]);

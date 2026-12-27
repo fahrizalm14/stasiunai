@@ -234,8 +234,8 @@ export function createBlockedCard(handlers: TurnCardHandlers, getMessageId: () =
         const targetPerm = 'edit';
         const permLabel = 'Auto';
         if (confirming) {
-          children.push(el('p', 'turn-card-text', `Pilih cakupan izin ${permLabel} untuk ${blocked.folder || 'folder kerja chat'}. `
-            + 'Prompt dan lampiran yang sama dikirim ulang.'));
+          children.push(el('p', 'turn-card-text',
+            t('followup.dynamic.4', { permission: permLabel, folder: blocked.folder || t('dock.dynamic.folder') })));
           actions.append(
             button(t('chat.ui.53'), () => {
               confirming = false;
