@@ -34,12 +34,20 @@ test('a shortcut opens the table without an agent and view changes never run the
   const { view, counts } = setup;
   const tab = setup.tab();
   tab.onShow();
+  const list = requireElement<TestElement>(view, '.panel-apps-list');
+  press(view, 'Tambah pintasan');
+  expect(list.hidden).toBe(true);
+  press(view, 'Kembali ke daftar');
+  expect(list.hidden).toBe(false);
+  expect(document.activeElement?.textContent).toContain('Tambah pintasan');
   press(view, 'Tambah pintasan');
   const candidate = await until(() => requireAll<TestElement>(view, '.panel-apps-open').find(item => item.textContent.includes('uji')));
   expect(requireAll(view, '.panel-apps-open')).toHaveLength(2);
   expect(view.textContent).not.toContain('plain_text');
   candidate.dispatchEvent(new Event('click'));
   const saved = await until(() => requireAll<TestElement>(view, '.panel-apps-open').find(item => item.dataset.id));
+  expect(document.activeElement).toBe(saved);
+  expect(requireAll(view, '.panel-apps-open')).toHaveLength(1);
   expect(counts()).toEqual({});
 
   saved.dispatchEvent(new Event('click'));
@@ -68,7 +76,7 @@ test('a shortcut opens the table without an agent and view changes never run the
   expect(table.sent.filter(item => item.method === 'ui/notifications/tool-input')).toHaveLength(1);
   expect(counts()).toEqual(before);
 
-  press(view, 'Kembali');
+  press(view, 'Kembali ke daftar');
   expect(document.activeElement?.textContent).toContain('uji');
   await until(() => !table.frame.isConnected);
 }), 15_000);

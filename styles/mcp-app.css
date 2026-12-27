@@ -95,35 +95,53 @@
 /* ---------- Aplikasi tab ---------- */
 .panel-apps { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .panel-apps [hidden] { display: none; }
-.panel-apps-list, .panel-apps-form { display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow-y: auto; }
-.panel-apps-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.panel-apps-head h3 { margin: 0; font-size: var(--text-sm); color: var(--text-secondary); }
-.panel-apps-rows { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; border-radius: var(--radius-md); background: var(--surface-subtle); }
-.panel-apps-row { display: flex; align-items: center; gap: 4px; padding-right: 4px; }
-.panel-apps-row + .panel-apps-row { border-top: 1px solid var(--border-divider); }
-.panel-apps-open {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  padding: 9px 12px;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--text-primary);
-  font: inherit;
-  font-size: var(--text-sm);
-  text-align: left;
-  cursor: pointer;
+.panel-apps .panel-toolbar-title {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.panel-apps-open:hover { background: var(--surface-hover); }
-.panel-apps-open span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.panel-apps-open span + span, .panel-apps-note { color: var(--text-muted); font-size: var(--text-xs); }
-.panel-apps-note { margin: 0; }
-.panel-apps-field { display: flex; flex-direction: column; gap: 4px; font-size: var(--text-sm); }
+.panel-apps .panel-toolbar { min-height: calc(var(--control-sm) + 16px); }
+.panel-apps .panel-toolbar svg.ui-btn-icon,
+.panel-apps-row svg.ui-btn-icon { width: 15px; height: 15px; }
+.panel-apps-row > button.ui-btn-icon { color: var(--text-muted); }
+.panel-apps-row > button.ui-btn-icon:is(:hover, :focus-visible) {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.panel-apps .panel-toolbar button.ui-btn-icon:hover { background: var(--surface-hover); }
+.panel-apps .mcp-app-error { margin: 8px; overflow-wrap: anywhere; }
+.panel-apps-list, .panel-apps-input { flex: 1; min-height: 0; overflow-y: auto; }
+.panel-apps-list { padding: 6px; }
+.panel-apps-rows { margin: 0; padding: 0; list-style: none; }
+.panel-apps-row { display: flex; align-items: center; gap: 4px; padding-right: 4px; }
+.panel-apps-open.ui-btn {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 8px;
+  gap: 10px;
+  line-height: 1.4;
+  text-align: left;
+}
+.panel-apps-open > svg { flex: none; color: var(--text-muted); }
+.panel-apps-label {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+  color: var(--text-primary);
+}
+.panel-apps-label > span { overflow: hidden; text-overflow: ellipsis; }
+.panel-apps-note { margin: 0; color: var(--text-muted); font-size: var(--text-xs); font-weight: normal; }
+.panel-apps-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 12px; overflow-wrap: anywhere; }
+.panel-apps-form .panel-toolbar-actions { justify-content: flex-end; }
+.panel-apps-form .mcp-app-error { margin: 0; }
+.panel-apps-field { display: flex; flex-direction: column; gap: 6px; font-size: var(--text-sm); }
+.panel-apps-field label { font-weight: var(--weight-medium); }
 .panel-apps-view { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-.panel-apps-view > .panel-apps-head { padding: 6px 8px; }
+/* The panel toolbar already displays the tool title. Keep it in chat and fullscreen. */
+.mcp-app-stage[data-placement="panel"] .mcp-app-title,
+.panel-apps-slot .mcp-app-stage[data-placement="home"] .mcp-app-title { display: none; }
 .panel-apps-slot { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
 .panel-apps-slot > .mcp-app { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .panel-apps-slot > .mcp-app > .mcp-app-stage { flex: 1; min-height: 0; border: 0; border-radius: 0; }
