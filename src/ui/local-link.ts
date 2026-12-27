@@ -49,12 +49,20 @@ export function resolveLocalLink(href: string, cwd: string): LocalLinkTarget | n
 }
 
 /**
- * Handle an http link from the chat; Markdown already turns https into ordinary links to the default browser.
- * Servers on this computer open in the Browser tab. Other sites, such as GitHub, mostly refuse to load in a frame.
+ * Route an http/https link from the chat. Local servers open in the Browser panel; GitHub, other sites,
+ * and ⌘-click/Ctrl-click always open in the system browser.
  * @returns Whether the link was a web link.
  */
-export function openWebLink(href: string, deps: { openInPanel: (url: string) => void; openOutside: (url: string) => void }): boolean {
+export function openWebLink(
+  href: string,
+  deps: { openInPanel: (url: string) => void; openOutside: (url: string) => void },
+  opts: { external?: boolean } = {},
+): boolean {
   if (!/^https?:\/\//i.test(href) || !URL.canParse(href)) return false;
+  if (opts.external) {
+    deps.openOutside(href);
+    return true;
+  }
   const target = resolveBrowserUrl(href);
   if ('url' in target && target.local) deps.openInPanel(target.url);
   else deps.openOutside(href);

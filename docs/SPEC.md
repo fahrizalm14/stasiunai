@@ -121,11 +121,14 @@ Rencana membaca event checklist yang sama dengan chat dan diperbarui tanpa reloa
 
 Browser adalah tab tersendiri untuk membuka server lokal dan situs web:
 
-- Alamat `http://` hanya untuk komputer ini (`localhost`, `*.localhost`, `127.0.0.1`, `[::1]`). Situs lain wajib `https://`. Alamat berisi kredensial dan alamat StasiunAI sendiri ditolak.
-- Iframe memakai sandbox dengan `allow-same-origin` agar modul ES dan penyimpanan halaman berfungsi. Navigasi jendela utama tetap diblokir. Aturan ini tidak berlaku untuk pratinjau artefak.
-- Riwayat halaman disimpan per chat di memori selama aplikasi terbuka. Mundur dan maju mengikuti alamat yang dibuka lewat kolom alamat.
-- Tab dapat diperbesar sampai memenuhi jendela aplikasi tanpa memuat ulang halaman. Tombol yang sama atau Esc mengembalikannya ke panel.
-- Situs yang menolak dimuat di iframe dapat dibuka di browser sistem.
+- Alamat `http://` hanya untuk komputer ini (`localhost`, `*.localhost`, `127.0.0.1`, `[::1]`). Situs lain wajib `https://`. Alamat berisi kredensial dan alamat StasiunAI sendiri ditolak. Pada mode desktop Tauri, aturan alamat diperiksa ulang di proses Rust pada setiap perpindahan.
+- Di aplikasi Tauri, tab Browser memakai `WKWebView` native terpisah tanpa akses perintah Tauri, relay, maupun data StasiunAI. Setiap chat punya halaman sendiri dalam pool LRU (maksimum 6 webview hidup; halaman yang dilepas dimuat ulang dari alamat tersimpan saat dibuka kembali).
+- Penyimpanan data browser bersifat non-persisten di memori (`WKWebsiteDataStore::nonPersistentDataStore`) yang dipakai bersama selama aplikasi terbuka dan hilang saat aplikasi ditutup. Tersedia **Hapus data browser** di **Pengaturan → Penyimpanan**.
+- Mundur, maju, muat ulang/hentikan, judul, status memuat, dan kolom alamat mengikuti halaman asli. Kegagalan memuat menampilkan pesan, **Coba lagi**, dan **Buka di browser sistem**. `alert`, `confirm`, `prompt`, dan pemilih file ditangani native.
+- Jendela popup (`window.open` / `window.opener`) dibuka sebagai jendela anak `WKWebView` terpisah dengan data store yang sama untuk alamat yang diizinkan. Unduhan, kamera, mikrofon, dan lokasi ditolak secara bawaan; unduhan dapat diteruskan ke browser sistem.
+- Link server lokal dari chat dibuka di panel Browser; link GitHub, situs lain, dan ⌘-klik selalu dibuka di browser sistem.
+- Di luar Tauri, tab Browser tetap memakai iframe sandbox dengan `allow-same-origin` agar modul ES dan penyimpanan halaman berfungsi, sementara navigasi jendela utama tetap diblokir. Aturan ini tidak berlaku untuk pratinjau artefak.
+- Tab dapat diperbesar sampai memenuhi jendela aplikasi tanpa memuat ulang halaman. Tombol yang sama atau Esc mengembalikannya ke panel (termasuk saat fokus keyboard berada di dalam halaman web). Pintasan aplikasi (`⌘F`, `⌘.`, `⌘R`) diteruskan secara wajar dari halaman web.
 
 ## 10. Verifikasi dan pekerjaan lanjutan
 

@@ -35,9 +35,17 @@
     "allow-app-set-quit-guard",
     "allow-relay-listen",
     "allow-relay-send",
+    "allow-browser-listen",
     "allow-browser-navigate",
     "allow-browser-place",
+    "allow-browser-back",
+    "allow-browser-forward",
+    "allow-browser-reload",
+    "allow-browser-stop",
+    "allow-browser-find",
     "allow-browser-close",
-    "allow-browser-state"
+    "allow-browser-state",
+    "allow-browser-clear-data",
+    "allow-browser-open-external"
   ]
 }

@@ -4,6 +4,8 @@ mod login_path;
 mod notifications;
 mod preview;
 mod browser;
+mod browser_pool;
+mod browser_ui;
 mod browser_url;
 mod proc;
 mod pty;
@@ -128,8 +130,8 @@ fn release_page(app: &AppHandle, label: &str) {
     if label == relay::MAIN {
         notifications::disconnect();
         host.ptys.kill_all();
-        // A reloaded page no longer knows about the browser view above it.
-        let _ = app.run_on_main_thread(browser::close);
+        // A reloaded page no longer knows about the browser views above it.
+        let _ = app.run_on_main_thread(browser::close_all);
     }
 }
 
@@ -166,7 +168,9 @@ fn main() {
             files::fs_exists, files::fs_mkdirp, files::fs_trash, files::fs_rename, files::fs_home,
             notifications::app_notify, notifications::notification_listen,
             app_set_badge, app_open_path, preview::preview_put, preview::preview_remove,
-            browser::browser_navigate, browser::browser_place, browser::browser_close, browser::browser_state,
+            browser::browser_listen, browser::browser_navigate, browser::browser_place, browser::browser_back,
+            browser::browser_forward, browser::browser_reload, browser::browser_stop, browser::browser_find,
+            browser::browser_close, browser::browser_state, browser::browser_clear_data, browser::browser_open_external,
             lifecycle::app_lock_data, lifecycle::app_set_quit_guard, relay::relay_listen, relay::relay_send,
         ])
         .setup(move |app| {

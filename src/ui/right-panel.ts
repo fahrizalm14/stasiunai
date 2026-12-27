@@ -328,7 +328,10 @@ export function createRightPanel(opts: RightPanelOptions) {
       : undefined,
     onItemsChange: items => navigation.setArtifacts(items),
   });
-  const browserTab = createBrowserTab(navigation.getView('browser'));
+  const browserTab = createBrowserTab(navigation.getView('browser'), {
+    getBrowser: () => getPlatform()?.browser ?? null,
+    onTogglePanel: () => setOpen(!open, true),
+  });
   const memoryTab = opts.createMemoryTab?.(navigation.getView('memory'), {
     onCountChange: count => navigation.setCount('memory', count),
   }) ?? null;

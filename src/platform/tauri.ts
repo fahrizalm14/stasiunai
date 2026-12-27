@@ -1,5 +1,5 @@
 import type { Relay } from './relay-sessions.js';
-import type { ExecResult, OutputChannel, Platform, ProcessHandle, PtyHandle, RunOptions, SpawnOptions } from './contract.js';
+import type { BrowserApi, BrowserArea, BrowserEvent, BrowserPageState, ExecResult, OutputChannel, Platform, ProcessHandle, PtyHandle, RunOptions, SpawnOptions } from './contract.js';
 
 type Channel<T> = { onmessage: (message: T) => void };
 interface TauriApi {
@@ -208,6 +208,7 @@ export function createTauriPlatform(): Platform {
     },
     // The contract's notify resolves to nothing; callers that check delivery read the boolean result.
     app: app as unknown as Platform['app'],
+    browser: createBrowserApi(),
   };
 }
 
@@ -219,22 +220,51 @@ export function removeTauriPreview(url: string) {
   return call<void>('preview_remove', { url });
 }
 
-export interface BrowserArea { x: number; y: number; width: number; height: number }
+export type { BrowserArea };
 
-/** Native web view of the Browser tab (src-tauri/src/browser.rs); it is drawn above the page. */
-export const tauriBrowser = {
-  navigate: (url: string) => call<void>('browser_navigate', { url }),
-  place: (frame: BrowserArea | null) => call<void>('browser_place', { frame }),
-  close: () => call<void>('browser_close'),
-  state: () => call<BrowserArea & { visible: boolean; title: string; url: string }>('browser_state'),
-};
+/** Native WKWebView pool of the Browser tab (src-tauri/src/browser.rs); drawn above the page. */
+export function createBrowserApi(): BrowserApi {
+  return {
+    listen(onEvent) {
+      const onEventChannel = new (api()!.core.Channel)<BrowserEvent>();
+      onEventChannel.onmessage = onEvent;
+      return call<void>('browser_listen', { onEvent: onEventChannel });
+    },
+    navigate: (id, url) => call<void>('browser_navigate', { id, url }),
+    place: (id, frame) => call<void>('browser_place', { id, frame }),
+    back: id => call<void>('browser_back', { id }),
+    forward: id => call<void>('browser_forward', { id }),
+    reload: id => call<void>('browser_reload', { id }),
+    stop: id => call<void>('browser_stop', { id }),
+    find: (id, query, opts) => call<boolean>('browser_find', {
+      id,
+      query,
+      backwards: opts?.backwards,
+      caseSensitive: opts?.caseSensitive,
+    }),
+    close: id => call<void>('browser_close', { id }),
+    state: id => call<BrowserPageState>('browser_state', { id }),
+    clearData: () => call<void>('browser_clear_data'),
+    openExternal: url => call<void>('browser_open_external', { url }),
+  };
+}
 
-/** Web links open in the default browser through the host's new-window handler; they never replace the app. */
+type TauriLinkHandler = (href: string, opts: { external: boolean }) => boolean;
+let tauriLinkHandler: TauriLinkHandler | null = null;
+
+/** Let the app route local server links into the Browser panel. */
+export function setTauriLinkHandler(handler: TauriLinkHandler | null) {
+  tauriLinkHandler = handler;
+}
+
+/** Web links never replace the app; ⌘-click/Ctrl-click always opens the system browser. */
 export function keepTauriLinksOutside() {
   document.addEventListener('click', event => {
     const link = event.composedPath().find((node): node is HTMLAnchorElement => node instanceof HTMLAnchorElement);
     if (event.defaultPrevented || !link || !/^https?:/i.test(link.href)) return;
     event.preventDefault();
+    const external = event.metaKey || event.ctrlKey;
+    if (!external && tauriLinkHandler?.(link.href, { external })) return;
     window.open(link.href, '_blank');
   });
 }

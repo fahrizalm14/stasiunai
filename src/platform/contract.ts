@@ -59,6 +59,56 @@ export interface PtyHandle {
   kill: () => Promise<void>;
 }
 
+export interface BrowserArea {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface BrowserLoadError {
+  url: string;
+  code: number;
+  message: string;
+}
+
+export interface BrowserPageState {
+  id: string;
+  alive: boolean;
+  visible: boolean;
+  title: string;
+  url: string;
+  loading: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  error: BrowserLoadError | null;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export type BrowserEvent =
+  | { event: 'state'; state: BrowserPageState }
+  | { event: 'download-blocked'; id: string; url: string }
+  | { event: 'shortcut'; id: string; action: 'escape' | 'find' | 'toggle-panel' | 'reload' }
+  | { event: 'evicted'; id: string };
+
+export interface BrowserApi {
+  listen: (onEvent: (event: BrowserEvent) => void) => Promise<void>;
+  navigate: (id: string, url: string) => Promise<void>;
+  place: (id: string, frame: BrowserArea | null) => Promise<void>;
+  back: (id: string) => Promise<void>;
+  forward: (id: string) => Promise<void>;
+  reload: (id: string) => Promise<void>;
+  stop: (id: string) => Promise<void>;
+  find: (id: string, query: string, opts?: { backwards?: boolean; caseSensitive?: boolean }) => Promise<boolean>;
+  close: (id: string) => Promise<void>;
+  state: (id: string) => Promise<BrowserPageState>;
+  clearData: () => Promise<void>;
+  openExternal: (url: string) => Promise<void>;
+}
+
 export interface Platform {
   kind: 'desktop' | 'node' | 'bridge' | 'fake' | 'tauri';
   /** State of the permission needed to run agents and touch files ("full-access" on desktop). */
@@ -95,4 +145,6 @@ export interface Platform {
     /** Open a document in its app. */
     openPath: (path: string) => Promise<void>;
   };
+  /** Optional native browser surface (provided by the Tauri desktop host). */
+  browser?: BrowserApi;
 }

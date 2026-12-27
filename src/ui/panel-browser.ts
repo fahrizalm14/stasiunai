@@ -1,17 +1,27 @@
-// Browser tab: address bar, per-chat history, and a sandboxed frame for local servers and websites.
+// Browser tab: address bar, per-chat history, and a native WKWebView pool (Tauri) or sandboxed iframe.
 
 import { resolveBrowserUrl } from '../core/browser-url.js';
 import { t } from '../core/i18n/index.js';
-import { isTauri } from '../platform/tauri.js';
+import type { BrowserApi, BrowserLoadError, BrowserPageState } from '../platform/contract.js';
 import { createNativeBrowserSurface } from './native-browser.js';
 import { createExpandablePane } from './expandable-pane.js';
 import { createIcon } from './icons.js';
-import type { IconName } from './primitives.js';
+import { createUiButton, createUiInput, type IconName } from './primitives.js';
 import { panelLabel } from './panel-language.js';
 
 interface BrowserHistory {
+  id: string;
   entries: { url: string; local: boolean }[];
   index: number;
+  // Native WKWebView state mirrored from host events.
+  alive: boolean;
+  lastUrl: string;
+  title: string;
+  loading: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  loadError: BrowserLoadError | null;
+  blockedDownload: string | null;
 }
 
 // Modern apps need their real origin for module scripts, storage and HMR. resolveBrowserUrl refuses the
@@ -42,9 +52,19 @@ function toolButton(icon: IconName, key: string) {
   return button;
 }
 
+export interface BrowserTabOptions {
+  getOwnHref?: () => string;
+  getBrowser?: () => BrowserApi | null;
+  onTogglePanel?: () => void;
+}
+
 export function createBrowserTab(
   container: HTMLElement,
-  { getOwnHref = () => globalThis.location?.href ?? '' }: { getOwnHref?: () => string } = {},
+  {
+    getOwnHref = () => globalThis.location?.href ?? '',
+    getBrowser = () => null,
+    onTogglePanel,
+  }: BrowserTabOptions = {},
 ) {
   container.className = 'panel-tab-view panel-browser';
 
@@ -73,9 +93,93 @@ export function createBrowserTab(
   expandBtn.classList.add('browser-expand');
   bar.append(backBtn, forwardBtn, reloadBtn, address, external, expandBtn);
 
+  // Inline find bar (opened via ⌘F in native WKWebView mode).
+  const findBar = document.createElement('form');
+  findBar.className = 'browser-find';
+  findBar.hidden = true;
+  const findField = createUiInput({
+    type: 'text',
+    className: 'browser-find-input',
+    placeholder: t('panel.browser.find'),
+    ariaLabel: t('panel.browser.find'),
+  });
+  const findInput = findField.input;
+  const findStatus = document.createElement('span');
+  findStatus.className = 'browser-find-status';
+  findStatus.hidden = true;
+  const findPrev = toolButton('arrow-up', 'panel.browser.find_prev');
+  const findNext = toolButton('arrow-down', 'panel.browser.find_next');
+  const findClose = toolButton('x', 'panel.browser.find_close');
+  findBar.append(findField.el, findStatus, findPrev, findNext, findClose);
+
   const error = document.createElement('p');
   error.className = 'panel-status-msg is-error';
   error.setAttribute('role', 'alert');
+  error.hidden = true;
+
+  // Failed-load banner (native mode).
+  const loadErrorBox = document.createElement('div');
+  loadErrorBox.className = 'browser-banner is-error';
+  loadErrorBox.setAttribute('role', 'alert');
+  loadErrorBox.hidden = true;
+  const loadErrorText = document.createElement('p');
+  loadErrorText.className = 'browser-banner-text';
+  const loadErrorActions = document.createElement('div');
+  loadErrorActions.className = 'browser-banner-actions';
+  const retryBtn = createUiButton({
+    label: t('panel.browser.retry'),
+    size: 'sm',
+    className: 'browser-retry',
+    onClick: () => {
+      const state = history();
+      const api = getNative();
+      if (!api) return;
+      const targetUrl = state.loadError?.url || state.lastUrl || currentUrl(state);
+      state.loadError = null;
+      renderNative(state);
+      if (state.alive) api.reload(state.id);
+      else if (targetUrl) api.load(state.id, targetUrl);
+    },
+  });
+  const openFailedExternalBtn = createUiButton({
+    label: t('panel.browser.external'),
+    size: 'sm',
+    variant: 'ghost',
+    className: 'browser-failed-external',
+    onClick: () => {
+      const state = history();
+      const targetUrl = state.loadError?.url || state.lastUrl || currentUrl(state);
+      if (targetUrl) getNative()?.openExternal(targetUrl);
+    },
+  });
+  loadErrorActions.append(retryBtn, openFailedExternalBtn);
+  loadErrorBox.append(loadErrorText, loadErrorActions);
+
+  // Blocked download banner (native mode).
+  const downloadBox = document.createElement('div');
+  downloadBox.className = 'browser-banner';
+  downloadBox.hidden = true;
+  const downloadText = document.createElement('p');
+  downloadText.className = 'browser-banner-text';
+  const downloadActions = document.createElement('div');
+  downloadActions.className = 'browser-banner-actions';
+  const downloadOpenBtn = createUiButton({
+    label: t('panel.browser.external'),
+    size: 'sm',
+    className: 'browser-download-external',
+    onClick: () => {
+      const url = history().blockedDownload;
+      if (url) getNative()?.openExternal(url);
+    },
+  });
+  const downloadDismissBtn = toolButton('x', 'panel.browser.dismiss');
+  downloadDismissBtn.addEventListener('click', () => {
+    history().blockedDownload = null;
+    downloadBox.hidden = true;
+  });
+  downloadActions.append(downloadOpenBtn, downloadDismissBtn);
+  downloadBox.append(downloadText, downloadActions);
+
   const note = document.createElement('p');
   note.className = 'panel-toolbar-note browser-note';
   panelLabel(note, 'textContent', 'panel.browser.blocked_hint');
@@ -88,8 +192,9 @@ export function createBrowserTab(
   pane.className = 'artifact-preview-pane browser-pane';
   pane.setAttribute('aria-label', 'Browser');
   pane.open = true;
-  pane.append(bar, error, note, empty, stage);
+  pane.append(bar, findBar, error, loadErrorBox, downloadBox, note, empty, stage);
   container.replaceChildren(pane);
+
   const { restore } = createExpandablePane(pane, expandBtn, expanded => {
     const key = expanded ? 'panel.browser.restore' : 'panel.browser.expand';
     panelLabel(expandBtn, 'title', key);
@@ -98,24 +203,42 @@ export function createBrowserTab(
   });
 
   const histories = new WeakMap<object, BrowserHistory>();
+  const historiesById = new Map<string, BrowserHistory>();
   const noChat = {};
+  let nextChatSeq = 1;
   let owner: object = noChat;
+  let visible = false;
   let frame: HTMLElement | null = null;
-  // The Tauri app draws real web pages natively; other modes keep the iframe.
-  const native = isTauri() ? createNativeBrowserSurface() : null;
+  let native: ReturnType<typeof createNativeBrowserSurface> | null = null;
+  let boundApi: BrowserApi | null = null;
 
   function history(): BrowserHistory {
     let found = histories.get(owner);
     if (!found) {
-      found = { entries: [], index: -1 };
+      const id = `chat-${nextChatSeq++}`;
+      found = {
+        id, entries: [], index: -1,
+        alive: false, lastUrl: '', title: '', loading: false,
+        canGoBack: false, canGoForward: false, loadError: null, blockedDownload: null,
+      };
       histories.set(owner, found);
+      historiesById.set(id, found);
     }
     return found;
   }
 
-  function setLoading(loading: boolean) {
+  function currentUrl(state: BrowserHistory): string {
+    return state.lastUrl || state.entries[state.index]?.url || '';
+  }
+
+  function setReloadButton(loading: boolean, nativeMode: boolean) {
     stage.setAttribute('aria-busy', String(loading));
-    reloadBtn.classList.toggle('is-loading', loading);
+    const showStop = nativeMode && loading;
+    reloadBtn.classList.toggle('is-loading', !nativeMode && loading);
+    const key = showStop ? 'panel.browser.stop' : 'panel.browser.reload';
+    panelLabel(reloadBtn, 'title', key);
+    panelLabel(reloadBtn, 'aria-label', key);
+    reloadBtn.replaceChildren(createIcon(showStop ? 'square' : 'refresh', { size: 14 }));
   }
 
   function showError(code: string) {
@@ -123,45 +246,172 @@ export function createBrowserTab(
     error.hidden = !code;
   }
 
-  function render() {
-    const { entries, index } = history();
-    const page = entries[index];
-    backBtn.disabled = index <= 0;
-    forwardBtn.disabled = index >= entries.length - 1;
-    reloadBtn.disabled = !page;
-    external.hidden = !page;
-    if (page) external.href = page.url;
-    note.hidden = Boolean(native) || !page || page.local;
-    empty.hidden = Boolean(page);
-    stage.hidden = !page;
-    address.value = page?.url ?? '';
+  function closeFindBar() {
+    findBar.hidden = true;
+    findStatus.hidden = true;
+    findStatus.textContent = '';
+  }
+
+  async function runFind(backwards = false) {
+    const api = getNative();
+    const query = findInput.value;
+    if (!api || !query) {
+      findStatus.hidden = true;
+      return;
+    }
+    const matched = await api.find(history().id, query, { backwards }).catch(() => false);
+    findStatus.textContent = matched ? '' : t('panel.browser.find_no_match');
+    findStatus.hidden = matched;
+  }
+
+  function renderNative(state: BrowserHistory) {
+    const url = currentUrl(state);
+    const hasPage = Boolean(url);
+    backBtn.disabled = !state.canGoBack;
+    forwardBtn.disabled = !state.canGoForward;
+    reloadBtn.disabled = !hasPage;
+    external.hidden = !hasPage;
+    if (hasPage) external.href = url;
+    note.hidden = true;
+    empty.hidden = hasPage;
+    stage.hidden = !hasPage;
+    if (document.activeElement !== address) address.value = url;
+    address.title = state.title || url;
+    pane.setAttribute('aria-label', state.title || 'Browser');
+    setReloadButton(state.loading, true);
+    if (state.loadError) {
+      loadErrorText.textContent = t('panel.browser.load_failed', { message: state.loadError.message });
+      loadErrorBox.hidden = false;
+    } else {
+      loadErrorBox.hidden = true;
+    }
+    if (state.blockedDownload) {
+      downloadText.textContent = t('panel.browser.download_blocked', { url: state.blockedDownload });
+      downloadBox.hidden = false;
+    } else {
+      downloadBox.hidden = true;
+    }
     showError('');
   }
 
-  function clearFrame() {
-    frame = null;
-    native?.setActive(false);
-    stage.replaceChildren();
-    setLoading(false);
+  function renderIframe(state: BrowserHistory) {
+    const page = state.entries[state.index];
+    backBtn.disabled = state.index <= 0;
+    forwardBtn.disabled = state.index >= state.entries.length - 1;
+    reloadBtn.disabled = !page;
+    external.hidden = !page;
+    if (page) external.href = page.url;
+    note.hidden = !page || page.local;
+    empty.hidden = Boolean(page);
+    stage.hidden = !page;
+    if (document.activeElement !== address) address.value = page?.url ?? '';
+    address.title = page?.url ?? '';
+    pane.setAttribute('aria-label', 'Browser');
+    loadErrorBox.hidden = true;
+    downloadBox.hidden = true;
+    closeFindBar();
+    showError('');
   }
 
-  /** A fresh frame per load keeps visited pages out of the app window's own back/forward history. */
-  function load() {
-    render();
-    clearFrame();
-    const { entries, index } = history();
-    if (!entries[index]) return;
-    if (native) {
-      frame = native.element;
-      stage.append(frame);
-      native.load(entries[index].url);
+  function render() {
+    const state = history();
+    if (getNative()) renderNative(state);
+    else renderIframe(state);
+  }
+
+  function applyNativeState(page: BrowserPageState) {
+    const state = historiesById.get(page.id);
+    if (!state) return;
+    state.alive = page.alive;
+    state.title = page.title;
+    if (page.url) state.lastUrl = page.url;
+    state.loading = page.loading;
+    state.canGoBack = page.canGoBack;
+    state.canGoForward = page.canGoForward;
+    state.loadError = page.error;
+    if (state.id === history().id) renderNative(state);
+  }
+
+  function getNative() {
+    const api = getBrowser();
+    if (!api) return null;
+    if (native && boundApi === api) return native;
+    native?.dispose();
+    boundApi = api;
+    native = createNativeBrowserSurface(api, {
+      onState: applyNativeState,
+      onDownloadBlocked(id, url) {
+        const state = historiesById.get(id);
+        if (!state) return;
+        state.blockedDownload = url;
+        if (state.id === history().id) renderNative(state);
+      },
+      onShortcut(id, action) {
+        if (id !== history().id) return;
+        if (action === 'escape') {
+          if (!findBar.hidden) closeFindBar();
+          else restore(true);
+        } else if (action === 'find') {
+          findBar.hidden = false;
+          findInput.focus();
+          findInput.select();
+        } else if (action === 'toggle-panel') {
+          onTogglePanel?.();
+        } else if (action === 'reload') {
+          const current = history();
+          if (current.alive) native?.reload(current.id);
+          else if (current.lastUrl) native?.load(current.id, current.lastUrl);
+        }
+      },
+      onEvicted(id) {
+        const state = historiesById.get(id);
+        if (state) state.alive = false;
+      },
+    });
+    return native;
+  }
+
+  function clearStage() {
+    frame = null;
+    native?.setActive(null);
+    stage.replaceChildren();
+    setReloadButton(false, Boolean(getNative()));
+  }
+
+  /** A fresh iframe per load keeps visited pages out of the app window's own back/forward history. */
+  function load(forceNavigate = false) {
+    const state = history();
+    const api = getNative();
+    if (api) {
+      const targetUrl = forceNavigate ? state.entries[state.index]?.url ?? state.lastUrl : currentUrl(state);
+      renderNative(state);
+      if (!targetUrl) {
+        clearStage();
+        return;
+      }
+      if (frame !== api.element) {
+        frame = api.element;
+        stage.replaceChildren(frame);
+      }
+      if (forceNavigate || !state.alive) {
+        state.loadError = null;
+        state.blockedDownload = null;
+        state.lastUrl = targetUrl;
+        api.load(state.id, targetUrl);
+      } else {
+        api.setActive(state.id);
+      }
       return;
     }
-    const next = createBrowserFrame(entries[index].url);
+    renderIframe(state);
+    clearStage();
+    const page = state.entries[state.index];
+    if (!page) return;
+    const next = createBrowserFrame(page.url);
     frame = next;
-    setLoading(true);
+    setReloadButton(true, false);
     next.addEventListener('load', () => {
-      if (frame === next) setLoading(false);
+      if (frame === next) setReloadButton(false, false);
     });
     stage.append(next);
   }
@@ -177,12 +427,21 @@ export function createBrowserTab(
       state.entries = [...state.entries.slice(0, state.index + 1), target];
       state.index = state.entries.length - 1;
     }
-    load();
+    state.lastUrl = target.url;
+    state.loadError = null;
+    state.blockedDownload = null;
+    load(true);
     return true;
   }
 
   function step(delta: number) {
     const state = history();
+    const api = getNative();
+    if (api) {
+      if (delta < 0) api.back(state.id);
+      else api.forward(state.id);
+      return;
+    }
     if (!state.entries[state.index + delta]) return;
     state.index += delta;
     load();
@@ -194,29 +453,68 @@ export function createBrowserTab(
   });
   backBtn.addEventListener('click', () => step(-1));
   forwardBtn.addEventListener('click', () => step(1));
-  reloadBtn.addEventListener('click', load);
+  reloadBtn.addEventListener('click', () => {
+    const state = history();
+    const api = getNative();
+    if (api) {
+      if (state.loading) api.stop(state.id);
+      else if (state.alive) api.reload(state.id);
+      else if (currentUrl(state)) api.load(state.id, currentUrl(state));
+      return;
+    }
+    load();
+  });
+  external.addEventListener('click', event => {
+    const api = getNative();
+    if (!api || !external.href) return;
+    event.preventDefault();
+    api.openExternal(external.href);
+  });
+  findBar.addEventListener('submit', event => {
+    event.preventDefault();
+    void runFind(false);
+  });
+  findPrev.addEventListener('click', () => { void runFind(true); });
+  findNext.addEventListener('click', () => { void runFind(false); });
+  findClose.addEventListener('click', closeFindBar);
+  findInput.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeFindBar();
+    } else if (event.key === 'Enter' && event.shiftKey) {
+      event.preventDefault();
+      void runFind(true);
+    }
+  });
   render();
-  setLoading(false);
 
   return {
     open,
-    /** Each chat keeps its own pages; the frame loads only once the tab is visible. */
+    /** Each chat keeps its own pages; native webviews stay alive in the host LRU pool until evicted. */
     setConversation(conv: object | null | undefined) {
       const next = conv ?? noChat;
       if (next === owner) return;
       restore();
+      closeFindBar();
       owner = next;
-      clearFrame();
-      native?.close();
+      clearStage();
       render();
+      if (visible && currentUrl(history())) load(false);
     },
     onShow() {
-      if (!frame && history().entries.length) load();
-      else if (frame) native?.setActive(true);
+      visible = true;
+      const state = history();
+      if (getNative()) {
+        if (currentUrl(state)) load(false);
+        else renderNative(state);
+      } else if (!frame && state.entries.length) {
+        load();
+      }
     },
     onHide() {
+      visible = false;
       restore();
-      native?.setActive(false);
+      native?.setActive(null);
     },
   };
 }
