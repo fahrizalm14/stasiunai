@@ -40,7 +40,7 @@
   flex-shrink: 0;
 }
 
-.browser-banner.is-error { color: var(--text-danger, #b42318); }
+.browser-banner.is-error { color: var(--danger); }
 .browser-banner-text { margin: 0; flex: 1 1 180px; font-size: 12px; word-break: break-word; }
 .browser-banner-actions { display: flex; align-items: center; gap: 4px; flex: none; }
 
