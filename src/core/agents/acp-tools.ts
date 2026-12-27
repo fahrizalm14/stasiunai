@@ -3,6 +3,7 @@ import { agyStepInfo } from '../step-info.js';
 
 import { finite, record, records, text, type CliRecord } from './cli-data.js';
 import type { AgentEvent, StepEvent, StepInfo } from './common.js';
+import type { McpCallRef } from '../types.js';
 const ACP_WEB_TOOL_RE = /^(?:web_?fetch|web_?search|read_url(?:_content)?|search_web|fetch_?url|http_?get)$/i;
 const ACP_WEB_TITLE_RE = /\b(?:search[ _-]web|web[ _-]search|web[ _-]fetch|read[ _-]url|fetch[ _-]url)\b/i;
 const ACP_BUILTIN_NON_MCP_RE = /^(?:read_file|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|run_command|manage_task|update_steps|send_message|schedule|invoke_subagent|define_subagent|manage_subagents|run_workflow|swarm|ask_question|exit_plan_mode|search_web|read_url(?:_content)?)$/i;
@@ -14,7 +15,19 @@ export function isAcpWebTool(tool: CliRecord, write: boolean, command: string) {
   return ACP_WEB_TOOL_RE.test(title) || ACP_WEB_TITLE_RE.test(title);
 }
 
+/** agy runs every MCP tool through one `call_mcp_tool` action of kind `execute`. */
+export function acpMcpCall(tool: CliRecord): McpCallRef | null {
+  const raw = record(tool.rawInput);
+  const server = text(raw.ServerName);
+  const name = text(raw.ToolName);
+  if (!server || !name || text(raw.CommandLine) || text(raw.command)) return null;
+  if (tool.name !== undefined && tool.name !== 'call_mcp_tool') return null;
+  return { server, tool: name, args: record(raw.Arguments) };
+}
+
 export function isAcpMcpTool(tool: CliRecord, write: boolean, command: string, allPaths: string[], servers?: { name: string }[]) {
+  const call = acpMcpCall(tool);
+  if (call) return !write && !command && !allPaths.length && Boolean(servers?.some(server => server.name === call.server));
   if (!servers?.length || write || command || tool.kind === 'execute' || allPaths.length) return false;
   const title = text(tool.title).trim();
   if (!title || ACP_BUILTIN_NON_MCP_RE.test(title)) return false;

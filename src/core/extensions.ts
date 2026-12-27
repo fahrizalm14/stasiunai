@@ -1,29 +1,21 @@
 import type { Platform } from '../platform/contract.js';
 import { builtinSkills, isBuiltinSkill, wantsBuiltinSkill } from './builtin-skills.js';
 import { skillStore, type SkillStore } from './cli-skills.js';
-import { decodeFileText, readBoundedFile, realPath } from './scoped-files.js';
-import { validateServer, type McpServer, type SettingsRepo } from './chat-extensions.js';
+import type { SettingsRepo } from './chat-extensions.js';
+import { authOf, httpServer, mcpStore, type HttpServer, type McpStore } from './mcp-store.js';
+import { packageServer } from './mcpb/start.js';
 import { migrateLegacyExtensions } from './extension-migrate.js';
 import { canGrantTurnMcp, planMcpInstruction, type TurnMcpContext } from './turn-mcp.js';
-import { field, isRecord, str, type Loose } from './untrusted.js';
+import { field, isRecord, type Loose } from './untrusted.js';
 
 export { creator } from './builtin-skills.js';
+export { httpServer, type HttpAuth, type HttpServer, type McpStore } from './mcp-store.js';
 
 export interface SkillMeta {
   name: string;
   description: string;
   text: string;
 }
-
-/** HTTP auth as stored per server: optional headers, bearer token and query parameters. */
-export interface HttpAuth {
-  headers?: Record<string, unknown>;
-  bearer?: unknown;
-  query?: Record<string, unknown>;
-}
-
-/** A validated HTTP MCP server with its headers and query string. */
-export type HttpServer = McpServer & { headers: Record<string, string>; query: string };
 
 /** Fields shared by every catalog item once trust and enablement are resolved. */
 interface CatalogState {
@@ -58,11 +50,6 @@ export type SkillItem = SkillEntry & CatalogState;
 export type McpItem = McpEntry & CatalogState;
 export type CatalogItem = SkillItem | McpItem;
 
-export interface McpStore {
-  items: HttpServer[];
-  save(name: string, url?: string | null): Promise<void>;
-}
-
 export interface CatalogScope {
   scope: string;
   root: string;
@@ -91,11 +78,14 @@ export interface TurnExtensions {
   mcpServers: HttpServer[];
   selected: string[];
   withheldMcp: string[];
+  /** Why an active connector is missing from this turn, for the user. */
+  unavailableMcp: string[];
 }
 
 export interface DiagnosticServer {
   query?: string;
   headers?: Record<string, string>;
+  secrets?: string[];
 }
 
 const DIAGNOSTIC_TYPES = ['info', 'error', 'step', 'approval', 'denied'];
@@ -110,85 +100,9 @@ export function parseSkill(text: string): SkillMeta {
   return { name, description, text };
 }
 
-export function httpServer(name: string, target: string, auth: HttpAuth = {}): HttpServer {
-  if (!/^https?:\/\//.test(target) || /[\s?#]/.test(target)) throw new Error('Gunakan URL HTTP atau HTTPS.');
-  const server = validateServer({ name, target, args: [], enabled: true });
-  const headers: [string, unknown][] = Object.entries(auth.headers ?? {});
-  if (auth.bearer) headers.push(['Authorization', 'Bearer ' + String(auth.bearer)]);
-  const seen = new Set<string>();
-  const valid: [string, string][] = [];
-  for (const [key, value] of headers) {
-    if (!/^[a-zA-Z0-9_-]+$/.test(key) || /^(host|content-length|transfer-encoding|connection)$/i.test(key)
-      || seen.has(key.toLowerCase()) || typeof value !== 'string' || /[\x00-\x1f\x7f]/.test(value)) throw new Error('Header tidak valid atau ganda.');
-    seen.add(key.toLowerCase());
-    valid.push([key, value]);
-  }
-  const query = Object.entries(auth.query ?? {}).map(([key, value]): [string, string] => [key, String(value)]);
-  return { ...server, headers: Object.fromEntries(valid), query: new URLSearchParams(query).toString() };
-}
-
-/** Normalizes a stored auth value; anything that is not a record means no auth. */
-function authOf(value: unknown): HttpAuth {
-  if (!isRecord(value)) return {};
-  const { headers, query, bearer } = value;
-  return {
-    headers: isRecord(headers) ? headers : undefined,
-    query: isRecord(query) ? query : undefined,
-    bearer,
-  };
-}
-
 function errorMessage(error: unknown): string {
   const message = field(error, 'message');
   return typeof message === 'string' ? message : String(error);
-}
-
-async function servers(platform: Platform, base: string): Promise<McpStore> {
-  const fs = platform.fs;
-  const path = base + '/mcp.json';
-  async function read(create = false): Promise<string | null> {
-    const parent = base.slice(0, base.lastIndexOf('/'));
-    const name = base.slice(base.lastIndexOf('/') + 1);
-    const entry = await fs.exists(parent) ? (await fs.list(parent)).find(f => f.name === name) : null;
-    if (!entry && !create) return null;
-    if (!entry) await fs.mkdirp(base);
-    if (entry?.isSymbolicLink || await realPath(platform, base) !== base) throw new Error('Folder MCP tidak aman.');
-    const file = (await fs.list(base)).find(f => f.name === 'mcp.json');
-    if (!file) return null;
-    if (!file.isFile || file.isSymbolicLink) throw new Error('File MCP tidak aman.');
-    const data = await readBoundedFile(platform, path, 131072);
-    if (data.truncated) throw new Error('File MCP terlalu besar.');
-    return decodeFileText(data.base64);
-  }
-  const before = await read();
-  let doc: Loose;
-  let mcpServers: Loose;
-  try {
-    const parsed: unknown = JSON.parse(before ?? '{"mcpServers":{}}');
-    const declared = field(parsed, 'mcpServers');
-    if (!isRecord(parsed) || !isRecord(declared)) throw new Error();
-    doc = parsed;
-    mcpServers = declared;
-  } catch { throw new Error('Format mcp.json tidak valid.'); }
-  return {
-    items: Object.entries(mcpServers).map(([name, item]) => httpServer(name, str(field(item, 'url')))),
-    async save(name, url) {
-      if (url) mcpServers[name] = { type: 'http', url: httpServer(name, url).target };
-      else delete mcpServers[name];
-      const data = JSON.stringify(doc, null, 2);
-      if (new TextEncoder().encode(data).length > 131072) throw new Error('File MCP terlalu besar.');
-      if (await read(true) !== before) throw new Error('MCP berubah. Muat ulang.');
-      const tmp = base + '/.mcp-' + crypto.randomUUID();
-      await fs.writeText(tmp, data);
-      try {
-        if (await read() !== before) throw new Error('MCP berubah. Muat ulang.');
-        await fs.rename(tmp, path);
-      } catch (error) {
-        await fs.trash(tmp).catch(() => {});
-        throw error;
-      }
-    },
-  };
 }
 
 /** Trust, default and per-chat enablement for one item; keys keep the pre-move location. */
@@ -243,7 +157,7 @@ export async function catalog(
       scopes.push(group);
       if (kind !== 'Skills') {
         try {
-          group.mcp = await servers(platform, base);
+          group.mcp = await mcpStore(platform, base);
           for (const server of group.mcp.items) {
             entries.push({ ...server, scope, root, base, keyBase, kind: 'MCP' });
           }
@@ -276,6 +190,21 @@ function hashText(text: string): string {
   return hash.toString(16).padStart(8, '0');
 }
 
+/** Enabled and trusted MCP items; a project item replaces the global one with the same name. */
+export async function activeMcp(platform: Platform, repo: SettingsRepo, folder: string | null | undefined, chatId: string | null | undefined) {
+  const { items } = await catalog(platform, repo, folder, chatId, 'MCP');
+  const active = new Map<string, McpItem>();
+  for (const item of items) if (item.kind === 'MCP' && item.trusted) active.set(item.name, item);
+  return [...active.values()].filter(item => item.enabled);
+}
+
+/** Connection of one item with its stored auth. The result holds secrets and must not be logged. */
+export async function mcpServerOf(platform: Platform, repo: SettingsRepo, item: McpItem): Promise<HttpServer> {
+  const stored = await repo.getSetting(item.authKey, {});
+  if (!item.bundle) return { ...httpServer(item.name, item.target, authOf(stored)), connectorId: item.authKey };
+  return { ...await packageServer(platform, item.base, item.name, item.bundle, field(stored, 'config')), bundle: item.bundle, connectorId: item.authKey };
+}
+
 export async function extensionsForTurn(
   platform: Platform,
   repo: SettingsRepo,
@@ -292,6 +221,7 @@ export async function extensionsForTurn(
     mcpServers: [],
     selected: [],
     withheldMcp: [],
+    unavailableMcp: [],
   };
   if (opts.remote || opts.minimal || opts.sideChat) return result;
   const plan = canGrantTurnMcp({ ...opts, agent });
@@ -308,7 +238,13 @@ export async function extensionsForTurn(
         withheld.push(item.name);
         continue;
       }
-      result.mcpServers.push(httpServer(item.name, item.target, authOf(await repo.getSetting(item.authKey, {}))));
+      try {
+        result.mcpServers.push(await mcpServerOf(platform, repo, item));
+      } catch (error) {
+        // A package can stop working on its own, e.g. when Node.js is removed; the turn still runs.
+        if (!item.bundle) throw error;
+        result.unavailableMcp.push(`Konektor ${item.name} tidak tersedia: ${errorMessage(error)}`);
+      }
       continue;
     }
     const explicit = new RegExp('(?:^|\\s)(?:[$/]|/skill\\s+)' + item.name + '(?=\\s|$)').test(prompt);
@@ -370,7 +306,7 @@ export async function extensionsForTurn(
   return result;
 }
 
-// Remove echoed HTTP metadata from normalized CLI diagnostics before persistence.
+// Remove echoed HTTP metadata and package secrets from normalized CLI diagnostics before persistence.
 export function diagnosticFilter(servers: readonly DiagnosticServer[] = []) {
   const values = new Set<string>();
   for (const server of servers) {
@@ -382,6 +318,7 @@ export function diagnosticFilter(servers: readonly DiagnosticServer[] = []) {
       values.add(encodeURIComponent(value));
     }
     if (server.query) values.add(server.query);
+    for (const value of server.secrets ?? []) values.add(value);
   }
   const needles = [...values].filter(Boolean).sort((a, b) => b.length - a.length);
   const mask = (text: string) => needles.reduce((s, token) => s.replaceAll(token, '[disamarkan]'), text);

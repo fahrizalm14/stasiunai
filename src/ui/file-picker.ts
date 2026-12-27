@@ -55,9 +55,12 @@ export function createFilePicker(mountPoint: HTMLElement, deps: { getPlatform: (
   let onPick: ((paths: string[]) => void | Promise<void>) | null = null;
   let onClose: (() => void) | null = null;
   let triggerEl: HTMLElement | null = null;
+  let single = false;
+  let accept = (_name: string) => true;
+  let selectLabel = 'Lampirkan';
 
   function updateSelectButton() {
-    selectBtn.textContent = selected.size ? `Lampirkan (${selected.size})` : 'Lampirkan';
+    selectBtn.textContent = !single && selected.size ? `${selectLabel} (${selected.size})` : selectLabel;
     selectBtn.disabled = !selected.size;
   }
 
@@ -120,7 +123,16 @@ export function createFilePicker(mountPoint: HTMLElement, deps: { getPlatform: (
       };
       if (thumbnail) thumbnails.add(btn, icon, platform, currentPath, entry);
       btn.addEventListener('click', () => {
-        if (selected.has(path)) selected.delete(path); else selected.add(path);
+        if (selected.has(path)) selected.delete(path);
+        else {
+          if (single) {
+            selected.clear();
+            const previous = listEl.querySelector('.is-selected');
+            previous?.classList.remove('is-selected');
+            previous?.setAttribute('aria-selected', 'false');
+          }
+          selected.add(path);
+        }
         sync();
         updateSelectButton();
       });
@@ -133,7 +145,8 @@ export function createFilePicker(mountPoint: HTMLElement, deps: { getPlatform: (
   function renderEntries() {
     if (!entries) return;
     thumbnails.clear();
-    const visible = orderedPickerEntries(entries, showHidden, view.sort.value);
+    const visible = orderedPickerEntries(entries, showHidden, view.sort.value)
+      .filter(entry => entry.isDirectory || accept(entry.name));
     if (!visible.length) {
       listEl.replaceChildren();
       showStatus('Folder ini kosong.');
@@ -145,6 +158,7 @@ export function createFilePicker(mountPoint: HTMLElement, deps: { getPlatform: (
     const platform = thumbnail ? deps.getPlatform() : null;
     for (const entry of visible) frag.appendChild(buildEntry(entry, platform, thumbnail));
     listEl.replaceChildren(frag);
+    if (single) updateSelectButton();
   }
 
   async function navigate(target: string) {
@@ -199,7 +213,7 @@ export function createFilePicker(mountPoint: HTMLElement, deps: { getPlatform: (
       busy = false;
       setButtonBusy(selectBtn, false);
       updateSelectButton();
-      showStatus(err instanceof Error ? err.message : 'Gagal melampirkan file.', { error: true });
+      showStatus(err instanceof Error ? err.message : 'Gagal membaca file.', { error: true });
     }
   });
   dialog.addEventListener('keydown', (event) => {
@@ -222,11 +236,23 @@ export function createFilePicker(mountPoint: HTMLElement, deps: { getPlatform: (
   });
 
   /** Open the picker. */
-  async function open(opts: { initialPath?: string, onPick: (paths: string[]) => void | Promise<void>, onClose?: (() => void) | null }) {
+  async function open(opts: {
+    initialPath?: string;
+    onPick: (paths: string[]) => void | Promise<void>;
+    onClose?: (() => void) | null;
+    singleFile?: { title: string; accept: (name: string) => boolean };
+  }) {
     if (dialog.open) return;
     triggerEl = (document.activeElement as HTMLElement | null);
     onPick = opts.onPick;
     onClose = opts.onClose ?? null;
+    single = Boolean(opts.singleFile);
+    accept = opts.singleFile?.accept ?? (() => true);
+    const title = opts.singleFile?.title ?? 'Lampirkan file';
+    selectLabel = single ? 'Pilih file' : 'Lampirkan';
+    dialog.setAttribute('aria-label', title);
+    if (titleEl) titleEl.textContent = title;
+    listEl.setAttribute('aria-multiselectable', String(!single));
     selected.clear();
     showHidden = false;
     hiddenCheck.checked = false;

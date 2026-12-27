@@ -23,6 +23,7 @@ Mulai dari [README](../README.md) (English) atau [README.id.md](../README.id.md)
 - [Kontrak app desktop](reference/desktop-api.md): API platform desktop dan izin. *(Desktop platform contract and permissions.)*
 - [Aturan artefak](reference/artifact-rules.md): cara artefak ditampilkan dan disimpan. *(Rules for artifact pages.)*
 - [Editor dokumen](reference/document-editors.md) · format, operasi simpan, dan batas penyuntingan. *(Document formats, save behavior, and editing limits.)*
+- [MCP Apps dan MCPB](reference/mcp-apps.md) · tampilan interaktif, pintasan, pemasangan paket lokal, dan matriks uji.
 - [Aplikasi macOS](reference/macos-app.md) · memasang, membangun, dan merilis beta. *(Install, build, and release the beta.)*
 - [Hasil gerbang Tauri](reference/tauri-gate.md) · hasil dan batas uji prototipe macOS. *(macOS prototype test results and limits.)*
 - [Contoh rekaman CLI](reference/cli-samples/): fixture untuk tes adapter. *(Recorded CLI samples used as test fixtures.)*

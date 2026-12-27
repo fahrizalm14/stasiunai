@@ -3,6 +3,7 @@ import { createNodePlatform } from '../../src/platform/node.js';
 import { createRelaySessions, PEER, serveRelaySessions, type Relay } from '../../src/platform/relay-sessions.js';
 import { createSessionHost } from '../../src/platform/session-host.js';
 import type { SessionHandle } from '../../src/platform/sessions.js';
+import { withFixtureCurl } from '../fixtures/mcp-apps/http.js';
 
 type Page = 'main' | 'sessions';
 
@@ -53,7 +54,7 @@ test('a turn keeps running while the UI page reloads and replays without loss or
   const host = createSessionHost({ platform: createNodePlatform() });
   try {
     // The UI may ask before the session page is up.
-    const first = createRelaySessions(relay.connect('main'));
+    const { sessions: first } = createRelaySessions(relay.connect('main'));
     const run = first.start('turn-1', '/bin/sh', echo);
     const before = collect(run);
     await serveRelaySessions(relay.connect('sessions'), host);
@@ -62,7 +63,7 @@ test('a turn keeps running while the UI page reloads and replays without loss or
     await until(() => before.text.includes('got one'), 'reply');
 
     relay.disconnect('main');
-    const second = createRelaySessions(relay.connect('main'));
+    const { sessions: second } = createRelaySessions(relay.connect('main'));
     expect(await second.list()).toMatchObject([{ id: 'turn-1', state: 'running' }]);
     const replay = second.attach('turn-1');
     const after = collect(replay);
@@ -82,7 +83,7 @@ test('writes that are not awaited arrive in order', async () => {
   const host = createSessionHost({ platform: createNodePlatform() });
   try {
     await serveRelaySessions(relay.connect('sessions'), host);
-    const handle = createRelaySessions(relay.connect('main')).start('turn-1', '/bin/cat', []);
+    const handle = createRelaySessions(relay.connect('main')).sessions.start('turn-1', '/bin/cat', []);
     const output = collect(handle);
     const lines = Array.from({ length: 300 }, (_, index) => `${index}\n`);
     await Promise.all([...lines.map(line => handle.write(line)), handle.end()]);
@@ -99,7 +100,7 @@ test('a restarted session page ends open handles with an error, and new turns wo
   const fresh = createSessionHost({ platform: createNodePlatform() });
   try {
     await serveRelaySessions(relay.connect('sessions'), old);
-    const sessions = createRelaySessions(relay.connect('main'));
+    const { sessions } = createRelaySessions(relay.connect('main'));
     const lost = collect(sessions.start('turn-1', '/bin/sh', echo));
     await until(() => lost.text === 'ready\n', 'first output');
 
@@ -118,6 +119,42 @@ test('a restarted session page ends open handles with an error, and new turns wo
 });
 
 test('requests fail instead of waiting forever when the session page never starts', async () => {
-  const sessions = createRelaySessions(memoryRelay().connect('main'), { timeout: 20 });
+  const { sessions } = createRelaySessions(memoryRelay().connect('main'), { timeout: 20 });
   await expect(sessions.list()).rejects.toMatchObject({ code: 'ECONNRESET' });
+});
+
+test('the MCP client reaches the hub of the session host and keeps its own errors', async () => {
+  const relay = memoryRelay();
+  const host = createSessionHost({ platform: createNodePlatform() });
+  try {
+    await serveRelaySessions(relay.connect('sessions'), host);
+    const { mcp } = createRelaySessions(relay.connect('main'));
+    const server = { name: 'uji', target: process.execPath, args: [`${import.meta.dir}/../fixtures/mcp-apps/stdio.ts`], enabled: true };
+    const scope = { owner: 'chat', cwd: process.cwd() };
+    const opened = await mcp.open({ ...scope, server: { ...server, connectorId: 'project' } });
+    const other = await mcp.open({ ...scope, server: { ...server, connectorId: 'global' } });
+    expect(opened.tools.map(tool => tool.name)).toContain('filter_rows');
+    expect(await mcp.call(opened.session, 'filter_rows', { filter: 'zzz' }, 'app')).toMatchObject({ structuredContent: { rows: [] } });
+    await expect(mcp.call(opened.session, 'filter_rows', {}, 'other' as 'app')).rejects.toMatchObject({ code: 'EINVAL' });
+    await mcp.revoke('uji', null, null, 'project');
+    await expect(mcp.call(opened.session, 'filter_rows', {}, 'app')).rejects.toMatchObject({ code: 'CLOSED' });
+    expect(await mcp.touch(other.session)).toBe(true);
+  } finally { host.dispose(); }
+});
+
+test('the session host forwards connector HTTP authentication', async () => {
+  const fixture = withFixtureCurl(createNodePlatform(), { token: 'fixture-token', query: 'Tim A' });
+  const relay = memoryRelay();
+  const host = createSessionHost({ platform: fixture.platform });
+  try {
+    await serveRelaySessions(relay.connect('sessions'), host);
+    const { mcp } = createRelaySessions(relay.connect('main'));
+    const server = { name: 'uji', target: fixture.url, args: [], enabled: true, query: 'project=Tim+A',
+      headers: { Authorization: 'Bearer fixture-token' } };
+    const opened = await mcp.open({ owner: 'chat', cwd: process.cwd(), server });
+    expect(opened.tools.map(tool => tool.name)).toContain('show_rows');
+    await mcp.close(opened.session);
+  } finally {
+    host.dispose();
+  }
 });

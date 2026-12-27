@@ -15,6 +15,7 @@ import { createPanelNavigation } from './panel-navigation.js';
 import { createPopover } from './popover.js';
 import { createTasksTab } from './task-panel.js';
 import type { TaskControls } from './task-panel.js';
+import type { AppsTab } from './panel-apps.js';
 import { createSideChatTab } from './panel-side-chat.js';
 import type { SideChatView } from './panel-side-chat.js';
 import { createGitGraphTab } from './panel-git-graph.js';
@@ -116,6 +117,7 @@ export interface RightPanelOptions {
   taskControls?: TaskControls;
   getBackgroundWork?: () => ReturnType<typeof createBackgroundWork> | null;
   createMemoryTab?: (view: HTMLElement, deps: { onCountChange: (count: number) => void }) => RightPanelMemoryTab;
+  createAppsTab?: (view: HTMLElement, deps: { show: () => void; onCountChange: (count: number) => void }) => AppsTab;
   onSideChatClose?: () => void;
   onSideChatSend?: (text: string) => void;
   onWorkOnIssue?: (issue: IssueDetail, conv: Conversation | null) => Promise<unknown>;
@@ -200,6 +202,8 @@ export function createRightPanel(opts: RightPanelOptions) {
         writeStorage(TAB_KEY, active);
         writeStorage(TABS_KEY, JSON.stringify(opened));
       }
+      // Restoring another chat's tabs only hides the tab; closing it ends or returns its view.
+      if (persist && !opened.includes('apps')) appsTab?.onClose();
       notifyActiveTabVisibility();
     },
     onClosePanel() {
@@ -335,6 +339,13 @@ export function createRightPanel(opts: RightPanelOptions) {
   const memoryTab = opts.createMemoryTab?.(navigation.getView('memory'), {
     onCountChange: count => navigation.setCount('memory', count),
   }) ?? null;
+  const appsTab = opts.createAppsTab?.(navigation.getView('apps'), {
+    show() {
+      if (!open) setOpen(true, true);
+      navigation.select('apps');
+    },
+    onCountChange: count => navigation.setCount('apps', count),
+  }) ?? null;
   const sideChatTab = createSideChatTab(navigation.getView('side'), {
     onClose: () => opts.onSideChatClose?.(),
     onSend: text => opts.onSideChatSend?.(text),
@@ -383,6 +394,7 @@ export function createRightPanel(opts: RightPanelOptions) {
     else if (activeTab === 'artifacts') artifactsTab.onShow();
     else if (activeTab === 'browser') browserTab.onShow();
     else if (activeTab === 'memory') memoryTab?.onShow();
+    else if (activeTab === 'apps') appsTab?.onShow();
     else if (activeTab === '') {
       void changesTab.refresh({ loadSelected: false });
       artifactsTab.onShow();
@@ -558,6 +570,7 @@ export function createRightPanel(opts: RightPanelOptions) {
     issuesTab.setConversation(conv);
     renderTasks(conv);
     memoryTab?.setConversation(conv);
+    appsTab?.onConversationChange();
     browserTab.setConversation(conv);
     changesTab.setWorktree(conv?.worktree ?? null, conv?.title ?? '');
     changesTab.setActivity(conv);
@@ -664,6 +677,7 @@ export function createRightPanel(opts: RightPanelOptions) {
     onTurnDone,
     refreshTheme: () => terminalTab.refreshTheme(),
     refreshChanges: () => changesTab.refresh(),
+    appDock: appsTab?.dock ?? null,
     refreshMemory: () => memoryTab?.refresh(),
     reviewMemory(conversationId: string) {
       setOpen(true);

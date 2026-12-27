@@ -1,4 +1,6 @@
+import type { McpHub } from '../core/mcp/hub.js';
 import type { KillSignal, Platform } from './contract.js';
+import { mcpClient } from './mcp-host.js';
 import type { PlatformSessions, SessionHandle } from './sessions.js';
 
 type HandleKind = 'proc' | 'pty' | 'session';
@@ -16,7 +18,7 @@ export interface BridgeOptions {
   WebSocket?: typeof globalThis.WebSocket;
 }
 
-export type BridgePlatform = Platform & { sessions: PlatformSessions };
+export type BridgePlatform = Platform & { sessions: PlatformSessions; mcp: McpHub };
 
 function remoteError(data: RemoteError) {
   return Object.assign(new Error(data.message), { code: data.code });
@@ -234,6 +236,7 @@ function connectBridge({
       list: () => call('session.list'),
       kill: (turnId, signal) => call('session.kill', turnId, signal ?? 'SIGTERM'),
     },
+    mcp: mcpClient(method => (...args) => call(`mcp.${method}`, ...args)),
     app: namespace('app', ['notify', 'setBadge', 'openPath']),
   };
   return { platform, close };

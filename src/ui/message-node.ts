@@ -15,6 +15,7 @@ import { createAgentIcon, createIcon } from './icons.js';
 import { AGENT_IDS, isLimitBlocking } from '../core/limit-switch.js';
 import { createImageStrip, imagePathsFromSteps, splitUploadedImages } from './message-images.js';
 import { createBlockedCard, createMemoryActionCard, createQuestionCard, type TurnCardHandlers } from './turn-cards.js';
+import { createChatViews, type ChatAppHandlers } from './mcp-app/chat-views.js';
 import { createAnswerFiles } from './answer-files.js';
 import { changedFiles } from './step-summary.js';
 import { turnBreakdown } from './context-meter.js';
@@ -23,7 +24,7 @@ import { formatDuration, formatRelativeTime } from './time.js';
 import type { AgentId, AgentStep, ChatMessage } from './state.js';
 
 /** Callbacks supplied by the chat view; each message node calls the ones it needs. */
-export interface MessageNodeHandlers extends TurnCardHandlers {
+export interface MessageNodeHandlers extends TurnCardHandlers, ChatAppHandlers {
   onRetry: (messageId: string) => void;
   onRecoverSession?: (messageId: string) => void;
   onRecoverMcp?: (messageId: string) => Promise<boolean> | void;
@@ -428,6 +429,7 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
 
   const imageStrip = createImageStrip(handlers);
   const turnChanges = createTurnChanges(handlers);
+  const appViews = createChatViews(handlers);
   const questionCard = createQuestionCard(handlers, () => msg.id);
   // Pending questions are answered in the dock above the composer; the transcript keeps a marker.
   const questionNote = document.createElement('p');
@@ -452,7 +454,7 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
   const deliveries = createAnswerFiles({ onOpenArtifact: handlers.onOpenArtifact, displayPath: handlers.displayPath });
   deliveries.el.hidden = true;
   const proposal = skillCard();
-  article.append(header, timeline.el, proposal.node, imageStrip.el, deliveries.el, turnChanges.el, questionCard.el, questionNote, blockedCard.el, memoryCard.el, mcpOffer,
+  article.append(header, timeline.el, appViews.el, proposal.node, imageStrip.el, deliveries.el, turnChanges.el, questionCard.el, questionNote, blockedCard.el, memoryCard.el, mcpOffer,
     notesEl, limitBox, errorBox, stalledBox, usageEl);
 
   let lastSnap: MessageSnapshot | null = null;
@@ -588,6 +590,7 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
     deliveries.el.hidden = !deliveryPaths.length;
     if (deliveryPaths.length) deliveries.update(deliveryPaths.map(path => `Artefak: ${path}`).join('\n'));
     turnChanges.update(nextMsg.steps || [], nextMsg.status);
+    appViews.update(nextMsg.steps || []);
     imageStrip.update(imagePathsFromSteps(nextMsg.managedArtifacts ? steps.filter(step => step.output) : steps));
 
     const notes = nextMsg.notes?.join('\n') ?? '';
@@ -704,5 +707,5 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
   }
 
   update(msg);
-  return { el: article, update, revealWork: timeline.revealWork, cleanup: timeline.cleanup };
+  return { el: article, update, revealWork: timeline.revealWork, cleanup: () => { timeline.cleanup(); appViews.close(); } };
 }

@@ -5,7 +5,9 @@
 import { lineBuffer, parseRecord, type AgentOptions } from '../core/agents/common.js';
 import { interactiveProcess } from '../core/agents/interactive-process.js';
 import type { InteractiveOptions } from '../core/agents/interactive-protocols.js';
+import { createMcpHub } from '../core/mcp/hub.js';
 import type { KillSignal, OutputChannel, Platform, ProcessHandle, SpawnOptions } from './contract.js';
+import { mcpMethods } from './mcp-host.js';
 import {
   errorCode, isRecord, optionalKillSignal, requireSafeInt, requireString, requireStringArray, rpcError,
   type RpcMethods, type RpcSend,
@@ -165,6 +167,7 @@ function parseApprovalEvent(data: string): ApprovalEvent | null {
 export function createSessionHost({ platform, limits = {} }: { platform: Platform; limits?: Partial<typeof DEFAULT_LIMITS> }) {
   const { bufferBytes, retainMs, maxSessions } = { ...DEFAULT_LIMITS, ...limits };
   const sessions = new Map<string, Session>();
+  const mcp = createMcpHub(platform);
 
   function emit(session: Session, event: string, args: unknown[]) {
     for (const listener of [...session.listeners]) listener(event, args);
@@ -322,8 +325,12 @@ export function createSessionHost({ platform, limits = {} }: { platform: Platfor
       await session.handle.kill(signal);
     },
 
+    /** MCP sessions live next to the agent processes, so both survive a page reload. */
+    mcp,
+
     /** Kill everything when the bridge service itself stops. */
     dispose() {
+      mcp.dispose();
       for (const session of sessions.values()) {
         if (session.timer) clearTimeout(session.timer);
         if (!session.exit && !session.error) void Promise.resolve(session.handle.kill('SIGKILL')).catch(() => {});
@@ -348,6 +355,7 @@ export function sessionMethods(sessions: SessionHost, send: RpcSend): { methods:
 
   return {
     methods: {
+      ...mcpMethods(sessions.mcp),
       'session.start': (_, id, cmd, args, opts) => sessions.start(
         requireString(id, 'ID sesi'),
         requireString(cmd, 'Perintah sesi'),

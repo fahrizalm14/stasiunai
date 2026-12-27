@@ -25,11 +25,17 @@ async function startFixture() {
   if (!host.success) throw new AggregateError(host.logs);
   await writeFile(join(assets, 'platform-contract.html'), '<!doctype html><html><head><meta charset="utf-8"><script type="module" src="./platform-contract-tauri.js"></script></head><body></body></html>');
 
+  const appHits: string[] = [];
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
     fetch(req) {
       const path = new URL(req.url).pathname;
+      if (path.startsWith('/mcp-app-hit/')) {
+        appHits.push(path);
+        return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>', { headers: { 'Content-Type': 'image/svg+xml', 'Access-Control-Allow-Origin': '*' } });
+      }
+      if (path === '/mcp-app-hits') return new Response(appHits.join(' '));
       const html = (body: string) => new Response(body, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
       if (path === '/page2') {
         return html('<title>Page Two</title><h1>Two</h1>');

@@ -1,5 +1,8 @@
 import { ALL, destinations, locationField } from './extension-location.js';
-import { catalog, httpServer, parseSkill } from '../core/extensions.js';
+import { catalog, httpServer, mcpServerOf, parseSkill, type CatalogScope, type McpItem } from '../core/extensions.js';
+import { endConnector } from '../core/mcp/connectors.js';
+import { mcpHubFor } from '../core/mcp/turn.js';
+import { removePackage, type InstallTarget } from '../core/mcpb/install.js';
 import { readSkillBlock } from '../core/chat-actions.js';
 import { isBuiltinSkill } from '../core/builtin-skills.js';
 import { lineDiff } from '../core/step-info.js';
@@ -12,6 +15,7 @@ import { el, button, input, libraryPage, librarySkeleton } from './extension-lib
 import type { ExtensionLibraryItem } from './extension-library.js';
 import { renderChatMenu, renderSkillSuggestions } from './extension-chat-menu.js';
 import { loadTools, openMcpInfo, renderTools, showCachedTools, toolsKey } from './extension-tools.js';
+import { editPackage, reviewPackageFile } from './extension-packages.js';
 import type { Platform } from '../platform/contract.js';
 import type { Conversation, Project } from './state.js';
 import type { PopoverMenuItem } from './popover.js';
@@ -87,6 +91,7 @@ export interface MountExtensionsOptions {
   notify: (message: string) => void;
   persist: (conv: Conversation) => Promise<unknown>;
   pickFolder: (initial: string, onPick: (root: string) => Promise<void> | void) => void;
+  pickPackage?: (initial: string, onPick: (file: string) => Promise<void>) => void;
   popover?: ReturnType<typeof createPopover>;
   rightPanel?: { isOpen(): boolean; setOpen(open: boolean, persist?: boolean): void };
   onPageChange?: (open: boolean) => void;
@@ -131,7 +136,7 @@ export function skillCard() {
   } };
 }
 
-export function mountExtensions({ main, sidebar, composer, context, start, closeDrawer, notify, persist, pickFolder, popover, rightPanel, onPageChange }: MountExtensionsOptions) {
+export function mountExtensions({ main, sidebar, composer, context, start, closeDrawer, notify, persist, pickFolder, pickPackage, popover, rightPanel, onPageChange }: MountExtensionsOptions) {
   const page = el('section', '', 'ext-page');
   const menu = el('div', '', 'popover-menu ext-menu');
   const editor = el('dialog', '', 'stasiun-dialog ext-editor');
@@ -260,12 +265,33 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
   const groupOf = (data: ExtensionData, item: ExtensionItem | null | undefined, fallback: ExtensionCatalogGroup): ExtensionCatalogGroup =>
     data.scopes.find(g => item?.base && g.root === (item.root ?? '')) ?? fallback;
 
+  /** Running views and agent relays of a connector end together with its permission. */
+  const stopConnector = (data: ExtensionData, item: ExtensionItem, owner: string | null = null): Promise<void> =>
+    endConnector(mcpHubFor(data.platform), item as unknown as McpItem, owner);
+
+  function packageTarget(data: ExtensionData, scope: CatalogScope): InstallTarget {
+    return { platform: data.platform, repo: data.repo, hub: mcpHubFor(data.platform), scope };
+  }
+  function packageActions(data: ExtensionData, group: CatalogScope) {
+    const id = generation;
+    const stillCurrent = () => generation === id && context().conv === data.conv && !page.hidden;
+    const finish = async () => { if (stillCurrent()) await show('', false, libraryRoot); };
+    const target = packageTarget(data, group);
+    const choose = (expected?: McpItem) => pickPackage?.(group.root || data.folder, async file => {
+      if (!stillCurrent()) return;
+      await reviewPackageFile(editor, target, { file, location: group.root, expected, stillCurrent, finish });
+    });
+    return { choose, edit: (item: McpItem) => editPackage(editor, target, item, { stillCurrent, finish, update: () => choose(item) }) };
+  }
+
   /** Delete a user-owned skill or MCP server after confirmation. Resolves to false when cancelled. */
   async function removeItem(data: ExtensionData, group: ExtensionCatalogGroup, item: ExtensionItem): Promise<boolean> {
     if (item.scope === 'Bawaan') throw Error('Plugin bawaan tidak dapat dihapus.');
     if (!await confirmAction('Hapus ' + item.name + ' dari ' + (group.root || 'Global') + '?')) return false;
     if (item.kind === 'Skills') await group.skills.save(item.name, null, item.text);
+    else if (item.bundle) await removePackage(packageTarget(data, group), item as unknown as McpItem);
     else {
+      await stopConnector(data, item);
       await group.mcp.save(item.name, null);
       await data.repo.setSetting(item.authKey, {});
     }
@@ -283,6 +309,7 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
     const heading = el('header', '', 'ext-editor-head');
     restoreMenu();
     editor.replaceChildren(heading, form, error, actions);
+    editor.oncancel = null;
     editor.onclose = () => { restoreMenu(); if (!editor.open) editor.replaceChildren(); };
     const title = locked ? 'Skill bawaan' : (draft?.review ? 'Tinjau ' : item ? 'Edit ' : 'Tambah ') + (skill ? 'skill' : 'server MCP');
     editor.setAttribute('aria-label', title);
@@ -439,6 +466,7 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
         const cfg = server(), g = group;
         if (!item && g.mcp.items.some((i: { name: string }) => i.name === cfg.name)) throw Error('Nama MCP sudah dipakai.');
         const key = JSON.stringify([g.keyBase ?? g.base, 'MCP', cfg.name, cfg.target]);
+        if (item) await stopConnector(data, item);
         await data.repo.setSetting('ext.trust.' + key, false);
         await g.mcp.save(cfg.name, cfg.target);
         await data.repo.setSetting('ext.default.' + key, false);
@@ -486,13 +514,15 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
       toggle.setAttribute('aria-label', 'Aktifkan ' + item.name);
       toggle.checked = item.enabled;
       toggle.onchange = guard(async () => {
-        if (toggle.checked && !item.trusted && !await confirmAction('Izinkan koneksi ke ' + item.target + '?')) {
+        const permission = item.bundle ? 'Izinkan paket ' + item.name + ' menjalankan kode lokal?' : 'Izinkan koneksi ke ' + item.target + '?';
+        if (toggle.checked && !item.trusted && !await confirmAction(permission)) {
           toggle.checked = false;
           return;
         }
         try {
           if (chat && !data.conv.persisted) await persist(data.conv);
           await item.toggle(toggle.checked, chat ? data.conv.id : null);
+          if (!toggle.checked) await stopConnector(data, item, chat ? data.conv.id : null);
         } catch (error) { toggle.checked = item.enabled; throw error; }
       });
       return toggle;
@@ -512,9 +542,15 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
         }),
         edit: (editKind, rawItem, draft) => guard(async () => {
           const item = (rawItem as ExtensionItem | null | undefined) ?? null;
+          if (item?.bundle) return packageActions(data, groupOf(data, item, group)).edit(item as unknown as McpItem);
           if (item && editKind === 'MCP') item.auth = asMcpAuth(await data.repo.getSetting(item.authKey, {}));
           if (context().conv === data.conv && !page.hidden) edit(data, editKind, groupOf(data, item, group), item, draft as SkillDraft | undefined);
         })(),
+        installPackage: pickPackage && group.mcp ? () => packageActions(data, group).choose() : undefined,
+        updatePackage: pickPackage ? rawItem => {
+          const item = rawItem as ExtensionItem;
+          packageActions(data, groupOf(data, item, group)).choose(item as unknown as McpItem);
+        } : undefined,
         remove: rawItem => guard(async () => {
           const item = rawItem as ExtensionItem;
           if (!await removeItem(data, groupOf(data, item, group), item)) return;
@@ -526,7 +562,9 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
           const itemOwner = groupOf(data, item, group);
           await openMcpInfo(main, data, { ...item, keyBase: item.keyBase ?? itemOwner.keyBase ?? itemOwner.base ?? '', target: item.target ?? '' }, {
             cwd: itemOwner.root || await data.platform.fs.home(),
+            resolveServer: item.bundle ? () => mcpServerOf(data.platform, data.repo, item as unknown as McpItem) : undefined,
             onEdit: guard(async () => {
+              if (item.bundle) return packageActions(data, itemOwner).edit(item as unknown as McpItem);
               item.auth = asMcpAuth(await data.repo.getSetting(item.authKey, {}));
               if (context().conv === data.conv && !page.hidden) edit(data, 'MCP', itemOwner, item);
             }),
@@ -543,7 +581,10 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
       info: rawItem => guard(async () => {
         const item = rawItem as ExtensionItem;
         menu.hidden = true;
-        await openMcpInfo(main, data, { ...item, keyBase: item.keyBase ?? group.keyBase ?? group.base ?? '', target: item.target ?? '' }, { cwd: group.root || await data.platform.fs.home() });
+        await openMcpInfo(main, data, { ...item, keyBase: item.keyBase ?? group.keyBase ?? group.base ?? '', target: item.target ?? '' }, {
+          cwd: group.root || await data.platform.fs.home(),
+          resolveServer: item.bundle ? () => mcpServerOf(data.platform, data.repo, item as unknown as McpItem) : undefined,
+        });
       })(),
     });
     menu.hidden = false;

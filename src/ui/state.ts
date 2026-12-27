@@ -2,7 +2,7 @@
 
 import { createBackgroundWork } from '../core/background-work.js';
 import { runUiUpdate } from './ui-update.js';
-import type { AgentId, StepInfo } from '../core/types.js';
+import type { AgentId, AppSnapshot, StepInfo } from '../core/types.js';
 import type { Effort } from '../core/agents/models.js';
 import type { ConversationRecord } from '../core/store/records.js';
 import type { AccessState } from '../platform/contract.js';
@@ -61,6 +61,8 @@ export interface AgentStep {
   key?: string;
   /** Structured metadata for summaries, diffs and todos. */
   info?: StepInfo;
+  /** Stored interactive view of a finished MCP call. */
+  app?: AppSnapshot;
 }
 
 /** A refused tool call; `web` marks a refused web lookup. */

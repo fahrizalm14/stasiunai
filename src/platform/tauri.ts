@@ -212,8 +212,9 @@ export function createTauriPlatform(): Platform {
   };
 }
 
-export function putTauriPreview(html: string) {
-  return call<string>('preview_put', { html });
+/** `access` selects the MCP app policy with those https origins; the native side validates them again. */
+export function putTauriPreview(html: string, access?: { connect: string[], resource: string[] }) {
+  return call<string>('preview_put', { html, ...(access ? { access } : {}) });
 }
 
 export function removeTauriPreview(url: string) {
