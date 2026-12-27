@@ -275,13 +275,55 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
   function packageActions(data: ExtensionData, group: CatalogScope) {
     const id = generation;
     const stillCurrent = () => generation === id && context().conv === data.conv && !page.hidden;
-    const finish = async () => { if (stillCurrent()) await show('', false, libraryRoot); };
     const target = packageTarget(data, group);
     const choose = (expected?: McpItem) => pickPackage?.(group.root || data.folder, async file => {
       if (!stillCurrent()) return;
+      const finish = async () => { if (stillCurrent()) await show('', false, expected || libraryRoot === ALL ? libraryRoot : group.root); };
       await reviewPackageFile(editor, target, { file, location: group.root, expected, stillCurrent, finish });
     });
+    const finish = async () => { if (stillCurrent()) await show('', false, libraryRoot); };
     return { choose, edit: (item: McpItem) => editPackage(editor, target, item, { stillCurrent, finish, update: () => choose(item) }) };
+  }
+
+  function choosePackageLocation(data: ExtensionData, initialGroup: CatalogScope): void {
+    const id = generation;
+    const stillCurrent = () => generation === id && context().conv === data.conv && !page.hidden && editor.open;
+    let group = initialGroup;
+    const title = 'Pasang paket MCPB';
+    const heading = el('header', '', 'ext-editor-head');
+    heading.append(el('h2', title, 'ext-editor-title'));
+    const form = el('div', '', 'dialog-form ext-form');
+    const footer = el('div', '', 'dialog-footer ext-actions');
+    const error = el('p', '', 'form-error');
+    error.setAttribute('role', 'alert');
+    const next = button('Pilih file…', () => {
+      if (!stillCurrent()) return;
+      const { choose } = packageActions(data, group);
+      restoreMenu();
+      editor.close();
+      choose();
+    }, 'btn-primary');
+    next.disabled = !group.mcp;
+    form.append(locationField({ ...data, kind: 'MCP' }, group, async root => {
+      if (!stillCurrent()) return false;
+      next.disabled = true;
+      error.textContent = '';
+      try {
+        const selected = await load('MCP', false, root);
+        if (!stillCurrent()) return false;
+        if (!selected.group.mcp) throw Error(selected.errors[0] || 'MCP tidak tersedia.');
+        group = selected.group;
+        return true;
+      } catch (cause) { error.textContent = asErrorMessage(cause); return false; }
+      finally { next.disabled = !group.mcp; }
+    }, editorMenu), error);
+    footer.append(button('Batal', () => editor.close()), next);
+    restoreMenu();
+    editor.setAttribute('aria-label', title);
+    editor.replaceChildren(heading, form, footer);
+    editor.oncancel = null;
+    editor.onclose = () => { restoreMenu(); if (!editor.open) editor.replaceChildren(); };
+    editor.showModal();
   }
 
   /** Delete a user-owned skill or MCP server after confirmation. Resolves to false when cancelled. */
@@ -371,7 +413,7 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
       const source = draft?.text ?? item?.text;
       const description = source ? null : input(form, 'Kapan skill ini digunakan?');
       if (description) description.placeholder = 'Misalnya, saat meninjau perubahan kode sebelum commit';
-      const content = input(form, source ? 'SKILL.md' : 'Instruksi', source ?? '', 'area') as HTMLTextAreaElement;
+      const content = input(form, source ? 'SKILL.md' : 'Instruksi', source ?? '', 'area');
       content.placeholder = 'Tulis langkah yang perlu diikuti agen…';
       content.readOnly = locked;
       content.rows = source ? 14 : 8;
@@ -410,14 +452,13 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
       authBox.append(authFields);
       form.append(authBox);
       const bearer = input(authFields, 'Bearer token', '', 'password');
-      bearer.autocomplete = 'off';
       const pairs = (title: string, entries?: Record<string, string>) => {
         const list = el('div');
         const rows = new Set<[HTMLInputElement, HTMLInputElement]>();
         function add(key = '', value = '') {
           const row = el('div', '', 'form-path-row');
-          const k = input(row, 'Kunci', key) as HTMLInputElement;
-          const v = input(row, 'Nilai', value, 'password') as HTMLInputElement;
+          const k = input(row, 'Kunci', key);
+          const v = input(row, 'Nilai', value, 'password');
           const pair: [HTMLInputElement, HTMLInputElement] = [k, v];
           rows.add(pair);
           const remove = button('', () => { rows.delete(pair); row.remove(); }, 'panel-icon-btn ext-pair-remove');
@@ -546,7 +587,7 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
           if (item && editKind === 'MCP') item.auth = asMcpAuth(await data.repo.getSetting(item.authKey, {}));
           if (context().conv === data.conv && !page.hidden) edit(data, editKind, groupOf(data, item, group), item, draft as SkillDraft | undefined);
         })(),
-        installPackage: pickPackage && group.mcp ? () => packageActions(data, group).choose() : undefined,
+        installPackage: pickPackage ? () => choosePackageLocation(data, group) : undefined,
         updatePackage: pickPackage ? rawItem => {
           const item = rawItem as ExtensionItem;
           packageActions(data, groupOf(data, item, group)).choose(item as unknown as McpItem);

@@ -76,7 +76,7 @@ export function createUiButton(
  * and a custom dropdown suggestions list (replaces native <datalist>).
  */
 export function createUiInput(
-  opts: { id?: string, value?: string, placeholder?: string, type?: 'text' | 'search' | 'url' | 'password', mono?: boolean, icon?: IconName, clearable?: boolean, spellcheck?: boolean, autocomplete?: string, ariaLabel?: string, describedBy?: string, className?: string, getSuggestions?: () => Array<{ value: string, label?: string, description?: string }>, onInput?: (value: string) => void, onChange?: (value: string) => void } = {},
+  opts: { id?: string, value?: string, placeholder?: string, type?: 'text' | 'search' | 'url' | 'password' | 'number', mono?: boolean, icon?: IconName, clearable?: boolean, spellcheck?: boolean, autocomplete?: string, ariaLabel?: string, describedBy?: string, className?: string, getSuggestions?: () => Array<{ value: string, label?: string, description?: string }>, onInput?: (value: string) => void, onChange?: (value: string) => void } = {},
 ) {
   const wrap = document.createElement('div');
   wrap.className = ['ui-input-wrap', opts.mono ? 'is-mono' : '', opts.icon ? 'has-icon' : '', opts.className || '']

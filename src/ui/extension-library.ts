@@ -1,6 +1,6 @@
 import { ALL, locationMenu } from './extension-location.js';
 import { createIcon } from './icons.js';
-import type { IconName } from './primitives.js';
+import { createUiInput, type IconName } from './primitives.js';
 import type { PopoverMenuItem } from './popover.js';
 import type { BundleRef } from '../core/mcp-store.js';
 
@@ -74,11 +74,16 @@ export function button(
   return node;
 }
 
+type InputType = NonNullable<NonNullable<Parameters<typeof createUiInput>[0]>['type']>;
+
+export function input(parent: HTMLElement, title: string, value?: string, type?: InputType): HTMLInputElement;
+export function input(parent: HTMLElement, title: string, value: string, type: 'area'): HTMLTextAreaElement;
+export function input(parent: HTMLElement, title: string, value: string, type: InputType | 'area'): HTMLInputElement | HTMLTextAreaElement;
 export function input(
   parent: HTMLElement,
   title: string,
   value = '',
-  type = 'text',
+  type: InputType | 'area' = 'text',
 ): HTMLInputElement | HTMLTextAreaElement {
   const label = el('label', '', 'form-field');
   label.append(el('span', title, 'form-label'));
@@ -91,12 +96,10 @@ export function input(
     parent.append(label);
     return field;
   }
-  const field = el('input', '', 'form-input');
-  field.type = type;
-  field.value = value;
-  label.append(field);
+  const field = createUiInput({ type, value });
+  label.append(field.el);
   parent.append(label);
-  return field;
+  return field.input;
 }
 
 function iconButton(icon: IconName, title: string, action: () => unknown): HTMLButtonElement {

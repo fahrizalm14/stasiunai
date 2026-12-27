@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import type { Platform } from '../../src/platform/contract.js';
 import { createFakePlatform } from '../../src/platform/fake.js';
 import { createNodePlatform } from '../../src/platform/node.js';
@@ -134,26 +134,43 @@ function setup(main: TestElement, options: SetupOptions = {}) {
   };
 }
 
-test('the Plugin menu reviews a local MCPB package before installing it', async () => {
+test.each(['Global', 'Studio', 'Pilih folder…'])('reviews and installs a local MCPB package in %s', async scope => {
   const home = realpathSync(mkdtempSync('/tmp/sai-plugin-'));
   try {
     const packageFile = home + '/fixture.mcpb';
+    const project = home + '/studio';
+    const folder = home + '/folder';
+    mkdirSync(project);
+    mkdirSync(folder);
     writeFileSync(packageFile, await testPackage());
     const platform = createNodePlatform();
     platform.fs.home = async () => home;
     await withDOM(async main => {
-      const choices: (() => Promise<void>)[] = [];
-      const { sidebar, page, editor, add, rowMenu } = setup(main, { platform, folder: home,
-        pickPackage: (_initialPath, select) => { choices.push(() => select(packageFile)); } });
+      const choices: Array<{ initial: string; select: () => Promise<void> }> = [];
+      const { sidebar, page, editor, add, rowMenu, location } = setup(main, { platform, folder: project,
+        projects: [partial<Project>({ name: 'Studio', path: project })],
+        pickFolder: (_initial, select) => select(folder),
+        pickPackage: (initial, select) => { choices.push({ initial, select: () => select(packageFile) }); } });
       await invokeClick(childElements(sidebar)[0]);
       await add('Pasang paket MCPB…');
+      expect(location('Studio', editor)?.checked).toBe(true);
+      expect(choices).toHaveLength(0);
+      await requireSelect(location(scope, editor), scope)();
+      const root = scope === 'Global' ? '' : scope === 'Studio' ? project : folder;
+      const base = scope === 'Global' ? '.stasiunai' : appProjectFolder(root);
+      await waitFor(() => requireElement(editor, '.ext-location-path').textContent, '~/' + base + '/mcp.json');
+      await invokeClick(requireElement(editor, '.btn-primary'));
       expect(choices).toHaveLength(1);
-      await choices[0]();
+      expect(choices[0].initial).toBe(root || project);
+      await choices[0].select();
       expect(editor.textContent).toContain('Tinjau paket MCPB');
       expect(editor.textContent).toContain('Tabel uji');
+      expect(editor.textContent).toContain(root || 'Global');
       expect(page.textContent).not.toContain('Paket MCPB · v1.0.0');
       const approve = requireItem(requireAll(editor, 'button'), item => item.textContent === 'Izinkan dan pasang', 'MCPB approval');
       await invokeClick(approve);
+      expect(await platform.fs.exists(home + '/' + base + '/mcp.json')).toBe(true);
+      if (root) expect(await platform.fs.exists(home + '/.stasiunai/mcp.json')).toBe(false);
       expect(page.textContent).toContain('Paket MCPB · v1.0.0');
       expect(rowMenu('tabel-uji').map(item => item.label)).toContain('Perbarui dari file…');
     });
@@ -236,11 +253,11 @@ test('chat proposal previews the saved text before applying the replacement', ()
   expect(await platform.fs.readText(dir + '/SKILL.md')).toBe(text);
 }));
 
-test('MCP sidebar writes only the HTTP endpoint and keeps a new server off', () => withDOM(async main => {
-  const { add, sidebar, page, editor, platform, settings } = setup(main);
+test('MCP sidebar uses shared inputs and saves authentication separately from the HTTP endpoint', () => withDOM(async main => {
+  const { add, sidebar, page, editor, platform, settings, rowMenu } = setup(main);
   await invokeClick(childElements(sidebar)[0]);
   await add('Konektor MCP');
-  const [name, url, bearer] = requireAll(editor, 'input');
+  const [name, url, bearer] = requireAll(editor, '.ui-input');
   name.value = 'test';
   url.value = 'https://example.org/mcp';
   bearer.value = 'local-only';
@@ -252,6 +269,16 @@ test('MCP sidebar writes only the HTTP endpoint and keeps a new server off', () 
     v => typeof v === 'object' && v !== null && 'bearer' in v && v.bearer === 'local-only',
   )).toBe(true);
   expect(requireElement(page, '.ext-card').textContent).toContain('Belum diizinkan');
+  await requireSelect(rowMenu('test').find(item => item.label === 'Edit'), 'Edit')();
+  const [savedName, savedUrl, savedBearer] = requireAll(editor, '.ui-input');
+  expect(savedName.value).toBe('test');
+  expect(savedName.disabled).toBe(true);
+  expect(savedUrl.value).toBe(url.value);
+  expect(savedBearer.value).toBe('local-only');
+  const [addHeader, addQuery] = requireAll(editor, '.ext-pair-add');
+  await invokeClick(addHeader);
+  await invokeClick(addQuery);
+  expect(requireAll(editor, '.ui-input')).toHaveLength(7);
 }));
 
 test('select another project from a global chat and save skill without changing chat folder', () => withDOM(async main => {
