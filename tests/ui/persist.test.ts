@@ -495,6 +495,57 @@ for (const reason of ['running', 'queue', 'background', 'approval', 'blocked', '
   });
 }
 
+test('editing a project folder updates its chats immediately and preserves worktree sessions', () => withStoreDir(async dir => {
+  const platform = createNodePlatform();
+  const before = `${dir}/before`;
+  const after = `${dir}/after`;
+  await Promise.all([platform.fs.mkdirp(before), platform.fs.mkdirp(after)]);
+  const repo = await openStore(platform, { dir });
+  const project = await repo.createProject({ name: 'Proyek', path: before });
+  if (!project) throw new Error('Expected project');
+  const chat = await repo.createConversation({ projectId: project.id, title: 'Chat', gitBaseHead: 'old-base' });
+  const worktreeChat = await repo.createConversation({ projectId: project.id, title: 'Worktree' });
+  if (!chat || !worktreeChat) throw new Error('Expected conversations');
+  await repo.updateConversation(worktreeChat.id, { worktreePath: `${dir}/worktree`, worktreeBase: 'base', worktreeRepo: before });
+  await repo.saveAgentSession({ conversationId: chat.id, agent: 'codex', sessionId: 'project-session' });
+  await repo.saveAgentSession({ conversationId: worktreeChat.id, agent: 'codex', sessionId: 'worktree-session' });
+
+  const bridge = makePartialPlatform({ ...platform, kind: 'bridge' });
+  const store = createStore();
+  const persistence = createPersistence({ store, openStoreImpl: async () => repo });
+  await persistence.init(bridge);
+  await persistence.openConversation(worktreeChat.id);
+  const liveWorktree = store.getActiveConversation();
+  await persistence.openConversation(chat.id);
+  const liveChat = store.getActiveConversation();
+  const visibleFolders: string[] = [];
+  store.subscribe(() => visibleFolders.push(store.getActiveConversation().cwd ?? ''));
+
+  liveChat.running = true;
+  await expect(persistence.updateProject(project.id, { path: after })).rejects.toThrow('Tunggu tugas chat proyek');
+  expect((await repo.getProject(project.id))?.path).toBe(before);
+  liveChat.running = false;
+  await persistence.updateProject(project.id, { path: before, name: 'Nama baru' });
+  expect(liveChat.sessions).toEqual({ codex: 'project-session' });
+
+  await persistence.updateProject(project.id, { path: after });
+  expect(store.getActiveConversation()).toBe(liveChat);
+  expect(visibleFolders.at(-1)).toBe(after);
+  expect(liveChat).toMatchObject({ cwd: after, chatBaseHead: null });
+  expect(liveChat.sessions).toEqual({});
+  expect(liveWorktree).toMatchObject({ cwd: `${dir}/worktree`, sessions: { codex: 'worktree-session' } });
+  expect(await repo.listLatestAgentSessions(chat.id)).toEqual([]);
+  expect((await repo.getConversation(chat.id))?.gitBaseHead).toBeNull();
+  expect((await repo.listLatestAgentSessions(worktreeChat.id)).map(row => row.sessionId)).toEqual(['worktree-session']);
+
+  const freshStore = createStore();
+  const freshPersistence = createPersistence({ store: freshStore, openStoreImpl: async () => repo });
+  await freshPersistence.init(bridge);
+  await freshPersistence.openConversation(chat.id);
+  expect(freshStore.getActiveConversation()).toMatchObject({ cwd: after, chatBaseHead: null });
+  expect(freshStore.getActiveConversation().sessions).toEqual({});
+}), 20_000);
+
 test('moveConversation syncs folder, ends sessions when folder changes, and matches reload', () => withStoreDir(async dir => {
   const platform = createNodePlatform();
   const repo = await openStore(platform, { dir });

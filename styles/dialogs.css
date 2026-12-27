@@ -25,6 +25,16 @@ dialog::backdrop {
   overscroll-behavior: contain;
 }
 
+/* Tauri's native window buttons sit above the webview. Keep the modal below their strip. */
+html[data-platform="tauri"] :is(dialog:modal, dialog.stasiun-dialog) {
+  inset-block-start: var(--titlebar-height);
+  max-block-size: calc(100% - var(--titlebar-height));
+}
+
+html[data-platform="tauri"] dialog::backdrop {
+  inset-block-start: var(--titlebar-height);
+}
+
 .stasiun-dialog::backdrop {
   background: color-mix(in srgb, var(--modal-backdrop) 65%, transparent);
 }
@@ -53,8 +63,15 @@ dialog::backdrop {
   border-radius: var(--radius-control);
 }
 
-html:is([data-platform="desktop"], [data-platform="tauri"]) .panel-confirm-dialog {
+html[data-platform="desktop"] .panel-confirm-dialog {
   margin-block: var(--titlebar-height) auto;
+}
+
+html[data-platform="tauri"] .panel-confirm-dialog {
+  margin-block: 0 auto;
+}
+
+html:is([data-platform="desktop"], [data-platform="tauri"]) .panel-confirm-dialog {
   border-start-start-radius: 0;
   border-start-end-radius: 0;
 }

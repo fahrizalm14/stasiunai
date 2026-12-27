@@ -41,6 +41,16 @@ describe('code appearance preferences', () => {
     expect(readCodeAppearance(storage)).toEqual({ theme: 'one-dark', fontSize: 15, lineHeight: 1.7, ligatures: false });
   });
 
+  test.each([9, 10, 11])('saves and applies a %i px code font', fontSize => {
+    const storage = memoryStorage();
+    const { root, properties } = fakeRoot();
+    writeCodeAppearance({ fontSize }, storage);
+    const restored = readCodeAppearance(storage);
+    expect(restored.fontSize).toBe(fontSize);
+    applyCodeAppearance(root, restored);
+    expect(properties.get('--code-font-size')).toBe(`${fontSize}px`);
+  });
+
   test('invalid fields fall back to their own default and valid fields are kept', () => {
     const storage = memoryStorage({
       [CODE_APPEARANCE_STORAGE_KEY]: JSON.stringify({ theme: 'purple', fontSize: 99, lineHeight: '1.5', ligatures: 'yes' }),
