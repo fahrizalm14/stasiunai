@@ -6,10 +6,12 @@ import {
   createWorktree, discardWorktreeSnapshot, inspectRepo, readWorktreeSnapshot, removalBlocks, REMOVAL_REASONS,
   removeWorktree, restoreWorktree, worktreeExists,
 } from '../core/worktree.js';
+import { importantIgnoredFiles } from '../core/worktree-ignored.js';
 import { createWorktreeCleanup } from '../core/worktree-cleanup.js';
 import { carryUncommitted, copyWorktreeIncludes } from '../core/worktree-include.js';
 import { runSetupCommand } from '../core/worktree-setup.js';
 import { status } from '../core/git.js';
+import { t } from '../core/i18n/index.js';
 import { backgroundWorkFor } from '../core/background-work.js';
 import type { createBackgroundWork } from '../core/background-work.js';
 import type { RepoInfo } from '../core/worktree.js';
@@ -176,13 +178,17 @@ export function createWorktrees({
     const platform = getPlatform();
     const repo = getRepo();
     const chats = getChats();
-    const base = conv.gitBase ?? await inspect(conv);
-    if (!platform || !repo || !chats || !base) {
-      throw new Error('Worktree hanya tersedia untuk folder Git saat riwayat tersimpan aktif.');
-    }
+    const unavailable = 'Worktree hanya tersedia untuk folder Git saat riwayat tersimpan aktif.';
+    if (!platform || !repo || !chats) throw new Error(unavailable);
     const carry = carryChanges ?? Boolean(projectFor(conv)?.worktreeCarryChanges);
     const setupCommand = projectFor(conv)?.setupCommand?.trim();
     await ensureStoredConversation(store, chats, conv);
+    // Not the cached `inspect`: the user may have committed since the folder was first inspected.
+    const base = await startCommit(conv);
+    if (!base) throw new Error(unavailable);
+    repoInfo.set(conv.cwd || '~', Promise.resolve(base));
+    conv.gitBase = base;
+    conv.gitBaseFor = conv.cwd || '~';
     ensureIdle?.();
     const worktree = await createWorktree(platform, { repo: base.root, base: base.head, conversationId: conv.id });
     await discardWorktreeSnapshot(platform, worktree).catch(() => {});
@@ -204,9 +210,14 @@ export function createWorktrees({
       await repo.updateConversation(conv.id, { worktreePath: worktree.path, worktreeBase: worktree.base, worktreeRepo: worktree.repo });
     } catch (error) {
       if (moved && retargetFrom !== undefined) await moveQueuedTasks?.(conv.id, worktree.path, retargetFrom).catch(() => {});
-      await removeWorktree(platform, worktree).catch(() => {});
+      // Discarding is safe only here: createWorktree made this folder in this same call (it refuses an
+      // existing one), so it holds nothing but the copies and setup output made above. Never discard
+      // this way once a chat has used the worktree.
+      const removed = await removeWorktree(platform, worktree, { discardChanges: true }).catch(() => false);
       store.notify();
-      throw error;
+      if (removed) throw error;
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(t('worktree.rollbackLeftover', { error: message, path: worktree.path }), { cause: error });
     }
     await leaveFolderSessions(conv);
     conv.worktree = worktree;
@@ -334,8 +345,14 @@ export function createWorktrees({
     store.notify();
   }
 
+  /** Ignored files that removal would destroy; the user must accept these names first. */
+  async function ignoredFiles(conv: Conversation): Promise<string[]> {
+    const platform = getPlatform();
+    return platform && conv.worktree ? importantIgnoredFiles(platform, conv.worktree) : [];
+  }
+
   /** Remove after the user confirmed and nothing blocks it. */
-  async function remove(conv: Conversation): Promise<string[]> {
+  async function remove(conv: Conversation, { acceptedIgnored = [] }: { acceptedIgnored?: string[] } = {}): Promise<string[]> {
     const reasons = await blocks(conv);
     if (reasons.length) return reasons;
     const platform = getPlatform();
@@ -345,14 +362,17 @@ export function createWorktrees({
     // started or finished while the dialog was open or while Git checks were running.
     if (activeInFolder(conv, wt.path)) return [REMOVAL_REASONS.running];
     gitBaseReset(conv);
-    let blocked = false;
+    let refusal = '';
     const removed = await removeWorktree(platform, wt, {
-      beforeRemove: () => {
-        blocked = activeInFolder(conv, wt.path);
-        return blocked ? REMOVAL_REASONS.running : '';
+      beforeRemove: async () => {
+        const unseen = (await importantIgnoredFiles(platform, wt)).some(name => !acceptedIgnored.includes(name));
+        refusal = unseen ? t('worktree.ignoredChanged') : '';
+        // Ownership is checked last, closest to the destructive command.
+        if (activeInFolder(conv, wt.path)) refusal = REMOVAL_REASONS.running;
+        return refusal;
       },
     });
-    if (removed === false || blocked) return [REMOVAL_REASONS.running];
+    if (removed === false) return [refusal];
     await discardWorktreeSnapshot(platform, wt).catch(() => {});
     await detach(conv);
     return [];
@@ -408,7 +428,7 @@ export function createWorktrees({
 
   return {
     inspect, startCommit, choose, prepare, moveToWorktree, startInNewWorktree, canStartInWorktree,
-    carriesByDefault, dirtyOrigin, busy, check, blocks, remove, recover, queuedInWorktree, originPath,
+    carriesByDefault, dirtyOrigin, busy, check, blocks, ignoredFiles, remove, recover, queuedInWorktree, originPath,
     cleanupAfterTurn: cleanup.cleanupAfterTurn, cleanupArchived: cleanup.cleanupArchived,
     enforceLimit: cleanup.enforceLimit,
   };

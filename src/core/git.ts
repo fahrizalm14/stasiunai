@@ -327,6 +327,13 @@ export async function discard(
   return { trashed: false, path: relPath };
 }
 
+export interface CommitOptions {
+  /** Paths to stage with `git add`. Defaults to `paths`; pass `[]` to skip `git add` (e.g. staged deletions). */
+  addPaths?: string[];
+  /** Previous paths of renamed entries that must be passed to `git commit` without calling `git add`. */
+  origPaths?: string[];
+}
+
 /**
  * Stage and commit selected paths locally. Never pushes or touches remotes.
  */
@@ -335,6 +342,7 @@ export async function commit(
   cwd: string,
   message: string,
   paths: string[],
+  opts: CommitOptions = {},
 ): Promise<{ stdout: string, stderr: string }> {
   const cleanMessage = typeof message === 'string' ? message.trim() : '';
   if (!cleanMessage || cleanMessage.includes('\0')) {
@@ -344,21 +352,25 @@ export async function commit(
     throw new Error('Tidak ada file untuk di-commit.');
   }
   const validated = paths.map((p) => validateRelPath(p));
+  const validatedAdd = [...new Set((opts.addPaths ?? paths).map((p) => validateRelPath(p)))];
+  const validatedOrig = (opts.origPaths ?? []).map((p) => validateRelPath(p));
+  const commitPaths = [...new Set([...validated, ...validatedOrig])];
   const absCwd = await resolveCwd(platform, cwd);
 
   // Thousands of paths would overflow the argument list, so large selections go through stdin.
-  const large = batchPaths(validated).length > 1;
-  const run = (args: string[]) => (large
+  const runPaths = (args: string[], targetPaths: string[]) => (batchPaths(targetPaths).length > 1
     ? runGit(platform, absCwd, [...args, '--pathspec-from-file=-', '--pathspec-file-nul'],
-      validated.map(path => `${path}\0`).join(''), LARGE_COMMIT_TIMEOUT_MS)
-    : runGit(platform, absCwd, [...args, '--', ...validated]));
+      targetPaths.map(path => `${path}\0`).join(''), LARGE_COMMIT_TIMEOUT_MS)
+    : runGit(platform, absCwd, [...args, '--', ...targetPaths]));
 
-  const addRes = await run(['add']);
-  if (addRes.code !== 0) {
-    throw new Error((addRes.stderr || '').trim() || `git add gagal (kode ${addRes.code}).`);
+  if (validatedAdd.length > 0) {
+    const addRes = await runPaths(['add'], validatedAdd);
+    if (addRes.code !== 0) {
+      throw new Error((addRes.stderr || '').trim() || `git add gagal (kode ${addRes.code}).`);
+    }
   }
 
-  const commitRes = await run(['commit', '--no-gpg-sign', '-m', cleanMessage]);
+  const commitRes = await runPaths(['commit', '--no-gpg-sign', '-m', cleanMessage], commitPaths);
   if (commitRes.code !== 0) {
     throw new Error(
       (commitRes.stderr || commitRes.stdout || '').trim() || `git commit gagal (kode ${commitRes.code}).`,

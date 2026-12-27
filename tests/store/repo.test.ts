@@ -149,6 +149,15 @@ test('keeps FTS synchronized with titles, edited messages and deleted chats', ()
   expect(await db.query('SELECT * FROM conversations_fts;')).toEqual([]);
 }));
 
+test('lists an empty or small chat and breaks timestamp ties by insertion order', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const chat = must(await store.createConversation(), 'chat');
+  expect(await store.listMessages(chat.id)).toEqual([]);
+  const first = must(await store.addMessage({ id: 'z', conversationId: chat.id, role: 'user', createdAt: 2 }), 'first');
+  const second = must(await store.addMessage({ id: 'a', conversationId: chat.id, role: 'assistant', createdAt: 2 }), 'second');
+  expect(await store.listMessages(chat.id)).toEqual([first, second]);
+}));
+
 test('stores messages in chronological order and persists final streaming content', () => withStoreDir(async dir => {
   const store = await openStore(platform, { dir });
   const chat = must(await store.createConversation({ createdAt: 1 }), 'chat');

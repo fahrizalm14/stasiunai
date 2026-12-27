@@ -262,3 +262,51 @@ test('binary files preview as a notice, not as bytes, for both untracked and tra
   expect(text.binary).toBeUndefined();
   expect(text.lines.map(line => line.text)).toEqual(['# Judul']);
 }));
+
+test('commit handles rename, staged deletion, replaced deleted file, and combined changes in a real repo', () => inTemp(async root => {
+  const platform = createNodePlatform();
+  const git = async (...args: string[]) => {
+    const res = await platform.proc.run('/usr/bin/git', args, { cwd: root });
+    if (res.code !== 0) throw new Error(res.stderr || res.stdout);
+    return res.stdout;
+  };
+  await git('init', '-q');
+  await git('config', 'user.email', 'test@example.com');
+  await git('config', 'user.name', 'Test');
+  await writeFile(`${root}/a.txt`, 'alpha\n');
+  await writeFile(`${root}/b.txt`, 'beta\n');
+  await writeFile(`${root}/c.txt`, 'gamma\n');
+  await writeFile(`${root}/d.txt`, 'delta\n');
+  await writeFile(`${root}/e.txt`, 'epsilon\n');
+  await git('add', '-A');
+  await git('commit', '-q', '--no-gpg-sign', '-m', 'awal');
+
+  // Rename only: commit must contain z.txt and not a.txt.
+  await git('mv', 'a.txt', 'z.txt');
+  await commit(platform, root, 'rename', ['z.txt'], { addPaths: ['z.txt'], origPaths: ['a.txt'] });
+  expect((await git('diff-tree', '--no-commit-id', '--name-status', '-M', '-r', 'HEAD')).trim()).toBe('R100\ta.txt\tz.txt');
+  expect((await git('ls-tree', '--name-only', 'HEAD')).trim().split('\n')).not.toContain('a.txt');
+  expect((await git('status', '--porcelain')).trim()).toBe('');
+
+  // Staged deletion only: skip git add and commit the removal.
+  await git('rm', '-q', 'b.txt');
+  await commit(platform, root, 'delete b', ['b.txt'], { addPaths: [] });
+  expect((await git('ls-tree', '--name-only', 'HEAD')).trim().split('\n')).not.toContain('b.txt');
+  expect((await git('status', '--porcelain')).trim()).toBe('');
+
+  // Combined: rename + staged delete + unstaged edit + new file + replaced staged deletion (D  e.txt + ?? e.txt).
+  await git('mv', 'c.txt', 'c-renamed.txt');
+  await git('rm', '-q', 'd.txt');
+  await git('rm', '-q', 'e.txt');
+  await writeFile(`${root}/e.txt`, 'epsilon replaced\n');
+  await writeFile(`${root}/z.txt`, 'alpha edited\n');
+  await writeFile(`${root}/baru.txt`, 'new\n');
+  const st = await status(platform, root);
+  const addPaths = st.files.filter(f => !(f.x === 'D' && f.y === ' ')).map(f => f.path);
+  const origPaths = st.files.flatMap(f => (f.origPath && (f.x === 'R' || f.y === 'R') ? [f.origPath] : []));
+  await commit(platform, root, 'combined', st.files.map(f => f.path), { addPaths, origPaths });
+  expect((await git('status', '--porcelain')).trim()).toBe('');
+  const tree = (await git('ls-tree', '--name-only', 'HEAD')).trim().split('\n').sort();
+  expect(tree).toEqual(['baru.txt', 'c-renamed.txt', 'e.txt', 'z.txt']);
+  expect(await readFile(`${root}/e.txt`, 'utf8')).toBe('epsilon replaced\n');
+}));

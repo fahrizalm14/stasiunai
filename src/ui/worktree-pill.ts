@@ -2,6 +2,7 @@
 // separate Git worktree, and opens a menu to switch, remove, or recover it. Works for new and ongoing chats.
 
 import { createIcon } from './icons.js';
+import { t } from '../core/i18n/index.js';
 import { formatCwdLabel } from './time.js';
 import type { Conversation } from './state.js';
 import type { PopoverMenuItem } from './popover.js';
@@ -13,7 +14,8 @@ export interface WorktreePillController {
   carriesByDefault?: (conv: Conversation) => boolean;
   moveToWorktree: (conv: Conversation, opts: { carryChanges: boolean }) => Promise<{ dirty?: boolean; carried?: boolean } | void>;
   blocks: (conv: Conversation) => Promise<string[]>;
-  remove: (conv: Conversation) => Promise<string[]>;
+  ignoredFiles?: (conv: Conversation) => Promise<string[]>;
+  remove: (conv: Conversation, opts?: { acceptedIgnored?: string[] }) => Promise<string[]>;
   queuedInWorktree?: (conv: Conversation) => unknown[];
   originPath?: (conv: Conversation) => string;
   recover: (conv: Conversation, target: 'recreate' | 'project', opts?: { queued?: 'move' | 'cancel' }) => Promise<void>;
@@ -34,6 +36,9 @@ export interface WorktreePillDeps {
   dialog: ReturnType<typeof createWorktreeDialog>;
   toast?: (message: string, options?: ToastOptions) => void;
 }
+
+/** Longer lists are summarised so the dialog stays usable. */
+const MAX_LISTED_IGNORED = 100;
 
 export function createWorktreePill({ worktrees, popover, dialog, toast = () => {} }: WorktreePillDeps) {
   const pill = document.createElement('button');
@@ -131,17 +136,26 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
       });
       return;
     }
+    const ignored = await worktrees.ignoredFiles?.(current) ?? [];
+    const hidden = ignored.length - MAX_LISTED_IGNORED;
     dialog.open({
       title: 'Hapus worktree?',
       body: [
         `Folder ${path} akan dihapus. Chat kembali bekerja di folder asal.`,
         ...(current.messages.length
           ? ['Giliran Claude Code berikutnya memulai sesi baru dengan ringkasan chat ini.'] : []),
+        ...(ignored.length ? [t('worktree.ignoredWarning', { count: ignored.length })] : []),
       ],
-      confirmLabel: 'Hapus worktree',
+      ...(ignored.length ? {
+        reasons: [
+          ...ignored.slice(0, MAX_LISTED_IGNORED),
+          ...(hidden > 0 ? [t('worktree.ignoredMore', { count: hidden })] : []),
+        ],
+      } : {}),
+      confirmLabel: ignored.length ? t('worktree.ignoredConfirm') : 'Hapus worktree',
       danger: true,
       onConfirm: async () => {
-        const blocked = await worktrees.remove(current);
+        const blocked = await worktrees.remove(current, { acceptedIgnored: ignored });
         if (blocked.length) throw new Error(`Worktree belum bisa dihapus: ${blocked.join(' ')}`);
         toast('Worktree dihapus.', { tone: 'success' });
       },

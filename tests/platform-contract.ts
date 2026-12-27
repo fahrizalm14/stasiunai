@@ -16,6 +16,13 @@ async function rejectsCode(action: () => Promise<unknown>, code: string) {
   throw new Error(`Expected error ${code}`);
 }
 
+/**
+ * Forks a `sleep` into its own session, which the group kill cannot reach, and prints its PID.
+ * The sleep keeps stdout and stderr open; the leader then runs `after`.
+ */
+const orphan = (after: string) =>
+  `use POSIX (); $| = 1; my $pid = fork; if (!$pid) { POSIX::setsid(); exec '/bin/sleep', '6' } print "$pid\\n"; ${after}`;
+
 export const contractCases = {
   async 'handles text files and Trash'(platform: Platform, home: string) {
     equal(await platform.accessState(), 'granted');
@@ -95,5 +102,29 @@ export const contractCases = {
       });
     });
     equal(text, '🎨');
+  },
+  async 'settles after the timeout while a child in another session holds the pipes'(platform: Platform) {
+    // The leader is either still running at the deadline or has already exited.
+    for (const after of ['sleep 20', 'exit 0']) {
+      const started = performance.now();
+      const result = await platform.proc.run('/usr/bin/perl', ['-e', orphan(after)], { timeout: 1000 });
+      const elapsed = performance.now() - started;
+      const pid = result.stdout.trim();
+      // Also fails when the sleep already ended, which means the call waited for it.
+      const cleanup = await platform.proc.run('/bin/kill', ['-KILL', pid]);
+      equal(/^\d+$/.test(pid), true);
+      equal(elapsed < 3000, true);
+      equal(cleanup.code, 0);
+      equal(result.signal, 'SIGKILL');
+      equal(result.code, null);
+      equal((await platform.proc.run('/bin/echo', ['next'], { timeout: 2000 })).stdout, 'next\n');
+    }
+  },
+  async 'keeps the end of large output from a command with a timeout'(platform: Platform) {
+    const result = await platform.proc.run('/usr/bin/perl', ['-e', 'print "x" x (8 * 1024 * 1024), "END"'], { timeout: 20_000 });
+    equal(result.code, 0);
+    equal(result.stdout.length, 8 * 1024 * 1024 + 3);
+    equal(result.stdout.endsWith('END'), true);
+    equal(result.truncated, false);
   },
 };
