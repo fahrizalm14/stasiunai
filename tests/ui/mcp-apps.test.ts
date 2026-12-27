@@ -114,6 +114,8 @@ test('chat view keeps one frame while streaming, filters without a turn, and mov
   const stage = requireElement<TestElement>(chat.el, '.mcp-app-stage');
   press(chat.el as unknown as TestElement, 'Buka di panel');
   expect(stage.dataset.placement).toBe('panel');
+  // The slot needs a flex parent to fill the panel instead of collapsing to zero height.
+  expect(view.className.split(/\s+/)).toContain('panel-tab-view');
   expect(requireElement<TestElement>(view, '.panel-apps-view').hidden).toBe(false);
   tab().onClose();
   expect(stage.dataset.placement).toBe('home');

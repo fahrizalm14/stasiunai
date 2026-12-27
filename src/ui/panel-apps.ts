@@ -34,6 +34,7 @@ const reason = (error: unknown) => (error instanceof Error && error.message ? er
 export type AppsTab = ReturnType<typeof createAppsTab>;
 
 export function createAppsTab(view: HTMLElement, deps: AppsTabDeps) {
+  view.classList.add('panel-tab-view');
   const root = make('div', 'panel-apps');
   const listPage = make('div', 'panel-apps-list');
   const formPage = make('div', 'panel-apps-form');
