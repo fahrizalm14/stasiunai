@@ -4,6 +4,8 @@ import * as claude from '../../src/core/agents/claude.js';
 import * as codex from '../../src/core/agents/codex.js';
 import * as agy from '../../src/core/agents/agy.js';
 import { openStore } from '../../src/core/store/repo.js';
+import { createSqlite } from '../../src/core/store/sqlite.js';
+import { createWorkspaceFiles } from '../../src/core/workspace-files.js';
 import { createFakePlatform, type FakeScenarioInput } from '../../src/platform/fake.js';
 import { createNodePlatform } from '../../src/platform/node.js';
 import type { Platform } from '../../src/platform/contract.js';
@@ -310,6 +312,38 @@ test('delete permanently removes a chat with its messages from storage and searc
   expect(await chats.list({ query: 'rahasia' })).toEqual([]);
   expect((await chats.list({ archived: null })).map(row => row.id)).toEqual([keep.id]);
 }));
+
+test('opens and permanently deletes history larger than the SQLite output limit', () => withStoreDir(async dir => {
+  const testPlatform = { ...platform, fs: { ...platform.fs, home: async () => dir } };
+  const store = await openStore(testPlatform, { dir });
+  const chats = createConversationService(testPlatform, store);
+  const workspace = createWorkspaceFiles(testPlatform, store);
+  const chat = must(await store.createConversation(), 'chat');
+  const db = createSqlite(testPlatform, `${dir}/stasiunai.db`);
+  const size = 4 * 1024 * 1024 + 1024;
+  await db.transaction(`
+    INSERT INTO messages (id, conversation_id, role, created_at, text) VALUES
+      ('late', :id, 'assistant', 3, printf('%.*c"', :size - 1, '!')),
+      ('first-tie', :id, 'user', 2, printf('%.*ca', :size - 1, '!')),
+      ('second-tie', :id, 'assistant', 2, printf('%.*cb', :size - 1, '!')),
+      ('early', :id, 'user', 1, printf('%.*cc', :size - 1, '!'));
+    INSERT INTO messages_fts (rowid, text) SELECT rowid, text FROM messages WHERE conversation_id = :id;
+  `, { id: chat.id, size });
+
+  const history = must(await chats.open(chat.id), 'history').messages;
+  expect(history.map(message => [message.id, message.text.length, message.text.at(-1)])).toEqual([
+    ['early', size, 'c'],
+    ['first-tie', size, 'a'],
+    ['second-tie', size, 'b'],
+    ['late', size, '"'],
+  ]);
+
+  await workspace.beforeDelete(chat.id);
+  expect(await chats.delete(chat.id)).toBe(true);
+  expect(await chats.open(chat.id)).toBeNull();
+  expect(await store.listMessages(chat.id)).toEqual([]);
+  expect(await db.query('SELECT count(*) AS count FROM messages_fts;')).toEqual([{ count: 0 }]);
+}), 60_000);
 
 test('finalizes answer and status without waiting for a slow or failing Git diff', () => withStoreDir(async dir => {
   const store = await openStore(platform, { dir });
