@@ -60,6 +60,13 @@ import {
   createSettingsDialog,
 } from './ui/gate.js';
 import { createStorageHandlers } from './ui/storage-handlers.js';
+import {
+  applyCodeAppearance,
+  loadCodeFonts,
+  readCodeAppearance,
+  writeCodeAppearance,
+  type CodeAppearance,
+} from './ui/code-appearance.js';
 
 const root = document.getElementById('app');
 const store = createStore();
@@ -68,6 +75,8 @@ let activePlatform: Platform | null = null;
 let platformError = '';
 let rightPanel: ReturnType<typeof createRightPanel> | null = null;
 let codeEditor: ReturnType<typeof createCodeEditorManager> | null = null;
+/** Code palette, font size, line height and ligatures. Stored apart from the app theme. */
+let codeAppearance: CodeAppearance = readCodeAppearance();
 /** Home folder, resolved once the platform is active; needed to resolve artifact paths in steps. */
 let homeDir = '';
 let toaster: ReturnType<typeof createToaster> | null = null;
@@ -520,6 +529,13 @@ function mountChatShell() {
       rightPanel?.refreshTheme();
       codeEditor?.refreshTheme();
     },
+    getCodeAppearance: () => codeAppearance,
+    onSetCodeAppearance(patch) {
+      codeAppearance = writeCodeAppearance({ ...codeAppearance, ...patch });
+      applyCodeAppearance(document.documentElement, codeAppearance);
+      rightPanel?.refreshTheme();
+      codeEditor?.refreshTheme();
+    },
     getLocale,
     onSetLocale(next) {
       if (!setLocale(next)) return;
@@ -967,6 +983,8 @@ document.documentElement.lang = getLocale();
 
 // Render immediately before awaiting desktop capability (per desktop-api.md).
 applyTheme(store.state.theme);
+applyCodeAppearance(document.documentElement, codeAppearance);
+void loadCodeFonts();
 mountChatShell();
 detectPlatform({ root, store, activate }).then(async () => {
   if (store.state.platformMode !== 'tauri') return;

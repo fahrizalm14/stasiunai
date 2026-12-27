@@ -281,6 +281,20 @@
   text-overflow: ellipsis;
 }
 
+/* Pulsing dot at the row end while a chat in this project is running. */
+.project-active-mark {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+  color: var(--accent);
+}
+
+/* The hidden attribute must win over the display rule above. */
+.project-active-mark[hidden] {
+  display: none;
+}
+
 .project-conv-list {
   margin-left: 12px;
   padding-left: 8px;

@@ -2,6 +2,8 @@
 
 import type { CodeMirrorDoc, CodeMirrorEditor, CodeMirrorFactory } from './editor-assets.js';
 import { loadCodeMirrorCore, loadCodeMirrorMode, modeForPath } from './editor-assets.js';
+import type { EditorDecorations } from './editor-decorations.js';
+import { createEditorDecorations, EDITOR_INDENT_UNIT } from './editor-decorations.js';
 
 /** Compute 1-indexed line and column for a character offset in text. */
 function cursorFromOffset(text: string, offset: number): { line: number, col: number } {
@@ -59,6 +61,7 @@ export function createEditorSurface(container: HTMLElement, opts: {
 
   let cm: CodeMirrorEditor | null = null;
   let cmCtor: CodeMirrorFactory | null = null;
+  let decorations: EditorDecorations | null = null;
   let cmFailed = false;
   let enginePromise: Promise<void> | null = null;
   let destroyed = false;
@@ -133,8 +136,8 @@ export function createEditorSurface(container: HTMLElement, opts: {
       styleActiveLine: true,
       matchBrackets: true,
       autoCloseBrackets: true,
-      indentUnit: 2,
-      tabSize: 2,
+      indentUnit: EDITOR_INDENT_UNIT,
+      tabSize: EDITOR_INDENT_UNIT,
       indentWithTabs: false,
       lineWrapping: wordWrap,
       readOnly: currentReadOnly,
@@ -158,6 +161,7 @@ export function createEditorSurface(container: HTMLElement, opts: {
       const cursor = cm?.getCursor?.();
       if (cursor) opts.onCursorChange?.({ line: (cursor.line ?? 0) + 1, col: (cursor.ch ?? 0) + 1 });
     });
+    decorations = createEditorDecorations(cm);
 
     cmHost.hidden = false;
     fallback.hidden = true;
@@ -275,6 +279,8 @@ Returns a promise that settles once the engine/mode attempt finishes. */
       fallback.scrollLeft = switched ? (saved?.scrollLeft ?? 0) : (prevFallback?.scrollLeft ?? 0);
 
       if (cm) {
+        // Debounced, so it runs after the synchronous swap or setValue below.
+        decorations?.schedule();
         if (switched) {
           if (typeof cmCtor?.Doc === 'function' && typeof cm.swapDoc === 'function') {
             let docObj = saved?.doc;
@@ -356,11 +362,16 @@ Returns a promise that settles once the engine/mode attempt finishes. */
   }
 
   function refresh() {
-    if (cm) cm.refresh?.();
+    if (cm) {
+      cm.refresh?.();
+      decorations?.schedule();
+    }
   }
 
   function destroy() {
     destroyed = true;
+    decorations?.destroy();
+    decorations = null;
     tabStates.clear();
     resizeObserver?.disconnect();
     resizeObserver = null;

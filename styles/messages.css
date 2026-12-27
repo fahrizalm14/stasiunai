@@ -458,7 +458,8 @@
   padding: 8px;
   border-radius: var(--radius-sm);
   background: var(--surface-subtle);
-  font: 0.8rem/1.55 var(--font-mono);
+  font: var(--code-font-size)/var(--code-line-height) var(--font-code);
+  font-variant-ligatures: var(--code-ligatures);
   color: var(--text-secondary);
   white-space: pre-wrap;
   overflow-wrap: anywhere;

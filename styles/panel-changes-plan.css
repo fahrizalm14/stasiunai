@@ -188,7 +188,7 @@
   padding: 5px 10px;
   background: var(--surface-subtle);
   border-bottom: 1px solid var(--border-divider);
-  font-family: var(--font-mono);
+  font-family: var(--font-code);
   font-size: var(--text-2xs);
   color: var(--text-secondary);
 }
@@ -214,9 +214,10 @@
   min-width: 0;
   min-height: 0;
   overflow: auto;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: 1.45;
+  font-family: var(--font-code);
+  font-size: var(--code-font-size);
+  font-variant-ligatures: var(--code-ligatures);
+  line-height: var(--code-line-height);
   padding: 4px 0;
 }
 

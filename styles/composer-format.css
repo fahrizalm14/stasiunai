@@ -26,14 +26,16 @@
   padding: 1px 5px;
   border-radius: var(--radius-xs);
   background: var(--code-inline-bg);
-  font-family: var(--font-mono);
-  font-size: 0.88em;
+  font-family: var(--font-code);
+  font-size: var(--code-font-size);
+  font-variant-ligatures: var(--code-ligatures);
 }
 
 .msg-user-md pre {
   padding: 8px 10px;
   border-radius: var(--radius-sm);
-  background: var(--code-block-bg);
+  background: var(--code-bg);
+  color: var(--code-fg);
   overflow-x: auto;
   white-space: pre;
 }

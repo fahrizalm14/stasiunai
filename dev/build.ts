@@ -8,6 +8,7 @@ const projectRoot = fileURLToPath(new URL('../', import.meta.url));
 export const distRoot = join(projectRoot, 'dist');
 
 const localAssets = {
+  '@fontsource/fira-code': ['files/fira-code-latin-400-normal.woff2', 'files/fira-code-latin-500-normal.woff2'],
   '@xterm/xterm': ['css/xterm.css', 'lib/xterm.js'],
   '@xterm/addon-fit': ['lib/addon-fit.js'],
   codemirror: [...codeMirrorCore, ...Object.keys(codeMirrorModeDeps).map(codeMirrorModePath)],

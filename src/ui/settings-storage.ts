@@ -1,4 +1,5 @@
-// Settings "Penyimpanan" page: disk usage per type and the approval-first cleanup of old artifact versions.
+// Settings "Penyimpanan" page: disk usage per type, the approval-first cleanup of old artifact versions,
+// and the approval-first reset of browser data. Built from the shared settings layout (section, card, settings-row).
 
 import type { CleanupPreview } from '../core/artifact-retention.js';
 import { formatBytes } from '../core/format-bytes.js';
@@ -6,6 +7,7 @@ import { t } from '../core/i18n/index.js';
 import type { StorageUsage } from '../core/storage-usage.js';
 import { createUiButton } from './primitives.js';
 import { setButtonBusy } from './spinner.js';
+import { settingsSection } from './settings-section.js';
 
 export interface StorageSettingsHandlers {
   measureStorage: () => Promise<StorageUsage[]>;
@@ -14,76 +16,95 @@ export interface StorageSettingsHandlers {
   clearBrowserData?: () => Promise<void>;
 }
 
-function line(className: string, text = ''): HTMLElement {
-  const el = document.createElement('p');
-  el.className = className;
-  el.textContent = text;
+function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text) el.textContent = text;
   return el;
+}
+
+/** One settings row: a label (with optional trailing controls) inside a card. */
+function settingsRow(className: string, label: HTMLElement, ...trailing: HTMLElement[]): HTMLElement {
+  const row = element('div', `form-field settings-row ${className}`);
+  const meta = element('div', 'settings-row-meta');
+  meta.append(label);
+  row.append(meta, ...trailing);
+  return row;
+}
+
+/** A label whose text can change between states; errors are marked with `is-error`. */
+function messageLabel(text: string) {
+  const label = element('span', 'form-label', text);
+  const set = (next: string, error = false) => {
+    label.textContent = next;
+    label.className = error ? 'form-label is-error' : 'form-label';
+  };
+  return { label, set };
 }
 
 const sizeText = (bytes: number | null) => bytes === null ? t('storage_page.unknown') : formatBytes(bytes);
 
 export function createStorageSettings(handlers: StorageSettingsHandlers) {
-  const el = document.createElement('div');
-  el.className = 'settings-page settings-storage';
+  const el = element('div', 'settings-page settings-storage');
   let sequence = 0;
 
   async function show(): Promise<void> {
     const current = ++sequence;
-    el.replaceChildren(line('settings-storage-note', t('storage_page.measuring')));
+    el.replaceChildren(statusSection(t('storage_page.measuring')));
     try {
       const usage = await handlers.measureStorage();
       const preview = await handlers.previewCleanup();
       if (current !== sequence) return;
-      const children = [usageList(usage), cleanupBox(preview)];
-      if (handlers.clearBrowserData) children.push(browserBox(handlers.clearBrowserData));
-      el.replaceChildren(...children);
+      const sections = [usageSection(usage), cleanupSection(preview)];
+      if (handlers.clearBrowserData) sections.push(browserSection(handlers.clearBrowserData));
+      el.replaceChildren(...sections);
     } catch {
-      if (current === sequence) el.replaceChildren(line('settings-storage-note is-error', t('storage_page.failed')));
+      if (current === sequence) el.replaceChildren(statusSection(t('storage_page.failed'), true));
     }
   }
 
-  function usageList(usage: StorageUsage[]): HTMLElement {
-    const list = document.createElement('ul');
-    list.className = 'settings-card settings-storage-list';
-    for (const { kind, bytes } of usage) {
-      const row = document.createElement('li');
-      row.className = 'settings-storage-row';
-      const name = document.createElement('span');
-      name.textContent = t(`storage_page.${kind}`);
-      const size = document.createElement('span');
-      size.className = 'settings-storage-size';
-      size.textContent = sizeText(bytes);
-      row.append(name, size);
-      list.append(row);
-    }
-    return list;
+  function statusSection(text: string, error = false): HTMLElement {
+    const label = element('span', error ? 'form-label is-error' : 'form-label', text);
+    return settingsSection(
+      t('storage_page.usage_heading'),
+      t('storage_page.usage_desc'),
+      settingsRow('settings-storage-status', label),
+    );
   }
 
-  function cleanupBox(preview: CleanupPreview): HTMLElement {
-    const box = document.createElement('div');
-    box.className = 'settings-card settings-storage-cleanup';
-    box.append(line('settings-storage-note', t('storage_page.limit')));
+  function usageSection(usage: StorageUsage[]): HTMLElement {
+    const rows = usage.map(({ kind, bytes }) => settingsRow(
+      'settings-storage-row',
+      element('span', 'form-label', t(`storage_page.${kind}`)),
+      element('span', 'settings-storage-size', sizeText(bytes)),
+    ));
+    return settingsSection(t('storage_page.usage_heading'), t('storage_page.usage_desc'), ...rows);
+  }
+
+  function cleanupSection(preview: CleanupPreview): HTMLElement {
+    const heading = t('storage_page.cleanup_heading');
+    const description = t('storage_page.limit');
     if (!preview.versions) {
-      box.append(line('settings-storage-note', t('storage_page.nothing')));
-      return box;
+      const label = element('span', 'form-label', t('storage_page.nothing'));
+      return settingsSection(heading, description, settingsRow('settings-storage-action', label));
     }
+
     const params = { versions: preview.versions, files: preview.files, size: sizeText(preview.bytes) };
-    const summary = line('settings-storage-note', t('storage_page.summary', params));
-    const actions = document.createElement('div');
-    actions.className = 'settings-storage-actions';
+    const message = messageLabel(t('storage_page.summary', params));
+    const actions = element('div', 'settings-storage-actions');
+    const row = settingsRow('settings-storage-action', message.label, actions);
 
     const ask = createUiButton({
       label: t('storage_page.clean'), size: 'sm', className: 'settings-storage-clean',
       onClick: () => {
-        summary.textContent = t('storage_page.confirm', params);
+        message.set(t('storage_page.confirm', params));
         actions.replaceChildren(cancel, confirm);
       },
     });
     const cancel = createUiButton({
       label: t('storage_page.cancel'), size: 'sm', variant: 'ghost', className: 'settings-storage-cancel',
       onClick: () => {
-        summary.textContent = t('storage_page.summary', params);
+        message.set(t('storage_page.summary', params));
         actions.replaceChildren(ask);
       },
     });
@@ -98,35 +119,31 @@ export function createStorageSettings(handlers: StorageSettingsHandlers) {
         } catch {
           setButtonBusy(confirm, false);
           cancel.disabled = false;
-          summary.textContent = t('storage_page.clean_failed');
+          message.set(t('storage_page.clean_failed'), true);
         }
       },
     });
+
     actions.append(ask);
-    box.append(summary, actions);
-    return box;
+    return settingsSection(heading, description, row);
   }
 
-  function browserBox(clearBrowserData: () => Promise<void>): HTMLElement {
-    const box = document.createElement('div');
-    box.className = 'settings-card settings-storage-browser';
-    const note = line('settings-storage-note', t('storage_page.browser_note'));
-    const actions = document.createElement('div');
-    actions.className = 'settings-storage-actions';
+  function browserSection(clearBrowserData: () => Promise<void>): HTMLElement {
+    const message = messageLabel(t('storage_page.browser_note'));
+    const actions = element('div', 'settings-storage-actions');
+    const row = settingsRow('settings-storage-action', message.label, actions);
 
     const ask = createUiButton({
       label: t('storage_page.browser_clear'), size: 'sm', className: 'settings-browser-clear',
       onClick: () => {
-        note.classList.remove('is-error');
-        note.textContent = t('storage_page.browser_confirm');
+        message.set(t('storage_page.browser_confirm'));
         actions.replaceChildren(cancel, confirm);
       },
     });
     const cancel = createUiButton({
       label: t('storage_page.cancel'), size: 'sm', variant: 'ghost', className: 'settings-browser-cancel',
       onClick: () => {
-        note.classList.remove('is-error');
-        note.textContent = t('storage_page.browser_note');
+        message.set(t('storage_page.browser_note'));
         actions.replaceChildren(ask);
       },
     });
@@ -139,20 +156,18 @@ export function createStorageSettings(handlers: StorageSettingsHandlers) {
           await clearBrowserData();
           setButtonBusy(confirm, false);
           cancel.disabled = false;
-          note.classList.remove('is-error');
-          note.textContent = t('storage_page.browser_done');
+          message.set(t('storage_page.browser_done'));
           actions.replaceChildren(ask);
         } catch {
           setButtonBusy(confirm, false);
           cancel.disabled = false;
-          note.classList.add('is-error');
-          note.textContent = t('storage_page.browser_failed');
+          message.set(t('storage_page.browser_failed'), true);
         }
       },
     });
+
     actions.append(ask);
-    box.append(note, actions);
-    return box;
+    return settingsSection(t('storage_page.browser_heading'), '', row);
   }
 
   return { el, show };

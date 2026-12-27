@@ -305,7 +305,13 @@ function createProjectGroup(
   const folderIcon = createIcon('folder', { size: 15, className: 'project-folder-icon' });
   const title = document.createElement('span');
   title.className = 'project-name';
-  select.append(chevronSlot, folderIcon, title);
+  // Marks a project whose chat is running, so the signal stays visible while the group is collapsed.
+  const activeMark = document.createElement('span');
+  activeMark.className = 'project-active-mark';
+  activeMark.hidden = true;
+  activeMark.setAttribute('aria-hidden', 'true');
+  activeMark.appendChild(createPulseDot());
+  select.append(chevronSlot, folderIcon, title, activeMark);
 
   const actionsWrap = document.createElement('div');
   actionsWrap.className = 'project-row-actions';
@@ -353,7 +359,7 @@ function createProjectGroup(
     else menu.replaceChildren(createIcon('more-horizontal', { size: 15 }));
   }
 
-  function update(next: Project, childNodes: HTMLElement[]) {
+  function update(next: Project, childNodes: HTMLElement[], hasActiveChat: boolean) {
     item = next;
     const isCollapsed = !expandedSet.has(item.id);
 
@@ -361,6 +367,14 @@ function createProjectGroup(
     addChatBtn.setAttribute('aria-label', `Chat baru di proyek ${item.name}`);
     menu.setAttribute('aria-label', `Menu proyek ${item.name}`);
     select.setAttribute('aria-expanded', String(!isCollapsed));
+    activeMark.hidden = !hasActiveChat;
+    if (hasActiveChat) {
+      select.title = `${item.name} · Ada chat yang sedang berjalan`;
+      select.setAttribute('aria-label', `${item.name}, ada chat yang sedang berjalan`);
+    } else {
+      select.removeAttribute('title');
+      select.removeAttribute('aria-label');
+    }
 
     if (lastCollapsed !== isCollapsed) {
       lastCollapsed = isCollapsed;
@@ -549,6 +563,7 @@ export function createSidebarLists(
     const pinned: HTMLElement[] = [];
     const recent: HTMLElement[] = [];
     const byProject = new Map<string, HTMLElement[]>();
+    const activeProjectIds = new Set<string>();
 
     for (const conv of getVisibleConversations(state)) {
       if (!conv) continue;
@@ -558,6 +573,10 @@ export function createSidebarLists(
         conversationRows.set(conv, row);
       }
       row.update(conv, conv.id === state.activeConversationId);
+      if (conv.projectId && projectIds.has(conv.projectId)
+        && handlers.getConversationStatus?.(conv)?.tone === 'running') {
+        activeProjectIds.add(conv.projectId);
+      }
 
       if (conv.pinned) {
         pinned.push(row.li);
@@ -579,7 +598,7 @@ export function createSidebarLists(
         projectRows.set(project.id, group);
       }
       const children = byProject.get(project.id) || [];
-      group.update(project, children);
+      group.update(project, children, activeProjectIds.has(project.id));
       return group.li;
     });
 
