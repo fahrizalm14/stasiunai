@@ -2,6 +2,8 @@ import type { SqliteClient } from './sqlite.js';
 import { asMessage, messageColumns, messageFields, updateFields, type MessageSelect } from './repo-columns.js';
 import type { MessageFields, MessageInput, MessageRecord } from './records.js';
 
+const HISTORY_BATCH_BYTES = 4 * 1024 * 1024;
+
 /** Message reads and writes for a chat. Steps and usage are stored as JSON and read back tolerantly. */
 export function createMessageRepo(db: SqliteClient) {
   async function getMessage(id: string): Promise<MessageRecord | null> {
@@ -37,10 +39,47 @@ export function createMessageRepo(db: SqliteClient) {
         ? `, (SELECT session_id FROM agent_sessions WHERE id = messages.agent_session_id
               AND conversation_id = messages.conversation_id AND agent = 'codex') AS codexSessionId`
         : '';
-      const rows = await db.query<MessageSelect & { codexSessionId?: string | null }>(`
-        SELECT ${messageColumns}${codexSessionColumn} FROM messages WHERE conversation_id = :conversationId
+      // Capture IDs and order once. Inserts and edits during later reads cannot shift batch boundaries.
+      // Budget for JSON escaping and leave room for the shell's outer JSON and the remaining columns.
+      const entries = await db.query<{ id: string; bytes: number }>(`
+        SELECT id, 512 + length(CAST(json_quote(text) AS BLOB))
+          + length(CAST(json_quote(steps_json) AS BLOB))
+          + length(CAST(json_quote(usage_json) AS BLOB))
+          + length(CAST(json_quote(meta_json) AS BLOB)) AS bytes
+        FROM messages WHERE conversation_id = :conversationId
         ORDER BY created_at, rowid;`, { conversationId });
-      return rows.map(row => asMessage(row) as MessageRecord);
+      const messages: MessageRecord[] = [];
+
+      async function readBatch(ids: string[]): Promise<void> {
+        try {
+          const rows = await db.query<MessageSelect & { codexSessionId?: string | null }>(`
+            SELECT ${messageColumns}${codexSessionColumn} FROM messages
+            JOIN (SELECT key AS batchOrder, value AS messageId FROM json_each(:ids)) AS batch
+              ON messages.id = batch.messageId
+            WHERE conversation_id = :conversationId ORDER BY batch.batchOrder;`, { conversationId, ids: JSON.stringify(ids) });
+          for (const row of rows) messages.push(asMessage(row) as MessageRecord);
+        } catch (error) {
+          // JSON escaping and edits can make a group larger than its stored size estimate.
+          if (ids.length < 2 || !(error instanceof Error) || error.message !== 'Keluaran SQLite terpotong.') throw error;
+          const middle = Math.floor(ids.length / 2);
+          await readBatch(ids.slice(0, middle));
+          await readBatch(ids.slice(middle));
+        }
+      }
+
+      let batch: string[] = [];
+      let bytes = 0;
+      for (const entry of entries) {
+        if (batch.length && bytes + entry.bytes > HISTORY_BATCH_BYTES) {
+          await readBatch(batch);
+          batch = [];
+          bytes = 0;
+        }
+        batch.push(entry.id);
+        bytes += entry.bytes;
+      }
+      if (batch.length) await readBatch(batch);
+      return messages;
     },
 
     /** Remove only this prompt, preserving retry data and other outcomes. */
