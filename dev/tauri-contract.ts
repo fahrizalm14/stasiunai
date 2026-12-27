@@ -28,9 +28,69 @@ async function startFixture() {
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
-    fetch() {
+    fetch(req) {
+      const path = new URL(req.url).pathname;
+      const html = (body: string) => new Response(body, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+      if (path === '/page2') {
+        return html('<title>Page Two</title><h1>Two</h1>');
+      }
+      if (path === '/download') {
+        return new Response('hello download', {
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'Content-Disposition': 'attachment; filename="test.txt"',
+          },
+        });
+      }
+      if (path === '/permissions') {
+        return html(`<title>pending</title><script>
+          (async () => {
+            let mediaDenied = false;
+            try {
+              if (!navigator.mediaDevices?.getUserMedia) mediaDenied = true;
+              else {
+                await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+              }
+            } catch {
+              mediaDenied = true;
+            }
+            const geoDenied = await new Promise(resolve => {
+              if (!navigator.geolocation?.getCurrentPosition) { resolve(true); return; }
+              navigator.geolocation.getCurrentPosition(
+                () => resolve(false),
+                err => resolve(err && err.code === 1),
+              );
+            });
+            document.title = mediaDenied && geoDenied ? 'perms-denied' : ('perms:' + mediaDenied + ':' + geoDenied);
+          })();
+        </script>`);
+      }
+      if (path === '/popup-host') {
+        return html(`<title>popup-waiting</title><script>
+          document.cookie = 'stasiun=ok; path=/; SameSite=Lax';
+          window.__popupReport = function(cookie) {
+            document.title = cookie.includes('stasiun=ok') ? 'popup-ok' : ('popup-bad:' + cookie);
+          };
+          const child = window.open('/popup-child', 'contract-popup', 'width=420,height=320');
+          if (!child) document.title = 'popup-blocked';
+        </script>`);
+      }
+      if (path === '/popup-child') {
+        return html(`<title>popup-child</title><script>
+          try {
+            if (window.opener && typeof window.opener.__popupReport === 'function') {
+              window.opener.__popupReport(document.cookie || '');
+            }
+          } finally {
+            window.close();
+          }
+        </script>`);
+      }
+      if (path === '/cookie-check') {
+        return html('<title>loading</title><script>document.title = document.cookie || "empty";</script>');
+      }
       // The title is the only thing the contract page can read from the native view.
-      return new Response(`<title>loading</title><script>
+      return html(`<title>loading</title><script>
         (async () => {
           try {
             const core = window.__TAURI__?.core ?? window.__TAURI_INTERNALS__;
@@ -41,10 +101,14 @@ async function startFixture() {
             document.title = 'blocked';
           }
         })();
-      </script>`, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+      </script>`);
     },
   });
   await writeFile(join(home, 'browser-fixture-url'), server.url.href);
+  const closed = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('') });
+  const closedUrl = closed.url.href;
+  await closed.stop(true);
+  await writeFile(join(home, 'browser-closed-url'), closedUrl);
   return server;
 }
 

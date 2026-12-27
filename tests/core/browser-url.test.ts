@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { resolveBrowserUrl } from '../../src/core/browser-url.js';
+import { openWebLink } from '../../src/ui/local-link.js';
 
 test('completes typed addresses with the right scheme', () => {
   const cases: Array<[string, string, boolean]> = [
@@ -36,4 +37,24 @@ test('never frames the app itself, under any loopback name', () => {
   expect(resolveBrowserUrl('https://app.example.com/x', 'https://app.example.com/')).toEqual({ error: 'self' });
   const resolved = resolveBrowserUrl('4101', own);
   expect('url' in resolved ? resolved.url : undefined).toBe('http://localhost:4101/');
+});
+
+test('openWebLink routes local links to the panel and GitHub/external sites outside', () => {
+  const run = (href: string, opts?: { external?: boolean }) => {
+    const calls: string[] = [];
+    const handled = openWebLink(href, {
+      openInPanel: url => calls.push(`panel:${url}`),
+      openOutside: url => calls.push(`out:${url}`),
+    }, opts);
+    return { handled, calls };
+  };
+  expect(run('http://localhost:5173/app')).toEqual({ handled: true, calls: ['panel:http://localhost:5173/app'] });
+  expect(run('https://localhost:5173/app')).toEqual({ handled: true, calls: ['panel:https://localhost:5173/app'] });
+  expect(run('https://github.com/org/repo/pull/1'))
+    .toEqual({ handled: true, calls: ['out:https://github.com/org/repo/pull/1'] });
+  expect(run('https://example.com/docs'))
+    .toEqual({ handled: true, calls: ['out:https://example.com/docs'] });
+  expect(run('http://localhost:5173/app', { external: true }))
+    .toEqual({ handled: true, calls: ['out:http://localhost:5173/app'] });
+  expect(run('file:///tmp/a.txt')).toEqual({ handled: false, calls: [] });
 });

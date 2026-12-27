@@ -11,6 +11,7 @@ export interface StorageSettingsHandlers {
   measureStorage: () => Promise<StorageUsage[]>;
   previewCleanup: () => Promise<CleanupPreview>;
   runCleanup: () => Promise<void>;
+  clearBrowserData?: () => Promise<void>;
 }
 
 function line(className: string, text = ''): HTMLElement {
@@ -34,7 +35,9 @@ export function createStorageSettings(handlers: StorageSettingsHandlers) {
       const usage = await handlers.measureStorage();
       const preview = await handlers.previewCleanup();
       if (current !== sequence) return;
-      el.replaceChildren(usageList(usage), cleanupBox(preview));
+      const children = [usageList(usage), cleanupBox(preview)];
+      if (handlers.clearBrowserData) children.push(browserBox(handlers.clearBrowserData));
+      el.replaceChildren(...children);
     } catch {
       if (current === sequence) el.replaceChildren(line('settings-storage-note is-error', t('storage_page.failed')));
     }
@@ -101,6 +104,54 @@ export function createStorageSettings(handlers: StorageSettingsHandlers) {
     });
     actions.append(ask);
     box.append(summary, actions);
+    return box;
+  }
+
+  function browserBox(clearBrowserData: () => Promise<void>): HTMLElement {
+    const box = document.createElement('div');
+    box.className = 'settings-card settings-storage-browser';
+    const note = line('settings-storage-note', t('storage_page.browser_note'));
+    const actions = document.createElement('div');
+    actions.className = 'settings-storage-actions';
+
+    const ask = createUiButton({
+      label: t('storage_page.browser_clear'), size: 'sm', className: 'settings-browser-clear',
+      onClick: () => {
+        note.classList.remove('is-error');
+        note.textContent = t('storage_page.browser_confirm');
+        actions.replaceChildren(cancel, confirm);
+      },
+    });
+    const cancel = createUiButton({
+      label: t('storage_page.cancel'), size: 'sm', variant: 'ghost', className: 'settings-browser-cancel',
+      onClick: () => {
+        note.classList.remove('is-error');
+        note.textContent = t('storage_page.browser_note');
+        actions.replaceChildren(ask);
+      },
+    });
+    const confirm = createUiButton({
+      label: t('storage_page.browser_confirm_yes'), size: 'sm', variant: 'danger', className: 'settings-browser-confirm',
+      onClick: async () => {
+        cancel.disabled = true;
+        setButtonBusy(confirm, true, t('storage_page.browser_clearing'));
+        try {
+          await clearBrowserData();
+          setButtonBusy(confirm, false);
+          cancel.disabled = false;
+          note.classList.remove('is-error');
+          note.textContent = t('storage_page.browser_done');
+          actions.replaceChildren(ask);
+        } catch {
+          setButtonBusy(confirm, false);
+          cancel.disabled = false;
+          note.classList.add('is-error');
+          note.textContent = t('storage_page.browser_failed');
+        }
+      },
+    });
+    actions.append(ask);
+    box.append(note, actions);
     return box;
   }
 

@@ -32,6 +32,19 @@ pub fn allowed_in_page(url: &Url, main_frame: bool) -> bool {
     }
 }
 
+/// Only plain web links without credentials may be handed to the system browser.
+pub fn can_open_external(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https") && url.username().is_empty() && url.password().is_none()
+}
+
+/// Popups may open an allowed address or start on `about:blank` before the opener writes into them.
+pub fn allowed_popup(url: Option<&Url>, own: &str) -> bool {
+    match url {
+        None => true,
+        Some(url) => allowed(url, own) || (url.scheme() == "about" && url.path() == "blank"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -64,5 +77,18 @@ mod tests {
         assert!(allowed_in_page(&data, false) && !allowed_in_page(&data, true));
         assert!(allowed_in_page(&Url::parse("about:blank").unwrap(), true));
         assert!(!allowed_in_page(&Url::parse("file:///tmp/a").unwrap(), false));
+    }
+
+    #[test]
+    fn validates_external_and_popup_addresses() {
+        assert!(can_open_external(&Url::parse("https://example.com/a.zip").unwrap()));
+        assert!(can_open_external(&Url::parse("http://localhost:5173/file").unwrap()));
+        assert!(!can_open_external(&Url::parse("file:///etc/passwd").unwrap()));
+        assert!(!can_open_external(&Url::parse("https://user:pass@example.com").unwrap()));
+        assert!(allowed_popup(None, "127.0.0.1:4321"));
+        assert!(allowed_popup(Some(&Url::parse("about:blank").unwrap()), "127.0.0.1:4321"));
+        assert!(allowed_popup(Some(&Url::parse("https://github.com/login/oauth/authorize").unwrap()), "127.0.0.1:4321"));
+        assert!(!allowed_popup(Some(&Url::parse("http://example.com").unwrap()), "127.0.0.1:4321"));
+        assert!(!allowed_popup(Some(&Url::parse("http://127.0.0.1:4321/").unwrap()), "127.0.0.1:4321"));
     }
 }

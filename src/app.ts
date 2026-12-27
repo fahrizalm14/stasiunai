@@ -31,7 +31,7 @@ import { createPopoverMenu } from './ui/conv-menu.js';
 import { createFolderPicker } from './ui/folder-picker.js';
 import { createFilePicker } from './ui/file-picker.js';
 import { openNotificationChat } from './ui/notification-click.js';
-import { listenForNotificationClicks, setTauriQuitGuard } from './platform/tauri.js';
+import { listenForNotificationClicks, setTauriLinkHandler, setTauriQuitGuard } from './platform/tauri.js';
 import { pickedFiles } from './ui/picked-files.js';
 import { createProjectDialog } from './ui/projects.js';
 import { createDeleteChatDialog } from './ui/delete-chat-dialog.js';
@@ -709,6 +709,11 @@ function mountChatShell() {
     })?.agent ?? null : null,
     onContinueWith: (agent, messageId) => { if (agent) void turns.continueWith(agent, messageId); },
   });
+
+  setTauriLinkHandler((href, { external }) => openWebLink(href, {
+    openInPanel: url => rightPanel?.openBrowser(url),
+    openOutside: url => { window.open(url, '_blank', 'noopener'); },
+  }, { external }));
 
   const sideChats = createSideChats({
     store, getPlatform: () => (canSend(store.state) ? activePlatform : null),

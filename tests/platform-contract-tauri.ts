@@ -1,12 +1,14 @@
 import { lockData, LOCK_FILE, LOCK_SQL } from '../src/platform/data-lock.js';
 import { createRelaySessions } from '../src/platform/relay-sessions.js';
-import { createTauriPlatform, createTauriRelay, keepTauriLinksOutside, setTauriQuitGuard, tauriBrowser } from '../src/platform/tauri.js';
+import { createTauriPlatform, createTauriRelay, keepTauriLinksOutside, setTauriQuitGuard } from '../src/platform/tauri.js';
+import type { BrowserEvent } from '../src/platform/contract.js';
 import { createArtifactFrame, releaseArtifactPreview } from '../src/ui/artifact-preview.js';
 import { createBrowserTab } from '../src/ui/panel-browser.js';
 import { createMarkdownView } from '../src/ui/markdown.js';
 import { contractCases } from './platform-contract.js';
 
 const platform = createTauriPlatform();
+const browser = platform.browser!;
 const home = await platform.fs.home();
 const results: Record<string, string> = {};
 const sessions = createRelaySessions(createTauriRelay());
@@ -117,6 +119,18 @@ await check('artifact iframe denies native command and runs script', async () =>
 });
 
 // The bundled fixture page has no styles; give the Browser tab a size for its native view.
+const recordedEvents: BrowserEvent[] = [];
+const observedBrowser = {
+  ...browser,
+  listen(onEvent: (event: BrowserEvent) => void) {
+    return browser.listen(event => {
+      recordedEvents.push(event);
+      onEvent(event);
+    });
+  },
+};
+const activeBrowserId = 'chat-1';
+
 function mountBrowser() {
   const container = document.createElement('section');
   container.style.cssText = 'position: fixed; left: 40px; top: 60px; width: 400px; height: 300px; display: flex';
@@ -125,26 +139,37 @@ function mountBrowser() {
   // The Browser tab replaces the content of its container.
   document.head.append(style);
   document.body.append(container);
-  return { container, browser: createBrowserTab(container) };
+  const tab = createBrowserTab(container, { getBrowser: () => observedBrowser });
+  tab.onShow();
+  return { container, browser: tab };
 }
 
-async function pageState(ready: (state: Awaited<ReturnType<typeof tauriBrowser.state>>) => boolean, label: string) {
+async function pageState(ready: (state: Awaited<ReturnType<typeof browser.state>>) => boolean, label: string, id = activeBrowserId) {
   const deadline = Date.now() + 8000;
   await platform.fs.appendText(`${home}/progress`, `  wait ${label}\n`);
-  let state = await tauriBrowser.state();
+  let state = await browser.state(id);
   while (!ready(state)) {
     if (Date.now() > deadline) throw new Error(`${label}: ${JSON.stringify(state)}`);
     await new Promise(resolve => setTimeout(resolve, 100));
-    state = await tauriBrowser.state();
+    state = await browser.state(id);
   }
   return state;
 }
 
+async function waitForEvent(match: (event: BrowserEvent) => boolean, label: string) {
+  const deadline = Date.now() + 8000;
+  await platform.fs.appendText(`${home}/progress`, `  wait event ${label}\n`);
+  while (!recordedEvents.some(match)) {
+    if (Date.now() > deadline) throw new Error(`event ${label}: ${JSON.stringify(recordedEvents.slice(-5))}`);
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+}
+
 const browserTab = mountBrowser();
+const fixtureBaseUrl = await platform.fs.readText(`${home}/browser-fixture-url`);
 
 await check('Browser native view shows a page that cannot reach native commands', async () => {
-  const url = await platform.fs.readText(`${home}/browser-fixture-url`);
-  if (!browserTab.browser.open(url)) throw new Error('Browser tab refused the fixture URL');
+  if (!browserTab.browser.open(fixtureBaseUrl)) throw new Error('Browser tab refused the fixture URL');
   if (browserTab.container.querySelector('iframe')) throw new Error('The Tauri app mounted an iframe');
   const state = await pageState(page => page.visible && ['blocked', 'reachable'].includes(page.title), 'fixture page');
   if (state.title !== 'blocked') throw new Error('The page reached a native command');
@@ -201,20 +226,85 @@ await check('Browser native view hides under HTML and with the tab', async () =>
   }
 });
 
+await check('Browser native view syncs back, forward, title, and real URL', async () => {
+  const page2Url = new URL('/page2', fixtureBaseUrl).href;
+  await browser.navigate(activeBrowserId, page2Url);
+  await pageState(page => page.url === page2Url && page.title === 'Page Two' && page.canGoBack && !page.canGoForward, 'page2');
+  await browser.back(activeBrowserId);
+  await pageState(page => page.url === fixtureBaseUrl && !page.canGoBack && page.canGoForward, 'back to page1');
+  await browser.forward(activeBrowserId);
+  await pageState(page => page.url === page2Url && page.title === 'Page Two', 'forward to page2');
+});
+
 await check('Browser native view rejects other addresses', async () => {
   const own = location.href;
   for (const url of ['file:///etc/hosts', 'tauri://localhost/', own, 'javascript:alert(1)', 'http://example.com/', 'https://u:p@example.com/']) {
-    const refused = await tauriBrowser.navigate(url).then(() => false, () => true);
+    const refused = await browser.navigate(activeBrowserId, url).then(() => false, () => true);
     if (!refused) throw new Error(`Accepted ${url}`);
   }
+  for (const url of ['file:///etc/hosts', 'javascript:alert(1)']) {
+    const refused = await browser.openExternal(url).then(() => false, () => true);
+    if (!refused) throw new Error(`openExternal accepted ${url}`);
+  }
+  await browser.openExternal('https://example.com/ext');
+  if (await platform.fs.readText(`${home}/opened-link`) !== 'https://example.com/ext') {
+    throw new Error('openExternal did not write allowed link');
+  }
+});
+
+await check('Browser native view reports failed load errors', async () => {
+  const closedUrl = await platform.fs.readText(`${home}/browser-closed-url`);
+  await browser.navigate(activeBrowserId, closedUrl);
+  const state = await pageState(page => page.error !== null && !page.loading, 'failed load');
+  if (!state.error?.message) throw new Error(`Missing error message: ${JSON.stringify(state.error)}`);
+});
+
+await check('Browser native view blocks downloads and emits download-blocked event', async () => {
+  recordedEvents.length = 0;
+  const downloadUrl = new URL('/download', fixtureBaseUrl).href;
+  await browser.navigate(activeBrowserId, downloadUrl);
+  await waitForEvent(event => event.event === 'download-blocked' && event.url === downloadUrl, 'download-blocked');
+});
+
+await check('Browser native view denies media and geolocation by default', async () => {
+  const permsUrl = new URL('/permissions', fixtureBaseUrl).href;
+  await browser.navigate(activeBrowserId, permsUrl);
+  const state = await pageState(page => !page.loading && page.url === permsUrl && page.title !== 'pending' && page.title !== '', 'permissions');
+  if (state.title !== 'perms-denied') throw new Error(`Unexpected permissions result: ${state.title}`);
+});
+
+await check('Browser native popup shares session cookie with opener and closes cleanly', async () => {
+  const popupUrl = new URL('/popup-host', fixtureBaseUrl).href;
+  await browser.navigate(activeBrowserId, popupUrl);
+  const state = await pageState(page => !page.loading && page.url === popupUrl && page.title !== 'popup-waiting' && page.title !== '', 'popup');
+  if (state.title !== 'popup-ok') throw new Error(`Unexpected popup result: ${state.title}`);
+});
+
+await check('Browser clearData removes in-memory cookies', async () => {
+  await browser.clearData();
+  const cookieUrl = new URL('/cookie-check', fixtureBaseUrl).href;
+  await browser.navigate(activeBrowserId, cookieUrl);
+  const state = await pageState(page => !page.loading && page.url === cookieUrl && page.title !== 'loading' && page.title !== '', 'cookie cleared');
+  if (state.title !== 'empty') throw new Error(`Cookie survived clearData: ${state.title}`);
+});
+
+await check('Browser LRU pool evicts oldest inactive chat beyond 6 views', async () => {
+  const ids = ['lru-1', 'lru-2', 'lru-3', 'lru-4', 'lru-5', 'lru-6'];
+  for (const id of ids) {
+    await browser.navigate(id, new URL('/page2', fixtureBaseUrl).href);
+  }
+  await pageState(page => !page.alive, 'lru-1 evicted', 'lru-1');
+  const active = await browser.state(activeBrowserId);
+  if (!active.alive) throw new Error('Active chat-1 was evicted instead of inactive lru-1');
+  for (const id of ids) await browser.close(id);
 });
 
 await check('Browser native view opens github.com', async () => {
   // Needs a network connection.
-  await tauriBrowser.navigate('https://github.com/');
+  await browser.navigate(activeBrowserId, 'https://github.com/');
   await pageState(page => page.url.startsWith('https://github.com') && page.title.includes('GitHub'), 'GitHub');
   browserTab.browser.setConversation({ id: 'other' } as Parameters<typeof browserTab.browser.setConversation>[0]);
-  await pageState(page => !page.url && !page.visible, 'closed view');
+  await pageState(page => !page.visible, 'hidden view after chat switch');
   browserTab.container.remove();
 });
 

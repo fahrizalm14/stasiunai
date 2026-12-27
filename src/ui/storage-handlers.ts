@@ -29,5 +29,10 @@ export function createStorageHandlers(getPlatform: () => Platform | null, source
       await approveCleanup(repo);
       await workspace.retryCleanup();
     },
+    async clearBrowserData() {
+      const browser = getPlatform()?.browser;
+      if (!browser) throw new Error('Browser native tidak tersedia.');
+      await browser.clearData();
+    },
   };
 }

@@ -36,10 +36,18 @@ fn main() {
         "app_set_quit_guard",
         "relay_listen",
         "relay_send",
+        "browser_listen",
         "browser_navigate",
         "browser_place",
+        "browser_back",
+        "browser_forward",
+        "browser_reload",
+        "browser_stop",
+        "browser_find",
         "browser_close",
         "browser_state",
+        "browser_clear_data",
+        "browser_open_external",
     ];
     tauri_build::try_build(tauri_build::Attributes::new()
         .app_manifest(tauri_build::AppManifest::new().commands(commands)))
