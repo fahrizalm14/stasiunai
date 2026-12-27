@@ -8,6 +8,7 @@ import { createIcon } from '../icons.js';
 import { currentIconMode, watchIconMode } from '../icon.js';
 import { createUiButton } from '../primitives.js';
 import { createAppBridge, ViewError, type AppBridge, type DisplayMode } from './bridge.js';
+import { renderPermission, type PermissionRequest } from './permission.js';
 import { createPlacement, type Placement } from './placement.js';
 import { createProxyFrame, type ProxyFrame } from './proxy.js';
 
@@ -163,7 +164,7 @@ export function createAppView(source: AppViewSource, host: AppViewHost): AppView
   });
 
   /** One question at a time. Closing the view answers "no". */
-  function ask(text: string, detail: string, yes: string, no: string): Promise<boolean> {
+  function ask(request: PermissionRequest): Promise<boolean> {
     const next = questions.then(() => new Promise<boolean>(resolve => {
       if (closed) return resolve(false);
       const finish = (answer: boolean) => {
@@ -173,17 +174,7 @@ export function createAppView(source: AppViewSource, host: AppViewHost): AppView
         resolve(answer);
       };
       endQuestion = () => finish(false);
-      const message = document.createElement('p');
-      message.textContent = text;
-      const extra = document.createElement('code');
-      extra.textContent = detail;
-      const buttons = document.createElement('div');
-      buttons.className = 'mcp-app-actions';
-      buttons.append(
-        createUiButton({ label: no, variant: 'secondary', size: 'sm', onClick: () => finish(false) }),
-        createUiButton({ label: yes, variant: 'primary', size: 'sm', onClick: () => finish(true) }),
-      );
-      notice.replaceChildren(message, extra, buttons);
+      renderPermission(notice, source.server, request, finish);
       notice.hidden = false;
     }));
     questions = next;
@@ -196,7 +187,7 @@ export function createAppView(source: AppViewSource, host: AppViewHost): AppView
     if (permission === 'ask' && !granted.has(tool)) {
       let answer = asking.get(tool);
       if (!answer) {
-        answer = ask(t('apps.ask_tool'), `${source.server} · ${tool} ${JSON.stringify(args)}`.slice(0, 400), t('apps.allow'), t('apps.reject'));
+        answer = ask({ tool, args });
         asking.set(tool, answer);
         void answer.finally(() => asking.delete(tool));
       }
@@ -215,7 +206,7 @@ export function createAppView(source: AppViewSource, host: AppViewHost): AppView
     const key = JSON.stringify([source.server, origins]);
     let allowed = networkAnswers.get(key);
     if (allowed === undefined) {
-      allowed = await ask(t('apps.ask_network'), origins.join(' '), t('apps.allow'), t('apps.no_network'));
+      allowed = await ask({ origins });
       if (!closed) networkAnswers.set(key, allowed);
     }
     return allowed ? source.csp : { connect: [], resource: [] };

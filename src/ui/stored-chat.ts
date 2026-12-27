@@ -2,6 +2,7 @@ import { createConversation, isEmptyDraft, nextId } from './state.js';
 import type { AgentId, AppState, ChatMessage, Conversation, EffortLevel } from './state.js';
 import { limitStepDetail, pickUsage } from '../core/agents/common.js';
 import { sanitizeStepInfo } from '../core/step-info.js';
+import { restoreSnapshot } from '../core/mcp/snapshot.js';
 import { readPlanBlocks } from '../core/plans.js';
 import { restoreTurnOutcome } from './turn-outcome.js';
 import type { ConversationRecord, MessageRecord } from '../core/store/records.js';
@@ -28,6 +29,7 @@ export function mapStoredMessage(row: MessageRecord): ChatMessage {
   const rawSteps = Array.isArray(row.steps) ? row.steps : [];
   const steps = rawSteps.map((step) => {
     const info = sanitizeStepInfo(step?.info);
+    const app = restoreSnapshot(step?.app);
     const backgroundInterrupted = step?.background === true
       && (step.backgroundInterrupted === true || step.state === 'running');
     return {
@@ -42,6 +44,7 @@ export function mapStoredMessage(row: MessageRecord): ChatMessage {
       ...(step?.background === true ? { background: true } : {}),
       ...(backgroundInterrupted ? { backgroundInterrupted: true } : {}),
       ...(info ? { info } : {}),
+      ...(app ? { app } : {}),
     };
   });
 

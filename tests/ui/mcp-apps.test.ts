@@ -7,6 +7,9 @@ import { openMcpSession } from '../../src/core/mcp/session.js';
 import type { AppSnapshot } from '../../src/core/types.js';
 import { field } from '../../src/core/untrusted.js';
 import { createChatViews } from '../../src/ui/mcp-app/chat-views.js';
+import { parseStepsColumn } from '../../src/core/store/json-columns.js';
+import { mapStoredMessage } from '../../src/ui/stored-chat.js';
+import { storedRow } from './partial-fixtures.js';
 import type { AgentStep } from '../../src/ui/state.js';
 import { must } from '../platform/mock.js';
 import { requireAll, requireElement, requireMatch, type TestElement } from './dom-fixture.js';
@@ -34,12 +37,20 @@ test('a shortcut opens the table without an agent and view changes never run the
   const { view, counts } = setup;
   const tab = setup.tab();
   tab.onShow();
+  const list = requireElement<TestElement>(view, '.panel-apps-list');
+  press(view, 'Tambah pintasan');
+  expect(list.hidden).toBe(true);
+  press(view, 'Kembali ke daftar');
+  expect(list.hidden).toBe(false);
+  expect(document.activeElement?.textContent).toContain('Tambah pintasan');
   press(view, 'Tambah pintasan');
   const candidate = await until(() => requireAll<TestElement>(view, '.panel-apps-open').find(item => item.textContent.includes('uji')));
   expect(requireAll(view, '.panel-apps-open')).toHaveLength(2);
   expect(view.textContent).not.toContain('plain_text');
   candidate.dispatchEvent(new Event('click'));
   const saved = await until(() => requireAll<TestElement>(view, '.panel-apps-open').find(item => item.dataset.id));
+  expect(document.activeElement).toBe(saved);
+  expect(requireAll(view, '.panel-apps-open')).toHaveLength(1);
   expect(counts()).toEqual({});
 
   saved.dispatchEvent(new Event('click'));
@@ -56,6 +67,8 @@ test('a shortcut opens the table without an agent and view changes never run the
 
   const filtering = table.request('tools/call', { name: 'filter_rows', arguments: { filter: 'kopi' } });
   await until(() => requireElement<TestElement>(view, '.mcp-app-notice').textContent.includes('filter_rows'));
+  const details = requireElement<TestElement>(view, '.mcp-app-request');
+  expect(requireAll(details, 'code').map(item => item.textContent)).toEqual(['filter_rows', JSON.stringify({ filter: 'kopi' }, null, 2)]);
   press(requireElement<TestElement>(view, '.mcp-app-notice'), 'Izinkan');
   expect(rows(await filtering)).toEqual([1]);
 
@@ -68,7 +81,7 @@ test('a shortcut opens the table without an agent and view changes never run the
   expect(table.sent.filter(item => item.method === 'ui/notifications/tool-input')).toHaveLength(1);
   expect(counts()).toEqual(before);
 
-  press(view, 'Kembali');
+  press(view, 'Kembali ke daftar');
   expect(document.activeElement?.textContent).toContain('uji');
   await until(() => !table.frame.isConnected);
 }), 15_000);
@@ -114,6 +127,8 @@ test('chat view keeps one frame while streaming, filters without a turn, and mov
   const stage = requireElement<TestElement>(chat.el, '.mcp-app-stage');
   press(chat.el as unknown as TestElement, 'Buka di panel');
   expect(stage.dataset.placement).toBe('panel');
+  // The slot needs a flex parent to fill the panel instead of collapsing to zero height.
+  expect(view.className.split(/\s+/)).toContain('panel-tab-view');
   expect(requireElement<TestElement>(view, '.panel-apps-view').hidden).toBe(false);
   tab().onClose();
   expect(stage.dataset.placement).toBe('home');
@@ -125,6 +140,25 @@ test('chat view keeps one frame while streaming, filters without a turn, and mov
   await until(() => !table.frame.isConnected);
 }));
 
+function reopen(...apps: unknown[]) {
+  const steps = parseStepsColumn(JSON.stringify(apps.map((app, index) => ({
+    id: String(index), kind: 'tool', title: 'show_rows', state: 'done', app,
+  }))));
+  return mapStoredMessage(storedRow({ role: 'assistant', status: 'done', steps })).steps ?? [];
+}
+
+test('history keeps error cards and ignores invalid view paths and unsafe origins', () => {
+  const base = { title: 'Table', server: 'uji', tool: 'show_rows' };
+  const error = { ...base, error: 'Tidak tersedia' };
+  const steps = reopen(error, { ...base, html: '../file' }, {
+    ...base, html: 'a'.repeat(64), csp: { connect: ['https://example.org', 'file:///tmp'], resource: 123 },
+  });
+  expect(steps.map(step => step.id)).toEqual(['0', '1', '2']);
+  expect(steps[0].app).toEqual(error);
+  expect(steps[1].app).toBeUndefined();
+  expect(steps[2].app?.csp).toEqual({ connect: ['https://example.org'], resource: [] });
+});
+
 test('opening history reads the stored view, and calls end safely when the session is gone', () => withApps(async (setup, views) => {
   const { access, platform, scope, counts, preset } = setup;
   const app = await agentCall(setup);
@@ -133,7 +167,9 @@ test('opening history reads the stored view, and calls end safely when the sessi
   await setup.hub.dispose();
   Object.assign(platform, { mcp: createMcpHub(platform, { home: scope.folder }) });
   const chat = createChatViews({ createAppView: access.chatView });
-  chat.update([step(app)]);
+  const restored = reopen(app);
+  expect(restored[0].app).toEqual(app);
+  chat.update(restored);
   const table = await until(() => views[0]);
   await table.start();
   await until(() => table.sent.some(item => item.method === 'ui/notifications/tool-result'));
@@ -173,6 +209,8 @@ test('a rejected question blocks the call, and a broken view leaves text in the 
   await table.start();
   const asked = table.request('tools/call', { name: 'filter_rows', arguments: {} });
   await until(() => requireElement<TestElement>(chat.el, '.mcp-app-notice').children.length);
+  const details = requireElement<TestElement>(chat.el, '.mcp-app-request');
+  expect(requireAll(details, 'code').map(item => item.textContent)).toEqual(['filter_rows']);
   press(requireElement<TestElement>(chat.el, '.mcp-app-notice'), 'Tolak');
   expect((await asked).error).toBeTruthy();
   await until(() => chat.el.querySelector('.mcp-app-text'));
