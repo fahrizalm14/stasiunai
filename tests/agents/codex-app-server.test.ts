@@ -148,6 +148,8 @@ for await (const line of console) {
 function run(mode: string, extra: Partial<AgentOptions> = {}) {
   const platform = createNodePlatform();
   const spawn = platform.proc.spawn;
+  // The spawned process is a fixture, so the test must not depend on an installed CLI.
+  platform.fs.exists = async () => true;
   let exited!: (result: [number | null, string | null]) => void;
   const exit = new Promise<[number | null, string | null]>(resolve => { exited = resolve; });
   platform.proc.spawn = (_cmd, _args, opts) => {

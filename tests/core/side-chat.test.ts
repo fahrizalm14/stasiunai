@@ -109,7 +109,7 @@ test('askSideChat sends the fork as read-only and returns adapter events', async
         });
       },
     },
-    fs: { home: async () => '/home/test' },
+    fs: { home: async () => '/home/test', exists: async () => true },
   });
   const events: AgentEvent[] = [];
   for await (const event of askSideChat(fake, { sessionId: 'parent-1', cwd: '/test', question: 'Apa?', history: [] })) events.push(event);
@@ -139,7 +139,7 @@ test('askSideChat forks Antigravity via clean read-only ACP session', async () =
   const sent: Array<{ id?: number; method?: string; params?: { cwd?: string; mcpServers?: unknown[]; sessionId?: string; prompt?: Array<{ text: string }> } }> = [];
   const fake = mockPlatform({
     kind: 'desktop',
-    fs: { home: async () => '/home/test' },
+    fs: { home: async () => '/home/test', exists: async () => true },
     proc: {
       spawn(command, args) {
         seen.push({ command, args });
