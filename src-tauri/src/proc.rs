@@ -1,5 +1,5 @@
 //! Processes: absolute path, argument array, no shell, own process group, output over a Channel.
-use crate::{Fail, Host};
+use crate::{login_path, Fail, Host};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -152,9 +152,9 @@ pub(crate) fn pump(mut pipe: impl Read, mut emit: impl FnMut(String)) {
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub fn proc_spawn(
+pub async fn proc_spawn(
     webview: Webview,
     gate: State<'_, Host>,
     cmd: String,
@@ -167,6 +167,12 @@ pub fn proc_spawn(
 ) -> Result<Started, Fail> {
     if !Path::new(&cmd).is_absolute() {
         return Err(Fail::new("EINVAL", "Path perintah harus absolut."));
+    }
+    if login_path::needed_by(&cmd) {
+        // Off the async workers, so commands that need no PATH keep starting meanwhile.
+        let path = gate.path.clone();
+        tauri::async_runtime::spawn_blocking(move || path.wait()).await
+            .map_err(|error| Fail::new("EIO", &error.to_string()))?;
     }
     let mut command = Command::new(&cmd);
     command.args(&args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
