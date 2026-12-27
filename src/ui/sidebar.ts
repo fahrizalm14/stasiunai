@@ -4,6 +4,7 @@ import { createUiButton } from './primitives.js';
 import { createBrandMarkSvg } from './icon.js';
 import { createIcon } from './icons.js';
 import { createSidebarLists } from './sidebar-lists.js';
+import { createRemoteHostSwitcher, type RemoteHostSwitcherHandlers } from './remote-host-switcher.js';
 import { getLocale, t, type Locale } from '../core/i18n/index.js';
 import type { AppState, Conversation, Project } from './state.js';
 import type { MenuItem } from './conv-menu.js';
@@ -29,6 +30,7 @@ export interface SidebarHandlers {
   toggleButton?: HTMLElement;
   onStopConversation?: (id: string) => void;
   getConversationStatus?: (conv: Conversation) => ReturnType<typeof sidebarConversationStatus>;
+  remote?: RemoteHostSwitcherHandlers;
 }
 
 /** Create and manage the sidebar UI. */
@@ -209,9 +211,11 @@ export function createSidebar(container: HTMLElement, handlers: SidebarHandlers)
   quotaBtn.append(quotaMeter, quotaText);
   quotaBtn.addEventListener('click', () => handlers.onOpenQuota?.(quotaBtn));
 
+  const remoteSwitcher = handlers.remote ? createRemoteHostSwitcher(handlers.remote, container.ownerDocument.body) : null;
+
   footer.append(settingsBtn, quotaBtn);
 
-  container.replaceChildren(brandRow, actions, scrollBody, footer);
+  container.replaceChildren(...(remoteSwitcher ? [brandRow, actions, scrollBody, remoteSwitcher.el, footer] : [brandRow, actions, scrollBody, footer]));
 
   // Static labels follow the active language. render() re-applies them when the language changes.
   let appliedLocale: Locale | null = null;
@@ -275,6 +279,7 @@ export function createSidebar(container: HTMLElement, handlers: SidebarHandlers)
     quotaBtn.setAttribute('aria-label', `Kuota: ${quotaTitle}`);
 
     latestState = state;
+    remoteSwitcher?.render();
     renderLists(pluginOpen ? { ...state, activeConversationId: '' } : state);
   }
 

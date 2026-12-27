@@ -4,6 +4,7 @@ import { createExtractModeField } from './memory-setting.js';
 import { AGENTS, EFFORTS, PERMISSIONS } from './agents.js';
 import { normalizePermission } from './state.js';
 import { createStorageSettings, type StorageSettingsHandlers } from './settings-storage.js';
+import { createRemoteSettings, type RemoteSettingsHandlers } from './settings-remote.js';
 import { manageDialog } from './dialog-lifecycle.js';
 import { setButtonBusy } from './spinner.js';
 import { createIcon } from './icons.js';
@@ -26,6 +27,7 @@ export interface SettingsDialogHandlers extends CodeAppearanceSettingsHandlers {
   getExtractMode?: () => Promise<string>;
   onSetExtractMode?: (mode: string) => Promise<void>;
   storage?: StorageSettingsHandlers;
+  remote?: RemoteSettingsHandlers;
 }
 
 function isAgentId(value: string): value is AgentId {
@@ -71,12 +73,14 @@ export function createSettingsDialog(mountPoint: HTMLElement, handlers: Settings
     { id: 'defaults', label: 'Default chat', icon: 'layers', el: null },
     { id: 'memory', label: 'Memori', icon: 'sparkle', el: null },
     { id: 'storage', label: 'Penyimpanan', icon: 'folder', el: null },
+    { id: 'remote', label: 'Remote', icon: 'globe', el: null },
   ];
 
   const navButtons = new Map<string, HTMLButtonElement>();
   let activeNavId = 'general';
   // Disk usage is measured only when its page is opened.
   const storage = handlers.storage ? createStorageSettings(handlers.storage) : null;
+  const remote = handlers.remote ? createRemoteSettings(handlers.remote) : null;
 
   let paneHeadingRef: HTMLElement | null = null;
   let paneBodyRef: HTMLElement | null = null;
@@ -96,6 +100,7 @@ export function createSettingsDialog(mountPoint: HTMLElement, handlers: Settings
     if (paneHeadingRef) paneHeadingRef.textContent = valid.label;
     if (paneBodyRef) paneBodyRef.scrollTop = 0;
     if (activeNavId === 'storage') void storage?.show();
+    if (activeNavId === 'remote') void remote?.show();
   }
 
   for (const def of navDefs) {
@@ -360,6 +365,10 @@ export function createSettingsDialog(mountPoint: HTMLElement, handlers: Settings
     navDefs[3].el = storage.el;
     paneBody.append(storage.el);
   }
+  if (remote) {
+    navDefs[4].el = remote.el;
+    paneBody.append(remote.el);
+  }
   pane.append(paneHeader, paneBody);
   layout.append(nav, pane);
   dialog.append(layout);
@@ -381,6 +390,8 @@ export function createSettingsDialog(mountPoint: HTMLElement, handlers: Settings
       void extractSync;
       const storageBtn = navButtons.get('storage');
       if (storageBtn) storageBtn.hidden = !storageReady || !storage;
+      const remoteBtn = navButtons.get('remote');
+      if (remoteBtn) remoteBtn.hidden = !remote;
       unavailableBox.hidden = storageReady;
       errorEl.hidden = true;
       errorEl.textContent = '';
