@@ -312,6 +312,11 @@ export function setTauriQuitGuard(guard: QuitGuard | null) {
   return call<void>('app_set_quit_guard', { guard });
 }
 
+/** Resolve the absolute path of the running StasiunAI native binary for LaunchAgent registration. */
+export function getTauriExecutablePath() {
+  return call<string>('remote_get_executable_path');
+}
+
 /** Control whether closing the main window hides it (keep host alive) or quits. */
 export function setTauriKeepAliveOnClose(keepAlive: boolean) {
   return call<void>('remote_set_keep_alive', { keepAlive });

@@ -147,6 +147,7 @@ fn main() {
     assert!(home.is_absolute() && home.is_dir(), "invalid home directory");
     let instance = lifecycle::Instance::claim(&home.join(".stasiunai")).expect("claim the app instance");
     let Some(instance) = instance else { return };
+    let start_in_background = remote::is_background_host_args(std::env::args());
     let host = Host {
         home, mock_home,
         path: Arc::default(),
@@ -156,7 +157,7 @@ fn main() {
         relay: relay::Relay::default(),
         data_lock: Mutex::default(),
         quit_guard: Mutex::default(),
-        keep_alive_on_close: AtomicBool::new(true),
+        keep_alive_on_close: AtomicBool::new(false),
     };
     host.cache_login_path();
 
@@ -178,7 +179,7 @@ fn main() {
             browser_agent::browser_agent_allow, browser_agent::browser_agent_blocked, browser_agent::browser_agent_read,
             browser_agent::browser_agent_action, browser_agent::browser_agent_console, browser_agent::browser_agent_screenshot,
             lifecycle::app_lock_data, lifecycle::app_set_quit_guard, relay::relay_listen, relay::relay_send,
-            remote::remote_set_keep_alive, remote::remote_get_launch_agent_status, remote::remote_set_launch_agent,
+            remote::remote_get_executable_path, remote::remote_set_keep_alive, remote::remote_get_launch_agent_status, remote::remote_set_launch_agent,
         ])
         .setup(move |app| {
             instance.show_on_wake(app.handle().clone())?;
@@ -217,8 +218,8 @@ fn main() {
                 .background_throttling(BackgroundThrottlingPolicy::Disabled)
                 .on_page_load(move |window, payload| match payload.event() {
                     PageLoadEvent::Started => release_page(window.app_handle(), relay::MAIN),
-                    // A reload in the background must not bring the window forward.
-                    PageLoadEvent::Finished => if !shown.swap(true, Ordering::Relaxed) {
+                    // A reload in the background or a LaunchAgent --background-host launch must not show the window.
+                    PageLoadEvent::Finished => if !start_in_background && !shown.swap(true, Ordering::Relaxed) {
                         let _ = window.show();
                     },
                 })

@@ -128,6 +128,14 @@ export function createRemotePairingService(storage: RemoteStorageAdapter, option
     return state.devices.find(item => item.deviceTokenHash !== null && timingSafeEqual(item.deviceTokenHash, hash));
   }
 
+  function sweepExpiredChallenges(now = Date.now()): void {
+    for (const [id, challenge] of challenges) {
+      if (challenge.consumed || now > challenge.expiresAt) {
+        challenges.delete(id);
+      }
+    }
+  }
+
   return {
     async load(): Promise<void> {
       state = parsePersisted(await storage.read());
@@ -151,6 +159,7 @@ export function createRemotePairingService(storage: RemoteStorageAdapter, option
 
     /** Create a one-time expiring pairing QR challenge. Requires local approval before access is granted. */
     createPairingChallenge(host: { hostId: string; hostName: string; hostUrl: string }, now = Date.now()): PairingChallenge {
+      sweepExpiredChallenges(now);
       const id = randomToken(8);
       const token = randomToken(24);
       const expiresAt = now + ttlMs;
@@ -183,20 +192,26 @@ export function createRemotePairingService(storage: RemoteStorageAdapter, option
       const cleanName = deviceName.trim().slice(0, 80) || 'Perangkat Remote';
       const challenge = Array.from(challenges.values()).find(item => timingSafeEqual(item.token, token));
       if (!challenge) {
+        sweepExpiredChallenges(now);
         return { ok: false, status: 404, code: 'PAIRING_NOT_FOUND', message: 'Kode pairing tidak ditemukan.' };
       }
       if (challenge.consumed) {
+        sweepExpiredChallenges(now);
         return { ok: false, status: 410, code: 'PAIRING_USED', message: 'Kode pairing sudah digunakan.' };
       }
       if (now > challenge.expiresAt) {
+        challenges.delete(challenge.id);
+        sweepExpiredChallenges(now);
         return { ok: false, status: 410, code: 'PAIRING_EXPIRED', message: 'Kode pairing sudah kedaluwarsa.' };
       }
+      sweepExpiredChallenges(now);
       challenge.pendingDeviceName = cleanName;
       return { ok: true, status: 200, challengeId: challenge.id };
     },
 
     /** Return the newest pending pairing request waiting for explicit local approval. */
     getPendingPairing(now = Date.now()): { challengeId: string; deviceName: string; expiresAt: number } | null {
+      sweepExpiredChallenges(now);
       for (const challenge of challenges.values()) {
         if (!challenge.consumed && now <= challenge.expiresAt && challenge.pendingDeviceName) {
           return {
@@ -220,6 +235,7 @@ export function createRemotePairingService(storage: RemoteStorageAdapter, option
 
     /** Explicit local-host approval: consumes the one-time QR challenge and registers the device. */
     async approvePairing(challengeId: string, deviceNameOverride?: string, now = Date.now()): Promise<ApprovedPairingResult> {
+      sweepExpiredChallenges(now);
       const challenge = challenges.get(challengeId);
       if (!challenge) throw new Error('Permintaan pairing tidak ditemukan.');
       if (challenge.consumed) throw new Error('Kode pairing sudah digunakan.');

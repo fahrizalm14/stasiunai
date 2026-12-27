@@ -123,11 +123,12 @@ export function parseTailscaleFunnelJson(rawStdout: string, current: TailscaleSt
 /** Remove any secret-looking material before passing Remote setup context to Side chat. */
 export function redactSecretsForChat(text: string): string {
   return text
-    .replace(/\b(?:pin|token|secret|auth|authorization|bearer|password|key)\s*[:=]\s*["']?[^\s"',}]+["']?/gi, '[DISENSOR]')
+    .replace(/\b(?:pin|token|secret|auth|authorization|bearer|password|key|apikey|api_key)\s*[:=]\s*["']?[^\s"',}]+["']?/gi, '[DISENSOR]')
     .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [DISENSOR]')
+    .replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|tskey-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{16,}|xox[abprs]-[A-Za-z0-9-]{12,}|AIza[A-Za-z0-9_-]{20,})\b/g, '[DISENSOR]')
     .replace(/\b[0-9a-f]{32,}\b/gi, '[DISENSOR]')
-    .replace(/\b\d{6}\b/g, '[PIN-DISENSOR]')
-    .replace(/(\?[^\s)]+)/g, '?[QUERY-DISENSOR]');
+    .replace(/(?<![\w-])\d{6}(?![\w-])/g, '[PIN-DISENSOR]')
+    .replace(/(https?:\/\/[^\s)?#]+)\?[^\s)#]+/gi, '$1?[QUERY-DISENSOR]');
 }
 
 /**

@@ -188,6 +188,17 @@
   justify-content: center;
 }
 
+.remote-host-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 2px;
+}
+
+.remote-host-row .remote-popover-device-actions {
+  padding: 0 10px 4px;
+}
+
 .popover-item-icon {
   color: var(--text-secondary);
 }

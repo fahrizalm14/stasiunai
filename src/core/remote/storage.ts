@@ -3,13 +3,25 @@
 import type { Platform } from '../../platform/contract.js';
 import type { RemoteStorageAdapter } from './types.js';
 
-export type RemoteStorageKey = 'settings' | 'pairing' | 'checkpoints' | 'hosts';
+export type RemoteStorageKey =
+  | 'settings'
+  | 'pairing'
+  | 'checkpoints'
+  | 'hosts'
+  | 'workspace'
+  | 'pendingPairing'
+  | 'commands'
+  | 'events';
 
 export interface RemoteStorageSet {
   settings: RemoteStorageAdapter;
   pairing: RemoteStorageAdapter;
   checkpoints: RemoteStorageAdapter;
   hosts: RemoteStorageAdapter;
+  workspace: RemoteStorageAdapter;
+  pendingPairing: RemoteStorageAdapter;
+  commands: RemoteStorageAdapter;
+  events: RemoteStorageAdapter;
   dir: string | null;
 }
 
@@ -56,25 +68,24 @@ function createFileStorage(platform: Platform, dir: string, fileName: string): R
 
 /** Resolve ~/.stasiunai/remote/ storage adapters for the active platform. */
 export async function createRemoteStorageSet(platform: Platform | null): Promise<RemoteStorageSet> {
+  const memorySet = (): RemoteStorageSet => ({
+    settings: createMemoryStorage(),
+    pairing: createMemoryStorage(),
+    checkpoints: createMemoryStorage(),
+    hosts: createMemoryStorage(),
+    workspace: createMemoryStorage(),
+    pendingPairing: createMemoryStorage(),
+    commands: createMemoryStorage(),
+    events: createMemoryStorage(),
+    dir: null,
+  });
   if (!platform || platform.kind === 'demo' as string || platform.kind === 'fake') {
-    return {
-      settings: createMemoryStorage(),
-      pairing: createMemoryStorage(),
-      checkpoints: createMemoryStorage(),
-      hosts: createMemoryStorage(),
-      dir: null,
-    };
+    return memorySet();
   }
   try {
     const home = (await platform.fs.home()).replace(/\/+$/, '');
     if (!home.startsWith('/')) {
-      return {
-        settings: createMemoryStorage(),
-        pairing: createMemoryStorage(),
-        checkpoints: createMemoryStorage(),
-        hosts: createMemoryStorage(),
-        dir: null,
-      };
+      return memorySet();
     }
     const dir = `${home}/.stasiunai/remote`;
     return {
@@ -82,15 +93,13 @@ export async function createRemoteStorageSet(platform: Platform | null): Promise
       pairing: createFileStorage(platform, dir, 'pairing.json'),
       checkpoints: createFileStorage(platform, dir, 'checkpoints.json'),
       hosts: createFileStorage(platform, dir, 'hosts.json'),
+      workspace: createFileStorage(platform, dir, 'workspace.json'),
+      pendingPairing: createFileStorage(platform, dir, 'pending-pairing.json'),
+      commands: createFileStorage(platform, dir, 'commands.json'),
+      events: createFileStorage(platform, dir, 'events.json'),
       dir,
     };
   } catch {
-    return {
-      settings: createMemoryStorage(),
-      pairing: createMemoryStorage(),
-      checkpoints: createMemoryStorage(),
-      hosts: createMemoryStorage(),
-      dir: null,
-    };
+    return memorySet();
   }
 }

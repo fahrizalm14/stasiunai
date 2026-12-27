@@ -15,7 +15,11 @@ export interface RemoteHostSwitcherHandlers {
   onDisconnectAll: () => Promise<void> | void;
   onRevokeDevice: (deviceId: string) => Promise<void> | void;
   onUnlockDevice: (deviceId: string) => Promise<void> | void;
+  onConnectPeer?: () => void;
   onOpenRemoteSettings?: () => void;
+  onEditPeer?: (host: RemoteHostProfile) => void;
+  onRemovePeer?: (host: RemoteHostProfile) => Promise<void> | void;
+  onRefreshPeers?: () => Promise<void> | void;
 }
 
 const STATUS_LABELS: Record<HostConnectionStatus, string> = {
@@ -74,6 +78,7 @@ export function createRemoteHostSwitcher(handlers: RemoteHostSwitcherHandlers, p
 
   const popover = createPopover(popoverMount ?? slot.ownerDocument?.body ?? document.body ?? slot, { restoreFocusOnDismiss: true });
   let confirmRevokeId: string | null = null;
+  let confirmRemoveHostId: string | null = null;
   let openState = false;
   let contentRoot: HTMLElement | null = null;
 
@@ -101,7 +106,69 @@ export function createRemoteHostSwitcher(handlers: RemoteHostSwitcherHandlers, p
       const meta = el('span', 'remote-host-option-meta', STATUS_LABELS[host.status]);
       item.append(main, meta);
       if (isCurrent) item.append(createIcon('check', { size: 14 }));
-      parts.push(item);
+
+      if (!host.isLocal && (handlers.onEditPeer || handlers.onRemovePeer)) {
+        const hostRow = el('div', 'remote-host-row');
+        hostRow.append(item);
+        const hostActions = el('div', 'remote-popover-device-actions');
+        if (handlers.onEditPeer) {
+          hostActions.append(createUiButton({
+            label: 'Ubah',
+            size: 'sm',
+            variant: 'ghost',
+            onClick: () => {
+              popover.close(false);
+              handlers.onEditPeer?.(host);
+            },
+          }));
+        }
+        if (handlers.onRemovePeer) {
+          if (confirmRemoveHostId === host.id) {
+            hostActions.append(
+              createUiButton({
+                label: 'Batal',
+                size: 'sm',
+                variant: 'ghost',
+                onClick: () => { confirmRemoveHostId = null; refreshOpen(); },
+              }),
+              createUiButton({
+                label: 'Ya, hapus',
+                size: 'sm',
+                variant: 'danger',
+                onClick: async () => {
+                  confirmRemoveHostId = null;
+                  await handlers.onRemovePeer?.(host);
+                  refreshOpen();
+                },
+              }),
+            );
+          } else {
+            hostActions.append(createUiButton({
+              label: 'Hapus',
+              size: 'sm',
+              variant: 'ghost',
+              onClick: () => { confirmRemoveHostId = host.id; refreshOpen(); },
+            }));
+          }
+        }
+        hostRow.append(hostActions);
+        parts.push(hostRow);
+      } else {
+        parts.push(item);
+      }
+    }
+
+    if (handlers.onRefreshPeers && hosts.some(h => !h.isLocal)) {
+      const refreshItem = createUiButton({
+        variant: 'custom',
+        className: 'popover-item',
+        onClick: async () => {
+          await handlers.onRefreshPeers?.();
+          refreshOpen();
+        },
+      });
+      refreshItem.append(createIcon('refresh', { size: 14 }), el('span', '', 'Segarkan status komputer'));
+      parts.push(refreshItem);
     }
 
     parts.push(el('div', 'popover-divider'));
@@ -179,8 +246,22 @@ export function createRemoteHostSwitcher(handlers: RemoteHostSwitcherHandlers, p
       }
     }
 
-    if (handlers.onOpenRemoteSettings) {
+    if (handlers.onConnectPeer || handlers.onOpenRemoteSettings) {
       parts.push(el('div', 'popover-divider'));
+    }
+    if (handlers.onConnectPeer) {
+      const connectItem = createUiButton({
+        variant: 'custom',
+        className: 'popover-item',
+        onClick: () => {
+          popover.close(false);
+          handlers.onConnectPeer?.();
+        },
+      });
+      connectItem.append(createIcon('plus', { size: 14 }), el('span', '', 'Hubungkan ke Mac lain…'));
+      parts.push(connectItem);
+    }
+    if (handlers.onOpenRemoteSettings) {
       const settingsItem = createUiButton({
         variant: 'custom',
         className: 'popover-item',
@@ -204,6 +285,7 @@ export function createRemoteHostSwitcher(handlers: RemoteHostSwitcherHandlers, p
 
   function openPopover(): void {
     confirmRevokeId = null;
+    confirmRemoveHostId = null;
     openState = true;
     const container = el('div', 'remote-popover-content');
     contentRoot = container;
@@ -217,6 +299,7 @@ export function createRemoteHostSwitcher(handlers: RemoteHostSwitcherHandlers, p
       onClose: () => {
         openState = false;
         confirmRevokeId = null;
+        confirmRemoveHostId = null;
         contentRoot = null;
       },
     });
