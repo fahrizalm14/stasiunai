@@ -42,35 +42,36 @@ function untag(message: string): [tag: string, body: string] {
   return [message.slice(0, split), message.slice(split + 1)];
 }
 
-/** Host side: serve `sessions` to whichever UI page is connected. */
+/** Host side: serve `sessions` to all connected UI clients keyed by tag. */
 export function serveRelaySessions(relay: Relay, sessions: SessionHost): Promise<void> {
-  let client: { tag: string; answer: (body: string) => void; detach: () => void } | null = null;
-  const send = createOutbox(relay, () => disconnect());
+  const clients = new Map<string, { answer: (body: string) => void; detach: () => void }>();
+  const send = createOutbox(relay, () => disconnectAll());
 
-  function disconnect() {
-    client?.detach();
-    client = null;
+  function disconnectAll() {
+    for (const client of clients.values()) client.detach();
+    clients.clear();
   }
 
   function connect(tag: string) {
-    disconnect();
     const seen = new Set<number>();
     const reply = (message: unknown) => {
-      if (client?.tag === tag) void send(`${tag} ${JSON.stringify(message)}`);
+      if (clients.has(tag)) void send(`${tag} ${JSON.stringify(message)}`);
     };
     const { methods, detachAll } = sessionMethods(sessions, reply);
-    client = { tag, detach: detachAll, answer: body => void answerRpc(body, methods, seen, reply) };
+    const entry = { detach: detachAll, answer: (body: string) => void answerRpc(body, methods, seen, reply) };
+    clients.set(tag, entry);
+    return entry;
   }
 
   return relay.listen(messages => {
     for (const message of messages) {
       if (message === PEER) {
-        disconnect();
+        disconnectAll();
         continue;
       }
       const [tag, body] = untag(message);
-      if (client?.tag !== tag) connect(tag);
-      client?.answer(body);
+      const client = clients.get(tag) ?? connect(tag);
+      client.answer(body);
     }
   });
 }
@@ -142,6 +143,7 @@ export function createRelaySessions(relay: Relay, { timeout = HOST_TIMEOUT_MS } 
       status: turnId => current().status(turnId),
       list: () => current().list(),
       kill: (turnId, signal) => current().kill(turnId, signal),
+      subscribe: listener => current().subscribe?.(listener) ?? (() => {}),
     },
     mcp: mcpClient(method => (...args) => (connected().mcp[method] as (...values: unknown[]) => Promise<unknown>)(...args)),
   };

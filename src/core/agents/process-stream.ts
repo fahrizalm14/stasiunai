@@ -20,6 +20,10 @@ export function processEvents(handle: StreamHandle, agent: AgentId, parseLine: P
   const late: AgentEvent[] = [];
   const background = createBackgroundSteps();
   const stopper = stopProcess(handle, signal, STOP_GRACE_MS, () => finish(null, null, null, true));
+  let hostStopped = false;
+  if ('onStopped' in handle && typeof handle.onStopped === 'function') {
+    handle.onStopped(() => { hostStopped = true; });
+  }
   let stderr = '';
   let truncated = false;
   let closed = false;
@@ -106,7 +110,7 @@ export function processEvents(handle: StreamHandle, agent: AgentId, parseLine: P
     if (stopTimedOut) {
       status = 'error';
       queue([{ type: 'error', code: 'ETIMEDOUT', message: 'Host tidak mengonfirmasi proses telah berhenti.' }]);
-    } else if (signal?.aborted) status = 'stopped';
+    } else if (signal?.aborted || hostStopped) status = 'stopped';
     else if (error || code !== 0 || exitSignal) {
       if (status !== 'stopped') {
         status = 'error';

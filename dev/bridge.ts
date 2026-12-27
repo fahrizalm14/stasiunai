@@ -9,6 +9,7 @@ import {
   answerRpc, errorCode, isRecord, optionalKillSignal, requireSafeInt, requireString, requireStringArray, rpcError, type RpcMethods,
 } from '../src/platform/rpc.js';
 import { createSessionHost, sessionMethods, type SessionHost } from '../src/platform/session-host.js';
+import type { SessionPersistence } from '../src/platform/session-sync.js';
 
 type HandleEntry = { kind: 'proc'; handle: ProcessHandle } | { kind: 'pty'; handle: PtyHandle };
 
@@ -235,16 +236,18 @@ export async function startBridge({
   token = randomBytes(32).toString('hex'),
   root = distRoot,
   platform = createNodePlatform(),
+  persistence,
   serve = (options: BridgeServeOptions) => Bun.serve<SocketData>(options),
 }: {
   port?: number;
   token?: string;
   root?: string;
   platform?: Platform;
+  persistence?: SessionPersistence;
   serve?: BridgeServe;
 } = {}) {
   const folder = resolve(root);
-  const sessions = createSessionHost({ platform });
+  const sessions = createSessionHost({ platform, persistence });
   if (!token) throw rpcError('EINVAL', 'Token bridge wajib diisi.');
   // Cookies are shared by ports on the same host. Keep RPC credentials out of them.
   const httpSession = randomBytes(32).toString('hex');
