@@ -854,6 +854,7 @@ export function createTaskQueue({
   return {
     submit, cancel, sendNow, onInputRead, canAdd, resume, retryQuota, retry, recoverSession, answer, dismissQuestion, restore, decorate, onSettled, pump,
     queuedAt, moveQueued, cancelQueuedAt,
+    hasConversation: (id: string): boolean => items.some(item => item.conversationId === id),
     /** Queued items of one chat, in the order they run. */
     queued: (conversationId: string): TaskItem[] => ordered(items.filter(item => item.conversationId === conversationId && item.status === 'queued')),
     /** Messages added to the running turn that the agent has not read yet. */

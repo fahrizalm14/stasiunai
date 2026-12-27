@@ -82,6 +82,7 @@ export interface ChatMessage {
   limit?: { agent?: string, resetsAt?: string|null, utilization?: number|null, status?: string|null } | null;
   error?: { code?: string, message: string } | null;
   notes?: string[];
+  savePending?: boolean;
   status?: 'streaming'|'done'|'stopped'|'error'|'interrupted'|'superseded';
   /** Permission refusals reported by the CLI. */
   denials?: MessageDenial[];

@@ -103,6 +103,7 @@ function showToast(message: string, options?: Omit<ToastOptions, 'tone'> & { ton
 const quota = createQuotaStore(() => (canSend(store.state) ? activePlatform : null));
 const persistence = createPersistence({
   store,
+  hasQueuedWork: (id: string): boolean => tasks.queue.hasConversation(id),
   onAlignModel: alignModel,
   ensureModelsLoaded,
   onStorageReady: repo => tasks.onStorageReady(repo),
