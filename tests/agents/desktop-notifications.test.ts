@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
 import type { DesktopApp } from '../../src/platform/desktop.js';
 import { createPlatform } from '../../src/platform/desktop.js';
-import { createTauriPlatform } from '../../src/platform/tauri.js';
+import { openNotificationChat } from '../../src/ui/notification-click.js';
+import { createTauriPlatform, listenForNotificationClicks } from '../../src/platform/tauri.js';
 import { createTaskFeatures, type TaskFeaturesDeps, type ToastOptions } from '../../src/ui/task-wiring.js';
 import { sidebarConversationStatus } from '../../src/ui/task-panel.js';
 import { activeTurnPrompt } from '../../src/ui/turn-dock.js';
@@ -11,6 +12,7 @@ import { withDOM } from '../ui/dom-fixture.js';
 
 interface NotifyAppOverrides {
   notify?: (text: string) => Promise<boolean | void>;
+  notifyChat?: (text: string, conversationId: string) => Promise<boolean>;
   notificationAccessState?: () => Promise<string>;
   requestNotificationAccess?: () => Promise<unknown>;
 }
@@ -62,6 +64,27 @@ test('Tauri host reports boolean delivery result from app_notify', () => withDOM
   const result: unknown = await platform.app.notify('Selesai');
   expect(result).toBe(true);
   expect(calls).toEqual([{ command: 'app_notify', args: { text: 'Selesai' } }]);
+  setWindowState(document, { focus: false });
+  const { store, features, notices } = notificationFeatures(platform.app);
+  const chat = store.getActiveConversation();
+  features.notifyApproval(chat, { tool: 'Edit' });
+  await Bun.sleep(0);
+  expect(calls[1]).toEqual({ command: 'app_notify', args: { text: expect.any(String), conversationId: chat.id } });
+  expect(notices).toEqual([]);
+
+  const other = addChat(store, 'Lain');
+  const warnings: string[] = [];
+  await listenForNotificationClicks(id => openNotificationChat(store.state, id, store.selectConversation, msg => warnings.push(msg)));
+  expect(calls[2]?.command).toBe('notification_listen');
+  const channel = calls[2]?.args?.onClick as { onmessage(id: unknown): void };
+  chat.unreadDone = true;
+  channel.onmessage(chat.id);
+  expect(chat.unreadDone).toBe(false);
+  channel.onmessage(other.id);
+  expect(store.getActiveConversation()).toBe(other);
+  channel.onmessage('../../deleted');
+  expect(store.getActiveConversation()).toBe(other);
+  expect(warnings).toEqual(['Chat sudah tidak tersedia.']);
 }));
 
 /** Set the document visibility and focus state used by the notification policy. */
@@ -367,4 +390,18 @@ test('pending question card stays visible after returning from another chat even
   expect(activeTurnPrompt(store.getActiveConversation())).toBeNull();
   store.selectConversation(a.id);
   expect(activeTurnPrompt(store.getActiveConversation())).toMatchObject({ kind: 'question', message: q });
+}));
+
+test('denied native delivery falls back once without retrying generic notify', () => withDOM(async () => {
+  setWindowState(document, { focus: false });
+  let retries = 0;
+  const { store, features, notices } = notificationFeatures({
+    notifyChat: async () => false,
+    notify: async () => { retries++; return true; },
+  });
+  features.notifyApproval(store.getActiveConversation(), { tool: 'Edit' });
+  await Bun.sleep(0);
+  expect(retries).toBe(0);
+  expect(notices).toHaveLength(1);
+  expect(notices[0]?.options?.actionLabel).toBe('Buka chat');
 }));

@@ -26,6 +26,7 @@
     "allow-fs-trash",
     "allow-fs-home",
     "allow-app-notify",
+    "allow-notification-listen",
     "allow-app-set-badge",
     "allow-app-open-path",
     "allow-preview-put",

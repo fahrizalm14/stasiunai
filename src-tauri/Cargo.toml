@@ -8,6 +8,7 @@ publish = false
 contract-test = []
 
 [build-dependencies]
+cc = "1"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]

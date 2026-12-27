@@ -30,7 +30,8 @@ import { openArtifact } from './ui/artifact-preview.js';
 import { createPopoverMenu } from './ui/conv-menu.js';
 import { createFolderPicker } from './ui/folder-picker.js';
 import { createFilePicker } from './ui/file-picker.js';
-import { setTauriQuitGuard } from './platform/tauri.js';
+import { openNotificationChat } from './ui/notification-click.js';
+import { listenForNotificationClicks, setTauriQuitGuard } from './platform/tauri.js';
 import { pickedFiles } from './ui/picked-files.js';
 import { createProjectDialog } from './ui/projects.js';
 import { createDeleteChatDialog } from './ui/delete-chat-dialog.js';
@@ -962,7 +963,12 @@ document.documentElement.lang = getLocale();
 // Render immediately before awaiting desktop capability (per desktop-api.md).
 applyTheme(store.state.theme);
 mountChatShell();
-detectPlatform({ root, store, activate }).catch(error => {
+detectPlatform({ root, store, activate }).then(async () => {
+  if (store.state.platformMode !== 'tauri') return;
+  await listenForNotificationClicks(id => {
+    openNotificationChat(store.state, id, target => openChatById?.(target), showToast);
+  }).catch(() => console.warn('Klik notifikasi tidak tersedia.'));
+}).catch(error => {
   platformError = errorMessage(error) || 'Gagal menyiapkan StasiunAI.';
   store.state.platformMode = 'unavailable';
   store.notify();
