@@ -2,7 +2,7 @@
 //! They are not Tauri webviews, so visited pages get no IPC bridge and no capability.
 
 use crate::browser_pool::{LruPool, MAX_LIVE_VIEWS};
-use crate::{browser_ui, browser_url, Fail, Host};
+use crate::{browser_agent, browser_ui, browser_url, Fail, Host};
 use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{Bool, ProtocolObject};
@@ -21,6 +21,10 @@ use tauri::ipc::Channel;
 use tauri::{State, Url, WebviewWindow};
 
 const NS_URL_ERROR_CANCELLED: isize = -999;
+/// WebKit reports a navigation refused by our own policy as an interrupted load.
+const WEBKIT_ERROR_INTERRUPTED: isize = 102;
+/// Size of a view that was never shown, so an agent sees a laid out page.
+const UNPLACED_SIZE: NSSize = NSSize { width: 1024.0, height: 768.0 };
 
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -207,8 +211,21 @@ fn emit_state_for(id: &str) {
     }
 }
 
+fn stop_loading_state(id: &str) {
+    MANAGER.with_borrow_mut(|mgr| {
+        if let Some(entry) = mgr.pool.get_mut(id) {
+            entry.loading = false;
+        }
+    });
+    emit_state_for(id);
+}
+
 fn record_load_error(id: &str, error: &NSError, is_popup: bool) {
     if is_popup || error.code() == NS_URL_ERROR_CANCELLED {
+        return;
+    }
+    if error.code() == WEBKIT_ERROR_INTERRUPTED && browser_agent::has_blocked(id) {
+        stop_loading_state(id);
         return;
     }
     let message = error.localizedDescription().to_string();
@@ -259,8 +276,12 @@ define_class!(
                 return;
             }
             let allow = url.is_some_and(|url| {
-                browser_url::allowed(&url, &self.ivars().own) || browser_url::allowed_in_page(&url, main_frame)
+                (browser_url::allowed(&url, &self.ivars().own) || browser_url::allowed_in_page(&url, main_frame))
+                    && browser_agent::may_open(&self.ivars().id, &url, main_frame)
             });
+            if !allow && main_frame && !self.ivars().is_popup && browser_agent::has_blocked(&self.ivars().id) {
+                stop_loading_state(&self.ivars().id);
+            }
             decide.call((if allow { WKNavigationActionPolicy::Allow } else { WKNavigationActionPolicy::Cancel },));
         }
 
@@ -356,7 +377,8 @@ define_class!(
             let url = unsafe { action.request().URL() }
                 .and_then(|url| url.absoluteString())
                 .and_then(|url| Url::parse(&url.to_string()).ok());
-            if !browser_url::allowed_popup(url.as_ref(), &self.ivars().own) {
+            let agent_allows = url.as_ref().is_none_or(|url| browser_agent::may_open(&self.ivars().id, url, true));
+            if !agent_allows || !browser_url::allowed_popup(url.as_ref(), &self.ivars().own) {
                 None
             } else {
                 let owner_id = self.ivars().id.clone();
@@ -501,10 +523,12 @@ fn create_entry(
         configuration.setWebsiteDataStore(store);
         let controller = WKUserContentController::new(mtm);
         browser_ui::install_geolocation_guard(mtm, &controller);
+        browser_agent::install_console_log(mtm, &controller);
         configuration.setUserContentController(&controller);
         // Sites such as GitHub sniff for Safari.
         configuration.setApplicationNameForUserAgent(Some(&NSString::from_str("Version/17.0 Safari/605.1.15")));
-        let view = WKWebView::initWithFrame_configuration(mtm.alloc(), NSRect::ZERO, &configuration);
+        let frame = NSRect::new(NSPoint::new(0.0, 0.0), UNPLACED_SIZE);
+        let view = WKWebView::initWithFrame_configuration(mtm.alloc(), frame, &configuration);
         view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         view.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         view
@@ -548,7 +572,15 @@ fn hide_view(view: &WKWebView, app_view: Option<&NSView>) {
     view.setHidden(true);
 }
 
-fn on_app_view(window: &WebviewWindow, run: impl FnOnce(MainThreadMarker, &NSView) + Send + 'static) -> Result<(), Fail> {
+/// The live view of a tab, or none when it was closed or evicted.
+pub(crate) fn view_of(id: &str) -> Option<Retained<WKWebView>> {
+    MANAGER.with_borrow_mut(|mgr| {
+        mgr.pool.touch(id);
+        mgr.pool.get(id).map(|entry| entry.view.clone())
+    })
+}
+
+pub(crate) fn on_app_view(window: &WebviewWindow, run: impl FnOnce(MainThreadMarker, &NSView) + Send + 'static) -> Result<(), Fail> {
     window
         .with_webview(move |webview| {
             let mtm = MainThreadMarker::new().expect("with_webview runs on the main thread");
@@ -783,6 +815,7 @@ pub async fn browser_find(
 }
 
 pub fn close_all() {
+    browser_agent::forget_all();
     let all = MANAGER.with_borrow_mut(|mgr| {
         mgr.active_id = None;
         mgr.pool.drain_all()
@@ -796,6 +829,7 @@ pub fn close_all() {
 
 #[tauri::command]
 pub fn browser_close(window: WebviewWindow, id: String) -> Result<(), Fail> {
+    browser_agent::forget(&id);
     on_app_view(&window, move |_, app_view| {
         let removed = MANAGER.with_borrow_mut(|mgr| {
             if mgr.active_id.as_deref() == Some(id.as_str()) {

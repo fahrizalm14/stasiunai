@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import type { Platform, ProcessHandle } from '../../src/platform/contract.js';
 import { createFakePlatform } from '../../src/platform/fake.js';
 import { createDevServerControls, serverFolder } from '../../src/ui/dev-server-controls.js';
+import type { PageErrors } from '../../src/core/dev-server/fix-prompt.js';
 import type { PopoverMenuItem } from '../../src/ui/popover.js';
 import { requireElement, waitFor, withDOM, type TestElement } from './dom-fixture.js';
 
@@ -15,7 +16,7 @@ const withControls = (run: (root: TestElement) => Promise<void>) => withDOM(asyn
   try { await run(root); } finally { for (const release of mounted.splice(0)) release(); }
 });
 
-function mount(root: TestElement, folder: string, files: Record<string, string>) {
+function mount(root: TestElement, folder: string, files: Record<string, string>, getPageErrors?: () => Promise<PageErrors | null>) {
   const base = createFakePlatform({ home: '/home', files });
   const processes: FakeServer[] = [];
   const spawn: Platform['proc']['spawn'] = (_, args, options) => {
@@ -41,6 +42,7 @@ function mount(root: TestElement, folder: string, files: Record<string, string>)
     },
     fillDraft: text => { if (state.accepts) state.drafts.push(text); return state.accepts; },
     openBrowser: url => { state.opened.push(url); },
+    getPageErrors,
     timing: { graceMs: 20, openDelayMs: 20 },
   });
   mounted.push(() => { state.folder = ''; controls.render(); });
@@ -193,6 +195,36 @@ test('a stopped server is handed to the agent as a draft of the active chat', ()
   state.action?.run?.();
   expect([log.open, requireElement(log, '.btn-primary').hidden, state.drafts.length]).toEqual([true, true, 3]);
   log.close();
+}));
+
+test('the draft includes the console errors of the page, unless another chat was opened meanwhile', () => withControls(async root => {
+  let page = Promise.withResolvers<PageErrors | null>();
+  const { state, processes, click, dialog, submit } = mount(root, '/q', files, () => page.promise);
+  click('.dev-server-run');
+  await until(() => dialog('.dev-server-edit').open);
+  submit();
+  await until(() => processes.length === 1);
+  processes[0].print('boom\n');
+  processes[0].exit(1);
+  click('.dev-server-fix');
+  page.resolve({ url: 'http://localhost:3000/', errors: '[error] x is not defined' });
+  await until(() => state.drafts.length === 1);
+  expect(state.drafts[0]).toContain('boom');
+  expect(state.drafts[0]).toContain('[error] x is not defined');
+
+  // A failed read still hands over the server log.
+  page = Promise.withResolvers();
+  click('.dev-server-fix');
+  page.reject(new Error('gone'));
+  await until(() => state.drafts.length === 2);
+  expect(state.drafts[1]).not.toContain('console-errors');
+
+  page = Promise.withResolvers();
+  click('.dev-server-fix');
+  state.folder = '/p';
+  page.resolve(null);
+  await Bun.sleep(5);
+  expect(state.drafts).toHaveLength(2);
 }));
 
 test('remote chats, missing worktrees, and the home folder have no servers', () => {

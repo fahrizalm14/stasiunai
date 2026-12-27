@@ -120,6 +120,8 @@ export interface RightPanelOptions {
   createAppsTab?: (view: HTMLElement, deps: { show: () => void; onCountChange: (count: number) => void }) => AppsTab;
   /** Dev server controls for the Browser tab. */
   browserRunBar?: HTMLElement;
+  /** Agent access to the Browser tab. */
+  browserAgent?: { bar: HTMLElement; beforeOpen: (owner: object, url: string) => Promise<void> | null };
   onSideChatClose?: () => void;
   onSideChatSend?: (text: string) => void;
   onWorkOnIssue?: (issue: IssueDetail, conv: Conversation | null) => Promise<unknown>;
@@ -338,6 +340,8 @@ export function createRightPanel(opts: RightPanelOptions) {
     getBrowser: () => getPlatform()?.browser ?? null,
     onTogglePanel: () => setOpen(!open, true),
     runBar: opts.browserRunBar,
+    agentBar: opts.browserAgent?.bar,
+    beforeOpen: opts.browserAgent?.beforeOpen,
   });
   const memoryTab = opts.createMemoryTab?.(navigation.getView('memory'), {
     onCountChange: count => navigation.setCount('memory', count),
@@ -652,6 +656,12 @@ export function createRightPanel(opts: RightPanelOptions) {
       navigation.select('browser');
       browserTab.open(url);
     },
+    showBrowser() {
+      if (!open) setOpen(true, true);
+      navigation.select('browser');
+    },
+    /** The Browser page of one chat, for an agent. */
+    agentPage: (conv: object) => browserTab.agentPage(conv),
     openChanges(path = '') {
       requestedChange = path;
       navigation.select('changes');

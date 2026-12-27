@@ -925,6 +925,61 @@ test('a chat turn loads folder MCP settings and expands a selected skill without
   expect(conv.messages.find(item => item.role === 'user')?.text).toBe(prompt);
 });
 
+for (const agent of ['claude', 'codex', 'agy'] as const) {
+  test(`${agent} gets the Browser of its chat for one turn and loses it afterwards`, async () => {
+    const home = realpathSync(await mkdtemp(tmpdir() + '/turns-browser-'));
+    const platform = createNodePlatform();
+    platform.fs.home = async () => home;
+    const server = { name: 'stasiunai-browser', target: '/usr/bin/nc', args: ['-U', '/tmp/x.sock'], enabled: true };
+    const attached: unknown[] = [];
+    let closed = 0;
+    let fails = false;
+    const inputs: AgentOptions[] = [];
+    const store = createStore();
+    store.state.platformMode = 'bridge';
+    store.state.modelsByAgent[agent] = [{ id: 'model', label: 'Model', efforts: ['medium'] }];
+    const turns = createChatTurns({
+      store, getPlatform: () => platform, scheduleFrame: queueMicrotask,
+      getExtensionRepo: () => partial<SettingsRepo>({ getSetting: async (_: string, fallback?: unknown) => fallback, setSetting: async () => {} }),
+      attachBrowser: async conv => {
+        attached.push(conv);
+        return { server, policy: 'Browser policy.', close: async () => { closed += 1; } };
+      },
+      startTurn: async function* (_platform, _agent, input) {
+        inputs.push(input);
+        expect(closed).toBe(inputs.length - 1);
+        if (fails) throw new Error('CLI failed');
+        yield { type: 'done', status: 'success' };
+      },
+    });
+    const conv = store.getActiveConversation();
+    Object.assign(conv, { activeAgent: agent, activeModel: 'model', activePermission: 'edit', cwd: home });
+    const send = async () => {
+      expect(turns.send('cek halaman')).toBe(true);
+      while (conv.running) await Bun.sleep(2);
+    };
+    try {
+      await send();
+      expect(attached).toEqual([conv]);
+      expect(inputs[0].mcpServers).toEqual([server]);
+      expect(inputs[0].prompt).toContain('Browser policy.');
+      expect(inputs[0].keepAlive).toBe(false);
+      expect(closed).toBe(1);
+      fails = true;
+      await send();
+      expect(closed).toBe(2);
+      // Plan mode loads no MCP server, so it gets no Browser either.
+      fails = false;
+      conv.activePermission = 'read-only';
+      await send();
+      expect(attached).toHaveLength(2);
+      expect(inputs[2].mcpServers).toEqual([]);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+}
+
 test('turns keep APP_NOTE first, deduplicate unchanged catalogs, expand stasiunai-create-skills once, and resend on retry or toggle', async () => {
   const home = realpathSync(await mkdtemp(tmpdir() + '/turns-ext-'));
   const folder = home + '/project';

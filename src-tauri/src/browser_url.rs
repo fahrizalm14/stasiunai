@@ -23,6 +23,15 @@ pub fn allowed(url: &Url, own: &str) -> bool {
     }
 }
 
+/// What an agent may open and read: local servers and the origins the user approved.
+/// `allowed` still applies to every navigation.
+pub fn agent_allowed(url: &Url, origins: &[String]) -> bool {
+    if !matches!(url.scheme(), "http" | "https") {
+        return false;
+    }
+    url.host_str().is_some_and(loopback) || origins.contains(&url.origin().ascii_serialization())
+}
+
 /// Documents a page creates for its own frames. `data:` and `blob:` never replace the page itself.
 pub fn allowed_in_page(url: &Url, main_frame: bool) -> bool {
     match url.scheme() {

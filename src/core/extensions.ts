@@ -68,6 +68,8 @@ export interface Catalog {
 /** Per-turn options; the MCP context fields decide whether MCP may be granted. */
 export interface TurnExtensionOptions extends TurnMcpContext {
   mcpAccess?: boolean;
+  /** Servers StasiunAI adds itself, see `mayUseMcp`. They need no entry in the settings. */
+  builtinMcp?: { name: string; policy: string }[];
   delivered?: { builtins?: string[]; catalogKey?: string };
 }
 
@@ -205,6 +207,13 @@ export async function mcpServerOf(platform: Platform, repo: SettingsRepo, item: 
   return { ...await packageServer(platform, item.base, item.name, item.bundle, field(stored, 'config')), bundle: item.bundle, connectorId: item.authKey };
 }
 
+/** MCP servers may run in this turn. */
+export function mayUseMcp(agent: string, opts: TurnExtensionOptions): boolean {
+  if (opts.remote || opts.minimal || opts.sideChat) return false;
+  return opts.permission === 'ask' || opts.permission === 'edit'
+    || (opts.mcpAccess === true && canGrantTurnMcp({ ...opts, agent }));
+}
+
 export async function extensionsForTurn(
   platform: Platform,
   repo: SettingsRepo,
@@ -225,7 +234,8 @@ export async function extensionsForTurn(
   };
   if (opts.remote || opts.minimal || opts.sideChat) return result;
   const plan = canGrantTurnMcp({ ...opts, agent });
-  const allow = opts.permission === 'ask' || opts.permission === 'edit' || (plan && opts.mcpAccess === true);
+  const allow = mayUseMcp(agent, opts);
+  const builtin = allow ? opts.builtinMcp ?? [] : [];
   const { items } = await catalog(platform, repo, folder, chatId, allow || plan ? '' : 'Skills');
   const deliveredBuiltins = new Set(opts.delivered?.builtins ?? []);
   const withheld: string[] = [];
@@ -234,6 +244,10 @@ export async function extensionsForTurn(
   for (const item of active.values()) {
     if (!item.enabled) continue;
     if (item.kind === 'MCP') {
+      if (builtin.some(server => server.name === item.name)) {
+        result.unavailableMcp.push(`Konektor ${item.name} memakai nama bawaan StasiunAI. Ganti namanya agar bisa dipakai.`);
+        continue;
+      }
       if (!allow) {
         withheld.push(item.name);
         continue;
@@ -260,10 +274,11 @@ export async function extensionsForTurn(
   }
   const policyLines = [policy];
   // Smaller models often skip deferred MCP tools, so spell out how to reach them when MCP is active.
-  if (result.mcpServers.length) {
+  if (result.mcpServers.length || builtin.length) {
     policyLines.push('Allowed MCP tools may be deferred; search for them (for example with ToolSearch) before saying MCP is unavailable.');
   }
-  const allowedMcpLine = 'Allowed MCP: ' + JSON.stringify(result.mcpServers.map(s => s.name));
+  policyLines.push(...builtin.map(server => server.policy));
+  const allowedMcpLine = 'Allowed MCP: ' + JSON.stringify([...result.mcpServers, ...builtin].map(s => s.name));
   const canonicalSkills = enabledSkills.map(({ item }) => [
     item.name,
     item.description.slice(0, 512),

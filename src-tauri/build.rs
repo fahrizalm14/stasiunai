@@ -48,6 +48,11 @@ fn main() {
         "browser_state",
         "browser_clear_data",
         "browser_open_external",
+        "browser_agent_allow",
+        "browser_agent_blocked",
+        "browser_agent_read",
+        "browser_agent_console",
+        "browser_agent_screenshot",
     ];
     tauri_build::try_build(tauri_build::Attributes::new()
         .app_manifest(tauri_build::AppManifest::new().commands(commands)))

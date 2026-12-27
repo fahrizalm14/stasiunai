@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { realpathSync } from 'node:fs';
 import { probeMcp } from '../../src/core/mcp-probe.js';
 import {
-  CATALOG_HEADER, SELECTED_SKILL_HEADER, diagnosticFilter, catalog, extensionsForTurn, httpServer, parseSkill, creator,
+  CATALOG_HEADER, SELECTED_SKILL_HEADER, diagnosticFilter, catalog, extensionsForTurn, httpServer, mayUseMcp, parseSkill, creator,
   type CatalogItem, type McpItem, type SkillItem,
 } from '../../src/core/extensions.js';
 import { codexServers, serverConfig, type SettingsRepo } from '../../src/core/chat-extensions.js';
@@ -114,6 +114,27 @@ test('server activation, local secrets, adapters and existing permission boundar
   expect(allowed.mcpServers.map(s => s.name)).toEqual(['demo']);
   expect(allowed.suffix).not.toContain('not loaded in StasiunAI Plan');
   expect(() => httpServer('test', url, { bearer: 'bad\nheader' })).toThrow();
+}));
+
+test('a built-in server is announced when MCP may run, and its name cannot be taken over', () => fixture(async ({ load, turn }) => {
+  const builtinMcp = [{ name: 'stasiunai-browser', policy: 'Browser policy.' }];
+  const ready = await turn('', 'codex', { builtinMcp });
+  expect(ready.suffix).toContain('Allowed MCP: ["stasiunai-browser"]');
+  expect(ready.suffix).toContain('Browser policy.');
+  expect(ready.mcpServers).toEqual([]);
+  expect((await turn('', 'claude', { permission: 'read', builtinMcp })).suffix).not.toContain('Browser policy.');
+
+  await must((await load()).scopes[1].mcp, 'project mcp').save('stasiunai-browser', 'https://example.com/mcp');
+  await findMcp((await load()).items, 'stasiunai-browser').toggle(true);
+  expect((await turn('', 'codex')).mcpServers.map(server => server.name)).toEqual(['stasiunai-browser']);
+  const taken = await turn('', 'codex', { builtinMcp });
+  expect(taken.mcpServers).toEqual([]);
+  expect(taken.unavailableMcp.join()).toContain('stasiunai-browser memakai nama bawaan');
+
+  expect(mayUseMcp('claude', { permission: 'edit' })).toBe(true);
+  for (const blocked of [{ permission: 'read' }, { permission: 'edit', sideChat: true }, { permission: 'edit', remote: true }]) {
+    expect(mayUseMcp('claude', blocked)).toBe(false);
+  }
 }));
 
 test('symlinked configuration is rejected', () => fixture(async ({ folder, load, home }) => {

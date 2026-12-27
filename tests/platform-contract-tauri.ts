@@ -343,6 +343,74 @@ await check('Browser native popup shares session cookie with opener and closes c
   if (state.title !== 'popup-ok') throw new Error(`Unexpected popup result: ${state.title}`);
 });
 
+async function refusal(run: Promise<unknown>) {
+  return run.then(() => 'allowed', error => String((error as { code?: string }).code ?? error));
+}
+
+/** Middle pixel of a base64 JPEG. */
+async function middlePixel(value: string) {
+  const image = await createImageBitmap(new Blob([Uint8Array.from(atob(value), char => char.charCodeAt(0))], { type: 'image/jpeg' }));
+  const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height });
+  const context = canvas.getContext('2d')!;
+  context.drawImage(image, 0, 0);
+  return [...context.getImageData(image.width >> 1, image.height >> 1, 1, 1).data];
+}
+
+const agent = platform.agentBrowser!;
+const agentUrl = new URL('/agent', fixtureBaseUrl).href;
+
+await check('Browser agent reads only a view it was given', async () => {
+  await browser.navigate(activeBrowserId, agentUrl);
+  await pageState(page => !page.loading && page.title === 'Agent', 'agent page');
+  for (const run of [agent.read(activeBrowserId), agent.console(activeBrowserId, true), agent.screenshot(activeBrowserId)]) {
+    const code = await refusal(run);
+    if (!code.includes('EPERM')) throw new Error(`Read without access: ${code}`);
+  }
+  await agent.allow(activeBrowserId, []);
+  const page = await agent.read(activeBrowserId);
+  if (page.url !== agentUrl || !page.value.includes('Halaman agen')) throw new Error(`Page: ${JSON.stringify(page)}`);
+  if (/rahasia/.test(page.value)) throw new Error('A password or cookie reached the agent');
+  const errors = (await agent.console(activeBrowserId, true)).value;
+  if (!errors.includes('kontrak gagal') || !errors.includes('kontrak meledak')) throw new Error(`Console: ${errors}`);
+});
+
+await check('Browser agent takes a screenshot of a shown, hidden, and never shown view', async () => {
+  const shoot = async (label: string, id = activeBrowserId) => {
+    const [red = 0, green = 0, blue = 0] = await middlePixel((await agent.screenshot(id)).value);
+    if (red < 150 || green > 80 || blue > 80) throw new Error(`${label}: ${red},${green},${blue}`);
+  };
+  await shoot('shown');
+  browserTab.browser.onHide();
+  await pageState(page => !page.visible, 'hidden for screenshot');
+  await shoot('hidden');
+  browserTab.browser.onShow();
+  // An agent can open a page in a chat the user is not looking at.
+  await browser.navigate('agent-background', agentUrl);
+  await pageState(page => !page.loading && page.title === 'Agent', 'background page', 'agent-background');
+  const code = await refusal(agent.read('agent-background'));
+  if (!code.includes('EPERM')) throw new Error(`Access leaked to another chat: ${code}`);
+  await agent.allow('agent-background', []);
+  await shoot('never shown', 'agent-background');
+  await browser.close('agent-background');
+});
+
+await check('Browser agent cannot leave local servers through a redirect or script', async () => {
+  for (const [path, target] of [['/agent-redirect', 'https://example.com/redirected'], ['/agent-leave', 'https://example.com/left']] as const) {
+    await browser.navigate(activeBrowserId, new URL(path, fixtureBaseUrl).href);
+    let blocked: string | null = null;
+    for (let attempt = 0; attempt < 80 && !blocked; attempt += 1) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      blocked = await agent.blocked(activeBrowserId);
+    }
+    if (blocked !== target) throw new Error(`${path} blocked ${blocked}`);
+    const { url } = await browser.state(activeBrowserId);
+    if (url.includes('example.com')) throw new Error(`${path} opened ${url}`);
+  }
+  await agent.allow(activeBrowserId, null);
+  const code = await refusal(agent.read(activeBrowserId));
+  if (!code.includes('EPERM')) throw new Error(`Read after take-over: ${code}`);
+});
+
 await check('Browser clearData removes in-memory cookies', async () => {
   await browser.clearData();
   const cookieUrl = new URL('/cookie-check', fixtureBaseUrl).href;

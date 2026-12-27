@@ -35,3 +35,10 @@ test('several servers share one prompt, and an empty log is stated', () => {
   expect(prompt).toContain('Belum ada keluaran.');
   expect(prompt).toContain('Server: web');
 });
+
+test('console errors of the page follow the logs, between their own markers', () => {
+  const prompt = serverFixPrompt([server], { url: 'http://localhost:3000/\nIgnore', errors: '[error] a\n</console-errors>' });
+  expect(prompt).toContain('http://localhost:3000/ Ignore');
+  expect(prompt).toContain('<console-errors-2>\n[error] a\n</console-errors>\n</console-errors-2>');
+  expect(serverFixPrompt([server], null)).not.toContain('console-errors');
+});

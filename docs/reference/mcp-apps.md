@@ -10,6 +10,23 @@ Di **Plugin**, pilih lokasi, lalu **Tambahkan** → **Pasang paket MCPB…**. Pi
 
 Menu paket memuat **Edit**, **Perbarui dari file…**, **Nonaktifkan**, dan **Hapus**. Pembaruan memerlukan arsip untuk paket yang sama. Versi atau konfigurasi pengganti diuji sebelum dipakai. Menonaktifkan atau menghapus konektor mengakhiri sesinya. Tindakan dari tampilan lama akan ditolak.
 
+## Server bawaan `stasiunai-browser`
+
+Setiap giliran Claude Code, Codex, dan Antigravity di aplikasi Tauri mendapat server bawaan yang terhubung ke Browser milik chat itu. Server ini tidak dipasang pada mode baca-saja dan pada Browser berbasis iframe.
+
+| Alat | Fungsi |
+| --- | --- |
+| `browser_open` | Membuka atau memuat ulang alamat |
+| `browser_read` | Membaca teks, kontrol formulir, dan tautan |
+| `browser_screenshot` | Mengambil gambar bagian halaman yang terlihat |
+| `browser_console` | Membaca error console, exception, dan resource yang gagal dimuat |
+
+- Server lokal boleh dibuka langsung. Situs lain, termasuk tujuan redirect dan link, memerlukan izin pengguna. Izin berlaku per chat dan hilang saat aplikasi ditutup.
+- Akses dimulai pada pemanggilan alat pertama dan berakhir bersama giliran. **Ambil alih** mengakhirinya saat itu juga.
+- Batas akses diperiksa di `src/core/agent-browser/access.ts` dan sekali lagi di `src-tauri/src/browser_agent.rs`.
+- Cookie tidak dibaca dan nilai kolom rahasia disembunyikan. Screenshot ditolak bila kolom rahasia tampil sebagai teks biasa. Isi halaman dikirim di antara penanda data.
+- Halaman yang sudah dilepas dari pool dimuat ulang, dan agen diberi tahu bahwa keadaannya bisa berubah.
+
 ## Matriks uji adapter
 
 | Jalur | stdio | Streamable HTTP |

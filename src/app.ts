@@ -47,6 +47,7 @@ import { describeModelQuota, openQuotaPopover } from './ui/quota-popover.js';
 import { createContextMeter, formatCompactTokens } from './ui/context-meter.js';
 import { modeSwitchTokens } from './ui/mode-switch.js';
 import { createIssueChat } from './ui/issue-chat.js';
+import { createAgentBrowserControls } from './ui/agent-browser.js';
 import { createDevServerControls, serverFolder } from './ui/dev-server-controls.js';
 import { createRightPanel } from './ui/right-panel.js';
 import { createCodeEditorManager } from './ui/code-editor-manager.js';
@@ -128,6 +129,12 @@ const memory = createMemoryServices({
   getRepo: () => persistence.getRepo(),
   isDemo: () => store.state.platformMode === 'demo',
 });
+const agentBrowser = createAgentBrowserControls<Conversation>({
+  getPlatform: () => (canSend(store.state) ? activePlatform : null),
+  getPanel: () => rightPanel,
+  getActiveConversation: () => store.getActiveConversation(),
+  toast: showToast,
+});
 const turns = createChatTurns({
   store,
   prepareContext: async input => {
@@ -156,6 +163,7 @@ const turns = createChatTurns({
   onBackgroundSettled: (conv, step) => tasks.notifyBackgroundSettled(conv, step),
   notify: showToast,
   onApprovalRequested: (conv, request) => tasks.notifyApproval(conv, request),
+  attachBrowser: conv => agentBrowser.attach(conv),
 });
 /** Set once the shell is mounted, because the folder picker and chat selector live there. */
 let openChatFolderPicker: ((conv: Conversation, currentCwd: string) => void) | null = null;
@@ -355,6 +363,10 @@ function mountChatShell() {
     openMenu: menuOpts => popoverMenu.openMenu(menuOpts),
     toast: showToast,
     openBrowser: url => rightPanel?.openBrowser(url),
+    getPageErrors: async () => {
+      const conv = store.getActiveConversation();
+      return conv ? agentBrowser.pageErrors(conv) : null;
+    },
     fillDraft: text => {
       const filled = composer.editText(text, { keepDraft: true });
       // On a narrow window the panel covers the composer, so the draft would stay out of sight.
@@ -365,6 +377,7 @@ function mountChatShell() {
   rightPanel = createRightPanel({
     shell,
     browserRunBar: devServers.bar,
+    browserAgent: agentBrowser,
     getPlatform: () => (canSend(store.state) ? activePlatform : null),
     getWorkspace: persistence.getWorkspace,
     getOriginFolder: conv => tasks.worktrees.originPath(conv),
@@ -955,6 +968,7 @@ function mountChatShell() {
     runUiUpdate('right panel', () => rightPanel?.setConversation(conv));
     runUiUpdate('code editor', () => codeEditor?.setConversation(conv));
     runUiUpdate('dev servers', () => devServers.render());
+    runUiUpdate('agent browser', () => agentBrowser.render());
   });
   store.notify();
 

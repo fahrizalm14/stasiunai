@@ -3,7 +3,7 @@
 import { normalizePath } from '../core/artifact-paths.js';
 import { createServerConfig } from '../core/dev-server/config.js';
 import { detectServers, type ServerCommand } from '../core/dev-server/detect.js';
-import { serverFixPrompt } from '../core/dev-server/fix-prompt.js';
+import { serverFixPrompt, type PageErrors } from '../core/dev-server/fix-prompt.js';
 import { createDevServers, type DevServerOptions, type ServerView } from '../core/dev-server/manager.js';
 import { onLocaleChange, t } from '../core/i18n/index.js';
 import type { Platform } from '../platform/contract.js';
@@ -24,6 +24,8 @@ export interface DevServerControlsOptions {
   openBrowser: (url: string) => void;
   /** Put a prompt in the active chat's draft without sending it. False when there is no usable composer. */
   fillDraft: (text: string) => boolean;
+  /** Console errors of the page in the active chat's Browser. */
+  getPageErrors?: () => Promise<PageErrors | null>;
   timing?: Pick<DevServerOptions, 'graceMs' | 'openDelayMs'>;
 }
 
@@ -41,7 +43,7 @@ export function serverFolder(
 }
 
 export function createDevServerControls({
-  host, getPlatform, getFolder, openMenu, toast, openBrowser, fillDraft, timing,
+  host, getPlatform, getFolder, openMenu, toast, openBrowser, fillDraft, getPageErrors, timing,
 }: DevServerControlsOptions) {
   const config = createServerConfig(getPlatform);
   const servers = createDevServers({
@@ -74,12 +76,20 @@ export function createDevServerControls({
     if (!broken.length) return;
     // The active chat may have changed since the button appeared; its agent works in another folder.
     if (folder !== getFolder()) { showLog(folder, broken[0].id); return; }
+    if (!getPageErrors) { fillFix(folder, broken, null); return; }
+    void getPageErrors().catch(() => null).then(page => {
+      // The user may have opened another chat while the page was read.
+      if (folder === getFolder()) fillFix(folder, broken, page);
+    });
+  }
+
+  function fillFix(folder: string, broken: ServerView[], page: PageErrors | null) {
     const filled = fillDraft(serverFixPrompt(broken.map(server => ({
       name: serverName(folder, server),
       folder: server.dir ? `${folder}/${server.dir}` : folder,
       command: server.command,
       log: servers.log(folder, server.id),
-    }))));
+    })), page));
     if (!filled) toast(t('dev_server.ask_fix_failed'), { tone: 'error' });
   }
 

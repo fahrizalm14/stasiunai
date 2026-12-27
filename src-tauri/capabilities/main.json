@@ -46,6 +46,11 @@
     "allow-browser-close",
     "allow-browser-state",
     "allow-browser-clear-data",
-    "allow-browser-open-external"
+    "allow-browser-open-external",
+    "allow-browser-agent-allow",
+    "allow-browser-agent-blocked",
+    "allow-browser-agent-read",
+    "allow-browser-agent-console",
+    "allow-browser-agent-screenshot"
   ]
 }
