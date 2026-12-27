@@ -494,3 +494,150 @@ for (const reason of ['running', 'queue', 'background', 'approval', 'blocked', '
     }
   });
 }
+
+test('moveConversation syncs folder, ends sessions when folder changes, and matches reload', () => withStoreDir(async dir => {
+  const platform = createNodePlatform();
+  const repo = await openStore(platform, { dir });
+  const projA = await repo.createProject({ name: 'Alpha', path: '/proj/alpha' });
+  const projASame = await repo.createProject({ name: 'Alpha Copy', path: '/proj/alpha' });
+  const projB = await repo.createProject({ name: 'Beta', path: '/proj/beta' });
+  if (!projA || !projASame || !projB) throw new Error('Expected projects');
+
+  const conv = await repo.createConversation({ projectId: projA.id, title: 'Pindah' });
+  if (!conv) throw new Error('Expected conversation');
+  await repo.addMessage({ conversationId: conv.id, role: 'user', text: 'Pertanyaan' });
+  await repo.addMessage({ conversationId: conv.id, role: 'assistant', text: 'Jawaban', agent: 'claude', status: 'done' });
+  await repo.saveAgentSession({ conversationId: conv.id, agent: 'claude', sessionId: 'sess-claude' });
+  await repo.saveAgentSession({ conversationId: conv.id, agent: 'codex', sessionId: 'sess-codex' });
+  await repo.saveAgentSession({ conversationId: conv.id, agent: 'agy', sessionId: 'sess-agy' });
+
+  const sessionMap = async (id: string) => Object.fromEntries(
+    (await repo.listLatestAgentSessions(id)).map(row => [row.agent, row.sessionId]),
+  );
+
+  const store = createStore();
+  const persistence = createPersistence({ store, openStoreImpl: async () => repo });
+  await persistence.init(makePartialPlatform({ kind: 'bridge' }));
+  await persistence.openConversation(conv.id);
+
+  // Same folder keeps all sessions.
+  await persistence.moveConversation(conv.id, projASame.id);
+  const movedSame = store.state.conversations.find(c => c.id === conv.id)!;
+  expect(movedSame.projectId).toBe(projASame.id);
+  expect(movedSame.cwd).toBe('/proj/alpha');
+  expect(movedSame.sessions).toEqual({ claude: 'sess-claude', codex: 'sess-codex', agy: 'sess-agy' });
+  expect(await sessionMap(conv.id)).toEqual({ claude: 'sess-claude', codex: 'sess-codex', agy: 'sess-agy' });
+
+  // Different folder updates cwd immediately, clears CLI sessions, keeps messages, and matches reload.
+  await persistence.moveConversation(conv.id, projB.id);
+  const movedDiff = store.state.conversations.find(c => c.id === conv.id)!;
+  expect(movedDiff.projectId).toBe(projB.id);
+  expect(movedDiff.cwd).toBe('/proj/beta');
+  expect(movedDiff.sessions).toEqual({});
+  expect(movedDiff.messages.map(m => m.text)).toEqual(['Pertanyaan', 'Jawaban']);
+  expect(await sessionMap(conv.id)).toEqual({});
+
+  // Fresh store reload sees the exact same folder and sessions.
+  const reloadedStore = createStore();
+  const reloadedPersistence = createPersistence({ store: reloadedStore, openStoreImpl: async () => repo });
+  await reloadedPersistence.init(makePartialPlatform({ kind: 'bridge' }));
+  await reloadedPersistence.openConversation(conv.id);
+  const reloaded = reloadedStore.getActiveConversation();
+  expect(reloaded.projectId).toBe(projB.id);
+  expect(reloaded.cwd).toBe('/proj/beta');
+  expect(reloaded.sessions).toEqual({});
+  expect(reloaded.messages.map(m => m.text)).toEqual(['Pertanyaan', 'Jawaban']);
+}), 20_000);
+
+test('moveConversation preserves worktree, loads unloaded chats first, and blocks active work with reason', () => withStoreDir(async dir => {
+  const platform = createNodePlatform();
+  const repo = await openStore(platform, { dir });
+  const projA = await repo.createProject({ name: 'Alpha', path: '/proj/alpha' });
+  const projB = await repo.createProject({ name: 'Beta', path: '/proj/beta' });
+  if (!projA || !projB) throw new Error('Expected projects');
+
+  const wtConv = await repo.createConversation({ projectId: projA.id, title: 'Worktree' });
+  const unloadedConv = await repo.createConversation({ projectId: projA.id, title: 'Belum dimuat' });
+  const busyConv = await repo.createConversation({ projectId: projA.id, title: 'Sedang jalan' });
+  if (!wtConv || !unloadedConv || !busyConv) throw new Error('Expected conversations');
+  await repo.updateConversation(wtConv.id, {
+    worktreePath: '/wt/chat', worktreeBase: 'main', worktreeRepo: '/proj/alpha',
+  });
+
+  await repo.saveAgentSession({ conversationId: wtConv.id, agent: 'claude', sessionId: 'wt-sess' });
+  await repo.saveAgentSession({ conversationId: unloadedConv.id, agent: 'claude', sessionId: 'unloaded-sess' });
+  await repo.saveAgentSession({ conversationId: busyConv.id, agent: 'claude', sessionId: 'busy-sess' });
+
+  const sessionMap = async (id: string) => Object.fromEntries(
+    (await repo.listLatestAgentSessions(id)).map(row => [row.agent, row.sessionId]),
+  );
+
+  const queuedIds = new Set<string>();
+  const events: string[] = [];
+  const origGet = repo.getConversation.bind(repo);
+  const origUpdate = repo.updateConversation.bind(repo);
+  const wrappedRepo = {
+    ...repo,
+    async getConversation(id: string) {
+      events.push(`load:${id}`);
+      return origGet(id);
+    },
+    async updateConversation(id: string, patch: Parameters<typeof repo.updateConversation>[1]) {
+      if (patch.projectId !== undefined) events.push(`move:${id}`);
+      return origUpdate(id, patch);
+    },
+  };
+  const store = createStore();
+  const persistence = createPersistence({
+    store,
+    openStoreImpl: async () => wrappedRepo,
+    hasQueuedWork: id => queuedIds.has(id),
+  });
+  await persistence.init(makePartialPlatform({ kind: 'bridge' }));
+
+  // Unloaded worktree chat loads before comparing and keeps its worktree folder & session.
+  const liveWt = store.state.conversations.find(c => c.id === wtConv.id)!;
+  expect(liveWt.loaded).toBe(false);
+  events.length = 0;
+  await persistence.moveConversation(wtConv.id, projB.id);
+  expect(events.indexOf(`load:${wtConv.id}`)).toBeGreaterThanOrEqual(0);
+  expect(events.indexOf(`load:${wtConv.id}`)).toBeLessThan(events.indexOf(`move:${wtConv.id}`));
+  expect(liveWt.projectId).toBe(projB.id);
+  expect(liveWt.cwd).toBe('/wt/chat');
+  expect(liveWt.worktree).toEqual({ path: '/wt/chat', base: 'main', repo: '/proj/alpha' });
+  expect(liveWt.sessions).toEqual({ claude: 'wt-sess' });
+  expect(await sessionMap(wtConv.id)).toEqual({ claude: 'wt-sess' });
+
+  // Unloaded normal chat loads first, then updates folder and ends sessions.
+  const liveUnloaded = store.state.conversations.find(c => c.id === unloadedConv.id)!;
+  expect(liveUnloaded.loaded).toBe(false);
+  events.length = 0;
+  await persistence.moveConversation(unloadedConv.id, projB.id);
+  expect(events.indexOf(`load:${unloadedConv.id}`)).toBeGreaterThanOrEqual(0);
+  expect(events.indexOf(`load:${unloadedConv.id}`)).toBeLessThan(events.indexOf(`move:${unloadedConv.id}`));
+  expect(liveUnloaded.projectId).toBe(projB.id);
+  expect(liveUnloaded.cwd).toBe('/proj/beta');
+  expect(liveUnloaded.sessions).toEqual({});
+  expect(await sessionMap(unloadedConv.id)).toEqual({});
+
+  // Running, queued, and background work block moving to a different folder with a specific reason.
+  const liveBusy = store.state.conversations.find(c => c.id === busyConv.id)!;
+  const bgOwner = {};
+  for (const mode of ['running', 'queued', 'background'] as const) {
+    liveBusy.running = mode === 'running';
+    queuedIds.clear();
+    if (mode === 'queued') queuedIds.add(busyConv.id);
+    if (mode === 'background') {
+      store.backgroundWork.start({ owner: bgOwner, conversationId: busyConv.id, cwd: '/proj/alpha', event: { key: 'bg', background: true } });
+    }
+    await persistence.moveConversation(busyConv.id, projB.id);
+    expect(liveBusy.projectId).toBe(projA.id);
+    expect(liveBusy.cwd).toBe('/proj/alpha');
+    expect(liveBusy.sessions).toEqual({ claude: 'busy-sess' });
+    expect(store.state.historyError).toContain('Tunggu tugas chat ini selesai');
+    expect(store.state.historyError).not.toBe('Gagal mengubah percakapan. Coba lagi.');
+    if (mode === 'background') store.backgroundWork.clearOwner(bgOwner);
+  }
+  liveBusy.running = false;
+  queuedIds.clear();
+}), 20_000);

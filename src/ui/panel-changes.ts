@@ -336,7 +336,9 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
     setStatus('');
     setButtonBusy(commitBtn, true, 'Menyimpan…');
     try {
-      await git.commit(platform, currentCwd, msg, files.map((f) => f.path));
+      const addPaths = files.filter((f) => !(f.x === 'D' && f.y === ' ')).map((f) => f.path);
+      const origPaths = files.flatMap((f) => (f.origPath && (f.x === 'R' || f.y === 'R') ? [f.origPath] : []));
+      await git.commit(platform, currentCwd, msg, files.map((f) => f.path), { addPaths, origPaths });
       commitInput.value = '';
       await refresh();
       if (!statusEl.textContent) setStatus('Commit lokal berhasil dibuat.');

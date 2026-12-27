@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createNodePlatform } from '../../src/platform/node.js';
 import { must } from '../platform/mock.js';
@@ -101,6 +101,34 @@ describe('core/workspace-editor', () => {
     const huge = await readEditableFile(platform, root, 'huge.txt');
     expect(huge.unreadable).toBe('too-large');
     expect(huge.content).toBe('');
+  }));
+
+  test('rejects non-UTF-8 files without touching disk bytes and keeps UTF-8/empty files editable', () => inTemp(async root => {
+    const latin1Bytes = Buffer.from('caf\xe9\n', 'latin1');
+    await writeFile(join(root, 'latin1.txt'), latin1Bytes);
+    await writeFile(join(root, 'utf8.txt'), 'café 🚀\n', 'utf8');
+    await writeFile(join(root, 'empty.txt'), '', 'utf8');
+
+    const { platform } = wrappedNodePlatform();
+    const latin1 = await readEditableFile(platform, root, 'latin1.txt');
+    expect(latin1.unreadable).toBe('encoding');
+    expect(latin1.content).toBe('');
+    expect(latin1.digest).toBe('');
+    expect(await readFile(join(root, 'latin1.txt'))).toEqual(latin1Bytes);
+
+    const utf8 = await readEditableFile(platform, root, 'utf8.txt');
+    expect(utf8.unreadable).toBeNull();
+    expect(utf8.content).toBe('café 🚀\n');
+    const savedUtf8 = await saveEditableFile(platform, root, 'utf8.txt', 'naïve ✨\n', { baseDigest: utf8.digest });
+    expect(savedUtf8.saved).toBe(true);
+    expect(await readFile(join(root, 'utf8.txt'), 'utf8')).toBe('naïve ✨\n');
+
+    const empty = await readEditableFile(platform, root, 'empty.txt');
+    expect(empty.unreadable).toBeNull();
+    expect(empty.content).toBe('');
+    const savedEmpty = await saveEditableFile(platform, root, 'empty.txt', 'isi baru\n', { baseDigest: empty.digest });
+    expect(savedEmpty.saved).toBe(true);
+    expect(await readFile(join(root, 'empty.txt'), 'utf8')).toBe('isi baru\n');
   }));
 
   test('saves UTF-8 text and detects external conflicts unless forced', () => inTemp(async root => {

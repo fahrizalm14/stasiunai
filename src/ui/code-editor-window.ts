@@ -12,6 +12,7 @@ import {
   readEditableFile,
   readWorkspaceImage,
   saveEditableFile,
+  type UnreadableReason,
 } from '../core/workspace-editor.js';
 import { modeForPath } from './editor-assets.js';
 import { createConfirmModal, createUnsavedDialog } from './editor-dialogs.js';
@@ -308,7 +309,7 @@ export function createCodeEditorWindow(opts: {
     content: string,
     savedContent: string,
     baseDigest: string,
-    unreadable: null|'too-large'|'binary',
+    unreadable: null|UnreadableReason,
     imageUrl?: string,
     conflict: boolean,
     viewMode: 'code'|'split'|'preview',
@@ -460,7 +461,13 @@ export function createCodeEditorWindow(opts: {
       preview.clear();
       unreadableState.hidden = false;
       unreadableArtifactBtn.hidden = !canOpenArtifact;
-      unreadableMsg.textContent = t(tab.unreadable === 'too-large' ? 'editor.too_large' : 'editor.binary_file');
+      unreadableMsg.textContent = t(
+        tab.unreadable === 'too-large'
+          ? 'editor.too_large'
+          : tab.unreadable === 'encoding'
+            ? 'editor.encoding_unsupported'
+            : 'editor.binary_file',
+      );
       saveBtn.disabled = true;
       stateMsg.textContent = '';
       return;

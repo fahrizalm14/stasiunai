@@ -2,7 +2,7 @@
 
 import type { DirEntry, Platform } from '../platform/contract.js';
 import { getImageMime, normalizePath, readImageDataUrl } from './artifacts.js';
-import { decodeFileText, isInsidePath, readBoundedFile, realPath } from './scoped-files.js';
+import { isInsidePath, readBoundedFile, realPath } from './scoped-files.js';
 import {
   digestText, INVALID_NAME_CHARS, isCredentialPath, resolveSafePath, resolveWorkspaceRoot,
   splitRelPath, validateEntryName, validateRelPath,
@@ -27,7 +27,7 @@ export interface EditorDirEntry {
   credential: boolean;
 }
 
-export type UnreadableReason = 'too-large' | 'binary';
+export type UnreadableReason = 'too-large' | 'binary' | 'encoding';
 
 export interface EditableFile {
   relPath: string;
@@ -82,6 +82,18 @@ export async function listDir(
   return { root: safe.root, relDir: safe.relPath, entries };
 }
 
+function decodeUtf8Strict(base64: string): string | null {
+  if (!base64) return '';
+  const bytes = typeof Uint8Array.fromBase64 === 'function'
+    ? Uint8Array.fromBase64(base64)
+    : Uint8Array.from(atob(base64), ch => ch.charCodeAt(0));
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Read a UTF-8 editable file safely with size cap and binary detection.
  */
@@ -95,7 +107,10 @@ export async function readEditableFile(platform: Platform, cwd: string, relPath:
   if (base64 && atob(base64.slice(0, 11008)).includes('\0')) {
     return { relPath: safe.relPath, path: safe.path, unreadable: 'binary', content: '', digest: '' };
   }
-  const content = base64 ? decodeFileText(base64) : '';
+  const content = base64 ? decodeUtf8Strict(base64) : '';
+  if (content === null) {
+    return { relPath: safe.relPath, path: safe.path, unreadable: 'encoding', content: '', digest: '' };
+  }
   const digest = await digestText(content);
   return { relPath: safe.relPath, path: safe.path, unreadable: null, content, digest };
 }
