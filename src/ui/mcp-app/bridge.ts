@@ -26,6 +26,8 @@ export interface AppBridgeOptions {
   readResource: (uri: string) => Promise<Loose>;
   openLink: (url: string) => Promise<void>;
   requestMode: (mode: DisplayMode) => DisplayMode;
+  /** The modes the view declared; not called when it declared none. */
+  onModes?: (modes: DisplayMode[]) => void;
   onSize: (height: number) => void;
   onReady: () => void;
   onFail: (message: string) => void;
@@ -33,7 +35,8 @@ export interface AppBridgeOptions {
 }
 
 export interface AppBridge {
-  setContext: (changes: Loose) => void;
+  /** Send what differs from the last context the view received. */
+  setContext: (context: Loose) => void;
   /** Ask the view to finish, then stop listening. */
   close: () => Promise<void>;
 }
@@ -42,6 +45,9 @@ export function createAppBridge(opts: AppBridgeOptions): AppBridge {
   let phase: 'proxy' | 'loading' | 'initialized' | 'ready' | 'closed' = 'proxy';
   let pending = 0;
   let nextId = 0;
+  let modes = DISPLAY_MODES;
+  /** Last value of each context field the view has, as JSON. */
+  const known = new Map<string, string | undefined>();
   const replies = new Map<string, () => void>();
   const timer = setTimeout(() => fail('Tampilan aplikasi tidak merespons.'), opts.startTimeout ?? 15_000);
 
@@ -62,16 +68,38 @@ export function createAppBridge(opts: AppBridgeOptions): AppBridge {
     replies.clear();
   }
 
+  function changed(context: Loose): Loose {
+    const changes: Loose = {};
+    for (const [key, value] of Object.entries(context)) {
+      const json = JSON.stringify(value);
+      if (known.get(key) === json) continue;
+      known.set(key, json);
+      changes[key] = value;
+    }
+    return changes;
+  }
+  function setContext(context: Loose) {
+    // Before the view is ready nothing may be sent; the handshake sends the difference afterwards.
+    if (phase !== 'ready') return;
+    const changes = changed(context);
+    if (Object.keys(changes).length) post({ method: 'ui/notifications/host-context-changed', params: changes });
+  }
+
   async function answer(method: string, params: Loose): Promise<Loose> {
     if (method === 'ping') return {};
     if (method === 'ui/initialize') {
       if (phase !== 'loading') throw new ViewError('Tampilan sudah dimulai.');
       phase = 'initialized';
+      const declared = isRecord(params.appCapabilities) ? params.appCapabilities.availableDisplayModes : undefined;
+      if (Array.isArray(declared)) {
+        modes = DISPLAY_MODES.filter(mode => declared.includes(mode));
+        opts.onModes?.(modes);
+      }
       return {
         protocolVersion: APPS_PROTOCOL,
         hostInfo: { name: 'StasiunAI', version: '1' },
         hostCapabilities: { openLinks: {}, serverTools: {}, serverResources: {}, logging: {} },
-        hostContext: { toolInfo: { tool: opts.tool }, availableDisplayModes: DISPLAY_MODES, platform: 'desktop', ...opts.context() },
+        hostContext: { toolInfo: { tool: opts.tool }, availableDisplayModes: DISPLAY_MODES, platform: 'desktop', ...changed(opts.context()) },
       };
     }
     if (phase !== 'ready') throw new ViewError('Tampilan belum siap.');
@@ -89,8 +117,8 @@ export function createAppBridge(opts: AppBridgeOptions): AppBridge {
         return {};
       }
       case 'ui/request-display-mode': {
-        // `pip` and unknown modes keep the current mode; the reply always states the real one.
-        const wanted = DISPLAY_MODES.find(mode => mode === params.mode);
+        // `pip`, unknown modes and modes the view did not declare keep the current mode; the reply always states the real one.
+        const wanted = modes.find(mode => mode === params.mode);
         return { mode: wanted ? opts.requestMode(wanted) : opts.context().displayMode };
       }
       default: throw new MethodError();
@@ -119,6 +147,7 @@ export function createAppBridge(opts: AppBridgeOptions): AppBridge {
       clearTimeout(timer);
       post({ method: 'ui/notifications/tool-input', params: { arguments: opts.args } });
       if (opts.result) post({ method: 'ui/notifications/tool-result', params: opts.result });
+      setContext(opts.context());
       opts.onReady();
     } else if (method === 'ui/notifications/size-changed' && phase === 'ready') {
       if (typeof params.height === 'number' && Number.isFinite(params.height) && params.height >= 0) opts.onSize(params.height);
@@ -145,7 +174,7 @@ export function createAppBridge(opts: AppBridgeOptions): AppBridge {
   window.addEventListener('message', receive);
 
   return {
-    setContext(changes) { if (phase === 'ready') post({ method: 'ui/notifications/host-context-changed', params: changes }); },
+    setContext,
     async close() {
       if (phase === 'closed') return;
       if (phase === 'ready') {

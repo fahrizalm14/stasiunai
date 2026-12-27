@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 // Small transient notification with a tone, an optional action (e.g. "Urungkan") and a close button.
 // Text only, never markup. The timer pauses while the pointer or keyboard focus is on the toast.
 
@@ -71,13 +72,9 @@ export function createToaster(mountPoint: HTMLElement) {
   icon.className = 'toast-icon';
   const text = document.createElement('span');
   text.className = 'toast-text';
-  const action = document.createElement('button');
-  action.type = 'button';
-  action.className = 'toast-action';
+  const action = createUiButton({ variant: 'custom', className: 'toast-action' });
   action.hidden = true;
-  const close = document.createElement('button');
-  close.type = 'button';
-  close.className = 'toast-close';
+  const close = createUiButton({ variant: 'custom', className: 'toast-close' });
   close.setAttribute('aria-label', 'Tutup notifikasi');
   close.append(createIcon('x', { size: 14 }));
   el.append(icon, text, action, close);

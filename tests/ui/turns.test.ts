@@ -1,3 +1,4 @@
+import { promptEstimates } from '../../src/ui/prompt-estimate.js';
 import { expect, spyOn, test } from 'bun:test';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
@@ -59,13 +60,14 @@ function setup(
   startTurn: TestStartTurn,
   scheduleFrame: (callback: () => void) => unknown = queueMicrotask,
   getExtensionRepo: () => SettingsRepo | null = () => null,
+  deviceContext?: TurnDeps['deviceContext'],
 ) {
   const store = createStore();
   store.state.platformMode = 'bridge';
   store.state.modelsByAgent.claude = [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }];
   const platform = bridgePlatform();
   const turns = createChatTurns({
-    store, startTurn: syncStartTurn(startTurn), getPlatform: () => platform, scheduleFrame, getExtensionRepo,
+    store, startTurn: syncStartTurn(startTurn), getPlatform: () => platform, scheduleFrame, getExtensionRepo, deviceContext,
   });
   const conv = store.getActiveConversation();
   conv.activeModel = 'sonnet';
@@ -925,6 +927,61 @@ test('a chat turn loads folder MCP settings and expands a selected skill without
   expect(conv.messages.find(item => item.role === 'user')?.text).toBe(prompt);
 });
 
+for (const agent of ['claude', 'codex', 'agy'] as const) {
+  test(`${agent} gets the Browser of its chat for one turn and loses it afterwards`, async () => {
+    const home = realpathSync(await mkdtemp(tmpdir() + '/turns-browser-'));
+    const platform = createNodePlatform();
+    platform.fs.home = async () => home;
+    const server = { name: 'stasiunai-browser', target: '/usr/bin/nc', args: ['-U', '/tmp/x.sock'], enabled: true };
+    const attached: unknown[] = [];
+    let closed = 0;
+    let fails = false;
+    const inputs: AgentOptions[] = [];
+    const store = createStore();
+    store.state.platformMode = 'bridge';
+    store.state.modelsByAgent[agent] = [{ id: 'model', label: 'Model', efforts: ['medium'] }];
+    const turns = createChatTurns({
+      store, getPlatform: () => platform, scheduleFrame: queueMicrotask,
+      getExtensionRepo: () => partial<SettingsRepo>({ getSetting: async (_: string, fallback?: unknown) => fallback, setSetting: async () => {} }),
+      attachBrowser: async conv => {
+        attached.push(conv);
+        return { server, policy: 'Browser policy.', close: async () => { closed += 1; } };
+      },
+      startTurn: async function* (_platform, _agent, input) {
+        inputs.push(input);
+        expect(closed).toBe(inputs.length - 1);
+        if (fails) throw new Error('CLI failed');
+        yield { type: 'done', status: 'success' };
+      },
+    });
+    const conv = store.getActiveConversation();
+    Object.assign(conv, { activeAgent: agent, activeModel: 'model', activePermission: 'edit', cwd: home });
+    const send = async () => {
+      expect(turns.send('cek halaman')).toBe(true);
+      while (conv.running) await Bun.sleep(2);
+    };
+    try {
+      await send();
+      expect(attached).toEqual([conv]);
+      expect(inputs[0].mcpServers).toEqual([server]);
+      expect(inputs[0].prompt).toContain('Browser policy.');
+      expect(inputs[0].keepAlive).toBe(false);
+      expect(closed).toBe(1);
+      fails = true;
+      await send();
+      expect(closed).toBe(2);
+      // Plan mode loads no MCP server, so it gets no Browser either.
+      fails = false;
+      conv.activePermission = 'read-only';
+      await send();
+      expect(attached).toHaveLength(2);
+      expect(inputs[2].mcpServers).toEqual([]);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+}
+
 test('turns keep APP_NOTE first, deduplicate unchanged catalogs, expand stasiunai-create-skills once, and resend on retry or toggle', async () => {
   const home = realpathSync(await mkdtemp(tmpdir() + '/turns-ext-'));
   const folder = home + '/project';
@@ -953,6 +1010,7 @@ test('turns keep APP_NOTE first, deduplicate unchanged catalogs, expand stasiuna
     startTurn: async function* (_platform, _agent, input) {
       prompts.push(input.prompt);
       if (!input.sessionId) yield { type: 'session', sessionId: 'sess-1' };
+      yield { type: 'usage', inputTokens: 100, outputTokens: 5 };
       yield { type: 'done', status: nextStatus };
     },
   });
@@ -970,11 +1028,16 @@ test('turns keep APP_NOTE first, deduplicate unchanged catalogs, expand stasiuna
     expect(prompts[0].startsWith(APP_NOTE + '\n\n---\n' + CATALOG_HEADER)).toBe(true);
     expect(prompts[0]).toContain('\n\n---\nhalo\n\nStasiunAI session: ');
     expect(prompts[0]).not.toContain('stasiunai-skill');
+    const latestEstimate = () => promptEstimates.get(requireLast(conv.messages, 'assistant').usage ?? {});
+    expect(latestEstimate()?.total).toBe(Math.ceil(prompts[0].length / 4));
+    expect(latestEstimate()?.parts.instructions).toBe(Math.ceil(APP_NOTE.length / 4));
+    expect(latestEstimate()?.parts.extensions).toBeGreaterThan(0);
 
     // Turn 2: resumed with unchanged catalog -> only the user prompt.
     expect(turns.send('lanjut')).toBe(true);
     await idle();
     expect(prompts[1]).toBe('lanjut');
+    expect(latestEstimate()).toMatchObject({ total: 2, parts: { instructions: 0, extensions: 0, session: 0, request: 2 } });
 
     // Turn 3: skill request expands stasiunai-create-skills only (no repeated catalog).
     expect(turns.send('buatkan skillnya')).toBe(true);
@@ -1058,4 +1121,22 @@ test('turns keep APP_NOTE first, deduplicate unchanged catalogs, expand stasiuna
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test('the agent sees the current device on each turn without adding it to user messages', async () => {
+  const prompts: string[] = [];
+  let selected = 'avd:Pixel';
+  const { turns, conv, idle } = setup(async function* (_, __, input) {
+    prompts.push(input.prompt);
+    yield { type: 'done', status: 'success' };
+  }, queueMicrotask, () => null, () => selected);
+  expect(turns.send('cek')).toBe(true);
+  await idle();
+  expect(prompts[0]).toContain('avd:Pixel');
+  expect(JSON.stringify(conv.messages.filter(m => m.role === 'user'))).not.toContain('avd:Pixel');
+  selected = 'serial:ABC';
+  expect(turns.send('lagi')).toBe(true);
+  await idle();
+  expect(prompts[1]).toContain('serial:ABC');
+  expect(prompts[1]).not.toContain('avd:Pixel');
 });

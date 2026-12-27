@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 // Code Editor Lite window for ONE folder: floating non-modal window, File Explorer, multi-tab editor with dirty
 // state, external-conflict detection, Git marks and diff, and safe internal dialogs. Several of these can be open
 // at once (see code-editor-manager.js); a window never changes folder after it is bound.
@@ -82,9 +83,7 @@ export function createCodeEditorWindow(opts: {
     }
   });
 
-  const toggleBtn = document.createElement('button');
-  toggleBtn.type = 'button';
-  toggleBtn.className = 'topbar-panel-btn editor-topbar-btn';
+  const toggleBtn = createUiButton({ variant: 'custom', className: 'topbar-panel-btn editor-topbar-btn' });
   toggleBtn.setAttribute('aria-expanded', 'false');
   toggleBtn.appendChild(createIcon('code', { size: 16 }));
 
@@ -136,9 +135,7 @@ export function createCodeEditorWindow(opts: {
   pathWrap.className = 'editor-filebar-path';
   const breadcrumb = document.createElement('span');
   breadcrumb.className = 'editor-breadcrumb';
-  const copyPathBtn = document.createElement('button');
-  copyPathBtn.type = 'button';
-  copyPathBtn.className = 'editor-bar-icon-btn editor-copy-path-btn';
+  const copyPathBtn = createUiButton({ variant: 'custom', className: 'editor-bar-icon-btn editor-copy-path-btn' });
   copyPathBtn.title = t('editor.copy_rel_path');
   copyPathBtn.setAttribute('aria-label', t('editor.copy_rel_path'));
   copyPathBtn.appendChild(createIcon('copy', { size: 13 }));
@@ -157,9 +154,7 @@ export function createCodeEditorWindow(opts: {
   viewSwitch.setAttribute('aria-label', t('editor.view_mode_aria'));
   viewSwitch.hidden = true;
   const makeViewBtn = (mode: OpenTab['viewMode'], key: string) => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'editor-view-btn';
+    const btn = createUiButton({ variant: 'custom', className: 'editor-view-btn' });
     btn.dataset.mode = mode;
     btn.textContent = t(key);
     btn.setAttribute('aria-pressed', 'false');
@@ -171,44 +166,32 @@ export function createCodeEditorWindow(opts: {
   const viewPreviewBtn = makeViewBtn('preview', 'editor.view_preview');
   const viewBtns = [viewCodeBtn, viewSplitBtn, viewPreviewBtn];
   viewSwitch.append(viewCodeBtn, viewSplitBtn, viewPreviewBtn);
-  const openArtifactBtn = document.createElement('button');
-  openArtifactBtn.type = 'button';
-  openArtifactBtn.className = 'editor-bar-icon-btn editor-artifact-btn';
+  const openArtifactBtn = createUiButton({ variant: 'custom', className: 'editor-bar-icon-btn editor-artifact-btn' });
   openArtifactBtn.title = t('editor.open_in_artifacts');
   openArtifactBtn.setAttribute('aria-label', t('editor.open_in_artifacts'));
   openArtifactBtn.hidden = true;
   openArtifactBtn.appendChild(createIcon('layers', { size: 14 }));
-  const diffBtn = document.createElement('button');
-  diffBtn.type = 'button';
-  diffBtn.className = 'editor-bar-text-btn editor-diff-btn';
+  const diffBtn = createUiButton({ variant: 'custom', className: 'editor-bar-text-btn editor-diff-btn' });
   diffBtn.hidden = true;
   const diffBtnLabel = document.createElement('span');
   diffBtnLabel.textContent = t('editor.diff.open');
   diffBtn.append(createIcon('git-diff', { size: 14 }), diffBtnLabel);
-  const wrapBtn = document.createElement('button');
-  wrapBtn.type = 'button';
-  wrapBtn.className = 'editor-bar-icon-btn';
+  const wrapBtn = createUiButton({ variant: 'custom', className: 'editor-bar-icon-btn' });
   wrapBtn.title = t('editor.word_wrap');
   wrapBtn.setAttribute('aria-label', t('editor.word_wrap'));
   wrapBtn.setAttribute('aria-pressed', 'false');
   wrapBtn.appendChild(createIcon('wrap-text', { size: 14 }));
-  const openExtBtn = document.createElement('button');
-  openExtBtn.type = 'button';
-  openExtBtn.className = 'editor-bar-icon-btn';
+  const openExtBtn = createUiButton({ variant: 'custom', className: 'editor-bar-icon-btn' });
   openExtBtn.title = t('editor.open_external');
   openExtBtn.setAttribute('aria-label', t('editor.open_external'));
   openExtBtn.appendChild(createIcon('external-link', { size: 14 }));
-  const saveBtn = document.createElement('button');
-  saveBtn.type = 'button';
-  saveBtn.className = 'panel-btn-primary editor-save-btn';
+  const saveBtn = createUiButton({ variant: 'primary', className: 'panel-btn-primary editor-save-btn' });
   saveBtn.disabled = true;
   const saveBtnLabel = document.createElement('span');
   saveBtnLabel.textContent = t('editor.save');
   saveBtn.append(createIcon('save', { size: 13 }), saveBtnLabel);
   const makeDocBtn = (icon: string, key: string) => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'editor-bar-icon-btn editor-doc-btn';
+    const btn = createUiButton({ variant: 'custom', className: 'editor-bar-icon-btn editor-doc-btn' });
     btn.title = t(key);
     btn.setAttribute('aria-label', t(key));
     btn.appendChild(createIcon(icon, { size: 14 }));
@@ -217,9 +200,7 @@ export function createCodeEditorWindow(opts: {
   };
   const docUndoBtn = makeDocBtn('undo', 'doc.undo');
   const docRedoBtn = makeDocBtn('redo', 'doc.redo');
-  const docSaveAsBtn = document.createElement('button');
-  docSaveAsBtn.type = 'button';
-  docSaveAsBtn.className = 'panel-btn-ghost editor-doc-saveas-btn';
+  const docSaveAsBtn = createUiButton({ variant: 'ghost', className: 'panel-btn-ghost editor-doc-saveas-btn' });
   docSaveAsBtn.hidden = true;
   fileActions.append(viewSwitch, langBadge, fallbackBadge, diffBtn, openArtifactBtn, wrapBtn, openExtBtn, docUndoBtn, docRedoBtn, docSaveAsBtn, saveBtn);
   fileBar.append(pathWrap, fileActions);
@@ -230,13 +211,9 @@ export function createCodeEditorWindow(opts: {
   conflictBanner.hidden = true;
   const conflictMsg = document.createElement('span');
   conflictMsg.className = 'editor-banner-msg';
-  const conflictReloadBtn = document.createElement('button');
-  conflictReloadBtn.type = 'button';
-  conflictReloadBtn.className = 'panel-btn-ghost editor-banner-btn';
+  const conflictReloadBtn = createUiButton({ variant: 'ghost', className: 'panel-btn-ghost editor-banner-btn' });
   conflictReloadBtn.textContent = t('editor.reload_disk');
-  const conflictOverwriteBtn = document.createElement('button');
-  conflictOverwriteBtn.type = 'button';
-  conflictOverwriteBtn.className = 'panel-btn-primary editor-banner-btn';
+  const conflictOverwriteBtn = createUiButton({ variant: 'primary', className: 'panel-btn-primary editor-banner-btn' });
   conflictOverwriteBtn.textContent = t('editor.overwrite_file');
   conflictBanner.append(conflictMsg, conflictReloadBtn, conflictOverwriteBtn);
 
@@ -252,14 +229,10 @@ export function createCodeEditorWindow(opts: {
   const unreadableMsg = document.createElement('p');
   const unreadableActions = document.createElement('div');
   unreadableActions.className = 'editor-unreadable-actions';
-  const unreadableArtifactBtn = document.createElement('button');
-  unreadableArtifactBtn.type = 'button';
-  unreadableArtifactBtn.className = 'panel-btn-ghost editor-unreadable-artifact-btn';
+  const unreadableArtifactBtn = createUiButton({ variant: 'ghost', className: 'panel-btn-ghost editor-unreadable-artifact-btn' });
   unreadableArtifactBtn.textContent = t('editor.open_in_artifacts');
   unreadableArtifactBtn.hidden = true;
-  const unreadableOpenBtn = document.createElement('button');
-  unreadableOpenBtn.type = 'button';
-  unreadableOpenBtn.className = 'panel-btn-primary';
+  const unreadableOpenBtn = createUiButton({ variant: 'primary', className: 'panel-btn-primary' });
   unreadableOpenBtn.textContent = t('editor.open_external');
   unreadableActions.append(unreadableArtifactBtn, unreadableOpenBtn);
   unreadableState.append(unreadableMsg, unreadableActions);
@@ -387,7 +360,7 @@ export function createCodeEditorWindow(opts: {
     if (mode !== 'preview') surface?.refresh();
   }
 
-  function updateStatusAndBar() {
+  function updateStatusAndBar(immediate = false) {
     const tab = activeTab();
     if (!tab) {
       fileBar.hidden = true;
@@ -475,7 +448,7 @@ export function createCodeEditorWindow(opts: {
     unreadableState.hidden = true;
     unreadableArtifactBtn.hidden = true;
     workspace.hidden = false;
-    syncWorkspaceMode(tab);
+    syncWorkspaceMode(tab, { immediate });
     if (tab.imageUrl) {
       saveBtn.disabled = true;
       stateMsg.textContent = t('editor.image_status');
@@ -494,9 +467,7 @@ export function createCodeEditorWindow(opts: {
       const name = tab.relPath.split('/').pop() || tab.relPath;
       const item = document.createElement('div');
       item.className = selected ? 'editor-tab is-active' : 'editor-tab';
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'editor-tab-btn';
+      const btn = createUiButton({ variant: 'custom', className: 'editor-tab-btn' });
       btn.dataset.path = tab.relPath;
       btn.setAttribute('role', 'tab');
       btn.setAttribute('aria-selected', String(selected));
@@ -517,9 +488,7 @@ export function createCodeEditorWindow(opts: {
         if (event.button === 1) { event.preventDefault(); closeTab(tab.relPath); }
       });
 
-      const closeBtn = document.createElement('button');
-      closeBtn.type = 'button';
-      closeBtn.className = 'editor-tab-close';
+      const closeBtn = createUiButton({ variant: 'custom', className: 'editor-tab-close' });
       closeBtn.title = t('editor.close_tab', { name });
       closeBtn.setAttribute('aria-label', t('editor.close_tab', { name }));
       closeBtn.appendChild(createIcon('x', { size: 12 }));
@@ -544,9 +513,17 @@ export function createCodeEditorWindow(opts: {
     onChange(value) {
       const tab = activeTab();
       if (!tab || tab.unreadable) return;
+      const wasDirty = isDirty(tab);
       tab.content = value;
-      renderTabs();
-      updateStatusAndBar();
+      if (wasDirty !== isDirty(tab)) {
+        renderTabs();
+        updateStatusAndBar();
+      } else if (tab.viewMode === 'split') {
+        preview.update({
+          kind: previewKindForPath(tab.relPath), content: value,
+          absPath: tab.absPath, name: tab.relPath.split('/').pop() || tab.relPath,
+        });
+      }
     },
     onSave: () => void saveActiveTab(),
     onCursorChange({ line, col }) {
@@ -691,7 +668,7 @@ export function createCodeEditorWindow(opts: {
     const tab = activeTab();
     tree.setActiveFile(relPath);
     renderTabs();
-    updateStatusAndBar();
+    updateStatusAndBar(true);
     if (tab?.doc) {
       docHost.replaceChildren(...(tab.doc.editor ? [tab.doc.editor.el] : []));
       if (tab.doc.editor?.el && tab.doc.scroll) {
@@ -704,9 +681,6 @@ export function createCodeEditorWindow(opts: {
       return;
     }
     if (tab && !tab.unreadable && !tab.imageUrl) {
-      if (tab.viewMode !== 'code' && previewKindForPath(tab.relPath)) {
-        syncWorkspaceMode(tab, { immediate: true });
-      }
       void surface?.setDocument({ content: tab.content, path: tab.relPath });
       if (tab.viewMode !== 'preview') surface?.focus();
     }

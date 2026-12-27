@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 import { t } from '../core/i18n/index.js';
 import { displayPath, summarizeSteps, changedFiles, testResultForStep, totals } from './step-summary.js';
 import { createCommandDetail, createDiffView, createStats, languageForPath, updateStats } from './step-views.js';
@@ -136,9 +137,7 @@ function createStepRow(handlers: StepHandlers = {}): StepRow {
   background.className = 'step-background';
   background.textContent = t('chat.ui.18');
   background.hidden = true;
-  const openLink = document.createElement('button');
-  openLink.type = 'button';
-  openLink.className = 'step-open';
+  const openLink = createUiButton({ variant: 'custom', className: 'step-open' });
   openLink.textContent = t('chat.ui.24');
   openLink.hidden = true;
   summary.append(kind, fileIcon, title, stats, openLink, background, status);

@@ -1,3 +1,4 @@
+import { createUiButton } from './ui/primitives.js';
 // StasiunAI entry point: platform detection, persistent store, shell rendering, and chat orchestration.
 
 import { detectPlatform } from './startup.js';
@@ -47,6 +48,10 @@ import { describeModelQuota, openQuotaPopover } from './ui/quota-popover.js';
 import { createContextMeter, formatCompactTokens } from './ui/context-meter.js';
 import { modeSwitchTokens } from './ui/mode-switch.js';
 import { createIssueChat } from './ui/issue-chat.js';
+import { createAgentBrowserControls } from './ui/agent-browser.js';
+import { androidContext } from './ui/android-settings.js';
+import { createAndroidPanel } from './ui/android-panel.js';
+import { createDevServerControls, serverFolder } from './ui/dev-server-controls.js';
 import { createRightPanel } from './ui/right-panel.js';
 import { createCodeEditorManager } from './ui/code-editor-manager.js';
 import { createDocumentOpener } from './ui/documents/document-opener.js';
@@ -127,6 +132,17 @@ const memory = createMemoryServices({
   getRepo: () => persistence.getRepo(),
   isDemo: () => store.state.platformMode === 'demo',
 });
+function androidProject(conv: Conversation) {
+  const folder = serverFolder(conv, homeDir);
+  return folder && (store.state.projects.find(p => p.id === conv.projectId)?.path || folder);
+}
+
+const agentBrowser = createAgentBrowserControls<Conversation>({
+  getPlatform: () => (canSend(store.state) ? activePlatform : null),
+  getPanel: () => rightPanel,
+  getActiveConversation: () => store.getActiveConversation(),
+  toast: showToast,
+});
 const turns = createChatTurns({
   store,
   prepareContext: async input => {
@@ -155,6 +171,8 @@ const turns = createChatTurns({
   onBackgroundSettled: (conv, step) => tasks.notifyBackgroundSettled(conv, step),
   notify: showToast,
   onApprovalRequested: (conv, request) => tasks.notifyApproval(conv, request),
+  deviceContext: conv => androidContext(androidProject(conv)),
+  attachBrowser: conv => agentBrowser.attach(conv),
 });
 /** Set once the shell is mounted, because the folder picker and chat selector live there. */
 let openChatFolderPicker: ((conv: Conversation, currentCwd: string) => void) | null = null;
@@ -312,13 +330,9 @@ function mountChatShell() {
   const topbarLeft = document.createElement('div');
   topbarLeft.className = 'chat-topbar-left';
   // The topbar copy stays available when the sidebar is hidden or reduced to an icon rail.
-  const sidebarToggleBtn = document.createElement('button');
-  sidebarToggleBtn.type = 'button';
-  sidebarToggleBtn.className = 'sidebar-toggle-btn';
+  const sidebarToggleBtn = createUiButton({ variant: 'custom', className: 'sidebar-toggle-btn' });
   sidebarToggleBtn.appendChild(createIcon('panel-left', { size: 16 }));
-  const topbarSidebarBtn = document.createElement('button');
-  topbarSidebarBtn.type = 'button';
-  topbarSidebarBtn.className = 'topbar-sidebar-btn';
+  const topbarSidebarBtn = createUiButton({ variant: 'custom', className: 'topbar-sidebar-btn' });
   topbarSidebarBtn.title = 'Tampilkan sidebar (⌘B)';
   topbarSidebarBtn.setAttribute('aria-label', 'Tampilkan sidebar');
   topbarSidebarBtn.appendChild(createIcon('panel-left', { size: 16 }));
@@ -347,8 +361,48 @@ function mountChatShell() {
     }),
     dock: () => rightPanel?.appDock ?? null,
   });
+  const devices = createAndroidPanel({
+    getPlatform: () => canSend(store.state) ? activePlatform : null,
+    folder: () => serverFolder(store.getActiveConversation(), homeDir),
+    project: () => androidProject(store.getActiveConversation()),
+    chat: store.getActiveConversation,
+    show: () => rightPanel?.showDevices(),
+    run: () => devServers.runExpo(),
+    attach: async file => {
+      await composer.handleFiles([file], store.getActiveConversation());
+      if (window.innerWidth <= 760) rightPanel?.setOpen(false);
+    },
+    draft: text => {
+      const filled = composer.editText(text, { keepDraft: true });
+      if (filled && window.innerWidth <= 760) rightPanel?.setOpen(false);
+      return filled;
+    },
+    toast: showToast,
+  });
+  const devServers = createDevServerControls({
+    openExpo: port => void devices.openExpo(port),
+    host: shell,
+    getPlatform: () => (canSend(store.state) ? activePlatform : null),
+    getFolder: () => serverFolder(store.getActiveConversation(), homeDir),
+    openMenu: menuOpts => popoverMenu.openMenu(menuOpts),
+    toast: showToast,
+    openBrowser: url => rightPanel?.openBrowser(url),
+    getPageErrors: async () => {
+      const conv = store.getActiveConversation();
+      return conv ? agentBrowser.pageErrors(conv) : null;
+    },
+    fillDraft: text => {
+      const filled = composer.editText(text, { keepDraft: true });
+      // On a narrow window the panel covers the composer, so the draft would stay out of sight.
+      if (filled && window.innerWidth <= 760) rightPanel?.setOpen(false);
+      return filled;
+    },
+  });
   rightPanel = createRightPanel({
     shell,
+    devices,
+    browserRunBar: devServers.bar,
+    browserAgent: agentBrowser,
     getPlatform: () => (canSend(store.state) ? activePlatform : null),
     getWorkspace: persistence.getWorkspace,
     getOriginFolder: conv => tasks.worktrees.originPath(conv),
@@ -408,7 +462,7 @@ function mountChatShell() {
       });
     }),
   });
-  topbarRight.append(topbarSession, topbarContext, codeEditor.toggleBtn, rightPanel.terminalBtn, rightPanel.toggleBtn);
+  topbarRight.append(devServers.indicator, devices.shortcut, topbarSession, topbarContext, codeEditor.toggleBtn, rightPanel.terminalBtn, rightPanel.toggleBtn);
   topbar.append(topbarLeft, topbarRight);
 
   const sidebarResize = createSidebarResize({ shell, toggleBtn: sidebarToggleBtn, topbarToggleBtn: topbarSidebarBtn });
@@ -938,6 +992,9 @@ function mountChatShell() {
     runUiUpdate('tasks', () => tasks.render(conv));
     runUiUpdate('right panel', () => rightPanel?.setConversation(conv));
     runUiUpdate('code editor', () => codeEditor?.setConversation(conv));
+    runUiUpdate('android', devices.render);
+    runUiUpdate('dev servers', () => devServers.render());
+    runUiUpdate('agent browser', () => agentBrowser.render());
   });
   store.notify();
 

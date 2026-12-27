@@ -33,6 +33,19 @@ function checklistItem(match: RegExpExecArray): ChecklistItem {
   };
 }
 
+// Apply a complete status update atomically, preserving task identity and order.
+function updateStatuses(line: string, previous: ChecklistItem[]): ChecklistItem[] | undefined {
+  const changes = new Map<number, TodoStatus>();
+  for (const token of line.slice(1).split(/\s+/)) {
+    const match = /^([1-9]\d*)([x~_])$/.exec(token);
+    if (!match) return;
+    const index = Number(match[1]) - 1;
+    if (index >= previous.length || changes.has(index)) return;
+    changes.set(index, match[2] === 'x' ? 'completed' : match[2] === '~' ? 'in_progress' : 'pending');
+  }
+  return previous.map((item, i) => ({ ...item, status: changes.get(i) ?? item.status }));
+}
+
 /** Read checklist updates and the exact ranges to hide from Markdown. */
 export function readPlanBlocks(
   text: string,
@@ -57,6 +70,7 @@ export function readPlanBlocks(
       + '(?=(?:\\x60{3,}|~{3,})[ \\t]*stasiunai-plan\\b|(?!' + fence
       + '|[ \\t]*stasiunai-plan\\b))', 'i');
     const items: ChecklistItem[] = [];
+    let delta = '';
     let closed = false;
     let interrupted = false;
     while (end < text.length) {
@@ -69,6 +83,11 @@ export function readPlanBlocks(
       }
       const newline = remaining.indexOf('\n');
       const line = (newline === -1 ? remaining : remaining.slice(0, newline)).trim();
+      if (line.startsWith('@')) {
+        delta = delta ? '@' : line;
+        end += newline === -1 ? remaining.length : newline + 1;
+        continue;
+      }
       const item = TODO_LINE.exec(line);
       if (line && !item && !(newline === -1 && (PARTIAL_TODO.test(line) || /^[`~]+$/.test(line)))) {
         const nextFence = /^[ \t]*(?:`{3,}|~{3,})[^\n]*/m.exec(remaining);
@@ -88,7 +107,9 @@ export function readPlanBlocks(
       position = end;
       headers.lastIndex = end;
     }
-    if (closed) {
+    if (delta) {
+      if (closed && !items.length) todos = updateStatuses(delta, todos ?? previousTodos) ?? todos;
+    } else if (closed) {
       todos = items;
     } else if (interrupted && !includePartial && items.length) {
       todos = items;

@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 // Diff pane of one Code Editor window. It reads the window's own folder through the same git reader as the
 // Changes panel: the file on disk against the last commit, with an untracked file shown as all additions.
 
@@ -23,9 +24,7 @@ export function createEditorDiff(opts: {
   title.className = 'editor-diff-title';
   const note = document.createElement('span');
   note.className = 'editor-diff-note';
-  const closeBtn = document.createElement('button');
-  closeBtn.type = 'button';
-  closeBtn.className = 'panel-btn-ghost editor-diff-close';
+  const closeBtn = createUiButton({ variant: 'ghost', className: 'panel-btn-ghost editor-diff-close' });
   closeBtn.append(createIcon('x', { size: 13 }));
   const closeLabel = document.createElement('span');
   closeLabel.textContent = t('editor.diff.close');

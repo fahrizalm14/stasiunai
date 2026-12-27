@@ -1,0 +1,183 @@
+/* Dev servers: run bar in the Browser tab, topbar indicator, and their dialogs. */
+.dev-server-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border-divider);
+  background: var(--bg-surface);
+  flex-shrink: 0;
+}
+
+.dev-server-bar > .ui-btn { flex: none; }
+/* `.ui-btn-icon` is also the icon-only button class, which would enlarge the SVG. */
+:is(.dev-server-run, .dev-server-fix, .dev-server-add) svg.ui-btn-icon { width: 14px; height: 14px; }
+.dev-server-menu { margin-left: auto; }
+.dev-server-run[aria-busy="true"] { opacity: 0.6; }
+
+/* The menu and dialogs open outside the full-screen Browser, where they cannot be reached. */
+.dev-server-bar[hidden],
+.browser-pane:modal .dev-server-bar,
+.dev-server-run[hidden],
+.dev-server-fix[hidden],
+.dev-server-log .btn-primary[hidden],
+.dev-server-indicator[hidden],
+.dev-server-log-tabs[hidden] { display: none; }
+
+.dev-server-chips,
+.dev-server-log-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dev-server-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 220px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.dev-server-chip:hover,
+.dev-server-chip[aria-pressed="true"] {
+  background: var(--surface-active);
+  color: var(--text-primary);
+}
+
+.dev-server-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dev-server-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+[data-status="running"] > .dev-server-dot { background: var(--success); }
+[data-status="starting"] > .dev-server-dot { background: var(--warning); }
+[data-status="failed"] > .dev-server-dot { background: var(--danger); }
+
+.dev-server-edit { max-width: 560px; }
+
+.dev-server-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 45vh;
+  overflow-y: auto;
+}
+
+.dev-server-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.6fr);
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.dev-server-row .panel-input { font-family: var(--font-code); }
+
+.dev-server-script {
+  grid-column: 3;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-family: var(--font-code);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dev-server-add { align-self: flex-start; }
+.dev-server-edit .panel-status-msg { margin: 0; }
+.dev-server-edit .panel-status-msg[hidden] { display: none; }
+
+.dev-server-log { max-width: 760px; }
+.dev-server-log-tabs { margin-bottom: 8px; }
+.dev-server-log .dialog-body { margin-bottom: 8px; }
+
+.dev-server-log-output {
+  height: 50vh;
+  margin: 0 0 14px;
+  padding: 10px;
+  overflow: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--code-bg);
+  color: var(--code-fg);
+  font-family: var(--font-code);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+@media (max-width: 760px) {
+  .dev-server-indicator { max-width: 130px; }
+}
+
+.dev-server-expo { max-width: 390px; }
+.dev-server-expo img:not([hidden]) {
+  display: block;
+  width: min(100%, 35vh, 248px);
+  margin: 16px auto;
+  border-radius: var(--radius-sm);
+}
+.dev-server-expo code { display: block; text-align: center; user-select: text; }
+.expo-phone[aria-pressed="true"] { background: var(--surface-active); color: var(--text-primary); }
+
+.browser-stage.expo-preview {
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  background: var(--bg-surface);
+}
+
+.browser-stage.expo-preview > :is(.browser-frame, .browser-native) {
+  flex: none;
+  width: min(100%, 390px);
+  height: min(100%, 844px);
+  margin: 0;
+  box-shadow: 0 0 0 7px var(--expo-device-frame);
+  outline: 1px solid var(--border-divider);
+  border-radius: 2px;
+}
+
+.android-shortcut[hidden] { display: none; }
+.android-panel {
+  overflow: auto;
+  align-content: start;
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.android-device {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border-divider);
+  border-radius: 10px;
+  background: var(--bg-surface);
+}
+.android-panel p, .android-device strong { margin: 0; width: 100%; }
+.android-panel p { line-height: 1.5; color: var(--text-secondary); }
+.android-device [aria-pressed="true"] { outline: 1px solid currentColor; }

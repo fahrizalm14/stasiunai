@@ -1,3 +1,4 @@
+import { createUiButton, createUiTextarea } from './primitives.js';
 // Chat composer with working context above the draft and agent controls below it.
 
 import { motionAllowed, motionTiming } from './motion.js';
@@ -80,8 +81,7 @@ export function createComposer(container: HTMLElement, handlers: ComposerHandler
   const card = document.createElement('div');
   card.className = 'composer-card';
 
-  const textarea = document.createElement('textarea');
-  textarea.className = 'composer-textarea';
+  const textarea = createUiTextarea('composer-textarea');
   textarea.rows = 1;
   textarea.placeholder = t('composer.placeholder');
   textarea.setAttribute('aria-label', t('composer.aria.message'));
@@ -323,18 +323,14 @@ export function createComposer(container: HTMLElement, handlers: ComposerHandler
   const barRight = document.createElement('div');
   barRight.className = 'composer-card-bar-right';
 
-  const addBtn = document.createElement('button');
-  addBtn.type = 'button';
-  addBtn.className = 'composer-icon-btn composer-add-btn';
+  const addBtn = createUiButton({ variant: 'custom', className: 'composer-icon-btn composer-add-btn' });
   addBtn.setAttribute('aria-label', t('composer.add.aria'));
   addBtn.setAttribute('aria-haspopup', 'menu');
   addBtn.setAttribute('aria-expanded', 'false');
   addBtn.title = t('composer.add.title');
   addBtn.appendChild(createIcon('plus', { size: 17 }));
 
-  const modelPill = document.createElement('button');
-  modelPill.type = 'button';
-  modelPill.className = 'composer-pill pill-model';
+  const modelPill = createUiButton({ variant: 'custom', className: 'composer-pill pill-model' });
   modelPill.setAttribute('aria-haspopup', 'menu');
   modelPill.setAttribute('aria-expanded', 'false');
   modelPill.setAttribute('aria-label', t('composer.model.aria'));
@@ -355,9 +351,7 @@ export function createComposer(container: HTMLElement, handlers: ComposerHandler
     createIcon('chevron-down', { size: 13, className: 'pill-chevron' }),
   );
 
-  const permPill = document.createElement('button');
-  permPill.type = 'button';
-  permPill.className = 'composer-pill pill-permission';
+  const permPill = createUiButton({ variant: 'custom', className: 'composer-pill pill-permission' });
   permPill.setAttribute('aria-haspopup', 'menu');
   permPill.setAttribute('aria-expanded', 'false');
   permPill.setAttribute('aria-label', t('composer.permission.aria'));
@@ -371,9 +365,7 @@ export function createComposer(container: HTMLElement, handlers: ComposerHandler
     createIcon('chevron-down', { size: 13, className: 'pill-chevron' }),
   );
 
-  const actionBtn = document.createElement('button');
-  actionBtn.type = 'button';
-  actionBtn.className = 'btn-send';
+  const actionBtn = createUiButton({ variant: 'custom', className: 'btn-send' });
   actionBtn.setAttribute('aria-label', t('composer.send'));
   actionBtn.title = t('composer.send');
   actionBtn.appendChild(createIcon('arrow-up', { size: 17, strokeWidth: 2 }));
@@ -415,9 +407,7 @@ export function createComposer(container: HTMLElement, handlers: ComposerHandler
   const contextBar = document.createElement('div');
   contextBar.className = 'composer-context';
 
-  const folderPill = document.createElement('button');
-  folderPill.type = 'button';
-  folderPill.className = 'composer-pill pill-folder';
+  const folderPill = createUiButton({ variant: 'custom', className: 'composer-pill pill-folder' });
   folderPill.setAttribute('aria-haspopup', 'dialog');
   folderPill.setAttribute('aria-label', t('composer.folder.aria'));
   const folderLabel = document.createElement('span');

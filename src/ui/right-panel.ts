@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 import { documentKindForPath } from '../core/documents/document-kinds.js';
 import { refreshPanelLabels } from './panel-language.js';
 import { onLocaleChange, t } from '../core/i18n/index.js';
@@ -118,6 +119,11 @@ export interface RightPanelOptions {
   getBackgroundWork?: () => ReturnType<typeof createBackgroundWork> | null;
   createMemoryTab?: (view: HTMLElement, deps: { onCountChange: (count: number) => void }) => RightPanelMemoryTab;
   createAppsTab?: (view: HTMLElement, deps: { show: () => void; onCountChange: (count: number) => void }) => AppsTab;
+  /** Dev server controls for the Browser tab. */
+  devices?: { el: HTMLElement; onShow(): void; onHide(): void };
+  browserRunBar?: HTMLElement;
+  /** Agent access to the Browser tab. */
+  browserAgent?: { bar: HTMLElement; beforeOpen: (owner: object, url: string) => Promise<void> | null };
   onSideChatClose?: () => void;
   onSideChatSend?: (text: string) => void;
   onWorkOnIssue?: (issue: IssueDetail, conv: Conversation | null) => Promise<unknown>;
@@ -130,9 +136,7 @@ export function createRightPanel(opts: RightPanelOptions) {
   const { shell, getPlatform } = opts;
 
   // Toggle button for chat topbar
-  const toggleBtn = document.createElement('button');
-  toggleBtn.type = 'button';
-  toggleBtn.className = 'topbar-panel-btn';
+  const toggleBtn = createUiButton({ variant: 'custom', className: 'topbar-panel-btn' });
   toggleBtn.appendChild(createIcon('panel-right', { size: 16 }));
 
   // Left-edge drag handle
@@ -245,9 +249,7 @@ export function createRightPanel(opts: RightPanelOptions) {
     getPlatform,
     loadXtermImpl: opts.loadXtermImpl,
   });
-  const terminalBtn = document.createElement('button');
-  terminalBtn.type = 'button';
-  terminalBtn.className = 'topbar-panel-btn terminal-folder-btn';
+  const terminalBtn = createUiButton({ variant: 'custom', className: 'topbar-panel-btn terminal-folder-btn' });
   terminalBtn.id = 'terminal-folder-button';
   terminalBtn.setAttribute('aria-haspopup', 'menu');
   terminalBtn.setAttribute('aria-expanded', 'false');
@@ -332,9 +334,17 @@ export function createRightPanel(opts: RightPanelOptions) {
       : undefined,
     onItemsChange: items => navigation.setArtifacts(items),
   });
+  if (opts.devices) {
+    const view = navigation.getView('devices');
+    view.className = 'panel-tab-view';
+    view.append(opts.devices.el);
+  }
   const browserTab = createBrowserTab(navigation.getView('browser'), {
     getBrowser: () => getPlatform()?.browser ?? null,
     onTogglePanel: () => setOpen(!open, true),
+    runBar: opts.browserRunBar,
+    agentBar: opts.browserAgent?.bar,
+    beforeOpen: opts.browserAgent?.beforeOpen,
   });
   const memoryTab = opts.createMemoryTab?.(navigation.getView('memory'), {
     onCountChange: count => navigation.setCount('memory', count),
@@ -380,6 +390,8 @@ export function createRightPanel(opts: RightPanelOptions) {
   let requestedChange = '';
   function notifyActiveTabVisibility() {
     const activeTab = open ? navigation.getActive() : null;
+    if (activeTab === 'devices') opts.devices?.onShow();
+    else opts.devices?.onHide();
     if (activeTab !== 'terminal') terminalTab.onHide();
     if (activeTab !== 'artifacts') artifactsTab.onHide();
     if (activeTab !== 'browser') browserTab.onHide();
@@ -649,6 +661,16 @@ export function createRightPanel(opts: RightPanelOptions) {
       navigation.select('browser');
       browserTab.open(url);
     },
+    showDevices() {
+      navigation.select('devices');
+      if (!open) setOpen(true, true);
+    },
+    showBrowser() {
+      if (!open) setOpen(true, true);
+      navigation.select('browser');
+    },
+    /** The Browser page of one chat, for an agent. */
+    agentPage: (conv: object) => browserTab.agentPage(conv),
     openChanges(path = '') {
       requestedChange = path;
       navigation.select('changes');

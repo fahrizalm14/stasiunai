@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 // Git state of one Code Editor window: marks for the file tree and a list of changed files, deleted files
 // included. The state always comes from the window's own folder, never from the chat that is showing.
 
@@ -53,9 +54,7 @@ export function createEditorGit(opts: {
       const row = document.createElement('div');
       row.className = 'editor-change-row';
       row.dataset.path = item.path;
-      const open = document.createElement('button');
-      open.type = 'button';
-      open.className = 'editor-change-open';
+      const open = createUiButton({ variant: 'custom', className: 'editor-change-open' });
       const name = item.path.split('/').pop() || item.path;
       const path = document.createElement('span');
       path.className = 'editor-change-path';
@@ -66,9 +65,7 @@ export function createEditorGit(opts: {
         if (item.mark === 'D') opts.onShowDiff(item.path, item.mark);
         else opts.onOpenFile(item.path);
       });
-      const diff = document.createElement('button');
-      diff.type = 'button';
-      diff.className = 'editor-change-diff';
+      const diff = createUiButton({ variant: 'custom', className: 'editor-change-diff' });
       diff.textContent = t('editor.diff.open');
       diff.setAttribute('aria-label', t('editor.diff.open_for', { name }));
       diff.addEventListener('click', () => opts.onShowDiff(item.path, item.mark));

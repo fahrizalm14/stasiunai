@@ -20,7 +20,7 @@ export interface ChatMenuData<T extends ChatMenuItem = ChatMenuItem> {
 export interface ChatMenuHandlers<T extends ChatMenuItem = ChatMenuItem> {
   close: () => void;
   manage: () => void;
-  makeToggle: (item: T) => HTMLInputElement;
+  makeToggle: (item: T) => HTMLButtonElement;
   info: (item: T) => void;
 }
 

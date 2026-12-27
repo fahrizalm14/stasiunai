@@ -1,3 +1,4 @@
+import { createUiButton, createUiSelect } from './primitives.js';
 import { checkedArtifactPath, getArtifactKind, normalizePath, ArtifactTooLargeError, LARGE_TEXT_BYTES, PREVIEW_HEAD_BYTES, readArtifactTextPreview, readImageDataUrl, resolveArtifactPath } from '../core/artifacts.js';
 import { wrapHtmlDocument, wrapSvgDocument } from './artifact-doc.js';
 import { createMarkdownView } from './markdown.js';
@@ -55,23 +56,18 @@ function renderMarkdownArtifact(content: string, resolveImage: (src: string) => 
   if (headings.length > 1) {
     const toolbar = document.createElement('div');
     toolbar.className = 'artifact-reading-toolbar';
-    const outline = document.createElement('select');
-    outline.className = 'artifact-version-select artifact-outline';
-    outline.setAttribute('aria-label', 'Lompat ke bagian dokumen');
-    const prompt = document.createElement('option');
-    prompt.value = '';
-    prompt.textContent = 'Lompat ke bagian…';
-    outline.appendChild(prompt);
-    headings.forEach((heading, index) => {
-      const option = document.createElement('option');
-      option.value = String(index);
-      option.textContent = heading.textContent.trim();
-      outline.appendChild(option);
+    const outline = createUiSelect({
+      className: 'artifact-version-select artifact-outline',
+      ariaLabel: 'Lompat ke bagian dokumen',
+      options: [
+        { value: '', label: 'Lompat ke bagian…' },
+        ...headings.map((heading, index) => ({ value: String(index), label: heading.textContent.trim() })),
+      ],
+      onChange(value) {
+        if (value !== '') headings[Number(value)]?.scrollIntoView({ block: 'start' });
+      },
     });
-    outline.addEventListener('change', () => {
-      if (outline.value !== '') headings[Number(outline.value)]?.scrollIntoView({ block: 'start' });
-    });
-    toolbar.appendChild(outline);
+    toolbar.appendChild(outline.el);
     wrap.appendChild(toolbar);
   }
   wrap.appendChild(md.host);
@@ -83,8 +79,7 @@ function renderImageArtifact(name: string, dataUrl: string) {
   wrap.className = 'artifact-image-wrap';
   const toolbar = document.createElement('div');
   toolbar.className = 'artifact-reading-toolbar';
-  const scale = document.createElement('button');
-  scale.type = 'button';
+  const scale = createUiButton({ variant: 'custom' });
   scale.textContent = 'Ukuran asli';
   scale.className = 'panel-btn-ghost';
   scale.setAttribute('aria-pressed', 'false');

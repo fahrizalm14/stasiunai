@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 import { skillCard } from './extensions.js';
 import { getLocale, t } from '../core/i18n/index.js';
 import { createMessageTimeline } from './message-timeline.js';
@@ -97,9 +98,7 @@ function isStatusKey(value: unknown): value is StatusKey {
 function createMessageCopy(getText: () => string): HTMLSpanElement {
   const control = document.createElement('span');
   control.className = 'msg-copy-control';
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'msg-copy';
+  const button = createUiButton({ variant: 'custom', className: 'msg-copy' });
   button.setAttribute('aria-label', t('chat.ui.8'));
   button.title = t('chat.ui.8');
   button.append(
@@ -198,7 +197,7 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
     const copy = plainText ? createMessageCopy(() => plainText) : null;
     let edit: HTMLButtonElement | null = null;
     if (plainText && typeof handlers.onEditMessage === 'function') {
-      edit = document.createElement('button');
+      edit = createUiButton({ variant: 'custom', ownerDocument: document });
       edit.type = 'button';
       edit.className = 'msg-copy msg-edit';
       edit.setAttribute('aria-label', t('chat.ui.11'));
@@ -325,14 +324,10 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
 
   const stalledActions = document.createElement('div');
   stalledActions.className = 'msg-error-actions';
-  const keepWaitingBtn = document.createElement('button');
-  keepWaitingBtn.type = 'button';
-  keepWaitingBtn.className = 'btn-retry msg-action-primary';
+  const keepWaitingBtn = createUiButton({ variant: 'custom', className: 'btn-retry msg-action-primary' });
   keepWaitingBtn.textContent = t('turn_error.stalled.wait');
   keepWaitingBtn.addEventListener('click', () => handlers.onKeepWaiting?.(msg.id));
-  const stopStalledBtn = document.createElement('button');
-  stopStalledBtn.type = 'button';
-  stopStalledBtn.className = 'btn-retry msg-action-ghost';
+  const stopStalledBtn = createUiButton({ variant: 'custom', className: 'btn-retry msg-action-ghost' });
   stopStalledBtn.textContent = t('turn_error.stalled.stop');
   stopStalledBtn.addEventListener('click', () => handlers.onStopStalled?.(msg.id));
   stalledActions.append(keepWaitingBtn, stopStalledBtn);
@@ -360,9 +355,7 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
   const errorCommand = document.createElement('code');
   errorCommand.className = 'msg-error-command-code';
   let loginCommandText = '';
-  const copyCommandBtn = document.createElement('button');
-  copyCommandBtn.type = 'button';
-  copyCommandBtn.className = 'btn-retry msg-action-ghost';
+  const copyCommandBtn = createUiButton({ variant: 'custom', className: 'btn-retry msg-action-ghost' });
   copyCommandBtn.textContent = t('turn_error.cli_auth.copy');
   copyCommandBtn.hidden = true;
   enableCopy(copyCommandBtn, () => loginCommandText, result => {
@@ -378,31 +371,23 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
   errorActions.className = 'msg-error-actions';
 
   // One action hierarchy per callout: one solid primary, the rest quiet ghosts.
-  const retryBtn = document.createElement('button');
-  retryBtn.type = 'button';
-  retryBtn.className = 'btn-retry msg-action-primary';
+  const retryBtn = createUiButton({ variant: 'custom', className: 'btn-retry msg-action-primary' });
   retryBtn.textContent = t('chat.ui.14');
   retryBtn.addEventListener('click', () => handlers.onRetry(msg.id));
 
   // The CLI no longer has the session: retrying would resume the same stale id, so offer a new one.
-  const recoverBtn = document.createElement('button');
-  recoverBtn.type = 'button';
-  recoverBtn.className = 'btn-retry msg-action-ghost';
+  const recoverBtn = createUiButton({ variant: 'custom', className: 'btn-retry msg-action-ghost' });
   recoverBtn.hidden = true;
   recoverBtn.textContent = t('chat.ui.15');
   recoverBtn.addEventListener('click', () => handlers.onRecoverSession?.(msg.id));
 
-  const chooseFolderBtn = document.createElement('button');
-  chooseFolderBtn.type = 'button';
-  chooseFolderBtn.className = 'btn-retry msg-action-primary';
+  const chooseFolderBtn = createUiButton({ variant: 'custom', className: 'btn-retry msg-action-primary' });
   chooseFolderBtn.hidden = true;
   chooseFolderBtn.textContent = t('turn_error.cwd_missing.choose_folder');
   chooseFolderBtn.addEventListener('click', () => handlers.onChooseFolder?.(msg.id));
 
   // Run in background: retry as a background subtask (non-blocking)
-  const backgroundBtn = document.createElement('button');
-  backgroundBtn.type = 'button';
-  backgroundBtn.className = 'btn-retry btn-background msg-action-ghost';
+  const backgroundBtn = createUiButton({ variant: 'custom', className: 'btn-retry btn-background msg-action-ghost' });
   backgroundBtn.hidden = true;
   backgroundBtn.setAttribute('aria-label', t('chat.ui.16'));
   backgroundBtn.title = t('chat.ui.17');
@@ -420,9 +405,7 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
   usageEl.hidden = true;
 
   const limitText = document.createElement('span');
-  const limitBtn = document.createElement('button');
-  limitBtn.type = 'button';
-  limitBtn.className = 'btn-retry msg-limit-continue';
+  const limitBtn = createUiButton({ variant: 'custom', className: 'btn-retry msg-limit-continue' });
   limitBtn.hidden = true;
   limitBtn.addEventListener('click', () => handlers.onContinueWith?.(agentIdOf(limitBtn.dataset.agent), msg.id));
   limitBox.append(limitText, limitBtn);
@@ -444,9 +427,7 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
   const blockedCard = createBlockedCard(handlers, () => msg.id);
   const memoryCard = createMemoryActionCard(handlers, () => msg.id);
   // MCP offered after a finished answer: a quiet button under it instead of a card over the composer.
-  const mcpOffer = document.createElement('button');
-  mcpOffer.type = 'button';
-  mcpOffer.className = 'btn-secondary msg-mcp-offer';
+  const mcpOffer = createUiButton({ variant: 'secondary', className: 'btn-secondary msg-mcp-offer' });
   mcpOffer.hidden = true;
   mcpOffer.textContent = t('composer.mcp.offer');
   mcpOffer.title = t('composer.mcp.detail_auto');

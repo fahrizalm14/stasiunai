@@ -43,7 +43,7 @@ async function writeBuild(outdir: string, plugins: BunPlugin[]) {
   const samples = 'docs/reference/cli-samples';
   const fixtures = await readdir(join(projectRoot, samples));
   const licenses = [
-    ...Object.keys(localAssets), 'dompurify', 'marked', 'highlight.js', 'jszip', 'pdf-lib',
+    ...Object.keys(localAssets), 'dompurify', 'marked', 'highlight.js', 'jszip', 'pdf-lib', 'uqr',
   ].map(async pkg => {
     const folder = `node_modules/${pkg}`;
     const names = await readdir(join(projectRoot, folder));

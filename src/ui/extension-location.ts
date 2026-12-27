@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 import { createIcon } from './icons.js';
 import { appProjectFolder } from '../core/cli-skills.js';
 import type { PopoverMenuItem } from './popover.js';
@@ -24,6 +25,7 @@ export type LocationOpenMenu = (opts: {
   anchor: HTMLElement;
   align?: 'left' | 'right';
   items: PopoverMenuItem[];
+  className?: string;
 }) => unknown;
 
 export function destinations(
@@ -74,9 +76,7 @@ export function locationMenu(
 ): HTMLButtonElement {
   const paths = data.paths ?? new Map<string, string>(data.scopes.map(g => [g.root || '', g.scope]));
   let active = allowAll && data.all ? ALL : group?.root || '';
-  const trigger = document.createElement('button');
-  trigger.type = 'button';
-  trigger.className = 'ext-location-trigger';
+  const trigger = createUiButton({ variant: 'custom', className: 'ext-location-trigger' });
   trigger.setAttribute('aria-haspopup', 'menu');
 
   function paint(): void {
@@ -128,7 +128,7 @@ export function locationMenu(
         onSelect: () => pickFolder(active === ALL ? (data.folder ?? '') : active || (data.folder ?? ''), choose),
       });
     }
-    openMenu({ anchor: trigger, align: 'right', items });
+    openMenu({ anchor: trigger, align: 'right', items, className: 'popover-location-menu' });
   };
   return trigger;
 }

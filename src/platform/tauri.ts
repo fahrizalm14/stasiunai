@@ -1,3 +1,4 @@
+import type { AgentBrowserApi, AgentBrowserPlatform, AgentPageAnswer } from './agent-browser.js';
 import type { Relay } from './relay-sessions.js';
 import type { BrowserApi, BrowserArea, BrowserEvent, BrowserPageState, ExecResult, OutputChannel, Platform, ProcessHandle, PtyHandle, RunOptions, SpawnOptions } from './contract.js';
 
@@ -178,7 +179,7 @@ export function listenForNotificationClicks(callback: (id: unknown) => void) {
   return call<void>('notification_listen', { onClick });
 }
 
-export function createTauriPlatform(): Platform {
+export function createTauriPlatform(): AgentBrowserPlatform {
   const granted = async () => 'granted' as const;
   const app: Omit<Platform['app'], 'notify'> & {
     notify: (text: string) => Promise<boolean>;
@@ -209,6 +210,18 @@ export function createTauriPlatform(): Platform {
     // The contract's notify resolves to nothing; callers that check delivery read the boolean result.
     app: app as unknown as Platform['app'],
     browser: createBrowserApi(),
+    agentBrowser: createAgentBrowserApi(),
+  };
+}
+
+function createAgentBrowserApi(): AgentBrowserApi {
+  return {
+    allow: (id, origins) => call<void>('browser_agent_allow', { id, origins }),
+    blocked: id => call<string | null>('browser_agent_blocked', { id }),
+    action: (id, action) => call<AgentPageAnswer>('browser_agent_action', { id, action }),
+    read: id => call<AgentPageAnswer>('browser_agent_read', { id }),
+    console: (id, byAgent) => call<AgentPageAnswer>('browser_agent_console', { id, byAgent }),
+    screenshot: id => call<AgentPageAnswer>('browser_agent_screenshot', { id }),
   };
 }
 

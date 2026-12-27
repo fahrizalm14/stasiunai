@@ -1,3 +1,4 @@
+import { createUiButton, createUiTextField } from './primitives.js';
 import { t } from '../core/i18n/index.js';
 import { manageDialog } from './dialog-lifecycle.js';
 import { setButtonBusy } from './spinner.js';
@@ -25,9 +26,7 @@ export function createPromptModal(host: HTMLElement, idPrefix = 'editor-prompt')
 
   const labelEl = document.createElement('label');
   labelEl.className = 'dialog-label';
-  const input = document.createElement('input');
-  input.type = 'text';
-  input.className = 'panel-input editor-modal-input';
+  const input = createUiTextField('text', 'panel-input editor-modal-input');
   input.id = `${idPrefix}-input`;
   labelEl.setAttribute('for', input.id);
 
@@ -38,12 +37,8 @@ export function createPromptModal(host: HTMLElement, idPrefix = 'editor-prompt')
 
   const footer = document.createElement('div');
   footer.className = 'dialog-footer';
-  const cancelBtn = document.createElement('button');
-  cancelBtn.type = 'button';
-  cancelBtn.className = 'btn-secondary';
-  const submitBtn = document.createElement('button');
-  submitBtn.type = 'submit';
-  submitBtn.className = 'btn-primary';
+  const cancelBtn = createUiButton({ variant: 'secondary', className: 'btn-secondary' });
+  const submitBtn = createUiButton({ variant: 'primary', type: 'submit', className: 'btn-primary' });
   footer.append(cancelBtn, submitBtn);
 
   form.append(labelEl, input, errorEl, footer);

@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 // Modal folder browser using platform.fs.list/home with breadcrumbs, recent folders, and hidden toggle.
 
 import { t } from '../core/i18n/index.js';
@@ -93,9 +94,7 @@ export function createFolderPicker(mountPoint: HTMLElement, deps: FolderPickerDe
   const view = buildFolderPicker(mountPoint);
   const { dialog, closeBtn, toolbar, homeBtn, upBtn, hiddenLabel, hiddenCheck, breadcrumbs, recentSection, recentList,
     statusEl, listEl, manualForm, manualInput, cancelBtn, selectBtn } = view;
-  const newFolderBtn = document.createElement('button');
-  newFolderBtn.type = 'button';
-  newFolderBtn.className = 'folder-tool-btn folder-create-btn';
+  const newFolderBtn = createUiButton({ variant: 'custom', className: 'folder-tool-btn folder-create-btn' });
   newFolderBtn.title = t('editor.new_folder');
   newFolderBtn.setAttribute('aria-label', newFolderBtn.title);
   newFolderBtn.append(createIcon('folder-plus', { size: 16 }));
@@ -122,9 +121,7 @@ export function createFolderPicker(mountPoint: HTMLElement, deps: FolderPickerDe
     const frag = document.createDocumentFragment();
     const parts = currentPath.split('/').filter(Boolean);
 
-    const rootBtn = document.createElement('button');
-    rootBtn.type = 'button';
-    rootBtn.className = 'folder-crumb';
+    const rootBtn = createUiButton({ variant: 'custom', className: 'folder-crumb' });
     rootBtn.textContent = '/';
     rootBtn.addEventListener('click', () => void navigate('/'));
     frag.appendChild(rootBtn);
@@ -140,9 +137,7 @@ export function createFolderPicker(mountPoint: HTMLElement, deps: FolderPickerDe
       acc += `/${part}`;
 
       const target = acc;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'folder-crumb';
+      const btn = createUiButton({ variant: 'custom', className: 'folder-crumb' });
       btn.textContent = part;
       btn.addEventListener('click', () => void navigate(target));
       frag.appendChild(btn);
@@ -163,9 +158,7 @@ export function createFolderPicker(mountPoint: HTMLElement, deps: FolderPickerDe
     recentSection.hidden = false;
     const frag = document.createDocumentFragment();
     for (const dirPath of recents) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'folder-recent-chip';
+      const btn = createUiButton({ variant: 'custom', className: 'folder-recent-chip' });
       btn.title = dirPath;
       const short = dirPath.split('/').filter(Boolean).pop() || dirPath;
       btn.append(
@@ -194,8 +187,7 @@ export function createFolderPicker(mountPoint: HTMLElement, deps: FolderPickerDe
     const li = document.createElement('li');
     li.className = 'folder-entry-wrap';
 
-    const btn = document.createElement('button');
-    btn.type = 'button';
+    const btn = createUiButton({ variant: 'custom' });
     btn.className = entry.name === selectedName ? 'folder-entry is-selected' : 'folder-entry';
     btn.setAttribute('role', 'option');
     btn.setAttribute('aria-selected', String(entry.name === selectedName));
@@ -327,7 +319,7 @@ export function createFolderPicker(mountPoint: HTMLElement, deps: FolderPickerDe
       },
     });
   });
-  hiddenCheck.addEventListener('change', () => {
+  hiddenCheck.el.addEventListener('change', () => {
     showHidden = hiddenCheck.checked;
     selectedName = null;
     renderEntries();
@@ -372,7 +364,7 @@ export function createFolderPicker(mountPoint: HTMLElement, deps: FolderPickerDe
       return;
     }
     const activeEl = document.activeElement;
-    if (activeEl === manualInput || activeEl === view.sort) return;
+    if (activeEl === manualInput || activeEl === view.sort.trigger) return;
     const forward = event.key === 'ArrowDown' || (view.isThumbnail() && event.key === 'ArrowRight');
     const backward = event.key === 'ArrowUp' || (view.isThumbnail() && event.key === 'ArrowLeft');
     if (!listEl.children.length || (!forward && !backward)) return;
@@ -449,6 +441,7 @@ export function createFolderPicker(mountPoint: HTMLElement, deps: FolderPickerDe
     loadSeq++;
     renderSeq++;
     if (!restoreFocus) triggerEl = null;
+    view.sort.close();
     dialog.close();
   }
 

@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 // Accordion File Explorer tree for Code Editor Lite with lazy folder loading and basic file actions.
 
 import { getArtifactKind } from '../core/artifacts.js';
@@ -35,8 +36,7 @@ function isSameOrChild(path: string, prefix: string) {
 }
 
 function toolbarButton(icon: string, label: string, className = '') {
-  const btn = document.createElement('button');
-  btn.type = 'button';
+  const btn = createUiButton({ variant: 'custom' });
   btn.className = `editor-tree-tool ${className}`.trim();
   btn.title = label;
   btn.setAttribute('aria-label', label);
@@ -420,9 +420,7 @@ export function createEditorTree(container: HTMLElement, opts: {
     row.dataset.path = entry.relPath;
     row.dataset.depth = String(depth);
 
-    const mainBtn = doc.createElement('button');
-    mainBtn.type = 'button';
-    mainBtn.className = 'editor-tree-btn';
+    const mainBtn = createUiButton({ variant: 'custom', ownerDocument: doc, className: 'editor-tree-btn' });
     mainBtn.setAttribute('role', 'treeitem');
     mainBtn.setAttribute('aria-level', String(depth + 1));
     if (entry.isDirectory) mainBtn.setAttribute('aria-expanded', String(expanded.has(entry.relPath)));
@@ -486,9 +484,7 @@ export function createEditorTree(container: HTMLElement, opts: {
       void opts.onOpenFile(entry.relPath);
     });
 
-    const moreBtn = doc.createElement('button');
-    moreBtn.type = 'button';
-    moreBtn.className = 'editor-tree-more';
+    const moreBtn = createUiButton({ variant: 'custom', ownerDocument: doc, className: 'editor-tree-more' });
     moreBtn.title = t('editor.actions_for', { name: entry.name });
     moreBtn.setAttribute('aria-label', t('editor.actions_for', { name: entry.name }));
     moreBtn.appendChild(createIcon('more-horizontal', { size: 13 }));

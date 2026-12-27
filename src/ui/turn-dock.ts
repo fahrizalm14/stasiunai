@@ -1,3 +1,4 @@
+import { createUiElement as el } from './primitives.js';
 import { panelLabel, refreshPanelLabels } from './panel-language.js';
 // Inline composer prompts for pending questions and blocked permissions.
 
@@ -34,12 +35,6 @@ export interface TurnDockHandlers {
 // Answer sent to the agent for a skipped step, so the turn continues instead of stalling.
 const SKIPPED_ANSWER = 'Dilewati';
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text) node.textContent = text;
-  return node;
-}
 
 /**
  * Find the active pending question or latest blocked turn to surface above the composer.

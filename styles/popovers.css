@@ -23,12 +23,12 @@
   display: none;
 }
 
-.popover-add-menu {
+:is(.popover-add-menu, .popover-location-menu) {
   max-height: min(320px, 50dvh);
   overscroll-behavior-y: contain;
 }
 
-.popover-add-menu > * {
+:is(.popover-add-menu, .popover-location-menu) > * {
   flex-shrink: 0;
 }
 

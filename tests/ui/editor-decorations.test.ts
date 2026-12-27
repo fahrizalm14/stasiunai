@@ -99,6 +99,39 @@ describe('createEditorDecorations', () => {
     return { cm, marks, textWrites, fire: (event: string) => listeners[event]?.forEach(listener => listener()) };
   }
 
+  test('scrolling reuses bracket depth and batches marker writes per viewport', async () => {
+    const editor = fakeEditor(Array(12000).fill('  code'));
+    let top = 10000;
+    let reads = 0;
+    let paints = 0;
+    editor.cm.getScrollInfo = () => ({ top, left: 0, clientHeight: 10 });
+    editor.cm.lineAtHeight = height => height;
+    editor.cm.getLineTokens = line => {
+      reads += 1;
+      return [token(0, line === 0 ? '{' : '()')];
+    };
+    editor.cm.operation = run => { paints += 1; run(); };
+    const decorations = createEditorDecorations(editor.cm);
+    try {
+      const deadline = Date.now() + 2000;
+      while (!paints && Date.now() < deadline) await Bun.sleep(10);
+      expect(paints).toBe(1);
+      expect(reads).toBe(10031);
+      reads = 0;
+      top += 5;
+      editor.fire('scroll');
+      await Bun.sleep(120);
+      expect(paints).toBe(2);
+      expect(reads).toBe(51);
+      expect(editor.marks.some(mark => !mark.cleared && mark.className === 'code-bracket-depth-2')).toBe(true);
+      editor.fire('scroll');
+      await Bun.sleep(120);
+      expect(paints).toBe(2);
+    } finally {
+      decorations.destroy();
+    }
+  });
+
   test('marks indent guides after the debounce and never writes document text', async () => {
     const lines = ['if (a) {', '  b()', '}'];
     const editor = fakeEditor(lines);

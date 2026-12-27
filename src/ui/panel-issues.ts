@@ -1,3 +1,4 @@
+import { createUiElement as node } from './primitives.js';
 // Issue tab: GitHub issues of the chat's repo, with a preview. Reads only when shown or refreshed.
 // Issue content is written with textContent or as sanitized Markdown, never innerHTML.
 
@@ -19,12 +20,6 @@ interface IssueConversation {
 const SEARCH_DELAY_MS = 400;
 const MAX_COMMENTS = 30;
 
-function node<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] {
-  const element = document.createElement(tag);
-  element.className = className;
-  if (text !== undefined) element.textContent = text;
-  return element;
-}
 
 function iconButton(icon: IconName, key: string): HTMLButtonElement {
   const button = node('button', 'panel-icon-btn');

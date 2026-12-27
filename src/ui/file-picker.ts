@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 // In-app file browser for attachments, used where the system file dialog is unavailable
 // (the installed desktop app). Lists folders and files through platform.fs; picks many files.
 
@@ -80,9 +81,7 @@ export function createFilePicker(mountPoint: HTMLElement, deps: { getPlatform: (
     const frag = document.createDocumentFragment();
     let acc = '';
     const crumb = (label: string, target: string) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'folder-crumb';
+      const btn = createUiButton({ variant: 'custom', className: 'folder-crumb' });
       btn.textContent = label;
       btn.addEventListener('click', () => void navigate(target));
       frag.appendChild(btn);
@@ -102,8 +101,7 @@ export function createFilePicker(mountPoint: HTMLElement, deps: { getPlatform: (
     const path = joinPath(currentPath, entry.name);
     const li = document.createElement('li');
     li.className = 'folder-entry-wrap';
-    const btn = document.createElement('button');
-    btn.type = 'button';
+    const btn = createUiButton({ variant: 'custom' });
     btn.setAttribute('role', 'option');
     btn.dataset.name = entry.name;
     if (thumbnail) btn.title = entry.name;
@@ -187,7 +185,7 @@ export function createFilePicker(mountPoint: HTMLElement, deps: { getPlatform: (
 
   homeBtn.addEventListener('click', () => void navigate(home));
   upBtn.addEventListener('click', () => void navigate(parentPath(currentPath)));
-  hiddenCheck.addEventListener('change', () => {
+  hiddenCheck.el.addEventListener('change', () => {
     showHidden = hiddenCheck.checked;
     renderEntries();
   });
@@ -283,6 +281,7 @@ export function createFilePicker(mountPoint: HTMLElement, deps: { getPlatform: (
     loadSeq++;
     thumbnails.clear();
     if (!restoreFocus) triggerEl = null;
+    view.sort.close();
     dialog.close();
   }
 

@@ -69,7 +69,17 @@ test('a shortcut opens the table without an agent and view changes never run the
   await until(() => requireElement<TestElement>(view, '.mcp-app-notice').textContent.includes('filter_rows'));
   const details = requireElement<TestElement>(view, '.mcp-app-request');
   expect(requireAll(details, 'code').map(item => item.textContent)).toEqual(['filter_rows', JSON.stringify({ filter: 'kopi' }, null, 2)]);
-  press(requireElement<TestElement>(view, '.mcp-app-notice'), 'Izinkan');
+  const stage = requireElement<TestElement>(view, '.mcp-app-stage');
+  const notice = requireElement<TestElement>(stage, '.mcp-app-notice');
+  press(stage, 'Layar penuh');
+  expect(stage.dataset.placement).toBe('full');
+  expect(stage.getAttribute('popover')).toBe('manual');
+  press(stage, 'Keluar dari layar penuh');
+  expect(stage.dataset.placement).toBe('home');
+  expect(stage.getAttribute('popover')).toBeNull();
+  expect(requireElement<TestElement>(view, '.panel-apps-slot').contains(stage)).toBe(true);
+  expect(notice.hidden).toBe(false);
+  press(notice, 'Izinkan');
   expect(rows(await filtering)).toEqual([1]);
 
   const before = counts();

@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 import { onLocaleChange, t } from '../core/i18n/index.js';
 import { createIcon } from './icons.js';
 import type { IconName } from './primitives.js';
@@ -39,14 +40,14 @@ const toolsForLocale = (): LauncherTool[] => [
   { id: 'tasks', label: 'Background Task', icon: 'cpu', detail: t('ui.extra.28') },
   { id: 'terminal', label: 'Terminal', icon: 'terminal', detail: t('ui.extra.29') },
   { id: 'artifacts', label: t('ui.extra.30'), icon: 'layers', detail: t('ui.extra.31') },
+  { id: 'devices', label: 'Perangkat', icon: 'monitor', detail: 'Emulator Android dan HP USB' },
   { id: 'browser', label: t('ui.extra.39'), icon: 'globe', detail: t('panel.browser.detail') },
   { id: 'memory', label: t('ui.extra.32'), icon: 'sparkle', detail: t('ui.extra.33') },
   { id: 'side', label: 'Side chat', icon: 'message', detail: t('ui.extra.34') },
 ];
 
 function iconButton(label: string, icon: IconName, className: string): HTMLButtonElement {
-  const button = document.createElement('button');
-  button.type = 'button';
+  const button = createUiButton({ variant: 'custom' });
   button.className = className;
   button.title = label;
   button.setAttribute('aria-label', label);
@@ -126,8 +127,7 @@ export function createPanelNavigation({
     const wrapper = document.createElement('div');
     wrapper.className = 'panel-tab-item';
     wrapper.setAttribute('role', 'presentation');
-    const button = document.createElement('button');
-    button.type = 'button';
+    const button = createUiButton({ variant: 'custom' });
     button.id = 'workspace-tab-' + tool.id;
     button.className = 'panel-tab-btn';
     button.dataset.tab = tool.id;

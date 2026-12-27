@@ -1,12 +1,13 @@
 // Browser tab: address bar, per-chat history, and a native WKWebView pool (Tauri) or sandboxed iframe.
 
+import type { AgentPage } from '../core/agent-browser/access.js';
 import { resolveBrowserUrl } from '../core/browser-url.js';
 import { t } from '../core/i18n/index.js';
 import type { BrowserApi, BrowserLoadError, BrowserPageState } from '../platform/contract.js';
 import { createNativeBrowserSurface } from './native-browser.js';
 import { createExpandablePane } from './expandable-pane.js';
 import { createIcon } from './icons.js';
-import { createUiButton, createUiInput, type IconName } from './primitives.js';
+import { createUiButton, createUiInput, createUiTextField, type IconName } from './primitives.js';
 import { panelLabel } from './panel-language.js';
 
 interface BrowserHistory {
@@ -43,9 +44,7 @@ function createBrowserFrame(url: string) {
 }
 
 function toolButton(icon: IconName, key: string) {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'panel-icon-btn';
+  const button = createUiButton({ variant: 'custom', className: 'panel-icon-btn' });
   panelLabel(button, 'title', key);
   panelLabel(button, 'aria-label', key);
   button.append(createIcon(icon, { size: 14 }));
@@ -56,6 +55,12 @@ export interface BrowserTabOptions {
   getOwnHref?: () => string;
   getBrowser?: () => BrowserApi | null;
   onTogglePanel?: () => void;
+  /** Dev server controls shown under the address bar. */
+  runBar?: HTMLElement;
+  /** Shown while an agent uses the Browser or asks for a site. */
+  agentBar?: HTMLElement;
+  /** Called before the user opens an address. A promise delays the page until the agent's access has ended. */
+  beforeOpen?: (owner: object, url: string) => Promise<void> | null;
 }
 
 export function createBrowserTab(
@@ -64,6 +69,9 @@ export function createBrowserTab(
     getOwnHref = () => globalThis.location?.href ?? '',
     getBrowser = () => null,
     onTogglePanel,
+    runBar,
+    agentBar,
+    beforeOpen,
   }: BrowserTabOptions = {},
 ) {
   container.className = 'panel-tab-view panel-browser';
@@ -73,9 +81,7 @@ export function createBrowserTab(
   const backBtn = toolButton('chevron-left', 'panel.browser.back');
   const forwardBtn = toolButton('chevron-right', 'panel.browser.forward');
   const reloadBtn = toolButton('refresh', 'panel.browser.reload');
-  const address = document.createElement('input');
-  address.type = 'text';
-  address.className = 'panel-input browser-address';
+  const address = createUiTextField('text', 'panel-input browser-address');
   address.placeholder = 'localhost:5173';
   address.spellcheck = false;
   address.setAttribute('inputmode', 'url');
@@ -192,7 +198,7 @@ export function createBrowserTab(
   pane.className = 'artifact-preview-pane browser-pane';
   pane.setAttribute('aria-label', 'Browser');
   pane.open = true;
-  pane.append(bar, findBar, error, loadErrorBox, downloadBox, note, empty, stage);
+  pane.append(bar, ...(runBar ? [runBar] : []), ...(agentBar ? [agentBar] : []), findBar, error, loadErrorBox, downloadBox, note, empty, stage);
   container.replaceChildren(pane);
 
   const { restore } = createExpandablePane(pane, expandBtn, expanded => {
@@ -212,8 +218,8 @@ export function createBrowserTab(
   let native: ReturnType<typeof createNativeBrowserSurface> | null = null;
   let boundApi: BrowserApi | null = null;
 
-  function history(): BrowserHistory {
-    let found = histories.get(owner);
+  function history(conv: object = owner): BrowserHistory {
+    let found = histories.get(conv);
     if (!found) {
       const id = `chat-${nextChatSeq++}`;
       found = {
@@ -221,7 +227,7 @@ export function createBrowserTab(
         alive: false, lastUrl: '', title: '', loading: false,
         canGoBack: false, canGoForward: false, loadError: null, blockedDownload: null,
       };
-      histories.set(owner, found);
+      histories.set(conv, found);
       historiesById.set(id, found);
     }
     return found;
@@ -264,8 +270,17 @@ export function createBrowserTab(
     findStatus.hidden = matched;
   }
 
+  function updatePhonePreview(url: string) {
+    if (!runBar) return;
+    const origin = URL.canParse(url) ? new URL(url).origin : '';
+    runBar.dataset.pageOrigin = origin;
+    stage.classList.toggle('expo-preview', Boolean(origin && runBar.dataset.phoneOrigin === origin));
+  }
+  runBar?.addEventListener('expo-preview', () => updatePhonePreview(currentUrl(history())));
+
   function renderNative(state: BrowserHistory) {
     const url = currentUrl(state);
+    updatePhonePreview(url);
     const hasPage = Boolean(url);
     backBtn.disabled = !state.canGoBack;
     forwardBtn.disabled = !state.canGoForward;
@@ -296,6 +311,7 @@ export function createBrowserTab(
 
   function renderIframe(state: BrowserHistory) {
     const page = state.entries[state.index];
+    updatePhonePreview(page?.url ?? '');
     backBtn.disabled = state.index <= 0;
     forwardBtn.disabled = state.index >= state.entries.length - 1;
     reloadBtn.disabled = !page;
@@ -423,6 +439,21 @@ export function createBrowserTab(
       return false;
     }
     const state = history();
+    addEntry(state, target);
+    const wait = beforeOpen?.(owner, target.url);
+    if (!wait) {
+      load(true);
+      return true;
+    }
+    void wait.catch(() => {}).then(() => {
+      if (state === history() && visible) load(true);
+      // Another chat is shown by now; the address loads when the user returns.
+      else state.alive = false;
+    });
+    return true;
+  }
+
+  function addEntry(state: BrowserHistory, target: { url: string; local: boolean }) {
     if (state.entries[state.index]?.url !== target.url) {
       state.entries = [...state.entries.slice(0, state.index + 1), target];
       state.index = state.entries.length - 1;
@@ -430,8 +461,27 @@ export function createBrowserTab(
     state.lastUrl = target.url;
     state.loadError = null;
     state.blockedDownload = null;
-    load(true);
-    return true;
+  }
+
+  /** The page of one chat, for an agent. It also works while another chat or tab is shown. */
+  function agentPage(conv: object): AgentPage {
+    const state = history(conv);
+    return {
+      id: state.id,
+      url: () => currentUrl(state) || null,
+      async navigate(url) {
+        // The surface also receives the state events, so it has to exist before the page loads.
+        const target = resolveBrowserUrl(url, getOwnHref());
+        if (!getNative() || !boundApi || 'error' in target) throw new Error(t('panel.browser.error_invalid'));
+        addEntry(state, target);
+        await boundApi.navigate(state.id, target.url);
+        state.alive = true;
+        state.loading = true;
+        if (state !== history()) return;
+        if (visible) load(false);
+        else render();
+      },
+    };
   }
 
   function step(delta: number) {
@@ -490,6 +540,7 @@ export function createBrowserTab(
 
   return {
     open,
+    agentPage,
     /** Each chat keeps its own pages; native webviews stay alive in the host LRU pool until evicted. */
     setConversation(conv: object | null | undefined) {
       const next = conv ?? noChat;

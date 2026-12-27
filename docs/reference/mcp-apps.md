@@ -1,6 +1,8 @@
 # MCP Apps dan paket MCPB
 
-Konektor Streamable HTTP (`http://` atau `https://`) dan stdio dapat menyediakan tampilan interaktif. Jika alat yang dipanggil agen menunjuk ke sumber `ui://` bertipe `text/html;profile=mcp-app`, StasiunAI menampilkan hasilnya di bawah langkah alat. Hasil teks tetap tersedia saat tampilan gagal dimuat. Tampilan dapat dipindahkan ke panel kanan, layar penuh, dan kembali ke chat tanpa mengulang pemanggilan alat. Host mengiklankan `inline` dan `fullscreen`. Permintaan `pip` dijawab dengan mode yang sedang aktif.
+Konektor Streamable HTTP (`http://` atau `https://`) dan stdio dapat menyediakan tampilan interaktif. Jika alat yang dipanggil agen menunjuk ke sumber `ui://` bertipe `text/html;profile=mcp-app`, StasiunAI menampilkan hasilnya di bawah langkah alat. Hasil teks tetap tersedia saat tampilan gagal dimuat. Tampilan dapat dipindahkan ke panel kanan, layar penuh, dan kembali ke chat tanpa mengulang pemanggilan alat. Host mengiklankan `inline` dan `fullscreen`. Permintaan `pip` dijawab dengan mode yang sedang aktif. Tombol layar penuh disembunyikan jika tampilan mendeklarasikan `availableDisplayModes` tanpa `fullscreen`.
+
+Host mengirim tema, variabel warna dan huruf standar (`styles.variables`), serta ukuran wadah saat inisialisasi. Perubahan berikutnya dikirim lewat `ui/notifications/host-context-changed` dan hanya memuat bagian yang berubah.
 
 Tab **Aplikasi** di panel kanan memuat pintasan dari konektor aktif dan tepercaya pada lingkup yang sedang dibuka. **Tambah pintasan** menampilkan alat yang memiliki tampilan. Saat pintasan dibuka, isi formulir bila diperlukan, lalu pilih **Jalankan** untuk memanggil konektor langsung. Membuka riwayat memulihkan hasil yang sudah disimpan. Pemanggilan alat baru dari tampilan memerlukan sesi konektor asal yang masih hidup beserta izinnya.
 
@@ -9,6 +11,31 @@ Tab **Aplikasi** di panel kanan memuat pintasan dari konektor aktif dan tepercay
 Di **Plugin**, pilih lokasi, lalu **Tambahkan** → **Pasang paket MCPB…**. Pilih arsip `.mcpb` dari disk dan tinjau identitas paket, runtime, berkas utama, lokasi, serta konfigurasi sebelum memilih **Izinkan dan pasang**. Persetujuan mengizinkan server paket berjalan sebagai proses lokal dengan akses pengguna. Gunakan paket yang sumbernya dipercaya. Runtime yang didukung ialah Node.js dan Python yang sudah terpasang, serta biner yang disertakan paket. Paket `uv` yang perlu mengunduh dependensi belum didukung.
 
 Menu paket memuat **Edit**, **Perbarui dari file…**, **Nonaktifkan**, dan **Hapus**. Pembaruan memerlukan arsip untuk paket yang sama. Versi atau konfigurasi pengganti diuji sebelum dipakai. Menonaktifkan atau menghapus konektor mengakhiri sesinya. Tindakan dari tampilan lama akan ditolak.
+
+## Server bawaan `stasiunai-browser`
+
+Setiap giliran Claude Code, Codex, dan Antigravity di aplikasi Tauri mendapat server bawaan yang terhubung ke Browser milik chat itu. Server ini tidak dipasang pada mode baca-saja dan pada Browser berbasis iframe.
+
+| Alat | Fungsi |
+| --- | --- |
+| `browser_open` | Membuka atau memuat ulang alamat |
+| `browser_read` | Membaca teks, kontrol formulir, dan tautan |
+| `browser_screenshot` | Mengambil gambar bagian halaman yang terlihat |
+| `browser_console` | Membaca error console, exception, dan resource yang gagal dimuat |
+| `browser_click` | Mengeklik elemen HTML pertama yang cocok dengan selector CSS |
+| `browser_type` | Mengganti teks input atau textarea dan memicu event input serta change. Kolom password dikecualikan |
+| `browser_scroll` | Menggulir halaman atau elemen sejauh y piksel. Nilai negatif menggulir ke atas |
+| `browser_wait` | Menunggu elemen terlihat selama 5 detik secara bawaan, maksimal 15 detik |
+| `browser_resize` | Memilih ukuran HP (`phone`, maksimal 390 × 844 sesuai ruang panel) atau ukuran panel (`panel`) |
+
+Selector dari `browser_read` berlaku di dokumen utama. Klik memakai JavaScript sehingga sebagian aksi yang memerlukan interaksi fisik bisa ditolak oleh WebKit. Ukuran HP hanya mengubah luas tampilan dan kembali ke ukuran panel saat akses berakhir.
+
+
+- Server lokal boleh dibuka langsung. Situs lain, termasuk tujuan redirect dan link, memerlukan izin pengguna. Izin berlaku per chat dan hilang saat aplikasi ditutup.
+- Akses dimulai pada pemanggilan alat pertama dan berakhir bersama giliran. **Ambil alih** mengakhirinya saat itu juga.
+- Batas akses diperiksa di `src/core/agent-browser/access.ts` dan sekali lagi di `src-tauri/src/browser_agent.rs`.
+- Cookie tidak dibaca dan nilai kolom rahasia disembunyikan. Screenshot ditolak bila kolom rahasia tampil sebagai teks biasa. Isi halaman dikirim di antara penanda data.
+- Halaman yang sudah dilepas dari pool dimuat ulang, dan agen diberi tahu bahwa keadaannya bisa berubah.
 
 ## Matriks uji adapter
 

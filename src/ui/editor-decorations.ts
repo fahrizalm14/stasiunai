@@ -54,18 +54,20 @@ export function indentGuideSpans(reader: DecorationReader, unit: number, range: 
 }
 
 /**
- * Bracket depth spans. The scan starts at line 0 so depth is correct inside
+ * Bracket depth spans. The scan resumes from the last cached line before
  * the visible range, but spans are only emitted for lines in range.
  * Brackets in string, comment, or regexp tokens are skipped. A matching
  * open/close pair shares a color class.
  */
-export function bracketDepthSpans(reader: DecorationReader, range: LineRange): DecorationSpan[] {
+export function bracketDepthSpans(reader: DecorationReader, range: LineRange, depths: number[] = [0]): DecorationSpan[] {
   const spans: DecorationSpan[] = [];
   const lineCount = reader.lineCount();
   if (lineCount <= 0) return spans;
   const visible = clampRange(range, lineCount);
-  const openClasses: number[] = [];
-  for (let line = 0; line <= visible.to; line += 1) {
+  // Only the nesting depth determines the next color. Cache it at each line start.
+  const start = Math.min(visible.from, depths.length - 1);
+  let depth = depths[start];
+  for (let line = start; line <= visible.to; line += 1) {
     const inRange = line >= visible.from;
     for (const token of reader.getLineTokens(line)) {
       if (IGNORED_TOKEN_TYPE.test(token.type ?? '')) continue;
@@ -73,16 +75,18 @@ export function bracketDepthSpans(reader: DecorationReader, range: LineRange): D
         const char = token.string[i] ?? '';
         let depthClass: number | undefined;
         if (OPEN_BRACKETS.includes(char)) {
-          depthClass = (openClasses.length % BRACKET_DEPTH_CLASS_COUNT) + 1;
-          openClasses.push(depthClass);
-        } else if (CLOSE_BRACKETS.includes(char)) {
-          depthClass = openClasses.pop();
+          depthClass = (depth % BRACKET_DEPTH_CLASS_COUNT) + 1;
+          depth += 1;
+        } else if (depth && CLOSE_BRACKETS.includes(char)) {
+          depth -= 1;
+          depthClass = (depth % BRACKET_DEPTH_CLASS_COUNT) + 1;
         }
         if (depthClass === undefined || !inRange) continue;
         const col = token.start + i;
         spans.push({ line, from: col, to: col + 1, className: `code-bracket-depth-${depthClass}` });
       }
     }
+    depths[line + 1] = depth;
   }
   return spans;
 }
@@ -110,8 +114,9 @@ function readerFor(cm: CodeMirrorEditor): DecorationReader | null {
 }
 
 export interface EditorDecorations {
-  /** Schedule a rebuild after the next short pause. Safe to call often. */
+  /** Invalidate all cached depths after a document or syntax mode change. */
   schedule(): void;
+  refresh(): void;
   destroy(): void;
 }
 
@@ -124,6 +129,8 @@ export function createEditorDecorations(cm: CodeMirrorEditor): EditorDecorations
   let markers: { clear(): void }[] = [];
   let timer: ReturnType<typeof setTimeout> | null = null;
   let destroyed = false;
+  const depths = [0];
+  let drawn: LineRange | null = null;
 
   function clearMarkers() {
     for (const marker of markers) marker.clear();
@@ -134,14 +141,35 @@ export function createEditorDecorations(cm: CodeMirrorEditor): EditorDecorations
     timer = null;
     if (destroyed || !reader || !cm.markText) return;
     const range = visibleRange(cm);
-    clearMarkers();
+    if (drawn?.from === range.from && drawn.to === range.to) return;
+    // Yield between batches on a large jump into an uncached document.
+    const next = depths.length - 1;
+    if (range.from - next > 250) {
+      const end = next + 249;
+      bracketDepthSpans(reader, { from: end, to: end }, depths);
+      timer = setTimeout(rebuild, 0);
+      return;
+    }
     const spans = [
       ...indentGuideSpans(reader, EDITOR_INDENT_UNIT, range),
-      ...bracketDepthSpans(reader, range),
+      ...bracketDepthSpans(reader, range, depths),
     ];
-    for (const span of spans) {
-      markers.push(cm.markText?.({ line: span.line, ch: span.from }, { line: span.line, ch: span.to }, { className: span.className }) ?? { clear() {} });
-    }
+    drawn = range;
+    const paint = () => {
+      clearMarkers();
+      for (const span of spans) {
+        const marker = cm.markText?.({ line: span.line, ch: span.from }, { line: span.line, ch: span.to }, { className: span.className });
+        if (marker) markers.push(marker);
+      }
+    };
+    if (cm.operation) cm.operation(paint);
+    else paint();
+  }
+
+  function invalidate(from = 0) {
+    depths.length = Math.min(depths.length, from + 1);
+    drawn = null;
+    schedule();
   }
 
   function schedule() {
@@ -150,12 +178,13 @@ export function createEditorDecorations(cm: CodeMirrorEditor): EditorDecorations
     timer = setTimeout(rebuild, REFRESH_DELAY_MS);
   }
 
-  cm.on?.('change', schedule);
+  cm.on?.('change', (_, change) => invalidate(change?.from.line));
   cm.on?.('scroll', schedule);
   schedule();
 
   return {
-    schedule,
+    schedule: invalidate,
+    refresh: schedule,
     destroy() {
       destroyed = true;
       if (timer !== null) clearTimeout(timer);

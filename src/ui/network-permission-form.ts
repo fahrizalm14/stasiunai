@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 // Network access choices for a failed turn.
 import { t } from '../core/i18n/index.js';
 
@@ -26,18 +27,12 @@ export function createNetworkPermissionForm({
 
   const actions = document.createElement('div');
   actions.className = 'turn-dock-actions';
-  const deny = document.createElement('button');
-  deny.type = 'button';
-  deny.className = 'turn-dock-btn-ghost';
+  const deny = createUiButton({ variant: 'custom', className: 'turn-dock-btn-ghost' });
   deny.textContent = t('composer.network.deny');
-  const confirm = document.createElement('button');
-  confirm.type = 'submit';
-  confirm.className = 'turn-dock-btn-primary';
+  const confirm = createUiButton({ variant: 'custom', type: 'submit', className: 'turn-dock-btn-primary' });
   confirm.textContent = t('composer.network.allow_turn');
 
-  const chat = document.createElement('button');
-  chat.type = 'submit';
-  chat.className = 'turn-dock-btn-ghost';
+  const chat = createUiButton({ variant: 'custom', type: 'submit', className: 'turn-dock-btn-ghost' });
   chat.textContent = t('composer.network.allow_chat');
 
   const status = document.createElement('p');

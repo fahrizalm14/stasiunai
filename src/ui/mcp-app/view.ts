@@ -11,6 +11,7 @@ import { createAppBridge, ViewError, type AppBridge, type DisplayMode } from './
 import { renderPermission, type PermissionRequest } from './permission.js';
 import { createPlacement, type Placement } from './placement.js';
 import { createProxyFrame, type ProxyFrame } from './proxy.js';
+import { appStyleVariables } from './theme.js';
 
 export type Permission = 'allow' | 'ask' | 'deny';
 
@@ -51,6 +52,8 @@ export interface AppView { el: HTMLElement; close: () => void }
 const MIN_HEIGHT = 120;
 const MAX_HEIGHT = 720;
 const TEXT_LIMIT = 4000;
+/** Dragging the panel edge or the window reports one size after it settles. */
+const RESIZE_DELAY = 120;
 
 /** Network answers last for the app run, per connector and exact domain list. */
 const networkAnswers = new Map<string, boolean>();
@@ -116,7 +119,9 @@ export function createAppView(source: AppViewSource, host: AppViewHost): AppView
   const displayMode = (): DisplayMode => (placement.current() === 'full' ? 'fullscreen' : 'inline');
   const context = (): Loose => ({
     theme: currentIconMode(), displayMode: displayMode(), locale: getLocale(),
-    containerDimensions: placement.current() === 'home'
+    styles: { variables: appStyleVariables() },
+    // Only the card in the chat follows the view's height; the panel and fullscreen have a fixed one.
+    containerDimensions: placement.current() === 'home' && !source.inPanel
       ? { width: body.clientWidth || undefined, maxHeight: MAX_HEIGHT }
       : { width: body.clientWidth || undefined, height: body.clientHeight || undefined },
   });
@@ -250,6 +255,10 @@ export function createAppView(source: AppViewSource, host: AppViewHost): AppView
         context, callTool, readResource: host.readResource,
         openLink: async url => host.openLink(url),
         requestMode: setMode,
+        onModes: modes => {
+          fullButton.hidden = !modes.includes('fullscreen');
+          if (fullButton.hidden) setMode('inline');
+        },
         onSize: height => { body.style.height = `${Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, Math.ceil(height)))}px`; },
         onReady: () => { stage.dataset.ready = 'true'; },
         onFail: fail,
@@ -261,6 +270,15 @@ export function createAppView(source: AppViewSource, host: AppViewHost): AppView
     }
   }
   const unwatch = watchIconMode(() => bridge?.setContext(context()));
+  let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+  const resized = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      // A hidden chat or tab has no size; the view keeps the last real one.
+      if (!closed && body.clientWidth) bridge?.setContext(context());
+    }, RESIZE_DELAY);
+  }) : null;
+  resized?.observe(body);
 
   // A long history only loads the views the user can see.
   const seen = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
@@ -280,6 +298,8 @@ export function createAppView(source: AppViewSource, host: AppViewHost): AppView
       endQuestion?.();
       seen?.disconnect();
       unwatch();
+      resized?.disconnect();
+      clearTimeout(resizeTimer);
       placement.release();
       const ending = bridge?.close();
       if (ending) void ending.finally(stop);

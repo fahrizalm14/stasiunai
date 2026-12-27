@@ -51,17 +51,13 @@ export function createChangeList(list: HTMLElement, actions: {
     const li = document.createElement('li');
     li.className = file.path === state.selectedPath ? 'change-row is-selected' : 'change-row';
 
-    const selectBtn = document.createElement('button');
-    selectBtn.type = 'button';
-    selectBtn.className = 'change-row-btn';
+    const selectBtn = createUiButton({ variant: 'custom', className: 'change-row-btn' });
     fillChangeButton(selectBtn, file);
     selectBtn.addEventListener('click', () => actions.onSelect(file));
     li.append(selectBtn);
 
     if (state.editable) {
-      const discardBtn = document.createElement('button');
-      discardBtn.type = 'button';
-      discardBtn.className = 'change-discard-btn';
+      const discardBtn = createUiButton({ variant: 'custom', className: 'change-discard-btn' });
       const needsHead = !state.hasHead && file.kind !== 'untracked';
       discardBtn.disabled = needsHead || state.busy;
       discardBtn.title = needsHead ? git.NO_HEAD_DISCARD : t('changes.discard_path', { path: file.path });

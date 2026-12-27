@@ -35,11 +35,11 @@ test('only stored copies are offered, and picking an image version shows that co
   tab.setConversation(conv, { refreshNow: false });
   expect(await tab.openPath(path)).toBe(true);
 
-  const select = requireElement<HTMLSelectElement>(host, '.artifact-version-select');
-  expect(requireAll<HTMLOptionElement>(select, 'option').map(option => option.value)).toEqual(['latest', '2']);
+  const select = requireElement(host, '.artifact-version-select');
+  requireElement(select, '.ui-select-trigger').dispatchEvent(new Event('click'));
+  expect(requireAll(select, '.ui-option').map(option => option.dataset.value)).toEqual(['latest', '2']);
   const source = () => host.querySelector<HTMLImageElement>('.artifact-image')?.src;
   await waitFor(() => source(), dataUrl(2));
-  select.value = '2';
-  select.dispatchEvent(new Event('change'));
+  requireAll(select, '.ui-option')[1].dispatchEvent(new Event('click'));
   await waitFor(() => source(), dataUrl(1));
 })));

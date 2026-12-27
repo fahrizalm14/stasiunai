@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 // Confirmation dialog before a chat is permanently deleted. Uses an in-page dialog, never window.confirm().
 
 import { manageDialog } from './dialog-lifecycle.js';
@@ -28,14 +29,10 @@ export function createDeleteChatDialog(host: HTMLElement, { onConfirm, onRetryCl
   const actions = document.createElement('div');
   actions.className = 'dialog-footer';
 
-  const cancelBtn = document.createElement('button');
-  cancelBtn.type = 'button';
-  cancelBtn.className = 'btn-secondary';
+  const cancelBtn = createUiButton({ variant: 'secondary', className: 'btn-secondary' });
   cancelBtn.textContent = 'Batal';
 
-  const confirmBtn = document.createElement('button');
-  confirmBtn.type = 'button';
-  confirmBtn.className = 'btn-primary is-danger';
+  const confirmBtn = createUiButton({ variant: 'primary', className: 'btn-primary is-danger' });
   confirmBtn.textContent = 'Hapus';
 
   actions.append(cancelBtn, confirmBtn);

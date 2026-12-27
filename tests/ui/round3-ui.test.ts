@@ -156,8 +156,8 @@ test('folder picker lists only directories, hides dotfiles by default, navigates
   expect(entries.map(entry => entry.getAttribute('aria-selected'))).toEqual(['false', 'true']);
 
   const sort = requireElement(root, '.folder-sort');
-  sort.value = 'desc';
-  sort.dispatchEvent(new Event('change'));
+  requireElement(sort, '.ui-select-trigger').dispatchEvent(new Event('click'));
+  requireAll(sort, '.ui-option')[1].dispatchEvent(new Event('click'));
   const thumbnail = requireItem(requireAll(root, '.folder-view-btn'), btn => btn.textContent === 'Thumbnail', 'Thumbnail button');
   thumbnail.dispatchEvent(new Event('click'));
   expect(thumbnail.getAttribute('aria-pressed')).toBe('true');
@@ -165,13 +165,12 @@ test('folder picker lists only directories, hides dotfiles by default, navigates
   expect(requireAll(root, '.folder-entry').map(entry => [entry.dataset.name, entry.getAttribute('aria-selected')]))
     .toEqual([['Documents', 'true'], ['Developer', 'false']]);
   expect(requireElement(root, '.folder-manual-input').value).toBe('/Users/demo');
-  sort.value = 'asc';
-  sort.dispatchEvent(new Event('change'));
+  requireElement(sort, '.ui-select-trigger').dispatchEvent(new Event('click'));
+  requireAll(sort, '.ui-option')[0].dispatchEvent(new Event('click'));
 
   // Toggle "Tampilkan tersembunyi" reveals .hidden-dir
   const hiddenCheck = requireElement(root, '.folder-hidden-check');
-  hiddenCheck.checked = true;
-  hiddenCheck.dispatchEvent(new Event('change'));
+  hiddenCheck.dispatchEvent(new Event('click'));
   entries = requireAll(root, '.folder-entry');
   expect(entries.map((e) => e.dataset.name)).toEqual(['.hidden-dir', 'Developer', 'Documents']);
 

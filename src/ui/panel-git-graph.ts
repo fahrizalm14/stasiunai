@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 import { panelLabel } from './panel-language.js';
 import { t } from '../core/i18n/index.js';
 // Git Graph tab: commit history with lane graph, plus a detail section for the selected commit.
@@ -60,9 +61,7 @@ function refPills(refs: string[]): DocumentFragment {
 
 /** One commit row: its own SVG strip (so lines always meet the row edges), hash, refs, and subject. */
 function buildRow(row: GraphRow<GraphCommit>, width: number, onSelect: (hash: string) => void): HTMLButtonElement {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'git-graph-row';
+  const button = createUiButton({ variant: 'custom', className: 'git-graph-row' });
   button.dataset.hash = row.commit.hash;
 
   const svg = svgEl('svg', { width: String(width), height: String(ROW_H), class: 'git-graph-lane', 'aria-hidden': 'true' });
@@ -141,9 +140,7 @@ export function createGitGraphTab(
   const count = document.createElement('span');
   count.className = 'panel-toolbar-note git-graph-count';
   toolbarGroup.append(toolbarTitle, count);
-  const reload = document.createElement('button');
-  reload.type = 'button';
-  reload.className = 'panel-icon-btn';
+  const reload = createUiButton({ variant: 'custom', className: 'panel-icon-btn' });
   panelLabel(reload, 'title', 'panel.static.2');
   panelLabel(reload, 'aria-label', 'panel.static.3');
   reload.append(createIcon('refresh', { size: 14 }));
@@ -281,9 +278,7 @@ export function createGitGraphTab(
     const hash = document.createElement('code');
     hash.className = 'git-graph-detail-hash';
     hash.textContent = info.hash;
-    const close = document.createElement('button');
-    close.type = 'button';
-    close.className = 'panel-icon-btn git-graph-detail-close';
+    const close = createUiButton({ variant: 'custom', className: 'panel-icon-btn git-graph-detail-close' });
     panelLabel(close, 'title', 'panel.static.5');
     panelLabel(close, 'aria-label', 'panel.static.6');
     close.append(createIcon('x', { size: 14 }));
@@ -314,9 +309,7 @@ export function createGitGraphTab(
       label.textContent = info.parents.length > 1 ? 'Induk (merge):' : 'Induk:';
       parents.append(label);
       for (const parent of info.parents) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'git-graph-parent';
+        const btn = createUiButton({ variant: 'custom', className: 'git-graph-parent' });
         btn.textContent = parent.slice(0, 7);
         btn.addEventListener('click', () => {
           state.selected = parent;

@@ -1,3 +1,4 @@
+import { createUiButton, createUiTextField } from './primitives.js';
 // "Resume" pill on the chat start screen: lists CLI sessions of the selected agent and imports one.
 // Session titles, folders and messages are data; they are only ever shown through textContent.
 
@@ -33,9 +34,7 @@ type ResumeView = {
 };
 
 export function createResumePill({ listSessions, importSession, toast = () => {} }: ResumePillDeps): ResumePill {
-  const pill = document.createElement('button');
-  pill.type = 'button';
-  pill.className = 'composer-pill pill-resume';
+  const pill = createUiButton({ variant: 'custom', className: 'composer-pill pill-resume' });
   pill.setAttribute('aria-haspopup', 'dialog');
   pill.setAttribute('aria-label', 'Lanjutkan sesi CLI');
   const label = document.createElement('span');
@@ -110,9 +109,7 @@ export function createResumePill({ listSessions, importSession, toast = () => {}
     if (!panel.querySelector('.resume-panel-search')) {
       const title = document.createElement('div');
       title.className = 'resume-panel-title';
-      const search = document.createElement('input');
-      search.type = 'search';
-      search.className = 'resume-panel-search';
+      const search = createUiTextField('search', 'resume-panel-search');
       search.placeholder = 'Cari sesi…';
       search.setAttribute('aria-label', 'Cari sesi');
       search.addEventListener('input', () => { view.query = search.value.trim().toLowerCase(); paintList(); });
@@ -141,9 +138,7 @@ export function createResumePill({ listSessions, importSession, toast = () => {}
       return;
     }
     if (view.status === 'error') {
-      const retry = document.createElement('button');
-      retry.type = 'button';
-      retry.className = 'btn-retry';
+      const retry = createUiButton({ variant: 'custom', className: 'btn-retry' });
       retry.textContent = 'Coba lagi';
       retry.addEventListener('click', () => void load(panelAgent));
       const node = status('Gagal membaca sesi dari CLI. Periksa instalasi agen lalu coba lagi.', 'is-error');
@@ -164,9 +159,7 @@ export function createResumePill({ listSessions, importSession, toast = () => {}
   }
 
   function itemNode(item: CliSessionItem): HTMLButtonElement {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'resume-item';
+    const button = createUiButton({ variant: 'custom', className: 'resume-item' });
     button.setAttribute('role', 'listitem');
     const title = document.createElement('span');
     title.className = 'resume-item-title';

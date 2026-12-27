@@ -1,3 +1,4 @@
+import { createUiButton, createUiSelect, createUiSwitch, createUiTextField } from './primitives.js';
 import { createIcon } from './icons.js';
 import { createFileIcon } from './language-icons.js';
 import { t } from '../core/i18n/index.js';
@@ -34,9 +35,7 @@ export function buildFolderPicker(mountPoint: HTMLElement) {
   titleEl.textContent = 'Pilih folder kerja';
   dialog.setAttribute('aria-labelledby', titleEl.id);
 
-  const closeBtn = document.createElement('button');
-  closeBtn.type = 'button';
-  closeBtn.className = 'dialog-close';
+  const closeBtn = createUiButton({ variant: 'custom', className: 'dialog-close' });
   closeBtn.setAttribute('aria-label', 'Tutup');
   closeBtn.appendChild(createIcon('x', { size: 16 }));
 
@@ -46,24 +45,19 @@ export function buildFolderPicker(mountPoint: HTMLElement) {
   const toolbar = document.createElement('div');
   toolbar.className = 'folder-toolbar';
 
-  const homeBtn = document.createElement('button');
-  homeBtn.type = 'button';
-  homeBtn.className = 'folder-tool-btn';
+  const homeBtn = createUiButton({ variant: 'custom', className: 'folder-tool-btn' });
   homeBtn.append(createIcon('home', { size: 14 }), Object.assign(document.createElement('span'), { textContent: 'Folder rumah' }));
 
-  const upBtn = document.createElement('button');
-  upBtn.type = 'button';
-  upBtn.className = 'folder-tool-btn';
+  const upBtn = createUiButton({ variant: 'custom', className: 'folder-tool-btn' });
   upBtn.append(createIcon('arrow-up', { size: 14 }), Object.assign(document.createElement('span'), { textContent: 'Ke atas' }));
 
   const hiddenLabel = document.createElement('label');
   hiddenLabel.className = 'folder-hidden-toggle';
-  const hiddenCheck = document.createElement('input');
-  hiddenCheck.type = 'checkbox';
-  hiddenCheck.className = 'folder-hidden-check';
+  const hiddenCheck = createUiSwitch();
+  hiddenCheck.el.classList.add('folder-hidden-check');
   const hiddenText = document.createElement('span');
   hiddenText.textContent = 'Tampilkan tersembunyi';
-  hiddenLabel.append(hiddenCheck, hiddenText);
+  hiddenLabel.append(hiddenCheck.el, hiddenText);
 
   toolbar.append(homeBtn, upBtn, hiddenLabel);
 
@@ -102,21 +96,13 @@ export function buildFolderPicker(mountPoint: HTMLElement) {
   const sortLabel = document.createElement('label');
   sortLabel.className = 'folder-sort-label';
   const sortText = document.createElement('span');
-  const sort = document.createElement('select');
-  sort.className = 'folder-sort';
-  const orders = ['asc', 'desc'].map(value => {
-    const option = document.createElement('option');
-    option.value = value;
-    sort.appendChild(option);
-    return option;
-  });
-  sort.value = 'asc';
-  sortLabel.append(sortText, sort);
+  const sort = createUiSelect({ options: [], value: 'asc', className: 'folder-sort' });
+  sortLabel.append(sortText, sort.el);
   const modes = document.createElement('div');
   modes.className = 'folder-view-modes';
   modes.setAttribute('role', 'group');
-  const listButton = document.createElement('button');
-  const thumbnailButton = document.createElement('button');
+  const listButton = createUiButton({ variant: 'custom' });
+  const thumbnailButton = createUiButton({ variant: 'custom' });
   for (const button of [listButton, thumbnailButton]) {
     button.type = 'button';
     button.className = 'folder-tool-btn folder-view-btn';
@@ -133,8 +119,11 @@ export function buildFolderPicker(mountPoint: HTMLElement) {
   syncMode();
   function translateDisplay() {
     sortText.textContent = t('picker.sort');
-    orders[0].textContent = t('picker.name_asc');
-    orders[1].textContent = t('picker.name_desc');
+    sort.trigger.setAttribute('aria-label', t('picker.sort'));
+    sort.setOptions([
+      { value: 'asc', label: t('picker.name_asc') },
+      { value: 'desc', label: t('picker.name_desc') },
+    ]);
     modes.setAttribute('aria-label', t('picker.view'));
     listButton.textContent = t('picker.list');
     thumbnailButton.textContent = t('picker.thumbnails');
@@ -144,16 +133,12 @@ export function buildFolderPicker(mountPoint: HTMLElement) {
   // Secondary manual path input
   const manualForm = document.createElement('form');
   manualForm.className = 'folder-manual-form';
-  const manualInput = document.createElement('input');
-  manualInput.type = 'text';
-  manualInput.className = 'folder-manual-input';
+  const manualInput = createUiTextField('text', 'folder-manual-input');
   manualInput.placeholder = 'Atau ketik path manual…';
   manualInput.spellcheck = false;
   manualInput.setAttribute('aria-label', 'Path folder manual');
 
-  const manualGoBtn = document.createElement('button');
-  manualGoBtn.type = 'submit';
-  manualGoBtn.className = 'folder-tool-btn';
+  const manualGoBtn = createUiButton({ variant: 'custom', type: 'submit', className: 'folder-tool-btn' });
   manualGoBtn.textContent = 'Buka';
   manualForm.append(manualInput, manualGoBtn);
 
@@ -161,14 +146,10 @@ export function buildFolderPicker(mountPoint: HTMLElement) {
   const footer = document.createElement('div');
   footer.className = 'dialog-footer';
 
-  const cancelBtn = document.createElement('button');
-  cancelBtn.type = 'button';
-  cancelBtn.className = 'btn-secondary';
+  const cancelBtn = createUiButton({ variant: 'secondary', className: 'btn-secondary' });
   cancelBtn.textContent = 'Batal';
 
-  const selectBtn = document.createElement('button');
-  selectBtn.type = 'button';
-  selectBtn.className = 'btn-primary';
+  const selectBtn = createUiButton({ variant: 'primary', className: 'btn-primary' });
   selectBtn.textContent = 'Pilih folder ini';
 
   footer.append(cancelBtn, selectBtn);
@@ -179,7 +160,7 @@ export function buildFolderPicker(mountPoint: HTMLElement) {
     statusEl, listEl, listWrap, manualForm, manualInput, cancelBtn, selectBtn,
     sort, isThumbnail: () => thumbnail, translateDisplay,
     onDisplayChange(render: () => void) {
-      sort.addEventListener('change', render);
+      sort.trigger.addEventListener('change', render);
       for (const [button, next] of [[listButton, false], [thumbnailButton, true]] as const) {
         button.addEventListener('click', () => {
           if (thumbnail === next) return;

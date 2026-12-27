@@ -1,0 +1,278 @@
+//! What an agent may do with a browser view. Without a grant from `browser_agent_allow` every read fails,
+//! and while a grant exists the view cannot leave the local servers and the sites the user approved.
+
+use crate::browser::{on_app_view, view_of};
+use crate::{browser_url, Fail};
+use block2::RcBlock;
+use objc2::runtime::AnyObject;
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage, NSImageCompressionFactor};
+use objc2_foundation::{NSDataBase64EncodingOptions, NSDictionary, NSError, NSNumber, NSString};
+use objc2_web_kit::*;
+use serde::Serialize;
+use std::collections::HashMap;
+use std::sync::mpsc::{channel, Sender};
+use std::sync::{LazyLock, Mutex};
+use std::time::Duration;
+use tauri::{Url, WebviewWindow};
+
+const CONSOLE_JS: &str = include_str!("browser_console.js");
+const READ_JS: &str = include_str!("browser_read.js");
+const CONSOLE_READ_JS: &str = "typeof window.__stasiunConsole === 'function' ? String(window.__stasiunConsole()) : ''";
+const ANSWER_LIMIT: usize = 1_500_000;
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(15);
+/// Wide enough to read text, small enough to send to a model.
+const SCREENSHOT_PIXELS: f64 = 1200.0;
+
+#[derive(Default)]
+struct Grant {
+    /// Origins outside the local servers that the user approved for this chat.
+    origins: Vec<String>,
+    /// The last page address refused because of this grant.
+    blocked: Option<String>,
+}
+
+static GRANTS: LazyLock<Mutex<HashMap<String, Grant>>> = LazyLock::new(Mutex::default);
+
+#[derive(Serialize)]
+pub struct Answer {
+    url: String,
+    value: String,
+}
+
+/// Whether the view `id` may open `url`. Views no agent is using are not limited here.
+pub fn may_open(id: &str, url: &Url, main_frame: bool) -> bool {
+    let mut grants = GRANTS.lock().unwrap();
+    let Some(grant) = grants.get_mut(id) else { return true };
+    if matches!(url.scheme(), "about" | "data" | "blob") || browser_url::agent_allowed(url, &grant.origins) {
+        return true;
+    }
+    if main_frame {
+        grant.blocked = Some(url.to_string());
+    }
+    false
+}
+
+pub fn has_blocked(id: &str) -> bool {
+    GRANTS.lock().unwrap().get(id).is_some_and(|grant| grant.blocked.is_some())
+}
+
+pub fn forget(id: &str) {
+    GRANTS.lock().unwrap().remove(id);
+}
+
+pub fn forget_all() {
+    GRANTS.lock().unwrap().clear();
+}
+
+/// The page address when the agent may still see it, checked before and after every read.
+fn visible_url(id: &str, view: &WKWebView) -> Result<String, Fail> {
+    let grants = GRANTS.lock().unwrap();
+    let Some(grant) = grants.get(id) else {
+        return Err(Fail::new("EPERM", "Akses agen ke Browser sudah dihentikan."));
+    };
+    let url = current_url(view);
+    match Url::parse(&url) {
+        Ok(parsed) if browser_url::agent_allowed(&parsed, &grant.origins) => Ok(url),
+        _ => Err(Fail::new("EACCES", "Halaman ini belum diizinkan untuk agen.")),
+    }
+}
+
+fn current_url(view: &WKWebView) -> String {
+    unsafe { view.URL() }.and_then(|url| url.absoluteString()).map(|url| url.to_string()).unwrap_or_default()
+}
+
+pub fn install_console_log(mtm: MainThreadMarker, controller: &WKUserContentController) {
+    let script = unsafe {
+        WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+            mtm.alloc(),
+            &NSString::from_str(CONSOLE_JS),
+            WKUserScriptInjectionTime::AtDocumentStart,
+            true,
+        )
+    };
+    unsafe { controller.addUserScript(&script) };
+}
+
+/// Start, change or (with `None`) end the agent's access to one view.
+#[tauri::command]
+pub fn browser_agent_allow(window: WebviewWindow, id: String, origins: Option<Vec<String>>) -> Result<(), Fail> {
+    let reset = origins.is_none();
+    update_grant(id.clone(), origins)?;
+    if reset {
+        on_app_view(&window, move |_, _| crate::browser::set_phone(&id, false))?;
+    }
+    Ok(())
+}
+
+fn update_grant(id: String, origins: Option<Vec<String>>) -> Result<(), Fail> {
+    if id.is_empty() {
+        return Err(Fail::new("EINVAL", "ID tab browser tidak valid."));
+    }
+    let mut grants = GRANTS.lock().unwrap();
+    match origins {
+        Some(origins) => grants.entry(id).or_default().origins = origins,
+        None => { grants.remove(&id); }
+    }
+    Ok(())
+}
+
+/// The refused address since the last call, if any.
+#[tauri::command]
+pub fn browser_agent_blocked(id: String) -> Option<String> {
+    GRANTS.lock().unwrap().get_mut(&id).and_then(|grant| grant.blocked.take())
+}
+
+type Reply = Result<Answer, Fail>;
+
+fn once(send: Sender<Reply>) -> impl Fn(Reply) + Clone {
+    // The receiver takes the first reply; later ones have nobody waiting.
+    move |reply| { let _ = send.send(reply); }
+}
+
+fn evaluate(window: &WebviewWindow, id: String, script: String, isolated: bool, by_agent: bool) -> Reply {
+    let (send, receive) = channel();
+    on_app_view(window, move |mtm, _| {
+        let reply = once(send);
+        let Some(view) = view_of(&id) else {
+            reply(Err(Fail::new("ENOENT", "Halaman sudah dilepas.")));
+            return;
+        };
+        if by_agent {
+            if let Err(error) = visible_url(&id, &view) {
+                reply(Err(error));
+                return;
+            }
+        }
+        let world = unsafe {
+            if isolated { WKContentWorld::worldWithName(&NSString::from_str("stasiunai-agent"), mtm) } else { WKContentWorld::pageWorld(mtm) }
+        };
+        let seen = view.clone();
+        let done = RcBlock::new(move |value: *mut AnyObject, _error: *mut NSError| {
+            let url = if by_agent { visible_url(&id, &seen) } else { Ok(current_url(&seen)) };
+            // SAFETY: WebKit passes a live object or nil.
+            let text = unsafe { value.as_ref() }.and_then(|value| value.downcast_ref::<NSString>()).map(|text| text.to_string());
+            reply(url.and_then(|url| match text {
+                Some(value) if value.len() <= ANSWER_LIMIT => Ok(Answer { url, value }),
+                _ => Err(Fail::new("EIO", "Isi halaman tidak bisa dibaca.")),
+            }));
+        });
+        unsafe {
+            view.evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+                &NSString::from_str(&script), None, &world, Some(&done),
+            );
+        }
+    })?;
+    receive.recv_timeout(ANSWER_TIMEOUT).map_err(|_| Fail::new("ETIMEDOUT", "Halaman tidak merespons."))?
+}
+
+#[tauri::command]
+pub async fn browser_agent_read(window: WebviewWindow, id: String) -> Reply {
+    evaluate(&window, id, READ_JS.into(), true, true)
+}
+
+#[derive(serde::Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Action {
+    Click { selector: String },
+    Type { selector: String, text: String },
+    Scroll { selector: Option<String>, y: i32 },
+    Wait { selector: String },
+    Resize { phone: bool },
+}
+
+#[tauri::command]
+pub async fn browser_agent_action(window: WebviewWindow, id: String, action: Action) -> Reply {
+    if let Action::Resize { phone } = action {
+        let (send, receive) = channel();
+        on_app_view(&window, move |_, _| {
+            let result = view_of(&id).ok_or_else(|| Fail::new("ENOENT", "Halaman sudah dilepas."))
+                .and_then(|view| {
+                    let url = visible_url(&id, &view)?;
+                    crate::browser::set_phone(&id, phone);
+                    let size = view.frame().size;
+                    Ok(Answer { url, value: format!("{}x{}", size.width.round(), size.height.round()) })
+                });
+            let _ = send.send(result);
+        })?;
+        return receive.recv_timeout(ANSWER_TIMEOUT).map_err(|_| Fail::new("ETIMEDOUT", "Halaman tidak merespons."))?;
+    }
+    let args = serde_json::to_string(&action).map_err(|_| Fail::new("EINVAL", "Aksi tidak valid."))?;
+    let script = format!("{}({args})", include_str!("browser_action.js"));
+    evaluate(&window, id, script, true, true)
+}
+
+/// Console errors of the current document. `by_agent` is false when the user asks for them.
+#[tauri::command]
+pub async fn browser_agent_console(window: WebviewWindow, id: String, by_agent: bool) -> Reply {
+    evaluate(&window, id, CONSOLE_READ_JS.into(), false, by_agent)
+}
+
+fn jpeg_base64(image: &NSImage) -> Option<String> {
+    let bitmap = NSBitmapImageRep::imageRepWithData(&*image.TIFFRepresentation()?)?;
+    let quality = NSNumber::new_f64(0.75);
+    let options = NSDictionary::from_slices(&[unsafe { NSImageCompressionFactor }], &[&**quality as &AnyObject]);
+    let jpeg = unsafe { bitmap.representationUsingType_properties(NSBitmapImageFileType::JPEG, &options) }?;
+    Some(jpeg.base64EncodedStringWithOptions(NSDataBase64EncodingOptions::empty()).to_string())
+}
+
+/// The visible part of the page as a base64 JPEG. Works for a hidden view as well.
+#[tauri::command]
+pub async fn browser_agent_screenshot(window: WebviewWindow, id: String) -> Reply {
+    let (send, receive) = channel();
+    on_app_view(&window, move |mtm, app_view| {
+        let reply = once(send);
+        let Some(view) = view_of(&id) else {
+            reply(Err(Fail::new("ENOENT", "Halaman sudah dilepas.")));
+            return;
+        };
+        if let Err(error) = visible_url(&id, &view) {
+            reply(Err(error));
+            return;
+        }
+        let scale = app_view.window().map_or(1.0, |window| window.backingScaleFactor()).max(1.0);
+        let width = view.frame().size.width.min(SCREENSHOT_PIXELS / scale).max(1.0);
+        let config = unsafe { WKSnapshotConfiguration::new(mtm) };
+        unsafe {
+            config.setSnapshotWidth(Some(&NSNumber::new_f64(width)));
+            // A hidden or covered view gets no screen update, so waiting for one could never finish.
+            config.setAfterScreenUpdates(false);
+        }
+        let seen = view.clone();
+        let done = RcBlock::new(move |image: *mut NSImage, _error: *mut NSError| {
+            // SAFETY: WebKit passes a live image or nil.
+            let image = unsafe { image.as_ref() }.and_then(jpeg_base64);
+            reply(visible_url(&id, &seen).and_then(|url| match image {
+                Some(value) => Ok(Answer { url, value }),
+                None => Err(Fail::new("EIO", "Screenshot gagal dibuat.")),
+            }));
+        });
+        unsafe { view.takeSnapshotWithConfiguration_completionHandler(Some(&config), &done) };
+    })?;
+    receive.recv_timeout(ANSWER_TIMEOUT).map_err(|_| Fail::new("ETIMEDOUT", "Screenshot tidak selesai."))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn open(id: &str, url: &str, main_frame: bool) -> bool {
+        may_open(id, &Url::parse(url).unwrap(), main_frame)
+    }
+
+    #[test]
+    fn a_grant_limits_only_its_own_view() {
+        update_grant("limited".into(), Some(vec!["https://docs.example".into()])).unwrap();
+        assert!(open("limited", "http://localhost:5173/a", true));
+        assert!(open("limited", "https://docs.example/page", true));
+        assert!(open("limited", "about:blank", true));
+        assert!(!open("limited", "https://docs.example.evil.test/", true));
+        assert!(open("other", "https://evil.test/", true));
+        assert_eq!(browser_agent_blocked("limited".into()).as_deref(), Some("https://docs.example.evil.test/"));
+        assert_eq!(browser_agent_blocked("limited".into()), None);
+        assert!(!open("limited", "https://frame.test/", false));
+        assert!(!has_blocked("limited"));
+        update_grant("limited".into(), None).unwrap();
+        assert!(open("limited", "https://evil.test/", true));
+    }
+}

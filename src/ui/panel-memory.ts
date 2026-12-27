@@ -1,3 +1,4 @@
+import { createUiButton, createUiTextField } from './primitives.js';
 import { panelLabel } from './panel-language.js';
 import { t } from '../core/i18n/index.js';
 // Memori tab: pending approvals, then Session / Project / Global memories with edit, delete
@@ -33,9 +34,7 @@ export function createMemoryTab(container: HTMLElement, { memory, toast, onCount
   panelLabel(toolbarTitle, 'textContent', 'memory.title');
   const toolbarActions = document.createElement('div');
   toolbarActions.className = 'panel-toolbar-actions';
-  const refreshBtn = document.createElement('button');
-  refreshBtn.type = 'button';
-  refreshBtn.className = 'panel-icon-btn';
+  const refreshBtn = createUiButton({ variant: 'custom', className: 'panel-icon-btn' });
   refreshBtn.title = 'Segarkan memori';
   refreshBtn.setAttribute('aria-label', 'Segarkan memori');
   refreshBtn.append(createIcon('refresh', { size: 14 }));
@@ -141,15 +140,11 @@ export function createMemoryTab(container: HTMLElement, { memory, toast, onCount
   function addForm() {
     const form = document.createElement('form');
     form.className = 'memory-add';
-    const input = document.createElement('input');
-    input.type = 'text';
-    input.className = 'memory-add-input';
+    const input = createUiTextField('text', 'memory-add-input');
     input.placeholder = 'Tambah memori untuk sesi ini…';
     input.setAttribute('aria-label', 'Tambah memori sesi');
     input.maxLength = 500;
-    const submit = document.createElement('button');
-    submit.type = 'submit';
-    submit.className = 'panel-btn-ghost';
+    const submit = createUiButton({ variant: 'ghost', type: 'submit', className: 'panel-btn-ghost' });
     submit.textContent = 'Tambah';
     form.append(input, submit);
     form.addEventListener('submit', async event => {

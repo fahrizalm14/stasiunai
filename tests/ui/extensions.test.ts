@@ -52,12 +52,6 @@ function invokeClick(el: TestElement): unknown {
   return handler();
 }
 
-function invokeChange(el: TestElement): unknown {
-  const handler = (el as unknown as { onchange?: (() => unknown) | null }).onchange;
-  if (typeof handler !== 'function') throw new Error('Expected onchange handler on test element');
-  return handler();
-}
-
 function requireSelect(item: PopoverMenuItem | undefined, label: string): () => unknown {
   if (!item?.onSelect) throw new Error(`Menu item missing onSelect: ${label}`);
   return item.onSelect;
@@ -230,12 +224,12 @@ test('composer switch follows stored chat ID and leaves global default intact', 
   const { sync, composer, menu, settings } = setup(main);
   expect(composer.children.length).toBe(0);
   await sync.open('Skills');
-  const toggle = requireElement(requireElement(menu, '.ext-card'), 'input');
-  toggle.checked = false;
-  await invokeChange(toggle);
+  const toggle = requireElement(requireElement(menu, '.ext-card'), '.ext-switch');
+  toggle.dispatchEvent(new Event('click'));
+  await waitFor(() => toggle.disabled, false);
   expect([...settings.keys()][0]).toStartWith('ext.chat.saved.');
   await sync.open('Skills');
-  expect(requireElement(requireElement(menu, '.ext-card'), 'input').checked).toBe(false);
+  expect(requireElement(requireElement(menu, '.ext-card'), '.ext-switch').attrs.get('aria-checked')).toBe('false');
 }));
 
 test('chat proposal previews the saved text before applying the replacement', () => withDOM(async main => {
@@ -441,7 +435,7 @@ test('composer popover uses styled switches and keeps the chat search', () => wi
   const { sync, menu } = setup(main);
   await sync.open('Skills');
   expect(requireElement(menu, '.ext-menu-title').textContent).toBe('Skills');
-  expect(requireElement(requireElement(menu, '.ext-card'), 'input').className).toContain('ext-switch');
+  expect(requireElement(requireElement(menu, '.ext-card'), '.ext-switch').className).toContain('ext-switch');
   expect(requireElement(menu, '.ext-menu-manage').textContent).toBe('Kelola plugin');
 }));
 
@@ -528,9 +522,9 @@ test('turning off, changing or removing a connector ends its running sessions', 
   settings.set('ext.trust.' + key, true).set('ext.default.' + key, true);
 
   await sync.open('MCP');
-  const chatSwitch = requireElement(requireElement(menu, '.ext-card'), 'input');
-  chatSwitch.checked = false;
-  await invokeChange(chatSwitch);
+  const chatSwitch = requireElement(requireElement(menu, '.ext-card'), '.ext-switch');
+  chatSwitch.dispatchEvent(new Event('click'));
+  await waitFor(() => chatSwitch.disabled, false);
   expect(ended).toEqual([['crm', null, 'chat-1', 'ext.auth.' + key]]);
 
   await invokeClick(childElements(sidebar)[0]);

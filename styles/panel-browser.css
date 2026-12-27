@@ -43,6 +43,10 @@
 .browser-banner.is-error { color: var(--danger); }
 .browser-banner-text { margin: 0; flex: 1 1 180px; font-size: 12px; word-break: break-word; }
 .browser-banner-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+.agent-browser-bar { flex-shrink: 0; }
+.agent-browser-bar > .browser-banner > svg { flex: none; }
+.agent-browser-bar[hidden],
+.agent-browser-bar > .browser-banner[hidden] { display: none; }
 
 .browser-pane:modal .browser-bar {
   min-height: 52px;

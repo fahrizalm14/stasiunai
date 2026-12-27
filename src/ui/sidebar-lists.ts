@@ -1,3 +1,4 @@
+import { createUiButton, createUiTextField } from './primitives.js';
 // Sidebar lists: collapsible project groups (persisted in localStorage) with hover actions,
 // pinned conversations, and non-project conversations always visible together.
 
@@ -102,8 +103,7 @@ function emptyItem(text: string): HTMLLIElement {
 }
 
 function button(className: string, text = ''): HTMLButtonElement {
-  const el = document.createElement('button');
-  el.type = 'button';
+  const el = createUiButton({ variant: 'custom' });
   el.className = className;
   if (text) el.textContent = text;
   return el;
@@ -199,9 +199,7 @@ function createConversationRow(handlers: SidebarListHandlers, drag: SidebarDrag)
   function editTitle() {
     if (!item) return;
     const current = item;
-    const input = document.createElement('input');
-    input.type = 'text';
-    input.className = 'conv-rename-input';
+    const input = createUiTextField('text', 'conv-rename-input');
     input.value = current.title;
     input.setAttribute('aria-label', 'Ganti nama percakapan');
     select.hidden = true;

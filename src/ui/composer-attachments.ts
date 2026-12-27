@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 import { t } from '../core/i18n/index.js';
 import { createIcon } from './icons.js';
 import type { PendingAttachment } from './attachments.js';
@@ -54,9 +55,7 @@ export function createComposerAttachments(
       nameEl.className = 'attachment-chip-name';
       nameEl.textContent = att.name;
 
-      const removeBtn = document.createElement('button');
-      removeBtn.type = 'button';
-      removeBtn.className = 'attachment-chip-remove';
+      const removeBtn = createUiButton({ variant: 'custom', className: 'attachment-chip-remove' });
       removeBtn.setAttribute('aria-label', t('composer.attach.remove', { name: att.name }));
       removeBtn.appendChild(createIcon('x', { size: 12 }));
       removeBtn.addEventListener('click', () => {

@@ -3,6 +3,7 @@
 // changed, and an agent that still holds its own session only hears what it missed.
 
 import { contextData, safeContextText } from './memory/secrets.js';
+import { readPlanBlocks } from './plans.js';
 import { explicitUserRules } from './handoff-rules.js';
 import type { Handoff, HandoffInput } from './store/handoffs.js';
 import type { StepInfo } from './types.js';
@@ -182,7 +183,7 @@ function workState(messages: Msg[], cwd = ''): string {
   if (plans.length) lines.push(`Rencana aktif:\n${plans.map(item => `- ${item}`).join('\n')}`);
   const stateLabels: Record<string, string> = { done: 'selesai', error: 'gagal', running: 'belum ada hasil' };
   const commands = messages.flatMap(message => (message.steps ?? [])
-    .filter(step => step.kind === 'command')
+    .filter(step => step.kind === 'command' && step.state !== 'done')
     .map(step => {
       const state = stateLabels[step.state ?? ''] ?? 'tidak diketahui';
       const label = condenseMessage(step.info?.command || step.title, 120) || 'Perintah';
@@ -190,6 +191,16 @@ function workState(messages: Msg[], cwd = ''): string {
     })).slice(-8);
   if (commands.length) lines.push(`Status perintah tercatat:\n${commands.join('\n')}`);
   return lines.length ? `Status kerja:\n${lines.join('\n')}` : '';
+}
+
+// Structured steps already carry the latest checklist. Keep examples and user text intact.
+function withoutPlanBlocks(message: Msg): Msg {
+  if (message.role !== 'assistant' || !message.text || !message.steps?.some(step => step.info?.todos?.length)) return message;
+  let text = message.text;
+  for (const [start, end] of readPlanBlocks(text).ranges.reverse()) {
+    text = text.slice(0, start) + '\n' + text.slice(end);
+  }
+  return text === message.text ? message : { ...message, text: text.trim() };
 }
 
 function hasConversationText(message: Msg): boolean {
@@ -351,7 +362,7 @@ export function createHandoffService({ store, memoryContext, runTask }: HandoffD
     }): Promise<PrepareResult> {
       signal?.throwIfAborted();
       // A retried prompt is already stored as the last user message. It is sent once, as the prompt.
-      const messages = withoutRetriedPrompt((await store.listMessages(conversationId)).filter(m => m.text?.trim() || m.steps?.length), prompt);
+      const messages = withoutRetriedPrompt((await store.listMessages(conversationId)).map(withoutPlanBlocks).filter(m => m.text?.trim() || m.steps?.length), prompt);
       const lastId = messages.at(-1)?.id;
       const existing = await store.getLastAgentSession(conversationId, toAgent);
       signal?.throwIfAborted();
@@ -412,7 +423,7 @@ export function createHandoffService({ store, memoryContext, runTask }: HandoffD
       onProgress?: ProgressListener;
     }): Promise<CompactResult | null> {
       signal?.throwIfAborted();
-      const messages = await store.listMessages(conversationId);
+      const messages = (await store.listMessages(conversationId)).map(withoutPlanBlocks);
       if (!messages.some(message => message.text?.trim() || message.steps?.length)) return null;
       const lastId = messages[messages.length - 1].id;
       const conversational = messages.filter(hasConversationText);

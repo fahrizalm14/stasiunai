@@ -99,9 +99,7 @@ export function createSettingsDialog(mountPoint: HTMLElement, handlers: Settings
   }
 
   for (const def of navDefs) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'settings-nav-item';
+    const btn = createUiButton({ variant: 'custom', className: 'settings-nav-item' });
     btn.dataset.section = def.id;
     btn.appendChild(createIcon(def.icon, { size: 15, className: 'settings-nav-icon' }));
     const labelSpan = document.createElement('span');

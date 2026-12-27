@@ -1,3 +1,4 @@
+import { estimatePrompt, promptEstimates } from '../../src/ui/prompt-estimate.js';
 import { expect, test } from 'bun:test';
 import { mkdir, readFile } from 'node:fs/promises';
 import * as agy from '../../src/core/agents/agy.js';
@@ -120,6 +121,9 @@ test('Antigravity uses the last request even when only one step reports usage', 
 
 test('recorded usage fills the popover with the context figure and separate turn figures for Claude', async () => {
   const usage = await recordedUsage(claude, 'claude-edit.jsonl');
+  const estimate = estimatePrompt('memo\n\n---\nask!', 'memo', '', '', 'ask!');
+  expect(estimate.total).toBe(4);
+  promptEstimates.set(usage, estimate);
   await withDOM(async root => {
     const { host, meter, opened } = mountMeter(root);
     meter.render(conversation('claude', usage));
@@ -128,6 +132,9 @@ test('recorded usage fills the popover with the context figure and separate turn
     requireElement(host, '.context-meter-btn').dispatchEvent(new Event('click'));
     const details = requireElement(defined(opened(), 'opened popover').content, '.context-popover-details').textContent;
     expect(details).toContain(`Input giliran terakhirSemua permintaan${fmt(124_803)}`);
+    expect(details).toContain('Estimasi prompt terakhir4');
+    expect(details).toContain('Memori dan riwayat1');
+    expect(details).toContain('Permintaan1');
     expect(details).toContain(`Baru${fmt(6)}`);
     expect(details).toContain(`Baca cache${fmt(104_450)}`);
     expect(details).toContain(`Keluaran${fmt(826)}`);

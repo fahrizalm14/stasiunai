@@ -1,3 +1,4 @@
+import { createUiElement as el } from './primitives.js';
 import { t } from '../core/i18n/index.js';
 // Pull request indicator in the Changes toolbar: an icon button with a CI dot and the PR number.
 // Clicking it opens a popover with the PR's status, a copyable link, and "Merge when ready".
@@ -27,16 +28,6 @@ function ciClass(checks: PullRequestSummary['checks']): string {
   return 'is-idle';
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
 
 export interface PullRequestIndicatorOptions {
   popover: ReturnType<typeof createPopover>;

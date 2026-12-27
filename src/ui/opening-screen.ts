@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 // First screen of the app. It covers the shell until the history is open and running turns are followed again,
 // so nobody types into a chat list that is still empty.
 // When no agent CLI is installed, the screen turns into an install guide. "Lanjut" closes it, so the history stays openable.
@@ -60,17 +61,13 @@ function createInstallGuide(recheck: () => Promise<unknown>, onContinue: () => v
 
   const actions = document.createElement('div');
   actions.className = 'opening-screen-guide-actions';
-  const recheckBtn = document.createElement('button');
-  recheckBtn.type = 'button';
-  recheckBtn.className = 'btn-primary';
+  const recheckBtn = createUiButton({ variant: 'primary', className: 'btn-primary' });
   recheckBtn.textContent = t('cli.missing.recheck');
   recheckBtn.addEventListener('click', () => {
     recheckBtn.disabled = true;
     void recheck().finally(() => { recheckBtn.disabled = false; });
   });
-  const continueBtn = document.createElement('button');
-  continueBtn.type = 'button';
-  continueBtn.className = 'btn-secondary';
+  const continueBtn = createUiButton({ variant: 'secondary', className: 'btn-secondary' });
   continueBtn.textContent = t('cli.missing.continue');
   continueBtn.addEventListener('click', onContinue);
   actions.append(recheckBtn, continueBtn);

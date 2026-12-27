@@ -1,3 +1,4 @@
+import { createUiElement as el } from './primitives.js';
 import { panelLabel } from './panel-language.js';
 import { t } from '../core/i18n/index.js';
 /**
@@ -36,16 +37,6 @@ export interface SideChatTabOptions {
   onSend?: (text: string) => void;
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className = '',
-  text = '',
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text) node.textContent = text;
-  return node;
-}
 
 export function createSideChatTab(view: HTMLElement, { onClose, onSend = () => {} }: SideChatTabOptions) {
   view.classList.add('panel-tab-view');

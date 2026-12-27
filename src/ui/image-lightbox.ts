@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 // Full-size preview of a chat image, drawn over the transcript with the shared modal shell.
 // Pixels come only from the caller's validated data URL; the panel button hands the file to the artifact panel.
 
@@ -29,14 +30,10 @@ export function createImageLightbox(host: HTMLElement, { onOpenPanel }: ImageLig
   const actions = document.createElement('div');
   actions.className = 'dialog-footer';
 
-  const panelBtn = document.createElement('button');
-  panelBtn.type = 'button';
-  panelBtn.className = 'btn-secondary';
+  const panelBtn = createUiButton({ variant: 'secondary', className: 'btn-secondary' });
   panelBtn.textContent = t('chat.ui.24');
 
-  const closeBtn = document.createElement('button');
-  closeBtn.type = 'button';
-  closeBtn.className = 'btn-primary';
+  const closeBtn = createUiButton({ variant: 'primary', className: 'btn-primary' });
   closeBtn.textContent = t('chat.ui.63');
 
   actions.append(panelBtn, closeBtn);

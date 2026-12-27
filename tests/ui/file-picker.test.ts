@@ -116,9 +116,8 @@ test('file picker clears stale rows on reopen and ignores lookups resolved after
   const second = picker.open({ onPick: () => {} });
   expect(root.querySelectorAll('.folder-entry')).toHaveLength(0);
   expect(requireElement(root, '.folder-list-status').textContent).toBe('Memuat…');
-  const hiddenCheck = requireElement<HTMLInputElement>(root, '.folder-hidden-check');
-  hiddenCheck.checked = true;
-  hiddenCheck.dispatchEvent(new Event('change'));
+  const hiddenCheck = requireElement(root, '.folder-hidden-check');
+  hiddenCheck.dispatchEvent(new Event('click'));
   expect(root.querySelectorAll('.folder-entry')).toHaveLength(0);
   expect(requireElement(root, '.folder-list-status').textContent).toBe('Memuat…');
 
@@ -149,9 +148,9 @@ test('the attachment picker changes order and previews raster images while keepi
     const icon = (name: string) => requireItem(entry(name).children, child =>
       (child.getAttribute('class') || child.className).includes('folder-entry-icon'), name);
     entry('a.png').dispatchEvent(new Event('click'));
-    const sort = requireElement<HTMLSelectElement>(root, '.folder-sort');
-    sort.value = 'desc';
-    sort.dispatchEvent(new Event('change'));
+    const sort = requireElement(root, '.folder-sort');
+    requireElement(sort, '.ui-select-trigger').dispatchEvent(new Event('click'));
+    requireAll(sort, '.ui-option')[1].dispatchEvent(new Event('click'));
     expect(entries().map(button => button.dataset.name)).toEqual(['folder', 'c.png', 'b.txt', 'a.png']);
 
     const mode = (label: string) => requireItem(requireAll(root, '.folder-view-btn'), btn => btn.textContent === label, label);

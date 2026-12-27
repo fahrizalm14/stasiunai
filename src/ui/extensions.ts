@@ -1,3 +1,4 @@
+import { createUiSwitch } from './primitives.js';
 import { ALL, destinations, locationField } from './extension-location.js';
 import { catalog, httpServer, mcpServerOf, parseSkill, type CatalogScope, type McpItem } from '../core/extensions.js';
 import { endConnector } from '../core/mcp/connectors.js';
@@ -547,31 +548,34 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
     menu.hidden = !chat;
     setLibraryOpen(!chat);
     if (!chat) libraryRoot = root ?? group.root;
-    function makeToggle(rawItem: ExtensionLibraryItem) {
+    async function setEnabled(rawItem: ExtensionLibraryItem, enabled: boolean) {
       const item = rawItem as ExtensionItem;
-      const toggle = el('input', '', 'form-checkbox');
-      toggle.type = 'checkbox';
-      toggle.setAttribute('role', 'switch');
-      toggle.setAttribute('aria-label', 'Aktifkan ' + item.name);
-      toggle.checked = item.enabled;
-      toggle.onchange = guard(async () => {
-        const permission = item.bundle ? 'Izinkan paket ' + item.name + ' menjalankan kode lokal?' : 'Izinkan koneksi ke ' + item.target + '?';
-        if (toggle.checked && !item.trusted && !await confirmAction(permission)) {
-          toggle.checked = false;
-          return;
-        }
+      const permission = item.bundle ? 'Izinkan paket ' + item.name + ' menjalankan kode lokal?' : 'Izinkan koneksi ke ' + item.target + '?';
+      if (enabled && !item.trusted && !await confirmAction(permission)) return false;
+      if (chat && !data.conv.persisted) await persist(data.conv);
+      await item.toggle(enabled, chat ? data.conv.id : null);
+      if (!enabled) await stopConnector(data, item, chat ? data.conv.id : null);
+      return true;
+    }
+    function makeToggle(item: ExtensionLibraryItem) {
+      const toggle = createUiSwitch({ checked: item.enabled, ariaLabel: 'Aktifkan ' + item.name });
+      toggle.el.addEventListener('change', guard(async () => {
+        toggle.disabled = true;
         try {
-          if (chat && !data.conv.persisted) await persist(data.conv);
-          await item.toggle(toggle.checked, chat ? data.conv.id : null);
-          if (!toggle.checked) await stopConnector(data, item, chat ? data.conv.id : null);
-        } catch (error) { toggle.checked = item.enabled; throw error; }
-      });
-      return toggle;
+          if (!await setEnabled(item, toggle.checked)) toggle.checked = Boolean(item.enabled);
+        } catch (error) {
+          toggle.checked = Boolean(item.enabled);
+          throw error;
+        } finally {
+          toggle.disabled = false;
+        }
+      }));
+      return toggle.el;
     }
     if (!chat) {
       libraryPage(page, data, group, {
         openMenu: opts => actionsMenu.openMenu(opts),
-        close, makeToggle,
+        close, setEnabled: guard(setEnabled),
         switchScope: async next => {
           try { await show(kind, false, next); return true; }
           catch (e) { notify(asErrorMessage(e)); return false; }

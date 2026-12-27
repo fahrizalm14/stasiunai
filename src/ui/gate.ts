@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 // Install/Open desktop app gate and desktop permission banner. Settings lives in settings-dialog.js.
 
 import { createBrandMarkSvg } from './icon.js';
@@ -40,9 +41,7 @@ export function renderInstallGate(root: HTMLElement, opts: InstallGateOptions): 
 
   if (opts.installState === 'available') {
     desc.textContent = 'Install StasiunAI as a desktop app to run local CLI agents on your Mac.';
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'btn-primary';
+    const btn = createUiButton({ variant: 'primary', className: 'btn-primary' });
     btn.textContent = 'Install as app';
     btn.addEventListener('click', async () => {
       setButtonBusy(btn, true, 'Memasang…');
@@ -58,9 +57,7 @@ export function renderInstallGate(root: HTMLElement, opts: InstallGateOptions): 
     card.append(btn, statusNote);
   } else if (opts.installState === 'installed') {
     desc.textContent = 'StasiunAI is already installed on your Mac. Open the app to start chatting.';
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'btn-primary';
+    const btn = createUiButton({ variant: 'primary', className: 'btn-primary' });
     btn.textContent = 'Open app';
     btn.addEventListener('click', async () => {
       setButtonBusy(btn, true, 'Membuka…');
@@ -75,9 +72,7 @@ export function renderInstallGate(root: HTMLElement, opts: InstallGateOptions): 
       }
     });
     // Claude desktop may still report "installed" after the app was deleted in Finder.
-    const reinstallBtn = document.createElement('button');
-    reinstallBtn.type = 'button';
-    reinstallBtn.className = 'btn-secondary';
+    const reinstallBtn = createUiButton({ variant: 'secondary', className: 'btn-secondary' });
     reinstallBtn.textContent = 'Reinstall';
     reinstallBtn.title = 'Pakai ini bila app sudah dihapus tetapi masih dianggap terpasang';
     reinstallBtn.addEventListener('click', async () => {
@@ -118,9 +113,7 @@ export function createPermissionBanner(
   const text = document.createElement('span');
   text.className = 'permission-text';
 
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'btn-permission';
+  const btn = createUiButton({ variant: 'custom', className: 'btn-permission' });
   btn.addEventListener('click', async () => {
     setButtonBusy(btn, true, t('permission.requesting'));
     try {

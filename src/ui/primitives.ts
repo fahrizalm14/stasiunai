@@ -38,7 +38,7 @@ function positionPopup(
 
 /** Modern button primitive. */
 export function createUiButton(
-  opts: { label?: string, variant?: 'primary' | 'secondary' | 'ghost' | 'danger' | 'icon', size?: 'sm' | 'md' | 'lg', type?: 'button' | 'submit' | 'reset', icon?: IconName, iconSize?: number, ariaLabel?: string, title?: string, className?: string, onClick?: (event: MouseEvent) => void } = {},
+  opts: { label?: string, ownerDocument?: Document, variant?: 'custom' | 'primary' | 'secondary' | 'ghost' | 'danger' | 'icon', size?: 'sm' | 'md' | 'lg', type?: 'button' | 'submit' | 'reset', icon?: IconName, iconSize?: number, ariaLabel?: string, title?: string, className?: string, onClick?: (event: MouseEvent) => void } = {},
 ): HTMLButtonElement {
   const {
     label = '',
@@ -53,9 +53,10 @@ export function createUiButton(
     onClick,
   } = opts;
 
-  const btn = document.createElement('button');
+  const btn = (opts.ownerDocument ?? document).createElement('button');
   btn.type = type;
-  const classes = ['ui-btn', `ui-btn-${variant}`, `ui-btn-${size}`];
+  // Tabs, menu items and other compound controls provide their own layout.
+  const classes = variant === 'custom' ? [] : ['ui-btn', `ui-btn-${variant}`, `ui-btn-${size}`];
   if (className) classes.push(className);
   btn.className = classes.join(' ');
   if (ariaLabel) btn.setAttribute('aria-label', ariaLabel);
@@ -69,6 +70,33 @@ export function createUiButton(
   }
   if (onClick) btn.addEventListener('click', onClick);
   return btn;
+}
+
+export function createUiTextField(type: HTMLInputElement['type'] = 'text', className = 'ui-input') {
+  const input = document.createElement('input');
+  input.type = type;
+  input.className = className;
+  input.setAttribute('autocomplete', 'off');
+  return input;
+}
+
+export function createUiTextarea(className: string, ownerDocument = document) {
+  const area = ownerDocument.createElement('textarea');
+  area.className = className;
+  return area;
+}
+
+// Shared element builder for panels that mix layout elements and controls.
+export function createUiElement<K extends keyof HTMLElementTagNameMap>(
+  tag: K, className = '', text?: string,
+): HTMLElementTagNameMap[K] {
+  const element = tag === 'button' ? createUiButton({ variant: 'custom', className })
+    : tag === 'input' ? createUiTextField('text', className)
+    : tag === 'textarea' ? createUiTextarea(className)
+    : document.createElement(tag);
+  if (className && tag !== 'button') element.className = className;
+  if (text !== undefined) element.textContent = text;
+  return element as HTMLElementTagNameMap[K];
 }
 
 /**
@@ -90,8 +118,7 @@ export function createUiInput(
     wrap.appendChild(iconEl);
   }
 
-  const input = document.createElement('input');
-  input.type = opts.type || 'text';
+  const input = createUiTextField(opts.type);
   input.className = ['ui-input', opts.mono ? 'is-mono' : ''].filter(Boolean).join(' ');
   if (opts.id) input.id = opts.id;
   if (opts.value !== undefined) input.value = opts.value;
@@ -309,7 +336,7 @@ export function createUiInput(
   };
 }
 
-export type UiSelectOption = { value: string, label: string, description?: string, icon?: IconName, badge?: string };
+export type UiSelectOption = { disabled?: boolean, value: string, label: string, description?: string, icon?: IconName, badge?: string };
 
 /**
  * Custom accessible Select / Dropdown (replaces native OS <select>).
@@ -381,6 +408,7 @@ export function createUiSelect(
       btn.setAttribute('role', 'option');
       btn.setAttribute('aria-selected', String(isSelected));
       btn.dataset.value = opt.value;
+      btn.disabled = Boolean(opt.disabled);
 
       if (opt.icon) {
         btn.appendChild(createIcon(opt.icon, { size: 15, className: 'ui-option-icon' }));
@@ -456,6 +484,7 @@ export function createUiSelect(
   }
 
   function selectValue(nextValue: string, notify: boolean) {
+    if (options.find(option => option.value === nextValue)?.disabled) return;
     const changed = nextValue !== selectedValue;
     selectedValue = nextValue;
     syncTrigger();
@@ -467,7 +496,10 @@ export function createUiSelect(
 
   function moveActive(delta: number) {
     if (!options.length) return;
-    activeIndex = (activeIndex + delta + options.length) % options.length;
+    for (let step = 0; step < options.length; step += 1) {
+      activeIndex = (activeIndex + delta + options.length) % options.length;
+      if (!options[activeIndex].disabled) break;
+    }
     renderOptions();
     const activeBtn = menu.querySelectorAll('.ui-option')[activeIndex];
     activeBtn?.scrollIntoView?.({ block: 'nearest' });

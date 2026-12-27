@@ -1,3 +1,4 @@
+import { createUiButton } from './primitives.js';
 import { t } from '../core/i18n/index.js';
 import { createIcon } from './icons.js';
 import { createFileIcon } from './language-icons.js';
@@ -72,12 +73,11 @@ export function createAnswerFiles({ onOpenChanges, onOpenArtifact, displayPath }
     el.replaceChildren(summary);
     const openFile: ((path: string) => void) | undefined = onOpenArtifact ?? onOpenChanges;
     for (const path of paths) {
-      const row: HTMLElement = document.createElement(openFile ? 'button' : 'div');
+      const row: HTMLElement = openFile ? createUiButton({ variant: 'custom' }) : document.createElement('div');
       row.className = 'answer-file';
       const shown = displayPath?.(path) || path;
       row.title = path;
       if (openFile) {
-        (row as HTMLButtonElement).type = 'button';
         row.setAttribute('aria-label', onOpenArtifact ? `Buka artefak · ${shown}` : `${t('panel.static.16')} · ${shown}`);
         row.addEventListener('click', () => openFile(path));
       }

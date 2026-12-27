@@ -1,3 +1,4 @@
+import { createUiButton, createUiTextField } from './primitives.js';
 import { panelLabel } from './panel-language.js';
 import { t } from '../core/i18n/index.js';
 import { createIcon } from './icons.js';
@@ -68,16 +69,12 @@ export function buildChangesView(container: HTMLElement) {
   const toolbarActions = document.createElement('div');
   toolbarActions.className = 'panel-toolbar-actions';
 
-  const discardAllBtn = document.createElement('button');
-  discardAllBtn.type = 'button';
-  discardAllBtn.className = 'panel-btn-ghost is-danger';
+  const discardAllBtn = createUiButton({ variant: 'ghost', className: 'panel-btn-ghost is-danger' });
   discardAllBtn.hidden = true;
   panelLabel(discardAllBtn, 'textContent', 'panel.static.17');
   discardAllBtn.hidden = true;
 
-  const refreshBtn = document.createElement('button');
-  refreshBtn.type = 'button';
-  refreshBtn.className = 'panel-icon-btn';
+  const refreshBtn = createUiButton({ variant: 'custom', className: 'panel-icon-btn' });
   panelLabel(refreshBtn, 'aria-label', 'panel.static.18');
   panelLabel(refreshBtn, 'title', 'panel.static.19');
   refreshBtn.appendChild(createIcon('refresh', { size: 14 }));
@@ -138,15 +135,11 @@ export function buildChangesView(container: HTMLElement) {
   const commitRow = document.createElement('div');
   commitRow.className = 'panel-commit-row';
 
-  const commitInput = document.createElement('input');
-  commitInput.type = 'text';
-  commitInput.className = 'panel-input panel-commit-input';
+  const commitInput = createUiTextField('text', 'panel-input panel-commit-input');
   commitInput.placeholder = 'Pesan commit…';
   panelLabel(commitInput, 'aria-label', 'panel.static.20');
 
-  const commitBtn = document.createElement('button');
-  commitBtn.type = 'submit';
-  commitBtn.className = 'panel-btn-primary panel-commit-btn';
+  const commitBtn = createUiButton({ variant: 'primary', type: 'submit', className: 'panel-btn-primary panel-commit-btn' });
   commitBtn.textContent = 'Commit';
   commitBtn.disabled = true;
 
@@ -177,9 +170,7 @@ export function buildChangesView(container: HTMLElement) {
 
 /** Pill trigger for a scope menu, styled like the composer pills. */
 function createScopePill(ariaLabel: string, icon: IconName) {
-  const pill = document.createElement('button');
-  pill.type = 'button';
-  pill.className = 'composer-pill panel-scope-pill';
+  const pill = createUiButton({ variant: 'custom', className: 'composer-pill panel-scope-pill' });
   pill.setAttribute('aria-haspopup', 'menu');
   pill.setAttribute('aria-expanded', 'false');
   pill.setAttribute('aria-label', ariaLabel);
@@ -212,14 +203,10 @@ export function createDiscardDialog(host: HTMLElement) {
   const dlgActions = document.createElement('div');
   dlgActions.className = 'dialog-footer';
 
-  const dlgCancel = document.createElement('button');
-  dlgCancel.type = 'button';
-  dlgCancel.className = 'btn-secondary';
+  const dlgCancel = createUiButton({ variant: 'secondary', className: 'btn-secondary' });
   panelLabel(dlgCancel, 'textContent', 'panel.static.23');
 
-  const dlgConfirm = document.createElement('button');
-  dlgConfirm.type = 'button';
-  dlgConfirm.className = 'btn-primary is-danger';
+  const dlgConfirm = createUiButton({ variant: 'primary', className: 'btn-primary is-danger' });
   dlgConfirm.textContent = t('panel.static.24');
 
   dlgActions.append(dlgCancel, dlgConfirm);

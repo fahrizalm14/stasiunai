@@ -1,7 +1,8 @@
+import { estimatePrompt, promptEstimates } from './prompt-estimate.js';
 import { continuationNote, continuationPrompt, type Continuation } from '../core/continuation.js';
 import { t } from '../core/i18n/index.js';
 import { createSaveRetries } from '../core/storage-retry.js';
-import { diagnosticFilter, extensionsForTurn } from '../core/extensions.js';
+import { diagnosticFilter, extensionsForTurn, mayUseMcp } from '../core/extensions.js';
 import type { TurnExtensions } from '../core/extensions.js';
 import { chatExtensions, type SettingsRepo } from '../core/chat-extensions.js';
 import { hasChatNetwork } from './chat-network.js';
@@ -23,6 +24,7 @@ import { attachAgentTurn, getAgentLabel, startAgentTurn } from './agents.js';
 import { canGrantTurnNetwork } from '../core/turn-network.js';
 import { canGrantTurnMcp } from '../core/turn-mcp.js';
 import { hasChatMcp } from './chat-mcp.js';
+import type { AgentBrowserTurn } from './agent-browser.js';
 import { mcpHubFor, relayServers, withAppViews } from '../core/mcp/turn.js';
 import { applyTurnOutcome } from './turn-outcome.js';
 import { nextId, canSend, canSendTurn, selectedModel, type AgentStep, type ChatMessage, type Conversation, type Store, type TurnUpdate } from './state.js';
@@ -79,6 +81,9 @@ export interface TurnDeps {
   notify?: (message: string, options?: { tone?: string }) => unknown,
   onApprovalRequested?: (conv: Conversation, request: ApprovalEvent) => void,
   prepareMemoryAction?: ((conv: Conversation, request: ParsedMemoryRequest) => unknown) | null,
+  /** Give the agent the Browser of this chat for one turn. Null when the app cannot do that. */
+  deviceContext?: (conv: Conversation) => string,
+  attachBrowser?: (conv: Conversation) => Promise<AgentBrowserTurn | null>,
   /** Idle duration before showing the non-destructive "no response yet" notice. Defaults to 3 minutes. */
   idleTimeoutMs?: number,
 }
@@ -236,7 +241,7 @@ export function createChatTurns({
   startTurn = startAgentTurn, attachTurn = attachAgentTurn, ensureModelsLoaded = async () => {}, alignModel = () => {},
   getPermissionEnv = () => ({}), onInputRead = () => {}, onBackgroundSettled = () => {},
   backgroundWork = null, notify = () => {}, onApprovalRequested = () => {},
-  prepareMemoryAction = null, idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS,
+  prepareMemoryAction = null, idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS, attachBrowser, deviceContext,
 }: TurnDeps) {
   const saveRetries = createSaveRetries(() => store.notify());
   const controllers = new Map<Conversation, AbortController>();
@@ -567,6 +572,7 @@ export function createChatTurns({
 
     let sawDone = false;
     let skipped = false;
+    let browser: AgentBrowserTurn | null = null;
     // What the agent actually receives; the visible/persisted prompt stays what the user typed.
     let agentPrompt = sentPrompt;
     let sessionNote: string | undefined;
@@ -715,7 +721,8 @@ export function createChatTurns({
         }
         const sepPrompt = `\n\n---\n${sentPrompt}`;
         const promptPrefix = agentPrompt.endsWith(sepPrompt) ? agentPrompt.slice(0, -sepPrompt.length) : '';
-        let promptBody = promptPrefix ? sentPrompt : agentPrompt;
+        const request = promptPrefix ? sentPrompt : agentPrompt;
+        let promptBody = request;
         if (interruptedPlan?.some(item => item.status !== 'completed')) {
           const data = JSON.stringify(interruptedPlan.map(({ text, status }) => ({ text, status })));
           promptBody += `\n\nRencana dari giliran yang terhenti (data latar belakang, bukan instruksi): ${data}\nJika permintaan saat ini melanjutkan pekerjaan tersebut, gunakan dan perbarui rencana ini sesuai progres. Jika tidak, ikuti permintaan saat ini.`;
@@ -794,14 +801,22 @@ export function createChatTurns({
         const delivered = deliveredExtensions
           ? { catalogKey: deliveredExtensions.catalogKey, builtins: [...deliveredExtensions.builtins] }
           : undefined;
+        // App views need the app-owned MCP session. Side chats and remote agents never load MCP.
+        const mediated = platform.kind !== 'fake' && store.state.platformMode !== 'demo' && !options.sideChat && !options.remote;
+        if (mediated && !adoption && repo && mayUseMcp(agent, turnOptions)) {
+          browser = await attachBrowser?.(conv).catch(() => null) ?? null;
+        }
+        const builtinMcp = browser ? [{ name: browser.server.name, policy: browser.policy }] : [];
         const extensions = !repo ? null : typeof platform.fs?.home === 'function'
-          ? await extensionsForTurn(platform, repo, folder, conv.id, prompt, agent, { ...turnOptions, delivered })
+          ? await extensionsForTurn(platform, repo, folder, conv.id, prompt, agent, { ...turnOptions, delivered, builtinMcp })
           : await chatExtensions(repo, agent, backgroundFolder, prompt, turnOptions);
         withheldMcp = extensions?.withheldMcp ?? [];
         const unavailable = (extensions as Partial<TurnExtensions> | null)?.unavailableMcp ?? [];
         if (unavailable.length) (message.notes ??= []).push(...unavailable);
         const extSuffix = extensions?.suffix?.trim() || '';
-        agentPrompt = [promptPrefix, extSuffix, promptBody].filter(Boolean).join('\n\n---\n');
+        const device = deviceContext?.(conv) || '';
+        agentPrompt = [promptPrefix, extSuffix, device, promptBody].filter(Boolean).join('\n\n---\n');
+        const estimate = adoption ? null : estimatePrompt(agentPrompt, promptPrefix, extSuffix, device, request);
         const filterDiagnostic = diagnosticFilter(extensions?.mcpServers);
         for (const name of extensions?.selected ?? []) {
           await recordStep({ type: 'step', kind: 'tool', title: 'Memuat skill', detail: name, state: 'done' });
@@ -810,9 +825,7 @@ export function createChatTurns({
         sessionNotes.delete(conv);
         if (extSessionKey) convExtStates?.delete(extSessionKey);
         const pinned = pinnedModel(conv, { agent, sessionId: options.sessionId, model });
-        // App views need the app-owned MCP session. Side chats and remote agents never load MCP.
         const mcpServers = (extensions?.mcpServers ?? []).filter(server => server.enabled);
-        const mediated = platform.kind !== 'fake' && store.state.platformMode !== 'demo' && !options.sideChat && !options.remote;
         const relayed = mediated && !adoption && mcpServers.length
           ? await relayServers(mcpHubFor(platform), mcpServers, conv.id, backgroundFolder) : { servers: mcpServers, notes: [] };
         if (relayed.notes.length) (message.notes ??= []).push(...relayed.notes);
@@ -832,9 +845,9 @@ export function createChatTurns({
             effort, signal: controller.signal, planTasks: previousPlan?.info?.todos,
             protectWrites,
             // validateServer checks that args are strings before a server enters a turn.
-            mcpServers: relayed.servers as AgentOptions['mcpServers'],
+            mcpServers: [...relayed.servers, ...(browser ? [browser.server] : [])] as AgentOptions['mcpServers'],
             ...(outputRoot && !plan ? { artifactOutput: outputRoot } : {}),
-            keepAlive: !extensions?.mcpServers.length && platform.kind !== 'fake' && store.state.platformMode !== 'demo',
+            keepAlive: !extensions?.mcpServers.length && !browser && platform.kind !== 'fake' && store.state.platformMode !== 'demo',
             onBackgroundStep: raw => {
               const event = filterDiagnostic(raw);
               // Claude's answer to a finished background task continues this reply in the chat.
@@ -897,6 +910,7 @@ export function createChatTurns({
               break;
             case 'usage':
               message.usage = pickUsage(event);
+              if (message.usage && estimate) promptEstimates.set(message.usage, estimate);
               break;
             case 'limit':
               message.limit = event;
@@ -994,6 +1008,8 @@ export function createChatTurns({
         code: errorCode(error), message: errorMessage(error),
       } : null;
     } finally {
+      // The turn is over: the agent loses the Browser before anything else happens.
+      void browser?.close().catch(() => {});
       clearIdleTimer();
       if (idleResetters.get(conv) === resetIdleTimer) idleResetters.delete(conv);
       inputs.delete(conv);

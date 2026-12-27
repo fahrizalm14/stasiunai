@@ -263,3 +263,14 @@ test('native mode handles find bar, escape order, toggle-panel, and reload short
     tab.onHide();
   }
 }));
+
+test('phone frame only applies to the selected Expo web origin', () => withDOM(root => {
+  const runBar = document.createElement('div');
+  const tab = createBrowserTab(root, { runBar });
+  tab.open('8081');
+  runBar.dataset.phoneOrigin = 'http://localhost:8081';
+  runBar.dispatchEvent(new Event('expo-preview'));
+  expect(root.querySelector('.expo-preview')).not.toBeNull();
+  tab.open('8082');
+  expect(root.querySelector('.expo-preview')).toBeNull();
+}));
