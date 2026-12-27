@@ -40,6 +40,9 @@
   border-bottom: 1px solid var(--border-divider);
   font-size: var(--text-sm);
 }
+html:is([data-platform="desktop"], [data-platform="tauri"]) .mcp-app-stage[data-placement="full"] .mcp-app-bar {
+  padding-left: 80px;
+}
 .mcp-app-bar > svg { flex: none; color: var(--text-secondary); }
 .mcp-app-title, .mcp-app-server { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mcp-app-title { color: var(--text-primary); }
@@ -130,6 +133,7 @@
   white-space: nowrap;
 }
 .panel-apps .panel-toolbar { min-height: calc(var(--control-sm) + 16px); }
+.mcp-app-bar .ui-btn > svg,
 .panel-apps .panel-toolbar svg.ui-btn-icon,
 .panel-apps-row svg.ui-btn-icon { width: 15px; height: 15px; }
 .panel-apps-row > button.ui-btn-icon { color: var(--text-muted); }
@@ -137,6 +141,9 @@
   background: var(--danger-soft);
   color: var(--danger);
 }
+.mcp-app-bar button.ui-btn-icon,
+.panel-apps .panel-toolbar button.ui-btn-icon { color: var(--text-secondary); }
+.mcp-app-bar button.ui-btn-icon:hover,
 .panel-apps .panel-toolbar button.ui-btn-icon:hover { background: var(--surface-hover); }
 .panel-apps .mcp-app-error { margin: 8px; overflow-wrap: anywhere; }
 .panel-apps-list, .panel-apps-input { flex: 1; min-height: 0; overflow-y: auto; }
@@ -171,6 +178,8 @@
 .mcp-app-stage[data-placement="panel"] .mcp-app-title,
 .panel-apps-slot .mcp-app-stage[data-placement="home"] .mcp-app-title { display: none; }
 .panel-apps-slot { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
-.panel-apps-slot > .mcp-app { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-.panel-apps-slot > .mcp-app > .mcp-app-stage { flex: 1; min-height: 0; border: 0; border-radius: 0; }
+/* WebKit can retain the flex parent’s dimensions in fullscreen. Anchor only the inline view to the slot. */
+.panel-apps-slot > .mcp-app { position: relative; flex: 1; min-height: 0; contain: paint; }
+.panel-apps-slot > .mcp-app > .mcp-app-stage[data-placement="home"] { position: absolute; inset: 0; }
+.panel-apps-slot > .mcp-app > .mcp-app-stage { min-height: 0; border: 0; border-radius: 0; }
 .panel-apps-slot .mcp-app-body { flex: 1; height: auto !important; min-height: 0; }
