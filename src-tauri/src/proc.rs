@@ -3,13 +3,41 @@ use crate::{Fail, Host};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::io::{Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
 use std::process::{ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 use tauri::{ipc::Channel, State, Webview};
+
+/// Time for the remaining output after a timeout kill; a process outside the group may hold the pipes forever.
+const DRAIN_GRACE: Duration = Duration::from_millis(500);
+
+/// A pipe that reads as ended once `stop` is set, so its reader can close it while another process still
+/// holds the other end. Without `stop` it is a plain blocking pipe.
+struct Stoppable<P> {
+    pipe: P,
+    stop: Option<Arc<AtomicBool>>,
+}
+
+impl<P: Read + AsRawFd> Read for Stoppable<P> {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        let Some(stop) = &self.stop else { return self.pipe.read(into) };
+        loop {
+            if stop.load(Ordering::SeqCst) {
+                return Ok(0);
+            }
+            let mut fd = libc::pollfd { fd: self.pipe.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            match unsafe { libc::poll(&mut fd, 1, 50) } {
+                0 => {}
+                ready if ready < 0 => return Err(std::io::Error::last_os_error()),
+                _ => return self.pipe.read(into),
+            }
+        }
+    }
+}
 
 pub struct Proc {
     /// Page that started it; a reloaded page loses its processes.
@@ -159,14 +187,21 @@ pub fn proc_spawn(
     let procs = gate.procs.clone();
     let limit = output_limit.unwrap_or(16 * 1024 * 1024).min(16 * 1024 * 1024);
     let (finished, completion) = mpsc::channel();
-    if let Some(ms) = timeout.filter(|ms| *ms > 0) {
+    let timeout = timeout.filter(|ms| *ms > 0);
+    let stop = timeout.map(|_| Arc::new(AtomicBool::new(false)));
+    if let (Some(ms), Some(stop)) = (timeout, stop.clone()) {
         let process = proc.clone();
         std::thread::spawn(move || {
             if completion.recv_timeout(Duration::from_millis(ms)) == Err(mpsc::RecvTimeoutError::Timeout) {
                 let _ = signal(&process, libc::SIGKILL);
+                if completion.recv_timeout(DRAIN_GRACE) == Err(mpsc::RecvTimeoutError::Timeout) {
+                    stop.store(true, Ordering::SeqCst);
+                }
             }
         });
     }
+    let stdout = Stoppable { pipe: stdout, stop: stop.clone() };
+    let stderr = Stoppable { pipe: stderr, stop: stop.clone() };
     let out = on_event.clone();
     let err = on_event.clone();
     let readers = [
@@ -193,7 +228,10 @@ pub fn proc_spawn(
         };
         let _ = finished.send(());
         procs.map.lock().unwrap().remove(&id);
+        let abandoned = stop.is_some_and(|stop| stop.load(Ordering::SeqCst));
         let (code, signal) = match status {
+            // The leader may have exited by itself; the call still ended because of the timeout.
+            _ if abandoned => (None, Some(signal_name(libc::SIGKILL))),
             Some(status) => (status.code(), status.signal().map(signal_name)),
             None => (None, None),
         };
@@ -267,8 +305,10 @@ fn stream(pipe: impl Read, channel: Channel<Output>, limit: usize, event: impl F
 
 #[cfg(test)]
 mod tests {
-    use super::pump;
-    use std::io::Read;
+    use super::{pump, Stoppable};
+    use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
 
     struct Bytes<'a>(&'a [u8]);
 
@@ -283,5 +323,27 @@ mod tests {
         let mut result = String::new();
         pump(Bytes(b"a\xf0\x9f\x8e\xa8\xffb\xe2\x82"), |text| result.push_str(&text));
         assert_eq!(result, "a🎨�b�");
+    }
+
+    #[test]
+    fn a_stopped_pipe_ends_while_its_writer_is_still_open() {
+        let (reader, mut writer) = std::process::Command::new("/bin/cat")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .map(|mut child| (child.stdout.take().unwrap(), (child.stdin.take().unwrap(), child)))
+            .unwrap();
+        writer.0.write_all(b"partial").unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = stop.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            flag.store(true, Ordering::SeqCst);
+        });
+        let mut result = String::new();
+        pump(Stoppable { pipe: reader, stop: Some(stop) }, |text| result.push_str(&text));
+        assert_eq!(result, "partial");
+        drop(writer.0);
+        writer.1.wait().unwrap();
     }
 }

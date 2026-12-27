@@ -11,6 +11,11 @@ import type {
 
 const require = createRequire(import.meta.url);
 const outputLimit = 16 * 1024 * 1024;
+/** Time for the remaining output after a timeout kill; a process outside the group may hold the pipes forever. */
+const drainGraceMs = 500;
+
+/** `abandon` stops waiting for the pipes of a killed process and reports it as ended by SIGKILL. */
+type LocalProcess = ProcessHandle & { abandon?: () => void };
 
 function errorCode(error: unknown) {
   return String((error as { code?: unknown } | null)?.code ?? '');
@@ -27,7 +32,7 @@ function assertCommand(cmd: string) {
   }
 }
 
-export function spawnProcess(cmd: string, args: string[], opts: SpawnOptions = {}): ProcessHandle {
+export function spawnProcess(cmd: string, args: string[], opts: SpawnOptions = {}): LocalProcess {
   assertCommand(cmd);
   const group = process.platform !== 'win32';
   const child = spawnChild(cmd, args, {
@@ -50,12 +55,13 @@ export function spawnProcess(cmd: string, args: string[], opts: SpawnOptions = {
     failure = error;
     for (const listener of errorListeners) listener(error);
   });
-  // close follows exit and the final stdout/stderr data.
-  child.once('close', (code, signal) => {
-    const values: Exit = [code ?? null, signal ?? null];
+  const finish = (values: Exit) => {
+    if (exit) return;
     exit = values;
     for (const listener of exitListeners) listener(...values);
-  });
+  };
+  // close follows exit and the final stdout/stderr data.
+  child.once('close', (code, signal) => finish([code ?? null, signal ?? null]));
 
   return {
     pid: Promise.resolve(child.pid ?? null),
@@ -92,15 +98,22 @@ export function spawnProcess(cmd: string, args: string[], opts: SpawnOptions = {
         if (errorCode(error) !== 'ESRCH') throw error;
       }
     },
+    abandon() {
+      if (exit) return;
+      // Destroyed pipes emit no more data and no longer keep this process alive.
+      for (const stream of [child.stdin, child.stdout, child.stderr]) stream.destroy();
+      finish([null, 'SIGKILL']);
+    },
   };
 }
 
 export async function collectProcess(
   spawn: Platform['proc']['spawn'], cmd: string, args: string[], opts: RunOptions = {},
 ): Promise<ExecResult> {
-  const handle = spawn(cmd, args, opts);
+  const handle: LocalProcess = spawn(cmd, args, opts);
   const output = { stdout: '', stderr: '', truncated: false };
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let drainTimer: ReturnType<typeof setTimeout> | undefined;
   const result = new Promise<ExecResult>((done, fail) => {
     handle.onError(fail);
     handle.onExit((code, signal) => done({ ...output, code, signal }));
@@ -111,7 +124,12 @@ export async function collectProcess(
         output[event] += chunk.slice(0, room);
       });
     }
-    if (opts.timeout !== undefined && opts.timeout > 0) timer = setTimeout(() => { void handle.kill('SIGKILL').catch(fail); }, opts.timeout);
+    if (opts.timeout !== undefined && opts.timeout > 0) {
+      timer = setTimeout(() => {
+        void handle.kill('SIGKILL').catch(fail);
+        drainTimer = setTimeout(() => handle.abandon?.(), drainGraceMs);
+      }, opts.timeout);
+    }
     void (async () => {
       if (opts.input != null) await handle.write(opts.input);
       await handle.end();
@@ -126,6 +144,7 @@ export async function collectProcess(
     return await result;
   } finally {
     clearTimeout(timer);
+    clearTimeout(drainTimer);
   }
 }
 
