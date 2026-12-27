@@ -154,7 +154,7 @@
   width: min(100%, 390px);
   height: min(100%, 844px);
   margin: 0;
-  box-shadow: 0 0 0 7px #25262b;
+  box-shadow: 0 0 0 7px var(--expo-device-frame);
   outline: 1px solid var(--border-divider);
   border-radius: 2px;
 }

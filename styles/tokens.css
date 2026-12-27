@@ -5,6 +5,7 @@
 /* Fira Code faces are registered at runtime from the copied asset (see src/ui/code-appearance.ts). */
 :root {
   color-scheme: light dark;
+  --expo-device-frame: #25262b;
 
   /* Typography */
   --font-sans: "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
