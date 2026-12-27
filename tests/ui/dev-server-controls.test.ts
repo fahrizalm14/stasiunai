@@ -235,3 +235,56 @@ test('remote chats, missing worktrees, and the home folder have no servers', () 
   expect(serverFolder({ cwd: '/p' }, '')).toBe('');
   expect(serverFolder(null, '/home')).toBe('');
 });
+
+test('Expo QR and phone frame follow the active server and folder', () => withControls(async root => {
+  const { controls, state, processes, click, dialog, submit, platform } = mount(root, '/p', {
+    '/p/apps/mobile/package.json': JSON.stringify({ dependencies: { expo: '~52' }, scripts: { start: 'expo start' } }),
+  });
+  platform.proc.run = async () => { throw new Error('offline'); };
+  click('.dev-server-run');
+  await until(() => dialog('.dev-server-edit').open);
+  submit();
+  await until(() => processes.length === 1);
+  processes[0].print('Waiting on http://localhost:8082\n');
+  click('.expo-qr');
+  await until(() => dialog('.dev-server-expo').textContent.includes('Alamat LAN tidak ditemukan'));
+  expect(requireElement(root, '.dev-server-expo').querySelector('img')?.hidden).toBe(true);
+  dialog('.dev-server-expo').close();
+  processes[0].print('Metro waiting on exp://192.168.1.');
+  processes[0].print('12:8082\n');
+  click('.expo-qr');
+  await until(() => dialog('.dev-server-expo').textContent.includes('exp://192.168.1.12:8082'));
+  expect(requireElement(root, '.dev-server-expo').querySelector('img')?.src).toStartWith('data:image/svg+xml');
+  dialog('.dev-server-expo').close();
+  click('.expo-phone');
+  expect(controls.bar.dataset.phoneOrigin).toBe('http://localhost:8082');
+  state.folder = '/q';
+  controls.render();
+  expect(controls.bar.dataset.phoneOrigin).toBe('');
+  expect(root.querySelector('.expo-qr')).toBeNull();
+  state.folder = '/p';
+  controls.render();
+  processes[0].exit(1);
+  expect(root.querySelector('.expo-qr')).toBeNull();
+}));
+
+test('an Expo Go address opens only its loopback web preview and survives a saved restart', () => withControls(async root => {
+  const { state, processes, click, dialog, submit, pick } = mount(root, '/p', {
+    '/p/package.json': JSON.stringify({ dependencies: { expo: '*' }, scripts: { start: 'expo start' } }),
+  });
+  click('.dev-server-run');
+  await until(() => dialog('.dev-server-edit').open);
+  submit();
+  await until(() => processes.length === 1);
+  processes[0].print('Metro waiting on exp://10.0.0.3:8084\n');
+  expect(state.opened).toEqual(['http://localhost:8084/']);
+  click('.dev-server-menu');
+  pick('Mulai ulang');
+  await until(() => processes.length === 2);
+  processes[1].print('Metro waiting on exp://10.0.0.3:8090\n');
+  click('.expo-qr');
+  await until(() => dialog('.dev-server-expo').textContent.includes('exp://10.0.0.3:8090'));
+  expect(state.opened.at(-1)).toBe('http://localhost:8090/');
+  processes[1].exit(1);
+  expect(dialog('.dev-server-expo').open).toBe(false);
+}));

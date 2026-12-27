@@ -52,6 +52,7 @@
     "mermaid": "11.4.1",
     "pdf-lib": "1.17.1",
     "pdfjs-dist": "4.10.38",
-    "typescript": "7.1.2"
+    "typescript": "7.1.2",
+    "uqr": "0.1.3"
   }
 }

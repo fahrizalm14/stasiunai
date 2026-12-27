@@ -20,6 +20,7 @@ export interface DetectedServer extends ServerCommand {
 }
 
 interface PackageInfo {
+  expo: boolean;
   dir: string;
   scripts: [string, string][];
   manager: PackageManager | null;
@@ -78,6 +79,19 @@ async function readPackage(platform: Platform, path: string): Promise<unknown> {
   }
 }
 
+export function hasExpo(pkg: unknown) {
+  return ['dependencies', 'devDependencies'].some(key => str(field(field(pkg, key), 'expo')).trim() !== '');
+}
+
+export async function expoProject(platform: Platform, cwd: string, args: string[]) {
+  const pkg = await readPackage(platform, cwd + '/package.json');
+  if (!hasExpo(pkg)) return undefined;
+  const scriptName = args[1] === 'run' ? args[2] : args[1];
+  const script = str(field(field(pkg, 'scripts'), scriptName ?? ''));
+  const localOnly = /(?:^|\s)(?:--localhost|--host[= ]localhost|--tunnel)(?:\s|$)/.test([script, ...args].join(' '));
+  return { host: '', port: 0, localOnly };
+}
+
 /** Packages in the working folder and up to two levels below it, such as `backend` and `apps/web`. */
 async function findPackages(platform: Platform, root: string): Promise<PackageInfo[]> {
   const found: PackageInfo[] = [];
@@ -98,6 +112,7 @@ async function findPackages(platform: Platform, root: string): Promise<PackageIn
         const scripts = field(pkg, 'scripts');
         found.push({
           dir,
+          expo: hasExpo(pkg),
           manager: managerOf(entries, pkg),
           scripts: isRecord(scripts)
             ? Object.entries(scripts).filter((item): item is [string, string] => typeof item[1] === 'string')
@@ -126,6 +141,7 @@ export async function detectServers(platform: Platform, root: string): Promise<D
   const rootManager = packages.find(item => !item.dir)?.manager ?? null;
   const picked = packages.flatMap(item => {
     const script = pickScript(item.scripts);
+    if (!script && item.expo) return [{ dir: item.dir, name: '', body: 'expo start', manager: item.manager }];
     if (!script) return [];
     const [name, body] = script;
     return [{ dir: item.dir, name, body, manager: item.manager ?? rootManager ?? 'npm' }];
@@ -137,7 +153,7 @@ export async function detectServers(platform: Platform, root: string): Promise<D
     .sort((a, b) => rank(a) - rank(b))
     .map(item => ({
       dir: item.dir,
-      command: `${item.manager} run ${quoted(item.name)}`,
+      command: !item.name ? './node_modules/.bin/expo start' : `${item.manager} run ${quoted(item.name)}`,
       script: item.body,
       suggested: rootRunsAll ? !item.dir : !item.onlyBuilds,
     }));

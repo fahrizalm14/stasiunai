@@ -2,7 +2,8 @@
 
 import type { Platform, ProcessHandle } from '../../platform/contract.js';
 import { parseCommandLine } from '../worktree-setup.js';
-import type { ServerCommand } from './detect.js';
+import { expoEndpoint, type ExpoEndpoint } from './expo.js';
+import { expoProject, type ServerCommand } from './detect.js';
 import { createServerLog, findServerUrl } from './output.js';
 
 export type ServerStatus = 'starting' | 'running' | 'stopping' | 'stopped' | 'failed';
@@ -11,6 +12,7 @@ export interface ServerView extends ServerCommand {
   id: string;
   status: ServerStatus;
   url: string;
+  expo?: ExpoEndpoint;
 }
 
 interface Server extends ServerView {
@@ -42,7 +44,7 @@ export interface DevServerOptions {
 
 const serverId = ({ dir, command }: ServerCommand) => JSON.stringify([dir, command]);
 const isAlive = (server: ServerView) => !['stopped', 'failed'].includes(server.status);
-const view = ({ id, dir, command, status, url }: Server): ServerView => ({ id, dir, command, status, url });
+const view = ({ id, dir, command, status, url, expo }: Server): ServerView => ({ id, dir, command, status, url, ...(expo ? { expo } : {}) });
 
 export function createDevServers({
   getPlatform, onReady, onFailed, graceMs = 4000, openDelayMs = 8000,
@@ -80,17 +82,29 @@ export function createDevServers({
     }, openDelayMs);
   }
 
-  function launch(platform: Platform, folder: string, group: Group, item: ServerCommand): Server {
+  function launch(platform: Platform, folder: string, group: Group, item: ServerCommand, expo?: ExpoEndpoint): Server {
     const args = parseCommandLine(item.command);
+    const cwd = item.dir ? `${folder}/${item.dir}` : folder;
     // `env` finds the package manager in PATH without a shell. BROWSER=none keeps the system browser closed.
     const handle = platform.proc.spawn('/usr/bin/env', args, {
-      cwd: item.dir ? `${folder}/${item.dir}` : folder,
+      cwd,
       env: { BROWSER: 'none' },
     });
     const log = createServerLog(line => {
-      if (server.url || !isAlive(server) || server.status === 'stopping') return;
-      const url = findServerUrl(line);
+      if (!isAlive(server) || server.status === 'stopping') return;
+      const endpoint = server.expo && expoEndpoint(line);
+      if (endpoint) {
+        server.expo = endpoint;
+        server.status = 'running';
+        emit('state');
+      }
+      if (server.url) return;
+      const url = findServerUrl(line) || (endpoint ? `http://localhost:${endpoint.port}/` : '');
       if (!url) return;
+      if (server.expo && !server.expo.port) {
+        const port = Number(new URL(url).port);
+        if (port) server.expo = { ...server.expo, port };
+      }
       server.url = url;
       server.status = 'running';
       considerOpening(folder, group);
@@ -98,7 +112,7 @@ export function createDevServers({
     });
     let finish = () => {};
     const server: Server = {
-      dir: item.dir, command: item.command, id: serverId(item), status: 'starting', url: '', handle, log,
+      expo, dir: item.dir, command: item.command, id: serverId(item), status: 'starting', url: '', handle, log,
       exited: new Promise(resolve => { finish = resolve; }),
     };
     for (const stream of ['stdout', 'stderr'] as const) {
@@ -153,14 +167,19 @@ export function createDevServers({
     if (!platform) throw new Error('Platform belum siap.');
     const group = groups.get(folder) ?? { servers: [], opened: false };
     const wanted = new Map(commands.map(item => [serverId(item), item]));
+    if ([...wanted.keys()].every(id => group.servers.some(server => server.id === id && isAlive(server)))) return;
+    // Finish package reads before changing the group or spawning any processes.
+    const projects = new Map(await Promise.all([...wanted].map(async ([id, item]) => {
+      const cwd = item.dir ? `${folder}/${item.dir}` : folder;
+      return [id, await expoProject(platform, cwd, parseCommandLine(item.command))] as const;
+    })));
     const kept = group.servers.filter(isAlive);
-    if ([...wanted.keys()].every(id => kept.some(server => server.id === id))) return;
     groups.set(folder, group);
     group.opened = false;
     group.servers = [];
     try {
       for (const [id, item] of wanted) {
-        group.servers.push(kept.find(server => server.id === id) ?? launch(platform, folder, group, item));
+        group.servers.push(kept.find(server => server.id === id) ?? launch(platform, folder, group, item, projects.get(id)));
       }
     } finally {
       // Running processes stay listed even when a later command could not be launched.

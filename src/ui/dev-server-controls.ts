@@ -8,6 +8,7 @@ import { createDevServers, type DevServerOptions, type ServerView } from '../cor
 import { onLocaleChange, t } from '../core/i18n/index.js';
 import type { Platform } from '../platform/contract.js';
 import { createServerConflictDialog, createServerEditDialog } from './dev-server-dialogs.js';
+import { createExpoDialog } from './dev-server-expo.js';
 import { createServerLogDialog } from './dev-server-log.js';
 import { panelLabel } from './panel-language.js';
 import type { PopoverMenuItem } from './popover.js';
@@ -253,12 +254,53 @@ export function createDevServerControls({
     indicator.setAttribute('aria-label', `${indicator.title}: ${indicatorText.textContent}`);
   }
 
+  const expoDialog = createExpoDialog(host);
+  let preview = '';
+  let showing = '';
+  const expoKey = (folder: string, server: ServerView) => JSON.stringify([folder, server.id, server.url, server.expo]);
+  function updatePreview(key: string, url = '') {
+    preview = key;
+    bar.dataset.phoneOrigin = url ? new URL(url).origin : '';
+    bar.dispatchEvent(new Event('expo-preview'));
+  }
+
+  function serverButtons(folder: string, server: ServerView) {
+    const buttons = [createChip(folder, server)];
+    const endpoint = server.expo;
+    if (!endpoint || !isAlive(server) || server.status === 'stopping') return buttons;
+    const key = expoKey(folder, server);
+    const name = serverName(folder, server);
+    const qr = createUiButton({ label: 'QR Expo', size: 'sm', className: 'expo-qr', title: name,
+      onClick: () => {
+        const platform = getPlatform();
+        if (!platform) return;
+        showing = key;
+        void expoDialog.show(platform, endpoint, name);
+      } });
+    qr.disabled = !endpoint.port;
+    const phone = createUiButton({ label: t('dev_server.expo_phone'), size: 'sm', className: 'expo-phone',
+      title: name, onClick: () => {
+        if (preview === key) updatePreview('');
+        else {
+          updatePreview(key, server.url);
+          if (bar.dataset.pageOrigin !== bar.dataset.phoneOrigin) openBrowser(server.url);
+        }
+        render();
+      } });
+    phone.disabled = !server.url;
+    phone.setAttribute('aria-pressed', String(preview === key));
+    return [...buttons, qr, phone];
+  }
+
   let rendered = '';
   function render() {
     const folder = getFolder();
     const list = folder ? servers.list(folder) : [];
+    const available = (key: string) => list.some(server => isAlive(server) && server.status !== 'stopping' && expoKey(folder, server) === key);
+    if (preview && !available(preview)) updatePreview('');
+    if (showing && !available(showing)) { showing = ''; expoDialog.close(); }
     // Chat updates call this often; rebuild only when something visible changed, so focus is kept.
-    const key = JSON.stringify([folder, busy, list, servers.activeFolders().map(item => servers.list(item)), t('dev_server.run')]);
+    const key = JSON.stringify([folder, busy, preview, list, servers.activeFolders().map(item => servers.list(item)), t('dev_server.run')]);
     if (key === rendered) return;
     rendered = key;
     bar.hidden = !folder;
@@ -268,7 +310,7 @@ export function createDevServerControls({
     if (runLabel) panelLabel(runLabel, 'textContent', 'dev_server.run');
     fixBtn.hidden = !list.some(server => server.status === 'failed');
     if (fixLabel) panelLabel(fixLabel, 'textContent', 'dev_server.ask_fix');
-    chips.replaceChildren(...list.map(server => createChip(folder, server)));
+    chips.replaceChildren(...list.flatMap(server => serverButtons(folder, server)));
     renderIndicator();
   }
 

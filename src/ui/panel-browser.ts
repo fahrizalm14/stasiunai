@@ -274,8 +274,17 @@ export function createBrowserTab(
     findStatus.hidden = matched;
   }
 
+  function updatePhonePreview(url: string) {
+    if (!runBar) return;
+    const origin = URL.canParse(url) ? new URL(url).origin : '';
+    runBar.dataset.pageOrigin = origin;
+    stage.classList.toggle('expo-preview', Boolean(origin && runBar.dataset.phoneOrigin === origin));
+  }
+  runBar?.addEventListener('expo-preview', () => updatePhonePreview(currentUrl(history())));
+
   function renderNative(state: BrowserHistory) {
     const url = currentUrl(state);
+    updatePhonePreview(url);
     const hasPage = Boolean(url);
     backBtn.disabled = !state.canGoBack;
     forwardBtn.disabled = !state.canGoForward;
@@ -306,6 +315,7 @@ export function createBrowserTab(
 
   function renderIframe(state: BrowserHistory) {
     const page = state.entries[state.index];
+    updatePhonePreview(page?.url ?? '');
     backBtn.disabled = state.index <= 0;
     forwardBtn.disabled = state.index >= state.entries.length - 1;
     reloadBtn.disabled = !page;
