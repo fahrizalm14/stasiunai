@@ -1,0 +1,131 @@
+/* Dev servers: run bar in the Browser tab, topbar indicator, and their dialogs. */
+.dev-server-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border-divider);
+  background: var(--bg-surface);
+  flex-shrink: 0;
+}
+
+.dev-server-bar > .ui-btn { flex: none; }
+/* `.ui-btn-icon` is also the icon-only button class, which would enlarge the SVG. */
+:is(.dev-server-run, .dev-server-add) svg.ui-btn-icon { width: 14px; height: 14px; }
+.dev-server-menu { margin-left: auto; }
+.dev-server-run[aria-busy="true"] { opacity: 0.6; }
+
+/* The menu and dialogs open outside the full-screen Browser, where they cannot be reached. */
+.dev-server-bar[hidden],
+.browser-pane:modal .dev-server-bar,
+.dev-server-run[hidden],
+.dev-server-indicator[hidden],
+.dev-server-log-tabs[hidden] { display: none; }
+
+.dev-server-chips,
+.dev-server-log-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dev-server-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 220px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.dev-server-chip:hover,
+.dev-server-chip[aria-pressed="true"] {
+  background: var(--surface-active);
+  color: var(--text-primary);
+}
+
+.dev-server-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dev-server-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+[data-status="running"] > .dev-server-dot { background: var(--success); }
+[data-status="starting"] > .dev-server-dot { background: var(--warning); }
+[data-status="failed"] > .dev-server-dot { background: var(--danger); }
+
+.dev-server-edit { max-width: 560px; }
+
+.dev-server-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 45vh;
+  overflow-y: auto;
+}
+
+.dev-server-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.6fr);
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.dev-server-row .panel-input { font-family: var(--font-code); }
+
+.dev-server-script {
+  grid-column: 3;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-family: var(--font-code);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dev-server-add { align-self: flex-start; }
+.dev-server-edit .panel-status-msg { margin: 0; }
+.dev-server-edit .panel-status-msg[hidden] { display: none; }
+
+.dev-server-log { max-width: 760px; }
+.dev-server-log-tabs { margin-bottom: 8px; }
+.dev-server-log .dialog-body { margin-bottom: 8px; }
+
+.dev-server-log-output {
+  height: 50vh;
+  margin: 0 0 14px;
+  padding: 10px;
+  overflow: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--code-bg);
+  color: var(--code-fg);
+  font-family: var(--font-code);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+@media (max-width: 760px) {
+  .dev-server-indicator { max-width: 130px; }
+}

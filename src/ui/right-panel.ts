@@ -118,6 +118,8 @@ export interface RightPanelOptions {
   getBackgroundWork?: () => ReturnType<typeof createBackgroundWork> | null;
   createMemoryTab?: (view: HTMLElement, deps: { onCountChange: (count: number) => void }) => RightPanelMemoryTab;
   createAppsTab?: (view: HTMLElement, deps: { show: () => void; onCountChange: (count: number) => void }) => AppsTab;
+  /** Dev server controls for the Browser tab. */
+  browserRunBar?: HTMLElement;
   onSideChatClose?: () => void;
   onSideChatSend?: (text: string) => void;
   onWorkOnIssue?: (issue: IssueDetail, conv: Conversation | null) => Promise<unknown>;
@@ -335,6 +337,7 @@ export function createRightPanel(opts: RightPanelOptions) {
   const browserTab = createBrowserTab(navigation.getView('browser'), {
     getBrowser: () => getPlatform()?.browser ?? null,
     onTogglePanel: () => setOpen(!open, true),
+    runBar: opts.browserRunBar,
   });
   const memoryTab = opts.createMemoryTab?.(navigation.getView('memory'), {
     onCountChange: count => navigation.setCount('memory', count),

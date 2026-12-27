@@ -47,6 +47,7 @@ import { describeModelQuota, openQuotaPopover } from './ui/quota-popover.js';
 import { createContextMeter, formatCompactTokens } from './ui/context-meter.js';
 import { modeSwitchTokens } from './ui/mode-switch.js';
 import { createIssueChat } from './ui/issue-chat.js';
+import { createDevServerControls, serverFolder } from './ui/dev-server-controls.js';
 import { createRightPanel } from './ui/right-panel.js';
 import { createCodeEditorManager } from './ui/code-editor-manager.js';
 import { createDocumentOpener } from './ui/documents/document-opener.js';
@@ -347,8 +348,17 @@ function mountChatShell() {
     }),
     dock: () => rightPanel?.appDock ?? null,
   });
+  const devServers = createDevServerControls({
+    host: shell,
+    getPlatform: () => (canSend(store.state) ? activePlatform : null),
+    getFolder: () => serverFolder(store.getActiveConversation(), homeDir),
+    openMenu: menuOpts => popoverMenu.openMenu(menuOpts),
+    toast: showToast,
+    openBrowser: url => rightPanel?.openBrowser(url),
+  });
   rightPanel = createRightPanel({
     shell,
+    browserRunBar: devServers.bar,
     getPlatform: () => (canSend(store.state) ? activePlatform : null),
     getWorkspace: persistence.getWorkspace,
     getOriginFolder: conv => tasks.worktrees.originPath(conv),
@@ -408,7 +418,7 @@ function mountChatShell() {
       });
     }),
   });
-  topbarRight.append(topbarSession, topbarContext, codeEditor.toggleBtn, rightPanel.terminalBtn, rightPanel.toggleBtn);
+  topbarRight.append(devServers.indicator, topbarSession, topbarContext, codeEditor.toggleBtn, rightPanel.terminalBtn, rightPanel.toggleBtn);
   topbar.append(topbarLeft, topbarRight);
 
   const sidebarResize = createSidebarResize({ shell, toggleBtn: sidebarToggleBtn, topbarToggleBtn: topbarSidebarBtn });
@@ -938,6 +948,7 @@ function mountChatShell() {
     runUiUpdate('tasks', () => tasks.render(conv));
     runUiUpdate('right panel', () => rightPanel?.setConversation(conv));
     runUiUpdate('code editor', () => codeEditor?.setConversation(conv));
+    runUiUpdate('dev servers', () => devServers.render());
   });
   store.notify();
 

@@ -56,6 +56,8 @@ export interface BrowserTabOptions {
   getOwnHref?: () => string;
   getBrowser?: () => BrowserApi | null;
   onTogglePanel?: () => void;
+  /** Dev server controls shown under the address bar. */
+  runBar?: HTMLElement;
 }
 
 export function createBrowserTab(
@@ -64,6 +66,7 @@ export function createBrowserTab(
     getOwnHref = () => globalThis.location?.href ?? '',
     getBrowser = () => null,
     onTogglePanel,
+    runBar,
   }: BrowserTabOptions = {},
 ) {
   container.className = 'panel-tab-view panel-browser';
@@ -192,7 +195,7 @@ export function createBrowserTab(
   pane.className = 'artifact-preview-pane browser-pane';
   pane.setAttribute('aria-label', 'Browser');
   pane.open = true;
-  pane.append(bar, findBar, error, loadErrorBox, downloadBox, note, empty, stage);
+  pane.append(bar, ...(runBar ? [runBar] : []), findBar, error, loadErrorBox, downloadBox, note, empty, stage);
   container.replaceChildren(pane);
 
   const { restore } = createExpandablePane(pane, expandBtn, expanded => {
