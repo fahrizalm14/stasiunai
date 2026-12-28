@@ -6,7 +6,7 @@ import { createStorageBanner } from './ui/storage-banner.js';
 import { getLocale, setLocale, t } from './core/i18n/index.js';
 import { readSavedLocale, saveLocale } from './ui/locale.js';
 import { createQuotaStore, quotaLevel } from './core/quota.js';
-import { canSend, createStore, nextId, selectedModel, type AgentId, type ChatMessage, type Conversation } from './ui/state.js';
+import { canSend, createStore, isEmptyDraft, nextId, selectedModel, type AgentId, type ChatMessage, type Conversation } from './ui/state.js';
 import type { Platform } from './platform/contract.js';
 import { runUiUpdate } from './ui/ui-update.js';
 import { mountExtensions } from './ui/extensions.js';
@@ -68,11 +68,11 @@ import {
 } from './ui/gate.js';
 import { createStorageHandlers } from './ui/storage-handlers.js';
 import { createRemoteController } from './ui/remote-controller.js';
+import { createRemoteCommandHandler } from './ui/remote-command-handler.js';
 import { buildConversationSnapshot } from './core/remote/conversation-snapshot.js';
 import { createRemoteClientDialog } from './ui/remote-client-dialog.js';
 import { createRemotePeerRuntime } from './ui/remote-peer-runtime.js';
 import type { ReconnectEvent } from './core/remote/background-service.js';
-import type { HostCommand } from './core/remote/host-manager.js';
 import type { RemoteHostProfile } from './core/remote/types.js';
 import type { RemoteClientCredentials } from './core/remote/client.js';
 import {
@@ -101,7 +101,7 @@ let openRemotePeerManageDialog: ((host: RemoteHostProfile) => void) | null = nul
 let openRemoteSideChat: ((prompt: string) => void) | null = null;
 let refreshRemoteUi: (() => void) | null = null;
 let handleRemoteHostSwitched: ((host: RemoteHostProfile) => void) | null = null;
-let handleRemoteCommand: ((deviceId: string, command: HostCommand) => Promise<{ ok: boolean; message?: string } | void>) | null = null;
+let remoteCommands: ReturnType<typeof createRemoteCommandHandler> | null = null;
 
 function buildLocalWorkspaceSnapshot() {
   const cliStatus: Record<string, { installed: boolean; version?: string | null }> = {};
@@ -116,7 +116,16 @@ function buildLocalWorkspaceSnapshot() {
   }
   return {
     projects: store.state.projects.map(p => ({ id: p.id, name: p.name, path: p.path })),
-    conversations: store.state.conversations.map(c => ({ id: c.id, title: c.title, projectId: c.projectId })),
+    conversations: store.state.conversations
+      .filter(c => !c.archived && !c.deleting && !isEmptyDraft(c))
+      .map(c => {
+        const status = remoteConversationStatus?.(c);
+        return {
+          id: c.id, title: c.title, projectId: c.projectId, updatedAt: c.updatedAt,
+          pinned: c.pinned, running: c.running, agent: c.activeAgent,
+          ...(status ? { status: { label: status.label, tone: status.tone } } : {}),
+        };
+      }),
     cliStatus,
     settings: {
       defaultAgent: store.state.globalDefaults?.agent ?? 'claude',
@@ -179,6 +188,9 @@ function syncRemoteCheckpoints() {
   void remoteController.publishRemoteEvents(events).catch(() => {});
 }
 
+let remoteConversationStatus: ((conv: Conversation) => { label: string; tone: string } | null) | null = null;
+// Chats that were running at the last publish: their finished state must still reach the phone.
+let remotePublishedRunning = new Set<string>();
 let remotePublishTimer: ReturnType<typeof setTimeout> | null = null;
 function scheduleRemoteConversationPublish() {
   if (!store.state.storageReady) return;
@@ -188,15 +200,16 @@ function scheduleRemoteConversationPublish() {
   remotePublishTimer = setTimeout(() => {
     remotePublishTimer = null;
     if (!store.state.storageReady) return;
-    const active = store.getActiveConversation();
-    if (active) {
-      void remoteController.publishConversation(active.id, buildConversationSnapshot(active)).catch(() => {});
-    }
+    const activeId = store.getActiveConversation()?.id;
+    const watched = remoteCommands?.watchedIds();
+    const running = new Set<string>();
     for (const conv of store.state.conversations) {
-      if (conv.running && conv.id !== active?.id) {
+      if (conv.running) running.add(conv.id);
+      if (conv.id === activeId || conv.running || remotePublishedRunning.has(conv.id) || watched?.has(conv.id)) {
         void remoteController.publishConversation(conv.id, buildConversationSnapshot(conv)).catch(() => {});
       }
     }
+    remotePublishedRunning = running;
     syncRemoteCheckpoints();
   }, 180);
 }
@@ -208,7 +221,7 @@ const remoteController = createRemoteController({
   onConnectPeer: () => openRemoteClientDialog?.(),
   onEditPeer: (host) => openRemotePeerManageDialog?.(host),
   onOpenSideChat: (prompt) => openRemoteSideChat?.(prompt),
-  onRemoteCommand: (deviceId, command) => handleRemoteCommand?.(deviceId, command),
+  onRemoteCommand: (deviceId, command) => remoteCommands?.handle(deviceId, command) ?? Promise.resolve(),
   onInterruptedTurns: (turns) => {
     if (turns.length) {
       showToast(`${turns.length} pekerjaan sebelumnya terputus karena komputer dimulai ulang.`, { tone: 'warning' });
@@ -914,7 +927,21 @@ function mountChatShell() {
     onOpenQuota: showQuotaPopover,
     remote: remoteController.switcherHandlers,
   });
-  refreshRemoteUi = () => sidebar.render(store.state);
+  let announcedPairingId: string | null = null;
+  refreshRemoteUi = () => {
+    sidebar.render(store.state);
+    const remoteVisible = settingsDialog.refreshRemote();
+    const pending = remoteController.settingsHandlers.getPendingPairing?.() ?? null;
+    if (!pending || pending.challengeId === announcedPairingId) return;
+    announcedPairingId = pending.challengeId;
+    if (remoteVisible) return;
+    showToast(`"${pending.deviceName}" meminta akses Remote.`, {
+      tone: 'warning',
+      actionLabel: 'Tinjau',
+      onAction: () => openRemoteSettings?.(),
+      ms: Math.max(8_000, pending.expiresAt - Date.now()),
+    });
+  };
 
   const permBanner = createPermissionBanner(permBannerEl, {
     onRequestAccess: handleRequestAccess,
@@ -1243,54 +1270,24 @@ function mountChatShell() {
   }
   const unsubscribe = store.subscribe(bindTauriWindow);
 
-  handleRemoteCommand = async (_deviceId, command) => {
-    if (!canSend(store.state)) return { ok: false, message: 'Host belum siap menjalankan perintah.' };
-    if (command.type === 'send_message') {
-      const text = typeof command.payload.text === 'string' ? command.payload.text.trim() : '';
-      if (!text || text.length > 20_000) return { ok: false, message: 'Pesan tidak valid.' };
-      const targetId = typeof command.payload.conversationId === 'string' ? command.payload.conversationId : '';
-      const conv = (targetId && store.state.conversations.find(c => c.id === targetId)) || store.getActiveConversation();
-      if (!conv) return { ok: false, message: 'Percakapan tidak ditemukan.' };
-      await tasks.submit(conv, { prompt: text });
-      void remoteController.publishConversation(conv.id, buildConversationSnapshot(conv)).catch(() => {});
-      return { ok: true, message: 'Pesan dikirim ke agen.' };
-    }
-    if (command.type === 'stop_turn') {
-      const targetId = typeof command.payload.conversationId === 'string' ? command.payload.conversationId : '';
-      const conv = (targetId && store.state.conversations.find(c => c.id === targetId)) || store.getActiveConversation();
-      if (!conv?.running) return { ok: false, message: 'Tidak ada giliran aktif untuk dihentikan.' };
-      turns.stop(conv);
-      void remoteController.publishConversation(conv.id, buildConversationSnapshot(conv)).catch(() => {});
-      return { ok: true, message: 'Giliran dihentikan.' };
-    }
-    if (command.type === 'approve' || command.type === 'deny') {
-      const allow = command.type === 'approve';
-      const approvalId = typeof command.payload.approvalId === 'string' ? command.payload.approvalId : '';
-      if (!approvalId) return { ok: false, message: 'ID persetujuan wajib diisi.' };
-      const targetId = typeof command.payload.conversationId === 'string' ? command.payload.conversationId : '';
-      const explicitConv = targetId ? store.state.conversations.find(c => c.id === targetId) : undefined;
-      const conv = explicitConv
-        ?? store.state.conversations.find(c => c.messages.some(m => m.approvals?.some(a => a.id === approvalId)))
-        ?? store.getActiveConversation();
-      if (!conv) return { ok: false, message: 'Percakapan tidak ditemukan.' };
-      const accepted = turns.answerApproval(conv, approvalId, allow);
-      void remoteController.publishConversation(conv.id, buildConversationSnapshot(conv)).catch(() => {});
-      if (!accepted) {
-        return { ok: false, message: 'Permintaan persetujuan sudah selesai atau tidak ditemukan.' };
-      }
-      showToast(allow ? 'Tindakan disetujui dari perangkat remote.' : 'Tindakan ditolak dari perangkat remote.', { tone: 'info' });
-      return { ok: true, message: allow ? 'Tindakan disetujui.' : 'Tindakan ditolak.' };
-    }
-    if (command.type === 'update_settings') {
-      const hostName = typeof command.payload.hostName === 'string' ? command.payload.hostName.trim().slice(0, 80) : '';
-      if (hostName) {
-        await remoteController.settingsHandlers.onUpdate({ hostName });
-        return { ok: true, message: 'Pengaturan host diperbarui.' };
-      }
-      return { ok: false, message: 'Nama host tidak valid.' };
-    }
-    return { ok: false, message: 'Perintah remote tidak didukung.' };
-  };
+  remoteConversationStatus = conv => sidebarConversationStatus(conv, tasks.queue);
+  remoteCommands = createRemoteCommandHandler({
+    getConversations: () => store.state.conversations,
+    getActiveConversation: () => store.getActiveConversation(),
+    isReady: () => canSend(store.state),
+    ensureLoaded: conv => persistence.ensureLoaded(conv),
+    publish: (conv, options) => {
+      void remoteController.publishConversation(conv.id, buildConversationSnapshot(conv), options).catch(() => {});
+    },
+    submit: (conv, prompt) => tasks.submit(conv, { prompt }),
+    stop: conv => turns.stop(conv),
+    answerApproval: (conv, approvalId, allow) => turns.answerApproval(conv, approvalId, allow),
+    answerQuestion: (conv, message, answer) => tasks.queue.answer(conv, message, answer),
+    dismissQuestion: (conv, message) => tasks.queue.dismissQuestion(conv, message),
+    updateHostName: hostName => remoteController.settingsHandlers.onUpdate({ hostName }),
+    onApprovalAnswered: allow => showToast(allow
+      ? 'Tindakan disetujui dari perangkat remote.' : 'Tindakan ditolak dari perangkat remote.', { tone: 'info' }),
+  });
 
   // In non-Tauri mode, poll pending pairing approvals / queued commands from files.
   // In Tauri single-host mode, the Rust gateway pushes commands & state via Channel.

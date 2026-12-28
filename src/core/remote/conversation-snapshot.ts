@@ -1,5 +1,6 @@
 // Shared serializable snapshot of a StasiunAI conversation for the unified Remote host
 // and mobile browser client. Preserves step identity, order, checklist items, and approvals.
+import type { StepInfo } from '../types.js';
 import type { AgentStep, ChatMessage, Conversation } from '../../ui/state.js';
 
 export interface RemoteStepSnapshot {
@@ -16,6 +17,8 @@ export interface RemoteStepSnapshot {
   removed?: number;
   file?: string;
   todos?: RemoteChecklistItem[];
+  /** Bounded copy of the step metadata, so the phone draws the same Work Block as the desktop. */
+  info?: StepInfo;
 }
 
 export interface RemoteChecklistItem {
@@ -49,6 +52,14 @@ export interface RemoteMessageSnapshot {
   steps?: RemoteStepSnapshot[];
   checklist?: RemoteChecklistItem[];
   approvals?: RemoteApprovalSnapshot[];
+  effort?: ChatMessage['effort'];
+  usage?: ChatMessage['usage'];
+  question?: ChatMessage['question'];
+  kind?: ChatMessage['kind'];
+  fromAgent?: string;
+  toAgent?: string;
+  toModel?: string;
+  summary?: string;
 }
 
 export interface RemoteConversationSnapshot {
@@ -62,12 +73,19 @@ export interface RemoteConversationSnapshot {
   updatedAt: number;
   messages: RemoteMessageSnapshot[];
   checklist: RemoteChecklistItem[];
+  /** False while the host has not read the history yet, or failed to. */
+  loaded: boolean;
+  loadError?: string;
+  /** Older messages exist on the host but were left out of this snapshot. */
+  truncated?: boolean;
 }
 
 const MAX_MESSAGES = 80;
 const MAX_STEPS_PER_MESSAGE = 120;
 const MAX_TEXT_CHARS = 32_000;
 const MAX_DETAIL_CHARS = 1_200;
+const MAX_DIFF_LINES = 80;
+const MAX_INFO_FILES = 40;
 
 function truncate(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
@@ -105,9 +123,27 @@ function extractTodosFromStep(step: AgentStep): RemoteChecklistItem[] {
   return items;
 }
 
+function snapshotInfo(info: StepInfo | undefined): StepInfo | undefined {
+  if (!info) return undefined;
+  return {
+    op: info.op,
+    ...(info.path ? { path: truncate(info.path, 260) } : {}),
+    ...(typeof info.added === 'number' ? { added: info.added } : {}),
+    ...(typeof info.removed === 'number' ? { removed: info.removed } : {}),
+    ...(Array.isArray(info.diff) && info.diff.length
+      ? { diff: info.diff.slice(0, MAX_DIFF_LINES).map(line => truncate(line, 300)) } : {}),
+    ...(info.command ? { command: truncate(info.command, MAX_DETAIL_CHARS) } : {}),
+    ...(Array.isArray(info.files) && info.files.length
+      ? { files: info.files.slice(0, MAX_INFO_FILES).map(file => ({ ...file, path: truncate(file.path, 260) })) } : {}),
+    ...(Array.isArray(info.todos) && info.todos.length
+      ? { todos: info.todos.slice(0, 60).map(todo => ({ ...todo, text: truncate(String(todo.text ?? ''), 240) })) } : {}),
+  };
+}
+
 function snapshotStep(step: AgentStep): RemoteStepSnapshot {
   const info = step.info as Record<string, unknown> | undefined;
   const todos = extractTodosFromStep(step);
+  const boundedInfo = snapshotInfo(step.info);
   const file = typeof info?.path === 'string'
     ? info.path
     : typeof info?.file === 'string'
@@ -129,6 +165,7 @@ function snapshotStep(step: AgentStep): RemoteStepSnapshot {
     ...(removed !== undefined ? { removed } : {}),
     ...(file ? { file: truncate(file, 260) } : {}),
     ...(todos.length > 0 ? { todos } : {}),
+    ...(boundedInfo ? { info: boundedInfo } : {}),
   };
 }
 
@@ -162,6 +199,14 @@ function snapshotMessage(msg: ChatMessage): RemoteMessageSnapshot {
     ...(steps.length > 0 ? { steps } : {}),
     ...(checklist.length > 0 ? { checklist } : {}),
     ...(approvals.length > 0 ? { approvals } : {}),
+    ...(msg.effort ? { effort: msg.effort } : {}),
+    ...(msg.usage ? { usage: msg.usage } : {}),
+    ...(msg.question ? { question: msg.question } : {}),
+    ...(msg.kind ? { kind: msg.kind } : {}),
+    ...(msg.fromAgent ? { fromAgent: msg.fromAgent } : {}),
+    ...(msg.toAgent ? { toAgent: msg.toAgent } : {}),
+    ...(msg.toModel ? { toModel: msg.toModel } : {}),
+    ...(msg.summary ? { summary: truncate(msg.summary, 4_000) } : {}),
   };
 }
 
@@ -180,6 +225,9 @@ export function buildConversationSnapshot(conv: Conversation): RemoteConversatio
     updatedAt: conv.updatedAt,
     messages,
     checklist: latestChecklist,
+    loaded: conv.loaded,
+    ...(conv.loadError ? { loadError: conv.loadError } : {}),
+    ...(conv.messages.length > MAX_MESSAGES ? { truncated: true } : {}),
   };
 }
 

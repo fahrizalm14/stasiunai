@@ -2,7 +2,7 @@
 // Keeps dev/remote-host.ts decoupled from SQLite (single-writer safe) and ensures no pairing
 // or device tokens are written to pending-pairing.json.
 import type { ReconnectEvent } from './background-service.js';
-import type { HostCommand, HostWorkspaceSnapshot } from './host-manager.js';
+import type { HostCommand, HostConversationSummary, HostWorkspaceSnapshot } from './host-manager.js';
 
 export type PendingPairingStatus = 'pending' | 'approve_requested' | 'reject_requested';
 
@@ -41,6 +41,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** Optional sidebar fields; anything malformed is dropped so older hosts keep working. */
+function parseConversationExtras(raw: Record<string, unknown>): Partial<HostConversationSummary> {
+  const status = isRecord(raw.status) ? raw.status : null;
+  return {
+    ...(typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? { updatedAt: raw.updatedAt } : {}),
+    ...(typeof raw.pinned === 'boolean' ? { pinned: raw.pinned } : {}),
+    ...(typeof raw.running === 'boolean' ? { running: raw.running } : {}),
+    ...(typeof raw.agent === 'string' ? { agent: raw.agent } : {}),
+    ...(status && typeof status.label === 'string' && typeof status.tone === 'string'
+      ? { status: { label: status.label, tone: status.tone } } : {}),
+  };
+}
+
 /** Validate a read-only workspace snapshot exported by the active StasiunAI app. */
 export function parseWorkspaceSnapshot(raw: string | null, fallbackHostName: string): HostWorkspaceSnapshot {
   const empty = createEmptyWorkspaceSnapshot(fallbackHostName);
@@ -67,6 +80,7 @@ export function parseWorkspaceSnapshot(raw: string | null, fallbackHostName: str
           id: c.id,
           title: c.title,
           ...(c.projectId !== undefined ? { projectId: c.projectId } : {}),
+          ...parseConversationExtras(c as unknown as Record<string, unknown>),
         }))
       : [];
     const cliStatus: HostWorkspaceSnapshot['cliStatus'] = {};
@@ -126,7 +140,9 @@ export function isValidHostCommand(value: unknown): value is HostCommand {
   const validType = type === 'send_message'
     || type === 'stop_turn'
     || type === 'approve'
-    || type === 'update_settings';
+    || type === 'deny'
+    || type === 'update_settings'
+    || type === 'open_conversation';
   return validType && isRecord(value.payload);
 }
 

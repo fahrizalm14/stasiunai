@@ -378,7 +378,7 @@ export interface TauriRemoteEvent {
     deviceId: string;
     command: {
       id?: string;
-      type: 'send_message' | 'stop_turn' | 'approve' | 'deny' | 'update_settings';
+      type: 'send_message' | 'stop_turn' | 'approve' | 'deny' | 'update_settings' | 'open_conversation';
       payload?: Record<string, unknown>;
     };
   };

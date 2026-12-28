@@ -18,7 +18,9 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 
@@ -26,12 +28,14 @@ const FORBIDDEN_QUERY_KEYS: &[&str] = &[
     "token", "devicetoken", "sessiontoken", "pairingtoken", "pin", "ticket",
     "device_token", "session_token", "pairing_token",
 ];
-const ALLOWED_COMMANDS: &[&str] = &["send_message", "stop_turn", "approve", "deny"];
+const ALLOWED_COMMANDS: &[&str] = &["send_message", "stop_turn", "approve", "deny", "open_conversation"];
 const WS_TICKET_TTL_MS: u64 = 30_000;
 const MAX_EVENTS_PER_TURN: usize = 500;
 const MAX_TURNS_CACHED: usize = 100;
 const MAX_SEEN_COMMANDS: usize = 500;
 const REMOTE_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+static NEXT_SERVER_ID: AtomicU64 = AtomicU64::new(1);
 
 pub type AssetResolver = Arc<dyn Fn(&str) -> Option<(Vec<u8>, String)> + Send + Sync>;
 
@@ -41,6 +45,7 @@ pub enum WsControl {
 }
 
 struct ServerHandle {
+    id: u64,
     shutdown: oneshot::Sender<()>,
 }
 
@@ -69,7 +74,27 @@ struct AppState {
     runtime: Arc<RemoteRuntime>,
 }
 
-pub fn dir_asset_resolver(root: PathBuf) -> AssetResolver {
+/// Retries briefly because a server that was just stopped may still hold the port.
+fn bind_loopback(port: u16) -> Result<std::net::TcpListener, String> {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let mut attempt = 0;
+    loop {
+        match std::net::TcpListener::bind(addr) {
+            Ok(listener) => {
+                listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+                return Ok(listener);
+            }
+            Err(_) if attempt < 10 => {
+                attempt += 1;
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => return Err(format!("Port {port} tidak bisa dipakai untuk Remote. Tutup aplikasi lain yang memakainya, lalu coba lagi. ({e})")),
+        }
+    }
+}
+
+#[cfg(test)]
+fn dir_asset_resolver(root: PathBuf) -> AssetResolver {
     Arc::new(move |raw_path: &str| {
         let rel = if raw_path == "/" || raw_path.is_empty() { "index.html" } else { raw_path.trim_start_matches('/') };
         if is_blocked_static_path(rel) {
@@ -94,6 +119,7 @@ fn is_blocked_static_path(rel: &str) -> bool {
     })
 }
 
+#[cfg(test)]
 fn safe_join(root: &Path, rel: &str) -> Option<PathBuf> {
     let mut path = root.to_path_buf();
     for comp in Path::new(rel).components() {
@@ -105,7 +131,8 @@ fn safe_join(root: &Path, rel: &str) -> Option<PathBuf> {
     if path.is_file() { Some(path) } else { None }
 }
 
-pub fn mime_for_path(path: &str) -> &'static str {
+#[cfg(test)]
+fn mime_for_path(path: &str) -> &'static str {
     let ext = Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
         "html" => "text/html; charset=utf-8",
@@ -306,6 +333,9 @@ impl RemoteRuntime {
     }
 
     pub fn set_enabled(self: &Arc<Self>, enabled: bool) -> Result<Value, String> {
+        if enabled {
+            self.start_server_bg()?;
+        }
         {
             let mut settings = self.settings.lock().unwrap();
             settings.enabled = enabled;
@@ -314,9 +344,7 @@ impl RemoteRuntime {
             }
             settings.save(&self.settings_path)?;
         }
-        if enabled {
-            self.start_server_bg()?;
-        } else {
+        if !enabled {
             self.stop_server();
         }
         self.emit_state_changed();
@@ -417,6 +445,7 @@ impl RemoteRuntime {
 
     pub fn publish_workspace(&self, snapshot: Value) {
         *self.workspace.lock().unwrap() = snapshot;
+        self.broadcast_event(&json!({ "type": "workspace_updated" }));
     }
 
     pub fn publish_conversation(&self, conversation_id: String, snapshot: Value) {
@@ -465,17 +494,23 @@ impl RemoteRuntime {
         }
         let (tx, rx) = oneshot::channel();
         let rt = Arc::clone(self);
-        let addr = SocketAddr::from(([127, 0, 0, 1], self.port));
+        // Bind before reporting success, so a busy port is an error instead of a silent "running" state.
+        let listener = bind_loopback(self.port)?;
+        let id = NEXT_SERVER_ID.fetch_add(1, Ordering::Relaxed);
         tauri::async_runtime::spawn(async move {
-            let Ok(listener) = TcpListener::bind(addr).await else { return };
-            let app = build_router(rt.clone());
-            let _ = axum::serve(listener, app)
-                .with_graceful_shutdown(async move { let _ = rx.await; })
-                .await;
+            if let Ok(listener) = TcpListener::from_std(listener) {
+                let app = build_router(rt.clone());
+                let _ = axum::serve(listener, app)
+                    .with_graceful_shutdown(async move { let _ = rx.await; })
+                    .await;
+            }
+            // A newer server may already own the slot when this one finishes draining.
             let mut slot = rt.server.lock().unwrap();
-            *slot = None;
+            if slot.as_ref().is_some_and(|handle| handle.id == id) {
+                *slot = None;
+            }
         });
-        *slot = Some(ServerHandle { shutdown: tx });
+        *slot = Some(ServerHandle { id, shutdown: tx });
         Ok(())
     }
 
@@ -888,6 +923,49 @@ mod tests {
         assert!(resp.contains("200") && resp.contains("no-store") && resp.contains("nosniff"), "got: {resp}");
 
         handle.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn busy_port_is_reported_and_restart_keeps_the_new_server() {
+        let dir = std::env::temp_dir().join(format!("stasiunai-port-{}", random_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let blocker = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = blocker.local_addr().unwrap().port();
+        let rt = RemoteRuntime::new(dir.join("remote"), port, dir_asset_resolver(dir.clone()));
+
+        assert!(rt.set_enabled(true).is_err());
+        let state = rt.get_state_json();
+        assert_eq!(state["serverRunning"], false);
+        assert_eq!(state["settings"]["enabled"], false);
+
+        drop(blocker);
+        rt.set_enabled(true).unwrap();
+        rt.set_enabled(false).unwrap();
+        rt.set_enabled(true).unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(rt.get_state_json()["serverRunning"], true);
+        let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        let resp = send_raw(addr, "GET /remote/health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").await;
+        assert!(resp.contains("200") && resp.contains("stasiunai-remote"), "got: {resp}");
+
+        rt.set_enabled(false).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn phones_may_open_chats_and_hear_about_workspace_changes() {
+        assert!(ALLOWED_COMMANDS.contains(&"open_conversation"));
+        assert!(!ALLOWED_COMMANDS.contains(&"update_settings"));
+
+        let dir = std::env::temp_dir().join(format!("stasiunai-ws-{}", random_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let rt = test_runtime(&dir);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        rt.ws_clients.lock().unwrap().insert(1, ("hp".to_string(), tx));
+        rt.publish_workspace(json!({ "projects": [], "conversations": [] }));
+        let Ok(WsControl::Text(event)) = rx.try_recv() else { panic!("no event") };
+        assert!(event.contains("workspace_updated"), "got: {event}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

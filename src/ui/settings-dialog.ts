@@ -378,7 +378,10 @@ export function createSettingsDialog(mountPoint: HTMLElement, handlers: Settings
 
   return {
     open({ storageReady = false, defaults = null, tab }: { storageReady?: boolean; defaults?: GlobalDefaults | null; tab?: string } = {}) {
-      if (dialog.open) return;
+      if (dialog.open) {
+        if (tab) setActiveNav(tab);
+        return;
+      }
       syncTheme();
       syncLanguage();
       const extractSync = autoExtract.sync(storageReady);
@@ -409,6 +412,12 @@ export function createSettingsDialog(mountPoint: HTMLElement, handlers: Settings
 
       const initialFocus = tab === 'remote' ? closeBtn : storageReady ? agentSelect.trigger : okBtn;
       lifecycle.open(initialFocus);
+    },
+    /** Redraw the Remote page if it is on screen; returns whether it is. */
+    refreshRemote(): boolean {
+      if (!remote || !dialog.open || activeNavId !== 'remote') return false;
+      remote.refresh();
+      return true;
     },
     close,
   };

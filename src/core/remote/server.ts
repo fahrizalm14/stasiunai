@@ -80,7 +80,9 @@ function isHostCommand(value: unknown): value is HostCommand {
   const validType = obj.type === 'send_message'
     || obj.type === 'stop_turn'
     || obj.type === 'approve'
-    || obj.type === 'update_settings';
+    || obj.type === 'deny'
+    || obj.type === 'update_settings'
+    || obj.type === 'open_conversation';
   const validPayload = typeof obj.payload === 'object' && obj.payload !== null && !Array.isArray(obj.payload);
   return validType && validPayload;
 }

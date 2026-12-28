@@ -3,6 +3,7 @@ import type { HostConnectionStatus, RemoteDeviceRecord, RemoteHostProfile } from
 import { createIcon } from './icons.js';
 import { createPopover } from './popover.js';
 import { createUiButton } from './primitives.js';
+import { deviceActions, deviceChip, el } from './remote-parts.js';
 
 export interface RemoteHostSwitcherHandlers {
   isVisible: () => boolean;
@@ -15,7 +16,6 @@ export interface RemoteHostSwitcherHandlers {
   onDisconnectAll: () => Promise<void> | void;
   onRevokeDevice: (deviceId: string) => Promise<void> | void;
   onUnlockDevice: (deviceId: string) => Promise<void> | void;
-  onConnectPeer?: () => void;
   onOpenRemoteSettings?: () => void;
   onEditPeer?: (host: RemoteHostProfile) => void;
   onRemovePeer?: (host: RemoteHostProfile) => Promise<void> | void;
@@ -28,24 +28,10 @@ const STATUS_LABELS: Record<HostConnectionStatus, string> = {
   offline: 'Offline',
 };
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text) node.textContent = text;
-  return node;
-}
-
 function statusDot(status: HostConnectionStatus): HTMLElement {
   const dot = el('span', `remote-status-dot is-${status}`);
   dot.setAttribute('aria-hidden', 'true');
   return dot;
-}
-
-function deviceBadge(device: RemoteDeviceRecord): HTMLElement {
-  if (device.revoked) return el('span', 'remote-status-chip is-muted', 'Dicabut');
-  if (device.locked) return el('span', 'remote-status-chip is-danger', 'Terkunci');
-  if (device.connected) return el('span', 'remote-status-chip is-ok', 'Aktif');
-  return el('span', 'remote-status-chip is-warn', 'Terputus');
 }
 
 /**
@@ -58,21 +44,20 @@ export function createRemoteHostSwitcher(handlers: RemoteHostSwitcherHandlers, p
 
   const trigger = createUiButton({
     variant: 'custom',
-    className: 'remote-host-switcher-btn',
+    className: 'sidebar-footer-btn remote-host-switcher-btn',
     ariaLabel: 'Pilih komputer dan kelola perangkat Remote',
   });
   trigger.setAttribute('aria-haspopup', 'dialog');
   trigger.setAttribute('aria-expanded', 'false');
 
-  const lead = el('span', 'remote-host-switcher-lead');
+  // The icon stays in the collapsed rail, so it carries the status dot.
+  const lead = el('div', 'remote-host-icon');
   const triggerDot = statusDot('local');
+  lead.append(createIcon('monitor', { size: 16 }), triggerDot);
   const triggerName = el('span', 'remote-host-switcher-name', 'Komputer ini');
-  lead.append(triggerDot, triggerName);
-
   const countBadge = el('span', 'remote-host-device-count', '0');
   countBadge.title = 'Jumlah perangkat remote aktif';
-  const chevron = createIcon('chevron-down', { size: 13, className: 'remote-host-chevron' });
-  trigger.append(lead, countBadge, chevron);
+  trigger.append(lead, triggerName, countBadge);
 
   slot.append(trigger);
 
@@ -105,7 +90,7 @@ export function createRemoteHostSwitcher(handlers: RemoteHostSwitcherHandlers, p
       main.append(statusDot(host.status), el('span', 'remote-host-option-name', host.name));
       const meta = el('span', 'remote-host-option-meta', STATUS_LABELS[host.status]);
       item.append(main, meta);
-      if (isCurrent) item.append(createIcon('check', { size: 14 }));
+      if (isCurrent) item.append(createIcon('check', { size: 14, className: 'popover-check' }));
 
       if (!host.isLocal && (handlers.onEditPeer || handlers.onRemovePeer)) {
         const hostRow = el('div', 'remote-host-row');
@@ -167,7 +152,7 @@ export function createRemoteHostSwitcher(handlers: RemoteHostSwitcherHandlers, p
           refreshOpen();
         },
       });
-      refreshItem.append(createIcon('refresh', { size: 14 }), el('span', '', 'Segarkan status komputer'));
+      refreshItem.append(createIcon('refresh', { size: 14, className: 'popover-item-icon' }), el('span', '', 'Segarkan status komputer'));
       parts.push(refreshItem);
     }
 
@@ -180,87 +165,50 @@ export function createRemoteHostSwitcher(handlers: RemoteHostSwitcherHandlers, p
       for (const device of devices) {
         const row = el('div', 'remote-popover-device');
         const info = el('div', 'remote-popover-device-info');
-        info.append(el('span', 'remote-popover-device-name', device.name), deviceBadge(device));
+        info.append(el('span', 'remote-popover-device-name', device.name), deviceChip(device));
         const actions = el('div', 'remote-popover-device-actions');
+        const buttons = deviceActions(device, {
+          confirming: confirmRevokeId === device.id,
+          setConfirming(confirming) {
+            confirmRevokeId = confirming ? device.id : null;
+            refreshOpen();
+          },
+          async onUnlock() {
+            await handlers.onUnlockDevice(device.id);
+            refreshOpen();
+          },
+          async onDisconnect() {
+            await handlers.onDisconnectDevice(device.id);
+            refreshOpen();
+          },
+          async onRevoke() {
+            confirmRevokeId = null;
+            await handlers.onRevokeDevice(device.id);
+            refreshOpen();
+          },
+        });
+        actions.append(...buttons);
 
-        if (!device.revoked && device.locked) {
-          actions.append(createUiButton({
-            label: 'Buka kunci',
-            size: 'sm',
-            onClick: async () => {
-              await handlers.onUnlockDevice(device.id);
-              refreshOpen();
-            },
-          }));
-        }
-        if (!device.revoked && device.connected) {
-          actions.append(createUiButton({
-            label: 'Putuskan',
-            size: 'sm',
-            onClick: async () => {
-              await handlers.onDisconnectDevice(device.id);
-              refreshOpen();
-            },
-          }));
-        }
-        if (!device.revoked) {
-          if (confirmRevokeId === device.id) {
-            actions.append(
-              createUiButton({ label: 'Batal', size: 'sm', variant: 'ghost', onClick: () => { confirmRevokeId = null; refreshOpen(); } }),
-              createUiButton({
-                label: 'Ya, cabut',
-                size: 'sm',
-                variant: 'danger',
-                onClick: async () => {
-                  confirmRevokeId = null;
-                  await handlers.onRevokeDevice(device.id);
-                  refreshOpen();
-                },
-              }),
-            );
-          } else {
-            actions.append(createUiButton({
-              label: 'Cabut',
-              size: 'sm',
-              variant: 'ghost',
-              onClick: () => { confirmRevokeId = device.id; refreshOpen(); },
-            }));
-          }
-        }
-
-        row.append(info, actions);
+        row.append(info);
+        if (buttons.length) row.append(actions);
         parts.push(row);
       }
 
       if (devices.some(d => d.connected && !d.revoked)) {
-        parts.push(createUiButton({
-          label: 'Putuskan semua',
-          size: 'sm',
-          variant: 'ghost',
-          className: 'remote-popover-disconnect-all',
+        const disconnectAll = createUiButton({
+          variant: 'custom',
+          className: 'popover-item',
           onClick: async () => {
             await handlers.onDisconnectAll();
             refreshOpen();
           },
-        }));
+        });
+        disconnectAll.append(createIcon('x', { size: 14, className: 'popover-item-icon' }), el('span', '', 'Putuskan semua'));
+        parts.push(disconnectAll);
       }
     }
 
-    if (handlers.onConnectPeer || handlers.onOpenRemoteSettings) {
-      parts.push(el('div', 'popover-divider'));
-    }
-    if (handlers.onConnectPeer) {
-      const connectItem = createUiButton({
-        variant: 'custom',
-        className: 'popover-item',
-        onClick: () => {
-          popover.close(false);
-          handlers.onConnectPeer?.();
-        },
-      });
-      connectItem.append(createIcon('plus', { size: 14 }), el('span', '', 'Hubungkan ke Mac lain…'));
-      parts.push(connectItem);
-    }
+    if (handlers.onOpenRemoteSettings) parts.push(el('div', 'popover-divider'));
     if (handlers.onOpenRemoteSettings) {
       const settingsItem = createUiButton({
         variant: 'custom',
@@ -270,7 +218,7 @@ export function createRemoteHostSwitcher(handlers: RemoteHostSwitcherHandlers, p
           handlers.onOpenRemoteSettings?.();
         },
       });
-      settingsItem.append(createIcon('settings', { size: 14 }), el('span', '', 'Pengaturan Remote'));
+      settingsItem.append(createIcon('settings', { size: 14, className: 'popover-item-icon' }), el('span', '', 'Pengaturan Remote'));
       parts.push(settingsItem);
     }
 

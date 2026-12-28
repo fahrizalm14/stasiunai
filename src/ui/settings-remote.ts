@@ -7,8 +7,8 @@ import {
 } from '../core/remote/tailscale.js';
 import { isValidPin } from '../core/remote/crypto.js';
 import { PIN_LENGTH, type RemoteDeviceRecord, type RemoteSettingsState, type TailscaleStatus } from '../core/remote/types.js';
-import { createIcon } from './icons.js';
 import { createUiButton, createUiInput, createUiSwitch } from './primitives.js';
+import { createCopyControl, deviceActions, deviceChip, el, formatClock, rowMeta, settingsRow, statusChip } from './remote-parts.js';
 import { settingsSection } from './settings-section.js';
 import { setButtonBusy } from './spinner.js';
 
@@ -44,106 +44,8 @@ export interface RemoteSettingsHandlers {
   onRevokeDevice: (deviceId: string) => Promise<void>;
   onUnlockDevice: (deviceId: string) => Promise<void>;
   onOpenSideChat?: (prompt: string) => void;
+  onConnectPeer?: () => void;
   localPort?: number;
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text) node.textContent = text;
-  return node;
-}
-
-function rowMeta(labelText: string, descText = ''): HTMLElement {
-  const meta = el('div', 'settings-row-meta');
-  meta.append(el('span', 'form-label', labelText));
-  if (descText) meta.append(el('span', 'settings-row-desc', descText));
-  return meta;
-}
-
-function settingsRow(className: string, meta: HTMLElement, ...trailing: HTMLElement[]): HTMLElement {
-  const row = el('div', `form-field settings-row ${className}`.trim());
-  row.append(meta, ...trailing);
-  return row;
-}
-
-function formatExpiry(expiresAt: number): string {
-  const date = new Date(expiresAt);
-  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
-}
-
-function statusChip(label: string, tone: 'ok' | 'warn' | 'danger' | 'muted'): HTMLElement {
-  const chip = el('span', `remote-status-chip is-${tone}`, label);
-  return chip;
-}
-
-function checkIndicator(ok: boolean, okLabel: string, failLabel: string): HTMLElement {
-  const wrap = el('span', `remote-check-state ${ok ? 'is-ok' : 'is-warn'}`);
-  wrap.append(createIcon(ok ? 'check-circle' : 'alert-circle', { size: 14 }), el('span', '', ok ? okLabel : failLabel));
-  return wrap;
-}
-
-function legacyCopyText(text: string): boolean {
-  const area = document.createElement('textarea');
-  area.value = text;
-  area.setAttribute('readonly', '');
-  area.style.position = 'fixed';
-  area.style.opacity = '0';
-  area.style.pointerEvents = 'none';
-  document.body.append(area);
-  area.select();
-  let ok = false;
-  try {
-    ok = document.execCommand('copy');
-  } catch {
-    ok = false;
-  }
-  area.remove();
-  return ok;
-}
-
-async function copyText(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // Fall back to synchronous execCommand below.
-  }
-  return legacyCopyText(text);
-}
-
-function createCopyControl(label: string, value: string, successLabel: string): HTMLElement {
-  const wrap = el('span', 'remote-copy-control');
-  const tip = el('span', 'remote-copy-tip');
-  tip.setAttribute('role', 'status');
-  tip.setAttribute('aria-live', 'polite');
-  let resetTimer: ReturnType<typeof setTimeout> | null = null;
-  let lastAnnouncement = '';
-
-  const button = createUiButton({
-    label,
-    size: 'sm',
-    variant: 'ghost',
-    onClick: async () => {
-      const ok = await copyText(value);
-      const baseText = ok ? successLabel : 'Gagal menyalin';
-      // Alternate trailing NBSP so screen readers re-announce identical repeated copies.
-      const nextText = lastAnnouncement === baseText ? `${baseText}\u00A0` : baseText;
-      lastAnnouncement = nextText;
-      tip.textContent = nextText;
-      tip.classList.add('is-visible');
-      wrap.classList.add(ok ? 'is-copied' : 'is-error');
-      if (resetTimer) clearTimeout(resetTimer);
-      resetTimer = setTimeout(() => {
-        tip.classList.remove('is-visible');
-        wrap.classList.remove('is-copied', 'is-error');
-      }, 2_200);
-    },
-  });
-  wrap.append(button, tip);
-  return wrap;
 }
 
 export function createRemoteSettings(handlers: RemoteSettingsHandlers) {
@@ -162,11 +64,19 @@ export function createRemoteSettings(handlers: RemoteSettingsHandlers) {
   let noticeTone: 'info' | 'error' = 'info';
   let confirmRevokeId: string | null = null;
   let checkSeq = 0;
+  let renderedLiveKey = '';
+  let tailscaleChecked = false;
 
   function setNotice(text: string, tone: 'info' | 'error' = 'info'): void {
     noticeText = text;
     noticeTone = tone;
     render();
+  }
+
+  /** Nothing is known about Tailscale until the first check answers. */
+  function checkChip(ok: boolean, okLabel: string, failLabel: string): HTMLElement {
+    if (!tailscaleChecked) return statusChip('Memeriksa…', 'muted');
+    return statusChip(ok ? okLabel : failLabel, ok ? 'ok' : 'warn');
   }
 
   function buildAccessSection(state: RemoteSettingsState): HTMLElement {
@@ -247,22 +157,18 @@ export function createRemoteSettings(handlers: RemoteSettingsHandlers) {
       'Akses Remote',
       'Remote mati secara default. Mematikan Remote menutup akses internet tanpa mengganggu sesi lokal.',
       settingsRow(
-        'settings-remote-row',
         rowMeta('Aktifkan Remote', state.enabled ? 'Siap menerima perangkat terpasang lewat PIN.' : 'Hanya akses lokal yang aktif.'),
         enableSwitch.el,
       ),
       settingsRow(
-        'settings-remote-row',
         rowMeta('Jalankan saat login', 'Muat layanan latar belakang saat login macOS.'),
         loginSwitch.el,
       ),
       settingsRow(
-        'settings-remote-row',
         rowMeta('Tetap aktif saat jendela ditutup', 'Pekerjaan agen tetap berjalan dan bisa dipantau dari HP.'),
         keepAliveSwitch.el,
       ),
       settingsRow(
-        'settings-remote-row',
         rowMeta('Nama komputer', 'Ditampilkan di pemilih komputer pada sidebar.'),
         nameActions,
       ),
@@ -278,12 +184,14 @@ export function createRemoteSettings(handlers: RemoteSettingsHandlers) {
     docsLink.rel = 'noopener noreferrer';
 
     const funnelDesc = el('span', 'settings-row-desc');
-    funnelDesc.append('Jalankan manual setelah login resmi dan tinjauan autentikasi: ', el('code', 'remote-code', guideCmd), ' · ', docsLink);
+    funnelDesc.append('Jalankan sekali di Terminal setelah login. ', docsLink);
 
     const funnelMeta = el('div', 'settings-row-meta');
-    funnelMeta.append(el('span', 'form-label', 'Aktivasi Funnel'), funnelDesc);
+    funnelMeta.append(el('span', 'form-label', 'Aktivasi Funnel'), funnelDesc, el('code', 'remote-code', guideCmd));
 
-    const urlValue = latestTailscale.funnelUrl ?? state.funnelUrl ?? 'Belum tersedia';
+    const publicUrl = latestTailscale.funnelUrl ?? state.funnelUrl;
+    const urlMeta = rowMeta('URL HTTPS publik', 'Buka alamat ini di browser HP. Tetap perlu pairing dan PIN.');
+    urlMeta.append(publicUrl ? el('code', 'remote-code remote-url', publicUrl) : statusChip('Belum tersedia', 'muted'));
     const recheckBtn = createUiButton({
       label: 'Periksa ulang',
       size: 'sm',
@@ -332,27 +240,19 @@ export function createRemoteSettings(handlers: RemoteSettingsHandlers) {
       'Tailscale & Funnel',
       'Login Tailscale dilakukan langsung oleh Anda. Tidak ada rahasia yang dikirim ke Side chat.',
       settingsRow(
-        'settings-remote-row',
         rowMeta('Tailscale terpasang', latestTailscale.binaryPath ?? 'Pasang dari tailscale.com lalu periksa ulang.'),
-        checkIndicator(latestTailscale.installed, 'Terpasang', 'Belum ada'),
+        checkChip(latestTailscale.installed, 'Terpasang', 'Belum ada'),
       ),
       settingsRow(
-        'settings-remote-row',
         rowMeta('Login resmi Tailscale', `Status backend: ${latestTailscale.backendState}`),
-        checkIndicator(latestTailscale.loggedIn, 'Sudah login', 'Belum login'),
+        checkChip(latestTailscale.loggedIn, 'Sudah login', 'Belum login'),
       ),
       settingsRow(
-        'settings-remote-row',
         funnelMeta,
-        checkIndicator(latestTailscale.funnelEnabled, 'Aktif', 'Belum aktif'),
+        checkChip(latestTailscale.funnelEnabled, 'Aktif', 'Belum aktif'),
       ),
+      settingsRow(urlMeta, ...(publicUrl ? [createCopyControl('Salin', publicUrl, 'URL disalin')] : [])),
       settingsRow(
-        'settings-remote-row',
-        rowMeta('URL HTTPS publik', 'URL saja tidak membuka data, terminal, atau percobaan PIN.'),
-        el('code', 'remote-code remote-url', urlValue),
-      ),
-      settingsRow(
-        'settings-remote-row',
         rowMeta('Verifikasi & bantuan', 'Pulihkan koneksi otomatis setelah login tanpa scan ulang.'),
         actions,
       ),
@@ -413,12 +313,10 @@ export function createRemoteSettings(handlers: RemoteSettingsHandlers) {
 
     const rows: HTMLElement[] = [
       settingsRow(
-        'settings-remote-row',
         rowMeta('PIN 6 digit host', handlers.hasPin() ? 'Sudah diatur. Dipakai semua perangkat terdaftar.' : 'Wajib diatur sebelum perangkat bisa masuk.'),
         pinActions,
       ),
       settingsRow(
-        'settings-remote-row',
         rowMeta('QR sekali pakai', 'Kedaluwarsa otomatis dan wajib disetujui dari komputer ini.'),
         qrBtn,
       ),
@@ -439,7 +337,7 @@ export function createRemoteSettings(handlers: RemoteSettingsHandlers) {
       qrCopyActions.append(createCopyControl('Salin JSON QR', activePairing.qrPayload, 'JSON disalin'));
       qrMeta.append(
         el('span', 'form-label', 'Pindai QR ini dari kamera HP atau tempel link di browser'),
-        el('span', 'settings-row-desc', `Berlaku hingga ${formatExpiry(activePairing.expiresAt)} · ${activePairing.hostUrl}`),
+        el('span', 'settings-row-desc', `Berlaku hingga ${formatClock(activePairing.expiresAt)} · ${activePairing.hostUrl}`),
         qrCopyActions,
       );
       qrBox.append(qrImg, qrMeta);
@@ -453,9 +351,13 @@ export function createRemoteSettings(handlers: RemoteSettingsHandlers) {
         size: 'sm',
         variant: 'primary',
         onClick: async () => {
-          await handlers.onApprovePairing?.(pending.challengeId);
-          activePairing = null;
-          setNotice(`Perangkat "${pending.deviceName}" disetujui.`);
+          try {
+            await handlers.onApprovePairing?.(pending.challengeId);
+            activePairing = null;
+            setNotice(`Perangkat "${pending.deviceName}" disetujui. Masukkan PIN di perangkat tersebut.`);
+          } catch (error) {
+            setNotice(error instanceof Error ? error.message : 'Gagal menyetujui perangkat.', 'error');
+          }
         },
       });
       const rejectBtn = createUiButton({
@@ -470,8 +372,7 @@ export function createRemoteSettings(handlers: RemoteSettingsHandlers) {
       const pendingActions = el('div', 'settings-remote-actions');
       pendingActions.append(rejectBtn, approveBtn);
       rows.push(settingsRow(
-        'settings-remote-pending',
-        rowMeta(`Permintaan masuk: ${pending.deviceName}`, `Kedaluwarsa ${formatExpiry(pending.expiresAt)}`),
+        rowMeta(`Permintaan masuk: ${pending.deviceName}`, `Kedaluwarsa ${formatClock(pending.expiresAt)}`),
         pendingActions,
       ));
     }
@@ -485,73 +386,38 @@ export function createRemoteSettings(handlers: RemoteSettingsHandlers) {
       return settingsSection(
         'Perangkat terdaftar',
         'Putuskan meminta PIN ulang. Cabut mewajibkan pairing QR baru.',
-        settingsRow('settings-remote-row', rowMeta('Belum ada perangkat terdaftar', 'Buat QR pairing untuk menambahkan HP atau browser lain.')),
+        settingsRow(rowMeta('Belum ada perangkat terdaftar', 'Buat QR pairing untuk menambahkan HP atau browser lain.')),
       );
     }
 
     const rows: HTMLElement[] = devices.map((device) => {
-      const chip = device.revoked
-        ? statusChip('Dicabut', 'muted')
-        : device.locked
-          ? statusChip('Terkunci', 'danger')
-          : device.connected
-            ? statusChip('Aktif', 'ok')
-            : statusChip('Terputus', 'warn');
-
       const actions = el('div', 'settings-remote-actions');
-      if (!device.revoked && device.locked) {
-        actions.append(createUiButton({
-          label: 'Buka kunci',
-          size: 'sm',
-          onClick: async () => {
-            await handlers.onUnlockDevice(device.id);
-            setNotice(`Kunci "${device.name}" dibuka.`);
-          },
-        }));
-      }
-      if (!device.revoked && device.connected) {
-        actions.append(createUiButton({
-          label: 'Putuskan',
-          size: 'sm',
-          onClick: async () => {
-            await handlers.onDisconnectDevice(device.id);
-            setNotice(`"${device.name}" diputuskan. Pekerjaan agen tetap berjalan.`);
-          },
-        }));
-      }
-      if (!device.revoked) {
-        if (confirmRevokeId === device.id) {
-          actions.append(
-            createUiButton({ label: 'Batal', size: 'sm', variant: 'ghost', onClick: () => { confirmRevokeId = null; render(); } }),
-            createUiButton({
-              label: 'Ya, cabut',
-              size: 'sm',
-              variant: 'danger',
-              onClick: async () => {
-                confirmRevokeId = null;
-                await handlers.onRevokeDevice(device.id);
-                setNotice(`Akses "${device.name}" dicabut.`);
-              },
-            }),
-          );
-        } else {
-          actions.append(createUiButton({
-            label: 'Cabut',
-            size: 'sm',
-            variant: 'ghost',
-            onClick: () => { confirmRevokeId = device.id; render(); },
-          }));
-        }
-      }
-
-      const meta = rowMeta(device.name, device.locked ? '3 kali salah PIN' : `Terakhir aktif: ${formatExpiry(device.lastSeenAt)}`);
-      meta.append(chip);
-      return settingsRow('settings-remote-device', meta, actions);
+      actions.append(deviceChip(device), ...deviceActions(device, {
+        confirming: confirmRevokeId === device.id,
+        setConfirming(confirming) {
+          confirmRevokeId = confirming ? device.id : null;
+          render();
+        },
+        async onUnlock() {
+          await handlers.onUnlockDevice(device.id);
+          setNotice(`Kunci "${device.name}" dibuka.`);
+        },
+        async onDisconnect() {
+          await handlers.onDisconnectDevice(device.id);
+          setNotice(`"${device.name}" diputuskan. Pekerjaan agen tetap berjalan.`);
+        },
+        async onRevoke() {
+          confirmRevokeId = null;
+          await handlers.onRevokeDevice(device.id);
+          setNotice(`Akses "${device.name}" dicabut.`);
+        },
+      }));
+      const detail = device.locked ? '3 kali salah PIN' : `Terakhir aktif: ${formatClock(device.lastSeenAt)}`;
+      return settingsRow(rowMeta(device.name, detail), actions);
     });
 
     if (devices.some(d => d.connected && !d.revoked)) {
       rows.push(settingsRow(
-        'settings-remote-row',
         rowMeta('Putuskan semua perangkat', 'Semua sesi remote diakhiri sampai PIN dimasukkan lagi.'),
         createUiButton({
           label: 'Putuskan semua',
@@ -567,7 +433,38 @@ export function createRemoteSettings(handlers: RemoteSettingsHandlers) {
     return settingsSection('Perangkat terdaftar', 'Putuskan meminta PIN ulang. Cabut mewajibkan pairing QR baru.', ...rows);
   }
 
+  function buildPeerAccessSection(onConnectPeer: () => void): HTMLElement {
+    return settingsSection(
+      'Akses Mac lain dari sini',
+      'Opsional. Hanya untuk membuka StasiunAI yang berjalan di Mac kedua.',
+      settingsRow(
+        rowMeta('Hubungkan ke Mac lain', 'Tidak diperlukan agar HP bisa mengakses Mac ini.'),
+        createUiButton({ label: 'Hubungkan…', size: 'sm', onClick: () => onConnectPeer() }),
+      ),
+    );
+  }
+
+  /** Host data that can change from outside this page, such as a phone asking to pair. */
+  function liveKey(): string {
+    return JSON.stringify([handlers.getPendingPairing?.() ?? null, handlers.listDevices(), handlers.hasPin()]);
+  }
+
+  /** Redraw after a host event, keeping whatever the user is typing. */
+  function refresh(): void {
+    if (liveKey() === renderedLiveKey) return;
+    const inputs = () => Array.from(root.querySelectorAll('input')) as HTMLInputElement[];
+    const drafts = inputs().map(input => ({ id: input.id, value: input.value, focused: document.activeElement === input }));
+    render();
+    for (const input of inputs()) {
+      const draft = drafts.find(item => item.id === input.id);
+      if (!draft) continue;
+      input.value = draft.value;
+      if (draft.focused) input.focus();
+    }
+  }
+
   function render(): void {
+    renderedLiveKey = liveKey();
     const state = handlers.getState();
     const parts: HTMLElement[] = [];
     if (noticeText) {
@@ -576,6 +473,7 @@ export function createRemoteSettings(handlers: RemoteSettingsHandlers) {
       parts.push(notice);
     }
     parts.push(buildAccessSection(state), buildTailscaleSection(state), buildPairingSection(), buildDevicesSection());
+    if (handlers.onConnectPeer) parts.push(buildPeerAccessSection(handlers.onConnectPeer));
     root.replaceChildren(...parts);
   }
 
@@ -589,6 +487,7 @@ export function createRemoteSettings(handlers: RemoteSettingsHandlers) {
       if (seq !== checkSeq) return;
       latestTailscale = { ...latestTailscale, error: 'Gagal memeriksa Tailscale.' };
     }
+    tailscaleChecked = true;
     render();
   }
 
@@ -597,5 +496,5 @@ export function createRemoteSettings(handlers: RemoteSettingsHandlers) {
     await refreshTailscale();
   }
 
-  return { el: root, show, refresh: render };
+  return { el: root, show, refresh };
 }

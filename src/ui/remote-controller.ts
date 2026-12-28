@@ -139,12 +139,12 @@ async function probeTailscale(platform: Platform | null): Promise<TailscaleStatu
 
   try {
     const statusCmd = tailscaleStatusCommand(binaryPath);
-    const statusResult = await platform.proc.run(statusCmd.command, statusCmd.args, { timeout: 6_000 });
+    const statusResult = await platform.proc.run(statusCmd.command, statusCmd.args, { env: statusCmd.env, timeout: 6_000 });
     let status = parseTailscaleStatusJson(statusResult.stdout, binaryPath);
     if (status.loggedIn) {
       try {
         const funnelCmd = tailscaleFunnelStatusCommand(binaryPath);
-        const funnelResult = await platform.proc.run(funnelCmd.command, funnelCmd.args, { timeout: 6_000 });
+        const funnelResult = await platform.proc.run(funnelCmd.command, funnelCmd.args, { env: funnelCmd.env, timeout: 6_000 });
         status = parseTailscaleFunnelJson(funnelResult.stdout, status);
       } catch {
         // Funnel status command may fail before Funnel is configured.
@@ -649,6 +649,7 @@ export function createRemoteController(options: RemoteControllerOptions = {}) {
       notify();
     },
     ...(options.onOpenSideChat ? { onOpenSideChat: options.onOpenSideChat } : {}),
+    ...(options.onConnectPeer ? { onConnectPeer: options.onConnectPeer } : {}),
   };
 
   const switcherHandlers: RemoteHostSwitcherHandlers = {
@@ -698,7 +699,6 @@ export function createRemoteController(options: RemoteControllerOptions = {}) {
       await pairing.unlockDevice(deviceId);
       notify();
     },
-    ...(options.onConnectPeer ? { onConnectPeer: options.onConnectPeer } : {}),
     ...(options.onOpenSettings ? { onOpenRemoteSettings: options.onOpenSettings } : {}),
     ...(options.onEditPeer ? { onEditPeer: options.onEditPeer } : {}),
     onRemovePeer: async (host) => {
@@ -844,12 +844,13 @@ export function createRemoteController(options: RemoteControllerOptions = {}) {
         drainingCommands = false;
       }
     },
-    async publishConversation(conversationId: string, snapshot: RemoteConversationSnapshot): Promise<void> {
+    async publishConversation(conversationId: string, snapshot: RemoteConversationSnapshot, publishOptions: { force?: boolean } = {}): Promise<void> {
       if (!tauriActive) return;
       const state = currentState();
       if (!state.enabled && !state.used) return;
       const json = JSON.stringify(snapshot);
-      if (lastConversationJson.get(conversationId) === json) return;
+      // The gateway may have evicted this chat from its cache, so an explicit request always resends it.
+      if (!publishOptions.force && lastConversationJson.get(conversationId) === json) return;
       lastConversationJson.set(conversationId, json);
       await publishTauriRemoteConversation(conversationId, snapshot).catch(() => {});
     },

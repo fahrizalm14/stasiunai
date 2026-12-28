@@ -1,0 +1,188 @@
+// Phone workspace: the desktop shell (sidebar, topbar, messages, composer) without desktop-only actions.
+import { t } from '../core/i18n/index.js';
+import { createBrandMarkSvg } from './icon.js';
+import { createIcon } from './icons.js';
+import { createMessagesView } from './messages.js';
+import { createUiButton, createUiElement } from './primitives.js';
+import { createRemoteComposer, type RemoteComposerHandlers } from './remote-browser-composer.js';
+import type { RemoteBrowserModel } from './remote-browser-model.js';
+import { createSidebarLists, EXPANDED_PROJECTS_KEY } from './sidebar-lists.js';
+
+export type RemoteConnection = 'connecting' | 'online' | 'offline';
+
+export interface RemoteWorkspaceHandlers extends RemoteComposerHandlers {
+  onSelect: (conversationId: string) => void;
+  onReload: () => void;
+  onDisconnect: () => void;
+}
+
+export interface RemoteWorkspaceView {
+  hostName: string;
+  connection: RemoteConnection;
+  /** The first host snapshot arrived, so an empty list really is empty. */
+  ready: boolean;
+}
+
+const CONNECTION_LABELS: Record<RemoteConnection, string> = {
+  connecting: 'Menyambungkan…',
+  online: 'Terhubung',
+  offline: 'Terputus, mencoba lagi…',
+};
+const CONNECTION_DOTS: Record<RemoteConnection, string> = {
+  connecting: 'is-offline', online: 'is-online', offline: 'is-offline',
+};
+
+const noop = (): void => {};
+
+function group(labelText: string, ...children: HTMLElement[]): HTMLElement {
+  const section = createUiElement('div', 'sidebar-group');
+  section.append(createUiElement('div', 'sidebar-section-label', labelText), ...children);
+  return section;
+}
+
+function list(className: string): HTMLUListElement {
+  const ul = createUiElement('ul', className);
+  ul.setAttribute('role', 'list');
+  return ul;
+}
+
+/** A phone opens with every project expanded, so no chat is hidden; later choices are kept. */
+function expandProjectsOnFirstVisit(projectIds: string[]): void {
+  try {
+    if (localStorage.getItem(EXPANDED_PROJECTS_KEY) === null) {
+      localStorage.setItem(EXPANDED_PROJECTS_KEY, JSON.stringify(projectIds));
+    }
+  } catch {
+    // Private mode: projects simply start collapsed.
+  }
+}
+
+/** Build the shell once; `render` only updates it, so drafts, focus and scrolling survive every sync. */
+export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: RemoteWorkspaceHandlers) {
+  const narrow = window.matchMedia('(max-width: 760px)');
+  const el = createUiElement('div', 'app-shell is-remote-client');
+
+  // Sidebar
+  const sidebar = createUiElement('aside', 'sidebar');
+  sidebar.setAttribute('aria-label', 'Daftar percakapan');
+  const brand = createUiElement('div', 'sidebar-brand');
+  const identity = createUiElement('div', 'brand-identity');
+  identity.append(createBrandMarkSvg(22), createUiElement('span', 'brand-name', 'StasiunAI'));
+  const closeBtn = createUiButton({
+    variant: 'custom', className: 'sidebar-toggle-btn', icon: 'panel-left', iconSize: 16,
+    ariaLabel: 'Tutup daftar percakapan', onClick: () => setSidebar(false),
+  });
+  brand.append(identity, createUiElement('div', 'sidebar-brand-spacer'), closeBtn);
+
+  const scrollBody = createUiElement('div', 'sidebar-scroll');
+  const projectListEl = list('project-list');
+  const pinnedListEl = list('conv-list');
+  const recentListEl = list('conv-list recent-conv-list');
+  const recentMoreBtn = createUiButton({ variant: 'custom', className: 'sidebar-more-btn' });
+  recentMoreBtn.hidden = true;
+  recentMoreBtn.setAttribute('aria-expanded', 'false');
+  const projectSection = group(t('sidebar.projects'), projectListEl);
+  const pinnedSection = group(t('sidebar.pinned'), pinnedListEl);
+  pinnedSection.hidden = true;
+  scrollBody.append(projectSection, pinnedSection, group(t('sidebar.conversations'), recentListEl, recentMoreBtn));
+
+  const footer = createUiElement('div', 'sidebar-footer');
+  const host = createUiElement('div', 'sidebar-footer-btn remote-host-status');
+  const hostDot = createUiElement('span', 'remote-status-dot');
+  hostDot.setAttribute('aria-hidden', 'true');
+  const hostLabel = createUiElement('span', 'remote-host-switcher-name');
+  host.append(hostDot, hostLabel);
+  const disconnectBtn = createUiButton({
+    variant: 'custom', className: 'sidebar-footer-icon-btn', icon: 'lock', iconSize: 16,
+    ariaLabel: 'Putuskan koneksi', title: 'Putuskan koneksi', onClick: () => handlers.onDisconnect(),
+  });
+  footer.append(host, disconnectBtn);
+  sidebar.append(brand, scrollBody, footer);
+
+  // Built with the first host data, because the lists read the expanded projects only once.
+  let renderLists: ReturnType<typeof createSidebarLists> | null = null;
+  const createLists = () => createSidebarLists({ projectListEl, pinnedSection, pinnedListEl, recentListEl, recentMoreBtn }, {
+    onSelectConversation(id) {
+      if (narrow.matches) setSidebar(false);
+      handlers.onSelect(id);
+    },
+    // The menus behind these actions are hidden on the phone (see remote-browser.css).
+    onRenameConversation: noop,
+    onTogglePin: noop,
+    onArchiveConversation: noop,
+    onEditProject: noop,
+    onArchiveProject: noop,
+    onOpenMenu: noop,
+    getConversationStatus: conv => model.summary(conv.id)?.status ?? null,
+  });
+
+  // Chat column
+  const main = createUiElement('main', 'chat-main');
+  const topbar = createUiElement('header', 'chat-topbar');
+  const topLeft = createUiElement('div', 'chat-topbar-left');
+  const openBtn = createUiButton({
+    variant: 'custom', className: 'topbar-sidebar-btn', icon: 'panel-left', iconSize: 16,
+    ariaLabel: 'Buka daftar percakapan', onClick: () => setSidebar(true),
+  });
+  const title = createUiElement('div', 'chat-topbar-title');
+  topLeft.append(openBtn, title);
+  const connection = createUiElement('div', 'remote-connection-note');
+  connection.setAttribute('role', 'status');
+  topbar.append(topLeft, connection);
+
+  const messagesEl = createUiElement('div');
+  const messages = createMessagesView(messagesEl, { onRetry: noop });
+  const empty = createUiElement('div', 'remote-empty-chat');
+  const reload = createUiElement('div', 'remote-history-reload');
+  reload.append(createUiButton({ label: 'Muat ulang riwayat', icon: 'refresh', size: 'sm', onClick: () => handlers.onReload() }));
+  const truncated = createUiElement('p', 'remote-history-note', 'Pesan yang lebih lama hanya tersedia di Mac.');
+  const composer = createRemoteComposer(handlers);
+  main.append(topbar, truncated, messagesEl, empty, reload, composer.el);
+  el.append(sidebar, main);
+
+  function setSidebar(open: boolean): void {
+    el.classList.toggle('is-sidebar-collapsed', !open);
+    openBtn.setAttribute('aria-expanded', String(open));
+    if (!narrow.matches) return;
+    if (open) closeBtn.focus({ preventScroll: true });
+    else if (sidebar.contains(document.activeElement)) openBtn.focus({ preventScroll: true });
+  }
+  const isDrawerOpen = () => narrow.matches && !el.classList.contains('is-sidebar-collapsed');
+  // The scrim is a pseudo element of the shell, so a tap on it lands on the shell itself.
+  el.addEventListener('click', event => {
+    if (event.target === el && isDrawerOpen()) setSidebar(false);
+  });
+  el.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && isDrawerOpen()) setSidebar(false);
+  });
+  setSidebar(!narrow.matches);
+
+  return {
+    el,
+    restoreDraft: composer.restoreDraft,
+    render(view: RemoteWorkspaceView): void {
+      const conv = model.active();
+      hostLabel.textContent = view.hostName;
+      hostDot.className = `remote-status-dot ${CONNECTION_DOTS[view.connection]}`;
+      host.title = `${view.hostName} · ${CONNECTION_LABELS[view.connection]}`;
+      connection.textContent = view.connection === 'online' ? '' : CONNECTION_LABELS[view.connection];
+      projectSection.hidden = !model.state.projects.length;
+      if (view.ready) {
+        if (!renderLists) {
+          expandProjectsOnFirstVisit(model.state.projects.map(project => project.id));
+          renderLists = createLists();
+        }
+        renderLists(model.state);
+      }
+
+      title.textContent = conv?.title ?? view.hostName;
+      messagesEl.hidden = !conv;
+      empty.hidden = Boolean(conv);
+      empty.textContent = view.ready ? 'Belum ada percakapan di Mac ini.' : 'Memuat percakapan…';
+      reload.hidden = !conv || conv.loaded || !conv.loadError;
+      truncated.hidden = !conv?.loaded || !model.isTruncated(conv.id);
+      if (conv) messages.render(conv);
+      composer.render(conv, view.connection === 'online');
+    },
+  };
+}

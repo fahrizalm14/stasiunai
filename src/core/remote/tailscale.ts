@@ -11,7 +11,14 @@ export const DEFAULT_TAILSCALE_PATHS = [
 export interface SafeCommandSpec {
   command: string;
   args: string[];
+  env: Record<string, string>;
 }
+
+/**
+ * The macOS app binary doubles as GUI and CLI. Apps opened from Finder have no
+ * terminal variables, so without this it tries to start the GUI and prints no JSON.
+ */
+const TAILSCALE_CLI_ENV = { TAILSCALE_BE_CLI: '1' };
 
 function assertAbsoluteBinary(binaryPath: string): string {
   if (!binaryPath || !binaryPath.startsWith('/') || binaryPath.includes('\0') || binaryPath.includes('\n')) {
@@ -22,12 +29,12 @@ function assertAbsoluteBinary(binaryPath: string): string {
 
 /** Build a shell-free command to inspect Tailscale installation and login state. */
 export function tailscaleStatusCommand(binaryPath: string): SafeCommandSpec {
-  return { command: assertAbsoluteBinary(binaryPath), args: ['status', '--json'] };
+  return { command: assertAbsoluteBinary(binaryPath), args: ['status', '--json'], env: { ...TAILSCALE_CLI_ENV } };
 }
 
 /** Build a shell-free command to inspect Tailscale Funnel status. */
 export function tailscaleFunnelStatusCommand(binaryPath: string): SafeCommandSpec {
-  return { command: assertAbsoluteBinary(binaryPath), args: ['funnel', 'status', '--json'] };
+  return { command: assertAbsoluteBinary(binaryPath), args: ['funnel', 'status', '--json'], env: { ...TAILSCALE_CLI_ENV } };
 }
 
 /** Manual command text shown to the user (never executed automatically without review). */

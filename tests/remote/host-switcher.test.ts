@@ -134,6 +134,7 @@ describe('Remote sidebar switcher & settings UI', () => {
     expect(popover.textContent).toContain('Mac Kantor');
     expect(popover.textContent).toContain('iPhone');
     expect(popover.textContent).toContain('iPad');
+    expect(popover.textContent).not.toContain('Hubungkan ke Mac lain');
 
     const buttons = Array.from(popover.querySelectorAll('button'));
     click(buttons.find(b => b.textContent?.includes('Buka kunci')));
@@ -160,6 +161,7 @@ describe('Remote sidebar switcher & settings UI', () => {
   test('settings remote page defaults off, renders QR as safe img data URI, and sends secret-free Side chat prompt', async () => withDOM(async () => {
     const state = createDefaultRemoteSettings('Mac Studio');
     let sideChatPrompt = '';
+    let connectPeerCalls = 0;
 
     const page = createRemoteSettings({
       getState: () => ({ ...state }),
@@ -195,6 +197,7 @@ describe('Remote sidebar switcher & settings UI', () => {
       onRevokeDevice: async () => {},
       onUnlockDevice: async () => {},
       onOpenSideChat: (prompt) => { sideChatPrompt = prompt; },
+      onConnectPeer: () => { connectPeerCalls += 1; },
     });
 
     await page.show();
@@ -219,5 +222,49 @@ describe('Remote sidebar switcher & settings UI', () => {
     click(sideChatBtn);
     expect(sideChatPrompt).toContain('https://mac-studio.tailnet.ts.net');
     expect(sideChatPrompt).not.toContain('secret-qr-token');
+
+    // Connecting to another Mac lives here as an optional action, not in the sidebar popover.
+    click(Array.from(page.el.querySelectorAll('button')).find(b => b.textContent === 'Hubungkan…'));
+    expect(connectPeerCalls).toBe(1);
+  }));
+
+  test('a pairing request arriving while the page is open shows Setujui without losing typed input', async () => withDOM(async () => {
+    let pending: { challengeId: string; deviceName: string; expiresAt: number } | null = null;
+    const approved: string[] = [];
+    const page = createRemoteSettings({
+      getState: () => createDefaultRemoteSettings('Mac Studio'),
+      getTailscaleStatus: async () => ({
+        installed: true, loggedIn: true, backendState: 'Running', dnsName: null,
+        funnelEnabled: false, funnelUrl: null, binaryPath: null,
+      }),
+      onSetEnabled: async () => ({ state: createDefaultRemoteSettings('Mac Studio'), localAccessPreserved: true }),
+      onUpdate: async () => createDefaultRemoteSettings('Mac Studio'),
+      hasPin: () => true,
+      onSetPin: async () => {},
+      onCreatePairingChallenge: async () => { throw new Error('unused'); },
+      getPendingPairing: () => pending,
+      onApprovePairing: async (id) => { approved.push(id); pending = null; },
+      listDevices: () => [],
+      onDisconnectDevice: async () => {},
+      onDisconnectAll: async () => {},
+      onRevokeDevice: async () => {},
+      onUnlockDevice: async () => {},
+    });
+    await page.show();
+    const button = (label: string) => Array.from(page.el.querySelectorAll('button')).find(b => b.textContent === label);
+    const pin = () => Array.from(page.el.querySelectorAll('input')).find(i => i.id === 'remote-pin') as HTMLInputElement;
+    expect(button('Setujui')).toBeUndefined();
+    pin().value = '123';
+
+    pending = { challengeId: 'pair-1', deviceName: 'iPhone', expiresAt: Date.now() + 60_000 };
+    page.refresh();
+    expect(page.el.textContent).toContain('Permintaan masuk: iPhone');
+    expect(pin().value).toBe('123');
+
+    click(button('Setujui'));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(approved).toEqual(['pair-1']);
+    expect(button('Setujui')).toBeUndefined();
   }));
 });

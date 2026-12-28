@@ -1,9 +1,21 @@
 // Stage 5: multi-host computer switcher with strict per-host workspace and command isolation.
 import type { HostConnectionStatus, RemoteHostProfile } from './types.js';
 
+/** Sidebar row data. Fields after projectId are optional so older hosts stay readable. */
+export interface HostConversationSummary {
+  id: string;
+  title: string;
+  projectId?: string | null;
+  updatedAt?: number;
+  pinned?: boolean;
+  running?: boolean;
+  agent?: string;
+  status?: { label: string; tone: string };
+}
+
 export interface HostWorkspaceSnapshot {
   projects: Array<{ id: string; name: string; path: string }>;
-  conversations: Array<{ id: string; title: string; projectId?: string | null }>;
+  conversations: HostConversationSummary[];
   cliStatus: Record<string, { installed: boolean; version?: string | null }>;
   settings: {
     defaultAgent: string;
@@ -14,7 +26,7 @@ export interface HostWorkspaceSnapshot {
 
 export interface HostCommand {
   id?: string;
-  type: 'send_message' | 'stop_turn' | 'approve' | 'deny' | 'update_settings';
+  type: 'send_message' | 'stop_turn' | 'approve' | 'deny' | 'update_settings' | 'open_conversation';
   payload: Record<string, unknown>;
 }
 

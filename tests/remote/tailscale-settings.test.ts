@@ -11,6 +11,8 @@ import {
 } from '../../src/core/remote/tailscale.js';
 import { createDefaultRemoteSettings, createRemoteSettingsStore } from '../../src/core/remote/settings.js';
 import type { RemoteStorageAdapter } from '../../src/core/remote/types.js';
+import { createRemoteController } from '../../src/ui/remote-controller.js';
+import type { Platform, RunOptions } from '../../src/platform/contract.js';
 
 function memoryStorage(): RemoteStorageAdapter & { raw: string | null } {
   const box: { raw: string | null } = { raw: null };
@@ -26,10 +28,12 @@ describe('Tailscale helpers & command safety', () => {
     expect(tailscaleStatusCommand('/opt/homebrew/bin/tailscale')).toEqual({
       command: '/opt/homebrew/bin/tailscale',
       args: ['status', '--json'],
+      env: { TAILSCALE_BE_CLI: '1' },
     });
     expect(tailscaleFunnelStatusCommand('/usr/local/bin/tailscale')).toEqual({
       command: '/usr/local/bin/tailscale',
       args: ['funnel', 'status', '--json'],
+      env: { TAILSCALE_BE_CLI: '1' },
     });
     expect(() => tailscaleStatusCommand('tailscale')).toThrow();
     expect(() => tailscaleStatusCommand('/usr/bin/tailscale\nrm -rf /')).toThrow();
@@ -64,6 +68,43 @@ describe('Tailscale helpers & command safety', () => {
       Self: { DNSName: 'bad host;id' },
     }), '/opt/homebrew/bin/tailscale');
     expect(unsafeDns.dnsName).toBeNull();
+  });
+
+  test('reads status in CLI mode when the app has no terminal environment', async () => {
+    const binary = '/Applications/Tailscale.app/Contents/MacOS/Tailscale';
+    const files = new Map<string, string>([[binary, '']]);
+    const platform = {
+      kind: 'bridge',
+      fs: {
+        home: async () => '/Users/test',
+        exists: async (path: string) => files.has(path),
+        readText: async (path: string) => {
+          const value = files.get(path);
+          if (value === undefined) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+          return value;
+        },
+        writeText: async (path: string, data: string) => { files.set(path, data); },
+        mkdirp: async () => {},
+      },
+      proc: {
+        // Mirrors the real binary: without the variable it starts the GUI and exits 0.
+        run: async (_cmd: string, args: string[], opts?: RunOptions) => {
+          const stdout = opts?.env?.TAILSCALE_BE_CLI !== '1'
+            ? 'The Tailscale GUI failed to start: Another instance is already running.'
+            : args[0] === 'funnel'
+              ? JSON.stringify({ AllowFunnel: { 'mac-rumah.tailnet.ts.net:443': true } })
+              : JSON.stringify({ BackendState: 'Running', Self: { DNSName: 'mac-rumah.tailnet.ts.net.' } });
+          return { stdout, stderr: '', code: 0, signal: null, truncated: false };
+        },
+      },
+    } as unknown as Platform;
+
+    const controller = createRemoteController({ bootId: 'boot', defaultHostName: 'Mac Test' });
+    await controller.init(platform);
+    const status = await controller.settingsHandlers.getTailscaleStatus();
+    expect(status.loggedIn).toBe(true);
+    expect(status.backendState).toBe('Running');
+    expect(status.funnelUrl).toBe('https://mac-rumah.tailnet.ts.net');
   });
 
   test('redacts PIN, tokens, Bearer headers, hex keys, and query params from Side chat prompts', () => {
