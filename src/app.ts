@@ -6,7 +6,7 @@ import { createStorageBanner } from './ui/storage-banner.js';
 import { getLocale, setLocale, t } from './core/i18n/index.js';
 import { readSavedLocale, saveLocale } from './ui/locale.js';
 import { createQuotaStore, quotaLevel } from './core/quota.js';
-import { canSend, createStore, isEmptyDraft, nextId, selectedModel, type AgentId, type ChatMessage, type Conversation } from './ui/state.js';
+import { canSend, createStore, isEmptyDraft, nextId, normalizePermission, selectedModel, type AgentId, type ChatMessage, type Conversation } from './ui/state.js';
 import type { Platform } from './platform/contract.js';
 import { runUiUpdate } from './ui/ui-update.js';
 import { mountExtensions } from './ui/extensions.js';
@@ -154,10 +154,12 @@ function buildLocalWorkspaceSnapshot() {
       defaultAgent: store.state.globalDefaults?.agent ?? 'claude',
       defaultCwd: homeDir || '~',
       hostName: remoteController.getState().hostName,
+      defaultPermission: normalizePermission(store.state.globalDefaults?.permission),
       ...(store.state.globalDefaults?.model ? { defaultModel: store.state.globalDefaults.model } : {}),
       ...(store.state.globalDefaults?.effort ? { defaultEffort: store.state.globalDefaults.effort } : {}),
     },
     models: remoteModelCatalogs(store.state),
+    quota: quota.getSnapshot(),
   };
 }
 
@@ -1302,6 +1304,8 @@ function mountChatShell() {
       alignModel(conv);
       store.notify();
     },
+    setPermission: (conv, permission) => persistence.setConversationPermission(conv, permission),
+    refreshQuota: () => void quota.refreshAll({ force: true }),
     runQueueAction: (conv, action, itemId) => runQueueAction(conv, tasks.queue, action, itemId),
     stop: conv => turns.stop(conv),
     answerApproval: (conv, approvalId, allow) => turns.answerApproval(conv, approvalId, allow),

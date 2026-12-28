@@ -34,6 +34,7 @@ export function remoteProjects(state: AppState, commitOf: (path: string) => stri
       defaultAgent: project.defaultAgent,
       defaultModel: project.defaultModel,
       defaultEffort: project.defaultEffort,
+      permission: project.permission,
       ...(label !== null ? { git: { label } } : {}),
     };
   });

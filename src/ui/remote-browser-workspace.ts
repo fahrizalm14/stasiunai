@@ -8,6 +8,8 @@ import { createUiButton, createUiElement } from './primitives.js';
 import { createRemoteComposer, type RemoteComposerHandlers } from './remote-browser-composer.js';
 import type { RemoteConnection } from './remote-browser-connection.js';
 import type { Conversation } from './state.js';
+import { quotaLevel } from '../core/quota.js';
+import { createQuotaButton } from './quota-button.js';
 import type { RemoteBrowserModel } from './remote-browser-model.js';
 import { createSidebarLists, EXPANDED_PROJECTS_KEY } from './sidebar-lists.js';
 
@@ -107,7 +109,9 @@ export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: Remot
     variant: 'custom', className: 'sidebar-footer-icon-btn', icon: 'lock', iconSize: 16,
     ariaLabel: 'Putuskan koneksi', title: 'Putuskan koneksi', onClick: () => handlers.onDisconnect(),
   });
-  footer.append(host, disconnectBtn);
+  const quotaButton = createQuotaButton(anchor => composer.openQuota(anchor));
+  quotaButton.el.hidden = true;
+  footer.append(host, quotaButton.el, disconnectBtn);
   sidebar.append(brand, actions, scrollBody, footer);
 
   // Built with the first host data, because the lists read the expanded projects only once.
@@ -253,9 +257,13 @@ export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: Remot
       if (loadingOlder && (loadingOlder.id !== conv?.id || conv.messages.length > loadingOlder.count)) loadingOlder = null;
       olderBtn.disabled = Boolean(loadingOlder) || view.connection !== 'online';
       if (conv && !blank) renderMessages(conv);
+      const quota = model.quota();
+      quotaButton.el.hidden = !quota;
+      quotaButton.render(quota ? quotaLevel(quota, conv?.activeAgent ?? 'claude', conv?.activeModel) : null);
       composer.render({ state: model.state, conv, online: view.connection === 'online', isDraft, isStarting,
         ...(conv ? { queue: model.queue(conv.id), worktree: model.worktree(conv.id) } : {}),
         commit: model.projectCommit(conv?.projectId),
+        hasPermissions: model.hasPermissions(), quota,
       });
     },
   };

@@ -3,9 +3,10 @@ import type { HostConversationSummary, HostProjectSummary, HostWorkspaceSnapshot
 import type {
   RemoteConversationSnapshot, RemoteMessageSnapshot, RemoteQueueSnapshot, RemoteStepSnapshot, RemoteWorktreeSnapshot,
 } from '../core/remote/conversation-snapshot.js';
-import { applyDraftDefaults, applyModelCatalogs, toAgent, toEffort } from './remote-browser-draft.js';
+import { applyDraftDefaults, applyModelCatalogs, toAgent, toEffort, toPermission } from './remote-browser-draft.js';
 import { createConversation, createStore } from './state.js';
-import type { AgentId, AgentStep, AppState, ChatMessage, Conversation, EffortLevel, Project } from './state.js';
+import type { QuotaSnapshot } from '../core/quota.js';
+import type { AgentId, AgentStep, AppState, ChatMessage, Conversation, EffortLevel, PermissionPreset, Project } from './state.js';
 
 function toStep(raw: RemoteStepSnapshot): AgentStep {
   return {
@@ -72,7 +73,7 @@ function toProject(raw: HostProjectSummary, previous: Project | undefined): Proj
   const fields = {
     id: raw.id, name: raw.name, path: raw.path, remote: false, archived: false,
     defaultAgent: toAgent(raw.defaultAgent) ?? null, defaultModel: raw.defaultModel ?? null,
-    defaultEffort: toEffort(raw.defaultEffort) ?? null, permission: null, createdAt: now, updatedAt: now,
+    defaultEffort: toEffort(raw.defaultEffort) ?? null, permission: toPermission(raw.permission) ?? null, createdAt: now, updatedAt: now,
   };
   return previous ? Object.assign(previous, fields) : fields;
 }
@@ -102,6 +103,12 @@ export interface RemoteBrowserModel {
   /** Give the unsent chat its own worktree; ignored outside a Git project. */
   setDraftWorktree: (useWorktree: boolean) => void;
   setModel: (id: string, agent: AgentId, model: string, effort: EffortLevel) => void;
+  /** `null` follows the project or the Mac settings again. */
+  setPermission: (id: string, permission: PermissionPreset | null) => void;
+  /** False for a Mac with an older app, which cannot change permissions from here. */
+  hasPermissions: () => boolean;
+  /** Null when the Mac does not share its quota. */
+  quota: () => QuotaSnapshot | null;
   clear: () => void;
 }
 
@@ -113,12 +120,19 @@ export function createRemoteBrowserModel(): RemoteBrowserModel {
   const worktrees = new Map<string, RemoteWorktreeSnapshot>();
   const commits = new Map<string, string>();
   let settings: HostWorkspaceSnapshot['settings'] | null = null;
+  let quota: QuotaSnapshot | null = null;
   let draft: Conversation | null = null;
   let draftSent = false;
   let draftModelChosen = false;
 
+  function inheritedPermission(conv: Conversation): PermissionPreset {
+    const project = state.projects.find(item => item.id === conv.projectId);
+    return toPermission(project?.permission) ?? toPermission(settings?.defaultPermission) ?? 'edit';
+  }
+
   function applyDefaults(): void {
     if (!draft) return;
+    if (!draft.permissionOverride) draft.activePermission = inheritedPermission(draft);
     const project = state.projects.find(item => item.id === draft?.projectId);
     draft.cwd = project?.path ?? settings?.defaultCwd ?? '~';
     const offered = state.modelsByAgent[draft.activeAgent].some(model => model.id === draft?.activeModel);
@@ -127,6 +141,7 @@ export function createRemoteBrowserModel(): RemoteBrowserModel {
 
   function clear(): void {
     settings = null;
+    quota = null;
     draft = null;
     draftSent = false;
     draftModelChosen = false;
@@ -154,6 +169,8 @@ export function createRemoteBrowserModel(): RemoteBrowserModel {
     queue: id => queues.get(id),
     worktree: id => worktrees.get(id),
     projectCommit,
+    hasPermissions: () => settings?.defaultPermission !== undefined,
+    quota: () => quota,
 
     applyWorkspace(workspace) {
       const projects = new Map(state.projects.map(project => [project.id, project]));
@@ -177,6 +194,8 @@ export function createRemoteBrowserModel(): RemoteBrowserModel {
       });
       state.visibleConversationIds = state.conversations.map(conv => conv.id);
       settings = workspace.settings;
+      // The Mac's clock reading is old by the time a reset is checked here.
+      quota = workspace.quota ? { ...workspace.quota, now: undefined } : null;
       applyModelCatalogs(state, workspace.models);
       if (draft && summaries.has(draft.id)) {
         draft.persisted = true;
@@ -203,6 +222,9 @@ export function createRemoteBrowserModel(): RemoteBrowserModel {
       conv.activeAgent = toAgent(snapshot.activeAgent) ?? conv.activeAgent;
       conv.activeModel = snapshot.activeModel;
       conv.activeEffort = toEffort(snapshot.activeEffort) ?? conv.activeEffort;
+      conv.activePermission = toPermission(snapshot.permission) ?? conv.activePermission;
+      conv.permissionOverride = snapshot.permissionOverride ?? conv.permissionOverride;
+      conv.remote = snapshot.remote ?? false;
       conv.running = snapshot.running;
       conv.updatedAt = snapshot.updatedAt;
       // From here on the Mac tells which folder the chat uses.
@@ -270,6 +292,12 @@ export function createRemoteBrowserModel(): RemoteBrowserModel {
       conv.activeAgent = agent;
       conv.activeModel = modelId;
       conv.activeEffort = effort;
+    },
+    setPermission(id, permission) {
+      const conv = find(id);
+      if (!conv) return;
+      conv.permissionOverride = permission !== null;
+      conv.activePermission = permission ?? inheritedPermission(conv);
     },
   };
 }

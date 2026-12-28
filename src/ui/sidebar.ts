@@ -1,3 +1,4 @@
+import { createQuotaButton } from './quota-button.js';
 import { createUiButton } from './primitives.js';
 // Left sidebar component: brand, icon nav (new chat, search modal trigger), collapsible projects, conversations, footer.
 
@@ -176,44 +177,11 @@ export function createSidebar(container: HTMLElement, handlers: SidebarHandlers)
   settingsBtn.appendChild(settingsLabel);
   settingsBtn.addEventListener('click', () => handlers.onOpenSettings());
 
-  const quotaBtn = createUiButton({ variant: 'custom', className: 'sidebar-footer-icon-btn btn-quota has-text' });
-  quotaBtn.title = 'Kuota';
-  quotaBtn.setAttribute('aria-label', 'Kuota');
-  quotaBtn.setAttribute('aria-haspopup', 'dialog');
-  quotaBtn.setAttribute('aria-expanded', 'false');
-  // Ring meter: remaining 5-hour quota of the selected agent.
-  const SVG_NS = 'http://www.w3.org/2000/svg';
-  const RING_R = 7;
-  const RING_LEN = 2 * Math.PI * RING_R;
-  const quotaMeter = document.createElementNS(SVG_NS, 'svg');
-  quotaMeter.setAttribute('class', 'quota-ring');
-  quotaMeter.setAttribute('viewBox', '0 0 20 20');
-  quotaMeter.setAttribute('width', '20');
-  quotaMeter.setAttribute('height', '20');
-  quotaMeter.setAttribute('aria-hidden', 'true');
-  const ringTrack = document.createElementNS(SVG_NS, 'circle');
-  ringTrack.setAttribute('class', 'quota-ring-track');
-  const quotaFill = document.createElementNS(SVG_NS, 'circle');
-  quotaFill.setAttribute('class', 'quota-ring-fill');
-  for (const circle of [ringTrack, quotaFill]) {
-    circle.setAttribute('cx', '10');
-    circle.setAttribute('cy', '10');
-    circle.setAttribute('r', String(RING_R));
-  }
-  quotaFill.setAttribute('stroke-dasharray', String(RING_LEN));
-  quotaFill.setAttribute('transform', 'rotate(-90 10 10)');
-  quotaMeter.append(ringTrack, quotaFill);
-  // Always show a number or a dash next to the ring, never an empty circle on its own.
-  const quotaText = document.createElement('span');
-  quotaText.className = 'quota-text';
-  quotaText.setAttribute('aria-hidden', 'true');
-  quotaText.textContent = '–';
-  quotaBtn.append(quotaMeter, quotaText);
-  quotaBtn.addEventListener('click', () => handlers.onOpenQuota?.(quotaBtn));
+  const quotaButton = createQuotaButton(anchor => handlers.onOpenQuota?.(anchor));
 
   const remoteSwitcher = handlers.remote ? createRemoteHostSwitcher(handlers.remote, container.ownerDocument?.body) : null;
 
-  footer.append(settingsBtn, quotaBtn);
+  footer.append(settingsBtn, quotaButton.el);
 
   container.replaceChildren(...(remoteSwitcher ? [brandRow, actions, scrollBody, remoteSwitcher.el, footer] : [brandRow, actions, scrollBody, footer]));
 
@@ -268,15 +236,7 @@ export function createSidebar(container: HTMLElement, handlers: SidebarHandlers)
       modeBadge.hidden = true;
     }
 
-    const level = handlers.getQuotaLevel?.(state) ?? null;
-    const remaining = level && typeof level.remaining === 'number' ? level.remaining : null;
-    const shown = remaining === null ? 0 : level?.tone === 'danger' ? 1 : remaining;
-    quotaFill.setAttribute('stroke-dashoffset', String(RING_LEN * (1 - shown)));
-    quotaMeter.dataset.tone = remaining === null ? 'unknown' : level?.tone || 'normal';
-    quotaText.textContent = remaining === null ? '–' : `${Math.round(Math.max(0, Math.min(1, remaining)) * 100)}%`;
-    const quotaTitle = level?.title || 'Kuota belum diketahui';
-    quotaBtn.title = quotaTitle;
-    quotaBtn.setAttribute('aria-label', `Kuota: ${quotaTitle}`);
+    quotaButton.render(handlers.getQuotaLevel?.(state) ?? null);
 
     latestState = state;
     remoteSwitcher?.render();

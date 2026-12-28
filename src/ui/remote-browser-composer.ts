@@ -1,5 +1,6 @@
 // Phone composer: the desktop composer card reduced to a draft, the turn dock and one send/stop button.
 import { t } from '../core/i18n/index.js';
+import { isAgentQuotaExhausted, type QuotaSnapshot } from '../core/quota.js';
 import { getAgentLabel } from './agents.js';
 import { getEffortLabel, openModelMenu } from './model-menu.js';
 import { createPopover } from './popover.js';
@@ -10,9 +11,11 @@ import { createTurnDock } from './turn-dock.js';
 import { selectedModel } from './state.js';
 import { createQueueStrip } from './task-panel.js';
 import { phoneQueueSource, type RemoteQueueAction } from './remote-queue.js';
+import { openQuotaPopover } from './quota-popover.js';
+import { createRemotePermissionPill } from './remote-permission-pill.js';
 import { createRemoteWorktreePill } from './remote-worktree-pill.js';
 import type { RemoteQueueSnapshot, RemoteWorktreeSnapshot } from '../core/remote/conversation-snapshot.js';
-import type { AgentId, AppState, Conversation, EffortLevel } from './state.js';
+import type { AgentId, AppState, Conversation, EffortLevel, PermissionPreset } from './state.js';
 
 export interface RemoteComposerView {
   state: AppState;
@@ -26,10 +29,16 @@ export interface RemoteComposerView {
   worktree?: RemoteWorktreeSnapshot;
   /** Latest commit of the chat's Git project, or null. */
   commit: string | null;
+  /** The Mac accepts permission changes from a phone. */
+  hasPermissions: boolean;
+  /** Null when the Mac does not share its quota. */
+  quota: QuotaSnapshot | null;
 }
 
 export interface RemoteComposerHandlers {
   onSelectModel: (conversationId: string, agent: AgentId, model: string, effort: EffortLevel) => void;
+  onSelectPermission: (conversationId: string, permission: PermissionPreset | null) => void;
+  onRefreshQuota: () => void;
   onSelectProject: (projectId: string | null) => void;
   onSelectWorktree: (useWorktree: boolean) => void;
   onQueueAction: (conversationId: string, action: RemoteQueueAction, itemId?: string) => void;
@@ -73,8 +82,11 @@ export function createRemoteComposer(mountPoint: HTMLElement, handlers: RemoteCo
   const modelIcon = createUiElement('span', 'pill-icon-slot');
   const modelLabel = createUiElement('span', 'pill-label');
   const effortLabel = createUiElement('span', 'pill-muted');
-  model.append(modelIcon, modelLabel, effortLabel, createIcon('chevron-down', { size: 13, className: 'pill-chevron' }));
-  barLeft.append(model);
+  const quotaBadge = createUiElement('span', 'pill-quota-badge', t('composer.model.quota_exhausted'));
+  quotaBadge.hidden = true;
+  model.append(modelIcon, modelLabel, effortLabel, quotaBadge, createIcon('chevron-down', { size: 13, className: 'pill-chevron' }));
+  const permission = createRemotePermissionPill(popover, (id, value) => handlers.onSelectPermission(id, value));
+  barLeft.append(model, permission.el);
   const sendBtn = createUiButton({ variant: 'custom', className: 'btn-send' });
   barRight.append(sendBtn);
   bar.append(barLeft, barRight);
@@ -93,6 +105,8 @@ export function createRemoteComposer(mountPoint: HTMLElement, handlers: RemoteCo
   let isDraft = false;
   let isStarting = false;
   let shownAgent = '';
+  let quota: QuotaSnapshot | null = null;
+  let quotaPopover: ReturnType<typeof openQuotaPopover> = null;
 
   const dock = createTurnDock({
     onAnswerApproval(messageId, approvalId, allow) {
@@ -116,12 +130,23 @@ export function createRemoteComposer(mountPoint: HTMLElement, handlers: RemoteCo
   });
   queueSlot.append(strip.el);
 
+  function openQuota(anchor: HTMLElement): void {
+    if (!quota) return;
+    let latest = quota;
+    quotaPopover = openQuotaPopover(popover, {
+      anchor,
+      getSnapshot: () => (latest = quota ?? latest),
+      onRefresh: () => handlers.onRefreshQuota(),
+    });
+  }
+
   function openModels(): void {
     const target = conv;
     if (!target || !state) return;
     openModelMenu(popover, {
       anchor: model, state, conv: target,
       onSelectModel: (agent, modelId, effort) => handlers.onSelectModel(target.id, agent, modelId, effort),
+      ...(quota ? { getQuota: () => quota, onOpenQuota: openQuota } : {}),
     });
   }
 
@@ -200,6 +225,7 @@ export function createRemoteComposer(mountPoint: HTMLElement, handlers: RemoteCo
 
   return {
     el,
+    openQuota,
     /** Put a rejected message back, unless the user already wrote something else. */
     restoreDraft(conversationId: string, text: string): void {
       const current = conv?.id === conversationId ? textarea.value : drafts.get(conversationId) ?? '';
@@ -219,6 +245,9 @@ export function createRemoteComposer(mountPoint: HTMLElement, handlers: RemoteCo
       isStarting = view.isStarting;
       conv = next;
       online = view.online;
+      quota = view.quota;
+      mountPoint.classList.toggle('has-host-quota', Boolean(quota));
+      quotaPopover?.refresh();
       el.hidden = !next;
       if (!next) return;
       if (switched) {
@@ -243,8 +272,12 @@ export function createRemoteComposer(mountPoint: HTMLElement, handlers: RemoteCo
       modelLabel.textContent = chosen?.label ?? (next.activeModel || getAgentLabel(next.activeAgent));
       effortLabel.textContent = chosen?.efforts?.length ? getEffortLabel(next.activeEffort) : '';
       effortLabel.hidden = !effortLabel.textContent;
-      model.disabled = !view.online || view.isStarting || (!next.loaded && !view.isDraft);
-      model.setAttribute('aria-label', `Model: ${modelLabel.textContent}`);
+      const locked = !view.online || view.isStarting || (!next.loaded && !view.isDraft);
+      const exhausted = isAgentQuotaExhausted(quota, next.activeAgent, chosen?.id || next.activeModel);
+      quotaBadge.hidden = !exhausted;
+      model.disabled = locked;
+      model.setAttribute('aria-label', `Model: ${modelLabel.textContent}${exhausted ? ` · ${quotaBadge.textContent}` : ''}`);
+      permission.render({ conv: next, supported: view.hasPermissions, disabled: locked });
       syncButton();
     },
   };

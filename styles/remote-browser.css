@@ -36,10 +36,10 @@
   display: none;
 }
 
-/* The phone does not receive quota data from the Mac. */
-.is-remote-client .model-quota-text,
-.is-remote-client .model-menu-body > .popover-item.is-disabled:last-child,
-.is-remote-client .model-menu-body > .popover-divider:nth-last-child(2) {
+/* A Mac with an older app does not share its quota. */
+.is-remote-client:not(.has-host-quota) .model-quota-text,
+.is-remote-client:not(.has-host-quota) .model-menu-body > .popover-item.is-disabled:last-child,
+.is-remote-client:not(.has-host-quota) .model-menu-body > .popover-divider:nth-last-child(2) {
   display: none;
 }
 .is-remote-client .popover-menu { min-width: 0; max-width: calc(100vw - 16px); }
@@ -165,4 +165,9 @@
   .is-remote-client .btn-send { width: 40px; height: 40px; }
   .is-remote-client .sidebar :is(.sidebar-item-row, .sidebar-more-btn, .conv-item, .project-item) { min-height: 44px; }
   .is-remote-client .turn-dock-actions button { min-height: 40px; padding-inline: 16px; }
+}
+
+/* The phone composer has fewer pills, so the permission keeps its name. */
+.is-remote-client .pill-permission .pill-label {
+  display: inline;
 }

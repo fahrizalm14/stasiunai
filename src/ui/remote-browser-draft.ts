@@ -1,10 +1,15 @@
 // Defaults of a chat started on the phone: the same project → Mac order the host uses.
 import type { HostProjectSummary, HostWorkspaceSnapshot } from '../core/remote/host-manager.js';
 import { resolveModelEffort } from './model-menu.js';
-import type { AgentId, AppState, Conversation, EffortLevel } from './state.js';
+import type { AgentId, AppState, Conversation, EffortLevel, PermissionPreset } from './state.js';
 
 const AGENTS: readonly AgentId[] = ['claude', 'codex', 'agy'];
 const EFFORTS: readonly EffortLevel[] = ['low', 'medium', 'high', 'max'];
+const PERMISSIONS: readonly PermissionPreset[] = ['read-only', 'ask', 'edit'];
+
+export function toPermission(value: unknown): PermissionPreset | undefined {
+  return PERMISSIONS.find(permission => permission === value);
+}
 
 export function toAgent(value: string | null | undefined): AgentId | undefined {
   return AGENTS.find(agent => agent === value);

@@ -110,6 +110,7 @@ test('the phone composer shows the queue and the worktree pill', () => withDOM(a
     composer.render({
       state: model.state, conv, online: true, isDraft, isStarting: false,
       queue: model.queue(conv.id), worktree: model.worktree(conv.id), commit: model.projectCommit(conv.projectId),
+      hasPermissions: model.hasPermissions(), quota: model.quota(),
     });
   };
   const pill = () => requireElement<HTMLButtonElement>(composer.el, '.pill-worktree');

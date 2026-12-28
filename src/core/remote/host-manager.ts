@@ -1,4 +1,5 @@
 // Stage 5: multi-host computer switcher with strict per-host workspace and command isolation.
+import type { QuotaSnapshot } from '../quota.js';
 import type { HostConnectionStatus, RemoteHostProfile } from './types.js';
 
 /** Sidebar row data. Fields after projectId are optional so older hosts stay readable. */
@@ -20,6 +21,7 @@ export interface HostProjectSummary {
   defaultAgent?: string | null;
   defaultModel?: string | null;
   defaultEffort?: string | null;
+  permission?: string | null;
   /** Latest commit; only sent for a Git project, which can offer a separate worktree. */
   git?: { label: string };
 }
@@ -40,15 +42,19 @@ export interface HostWorkspaceSnapshot {
     hostName: string;
     defaultModel?: string;
     defaultEffort?: string;
+    /** Missing on hosts with an older app, which cannot change permissions remotely. */
+    defaultPermission?: string;
   };
   /** Per agent, so a phone can offer the same model choices. */
   models?: Record<string, HostModelCatalog>;
+  /** Quota last read by the host; missing on hosts with an older app. */
+  quota?: QuotaSnapshot;
 }
 
 export interface HostCommand {
   id?: string;
   type: 'send_message' | 'stop_turn' | 'approve' | 'deny' | 'update_settings' | 'open_conversation'
-    | 'new_chat' | 'set_model' | 'queue_action';
+    | 'new_chat' | 'set_model' | 'queue_action' | 'set_permission' | 'refresh_quota';
   payload: Record<string, unknown>;
 }
 
@@ -82,6 +88,7 @@ function cloneWorkspace(snapshot: HostWorkspaceSnapshot): HostWorkspaceSnapshot 
     ),
     settings: { ...snapshot.settings },
     ...(snapshot.models ? { models: structuredClone(snapshot.models) } : {}),
+    ...(snapshot.quota ? { quota: structuredClone(snapshot.quota) } : {}),
   };
 }
 
