@@ -241,9 +241,25 @@ function readSavedDelivery(saved: unknown): {
   return { sessionNote, extensions };
 }
 
+function scheduleTurnFrame(callback: () => void): void {
+  if (document.hidden) {
+    setTimeout(callback, 0);
+    return;
+  }
+  // A frame queued while visible can stall if the window is hidden before it runs.
+  const timer = setTimeout(() => {
+    cancelAnimationFrame(frame);
+    callback();
+  }, 100);
+  const frame = requestAnimationFrame(() => {
+    clearTimeout(timer);
+    callback();
+  });
+}
+
 export function createChatTurns({
   store, getPlatform, getChats = () => null, getExtensionRepo = () => null, onRunningChange = () => {},
-  onTurnSettled = () => {}, onLimit = () => {}, prepareContext = null, scheduleFrame = requestAnimationFrame,
+  onTurnSettled = () => {}, onLimit = () => {}, prepareContext = null, scheduleFrame = scheduleTurnFrame,
   startTurn = startAgentTurn, attachTurn = attachAgentTurn, ensureModelsLoaded = async () => {}, alignModel = () => {},
   getPermissionEnv = () => ({}), onInputRead = () => {}, onBackgroundSettled = () => {},
   backgroundWork = null, notify = () => {}, onApprovalRequested = () => {},

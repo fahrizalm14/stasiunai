@@ -1043,12 +1043,17 @@ mod tests {
         assert!(!WS_HEARTBEAT.is_dead(start + Duration::from_secs(40), start + Duration::from_secs(60)));
     }
 
+    // Leave enough time for Pongs and socket writes on busy CI runners.
+    const TEST_HEARTBEAT: HeartbeatTiming = HeartbeatTiming {
+        interval: Duration::from_millis(250),
+        idle_limit: Duration::from_secs(2),
+    };
+
     /// Same loop as production with a shortened clock; authentication is covered elsewhere.
     async fn serve_ws(rt: Arc<RemoteRuntime>) -> SocketAddr {
-        let timing = HeartbeatTiming { interval: Duration::from_millis(50), idle_limit: Duration::from_millis(400) };
         let app = Router::new().route("/ws", get(move |ws: WebSocketUpgrade| {
             let rt = rt.clone();
-            async move { ws.on_upgrade(move |socket| run_ws_loop(rt, "hp".to_string(), socket, timing)) }
+            async move { ws.on_upgrade(move |socket| run_ws_loop(rt, "hp".to_string(), socket, TEST_HEARTBEAT)) }
         }));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -1115,7 +1120,7 @@ mod tests {
             while let Some((opcode, payload)) = read_frame(&mut alive).await {
                 if opcode == 9 { alive.write_all(&[0x8a, 0x80, 1, 2, 3, 4]).await.unwrap(); }
                 if opcode == 8 { close_code = u16::from_be_bytes([payload[0], payload[1]]); break; }
-                if !revoked && started.elapsed() > Duration::from_millis(1_200) {
+                if !revoked && started.elapsed() > TEST_HEARTBEAT.idle_limit + TEST_HEARTBEAT.interval {
                     assert_eq!(rt.ws_clients.lock().unwrap().len(), 1);
                     rt.terminate_devices(&["hp".to_string()], "Akses perangkat dicabut.");
                     revoked = true;

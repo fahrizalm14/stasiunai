@@ -68,6 +68,7 @@ import {
 } from './ui/gate.js';
 import { createStorageHandlers } from './ui/storage-handlers.js';
 import { createRemoteController } from './ui/remote-controller.js';
+import { bindRemoteConversationPublishing } from './ui/remote-conversation-publish.js';
 import { createRemoteCommandHandler } from './ui/remote-command-handler.js';
 import { applyModelChoice, parseModelChoice, remoteModelCatalogs, remoteProjects } from './ui/remote-model-choice.js';
 import { inspectRepo } from './core/worktree.js';
@@ -214,30 +215,6 @@ function syncRemoteCheckpoints() {
 }
 
 let remoteConversationStatus: ((conv: Conversation) => { label: string; tone: string } | null) | null = null;
-// Chats that were running at the last publish: their finished state must still reach the phone.
-let remotePublishedRunning = new Set<string>();
-let remotePublishTimer: ReturnType<typeof setTimeout> | null = null;
-function scheduleRemoteConversationPublish() {
-  if (!store.state.storageReady) return;
-  const state = remoteController.getState();
-  if (!state.enabled && !state.used) return;
-  if (remotePublishTimer) return;
-  remotePublishTimer = setTimeout(() => {
-    remotePublishTimer = null;
-    if (!store.state.storageReady) return;
-    const activeId = store.getActiveConversation()?.id;
-    const watched = remoteCommands?.watchedIds();
-    const running = new Set<string>();
-    for (const conv of store.state.conversations) {
-      if (conv.running) running.add(conv.id);
-      if (conv.id === activeId || conv.running || remotePublishedRunning.has(conv.id) || watched?.has(conv.id)) {
-        void remoteController.publishConversation(conv.id, buildRemoteConversation(conv)).catch(() => {});
-      }
-    }
-    remotePublishedRunning = running;
-    syncRemoteCheckpoints();
-  }, 180);
-}
 
 const remoteController = createRemoteController({
   onChanged: () => refreshRemoteUi?.(),
@@ -1256,11 +1233,17 @@ function mountChatShell() {
     runUiUpdate('android', devices.render);
     runUiUpdate('dev servers', () => devServers.render());
     runUiUpdate('agent browser', () => agentBrowser.render());
-    if (state.storageReady && remoteController.isLocalHostActive()) {
-      refreshRemoteProjectGit();
-      remoteController.syncLocalWorkspace(buildLocalWorkspaceSnapshot());
-      scheduleRemoteConversationPublish();
-    }
+  });
+  const stopRemotePublishing = bindRemoteConversationPublishing(store, {
+    getRemoteState: remoteController.getState,
+    isLocalHostActive: remoteController.isLocalHostActive,
+    getWatchedIds: () => remoteCommands?.watchedIds(),
+    refreshProjectGit: refreshRemoteProjectGit,
+    syncLocalWorkspace: () => remoteController.syncLocalWorkspace(buildLocalWorkspaceSnapshot()),
+    publishConversation: conv => {
+      void remoteController.publishConversation(conv.id, buildRemoteConversation(conv)).catch(() => {});
+    },
+    syncCheckpoints: syncRemoteCheckpoints,
   });
   store.notify();
 
@@ -1343,8 +1326,10 @@ function mountChatShell() {
   window.addEventListener('beforeunload', () => {
     clearInterval(remoteSyncTimer);
     clearInterval(peerHealthTimer);
-    if (remotePublishTimer) clearTimeout(remotePublishTimer);
     remotePeerRuntime.dispose();
+  });
+  window.addEventListener('pagehide', event => {
+    if (!event.persisted) stopRemotePublishing();
   });
 
   // Always confirm before closing/reloading in desktop mode; otherwise warn only when busy or dirty (SPEC §4).

@@ -1,6 +1,6 @@
 import { lockData, LOCK_FILE, LOCK_SQL } from '../src/platform/data-lock.js';
 import { createRelaySessions } from '../src/platform/relay-sessions.js';
-import { createTauriPlatform, createTauriRelay, keepTauriLinksOutside, setTauriQuitGuard } from '../src/platform/tauri.js';
+import { createTauriPlatform, createTauriRelay, keepTauriLinksOutside, setTauriKeepAliveOnClose, setTauriQuitGuard } from '../src/platform/tauri.js';
 import type { BrowserEvent } from '../src/platform/contract.js';
 import { createArtifactFrame, releaseArtifactPreview } from '../src/ui/artifact-preview.js';
 import { createAppBridge } from '../src/ui/mcp-app/bridge.js';
@@ -557,6 +557,7 @@ busy.onOutput('stdout', chunk => {
 });
 save('visibility', `${document.visibilityState}\n`);
 document.addEventListener('visibilitychange', () => save('visibility', `${document.visibilityState}\n`));
+await setTauriKeepAliveOnClose(true);
 await setTauriQuitGuard({ title: 'Contract', message: 'Busy', quit: 'Quit', cancel: 'Cancel' });
 setInterval(() => void platform.fs.exists(`${home}/allow-quit`).then(allowed => allowed ? setTauriQuitGuard(null) : undefined), 250);
 
