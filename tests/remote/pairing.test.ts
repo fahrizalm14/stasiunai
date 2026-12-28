@@ -131,6 +131,12 @@ describe('Stage 3 pairing QR & 6-digit PIN auth', () => {
     expect(terminated).toEqual([[devA.device.id], [devB.device.id]]);
     expect(restarted.activeDeviceCount()).toBe(0);
 
+    // A removed device leaves the list and its old token stays useless.
+    expect(await restarted.removeDevice(devB.device.id)).toBe(true);
+    expect(await restarted.removeDevice(devB.device.id)).toBe(false);
+    expect(restarted.listDevices().map(device => device.id)).toEqual([devA.device.id]);
+    expect(await restarted.authenticateWithPin(devB.deviceToken, '654321')).toMatchObject({ ok: false, code: 'UNPAIRED' });
+
     // Local host always allowed.
     expect(await restarted.authorizeRequest({ isLocalHost: true })).toMatchObject({ ok: true });
   });

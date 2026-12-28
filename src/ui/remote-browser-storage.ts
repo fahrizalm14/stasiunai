@@ -83,9 +83,9 @@ export function createRemoteBrowserStorage(
       try { sessionStore.removeItem(sesKey); } catch { /* ignore */ }
     },
 
-    /** Handle fatal host auth errors cleanly (DEVICE_REVOKED wipes device pairing). */
+    /** Handle fatal host auth errors: a revoked or removed device loses its pairing and must scan a new QR. */
     handleAuthFailure(code?: string, status?: number): 'revoked' | 'locked' | 'unauthenticated' {
-      if (code === 'DEVICE_REVOKED' || status === 403 && code === 'DEVICE_REVOKED') {
+      if (code === 'DEVICE_REVOKED' || code === 'UNPAIRED') {
         this.clearDevice();
         return 'revoked';
       }

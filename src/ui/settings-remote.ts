@@ -42,6 +42,7 @@ export interface RemoteSettingsHandlers {
   onDisconnectDevice: (deviceId: string) => Promise<void>;
   onDisconnectAll: () => Promise<void>;
   onRevokeDevice: (deviceId: string) => Promise<void>;
+  onRemoveDevice: (deviceId: string) => Promise<void>;
   onUnlockDevice: (deviceId: string) => Promise<void>;
   onOpenSideChat?: (prompt: string) => void;
   onConnectPeer?: () => void;
@@ -385,7 +386,7 @@ export function createRemoteSettings(handlers: RemoteSettingsHandlers) {
     if (!devices.length) {
       return settingsSection(
         'Perangkat terdaftar',
-        'Putuskan meminta PIN ulang. Cabut mewajibkan pairing QR baru.',
+        'Putuskan meminta PIN ulang. Cabut mewajibkan pairing QR baru, lalu perangkat bisa dihapus dari daftar.',
         settingsRow(rowMeta('Belum ada perangkat terdaftar', 'Buat QR pairing untuk menambahkan HP atau browser lain.')),
       );
     }
@@ -411,6 +412,10 @@ export function createRemoteSettings(handlers: RemoteSettingsHandlers) {
           await handlers.onRevokeDevice(device.id);
           setNotice(`Akses "${device.name}" dicabut.`);
         },
+        async onRemove() {
+          await handlers.onRemoveDevice(device.id);
+          setNotice(`"${device.name}" dihapus dari daftar.`);
+        },
       }));
       const detail = device.locked ? '3 kali salah PIN' : `Terakhir aktif: ${formatClock(device.lastSeenAt)}`;
       return settingsRow(rowMeta(device.name, detail), actions);
@@ -430,7 +435,7 @@ export function createRemoteSettings(handlers: RemoteSettingsHandlers) {
       ));
     }
 
-    return settingsSection('Perangkat terdaftar', 'Putuskan meminta PIN ulang. Cabut mewajibkan pairing QR baru.', ...rows);
+    return settingsSection('Perangkat terdaftar', 'Putuskan meminta PIN ulang. Cabut mewajibkan pairing QR baru, lalu perangkat bisa dihapus dari daftar.', ...rows);
   }
 
   function buildPeerAccessSection(onConnectPeer: () => void): HTMLElement {

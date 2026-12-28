@@ -70,6 +70,7 @@
     "allow-remote-disconnect-device",
     "allow-remote-disconnect-all",
     "allow-remote-revoke-device",
+    "allow-remote-remove-device",
     "allow-remote-unlock-device",
     "allow-remote-publish-workspace",
     "allow-remote-publish-conversation",

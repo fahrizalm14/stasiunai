@@ -1,5 +1,8 @@
 // Runs commands sent by a paired phone on this Mac, without changing which chat is open here.
 import type { HostCommand } from '../core/remote/host-manager.js';
+import { INITIAL_SNAPSHOT_MESSAGES, MAX_SNAPSHOT_MESSAGES } from '../core/remote/conversation-snapshot.js';
+import type { RemoteModelChoice } from './remote-model-choice.js';
+import { toQueueAction, type RemoteQueueAction } from './remote-queue.js';
 import type { ChatMessage, Conversation } from './state.js';
 
 export interface RemoteCommandResult {
@@ -16,6 +19,16 @@ export interface RemoteCommandHandlerOptions {
   /** Send the chat to connected phones. `force` resends it even when nothing changed. */
   publish: (conv: Conversation, options?: { force?: boolean }) => void;
   submit: (conv: Conversation, text: string) => Promise<boolean>;
+  /** True for a project registered on this Mac that is not archived. */
+  hasProject: (id: string) => boolean;
+  /** True when a new chat of this project can get its own worktree. */
+  canUseWorktree: (projectId: string) => Promise<boolean>;
+  createChat: (projectId: string | null, id: string) => Promise<Conversation>;
+  discardChat: (conv: Conversation) => void;
+  /** Null when this Mac does not offer the requested agent, model or effort. */
+  parseModel: (payload: Record<string, unknown>) => RemoteModelChoice | null;
+  setModel: (conv: Conversation, choice: RemoteModelChoice) => void;
+  runQueueAction: (conv: Conversation, action: RemoteQueueAction, itemId: string) => Promise<RemoteCommandResult>;
   stop: (conv: Conversation) => void;
   answerApproval: (conv: Conversation, approvalId: string, allow: boolean) => boolean;
   answerQuestion: (conv: Conversation, message: ChatMessage, answer: string) => Promise<boolean>;
@@ -27,6 +40,8 @@ export interface RemoteCommandHandlerOptions {
 const MAX_PROMPT_CHARS = 20_000;
 // Chats a phone opened recently keep receiving updates even while idle on this Mac.
 const MAX_WATCHED = 6;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const INVALID_MODEL: RemoteCommandResult = { ok: false, message: 'Model tidak tersedia di Mac.' };
 const NOT_FOUND: RemoteCommandResult = { ok: false, message: 'Percakapan tidak ditemukan di Mac.' };
 
 function text(value: unknown): string {
@@ -35,11 +50,18 @@ function text(value: unknown): string {
 
 export function createRemoteCommandHandler(options: RemoteCommandHandlerOptions) {
   const watched = new Set<string>();
+  // How many recent messages each opened chat sends to the phone.
+  const limits = new Map<string, number>();
+  const creating = new Set<string>();
 
   function watch(id: string): void {
     watched.delete(id);
     watched.add(id);
-    while (watched.size > MAX_WATCHED) watched.delete(watched.values().next().value as string);
+    while (watched.size > MAX_WATCHED) {
+      const oldest = watched.values().next().value as string;
+      watched.delete(oldest);
+      limits.delete(oldest);
+    }
   }
 
   /** An unknown ID must never fall back to the chat open on this Mac: the message would land in the wrong chat. */
@@ -55,6 +77,10 @@ export function createRemoteCommandHandler(options: RemoteCommandHandlerOptions)
     const conv = resolve(command);
     if (!conv) return NOT_FOUND;
     watch(conv.id);
+    const limit = command.payload.limit;
+    if (typeof limit === 'number' && Number.isInteger(limit) && limit > 0) {
+      limits.set(conv.id, Math.min(limit, MAX_SNAPSHOT_MESSAGES));
+    }
     await options.ensureLoaded(conv);
     options.publish(conv, { force: true });
     return conv.loaded
@@ -79,6 +105,7 @@ export function createRemoteCommandHandler(options: RemoteCommandHandlerOptions)
     if ((!prompt && !dismissing) || prompt.length > MAX_PROMPT_CHARS) return { ok: false, message: 'Pesan tidak valid.' };
     const conv = resolve(command);
     if (!conv) return NOT_FOUND;
+    if (creating.has(conv.id)) return { ok: false, message: 'Chat ini masih disiapkan di Mac. Tunggu sebentar.' };
     watch(conv.id);
     await options.ensureLoaded(conv);
     if (!conv.loaded) return { ok: false, message: conv.loadError || 'Riwayat percakapan belum bisa dibuka di Mac.' };
@@ -88,6 +115,86 @@ export function createRemoteCommandHandler(options: RemoteCommandHandlerOptions)
     return accepted
       ? { ok: true, message: 'Pesan dikirim ke agen.' }
       : { ok: false, message: 'Pesan belum bisa dikirim. Coba lagi.' };
+  }
+
+  /** Remove a chat whose first message was not accepted, so no empty chat stays behind. */
+  function abandon(id: string, conv: Conversation | null): RemoteCommandResult {
+    if (conv) options.discardChat(conv);
+    // A chat that was already stored stays, so the phone can send its message again there.
+    if (conv && options.getConversations().includes(conv)) {
+      options.publish(conv, { force: true });
+      return {
+        ok: false,
+        message: conv.workdirMode === 'worktree' && !conv.worktree
+          ? 'Worktree belum bisa dibuat di Mac. Coba kirim lagi.' : 'Chat baru belum bisa dimulai. Coba lagi.',
+      };
+    }
+    watched.delete(id);
+    return { ok: false, message: 'Chat baru belum bisa dimulai. Coba lagi.' };
+  }
+
+  async function newChat(command: HostCommand): Promise<RemoteCommandResult> {
+    const { payload } = command;
+    const prompt = text(payload.text);
+    if (!prompt || prompt.length > MAX_PROMPT_CHARS) return { ok: false, message: 'Pesan tidak valid.' };
+    const id = text(payload.conversationId);
+    if (!UUID.test(id)) return { ok: false, message: 'ID percakapan tidak valid.' };
+    if (creating.has(id) || options.getConversations().some(conv => conv.id === id)) {
+      return { ok: false, message: 'Percakapan ini sudah ada di Mac.' };
+    }
+    const projectId = text(payload.projectId) || null;
+    if (projectId && !options.hasProject(projectId)) return { ok: false, message: 'Proyek tidak terdaftar di Mac.' };
+    // Without a choice the chat keeps the defaults of its project or this Mac.
+    const choice = payload.agent === undefined ? null : options.parseModel(payload);
+    if (payload.agent !== undefined && !choice) return INVALID_MODEL;
+    const useWorktree = payload.worktree === true;
+    creating.add(id);
+    let conv: Conversation | null = null;
+    try {
+      if (useWorktree && !(projectId && await options.canUseWorktree(projectId))) {
+        return { ok: false, message: 'Worktree hanya tersedia untuk proyek Git.' };
+      }
+      conv = await options.createChat(projectId, id);
+      if (choice) options.setModel(conv, choice);
+      if (useWorktree) conv.workdirMode = 'worktree';
+      watch(id);
+      if (!await options.submit(conv, prompt)) return abandon(id, conv);
+      options.publish(conv, { force: true });
+      return { ok: true, message: 'Chat baru dimulai.' };
+    } catch {
+      return abandon(id, conv);
+    } finally {
+      creating.delete(id);
+    }
+  }
+
+  async function setModel(command: HostCommand): Promise<RemoteCommandResult> {
+    const conv = resolve(command);
+    if (!conv) return NOT_FOUND;
+    const choice = options.parseModel(command.payload);
+    if (!choice) return INVALID_MODEL;
+    await options.ensureLoaded(conv);
+    if (!conv.loaded) return { ok: false, message: conv.loadError || 'Riwayat percakapan belum bisa dibuka di Mac.' };
+    options.setModel(conv, choice);
+    options.publish(conv, { force: true });
+    return { ok: true, message: 'Model diganti.' };
+  }
+
+  async function changeQueue(command: HostCommand): Promise<RemoteCommandResult> {
+    const conv = resolve(command);
+    if (!conv) return NOT_FOUND;
+    const action = toQueueAction(command.payload.action);
+    if (!action) return { ok: false, message: 'Tindakan antrean tidak dikenal.' };
+    watch(conv.id);
+    await options.ensureLoaded(conv);
+    if (!conv.loaded) return { ok: false, message: conv.loadError || 'Riwayat percakapan belum bisa dibuka di Mac.' };
+    try {
+      return await options.runQueueAction(conv, action, text(command.payload.itemId));
+    } catch {
+      return { ok: false, message: 'Antrean belum bisa diubah. Coba lagi.' };
+    } finally {
+      options.publish(conv, { force: true });
+    }
   }
 
   function stop(command: HostCommand): RemoteCommandResult {
@@ -118,6 +225,9 @@ export function createRemoteCommandHandler(options: RemoteCommandHandlerOptions)
     if (command.type === 'open_conversation') return open(command);
     if (!options.isReady()) return { ok: false, message: 'Host belum siap menjalankan perintah.' };
     if (command.type === 'send_message') return send(command);
+    if (command.type === 'new_chat') return newChat(command);
+    if (command.type === 'set_model') return setModel(command);
+    if (command.type === 'queue_action') return changeQueue(command);
     if (command.type === 'stop_turn') return stop(command);
     if (command.type === 'approve' || command.type === 'deny') return answerApproval(command, command.type === 'approve');
     if (command.type === 'update_settings') {
@@ -129,5 +239,9 @@ export function createRemoteCommandHandler(options: RemoteCommandHandlerOptions)
     return { ok: false, message: 'Perintah remote tidak didukung.' };
   }
 
-  return { handle, watchedIds: (): ReadonlySet<string> => watched };
+  return {
+    handle,
+    watchedIds: (): ReadonlySet<string> => watched,
+    limitFor: (id: string): number => limits.get(id) ?? INITIAL_SNAPSHOT_MESSAGES,
+  };
 }

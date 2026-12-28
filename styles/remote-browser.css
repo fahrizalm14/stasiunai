@@ -36,6 +36,18 @@
   display: none;
 }
 
+/* The phone does not receive quota data from the Mac. */
+.is-remote-client .model-quota-text,
+.is-remote-client .model-menu-body > .popover-item.is-disabled:last-child,
+.is-remote-client .model-menu-body > .popover-divider:nth-last-child(2) {
+  display: none;
+}
+.is-remote-client .popover-menu { min-width: 0; max-width: calc(100vw - 16px); }
+.is-remote-client .pill-folder:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
 /* Safe areas: notch at the top, home indicator at the bottom */
 .is-remote-client .chat-topbar {
   box-sizing: content-box;
@@ -68,6 +80,11 @@
   text-align: center;
   font-size: var(--text-xs);
   color: var(--text-muted);
+}
+.remote-history-older {
+  display: flex;
+  justify-content: center;
+  padding-bottom: 8px;
 }
 .remote-history-reload {
   display: flex;
@@ -130,6 +147,17 @@
   .is-remote-client :is(textarea, input) { font-size: 16px; }
   .is-remote-client :is(.sidebar-toggle-btn, .sidebar-footer-icon-btn),
   .is-remote-client.is-sidebar-collapsed .topbar-sidebar-btn {
+    width: 44px;
+    height: 44px;
+  }
+  .is-remote-client :is(.composer-pill, .popover-item, .btn-new-chat, .remote-history-older button) { min-height: 44px; }
+  .is-remote-client .composer-queue-btn { width: 44px; height: 44px; opacity: 1; }
+  .is-remote-client .composer-queue-link { min-height: 44px; padding-inline: 8px; }
+  .is-remote-client .composer-queue-note { flex-wrap: wrap; }
+  .is-remote-client .remote-new-chat-btn,
+  .is-remote-client .model-item-chevron {
+    display: inline-grid;
+    place-items: center;
     width: 44px;
     height: 44px;
   }

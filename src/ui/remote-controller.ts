@@ -15,6 +15,7 @@ import {
   publishTauriRemoteEvent,
   publishTauriRemoteWorkspace,
   rejectTauriRemotePairing,
+  removeTauriRemoteDevice,
   revokeTauriRemoteDevice,
   setTauriKeepAliveOnClose,
   setTauriLaunchAgent,
@@ -440,6 +441,16 @@ export function createRemoteController(options: RemoteControllerOptions = {}) {
     notify();
   }
 
+  async function removeDevice(deviceId: string): Promise<void> {
+    if (tauriActive) {
+      await removeTauriRemoteDevice(deviceId);
+      await refreshTauriState();
+      return;
+    }
+    await pairing.removeDevice(deviceId);
+    notify();
+  }
+
   const settingsHandlers: RemoteSettingsHandlers = {
     localPort,
     getState: () => currentState(),
@@ -639,6 +650,7 @@ export function createRemoteController(options: RemoteControllerOptions = {}) {
       await pairing.revokeDevice(deviceId);
       notify();
     },
+    onRemoveDevice: removeDevice,
     onUnlockDevice: async (deviceId) => {
       if (tauriActive) {
         await unlockTauriRemoteDevice(deviceId);
@@ -690,6 +702,7 @@ export function createRemoteController(options: RemoteControllerOptions = {}) {
       await pairing.revokeDevice(deviceId);
       notify();
     },
+    onRemoveDevice: removeDevice,
     onUnlockDevice: async (deviceId) => {
       if (tauriActive) {
         await unlockTauriRemoteDevice(deviceId);

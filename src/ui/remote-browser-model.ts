@@ -1,14 +1,11 @@
 // View model of the phone client: host snapshots mapped onto the same Conversation objects the desktop UI renders.
-import type { HostConversationSummary, HostWorkspaceSnapshot } from '../core/remote/host-manager.js';
-import type { RemoteConversationSnapshot, RemoteMessageSnapshot, RemoteStepSnapshot } from '../core/remote/conversation-snapshot.js';
+import type { HostConversationSummary, HostProjectSummary, HostWorkspaceSnapshot } from '../core/remote/host-manager.js';
+import type {
+  RemoteConversationSnapshot, RemoteMessageSnapshot, RemoteQueueSnapshot, RemoteStepSnapshot, RemoteWorktreeSnapshot,
+} from '../core/remote/conversation-snapshot.js';
+import { applyDraftDefaults, applyModelCatalogs, toAgent, toEffort } from './remote-browser-draft.js';
 import { createConversation, createStore } from './state.js';
-import type { AgentId, AgentStep, AppState, ChatMessage, Conversation, Project } from './state.js';
-
-const AGENTS: readonly AgentId[] = ['claude', 'codex', 'agy'];
-
-function toAgent(value: string | undefined): AgentId | undefined {
-  return AGENTS.find(agent => agent === value);
-}
+import type { AgentId, AgentStep, AppState, ChatMessage, Conversation, EffortLevel, Project } from './state.js';
 
 function toStep(raw: RemoteStepSnapshot): AgentStep {
   return {
@@ -70,11 +67,12 @@ function replaceFields(target: ChatMessage, next: ChatMessage): void {
   Object.assign(target, next, { steps });
 }
 
-function toProject(raw: { id: string; name: string; path: string }, previous: Project | undefined): Project {
+function toProject(raw: HostProjectSummary, previous: Project | undefined): Project {
   const now = previous?.createdAt ?? 0;
   const fields = {
-    id: raw.id, name: raw.name, path: raw.path, remote: false, archived: false, defaultAgent: null,
-    defaultModel: null, defaultEffort: null, permission: null, createdAt: now, updatedAt: now,
+    id: raw.id, name: raw.name, path: raw.path, remote: false, archived: false,
+    defaultAgent: toAgent(raw.defaultAgent) ?? null, defaultModel: raw.defaultModel ?? null,
+    defaultEffort: toEffort(raw.defaultEffort) ?? null, permission: null, createdAt: now, updatedAt: now,
   };
   return previous ? Object.assign(previous, fields) : fields;
 }
@@ -84,10 +82,26 @@ export interface RemoteBrowserModel {
   active: () => Conversation | null;
   summary: (id: string) => HostConversationSummary | undefined;
   isTruncated: (id: string) => boolean;
+  /** Messages waiting on the Mac; undefined when there are none. */
+  queue: (id: string) => RemoteQueueSnapshot | undefined;
+  worktree: (id: string) => RemoteWorktreeSnapshot | undefined;
+  /** Latest commit of a Git project, or null when the project cannot offer a worktree. */
+  projectCommit: (projectId: string | null | undefined) => string | null;
   applyWorkspace: (workspace: HostWorkspaceSnapshot) => void;
   /** Returns false when the chat is no longer listed by the host. */
   applySnapshot: (snapshot: RemoteConversationSnapshot) => boolean;
   select: (id: string) => boolean;
+  /** Open the unsent chat of this phone, creating it when there is none. */
+  startDraft: () => Conversation;
+  /** True until the Mac lists the chat. */
+  isDraft: (id: string) => boolean;
+  /** The first message is on its way, so the draft can no longer be changed. */
+  isDraftSent: () => boolean;
+  setDraftSent: (sent: boolean) => void;
+  setDraftProject: (projectId: string | null) => void;
+  /** Give the unsent chat its own worktree; ignored outside a Git project. */
+  setDraftWorktree: (useWorktree: boolean) => void;
+  setModel: (id: string, agent: AgentId, model: string, effort: EffortLevel) => void;
   clear: () => void;
 }
 
@@ -95,17 +109,40 @@ export function createRemoteBrowserModel(): RemoteBrowserModel {
   const { state } = createStore();
   const summaries = new Map<string, HostConversationSummary>();
   const truncated = new Set<string>();
+  const queues = new Map<string, RemoteQueueSnapshot>();
+  const worktrees = new Map<string, RemoteWorktreeSnapshot>();
+  const commits = new Map<string, string>();
+  let settings: HostWorkspaceSnapshot['settings'] | null = null;
+  let draft: Conversation | null = null;
+  let draftSent = false;
+  let draftModelChosen = false;
+
+  function applyDefaults(): void {
+    if (!draft) return;
+    const project = state.projects.find(item => item.id === draft?.projectId);
+    draft.cwd = project?.path ?? settings?.defaultCwd ?? '~';
+    const offered = state.modelsByAgent[draft.activeAgent].some(model => model.id === draft?.activeModel);
+    if (!draftModelChosen || !offered) applyDraftDefaults(draft, state, project, settings);
+  }
 
   function clear(): void {
+    settings = null;
+    draft = null;
+    draftSent = false;
+    draftModelChosen = false;
     state.projects = [];
     state.conversations = [];
     state.visibleConversationIds = null;
     state.activeConversationId = '';
     summaries.clear();
     truncated.clear();
+    queues.clear();
+    worktrees.clear();
+    commits.clear();
   }
   clear();
 
+  const projectCommit = (projectId: string | null | undefined) => (projectId ? commits.get(projectId) ?? null : null);
   const find = (id: string) => state.conversations.find(conv => conv.id === id);
 
   return {
@@ -114,10 +151,15 @@ export function createRemoteBrowserModel(): RemoteBrowserModel {
     active: () => find(state.activeConversationId) ?? null,
     summary: id => summaries.get(id),
     isTruncated: id => truncated.has(id),
+    queue: id => queues.get(id),
+    worktree: id => worktrees.get(id),
+    projectCommit,
 
     applyWorkspace(workspace) {
       const projects = new Map(state.projects.map(project => [project.id, project]));
       state.projects = workspace.projects.map(raw => toProject(raw, projects.get(raw.id)));
+      commits.clear();
+      for (const raw of workspace.projects) if (raw.git) commits.set(raw.id, raw.git.label);
       const projectIds = new Set(state.projects.map(project => project.id));
       const previous = new Map(state.conversations.map(conv => [conv.id, conv]));
       summaries.clear();
@@ -134,6 +176,22 @@ export function createRemoteBrowserModel(): RemoteBrowserModel {
         return conv;
       });
       state.visibleConversationIds = state.conversations.map(conv => conv.id);
+      settings = workspace.settings;
+      applyModelCatalogs(state, workspace.models);
+      if (draft && summaries.has(draft.id)) {
+        draft.persisted = true;
+        // Its history now comes from the Mac.
+        draft.loaded = false;
+        draft = null;
+        draftSent = false;
+      } else if (draft) {
+        if (draft.projectId && !projectIds.has(draft.projectId)) draft.projectId = null;
+        if (!draftSent) {
+          applyDefaults();
+          if (projectCommit(draft.projectId) === null) draft.workdirMode = 'project';
+        }
+        state.conversations.push(draft);
+      }
       if (!find(state.activeConversationId)) state.activeConversationId = state.conversations[0]?.id ?? '';
     },
 
@@ -144,8 +202,15 @@ export function createRemoteBrowserModel(): RemoteBrowserModel {
       conv.cwd = snapshot.cwd;
       conv.activeAgent = toAgent(snapshot.activeAgent) ?? conv.activeAgent;
       conv.activeModel = snapshot.activeModel;
+      conv.activeEffort = toEffort(snapshot.activeEffort) ?? conv.activeEffort;
       conv.running = snapshot.running;
       conv.updatedAt = snapshot.updatedAt;
+      // From here on the Mac tells which folder the chat uses.
+      conv.workdirMode = 'project';
+      if (snapshot.queue) queues.set(conv.id, snapshot.queue);
+      else queues.delete(conv.id);
+      if (snapshot.worktree) worktrees.set(conv.id, snapshot.worktree);
+      else worktrees.delete(conv.id);
       if (snapshot.loadError) conv.loadError = snapshot.loadError;
       else delete conv.loadError;
       // A host that is still reading the history must not blank a chat already shown here.
@@ -168,6 +233,43 @@ export function createRemoteBrowserModel(): RemoteBrowserModel {
       if (!find(id)) return false;
       state.activeConversationId = id;
       return true;
+    },
+
+    startDraft() {
+      if (!draft) {
+        // The Mac stores the chat under this ID, so messages and drafts stay attached to it.
+        draft = createConversation({ id: crypto.randomUUID() });
+        draftSent = false;
+        draftModelChosen = false;
+        applyDefaults();
+        state.conversations.push(draft);
+      }
+      state.activeConversationId = draft.id;
+      return draft;
+    },
+    isDraft: id => draft?.id === id,
+    isDraftSent: () => draftSent,
+    setDraftSent(sent) {
+      if (draft) draftSent = sent;
+    },
+    setDraftProject(projectId) {
+      if (!draft || draftSent) return;
+      draft.projectId = state.projects.some(project => project.id === projectId) ? projectId : null;
+      draftModelChosen = false;
+      draft.workdirMode = 'project';
+      applyDefaults();
+    },
+    setDraftWorktree(useWorktree) {
+      if (!draft || draftSent) return;
+      draft.workdirMode = useWorktree && projectCommit(draft.projectId) !== null ? 'worktree' : 'project';
+    },
+    setModel(id, agent, modelId, effort) {
+      const conv = find(id);
+      if (!conv) return;
+      if (conv === draft) draftModelChosen = true;
+      conv.activeAgent = agent;
+      conv.activeModel = modelId;
+      conv.activeEffort = effort;
     },
   };
 }

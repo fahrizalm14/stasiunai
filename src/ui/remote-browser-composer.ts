@@ -1,13 +1,38 @@
 // Phone composer: the desktop composer card reduced to a draft, the turn dock and one send/stop button.
 import { t } from '../core/i18n/index.js';
 import { getAgentLabel } from './agents.js';
+import { getEffortLabel, openModelMenu } from './model-menu.js';
+import { createPopover } from './popover.js';
 import { createAgentIcon, createIcon } from './icons.js';
 import { createUiButton, createUiElement, createUiTextarea } from './primitives.js';
 import { formatCwdLabel } from './time.js';
 import { createTurnDock } from './turn-dock.js';
-import type { Conversation } from './state.js';
+import { selectedModel } from './state.js';
+import { createQueueStrip } from './task-panel.js';
+import { phoneQueueSource, type RemoteQueueAction } from './remote-queue.js';
+import { createRemoteWorktreePill } from './remote-worktree-pill.js';
+import type { RemoteQueueSnapshot, RemoteWorktreeSnapshot } from '../core/remote/conversation-snapshot.js';
+import type { AgentId, AppState, Conversation, EffortLevel } from './state.js';
+
+export interface RemoteComposerView {
+  state: AppState;
+  conv: Conversation | null;
+  online: boolean;
+  /** An unsent chat may still change its project. */
+  isDraft: boolean;
+  /** The Mac is still creating this chat. */
+  isStarting: boolean;
+  queue?: RemoteQueueSnapshot;
+  worktree?: RemoteWorktreeSnapshot;
+  /** Latest commit of the chat's Git project, or null. */
+  commit: string | null;
+}
 
 export interface RemoteComposerHandlers {
+  onSelectModel: (conversationId: string, agent: AgentId, model: string, effort: EffortLevel) => void;
+  onSelectProject: (projectId: string | null) => void;
+  onSelectWorktree: (useWorktree: boolean) => void;
+  onQueueAction: (conversationId: string, action: RemoteQueueAction, itemId?: string) => void;
   /** Resolves to false when the Mac did not receive the message; the draft is then kept. */
   onSend: (conversationId: string, text: string) => Promise<boolean>;
   onStop: (conversationId: string) => Promise<boolean>;
@@ -16,19 +41,24 @@ export interface RemoteComposerHandlers {
   onDismissQuestion: (conversationId: string, messageId: string) => void;
 }
 
-export function createRemoteComposer(handlers: RemoteComposerHandlers) {
+export function createRemoteComposer(mountPoint: HTMLElement, handlers: RemoteComposerHandlers) {
   const el = createUiElement('div', 'composer-shell');
   const inner = createUiElement('div', 'composer-inner');
   const frame = createUiElement('div', 'composer-frame');
   const card = createUiElement('div', 'composer-card');
   const context = createUiElement('div', 'composer-context');
-  const folder = createUiElement('span', 'composer-pill pill-folder');
+  const folder = createUiButton({ variant: 'custom', className: 'composer-pill pill-folder', onClick: () => openProjects() });
+  folder.setAttribute('aria-haspopup', 'menu');
+  const folderChevron = createIcon('chevron-down', { size: 13, className: 'pill-chevron' });
   const folderLabel = createUiElement('span', 'pill-label');
-  folder.append(createIcon('folder', { size: 14, className: 'pill-icon' }), folderLabel);
-  context.append(folder);
+  folder.append(createIcon('folder', { size: 14, className: 'pill-icon' }), folderLabel, folderChevron);
+  const popover = createPopover(mountPoint, { restoreFocusOnDismiss: true });
+  const worktree = createRemoteWorktreePill(popover, useWorktree => handlers.onSelectWorktree(useWorktree));
+  context.append(folder, worktree.el);
 
   const surface = createUiElement('div', 'composer-surface');
   const dockSlot = createUiElement('div', 'composer-dock-slot');
+  const queueSlot = createUiElement('div', 'composer-queue-slot');
   const draftArea = createUiElement('div', 'composer-draft-controls');
   const textarea = createUiTextarea('composer-textarea');
   textarea.rows = 1;
@@ -38,16 +68,18 @@ export function createRemoteComposer(handlers: RemoteComposerHandlers) {
   const bar = createUiElement('div', 'composer-card-bar');
   const barLeft = createUiElement('div', 'composer-card-bar-left');
   const barRight = createUiElement('div', 'composer-card-bar-right');
-  const model = createUiElement('span', 'composer-pill pill-model');
+  const model = createUiButton({ variant: 'custom', className: 'composer-pill pill-model', onClick: () => openModels() });
+  model.setAttribute('aria-haspopup', 'menu');
   const modelIcon = createUiElement('span', 'pill-icon-slot');
   const modelLabel = createUiElement('span', 'pill-label');
-  model.append(modelIcon, modelLabel);
+  const effortLabel = createUiElement('span', 'pill-muted');
+  model.append(modelIcon, modelLabel, effortLabel, createIcon('chevron-down', { size: 13, className: 'pill-chevron' }));
   barLeft.append(model);
   const sendBtn = createUiButton({ variant: 'custom', className: 'btn-send' });
   barRight.append(sendBtn);
   bar.append(barLeft, barRight);
   draftArea.append(textarea, bar);
-  surface.append(dockSlot, draftArea);
+  surface.append(dockSlot, queueSlot, draftArea);
   card.append(context, surface);
   frame.append(card);
   inner.append(frame);
@@ -57,6 +89,9 @@ export function createRemoteComposer(handlers: RemoteComposerHandlers) {
   const sending = new Set<string>();
   let conv: Conversation | null = null;
   let online = true;
+  let state: AppState | null = null;
+  let isDraft = false;
+  let isStarting = false;
   let shownAgent = '';
 
   const dock = createTurnDock({
@@ -72,6 +107,39 @@ export function createRemoteComposer(handlers: RemoteComposerHandlers) {
     onDismissQuestion: messageId => { if (conv) handlers.onDismissQuestion(conv.id, messageId); },
   });
   dockSlot.append(dock.el);
+
+  const strip = createQueueStrip({
+    onCancel: id => { if (conv) handlers.onQueueAction(conv.id, 'cancel', id); },
+    onSendNow: id => { if (conv) handlers.onQueueAction(conv.id, 'send_now', id); },
+    onResume: id => handlers.onQueueAction(id, 'resume'),
+    onRetryQuota: id => handlers.onQueueAction(id, 'retry_quota'),
+  });
+  queueSlot.append(strip.el);
+
+  function openModels(): void {
+    const target = conv;
+    if (!target || !state) return;
+    openModelMenu(popover, {
+      anchor: model, state, conv: target,
+      onSelectModel: (agent, modelId, effort) => handlers.onSelectModel(target.id, agent, modelId, effort),
+    });
+  }
+
+  function openProjects(): void {
+    if (!conv || !state || !isDraft) return;
+    const current = conv.projectId ?? null;
+    popover.openMenu({
+      anchor: folder, title: 'Proyek', align: 'left', preferAbove: true,
+      items: [
+        { label: 'Tanpa proyek', icon: 'message', role: 'menuitemradio', checked: current === null, onSelect: () => handlers.onSelectProject(null) },
+        ...state.projects.map(project => ({
+          label: project.name, description: formatCwdLabel(project.path), icon: 'folder' as const,
+          role: 'menuitemradio' as const, checked: current === project.id,
+          onSelect: () => handlers.onSelectProject(project.id),
+        })),
+      ],
+    });
+  }
 
   function resize(): void {
     textarea.style.height = 'auto';
@@ -90,7 +158,7 @@ export function createRemoteComposer(handlers: RemoteComposerHandlers) {
     const label = stop ? t('composer.stop') : t(conv?.running ? 'composer.queue' : 'composer.send');
     sendBtn.setAttribute('aria-label', label);
     sendBtn.title = label;
-    sendBtn.disabled = !conv || !online || sending.has(conv.id) || (!stop && !hasText);
+    sendBtn.disabled = !conv || !online || isStarting || sending.has(conv.id) || (!stop && !hasText);
   }
 
   async function submit(): Promise<void> {
@@ -142,10 +210,15 @@ export function createRemoteComposer(handlers: RemoteComposerHandlers) {
       resize();
       syncButton();
     },
-    render(next: Conversation | null, isOnline: boolean): void {
+    render(view: RemoteComposerView): void {
+      const next = view.conv;
       const switched = next?.id !== conv?.id;
+      if (switched || view.isStarting) popover.close();
+      state = view.state;
+      isDraft = view.isDraft && !view.isStarting;
+      isStarting = view.isStarting;
       conv = next;
-      online = isOnline;
+      online = view.online;
       el.hidden = !next;
       if (!next) return;
       if (switched) {
@@ -153,13 +226,25 @@ export function createRemoteComposer(handlers: RemoteComposerHandlers) {
         resize();
       }
       dock.render(next);
-      folder.hidden = !next.loaded;
-      folderLabel.textContent = formatCwdLabel(next.cwd);
+      strip.render(next, phoneQueueSource(view.queue));
+      worktree.render({ conv: next, isDraft: view.isDraft, editable: isDraft, commit: view.commit, worktree: view.worktree });
+      const project = view.state.projects.find(item => item.id === next.projectId);
+      folder.hidden = !next.loaded && !view.isDraft;
+      folderLabel.textContent = project?.name ?? (view.isDraft ? 'Pilih proyek' : formatCwdLabel(next.cwd));
+      folder.title = next.cwd;
+      // The project of a running chat is fixed, so its pill is only a label.
+      folder.disabled = !isDraft;
+      folderChevron.toggleAttribute('hidden', !isDraft);
       if (shownAgent !== next.activeAgent) {
         shownAgent = next.activeAgent;
         modelIcon.replaceChildren(createAgentIcon(next.activeAgent, 15));
       }
-      modelLabel.textContent = next.activeModel || getAgentLabel(next.activeAgent);
+      const chosen = selectedModel(view.state, next);
+      modelLabel.textContent = chosen?.label ?? (next.activeModel || getAgentLabel(next.activeAgent));
+      effortLabel.textContent = chosen?.efforts?.length ? getEffortLabel(next.activeEffort) : '';
+      effortLabel.hidden = !effortLabel.textContent;
+      model.disabled = !view.online || view.isStarting || (!next.loaded && !view.isDraft);
+      model.setAttribute('aria-label', `Model: ${modelLabel.textContent}`);
       syncButton();
     },
   };

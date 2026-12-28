@@ -124,6 +124,11 @@ pub fn remote_revoke_device(gate: State<'_, Host>, device_id: String) -> Result<
 }
 
 #[tauri::command(async)]
+pub fn remote_remove_device(gate: State<'_, Host>, device_id: String) -> Result<bool, Fail> {
+    gate.remote.remove_device(&device_id).map_err(|e| Fail::new("REMOTE", &e))
+}
+
+#[tauri::command(async)]
 pub fn remote_unlock_device(gate: State<'_, Host>, device_id: String) -> Result<bool, Fail> {
     gate.remote.unlock_device(&device_id).map_err(|e| Fail::new("REMOTE", &e))
 }

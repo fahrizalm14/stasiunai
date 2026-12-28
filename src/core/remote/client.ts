@@ -49,6 +49,8 @@ export interface RemoteWebSocketHooks {
   onClose?: (code: number, reason: string) => void;
   onError?: (error: Error) => void;
   onOpen?: () => void;
+  /** The host is alive; heartbeats are not events and never reach `onEvent`. */
+  onHeartbeat?: () => void;
   /** Optional custom WebSocket factory (useful for tests or runtimes supporting upgrade headers). */
   createSocket?: (url: string, headers: Record<string, string>) => RemoteClientSocket;
 }
@@ -399,6 +401,10 @@ export function createRemoteClient(options: RemoteClientOptions) {
         if (!raw) return;
         try {
           const parsed: unknown = JSON.parse(raw);
+          if (isRecord(parsed) && parsed.type === 'heartbeat') {
+            hooks.onHeartbeat?.();
+            return;
+          }
           if (isReconnectEvent(parsed)) {
             if (!tracker.accept(parsed)) return;
           }
@@ -420,7 +426,10 @@ export function createRemoteClient(options: RemoteClientOptions) {
     },
 
     /** Browser-compatible WebSocket connect using a single-use ticket subprotocol (no URL secrets). */
-    async connectBrowserWebSocket(hooks: Omit<RemoteWebSocketHooks, 'createSocket'>): Promise<RemoteClientResult<{ socket: RemoteClientSocket }>> {
+    async connectBrowserWebSocket(hooks: Omit<RemoteWebSocketHooks, 'createSocket'> & {
+      /** Checked after the ticket arrives, so an abandoned attempt cannot replace a newer socket. */
+      shouldOpen?: () => boolean;
+    }): Promise<RemoteClientResult<{ socket: RemoteClientSocket }>> {
       const ticketRes = await this.requestWsTicket();
       if (!ticketRes.ok || !ticketRes.data?.ticket) {
         return {
@@ -429,6 +438,9 @@ export function createRemoteClient(options: RemoteClientOptions) {
           ...(ticketRes.code ? { code: ticketRes.code } : {}),
           message: ticketRes.message ?? 'Gagal membuat tiket WebSocket.',
         };
+      }
+      if (hooks.shouldOpen && !hooks.shouldOpen()) {
+        return { ok: false, status: 0, code: 'SUPERSEDED', message: 'Percobaan koneksi dibatalkan.' };
       }
       const ticket = ticketRes.data.ticket;
       const socket = this.connectWebSocket({

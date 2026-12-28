@@ -82,7 +82,10 @@ function isHostCommand(value: unknown): value is HostCommand {
     || obj.type === 'approve'
     || obj.type === 'deny'
     || obj.type === 'update_settings'
-    || obj.type === 'open_conversation';
+    || obj.type === 'open_conversation'
+    || obj.type === 'new_chat'
+    || obj.type === 'set_model'
+    || obj.type === 'queue_action';
   const validPayload = typeof obj.payload === 'object' && obj.payload !== null && !Array.isArray(obj.payload);
   return validType && validPayload;
 }

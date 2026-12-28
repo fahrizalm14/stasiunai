@@ -47,11 +47,14 @@ export interface DeviceActionHandlers {
   onUnlock: () => Promise<void> | void;
   onDisconnect: () => Promise<void> | void;
   onRevoke: () => Promise<void> | void;
+  onRemove: () => Promise<void> | void;
 }
 
-/** Buttons of one paired device; empty once its access is revoked. */
+/** Buttons of one paired device; a revoked device can only be removed from the list. */
 export function deviceActions(device: RemoteDeviceRecord, handlers: DeviceActionHandlers): HTMLButtonElement[] {
-  if (device.revoked) return [];
+  if (device.revoked) {
+    return [createUiButton({ label: 'Hapus', size: 'sm', variant: 'ghost', onClick: () => handlers.onRemove() })];
+  }
   if (handlers.confirming) {
     return [
       createUiButton({ label: 'Batal', size: 'sm', variant: 'ghost', onClick: () => handlers.setConfirming(false) }),

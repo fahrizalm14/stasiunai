@@ -395,6 +395,16 @@ export function createRemotePairingService(storage: RemoteStorageAdapter, option
       return true;
     },
 
+    /** Drop the device record; its token stops matching, so it must pair again. */
+    async removeDevice(deviceId: string): Promise<boolean> {
+      const index = state.devices.findIndex(device => device.id === deviceId);
+      if (index < 0) return false;
+      state.devices.splice(index, 1);
+      await persist();
+      options.onTerminateConnections?.([deviceId]);
+      return true;
+    },
+
     /** Local-host-only unlock after 3 failed PIN attempts. */
     async unlockDevice(deviceId: string): Promise<boolean> {
       const device = findById(deviceId);

@@ -15,6 +15,7 @@ export interface RemoteHostSwitcherHandlers {
   onDisconnectDevice: (deviceId: string) => Promise<void> | void;
   onDisconnectAll: () => Promise<void> | void;
   onRevokeDevice: (deviceId: string) => Promise<void> | void;
+  onRemoveDevice: (deviceId: string) => Promise<void> | void;
   onUnlockDevice: (deviceId: string) => Promise<void> | void;
   onOpenRemoteSettings?: () => void;
   onEditPeer?: (host: RemoteHostProfile) => void;
@@ -184,6 +185,10 @@ export function createRemoteHostSwitcher(handlers: RemoteHostSwitcherHandlers, p
           async onRevoke() {
             confirmRevokeId = null;
             await handlers.onRevokeDevice(device.id);
+            refreshOpen();
+          },
+          async onRemove() {
+            await handlers.onRemoveDevice(device.id);
             refreshOpen();
           },
         });

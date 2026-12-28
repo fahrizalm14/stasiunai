@@ -1,4 +1,5 @@
 //! Loopback-only (127.0.0.1) unified HTTP + WebSocket gateway for StasiunAI Remote.
+use crate::remote_compress::{compress, is_hashed_asset, GzipCache, IMMUTABLE_CACHE};
 use crate::remote_pairing::{
     now_ms, random_hex, sha256_hex, AuthError, PairingChallengePublic, PendingPairing,
     PublicDevice, RemotePairingStore, RemoteSettingsState,
@@ -9,6 +10,7 @@ use axum::{
         Path as AxumPath, Query, State,
     },
     http::{header, HeaderMap, StatusCode, Uri},
+    middleware,
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -20,7 +22,7 @@ use std::net::SocketAddr;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 
@@ -28,8 +30,12 @@ const FORBIDDEN_QUERY_KEYS: &[&str] = &[
     "token", "devicetoken", "sessiontoken", "pairingtoken", "pin", "ticket",
     "device_token", "session_token", "pairing_token",
 ];
-const ALLOWED_COMMANDS: &[&str] = &["send_message", "stop_turn", "approve", "deny", "open_conversation"];
+const ALLOWED_COMMANDS: &[&str] = &["send_message", "stop_turn", "approve", "deny", "open_conversation", "new_chat", "set_model", "queue_action"];
 const WS_TICKET_TTL_MS: u64 = 30_000;
+/// Keeps idle tunnels open and lets the phone notice a dead connection.
+const WS_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(20);
+/// A client that sent no frame at all (not even a Pong) for this long is gone.
+const WS_IDLE_LIMIT: Duration = Duration::from_secs(60);
 const MAX_EVENTS_PER_TURN: usize = 500;
 const MAX_TURNS_CACHED: usize = 100;
 const MAX_SEEN_COMMANDS: usize = 500;
@@ -42,6 +48,20 @@ pub type AssetResolver = Arc<dyn Fn(&str) -> Option<(Vec<u8>, String)> + Send + 
 pub enum WsControl {
     Text(String),
     ForceClose(&'static str),
+}
+
+#[derive(Clone, Copy)]
+struct HeartbeatTiming {
+    interval: Duration,
+    idle_limit: Duration,
+}
+
+const WS_HEARTBEAT: HeartbeatTiming = HeartbeatTiming { interval: WS_HEARTBEAT_INTERVAL, idle_limit: WS_IDLE_LIMIT };
+
+impl HeartbeatTiming {
+    fn is_dead(&self, last_frame: Instant, now: Instant) -> bool {
+        now.saturating_duration_since(last_frame) >= self.idle_limit
+    }
 }
 
 struct ServerHandle {
@@ -437,6 +457,15 @@ impl RemoteRuntime {
         Ok(ok)
     }
 
+    pub fn remove_device(&self, device_id: &str) -> Result<bool, String> {
+        let ok = self.pairing.lock().unwrap().remove_device(device_id)?;
+        if ok {
+            self.terminate_devices(&[device_id.to_string()], "Perangkat dihapus dari Mac.");
+            self.emit_state_changed();
+        }
+        Ok(ok)
+    }
+
     pub fn unlock_device(&self, device_id: &str) -> Result<bool, String> {
         let ok = self.pairing.lock().unwrap().unlock_device(device_id)?;
         if ok { self.emit_state_changed(); }
@@ -544,6 +573,7 @@ pub fn build_router(runtime: Arc<RemoteRuntime>) -> Router {
         .route("/remote/command", post(handle_command))
         .route("/remote/ws", get(handle_ws))
         .fallback(get(handle_static))
+        .layer(middleware::from_fn_with_state(GzipCache::default(), compress))
         .with_state(state)
 }
 
@@ -818,10 +848,15 @@ async fn handle_ws(
     };
     let runtime = Arc::clone(&state.runtime);
     ws.protocols(["stasiunai.v1"])
-        .on_upgrade(move |socket| run_ws_loop(runtime, device_id, socket))
+        .on_upgrade(move |socket| run_ws_loop(runtime, device_id, socket, WS_HEARTBEAT))
 }
 
-async fn run_ws_loop(runtime: Arc<RemoteRuntime>, device_id: String, mut socket: WebSocket) {
+/// A dead peer can leave a full send buffer behind, so a send may not wait forever.
+async fn send_within(socket: &mut WebSocket, message: Message, limit: Duration) -> bool {
+    matches!(tokio::time::timeout(limit, socket.send(message)).await, Ok(Ok(())))
+}
+
+async fn run_ws_loop(runtime: Arc<RemoteRuntime>, device_id: String, mut socket: WebSocket, timing: HeartbeatTiming) {
     let (tx, mut rx) = mpsc::unbounded_channel::<WsControl>();
     let client_id = {
         let mut next = runtime.next_client_id.lock().unwrap();
@@ -830,25 +865,43 @@ async fn run_ws_loop(runtime: Arc<RemoteRuntime>, device_id: String, mut socket:
         id
     };
     runtime.ws_clients.lock().unwrap().insert(client_id, (device_id, tx));
-    let _ = socket.send(Message::Text(json!({ "type": "ready" }).to_string().into())).await;
+    let _ = send_within(&mut socket, Message::Text(json!({ "type": "ready" }).to_string().into()), timing.interval).await;
+    // Sent straight to the socket: no sequence number, never stored for replay.
+    let heartbeat = json!({ "type": "heartbeat" }).to_string();
+    let mut last_frame = Instant::now();
+    // The first tick fires at once, so the phone learns right away that this Mac sends heartbeats.
+    let mut ticker = tokio::time::interval(timing.interval);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {
+            _ = ticker.tick() => {
+                if timing.is_dead(last_frame, Instant::now()) {
+                    let close = Message::Close(Some(CloseFrame { code: 1001, reason: "Klien tidak merespons.".into() }));
+                    let _ = send_within(&mut socket, close, Duration::from_secs(1)).await;
+                    break;
+                }
+                // Browsers answer a Ping on their own, but only a text message is visible to their scripts.
+                if !send_within(&mut socket, Message::Ping(Vec::new().into()), timing.interval).await { break; }
+                if !send_within(&mut socket, Message::Text(heartbeat.clone().into()), timing.interval).await { break; }
+            }
             ctrl = rx.recv() => {
                 match ctrl {
                     Some(WsControl::Text(text)) => {
-                        if socket.send(Message::Text(text.into())).await.is_err() { break; }
+                        if !send_within(&mut socket, Message::Text(text.into()), timing.interval).await { break; }
                     }
                     Some(WsControl::ForceClose(reason)) => {
-                        let _ = socket.send(Message::Close(Some(CloseFrame { code: 4001, reason: reason.into() }))).await;
+                        let close = Message::Close(Some(CloseFrame { code: 4001, reason: reason.into() }));
+                        let _ = send_within(&mut socket, close, timing.interval).await;
                         break;
                     }
                     None => break,
                 }
             }
             incoming = socket.recv() => {
+                last_frame = Instant::now();
                 match incoming {
                     Some(Ok(Message::Ping(data))) => {
-                        if socket.send(Message::Pong(data)).await.is_err() { break; }
+                        if !send_within(&mut socket, Message::Pong(data), timing.interval).await { break; }
                     }
                     Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
                     _ => {}
@@ -871,7 +924,17 @@ async fn handle_static(State(state): State<AppState>, uri: Uri) -> Response {
     let Some((bytes, mime)) = state.runtime.resolve_asset(lookup) else {
         return json_error(404, "NOT_FOUND", "Aset tidak ditemukan.", None);
     };
-    let cache = if mime.starts_with("text/html") { "no-store" } else { "public, max-age=300" };
+    let mime = if lookup.ends_with(".webmanifest") { "application/manifest+json".to_string() } else { mime };
+    let cache = if mime.starts_with("text/html") {
+        "no-store"
+    } else if lookup == "remote-sw.js" {
+        // A stale worker would keep serving old behavior, so browsers must always recheck it.
+        "no-cache"
+    } else if is_hashed_asset(lookup) {
+        IMMUTABLE_CACHE
+    } else {
+        "public, max-age=300"
+    };
     (
         StatusCode::OK,
         [
@@ -955,7 +1018,9 @@ mod tests {
 
     #[tokio::test]
     async fn phones_may_open_chats_and_hear_about_workspace_changes() {
-        assert!(ALLOWED_COMMANDS.contains(&"open_conversation"));
+        for command in ["open_conversation", "new_chat", "set_model", "queue_action"] {
+            assert!(ALLOWED_COMMANDS.contains(&command));
+        }
         assert!(!ALLOWED_COMMANDS.contains(&"update_settings"));
 
         let dir = std::env::temp_dir().join(format!("stasiunai-ws-{}", random_hex(6)));
@@ -966,6 +1031,99 @@ mod tests {
         rt.publish_workspace(json!({ "projects": [], "conversations": [] }));
         let Ok(WsControl::Text(event)) = rx.try_recv() else { panic!("no event") };
         assert!(event.contains("workspace_updated"), "got: {event}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remote_client_is_dead_only_after_sixty_silent_seconds() {
+        let start = Instant::now();
+        assert!(!WS_HEARTBEAT.is_dead(start, start + Duration::from_secs(59)));
+        assert!(WS_HEARTBEAT.is_dead(start, start + Duration::from_secs(60)));
+        // A Pong moves the last frame forward.
+        assert!(!WS_HEARTBEAT.is_dead(start + Duration::from_secs(40), start + Duration::from_secs(60)));
+    }
+
+    /// Same loop as production with a shortened clock; authentication is covered elsewhere.
+    async fn serve_ws(rt: Arc<RemoteRuntime>) -> SocketAddr {
+        let timing = HeartbeatTiming { interval: Duration::from_millis(50), idle_limit: Duration::from_millis(400) };
+        let app = Router::new().route("/ws", get(move |ws: WebSocketUpgrade| {
+            let rt = rt.clone();
+            async move { ws.on_upgrade(move |socket| run_ws_loop(rt, "hp".to_string(), socket, timing)) }
+        }));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { let _ = axum::serve(listener, app).await; });
+        addr
+    }
+
+    async fn open_ws(addr: SocketAddr) -> tokio::net::TcpStream {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let request = "GET /ws HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") { head.push(stream.read_u8().await.unwrap()); }
+        assert!(head.starts_with(b"HTTP/1.1 101"));
+        stream
+    }
+
+    /// Reads one short unmasked server frame as (opcode, payload); None once the server hung up.
+    async fn read_frame(stream: &mut tokio::net::TcpStream) -> Option<(u8, Vec<u8>)> {
+        use tokio::io::AsyncReadExt;
+        let mut head = [0u8; 2];
+        stream.read_exact(&mut head).await.ok()?;
+        assert!(head[1] < 126, "test frames are short");
+        let mut payload = vec![0u8; head[1] as usize];
+        stream.read_exact(&mut payload).await.ok()?;
+        Some((head[0] & 0x0f, payload))
+    }
+
+    #[tokio::test]
+    async fn remote_heartbeat_closes_silent_clients_and_keeps_those_answering_pong() {
+        use tokio::io::AsyncWriteExt;
+        let dir = std::env::temp_dir().join(format!("stasiunai-hb-{}", random_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let rt = test_runtime(&dir);
+        let addr = serve_ws(rt.clone()).await;
+        let limit = Duration::from_secs(10);
+
+        let mut silent = open_ws(addr).await;
+        let (mut texts, mut pings, mut close_code) = (Vec::new(), 0, 0);
+        tokio::time::timeout(limit, async {
+            while let Some((opcode, payload)) = read_frame(&mut silent).await {
+                match opcode {
+                    1 => texts.push(String::from_utf8(payload).unwrap()),
+                    8 => close_code = u16::from_be_bytes([payload[0], payload[1]]),
+                    9 => pings += 1,
+                    _ => {}
+                }
+            }
+        }).await.expect("silent client was not closed");
+        assert_eq!(close_code, 1001);
+        assert!(texts[0].contains("ready"));
+        assert_eq!(texts[1], r#"{"type":"heartbeat"}"#);
+        assert!(pings >= 2);
+        assert!(rt.events.lock().unwrap().is_empty() && rt.turn_order.lock().unwrap().is_empty());
+        assert!(rt.ws_clients.lock().unwrap().is_empty());
+
+        // Answering Pong keeps the client well past the idle limit; revoking it still closes with 4001.
+        let mut alive = open_ws(addr).await;
+        let started = Instant::now();
+        let mut revoked = false;
+        let mut close_code = 0;
+        tokio::time::timeout(limit, async {
+            while let Some((opcode, payload)) = read_frame(&mut alive).await {
+                if opcode == 9 { alive.write_all(&[0x8a, 0x80, 1, 2, 3, 4]).await.unwrap(); }
+                if opcode == 8 { close_code = u16::from_be_bytes([payload[0], payload[1]]); break; }
+                if !revoked && started.elapsed() > Duration::from_millis(1_200) {
+                    assert_eq!(rt.ws_clients.lock().unwrap().len(), 1);
+                    rt.terminate_devices(&["hp".to_string()], "Akses perangkat dicabut.");
+                    revoked = true;
+                }
+            }
+        }).await.expect("live client was not closed after revoke");
+        assert!(revoked, "client answering Pong was dropped");
+        assert_eq!(close_code, 4001);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -101,6 +101,8 @@ export async function detectPlatform({ root, store, activate }: DetectPlatformOp
     if (remoteHost && root) {
       const { mountRemoteBrowserApp } = await import('./ui/remote-browser-app.js');
       mountRemoteBrowserApp(root, { hostInfo: remoteHost });
+      const { enableRemotePwa } = await import('./ui/remote-pwa.js');
+      enableRemotePwa();
       return;
     }
   }

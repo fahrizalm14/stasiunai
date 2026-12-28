@@ -113,6 +113,10 @@ describe('Remote sidebar switcher & settings UI', () => {
         if (dev) { dev.revoked = true; dev.connected = false; }
         actions.push(`revoke:${id}`);
       },
+      onRemoveDevice: (id) => {
+        devices.splice(devices.findIndex(d => d.id === id), 1);
+        actions.push(`remove:${id}`);
+      },
       onUnlockDevice: (id) => {
         const dev = devices.find(d => d.id === id);
         if (dev) { dev.locked = false; dev.failedAttempts = 0; }
@@ -155,6 +159,13 @@ describe('Remote sidebar switcher & settings UI', () => {
     await Promise.resolve();
     expect(actions).toContain('revoke:d1');
 
+    const byLabel = (label: string) => Array.from(popover.querySelectorAll('button')).find(b => b.textContent === label);
+    click(byLabel('Hapus'));
+    if (!actions.includes('remove:d1')) click(byLabel('Ya, hapus'));
+    await Promise.resolve();
+    expect(actions).toContain('remove:d1');
+    expect(popover.textContent).not.toContain('iPhone');
+
     switcher.close();
   }));
 
@@ -195,6 +206,7 @@ describe('Remote sidebar switcher & settings UI', () => {
       onDisconnectDevice: async () => {},
       onDisconnectAll: async () => {},
       onRevokeDevice: async () => {},
+      onRemoveDevice: async () => {},
       onUnlockDevice: async () => {},
       onOpenSideChat: (prompt) => { sideChatPrompt = prompt; },
       onConnectPeer: () => { connectPeerCalls += 1; },
@@ -248,6 +260,7 @@ describe('Remote sidebar switcher & settings UI', () => {
       onDisconnectDevice: async () => {},
       onDisconnectAll: async () => {},
       onRevokeDevice: async () => {},
+      onRemoveDevice: async () => {},
       onUnlockDevice: async () => {},
     });
     await page.show();

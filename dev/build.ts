@@ -20,6 +20,8 @@ const localAssets = {
   ],
 };
 
+const remotePwaFiles = ['remote.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
+
 async function copy(from: string, to: string) {
   await mkdir(dirname(to), { recursive: true });
   await cp(join(projectRoot, from), to);
@@ -35,6 +37,12 @@ async function writeBuild(outdir: string, plugins: BunPlugin[]) {
     plugins,
   });
   if (!result.success) throw new AggregateError(result.logs, 'Build StasiunAI gagal.');
+
+  // The worker must keep a fixed name at the root, because its address sets its scope.
+  const worker = await Bun.build({
+    entrypoints: [join(projectRoot, 'src/pwa/remote-sw.ts')], outdir, target: 'browser', minify: true,
+  });
+  if (!worker.success) throw new AggregateError(worker.logs, 'Build service worker gagal.');
 
   const assets = Object.entries(localAssets).flatMap(([pkg, files]) => files.map(file => {
     const [source, target] = typeof file === 'string' ? [file, file] : file;
@@ -53,6 +61,7 @@ async function writeBuild(outdir: string, plugins: BunPlugin[]) {
   await Promise.all([
     ...assets,
     ...licenses,
+    ...remotePwaFiles.map(name => copy(`src/pwa/${name}`, join(outdir, name))),
     copy('src/vendor/sheetjs/LICENSE', join(outdir, 'licenses/sheetjs/LICENSE')),
     ...fixtures.filter(name => /\.(?:jsonl|meta\.json)$/.test(name)).map(name =>
       copy(`${samples}/${name}`, join(outdir, samples, name))),

@@ -279,7 +279,12 @@ describe('buildConversationSnapshot across Claude Code, Codex, and Antigravity',
       })),
     });
 
-    const snap = buildConversationSnapshot(conv);
+    const first = buildConversationSnapshot(conv);
+    expect(first.messages).toHaveLength(20);
+    expect(first.messages[0]?.id).toBe('m-80');
+    expect(first.truncated).toBe(true);
+
+    const snap = buildConversationSnapshot(conv, 80);
     expect(snap.messages).toHaveLength(80);
     expect(snap.messages[0]?.id).toBe('m-20');
     const last = snap.messages[79]!;

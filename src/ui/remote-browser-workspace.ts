@@ -3,16 +3,19 @@ import { t } from '../core/i18n/index.js';
 import { createBrandMarkSvg } from './icon.js';
 import { createIcon } from './icons.js';
 import { createMessagesView } from './messages.js';
+import { MAX_SNAPSHOT_MESSAGES } from '../core/remote/conversation-snapshot.js';
 import { createUiButton, createUiElement } from './primitives.js';
 import { createRemoteComposer, type RemoteComposerHandlers } from './remote-browser-composer.js';
+import type { RemoteConnection } from './remote-browser-connection.js';
+import type { Conversation } from './state.js';
 import type { RemoteBrowserModel } from './remote-browser-model.js';
 import { createSidebarLists, EXPANDED_PROJECTS_KEY } from './sidebar-lists.js';
 
-export type RemoteConnection = 'connecting' | 'online' | 'offline';
-
 export interface RemoteWorkspaceHandlers extends RemoteComposerHandlers {
   onSelect: (conversationId: string) => void;
+  onNewChat: () => void;
   onReload: () => void;
+  onLoadOlder: (conversationId: string) => void;
   onDisconnect: () => void;
 }
 
@@ -26,10 +29,11 @@ export interface RemoteWorkspaceView {
 const CONNECTION_LABELS: Record<RemoteConnection, string> = {
   connecting: 'Menyambungkan…',
   online: 'Terhubung',
+  reconnecting: 'Menyambung ulang…',
   offline: 'Terputus, mencoba lagi…',
 };
 const CONNECTION_DOTS: Record<RemoteConnection, string> = {
-  connecting: 'is-offline', online: 'is-online', offline: 'is-offline',
+  connecting: 'is-offline', online: 'is-online', reconnecting: 'is-offline', offline: 'is-offline',
 };
 
 const noop = (): void => {};
@@ -74,6 +78,13 @@ export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: Remot
   });
   brand.append(identity, createUiElement('div', 'sidebar-brand-spacer'), closeBtn);
 
+  const actions = createUiElement('div', 'sidebar-actions');
+  const newChatBtn = createUiButton({ variant: 'custom', className: 'sidebar-nav-btn btn-new-chat', onClick: () => startChat() });
+  const newChatLead = createUiElement('span', 'sidebar-nav-lead');
+  newChatLead.append(createIcon('plus', { size: 16 }), createUiElement('span', '', t('sidebar.new_chat')));
+  newChatBtn.append(newChatLead);
+  actions.append(newChatBtn);
+
   const scrollBody = createUiElement('div', 'sidebar-scroll');
   const projectListEl = list('project-list');
   const pinnedListEl = list('conv-list');
@@ -97,7 +108,7 @@ export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: Remot
     ariaLabel: 'Putuskan koneksi', title: 'Putuskan koneksi', onClick: () => handlers.onDisconnect(),
   });
   footer.append(host, disconnectBtn);
-  sidebar.append(brand, scrollBody, footer);
+  sidebar.append(brand, actions, scrollBody, footer);
 
   // Built with the first host data, because the lists read the expanded projects only once.
   let renderLists: ReturnType<typeof createSidebarLists> | null = null;
@@ -128,7 +139,11 @@ export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: Remot
   topLeft.append(openBtn, title);
   const connection = createUiElement('div', 'remote-connection-note');
   connection.setAttribute('role', 'status');
-  topbar.append(topLeft, connection);
+  const topNewBtn = createUiButton({
+    variant: 'custom', className: 'sidebar-footer-icon-btn remote-new-chat-btn', icon: 'plus', iconSize: 18,
+    ariaLabel: t('sidebar.new_chat'), title: t('sidebar.new_chat'), onClick: () => startChat(),
+  });
+  topbar.append(topLeft, connection, topNewBtn);
 
   const messagesEl = createUiElement('div');
   const messages = createMessagesView(messagesEl, { onRetry: noop });
@@ -136,9 +151,53 @@ export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: Remot
   const reload = createUiElement('div', 'remote-history-reload');
   reload.append(createUiButton({ label: 'Muat ulang riwayat', icon: 'refresh', size: 'sm', onClick: () => handlers.onReload() }));
   const truncated = createUiElement('p', 'remote-history-note', 'Pesan yang lebih lama hanya tersedia di Mac.');
-  const composer = createRemoteComposer(handlers);
-  main.append(topbar, truncated, messagesEl, empty, reload, composer.el);
+  const older = createUiElement('div', 'remote-history-older');
+  const olderBtn = createUiButton({
+    label: 'Muat pesan lama', size: 'sm', variant: 'ghost',
+    onClick() {
+      const conv = model.active();
+      if (!conv) return;
+      loadingOlder = { id: conv.id, count: conv.messages.length };
+      olderBtn.disabled = true;
+      handlers.onLoadOlder(conv.id);
+    },
+  });
+  older.append(olderBtn);
+  let loadingOlder: { id: string; count: number } | null = null;
+  let shown: { id: string; firstId: string | undefined } | null = null;
+  const composer = createRemoteComposer(el, handlers);
+  // Both scroll away with the messages instead of taking a fixed strip of a small screen.
+  const scroller = messagesEl.querySelector<HTMLElement>('.messages-scroll') ?? messagesEl;
+  scroller.prepend(older, truncated);
+  main.append(topbar, messagesEl, empty, reload, composer.el);
   el.append(sidebar, main);
+
+  function startChat(): void {
+    if (narrow.matches) setSidebar(false);
+    handlers.onNewChat();
+  }
+
+  /** Older messages are added above, so the message being read must stay where it is. */
+  function renderMessages(conv: Conversation): void {
+    const firstId = conv.messages[0]?.id;
+    const prepended = shown?.id === conv.id && shown.firstId !== undefined && shown.firstId !== firstId
+      && conv.messages.some(message => message.id === shown?.firstId);
+    const row = prepended ? scroller.querySelector<HTMLElement>('.msg-row') : null;
+    const before = row?.getBoundingClientRect().top ?? 0;
+    const hasOlder = conv.loaded && model.isTruncated(conv.id);
+    const atLimit = conv.messages.length >= MAX_SNAPSHOT_MESSAGES;
+    older.hidden = !hasOlder || atLimit;
+    truncated.hidden = !hasOlder || !atLimit;
+    messages.render(conv);
+    if (row?.isConnected) {
+      // Off-screen rows only have an estimated height; give the new ones their real height first.
+      for (let el = row.previousElementSibling; el instanceof HTMLElement; el = el.previousElementSibling) {
+        el.style.contentVisibility = 'visible';
+      }
+      scroller.scrollTop += row.getBoundingClientRect().top - before;
+    }
+    shown = { id: conv.id, firstId };
+  }
 
   function setSidebar(open: boolean): void {
     el.classList.toggle('is-sidebar-collapsed', !open);
@@ -160,6 +219,11 @@ export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: Remot
   return {
     el,
     restoreDraft: composer.restoreDraft,
+    /** Allow another try after the Mac did not send the older messages. */
+    olderFailed(): void {
+      loadingOlder = null;
+      olderBtn.disabled = false;
+    },
     render(view: RemoteWorkspaceView): void {
       const conv = model.active();
       hostLabel.textContent = view.hostName;
@@ -176,13 +240,23 @@ export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: Remot
       }
 
       title.textContent = conv?.title ?? view.hostName;
-      messagesEl.hidden = !conv;
-      empty.hidden = Boolean(conv);
-      empty.textContent = view.ready ? 'Belum ada percakapan di Mac ini.' : 'Memuat percakapan…';
+      const isDraft = Boolean(conv && model.isDraft(conv.id));
+      const isStarting = isDraft && model.isDraftSent();
+      const blank = !conv || isDraft && !conv.messages.length;
+      topNewBtn.hidden = !view.ready || isDraft;
+      newChatBtn.disabled = !view.ready;
+      messagesEl.hidden = blank;
+      empty.hidden = !blank;
+      if (isDraft) empty.textContent = isStarting ? 'Memulai chat di Mac…' : 'Pilih proyek dan model, lalu tulis pesan pertama.';
+      else empty.textContent = view.ready ? 'Belum ada percakapan di Mac ini.' : 'Memuat percakapan…';
       reload.hidden = !conv || conv.loaded || !conv.loadError;
-      truncated.hidden = !conv?.loaded || !model.isTruncated(conv.id);
-      if (conv) messages.render(conv);
-      composer.render(conv, view.connection === 'online');
+      if (loadingOlder && (loadingOlder.id !== conv?.id || conv.messages.length > loadingOlder.count)) loadingOlder = null;
+      olderBtn.disabled = Boolean(loadingOlder) || view.connection !== 'online';
+      if (conv && !blank) renderMessages(conv);
+      composer.render({ state: model.state, conv, online: view.connection === 'online', isDraft, isStarting,
+        ...(conv ? { queue: model.queue(conv.id), worktree: model.worktree(conv.id) } : {}),
+        commit: model.projectCommit(conv?.projectId),
+      });
     },
   };
 }

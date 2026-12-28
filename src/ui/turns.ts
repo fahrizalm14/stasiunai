@@ -162,6 +162,11 @@ export function syncCliSessionTitle(store: Store, platform: Platform | null | un
 
 const draftSaveIds = new WeakMap<Conversation, string>();
 
+/** Store this draft under `id`, so a phone that already knows the ID keeps pointing at the same chat. */
+export function reserveConversationId(conv: Conversation, id: string): void {
+  draftSaveIds.set(conv, id);
+}
+
 /**
  * Save a draft conversation once and swap its local id for the stored one.
  * Concurrent callers share the same creation.

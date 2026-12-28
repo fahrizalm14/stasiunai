@@ -142,7 +142,10 @@ export function isValidHostCommand(value: unknown): value is HostCommand {
     || type === 'approve'
     || type === 'deny'
     || type === 'update_settings'
-    || type === 'open_conversation';
+    || type === 'open_conversation'
+    || type === 'new_chat'
+    || type === 'set_model'
+    || type === 'queue_action';
   return validType && isRecord(value.payload);
 }
 

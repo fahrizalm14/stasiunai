@@ -69,6 +69,10 @@ import {
 import { createStorageHandlers } from './ui/storage-handlers.js';
 import { createRemoteController } from './ui/remote-controller.js';
 import { createRemoteCommandHandler } from './ui/remote-command-handler.js';
+import { applyModelChoice, parseModelChoice, remoteModelCatalogs, remoteProjects } from './ui/remote-model-choice.js';
+import { inspectRepo } from './core/worktree.js';
+import { createRemoteProjectGit } from './ui/remote-project-git.js';
+import { runQueueAction, snapshotQueue } from './ui/remote-queue.js';
 import { buildConversationSnapshot } from './core/remote/conversation-snapshot.js';
 import { createRemoteClientDialog } from './ui/remote-client-dialog.js';
 import { createRemotePeerRuntime } from './ui/remote-peer-runtime.js';
@@ -103,6 +107,24 @@ let refreshRemoteUi: (() => void) | null = null;
 let handleRemoteHostSwitched: ((host: RemoteHostProfile) => void) | null = null;
 let remoteCommands: ReturnType<typeof createRemoteCommandHandler> | null = null;
 
+const remoteProjectGit = createRemoteProjectGit({
+  async inspect(path) {
+    return activePlatform && canSend(store.state) ? inspectRepo(activePlatform, path) : null;
+  },
+  onChange: () => store.notify(),
+});
+
+/** Phones offer a worktree only for Git projects, so look the projects up while Remote is in use. */
+function refreshRemoteProjectGit() {
+  const { enabled, used } = remoteController.getState();
+  if ((!enabled && !used) || !activePlatform || !canSend(store.state)) return;
+  void remoteProjectGit.refresh(store.state.projects.filter(project => !project.archived).map(project => project.path));
+}
+
+function buildRemoteConversation(conv: Conversation) {
+  return buildConversationSnapshot(conv, remoteCommands?.limitFor(conv.id), snapshotQueue(conv, tasks.queue));
+}
+
 function buildLocalWorkspaceSnapshot() {
   const cliStatus: Record<string, { installed: boolean; version?: string | null }> = {};
   for (const agent of ['claude', 'codex', 'agy'] as const) {
@@ -115,7 +137,7 @@ function buildLocalWorkspaceSnapshot() {
     };
   }
   return {
-    projects: store.state.projects.map(p => ({ id: p.id, name: p.name, path: p.path })),
+    projects: remoteProjects(store.state, remoteProjectGit.label),
     conversations: store.state.conversations
       .filter(c => !c.archived && !c.deleting && !isEmptyDraft(c))
       .map(c => {
@@ -131,7 +153,10 @@ function buildLocalWorkspaceSnapshot() {
       defaultAgent: store.state.globalDefaults?.agent ?? 'claude',
       defaultCwd: homeDir || '~',
       hostName: remoteController.getState().hostName,
+      ...(store.state.globalDefaults?.model ? { defaultModel: store.state.globalDefaults.model } : {}),
+      ...(store.state.globalDefaults?.effort ? { defaultEffort: store.state.globalDefaults.effort } : {}),
     },
+    models: remoteModelCatalogs(store.state),
   };
 }
 
@@ -206,7 +231,7 @@ function scheduleRemoteConversationPublish() {
     for (const conv of store.state.conversations) {
       if (conv.running) running.add(conv.id);
       if (conv.id === activeId || conv.running || remotePublishedRunning.has(conv.id) || watched?.has(conv.id)) {
-        void remoteController.publishConversation(conv.id, buildConversationSnapshot(conv)).catch(() => {});
+        void remoteController.publishConversation(conv.id, buildRemoteConversation(conv)).catch(() => {});
       }
     }
     remotePublishedRunning = running;
@@ -1232,6 +1257,7 @@ function mountChatShell() {
     runUiUpdate('dev servers', () => devServers.render());
     runUiUpdate('agent browser', () => agentBrowser.render());
     if (state.storageReady && remoteController.isLocalHostActive()) {
+      refreshRemoteProjectGit();
       remoteController.syncLocalWorkspace(buildLocalWorkspaceSnapshot());
       scheduleRemoteConversationPublish();
     }
@@ -1277,9 +1303,23 @@ function mountChatShell() {
     isReady: () => canSend(store.state),
     ensureLoaded: conv => persistence.ensureLoaded(conv),
     publish: (conv, options) => {
-      void remoteController.publishConversation(conv.id, buildConversationSnapshot(conv), options).catch(() => {});
+      void remoteController.publishConversation(conv.id, buildRemoteConversation(conv), options).catch(() => {});
     },
     submit: (conv, prompt) => tasks.submit(conv, { prompt }),
+    hasProject: id => store.state.projects.some(project => project.id === id && !project.archived),
+    async canUseWorktree(projectId) {
+      const project = store.state.projects.find(item => item.id === projectId && !item.archived);
+      return Boolean(project && await remoteProjectGit.check(project.path));
+    },
+    createChat: persistence.createBackgroundChat,
+    discardChat: persistence.discardBackgroundChat,
+    parseModel: payload => parseModelChoice(store.state, payload),
+    setModel(conv, choice) {
+      applyModelChoice(conv, choice);
+      alignModel(conv);
+      store.notify();
+    },
+    runQueueAction: (conv, action, itemId) => runQueueAction(conv, tasks.queue, action, itemId),
     stop: conv => turns.stop(conv),
     answerApproval: (conv, approvalId, allow) => turns.answerApproval(conv, approvalId, allow),
     answerQuestion: (conv, message, answer) => tasks.queue.answer(conv, message, answer),
@@ -1331,7 +1371,7 @@ async function activate(mode: 'desktop' | 'tauri' | 'bridge' | 'demo' | 'fake', 
       remoteController.syncLocalWorkspace(buildLocalWorkspaceSnapshot());
       for (const conv of store.state.conversations) {
         if (conv.id === store.state.activeConversationId || conv.running) {
-          void remoteController.publishConversation(conv.id, buildConversationSnapshot(conv)).catch(() => {});
+          void remoteController.publishConversation(conv.id, buildRemoteConversation(conv)).catch(() => {});
         }
       }
       syncRemoteCheckpoints();

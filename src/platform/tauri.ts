@@ -378,7 +378,8 @@ export interface TauriRemoteEvent {
     deviceId: string;
     command: {
       id?: string;
-      type: 'send_message' | 'stop_turn' | 'approve' | 'deny' | 'update_settings' | 'open_conversation';
+      type: 'send_message' | 'stop_turn' | 'approve' | 'deny' | 'update_settings' | 'open_conversation'
+    | 'new_chat' | 'set_model' | 'queue_action';
       payload?: Record<string, unknown>;
     };
   };
@@ -447,6 +448,10 @@ export function disconnectAllTauriRemoteDevices() {
 
 export function revokeTauriRemoteDevice(deviceId: string) {
   return call<boolean>('remote_revoke_device', { deviceId });
+}
+
+export function removeTauriRemoteDevice(deviceId: string) {
+  return call<boolean>('remote_remove_device', { deviceId });
 }
 
 export function unlockTauriRemoteDevice(deviceId: string) {

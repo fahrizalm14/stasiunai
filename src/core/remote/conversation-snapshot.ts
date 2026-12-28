@@ -62,6 +62,32 @@ export interface RemoteMessageSnapshot {
   summary?: string;
 }
 
+export interface RemoteQueueItem {
+  id: string;
+  text: string;
+  kind: string;
+  agent: string;
+  /** Already handed to the running turn; it can no longer be changed. */
+  added?: boolean;
+  /** Can join the running turn without stopping it. */
+  joinable?: boolean;
+}
+
+export interface RemoteQueueSnapshot {
+  items: RemoteQueueItem[];
+  paused: boolean;
+  /** Why the queue waits; empty when it does not. */
+  reason: string;
+}
+
+export interface RemoteWorktreeSnapshot {
+  /** Commit the worktree started from; absent until the worktree exists. */
+  base?: string;
+  missing?: boolean;
+  /** The changes of a missing worktree were saved. */
+  snapshot?: boolean;
+}
+
 export interface RemoteConversationSnapshot {
   id: string;
   title: string;
@@ -69,6 +95,7 @@ export interface RemoteConversationSnapshot {
   cwd: string;
   activeAgent: string;
   activeModel: string;
+  activeEffort?: string;
   running: boolean;
   updatedAt: number;
   messages: RemoteMessageSnapshot[];
@@ -78,16 +105,21 @@ export interface RemoteConversationSnapshot {
   loadError?: string;
   /** Older messages exist on the host but were left out of this snapshot. */
   truncated?: boolean;
+  queue?: RemoteQueueSnapshot;
+  worktree?: RemoteWorktreeSnapshot;
 }
 
-const MAX_MESSAGES = 80;
+/** Most messages one snapshot may carry. */
+export const MAX_SNAPSHOT_MESSAGES = 80;
+/** Messages sent first, so a chat opens quickly on a slow connection. */
+export const INITIAL_SNAPSHOT_MESSAGES = 20;
 const MAX_STEPS_PER_MESSAGE = 120;
 const MAX_TEXT_CHARS = 32_000;
 const MAX_DETAIL_CHARS = 1_200;
 const MAX_DIFF_LINES = 80;
 const MAX_INFO_FILES = 40;
 
-function truncate(text: string, max: number): string {
+export function truncate(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
@@ -210,10 +242,29 @@ function snapshotMessage(msg: ChatMessage): RemoteMessageSnapshot {
   };
 }
 
+function snapshotWorktree(conv: Conversation): RemoteWorktreeSnapshot | undefined {
+  if (conv.worktree) {
+    return {
+      base: conv.worktree.base,
+      ...(conv.worktreeMissing ? { missing: true } : {}),
+      ...(conv.worktreeMissing && conv.worktreeSnapshot ? { snapshot: true } : {}),
+    };
+  }
+  return conv.workdirMode === 'worktree' && !conv.messages.length ? {} : undefined;
+}
+
 /** Build a bounded, JSON-safe snapshot of a conversation keeping step order and identity intact. */
-export function buildConversationSnapshot(conv: Conversation): RemoteConversationSnapshot {
-  const messages = conv.messages.slice(-MAX_MESSAGES).map(snapshotMessage);
-  const latestChecklist = [...messages].reverse().find(m => m.checklist && m.checklist.length > 0)?.checklist ?? [];
+export function buildConversationSnapshot(
+  conv: Conversation,
+  limit: number = INITIAL_SNAPSHOT_MESSAGES,
+  queue?: RemoteQueueSnapshot,
+): RemoteConversationSnapshot {
+  const count = Math.min(MAX_SNAPSHOT_MESSAGES, Math.max(1, Math.trunc(limit)));
+  const worktree = snapshotWorktree(conv);
+  const recent = conv.messages.slice(-MAX_SNAPSHOT_MESSAGES).map(snapshotMessage);
+  const messages = recent.slice(-count);
+  // The current checklist may sit in a message older than the ones sent.
+  const latestChecklist = [...recent].reverse().find(m => m.checklist && m.checklist.length > 0)?.checklist ?? [];
   return {
     id: conv.id,
     title: conv.title || 'Percakapan',
@@ -221,13 +272,16 @@ export function buildConversationSnapshot(conv: Conversation): RemoteConversatio
     cwd: conv.cwd || '',
     activeAgent: conv.activeAgent,
     activeModel: conv.activeModel || '',
+    activeEffort: conv.activeEffort,
     running: Boolean(conv.running),
     updatedAt: conv.updatedAt,
     messages,
     checklist: latestChecklist,
     loaded: conv.loaded,
     ...(conv.loadError ? { loadError: conv.loadError } : {}),
-    ...(conv.messages.length > MAX_MESSAGES ? { truncated: true } : {}),
+    ...(conv.messages.length > count ? { truncated: true } : {}),
+    ...(queue ? { queue } : {}),
+    ...(worktree ? { worktree } : {}),
   };
 }
 

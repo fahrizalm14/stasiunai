@@ -665,6 +665,17 @@ impl RemotePairingStore {
         Ok(true)
     }
 
+    /// Drop the device record entirely; its token stops matching, so it must pair again.
+    pub fn remove_device(&mut self, device_id: &str) -> Result<bool, String> {
+        let before = self.state.devices.len();
+        self.state.devices.retain(|d| d.id != device_id);
+        if self.state.devices.len() == before {
+            return Ok(false);
+        }
+        self.persist()?;
+        Ok(true)
+    }
+
     pub fn unlock_device(&mut self, device_id: &str) -> Result<bool, String> {
         let Some(d) = self.state.devices.iter_mut().find(|d| d.id == device_id) else {
             return Ok(false);
@@ -734,6 +745,12 @@ mod tests {
 
         assert!(reloaded.revoke_device(&device_id).unwrap());
         assert_eq!(reloaded.authenticate_session(&device_token, &session_token).unwrap_err().status, 401);
+
+        // Removing drops the record for good, also after a reload.
+        assert_eq!(reloaded.list_devices().len(), 1);
+        assert!(reloaded.remove_device(&device_id).unwrap());
+        assert!(!reloaded.remove_device(&device_id).unwrap());
+        assert!(RemotePairingStore::load(path.clone()).list_devices().is_empty());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }

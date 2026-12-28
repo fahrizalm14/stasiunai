@@ -13,20 +13,42 @@ export interface HostConversationSummary {
   status?: { label: string; tone: string };
 }
 
+export interface HostProjectSummary {
+  id: string;
+  name: string;
+  path: string;
+  defaultAgent?: string | null;
+  defaultModel?: string | null;
+  defaultEffort?: string | null;
+  /** Latest commit; only sent for a Git project, which can offer a separate worktree. */
+  git?: { label: string };
+}
+
+/** Models one agent offers on the host. */
+export interface HostModelCatalog {
+  models: Array<{ id: string; label: string; efforts: string[] }>;
+  defaultModel: string;
+}
+
 export interface HostWorkspaceSnapshot {
-  projects: Array<{ id: string; name: string; path: string }>;
+  projects: HostProjectSummary[];
   conversations: HostConversationSummary[];
   cliStatus: Record<string, { installed: boolean; version?: string | null }>;
   settings: {
     defaultAgent: string;
     defaultCwd: string;
     hostName: string;
+    defaultModel?: string;
+    defaultEffort?: string;
   };
+  /** Per agent, so a phone can offer the same model choices. */
+  models?: Record<string, HostModelCatalog>;
 }
 
 export interface HostCommand {
   id?: string;
-  type: 'send_message' | 'stop_turn' | 'approve' | 'deny' | 'update_settings' | 'open_conversation';
+  type: 'send_message' | 'stop_turn' | 'approve' | 'deny' | 'update_settings' | 'open_conversation'
+    | 'new_chat' | 'set_model' | 'queue_action';
   payload: Record<string, unknown>;
 }
 
@@ -59,6 +81,7 @@ function cloneWorkspace(snapshot: HostWorkspaceSnapshot): HostWorkspaceSnapshot 
       Object.entries(snapshot.cliStatus).map(([k, v]) => [k, { ...v }]),
     ),
     settings: { ...snapshot.settings },
+    ...(snapshot.models ? { models: structuredClone(snapshot.models) } : {}),
   };
 }
 

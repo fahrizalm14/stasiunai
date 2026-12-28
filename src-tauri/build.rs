@@ -71,6 +71,7 @@ fn main() {
         "remote_disconnect_device",
         "remote_disconnect_all",
         "remote_revoke_device",
+        "remote_remove_device",
         "remote_unlock_device",
         "remote_publish_workspace",
         "remote_publish_conversation",
