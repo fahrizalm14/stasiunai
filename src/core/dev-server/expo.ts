@@ -4,6 +4,7 @@ export interface ExpoEndpoint {
   host: string;
   port: number;
   localOnly: boolean;
+  web?: boolean;
 }
 
 function privateIp(host: string) {

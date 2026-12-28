@@ -83,13 +83,21 @@ export function hasExpo(pkg: unknown) {
   return ['dependencies', 'devDependencies'].some(key => str(field(field(pkg, key), 'expo')).trim() !== '');
 }
 
+function hasExpoWeb(pkg: unknown, appConfig: unknown) {
+  const hasWebDep = ['dependencies', 'devDependencies'].some(key => str(field(field(pkg, key), 'react-native-web')).trim() !== '');
+  if (!hasWebDep) return false;
+  const platforms = field(field(appConfig, 'expo'), 'platforms');
+  return !Array.isArray(platforms) || platforms.includes('web');
+}
+
 export async function expoProject(platform: Platform, cwd: string, args: string[]) {
   const pkg = await readPackage(platform, cwd + '/package.json');
   if (!hasExpo(pkg)) return undefined;
+  const appConfig = await readPackage(platform, cwd + '/app.json');
   const scriptName = args[1] === 'run' ? args[2] : args[1];
   const script = str(field(field(pkg, 'scripts'), scriptName ?? ''));
   const localOnly = /(?:^|\s)(?:--localhost|--host[= ]localhost|--tunnel)(?:\s|$)/.test([script, ...args].join(' '));
-  return { host: '', port: 0, localOnly };
+  return { host: '', port: 0, localOnly, web: hasExpoWeb(pkg, appConfig) };
 }
 
 /** Packages in the working folder and up to two levels below it, such as `backend` and `apps/web`. */

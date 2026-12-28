@@ -91,6 +91,10 @@ const ICON_SHAPES: Record<string, Array<[string, Record<string, string>]>> = {
     ['rect', { x: '3', y: '4', width: '18', height: '12', rx: '2' }],
     ['path', { d: 'M8 20h8M12 16v4' }],
   ],
+  smartphone: [
+    ['rect', { x: '5', y: '2', width: '14', height: '20', rx: '2' }],
+    ['path', { d: 'M12 18h.01' }],
+  ],
   maximize: [
     ['path', { d: 'M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6' }],
   ],
