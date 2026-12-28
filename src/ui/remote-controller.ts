@@ -233,7 +233,10 @@ export function createRemoteController(options: RemoteControllerOptions = {}) {
           executablePath: execPath,
           homeDir: home,
           runAtLoad: true,
-          keepAlive: state.keepAliveOnClose,
+          // keepAliveOnClose is handled in-process by hiding the window on close.
+          // Setting launchd KeepAlive=true respawns --background-host in a loop when
+          // the app is already running or explicitly quit.
+          keepAlive: false,
         })
         : null;
       await setTauriLaunchAgent(state.launchAtLogin, DEFAULT_LAUNCH_AGENT_LABEL, plistXml);

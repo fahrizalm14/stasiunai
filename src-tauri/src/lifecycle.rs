@@ -24,22 +24,24 @@ pub struct Instance {
 }
 
 impl Instance {
-    /// None when another copy is running; that copy then shows its window.
-    pub fn claim(folder: &Path) -> std::io::Result<Option<Self>> {
+    /// None when another copy is running. When `wake_existing` is true, that copy shows its window.
+    pub fn claim(folder: &Path, wake_existing: bool) -> std::io::Result<Option<Self>> {
         std::fs::create_dir_all(folder)?;
         let mut file = File::options().read(true).write(true).create(true).truncate(false)
             .open(folder.join("app-instance.lock"))?;
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            // The other copy may still be writing its process ID.
-            for _ in 0..20 {
-                let mut text = String::new();
-                file.rewind()?;
-                file.read_to_string(&mut text)?;
-                if let Some(pid) = text.trim_end_matches('\n').parse::<i32>().ok().filter(|pid| *pid > 1) {
-                    unsafe { libc::kill(pid, libc::SIGUSR1) };
-                    break;
+            if wake_existing {
+                // The other copy may still be writing its process ID.
+                for _ in 0..20 {
+                    let mut text = String::new();
+                    file.rewind()?;
+                    file.read_to_string(&mut text)?;
+                    if let Some(pid) = text.trim_end_matches('\n').parse::<i32>().ok().filter(|pid| *pid > 1) {
+                        unsafe { libc::kill(pid, libc::SIGUSR1) };
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
                 }
-                std::thread::sleep(Duration::from_millis(50));
             }
             return Ok(None);
         }
@@ -214,6 +216,35 @@ pub fn follow_test_requests(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn has_pending_wake(wake: &File) -> bool {
+        let mut pollfd = libc::pollfd {
+            fd: wake.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        unsafe { libc::poll(&mut pollfd, 1, 50) > 0 && (pollfd.revents & libc::POLLIN) != 0 }
+    }
+
+    #[test]
+    fn background_claim_does_not_wake_existing_instance() {
+        let folder = std::env::temp_dir().join(format!("stasiun-instance-{}", uuid::Uuid::new_v4()));
+        let mut first = Instance::claim(&folder, true).unwrap().expect("first instance");
+
+        // A background-host launch must exit quietly without waking the running window.
+        assert!(Instance::claim(&folder, false).unwrap().is_none());
+        assert!(!has_pending_wake(&first.wake));
+
+        // A normal interactive launch should wake the running instance.
+        assert!(Instance::claim(&folder, true).unwrap().is_none());
+        assert!(has_pending_wake(&first.wake));
+        let mut byte = [0u8; 1];
+        first.wake.read_exact(&mut byte).unwrap();
+        assert_eq!(byte[0], 1);
+
+        drop(first);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn only_one_owner_holds_the_data_lock() {
