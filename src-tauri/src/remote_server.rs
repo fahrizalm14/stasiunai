@@ -856,6 +856,18 @@ async fn send_within(socket: &mut WebSocket, message: Message, limit: Duration) 
     matches!(tokio::time::timeout(limit, socket.send(message)).await, Ok(Ok(())))
 }
 
+async fn close_ws(socket: &mut WebSocket, code: u16, reason: &'static str) {
+    let _ = tokio::time::timeout(Duration::from_secs(1), async {
+        let frame = CloseFrame { code, reason: reason.into() };
+        if socket.send(Message::Close(Some(frame))).await.is_err() { return; }
+        // A Pong can already be in flight. Dropping a socket with unread data can reset it
+        // before the peer gets the close code. Drain until the peer acknowledges or disconnects.
+        while let Some(Ok(message)) = socket.recv().await {
+            if matches!(message, Message::Close(_)) { break; }
+        }
+    }).await;
+}
+
 async fn run_ws_loop(runtime: Arc<RemoteRuntime>, device_id: String, mut socket: WebSocket, timing: HeartbeatTiming) {
     let (tx, mut rx) = mpsc::unbounded_channel::<WsControl>();
     let client_id = {
@@ -876,8 +888,7 @@ async fn run_ws_loop(runtime: Arc<RemoteRuntime>, device_id: String, mut socket:
         tokio::select! {
             _ = ticker.tick() => {
                 if timing.is_dead(last_frame, Instant::now()) {
-                    let close = Message::Close(Some(CloseFrame { code: 1001, reason: "Klien tidak merespons.".into() }));
-                    let _ = send_within(&mut socket, close, Duration::from_secs(1)).await;
+                    close_ws(&mut socket, 1001, "Klien tidak merespons.").await;
                     break;
                 }
                 // Browsers answer a Ping on their own, but only a text message is visible to their scripts.
@@ -890,8 +901,7 @@ async fn run_ws_loop(runtime: Arc<RemoteRuntime>, device_id: String, mut socket:
                         if !send_within(&mut socket, Message::Text(text.into()), timing.interval).await { break; }
                     }
                     Some(WsControl::ForceClose(reason)) => {
-                        let close = Message::Close(Some(CloseFrame { code: 4001, reason: reason.into() }));
-                        let _ = send_within(&mut socket, close, timing.interval).await;
+                        close_ws(&mut socket, 4001, reason).await;
                         break;
                     }
                     None => break,
@@ -1119,7 +1129,11 @@ mod tests {
         tokio::time::timeout(limit, async {
             while let Some((opcode, payload)) = read_frame(&mut alive).await {
                 if opcode == 9 { alive.write_all(&[0x8a, 0x80, 1, 2, 3, 4]).await.unwrap(); }
-                if opcode == 8 { close_code = u16::from_be_bytes([payload[0], payload[1]]); break; }
+                if opcode == 8 {
+                    close_code = u16::from_be_bytes([payload[0], payload[1]]);
+                    alive.write_all(&[0x88, 0x80, 1, 2, 3, 4]).await.unwrap();
+                    break;
+                }
                 if !revoked && started.elapsed() > TEST_HEARTBEAT.idle_limit + TEST_HEARTBEAT.interval {
                     assert_eq!(rt.ws_clients.lock().unwrap().len(), 1);
                     rt.terminate_devices(&["hp".to_string()], "Akses perangkat dicabut.");
