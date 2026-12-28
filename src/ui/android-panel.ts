@@ -2,6 +2,7 @@ import { createAndroid, type AndroidDevice } from '../core/android.js';
 import { detectExpo } from '../core/dev-server/detect.js';
 import type { Platform } from '../platform/contract.js';
 import { androidSetting, saveAndroidSetting } from './android-settings.js';
+import { createIcon } from './icons.js';
 import { createUiButton } from './primitives.js';
 
 interface Options {
@@ -19,8 +20,9 @@ interface Options {
 export function createAndroidPanel(opts: Options) {
   const el = document.createElement('div');
   el.className = 'android-panel';
-  const shortcut = createUiButton({ variant: 'icon', icon: 'monitor', ariaLabel: 'Perangkat Android',
-    title: 'Perangkat Android', className: 'android-shortcut', onClick: opts.show });
+  const shortcut = createUiButton({ variant: 'custom', ariaLabel: 'Perangkat Android',
+    title: 'Perangkat Android', className: 'topbar-panel-btn android-shortcut', onClick: opts.show });
+  shortcut.appendChild(createIcon('smartphone', { size: 16 }));
   shortcut.hidden = true;
   let visible = false;
   let platform: Platform | null = null;

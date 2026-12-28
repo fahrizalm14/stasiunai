@@ -151,9 +151,10 @@ fn main() {
     let mock_home = mock.is_some();
     let home = mock.or_else(|| std::env::var_os("HOME").map(PathBuf::from)).expect("home directory");
     assert!(home.is_absolute() && home.is_dir(), "invalid home directory");
-    let instance = lifecycle::Instance::claim(&home.join(".stasiunai")).expect("claim the app instance");
-    let Some(instance) = instance else { return };
     let start_in_background = remote::is_background_host_args(std::env::args());
+    let instance = lifecycle::Instance::claim(&home.join(".stasiunai"), !start_in_background)
+        .expect("claim the app instance");
+    let Some(instance) = instance else { return };
     let remote_dir = home.join(".stasiunai").join("remote");
     let remote = remote_server::RemoteRuntime::new(
         remote_dir,
