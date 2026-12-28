@@ -34,6 +34,7 @@
     "build": "bun dev/build.ts",
     "build:app": "bun dev/tauri-release.ts",
     "dev": "bun dev/bridge.ts",
+    "remote:host": "bun dev/remote-host.ts",
     "typecheck": "tsc -p . --pretty false"
   },
   "devDependencies": {

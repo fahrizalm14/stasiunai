@@ -2,6 +2,7 @@
 // telling the reader's scrolling from the browser's own, and absorbing brief losses of height.
 
 import { motionAllowed, motionTiming } from './motion.js';
+import { wheelsUp } from './scroll-chase.js';
 
 const SCROLL_UP_KEYS = new Set(['ArrowUp', 'PageUp', 'Home']);
 /** How long after a wheel, touch or key a move up still belongs to it, momentum included. */
@@ -22,7 +23,7 @@ export function createReaderScroll(el: HTMLElement): ReaderScroll {
   let clientHeight = 0;
   let inputAt = -Infinity;
   const note = () => { inputAt = performance.now(); };
-  el.addEventListener('wheel', (event: WheelEvent) => { if (event.deltaY < 0) note(); }, { passive: true });
+  el.addEventListener('wheel', (event: WheelEvent) => { if (wheelsUp(event)) note(); }, { passive: true });
   el.addEventListener('keydown', (event: KeyboardEvent) => { if (SCROLL_UP_KEYS.has(event.key)) note(); });
   el.addEventListener('touchmove', note, { passive: true });
 

@@ -9,8 +9,8 @@ import { HOLD_LABELS } from './task-queue.js';
 import { activeTurnPrompt } from './turn-dock.js';
 import type { IconName } from './primitives.js';
 import type { createBackgroundWork } from '../core/background-work.js';
-import type { AgentStep, ChatMessage, Conversation } from './state.js';
-import type { createTaskQueue } from './task-queue.js';
+import type { AgentId, AgentStep, ChatMessage, Conversation } from './state.js';
+import type { createTaskQueue, HoldReason, TaskKind } from './task-queue.js';
 
 export type TaskQueue = ReturnType<typeof createTaskQueue>;
 
@@ -333,6 +333,23 @@ function iconButton(icon: IconName, label: string, onClick: () => void) {
   return node;
 }
 
+/** What a strip row needs from a queued task. */
+export interface QueueStripItem {
+  id: string;
+  titleText: string;
+  kind: TaskKind;
+  context: { agent: AgentId };
+}
+
+/** Read side of a queue: the live one on this Mac, or a copy received by a paired phone. */
+export interface QueueStripSource<T extends QueueStripItem = QueueStripItem> {
+  queued: (conversationId: string) => T[];
+  added?: (conversationId: string) => T[];
+  isPaused: (conversationId: string) => boolean;
+  holdReason: (conv: Conversation) => HoldReason;
+  canAdd?: (conv: Conversation, item: T) => boolean;
+}
+
 export interface QueueStripHandlers {
   onCancel: (id: string) => void;
   onSendNow?: (id: string) => void;
@@ -354,7 +371,7 @@ export function createQueueStrip(handlers: QueueStripHandlers) {
   let lastKey = '';
   let lastConv: Conversation | undefined;
 
-  function render(conv: Conversation, queue: TaskQueue) {
+  function render<T extends QueueStripItem>(conv: Conversation, queue: QueueStripSource<T>) {
     const items = queue.queued(conv.id);
     const added = queue.added?.(conv.id) ?? [];
     const paused = queue.isPaused(conv.id);

@@ -55,7 +55,7 @@ export function mapStoredMessage(row: MessageRecord): ChatMessage {
   const checklist = steps.findLast(step => step.info?.op === 'todo' && step.info.todos?.length);
   if (status === 'done' && checklist?.info && text.length > (checklist.textOffset ?? 0)) {
     const previous = checklist.info.todos ?? [];
-    const { todos } = readPlanBlocks(text, checklist.textOffset ?? 0, false, previous);
+    const { todos } = readPlanBlocks(text, checklist.textOffset ?? 0, false, previous, true);
     if (todos?.length === previous.length && todos.every((item, i) => item.text === previous[i].text
       && (previous[i].status !== 'completed' || item.status === 'completed'))
       && todos.some((item, i) => item.status === 'completed' && previous[i].status !== 'completed')) {

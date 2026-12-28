@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, readFile, symlink, truncate, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, symlink, truncate, writeFile } from 'node:fs/promises';
 import { createNodePlatform } from '../../src/platform/node.js';
 import { openArtifact } from '../../src/ui/artifact-preview.js';
 import { inTemp } from '../temp.js';
@@ -7,10 +7,14 @@ import { mockExecResult, mockPlatform, must } from '../platform/mock.js';
 import {
   checkedArtifactPath,
   extractStepArtifacts,
+  artifactTypeLabel,
+  collectConversationArtifacts,
   getArtifactKind,
+  getDeliveryKind,
   getImageMime,
   isAllowedArtifactPath,
   isArtifactPath,
+  isTextArtifactKind,
   listAntigravityArtifacts,
   MAX_IMAGE_BYTES,
   readArtifactText,
@@ -32,6 +36,16 @@ describe('core/artifacts extension detection & naming', () => {
     expect(getArtifactKind('report.pdf')).toBe('pdf');
     expect(getArtifactKind('script.js')).toBeNull();
     expect(isArtifactPath('src/app.js')).toBe(false);
+    for (const name of ['data.json', 'app.js', 'k8s.yaml', 'fix.patch', 'Dockerfile', '.gitignore', 'README.md']) {
+      expect(isTextArtifactKind(getDeliveryKind(`/p/${name}`))).toBe(true);
+    }
+    for (const name of ['src.zip', 'src.tar.gz', 'app.sqlite', 'app.jar']) expect(getDeliveryKind(`/p/${name}`)).toBe('binary');
+    for (const name of ['auth.json', 'oauth_creds.json', '.env', '.env.json', 'server.pem', 'unknown.zzz']) {
+      expect(getDeliveryKind(`/p/${name}`)).toBeNull();
+    }
+    expect(getDeliveryKind(`/s/${crypto.randomUUID()}-2-Dockerfile`)).toBe('text');
+    expect([artifactTypeLabel('/p/a.json', 'text'), artifactTypeLabel('/p/a.zip', 'binary'), artifactTypeLabel('/p/a.md', 'markdown')])
+      .toEqual(['JSON', 'ZIP', 'MARKDOWN']);
     expect(isArtifactPath('docs/plan.md')).toBe(true);
     expect(getImageMime('a.png')).toBe('image/png');
     expect(getImageMime('a.jpg')).toBe('image/jpeg');
@@ -107,6 +121,24 @@ describe('core/artifacts discovery, snapshotting, and image loading', () => {
     const agyItems = await listAntigravityArtifacts(fakePlatform, { sessionId: 'abc-123', home: '/Users/dev' });
     expect(agyItems.map((i) => i.name)).toEqual(['walkthrough.md', 'diagram.png']);
   });
+
+  test('lists delivered code and archives without listing edited source files', () => inTemp(async dir => {
+    const home = await realpath(dir);
+    const platform = createNodePlatform();
+    platform.fs.home = async () => home;
+    const cwd = `${home}/project`;
+    const output = `${home}/.stasiunai/artifacts/c1/output`;
+    await mkdir(cwd);
+    await mkdir(output, { recursive: true });
+    for (const name of ['data.json', 'old.sql', 'src.zip']) await writeFile(`${output}/${name}`, '{}');
+    await writeFile(`${cwd}/app.ts`, '');
+    const { items } = await collectConversationArtifacts(platform, { id: 'c1', cwd, messages: [
+      { role: 'assistant', status: 'done', steps: [{ kind: 'file', detail: `${cwd}/app.ts` }] },
+      { role: 'assistant', status: 'done', managedArtifacts: true, text: `Artefak: ${output}/old.sql`,
+        steps: ['data.json', 'src.zip'].map(name => ({ kind: 'file', output: true, detail: `${output}/${name}` })) },
+    ] });
+    expect(items.map(item => [item.name, item.kind])).toEqual([['data.json', 'text'], ['src.zip', 'binary'], ['old.sql', 'text']]);
+  }));
 
   test('snapshots text artifacts and skips copying binary artifacts', () => inTemp(async home => {
     const platform = createNodePlatform();

@@ -27,6 +27,7 @@ import { hasChatMcp } from './chat-mcp.js';
 import type { AgentBrowserTurn } from './agent-browser.js';
 import { mcpHubFor, relayServers, withAppViews } from '../core/mcp/turn.js';
 import { applyTurnOutcome } from './turn-outcome.js';
+import { canStartHostSession, isHostSessionPersisted } from './local-session-sync.js';
 import { nextId, canSend, canSendTurn, selectedModel, type AgentStep, type ChatMessage, type Conversation, type Store, type TurnUpdate } from './state.js';
 import type { createConversationService } from '../core/conversations.js';
 import type { AgentEvent, AgentId, RecordedStep, StepEvent, StepInfo } from '../core/types.js';
@@ -161,6 +162,11 @@ export function syncCliSessionTitle(store: Store, platform: Platform | null | un
 
 const draftSaveIds = new WeakMap<Conversation, string>();
 
+/** Store this draft under `id`, so a phone that already knows the ID keeps pointing at the same chat. */
+export function reserveConversationId(conv: Conversation, id: string): void {
+  draftSaveIds.set(conv, id);
+}
+
 /**
  * Save a draft conversation once and swap its local id for the stored one.
  * Concurrent callers share the same creation.
@@ -235,9 +241,25 @@ function readSavedDelivery(saved: unknown): {
   return { sessionNote, extensions };
 }
 
+function scheduleTurnFrame(callback: () => void): void {
+  if (document.hidden) {
+    setTimeout(callback, 0);
+    return;
+  }
+  // A frame queued while visible can stall if the window is hidden before it runs.
+  const timer = setTimeout(() => {
+    cancelAnimationFrame(frame);
+    callback();
+  }, 100);
+  const frame = requestAnimationFrame(() => {
+    clearTimeout(timer);
+    callback();
+  });
+}
+
 export function createChatTurns({
   store, getPlatform, getChats = () => null, getExtensionRepo = () => null, onRunningChange = () => {},
-  onTurnSettled = () => {}, onLimit = () => {}, prepareContext = null, scheduleFrame = requestAnimationFrame,
+  onTurnSettled = () => {}, onLimit = () => {}, prepareContext = null, scheduleFrame = scheduleTurnFrame,
   startTurn = startAgentTurn, attachTurn = attachAgentTurn, ensureModelsLoaded = async () => {}, alignModel = () => {},
   getPermissionEnv = () => ({}), onInputRead = () => {}, onBackgroundSettled = () => {},
   backgroundWork = null, notify = () => {}, onApprovalRequested = () => {},
@@ -663,11 +685,14 @@ export function createChatTurns({
 
       if (prepareContext && !chats && store.state.platformMode !== 'demo') useFallbackInstructions();
       if (adoption) {
-        persistedTurn = chats?.resumeTurn({
-          conversationId: conv.id, assistantMessageId: adoption.turn.assistantMessageId, agent, model, effort,
-          permission: options.permission, cwd: options.cwd, remote: Boolean(options.remote), prompt: shownPrompt, queueId,
-        }) ?? null;
-        watchSave();
+        const hostOwnsWrite = await isHostSessionPersisted(platform, queueId ?? undefined);
+        if (!hostOwnsWrite) {
+          persistedTurn = chats?.resumeTurn({
+            conversationId: conv.id, assistantMessageId: adoption.turn.assistantMessageId, agent, model, effort,
+            permission: options.permission, cwd: options.cwd, remote: Boolean(options.remote), prompt: shownPrompt, queueId,
+          }) ?? null;
+          watchSave();
+        }
       } else if (chats) {
         try {
           await ensureStoredConversation(store, chats, conv);
@@ -821,7 +846,12 @@ export function createChatTurns({
         for (const name of extensions?.selected ?? []) {
           await recordStep({ type: 'step', kind: 'tool', title: 'Memuat skill', detail: name, state: 'done' });
         }
-        const sessionKey = hasSessions(platform) && queueId ? queueId : undefined;
+        const sessionKey = queueId
+          ? (hasSessions(platform) ? queueId : undefined)
+          : (canStartHostSession(platform) ? saveIdentity.assistantMessageId : undefined);
+        const sessionMeta = sessionKey
+          ? { conversationId: conv.id, assistantMessageId: saveIdentity.assistantMessageId, agent, prompt: shownPrompt }
+          : undefined;
         sessionNotes.delete(conv);
         if (extSessionKey) convExtStates?.delete(extSessionKey);
         const pinned = pinnedModel(conv, { agent, sessionId: options.sessionId, model });
@@ -841,7 +871,7 @@ export function createChatTurns({
             },
           } as AgentOptions)
           : await startTurn(platform, agent, {
-            ...options, ...(sessionKey ? { sessionKey } : {}), prompt: agentPrompt, model, ...(pinned ? { pinnedModel: pinned } : {}),
+            ...options, ...(sessionKey ? { sessionKey } : {}), ...(sessionMeta ? { sessionMeta } : {}), prompt: agentPrompt, model, ...(pinned ? { pinnedModel: pinned } : {}),
             effort, signal: controller.signal, planTasks: previousPlan?.info?.todos,
             protectWrites,
             // validateServer checks that args are strings before a server enters a turn.

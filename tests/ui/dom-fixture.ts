@@ -107,6 +107,10 @@ class FakeElement extends EventTarget {
     const index = before ? this.children.indexOf(before) : this.children.length;
     this.children.splice(index, 0, child);
   }
+  prepend(...children: FakeElement[]): void {
+    const first = this.children[0] ?? null;
+    for (const child of children) this.insertBefore(child, first);
+  }
   replaceChildren(...children: (FakeElement | string)[]): void {
     for (const child of [...this.children]) child.remove();
     this.append(...children);
@@ -146,6 +150,11 @@ class FakeElement extends EventTarget {
   setAttribute(key: string, value: string): void { this.attrs.set(key, value); }
   getAttribute(key: string): string | null { return this.attrs.get(key) ?? null; }
   removeAttribute(key: string): void { this.attrs.delete(key); }
+  toggleAttribute(key: string, force = !this.attrs.has(key)): boolean {
+    if (force) this.setAttribute(key, '');
+    else this.removeAttribute(key);
+    return force;
+  }
   getContext(type: string): { canvas: FakeElement } | null {
     return this.className === 'doc-pdf-canvas' && type === '2d' ? { canvas: this } : null;
   }

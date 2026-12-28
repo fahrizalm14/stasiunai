@@ -1,0 +1,168 @@
+/* Copy-button tooltip, and the few phone adjustments on top of the desktop shell.
+   Everything else of the phone client comes from the desktop stylesheets. */
+
+.remote-copy-control {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-inline-size: 24px;
+  min-block-size: 24px;
+}
+.remote-copy-tip {
+  position: absolute;
+  inset-block-end: calc(100% + 6px);
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  padding: 3px 8px;
+  border-radius: var(--radius-xs);
+  background: var(--text-primary);
+  color: var(--bg-surface);
+  font-size: var(--text-3xs);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+.remote-copy-tip.is-visible { opacity: 1; }
+
+/* ---------- Phone client shell ---------- */
+.is-remote-client {
+  height: 100dvh;
+}
+.is-remote-client [hidden] { display: none !important; }
+
+/* Actions that only the Mac can run */
+.is-remote-client :is(.item-menu-btn, .project-row-actions, .msg-error-actions, .msg-limit-continue, .msg-mcp-offer) {
+  display: none;
+}
+
+/* The phone does not receive quota data from the Mac. */
+.is-remote-client .model-quota-text,
+.is-remote-client .model-menu-body > .popover-item.is-disabled:last-child,
+.is-remote-client .model-menu-body > .popover-divider:nth-last-child(2) {
+  display: none;
+}
+.is-remote-client .popover-menu { min-width: 0; max-width: calc(100vw - 16px); }
+.is-remote-client .pill-folder:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+/* Safe areas: notch at the top, home indicator at the bottom */
+.is-remote-client .chat-topbar {
+  box-sizing: content-box;
+  padding-top: env(safe-area-inset-top);
+}
+.is-remote-client .sidebar-brand {
+  padding-top: max(10px, env(safe-area-inset-top));
+}
+.is-remote-client .sidebar-footer {
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
+}
+.is-remote-client .composer-shell {
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+}
+
+.remote-host-status,
+.remote-host-status:hover {
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: default;
+}
+.remote-connection-note {
+  flex-shrink: 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+.remote-history-note {
+  margin: 0;
+  padding: 8px 16px 0;
+  text-align: center;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+.remote-history-older {
+  display: flex;
+  justify-content: center;
+  padding-bottom: 8px;
+}
+.remote-history-reload {
+  display: flex;
+  justify-content: center;
+  padding: 0 16px 16px;
+}
+.remote-empty-chat {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+/* ---------- Pairing and PIN on the desktop gate card ---------- */
+.gate-screen.is-remote-client {
+  overflow-y: auto;
+  padding: max(24px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+}
+.gate-status.is-info { color: var(--text-secondary); }
+.remote-gate-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+}
+.remote-gate-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+}
+.remote-gate-form .btn-primary {
+  width: 100%;
+  min-height: 44px;
+}
+.remote-gate-form .ui-input-wrap { min-height: 44px; }
+.remote-gate-pin { letter-spacing: 0.3em; }
+.remote-gate-pin::placeholder { letter-spacing: normal; }
+.is-remote-client .ui-textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+  font-family: inherit;
+  resize: vertical;
+}
+.is-remote-client .ui-textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* ---------- Touch ---------- */
+@media (pointer: coarse), (max-width: 760px) {
+  /* iOS zooms the page when a focused field is smaller than 16px. */
+  .is-remote-client :is(textarea, input) { font-size: 16px; }
+  .is-remote-client :is(.sidebar-toggle-btn, .sidebar-footer-icon-btn),
+  .is-remote-client.is-sidebar-collapsed .topbar-sidebar-btn {
+    width: 44px;
+    height: 44px;
+  }
+  .is-remote-client :is(.composer-pill, .popover-item, .btn-new-chat, .remote-history-older button) { min-height: 44px; }
+  .is-remote-client .composer-queue-btn { width: 44px; height: 44px; opacity: 1; }
+  .is-remote-client .composer-queue-link { min-height: 44px; padding-inline: 8px; }
+  .is-remote-client .composer-queue-note { flex-wrap: wrap; }
+  .is-remote-client .remote-new-chat-btn,
+  .is-remote-client .model-item-chevron {
+    display: inline-grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+  }
+  .is-remote-client .chat-topbar { height: 48px; }
+  .is-remote-client .btn-send { width: 40px; height: 40px; }
+  .is-remote-client .sidebar :is(.sidebar-item-row, .sidebar-more-btn, .conv-item, .project-item) { min-height: 44px; }
+  .is-remote-client .turn-dock-actions button { min-height: 40px; padding-inline: 16px; }
+}

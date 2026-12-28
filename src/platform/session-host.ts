@@ -2,35 +2,23 @@
 // hidden Tauri session page), not to the UI, so a closed or reloaded UI no longer kills it and can attach
 // again by turn ID. State lives in memory: if the host itself restarts, sessions are gone and report "missing".
 
-import { lineBuffer, parseRecord, type AgentOptions } from '../core/agents/common.js';
+import { lineBuffer, parseRecord } from '../core/agents/common.js';
 import { interactiveProcess } from '../core/agents/interactive-process.js';
-import type { InteractiveOptions } from '../core/agents/interactive-protocols.js';
 import { createMcpHub } from '../core/mcp/hub.js';
-import type { KillSignal, OutputChannel, Platform, ProcessHandle, SpawnOptions } from './contract.js';
+import type { KillSignal, OutputChannel, Platform, ProcessHandle } from './contract.js';
 import { mcpMethods } from './mcp-host.js';
 import {
   errorCode, isRecord, optionalKillSignal, requireSafeInt, requireString, requireStringArray, rpcError,
   type RpcMethods, type RpcSend,
 } from './rpc.js';
-
-interface OutputEvent {
-  seq: number;
-  channel: OutputChannel;
-  data: string;
-  approvalId?: string;
-}
-
-interface ApprovalEvent {
-  type?: unknown;
-  id?: unknown;
-}
-
-interface SessionError {
-  message: string;
-  code?: string;
-}
+import {
+  parseApprovalEvent, parseStartOptions,
+  type ApprovalEvent, type SessionError, type SessionMeta, type SessionOutputEvent,
+  type SessionPersistence, type SessionSyncEvent,
+} from './session-sync.js';
 
 type SessionListener = (event: string, args: unknown[]) => void;
+type SyncListener = (event: SessionSyncEvent) => void;
 
 type SessionHandle = ProcessHandle & { interactive?: true };
 
@@ -39,7 +27,10 @@ interface Session {
   handle: SessionHandle;
   write: (data: string) => Promise<void>;
   pid: number | null;
-  events: OutputEvent[];
+  meta: SessionMeta | null;
+  hostPersisted: boolean;
+  stopped: boolean;
+  events: SessionOutputEvent[];
   bytes: number;
   nextSeq: number;
   dropped: boolean;
@@ -47,130 +38,36 @@ interface Session {
   error: SessionError | null;
   listeners: Set<SessionListener>;
   timer: ReturnType<typeof setTimeout> | null;
-}
-
-interface SessionStartOptions extends SpawnOptions {
-  interactive?: InteractiveOptions;
-  claudeControl?: boolean;
+  persistChain: Promise<void>;
 }
 
 const DEFAULT_LIMITS = { bufferBytes: 4 * 1024 * 1024, retainMs: 10 * 60_000, maxSessions: 16 };
-const PERMISSIONS = new Set<string>(['read-only', 'workspace-write', 'ask', 'full', 'read', 'edit']);
 
-function optionalString(value: unknown, label: string): string | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== 'string') throw rpcError('EINVAL', `${label} harus berupa teks.`);
-  return value;
-}
-
-function optionalBoolean(value: unknown, label: string): boolean | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== 'boolean') throw rpcError('EINVAL', `${label} harus berupa boolean.`);
-  return value;
-}
-
-function isPermission(value: string): value is NonNullable<AgentOptions['permission']> {
-  return PERMISSIONS.has(value);
-}
-
-function parseEnv(value: unknown): Record<string, string> | undefined {
-  if (value === undefined) return undefined;
-  if (!isRecord(value)) throw rpcError('EINVAL', 'Variabel env harus berupa objek.');
-  const env: Record<string, string> = {};
-  for (const [key, item] of Object.entries(value)) {
-    if (typeof item !== 'string') throw rpcError('EINVAL', 'Nilai env harus berupa teks.');
-    env[key] = item;
-  }
-  return env;
-}
-
-function parseInteractiveOptions(value: unknown): InteractiveOptions | undefined {
-  if (value === undefined) return undefined;
-  if (!isRecord(value)) throw rpcError('EINVAL', 'Opsi interaktif harus berupa objek.');
-  if (value.agent !== 'codex' && value.agent !== 'agy') throw rpcError('EINVAL', 'Agen interaktif tidak valid.');
-  if (typeof value.cwd !== 'string' || typeof value.prompt !== 'string') {
-    throw rpcError('EINVAL', 'cwd dan prompt sesi interaktif wajib berupa teks.');
-  }
-  const rawPermission = optionalString(value.permission, 'permission');
-  let permission: InteractiveOptions['permission'];
-  if (rawPermission !== undefined) {
-    if (!isPermission(rawPermission)) {
-      throw rpcError('EINVAL', 'Permission sesi interaktif tidak valid.');
-    }
-    permission = rawPermission;
-  }
-  let serverNames: string[] | undefined;
-  if (value.serverNames !== undefined) {
-    if (!Array.isArray(value.serverNames)) {
-      throw rpcError('EINVAL', 'serverNames harus berupa daftar teks.');
-    }
-    serverNames = value.serverNames.map(item => {
-      if (typeof item !== 'string') throw rpcError('EINVAL', 'serverNames harus berupa daftar teks.');
-      return item;
-    });
-  }
-  let servers: (Record<string, unknown> & { name: string })[] | undefined;
-  if (value.servers !== undefined) {
-    if (!Array.isArray(value.servers)) throw rpcError('EINVAL', 'servers harus berupa daftar objek.');
-    servers = value.servers.map(item => {
-      if (!isRecord(item) || typeof item.name !== 'string') throw rpcError('EINVAL', 'Entri server harus memiliki nama teks.');
-      return { ...item, name: item.name };
-    });
-  }
-  const sessionId = optionalString(value.sessionId, 'sessionId');
-  const model = optionalString(value.model, 'model');
-  const effort = optionalString(value.effort, 'effort');
-  const artifactOutput = optionalString(value.artifactOutput, 'artifactOutput');
-  const sideChat = optionalBoolean(value.sideChat, 'sideChat');
-  const protectWrites = optionalBoolean(value.protectWrites, 'protectWrites');
-  const networkAccess = optionalBoolean(value.networkAccess, 'networkAccess');
-  const mcpAccess = optionalBoolean(value.mcpAccess, 'mcpAccess');
-  return {
-    agent: value.agent,
-    cwd: value.cwd,
-    prompt: value.prompt,
-    ...(sessionId !== undefined ? { sessionId } : {}),
-    ...(model !== undefined ? { model } : {}),
-    ...(effort !== undefined ? { effort } : {}),
-    ...(permission !== undefined ? { permission } : {}),
-    ...(sideChat !== undefined ? { sideChat } : {}),
-    ...(protectWrites !== undefined ? { protectWrites } : {}),
-    ...(networkAccess !== undefined ? { networkAccess } : {}),
-    ...(mcpAccess !== undefined ? { mcpAccess } : {}),
-    ...(artifactOutput !== undefined ? { artifactOutput } : {}),
-    ...(servers !== undefined ? { servers } : {}),
-    ...(serverNames !== undefined ? { serverNames } : {}),
-  };
-}
-
-function parseStartOptions(value: unknown): SessionStartOptions {
-  if (value === undefined) return {};
-  if (!isRecord(value)) throw rpcError('EINVAL', 'Opsi sesi harus berupa objek.');
-  const cwd = optionalString(value.cwd, 'cwd');
-  const env = parseEnv(value.env);
-  const interactive = parseInteractiveOptions(value.interactive);
-  const claudeControl = optionalBoolean(value.claudeControl, 'claudeControl');
-  return {
-    ...(cwd !== undefined ? { cwd } : {}),
-    ...(env !== undefined ? { env } : {}),
-    ...(interactive !== undefined ? { interactive } : {}),
-    ...(claudeControl !== undefined ? { claudeControl } : {}),
-  };
-}
-
-function parseApprovalEvent(data: string): ApprovalEvent | null {
-  const record = parseRecord(data);
-  if (!record) return null;
-  return { type: record.type, id: record.id };
-}
-
-export function createSessionHost({ platform, limits = {} }: { platform: Platform; limits?: Partial<typeof DEFAULT_LIMITS> }) {
+export function createSessionHost({
+  platform,
+  limits = {},
+  persistence,
+}: {
+  platform: Platform;
+  limits?: Partial<typeof DEFAULT_LIMITS>;
+  persistence?: SessionPersistence;
+}) {
   const { bufferBytes, retainMs, maxSessions } = { ...DEFAULT_LIMITS, ...limits };
   const sessions = new Map<string, Session>();
+  const syncListeners = new Set<SyncListener>();
   const mcp = createMcpHub(platform);
 
   function emit(session: Session, event: string, args: unknown[]) {
     for (const listener of [...session.listeners]) listener(event, args);
+  }
+
+  function broadcast(event: SessionSyncEvent) {
+    for (const listener of [...syncListeners]) listener(event);
+  }
+
+  function enqueuePersist(session: Session, task: () => void | Promise<void>) {
+    // Serialize host persistence per session so events reach SQLite in strict arrival order.
+    session.persistChain = session.persistChain.then(task, task).catch(() => {});
   }
 
   function trim(session: Session) {
@@ -205,14 +102,19 @@ export function createSessionHost({ platform, limits = {} }: { platform: Platfor
       if (sessions.has(key)) throw rpcError('EEXIST', 'Giliran ini sudah berjalan atau sudah selesai.');
       const running = [...sessions.values()].filter(item => !item.exit && !item.error).length;
       if (running >= maxSessions) throw rpcError('EAGAIN', 'Terlalu banyak sesi yang berjalan.');
-      const { interactive, claudeControl, ...spawnOptions } = parseStartOptions(opts);
+      const { interactive, claudeControl, meta, ...spawnOptions } = parseStartOptions(opts);
       const raw = platform.proc.spawn(cmd, args, spawnOptions);
       const handle: SessionHandle = interactive ? interactiveProcess(raw, interactive) : raw;
+      const hostPersisted = Boolean(persistence);
       const session: Session = {
-        id: key, handle, write: data => handle.write(data), pid: null, events: [], bytes: 0, nextSeq: 0, dropped: false,
-        exit: null, error: null, listeners: new Set(), timer: null,
+        id: key, handle, write: data => handle.write(data), pid: null,
+        meta: meta ?? null, hostPersisted, stopped: false,
+        events: [], bytes: 0, nextSeq: 0, dropped: false,
+        exit: null, error: null, listeners: new Set(), timer: null, persistChain: Promise.resolve(),
       };
       sessions.set(key, session);
+      if (persistence?.onStart) enqueuePersist(session, () => persistence.onStart!(key, session.meta));
+      broadcast({ type: 'started', id: key, meta: session.meta });
       void Promise.resolve(handle.pid).then(pid => { session.pid = pid ?? null; }, () => {});
       function publish(channel: OutputChannel, data: string, event: ApprovalEvent | null = null) {
         if (event?.type === 'approval-resolved') {
@@ -224,11 +126,17 @@ export function createSessionHost({ platform, limits = {} }: { platform: Platfor
           }
         }
         const seq = session.nextSeq++;
-        const row: OutputEvent = { seq, channel, data };
+        const row: SessionOutputEvent = { seq, channel, data };
         if (event?.type === 'approval' && typeof event.id === 'string') row.approvalId = event.id;
         session.events.push(row);
         session.bytes += data.length;
         trim(session);
+        if (persistence?.onEvent) enqueuePersist(session, () => persistence.onEvent!(key, { ...row }));
+        if (event?.type === 'approval' && typeof event.id === 'string') {
+          broadcast({ type: 'approval', id: key, approvalId: event.id });
+        } else if (event?.type === 'approval-resolved' && typeof event.id === 'string') {
+          broadcast({ type: 'approval-resolved', id: key, approvalId: event.id });
+        }
         emit(session, channel, [data, seq]);
       }
       const lines = claudeControl ? lineBuffer() : null;
@@ -263,11 +171,15 @@ export function createSessionHost({ platform, limits = {} }: { platform: Platfor
       handle.onExit((code, signal) => {
         lines?.flush().forEach(claudeLine);
         session.exit = [code, signal];
+        if (persistence?.onExit) enqueuePersist(session, () => persistence.onExit!(key, code, signal, session.stopped));
+        broadcast({ type: 'exit', id: key, code, signal, stopped: session.stopped });
         emit(session, 'exit', session.exit);
         scheduleRemoval(session);
       });
       handle.onError(error => {
         session.error = { message: error.message, code: errorCode(error) };
+        if (persistence?.onError) enqueuePersist(session, () => persistence.onError!(key, session.error!));
+        broadcast({ type: 'error', id: key, error: session.error });
         emit(session, 'error', [session.error]);
         scheduleRemoval(session);
       });
@@ -281,6 +193,9 @@ export function createSessionHost({ platform, limits = {} }: { platform: Platfor
     attach(id: string, fromSeq: number, listener: SessionListener): {
       detach: () => void;
       interactive?: true;
+      stopped?: true;
+      meta?: SessionMeta;
+      hostPersisted?: true;
       firstSeq: number;
       lastSeq: number;
       truncated: boolean;
@@ -292,6 +207,7 @@ export function createSessionHost({ platform, limits = {} }: { platform: Platfor
         if (item.approvalId && (session.exit || session.error)) continue;
         if (item.seq >= from) listener(item.channel, [item.data, item.seq]);
       }
+      if (session.stopped && !session.error) listener('stopped', []);
       // An already finished session reports its terminal event once; it has nothing live to follow.
       if (session.error) listener('error', [session.error]);
       else if (session.exit) listener('exit', session.exit);
@@ -299,17 +215,43 @@ export function createSessionHost({ platform, limits = {} }: { platform: Platfor
       return {
         detach: () => session.listeners.delete(listener),
         ...(session.handle.interactive ? { interactive: true as const } : {}),
+        ...(session.stopped ? { stopped: true as const } : {}),
+        ...(session.meta ? { meta: session.meta } : {}),
+        ...(session.hostPersisted ? { hostPersisted: true as const } : {}),
         firstSeq, lastSeq: session.nextSeq - 1,
         // Output the UI asked for was already evicted from the ring buffer.
         truncated: session.dropped && (from < firstSeq || session.handle.interactive === true),
       };
     },
 
-    status(id: string) {
+    subscribe(listener: SyncListener): () => void {
+      syncListeners.add(listener);
+      return () => syncListeners.delete(listener);
+    },
+
+    status(id: string): {
+      state: 'missing' | 'error' | 'exited' | 'running';
+      pid?: number | null;
+      lastSeq?: number;
+      exit?: [number | null, string | null] | null;
+      error?: SessionError | null;
+      stopped?: true;
+      meta?: SessionMeta;
+      hostPersisted?: true;
+    } {
       const session = sessions.get(String(id));
       if (!session) return { state: 'missing' as const };
       const state = session.error ? 'error' as const : session.exit ? 'exited' as const : 'running' as const;
-      return { state, pid: session.pid, lastSeq: session.nextSeq - 1, exit: session.exit, error: session.error };
+      return {
+        state,
+        pid: session.pid,
+        lastSeq: session.nextSeq - 1,
+        exit: session.exit,
+        error: session.error,
+        ...(session.stopped ? { stopped: true as const } : {}),
+        ...(session.meta ? { meta: session.meta } : {}),
+        ...(session.hostPersisted ? { hostPersisted: true as const } : {}),
+      };
     },
 
     list() {
@@ -322,6 +264,12 @@ export function createSessionHost({ platform, limits = {} }: { platform: Platfor
     async kill(id: string, signal: KillSignal = 'SIGTERM') {
       const session = sessions.get(String(id));
       if (!session || session.exit || session.error) return;
+      if (!session.stopped) {
+        session.stopped = true;
+        if (persistence?.onStopped) enqueuePersist(session, () => persistence.onStopped!(session.id));
+        broadcast({ type: 'stopped', id: session.id });
+        emit(session, 'stopped', []);
+      }
       await session.handle.kill(signal);
     },
 
@@ -331,6 +279,7 @@ export function createSessionHost({ platform, limits = {} }: { platform: Platfor
     /** Kill everything when the bridge service itself stops. */
     dispose() {
       mcp.dispose();
+      syncListeners.clear();
       for (const session of sessions.values()) {
         if (session.timer) clearTimeout(session.timer);
         if (!session.exit && !session.error) void Promise.resolve(session.handle.kill('SIGKILL')).catch(() => {});
@@ -345,12 +294,20 @@ export type SessionHost = ReturnType<typeof createSessionHost>;
 /** RPC methods for one connected UI. `detachAll` only stops its listeners; the sessions keep running. */
 export function sessionMethods(sessions: SessionHost, send: RpcSend): { methods: RpcMethods; detachAll: () => void } {
   const attached = new Map<number, () => void>();
+  const subscriptions = new Map<number, () => void>();
 
   function attach(callId: number, turnId: string, fromSeq: number) {
     attached.get(callId)?.();
     const { detach, ...info } = sessions.attach(turnId, fromSeq, (event, args) => send({ handle: callId, event, args }));
     attached.set(callId, detach);
     return info;
+  }
+
+  function subscribe(callId: number) {
+    subscriptions.get(callId)?.();
+    const detach = sessions.subscribe(event => send({ handle: callId, event: 'sync', args: [event] }));
+    subscriptions.set(callId, detach);
+    return { id: callId };
   }
 
   return {
@@ -367,6 +324,12 @@ export function sessionMethods(sessions: SessionHost, send: RpcSend): { methods:
         requireString(turnId, 'ID giliran'),
         fromSeq === undefined ? 0 : requireSafeInt(fromSeq, 'fromSeq'),
       ),
+      'session.subscribe': callId => subscribe(callId),
+      'session.unsubscribe': (_, id) => {
+        const key = requireSafeInt(id, 'ID langganan');
+        subscriptions.get(key)?.();
+        subscriptions.delete(key);
+      },
       'session.status': (_, id) => sessions.status(requireString(id, 'ID sesi')),
       'session.list': () => sessions.list(),
       'session.write': (_, id, data) => sessions.write(requireString(id, 'ID sesi'), requireString(data, 'Data stdin')),
@@ -376,6 +339,8 @@ export function sessionMethods(sessions: SessionHost, send: RpcSend): { methods:
     detachAll() {
       for (const detach of attached.values()) detach();
       attached.clear();
+      for (const detach of subscriptions.values()) detach();
+      subscriptions.clear();
     },
   };
 }

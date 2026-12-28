@@ -14,6 +14,32 @@ interface DetectPlatformOptions {
   activate: (mode: 'desktop' | 'tauri' | 'bridge' | 'demo' | 'fake', platform: Platform) => Promise<void>;
 }
 
+async function probeRemoteHost(): Promise<{ hostId?: string; hostName?: string } | null> {
+  if (location.protocol === 'file:') return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1_500);
+  try {
+    const res = await fetch(`${location.origin}/remote/health`, {
+      method: 'GET',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const contentType = res.headers.get('content-type') ?? '';
+    if (!contentType.includes('application/json')) return null;
+    const body = await res.json() as Record<string, unknown>;
+    if (body.ok !== true || body.service !== 'stasiunai-remote') return null;
+    return {
+      ...(typeof body.hostId === 'string' ? { hostId: body.hostId } : {}),
+      ...(typeof body.hostName === 'string' ? { hostName: body.hostName } : {}),
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Detect and initialize platform: desktop -> bridge -> fake/demo, or install gate.
  */
@@ -66,6 +92,19 @@ export async function detectPlatform({ root, store, activate }: DetectPlatformOp
       throw new Error('Gagal terhubung ke bridge. Pastikan server aktif dan buka URL bertoken dari terminal.');
     }
     return;
+  }
+
+  // Probe for the unified Rust Remote gateway before falling back to fake/install gate.
+  // Works on both https://*.ts.net (Funnel) and local http://127.0.0.1:47821 testing.
+  if (query.get('demo') !== '1') {
+    const remoteHost = await probeRemoteHost();
+    if (remoteHost && root) {
+      const { mountRemoteBrowserApp } = await import('./ui/remote-browser-app.js');
+      mountRemoteBrowserApp(root, { hostInfo: remoteHost });
+      const { enableRemotePwa } = await import('./ui/remote-pwa.js');
+      enableRemotePwa();
+      return;
+    }
   }
 
   if (loopback || location.protocol === 'file:') {

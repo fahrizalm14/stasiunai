@@ -6,7 +6,7 @@ import { createStorageBanner } from './ui/storage-banner.js';
 import { getLocale, setLocale, t } from './core/i18n/index.js';
 import { readSavedLocale, saveLocale } from './ui/locale.js';
 import { createQuotaStore, quotaLevel } from './core/quota.js';
-import { canSend, createStore, nextId, selectedModel, type AgentId, type ChatMessage, type Conversation } from './ui/state.js';
+import { canSend, createStore, isEmptyDraft, nextId, selectedModel, type AgentId, type ChatMessage, type Conversation } from './ui/state.js';
 import type { Platform } from './platform/contract.js';
 import { runUiUpdate } from './ui/ui-update.js';
 import { mountExtensions } from './ui/extensions.js';
@@ -67,6 +67,19 @@ import {
   createSettingsDialog,
 } from './ui/gate.js';
 import { createStorageHandlers } from './ui/storage-handlers.js';
+import { createRemoteController } from './ui/remote-controller.js';
+import { bindRemoteConversationPublishing } from './ui/remote-conversation-publish.js';
+import { createRemoteCommandHandler } from './ui/remote-command-handler.js';
+import { applyModelChoice, parseModelChoice, remoteModelCatalogs, remoteProjects } from './ui/remote-model-choice.js';
+import { inspectRepo } from './core/worktree.js';
+import { createRemoteProjectGit } from './ui/remote-project-git.js';
+import { runQueueAction, snapshotQueue } from './ui/remote-queue.js';
+import { buildConversationSnapshot } from './core/remote/conversation-snapshot.js';
+import { createRemoteClientDialog } from './ui/remote-client-dialog.js';
+import { createRemotePeerRuntime } from './ui/remote-peer-runtime.js';
+import type { ReconnectEvent } from './core/remote/background-service.js';
+import type { RemoteHostProfile } from './core/remote/types.js';
+import type { RemoteClientCredentials } from './core/remote/client.js';
 import {
   applyCodeAppearance,
   loadCodeFonts,
@@ -87,6 +100,144 @@ let codeAppearance: CodeAppearance = readCodeAppearance();
 /** Home folder, resolved once the platform is active; needed to resolve artifact paths in steps. */
 let homeDir = '';
 let toaster: ReturnType<typeof createToaster> | null = null;
+let openRemoteSettings: (() => void) | null = null;
+let openRemoteClientDialog: (() => void) | null = null;
+let openRemotePeerManageDialog: ((host: RemoteHostProfile) => void) | null = null;
+let openRemoteSideChat: ((prompt: string) => void) | null = null;
+let refreshRemoteUi: (() => void) | null = null;
+let handleRemoteHostSwitched: ((host: RemoteHostProfile) => void) | null = null;
+let remoteCommands: ReturnType<typeof createRemoteCommandHandler> | null = null;
+
+const remoteProjectGit = createRemoteProjectGit({
+  async inspect(path) {
+    return activePlatform && canSend(store.state) ? inspectRepo(activePlatform, path) : null;
+  },
+  onChange: () => store.notify(),
+});
+
+/** Phones offer a worktree only for Git projects, so look the projects up while Remote is in use. */
+function refreshRemoteProjectGit() {
+  const { enabled, used } = remoteController.getState();
+  if ((!enabled && !used) || !activePlatform || !canSend(store.state)) return;
+  void remoteProjectGit.refresh(store.state.projects.filter(project => !project.archived).map(project => project.path));
+}
+
+function buildRemoteConversation(conv: Conversation) {
+  return buildConversationSnapshot(conv, remoteCommands?.limitFor(conv.id), snapshotQueue(conv, tasks.queue));
+}
+
+function buildLocalWorkspaceSnapshot() {
+  const cliStatus: Record<string, { installed: boolean; version?: string | null }> = {};
+  for (const agent of ['claude', 'codex', 'agy'] as const) {
+    const missing = store.state.missingClis[agent];
+    const hasModels = store.state.modelsByAgent[agent].length > 0;
+    const defaultModel = store.state.defaultModels[agent] || null;
+    cliStatus[agent] = {
+      installed: !missing && (hasModels || Boolean(defaultModel)),
+      version: defaultModel,
+    };
+  }
+  return {
+    projects: remoteProjects(store.state, remoteProjectGit.label),
+    conversations: store.state.conversations
+      .filter(c => !c.archived && !c.deleting && !isEmptyDraft(c))
+      .map(c => {
+        const status = remoteConversationStatus?.(c);
+        return {
+          id: c.id, title: c.title, projectId: c.projectId, updatedAt: c.updatedAt,
+          pinned: c.pinned, running: c.running, agent: c.activeAgent,
+          ...(status ? { status: { label: status.label, tone: status.tone } } : {}),
+        };
+      }),
+    cliStatus,
+    settings: {
+      defaultAgent: store.state.globalDefaults?.agent ?? 'claude',
+      defaultCwd: homeDir || '~',
+      hostName: remoteController.getState().hostName,
+      ...(store.state.globalDefaults?.model ? { defaultModel: store.state.globalDefaults.model } : {}),
+      ...(store.state.globalDefaults?.effort ? { defaultEffort: store.state.globalDefaults.effort } : {}),
+    },
+    models: remoteModelCatalogs(store.state),
+  };
+}
+
+function syncRemoteCheckpoints() {
+  if (!store.state.storageReady) return;
+  const state = remoteController.getState();
+  if (!state.enabled && !state.used) return;
+  const running = store.state.conversations
+    .filter(conv => conv.running)
+    .map(conv => {
+      const assistant = [...conv.messages].reverse().find(msg => msg.role === 'assistant');
+      const assistantMessageId = assistant?.id ?? 'active';
+      const lastSeq = Array.isArray(assistant?.steps) ? assistant.steps.length : 0;
+      return {
+        turnId: `${conv.id}:${assistantMessageId}`,
+        conversationId: conv.id,
+        assistantMessageId,
+        agent: conv.activeAgent,
+        lastSeq,
+        status: 'running' as const,
+      };
+    });
+  void remoteController.syncRunningTurns(running).catch(() => {});
+
+  const events: Array<ReconnectEvent & Record<string, unknown>> = [];
+  for (const conv of store.state.conversations) {
+    const assistant = [...conv.messages].reverse().find(msg => msg.role === 'assistant');
+    if (!assistant) continue;
+    const turnId = `${conv.id}:${assistant.id}`;
+    const steps = Array.isArray(assistant.steps) ? assistant.steps : [];
+    const startIdx = Math.max(0, steps.length - 40);
+    for (let i = startIdx; i < steps.length; i += 1) {
+      events.push({
+        turnId,
+        seq: i,
+        eventId: steps[i]?.id ?? `${turnId}:${i}`,
+        type: 'step',
+        conversationId: conv.id,
+        status: steps[i]?.state ?? 'running',
+        label: steps[i]?.title ?? '',
+      });
+    }
+    if (!conv.running && assistant.status === 'done') {
+      events.push({
+        turnId,
+        seq: steps.length,
+        eventId: `${turnId}:done`,
+        type: 'done',
+        conversationId: conv.id,
+        label: 'Selesai',
+      });
+    }
+  }
+  void remoteController.publishRemoteEvents(events).catch(() => {});
+}
+
+let remoteConversationStatus: ((conv: Conversation) => { label: string; tone: string } | null) | null = null;
+
+const remoteController = createRemoteController({
+  onChanged: () => refreshRemoteUi?.(),
+  onError: (message) => showToast(message, { tone: 'error' }),
+  onOpenSettings: () => openRemoteSettings?.(),
+  onConnectPeer: () => openRemoteClientDialog?.(),
+  onEditPeer: (host) => openRemotePeerManageDialog?.(host),
+  onOpenSideChat: (prompt) => openRemoteSideChat?.(prompt),
+  onRemoteCommand: (deviceId, command) => remoteCommands?.handle(deviceId, command) ?? Promise.resolve(),
+  onInterruptedTurns: (turns) => {
+    if (turns.length) {
+      showToast(`${turns.length} pekerjaan sebelumnya terputus karena komputer dimulai ulang.`, { tone: 'warning' });
+    }
+  },
+  onHostSwitched: (host, workspace) => {
+    handleRemoteHostSwitched?.(host);
+    if (host.isLocal) {
+      showToast(`Kembali ke komputer lokal: ${host.name}`, { tone: 'info' });
+    } else {
+      showToast(`Beralih ke komputer: ${host.name} (${workspace.conversations.length} chat). Data lokal tidak diubah.`, { tone: 'info' });
+    }
+  },
+});
 
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -160,6 +311,7 @@ const turns = createChatTurns({
   getPermissionEnv: () => ({ platformKind: activePlatform?.kind, accessState: store.state.accessState }),
   onTurnSettled: (conv, agent, message, info) => {
     if (store.state.storageReady) void persistence.refreshConversations();
+    syncRemoteCheckpoints();
     if (agent === 'codex' || agent === 'agy') void quota.refresh(agent);
     if (message) {
       rightPanel?.onTurnDone(conv);
@@ -246,6 +398,7 @@ function applyTheme(theme: '' | 'light' | 'dark') {
 function syncDockBadge() {
   const count = store.countRunning();
   activePlatform?.app?.setBadge?.(count > 0 ? String(count) : '').catch(() => {});
+  syncRemoteCheckpoints();
 }
 
 const pendingModels = new Map<AgentId, Promise<void>>();
@@ -620,7 +773,69 @@ function mountChatShell() {
     getExtractMode: () => memory.getExtractMode(),
     onSetExtractMode: mode => memory.setExtractMode(mode),
     storage: createStorageHandlers(() => activePlatform, persistence),
+    remote: remoteController.settingsHandlers,
   });
+  openRemoteSettings = () => {
+    void remoteController.refreshPendingPairing().catch(() => {});
+    settingsDialog.open({
+      storageReady: store.state.storageReady,
+      defaults: store.state.globalDefaults,
+      tab: 'remote',
+    });
+  };
+  const remotePeerRuntime = createRemotePeerRuntime({
+    messagesEl,
+    composerEl,
+    getWorkspace: (hostId) => {
+      const active = remoteController.getActiveHost();
+      if (active.id === hostId) return remoteController.getActiveHostWorkspace();
+      return {
+        projects: [],
+        conversations: [],
+        cliStatus: {},
+        settings: { defaultAgent: 'claude', defaultCwd: '~', hostName: active.name },
+      };
+    },
+    setWorkspace: (hostId, workspace) => remoteController.setPeerWorkspace(hostId, workspace),
+    setHostStatus: (hostId, status) => remoteController.setPeerHostStatus(hostId, status),
+    switchToLocal: () => remoteController.switchToLocalHost(),
+    openPinDialog: (host, creds: RemoteClientCredentials) => {
+      remoteClientDialog.openForPin(host, creds);
+    },
+    notify: showToast,
+  });
+  handleRemoteHostSwitched = (host) => remotePeerRuntime.onHostSwitched(host);
+
+  const remoteClientDialog = createRemoteClientDialog(shell, {
+    onHostPaired: async (host, creds) => {
+      remotePeerRuntime.onPaired(host, creds);
+      await remoteController.addPeerHost(host);
+      showToast(`Terhubung ke ${host.name}.`, { tone: 'success' });
+    },
+    onPinAuthenticated: (host, sessionToken) => {
+      remotePeerRuntime.onPinAuthenticated(host, sessionToken);
+      showToast(`Akses ke ${host.name} dibuka.`, { tone: 'success' });
+    },
+    onHostUpdated: async (hostId, patch) => {
+      await remoteController.updatePeerHost(hostId, patch);
+      showToast('Informasi komputer remote diperbarui.', { tone: 'success' });
+    },
+    onHostRemoved: async (hostId) => {
+      remotePeerRuntime.onHostRemoved(hostId);
+      await remoteController.removePeerHost(hostId);
+      showToast('Komputer remote dihapus dari daftar.', { tone: 'info' });
+    },
+  });
+  openRemoteClientDialog = () => {
+    remoteClientDialog.open();
+  };
+  openRemotePeerManageDialog = (host) => {
+    remoteClientDialog.openManagePeer(host);
+  };
+  // Mount isolated peer view alongside local chat views so switching hosts never mixes state.
+  if (messagesEl.parentElement) {
+    messagesEl.parentElement.insertBefore(remotePeerRuntime.el, messagesEl.nextSibling ?? null);
+  }
 
   toaster = createToaster(shell);
   const contextMeter = createContextMeter(topbarContext, {
@@ -712,7 +927,23 @@ function mountChatShell() {
       });
     },
     onOpenQuota: showQuotaPopover,
+    remote: remoteController.switcherHandlers,
   });
+  let announcedPairingId: string | null = null;
+  refreshRemoteUi = () => {
+    sidebar.render(store.state);
+    const remoteVisible = settingsDialog.refreshRemote();
+    const pending = remoteController.settingsHandlers.getPendingPairing?.() ?? null;
+    if (!pending || pending.challengeId === announcedPairingId) return;
+    announcedPairingId = pending.challengeId;
+    if (remoteVisible) return;
+    showToast(`"${pending.deviceName}" meminta akses Remote.`, {
+      tone: 'warning',
+      actionLabel: 'Tinjau',
+      onAction: () => openRemoteSettings?.(),
+      ms: Math.max(8_000, pending.expiresAt - Date.now()),
+    });
+  };
 
   const permBanner = createPermissionBanner(permBannerEl, {
     onRequestAccess: handleRequestAccess,
@@ -808,6 +1039,13 @@ function mountChatShell() {
     store, getPlatform: () => (canSend(store.state) ? activePlatform : null),
     notify: showToast,
   });
+  openRemoteSideChat = (prompt: string) => {
+    const conv = store.getActiveConversation();
+    if (!conv) return;
+    settingsDialog.close();
+    const handled = sideChats.ask(conv, `/btw ${prompt}`);
+    if (handled && sideChats.get(conv.id)?.messages.length) rightPanel?.showSideChat();
+  };
   store.subscribe(() => {
     const conv = store.getActiveConversation();
     rightPanel?.renderSideChat(conv ? sideChats.get(conv.id) : null);
@@ -996,6 +1234,17 @@ function mountChatShell() {
     runUiUpdate('dev servers', () => devServers.render());
     runUiUpdate('agent browser', () => agentBrowser.render());
   });
+  const stopRemotePublishing = bindRemoteConversationPublishing(store, {
+    getRemoteState: remoteController.getState,
+    isLocalHostActive: remoteController.isLocalHostActive,
+    getWatchedIds: () => remoteCommands?.watchedIds(),
+    refreshProjectGit: refreshRemoteProjectGit,
+    syncLocalWorkspace: () => remoteController.syncLocalWorkspace(buildLocalWorkspaceSnapshot()),
+    publishConversation: conv => {
+      void remoteController.publishConversation(conv.id, buildRemoteConversation(conv)).catch(() => {});
+    },
+    syncCheckpoints: syncRemoteCheckpoints,
+  });
   store.notify();
 
   // Keyboard shortcuts
@@ -1030,6 +1279,59 @@ function mountChatShell() {
   }
   const unsubscribe = store.subscribe(bindTauriWindow);
 
+  remoteConversationStatus = conv => sidebarConversationStatus(conv, tasks.queue);
+  remoteCommands = createRemoteCommandHandler({
+    getConversations: () => store.state.conversations,
+    getActiveConversation: () => store.getActiveConversation(),
+    isReady: () => canSend(store.state),
+    ensureLoaded: conv => persistence.ensureLoaded(conv),
+    publish: (conv, options) => {
+      void remoteController.publishConversation(conv.id, buildRemoteConversation(conv), options).catch(() => {});
+    },
+    submit: (conv, prompt) => tasks.submit(conv, { prompt }),
+    hasProject: id => store.state.projects.some(project => project.id === id && !project.archived),
+    async canUseWorktree(projectId) {
+      const project = store.state.projects.find(item => item.id === projectId && !item.archived);
+      return Boolean(project && await remoteProjectGit.check(project.path));
+    },
+    createChat: persistence.createBackgroundChat,
+    discardChat: persistence.discardBackgroundChat,
+    parseModel: payload => parseModelChoice(store.state, payload),
+    setModel(conv, choice) {
+      applyModelChoice(conv, choice);
+      alignModel(conv);
+      store.notify();
+    },
+    runQueueAction: (conv, action, itemId) => runQueueAction(conv, tasks.queue, action, itemId),
+    stop: conv => turns.stop(conv),
+    answerApproval: (conv, approvalId, allow) => turns.answerApproval(conv, approvalId, allow),
+    answerQuestion: (conv, message, answer) => tasks.queue.answer(conv, message, answer),
+    dismissQuestion: (conv, message) => tasks.queue.dismissQuestion(conv, message),
+    updateHostName: hostName => remoteController.settingsHandlers.onUpdate({ hostName }),
+    onApprovalAnswered: allow => showToast(allow
+      ? 'Tindakan disetujui dari perangkat remote.' : 'Tindakan ditolak dari perangkat remote.', { tone: 'info' }),
+  });
+
+  // In non-Tauri mode, poll pending pairing approvals / queued commands from files.
+  // In Tauri single-host mode, the Rust gateway pushes commands & state via Channel.
+  const remoteSyncTimer = setInterval(() => {
+    if (!store.state.storageReady || !remoteController.getState().enabled || remoteController.isTauriSingleHost()) return;
+    void remoteController.refreshPendingPairing().catch(() => {});
+    void remoteController.drainRemoteCommands().catch(() => {});
+  }, 1_500);
+  const peerHealthTimer = setInterval(() => {
+    if (!store.state.storageReady || !remoteController.hasPeerHosts()) return;
+    void remoteController.refreshAllPeerStatuses().catch(() => {});
+  }, 15_000);
+  window.addEventListener('beforeunload', () => {
+    clearInterval(remoteSyncTimer);
+    clearInterval(peerHealthTimer);
+    remotePeerRuntime.dispose();
+  });
+  window.addEventListener('pagehide', event => {
+    if (!event.persisted) stopRemotePublishing();
+  });
+
   // Always confirm before closing/reloading in desktop mode; otherwise warn only when busy or dirty (SPEC §4).
   bindCloseGuard(window, () => shouldConfirmBeforeUnload({
     platformMode: store.state.platformMode, ...busyState(),
@@ -1047,7 +1349,19 @@ async function activate(mode: 'desktop' | 'tauri' | 'bridge' | 'demo' | 'fake', 
     store.notify();
     await ensureModelsLoaded(store.getActiveConversation().activeAgent);
   }
-  if (canSend(store.state) && !store.state.storageError) { quota.start(); loadHomeDir(); }
+  if (canSend(store.state) && !store.state.storageError) {
+    quota.start();
+    loadHomeDir();
+    void remoteController.init(platform).then(() => {
+      remoteController.syncLocalWorkspace(buildLocalWorkspaceSnapshot());
+      for (const conv of store.state.conversations) {
+        if (conv.id === store.state.activeConversationId || conv.running) {
+          void remoteController.publishConversation(conv.id, buildRemoteConversation(conv)).catch(() => {});
+        }
+      }
+      syncRemoteCheckpoints();
+    }).catch(() => {});
+  }
   if (!store.state.preloadingModels) return;
   if (!store.state.storageError) {
     const catalogs = Promise.all((['claude', 'codex', 'agy'] as const).map(agent => ensureModelsLoaded(agent)));

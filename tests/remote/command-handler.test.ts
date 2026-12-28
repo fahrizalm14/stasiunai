@@ -1,0 +1,182 @@
+import { describe, expect, test } from 'bun:test';
+import type { HostCommand } from '../../src/core/remote/host-manager.js';
+import { createRemoteCommandHandler } from '../../src/ui/remote-command-handler.js';
+import { createConversation, type Conversation } from '../../src/ui/state.js';
+
+const NEW_ID = '7d0f8a52-3c1e-4b7a-9d55-0a1b2c3d4e5f';
+
+function setup(options: { ready?: boolean; loadError?: string; submit?: 'reject' | 'throw'; gate?: Promise<void>; keepsChat?: boolean } = {}) {
+  const open = createConversation({ id: 'open', loaded: true });
+  const idle = createConversation({ id: 'idle', loaded: false });
+  const published: string[] = [];
+  const submitted: string[] = [];
+  const approvals: string[] = [];
+  const created: Conversation[] = [];
+  const discarded: string[] = [];
+  const queueActions: string[] = [];
+  const many = Array.from({ length: 8 }, (_, i) => createConversation({ id: `c${i}`, loaded: true }));
+  const handler = createRemoteCommandHandler({
+    getConversations: () => [open, idle, ...many, ...created],
+    getActiveConversation: () => open,
+    isReady: () => options.ready ?? true,
+    ensureLoaded: async (conv: Conversation) => {
+      if (options.loadError) conv.loadError = options.loadError;
+      else conv.loaded = true;
+    },
+    publish: (conv, opts) => { published.push(`${conv.id}:${conv.loaded}:${opts?.force ?? false}`); },
+    submit: async (conv, text) => {
+      await options.gate;
+      if (options.submit === 'throw') throw new Error('gagal');
+      if (options.submit === 'reject') return false;
+      submitted.push(`${conv.id}:${text}`);
+      return true;
+    },
+    stop: () => {},
+    answerApproval: (conv, id, allow) => { approvals.push(`${conv.id}:${id}:${allow}`); return true; },
+    answerQuestion: async () => true,
+    dismissQuestion: async () => true,
+    updateHostName: async () => {},
+    hasProject: id => id === 'p1',
+    canUseWorktree: async id => id === 'p1',
+    runQueueAction: async (conv, action, itemId) => { queueActions.push(`${conv.id}:${action}:${itemId}`); return { ok: true }; },
+    createChat: async (projectId, id) => {
+      const conv = createConversation({ id, projectId });
+      created.push(conv);
+      return conv;
+    },
+    discardChat: conv => { discarded.push(conv.id); if (!options.keepsChat) created.splice(created.indexOf(conv), 1); },
+    parseModel: payload => payload.agent === 'codex' && payload.model === 'gpt'
+      ? { agent: 'codex', model: 'gpt', effort: 'high' } : null,
+    setModel: (conv, choice) => { conv.activeAgent = choice.agent; conv.activeModel = choice.model; conv.activeEffort = choice.effort; },
+  });
+  const run = (type: HostCommand['type'], payload: Record<string, unknown>) => handler.handle('hp', { type, payload });
+  return { handler, run, open, idle, published, submitted, approvals, created, discarded, queueActions };
+}
+
+describe('Phone command handler', () => {
+  test('opening an idle chat loads its history and publishes it, even when no CLI is ready', async () => {
+    const { run, published, handler } = setup({ ready: false });
+    expect((await run('open_conversation', { conversationId: 'idle' })).ok).toBe(true);
+    expect(published).toEqual(['idle:true:true']);
+    expect(handler.watchedIds().has('idle')).toBe(true);
+    expect((await run('send_message', { conversationId: 'idle', text: 'halo' })).ok).toBe(false);
+  });
+
+  test('a failed load is reported and still published, so the phone can show the reason', async () => {
+    const { run, published } = setup({ loadError: 'Rusak' });
+    expect(await run('open_conversation', { conversationId: 'idle' })).toEqual({ ok: false, message: 'Rusak' });
+    expect(published).toEqual(['idle:false:true']);
+  });
+
+  test('an unknown chat ID never falls back to the chat open on this Mac', async () => {
+    const { run, submitted, approvals } = setup();
+    expect((await run('send_message', { conversationId: 'gone', text: 'halo' })).ok).toBe(false);
+    expect((await run('approve', { conversationId: 'gone', approvalId: 'a1' })).ok).toBe(false);
+    expect(submitted).toEqual([]);
+    expect(approvals).toEqual([]);
+  });
+
+  test('sends to the requested chat and rejects empty or oversized text', async () => {
+    const { run, submitted } = setup();
+    expect((await run('send_message', { conversationId: 'idle', text: ' halo ' })).ok).toBe(true);
+    expect((await run('send_message', { conversationId: 'idle', text: '  ' })).ok).toBe(false);
+    expect((await run('send_message', { conversationId: 'idle', text: 'x'.repeat(20_001) })).ok).toBe(false);
+    expect(submitted).toEqual(['idle:halo']);
+  });
+
+  test('archived chats stay closed and only the latest six opened chats are watched', async () => {
+    const { run, idle, handler } = setup();
+    idle.archived = true;
+    expect((await run('open_conversation', { conversationId: 'idle' })).ok).toBe(false);
+    for (let i = 0; i < 8; i++) await run('open_conversation', { conversationId: `c${i}` });
+    expect([...handler.watchedIds()]).toEqual(['c2', 'c3', 'c4', 'c5', 'c6', 'c7']);
+  });
+
+  test('starts a new chat with the chosen project and model, once per ID', async () => {
+    const { run, created, submitted, handler } = setup();
+    const payload = { conversationId: NEW_ID, projectId: 'p1', text: 'halo', agent: 'codex', model: 'gpt', effort: 'high' };
+    expect((await run('new_chat', payload)).ok).toBe(true);
+    expect(created[0]).toMatchObject({ id: NEW_ID, projectId: 'p1', activeAgent: 'codex', activeModel: 'gpt' });
+    expect(submitted).toEqual([`${NEW_ID}:halo`]);
+    expect(handler.watchedIds().has(NEW_ID)).toBe(true);
+    expect((await run('new_chat', payload)).ok).toBe(false);
+    expect(created).toHaveLength(1);
+  });
+
+  test('refuses a new chat with a bad ID, an unregistered project or an unknown model', async () => {
+    const { run, created } = setup();
+    const base = { conversationId: NEW_ID, text: 'halo' };
+    expect((await run('new_chat', { ...base, conversationId: '../x' })).ok).toBe(false);
+    expect((await run('new_chat', { ...base, projectId: '/etc' })).ok).toBe(false);
+    expect((await run('new_chat', { ...base, agent: 'codex', model: 'other' })).ok).toBe(false);
+    expect((await run('new_chat', { ...base, text: ' ' })).ok).toBe(false);
+    expect(created).toEqual([]);
+  });
+
+  test.each(['reject', 'throw'] as const)('leaves no empty chat when the first message fails (%s)', async submit => {
+    const { run, created, discarded, handler } = setup({ submit });
+    expect((await run('new_chat', { conversationId: NEW_ID, text: 'halo' })).ok).toBe(false);
+    expect(created).toEqual([]);
+    expect(discarded).toEqual([NEW_ID]);
+    expect(handler.watchedIds().has(NEW_ID)).toBe(false);
+  });
+
+  test('changes the model of a chat only to one the Mac offers', async () => {
+    const { run, idle } = setup();
+    expect((await run('set_model', { conversationId: 'idle', agent: 'codex', model: 'other' })).ok).toBe(false);
+    expect((await run('set_model', { conversationId: 'idle', agent: 'codex', model: 'gpt', effort: 'high' })).ok).toBe(true);
+    expect(idle).toMatchObject({ activeAgent: 'codex', activeModel: 'gpt', activeEffort: 'high' });
+  });
+
+  test('remembers how much history was requested, within bounds', async () => {
+    const { run, handler } = setup();
+    await run('open_conversation', { conversationId: 'idle' });
+    expect(handler.limitFor('idle')).toBe(20);
+    await run('open_conversation', { conversationId: 'idle', limit: 50 });
+    expect(handler.limitFor('idle')).toBe(50);
+    await run('open_conversation', { conversationId: 'idle', limit: 9_999 });
+    expect(handler.limitFor('idle')).toBe(80);
+  });
+});
+
+describe('Queue and worktree commands', () => {
+  test('queue actions reach only the named chat and republish it', async () => {
+    const { run, queueActions, published } = setup();
+    expect((await run('queue_action', { conversationId: 'idle', action: 'cancel', itemId: 't1' })).ok).toBe(true);
+    expect((await run('queue_action', { conversationId: 'gone', action: 'cancel', itemId: 't1' })).ok).toBe(false);
+    expect((await run('queue_action', { conversationId: 'idle', action: 'wipe' })).ok).toBe(false);
+    expect(queueActions).toEqual(['idle:cancel:t1']);
+    expect(published).toEqual(['idle:true:true']);
+  });
+
+  test('a new chat gets a worktree only when the phone asks and the project is a Git project', async () => {
+    const chosen = setup();
+    expect((await chosen.run('new_chat', { conversationId: NEW_ID, projectId: 'p1', text: 'halo', worktree: true })).ok).toBe(true);
+    expect(chosen.created[0]?.workdirMode).toBe('worktree');
+    const plain = setup();
+    await plain.run('new_chat', { conversationId: NEW_ID, projectId: 'p1', text: 'halo' });
+    expect(plain.created[0]?.workdirMode).not.toBe('worktree');
+    const noProject = setup();
+    expect(await noProject.run('new_chat', { conversationId: NEW_ID, text: 'halo', worktree: true }))
+      .toEqual({ ok: false, message: 'Worktree hanya tersedia untuk proyek Git.' });
+    expect(noProject.created).toEqual([]);
+  });
+
+  test('a stored chat whose worktree failed stays open for another try', async () => {
+    const { run, handler } = setup({ submit: 'throw', keepsChat: true });
+    const result = await run('new_chat', { conversationId: NEW_ID, projectId: 'p1', text: 'halo', worktree: true });
+    expect(result).toEqual({ ok: false, message: 'Worktree belum bisa dibuat di Mac. Coba kirim lagi.' });
+    expect(handler.watchedIds().has(NEW_ID)).toBe(true);
+  });
+
+  test('a second message waits until the new chat is ready', async () => {
+    let release = () => {};
+    const { run, submitted } = setup({ gate: new Promise<void>(resolve => { release = resolve; }) });
+    const starting = run('new_chat', { conversationId: NEW_ID, projectId: 'p1', text: 'satu', worktree: true });
+    await new Promise(resolve => setImmediate(resolve));
+    expect((await run('send_message', { conversationId: NEW_ID, text: 'dua' })).ok).toBe(false);
+    release();
+    expect((await starting).ok).toBe(true);
+    expect(submitted).toEqual([`${NEW_ID}:satu`]);
+  });
+});

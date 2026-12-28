@@ -22,6 +22,9 @@ export function planStep(todos: unknown, sessionId?: string) {
 }
 
 const PLAN_HEADER = /(`{3,}|~{3,})[ \t]*stasiunai-plan[ \t]*(?:\r?\n|$)/gi;
+// A status update written without its fence, alone on a line: "@1x 2~".
+const BARE_UPDATE = /^ {0,3}@[1-9]\d*[x~_](?:[ \t]+[1-9]\d*[x~_])*[ \t]*(?:\r?\n|$)/gim;
+const PARTIAL_BARE_UPDATE = /(?:^|\n) {0,3}(@(?:[1-9]\d*[x~_][ \t]+)*(?:[1-9]\d*)?)$/;
 const TODO_LINE = /^(?:[-*+]|\d+[.)])[ \t]+\[([ xX~✓✔])\][ \t]+(.+)$/;
 const PARTIAL_TODO = /^(?:[-*+]|\d+[.)])(?:[ \t]+(?:\[(?:[ xX~✓✔]\]?)?)?)?$/;
 
@@ -60,8 +63,29 @@ export function readPlanBlocks(
   let todos: ChecklistItem[] | undefined;
   const ranges: TextRange[] = [];
   const quoted = quotedRanges(text);
+  const bareUpdates = new RegExp(BARE_UPDATE);
+  bareUpdates.lastIndex = offset;
+  let bare = bareUpdates.exec(text);
+  // Apply bare updates found before `limit`, in text order with the fenced blocks.
+  const readBareUpdates = (limit: number): void => {
+    for (; bare && bare.index < limit; bare = bareUpdates.exec(text)) {
+      const start = bare.index;
+      const end = start + bare[0].length;
+      if (start < (ranges[ranges.length - 1]?.[1] ?? 0) || isQuoted(quoted, start)) continue;
+      const line = bare[0].trim();
+      const updated = updateStatuses(line, todos ?? previousTodos);
+      // A lone token such as "@2x" is ordinary text unless it matches a known checklist.
+      if (!updated && !/\s/.test(line)) continue;
+      ranges.push([start, end]);
+      // The last line may still grow while the answer streams.
+      if (!bare[0].endsWith('\n') && !settled) continue;
+      todos = updated ?? todos;
+      position = Math.max(position, end);
+    }
+  };
   let header: RegExpExecArray | null;
   while ((header = headers.exec(text))) {
+    readBareUpdates(header.index);
     if (isQuoted(quoted, header.index)) continue;
     let end = header.index + header[0].length;
     const fence = header[1][0] === '~' ? '~' : '\\x60';
@@ -121,7 +145,13 @@ export function readPlanBlocks(
       }
     }
   }
+  readBareUpdates(Infinity);
   if (ranges[ranges.length - 1]?.[1] !== text.length) {
+    const update = includePartial ? PARTIAL_BARE_UPDATE.exec(text.slice(position)) : null;
+    if (update) {
+      const start = text.length - update[1].length;
+      if (!isQuoted(quoted, start)) ranges.push([start, text.length]);
+    }
     const partial = /(?:`{3,}|~{3,})[ \t]*([a-z-]+)$/i.exec(text.slice(position));
     if (partial) {
       const label = partial[1].toLowerCase();

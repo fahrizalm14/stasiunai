@@ -2,6 +2,7 @@
 
 import type { DirEntry, Platform } from '../platform/contract.js';
 import { BRAIN_DIR, CODEX_IMAGES_DIR, LEGACY_BRAIN_DIR, SNAPSHOT_DIR, UPLOADS_DIR, checkedArtifactPath, isAllowedArtifactPath, normalizePath, resolveArtifactPath, snapshotDirectory, type ArtifactScope } from './artifact-paths.js';
+import { artifactReportLines } from './artifact-reports.js';
 import { copyBinaryVersion } from './artifact-binary.js';
 import { hideDuplicateImageCopies } from './artifact-copies.js';
 import { documentKindForPath } from './documents/document-kinds.js';
@@ -9,7 +10,7 @@ import { isInsidePath, realPath } from './scoped-files.js';
 import { splitUploadedImages } from './uploaded-images.js';
 import { isRecord } from './untrusted.js';
 import {
-  basename, getArtifactKind, isArtifactPath, isTextArtifactKind, safeArtifactName, versionedFilename,
+  basename, getArtifactKind, getDeliveryKind, isArtifactPath, isTextArtifactKind, safeArtifactName, versionedFilename,
   type ArtifactItem, type ArtifactKind,
 } from './artifact-kinds.js';
 import { readArtifactText, readImageDataUrl } from './artifact-reader.js';
@@ -17,7 +18,7 @@ import { readArtifactText, readImageDataUrl } from './artifact-reader.js';
 export { checkedArtifactPath, isAllowedArtifactPath, normalizePath, resolveArtifactPath } from './artifact-paths.js';
 export type { ArtifactScope } from './artifact-paths.js';
 export {
-  ARTIFACT_EXTENSIONS, getArtifactKind, getImageMime, isArtifactPath, isTextArtifactKind, safeArtifactName, versionedFilename,
+  ARTIFACT_EXTENSIONS, artifactTypeLabel, getArtifactKind, getDeliveryKind, getImageMime, isArtifactPath, isTextArtifactKind, safeArtifactName, versionedFilename,
 } from './artifact-kinds.js';
 export type { ArtifactItem, ArtifactKind, ArtifactSource } from './artifact-kinds.js';
 export { ArtifactTooLargeError, LARGE_TEXT_BYTES, PREVIEW_HEAD_BYTES, readArtifactTextPreview } from './artifact-reader.js';
@@ -116,7 +117,9 @@ export function extractStepArtifacts(messages: ArtifactMessage[] | null | undefi
   for (const msg of messages || []) {
     for (const step of msg.steps || []) {
       if (step?.kind !== 'file') continue;
+      const kindOf = step.output ? getDeliveryKind : getArtifactKind;
       const candidates: unknown[] = [
+        ...(step.output ? [step.detail] : []),
         step.info?.path,
         ...(step.info?.files ?? []).map(file => file.path),
         ...extractPathsFromDetail(step.detail),
@@ -125,7 +128,7 @@ export function extractStepArtifacts(messages: ArtifactMessage[] | null | undefi
       for (const raw of candidates) {
         const abs = resolveArtifactPath(raw, cwd, home);
         if (!abs || seen.has(abs)) continue;
-        const kind = getArtifactKind(abs);
+        const kind = kindOf(abs);
         if (!kind || !isAllowedArtifactPath(abs, { cwd, home, projectRoot })) continue;
         seen.add(abs);
         items.push({ path: abs, name: basename(abs), kind, source: 'step' });
@@ -204,14 +207,14 @@ export async function collectReportedArtifacts(
   const reported: ArtifactItem[] = [];
   const scope = { cwd, home, projectRoot };
   for (const path of new Set(reportedArtifactPaths(text).slice(-100))) {
-    const kind = getArtifactKind(path);
+    const kind = getDeliveryKind(path);
     if (!kind || !isAllowedArtifactPath(path, scope)
       || (outputRoot && !isInsidePath(outputRoot, normalizePath(path)))) continue;
     try {
       if (!await platform.fs.exists(path)) continue;
       const canonical = await checkedArtifactPath(platform, path, scope, { file: true });
       if (outputRoot && canonical !== normalizePath(path)) continue;
-      if (getArtifactKind(canonical) === kind) {
+      if (getDeliveryKind(canonical) === kind) {
         reported.push({ path: normalizePath(path), name: basename(path), kind, source: 'step' });
       }
     } catch { /* A report is a hint until the filesystem confirms it. */ }
@@ -254,9 +257,13 @@ export async function collectConversationArtifacts(
   const hasManagedTurns = legacy.length !== messages.length;
   const stepItems = extractStepArtifacts(legacy, { cwd, home, projectRoot: project });
   const outputRoot = `${home}/${SNAPSHOT_DIR}/${safeArtifactName(conv?.id)}/output`;
-  const outputs = messages.filter(message => message.managedArtifacts).flatMap(message =>
-    (message.steps ?? []).filter(step => step.output && step.kind === 'file' && typeof step.detail === 'string')
-      .map(step => `Artefak: ${String(step.detail)}`)).join('\n');
+  // Finished answers are read again so files reported before their type was supported still appear.
+  const outputs = messages.filter(message => message.managedArtifacts).flatMap(message => [
+    ...(message.steps ?? []).filter(step => step.output && step.kind === 'file' && typeof step.detail === 'string')
+      .map(step => `Artefak: ${String(step.detail)}`),
+    ...(message.role === 'assistant' && message.status === 'done'
+      ? artifactReportLines(String(message.text ?? '').slice(message.answerOffset ?? 0)).map(({ path }) => `Artefak: ${path}`) : []),
+  ]).join('\n');
   const managed = outputs ? await collectReportedArtifacts(platform, outputs, { home, outputRoot }) : [];
   const reported = await collectReportedArtifacts(platform,
     legacy.filter(message => message.role === 'assistant').map(message => message.text).join('\n'), { cwd, home, projectRoot: project });
@@ -315,7 +322,7 @@ export async function snapshotArtifactVersion(platform: Platform, {
   copyBinary?: boolean;
 }): Promise<ArtifactSnapshot | null> {
   const scope = { cwd, home, projectRoot };
-  if (!isTextArtifactKind(getArtifactKind(filePath))) {
+  if (!isTextArtifactKind(getDeliveryKind(filePath))) {
     const source = await checkedArtifactPath(platform, filePath, scope, { file: true });
     if (!copyBinary) return { version, snapshotPath: null, binary: true };
     const copy = await copyBinaryVersion(platform, source, {

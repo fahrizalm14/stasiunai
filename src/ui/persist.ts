@@ -5,7 +5,7 @@ import { createConversationService } from '../core/conversations.js';
 import { createProjectService, DEFAULTS_SETTING } from '../core/projects.js';
 import { createWorkspaceFiles, type WorkspaceFiles } from '../core/workspace-files.js';
 import { applyWorktree, getVisibleConversations, mapStoredConversation, mapStoredMessage } from './stored-chat.js';
-import { ensureStoredConversation } from './turns.js';
+import { ensureStoredConversation, reserveConversationId } from './turns.js';
 import { activeTurnPrompt } from './turn-dock.js';
 import { backgroundWorkFor } from '../core/background-work.js';
 import { createConversation, isEmptyDraft, normalizePermission } from './state.js';
@@ -459,6 +459,23 @@ export function createPersistence({
     return conv;
   }
 
+  /** Add a chat with a fixed ID without opening it here; used for chats started from a phone. */
+  async function createBackgroundChat(projectId: string | null, id: string): Promise<Conversation> {
+    const conv = createConversation({ ...conversationDefaults(await resolveDefaults(projectId)), id, projectId });
+    reserveConversationId(conv, id);
+    state.conversations.unshift(conv);
+    onAlignModel(conv);
+    store.notify();
+    return conv;
+  }
+
+  /** Remove a background chat whose first message was not accepted. A chat with content is kept. */
+  function discardBackgroundChat(conv: Conversation): void {
+    if (conv.persisted || !isEmptyDraft(conv) || state.activeConversationId === conv.id) return;
+    state.conversations = state.conversations.filter(item => item !== conv);
+    store.notify();
+  }
+
   /**
    * Save a change to one chat, then apply the saved result to the in-memory chat.
    * `save` returns the stored row (or null when the chat has no stored row yet).
@@ -799,6 +816,7 @@ export function createPersistence({
 
   return {
     init, refreshConversations, searchConversations, openConversation, createNewChat, ensureLoaded,
+    createBackgroundChat, discardBackgroundChat,
     applyProjectToActive, renameConversation, moveConversation, togglePinConversation, archiveConversation, deleteConversation,
     importCliSession, setConversationFolder, setConversationPermission, setChatBaseHead,
     createProject, updateProject, archiveProject, saveGlobalDefaults,

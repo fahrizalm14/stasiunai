@@ -72,4 +72,31 @@
     padding-left: 12px;
     padding-right: 12px;
   }
+
+  .settings-remote-qr-box {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .settings-remote-inline > .ui-input-wrap {
+    width: 100%;
+  }
+
+  .remote-popover {
+    width: min(320px, calc(100vw - 24px));
+    max-width: calc(100vw - 24px);
+  }
+
+  .remote-peer-view {
+    padding: 14px 12px 18px;
+  }
+
+  .remote-peer-command-bar {
+    flex-wrap: wrap;
+  }
+
+  .remote-peer-command-bar > .ui-input-wrap {
+    width: 100%;
+    flex-basis: 100%;
+  }
 }

@@ -1,6 +1,7 @@
 import type { McpHub } from '../core/mcp/hub.js';
 import type { KillSignal, Platform } from './contract.js';
 import { mcpClient } from './mcp-host.js';
+import type { SessionSyncEvent } from './session-sync.js';
 import type { PlatformSessions, SessionHandle } from './sessions.js';
 
 type HandleKind = 'proc' | 'pty' | 'session';
@@ -113,7 +114,7 @@ function connectBridge({
         values = [remoteError(values[0])];
         if (kind === 'pty') emit('exit', [{ exitCode: 1 }]);
       }
-      if (event === 'error' || event === 'exit') terminal.set(event, values);
+      if (event === 'error' || event === 'exit' || event === 'stopped') terminal.set(event, values);
       for (const listener of subscribers.get(event) ?? []) listener(...values);
     }
     function listen(event: string, listener: Listener) {
@@ -206,6 +207,7 @@ function connectBridge({
       attached: ready,
       lastSeq: () => lastSeq,
       onOutput: listen,
+      onStopped: (listener: () => void) => listen('stopped', listener),
       onExit: (listener: Listener) => listen('exit', listener),
       onError: (listener: Listener) => listen('error', listener),
       write: (data: string) => control('write', data),
@@ -235,6 +237,23 @@ function connectBridge({
       status: turnId => call('session.status', turnId),
       list: () => call('session.list'),
       kill: (turnId, signal) => call('session.kill', turnId, signal ?? 'SIGTERM'),
+      subscribe(listener: (event: SessionSyncEvent) => void) {
+        const id = ++nextId;
+        let active = true;
+        handles.set(id, (event, values) => {
+          if (active && event === 'sync' && values[0]) listener(values[0] as SessionSyncEvent);
+        });
+        void request(id, 'session.subscribe', []).catch(() => {
+          active = false;
+          handles.delete(id);
+        });
+        return () => {
+          if (!active) return;
+          active = false;
+          handles.delete(id);
+          void call('session.unsubscribe', id).catch(() => {});
+        };
+      },
     },
     mcp: mcpClient(method => (...args) => call(`mcp.${method}`, ...args)),
     app: namespace('app', ['notify', 'setBadge', 'openPath']),

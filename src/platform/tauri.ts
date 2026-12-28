@@ -311,3 +311,165 @@ export interface QuitGuard {
 export function setTauriQuitGuard(guard: QuitGuard | null) {
   return call<void>('app_set_quit_guard', { guard });
 }
+
+/** Resolve the absolute path of the running StasiunAI native binary for LaunchAgent registration. */
+export function getTauriExecutablePath() {
+  return call<string>('remote_get_executable_path');
+}
+
+/** Control whether closing the main window hides it (keep host alive) or quits. */
+export function setTauriKeepAliveOnClose(keepAlive: boolean) {
+  return call<void>('remote_set_keep_alive', { keepAlive });
+}
+
+/** Install or remove the macOS LaunchAgent plist for starting StasiunAI at login. */
+export function setTauriLaunchAgent(enabled: boolean, label: string, plistXml: string | null) {
+  return call<boolean>('remote_set_launch_agent', { enabled, label, plistXml });
+}
+
+/** Check whether the LaunchAgent plist is currently installed. */
+export function getTauriLaunchAgentStatus(label: string) {
+  return call<boolean>('remote_get_launch_agent_status', { label });
+}
+
+export interface TauriRemoteChallenge {
+  id: string;
+  hostId: string;
+  hostName: string;
+  hostUrl: string;
+  expiresAt: number;
+  qrPayload: string;
+  pairingUrl: string;
+}
+
+export interface TauriRemoteDevice {
+  id: string;
+  name: string;
+  pairedAt: number;
+  lastSeenAt: number;
+  connected: boolean;
+  locked: boolean;
+  failedAttempts: number;
+  revoked: boolean;
+  revokedAt?: number;
+}
+
+export interface TauriRemoteState {
+  settings: {
+    enabled: boolean;
+    launchAtLogin: boolean;
+    keepAliveOnClose: boolean;
+    hostName: string;
+    hostId: string;
+    funnelUrl: string | null;
+    used: boolean;
+    lastReadyAt: number | null;
+  };
+  hasPin: boolean;
+  activeDevices: number;
+  devices: TauriRemoteDevice[];
+  serverRunning: boolean;
+  port: number;
+}
+
+export interface TauriRemoteEvent {
+  kind: 'command' | 'state';
+  data?: {
+    deviceId: string;
+    command: {
+      id?: string;
+      type: 'send_message' | 'stop_turn' | 'approve' | 'deny' | 'update_settings' | 'open_conversation'
+    | 'new_chat' | 'set_model' | 'queue_action';
+      payload?: Record<string, unknown>;
+    };
+  };
+}
+
+/** Subscribe to state updates and remote commands from the single Rust Remote gateway. */
+export function listenTauriRemote(onEvent: (event: TauriRemoteEvent) => void) {
+  const channel = new (api()!.core.Channel)<TauriRemoteEvent>();
+  channel.onmessage = onEvent;
+  return call<void>('remote_listen', { onEvent: channel });
+}
+
+export function getTauriRemoteState() {
+  return call<TauriRemoteState>('remote_get_state');
+}
+
+export function setTauriRemoteEnabled(enabled: boolean) {
+  return call<TauriRemoteState>('remote_set_enabled', { enabled });
+}
+
+export function updateTauriRemoteSettings(patch: {
+  hostName?: string;
+  launchAtLogin?: boolean;
+  keepAliveOnClose?: boolean;
+  funnelUrl?: string | null;
+}) {
+  return call<TauriRemoteState>('remote_update_settings', {
+    ...(patch.hostName !== undefined ? { hostName: patch.hostName } : {}),
+    ...(patch.launchAtLogin !== undefined ? { launchAtLogin: patch.launchAtLogin } : {}),
+    ...(patch.keepAliveOnClose !== undefined ? { keepAliveOnClose: patch.keepAliveOnClose } : {}),
+    ...(patch.funnelUrl !== undefined ? { funnelUrl: patch.funnelUrl } : {}),
+  });
+}
+
+export function setTauriRemotePin(pin: string) {
+  return call<void>('remote_set_pin', { pin });
+}
+
+export function createTauriRemoteChallenge(hostUrl?: string | null) {
+  return call<TauriRemoteChallenge>('remote_create_challenge', { hostUrl: hostUrl ?? null });
+}
+
+export function getTauriRemotePendingPairing() {
+  return call<Array<{ challengeId: string; deviceName: string; expiresAt: number }>>('remote_get_pending_pairing');
+}
+
+export function approveTauriRemotePairing(challengeId: string) {
+  return call<TauriRemoteDevice>('remote_approve_pairing', { challengeId });
+}
+
+export function rejectTauriRemotePairing(challengeId: string) {
+  return call<boolean>('remote_reject_pairing', { challengeId });
+}
+
+export function listTauriRemoteDevices() {
+  return call<TauriRemoteDevice[]>('remote_list_devices');
+}
+
+export function disconnectTauriRemoteDevice(deviceId: string) {
+  return call<boolean>('remote_disconnect_device', { deviceId });
+}
+
+export function disconnectAllTauriRemoteDevices() {
+  return call<number>('remote_disconnect_all');
+}
+
+export function revokeTauriRemoteDevice(deviceId: string) {
+  return call<boolean>('remote_revoke_device', { deviceId });
+}
+
+export function removeTauriRemoteDevice(deviceId: string) {
+  return call<boolean>('remote_remove_device', { deviceId });
+}
+
+export function unlockTauriRemoteDevice(deviceId: string) {
+  return call<boolean>('remote_unlock_device', { deviceId });
+}
+
+export function publishTauriRemoteWorkspace(snapshot: unknown) {
+  return call<void>('remote_publish_workspace', { snapshot });
+}
+
+export function publishTauriRemoteConversation(conversationId: string, snapshot: unknown) {
+  return call<void>('remote_publish_conversation', { conversationId, snapshot });
+}
+
+export function publishTauriRemoteEvent(event: unknown) {
+  return call<void>('remote_publish_event', { event });
+}
+
+export function ackTauriRemoteCommand(commandId: string, ok: boolean, message?: string) {
+  return call<void>('remote_ack_command', { commandId, ok, ...(message ? { message } : {}) });
+}

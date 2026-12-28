@@ -25,11 +25,13 @@ interface MemoryServeHandlers {
 
 export function memoryTransport() {
   let handlers: MemoryServeHandlers | undefined;
-  let socket: MemoryServerSocket | undefined;
+  const sockets = new Set<MemoryServerSocket>();
   const url = new URL('http://127.0.0.1:31999/');
   const server = {
     url, port: 31999,
-    stop() { socket?.client.close(); },
+    stop() {
+      for (const socket of [...sockets]) socket.client.close();
+    },
   };
   function request(path: string | URL, headers: Record<string, string> = {}, method?: string) {
     return new Request(new URL(path, url), { method, headers: { Host: url.host, ...headers } });
@@ -49,6 +51,7 @@ export function memoryTransport() {
     },
     WebSocket: class extends EventTarget {
       readyState = 0;
+      #socket: MemoryServerSocket | undefined;
       constructor(endpoint: string | URL) {
         super();
         queueMicrotask(async () => {
@@ -61,7 +64,8 @@ export function memoryTransport() {
                 data, client: this, readyState: 1,
                 send: message => queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', { data: message }))),
               };
-              socket = nextSocket;
+              this.#socket = nextSocket;
+              sockets.add(nextSocket);
               current.websocket.open(nextSocket);
               this.dispatchEvent(new Event('open'));
               return true;
@@ -71,14 +75,16 @@ export function memoryTransport() {
         });
       }
       send(message: string) {
-        const current = socket;
+        const current = this.#socket;
         if (!current) return;
         queueMicrotask(() => activeHandlers().websocket.message(current, message));
       }
       close() {
         this.readyState = 3;
-        if (socket) {
-          const current = socket;
+        if (this.#socket) {
+          const current = this.#socket;
+          this.#socket = undefined;
+          sockets.delete(current);
           current.readyState = 3;
           activeHandlers().websocket.close(current);
         }

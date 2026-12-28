@@ -9,7 +9,8 @@ import { createRightPanel } from '../../src/ui/right-panel.js';
 import { inTemp } from '../temp.js';
 import { requireAll, requireElement, requireItem, waitFor, withDOM } from './dom-fixture.js';
 import type { TestElement } from './dom-fixture.js';
-import { chatMessage, conversationFixture } from './partial-fixtures.js';
+import { openArtifact } from '../../src/ui/artifact-preview.js';
+import { agentStep, chatMessage, conversationFixture } from './partial-fixtures.js';
 
 function must<T>(value: T | null | undefined, label: string): T {
   if (value === null || value === undefined) throw new Error(`Expected ${label}`);
@@ -157,5 +158,33 @@ test('a document outside the chat folders opens only after the user allows its f
   await writeFile(`${folder}/lain.csv`, 'isi,baru\n');
   await editor.onTurnDone(conv);
   await waitFor(() => requireElement(win.el, '.doc-grid-editor').textContent.includes('baru'), true);
+  editor.destroy();
+})));
+
+test('a delivered JSON file is previewed as text and an archive offers Finder', () => withDOM(root => inTemp(async dir => {
+  const { output, conv, panel, platform, editor, rows, click, text } = await setup(root, dir);
+  await writeFile(`${output}/data.json`, '{"a":1}');
+  await writeFile(`${output}/src.zip`, 'PK');
+  await writeFile(`${output}/run.sh`, 'echo hi');
+  must(conv.messages[0]?.steps, 'steps').push(...['data.json', 'src.zip', 'run.sh']
+    .map(name => agentStep({ id: name, kind: 'file', output: true, detail: `${output}/${name}` })));
+  await panel.onTurnDone(conv);
+  await waitFor(() => rows().length, NAMES.length + 3);
+  expect(rows().slice(-3).map(item => requireElement(item, '.artifact-row-tag').textContent)).toEqual(['JSON', 'ZIP', 'SH']);
+  click('data.json');
+  await waitFor(() => text().includes('{"a":1}'), true);
+  const opened: string[][] = [];
+  const run = platform.proc.run.bind(platform.proc);
+  platform.proc.run = async (command, args = [], options) => {
+    if (command !== '/usr/bin/open') return run(command, args, options);
+    opened.push([...args]);
+    return { code: 0, stdout: '', stderr: '', signal: null, truncated: false };
+  };
+  click('src.zip');
+  await waitFor(() => text().includes('Tampilkan di Finder'), true);
+  requireElement(panel.el, '.artifact-open-app').dispatchEvent(new Event('click'));
+  await waitFor(() => opened.length, 1);
+  await openArtifact(platform, `${output}/run.sh`, { home: dir }, false);
+  expect(opened).toEqual([['-R', `${output}/src.zip`], ['-t', `${output}/run.sh`]]);
   editor.destroy();
 })));

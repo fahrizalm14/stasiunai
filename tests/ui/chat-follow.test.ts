@@ -212,6 +212,65 @@ test('scrolling up stops the glide at once, scrolling down does not', () => {
   }, { ...clock.globals, ...globals });
 });
 
+test('a table or code block growing fast is followed closely and without a hard stop', () => {
+  const clock = frames();
+  return withDOM(() => {
+    const el = Object.assign(document.createElement('div'), { clientHeight: 600, scrollHeight: 1600, scrollTop: 1000 });
+    const chase = createScrollChase(el);
+    let furthest = 0;
+    // A 60 px row every three frames.
+    for (let row = 0; row < 40; row += 1) {
+      el.scrollHeight += 60;
+      chase.start();
+      clock.tick(3);
+      furthest = Math.max(furthest, el.scrollHeight - 600 - el.scrollTop);
+    }
+    expect(furthest).toBeLessThan(110);
+    const steps: number[] = [];
+    while (chase.active() && steps.length < 100) {
+      const from = el.scrollTop;
+      clock.tick();
+      steps.push(el.scrollTop - from);
+    }
+    expect(el.scrollTop).toBe(el.scrollHeight - 600);
+    expect(Math.min(...steps)).toBeGreaterThanOrEqual(0);
+    expect(steps.at(-1)!).toBeLessThan(2);
+  }, clock.globals);
+});
+
+test('a sideways swipe over a wide table and an elastic bounce keep the chat following', () => {
+  const clock = frames();
+  const [observer, globals] = setup();
+  return withDOM(root => {
+    const view = chat(root, observer);
+    const wheel = (deltaX: number, deltaY: number) =>
+      view.scroller.dispatchEvent(Object.assign(new Event('wheel'), { deltaX, deltaY }));
+    view.grow(900);
+    view.scrollTo(600);
+    view.grow(1100);
+    clock.tick(4);
+    wheel(40, -2);
+    clock.tick(80);
+    expect(view.scroller.scrollTop).toBe(800);
+    // Pulled 30 px past the bottom; the bounce back arrives after a new row has landed.
+    view.scrollTo(830);
+    view.grow(1200);
+    view.scrollTo(815);
+    clock.tick(80);
+    expect(view.scroller.scrollTop).toBe(900);
+    expect(requireElement(root, '.messages-jump').hidden).toBe(true);
+    // A mostly vertical wheel up still wins.
+    view.grow(1400);
+    clock.tick(4);
+    wheel(2, -20);
+    view.scrollTo(view.scroller.scrollTop - 20);
+    const held = view.scroller.scrollTop;
+    view.grow(1500);
+    clock.tick(40);
+    expect(view.scroller.scrollTop).toBe(held);
+  }, { ...clock.globals, ...globals });
+});
+
 test('text that folds away and grows back keeps the chat following, yet a scroll up still stops it', () => {
   const clock = frames();
   const [observer, globals] = setup();

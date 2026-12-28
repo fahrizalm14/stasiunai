@@ -12,6 +12,11 @@ mod proc;
 mod pty;
 mod reap;
 mod relay;
+mod remote;
+mod remote_compress;
+mod remote_ipc;
+mod remote_pairing;
+mod remote_server;
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -61,8 +66,10 @@ pub struct Host {
     ptys: Arc<pty::Ptys>,
     preview: preview::Preview,
     relay: relay::Relay,
+    remote: Arc<remote_server::RemoteRuntime>,
     data_lock: Mutex<Option<Child>>,
     quit_guard: Mutex<Option<lifecycle::QuitGuard>>,
+    keep_alive_on_close: AtomicBool,
 }
 
 impl Host {
@@ -130,6 +137,7 @@ fn release_page(app: &AppHandle, label: &str) {
     host.procs.kill_owned(label);
     if label == relay::MAIN {
         notifications::disconnect();
+        remote_ipc::disconnect_listener();
         host.ptys.kill_all();
         // A reloaded page no longer knows about the browser views above it.
         let _ = app.run_on_main_thread(browser::close_all);
@@ -145,6 +153,14 @@ fn main() {
     assert!(home.is_absolute() && home.is_dir(), "invalid home directory");
     let instance = lifecycle::Instance::claim(&home.join(".stasiunai")).expect("claim the app instance");
     let Some(instance) = instance else { return };
+    let start_in_background = remote::is_background_host_args(std::env::args());
+    let remote_dir = home.join(".stasiunai").join("remote");
+    let remote = remote_server::RemoteRuntime::new(
+        remote_dir,
+        remote_pairing::DEFAULT_REMOTE_PORT,
+        Arc::new(|_| None),
+    );
+    remote_ipc::attach_runtime_callbacks(&remote);
     let host = Host {
         home, mock_home,
         path: Arc::default(),
@@ -152,8 +168,10 @@ fn main() {
         ptys: Arc::default(),
         preview: preview::Preview::start().expect("start loopback preview server"),
         relay: relay::Relay::default(),
+        remote,
         data_lock: Mutex::default(),
         quit_guard: Mutex::default(),
+        keep_alive_on_close: AtomicBool::new(false),
     };
     host.cache_login_path();
 
@@ -175,8 +193,20 @@ fn main() {
             browser_agent::browser_agent_allow, browser_agent::browser_agent_blocked, browser_agent::browser_agent_read,
             browser_agent::browser_agent_action, browser_agent::browser_agent_console, browser_agent::browser_agent_screenshot,
             lifecycle::app_lock_data, lifecycle::app_set_quit_guard, relay::relay_listen, relay::relay_send,
+            remote::remote_get_executable_path, remote::remote_set_keep_alive, remote::remote_get_launch_agent_status, remote::remote_set_launch_agent,
+            remote_ipc::remote_listen, remote_ipc::remote_get_state, remote_ipc::remote_set_enabled,
+            remote_ipc::remote_update_settings, remote_ipc::remote_set_pin, remote_ipc::remote_create_challenge,
+            remote_ipc::remote_get_pending_pairing, remote_ipc::remote_approve_pairing, remote_ipc::remote_reject_pairing,
+            remote_ipc::remote_list_devices, remote_ipc::remote_disconnect_device, remote_ipc::remote_disconnect_all,
+            remote_ipc::remote_revoke_device, remote_ipc::remote_remove_device, remote_ipc::remote_unlock_device, remote_ipc::remote_publish_workspace,
+            remote_ipc::remote_publish_conversation, remote_ipc::remote_publish_event, remote_ipc::remote_ack_command,
         ])
         .setup(move |app| {
+            {
+                let host = app.state::<Host>();
+                host.remote.set_asset_resolver(remote_ipc::tauri_asset_resolver(app.handle().clone()));
+                host.remote.auto_start_if_enabled();
+            }
             instance.show_on_wake(app.handle().clone())?;
             app.manage(instance);
             #[cfg(target_os = "macos")]
@@ -213,8 +243,8 @@ fn main() {
                 .background_throttling(BackgroundThrottlingPolicy::Disabled)
                 .on_page_load(move |window, payload| match payload.event() {
                     PageLoadEvent::Started => release_page(window.app_handle(), relay::MAIN),
-                    // A reload in the background must not bring the window forward.
-                    PageLoadEvent::Finished => if !shown.swap(true, Ordering::Relaxed) {
+                    // A reload in the background or a LaunchAgent --background-host launch must not show the window.
+                    PageLoadEvent::Finished => if !start_in_background && !shown.swap(true, Ordering::Relaxed) {
                         let _ = window.show();
                     },
                 })
@@ -238,14 +268,18 @@ fn main() {
         .expect("start StasiunAI")
         .run(|app, event| match event {
             RunEvent::WindowEvent { label, event: WindowEvent::CloseRequested { api, .. }, .. } if label == relay::MAIN => {
-                api.prevent_close();
-                lifecycle::hide(app);
+                if app.state::<Host>().keep_alive_on_close.load(Ordering::Relaxed) {
+                    api.prevent_close();
+                    lifecycle::hide(app);
+                }
             }
             #[cfg(target_os = "macos")]
             RunEvent::Reopen { .. } => lifecycle::show(app),
             RunEvent::Exit => {
                 let host = app.state::<Host>();
+                host.remote.stop_server();
                 notifications::disconnect();
+                remote_ipc::disconnect_listener();
                 host.ptys.kill_all();
                 let groups = [host.procs.groups(), host.ptys.groups()].concat();
                 reap::stop_descendants(std::process::id() as i32, &groups);

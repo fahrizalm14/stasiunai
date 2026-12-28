@@ -10,7 +10,8 @@ import { t } from '../core/i18n/index.js';
 import {
   checkedArtifactPath,
   collectConversationArtifacts,
-  getArtifactKind,
+  artifactTypeLabel,
+  getDeliveryKind,
   isTextArtifactKind,
   normalizePath,
   snapshotArtifactVersion,
@@ -217,7 +218,7 @@ export function createArtifactsTab(container: HTMLElement, opts: {
 
       const tagEl = doc.createElement('span');
       tagEl.className = 'artifact-row-tag';
-      tagEl.textContent = item.source === 'antigravity' ? 'Antigravity' : item.source === 'codex' ? 'Codex' : (documentKindForPath(item.path) ?? item.kind).toUpperCase();
+      tagEl.textContent = item.source === 'antigravity' ? 'Antigravity' : item.source === 'codex' ? 'Codex' : documentKindForPath(item.path)?.toUpperCase() ?? artifactTypeLabel(item.path, item.kind);
 
       btn.append(createFileIcon(item.name), nameEl, tagEl);
       btn.addEventListener('click', () => selectArtifact(item.path));
@@ -250,7 +251,7 @@ export function createArtifactsTab(container: HTMLElement, opts: {
         historyByConv.delete(conv.id);
         const combined = new Map<string, PanelArtifact>(collected.items.map(item => [item.path, item]));
         for (const row of saved) {
-          const kind = getArtifactKind(row.path);
+          const kind = getDeliveryKind(row.path);
           if (!kind || kind !== row.kind) continue;
           recordVersion(conv.id, row.path, row);
           const existing = combined.get(row.path);
@@ -349,7 +350,7 @@ export function createArtifactsTab(container: HTMLElement, opts: {
     async openWorkspaceFile(filePath: string) {
       const platform = opts.getPlatform();
       if (!platform || !filePath || isCredentialPath(filePath)) return false;
-      const kind = getArtifactKind(filePath);
+      const kind = getDeliveryKind(filePath);
       if (!kind) return false;
       const conv = activeConv;
       const conversationId = activeConversationId;
@@ -360,7 +361,7 @@ export function createArtifactsTab(container: HTMLElement, opts: {
         const nextScope = { cwd, home };
         const canonical = await checkedArtifactPath(platform, filePath, nextScope, { file: true });
         if (conv !== activeConv || conversationId !== activeConversationId || folder !== activeCwd) return false;
-        if (getArtifactKind(canonical) !== kind || isCredentialPath(canonical)) return false;
+        if (getDeliveryKind(canonical) !== kind || isCredentialPath(canonical)) return false;
         scope = nextScope;
         const item: PanelArtifact = { path: canonical, name: canonical.split('/').pop() || canonical, kind, source: 'workspace' };
         openedWorkspace.set(canonical, item);

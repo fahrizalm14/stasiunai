@@ -1,6 +1,7 @@
 import { bindClaudeControl } from './claude-control.js';
 import type { KillSignal, ProcessHandle } from '../../platform/contract.js';
 import type { HostPlatform, SessionHandle } from '../../platform/sessions.js';
+import type { SessionMeta } from '../../platform/session-sync.js';
 import type { AgentEvent, AgentId, StepEvent, StepInfo } from '../types.js';
 import { finite, numeric, isRecord, record, type CliRecord } from './cli-data.js';
 import type { ParseLine, StreamState } from './stream-state.js';
@@ -35,6 +36,7 @@ export interface AgentOptions {
   interactiveRpc?: boolean;
   minimal?: boolean;
   sessionKey?: string;
+  sessionMeta?: SessionMeta;
   fromSeq?: number;
   keepAlive?: boolean;
   warmIdleMs?: number;
@@ -541,8 +543,9 @@ export async function* runAgent(platform: HostPlatform, opts: AgentOptions, agen
       const [cmd, args] = command;
       const interactive = rpc && agent !== 'claude' ? interactiveOptions(agent, opts, cwd) : null;
       if (sessions && opts.sessionKey) {
-        handle = sessions.start(opts.sessionKey, absoluteCommand(cmd), args, interactive ? { cwd, interactive }
-          : agent === 'claude' && claudeAsks(opts) ? { cwd, claudeControl: true } : { cwd });
+        const meta = opts.sessionMeta ? { meta: opts.sessionMeta } : {};
+        handle = sessions.start(opts.sessionKey, absoluteCommand(cmd), args, interactive ? { cwd, interactive, ...meta }
+          : agent === 'claude' && claudeAsks(opts) ? { cwd, claudeControl: true, ...meta } : { cwd, ...meta });
       } else {
         const process = platform.proc.spawn(absoluteCommand(cmd), args, { cwd });
         handle = interactive ? interactiveProcess(process, interactive) : process;

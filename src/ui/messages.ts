@@ -69,8 +69,9 @@ export function createMessagesView(container: HTMLElement, handlers: MessageNode
   let lastLoaded = false;
   const readingPositions = new WeakMap<Conversation, ReadingAnchor>();
   const bottomTolerance = 12;
-  /** Scrolling down to a bottom that keeps moving away while text streams in still counts as reaching it. */
-  const returnTolerance = 48;
+  /** Scrolling down to a bottom that keeps moving away while text streams in still counts as reaching it;
+   * one table row or a few code lines can already be taller than the smallest allowance. */
+  const returnTolerance = () => Math.max(48, latestStreaming ? scroller.clientHeight * 0.2 : 0);
   const reading = createReadingHold(scroller);
   let previousTop = 0;
   let userNearBottom = true;
@@ -89,11 +90,14 @@ export function createMessagesView(container: HTMLElement, handlers: MessageNode
   /** Restored reading position still being held while estimated row heights settle. */
   let pendingAnchor: ReadingAnchor | null = null;
 
+  /** Position without the elastic overscroll of macOS, whose bounce back is not the reader moving up. */
+  const settledTop = () => Math.min(scroller.scrollTop, Math.max(0, scroller.scrollHeight - scroller.clientHeight));
+
   /** Write scrollTop and remember the (clamped) result so the echoing scroll event can be recognised. */
   function setTop(value: number) {
     scroller.scrollTop = value;
     programmaticTop = scroller.scrollTop;
-    previousTop = programmaticTop;
+    previousTop = settledTop();
     reader.measure();
   }
   const reader = createReaderScroll(scroller);
@@ -189,10 +193,10 @@ export function createMessagesView(container: HTMLElement, handlers: MessageNode
       // While following, only the reader moving up leaves the bottom. Content that shrinks or shifts
       // moves the view too, and by now more text may have pushed the bottom away again.
       const following = shouldFollowBottom() && ((!movedUp && chase.active()) || reader.movedByLayout());
-      if (!following) trackPosition(movedUp ? bottomTolerance : returnTolerance);
+      if (!following) trackPosition(movedUp ? bottomTolerance : returnTolerance());
       if (userNearBottom && !movedUp) reading.release();
     }
-    previousTop = scroller.scrollTop;
+    previousTop = settledTop();
     reader.measure();
   }, { passive: true });
 
@@ -270,7 +274,7 @@ export function createMessagesView(container: HTMLElement, handlers: MessageNode
       const paneResized = scroller.clientHeight !== paneHeight;
       paneHeight = scroller.clientHeight;
       // The scroll event for a move made by this layout is still to come; it is not the reader's.
-      if (reader.movedByLayout()) previousTop = scroller.scrollTop;
+      if (reader.movedByLayout()) previousTop = Math.min(previousTop, scroller.scrollTop);
       reader.measure();
       if (latestStreaming && shouldFollowBottom()) room.settle();
       if (pendingAnchor) restoreAnchor(pendingAnchor);

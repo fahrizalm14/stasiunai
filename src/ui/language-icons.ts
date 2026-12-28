@@ -15,7 +15,7 @@ const EXTENSION_LANGUAGES: Record<string, string> = {
   c: 'c', h: 'c', cpp: 'cplusplus', cc: 'cplusplus', cxx: 'cplusplus', hpp: 'cplusplus', hh: 'cplusplus',
   cs: 'dotnet', fs: 'fsharp', fsx: 'fsharp',
   html: 'html5', htm: 'html5', css: 'css', scss: 'sass', sass: 'sass',
-  md: 'markdown', markdown: 'markdown', json: 'json', yml: 'yaml', yaml: 'yaml', toml: 'toml', xml: 'xml', svg: 'svg',
+  md: 'markdown', markdown: 'markdown', json: 'json', jsonl: 'json', jsonc: 'json', yml: 'yaml', yaml: 'yaml', toml: 'toml', xml: 'xml', svg: 'svg',
   vue: 'vuedotjs', svelte: 'svelte', dart: 'dart', lua: 'lua', pl: 'perl', pm: 'perl', r: 'r', scala: 'scala',
   ex: 'elixir', exs: 'elixir', hs: 'haskell', sh: 'gnubash', bash: 'gnubash', zsh: 'zsh',
   jl: 'julia', clj: 'clojure', cljs: 'clojure', erl: 'erlang', ml: 'ocaml', nim: 'nim', zig: 'zig',

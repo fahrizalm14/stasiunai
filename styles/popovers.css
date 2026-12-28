@@ -120,6 +120,78 @@
   background: var(--danger-soft);
 }
 
+/* Remote host switcher popover */
+.remote-popover {
+  min-width: 268px;
+  padding: 6px;
+}
+
+.remote-host-option {
+  justify-content: space-between;
+}
+
+.remote-host-option-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.remote-host-option-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remote-host-option-meta {
+  font-size: var(--text-2xs);
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.remote-popover-device {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 10px;
+}
+
+.remote-popover-device-info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.remote-popover-device-name {
+  font-size: var(--text-base);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remote-popover-device-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.remote-host-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 2px;
+}
+
+.remote-host-row .remote-popover-device-actions {
+  padding: 0 10px 4px;
+}
+
+.remote-popover-device-actions > .ui-btn-ghost:first-child { margin-left: -11px; }
+
 .popover-item-icon {
   color: var(--text-secondary);
 }

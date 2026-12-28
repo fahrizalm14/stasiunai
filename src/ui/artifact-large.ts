@@ -5,16 +5,16 @@ import { t } from '../core/i18n/index.js';
 import { createUiButton } from './primitives.js';
 import { setButtonBusy } from './spinner.js';
 
-function openButton(onOpen: () => void, variant: 'primary' | 'secondary'): HTMLButtonElement {
-  return createUiButton({ label: t('artifact.open_app'), size: 'sm', variant, className: 'artifact-open-app', onClick: onOpen });
+function openButton(onOpen: () => void, variant: 'primary' | 'secondary', label = t('artifact.open_app')): HTMLButtonElement {
+  return createUiButton({ label, size: 'sm', variant, className: 'artifact-open-app', onClick: onOpen });
 }
 
-export function createOpenInAppBox(text: string, onOpen: () => void): HTMLElement {
+export function createOpenInAppBox(text: string, onOpen: () => void, label?: string): HTMLElement {
   const box = document.createElement('div');
   box.className = 'panel-empty artifact-pdf-box';
   const note = document.createElement('p');
   note.textContent = text;
-  box.append(note, openButton(onOpen, 'primary'));
+  box.append(note, openButton(onOpen, 'primary', label));
   return box;
 }
 
