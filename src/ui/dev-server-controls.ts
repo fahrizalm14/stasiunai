@@ -276,6 +276,7 @@ export function createDevServerControls({
         void expoDialog.show(platform, endpoint, name);
       } });
     qr.disabled = !endpoint.port;
+    if (!endpoint.web) return [...buttons, qr];
     const phone = createUiButton({ label: t('dev_server.expo_phone'), size: 'sm', className: 'expo-phone',
       title: name, onClick: () => {
         if (preview === key) updatePreview('');

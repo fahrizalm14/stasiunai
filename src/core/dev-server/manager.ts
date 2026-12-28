@@ -96,7 +96,7 @@ export function createDevServers({
       if (!isAlive(server) || server.status === 'stopping') return;
       const endpoint = server.expo && expoEndpoint(line);
       if (endpoint) {
-        server.expo = endpoint;
+        server.expo = { ...endpoint, web: server.expo?.web };
         server.status = 'running';
         emit('state');
       }
@@ -111,9 +111,11 @@ export function createDevServers({
         group.openedExpo = true;
         onExpoReady?.(folder, server.expo.port);
       }
-      server.url = url;
+      if (!server.expo || server.expo.web) {
+        server.url = url;
+        considerOpening(folder, group);
+      }
       server.status = 'running';
-      considerOpening(folder, group);
       emit('state');
     });
     let finish = () => {};

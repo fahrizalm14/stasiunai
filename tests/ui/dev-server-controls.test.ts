@@ -239,7 +239,7 @@ test('remote chats, missing worktrees, and the home folder have no servers', () 
 
 test('Expo QR and phone frame follow the active server and folder', () => withControls(async root => {
   const { controls, state, processes, click, dialog, submit, platform } = mount(root, '/p', {
-    '/p/apps/mobile/package.json': JSON.stringify({ dependencies: { expo: '~52' }, scripts: { start: 'expo start' } }),
+    '/p/apps/mobile/package.json': JSON.stringify({ dependencies: { expo: '~52', 'react-native-web': '*' }, scripts: { start: 'expo start' } }),
   });
   platform.proc.run = async () => { throw new Error('offline'); };
   click('.dev-server-run');
@@ -271,7 +271,7 @@ test('Expo QR and phone frame follow the active server and folder', () => withCo
 
 test('an Expo Go address opens only its loopback web preview and survives a saved restart', () => withControls(async root => {
   const { state, processes, click, dialog, submit, pick } = mount(root, '/p', {
-    '/p/package.json': JSON.stringify({ dependencies: { expo: '*' }, scripts: { start: 'expo start' } }),
+    '/p/package.json': JSON.stringify({ dependencies: { expo: '*', 'react-native-web': '*' }, scripts: { start: 'expo start' } }),
   });
   click('.dev-server-run');
   await until(() => dialog('.dev-server-edit').open);
@@ -291,4 +291,20 @@ test('an Expo Go address opens only its loopback web preview and survives a save
   expect(state.expoPorts).toEqual([8084, 8090]);
   processes[1].exit(1);
   expect(dialog('.dev-server-expo').open).toBe(false);
+}));
+
+test('native-only Expo projects hide phone frame and do not open manifest JSON in Browser', () => withControls(async root => {
+  const { state, processes, click, dialog, submit } = mount(root, '/p', {
+    '/p/package.json': JSON.stringify({ dependencies: { expo: '~58' }, scripts: { start: 'expo start' } }),
+    '/p/app.json': JSON.stringify({ expo: { platforms: ['android'] } }),
+  });
+  click('.dev-server-run');
+  await until(() => dialog('.dev-server-edit').open);
+  submit();
+  await until(() => processes.length === 1);
+  processes[0].print('Metro waiting on exp://10.0.0.3:8081\n');
+  expect(state.opened).toEqual([]);
+  expect(state.expoPorts).toEqual([8081]);
+  expect(root.querySelector('.expo-qr')).not.toBeNull();
+  expect(root.querySelector('.expo-phone')).toBeNull();
 }));
