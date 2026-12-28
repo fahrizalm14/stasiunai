@@ -3,7 +3,8 @@ import { createRelaySessions } from './platform/relay-sessions.js';
 import { createTauriPlatform, createTauriRelay, isTauri, keepTauriLinksOutside } from './platform/tauri.js';
 import { createDemoPlatform } from './ui/demo.js';
 import { renderAppIconDataUrl, watchIconMode } from './ui/icon.js';
-import { renderInstallGate } from './ui/gate.js';
+import { renderInstallGate, renderRemoteWaiting } from './ui/gate.js';
+import { probeRemoteHost, type RemoteHostInfo } from './core/remote/host-probe.js';
 import type { Platform } from './platform/contract.js';
 import type { HostPlatform } from './platform/sessions.js';
 import type { Store } from './ui/state.js';
@@ -14,30 +15,30 @@ interface DetectPlatformOptions {
   activate: (mode: 'desktop' | 'tauri' | 'bridge' | 'demo' | 'fake', platform: Platform) => Promise<void>;
 }
 
-async function probeRemoteHost(): Promise<{ hostId?: string; hostName?: string } | null> {
-  if (location.protocol === 'file:') return null;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 1_500);
-  try {
-    const res = await fetch(`${location.origin}/remote/health`, {
-      method: 'GET',
-      cache: 'no-store',
-      signal: controller.signal,
-    });
-    if (!res.ok) return null;
-    const contentType = res.headers.get('content-type') ?? '';
-    if (!contentType.includes('application/json')) return null;
-    const body = await res.json() as Record<string, unknown>;
-    if (body.ok !== true || body.service !== 'stasiunai-remote') return null;
-    return {
-      ...(typeof body.hostId === 'string' ? { hostId: body.hostId } : {}),
-      ...(typeof body.hostName === 'string' ? { hostName: body.hostName } : {}),
-    };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
+async function mountRemote(root: HTMLElement, host: RemoteHostInfo): Promise<void> {
+  const { mountRemoteBrowserApp } = await import('./ui/remote-browser-app.js');
+  mountRemoteBrowserApp(root, { hostInfo: host });
+  const { enableRemotePwa } = await import('./ui/remote-pwa.js');
+  enableRemotePwa();
+}
+
+/** Opens the Remote page on a phone. Returns false when another kind of server hosts this page. */
+async function startRemotePage(root: HTMLElement): Promise<boolean> {
+  renderRemoteWaiting(root);
+  // A phone waking up on a mobile network can need several seconds for the first answer.
+  const probe = await probeRemoteHost(location.origin, { timeoutMs: 8_000, attempts: 3 });
+  if (probe.status === 'absent') return false;
+  if (probe.status === 'found') {
+    try {
+      await mountRemote(root, probe.host);
+      return true;
+    } catch {
+      // The connection can drop while the page code loads; offer a retry instead of waiting forever.
+      console.error('Halaman Remote gagal dimuat.');
+    }
   }
+  renderRemoteWaiting(root, () => location.reload());
+  return true;
 }
 
 /**
@@ -96,15 +97,14 @@ export async function detectPlatform({ root, store, activate }: DetectPlatformOp
 
   // Probe for the unified Rust Remote gateway before falling back to fake/install gate.
   // Works on both https://*.ts.net (Funnel) and local http://127.0.0.1:47821 testing.
-  if (query.get('demo') !== '1') {
-    const remoteHost = await probeRemoteHost();
-    if (remoteHost && root) {
-      const { mountRemoteBrowserApp } = await import('./ui/remote-browser-app.js');
-      mountRemoteBrowserApp(root, { hostInfo: remoteHost });
-      const { enableRemotePwa } = await import('./ui/remote-pwa.js');
-      enableRemotePwa();
-      return;
-    }
+  if (root && location.protocol !== 'file:' && query.get('demo') !== '1') {
+    if (loopback) {
+      const probe = await probeRemoteHost(location.origin, { timeoutMs: 1_500 });
+      if (probe.status === 'found') {
+        await mountRemote(root, probe.host);
+        return;
+      }
+    } else if (await startRemotePage(root)) return;
   }
 
   if (loopback || location.protocol === 'file:') {
