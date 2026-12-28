@@ -10,7 +10,7 @@ import type { AgentStep } from './state.js';
 import type { MarkdownView } from './markdown.js';
 import type { AnswerFiles } from './answer-files.js';
 import { glideFrom } from './motion.js';
-import { readPlanBlocks } from '../core/plans.js';
+import { normalizeTodos, readPlanBlocks } from '../core/plans.js';
 import { pendingQuestionRanges, questionRanges } from '../core/questions.js';
 import { chatActionRanges } from '../core/chat-actions.js';
 import { artifactReportLines } from '../core/turn-artifacts.js';
@@ -58,7 +58,7 @@ export function createMessageTimeline(handlers: StepHandlers = {}, options: Work
     // While streaming, question blocks stay hidden: unfinished ones, and finished ones that will become
     // the dock question once the turn settles. Otherwise the block flashes as markdown and shifts layout.
     const ranges: [number, number][] = [
-      ...readPlanBlocks(text, 0, live).ranges,
+      ...readPlanBlocks(text, 0, live, normalizeTodos(lastTodo?.info?.todos)).ranges,
       ...(live ? chatActionRanges(text) : []),
       ...(hideQuestion || live ? questionRanges(text) : []),
       ...(live ? pendingQuestionRanges(text) : []),

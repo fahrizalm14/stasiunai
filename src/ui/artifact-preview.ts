@@ -1,5 +1,5 @@
 import { createUiButton, createUiSelect } from './primitives.js';
-import { checkedArtifactPath, getArtifactKind, normalizePath, ArtifactTooLargeError, LARGE_TEXT_BYTES, PREVIEW_HEAD_BYTES, readArtifactTextPreview, readImageDataUrl, resolveArtifactPath } from '../core/artifacts.js';
+import { checkedArtifactPath, getArtifactKind, getDeliveryKind, normalizePath, ArtifactTooLargeError, LARGE_TEXT_BYTES, PREVIEW_HEAD_BYTES, readArtifactTextPreview, readImageDataUrl, resolveArtifactPath } from '../core/artifacts.js';
 import { wrapHtmlDocument, wrapSvgDocument } from './artifact-doc.js';
 import { createMarkdownView } from './markdown.js';
 import { putTauriPreview, removeTauriPreview } from '../platform/tauri.js';
@@ -38,10 +38,12 @@ export function createArtifactFrame(title: string, content: string, platform: im
 
 export async function openArtifact(platform: import('../platform/contract.js').Platform, path: string, scope: Parameters<typeof checkedArtifactPath>[2], reveal: boolean) {
   const checkedPath = await checkedArtifactPath(platform, path, scope, { file: true });
-  const kind = getArtifactKind(path);
-  if (!kind || getArtifactKind(checkedPath) !== kind) throw new Error('Jenis file artifact berubah.');
-  if (!reveal) return platform.app.openPath(checkedPath);
-  const result = await platform.proc.run('/usr/bin/open', ['-R', checkedPath]);
+  const kind = getDeliveryKind(path);
+  if (!kind || getDeliveryKind(checkedPath) !== kind) throw new Error('Jenis file artifact berubah.');
+  if (!reveal && getArtifactKind(path)) return platform.app.openPath(checkedPath);
+  // Scripts open in the text editor and packages are shown in Finder, because the default app could run them.
+  const flag = !reveal && kind === 'text' ? '-t' : '-R';
+  const result = await platform.proc.run('/usr/bin/open', [flag, checkedPath]);
   if (result.code !== 0) throw new Error((result.stderr || '').trim() || 'Gagal menampilkan artifact di Finder.');
 }
 
@@ -119,6 +121,11 @@ export async function renderFilePreview(platform: import('../platform/contract.j
   if (item.kind === 'pdf' || item.kind === 'document') {
     await checkedArtifactPath(platform, snapshotPath || item.path, scope, { file: true });
     return createOpenInAppBox(t('panel.document.unavailable'), onOpen);
+  }
+
+  if (item.kind === 'binary') {
+    await checkedArtifactPath(platform, snapshotPath || item.path, scope, { file: true });
+    return createOpenInAppBox(t('artifact.no_preview'), onOpen, t('artifact.reveal'));
   }
 
   if (item.kind === 'image') {

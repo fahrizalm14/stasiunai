@@ -617,6 +617,8 @@ export const messages: Record<string, string> = {
   "changes.show_more": "Tampilkan lagi ({count} file lagi)",
   "changes.showing": "Menampilkan {shown} dari {total} file.",
   "changes.showing_all_actions": "Menampilkan {shown} dari {total} file. Batalkan semua dan commit tetap mencakup {total} file.",
+  "artifact.no_preview": "File ini tidak punya pratinjau.",
+  "artifact.reveal": "Tampilkan di Finder",
   "artifact.open_app": "Buka di aplikasi",
   "artifact.render_full": "Render penuh",
   "artifact.render_estimate": "Render penuh dapat membekukan jendela; Markdown 3 MB pernah memerlukan sekitar 11 detik. Waktu bergantung pada isi dan perangkat.",

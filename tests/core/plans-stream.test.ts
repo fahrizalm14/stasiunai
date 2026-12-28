@@ -77,3 +77,29 @@ test('compact plan updates are atomic across chunks and preserve other steps', (
     expect(readPlanBlocks(initial + delta.replace('@1x 2~', invalid)).todos).toEqual(previous);
   }
 });
+
+test('a status line written without its fence is hidden and applied', () => {
+  const list = '```stasiunai-plan\n- [~] A\n- [ ] B\n```\n';
+  const text = `${list}Selesai A.\n\n@1x 2~\n\nLanjut.`;
+  const plan = readPlanBlocks(text);
+  expect(must(plan.todos, 'todos').map(item => item.status)).toEqual(['completed', 'in_progress']);
+  expect(plan.ranges.map(([start, end]) => text.slice(start, end))).toEqual([list.trimEnd(), '@1x 2~\n']);
+  // Without a known list the line is still hidden, but no status is invented.
+  expect(readPlanBlocks('@1x 2x 3x 4x 5~')).toMatchObject({ todos: undefined, ranges: [[0, 15]] });
+});
+
+test('a growing status line stays hidden and is applied only once complete', () => {
+  const previous = [{ text: 'A', status: 'in_progress' as const }, { text: 'B', status: 'pending' as const }];
+  for (const part of ['@', '@1', '@1x', '@1x ', '@1x 2', '@1x 2~']) {
+    const plan = readPlanBlocks(`Teks\n${part}`, 0, true, previous);
+    expect(plan).toMatchObject({ position: 0, todos: undefined });
+    expect(plan.ranges).toEqual([[5, 5 + part.length]]);
+  }
+  expect(readPlanBlocks('Teks\n@1x 2~', 0, true, previous, true).todos?.map(item => item.status)).toEqual(['completed', 'in_progress']);
+});
+
+test('ordinary text that looks like a status line stays visible', () => {
+  for (const text of ['@2x', '@1x 2~ selesai', 'Pakai @1x 2x', '```text\n@1x 2x\n```', '@budi 1x']) {
+    expect(readPlanBlocks(text)).toMatchObject({ todos: undefined, ranges: [] });
+  }
+});

@@ -1,5 +1,5 @@
 import type { Platform } from '../platform/contract.js';
-import { collectConversationArtifacts, getArtifactKind, safeArtifactName, snapshotArtifactVersion, type ArtifactConversation, type ArtifactSnapshot } from './artifacts.js';
+import { collectConversationArtifacts, getDeliveryKind, safeArtifactName, snapshotArtifactVersion, type ArtifactConversation, type ArtifactSnapshot } from './artifacts.js';
 import { pruneApprovedVersions, type RetentionRepo } from './artifact-retention.js';
 import { checkedArtifactPath, normalizePath, SNAPSHOT_DIR, UPLOADS_DIR } from './artifact-paths.js';
 import { isInsidePath, realPath } from './scoped-files.js';
@@ -70,7 +70,7 @@ export function createWorkspaceFiles(platform: Platform, repo: WorkspaceRepo): W
       }
       const path = projectRoot ? normalizePath(`${projectRoot}/${row.path}`) : row.path;
       if (projectRoot && !isInsidePath(projectRoot, path)) continue;
-      if (getArtifactKind(path) === row.kind) result.push({ ...row, path, projectRoot });
+      if (getDeliveryKind(path) === row.kind) result.push({ ...row, path, projectRoot });
     }
     return result;
   }
