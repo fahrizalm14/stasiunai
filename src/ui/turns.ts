@@ -25,6 +25,7 @@ import { canGrantTurnNetwork } from '../core/turn-network.js';
 import { canGrantTurnMcp } from '../core/turn-mcp.js';
 import { hasChatMcp } from './chat-mcp.js';
 import type { AgentBrowserTurn } from './agent-browser.js';
+import type { AgentDeviceTurn } from './agent-device.js';
 import { mcpHubFor, relayServers, withAppViews } from '../core/mcp/turn.js';
 import { applyTurnOutcome } from './turn-outcome.js';
 import { canStartHostSession, isHostSessionPersisted } from './local-session-sync.js';
@@ -85,6 +86,8 @@ export interface TurnDeps {
   /** Give the agent the Browser of this chat for one turn. Null when the app cannot do that. */
   deviceContext?: (conv: Conversation) => string,
   attachBrowser?: (conv: Conversation) => Promise<AgentBrowserTurn | null>,
+  /** Give the agent the Android device chosen for the chat's project for one turn. */
+  attachDevice?: (conv: Conversation) => Promise<AgentDeviceTurn | null>,
   /** Idle duration before showing the non-destructive "no response yet" notice. Defaults to 3 minutes. */
   idleTimeoutMs?: number,
 }
@@ -263,7 +266,7 @@ export function createChatTurns({
   startTurn = startAgentTurn, attachTurn = attachAgentTurn, ensureModelsLoaded = async () => {}, alignModel = () => {},
   getPermissionEnv = () => ({}), onInputRead = () => {}, onBackgroundSettled = () => {},
   backgroundWork = null, notify = () => {}, onApprovalRequested = () => {},
-  prepareMemoryAction = null, idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS, attachBrowser, deviceContext,
+  prepareMemoryAction = null, idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS, attachBrowser, attachDevice, deviceContext,
 }: TurnDeps) {
   const saveRetries = createSaveRetries(() => store.notify());
   const controllers = new Map<Conversation, AbortController>();
@@ -594,7 +597,7 @@ export function createChatTurns({
 
     let sawDone = false;
     let skipped = false;
-    let browser: AgentBrowserTurn | null = null;
+    const attached: (AgentBrowserTurn | AgentDeviceTurn)[] = [];
     // What the agent actually receives; the visible/persisted prompt stays what the user typed.
     let agentPrompt = sentPrompt;
     let sessionNote: string | undefined;
@@ -830,7 +833,8 @@ export function createChatTurns({
         const mediated = platform.kind !== 'fake' && store.state.platformMode !== 'demo' && !options.sideChat && !options.remote;
         if (mediated && !adoption && repo && mayUseMcp(agent, turnOptions)) {
           try {
-            browser = await attachBrowser?.(conv) ?? null;
+            const browser = await attachBrowser?.(conv);
+            if (browser) attached.push(browser);
           } catch (error) {
             const detail = isObject(error) && typeof error.message === 'string'
               ? error.message.replace(/\s+/g, ' ').trim().slice(0, 200)
@@ -840,8 +844,10 @@ export function createChatTurns({
               : t('agent_browser.attach_failed'));
             scheduleNotify();
           }
+          const device = await attachDevice?.(conv).catch(() => null);
+          if (device) attached.push(device);
         }
-        const builtinMcp = browser ? [{ name: browser.server.name, policy: browser.policy }] : [];
+        const builtinMcp = attached.map(({ server, policy }) => ({ name: server.name, policy }));
         const extensions = !repo ? null : typeof platform.fs?.home === 'function'
           ? await extensionsForTurn(platform, repo, folder, conv.id, prompt, agent, { ...turnOptions, delivered, builtinMcp })
           : await chatExtensions(repo, agent, backgroundFolder, prompt, turnOptions);
@@ -885,9 +891,9 @@ export function createChatTurns({
             effort, signal: controller.signal, planTasks: previousPlan?.info?.todos,
             protectWrites,
             // validateServer checks that args are strings before a server enters a turn.
-            mcpServers: [...relayed.servers, ...(browser ? [browser.server] : [])] as AgentOptions['mcpServers'],
+            mcpServers: [...relayed.servers, ...attached.map(item => item.server)] as AgentOptions['mcpServers'],
             ...(outputRoot && !plan ? { artifactOutput: outputRoot } : {}),
-            keepAlive: !extensions?.mcpServers.length && !browser && platform.kind !== 'fake' && store.state.platformMode !== 'demo',
+            keepAlive: !extensions?.mcpServers.length && !attached.length && platform.kind !== 'fake' && store.state.platformMode !== 'demo',
             onBackgroundStep: raw => {
               const event = filterDiagnostic(raw);
               // Claude's answer to a finished background task continues this reply in the chat.
@@ -1049,7 +1055,7 @@ export function createChatTurns({
       } : null;
     } finally {
       // The turn is over: the agent loses the Browser before anything else happens.
-      void browser?.close().catch(() => {});
+      for (const item of attached) void item.close().catch(() => {});
       clearIdleTimer();
       if (idleResetters.get(conv) === resetIdleTimer) idleResetters.delete(conv);
       inputs.delete(conv);

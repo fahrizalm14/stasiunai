@@ -37,6 +37,26 @@ Selector dari `browser_read` berlaku di dokumen utama. Klik memakai JavaScript s
 - Cookie tidak dibaca dan nilai kolom rahasia disembunyikan. Screenshot ditolak bila kolom rahasia tampil sebagai teks biasa. Isi halaman dikirim di antara penanda data.
 - Halaman yang sudah dilepas dari pool dimuat ulang, dan agen diberi tahu bahwa keadaannya bisa berubah.
 
+## Server bawaan `stasiunai-device`
+
+Giliran agen mendapat server ini bila proyeknya memilih emulator atau TinyDroid di panel **Perangkat**. HP yang tersambung lewat USB tidak diberikan kepada agen, dan mode baca-saja tidak mendapat server ini.
+
+| Alat | Fungsi |
+| --- | --- |
+| `device_status` | Menampilkan perangkat, kesiapan, dan ukuran layar |
+| `device_open_expo` | Membuka server Expo di Expo Go. Expo Go dipasang bila belum ada dan diperbarui bila SDK-nya lebih lama. Versi yang lebih baru tidak diturunkan karena datanya tidak cocok |
+| `device_screenshot` | Mengambil gambar layar |
+| `device_read` | Membaca teks dan kontrol beserta posisinya |
+| `device_tap` | Mengetuk posisi dalam piksel perangkat |
+| `device_type` | Mengetik teks ASCII di kolom yang aktif |
+| `device_swipe` | Menggeser layar |
+| `device_key` | Menekan tombol kembali, beranda, enter, hapus, atau aplikasi terakhir |
+| `device_logs` | Membaca baris error terbaru dari logcat |
+
+- Akses berlaku untuk perangkat yang dipilih saat giliran dimulai. **Ambil alih** atau penggantian perangkat menghentikannya sebelum perintah berikutnya.
+- Isi layar dan log dikirim di antara penanda data, dan rahasia yang dikenali disembunyikan. Screenshot tidak disamarkan.
+- TinyDroid menolak ketukan, ketikan, dan pembacaan layar oleh alat di aplikasi versi rilis, termasuk Expo Go. Di sana agen hanya bisa membuka aplikasi, mengambil screenshot, dan membaca log. Pengguna tetap bisa mengetuk layar di panel.
+
 ## Matriks uji adapter
 
 | Jalur | stdio | Streamable HTTP |

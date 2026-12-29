@@ -49,6 +49,7 @@ import { createContextMeter, formatCompactTokens } from './ui/context-meter.js';
 import { modeSwitchTokens } from './ui/mode-switch.js';
 import { createIssueChat } from './ui/issue-chat.js';
 import { createAgentBrowserControls } from './ui/agent-browser.js';
+import { createAgentDeviceControls } from './ui/agent-device.js';
 import { androidContext } from './ui/android-settings.js';
 import { createAndroidPanel } from './ui/android-panel.js';
 import { createDevServerControls, serverFolder } from './ui/dev-server-controls.js';
@@ -298,6 +299,13 @@ const agentBrowser = createAgentBrowserControls<Conversation>({
   toast: showToast,
   onActivityChange: () => refreshBrowserSidebar?.(),
 });
+const agentDevice = createAgentDeviceControls<Conversation>({
+  getPlatform: () => (canSend(store.state) ? activePlatform : null),
+  getActiveConversation: () => store.getActiveConversation(),
+  folder: conv => serverFolder(conv, homeDir),
+  project: androidProject,
+  toast: showToast,
+});
 const turns = createChatTurns({
   store,
   prepareContext: async input => {
@@ -329,6 +337,7 @@ const turns = createChatTurns({
   onApprovalRequested: (conv, request) => tasks.notifyApproval(conv, request),
   deviceContext: conv => androidContext(androidProject(conv)),
   attachBrowser: conv => agentBrowser.attach(conv),
+  attachDevice: conv => agentDevice.attach(conv),
 });
 /** Set once the shell is mounted, because the folder picker and chat selector live there. */
 let openChatFolderPicker: ((conv: Conversation, currentCwd: string) => void) | null = null;
@@ -519,6 +528,7 @@ function mountChatShell() {
     dock: () => rightPanel?.appDock ?? null,
   });
   const devices = createAndroidPanel({
+    agentBar: agentDevice.bar,
     getPlatform: () => canSend(store.state) ? activePlatform : null,
     folder: () => serverFolder(store.getActiveConversation(), homeDir),
     project: () => androidProject(store.getActiveConversation()),
@@ -1241,6 +1251,7 @@ function mountChatShell() {
     runUiUpdate('right panel', () => rightPanel?.setConversation(conv));
     runUiUpdate('code editor', () => codeEditor?.setConversation(conv));
     runUiUpdate('android', devices.render);
+    runUiUpdate('agent-device', agentDevice.render);
     runUiUpdate('dev servers', () => devServers.render());
     runUiUpdate('agent browser', () => agentBrowser.render());
   });

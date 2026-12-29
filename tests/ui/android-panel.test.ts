@@ -38,7 +38,7 @@ test('Android discovery joins AVDs, distinguishes boot and USB authorization, an
   ]);
   await android.openExpo('ABC', 8081);
   expect(calls.slice(-2)).toEqual(['-s ABC reverse tcp:8081 tcp:8081',
-    '-s ABC shell am start -a android.intent.action.VIEW -d exp://127.0.0.1:8081 host.exp.exponent']);
+    '-s ABC shell am start -S -a android.intent.action.VIEW -d exp://127.0.0.1:8081 host.exp.exponent']);
   await expect(android.stop('ABC')).rejects.toThrow('emulator');
   await android.stop('emulator-5554');
   expect(calls.at(-1)).toBe('-s emulator-5554 emu kill');
@@ -119,6 +119,40 @@ test('a saved USB target launches without opening the panel and chat actions sta
       await waitFor(() => requireMatch(root, 'button', btn => btn.textContent === 'Screenshot ke chat').disabled, false);
       expect(calls.filter(action => action.includes('screencap'))).toHaveLength(2);
       expect(files).toHaveLength(1);
+    } finally { panel.onHide(); }
+  }, { localStorage: { getItem: (k: string) => data.get(k), setItem: (k: string, v: string) => data.set(k, v) } });
+});
+
+test('Jalankan starts TinyDroid, installs nothing twice, and a failed start offers a retry', async () => {
+  const data = new Map<string, string>([['stasiunai.android.device:/p', 'tinydroid']]);
+  await withDOM(async root => {
+    const { platform, calls } = fixture();
+    await platform.fs.mkdirp('/usr/local/bin');
+    await platform.fs.writeText('/usr/local/bin/docker', '');
+    const base = platform.proc.run;
+    let running = false, allowed = false;
+    platform.proc.run = async (cmd, args, options) => {
+      const result = await base(cmd, args, options);
+      const action = args.join(' ');
+      if (action.startsWith('ps ')) result.stdout = running ? 'running' : '';
+      if (action.startsWith('run -d')) { if (allowed) running = true; else result.code = 1; }
+      if (action === 'devices -l' && running) result.stdout = 'List of devices attached\nlocalhost:18455 device';
+      if (args[1] === 'localhost:18455' && action.endsWith('boot_completed')) result.stdout = '1';
+      if (action.includes('pm list packages')) result.stdout = 'package:host.exp.exponent';
+      return result;
+    };
+    const panel = createAndroidPanel({ getPlatform: () => platform, folder: () => '/p', project: () => '/p',
+      chat: () => root, show: () => panel.onShow(), run() {}, toast() {}, draft: () => true, attach: async () => {} });
+    root.append(panel.el);
+    panel.render();
+    try {
+      await panel.openExpo(8081);
+      expect(root.textContent).toContain('TinyDroid gagal dinyalakan');
+      allowed = true;
+      requireMatch(root, 'button', btn => btn.textContent === 'Coba lagi').dispatchEvent(new Event('click'));
+      await waitFor(() => calls.some(action => action.startsWith('-s localhost:18455 shell am start')), true);
+      await waitFor(() => Boolean(panel.el.querySelector('iframe')), true);
+      expect(root.textContent).not.toContain('Coba lagi');
     } finally { panel.onHide(); }
   }, { localStorage: { getItem: (k: string) => data.get(k), setItem: (k: string, v: string) => data.set(k, v) } });
 });

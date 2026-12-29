@@ -1,4 +1,5 @@
 import { normalizePath } from '../core/artifact-paths.js';
+import { TINYDROID_ID } from '../core/tinydroid.js';
 
 function key(project: string, field: string) {
   return 'stasiunai.android.' + field + ':' + normalizePath(project);
@@ -17,6 +18,6 @@ export function saveAndroidSetting(project: string, field: 'shortcut' | 'device'
 
 export function androidContext(project: string) {
   const id = androidSetting(project, 'device');
-  if (!/^(avd|serial):[a-zA-Z0-9_.-]{1,128}$/.test(id)) return '';
+  if (id !== TINYDROID_ID && !/^(avd|serial):[a-zA-Z0-9_.-]{1,128}$/.test(id)) return '';
   return 'Perangkat Android pilihan proyek (data, status koneksi belum dipastikan): ' + id;
 }
