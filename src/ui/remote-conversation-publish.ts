@@ -14,6 +14,17 @@ export function bindRemoteConversationPublishing(store: Store, remote: RemoteCon
   // A background chat that just finished still needs to publish its final snapshot.
   let publishedRunning = new Set<string>();
   let publishTimer: ReturnType<typeof setTimeout> | null = null;
+  let quotaTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** A refresh reports every agent separately; phones only need the combined result. */
+  function scheduleQuotaPublish() {
+    const { enabled, used } = remote.getRemoteState();
+    if ((!enabled && !used) || !remote.isLocalHostActive() || quotaTimer !== null) return;
+    quotaTimer = setTimeout(() => {
+      quotaTimer = null;
+      if (store.state.storageReady && remote.isLocalHostActive()) remote.syncLocalWorkspace();
+    }, 400);
+  }
 
   function scheduleRemoteConversationPublish() {
     const { enabled, used } = remote.getRemoteState();
@@ -36,7 +47,11 @@ export function bindRemoteConversationPublishing(store: Store, remote: RemoteCon
   }
 
   const unsubscribe = store.subscribe(update => {
-    if (!store.state.storageReady || update?.scope === 'quota') return;
+    if (!store.state.storageReady) return;
+    if (update?.scope === 'quota') {
+      scheduleQuotaPublish();
+      return;
+    }
     if (!update && !remote.isLocalHostActive()) return;
     scheduleRemoteConversationPublish();
     if (!update) remote.refreshProjectGit();
@@ -46,5 +61,6 @@ export function bindRemoteConversationPublishing(store: Store, remote: RemoteCon
   return () => {
     unsubscribe();
     if (publishTimer !== null) clearTimeout(publishTimer);
+    if (quotaTimer !== null) clearTimeout(quotaTimer);
   };
 }

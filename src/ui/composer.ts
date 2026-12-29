@@ -4,7 +4,6 @@ import { createUiButton, createUiTextarea } from './primitives.js';
 import { motionAllowed, motionTiming } from './motion.js';
 import { t } from '../core/i18n/index.js';
 import { isAgentQuotaExhausted } from '../core/quota.js';
-import { PERMISSIONS } from './agents.js';
 import { readAttachment } from './attachments.js';
 import type { AttachmentFileLike, PendingAttachment } from './attachments.js';
 import type { QuotaSnapshot } from '../core/quota.js';
@@ -14,28 +13,13 @@ import { createInputHistory } from './composer-history.js';
 import { handleComposerShortcut } from './composer-shortcuts.js';
 import { createAgentIcon, createIcon } from './icons.js';
 import { getEffortLabel, openModelMenu } from './model-menu.js';
+import { describePermission, openPermissionMenu } from './permission-menu.js';
 import { createPopover } from './popover.js';
 import { createSpinner } from './spinner.js';
 import { canSendTurn, normalizePermission, selectedModel } from './state.js';
 import type { AgentId, AppState, Conversation, EffortLevel, PermissionPreset } from './state.js';
-import type { PopoverMenuItem } from './popover.js';
 import type { ModelMenuRecord } from './model-menu.js';
 import { formatCwdLabel } from './time.js';
-
-const PERMISSION_META = {
-  'read-only': {
-    icon: 'lock',
-    descriptionKey: 'composer.permissions.plan_desc',
-  },
-  ask: {
-    icon: 'shield',
-    descriptionKey: 'composer.permissions.ask_claude',
-  },
-  edit: {
-    icon: 'lock-open',
-    descriptionKey: 'composer.permissions.auto_desc',
-  },
-} as const;
 
 /** Callbacks and lookups the composer uses. Only `onSend` and `onStop` are required. */
 export interface ComposerHandlers {
@@ -55,17 +39,6 @@ export interface ComposerHandlers {
   onRequestModels?: (agent: AgentId, options?: { refresh?: boolean }) => void;
   getQuota?: () => QuotaSnapshot | null;
   onOpenQuota?: (anchor: HTMLElement) => void;
-}
-
-function supportsAsk(conv: Conversation, state: AppState | null | undefined) {
-  return conv.activeAgent === 'claude' ||
-    (!(conv.activeAgent === 'agy' && conv.remote) && ['desktop', 'tauri', 'bridge'].includes(state?.platformMode ?? ''));
-}
-
-function askDescription(agent: string) {
-  if (agent === 'codex') return t('composer.permissions.ask_codex');
-  if (agent === 'agy') return t('composer.permissions.ask_agy');
-  return t('composer.permissions.ask_claude');
 }
 
 /** Create the composer control center component. */
@@ -495,35 +468,11 @@ export function createComposer(container: HTMLElement, handlers: ComposerHandler
 
   permPill.addEventListener('click', () => {
     if (!isReady || !lastConv) return;
-    const conv = lastConv;
-    const state = lastState;
-    const currentPerm = conv.activePermission;
-    popover.openMenu({
+    openPermissionMenu(popover, {
       anchor: permPill,
-      title: t('composer.permissions.title'),
-      align: 'right',
-      preferAbove: true,
-      className: 'popover-permission',
-      items: [
-        ...PERMISSIONS.filter(perm => perm.id !== 'ask' || supportsAsk(conv, state)).map((perm): PopoverMenuItem => ({
-          label: perm.label,
-          description: perm.id === 'ask'
-            ? askDescription(conv.activeAgent)
-            : PERMISSION_META[perm.id] ? t(PERMISSION_META[perm.id].descriptionKey) : '',
-          icon: PERMISSION_META[perm.id]?.icon || 'lock',
-          role: 'menuitemradio',
-          checked: currentPerm === perm.id && Boolean(conv.permissionOverride),
-          onSelect: () => handlers.onPermissionChange?.(perm.id),
-        })),
-        {
-          label: t('composer.permissions.from_settings'),
-          description: t('composer.permissions.from_settings_desc'),
-          icon: 'settings',
-          role: 'menuitemradio',
-          checked: !conv.permissionOverride,
-          onSelect: () => handlers.onPermissionChange?.(null),
-        },
-      ],
+      conv: lastConv,
+      platformMode: lastState?.platformMode,
+      onSelect: permission => handlers.onPermissionChange?.(permission),
     });
   });
 
@@ -646,22 +595,19 @@ export function createComposer(container: HTMLElement, handlers: ComposerHandler
     modelQuotaBadge.textContent = quotaExhausted ? t('composer.model.quota_exhausted') : '';
     modelQuotaBadge.hidden = !quotaExhausted;
 
-    const permMeta = PERMISSION_META[conv.activePermission] || PERMISSION_META.edit;
-    const permInfo = PERMISSIONS.find((p) => p.id === conv.activePermission) || PERMISSIONS[1];
-    const permissionLabel = conv.activePermission === 'ask' && !supportsAsk(conv, state)
-      ? t('composer.permissions.limited') : permInfo.label;
+    const permission = describePermission(conv, state?.platformMode);
     if (lastPermIconId !== conv.activePermission) {
       lastPermIconId = conv.activePermission;
-      permIconSlot.replaceChildren(createIcon(permMeta.icon, { size: 14, className: 'pill-icon' }));
+      permIconSlot.replaceChildren(createIcon(permission.icon, { size: 14, className: 'pill-icon' }));
     }
-    permLabelEl.textContent = permissionLabel;
+    permLabelEl.textContent = permission.label;
 
     const modelLabel = [modelNameEl.textContent, modelEffortEl.textContent, modelQuotaBadge.textContent]
       .filter(Boolean).join(' · ');
     modelPill.title = modelLabel;
     modelPill.setAttribute('aria-label', t('composer.model.aria_named', { model: modelLabel }));
-    permPill.title = conv.activePermission === 'ask' ? supportsAsk(conv, state) ? askDescription(conv.activeAgent) : permissionLabel : permInfo.label;
-    permPill.setAttribute('aria-label', t('composer.permission.aria_named', { permission: permissionLabel }));
+    permPill.title = permission.title;
+    permPill.setAttribute('aria-label', permission.ariaLabel);
     syncAction();
 
     if (activeModelMenu && popover.isOpen(modelPill)) {

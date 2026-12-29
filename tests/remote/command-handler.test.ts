@@ -14,6 +14,7 @@ function setup(options: { ready?: boolean; loadError?: string; submit?: 'reject'
   const created: Conversation[] = [];
   const discarded: string[] = [];
   const queueActions: string[] = [];
+  const quotaReads: string[] = [];
   const many = Array.from({ length: 8 }, (_, i) => createConversation({ id: `c${i}`, loaded: true }));
   const handler = createRemoteCommandHandler({
     getConversations: () => [open, idle, ...many, ...created],
@@ -48,9 +49,11 @@ function setup(options: { ready?: boolean; loadError?: string; submit?: 'reject'
     parseModel: payload => payload.agent === 'codex' && payload.model === 'gpt'
       ? { agent: 'codex', model: 'gpt', effort: 'high' } : null,
     setModel: (conv, choice) => { conv.activeAgent = choice.agent; conv.activeModel = choice.model; conv.activeEffort = choice.effort; },
+    setPermission: async (conv, permission) => { conv.activePermission = permission ?? 'edit'; conv.permissionOverride = permission !== null; },
+    refreshQuota: () => { quotaReads.push('read'); },
   });
   const run = (type: HostCommand['type'], payload: Record<string, unknown>) => handler.handle('hp', { type, payload });
-  return { handler, run, open, idle, published, submitted, approvals, created, discarded, queueActions };
+  return { handler, run, open, idle, published, submitted, approvals, created, discarded, queueActions, quotaReads };
 }
 
 describe('Phone command handler', () => {
@@ -126,6 +129,37 @@ describe('Phone command handler', () => {
     expect((await run('set_model', { conversationId: 'idle', agent: 'codex', model: 'other' })).ok).toBe(false);
     expect((await run('set_model', { conversationId: 'idle', agent: 'codex', model: 'gpt', effort: 'high' })).ok).toBe(true);
     expect(idle).toMatchObject({ activeAgent: 'codex', activeModel: 'gpt', activeEffort: 'high' });
+  });
+
+  test('changes the permission of one chat, and only to a known preset', async () => {
+    const { run, open, idle, published } = setup();
+    for (const permission of [undefined, '', 'full', 'bypass', true]) {
+      expect((await run('set_permission', { conversationId: 'idle', permission })).ok).toBe(false);
+    }
+    expect((await run('set_permission', { conversationId: 'gone', permission: 'edit' })).ok).toBe(false);
+    expect(published).toEqual([]);
+    const before = open.activePermission;
+    expect((await run('set_permission', { conversationId: 'idle', permission: 'read-only' })).ok).toBe(true);
+    expect(idle).toMatchObject({ loaded: true, activePermission: 'read-only', permissionOverride: true });
+    expect(open.activePermission).toBe(before);
+    expect(published).toEqual(['idle:true:true']);
+    expect((await run('set_permission', { conversationId: 'idle', permission: null })).ok).toBe(true);
+    expect(idle.permissionOverride).toBe(false);
+  });
+
+  test('a new chat starts with the permission chosen on the phone', async () => {
+    const { run, created, submitted } = setup();
+    expect((await run('new_chat', { conversationId: NEW_ID, text: 'halo', permission: 'full' })).ok).toBe(false);
+    expect(created).toEqual([]);
+    expect((await run('new_chat', { conversationId: NEW_ID, text: 'halo', permission: 'read-only' })).ok).toBe(true);
+    expect(created[0]).toMatchObject({ activePermission: 'read-only', permissionOverride: true });
+    expect(submitted).toHaveLength(1);
+  });
+
+  test('reads the quota again on request', async () => {
+    const { run, quotaReads } = setup();
+    expect((await run('refresh_quota', {})).ok).toBe(true);
+    expect(quotaReads).toHaveLength(1);
   });
 
   test('remembers how much history was requested, within bounds', async () => {

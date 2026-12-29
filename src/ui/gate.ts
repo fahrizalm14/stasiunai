@@ -92,9 +92,36 @@ export function renderInstallGate(root: HTMLElement, opts: InstallGateOptions): 
     actions.append(btn, reinstallBtn);
     card.append(actions, statusNote);
   } else {
-    desc.textContent = 'This only runs as a desktop app; install from the Claude desktop app.';
+    desc.textContent = t('gate.desktop_only');
   }
 
+  screen.appendChild(card);
+  root.replaceChildren(screen);
+}
+
+/** Screen of the phone page while the Mac has not answered; `onRetry` is set once the attempts ran out. */
+export function renderRemoteWaiting(root: HTMLElement, onRetry?: () => void): void {
+  const screen = document.createElement('main');
+  screen.className = 'gate-screen is-remote-client';
+  const card = document.createElement('section');
+  card.className = 'gate-card';
+  const logoWrap = document.createElement('div');
+  logoWrap.className = 'gate-logo';
+  logoWrap.appendChild(createBrandMarkSvg(48));
+  const heading = document.createElement('h1');
+  heading.className = 'gate-title';
+  heading.textContent = onRetry ? t('gate.remote_unreachable') : 'StasiunAI';
+  const desc = document.createElement('p');
+  desc.className = 'gate-desc';
+  desc.setAttribute('role', 'status');
+  desc.textContent = t(onRetry ? 'gate.remote_unreachable_hint' : 'gate.remote_connecting');
+  card.append(logoWrap, heading, desc);
+  if (onRetry) {
+    const btn = createUiButton({ variant: 'primary', className: 'btn-primary' });
+    btn.textContent = t('gate.remote_retry');
+    btn.addEventListener('click', onRetry);
+    card.append(btn);
+  }
   screen.appendChild(card);
   root.replaceChildren(screen);
 }

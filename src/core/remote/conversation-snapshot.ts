@@ -96,6 +96,11 @@ export interface RemoteConversationSnapshot {
   activeAgent: string;
   activeModel: string;
   activeEffort?: string;
+  permission?: string;
+  /** False while the chat follows its project or the host settings. */
+  permissionOverride?: boolean;
+  /** Antigravity runs without local tools, so it cannot ask first. */
+  remote?: boolean;
   running: boolean;
   updatedAt: number;
   messages: RemoteMessageSnapshot[];
@@ -273,6 +278,9 @@ export function buildConversationSnapshot(
     activeAgent: conv.activeAgent,
     activeModel: conv.activeModel || '',
     activeEffort: conv.activeEffort,
+    permission: conv.activePermission,
+    permissionOverride: Boolean(conv.permissionOverride),
+    ...(conv.remote ? { remote: true } : {}),
     running: Boolean(conv.running),
     updatedAt: conv.updatedAt,
     messages,

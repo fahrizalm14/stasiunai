@@ -102,6 +102,14 @@ export function mountRemoteBrowserApp(root: HTMLElement, options: RemoteBrowserM
       void sendCommand('set_model', { conversationId, agent, model: modelId, effort }, 'Gagal mengganti model.')
         .then(ok => { if (!ok) refreshHistory(conversationId); });
     },
+    onSelectPermission(conversationId, permission) {
+      model.setPermission(conversationId, permission);
+      render();
+      if (model.isDraft(conversationId)) return;
+      void sendCommand('set_permission', { conversationId, permission }, 'Gagal mengganti izin.')
+        .then(ok => { if (!ok) refreshHistory(conversationId); });
+    },
+    onRefreshQuota: () => void sendCommand('refresh_quota', {}, 'Gagal memperbarui kuota.'),
     onReload: () => openConversation(model.state.activeConversationId),
     onDisconnect: () => void disconnect(),
     async onSend(conversationId, text) {
@@ -258,6 +266,7 @@ export function mountRemoteBrowserApp(root: HTMLElement, options: RemoteBrowserM
     const ok = await sendCommand('new_chat', {
       conversationId, projectId: draft.projectId, text,
       ...(useWorktree ? { worktree: true } : {}),
+      ...(draft.permissionOverride ? { permission: draft.activePermission } : {}),
       // Without a known model the Mac uses its own defaults.
       ...(draft.activeModel ? { agent: draft.activeAgent, model: draft.activeModel, effort: draft.activeEffort } : {}),
     }, 'Gagal memulai chat baru.', id);

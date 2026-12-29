@@ -114,6 +114,12 @@ export const messages: Record<string, string> = {
   'composer.menu.choose_folder': 'Choose workspace folder…',
   'composer.menu.projects': 'Projects',
   'composer.menu.new_project': 'New project…',
+  'gate.desktop_only': 'StasiunAI runs as a desktop app on your Mac. To open it from your phone, use the Remote link in the StasiunAI app settings.',
+  'gate.remote_connecting': 'Connecting to your Mac…',
+  'gate.remote_unreachable': "Your Mac can't be reached",
+  'gate.remote_unreachable_hint': "Check your phone's internet. Make sure the Mac is on and the StasiunAI app is open.",
+  'gate.remote_retry': 'Try again',
+
   'permission.prompt': 'StasiunAI needs permission to run CLI agents and read the workspace folder.',
   'permission.allow': 'Allow StasiunAI to run agents',
   'permission.denied': 'Full access was denied. Open permission management so StasiunAI can run agents.',

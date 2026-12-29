@@ -379,7 +379,7 @@ export interface TauriRemoteEvent {
     command: {
       id?: string;
       type: 'send_message' | 'stop_turn' | 'approve' | 'deny' | 'update_settings' | 'open_conversation'
-    | 'new_chat' | 'set_model' | 'queue_action';
+    | 'new_chat' | 'set_model' | 'queue_action' | 'set_permission' | 'refresh_quota';
       payload?: Record<string, unknown>;
     };
   };

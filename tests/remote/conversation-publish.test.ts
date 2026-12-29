@@ -104,3 +104,32 @@ test.each([
     }
   }, { document: hostDocument, requestAnimationFrame: requestFrame, cancelAnimationFrame: () => {} });
 }, 12_000);
+
+test('a quota refresh reaches phones as one workspace update', () => withDOM(async () => {
+  const store = createStore();
+  store.state.storageReady = true;
+  let enabled = false;
+  let workspaces = 0;
+  let conversations = 0;
+  const stop = bindRemoteConversationPublishing(store, {
+    getRemoteState: () => ({ enabled, used: false }),
+    isLocalHostActive: () => true,
+    getWatchedIds: () => undefined,
+    refreshProjectGit: () => {},
+    syncLocalWorkspace: () => { workspaces += 1; },
+    publishConversation: () => { conversations += 1; },
+    syncCheckpoints: () => {},
+  });
+  store.notify({ scope: 'quota' });
+  await Bun.sleep(450);
+  expect(workspaces).toBe(0);
+  enabled = true;
+  for (let i = 0; i < 3; i++) store.notify({ scope: 'quota' });
+  await waitFor(() => workspaces, 1);
+  await Bun.sleep(250);
+  expect([workspaces, conversations]).toEqual([1, 0]);
+  store.notify({ scope: 'quota' });
+  stop();
+  await Bun.sleep(450);
+  expect(workspaces).toBe(1);
+}));

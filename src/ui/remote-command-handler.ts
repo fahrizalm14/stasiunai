@@ -3,7 +3,8 @@ import type { HostCommand } from '../core/remote/host-manager.js';
 import { INITIAL_SNAPSHOT_MESSAGES, MAX_SNAPSHOT_MESSAGES } from '../core/remote/conversation-snapshot.js';
 import type { RemoteModelChoice } from './remote-model-choice.js';
 import { toQueueAction, type RemoteQueueAction } from './remote-queue.js';
-import type { ChatMessage, Conversation } from './state.js';
+import { toPermission } from './remote-browser-draft.js';
+import type { ChatMessage, Conversation, PermissionPreset } from './state.js';
 
 export interface RemoteCommandResult {
   ok: boolean;
@@ -28,6 +29,10 @@ export interface RemoteCommandHandlerOptions {
   /** Null when this Mac does not offer the requested agent, model or effort. */
   parseModel: (payload: Record<string, unknown>) => RemoteModelChoice | null;
   setModel: (conv: Conversation, choice: RemoteModelChoice) => void;
+  /** `null` hands the chat back to the project or global default. */
+  setPermission: (conv: Conversation, permission: PermissionPreset | null) => Promise<void>;
+  /** Starts reading; the result reaches phones with the next workspace update. */
+  refreshQuota: () => void;
   runQueueAction: (conv: Conversation, action: RemoteQueueAction, itemId: string) => Promise<RemoteCommandResult>;
   stop: (conv: Conversation) => void;
   answerApproval: (conv: Conversation, approvalId: string, allow: boolean) => boolean;
@@ -42,6 +47,7 @@ const MAX_PROMPT_CHARS = 20_000;
 const MAX_WATCHED = 6;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const INVALID_MODEL: RemoteCommandResult = { ok: false, message: 'Model tidak tersedia di Mac.' };
+const INVALID_PERMISSION: RemoteCommandResult = { ok: false, message: 'Izin tidak dikenal.' };
 const NOT_FOUND: RemoteCommandResult = { ok: false, message: 'Percakapan tidak ditemukan di Mac.' };
 
 function text(value: unknown): string {
@@ -147,6 +153,8 @@ export function createRemoteCommandHandler(options: RemoteCommandHandlerOptions)
     // Without a choice the chat keeps the defaults of its project or this Mac.
     const choice = payload.agent === undefined ? null : options.parseModel(payload);
     if (payload.agent !== undefined && !choice) return INVALID_MODEL;
+    const permission = toPermission(payload.permission);
+    if (payload.permission !== undefined && !permission) return INVALID_PERMISSION;
     const useWorktree = payload.worktree === true;
     creating.add(id);
     let conv: Conversation | null = null;
@@ -156,6 +164,7 @@ export function createRemoteCommandHandler(options: RemoteCommandHandlerOptions)
       }
       conv = await options.createChat(projectId, id);
       if (choice) options.setModel(conv, choice);
+      if (permission) await options.setPermission(conv, permission);
       if (useWorktree) conv.workdirMode = 'worktree';
       watch(id);
       if (!await options.submit(conv, prompt)) return abandon(id, conv);
@@ -178,6 +187,19 @@ export function createRemoteCommandHandler(options: RemoteCommandHandlerOptions)
     options.setModel(conv, choice);
     options.publish(conv, { force: true });
     return { ok: true, message: 'Model diganti.' };
+  }
+
+  async function setPermission(command: HostCommand): Promise<RemoteCommandResult> {
+    const conv = resolve(command);
+    if (!conv) return NOT_FOUND;
+    // Only an explicit null means "follow the settings"; anything unknown must not change the access.
+    const permission = command.payload.permission === null ? null : toPermission(command.payload.permission);
+    if (permission === undefined) return INVALID_PERMISSION;
+    await options.ensureLoaded(conv);
+    if (!conv.loaded) return { ok: false, message: conv.loadError || 'Riwayat percakapan belum bisa dibuka di Mac.' };
+    await options.setPermission(conv, permission);
+    options.publish(conv, { force: true });
+    return { ok: true, message: 'Izin diganti.' };
   }
 
   async function changeQueue(command: HostCommand): Promise<RemoteCommandResult> {
@@ -227,6 +249,11 @@ export function createRemoteCommandHandler(options: RemoteCommandHandlerOptions)
     if (command.type === 'send_message') return send(command);
     if (command.type === 'new_chat') return newChat(command);
     if (command.type === 'set_model') return setModel(command);
+    if (command.type === 'set_permission') return setPermission(command);
+    if (command.type === 'refresh_quota') {
+      options.refreshQuota();
+      return { ok: true, message: 'Kuota sedang diperbarui.' };
+    }
     if (command.type === 'queue_action') return changeQueue(command);
     if (command.type === 'stop_turn') return stop(command);
     if (command.type === 'approve' || command.type === 'deny') return answerApproval(command, command.type === 'approve');

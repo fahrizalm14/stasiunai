@@ -115,6 +115,12 @@ export const messages: Record<string, string> = {
   'composer.menu.choose_folder': 'Pilih folder kerja…',
   'composer.menu.projects': 'Proyek',
   'composer.menu.new_project': 'Proyek baru…',
+  'gate.desktop_only': 'StasiunAI berjalan sebagai aplikasi desktop di Mac. Untuk membukanya dari HP, pakai tautan Remote di Pengaturan aplikasi StasiunAI.',
+  'gate.remote_connecting': 'Menghubungkan ke Mac…',
+  'gate.remote_unreachable': 'Mac tidak bisa dihubungi',
+  'gate.remote_unreachable_hint': 'Periksa internet HP. Pastikan Mac menyala dan aplikasi StasiunAI terbuka.',
+  'gate.remote_retry': 'Coba lagi',
+
   'permission.prompt': 'StasiunAI memerlukan izin untuk menjalankan agen CLI dan membaca folder kerja.',
   'permission.allow': 'Izinkan StasiunAI menjalankan agen',
   'permission.denied': 'Izin akses penuh ditolak. Buka pengelolaan izin agar StasiunAI dapat menjalankan agen.',
