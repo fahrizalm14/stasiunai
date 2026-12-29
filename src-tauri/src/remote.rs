@@ -1,9 +1,67 @@
 //! Native macOS Remote host helpers: keep-alive-on-close policy, executable path, and optional LaunchAgent management.
 use crate::{Fail, Host};
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::Ordering;
 use tauri::State;
+
+/// Keeps the Mac from idle-sleeping via `/usr/bin/caffeinate -i -w <pid>` while agents work.
+#[derive(Default)]
+pub struct SleepGuard {
+    active: bool,
+    child: Option<Child>,
+}
+
+impl SleepGuard {
+    pub fn set_active(&mut self, active: bool, spawn_enabled: bool) {
+        self.active = active;
+        if !active {
+            self.release();
+            return;
+        }
+        if !spawn_enabled {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            if let Some(child) = self.child.as_mut() {
+                if matches!(child.try_wait(), Ok(None)) {
+                    return;
+                }
+                self.child = None;
+            }
+            let pid = std::process::id().to_string();
+            if let Ok(child) = Command::new("/usr/bin/caffeinate")
+                .args(["-i", "-w", &pid])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                self.child = Some(child);
+            }
+        }
+    }
+
+    pub fn release(&mut self) {
+        self.active = false;
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    #[cfg(test)]
+    fn is_active(&self) -> bool {
+        self.active
+    }
+}
+
+impl Drop for SleepGuard {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
 
 pub fn is_background_host_args<I, S>(args: I) -> bool
 where
@@ -39,6 +97,11 @@ pub fn remote_get_executable_path() -> Result<String, Fail> {
 #[tauri::command(async)]
 pub fn remote_set_keep_alive(gate: State<'_, Host>, keep_alive: bool) {
     gate.keep_alive_on_close.store(keep_alive, Ordering::Relaxed);
+}
+
+#[tauri::command(async)]
+pub fn remote_set_prevent_sleep(gate: State<'_, Host>, active: bool) {
+    gate.sleep_guard.lock().unwrap().set_active(active, !gate.mock_home);
 }
 
 #[tauri::command(async)]
@@ -131,5 +194,15 @@ mod tests {
     fn detects_background_host_cli_flag() {
         assert!(!is_background_host_args(["stasiunai"]));
         assert!(is_background_host_args(["stasiunai", "--background-host"]));
+    }
+
+    #[test]
+    fn sleep_guard_tracks_active_state_without_spawning_in_tests() {
+        let mut guard = SleepGuard::default();
+        assert!(!guard.is_active());
+        guard.set_active(true, false);
+        assert!(guard.is_active());
+        guard.set_active(false, false);
+        assert!(!guard.is_active());
     }
 }

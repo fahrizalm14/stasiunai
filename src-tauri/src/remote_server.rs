@@ -35,7 +35,7 @@ const FORBIDDEN_QUERY_KEYS: &[&str] = &[
 const ALLOWED_COMMANDS: &[&str] = &[
     "send_message", "stop_turn", "approve", "deny", "open_conversation", "new_chat",
     "set_model", "queue_action", "set_permission", "refresh_quota", "retry_message",
-    "rename_chat", "pin_chat", "archive_chat", "open_artifact",
+    "rename_chat", "pin_chat", "archive_chat", "open_artifact", "browser_snapshot",
 ];
 const WS_TICKET_TTL_MS: u64 = 30_000;
 /// Keeps idle tunnels open and lets the phone notice a dead connection.
@@ -1199,7 +1199,7 @@ mod tests {
     async fn phones_may_open_chats_and_hear_about_workspace_changes() {
         for command in [
             "open_conversation", "new_chat", "set_model", "queue_action", "set_permission",
-            "refresh_quota", "retry_message", "rename_chat", "pin_chat", "archive_chat", "open_artifact",
+            "refresh_quota", "retry_message", "rename_chat", "pin_chat", "archive_chat", "open_artifact", "browser_snapshot",
         ] {
             assert!(ALLOWED_COMMANDS.contains(&command));
         }

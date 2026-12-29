@@ -217,8 +217,10 @@ fn jpeg_base64(image: &NSImage) -> Option<String> {
 }
 
 /// The visible part of the page as a base64 JPEG. Works for a hidden view as well.
+/// `by_agent` defaults to true so agent calls remain restricted to approved origins.
 #[tauri::command]
-pub async fn browser_agent_screenshot(window: WebviewWindow, id: String) -> Reply {
+pub async fn browser_agent_screenshot(window: WebviewWindow, id: String, by_agent: Option<bool>) -> Reply {
+    let by_agent = by_agent.unwrap_or(true);
     let (send, receive) = channel();
     on_app_view(&window, move |mtm, app_view| {
         let reply = once(send);
@@ -226,9 +228,11 @@ pub async fn browser_agent_screenshot(window: WebviewWindow, id: String) -> Repl
             reply(Err(Fail::new("ENOENT", "Halaman sudah dilepas.")));
             return;
         };
-        if let Err(error) = visible_url(&id, &view) {
-            reply(Err(error));
-            return;
+        if by_agent {
+            if let Err(error) = visible_url(&id, &view) {
+                reply(Err(error));
+                return;
+            }
         }
         let scale = app_view.window().map_or(1.0, |window| window.backingScaleFactor()).max(1.0);
         let width = view.frame().size.width.min(SCREENSHOT_PIXELS / scale).max(1.0);
@@ -242,7 +246,8 @@ pub async fn browser_agent_screenshot(window: WebviewWindow, id: String) -> Repl
         let done = RcBlock::new(move |image: *mut NSImage, _error: *mut NSError| {
             // SAFETY: WebKit passes a live image or nil.
             let image = unsafe { image.as_ref() }.and_then(jpeg_base64);
-            reply(visible_url(&id, &seen).and_then(|url| match image {
+            let url = if by_agent { visible_url(&id, &seen) } else { Ok(current_url(&seen)) };
+            reply(url.and_then(|url| match image {
                 Some(value) => Ok(Answer { url, value }),
                 None => Err(Fail::new("EIO", "Screenshot gagal dibuat.")),
             }));

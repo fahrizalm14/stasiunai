@@ -10,6 +10,8 @@ function setup(options: {
   retry?: 'confirm' | 'reject';
   takeUpload?: RemoteCommandHandlerOptions['takeUpload'];
   openArtifact?: RemoteCommandHandlerOptions['openArtifact'];
+  browserSnapshot?: RemoteCommandHandlerOptions['browserSnapshot'];
+  now?: () => number;
 } = {}) {
   const open = createConversation({ id: 'open', loaded: true });
   const idle = createConversation({ id: 'idle', loaded: false });
@@ -35,6 +37,8 @@ function setup(options: {
     publish: (conv, opts) => { published.push(`${conv.id}:${conv.loaded}:${opts?.force ?? false}`); },
     takeUpload: options.takeUpload,
     openArtifact: options.openArtifact,
+    browserSnapshot: options.browserSnapshot,
+    now: options.now,
     submit: async (conv, text, files, clientKey) => {
       await options.gate;
       if (options.submit === 'throw') throw new Error('gagal');
@@ -93,6 +97,40 @@ function failedMessage(status: ChatMessage['status'] = 'error'): ChatMessage {
 }
 
 describe('Phone command handler', () => {
+  test('captures browser snapshots with per-phone cooldown and no fallback chat', async () => {
+    let clock = 10_000;
+    const seen: string[] = [];
+    let nextResult: { title: string; takenAt: number } | null = { title: 'Dashboard', takenAt: clock };
+    const { handler } = setup({
+      now: () => clock,
+      browserSnapshot: async (device, id, conv) => {
+        seen.push(`${device}:${id}:${conv.id}`);
+        return nextResult;
+      },
+    });
+    const transferId = 'b'.repeat(32);
+    const runAs = (device: string, payload: Record<string, unknown>) => handler.handle(device, { type: 'browser_snapshot', payload });
+
+    expect((await runAs('hp1', { conversationId: 'missing', transferId })).ok).toBe(false);
+    expect((await runAs('hp1', { transferId })).ok).toBe(false);
+    expect((await runAs('hp1', { conversationId: 'idle', transferId: 'bad' })).ok).toBe(false);
+
+    const first = await runAs('hp1', { conversationId: 'idle', transferId });
+    expect(first).toEqual({ ok: true, message: JSON.stringify({ title: 'Dashboard', takenAt: 10_000 }) });
+
+    // Cooldown applies per phone: hp1 is blocked for 2s, hp2 may request immediately.
+    const blocked = await runAs('hp1', { conversationId: 'idle', transferId });
+    expect(blocked).toEqual({ ok: false, message: 'Tunggu 2 detik sebelum memperbarui lagi.' });
+    expect((await runAs('hp2', { conversationId: 'idle', transferId })).ok).toBe(true);
+
+    clock += 2_000;
+    nextResult = null;
+    expect(await runAs('hp1', { conversationId: 'idle', transferId })).toEqual({
+      ok: false, message: 'Belum ada halaman yang dibuka di chat ini.',
+    });
+    expect(seen).toEqual([`hp1:${transferId}:idle`, `hp2:${transferId}:idle`, `hp1:${transferId}:idle`]);
+  });
+
   test('loads artifacts from the specified chat and message for the requesting phone', async () => {
     const opens: string[] = [];
     const { run, idle } = setup({ openArtifact: async (device, id, conv, message, path) => {

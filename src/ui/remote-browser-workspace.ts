@@ -13,7 +13,9 @@ import { createQuotaButton } from './quota-button.js';
 import type { RemoteBrowserModel } from './remote-browser-model.js';
 import { createPopoverMenu } from './conv-menu.js';
 import { createRemoteArtifactView } from './remote-browser-artifact.js';
+import { createRemoteBrowserSnapshotView, type BrowserSnapshotResult } from './remote-browser-snapshot.js';
 import { createRemoteDiffView } from './remote-browser-diff.js';
+import { createRemoteNotificationControl } from './remote-notifications.js';
 import { createConfirmModal } from './editor-dialogs.js';
 import { createPromptModal } from './prompt-modal.js';
 import { createSidebarLists, EXPANDED_PROJECTS_KEY } from './sidebar-lists.js';
@@ -26,10 +28,12 @@ export interface RemoteWorkspaceHandlers extends RemoteComposerHandlers {
   onRetryMessage: (conversationId: string, messageId: string) => void;
   isRetryPending: (conversationId: string, messageId: string) => boolean;
   onOpenArtifact: (conversationId: string, messageId: string, path: string) => Promise<Blob | null>;
+  onBrowserSnapshot: (conversationId: string) => Promise<BrowserSnapshotResult>;
   onRenameChat: (id: string, title: string) => Promise<boolean>;
   onPinChat: (id: string, pinned: boolean) => Promise<boolean>;
   onArchiveChat: (id: string) => Promise<boolean>;
   onDisconnect: () => void;
+  onNotice?: (message: string, tone?: 'info' | 'error') => void;
 }
 
 export interface RemoteWorkspaceView {
@@ -125,8 +129,13 @@ export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: Remot
   });
   const quotaButton = createQuotaButton(anchor => composer.openQuota(anchor));
   quotaButton.el.hidden = true;
+  const notificationControl = createRemoteNotificationControl({
+    ...(handlers.onNotice ? { onNotice: handlers.onNotice } : {}),
+  });
+  const notifyRow = createUiElement('div', 'remote-notify-row');
+  notifyRow.append(notificationControl.button);
   footer.append(host, quotaButton.el, disconnectBtn);
-  sidebar.append(brand, actions, scrollBody, footer);
+  sidebar.append(brand, actions, scrollBody, notifyRow, footer);
 
   const menu = createPopoverMenu(el);
   const confirmArchive = createConfirmModal(el);
@@ -195,11 +204,21 @@ export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: Remot
   topLeft.append(openBtn, title);
   const connection = createUiElement('div', 'remote-connection-note');
   connection.setAttribute('role', 'status');
+  const browserSnapshot = createRemoteBrowserSnapshotView(handlers.onBrowserSnapshot);
+  const topBrowserBtn = createUiButton({
+    variant: 'custom', className: 'sidebar-footer-icon-btn remote-browser-btn', icon: 'globe', iconSize: 18,
+    ariaLabel: 'Browser chat', title: 'Browser chat',
+    onClick() {
+      const conv = model.active();
+      if (conv && !model.isDraft(conv.id) && model.hasFileTransfers()) browserSnapshot.open(conv.id);
+    },
+  });
+  topBrowserBtn.hidden = true;
   const topNewBtn = createUiButton({
     variant: 'custom', className: 'sidebar-footer-icon-btn remote-new-chat-btn', icon: 'plus', iconSize: 18,
     ariaLabel: t('sidebar.new_chat'), title: t('sidebar.new_chat'), onClick: () => startChat(),
   });
-  topbar.append(topLeft, connection, topNewBtn);
+  topbar.append(topLeft, connection, topBrowserBtn, topNewBtn);
 
   const messagesEl = createUiElement('div');
   const diff = createRemoteDiffView();
@@ -250,7 +269,7 @@ export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: Remot
   const scroller = messagesEl.querySelector<HTMLElement>('.messages-scroll') ?? messagesEl;
   scroller.prepend(older, truncated);
   main.append(topbar, messagesEl, empty, reload, composer.el);
-  el.append(sidebar, main, diff.el, artifact.el);
+  el.append(sidebar, main, diff.el, artifact.el, browserSnapshot.el, notificationControl.dialog);
 
   function startChat(): void {
     if (narrow.matches) setSidebar(false);
@@ -303,6 +322,9 @@ export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: Remot
     clearDrafts: composer.clearDrafts,
     closeDiff: diff.close,
     closeArtifact: artifact.close,
+    closeBrowser: browserSnapshot.close,
+    closeNotifications: notificationControl.close,
+    syncNotifications: notificationControl.sync,
     /** Allow another try after the Mac did not send the older messages. */
     olderFailed(): void {
       loadingOlder = null;
@@ -329,6 +351,7 @@ export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: Remot
       const isDraft = Boolean(conv && model.isDraft(conv.id));
       const isStarting = isDraft && model.isDraftSent();
       const blank = !conv || isDraft && !conv.messages.length;
+      topBrowserBtn.hidden = !view.ready || !conv || isDraft || !model.hasFileTransfers();
       topNewBtn.hidden = !view.ready || isDraft;
       newChatBtn.disabled = !view.ready;
       messagesEl.hidden = blank;

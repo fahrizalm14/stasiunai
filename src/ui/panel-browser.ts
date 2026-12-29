@@ -463,6 +463,15 @@ export function createBrowserTab(
     state.blockedDownload = null;
   }
 
+  /** Read-only snapshot target for one chat. Does not create a history entry or mutate UI state. */
+  function browserPage(conv: object): { id: string; alive: boolean; title: string; url: string } | null {
+    const state = histories.get(conv);
+    if (!state?.alive) return null;
+    const url = currentUrl(state);
+    if (!url) return null;
+    return { id: state.id, alive: state.alive, title: state.title, url };
+  }
+
   /** The page of one chat, for an agent. It also works while another chat or tab is shown. */
   function agentPage(conv: object): AgentPage {
     const state = history(conv);
@@ -541,6 +550,7 @@ export function createBrowserTab(
   return {
     open,
     agentPage,
+    browserPage,
     /** Each chat keeps its own pages; native webviews stay alive in the host LRU pool until evicted. */
     setConversation(conv: object | null | undefined) {
       const next = conv ?? noChat;

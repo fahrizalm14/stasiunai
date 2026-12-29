@@ -285,3 +285,63 @@ test('an ordinary drop does reconnect, so the checks above mean something', () =
   await phone.wake();
   expect(phone.sockets.length).toBeGreaterThan(1);
 }));
+
+test('notification deep link (?chat=<id>) persists across PIN login and opens the target chat', async () => {
+  const origin = 'https://mac.example';
+  const alpha = createConversation({ id: 'alpha', title: 'Chat pertama', loaded: true });
+  const beta = createConversation({ id: 'beta', title: 'Chat tujuan', loaded: true });
+  const sockets: FakeSocket[] = [];
+  const replaced: string[] = [];
+  const sessionStore = fakeStorage();
+  const fakeWindow = Object.assign(new EventTarget(), {
+    location: { origin, hash: '', pathname: '/', search: '?chat=beta', href: `${origin}/?chat=beta` },
+    localStorage: fakeStorage({ [deviceStorageKey(origin)]: JSON.stringify({ deviceId: 'hp', deviceToken: 'd' }) }),
+    sessionStorage: sessionStore,
+    setTimeout: (run: () => void) => { void run; return 1; },
+    clearTimeout: () => {},
+    matchMedia: () => Object.assign(new EventTarget(), { matches: false }),
+    history: {
+      pushState: () => {},
+      back: () => {},
+      replaceState: (_data: unknown, _unused: string, url?: string | URL | null) => {
+        replaced.push(String(url));
+        fakeWindow.location.search = '';
+      },
+    },
+  });
+  const fetchFake = async (input: string) => {
+    const url = String(input);
+    if (url.endsWith('/remote/auth/pin')) return Response.json({ ok: true, deviceId: 'hp', sessionToken: 's' });
+    if (url.endsWith('/remote/ws-ticket')) return Response.json({ ticket: 't' });
+    if (url.endsWith('/remote/command')) return Response.json({ ok: true, accepted: true });
+    const id = url.split('/remote/conversations/')[1];
+    if (id === 'alpha') return Response.json({ conversation: buildConversationSnapshot(alpha) });
+    if (id === 'beta') return Response.json({ conversation: buildConversationSnapshot(beta) });
+    return Response.json({
+      host: { name: 'Mac' },
+      workspace: {
+        projects: [],
+        conversations: [alpha, beta],
+        cliStatus: {},
+        settings: { defaultAgent: 'claude', defaultCwd: '/tmp', hostName: 'Mac' },
+      },
+    });
+  };
+  await withDOM(async root => {
+    Object.assign(document, { visibilityState: 'visible', body: document.createElement('div') });
+    mountRemoteBrowserApp(root);
+    await settle();
+    expect(replaced).toEqual(['/']);
+    const pinInput = requireElement<HTMLInputElement>(root, '.remote-gate-pin');
+    pinInput.value = '123456';
+    requireElement(root, '.remote-gate-form').dispatchEvent(new Event('submit'));
+    await settle();
+    expect(requireElement(root, '.chat-topbar-title').textContent).toBe('Chat tujuan');
+    const activeItem = requireMatch(root, '.conv-item', el => el.getAttribute('aria-current') === 'page');
+    expect(requireElement(activeItem, '.conv-title').textContent).toBe('Chat tujuan');
+  }, {
+    window: fakeWindow,
+    fetch: fetchFake,
+    WebSocket: class extends FakeSocket { constructor() { super(); sockets.push(this); } },
+  });
+});

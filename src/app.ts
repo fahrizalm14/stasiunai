@@ -35,7 +35,7 @@ import { createFolderPicker } from './ui/folder-picker.js';
 import { createFilePicker } from './ui/file-picker.js';
 import { openNotificationChat } from './ui/notification-click.js';
 import { readRemoteArtifact } from './core/remote/artifact-transfer.js';
-import { listenForNotificationClicks, putTauriRemoteFile, setTauriLinkHandler, setTauriQuitGuard, takeTauriRemoteUpload } from './platform/tauri.js';
+import { listenForNotificationClicks, putTauriRemoteFile, setTauriLinkHandler, setTauriPreventSleep, setTauriQuitGuard, takeTauriRemoteUpload } from './platform/tauri.js';
 import { pickedFiles } from './ui/picked-files.js';
 import { createProjectDialog } from './ui/projects.js';
 import { createDeleteChatDialog } from './ui/delete-chat-dialog.js';
@@ -62,7 +62,7 @@ import { createSideChats } from './ui/side-chat.js';
 import { displayPath } from './ui/step-summary.js';
 import { wireNarrowDrawers } from './ui/drawers.js';
 import { bindCloseGuard, shouldConfirmBeforeUnload } from './ui/close-guard.js';
-import { bindQuitGuard, quitGuard } from './ui/quit-guard.js';
+import { bindPreventSleep, bindQuitGuard, quitGuard } from './ui/quit-guard.js';
 import {
   createPermissionBanner,
   createSettingsDialog,
@@ -1282,6 +1282,10 @@ function mountChatShell() {
     if (store.state.platformMode !== 'tauri') return;
     unsubscribe();
     bindQuitGuard(store.subscribe, () => quitGuard(busyState()), setTauriQuitGuard);
+    bindPreventSleep(store.subscribe, () => {
+      const busy = busyState();
+      return busy.runningCount > 0 || busy.hasBackgroundWork;
+    }, setTauriPreventSleep);
   }
   const unsubscribe = store.subscribe(bindTauriWindow);
 
@@ -1306,6 +1310,13 @@ function mountChatShell() {
       if (!bytes) return false;
       await putTauriRemoteFile(device, id, bytes);
       return true;
+    },
+    async browserSnapshot(device, id, conv) {
+      if (!activePlatform || !remoteController.isTauriSingleHost()) return null;
+      const snap = await agentBrowser.snapshot(conv);
+      if (!snap) return null;
+      await putTauriRemoteFile(device, id, snap.bytes);
+      return { title: snap.title, takenAt: snap.takenAt };
     },
     takeUpload: (device, id) => remoteController.isTauriSingleHost() ? takeTauriRemoteUpload(device, id) : Promise.resolve(null),
     submit: submitWithAttachments,

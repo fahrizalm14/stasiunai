@@ -23,8 +23,8 @@ export interface AgentBrowserApi {
   read: (id: string) => Promise<AgentPageAnswer>;
   /** `byAgent` is false when the user collects the errors for a prompt; no agent access is needed then. */
   console: (id: string, byAgent: boolean) => Promise<AgentPageAnswer>;
-  /** Base64 JPEG of the visible part of the page. */
-  screenshot: (id: string) => Promise<AgentPageAnswer>;
+  /** Base64 JPEG of the visible part of the page. `byAgent` defaults to true. */
+  screenshot: (id: string, byAgent?: boolean) => Promise<AgentPageAnswer>;
 }
 
 export type AgentBrowserPlatform = Platform & { agentBrowser?: AgentBrowserApi };

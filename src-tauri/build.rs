@@ -56,6 +56,7 @@ fn main() {
         "browser_agent_screenshot",
         "remote_get_executable_path",
         "remote_set_keep_alive",
+        "remote_set_prevent_sleep",
         "remote_get_launch_agent_status",
         "remote_set_launch_agent",
         "remote_listen",

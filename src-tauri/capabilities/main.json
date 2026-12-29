@@ -55,6 +55,7 @@
     "allow-browser-agent-screenshot",
     "allow-remote-get-executable-path",
     "allow-remote-set-keep-alive",
+    "allow-remote-set-prevent-sleep",
     "allow-remote-get-launch-agent-status",
     "allow-remote-set-launch-agent",
     "allow-remote-listen",

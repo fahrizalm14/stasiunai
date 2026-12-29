@@ -25,7 +25,9 @@ export interface RemoteCommandHandlerOptions {
   /** Send the chat to connected phones. `force` resends it even when nothing changed. */
   publish: (conv: Conversation, options?: { force?: boolean }) => void;
   openArtifact?: (device: string, id: string, conv: Conversation, message: ChatMessage, path: string) => Promise<boolean>;
+  browserSnapshot?: (device: string, id: string, conv: Conversation) => Promise<{ title: string; takenAt: number } | null>;
   takeUpload?: (device: string, id: string) => Promise<ArrayBuffer | null>;
+  now?: () => number;
   submit: (conv: Conversation, text: string, attachments?: PendingAttachment[], clientKey?: string) => Promise<boolean>;
   retry: (conv: Conversation, message: ChatMessage, onNeedsConfirmation: () => void) => Promise<boolean>;
   /** True for a project registered on this Mac that is not archived. */
@@ -68,13 +70,19 @@ function text(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+const BROWSER_SNAPSHOT_COOLDOWN_MS = 2_000;
+const NO_BROWSER_PAGE: RemoteCommandResult = { ok: false, message: 'Belum ada halaman yang dibuka di chat ini.' };
+
 export function createRemoteCommandHandler(options: RemoteCommandHandlerOptions) {
   const watched = new Set<string>();
   // How many recent messages each opened chat sends to the phone.
   const limits = new Map<string, number>();
   const creating = new Set<string>();
   const openingArtifact = new Set<string>();
+  const takingBrowserSnapshot = new Set<string>();
+  const lastBrowserSnapshotAt = new Map<string, number>();
   const submittingFiles = new Set<string>();
+  const now = options.now ?? Date.now;
 
   function watch(id: string): void {
     watched.delete(id);
@@ -135,6 +143,35 @@ export function createRemoteCommandHandler(options: RemoteCommandHandlerOptions)
         ? 'Ukuran artefak melebihi batas 10 MB.' : 'Artefak tidak dapat dibuka dari Remote.' };
     } finally {
       openingArtifact.delete(device);
+    }
+  }
+
+  async function browserSnapshot(device: string, command: HostCommand): Promise<RemoteCommandResult> {
+    if (!options.browserSnapshot) return NO_BROWSER_PAGE;
+    const id = text(command.payload.transferId);
+    if (!text(command.payload.conversationId) || !REMOTE_FILE_ID.test(id)) {
+      return { ok: false, message: 'Permintaan tampilan Browser tidak valid.' };
+    }
+    const conv = resolve(command);
+    if (!conv) return NOT_FOUND;
+    const current = now();
+    const last = lastBrowserSnapshotAt.get(device);
+    if (last !== undefined && current - last < BROWSER_SNAPSHOT_COOLDOWN_MS) {
+      return { ok: false, message: 'Tunggu 2 detik sebelum memperbarui lagi.' };
+    }
+    if (takingBrowserSnapshot.has(device) || takingBrowserSnapshot.size >= 2) {
+      return { ok: false, message: 'Tampilan Browser lain sedang disiapkan. Coba lagi.' };
+    }
+    lastBrowserSnapshotAt.set(device, current);
+    takingBrowserSnapshot.add(device);
+    try {
+      const result = await options.browserSnapshot(device, id, conv);
+      if (!result) return NO_BROWSER_PAGE;
+      return { ok: true, message: JSON.stringify({ title: result.title.slice(0, 200), takenAt: result.takenAt }) };
+    } catch {
+      return NO_BROWSER_PAGE;
+    } finally {
+      takingBrowserSnapshot.delete(device);
     }
   }
 
@@ -365,6 +402,7 @@ export function createRemoteCommandHandler(options: RemoteCommandHandlerOptions)
     // Reading history needs no CLI, so it works even when sending is blocked.
     if (command.type === 'open_conversation') return open(command);
     if (command.type === 'open_artifact') return openArtifact(deviceId, command);
+    if (command.type === 'browser_snapshot') return browserSnapshot(deviceId, command);
     if (!options.isReady()) return { ok: false, message: 'Host belum siap menjalankan perintah.' };
     if (command.type === 'rename_chat' || command.type === 'pin_chat' || command.type === 'archive_chat') {
       return manageChat(command);

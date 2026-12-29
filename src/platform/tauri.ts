@@ -221,7 +221,7 @@ function createAgentBrowserApi(): AgentBrowserApi {
     action: (id, action) => call<AgentPageAnswer>('browser_agent_action', { id, action }),
     read: id => call<AgentPageAnswer>('browser_agent_read', { id }),
     console: (id, byAgent) => call<AgentPageAnswer>('browser_agent_console', { id, byAgent }),
-    screenshot: id => call<AgentPageAnswer>('browser_agent_screenshot', { id }),
+    screenshot: (id, byAgent = true) => call<AgentPageAnswer>('browser_agent_screenshot', { id, byAgent }),
   };
 }
 
@@ -322,6 +322,11 @@ export function setTauriKeepAliveOnClose(keepAlive: boolean) {
   return call<void>('remote_set_keep_alive', { keepAlive });
 }
 
+/** Prevent the Mac from idle-sleeping while any agent is working. */
+export function setTauriPreventSleep(active: boolean) {
+  return call<void>('remote_set_prevent_sleep', { active });
+}
+
 /** Install or remove the macOS LaunchAgent plist for starting StasiunAI at login. */
 export function setTauriLaunchAgent(enabled: boolean, label: string, plistXml: string | null) {
   return call<boolean>('remote_set_launch_agent', { enabled, label, plistXml });
@@ -380,7 +385,7 @@ export interface TauriRemoteEvent {
       id?: string;
       type: 'send_message' | 'stop_turn' | 'approve' | 'deny' | 'update_settings' | 'open_conversation'
     | 'new_chat' | 'set_model' | 'queue_action' | 'set_permission' | 'refresh_quota' | 'retry_message'
-    | 'rename_chat' | 'pin_chat' | 'archive_chat' | 'open_artifact';
+    | 'rename_chat' | 'pin_chat' | 'archive_chat' | 'open_artifact' | 'browser_snapshot';
       payload?: Record<string, unknown>;
     };
   };

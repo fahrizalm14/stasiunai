@@ -671,6 +671,8 @@ export function createRightPanel(opts: RightPanelOptions) {
     },
     /** The Browser page of one chat, for an agent. */
     agentPage: (conv: object) => browserTab.agentPage(conv),
+    /** Read-only Browser page metadata for one chat, or null if none is open. */
+    browserPage: (conv: object) => browserTab.browserPage(conv),
     openChanges(path = '') {
       requestedChange = path;
       navigation.select('changes');

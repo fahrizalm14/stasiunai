@@ -10,6 +10,7 @@ import { createRemoteBrowserModel } from './remote-browser-model.js';
 import { createCommandId, createRemoteBrowserStorage } from './remote-browser-storage.js';
 import { createRemoteWorkspace } from './remote-browser-workspace.js';
 import { createRemoteBrowserUploads } from './remote-browser-uploads.js';
+import { consumeChatIdFromLocation, createPendingChatStore, isOpenChatMessage } from './remote-notifications.js';
 import { createToaster } from './toast.js';
 
 export interface RemoteBrowserMountOptions {
@@ -35,6 +36,9 @@ const isAuthFailure = (status: number) => status === 401 || status === 403 || st
 export function mountRemoteBrowserApp(root: HTMLElement, options: RemoteBrowserMountOptions = {}): void {
   const origin = window.location.origin;
   const storage = createRemoteBrowserStorage(origin);
+  const pendingChat = createPendingChatStore(origin, window.sessionStorage);
+  const initialChatId = consumeChatIdFromLocation(window);
+  if (initialChatId) pendingChat.set(initialChatId);
   let device = storage.loadDevice();
   let sessionToken = storage.loadSession();
   let pendingQr: ParsedPairingInput | null = consumePairingHashFromLocation();
@@ -110,6 +114,28 @@ export function mountRemoteBrowserApp(root: HTMLElement, options: RemoteBrowserM
       if (!result.ok && !handleFailure(result)) toaster.show(result.message ?? 'File tidak tersedia.', { tone: 'error' });
       return result.data ?? null;
     },
+    async onBrowserSnapshot(conversationId) {
+      const transferId = randomToken(16);
+      const ack = await sendFileCommandAck('browser_snapshot', { conversationId, transferId }, 'Belum ada halaman yang dibuka di chat ini.');
+      if (!ack.ok) return { error: ack.message ?? 'Belum ada halaman yang dibuka di chat ini.' };
+      let title = 'Browser chat';
+      let takenAt = Date.now();
+      if (ack.message) {
+        try {
+          const parsed = JSON.parse(ack.message) as { title?: unknown; takenAt?: unknown };
+          if (typeof parsed.title === 'string' && parsed.title) title = parsed.title;
+          if (typeof parsed.takenAt === 'number' && Number.isFinite(parsed.takenAt)) takenAt = parsed.takenAt;
+        } catch {
+          // Keep fallback metadata when the ack carries no JSON payload.
+        }
+      }
+      const result = await client.downloadFile(transferId).catch(unreachable);
+      if (!result.ok || !result.data) {
+        if (!handleFailure(result)) return { error: result.message ?? 'Tampilan Browser tidak tersedia.' };
+        return { error: 'Tampilan Browser tidak tersedia.' };
+      }
+      return { blob: result.data, title, takenAt };
+    },
     onRenameChat: (conversationId, title) => sendCommand('rename_chat', { conversationId, title }, 'Gagal mengganti nama chat.'),
     onPinChat: (conversationId, pinned) => sendCommand('pin_chat', { conversationId, pinned }, 'Gagal mengubah sematan.'),
     onArchiveChat: conversationId => sendCommand('archive_chat', { conversationId }, 'Gagal mengarsipkan chat.'),
@@ -130,6 +156,7 @@ export function mountRemoteBrowserApp(root: HTMLElement, options: RemoteBrowserM
     onRefreshQuota: () => void sendCommand('refresh_quota', {}, 'Gagal memperbarui kuota.'),
     onReload: () => openConversation(model.state.activeConversationId),
     onDisconnect: () => void disconnect(),
+    onNotice: (message, tone) => toaster.show(message, { tone: tone ?? 'info' }),
     async onSend(conversationId, text, files, progress) {
       if (files.length) return sendWithAttachments(conversationId, text, files, progress);
       if (model.isDraft(conversationId)) return startChat(conversationId, text);
@@ -217,6 +244,8 @@ export function mountRemoteBrowserApp(root: HTMLElement, options: RemoteBrowserM
   function stopLive(): void {
     workspace.closeDiff();
     workspace.closeArtifact();
+    workspace.closeBrowser();
+    workspace.closeNotifications();
     live.stop();
     history.stop();
     for (const retry of pendingRetries.values()) window.clearTimeout(retry.timer);
@@ -267,6 +296,13 @@ export function mountRemoteBrowserApp(root: HTMLElement, options: RemoteBrowserM
     hostName = data.host?.name ?? hostName;
     const before = model.state.activeConversationId;
     model.applyWorkspace(data.workspace);
+    const targetChatId = pendingChat.get();
+    if (targetChatId) {
+      pendingChat.clear();
+      if (model.state.conversations.some(item => item.id === targetChatId)) {
+        model.select(targetChatId);
+      }
+    }
     ready = true;
     render();
     const active = model.active();
@@ -351,9 +387,9 @@ export function mountRemoteBrowserApp(root: HTMLElement, options: RemoteBrowserM
     return false;
   }
 
-  async function sendFileCommand(
+  async function sendFileCommandAck(
     type: HostCommand['type'], payload: Record<string, unknown>, failure: string, timeout = RETRY_TIMEOUT_MS,
-  ): Promise<boolean> {
+  ): Promise<{ ok: boolean; message?: string }> {
     const id = createCommandId();
     let timer: number | undefined;
     const acknowledged = new Promise<{ ok: boolean; message?: string }>(resolve => {
@@ -362,14 +398,20 @@ export function mountRemoteBrowserApp(root: HTMLElement, options: RemoteBrowserM
     });
     try {
       // Register the waiter before the POST, since the host can acknowledge before the HTTP response.
-      if (!await sendCommand(type, payload, failure, id)) return false;
-      const result = await acknowledged;
-      if (!result.ok && screen === 'workspace') toaster.show(result.message ?? failure, { tone: 'error' });
-      return result.ok;
+      if (!await sendCommand(type, payload, failure, id)) return { ok: false, message: failure };
+      return await acknowledged;
     } finally {
       window.clearTimeout(timer);
       fileCommands.delete(id);
     }
+  }
+
+  async function sendFileCommand(
+    type: HostCommand['type'], payload: Record<string, unknown>, failure: string, timeout = RETRY_TIMEOUT_MS,
+  ): Promise<boolean> {
+    const result = await sendFileCommandAck(type, payload, failure, timeout);
+    if (!result.ok && screen === 'workspace') toaster.show(result.message ?? failure, { tone: 'error' });
+    return result.ok;
   }
 
   function isRetryPending(conversationId: string, messageId: string): boolean {
@@ -533,9 +575,23 @@ export function mountRemoteBrowserApp(root: HTMLElement, options: RemoteBrowserM
     show('pin', { text: res.message ?? 'PIN salah.', tone: 'error' });
   }
 
+  function onServiceWorkerMessage(event: MessageEvent): void {
+    if (!isOpenChatMessage(event.data)) return;
+    const conversationId = event.data.conversationId;
+    if (screen === 'workspace' && ready && model.state.conversations.some(item => item.id === conversationId)) {
+      pendingChat.clear();
+      openConversation(conversationId);
+      return;
+    }
+    pendingChat.set(conversationId);
+  }
+  const sw = typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined;
+  sw?.addEventListener?.('message', onServiceWorkerMessage);
+
   window.addEventListener('beforeunload', () => {
     disposed = true;
     window.clearTimeout(pairingTimer);
+    sw?.removeEventListener?.('message', onServiceWorkerMessage);
     stopLive();
   });
 

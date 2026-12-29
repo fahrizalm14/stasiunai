@@ -1,16 +1,45 @@
-// Service worker of the phone client: reuses built files and explains a missing connection.
+// Service worker of the phone client: reuses built files, handles offline page, and routes Web Push notifications.
 import { ASSET_CACHE, MAX_CACHED_ASSETS, isImmutableAsset } from './asset-rules.js';
+import { OPEN_CHAT_MESSAGE_TYPE, parsePushPayload, sameOriginNotificationUrl } from './push-rules.js';
 
 interface WorkerEvent extends Event { waitUntil(work: Promise<unknown>): void }
 interface WorkerFetchEvent extends WorkerEvent {
   readonly request: Request;
   respondWith(response: Promise<Response>): void;
 }
+interface WorkerPushData {
+  json(): unknown;
+  text(): string;
+}
+interface WorkerPushEvent extends WorkerEvent {
+  readonly data: WorkerPushData | null;
+}
+interface WorkerNotification {
+  readonly data?: Record<string, unknown>;
+  close(): void;
+}
+interface WorkerNotificationEvent extends WorkerEvent {
+  readonly notification: WorkerNotification;
+}
+interface WorkerWindowClient {
+  readonly url: string;
+  focus(): Promise<WorkerWindowClient>;
+  postMessage(message: unknown): void;
+}
 interface WorkerScope {
   skipWaiting(): Promise<void>;
-  clients: { claim(): Promise<void> };
+  registration: {
+    showNotification(title: string, options?: NotificationOptions): Promise<void>;
+  };
+  clients: {
+    claim(): Promise<void>;
+    matchAll(options?: { type?: 'window'; includeUncontrolled?: boolean }): Promise<WorkerWindowClient[]>;
+    openWindow(url: string): Promise<WorkerWindowClient | null>;
+  };
   addEventListener(type: 'install' | 'activate', listener: (event: WorkerEvent) => void): void;
   addEventListener(type: 'fetch', listener: (event: WorkerFetchEvent) => void): void;
+  addEventListener(type: 'push', listener: (event: WorkerPushEvent) => void): void;
+  addEventListener(type: 'notificationclick', listener: (event: WorkerNotificationEvent) => void): void;
 }
 
 const worker = globalThis as unknown as WorkerScope;
@@ -57,4 +86,48 @@ worker.addEventListener('fetch', event => {
   if (request.method !== 'GET') return;
   if (request.mode === 'navigate') event.respondWith(openPage(request));
   else if (isImmutableAsset(new URL(request.url), location.origin)) event.respondWith(cachedAsset(request));
+});
+
+worker.addEventListener('push', event => {
+  let raw: unknown = null;
+  if (event.data) {
+    try {
+      raw = event.data.json();
+    } catch {
+      raw = null;
+    }
+  }
+  const notice = parsePushPayload(raw);
+  event.waitUntil(worker.registration.showNotification(notice.title, {
+    body: notice.body,
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
+    tag: notice.tag,
+    data: { conversationId: notice.conversationId, url: notice.url },
+  }));
+});
+
+worker.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const data = event.notification.data ?? {};
+  const conversationId = typeof data.conversationId === 'string' ? data.conversationId : null;
+  const targetUrl = sameOriginNotificationUrl(data.url, conversationId, location.origin);
+  event.waitUntil((async () => {
+    const windows = await worker.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of windows) {
+      let sameOrigin = false;
+      try {
+        sameOrigin = new URL(client.url).origin === location.origin;
+      } catch {
+        sameOrigin = false;
+      }
+      if (!sameOrigin) continue;
+      await client.focus();
+      if (conversationId) {
+        client.postMessage({ type: OPEN_CHAT_MESSAGE_TYPE, conversationId });
+      }
+      return;
+    }
+    await worker.clients.openWindow(targetUrl);
+  })());
 });

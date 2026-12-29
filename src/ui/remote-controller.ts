@@ -336,7 +336,7 @@ export function createRemoteController(options: RemoteControllerOptions = {}) {
             options.onError?.(message);
           }
           if (cmd.id) {
-            const fileCommand = cmd.type === 'open_artifact'
+            const fileCommand = cmd.type === 'open_artifact' || cmd.type === 'browser_snapshot'
               || ((cmd.type === 'send_message' || cmd.type === 'new_chat') && cmd.payload.attachmentIds !== undefined);
             await ackTauriRemoteCommand(cmd.id, ok, message, fileCommand ? event.data!.deviceId : undefined).catch(() => {});
           }
