@@ -5,6 +5,7 @@ import { conversationOrder, filterConversations, matchConversations, searchTerms
 import { createHandoffStore } from './handoffs.js';
 import { createSessionMemoryStore } from './session-memories.js';
 import { createTurnStore } from './turns.js';
+import { createChatPullRequestStore } from './chat-pull-requests.js';
 import { createWorkspaceStore } from './workspace.js';
 import { createArtifactRetentionStore } from './artifact-retention.js';
 import { createQueueStore } from './queue.js';
@@ -83,6 +84,7 @@ export async function openStore(
 
   return {
     ...createTurnStore(db),
+    ...createChatPullRequestStore(db),
     ...createHandoffStore(db),
     ...createSessionMemoryStore(db),
     ...createWorkspaceStore(db),

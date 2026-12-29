@@ -43,6 +43,8 @@ export interface DiffResult {
 
 export interface DiffOptions {
   untracked?: boolean;
+  index?: 'staged' | 'unstaged';
+  origPath?: string;
   /** Commit to compare against; the default compares against HEAD. */
   base?: string;
 }
@@ -198,10 +200,10 @@ export async function hasHead(platform: Platform, cwd: string): Promise<boolean>
 }
 
 /** Read git working tree status for a folder. */
-export async function status(platform: Platform, cwd: string): Promise<GitStatusResult> {
+export async function status(platform: Platform, cwd: string, { wholeRepo = false } = {}): Promise<GitStatusResult> {
   const absCwd = await resolveCwd(platform, cwd);
   const res = await runGit(platform, absCwd, [
-    '--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.',
+    '--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all', ...(wholeRepo ? [] : ['--', '.']),
   ]);
   if (res.code !== 0) {
     if (/not a git repository/i.test(res.stderr || '')) return { repo: false, files: [], hasHead: false };
@@ -210,7 +212,7 @@ export async function status(platform: Platform, cwd: string): Promise<GitStatus
   if (res.truncated) throw new Error('Daftar perubahan Git terlalu panjang.');
   const prefix = await runGit(platform, absCwd, ['rev-parse', '--show-prefix']);
   if (prefix.code !== 0) throw gitError(prefix, 'rev-parse');
-  const base = prefix.stdout.replace(/\r?\n$/, '');
+  const base = wholeRepo ? '' : prefix.stdout.replace(/\r?\n$/, '');
   const files = parsePorcelainZ(res.stdout || '')
     .filter(file => file.path.startsWith(base))
     .map(file => ({ ...file, path: file.path.slice(base.length) }));
@@ -221,6 +223,20 @@ export async function status(platform: Platform, cwd: string): Promise<GitStatus
     repo: true, files, hasHead: await hasHead(platform, absCwd),
     root: top.stdout.replace(/\r?\n$/, ''), prefix: base,
   };
+}
+
+export function indexEntries(files: GitStatusEntry[], group: 'staged' | 'unstaged'): GitStatusEntry[] {
+  return files.flatMap(file => {
+    const staged = group === 'staged';
+    const code = staged ? file.x : file.y;
+    if (code === ' ' || (staged && (code === '?' || code === '!'))) return [];
+    const { origPath, ...entry } = file;
+    return [{
+      ...entry,
+      kind: classifyStatus(code, code),
+      ...((code === 'R' || code === 'C') && origPath ? { origPath } : {}),
+    }];
+  });
 }
 
 /**
@@ -286,20 +302,47 @@ async function addedFileDiff(platform: Platform, cwd: string, relPath: string): 
 export async function diff(platform: Platform, cwd: string, relPath: string, opts: DiffOptions = {}): Promise<DiffResult> {
   validateRelPath(relPath);
   const absCwd = await resolveCwd(platform, cwd);
-  if (opts.untracked || !await hasHead(platform, absCwd)) {
+  if (opts.untracked || (!opts.index && !await hasHead(platform, absCwd))) {
     return addedFileDiff(platform, absCwd, relPath);
   }
   // `base` compares against a chat's starting commit; the default compares against HEAD.
   const against = opts.base ? String(opts.base) : 'HEAD';
   if (against !== 'HEAD' && !/^[0-9a-f]{7,64}$/i.test(against)) throw new Error('Commit dasar chat tidak valid.');
+  const comparison = opts.index === 'staged' ? ['--cached'] : opts.index === 'unstaged' ? [] : [against];
+  const paths = opts.origPath ? [validateRelPath(opts.origPath), relPath] : [relPath];
   const res = await runGit(platform, absCwd, [
-    'diff', '--no-ext-diff', '--no-textconv', against, '--', relPath,
+    'diff', '--no-ext-diff', '--no-textconv', ...comparison, '--', ...paths,
   ]);
   if (res.code !== 0) throw gitError(res, 'diff');
   const raw = res.stdout || '';
   // git prints this line instead of content for binary files, so there is nothing to preview.
   if (/^Binary files .* differ$/m.test(raw)) return { raw: '', lines: [], untracked: false, truncated: false, binary: true };
   return { raw, lines: parseDiffLines(raw), untracked: false, truncated: Boolean(res.truncated) };
+}
+
+/** Update the Git index in one command, leaving the worktree intact when unstaging. */
+export async function updateIndex(
+  platform: Platform, cwd: string, files: GitStatusEntry[], action: 'stage' | 'unstage',
+): Promise<void> {
+  const paths = [...new Set(files.flatMap(file => file.origPath ? [file.origPath, file.path] : [file.path]))].map(validateRelPath);
+  if (!paths.length) return;
+  const absCwd = await resolveCwd(platform, cwd);
+  const args = action === 'stage' ? ['add', '-A'] : await hasHead(platform, absCwd)
+    ? ['restore', '--staged', '--source=HEAD']
+    : ['rm', '--cached', '-f', '--ignore-unmatch'];
+  const result = batchPaths(paths).length > 1
+    ? await runGit(platform, absCwd, [...args, '--pathspec-from-file=-', '--pathspec-file-nul'],
+      paths.map(path => `${path}\0`).join(''), LARGE_COMMIT_TIMEOUT_MS)
+    : await runGit(platform, absCwd, [...args, '--', ...paths], undefined, LARGE_COMMIT_TIMEOUT_MS);
+  if (result.code !== 0) throw gitError(result, args[0]);
+}
+
+export async function commitIndex(platform: Platform, cwd: string, message: string): Promise<void> {
+  const clean = message.trim();
+  if (!clean || clean.includes('\0')) throw new Error('Pesan commit tidak boleh kosong.');
+  const absCwd = await resolveCwd(platform, cwd);
+  const result = await runGit(platform, absCwd, ['commit', '--no-gpg-sign', '-m', clean], undefined, LARGE_COMMIT_TIMEOUT_MS);
+  if (result.code !== 0) throw new Error(result.stderr.trim() || result.stdout.trim() || gitError(result, 'commit').message);
 }
 
 /** Restore a tracked file from HEAD or move a still-untracked file to Trash. */

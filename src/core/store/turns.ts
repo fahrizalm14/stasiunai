@@ -1,4 +1,5 @@
 import type { RecordedStep } from '../types.js';
+import { createdPullRequests, insertCreatedPullRequests } from './chat-pull-requests.js';
 import type { SqliteClient } from './sqlite.js';
 
 export interface TurnInput {
@@ -101,6 +102,7 @@ export function createTurnStore(db: SqliteClient) {
     newSessionId: string | null,
     stepChanges?: Record<number, RecordedStep>): Promise<void> {
       const now = Date.now();
+      const prs = createdPullRequests(stepChanges === undefined ? steps : Object.values(stepChanges));
       const stepAssignment = stepChanges === undefined ? 'steps_json = :steps,'
         : Object.keys(stepChanges).length ? `steps_json = ${mergeSteps},` : '';
       await db.transaction(`
@@ -122,8 +124,10 @@ export function createTurnStore(db: SqliteClient) {
         UPDATE messages SET text = :text, answer_offset = :answerOffset, ${stepAssignment} usage_json = :usage, status = :status,
           meta_json = coalesce(:meta, meta_json)
         WHERE id = :assistantMessageId;
+        ${prs.length ? insertCreatedPullRequests : ''}
         UPDATE conversations SET updated_at = MAX(updated_at, :now) WHERE id = :conversationId;`,
       { assistantMessageId, conversationId, text, answerOffset,
+        ...(prs.length ? { createdPullRequests: JSON.stringify(prs) } : {}),
         ...(stepChanges === undefined ? { steps: JSON.stringify(steps) }
           : stepAssignment ? { stepChanges: JSON.stringify(stepChanges) } : {}),
         usage: usage === null ? null : JSON.stringify(usage), status, now, meta: meta === null ? null : JSON.stringify(meta),
@@ -134,11 +138,14 @@ export function createTurnStore(db: SqliteClient) {
 
     async saveTurnStepChanges(assistantMessageId: string, stepChanges: Record<number, RecordedStep>): Promise<void> {
       if (!Object.keys(stepChanges).length) return;
+      const prs = createdPullRequests(Object.values(stepChanges));
       await db.transaction(`
         UPDATE messages SET steps_json = ${mergeSteps} WHERE id = :assistantMessageId;
+        ${prs.length ? insertCreatedPullRequests : ''}
         UPDATE conversations SET updated_at = MAX(updated_at, :now)
         WHERE id = (SELECT conversation_id FROM messages WHERE id = :assistantMessageId);`,
-      { assistantMessageId, stepChanges: JSON.stringify(stepChanges), now: Date.now() });
+      { assistantMessageId, stepChanges: JSON.stringify(stepChanges), now: Date.now(),
+        ...(prs.length ? { createdPullRequests: JSON.stringify(prs) } : {}) });
     },
   };
 }

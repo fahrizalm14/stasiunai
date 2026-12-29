@@ -21,6 +21,10 @@ export interface ChangeListState {
 export function createChangeList(list: HTMLElement, actions: {
   onSelect: (file: GitStatusEntry) => void;
   onDiscard: (file: GitStatusEntry) => void;
+  onMove?: (files: GitStatusEntry[]) => void;
+  group?: 'staged' | 'unstaged';
+  onDrag?: (file: GitStatusEntry, event: DragEvent) => void;
+  onDragEnd?: () => void;
 }) {
   const tools = document.createElement('div');
   tools.className = 'change-list-tools';
@@ -72,6 +76,12 @@ export function createChangeList(list: HTMLElement, actions: {
       if (needsHead) discardControl.title = git.NO_HEAD_DISCARD;
       discardControl.appendChild(discardBtn);
       li.append(discardControl);
+    }
+    if (state.editable && actions.group && actions.onMove) {
+      li.append(moveButton(actions.group, state.busy, () => actions.onMove?.([file])));
+      li.draggable = !state.busy;
+      li.addEventListener('dragstart', event => actions.onDrag?.(file, event));
+      li.addEventListener('dragend', () => actions.onDragEnd?.());
     }
     return li;
   }
@@ -145,5 +155,45 @@ export function createChangeList(list: HTMLElement, actions: {
       limit = CHANGE_PAGE_FILES;
       search.value = '';
     },
+  };
+}
+
+function moveButton(group: 'staged' | 'unstaged', disabled: boolean, onClick: () => void) {
+  const button = createUiButton({
+    variant: 'custom', className: 'panel-icon-btn change-stage-btn', onClick,
+    label: group === 'staged' ? '−' : '+',
+  });
+  const key = group === 'staged' ? 'changes.unstage' : 'changes.stage';
+  panelLabel(button, 'aria-label', key);
+  panelLabel(button, 'title', key);
+  button.disabled = disabled;
+  return button;
+}
+
+export function createIndexGroup(
+  section: HTMLElement, group: 'staged' | 'unstaged', move: (files: GitStatusEntry[]) => void,
+  drop: (group: 'staged' | 'unstaged', event: DragEvent) => boolean,
+) {
+  const header = document.createElement('div');
+  header.className = 'change-group-header';
+  const title = document.createElement('h3');
+  title.textContent = group === 'staged' ? 'Staged Changes' : 'Changes';
+  let files: GitStatusEntry[] = [];
+  const action = moveButton(group, true, () => move(files));
+  const key = group === 'staged' ? 'changes.unstage_all' : 'changes.stage_all';
+  panelLabel(action, 'aria-label', key);
+  panelLabel(action, 'title', key);
+  header.append(title, action);
+  section.prepend(header);
+  section.addEventListener('dragover', event => {
+    if (drop(group, event)) event.preventDefault();
+  });
+  section.addEventListener('drop', event => {
+    if (drop(group, event)) event.preventDefault();
+  });
+  return (next: GitStatusEntry[], busy: boolean, grouped: boolean) => {
+    files = next;
+    header.hidden = !grouped;
+    action.disabled = busy || !files.length;
   };
 }

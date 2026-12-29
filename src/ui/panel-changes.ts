@@ -5,12 +5,14 @@ import { t } from '../core/i18n/index.js';
 // Only the working-folder scope can discard or commit; the other scopes are read-only.
 
 import * as git from '../core/git.js';
+import { commitMessagePrompt } from '../core/commit-message.js';
+import { createInternalTask, type InternalTaskDeps } from './internal-task.js';
 import { createSpinner, setButtonBusy } from './spinner.js';
 import { buildChangesView } from './panel-changes-view.js';
 import { createDiscardFlow } from './panel-discard.js';
 import { createWorktreeActions } from './panel-worktree-actions.js';
 import { createPopover } from './popover.js';
-import { createChangeList } from './panel-changes-list.js';
+import { createChangeList, createIndexGroup } from './panel-changes-list.js';
 import { createPullRequestIndicator } from './panel-pull-request.js';
 import { SCOPES, changesSince, inScope, scopePaths, turnsWithChanges, type ChangeScope } from './panel-changes-scope.js';
 import type { GitStatusEntry } from '../core/git.js';
@@ -20,6 +22,7 @@ import type { Conversation } from './state.js';
 import { renderDiffLines } from './diff-lines.js';
 
 export { renderDiffLines };
+type IndexGroup = 'staged' | 'unstaged';
 
 const EMPTY_TEXT: Record<ChangeScope, string> = {
   get folder() { return t('panel.remaining.4'); },
@@ -34,6 +37,8 @@ export interface ChangesTabOptions {
   onCountChange?: (count: number) => void;
   /** False while the list is off screen; it then only keeps the count and draws nothing. */
   isVisible?: () => boolean;
+  capturePullRequestOrigin?: (conv: Conversation | null) => ((url: string, title: string) => Promise<void>) | undefined;
+  startCommitMessageTask?: InternalTaskDeps['start'];
 }
 
 /**
@@ -41,13 +46,14 @@ export interface ChangesTabOptions {
  */
 export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions) {
   const { summaryEl, discardAllBtn, refreshBtn, toolbarActions, statusEl, emptyEl, fileList,
-    diffWrap, diffTitle, diffBadge, diffContent, worktreeActionsEl, commitForm, commitInput, commitBtn,
+    stagedList, stagedGroup, changesGroup,
+    diffWrap, diffTitle, diffBadge, diffContent, worktreeActionsEl, commitForm, commitInput, commitBtn, generateCommitBtn,
     scopePill, scopeLabel, turnPill, turnLabel, scopeNote } = buildChangesView(container);
   const popover = createPopover(opts.dialogHost || container);
 
   const discardFlow = createDiscardFlow(opts.dialogHost || container, {
     getPlatform: opts.getPlatform,
-    getCwd: () => currentCwd,
+    getCwd: () => repoRoot || currentCwd,
     isBusy: () => busy,
     setBusy: (value) => {
       busy = value;
@@ -55,21 +61,28 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
     },
     onFinished: async (cwd, error) => {
       await refresh();
-      if (error && cwd === currentCwd) setStatus(error, true);
+      if (error && cwd === (repoRoot || currentCwd)) setStatus(error, true);
     },
   });
 
   let currentCwd = '~';
+  let repoRoot = '';
   let isRepo = true;
   let hasHead = false;
   let files: GitStatusEntry[] = [];
+  let staged: GitStatusEntry[] = [];
+  let unstaged: GitStatusEntry[] = [];
   let selectedPath = '';
+  let selectedGroup: IndexGroup = 'unstaged';
   let refreshSeq = 0;
   let diffSeq = 0;
   let busy = false;
   let scope: ChangeScope = 'folder';
   let turnId = '';
   let activeConv: Conversation | null = null;
+  let generation: AbortController | undefined;
+  let draftRevision = 0;
+  const drafts = new WeakMap<Conversation, string>();
   /** Commit the chat started from; the chat scopes and "Sejak commit awal" compare against it. */
   let baseHead = '';
 
@@ -83,6 +96,7 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
     dialogHost: opts.dialogHost || container,
     getPlatform: opts.getPlatform,
     setStatus,
+    capturePullRequestOrigin: () => opts.capturePullRequestOrigin?.(activeConv),
   });
   // Creating a PR from the toolbar reuses the worktree dialog, so it is offered only inside a worktree.
   let inWorktree = false;
@@ -95,7 +109,20 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
   toolbarActions.insertBefore(pullRequests.el, refreshBtn);
 
   function updateCommitButton(): void {
-    commitBtn.disabled = busy || !isRepo || files.length === 0 || !commitInput.value.trim();
+    commitBtn.disabled = busy || !isRepo || !staged.length || !commitInput.value.trim();
+    generateCommitBtn.disabled = busy || Boolean(generation) || !staged.length || !activeConv || !opts.getPlatform();
+  }
+
+  function saveDraft(): void {
+    draftRevision++;
+    if (activeConv) drafts.set(activeConv, commitInput.value);
+    updateCommitButton();
+  }
+
+  function cancelGeneration(): void {
+    generation?.abort();
+    generation = undefined;
+    setButtonBusy(generateCommitBtn, false);
   }
 
   function openDiscardConfirm(entries: GitStatusEntry[], all = false): void {
@@ -120,8 +147,10 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
     diffContent.replaceChildren(loading);
 
     try {
-      const res = await git.diff(platform, currentCwd, entry.path, {
+      const grouped = scope === 'folder';
+      const res = await git.diff(platform, grouped ? repoRoot || currentCwd : currentCwd, entry.path, {
         untracked: entry.kind === 'untracked',
+        ...(grouped ? { index: selectedGroup, origPath: entry.origPath } : {}),
         ...(scope !== 'folder' && baseHead ? { base: baseHead } : {}),
       });
       if (seq !== diffSeq) return;
@@ -156,18 +185,77 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
     }
   }
 
-  const changeList = createChangeList(fileList, {
-    onSelect: (file) => {
-      setStatus('');
-      selectedPath = file.path;
-      changeList.select(selectedPath);
-      void loadDiff(file);
-    },
-    onDiscard: (file) => openDiscardConfirm([file]),
-  });
+  let dragged: { file: GitStatusEntry; group: IndexGroup } | null = null;
+  function listActions(group: IndexGroup) {
+    return {
+      group,
+      onSelect(file: GitStatusEntry) {
+        setStatus('');
+        selectedPath = file.path;
+        selectedGroup = group;
+        changeList.select(group === 'unstaged' ? selectedPath : '');
+        stagedChanges.select(group === 'staged' ? selectedPath : '');
+        void loadDiff(file);
+      },
+      onDiscard(file: GitStatusEntry) {
+        const entry = files.find(item => item.path === file.path && (item.kind === 'untracked') === (file.kind === 'untracked'));
+        if (entry) openDiscardConfirm([entry]);
+      },
+      onMove: (entries: GitStatusEntry[]) => void move(entries, group),
+      onDrag(file: GitStatusEntry, event: DragEvent) {
+        if (busy || !event.dataTransfer) return;
+        dragged = { file, group };
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('application/x-stasiunai-git-change', '');
+      },
+      onDragEnd() { dragged = null; },
+    };
+  }
+  const changeList = createChangeList(fileList, listActions('unstaged'));
+  const stagedChanges = createChangeList(stagedList, listActions('staged'));
+  const renderStagedGroup = createIndexGroup(stagedGroup, 'staged', entries => void move(entries, 'staged'), acceptDrop);
+  const renderChangesGroup = createIndexGroup(changesGroup, 'unstaged', entries => void move(entries, 'unstaged'), acceptDrop);
+
+  function acceptDrop(group: IndexGroup, event: DragEvent): boolean {
+    if (!dragged || dragged.group === group || busy || scope !== 'folder') return false;
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    if (event.type === 'drop') {
+      const { file, group: from } = dragged;
+      dragged = null;
+      void move([file], from);
+    }
+    return true;
+  }
+
+  async function move(entries: GitStatusEntry[], from: IndexGroup) {
+    const platform = opts.getPlatform();
+    if (!entries.length || !platform || busy || scope !== 'folder') return;
+    cancelGeneration();
+    const cwd = currentCwd;
+    const selected = selectedGroup === from && entries.some(entry => entry.path === selectedPath);
+    busy = true;
+    renderFileList();
+    setStatus('');
+    let failure = '';
+    try {
+      await git.updateIndex(platform, repoRoot || cwd, entries, from === 'staged' ? 'unstage' : 'stage');
+      if (selected && cwd === currentCwd) selectedGroup = from === 'staged' ? 'unstaged' : 'staged';
+    } catch (error) {
+      failure = error instanceof Error ? error.message : String(error);
+    } finally {
+      busy = false;
+      await refresh();
+      if (failure && cwd === currentCwd) setStatus(failure, true);
+    }
+  }
 
   function renderFileList(): void {
     const editable = scope === 'folder';
+    stagedGroup.hidden = !editable || !files.length || !isRepo;
+    changesGroup.hidden = !files.length || !isRepo;
+    renderStagedGroup(staged, busy, editable);
+    renderChangesGroup(unstaged, busy, editable);
+    if (!editable || !files.length || !isRepo || opts.isVisible?.() === false) stagedChanges.clear();
     if (!isRepo) {
       emptyEl.textContent = t('changes.not_repo');
       emptyEl.hidden = false;
@@ -200,7 +288,12 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
     panelLabel(summaryEl, 'textContent', 'changes.count', { count: files.length });
 
     if (opts.isVisible?.() === false) changeList.clear();
-    else changeList.render(files, { selectedPath, editable, hasHead, busy });
+    else {
+      changeList.render(editable ? unstaged : files, { selectedPath: selectedGroup === 'unstaged' ? selectedPath : '',
+        editable, hasHead, busy });
+      if (editable) stagedChanges.render(staged, { selectedPath: selectedGroup === 'staged' ? selectedPath : '',
+        editable, hasHead, busy });
+    }
     updateCommitButton();
   }
 
@@ -269,7 +362,7 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
    * Files for the current scope. The chat scopes filter the folder's status by the paths the chat touched.
    */
   async function loadEntries(platform: Platform) {
-    const res = await git.status(platform, currentCwd);
+    const res = await git.status(platform, currentCwd, { wholeRepo: scope === 'folder' });
     if (scope === 'folder' || !res.repo) return res;
     const since = baseHead ? await git.branchChanges(platform, currentCwd, baseHead) : null;
     if (scope === 'branch') return { ...res, files: changesSince(res.files, since) };
@@ -289,10 +382,13 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
       const res = await loadEntries(platform);
       if (seq !== refreshSeq) return;
       isRepo = res.repo;
+      repoRoot = res.repo ? res.root : '';
       hasHead = res.hasHead;
       if (isRepo) void pullRequests.refresh(currentCwd);
       else pullRequests.hide();
       files = res.files;
+      staged = scope === 'folder' ? git.indexEntries(files, 'staged') : [];
+      unstaged = scope === 'folder' ? git.indexEntries(files, 'unstaged') : [];
       setStatus('');
       opts.onCountChange?.(isRepo ? files.length : 0);
 
@@ -300,13 +396,20 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
         const paths = new Set([targetPath]);
         selectedPath = files.find(file => inScope(file, res, paths))?.path ?? '';
         if (!selectedPath && isRepo) setStatus(`${targetPath.split('/').at(-1)} · ${t('panel.count.1')}`);
-      } else if (!files.some(file => file.path === selectedPath)) {
-        selectedPath = files[0]?.path || '';
+      }
+      const lists = scope === 'folder' ? { staged, unstaged } : { staged: [], unstaged: files };
+      if (!lists[selectedGroup].some(file => file.path === selectedPath)) {
+        const other = selectedGroup === 'staged' ? 'unstaged' : 'staged';
+        if (lists[other].some(file => file.path === selectedPath)) selectedGroup = other;
+        else {
+          selectedGroup = lists.unstaged.length ? 'unstaged' : 'staged';
+          if (!targetPath) selectedPath = lists[selectedGroup][0]?.path || '';
+        }
       }
       renderFileList();
-      if (targetPath) fileList.querySelector('.is-selected')?.scrollIntoView?.({ block: 'nearest' });
+      if (targetPath) (selectedGroup === 'staged' ? stagedList : fileList).querySelector('.is-selected')?.scrollIntoView?.({ block: 'nearest' });
       if (loadSelected && selectedPath) {
-        const entry = files.find((f) => f.path === selectedPath);
+        const entry = lists[selectedGroup].find((f) => f.path === selectedPath);
         if (entry) void loadDiff(entry);
       }
     } catch (err) {
@@ -314,6 +417,8 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
       isRepo = true;
       hasHead = false;
       files = [];
+      staged = [];
+      unstaged = [];
       opts.onCountChange?.(0);
       renderFileList();
       setStatus(err instanceof Error && err.message ? err.message : t('panel.remaining.13'), true);
@@ -324,26 +429,64 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
 
   refreshBtn.addEventListener('click', () => void refresh());
   discardAllBtn.addEventListener('click', () => openDiscardConfirm(files, true));
-  commitInput.addEventListener('input', updateCommitButton);
+  commitInput.addEventListener('input', saveDraft);
+  generateCommitBtn.addEventListener('click', async () => {
+    const platform = opts.getPlatform();
+    const conv = activeConv;
+    if (!platform || !conv || scope !== 'folder' || generateCommitBtn.disabled) return;
+    const controller = new AbortController();
+    const revision = draftRevision;
+    const initialDraft = commitInput.value;
+    const cwd = repoRoot || currentCwd;
+    const config = { agent: conv.activeAgent, model: conv.activeModel || undefined, effort: conv.activeEffort || undefined };
+    const run = createInternalTask({ getPlatform: () => platform, getConfig: async () => config, start: opts.startCommitMessageTask });
+    generation = controller;
+    setStatus('');
+    setButtonBusy(generateCommitBtn, true, t('changes.generate_commit_busy'));
+    updateCommitButton();
+    try {
+      const prompt = await commitMessagePrompt(platform, cwd);
+      if (controller.signal.aborted) return;
+      const output = await run(prompt, controller.signal, { kind: 'commit-message', conversationId: conv.id });
+      const subject = output.trim().split(/\r?\n/).map(line => line.trim()).find(line => line && !line.startsWith('```'));
+      if (!subject) throw new Error('Empty commit subject');
+      if (!controller.signal.aborted && revision === draftRevision && commitInput.value === initialDraft) {
+        commitInput.value = subject.replace(/^(["`])(.+)\1$/, '$2').slice(0, 200);
+        saveDraft();
+      }
+    } catch {
+      if (!controller.signal.aborted) setStatus(t('changes.generate_commit_failed'), true);
+    } finally {
+      if (generation === controller) {
+        cancelGeneration();
+        updateCommitButton();
+      }
+    }
+  });
 
   commitForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     const platform = opts.getPlatform();
     const msg = commitInput.value.trim();
-    if (scope !== 'folder' || !platform || !msg || !files.length || busy) return;
+    if (scope !== 'folder' || !platform || !msg || !staged.length || busy) return;
 
+    const cwd = currentCwd;
+    const conv = activeConv;
+    cancelGeneration();
     busy = true;
+    renderFileList();
     setStatus('');
     setButtonBusy(commitBtn, true, 'Menyimpan…');
     try {
-      const addPaths = files.filter((f) => !(f.x === 'D' && f.y === ' ')).map((f) => f.path);
-      const origPaths = files.flatMap((f) => (f.origPath && (f.x === 'R' || f.y === 'R') ? [f.origPath] : []));
-      await git.commit(platform, currentCwd, msg, files.map((f) => f.path), { addPaths, origPaths });
-      commitInput.value = '';
+      await git.commitIndex(platform, repoRoot || cwd, msg);
+      if (cwd === currentCwd && conv === activeConv && commitInput.value.trim() === msg) {
+        commitInput.value = '';
+        saveDraft();
+      } else if (conv && drafts.get(conv)?.trim() === msg) drafts.delete(conv);
       await refresh();
-      if (!statusEl.textContent) setStatus('Commit lokal berhasil dibuat.');
+      if (cwd === currentCwd && conv === activeConv && !statusEl.textContent) setStatus('Commit lokal berhasil dibuat.');
     } catch (err) {
-      setStatus(err instanceof Error && err.message ? err.message : t('panel.remaining.14'), true);
+      if (cwd === currentCwd && conv === activeConv) setStatus(err instanceof Error && err.message ? err.message : t('panel.remaining.14'), true);
     } finally {
       busy = false;
       setButtonBusy(commitBtn, false);
@@ -362,6 +505,10 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
      */
     setActivity(conv: Conversation | null): void {
       const resetScope = activeConv !== conv && scope !== 'folder';
+      if (activeConv !== conv) {
+        cancelGeneration();
+        commitInput.value = conv ? drafts.get(conv) ?? '' : '';
+      }
       activeConv = conv;
       baseHead = conv?.chatBaseHead ?? '';
       if (scope === 'branch' && !baseHead) scope = 'folder';
@@ -371,23 +518,34 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
         turnId = '';
         selectedPath = '';
         files = [];
+        staged = [];
+        unstaged = [];
+        dragged = null;
         changeList.reset();
+        stagedChanges.reset();
         refreshBtn.disabled = false;
         setStatus('');
         opts.onCountChange?.(0);
         renderFileList();
       }
       renderScopeControls();
+      updateCommitButton();
     },
     setCwd(cwd: string): void {
       const next = cwd || '~';
       if (next !== currentCwd) {
+        cancelGeneration();
         currentCwd = next;
+        repoRoot = '';
         selectedPath = '';
         changeList.reset();
+        stagedChanges.reset();
         refreshSeq++;
         diffSeq++;
         files = [];
+        staged = [];
+        unstaged = [];
+        dragged = null;
         refreshBtn.disabled = false;
         setStatus('');
         opts.onCountChange?.(0);

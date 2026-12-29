@@ -73,17 +73,22 @@ function createActionDialog(host: HTMLElement) {
   confirmBtn.addEventListener('click', async () => {
     if (!current || confirmBtn.disabled) return;
     const values = Object.fromEntries(current.fields.map(({ name, input }) => [name, input.value]));
+    const action = current;
     setBusy(true);
     errorEl.hidden = true;
     try {
-      await current.onSubmit(values);
-      setBusy(false);
-      ctrl.close();
+      await action.onSubmit(values);
+      if (current === action) {
+        setBusy(false);
+        ctrl.close();
+      }
     } catch (error) {
-      errorEl.textContent = (error instanceof Error && error.message) || 'Aksi worktree gagal. Coba lagi.';
-      errorEl.hidden = false;
+      if (current === action) {
+        errorEl.textContent = (error instanceof Error && error.message) || 'Aksi worktree gagal. Coba lagi.';
+        errorEl.hidden = false;
+      }
     } finally {
-      setBusy(false);
+      if (current === action) setBusy(false);
     }
   });
 
@@ -127,7 +132,7 @@ function createActionDialog(host: HTMLElement) {
       setBusy(false);
       ctrl.open(fields[0]?.input ?? cancelBtn);
     },
-    close() { ctrl.close(); },
+    close() { current = null; setBusy(false); ctrl.close(); },
   };
 }
 
@@ -135,12 +140,13 @@ export interface WorktreeActionsDeps {
   dialogHost: HTMLElement;
   getPlatform: () => Platform | null;
   setStatus: (message: string, isError?: boolean) => void;
+  capturePullRequestOrigin?: () => ((url: string, title: string) => Promise<void>) | undefined;
 }
 
 /**
  * Mount the worktree action bar. It stays hidden for chats that work in the project folder.
  */
-export function createWorktreeActions(container: HTMLElement, { dialogHost, getPlatform, setStatus }: WorktreeActionsDeps) {
+export function createWorktreeActions(container: HTMLElement, { dialogHost, getPlatform, setStatus, capturePullRequestOrigin }: WorktreeActionsDeps) {
   const section = document.createElement('section');
   section.className = 'panel-worktree-actions';
   section.hidden = true;
@@ -263,6 +269,8 @@ export function createWorktreeActions(container: HTMLElement, { dialogHost, getP
     const platform = getPlatform();
     const current = worktree ? { ...worktree } : null;
     if (!platform || !current) return;
+    const recordCreated = capturePullRequestOrigin?.();
+    const originSequence = branchSeq;
     setStatus('');
     dialog.open({
       title: 'Buat pull request?',
@@ -281,9 +289,13 @@ export function createWorktreeActions(container: HTMLElement, { dialogHost, getP
         const result = await createPullRequest(platform, {
           cwd: current.path, title: prTitle, body, repo: current.repo,
         });
-        branch = result.branch;
-        render();
-        setStatus(`Pull request dibuat: ${result.url || result.branch}`);
+        let stored = true;
+        try { await recordCreated?.(result.url, prTitle.trim()); } catch { stored = false; }
+        if (worktree?.path === current.path && branchSeq === originSequence) {
+          branch = result.branch;
+          render();
+          setStatus(stored ? `Pull request dibuat: ${result.url}` : `Riwayat gagal disimpan. Pull request dibuat: ${result.url}`, !stored);
+        }
       },
     });
   });

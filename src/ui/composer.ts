@@ -20,6 +20,9 @@ import { canSendTurn, normalizePermission, selectedModel } from './state.js';
 import type { AgentId, AppState, Conversation, EffortLevel, PermissionPreset } from './state.js';
 import type { ModelMenuRecord } from './model-menu.js';
 import { formatCwdLabel } from './time.js';
+import type { IssueSummary } from '../core/issues.js';
+import { githubRepo } from '../core/github-links.js';
+import { draftIssue, issueReferenceText, type DraftIssue } from './issue-chat.js';
 
 /** Callbacks and lookups the composer uses. Only `onSend` and `onStop` are required. */
 export interface ComposerHandlers {
@@ -34,6 +37,7 @@ export interface ComposerHandlers {
   onPermissionChange?: (perm: PermissionPreset | null) => void;
   onOpenFolderPicker?: (currentCwd: string) => void;
   onPickFiles?: () => boolean;
+  onPickIssue?: () => void;
   onSelectProject?: (projectId: string) => void;
   onNewProject?: () => void;
   onRequestModels?: (agent: AgentId, options?: { refresh?: boolean }) => void;
@@ -100,6 +104,37 @@ export function createComposer(container: HTMLElement, handlers: ComposerHandler
   let lastState: AppState | null = null;
   let lastConv: Conversation | null = null;
   const drafts = new WeakMap<Conversation, string>();
+  const issueDrafts = new WeakMap<Conversation, DraftIssue[]>();
+  const issueBar = document.createElement('div');
+  issueBar.className = 'composer-issue-refs';
+  let issueTrigger: { conv: Conversation; text: string; position: number } | null = null;
+
+  function renderIssues() {
+    const conv = lastConv;
+    const issues = (conv && issueDrafts.get(conv)) || [];
+    issueBar.hidden = !issues.length;
+    issueBar.replaceChildren(...issues.map(issue => {
+      const chip = document.createElement('span');
+      chip.className = 'composer-issue-ref';
+      const link = document.createElement('a');
+      link.href = issue.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = `${githubRepo(issue)}#${issue.number} · ${issue.title}`;
+      const remove = createUiButton({ variant: 'custom', className: 'composer-icon-btn composer-issue-remove' });
+      remove.setAttribute('aria-label', t('panel.issues.remove'));
+      remove.append(createIcon('x', { size: 12 }));
+      remove.addEventListener('click', () => {
+        if (conv !== lastConv || !conv) return;
+        issueDrafts.set(conv, (issueDrafts.get(conv) ?? []).filter(item => item !== issue));
+        renderIssues();
+        syncAction();
+        textarea.focus();
+      });
+      chip.append(link, remove);
+      return chip;
+    }));
+  }
   const draftAttachments = new WeakMap<Conversation, PendingAttachment[]>();
   const draftErrors = new WeakMap<Conversation, string>();
 
@@ -185,12 +220,14 @@ export function createComposer(container: HTMLElement, handlers: ComposerHandler
     const origin = lastConv;
     if (!sendEnabled || !origin || submitting.has(origin)) return;
     const text = textarea.value.trim();
-    if (!text) return;
-    inputHistory.record(text);
+    const issues = issueDrafts.get(origin) ?? [];
+    if (!text && !issues.length) return;
+    if (text) inputHistory.record(text);
 
     const attachments = [...getAttachments()];
-    const send = () => attachments.length ? handlers.onSend(text, attachments) : handlers.onSend(text);
-    if (!attachments.length) {
+    const outgoing = issueReferenceText(text, issues);
+    const send = () => attachments.length ? handlers.onSend(outgoing, attachments) : handlers.onSend(outgoing);
+    if (!attachments.length && !issues.length) {
       let result;
       try {
         result = send();
@@ -227,7 +264,11 @@ export function createComposer(container: HTMLElement, handlers: ComposerHandler
       pending = Promise.reject(error);
     }
     pending.then((accepted) => {
-      if (accepted) applyAcceptedSend(origin, text, sentAttachmentIds);
+      if (accepted) {
+        issueDrafts.set(origin, (issueDrafts.get(origin) ?? []).filter(issue => !issues.includes(issue)));
+        if (origin === lastConv) renderIssues();
+        applyAcceptedSend(origin, text, sentAttachmentIds);
+      }
       else restoreFailedSend(origin, text, '');
     }).catch((error) => {
       restoreFailedSend(origin, text, sendErrorMessage(error, true));
@@ -276,6 +317,12 @@ export function createComposer(container: HTMLElement, handlers: ComposerHandler
     if (event.isTrusted) inputHistory.reset();
     scheduleAutoResize();
     syncAction();
+    issueTrigger = null;
+    if (!lastConv || !handlers.onPickIssue || (event as InputEvent).data !== '#' || (event as InputEvent).isComposing) return;
+    const position = textarea.selectionStart - 1;
+    if (position > 0 && !/\s/.test(textarea.value[position - 1])) return;
+    issueTrigger = { conv: lastConv, text: textarea.value, position };
+    handlers.onPickIssue();
   });
   textarea.addEventListener('keydown', (event) => {
     if (handleHistoryArrow(event)) return;
@@ -343,14 +390,14 @@ export function createComposer(container: HTMLElement, handlers: ComposerHandler
   actionBtn.title = t('composer.send');
   actionBtn.appendChild(createIcon('arrow-up', { size: 17, strokeWidth: 2 }));
   actionBtn.addEventListener('click', () => {
-    if (isRunning && !textarea.value.trim()) handlers.onStop();
+    if (isRunning && lastActionMode === 'stop') handlers.onStop();
     else submitCurrent();
   });
 
   /** Running chat with an empty box: stop. With text: queue the message. */
   let lastActionMode = '';
   function syncAction() {
-    const hasText = Boolean(textarea.value.trim());
+    const hasText = Boolean(textarea.value.trim() || (lastConv && issueDrafts.get(lastConv)?.length));
     const mode = !isRunning ? 'send' : hasText ? 'queue' : 'stop';
     actionBtn.disabled = mode !== 'stop' && (!sendEnabled || !hasText);
     const label = mode === 'stop' ? t('composer.stop') : mode === 'queue' ? t('composer.queue') : t('composer.send');
@@ -374,7 +421,7 @@ export function createComposer(container: HTMLElement, handlers: ComposerHandler
   dockSlot.className = 'composer-dock-slot';
   const draftControls = document.createElement('div');
   draftControls.className = 'composer-draft-controls';
-  draftControls.append(attachBar, attachError, textarea, cardBar, fileInput);
+  draftControls.append(attachBar, issueBar, attachError, textarea, cardBar, fileInput);
   frame.appendChild(card);
 
   const contextBar = document.createElement('div');
@@ -514,6 +561,7 @@ export function createComposer(container: HTMLElement, handlers: ComposerHandler
         drafts.set(previousConversation, textarea.value);
         draftAttachments.set(previousConversation, [...getAttachments()]);
       }
+      issueTrigger = null;
       textarea.value = drafts.get(conv) ?? '';
       textarea.dispatchEvent(new Event('draft-change'));
       setAttachments([...(draftAttachments.get(conv) ?? [])]);
@@ -547,6 +595,7 @@ export function createComposer(container: HTMLElement, handlers: ComposerHandler
       }
     }
 
+    if (switched) renderIssues();
     textarea.disabled = !isReady;
     addBtn.disabled = !isReady;
     folderPill.disabled = !isReady;
@@ -651,5 +700,26 @@ export function createComposer(container: HTMLElement, handlers: ComposerHandler
     textarea.focus();
   }
 
-  return { render, focusInput, editText, handleFiles, pillSlot: contextBar, queueSlot, dockSlot };
+  function addIssue(summary: IssueSummary) {
+    const conv = lastConv;
+    const issue = draftIssue(summary);
+    if (!conv || !isReady || !issue) return false;
+    const existing = issueDrafts.get(conv) ?? [];
+    if (!existing.some(item => item.number === issue.number && githubRepo(item).toLowerCase() === githubRepo(issue).toLowerCase())) {
+      issueDrafts.set(conv, [...existing, issue]);
+    }
+    const trigger = issueTrigger;
+    issueTrigger = null;
+    if (trigger?.conv === conv && trigger.text === textarea.value) {
+      const { text, attachments } = readDraftFor(conv);
+      writeDraftFor(conv, text.slice(0, trigger.position) + text.slice(trigger.position + 1), attachments);
+      textarea.setSelectionRange(trigger.position, trigger.position);
+    }
+    renderIssues();
+    syncAction();
+    textarea.focus();
+    return true;
+  }
+
+  return { render, focusInput, editText, addIssue, handleFiles, pillSlot: contextBar, queueSlot, dockSlot };
 }

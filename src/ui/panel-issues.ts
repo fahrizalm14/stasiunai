@@ -1,8 +1,9 @@
-import { createUiElement as node } from './primitives.js';
+import { createUiButton, createUiElement as node } from './primitives.js';
 // Issue tab: GitHub issues of the chat's repo, with a preview. Reads only when shown or refreshed.
 // Issue content is written with textContent or as sanitized Markdown, never innerHTML.
 
 import { ISSUE_LIMIT, listIssues, viewIssue, type IssueDetail, type IssueLabel, type IssueSummary } from '../core/issues.js';
+import { githubRepo, parseGitHubLink, type GitHubReference } from '../core/github-links.js';
 import { t } from '../core/i18n/index.js';
 import type { Platform } from '../platform/contract.js';
 import { createDebouncer } from './debounce.js';
@@ -58,11 +59,12 @@ function failureText({ kind, detail }: { kind: string; detail?: string }): strin
 export interface IssuesTabDeps<C extends IssueConversation = IssueConversation> {
   getPlatform: () => Platform | null;
   onWorkOnIssue?: (issue: IssueDetail, conv: C | null) => Promise<unknown> | unknown;
+  onAddIssue?: (issue: IssueDetail) => boolean;
 }
 
 export function createIssuesTab<C extends IssueConversation = IssueConversation>(
   container: HTMLElement,
-  { getPlatform, onWorkOnIssue }: IssuesTabDeps<C>,
+  { getPlatform, onWorkOnIssue, onAddIssue }: IssuesTabDeps<C>,
 ) {
   container.className = 'panel-tab-view panel-issues';
 
@@ -120,7 +122,9 @@ export function createIssuesTab<C extends IssueConversation = IssueConversation>
   external.rel = 'noopener noreferrer';
   panelLabel(external, 'title', 'panel.issues.external');
   panelLabel(external, 'aria-label', 'panel.issues.external');
-  external.append(createIcon('external-link', { size: 14 }));
+  const externalLabel = node('span');
+  panelLabel(externalLabel, 'textContent', 'panel.issues.external');
+  external.append(createIcon('external-link', { size: 14 }), externalLabel);
   detailBar.append(detailGroup, external);
   const detailStatus = node('div', 'panel-empty');
   detailStatus.setAttribute('role', 'status');
@@ -129,7 +133,9 @@ export function createIssuesTab<C extends IssueConversation = IssueConversation>
   const work = node('button', 'panel-btn-primary issue-work');
   work.type = 'button';
   panelLabel(work, 'textContent', 'panel.issues.work');
-  detailFoot.append(work);
+  const add = createUiButton({ variant: 'primary', className: 'panel-btn-primary issue-add' });
+  panelLabel(add, 'textContent', 'panel.issues.add');
+  detailFoot.append(work, add);
   detailView.append(detailBar, detailStatus, detailBody, detailFoot);
 
   container.replaceChildren(listView, detailView);
@@ -141,6 +147,7 @@ export function createIssuesTab<C extends IssueConversation = IssueConversation>
   let listToken = 0;
   let detailToken = 0;
   let current: IssueDetail | null = null;
+  let linkedDetail = false;
   let openedFrom: HTMLElement | null = null;
 
   function setStatus(target: HTMLElement, message: string, isError = false) {
@@ -223,15 +230,18 @@ export function createIssuesTab<C extends IssueConversation = IssueConversation>
   function closeDetail() {
     detailToken += 1;
     current = null;
+    linkedDetail = false;
     detailBody.replaceChildren();
     showDetail(false);
   }
 
-  async function openIssue(summary: IssueSummary) {
+  async function openIssue(summary: Pick<IssueSummary, 'number' | 'url'>, reference?: GitHubReference) {
     const token = ++detailToken;
     current = null;
-    detailTitle.textContent = `#${summary.number}`;
-    if (summary.url.startsWith('https://')) {
+    linkedDetail = Boolean(reference);
+    const repo = reference ?? parseGitHubLink(summary.url, 'issues');
+    detailTitle.textContent = repo ? `${githubRepo(repo)} #${summary.number}` : `#${summary.number}`;
+    if (repo || summary.url.startsWith('https://')) {
       external.href = summary.url;
       external.hidden = false;
     } else {
@@ -242,12 +252,12 @@ export function createIssuesTab<C extends IssueConversation = IssueConversation>
     detailFoot.hidden = true;
     setStatus(detailStatus, t('panel.issues.loading'));
     showDetail(true);
-    back.focus();
+    if (!reference) back.focus();
     let result: Awaited<ReturnType<typeof viewIssue>>;
     try {
       const platform = usablePlatform();
       if (!platform) throw new Error(t('panel.issues.unavailable'));
-      result = await viewIssue(platform, folder, summary.number);
+      result = await viewIssue(platform, folder, summary.number, reference);
     } catch (error) {
       result = { kind: 'error', detail: error instanceof Error ? error.message : '' };
     }
@@ -259,7 +269,9 @@ export function createIssuesTab<C extends IssueConversation = IssueConversation>
     setStatus(detailStatus, '');
     current = result.issue;
     renderIssue(current);
-    detailFoot.hidden = !onWorkOnIssue;
+    work.hidden = !onWorkOnIssue || linkedDetail;
+    add.hidden = !onAddIssue || !parseGitHubLink(current.url, 'issues');
+    detailFoot.hidden = work.hidden && add.hidden;
   }
 
   function renderIssue(issue: IssueDetail) {
@@ -293,7 +305,11 @@ export function createIssuesTab<C extends IssueConversation = IssueConversation>
   reload.addEventListener('click', () => { void load(); });
   back.addEventListener('click', () => {
     closeDetail();
-    openedFrom?.focus();
+    if (!loaded) void load();
+    (openedFrom ?? search).focus();
+  });
+  add.addEventListener('click', () => {
+    if (current) onAddIssue?.(current);
   });
   work.addEventListener('click', async () => {
     if (!current || work.disabled) return;
@@ -312,6 +328,7 @@ export function createIssuesTab<C extends IssueConversation = IssueConversation>
   return {
     /** Another folder means another repo: forget the old list. It loads again once the tab is shown. */
     setConversation(next: C | null) {
+      if (next !== conv && linkedDetail) closeDetail();
       conv = next;
       const nextFolder = next?.worktree?.repo || next?.cwd || '~';
       if (nextFolder === folder) return;
@@ -327,7 +344,16 @@ export function createIssuesTab<C extends IssueConversation = IssueConversation>
       closeDetail();
     },
     onShow() {
+      if (!linkedDetail && !loaded) void load();
+    },
+    openReference(reference: GitHubReference) {
+      openedFrom = null;
+      return openIssue(reference, reference);
+    },
+    pick() {
+      closeDetail();
       if (!loaded) void load();
+      search.focus();
     },
   };
 }

@@ -13,6 +13,7 @@ import init012 from './migrations/012_project_worktree_setup.js';
 import init013 from './migrations/013_conversation_permission.js';
 import init014 from './migrations/014_permission_ask.js';
 import init017 from './migrations/017_chat_git_base.js';
+import init020 from './migrations/020_chat_pull_requests.js';
 import { storageError, type SqliteClient } from './sqlite.js';
 
 /**
@@ -48,6 +49,7 @@ export const migrations: Migration[] = [
   { version: 17, sql: init017 },
   { version: 18, sql: 'ALTER TABLE turn_queue ADD COLUMN mcp_access INTEGER NOT NULL DEFAULT 0 CHECK(mcp_access IN (0, 1));' },
   { version: 19, sql: 'ALTER TABLE turn_queue ADD COLUMN continuation TEXT;' },
+  { version: 20, sql: init020 },
 ];
 
 export async function checkSchema(db: SqliteClient, list: Migration[] = migrations): Promise<number[]> {
