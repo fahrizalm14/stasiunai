@@ -32,6 +32,7 @@ fn main() {
         "app_open_path",
         "preview_put",
         "preview_remove",
+        "app_previous_exit",
         "app_lock_data",
         "app_set_quit_guard",
         "relay_listen",

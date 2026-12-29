@@ -1,3 +1,4 @@
+mod diagnostics;
 mod files;
 mod lifecycle;
 mod login_path;
@@ -155,6 +156,12 @@ fn main() {
     let instance = lifecycle::Instance::claim(&home.join(".stasiunai"), !start_in_background)
         .expect("claim the app instance");
     let Some(instance) = instance else { return };
+    // Only the owner of the data folder records crashes and leaves the running marker.
+    let session = diagnostics::Session::start(&home);
+    #[cfg(debug_assertions)]
+    if std::env::var_os("STASIUN_DEBUG_PANIC").is_some() {
+        std::thread::spawn(|| panic!("panic buatan untuk menguji Diagnostik"));
+    }
     let remote_dir = home.join(".stasiunai").join("remote");
     let remote = remote_server::RemoteRuntime::new(
         remote_dir,
@@ -181,6 +188,7 @@ fn main() {
     }
     tauri::Builder::default()
         .manage(host)
+        .manage(session)
         .invoke_handler(tauri::generate_handler![
             proc::proc_spawn, proc::proc_write, proc::proc_end, proc::proc_kill,
             pty::pty_spawn, pty::pty_write, pty::pty_resize, pty::pty_kill,
@@ -193,6 +201,7 @@ fn main() {
             browser::browser_close, browser::browser_state, browser::browser_clear_data, browser::browser_open_external,
             browser_agent::browser_agent_allow, browser_agent::browser_agent_blocked, browser_agent::browser_agent_read,
             browser_agent::browser_agent_action, browser_agent::browser_agent_console, browser_agent::browser_agent_screenshot,
+            diagnostics::app_previous_exit,
             lifecycle::app_lock_data, lifecycle::app_set_quit_guard, relay::relay_listen, relay::relay_send,
             remote::remote_get_executable_path, remote::remote_set_keep_alive, remote::remote_get_launch_agent_status, remote::remote_set_launch_agent,
             remote_ipc::remote_listen, remote_ipc::remote_get_state, remote_ipc::remote_set_enabled,
@@ -277,6 +286,7 @@ fn main() {
             #[cfg(target_os = "macos")]
             RunEvent::Reopen { .. } => lifecycle::show(app),
             RunEvent::Exit => {
+                app.state::<diagnostics::Session>().finish();
                 let host = app.state::<Host>();
                 host.remote.stop_server();
                 notifications::disconnect();

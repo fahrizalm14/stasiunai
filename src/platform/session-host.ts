@@ -4,6 +4,7 @@
 
 import { lineBuffer, parseRecord } from '../core/agents/common.js';
 import { interactiveProcess } from '../core/agents/interactive-process.js';
+import { appLog, errorFields } from '../core/log/logger.js';
 import { createMcpHub } from '../core/mcp/hub.js';
 import type { KillSignal, OutputChannel, Platform, ProcessHandle } from './contract.js';
 import { mcpMethods } from './mcp-host.js';
@@ -113,6 +114,13 @@ export function createSessionHost({
         exit: null, error: null, listeners: new Set(), timer: null, persistChain: Promise.resolve(),
       };
       sessions.set(key, session);
+      // Metadata only: the program name, never its arguments or output.
+      const ref = {
+        chatId: session.meta?.conversationId, turnId: session.meta?.assistantMessageId ?? key,
+        agent: session.meta?.agent, command: cmd.slice(cmd.lastIndexOf('/') + 1),
+      };
+      const startedAt = Date.now();
+      appLog.info('cli', 'cli-start', ref);
       if (persistence?.onStart) enqueuePersist(session, () => persistence.onStart!(key, session.meta));
       broadcast({ type: 'started', id: key, meta: session.meta });
       void Promise.resolve(handle.pid).then(pid => { session.pid = pid ?? null; }, () => {});
@@ -171,6 +179,9 @@ export function createSessionHost({
       handle.onExit((code, signal) => {
         lines?.flush().forEach(claudeLine);
         session.exit = [code, signal];
+        appLog[code === 0 || session.stopped ? 'info' : 'warn']('cli', 'cli-exit', {
+          ...ref, exitCode: code, signal, durationMs: Date.now() - startedAt,
+        });
         if (persistence?.onExit) enqueuePersist(session, () => persistence.onExit!(key, code, signal, session.stopped));
         broadcast({ type: 'exit', id: key, code, signal, stopped: session.stopped });
         emit(session, 'exit', session.exit);
@@ -178,6 +189,8 @@ export function createSessionHost({
       });
       handle.onError(error => {
         session.error = { message: error.message, code: errorCode(error) };
+        const prompt = session.meta?.prompt;
+        appLog.error('cli', 'cli-error', { ...ref, ...errorFields(error, prompt ? [prompt] : []) });
         if (persistence?.onError) enqueuePersist(session, () => persistence.onError!(key, session.error!));
         broadcast({ type: 'error', id: key, error: session.error });
         emit(session, 'error', [session.error]);

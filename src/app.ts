@@ -3,6 +3,7 @@ import { createUiButton } from './ui/primitives.js';
 
 import { detectPlatform } from './startup.js';
 import { createStorageBanner } from './ui/storage-banner.js';
+import { runDailyBackup } from './core/store/open-app-store.js';
 import { getLocale, setLocale, t } from './core/i18n/index.js';
 import { readSavedLocale, saveLocale } from './ui/locale.js';
 import { createQuotaStore, quotaLevel } from './core/quota.js';
@@ -34,7 +35,7 @@ import { createPopoverMenu } from './ui/conv-menu.js';
 import { createFolderPicker } from './ui/folder-picker.js';
 import { createFilePicker } from './ui/file-picker.js';
 import { openNotificationChat } from './ui/notification-click.js';
-import { listenForNotificationClicks, setTauriLinkHandler, setTauriQuitGuard } from './platform/tauri.js';
+import { getTauriPreviousExit, listenForNotificationClicks, setTauriLinkHandler, setTauriQuitGuard } from './platform/tauri.js';
 import { pickedFiles } from './ui/picked-files.js';
 import { createProjectDialog } from './ui/projects.js';
 import { createDeleteChatDialog } from './ui/delete-chat-dialog.js';
@@ -68,6 +69,7 @@ import {
   createSettingsDialog,
 } from './ui/gate.js';
 import { createStorageHandlers } from './ui/storage-handlers.js';
+import { createDiagnosticsHandlers } from './ui/diagnostics-handlers.js';
 import { createRemoteController } from './ui/remote-controller.js';
 import { bindRemoteConversationPublishing } from './ui/remote-conversation-publish.js';
 import { createRemoteCommandHandler } from './ui/remote-command-handler.js';
@@ -81,6 +83,9 @@ import { createRemotePeerRuntime } from './ui/remote-peer-runtime.js';
 import type { ReconnectEvent } from './core/remote/background-service.js';
 import type { RemoteHostProfile } from './core/remote/types.js';
 import type { RemoteClientCredentials } from './core/remote/client.js';
+import { APP_VERSION } from './core/app-version.js';
+import { captureGlobalErrors } from './core/log/events.js';
+import { appLog, errorFields } from './core/log/logger.js';
 import {
   applyCodeAppearance,
   loadCodeFonts,
@@ -102,6 +107,7 @@ let codeAppearance: CodeAppearance = readCodeAppearance();
 let homeDir = '';
 let toaster: ReturnType<typeof createToaster> | null = null;
 let openRemoteSettings: (() => void) | null = null;
+let openDiagnostics: (() => void) | null = null;
 let openRemoteClientDialog: (() => void) | null = null;
 let openRemotePeerManageDialog: ((host: RemoteHostProfile) => void) | null = null;
 let openRemoteSideChat: ((prompt: string) => void) | null = null;
@@ -469,6 +475,7 @@ async function handleRequestAccess() {
   const next = await activePlatform.requestAccess();
   store.state.accessState = next;
   if (next === 'granted') {
+    void appLog.attach(activePlatform);
     await persistence.init(activePlatform);
     if (!store.state.storageError) { quota.start(); loadHomeDir(); }
   } else store.notify();
@@ -639,7 +646,10 @@ function mountChatShell() {
   platformStatus.className = 'permission-banner';
   platformStatus.setAttribute('role', 'status');
   const storageBanner = createStorageBanner(shell, persistence, turns.saveRetries, () => activePlatform, () => {
-    if (store.state.storageReady) { quota.start(); loadHomeDir(); }
+    if (!store.state.storageReady) return;
+    quota.start();
+    loadHomeDir();
+    if (activePlatform) startDailyBackup(activePlatform);
   });
   const storageStatus = storageBanner.el;
   const messagesEl = document.createElement('section');
@@ -786,6 +796,12 @@ function mountChatShell() {
     onSetExtractMode: mode => memory.setExtractMode(mode),
     storage: createStorageHandlers(() => activePlatform, persistence),
     remote: remoteController.settingsHandlers,
+    diagnostics: createDiagnosticsHandlers(() => activePlatform),
+  });
+  openDiagnostics = () => settingsDialog.open({
+    storageReady: store.state.storageReady,
+    defaults: store.state.globalDefaults,
+    tab: 'diagnostics',
   });
   openRemoteSettings = () => {
     void remoteController.refreshPendingPairing().catch(() => {});
@@ -1353,9 +1369,17 @@ function mountChatShell() {
   }));
 }
 
+/** Not awaited: a large database must not delay the opening screen. A failure is already in the log. */
+function startDailyBackup(platform: Platform): void {
+  void runDailyBackup(platform).catch(() => {});
+}
+
 async function activate(mode: 'desktop' | 'tauri' | 'bridge' | 'demo' | 'fake', platform: Platform) {
   const access = mode === 'desktop' ? await platform.accessState() : 'granted';
   activePlatform = platform;
+  // The demo has no disk to write to. Without access yet, lines wait in memory until it is granted.
+  if (mode !== 'demo' && mode !== 'fake' && access === 'granted') void appLog.attach(platform);
+  appLog.info('app', 'app-open', { version: APP_VERSION, platform: mode });
   store.state.accessState = access;
   store.state.platformMode = mode;
   const opening = persistence.init(platform);
@@ -1364,6 +1388,7 @@ async function activate(mode: 'desktop' | 'tauri' | 'bridge' | 'demo' | 'fake', 
     store.notify();
     await ensureModelsLoaded(store.getActiveConversation().activeAgent);
   }
+  if (store.state.storageReady) startDailyBackup(platform);
   if (canSend(store.state) && !store.state.storageError) {
     quota.start();
     loadHomeDir();
@@ -1388,10 +1413,23 @@ async function activate(mode: 'desktop' | 'tauri' | 'bridge' | 'demo' | 'fake', 
 }
 
 // Language is applied before the first render so the shell never flashes the wrong language.
-window.addEventListener('error', () => console.error('Galat UI StasiunAI.'));
-window.addEventListener('unhandledrejection', () => console.error('Operasi asinkron StasiunAI gagal.'));
+captureGlobalErrors(window);
+window.addEventListener('pagehide', () => {
+  appLog.info('app', 'ui-close');
+  void appLog.flush();
+});
 setLocale(readSavedLocale());
 document.documentElement.lang = getLocale();
+
+/** The previous run left its marker behind: a crash, a force quit, or a power cut. */
+async function announcePreviousExit() {
+  const previous = await getTauriPreviousExit().catch(() => null);
+  if (!previous) return;
+  appLog.warn('app', 'previous-exit-unclean', { code: previous.crashed ? 'panic' : 'unknown' });
+  showToast(t('diagnostics.unclean_exit'), {
+    tone: 'warning', actionLabel: t('diagnostics.heading'), ms: 30_000, onAction: () => openDiagnostics?.(),
+  });
+}
 
 // Render immediately before awaiting desktop capability (per desktop-api.md).
 applyTheme(store.state.theme);
@@ -1400,10 +1438,12 @@ void loadCodeFonts();
 mountChatShell();
 detectPlatform({ root, store, activate }).then(async () => {
   if (store.state.platformMode !== 'tauri') return;
+  void announcePreviousExit();
   await listenForNotificationClicks(id => {
     openNotificationChat(store.state, id, target => openChatById?.(target), showToast);
   }).catch(() => console.warn('Klik notifikasi tidak tersedia.'));
 }).catch(error => {
+  appLog.error('app', 'platform-failed', errorFields(error));
   platformError = errorMessage(error) || 'Gagal menyiapkan StasiunAI.';
   store.state.platformMode = 'unavailable';
   store.notify();

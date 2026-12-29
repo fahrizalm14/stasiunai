@@ -31,6 +31,7 @@
     "allow-app-open-path",
     "allow-preview-put",
     "allow-preview-remove",
+    "allow-app-previous-exit",
     "allow-app-lock-data",
     "allow-app-set-quit-guard",
     "allow-relay-listen",
