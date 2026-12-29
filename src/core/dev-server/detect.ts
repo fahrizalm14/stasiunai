@@ -170,3 +170,9 @@ export async function detectServers(platform: Platform, root: string): Promise<D
 export async function detectExpo(platform: Platform, folder: string) {
   return (await findPackages(platform, folder)).some(pkg => pkg.expo);
 }
+
+/** Absolute folders of the Expo packages in a working folder. */
+export async function expoFolders(platform: Platform, folder: string) {
+  const root = folder.replace(/\/$/, '');
+  return (await findPackages(platform, root)).filter(pkg => pkg.expo).map(pkg => (pkg.dir ? `${root}/${pkg.dir}` : root));
+}
