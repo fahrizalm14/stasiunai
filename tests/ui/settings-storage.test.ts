@@ -126,3 +126,32 @@ test('storage page omits the browser section when no clear handler is given', ()
   await page.show();
   expect(page.el.querySelector('.settings-browser-clear')).toBeNull();
 }));
+
+test('storage page shows the last backup and makes one on request', () => withDOM(async root => {
+  let status: { lastAt: number | null; count: number; bytes: number } = { lastAt: null, count: 0, bytes: 0 };
+  let fail = true;
+  const page = createStorageSettings({
+    measureStorage: async () => [...usage],
+    previewCleanup: async () => ({ versions: 0, files: 0, bytes: 0 }),
+    runCleanup: async () => {},
+    backups: {
+      status: async () => status,
+      create: async () => {
+        if (fail) throw new Error('disk full');
+        status = { lastAt: Date.now(), count: 1, bytes: 4096 };
+      },
+    },
+  });
+  root.append(page.el);
+  await page.show();
+  expect(page.el.textContent).toContain('Belum ada cadangan');
+
+  requireElement(page.el, '.settings-backup-now').dispatchEvent(new Event('click'));
+  await waitFor(() => page.el.textContent?.includes('Cadangan gagal dibuat'), true);
+
+  fail = false;
+  requireElement(page.el, '.settings-backup-now').dispatchEvent(new Event('click'));
+  await waitFor(() => page.el.textContent?.includes(formatBytes(4096)), true);
+  expect(page.el.textContent).not.toContain('Belum ada cadangan');
+  expect(page.el.textContent).not.toContain('Cadangan gagal dibuat');
+}));

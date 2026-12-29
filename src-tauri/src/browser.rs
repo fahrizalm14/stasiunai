@@ -29,9 +29,9 @@ const UNPLACED_SIZE: NSSize = NSSize { width: 1024.0, height: 768.0 };
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoadError {
-    url: String,
-    code: isize,
-    message: String,
+    pub(crate) url: String,
+    pub(crate) code: isize,
+    pub(crate) message: String,
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -69,6 +69,27 @@ fn emit(event: BrowserEvent) {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Viewport {
+    #[default]
+    Panel,
+    Phone,
+    Tablet,
+    Desktop,
+}
+
+impl Viewport {
+    fn dimensions(self) -> Option<(f64, f64)> {
+        match self {
+            Self::Panel => None,
+            Self::Phone => Some((390.0, 844.0)),
+            Self::Tablet => Some((768.0, 1024.0)),
+            Self::Desktop => Some((1280.0, 800.0)),
+        }
+    }
+}
+
 struct BrowserEntry {
     id: String,
     view: Retained<WKWebView>,
@@ -76,16 +97,16 @@ struct BrowserEntry {
     _delegate: Retained<Delegate>,
     last_error: Option<LoadError>,
     panel: NSRect,
-    phone: bool,
+    viewport: Viewport,
     pending_url: String,
     loading: bool,
     popups: HashMap<usize, browser_ui::PopupWindow>,
 }
 
-pub(crate) fn set_phone(id: &str, phone: bool) {
+pub(crate) fn set_viewport(id: &str, viewport: Viewport) {
     MANAGER.with_borrow_mut(|mgr| {
         if let Some(entry) = mgr.pool.get_mut(id) {
-            entry.phone = phone;
+            entry.viewport = viewport;
             entry.apply_size();
         }
     });
@@ -94,9 +115,9 @@ pub(crate) fn set_phone(id: &str, phone: bool) {
 impl BrowserEntry {
     fn apply_size(&self) {
         let mut area = self.panel;
-        if self.phone {
-            let width = area.size.width.min(390.0);
-            let height = area.size.height.min(844.0);
+        if let Some((target_w, target_h)) = self.viewport.dimensions() {
+            let width = area.size.width.min(target_w);
+            let height = area.size.height.min(target_h);
             area.origin.x += (area.size.width - width) / 2.0;
             area.origin.y += (area.size.height - height) / 2.0;
             area.size = NSSize::new(width, height);
@@ -566,7 +587,7 @@ fn create_entry(
         _delegate: delegate,
         last_error: None,
         panel: view.frame(),
-        phone: false,
+        viewport: Viewport::Panel,
         pending_url: String::new(),
         loading: false,
         popups: HashMap::new(),
@@ -603,6 +624,10 @@ pub(crate) fn view_of(id: &str) -> Option<Retained<WKWebView>> {
         mgr.pool.touch(id);
         mgr.pool.get(id).map(|entry| entry.view.clone())
     })
+}
+
+pub(crate) fn last_error_of(id: &str) -> Option<LoadError> {
+    MANAGER.with_borrow(|mgr| mgr.pool.get(id).and_then(|entry| entry.last_error.clone()))
 }
 
 pub(crate) fn on_app_view(window: &WebviewWindow, run: impl FnOnce(MainThreadMarker, &NSView) + Send + 'static) -> Result<(), Fail> {
@@ -645,7 +670,9 @@ pub fn browser_navigate(window: WebviewWindow, host: State<Host>, id: String, ur
         let (view, evicted) = MANAGER.with_borrow_mut(|mgr| {
             let evicted = if let Some(entry) = new_entry {
                 let protected = mgr.active_id.clone();
-                mgr.pool.insert(id.clone(), entry, protected.as_deref())
+                mgr.pool.insert(id.clone(), entry, |key| {
+                    protected.as_deref() == Some(key) || browser_agent::is_granted(key)
+                })
             } else {
                 mgr.pool.touch(&id);
                 Vec::new()

@@ -15,6 +15,7 @@ import init014 from './migrations/014_permission_ask.js';
 import init017 from './migrations/017_chat_git_base.js';
 import init020 from './migrations/020_chat_pull_requests.js';
 import { storageError, type SqliteClient } from './sqlite.js';
+import { appLog, errorFields } from '../log/logger.js';
 
 /**
  * `foreignKeysOff` runs the migration in a session where foreign keys are disabled, for table rebuilds.
@@ -80,7 +81,12 @@ export async function migrate(db: SqliteClient, list: Migration[] = migrations):
     } catch (error) {
       // A concurrent opener may have committed this version after our read.
       const current = await db.query('SELECT version FROM schema_version WHERE version = :version;', { version });
-      if (!current.length) throw error;
+      if (!current.length) {
+        appLog.error('db', 'migration-failed', { version: String(version), ...errorFields(error) });
+        throw error;
+      }
     }
   }
+  const pending = list.filter(item => !applied.has(item.version));
+  if (pending.length) appLog.info('db', 'migrated', { count: pending.length, version: String(pending.at(-1)!.version) });
 }

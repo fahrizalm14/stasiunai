@@ -181,3 +181,20 @@
 .android-panel p, .android-device strong { margin: 0; width: 100%; }
 .android-panel p { line-height: 1.5; color: var(--text-secondary); }
 .android-device [aria-pressed="true"] { outline: 1px solid currentColor; }
+.android-list { display: grid; gap: 12px; }
+.android-panel > .browser-banner[hidden],
+.android-screen[hidden] { display: none; }
+.android-screen { display: grid; gap: 8px; justify-items: center; }
+.android-screen-view {
+  width: min(100%, 360px);
+  border: 1px solid var(--border-divider);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #000;
+  touch-action: none;
+  user-select: none;
+}
+.android-screen-view iframe { display: block; border: 0; transform-origin: 0 0; }
+.android-screen-view:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.android-screen-view img { display: block; width: 100%; min-height: 120px; }
+.android-screen-keys { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }

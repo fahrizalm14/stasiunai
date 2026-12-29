@@ -31,6 +31,7 @@ export interface SidebarHandlers {
   toggleButton?: HTMLElement;
   onStopConversation?: (id: string) => void;
   getConversationStatus?: (conv: Conversation) => ReturnType<typeof sidebarConversationStatus>;
+  hasAgentBrowser?: (conv: Conversation) => boolean;
   remote?: RemoteHostSwitcherHandlers;
 }
 

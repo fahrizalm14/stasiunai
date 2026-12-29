@@ -402,8 +402,8 @@ await check('Browser agent interacts with the main document and cannot click thr
   await act({ kind: 'click', selector: '[' }, 'invalid');
   await act({ kind: 'click', selector: '#missing' }, 'missing');
   await act({ kind: 'wait', selector: 'output' }, 'hidden');
-  await act({ kind: 'type', selector: '[type=password]', text: 'test' }, 'editable');
-  await act({ kind: 'type', selector: '#query', text: "O'Brien (test)" });
+  await act({ kind: 'type', selector: '[type=password]', textValue: 'test' }, 'editable');
+  await act({ kind: 'type', selector: '#query', textValue: "O'Brien (test)" });
   await pageState(page => page.title === 'Typed', 'input event');
   const read = (await agent.read(activeBrowserId)).value;
   if (!read.includes("O'Brien (test)") || !read.includes('#submit')) throw new Error('Missing text or selector');
@@ -424,11 +424,11 @@ await check('Browser agent can fit a phone and restore the original size', async
   await browser.navigate(id, agentUrl);
   const original = await pageState(page => !page.loading && page.title === 'Agent', 'phone page', id);
   await agent.allow(id, []);
-  await agent.action(id, { kind: 'resize', phone: true });
+  await agent.action(id, { kind: 'resize', mode: 'phone' });
   await pageState(page => page.width === 390, 'phone size', id);
-  await agent.action(id, { kind: 'resize', phone: false });
+  await agent.action(id, { kind: 'resize', mode: 'panel' });
   await pageState(page => page.width === original.width, 'panel size', id);
-  await agent.action(id, { kind: 'resize', phone: true });
+  await agent.action(id, { kind: 'resize', mode: 'phone' });
   await agent.allow(id, null);
   await pageState(page => page.width === original.width, 'size after takeover', id);
   await browser.close(id);

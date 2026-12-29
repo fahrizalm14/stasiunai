@@ -1,4 +1,5 @@
 import type { Platform } from '../../platform/contract.js';
+import { appLog, errorFields } from '../log/logger.js';
 
 export type SqlValue = string | number | boolean | null;
 export type SqlParameters = Record<string, SqlValue>;
@@ -182,7 +183,11 @@ export function createSqlite(platform: Platform, dbPath: string): SqliteClient {
     ].join('\n');
     const result = await platform.proc.run('/usr/bin/sqlite3', ['-json', '--', path], { input, timeout: SQLITE_TIMEOUT_MS });
     if (result.code !== 0) {
-      throw classifyStorageError(new Error(result.stderr.trim() || `SQLite berhenti (${result.signal ?? result.code}).`));
+      const failure = new Error(result.stderr.trim() || `SQLite berhenti (${result.signal ?? result.code}).`);
+      const classified = classifyStorageError(failure);
+      const { code } = errorFields(classified);
+      appLog.error('db', 'sqlite-failed', { ...errorFields(failure), code, exitCode: result.code, signal: result.signal });
+      throw classified;
     }
     if (result.truncated) throw new Error('Keluaran SQLite terpotong.');
     return parseRows<T>(result.stdout.trim());
