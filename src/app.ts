@@ -87,6 +87,7 @@ import type { RemoteClientCredentials } from './core/remote/client.js';
 import { APP_VERSION } from './core/app-version.js';
 import { captureGlobalErrors } from './core/log/events.js';
 import { appLog, errorFields } from './core/log/logger.js';
+import { readRecentTurnContext } from './core/log/read.js';
 import {
   applyCodeAppearance,
   loadCodeFonts,
@@ -813,6 +814,14 @@ function mountChatShell() {
     storage: createStorageHandlers(() => activePlatform, persistence),
     remote: remoteController.settingsHandlers,
     diagnostics: createDiagnosticsHandlers(() => activePlatform),
+    context: {
+      getEnabled: () => memory.getContextEnabled(),
+      setEnabled: enabled => memory.setContextEnabled(enabled),
+      async readLog() {
+        await appLog.flush();
+        return activePlatform ? readRecentTurnContext(activePlatform) : [];
+      },
+    },
   });
   openDiagnostics = () => settingsDialog.open({
     storageReady: store.state.storageReady,

@@ -42,3 +42,30 @@ test('the screen is read as labelled elements without password contents', async 
   await expect(readScreen(recorder('ERROR: no idle').run)).rejects.toThrow('no idle');
   expect(await screenSize(recorder('Physical size: 1080x1920\nOverride size: 720x1280').run)).toEqual({ width: 720, height: 1280 });
 });
+
+test('parseScreen skips systemui and empty containers, deduplicates labels, and caps element count', () => {
+  const xml = '<hierarchy rotation="0">'
+    + '<node package="com.android.systemui" text="12:30" class="android.widget.TextView" clickable="false" bounds="[0,0][200,50]">'
+    + '<node text="Battery" class="android.widget.TextView" clickable="false" bounds="[180,0][200,50]" />'
+    + '</node>'
+    + '<node package="com.example.app" text="" content-desc="" class="android.widget.FrameLayout" clickable="true" bounds="[0,60][200,120]" />'
+    + '<node package="com.example.app" text="" content-desc="" class="android.widget.EditText" clickable="true" bounds="[0,130][200,180]" />'
+    + '<node package="com.example.app" text="Save" content-desc="save" class="android.widget.Button" clickable="true" bounds="[0,200][100,260]">'
+    + '<node package="com.example.app" text="Save" class="android.widget.TextView" clickable="false" bounds="[10,210][90,250]" />'
+    + '</node>'
+    + '<node package="com.example.app" text="Label" class="android.widget.TextView" clickable="false" bounds="[0,300][100,340]" />'
+    + '<node package="com.example.app" text="Label" class="android.widget.Button" clickable="true" bounds="[2,302][102,342]" />'
+    + '</hierarchy>';
+  expect(parseScreen(xml)).toEqual([
+    { label: '', type: 'EditText', clickable: true, editable: true, x: 100, y: 155 },
+    { label: 'Save', type: 'Button', clickable: true, editable: false, x: 50, y: 230 },
+    { label: 'Label', type: 'Button', clickable: true, editable: false, x: 52, y: 322 },
+  ]);
+
+  const many = '<hierarchy>' + Array.from({ length: 160 }, (_, i) =>
+    `<node package="com.example.app" text="Item ${i}" class="android.widget.TextView" clickable="false" bounds="[0,${i * 20}][100,${i * 20 + 10}]" />`).join('') + '</hierarchy>';
+  const parsed = parseScreen(many);
+  expect(parsed).toHaveLength(120);
+  expect(parsed[0].label).toBe('Item 0');
+  expect(parsed[119].label).toBe('Item 119');
+});

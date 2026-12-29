@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { createDeviceServer } from '../../src/core/agent-device/server.js';
 import { createNodePlatform } from '../../src/platform/node.js';
 import type { Platform } from '../../src/platform/contract.js';
 import { createAgentDeviceControls, type AgentDeviceTurn } from '../../src/ui/agent-device.js';
@@ -70,12 +71,34 @@ test('the agent gets the chosen emulator, and never a phone', () => withStorage(
   const read = await client.call('device_read');
   expect(read).toContain('x=5 y=5 clickable');
   expect(read).not.toContain('abcdefghijk1234567890');
+  expect(turn.policy).toContain('device_read');
   expect(await client.call('device_screenshot')).toContain('"mimeType":"image/png"');
   expect(await client.call('device_tap', { x: 'a' })).toContain('isError');
   expect(calls.some(action => action.startsWith('-s ABC shell input'))).toBe(false);
   await turn.close();
   expect(controls.bar.hidden).toBe(true);
 }));
+
+test('device_screenshot preserves JPEG mimeType, reports original screen size, and hints device_read first', async () => {
+  const device = { id: 'avd:Pixel', name: 'Pixel', serial: 'emulator-5554', emulator: true, version: '15', status: 'Tersambung' as const };
+  const server = createDeviceServer({
+    device: async () => device,
+    run: () => async () => 'Physical size: 1080x2400',
+    openExpo: async () => {},
+    screenshot: async () => ({ data: '/9j/fakejpeg', mimeType: 'image/jpeg' }),
+    logs: async () => 'no errors',
+  });
+  const info = await server.info();
+  expect(JSON.stringify(info)).toContain('device_read');
+  const shot = JSON.stringify(await server.request('tools/call', { name: 'device_screenshot', arguments: {} }, new AbortController().signal));
+  expect(shot).toContain('1080x2400');
+  expect(shot).toContain('"mimeType":"image/jpeg"');
+  expect(shot).toContain('"/9j/fakejpeg"');
+  const expo = JSON.stringify(await server.request('tools/call', { name: 'device_open_expo', arguments: { port: 8081 } }, new AbortController().signal));
+  expect(expo).toContain('device_read');
+  const key = JSON.stringify(await server.request('tools/call', { name: 'device_key', arguments: { key: 'home' } }, new AbortController().signal));
+  expect(key).toContain('device_read');
+});
 
 test('taking over and choosing another device both stop the agent', () => withStorage(async ({ platform, calls, conv, controls }) => {
   saveAndroidSetting('/p', 'device', 'avd:Pixel');

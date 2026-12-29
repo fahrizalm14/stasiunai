@@ -19,6 +19,21 @@ function parseProblem(line: string): LogEntry | null {
   }
 }
 
+/** Context lines of recent turns, newest first. Reads the current app log file only. */
+export async function readRecentTurnContext(platform: Pick<Platform, 'fs'>, limit = 10): Promise<LogEntry[]> {
+  const text = await platform.fs.readText(`${await logDirectory(platform)}/${logFileName('app')}`).catch(() => '');
+  const found: LogEntry[] = [];
+  for (const line of text.split('\n').reverse()) {
+    if (found.length >= limit) break;
+    if (!line.includes('"turn-context"')) continue;
+    try {
+      const entry = JSON.parse(line) as Partial<LogEntry> | null;
+      if (entry?.event === 'turn-context' && typeof entry.time === 'string') found.push(entry as LogEntry);
+    } catch { /* A line cut off by a crash is skipped. */ }
+  }
+  return found;
+}
+
 /** Newest first. An unreadable file is skipped. */
 export async function readRecentProblems(platform: Pick<Platform, 'fs'>, limit = 20): Promise<LogEntry[]> {
   const folder = await logDirectory(platform);

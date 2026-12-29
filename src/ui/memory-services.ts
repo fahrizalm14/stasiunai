@@ -32,6 +32,7 @@ const COMPACT_PREFIX = 'compactContext:';
 const USAGE_LEDGER_SETTING = 'internalUsageLedger:v1';
 const loadedLedgers = new WeakSet<object>();
 export const EXTRACT_MODE_SETTING = 'memory.extractMode';
+export const APP_CONTEXT_SETTING = 'context.enabled';
 const LEGACY_AUTO_EXTRACT_SETTING = 'memory.autoExtract';
 export const EXTRACT_MODES: readonly ExtractMode[] = ['off', 'suggest', 'auto'];
 
@@ -187,6 +188,9 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
       }
       const { repo, scopes } = parts;
       const { conversationId, toAgent, projectId } = input;
+      const compactKey = `${COMPACT_PREFIX}${conversationId}:${toAgent}`;
+      const pendingCompact = await repo.getSetting(compactKey, null);
+      const historyOff = (await repo.getSetting(APP_CONTEXT_SETTING, true)) === false;
       let worktreeNote = '';
       if (input.worktree?.path && input.worktree?.repo) {
         let setupCommand = null;
@@ -201,9 +205,14 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
       let snapshot = '';
       let delivered = 0;
 
-      const compactKey = `${COMPACT_PREFIX}${conversationId}:${toAgent}`;
-      const pendingCompact = await repo.getSetting(compactKey, null);
-      if (pendingCompact?.pending && pendingCompact.summary) {
+      const compacted = Boolean(pendingCompact?.pending && pendingCompact.summary);
+      if (historyOff || compacted) {
+        if (historyOff && input.sessionId) {
+          closeWarmProcesses(parts.platform, entry => entry.sessionId === input.sessionId && !entry.background.size);
+        }
+        if (historyOff && !isDemo() && projectId && toAgent === 'claude') {
+          await ensureProjectLink(parts.platform, input.cwd).catch(() => {});
+        }
         snapshot = (await scopes.stablePrefix(projectId, { includeAppNote: false })).text;
         signal?.throwIfAborted();
         delivered = rows.at(-1)?.seq ?? 0;
@@ -212,7 +221,8 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
           APP_NOTE,
           worktreeNote,
           memory && contextData('memori tersimpan', memory),
-          `${COMPACT_PREAMBLE}\n${contextData('pemadatan', pendingCompact.summary)}`,
+          // A summary is chat history too: with history off it stays pending until history is on again.
+          !historyOff && `${COMPACT_PREAMBLE}\n${contextData('pemadatan', pendingCompact.summary)}`,
           input.prompt,
         ].filter(Boolean);
         return {
@@ -220,12 +230,13 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
           resume: false,
           resetSession: true,
           handoff: null,
+          historyOff,
           async acknowledge(sessionId: string) {
             if (!sessionId) return;
             await repo.saveAgentContext({
               conversationId, agent: toAgent, sessionId, instructionVersion: APP_INSTRUCTION_VERSION, snapshot, delivered,
             });
-            await repo.acknowledgeCompaction(conversationId, toAgent, pendingCompact);
+            if (!historyOff) await repo.acknowledgeCompaction(conversationId, toAgent, pendingCompact);
           },
         };
       }
@@ -333,6 +344,17 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
     async setExtractMode(mode: string): Promise<void> {
       if (!isExtractMode(mode)) throw new Error('Mode memori tidak dikenal.');
       await services()?.repo.setSetting(EXTRACT_MODE_SETTING, mode);
+    },
+
+    /** Whether a message continues the CLI session. Off starts a new one each time, without earlier chat or tool output. */
+    async getContextEnabled(): Promise<boolean> {
+      return (await services()?.repo.getSetting(APP_CONTEXT_SETTING, true)) !== false;
+    },
+
+    async setContextEnabled(enabled: boolean): Promise<void> {
+      const parts = services();
+      if (!parts) throw new Error('Penyimpanan belum siap.');
+      await parts.repo.setSetting(APP_CONTEXT_SETTING, enabled);
     },
 
     /** User-confirmed removal of blocks older versions wrote into agent rules files. */

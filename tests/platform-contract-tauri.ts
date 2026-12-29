@@ -192,7 +192,7 @@ const observedBrowser = {
     });
   },
 };
-const activeBrowserId = 'chat-1';
+const activeBrowserId = 'chat-1-tab-1';
 
 function mountBrowser() {
   const container = document.createElement('section');
@@ -347,13 +347,13 @@ async function refusal(run: Promise<unknown>) {
   return run.then(() => 'allowed', error => String((error as { code?: string }).code ?? error));
 }
 
-/** Middle pixel of a base64 JPEG. */
-async function middlePixel(value: string) {
+/** Bottom-right background pixel of a base64 JPEG (away from form controls and scrollbar). */
+async function cornerPixel(value: string) {
   const image = await createImageBitmap(new Blob([Uint8Array.from(atob(value), char => char.charCodeAt(0))], { type: 'image/jpeg' }));
   const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height });
   const context = canvas.getContext('2d')!;
   context.drawImage(image, 0, 0);
-  return [...context.getImageData(image.width >> 1, image.height >> 1, 1, 1).data];
+  return [...context.getImageData(Math.max(0, image.width - 24), Math.max(0, image.height - 10), 1, 1).data];
 }
 
 const agent = platform.agentBrowser!;
@@ -376,7 +376,7 @@ await check('Browser agent reads only a view it was given', async () => {
 
 await check('Browser agent takes a screenshot of a shown, hidden, and never shown view', async () => {
   const shoot = async (label: string, id = activeBrowserId) => {
-    const [red = 0, green = 0, blue = 0] = await middlePixel((await agent.screenshot(id)).value);
+    const [red = 0, green = 0, blue = 0] = await cornerPixel((await agent.screenshot(id)).value);
     if (red < 150 || green > 80 || blue > 80) throw new Error(`${label}: ${red},${green},${blue}`);
   };
   await shoot('shown');
@@ -466,7 +466,7 @@ await check('Browser LRU pool evicts oldest inactive chat beyond 6 views', async
   }
   await pageState(page => !page.alive, 'lru-1 evicted', 'lru-1');
   const active = await browser.state(activeBrowserId);
-  if (!active.alive) throw new Error('Active chat-1 was evicted instead of inactive lru-1');
+  if (!active.alive) throw new Error(`Active ${activeBrowserId} was evicted instead of inactive lru-1`);
   for (const id of ids) await browser.close(id);
 });
 

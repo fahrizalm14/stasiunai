@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test';
 import { readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { APP_VERSION } from '../../src/core/app-version.js';
-import { logTurnEnd } from '../../src/core/log/events.js';
+import { logTurnContext, logTurnEnd } from '../../src/core/log/events.js';
 import { createLogger, errorFields } from '../../src/core/log/logger.js';
+import { readRecentTurnContext } from '../../src/core/log/read.js';
 import { redactMessage, redactStack } from '../../src/core/log/redact.js';
 import type { Platform } from '../../src/platform/contract.js';
 import { createNodePlatform } from '../../src/platform/node.js';
@@ -99,3 +100,22 @@ test('the logged app version matches the packaged one', async () => {
     expect(JSON.parse(await readFile(new URL(file, root), 'utf8')).version).toBe(APP_VERSION);
   }
 });
+
+test('turn context lines carry sizes only and read back newest first', () => inTemp(async home => {
+  const platform = platformAt(home);
+  const log = createLogger();
+  await log.attach(platform);
+  const parts = { instructions: 60, context: 20, extensions: 10, device: 0, request: 5, session: 5 };
+  const usage = { inputTokens: 100, cacheReadTokens: 40, outputTokens: 7, contextWindow: 200000, note: PROMPT };
+  logTurnContext({ chatId: 'c', turnId: 't1', agent: 'codex' }, { enabled: true, resumed: false, model: 'm', sent: { total: 100, parts }, usage }, log);
+  logTurnContext({ chatId: 'c', turnId: 't2', agent: 'agy' }, { enabled: false, resumed: true, sent: null, usage: null }, log);
+  await log.flush();
+  await writeFile(`${home}/.stasiunai/logs/app.jsonl`, `${await readFile(`${home}/.stasiunai/logs/app.jsonl`, 'utf8')}{"event":"turn-context"`);
+  const entries = await readRecentTurnContext(platform);
+  expect(entries.map(entry => entry.turnId)).toEqual(['t2', 't1']);
+  expect(entries[0]).toMatchObject({ contextMode: 'off', sessionMode: 'resumed' });
+  expect(entries[0].inputTokens).toBeUndefined();
+  expect(entries[1]).toMatchObject({ contextMode: 'on', sessionMode: 'new', sentTotal: 100, sentInstructions: 60, inputTokens: 100, cacheReadTokens: 40, outputTokens: 7 });
+  expect(JSON.stringify(entries)).not.toContain('rahasiakan');
+  expect((await readRecentTurnContext(platform, 1)).length).toBe(1);
+}));

@@ -574,10 +574,9 @@ export function createComposer(container: HTMLElement, handlers: ComposerHandler
       !['loading', 'unavailable'].includes(state.platformMode);
     sendEnabled = canSendTurn(state, conv);
 
-    // Saving the draft can change its ID before the first queued message appears.
-    // An empty draft keeps its centered place while the app is still starting.
-    const nextChatStart = conv.loaded && !conv.archived && conv.messages.length === 0 &&
-      (!conv.persisted || (!switched && showChatStart));
+    // Any loaded, unarchived conversation without messages uses the centered start composer,
+    // including empty chats that were already persisted (e.g. reopened or created before the first send).
+    const nextChatStart = conv.loaded && !conv.archived && conv.messages.length === 0 && !conv.running;
     if (nextChatStart !== showChatStart) {
       const from = showChatStart && !switched && conv.messages.some(message => message.role === 'user') &&
         typeof frame.animate === 'function' &&

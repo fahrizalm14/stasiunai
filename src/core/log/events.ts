@@ -30,6 +30,37 @@ export function logTurnEnd(ref: TurnRef, outcome: TurnOutcome, omit: readonly st
   });
 }
 
+export interface TurnContext {
+  /** False when the user turned off carrying earlier chat and tool output. */
+  enabled: boolean;
+  resumed: boolean;
+  model?: string | null | undefined;
+  /** Estimated size of what the app sent, or null when nothing was sent. */
+  sent: { total: number; parts: Record<'instructions' | 'context' | 'extensions' | 'device' | 'request' | 'session', number> } | null;
+  usage?: object | null | undefined;
+}
+
+const USAGE_FIELDS = ['inputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'outputTokens', 'contextTokens'] as const;
+
+/** Sizes only: how much app context one turn carried and what the CLI reported using. */
+export function logTurnContext(ref: TurnRef, context: TurnContext, log: Logger = appLog): void {
+  const { sent } = context;
+  const usage = (context.usage ?? {}) as Record<string, unknown>;
+  const reported = Object.fromEntries(USAGE_FIELDS.flatMap(key => (typeof usage[key] === 'number' ? [[key, usage[key]]] : [])));
+  log.info('turn', 'turn-context', {
+    ...ref,
+    model: context.model ?? undefined,
+    contextMode: context.enabled ? 'on' : 'off',
+    sessionMode: context.resumed ? 'resumed' : 'new',
+    ...(sent ? {
+      sentTotal: sent.total, sentInstructions: sent.parts.instructions, sentContext: sent.parts.context,
+      sentExtensions: sent.parts.extensions, sentDevice: sent.parts.device, sentRequest: sent.parts.request,
+      sentSession: sent.parts.session,
+    } : {}),
+    ...reported,
+  });
+}
+
 /** Records uncaught errors and failed promises of one page, redacted. */
 export function captureGlobalErrors(target: Pick<Window, 'addEventListener'>, log: Logger = appLog): void {
   target.addEventListener('error', event => {

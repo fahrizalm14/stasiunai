@@ -5,7 +5,7 @@ use crate::browser::{last_error_of, on_app_view, view_of, LoadError, Viewport};
 use crate::{browser_url, Fail};
 use block2::RcBlock;
 use objc2::runtime::AnyObject;
-use objc2::MainThreadMarker;
+use objc2::{AnyThread, MainThreadMarker};
 use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage, NSImageCompressionFactor};
 use objc2_foundation::{NSDataBase64EncodingOptions, NSDictionary, NSError, NSNumber, NSString};
 use objc2_web_kit::*;
@@ -26,8 +26,8 @@ const PICK_POLL_JS: &str = "typeof window.__stasiunPickResult === 'string' ? win
 const PICK_CANCEL_JS: &str = "if (typeof window.__stasiunPickCancel === 'function') window.__stasiunPickCancel(); 'ok'";
 const ANSWER_LIMIT: usize = 1_500_000;
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(15);
-/// Wide enough to read text, small enough to send to a model.
-const SCREENSHOT_PIXELS: f64 = 1200.0;
+const SCREENSHOT_PIXELS: f64 = 1024.0;
+const SCREENSHOT_JPEG_QUALITY: f64 = 0.65;
 
 #[derive(Default)]
 struct Grant {
@@ -318,9 +318,57 @@ pub async fn browser_agent_pick_cancel(window: WebviewWindow, id: String) -> Rep
     evaluate(&window, id, PICK_CANCEL_JS.into(), true, false)
 }
 
+/// Compute the WKSnapshotConfiguration point width so neither rendered pixel dimension exceeds `max_pixels`.
+fn snapshot_width(frame_width: f64, frame_height: f64, scale: f64, max_pixels: f64) -> f64 {
+    let safe_scale = scale.max(1.0);
+    let safe_w = frame_width.max(1.0);
+    let safe_h = frame_height.max(1.0);
+    let factor = (max_pixels / (safe_w * safe_scale)).min(max_pixels / (safe_h * safe_scale)).min(1.0);
+    (safe_w * factor).max(1.0)
+}
+
+fn downscaled_bitmap(bitmap: &NSBitmapImageRep, max_pixels: f64) -> Option<objc2::rc::Retained<NSBitmapImageRep>> {
+    let pw = bitmap.pixelsWide() as f64;
+    let ph = bitmap.pixelsHigh() as f64;
+    if pw <= max_pixels && ph <= max_pixels {
+        return None;
+    }
+    let factor = (max_pixels / pw).min(max_pixels / ph);
+    let target_w = (pw * factor).round().max(1.0) as isize;
+    let target_h = (ph * factor).round().max(1.0) as isize;
+    let rep = unsafe {
+        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+            NSBitmapImageRep::alloc(),
+            std::ptr::null_mut(),
+            target_w,
+            target_h,
+            8,
+            4,
+            true,
+            false,
+            objc2_app_kit::NSCalibratedRGBColorSpace,
+            0,
+            0,
+        )
+    }?;
+    let prev = objc2_app_kit::NSGraphicsContext::currentContext();
+    let ctx = objc2_app_kit::NSGraphicsContext::graphicsContextWithBitmapImageRep(&rep)?;
+    objc2_app_kit::NSGraphicsContext::setCurrentContext(Some(&ctx));
+    let dest = objc2_foundation::NSRect::new(
+        objc2_foundation::NSPoint::new(0.0, 0.0),
+        objc2_foundation::NSSize::new(target_w as f64, target_h as f64),
+    );
+    bitmap.drawInRect(dest);
+    ctx.flushGraphics();
+    objc2_app_kit::NSGraphicsContext::setCurrentContext(prev.as_deref());
+    Some(rep)
+}
+
 fn jpeg_base64(image: &NSImage) -> Option<String> {
-    let bitmap = NSBitmapImageRep::imageRepWithData(&*image.TIFFRepresentation()?)?;
-    let quality = NSNumber::new_f64(0.75);
+    let raw = NSBitmapImageRep::imageRepWithData(&*image.TIFFRepresentation()?)?;
+    let resized = downscaled_bitmap(&raw, SCREENSHOT_PIXELS);
+    let bitmap = resized.as_deref().unwrap_or(&raw);
+    let quality = NSNumber::new_f64(SCREENSHOT_JPEG_QUALITY);
     let options = NSDictionary::from_slices(&[unsafe { NSImageCompressionFactor }], &[&**quality as &AnyObject]);
     let jpeg = unsafe { bitmap.representationUsingType_properties(NSBitmapImageFileType::JPEG, &options) }?;
     Some(jpeg.base64EncodedStringWithOptions(NSDataBase64EncodingOptions::empty()).to_string())
@@ -345,7 +393,8 @@ pub async fn browser_agent_screenshot(window: WebviewWindow, id: String, by_agen
             }
         }
         let scale = app_view.window().map_or(1.0, |window| window.backingScaleFactor()).max(1.0);
-        let width = view.frame().size.width.min(SCREENSHOT_PIXELS / scale).max(1.0);
+        let size = view.frame().size;
+        let width = snapshot_width(size.width, size.height, scale, SCREENSHOT_PIXELS);
         let config = unsafe { WKSnapshotConfiguration::new(mtm) };
         unsafe {
             config.setSnapshotWidth(Some(&NSNumber::new_f64(width)));
@@ -409,6 +458,13 @@ mod tests {
             let resized: Action = serde_json::from_str(&format!(r#"{{"kind":"resize","mode":"{mode}"}}"#)).unwrap();
             assert!(matches!(resized, Action::Resize { .. }));
         }
+    }
+
+    #[test]
+    fn snapshot_width_caps_both_dimensions_on_retina_displays() {
+        assert!((snapshot_width(1280.0, 800.0, 2.0, 1024.0) - 512.0).abs() < 0.01);
+        assert!((snapshot_width(390.0, 844.0, 2.0, 1024.0) - 236.59).abs() < 0.1);
+        assert!((snapshot_width(800.0, 600.0, 1.0, 1024.0) - 800.0).abs() < 0.01);
     }
 
     #[test]

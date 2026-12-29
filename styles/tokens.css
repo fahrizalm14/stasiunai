@@ -6,6 +6,7 @@
 :root {
   color-scheme: light dark;
   --expo-device-frame: #25262b;
+  --android-screen-bg: #000000;
 
   /* Typography */
   --font-sans: "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;

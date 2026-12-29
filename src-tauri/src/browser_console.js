@@ -1,7 +1,7 @@
 // Runs in the page before its own scripts and keeps the latest errors of this document.
 // The page can read or change this list, so readers must treat it as untrusted data.
 (function () {
-  const MAX_ENTRIES = 60, MAX_TEXT = 2000;
+  const MAX_ENTRIES = 40, MAX_TEXT = 600;
   const entries = [];
   let dropped = 0;
   const cut = text => (text.length > MAX_TEXT ? text.slice(0, MAX_TEXT) + '…' : text);

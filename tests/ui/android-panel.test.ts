@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { createAndroid } from '../../src/core/android.js';
+import { createAndroid, fitWithin, formatAndroidLogs } from '../../src/core/android.js';
 import { createFakePlatform } from '../../src/platform/fake.js';
 import { createAndroidPanel } from '../../src/ui/android-panel.js';
 import { androidContext, saveAndroidSetting } from '../../src/ui/android-settings.js';
@@ -155,4 +155,36 @@ test('Jalankan starts TinyDroid, installs nothing twice, and a failed start offe
       expect(root.textContent).not.toContain('Coba lagi');
     } finally { panel.onHide(); }
   }, { localStorage: { getItem: (k: string) => data.get(k), setItem: (k: string, v: string) => data.set(k, v) } });
+});
+
+test('screenJpeg compresses via override while screenshot stays PNG, and logs deduplicate and bound output', async () => {
+  const { platform } = fixture();
+  const calls: Array<{ maxEdge: number; quality: number }> = [];
+  const android = createAndroid(platform, {
+    compressScreenshot: async (png, maxEdge, quality) => {
+      calls.push({ maxEdge, quality });
+      expect(png).toBe('iVBORw0KGgo=');
+      return { data: '/9j/compressed', mimeType: 'image/jpeg' };
+    },
+  });
+  await android.scan();
+  expect(await android.screenJpeg('ABC')).toEqual({ data: '/9j/compressed', mimeType: 'image/jpeg' });
+  expect(calls).toEqual([{ maxEdge: 1024, quality: 0.7 }]);
+  expect((await android.screenshot('ABC')).type).toBe('image/png');
+
+  expect(fitWithin(2000, 1000, 1024)).toEqual({ width: 1024, height: 512 });
+  expect(fitWithin(1080, 2400, 1024)).toEqual({ width: 461, height: 1024 });
+  expect(fitWithin(640, 480, 1024)).toEqual({ width: 640, height: 480 });
+
+  const rawLogs = [
+    '01-02 03:04:05.001 100 200 E App: crash token=abcdefghijk1234567890',
+    '01-02 03:04:06.002 101 201 E App: other error',
+    '01-02 03:04:07.003 102 202 E App: crash token=abcdefghijk1234567890',
+    '01-02 03:04:08.004 103 203 E App: ' + 'x'.repeat(500),
+  ].join('\n');
+  const formatted = formatAndroidLogs(rawLogs);
+  expect(formatted).not.toContain('abcdefghijk1234567890');
+  expect(formatted).toContain('other error');
+  expect(formatted).toContain('(2x)');
+  expect(formatted.split('\n').every(line => line.length <= 305)).toBe(true);
 });

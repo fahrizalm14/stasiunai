@@ -232,9 +232,9 @@
   color: var(--text-secondary);
 }
 
-.panel-chat-pr-state[data-state="open"] { color: var(--diff-add-fg, #238636); }
-.panel-chat-pr-state[data-state="merged"] { color: light-dark(#8250df, #bc8cff); }
-.panel-chat-pr-state[data-state="closed"] { color: var(--diff-del-fg, #cf222e); }
+.panel-chat-pr-state[data-state="open"] { color: var(--success); }
+.panel-chat-pr-state[data-state="merged"] { color: var(--syntax-title); }
+.panel-chat-pr-state[data-state="closed"] { color: var(--danger); }
 
 @container (max-width: 350px) {
   .panel-launch-row {
