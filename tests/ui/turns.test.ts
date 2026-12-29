@@ -1018,6 +1018,56 @@ test('when attaching the Browser fails, the turn still runs and records a note',
   }
 });
 
+test('history off never resumes a session for any agent but keeps app notes, skills and the Plan rules', async () => {
+  const home = realpathSync(await mkdtemp(tmpdir() + '/turns-context-off-'));
+  const folder = home + '/project';
+  await mkdir(folder);
+  const { PLAN_PERMISSION_INSTRUCTION } = await import('../../src/core/permission-block.js');
+  const settings = new Map<string, unknown>();
+  const platform = createNodePlatform();
+  platform.fs.home = async () => home;
+  try {
+    for (const agent of ['claude', 'codex', 'agy'] as const) {
+      const prompts: string[] = [];
+      const resumedIds: unknown[] = [];
+      const store = createStore();
+      store.state.platformMode = 'bridge';
+      store.state.modelsByAgent[agent] = [{ id: 'm', label: 'M', efforts: [] }];
+      const turns = createChatTurns({
+        store, getPlatform: () => platform, scheduleFrame: queueMicrotask,
+        getChats: () => ({
+          async create() { return { id: `c-${agent}` }; }, async beginTurn() { return { id: 't' }; }, recordEvent() {},
+        } as unknown as ChatRepo),
+        getExtensionRepo: () => ({
+          getSetting: async (k, fallback) => settings.get(k) ?? fallback, setSetting: async (k, v) => { settings.set(k, v); },
+        }),
+        prepareContext: async ({ prompt }) => ({ prompt: `${APP_NOTE}\n\n---\n${prompt}`, resetSession: true, historyOff: true }),
+        startTurn: syncStartTurn((_platform, _agent, options) => {
+          prompts.push(options.prompt);
+          resumedIds.push(options.sessionId);
+          return [{ type: 'session', sessionId: `s-${prompts.length}` }, { type: 'usage', inputTokens: 1, outputTokens: 1 }, { type: 'done', status: 'success' }];
+        }),
+      });
+      const conv = store.getActiveConversation();
+      for (const permission of ['edit', 'read-only'] as const) {
+        Object.assign(conv, { activeAgent: agent, activeModel: 'm', activePermission: permission, cwd: folder });
+        expect(turns.send('halo')).toBe(true);
+        while (conv.running) await Bun.sleep(2);
+      }
+      expect(resumedIds).toEqual([undefined, undefined]);
+      expect(conv.sessions[agent]).toBe('s-2');
+      expect(prompts[1].endsWith(PLAN_PERMISSION_INSTRUCTION)).toBe(true);
+      for (const prompt of prompts) {
+        expect(prompt.startsWith(APP_NOTE)).toBe(true);
+        expect(prompt).toContain(CATALOG_HEADER);
+        expect(prompt).toContain('StasiunAI session: ');
+      }
+    }
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('turns keep APP_NOTE first, deduplicate unchanged catalogs, expand stasiunai-create-skills once, and resend on retry or toggle', async () => {
   const home = realpathSync(await mkdtemp(tmpdir() + '/turns-ext-'));
   const folder = home + '/project';

@@ -1,5 +1,5 @@
 import { estimatePrompt, promptEstimates } from './prompt-estimate.js';
-import { logTurnEnd } from '../core/log/events.js';
+import { logTurnContext, logTurnEnd } from '../core/log/events.js';
 import { appLog, errorFields } from '../core/log/logger.js';
 import { continuationNote, continuationPrompt, type Continuation } from '../core/continuation.js';
 import { t } from '../core/i18n/index.js';
@@ -60,6 +60,8 @@ interface PrepareContextInput {
 }
 interface PreparedContext {
   prompt?: string, acknowledge?: (sessionId: string) => unknown, resetSession?: boolean, handoff?: { summary: string },
+  /** The user turned chat history off: this turn starts a new CLI session. App notes, memory, skills and MCP still apply. */
+  historyOff?: boolean,
 }
 type PrepareContext = (input: PrepareContextInput) => PreparedContext | null | undefined | Promise<PreparedContext | null | undefined>;
 
@@ -609,6 +611,9 @@ export function createChatTurns({
     let sessionNote: string | undefined;
     let reportedSessionId: string | undefined;
     let acknowledgeContext: ((sessionId: string) => unknown) | undefined;
+    let historyOff = false;
+    let estimate: ReturnType<typeof estimatePrompt> | null = null;
+    const resumed = Boolean(options.sessionId);
     function useFallbackInstructions() {
       const sent = fallbackContexts.get(conv);
       const key = (sessionId: string) => `${agent}:${sessionId}`;
@@ -714,6 +719,7 @@ export function createChatTurns({
               });
               agentPrompt = prepared?.prompt || sentPrompt;
               acknowledgeContext = prepared?.acknowledge;
+              historyOff = prepared?.historyOff === true;
               if (prepared?.resetSession) {
                 delete options.sessionId;
                 delete context.sessionId;
@@ -863,7 +869,7 @@ export function createChatTurns({
         const extSuffix = extensions?.suffix?.trim() || '';
         const device = deviceContext?.(conv) || '';
         agentPrompt = [promptPrefix, extSuffix, device, promptBody].filter(Boolean).join('\n\n---\n');
-        const estimate = adoption ? null : estimatePrompt(agentPrompt, promptPrefix, extSuffix, device, request);
+        estimate = adoption ? null : estimatePrompt(agentPrompt, promptPrefix, extSuffix, device, request);
         const filterDiagnostic = diagnosticFilter(extensions?.mcpServers);
         for (const name of extensions?.selected ?? []) {
           await recordStep({ type: 'step', kind: 'tool', title: 'Memuat skill', detail: name, state: 'done' });
@@ -1086,6 +1092,11 @@ export function createChatTurns({
         const meta = applyTurnOutcome(message, context, { ...getPermissionEnv(), protectWrites, networkAccess, mcpAccess, withheldMcp });
         if (meta) await persistEvent({ type: 'meta', meta });
         await persistEvent({ type: 'done', status: message.status === 'stopped' ? 'stopped' : 'error' });
+      }
+      if (!adoption) {
+        logTurnContext(logRef, {
+          enabled: !historyOff, resumed: resumed && Boolean(options.sessionId), model, sent: estimate, usage: message.usage,
+        });
       }
       logTurnEnd(logRef, {
         status: message.status, error: message.error, thrown,

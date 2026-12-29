@@ -1,6 +1,7 @@
 // Settings dialog: two-pane desktop settings modal using reusable custom UI primitives.
 
 import { createExtractModeField } from './memory-setting.js';
+import { createContextSettings, type ContextSettingsHandlers } from './context-setting.js';
 import { AGENTS, EFFORTS, PERMISSIONS } from './agents.js';
 import { normalizePermission } from './state.js';
 import { createStorageSettings, type StorageSettingsHandlers } from './settings-storage.js';
@@ -30,6 +31,7 @@ export interface SettingsDialogHandlers extends CodeAppearanceSettingsHandlers {
   storage?: StorageSettingsHandlers;
   remote?: RemoteSettingsHandlers;
   diagnostics?: DiagnosticsSettingsHandlers;
+  context?: ContextSettingsHandlers;
 }
 
 function isAgentId(value: string): value is AgentId {
@@ -360,7 +362,9 @@ export function createSettingsDialog(mountPoint: HTMLElement, handlers: Settings
 
   const memoryPage = document.createElement('div');
   memoryPage.className = 'settings-page';
+  const context = handlers.context ? createContextSettings(handlers.context) : null;
   memoryPage.append(memory);
+  if (context) memoryPage.append(context.el);
 
   navDefs[0].el = generalPage;
   navDefs[1].el = form;
@@ -401,6 +405,7 @@ export function createSettingsDialog(mountPoint: HTMLElement, handlers: Settings
       const defaultsBtn = navButtons.get('defaults');
       if (defaultsBtn) defaultsBtn.hidden = !storageReady;
       void extractSync;
+      if (context) void context.sync(storageReady);
       const storageBtn = navButtons.get('storage');
       if (storageBtn) storageBtn.hidden = !storageReady || !storage;
       const remoteBtn = navButtons.get('remote');

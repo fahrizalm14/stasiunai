@@ -21,6 +21,22 @@ export interface LogFields {
   count?: number | undefined;
   message?: string | undefined;
   stack?: string | undefined;
+  model?: string | undefined;
+  /** App context of one turn. Sent counts are estimates, usage counts come from the CLI. */
+  contextMode?: 'on' | 'off' | undefined;
+  sessionMode?: 'new' | 'resumed' | undefined;
+  sentTotal?: number | undefined;
+  sentInstructions?: number | undefined;
+  sentContext?: number | undefined;
+  sentExtensions?: number | undefined;
+  sentDevice?: number | undefined;
+  sentRequest?: number | undefined;
+  sentSession?: number | undefined;
+  inputTokens?: number | undefined;
+  cacheReadTokens?: number | undefined;
+  cacheWriteTokens?: number | undefined;
+  outputTokens?: number | undefined;
+  contextTokens?: number | undefined;
 }
 
 export interface LogEntry extends LogFields {
