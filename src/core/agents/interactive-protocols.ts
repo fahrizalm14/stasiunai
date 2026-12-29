@@ -138,7 +138,7 @@ export function interactiveProtocol(options: InteractiveOptions, send: RpcWrite,
   function start() {
     call('init', 'initialize', codex
       // The granular approval policy is part of the experimental API.
-      ? { clientInfo: { name: 'stasiunai', title: 'StasiunAI', version: '0.1.0' }, ...(auto ? { capabilities: { experimentalApi: true } } : {}) }
+      ? { clientInfo: { name: 'stasiunai', title: 'StasiunAI', version: '0.1.1' }, ...(auto ? { capabilities: { experimentalApi: true } } : {}) }
       : { protocolVersion: 1, clientCapabilities: {} });
   }
 

@@ -1,6 +1,6 @@
 {
   "name": "stasiunai",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Open-source macOS chat app to run Claude Code, Codex, and Antigravity (agy) CLI agents from one place, with shared memory, resumable sessions, and agent handoff",
   "keywords": [
     "claude-code",
