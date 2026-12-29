@@ -35,8 +35,8 @@ export interface AgentBrowserApi {
   console: (id: string, byAgent: boolean) => Promise<AgentPageAnswer>;
   /** Failed network requests (fetch/XHR/resources) recorded for the current document. */
   network?: (id: string) => Promise<AgentPageAnswer>;
-  /** Base64 JPEG of the visible part of the page. */
-  screenshot: (id: string) => Promise<AgentPageAnswer>;
+  /** Base64 JPEG of the visible part of the page. `byAgent` defaults to true. */
+  screenshot: (id: string, byAgent?: boolean) => Promise<AgentPageAnswer>;
   /** User-driven element picker in the isolated content world. */
   pickStart?: (id: string) => Promise<AgentPageAnswer>;
   pickPoll?: (id: string) => Promise<AgentPageAnswer>;

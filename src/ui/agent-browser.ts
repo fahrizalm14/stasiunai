@@ -7,6 +7,7 @@ import { resolveBrowserUrl } from '../core/browser-url.js';
 import type { PageErrors } from '../core/dev-server/fix-prompt.js';
 import { t } from '../core/i18n/index.js';
 import { createRelay, relayDirectory } from '../core/mcp/relay.js';
+import { MAX_REMOTE_FILE_BYTES } from '../core/remote/files.js';
 import type { AgentBrowserPlatform } from '../platform/agent-browser.js';
 import type { Platform } from '../platform/contract.js';
 import { createIcon } from './icons.js';
@@ -28,6 +29,7 @@ export interface AgentBrowserTurn {
 
 interface BrowserPanel {
   agentPage: (conv: object) => AgentPage;
+  browserPage?: (conv: object) => { id: string; alive: boolean; title: string; url: string } | null;
   showBrowser: () => void;
 }
 
@@ -239,5 +241,22 @@ export function createAgentBrowserControls<Conv extends { title: string }>({
     }
   }
 
-  return { bar, attach, beforeOpen, pageErrors, render, isUsingBrowser };
+  /** Read-only JPEG snapshot of the chat's Browser tab for a paired phone. */
+  async function snapshot(conv: Conv): Promise<{ bytes: Uint8Array<ArrayBuffer>; title: string; takenAt: number } | null> {
+    const api = (getPlatform() as AgentBrowserPlatform | null | undefined)?.agentBrowser;
+    const page = getPanel()?.browserPage?.(conv);
+    if (!api || !page) return null;
+    try {
+      const { url, value } = await api.screenshot(page.id, false);
+      const binary = atob(value);
+      if (!binary.length || binary.length > MAX_REMOTE_FILE_BYTES) return null;
+      const bytes = new Uint8Array(new ArrayBuffer(binary.length));
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      return { bytes, title: page.title || url || page.url, takenAt: Date.now() };
+    } catch {
+      return null;
+    }
+  }
+
+  return { bar, attach, beforeOpen, pageErrors, snapshot, render, isUsingBrowser };
 }

@@ -61,6 +61,7 @@ fn main() {
         "browser_agent_screenshot",
         "remote_get_executable_path",
         "remote_set_keep_alive",
+        "remote_set_prevent_sleep",
         "remote_get_launch_agent_status",
         "remote_set_launch_agent",
         "remote_listen",
@@ -82,6 +83,8 @@ fn main() {
         "remote_publish_conversation",
         "remote_publish_event",
         "remote_ack_command",
+        "remote_put_file",
+        "remote_take_upload",
     ];
     tauri_build::try_build(tauri_build::Attributes::new()
         .app_manifest(tauri_build::AppManifest::new().commands(commands)))

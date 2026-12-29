@@ -3,6 +3,7 @@ import { createRemotePairingService } from '../../src/core/remote/pairing.js';
 import { createRemoteGateway, type RemoteSocket } from '../../src/core/remote/server.js';
 import { createMemoryStorage } from '../../src/core/remote/storage.js';
 import { redactSecretsForChat } from '../../src/core/remote/tailscale.js';
+import { MAX_REMOTE_FILE_BYTES } from '../../src/core/remote/files.js';
 
 function createGatewayFixture(options: { now?: () => number; rateLimits?: { pairRequestPerMin?: number; pinPerMin?: number; wsTicketPerMin?: number } } = {}) {
   const nowFn = options.now ?? Date.now;
@@ -32,8 +33,8 @@ function createGatewayFixture(options: { now?: () => number; rateLimits?: { pair
   };
 }
 
-async function pairAndAuth(fixture: ReturnType<typeof createGatewayFixture>, pin = '482913') {
-  await fixture.pairing.setHostPin(pin);
+async function pairAndAuth(fixture: ReturnType<typeof createGatewayFixture>, pin = '482913', setPin = true) {
+  if (setPin) await fixture.pairing.setHostPin(pin);
   const challenge = fixture.pairing.createPairingChallenge({
     hostId: 'host-sec',
     hostName: 'Mac Keamanan',
@@ -46,6 +47,53 @@ async function pairAndAuth(fixture: ReturnType<typeof createGatewayFixture>, pin
 }
 
 describe('Remote security hardening', () => {
+  test('file transfers require a session and are scoped by owner, direction, expiry and size', async () => {
+    let now = Date.now();
+    const fixture = createGatewayFixture({ now: () => now });
+    const first = await pairAndAuth(fixture);
+    const second = await pairAndAuth(fixture, '482913', false);
+    const id = '0'.repeat(32);
+    const bytes = new Uint8Array([0, 1, 255]);
+    const route = 'http://127.0.0.1:47821/remote/files';
+    const request = (method: string, session?: typeof first, fileId?: string, body?: Uint8Array<ArrayBuffer>) =>
+      fixture.gateway.handleRequest(new Request(route, {
+        method, body, headers: {
+          ...(session ? { 'x-stasiun-device-token': session.deviceToken, 'x-stasiun-session-token': session.sessionToken } : {}),
+          ...(fileId ? { 'x-stasiun-file-id': fileId } : {}),
+        },
+      }));
+
+    expect((await request('POST', undefined, undefined, bytes)).status).toBe(401);
+    expect((await request('GET', undefined, id)).status).toBe(401);
+    expect(fixture.gateway.publishFile(first.deviceId, id, bytes)).toBe(true);
+    expect((await request('GET', second, id)).status).toBe(404);
+    expect((await request('GET', first, 'wrong')).status).toBe(404);
+    expect(fixture.gateway.takeUpload(first.deviceId, id)).toBeUndefined();
+    expect((await request('HEAD', first, id)).status).toBe(405);
+    const download = await request('GET', first, id);
+    expect(download.status).toBe(200);
+    expect(download.headers.get('cache-control')).toBe('no-store');
+    expect(download.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(new Uint8Array(await download.arrayBuffer())).toEqual(bytes);
+    expect((await request('GET', first, id)).status).toBe(404);
+    expect(fixture.gateway.publishFile(first.deviceId, id, bytes)).toBe(true);
+    now += 300_000;
+    expect((await request('GET', first, id)).status).toBe(404);
+    expect((await request('POST', first, undefined, new Uint8Array(MAX_REMOTE_FILE_BYTES + 1))).status).toBe(413);
+
+    const uploaded = await request('POST', first, undefined, bytes);
+    expect(uploaded.status).toBe(200);
+    const uploadId = (await uploaded.json() as { id: string }).id;
+    expect(fixture.gateway.takeUpload(second.deviceId, uploadId)).toBeUndefined();
+    expect((await request('GET', first, uploadId)).status).toBe(404);
+    expect(fixture.gateway.takeUpload(first.deviceId, uploadId)).toEqual(bytes);
+    const pending = await request('POST', first, undefined, bytes);
+    const pendingId = (await pending.json() as { id: string }).id;
+    await fixture.pairing.revokeDevice(first.deviceId);
+    expect(fixture.gateway.takeUpload(first.deviceId, pendingId)).toBeUndefined();
+    expect((await request('GET', first, id)).status).toBe(401);
+  });
+
   test('sweeps expired pairing challenges so they cannot be requested or approved later', async () => {
     let clock = 1_000_000;
     const { pairing } = createGatewayFixture({ now: () => clock });

@@ -60,6 +60,7 @@
     "allow-browser-agent-screenshot",
     "allow-remote-get-executable-path",
     "allow-remote-set-keep-alive",
+    "allow-remote-set-prevent-sleep",
     "allow-remote-get-launch-agent-status",
     "allow-remote-set-launch-agent",
     "allow-remote-listen",
@@ -80,6 +81,8 @@
     "allow-remote-publish-workspace",
     "allow-remote-publish-conversation",
     "allow-remote-publish-event",
-    "allow-remote-ack-command"
+    "allow-remote-ack-command",
+    "allow-remote-put-file",
+    "allow-remote-take-upload"
   ]
 }

@@ -15,6 +15,7 @@ mod reap;
 mod relay;
 mod remote;
 mod remote_compress;
+mod remote_files;
 mod remote_ipc;
 mod remote_pairing;
 mod remote_server;
@@ -70,6 +71,7 @@ pub struct Host {
     remote: Arc<remote_server::RemoteRuntime>,
     data_lock: Mutex<Option<Child>>,
     quit_guard: Mutex<Option<lifecycle::QuitGuard>>,
+    sleep_guard: Mutex<remote::SleepGuard>,
     keep_alive_on_close: AtomicBool,
 }
 
@@ -179,6 +181,7 @@ fn main() {
         remote,
         data_lock: Mutex::default(),
         quit_guard: Mutex::default(),
+        sleep_guard: Mutex::default(),
         keep_alive_on_close: AtomicBool::new(false),
     };
     host.cache_login_path();
@@ -205,13 +208,14 @@ fn main() {
             browser_agent::browser_agent_pick_poll, browser_agent::browser_agent_pick_cancel,
             diagnostics::app_previous_exit,
             lifecycle::app_lock_data, lifecycle::app_set_quit_guard, relay::relay_listen, relay::relay_send,
-            remote::remote_get_executable_path, remote::remote_set_keep_alive, remote::remote_get_launch_agent_status, remote::remote_set_launch_agent,
+            remote::remote_get_executable_path, remote::remote_set_keep_alive, remote::remote_set_prevent_sleep, remote::remote_get_launch_agent_status, remote::remote_set_launch_agent,
             remote_ipc::remote_listen, remote_ipc::remote_get_state, remote_ipc::remote_set_enabled,
             remote_ipc::remote_update_settings, remote_ipc::remote_set_pin, remote_ipc::remote_create_challenge,
             remote_ipc::remote_get_pending_pairing, remote_ipc::remote_approve_pairing, remote_ipc::remote_reject_pairing,
             remote_ipc::remote_list_devices, remote_ipc::remote_disconnect_device, remote_ipc::remote_disconnect_all,
             remote_ipc::remote_revoke_device, remote_ipc::remote_remove_device, remote_ipc::remote_unlock_device, remote_ipc::remote_publish_workspace,
             remote_ipc::remote_publish_conversation, remote_ipc::remote_publish_event, remote_ipc::remote_ack_command,
+            remote_ipc::remote_put_file, remote_ipc::remote_take_upload,
         ])
         .setup(move |app| {
             {
@@ -290,6 +294,7 @@ fn main() {
             RunEvent::Exit => {
                 app.state::<diagnostics::Session>().finish();
                 let host = app.state::<Host>();
+                host.sleep_guard.lock().unwrap().release();
                 host.remote.stop_server();
                 notifications::disconnect();
                 remote_ipc::disconnect_listener();

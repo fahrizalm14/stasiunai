@@ -35,3 +35,20 @@ export function bindQuitGuard(
   setInterval(sync, CHECK_MS);
   sync();
 }
+
+/** Report idle-sleep prevention only when work starts or all work finishes, retrying after errors. */
+export function bindPreventSleep(
+  subscribe: (listener: () => void) => unknown,
+  read: () => boolean,
+  report: (active: boolean) => Promise<void>,
+): void {
+  let sent: boolean | null = null;
+  function sync() {
+    const next = read();
+    if (next === sent) return;
+    sent = next;
+    report(next).catch(() => { sent = null; });
+  }
+  subscribe(sync);
+  sync();
+}

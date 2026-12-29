@@ -45,6 +45,7 @@ const IMAGE_DATA = /"type"\s*:\s*"image"|"media_type"\s*:\s*"image\/|data:image\
 export interface StepHandlers {
   artifactForStep?: (step: AgentStep) => string | undefined;
   onOpenArtifact?: (path: string) => void;
+  canOpenArtifact?: () => boolean;
   onOpenChanges?: (path: string) => void;
   onOpenLocalLink?: (href: string) => void;
   displayPath?: (path: string) => string;
@@ -245,7 +246,7 @@ function createStepRow(handlers: StepHandlers = {}): StepRow {
       }
       // A file step shows its file-type icon in place of the operation icon; the kind label still names the operation.
       kindIcon.hidden = Boolean(fileName);
-      openLink.hidden = !artifactPath || !handlers.onOpenArtifact;
+      openLink.hidden = !artifactPath || !handlers.onOpenArtifact || handlers.canOpenArtifact?.() === false;
       openLink.setAttribute('aria-label', `Buka ${artifactPath.split('/').pop() || 'artefak'} di panel`);
       const expandable = hasDetail(step);
       summary.setAttribute('aria-disabled', String(!expandable));

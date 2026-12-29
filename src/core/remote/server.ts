@@ -3,6 +3,7 @@
 // - Binds strictly to 127.0.0.1 (never publishes dev/bridge.ts or runs Tailscale Funnel automatically).
 // - Every data, command, event, WebSocket, and PIN endpoint rejects unauthenticated/unpaired callers.
 // - Disconnecting or revoking a device immediately closes all of its active WebSocket connections.
+import { createRemoteFileStore, MAX_REMOTE_FILE_BYTES, readRemoteFile, RemoteUploadTimeout } from './files.js';
 import { randomToken, timingSafeEqual } from './crypto.js';
 import type { HostCommand, HostWorkspaceSnapshot } from './host-manager.js';
 import type { ReconnectEvent } from './background-service.js';
@@ -86,7 +87,9 @@ function isHostCommand(value: unknown): value is HostCommand {
     || obj.type === 'new_chat'
     || obj.type === 'set_model'
     || obj.type === 'queue_action'
-    || obj.type === 'set_permission' || obj.type === 'refresh_quota';
+    || obj.type === 'set_permission' || obj.type === 'refresh_quota' || obj.type === 'retry_message'
+    || obj.type === 'rename_chat' || obj.type === 'pin_chat' || obj.type === 'archive_chat'
+    || obj.type === 'open_artifact' || obj.type === 'browser_snapshot';
   const validPayload = typeof obj.payload === 'object' && obj.payload !== null && !Array.isArray(obj.payload);
   return validType && validPayload;
 }
@@ -142,6 +145,8 @@ export function createRemoteGateway(options: RemoteGatewayOptions) {
   const socketsByDevice = new Map<string, Set<RemoteSocket>>();
   const approvedTokens = new Map<string, { token: string; deviceId: string; deviceToken: string; expiresAt: number }>();
   const wsTickets = new Map<string, { deviceId: string; expiresAt: number }>();
+  const files = createRemoteFileStore(nowFn);
+  let activeUploads = 0;
   const rateBuckets = new Map<string, number[]>();
 
   function sweepEphemeral(now = nowFn()): void {
@@ -187,6 +192,7 @@ export function createRemoteGateway(options: RemoteGatewayOptions) {
 
   /** Immediately close every live WebSocket for the given devices. */
   function terminateDevices(deviceIds: readonly string[], reason = 'Akses diakhiri dari host lokal.'): void {
+    files.removeDevices(deviceIds);
     for (const id of deviceIds) {
       const set = socketsByDevice.get(id);
       if (!set) continue;
@@ -199,6 +205,7 @@ export function createRemoteGateway(options: RemoteGatewayOptions) {
 
   /** Close every active remote WebSocket (for example when Remote is switched off). */
   function terminateAll(reason = 'Remote dimatikan di host lokal.'): void {
+    files.clear();
     terminateDevices([...socketsByDevice.keys()], reason);
   }
 
@@ -209,6 +216,7 @@ export function createRemoteGateway(options: RemoteGatewayOptions) {
         .filter(device => device.connected && !device.locked && !device.revoked)
         .map(device => device.id),
     );
+    files.sweep(allowed);
     const stale = [...socketsByDevice.keys()].filter(id => !allowed.has(id));
     if (stale.length) terminateDevices(stale, reason);
   }
@@ -378,6 +386,40 @@ export function createRemoteGateway(options: RemoteGatewayOptions) {
       return json(200, { ok: true, turnId, fromSeq, events });
     }
 
+    if (pathname === '/remote/files') {
+      if (method !== 'POST' && method !== 'GET') return json(405, { ok: false, code: 'METHOD_NOT_ALLOWED' });
+      const check = await requireAuth(request);
+      if (!check.ok) return check.response;
+      if (method === 'GET') {
+        const bytes = files.take(check.deviceId, request.headers.get('x-stasiun-file-id') ?? '', 'download');
+        if (!bytes) return json(404, { ok: false, code: 'FILE_NOT_FOUND', message: 'File tidak tersedia atau sudah kedaluwarsa.' });
+        return new Response(bytes, { headers: {
+          'content-type': 'application/octet-stream', 'content-disposition': 'attachment',
+          'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
+        } });
+      }
+      if (activeUploads >= 4) return json(429, { ok: false, code: 'FILE_BUSY' });
+      if (Number(request.headers.get('content-length')) > MAX_REMOTE_FILE_BYTES) {
+        return json(413, { ok: false, code: 'FILE_TOO_LARGE' });
+      }
+      activeUploads++;
+      try {
+        const bytes = await readRemoteFile(request.body);
+        if (!bytes) return json(413, { ok: false, code: 'FILE_TOO_LARGE' });
+        const current = await requireAuth(request);
+        if (!current.ok) return current.response;
+        const id = randomToken(16);
+        return files.put(current.deviceId, id, 'upload', bytes)
+          ? json(200, { ok: true, id })
+          : json(429, { ok: false, code: 'FILE_BUSY' });
+      } catch (error) {
+        if (error instanceof RemoteUploadTimeout) return json(408, { ok: false, code: 'UPLOAD_TIMEOUT' });
+        return json(413, { ok: false, code: 'FILE_TOO_LARGE' });
+      } finally {
+        activeUploads--;
+      }
+    }
+
     if (method === 'POST' && pathname === '/remote/command') {
       const check = await requireAuth(request);
       if (!check.ok) return check.response;
@@ -489,6 +531,11 @@ export function createRemoteGateway(options: RemoteGatewayOptions) {
 
   return {
     handleRequest,
+    publishFile(device: string, id: string, bytes: Uint8Array<ArrayBuffer>) {
+      const available = options.isEnabled() && options.pairing.listDevices().some(item => item.id === device && item.connected && !item.revoked && !item.locked);
+      return available && files.put(device, id, 'download', bytes);
+    },
+    takeUpload: (device: string, id: string) => files.take(device, id, 'upload'),
     authorizeWebSocket,
     trackSocket,
     untrackSocket,

@@ -1,6 +1,7 @@
 // Shared serializable snapshot of a StasiunAI conversation for the unified Remote host
 // and mobile browser client. Preserves step identity, order, checklist items, and approvals.
 import type { StepInfo } from '../types.js';
+import { MISSING_SESSION_CODE } from '../agents/missing-session.js';
 import type { AgentStep, ChatMessage, Conversation } from '../../ui/state.js';
 
 export interface RemoteStepSnapshot {
@@ -49,6 +50,9 @@ export interface RemoteMessageSnapshot {
   activity?: ChatMessage['activity'];
   notes?: string[];
   error?: { code?: string; message: string } | null;
+  /** Absent on older hosts. The retry context stays on the Mac. */
+  canRetry?: true;
+  managedArtifacts?: true;
   steps?: RemoteStepSnapshot[];
   checklist?: RemoteChecklistItem[];
   approvals?: RemoteApprovalSnapshot[];
@@ -122,6 +126,7 @@ const MAX_STEPS_PER_MESSAGE = 120;
 const MAX_TEXT_CHARS = 32_000;
 const MAX_DETAIL_CHARS = 1_200;
 const MAX_DIFF_LINES = 80;
+export const MAX_DIFF_LINE_CHARS = 300;
 const MAX_INFO_FILES = 40;
 
 export function truncate(text: string, max: number): string {
@@ -162,13 +167,17 @@ function extractTodosFromStep(step: AgentStep): RemoteChecklistItem[] {
 
 function snapshotInfo(info: StepInfo | undefined): StepInfo | undefined {
   if (!info) return undefined;
+  const diff = Array.isArray(info.diff) ? info.diff : [];
+  const shownDiff = diff.slice(0, MAX_DIFF_LINES);
+  const diffTruncated = diff.length > MAX_DIFF_LINES
+    || shownDiff.some(line => line.length > MAX_DIFF_LINE_CHARS || /^@… \d+ baris lagi$/.test(line));
   return {
     op: info.op,
     ...(info.path ? { path: truncate(info.path, 260) } : {}),
     ...(typeof info.added === 'number' ? { added: info.added } : {}),
     ...(typeof info.removed === 'number' ? { removed: info.removed } : {}),
-    ...(Array.isArray(info.diff) && info.diff.length
-      ? { diff: info.diff.slice(0, MAX_DIFF_LINES).map(line => truncate(line, 300)) } : {}),
+    ...(shownDiff.length ? { diff: shownDiff.map(line => truncate(line, MAX_DIFF_LINE_CHARS)) } : {}),
+    ...(diffTruncated ? { diffTruncated: true } : {}),
     ...(info.command ? { command: truncate(info.command, MAX_DETAIL_CHARS) } : {}),
     ...(Array.isArray(info.files) && info.files.length
       ? { files: info.files.slice(0, MAX_INFO_FILES).map(file => ({ ...file, path: truncate(file.path, 260) })) } : {}),
@@ -232,7 +241,10 @@ function snapshotMessage(msg: ChatMessage): RemoteMessageSnapshot {
     ...(typeof msg.durationMs === 'number' ? { durationMs: msg.durationMs } : {}),
     ...(msg.activity ? { activity: msg.activity } : {}),
     ...(msg.notes?.length ? { notes: msg.notes.slice(-10).map(n => truncate(n, 300)) } : {}),
+    ...(msg.managedArtifacts ? { managedArtifacts: true } : {}),
     ...(msg.error ? { error: { ...(msg.error.code ? { code: msg.error.code } : {}), message: truncate(msg.error.message, 500) } } : {}),
+    ...(msg.role === 'assistant' && msg.status === 'error' && msg.error && msg.error.code !== MISSING_SESSION_CODE
+      ? { canRetry: true } : {}),
     ...(steps.length > 0 ? { steps } : {}),
     ...(checklist.length > 0 ? { checklist } : {}),
     ...(approvals.length > 0 ? { approvals } : {}),

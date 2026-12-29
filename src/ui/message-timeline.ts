@@ -114,6 +114,7 @@ export function createMessageTimeline(handlers: StepHandlers = {}, options: Work
       if (deliveries === null && precedingStep === answerKey && !live && /^Artefak:[ \t]+/im.test(segment)) {
         files ??= createAnswerFiles({
           onOpenArtifact: handlers.onOpenArtifact,
+          canOpenArtifact: handlers.canOpenArtifact,
           onOpenChanges: handlers.onOpenChanges,
           displayPath: handlers.displayPath,
         });

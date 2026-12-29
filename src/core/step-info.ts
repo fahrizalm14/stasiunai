@@ -96,7 +96,7 @@ function editInfo(path: string, pairs: Pair[], op: StepInfo['op'] = 'edit'): Ste
 }
 
 /**
- * Extract line stats and capped diff lines from a unified diff string when a CLI provides one.
+ * Extract line stats and diff lines from a unified diff string when a CLI provides one.
  */
 function parseUnifiedDiff(text: string): LineDiff | null {
   if (!text.trim()) return null;
@@ -110,7 +110,7 @@ function parseUnifiedDiff(text: string): LineDiff | null {
     else if (raw.startsWith('-')) { removed += 1; lines.push(raw); }
     else if (raw.startsWith(' ')) lines.push(raw);
   }
-  return lines.length ? { added, removed, diff: capDiff(lines) } : null;
+  return lines.length ? { added, removed, diff: lines } : null;
 }
 
 /** Read the first non-nullish text-like field of a todo item, as `??` does. */
@@ -200,11 +200,15 @@ export function codexStepInfo(item: unknown): StepInfo | undefined {
       // Per-file counts keep multi-file patches from showing +0 −0 in summaries.
       const withPath = changes.filter(change => str(field(change, 'path')));
       const pieces = withPath.map(change => parseUnifiedDiff(str(field(change, 'diff')) || str(field(change, 'patch'))));
+      let offset = 0;
       pieces.forEach((piece, index) => {
         const target = files[index];
         if (piece && target) {
           target.added = piece.added;
           target.removed = piece.removed;
+          const end = offset + piece.diff.length;
+          if (files.length > 1 && withPath.length === changes.length) target.diffRange = [offset, end];
+          offset = end;
         }
       });
       const diffParts = changes.map(change => str(field(change, 'diff')) || str(field(change, 'patch'))).filter(Boolean);
@@ -214,7 +218,7 @@ export function codexStepInfo(item: unknown): StepInfo | undefined {
         op: files.length === 1 ? files[0].op : 'edit',
         path: files[0].path,
         files,
-        ...(parsed ? { added: parsed.added, removed: parsed.removed, diff: parsed.diff } : {}),
+        ...(parsed ? { added: parsed.added, removed: parsed.removed, diff: capDiff(parsed.diff) } : {}),
       };
     }
     case 'todo_list':
@@ -323,11 +327,16 @@ function sanitizeFile(file: unknown): FileChange[] {
   if (!path || !isFileOp(op)) return [];
   const added = countValue(field(file, 'added'));
   const removed = countValue(field(file, 'removed'));
+  const range = field(file, 'diffRange');
+  const start = isList(range) && range.length === 2 ? range[0] : undefined;
+  const end = isList(range) && range.length === 2 ? range[1] : undefined;
   return [{
     path,
     op,
     ...(added !== undefined ? { added } : {}),
     ...(removed !== undefined ? { removed } : {}),
+    ...(typeof start === 'number' && Number.isSafeInteger(start) && start >= 0
+      && typeof end === 'number' && Number.isSafeInteger(end) && end > start ? { diffRange: [start, end] } : {}),
   }];
 }
 

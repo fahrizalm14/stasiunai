@@ -149,11 +149,44 @@ pub fn remote_publish_event(gate: State<'_, Host>, event: Value) {
 }
 
 #[tauri::command(async)]
-pub fn remote_ack_command(gate: State<'_, Host>, command_id: String, ok: bool, message: Option<String>) {
-    gate.remote.broadcast_event(&json!({
+pub fn remote_ack_command(gate: State<'_, Host>, command_id: String, ok: bool, message: Option<String>, device_id: Option<String>) {
+    let event = json!({
         "type": "command_ack",
         "commandId": command_id,
         "ok": ok,
         "message": message,
-    }));
+    });
+    if let Some(device) = device_id {
+        gate.remote.send_device_event(&device, &event);
+    } else {
+        gate.remote.broadcast_event(&event);
+    }
+}
+
+#[tauri::command]
+pub fn remote_put_file(gate: State<'_, Host>, request: tauri::ipc::Request<'_>) -> Result<(), Fail> {
+    use crate::remote_files::{Direction, MAX_FILE_BYTES};
+    let get_header = |name| request.headers().get(name).and_then(|value| value.to_str().ok()).unwrap_or("");
+    let invalid = || Fail::new("REMOTE_FILE", "Data file tidak valid.");
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) if bytes.len() <= MAX_FILE_BYTES => axum::body::Bytes::copy_from_slice(bytes),
+        tauri::ipc::InvokeBody::Json(Value::Array(bytes)) if bytes.len() <= MAX_FILE_BYTES => {
+            let bytes = bytes.iter().map(|value| u8::try_from(value.as_u64()?).ok())
+                .collect::<Option<Vec<_>>>().ok_or_else(invalid)?;
+            axum::body::Bytes::from(bytes)
+        }
+        _ => return Err(invalid()),
+    };
+    if !gate.remote.put_file(get_header("x-stasiun-device-id"), get_header("x-stasiun-file-id"), Direction::Download, bytes) {
+        return Err(Fail::new("REMOTE_FILE", "File tidak dapat disiapkan untuk perangkat ini."));
+    }
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn remote_take_upload(gate: State<'_, Host>, device_id: String, file_id: String) -> Result<tauri::ipc::Response, Fail> {
+    use crate::remote_files::Direction;
+    let bytes = gate.remote.take_file(&device_id, &file_id, Direction::Upload)
+        .ok_or_else(|| Fail::new("REMOTE_FILE", "Lampiran tidak tersedia atau sudah kedaluwarsa."))?;
+    Ok(tauri::ipc::Response::new(bytes.to_vec()))
 }

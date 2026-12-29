@@ -101,6 +101,8 @@ export function parseWorkspaceSnapshot(raw: string | null, fallbackHostName: str
       settings: {
         defaultAgent: typeof settingsObj.defaultAgent === 'string' ? settingsObj.defaultAgent : empty.settings.defaultAgent,
         defaultCwd: typeof settingsObj.defaultCwd === 'string' ? settingsObj.defaultCwd : empty.settings.defaultCwd,
+        ...(settingsObj.fileTransfers === true ? { fileTransfers: true } : {}),
+        ...(settingsObj.manageChats === true ? { manageChats: true } : {}),
         hostName: typeof settingsObj.hostName === 'string' ? settingsObj.hostName : fallbackHostName,
       },
     };
@@ -146,7 +148,8 @@ export function isValidHostCommand(value: unknown): value is HostCommand {
     || type === 'new_chat'
     || type === 'set_model'
     || type === 'queue_action'
-    || type === 'set_permission' || type === 'refresh_quota';
+    || type === 'set_permission' || type === 'refresh_quota' || type === 'retry_message'
+    || type === 'rename_chat' || type === 'pin_chat' || type === 'archive_chat' || type === 'open_artifact' || type === 'browser_snapshot';
   return validType && isRecord(value.payload);
 }
 

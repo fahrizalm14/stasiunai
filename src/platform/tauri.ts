@@ -5,7 +5,7 @@ import type { BrowserApi, BrowserArea, BrowserEvent, BrowserPageState, ExecResul
 type Channel<T> = { onmessage: (message: T) => void };
 interface TauriApi {
   core: {
-    invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
+    invoke<T>(command: string, args?: Record<string, unknown> | Uint8Array<ArrayBuffer>, options?: { headers: Record<string, string> }): Promise<T>;
     Channel: new <T>() => Channel<T>;
   };
 }
@@ -222,7 +222,7 @@ function createAgentBrowserApi(): AgentBrowserApi {
     read: id => call<AgentPageAnswer>('browser_agent_read', { id }),
     console: (id, byAgent) => call<AgentPageAnswer>('browser_agent_console', { id, byAgent }),
     network: id => call<AgentPageAnswer>('browser_agent_network', { id }),
-    screenshot: id => call<AgentPageAnswer>('browser_agent_screenshot', { id }),
+    screenshot: (id, byAgent = true) => call<AgentPageAnswer>('browser_agent_screenshot', { id, byAgent }),
     pickStart: id => call<AgentPageAnswer>('browser_agent_pick_start', { id }),
     pickPoll: id => call<AgentPageAnswer>('browser_agent_pick_poll', { id }),
     pickCancel: id => call<AgentPageAnswer>('browser_agent_pick_cancel', { id }),
@@ -337,6 +337,11 @@ export function setTauriKeepAliveOnClose(keepAlive: boolean) {
   return call<void>('remote_set_keep_alive', { keepAlive });
 }
 
+/** Prevent the Mac from idle-sleeping while any agent is working. */
+export function setTauriPreventSleep(active: boolean) {
+  return call<void>('remote_set_prevent_sleep', { active });
+}
+
 /** Install or remove the macOS LaunchAgent plist for starting StasiunAI at login. */
 export function setTauriLaunchAgent(enabled: boolean, label: string, plistXml: string | null) {
   return call<boolean>('remote_set_launch_agent', { enabled, label, plistXml });
@@ -394,7 +399,8 @@ export interface TauriRemoteEvent {
     command: {
       id?: string;
       type: 'send_message' | 'stop_turn' | 'approve' | 'deny' | 'update_settings' | 'open_conversation'
-    | 'new_chat' | 'set_model' | 'queue_action' | 'set_permission' | 'refresh_quota';
+    | 'new_chat' | 'set_model' | 'queue_action' | 'set_permission' | 'refresh_quota' | 'retry_message'
+    | 'rename_chat' | 'pin_chat' | 'archive_chat' | 'open_artifact' | 'browser_snapshot';
       payload?: Record<string, unknown>;
     };
   };
@@ -485,6 +491,18 @@ export function publishTauriRemoteEvent(event: unknown) {
   return call<void>('remote_publish_event', { event });
 }
 
-export function ackTauriRemoteCommand(commandId: string, ok: boolean, message?: string) {
-  return call<void>('remote_ack_command', { commandId, ok, ...(message ? { message } : {}) });
+export function ackTauriRemoteCommand(commandId: string, ok: boolean, message?: string, deviceId?: string) {
+  return call<void>('remote_ack_command', { commandId, ok, ...(message ? { message } : {}), ...(deviceId ? { deviceId } : {}) });
+}
+
+
+export function putTauriRemoteFile(deviceId: string, fileId: string, bytes: Uint8Array<ArrayBuffer>) {
+  return api()!.core.invoke<void>('remote_put_file', bytes, {
+    headers: { 'x-stasiun-device-id': deviceId, 'x-stasiun-file-id': fileId },
+  });
+}
+
+export async function takeTauriRemoteUpload(deviceId: string, fileId: string): Promise<ArrayBuffer> {
+  const data = await call<ArrayBuffer | number[]>('remote_take_upload', { deviceId, fileId });
+  return data instanceof ArrayBuffer ? data : Uint8Array.from(data).buffer;
 }

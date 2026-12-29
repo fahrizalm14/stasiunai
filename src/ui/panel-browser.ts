@@ -701,6 +701,16 @@ export function createBrowserTab(
     state.blockedDownload = null;
   }
 
+  /** Read-only snapshot target for one chat: the tab the user has selected. Does not create a history entry or mutate UI state. */
+  function browserPage(conv: object): { id: string; alive: boolean; title: string; url: string } | null {
+    const chat = chats.get(conv);
+    const state = chat?.tabs.find(tab => tab.id === chat.activeTabId);
+    if (!state?.alive) return null;
+    const url = currentUrl(state);
+    if (!url) return null;
+    return { id: state.id, alive: state.alive, title: state.title, url };
+  }
+
   /** Tabs and active agent page of one chat. Switching the user's tab never moves the agent. */
   function agentPage(conv: object): AgentPage {
     const chat = chatState(conv);
@@ -826,6 +836,7 @@ export function createBrowserTab(
   return {
     open,
     agentPage,
+    browserPage,
     /** Each chat keeps its own tabs; native webviews stay alive in the host LRU pool until evicted or closed. */
     setConversation(conv: object | null | undefined) {
       const next = conv ?? noChat;

@@ -1,11 +1,18 @@
 import { describe, expect, test } from 'bun:test';
 import type { HostCommand } from '../../src/core/remote/host-manager.js';
-import { createRemoteCommandHandler } from '../../src/ui/remote-command-handler.js';
-import { createConversation, type Conversation } from '../../src/ui/state.js';
+import { createRemoteCommandHandler, type RemoteCommandHandlerOptions } from '../../src/ui/remote-command-handler.js';
+import { createConversation, type ChatMessage, type Conversation } from '../../src/ui/state.js';
 
 const NEW_ID = '7d0f8a52-3c1e-4b7a-9d55-0a1b2c3d4e5f';
 
-function setup(options: { ready?: boolean; loadError?: string; submit?: 'reject' | 'throw'; gate?: Promise<void>; keepsChat?: boolean } = {}) {
+function setup(options: {
+  ready?: boolean; loadError?: string; submit?: 'reject' | 'throw'; gate?: Promise<void>; keepsChat?: boolean;
+  retry?: 'confirm' | 'reject';
+  takeUpload?: RemoteCommandHandlerOptions['takeUpload'];
+  openArtifact?: RemoteCommandHandlerOptions['openArtifact'];
+  browserSnapshot?: RemoteCommandHandlerOptions['browserSnapshot'];
+  now?: () => number;
+} = {}) {
   const open = createConversation({ id: 'open', loaded: true });
   const idle = createConversation({ id: 'idle', loaded: false });
   const published: string[] = [];
@@ -15,6 +22,9 @@ function setup(options: { ready?: boolean; loadError?: string; submit?: 'reject'
   const discarded: string[] = [];
   const queueActions: string[] = [];
   const quotaReads: string[] = [];
+  const retried: string[] = [];
+  const attached: string[] = [];
+  let pinChanges = 0;
   const many = Array.from({ length: 8 }, (_, i) => createConversation({ id: `c${i}`, loaded: true }));
   const handler = createRemoteCommandHandler({
     getConversations: () => [open, idle, ...many, ...created],
@@ -25,11 +35,23 @@ function setup(options: { ready?: boolean; loadError?: string; submit?: 'reject'
       else conv.loaded = true;
     },
     publish: (conv, opts) => { published.push(`${conv.id}:${conv.loaded}:${opts?.force ?? false}`); },
-    submit: async (conv, text) => {
+    takeUpload: options.takeUpload,
+    openArtifact: options.openArtifact,
+    browserSnapshot: options.browserSnapshot,
+    now: options.now,
+    submit: async (conv, text, files, clientKey) => {
       await options.gate;
       if (options.submit === 'throw') throw new Error('gagal');
       if (options.submit === 'reject') return false;
       submitted.push(`${conv.id}:${text}`);
+      if (files) attached.push(`${conv.id}:${files.map(file => file.content).join(',')}:${clientKey}`);
+      return true;
+    },
+    retry: async (conv, message, onNeedsConfirmation) => {
+      retried.push(`${conv.id}:${message.id}:${conv.loaded}`);
+      if (options.retry === 'confirm') onNeedsConfirmation();
+      if (options.retry) return false;
+      message.status = 'superseded';
       return true;
     },
     stop: () => {},
@@ -50,19 +72,141 @@ function setup(options: { ready?: boolean; loadError?: string; submit?: 'reject'
       ? { agent: 'codex', model: 'gpt', effort: 'high' } : null,
     setModel: (conv, choice) => { conv.activeAgent = choice.agent; conv.activeModel = choice.model; conv.activeEffort = choice.effort; },
     setPermission: async (conv, permission) => { conv.activePermission = permission ?? 'edit'; conv.permissionOverride = permission !== null; },
+    manageChats: {
+      async rename(id, title) {
+        if (id === 'idle') idle.title = title;
+      },
+      async pin(id, pinned) {
+        if (id === 'idle' && Boolean(idle.pinned) !== pinned) {
+          pinChanges++;
+          idle.pinned = pinned;
+        }
+      },
+      async archive(id) {
+        if (id === 'idle') idle.archived = true;
+      },
+    },
     refreshQuota: () => { quotaReads.push('read'); },
   });
   const run = (type: HostCommand['type'], payload: Record<string, unknown>) => handler.handle('hp', { type, payload });
-  return { handler, run, open, idle, published, submitted, approvals, created, discarded, queueActions, quotaReads };
+  return { handler, run, open, idle, published, submitted, attached, approvals, created, discarded, queueActions, quotaReads, retried, pinChanges: () => pinChanges };
+}
+
+function failedMessage(status: ChatMessage['status'] = 'error'): ChatMessage {
+  return { id: 'm1', role: 'assistant', createdAt: 1, status, error: { message: 'Gagal.' } };
 }
 
 describe('Phone command handler', () => {
+  test('captures browser snapshots with per-phone cooldown and no fallback chat', async () => {
+    let clock = 10_000;
+    const seen: string[] = [];
+    let nextResult: { title: string; takenAt: number } | null = { title: 'Dashboard', takenAt: clock };
+    const { handler } = setup({
+      now: () => clock,
+      browserSnapshot: async (device, id, conv) => {
+        seen.push(`${device}:${id}:${conv.id}`);
+        return nextResult;
+      },
+    });
+    const transferId = 'b'.repeat(32);
+    const runAs = (device: string, payload: Record<string, unknown>) => handler.handle(device, { type: 'browser_snapshot', payload });
+
+    expect((await runAs('hp1', { conversationId: 'missing', transferId })).ok).toBe(false);
+    expect((await runAs('hp1', { transferId })).ok).toBe(false);
+    expect((await runAs('hp1', { conversationId: 'idle', transferId: 'bad' })).ok).toBe(false);
+
+    const first = await runAs('hp1', { conversationId: 'idle', transferId });
+    expect(first).toEqual({ ok: true, message: JSON.stringify({ title: 'Dashboard', takenAt: 10_000 }) });
+
+    // Cooldown applies per phone: hp1 is blocked for 2s, hp2 may request immediately.
+    const blocked = await runAs('hp1', { conversationId: 'idle', transferId });
+    expect(blocked).toEqual({ ok: false, message: 'Tunggu 2 detik sebelum memperbarui lagi.' });
+    expect((await runAs('hp2', { conversationId: 'idle', transferId })).ok).toBe(true);
+
+    clock += 2_000;
+    nextResult = null;
+    expect(await runAs('hp1', { conversationId: 'idle', transferId })).toEqual({
+      ok: false, message: 'Belum ada halaman yang dibuka di chat ini.',
+    });
+    expect(seen).toEqual([`hp1:${transferId}:idle`, `hp2:${transferId}:idle`, `hp1:${transferId}:idle`]);
+  });
+
+  test('loads artifacts from the specified chat and message for the requesting phone', async () => {
+    const opens: string[] = [];
+    const { run, idle } = setup({ openArtifact: async (device, id, conv, message, path) => {
+      opens.push(`${device}:${id}:${conv.id}:${conv.loaded}:${message.id}:${path}`);
+      return true;
+    } });
+    const payload = { conversationId: 'idle', messageId: 'm1', path: '/project/report.md', transferId: 'f'.repeat(32) };
+    expect((await run('open_artifact', payload)).ok).toBe(false);
+    idle.messages.push(failedMessage('done'));
+    expect((await run('open_artifact', { ...payload, conversationId: undefined })).ok).toBe(false);
+    expect((await run('open_artifact', { ...payload, conversationId: 'open' })).ok).toBe(false);
+    expect((await run('open_artifact', payload)).ok).toBe(true);
+    expect(opens).toEqual([`hp:${payload.transferId}:idle:true:m1:/project/report.md`]);
+  });
+
+  test('sends validated attachments to an existing or new chat with a scoped retry key', async () => {
+    const downloads: string[] = [];
+    const { run, attached } = setup({ takeUpload: async (device, id) => {
+      downloads.push(`${device}:${id}`);
+      return new TextEncoder().encode('contoh').buffer;
+    } });
+    const id = 'f'.repeat(32);
+    const attachmentRequest = 'a'.repeat(32);
+    const attachmentIds = [{ id, name: 'contoh.txt' }];
+    const payload = { conversationId: 'idle', text: '', attachmentIds, attachmentRequest };
+    expect((await run('send_message', { ...payload, conversationId: undefined })).ok).toBe(false);
+    expect((await run('send_message', { ...payload, questionMessageId: 'q1' })).ok).toBe(false);
+    expect((await run('send_message', { ...payload, attachmentRequest: null })).ok).toBe(false);
+    expect(downloads).toEqual([]);
+    expect((await run('send_message', payload)).ok).toBe(true);
+    expect((await run('new_chat', { ...payload, conversationId: NEW_ID })).ok).toBe(true);
+    expect((await run('new_chat', { ...payload, conversationId: NEW_ID })).ok).toBe(false);
+    expect(downloads).toEqual([`hp:${id}`, `hp:${id}`]);
+    expect(attached).toEqual([`idle:contoh:remote:hp:idle:${attachmentRequest}`, `${NEW_ID}:contoh:remote:hp:${NEW_ID}:${attachmentRequest}`]);
+  });
+
   test('opening an idle chat loads its history and publishes it, even when no CLI is ready', async () => {
     const { run, published, handler } = setup({ ready: false });
     expect((await run('open_conversation', { conversationId: 'idle' })).ok).toBe(true);
     expect(published).toEqual(['idle:true:true']);
     expect(handler.watchedIds().has('idle')).toBe(true);
     expect((await run('send_message', { conversationId: 'idle', text: 'halo' })).ok).toBe(false);
+  });
+
+  test('renames only the named chat and enforces the trimmed title length', async () => {
+    const { run, idle, open } = setup();
+    expect((await run('rename_chat', { conversationId: 'idle', title: '  Rencana  ' })).ok).toBe(true);
+    for (const title of [' ', 'x'.repeat(121), 10]) {
+      expect((await run('rename_chat', { conversationId: 'idle', title })).ok).toBe(false);
+    }
+    expect((await run('rename_chat', { title: 'Rencana' })).ok).toBe(false);
+    expect(idle.title).toBe('Rencana');
+    expect(open.title).not.toBe('Rencana');
+  });
+
+  test('accepts repeated pin requests for the same final state and rejects malformed state', async () => {
+    const { run, idle, open, pinChanges } = setup();
+    const pin = { conversationId: 'idle', pinned: true };
+    const results = await Promise.all([run('pin_chat', pin), run('pin_chat', pin)]);
+    expect(results.every(result => result.ok)).toBe(true);
+    expect(idle.pinned).toBe(true);
+    expect(open.pinned).toBeFalsy();
+    expect(pinChanges()).toBe(1);
+    expect((await run('pin_chat', { ...pin, pinned: 'false' })).ok).toBe(false);
+    expect((await run('pin_chat', { ...pin, pinned: false })).ok).toBe(true);
+    expect(idle.pinned).toBe(false);
+  });
+
+  test('archives the requested chat and drops it from watched history', async () => {
+    const { run, handler, idle, open } = setup();
+    await run('open_conversation', { conversationId: 'idle' });
+    expect((await run('archive_chat', { conversationId: 'idle' })).ok).toBe(true);
+    expect(idle.archived).toBe(true);
+    expect(open.archived).toBeFalsy();
+    expect(handler.watchedIds().has('idle')).toBe(false);
+    expect((await run('archive_chat', { conversationId: 'missing' })).ok).toBe(false);
   });
 
   test('a failed load is reported and still published, so the phone can show the reason', async () => {
@@ -85,6 +229,50 @@ describe('Phone command handler', () => {
     expect((await run('send_message', { conversationId: 'idle', text: '  ' })).ok).toBe(false);
     expect((await run('send_message', { conversationId: 'idle', text: 'x'.repeat(20_001) })).ok).toBe(false);
     expect(submitted).toEqual(['idle:halo']);
+  });
+
+  test('loads and retries only the requested background chat even if the open chat has the same message ID', async () => {
+    const { run, idle, open, handler, retried, published } = setup();
+    idle.messages.push(failedMessage());
+    open.messages.push(failedMessage());
+    const payload = { conversationId: 'idle', messageId: 'm1' };
+    expect(await run('retry_message', payload)).toEqual({ ok: true });
+    expect(idle.messages[0]?.status).toBe('superseded');
+    expect(open.messages[0]?.status).toBe('error');
+    expect((await run('retry_message', payload)).ok).toBe(false);
+    expect(retried).toEqual(['idle:m1:true']);
+    expect(published).toEqual(['idle:true:true']);
+    expect(handler.watchedIds().has('idle')).toBe(true);
+  });
+
+  test('refuses missing chat/message IDs and messages that have not failed', async () => {
+    const { run, idle, open, retried } = setup();
+    idle.messages.push(failedMessage('done'));
+    open.messages.push(failedMessage());
+    for (const payload of [
+      { conversationId: 'idle', messageId: 'm1' },
+      { conversationId: 'idle', messageId: 'missing' },
+      { conversationId: 'idle' },
+      { conversationId: 'missing', messageId: 'm1' },
+      { conversationId: '   ', messageId: 'm1' },
+      { messageId: 'm1' },
+    ]) {
+      expect((await run('retry_message', payload)).ok).toBe(false);
+    }
+    expect(retried).toEqual([]);
+  });
+
+  test('reports Mac confirmation only if the queue requested it', async () => {
+    const confirmed = setup({ retry: 'confirm' });
+    const rejected = setup({ retry: 'reject' });
+    const payload = { conversationId: 'idle', messageId: 'm1' };
+    for (const fixture of [confirmed, rejected]) fixture.idle.messages.push(failedMessage());
+    expect(await confirmed.run('retry_message', payload)).toEqual({
+      ok: false, message: 'Percobaan ini perlu dikonfirmasi di Mac.',
+    });
+    expect(await rejected.run('retry_message', payload)).toEqual({
+      ok: false, message: 'Gagal mengantrekan percobaan ulang.',
+    });
   });
 
   test('archived chats stay closed and only the latest six opened chats are watched', async () => {

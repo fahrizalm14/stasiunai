@@ -582,20 +582,24 @@ export function createPersistence({
     return repo.updateConversation(id, patch).then(() => {}, () => {});
   }
 
-  function renameConversation(id: string, title: string) {
+  function renameConversation(id: string, title: string, options?: { propagate: boolean }) {
     const clean = title.trim();
     if (!clean) return;
     return mutateConversation(id, async conv => conv.persisted ? requireChats().rename(conv.id, clean) : null, (conv, row) => {
       conv.title = row?.title ?? clean;
       conv.updatedAt = Math.max(conv.updatedAt, row?.updatedAt ?? Date.now());
       conv.customTitle = true;
-    });
+    }, options);
   }
 
-  function togglePinConversation(id: string) {
-    return mutateConversation(id, async conv => conv.persisted ? requireChats().pin(conv.id, !conv.pinned) : null, (conv, row) => {
-      conv.pinned = row?.pinned ?? !conv.pinned;
-    });
+  function togglePinConversation(id: string, pinned?: boolean, options?: { propagate: boolean }) {
+    return mutateConversation(id, async conv => {
+      const target = pinned ?? !conv.pinned;
+      const saved = conv.persisted && Boolean(conv.pinned) !== target ? await requireChats().pin(conv.id, target) : null;
+      return saved?.pinned ?? target;
+    }, (conv, target) => {
+      conv.pinned = target;
+    }, options);
   }
 
   function moveConversation(id: string, projectId: string) {
@@ -669,7 +673,7 @@ export function createPersistence({
     void ensureModelsLoaded(conv.activeAgent);
   }
 
-  function archiveConversation(id: string) {
+  function archiveConversation(id: string, options?: { propagate: boolean }) {
     return mutateConversation(id, async conv => {
       const saved = conv.persisted ? await requireChats().archive(conv.id, true) : null;
       try { await onArchiveConversation(conv); } catch { /* Worktree cleanup is best effort. */ }
@@ -680,7 +684,7 @@ export function createPersistence({
         state.conversations = state.conversations.filter(item => item !== conv);
       }
       if (state.activeConversationId === conv.id) openNextAfterRemoval();
-    });
+    }, options);
   }
 
   function ensureDeletable(conv: Conversation): void {
