@@ -5,7 +5,7 @@ import type { RelayHandler } from '../mcp/relay.js';
 import { McpError } from '../mcp/protocol.js';
 import { markedLines, maskSecrets } from '../untrusted-text.js';
 import { asList, countValue, field, isRecord, str, type Loose } from '../untrusted.js';
-import { AccessError, type BrowserAccess, type PageAnswer, type PageResult } from './access.js';
+import { AccessError, type AgentTabInfo, type BrowserAccess, type PageAnswer, type PageResult } from './access.js';
 import { actionTools, runAction } from './actions.js';
 import { consoleErrors } from './console-log.js';
 
@@ -200,13 +200,19 @@ export function createBrowserServer(access: BrowserAccess, api: AgentBrowserApi)
     return reply(pageLines(result.answer.url, { ...result, notes }, ['', lines.join('\n') || '(no failed requests)']));
   }
 
+  function tabSummary(tab: AgentTabInfo) {
+    if (tab.restricted) {
+      const origin = tab.url ? oneLine(tab.url, 300) : 'an unknown address';
+      return `(not allowed) — ${origin}`;
+    }
+    return `${oneLine(tab.title, 100) || '(untitled)'} — ${tab.url ? oneLine(tab.url, 300) : '(empty)'}`;
+  }
+
   function tabListReply() {
     const tabs = access.listTabs();
     const lines = tabs.map(tab => {
       const flags = [tab.activeForAgent ? 'agent' : '', tab.activeForUser ? 'user' : ''].filter(Boolean).join(', ');
-      const title = oneLine(tab.title, 100) || '(untitled)';
-      const url = tab.url ? oneLine(tab.url, 300) : '(empty)';
-      return `- ${tab.id}${flags ? ` [${flags}]` : ''}: ${title} — ${url}`;
+      return `- ${tab.id}${flags ? ` [${flags}]` : ''}: ${tabSummary(tab)}`;
     });
     return reply(markedLines('page-data', lines.join('\n') || '(no open tabs)'));
   }
@@ -227,7 +233,11 @@ export function createBrowserServer(access: BrowserAccess, api: AgentBrowserApi)
     }
     if (name === 'browser_tab_select') {
       const tab = await access.selectTab(str(args.id), signal);
-      return reply([`Agent switched to tab ${tab.id}.`, ...markedLines('page-data', `${oneLine(tab.title, 100) || '(untitled)'} — ${oneLine(tab.url, 300) || '(empty)'}`)]);
+      return reply([
+        `Agent switched to tab ${tab.id}.`,
+        ...markedLines('page-data', tabSummary(tab)),
+        ...(tab.restricted ? ['This tab is on a site the user has not allowed yet. Call browser_read to request permission.'] : []),
+      ]);
     }
     if (name === 'browser_back' || name === 'browser_forward') {
       const result = await access.go(name === 'browser_back' ? 'back' : 'forward', signal);
