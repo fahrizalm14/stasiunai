@@ -389,6 +389,14 @@
   color: var(--text-primary);
 }
 
+.conv-browser-mark {
+  flex: 0 0 18px;
+  height: 22px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--accent);
+}
+
 .conv-status {
   flex: 0 0 22px;
   height: 22px;

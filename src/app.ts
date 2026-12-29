@@ -291,11 +291,13 @@ function androidProject(conv: Conversation) {
   return folder && (store.state.projects.find(p => p.id === conv.projectId)?.path || folder);
 }
 
+let refreshBrowserSidebar: (() => void) | null = null;
 const agentBrowser = createAgentBrowserControls<Conversation>({
   getPlatform: () => (canSend(store.state) ? activePlatform : null),
   getPanel: () => rightPanel,
   getActiveConversation: () => store.getActiveConversation(),
   toast: showToast,
+  onActivityChange: () => refreshBrowserSidebar?.(),
 });
 const agentDevice = createAgentDeviceControls<Conversation>({
   getPlatform: () => (canSend(store.state) ? activePlatform : null),
@@ -568,6 +570,10 @@ function mountChatShell() {
     devices,
     browserRunBar: devServers.bar,
     browserAgent: agentBrowser,
+    onPickBrowserElement: text => {
+      const filled = composer.editText(text, { keepDraft: true });
+      if (filled && window.innerWidth <= 760) rightPanel?.setOpen(false);
+    },
     getPlatform: () => (canSend(store.state) ? activePlatform : null),
     getWorkspace: persistence.getWorkspace,
     getOriginFolder: conv => tasks.worktrees.originPath(conv),
@@ -908,6 +914,7 @@ function mountChatShell() {
     toggleButton: sidebarToggleBtn,
     onStopConversation: tasks.stopConversation,
     getConversationStatus: conv => sidebarConversationStatus(conv, tasks.queue),
+    hasAgentBrowser: conv => agentBrowser.isUsingBrowser(conv),
     onNewChat: () => { closeDrawerIfNarrow(); void newChat(null); },
     onNewChatInProject: (projectId) => { closeDrawerIfNarrow(); void newChat(projectId); },
     onOpenSearch: () => { closeDrawerIfNarrow(); searchModal.open(); },
@@ -942,6 +949,7 @@ function mountChatShell() {
     remote: remoteController.switcherHandlers,
   });
   let announcedPairingId: string | null = null;
+  refreshBrowserSidebar = () => sidebar.render(store.state);
   refreshRemoteUi = () => {
     sidebar.render(store.state);
     const remoteVisible = settingsDialog.refreshRemote();

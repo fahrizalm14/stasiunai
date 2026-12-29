@@ -221,7 +221,11 @@ function createAgentBrowserApi(): AgentBrowserApi {
     action: (id, action) => call<AgentPageAnswer>('browser_agent_action', { id, action }),
     read: id => call<AgentPageAnswer>('browser_agent_read', { id }),
     console: (id, byAgent) => call<AgentPageAnswer>('browser_agent_console', { id, byAgent }),
+    network: id => call<AgentPageAnswer>('browser_agent_network', { id }),
     screenshot: id => call<AgentPageAnswer>('browser_agent_screenshot', { id }),
+    pickStart: id => call<AgentPageAnswer>('browser_agent_pick_start', { id }),
+    pickPoll: id => call<AgentPageAnswer>('browser_agent_pick_poll', { id }),
+    pickCancel: id => call<AgentPageAnswer>('browser_agent_pick_cancel', { id }),
   };
 }
 

@@ -832,10 +832,20 @@ export function createChatTurns({
         // App views need the app-owned MCP session. Side chats and remote agents never load MCP.
         const mediated = platform.kind !== 'fake' && store.state.platformMode !== 'demo' && !options.sideChat && !options.remote;
         if (mediated && !adoption && repo && mayUseMcp(agent, turnOptions)) {
-          for (const attach of [attachBrowser, attachDevice]) {
-            const server = await attach?.(conv).catch(() => null);
-            if (server) attached.push(server);
+          try {
+            const browser = await attachBrowser?.(conv);
+            if (browser) attached.push(browser);
+          } catch (error) {
+            const detail = isObject(error) && typeof error.message === 'string'
+              ? error.message.replace(/\s+/g, ' ').trim().slice(0, 200)
+              : '';
+            (message.notes ??= []).push(detail
+              ? t('agent_browser.attach_failed_detail', { detail })
+              : t('agent_browser.attach_failed'));
+            scheduleNotify();
           }
+          const device = await attachDevice?.(conv).catch(() => null);
+          if (device) attached.push(device);
         }
         const builtinMcp = attached.map(({ server, policy }) => ({ name: server.name, policy }));
         const extensions = !repo ? null : typeof platform.fs?.home === 'function'
