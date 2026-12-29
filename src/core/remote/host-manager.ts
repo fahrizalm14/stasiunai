@@ -45,6 +45,7 @@ export interface HostWorkspaceSnapshot {
     /** Missing on hosts with an older app, which cannot change permissions remotely. */
     defaultPermission?: string;
     manageChats?: true;
+    fileTransfers?: true;
   };
   /** Per agent, so a phone can offer the same model choices. */
   models?: Record<string, HostModelCatalog>;
@@ -56,7 +57,7 @@ export interface HostCommand {
   id?: string;
   type: 'send_message' | 'stop_turn' | 'approve' | 'deny' | 'update_settings' | 'open_conversation'
     | 'new_chat' | 'set_model' | 'queue_action' | 'set_permission' | 'refresh_quota' | 'retry_message'
-    | 'rename_chat' | 'pin_chat' | 'archive_chat';
+    | 'rename_chat' | 'pin_chat' | 'archive_chat' | 'open_artifact';
   payload: Record<string, unknown>;
 }
 

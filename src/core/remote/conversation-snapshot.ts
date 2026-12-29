@@ -52,6 +52,7 @@ export interface RemoteMessageSnapshot {
   error?: { code?: string; message: string } | null;
   /** Absent on older hosts. The retry context stays on the Mac. */
   canRetry?: true;
+  managedArtifacts?: true;
   steps?: RemoteStepSnapshot[];
   checklist?: RemoteChecklistItem[];
   approvals?: RemoteApprovalSnapshot[];
@@ -240,6 +241,7 @@ function snapshotMessage(msg: ChatMessage): RemoteMessageSnapshot {
     ...(typeof msg.durationMs === 'number' ? { durationMs: msg.durationMs } : {}),
     ...(msg.activity ? { activity: msg.activity } : {}),
     ...(msg.notes?.length ? { notes: msg.notes.slice(-10).map(n => truncate(n, 300)) } : {}),
+    ...(msg.managedArtifacts ? { managedArtifacts: true } : {}),
     ...(msg.error ? { error: { ...(msg.error.code ? { code: msg.error.code } : {}), message: truncate(msg.error.message, 500) } } : {}),
     ...(msg.role === 'assistant' && msg.status === 'error' && msg.error && msg.error.code !== MISSING_SESSION_CODE
       ? { canRetry: true } : {}),

@@ -44,6 +44,7 @@ function toMessage(raw: RemoteMessageSnapshot): ChatMessage {
     ...(raw.activity ? { activity: raw.activity } : {}),
     ...(raw.notes ? { notes: raw.notes } : {}),
     ...(raw.error ? { error: raw.error } : {}),
+    ...(raw.managedArtifacts === true ? { managedArtifacts: true } : {}),
     ...(raw.canRetry === true ? { canRetryRemotely: true } : {}),
     ...(raw.usage ? { usage: raw.usage } : {}),
     ...(raw.question ? { question: raw.question } : {}),
@@ -108,6 +109,7 @@ export interface RemoteBrowserModel {
   setPermission: (id: string, permission: PermissionPreset | null) => void;
   /** False for a Mac with an older app, which cannot change permissions from here. */
   hasPermissions: () => boolean;
+  hasFileTransfers: () => boolean;
   canManageChats: () => boolean;
   /** Null when the Mac does not share its quota. */
   quota: () => QuotaSnapshot | null;
@@ -171,6 +173,7 @@ export function createRemoteBrowserModel(): RemoteBrowserModel {
     queue: id => queues.get(id),
     worktree: id => worktrees.get(id),
     projectCommit,
+    hasFileTransfers: () => settings?.fileTransfers === true,
     hasPermissions: () => settings?.defaultPermission !== undefined,
     canManageChats: () => settings?.manageChats === true,
     quota: () => quota,

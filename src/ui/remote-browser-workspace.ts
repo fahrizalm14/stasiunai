@@ -12,6 +12,7 @@ import { quotaLevel } from '../core/quota.js';
 import { createQuotaButton } from './quota-button.js';
 import type { RemoteBrowserModel } from './remote-browser-model.js';
 import { createPopoverMenu } from './conv-menu.js';
+import { createRemoteArtifactView } from './remote-browser-artifact.js';
 import { createRemoteDiffView } from './remote-browser-diff.js';
 import { createConfirmModal } from './editor-dialogs.js';
 import { createPromptModal } from './prompt-modal.js';
@@ -24,6 +25,7 @@ export interface RemoteWorkspaceHandlers extends RemoteComposerHandlers {
   onLoadOlder: (conversationId: string) => void;
   onRetryMessage: (conversationId: string, messageId: string) => void;
   isRetryPending: (conversationId: string, messageId: string) => boolean;
+  onOpenArtifact: (conversationId: string, messageId: string, path: string) => Promise<Blob | null>;
   onRenameChat: (id: string, title: string) => Promise<boolean>;
   onPinChat: (id: string, pinned: boolean) => Promise<boolean>;
   onArchiveChat: (id: string) => Promise<boolean>;
@@ -201,8 +203,14 @@ export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: Remot
 
   const messagesEl = createUiElement('div');
   const diff = createRemoteDiffView();
+  const artifact = createRemoteArtifactView(handlers.onOpenArtifact);
   let online = false;
   const messages = createMessagesView(messagesEl, {
+    canOpenArtifact: () => model.hasFileTransfers(),
+    onOpenArtifact(path, messageId) {
+      const conv = model.active();
+      if (conv && model.hasFileTransfers()) void artifact.open(conv.id, messageId, path);
+    },
     onOpenTurnChanges(path, messageId) {
       const message = model.active()?.messages.find(item => item.id === messageId);
       if (message) diff.open(path, message.steps ?? []);
@@ -242,7 +250,7 @@ export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: Remot
   const scroller = messagesEl.querySelector<HTMLElement>('.messages-scroll') ?? messagesEl;
   scroller.prepend(older, truncated);
   main.append(topbar, messagesEl, empty, reload, composer.el);
-  el.append(sidebar, main, diff.el);
+  el.append(sidebar, main, diff.el, artifact.el);
 
   function startChat(): void {
     if (narrow.matches) setSidebar(false);
@@ -292,7 +300,9 @@ export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: Remot
   return {
     el,
     restoreDraft: composer.restoreDraft,
+    clearDrafts: composer.clearDrafts,
     closeDiff: diff.close,
+    closeArtifact: artifact.close,
     /** Allow another try after the Mac did not send the older messages. */
     olderFailed(): void {
       loadingOlder = null;
@@ -335,7 +345,7 @@ export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: Remot
       composer.render({ state: model.state, conv, online: view.connection === 'online', isDraft, isStarting,
         ...(conv ? { queue: model.queue(conv.id), worktree: model.worktree(conv.id) } : {}),
         commit: model.projectCommit(conv?.projectId),
-        hasPermissions: model.hasPermissions(), quota,
+        hasPermissions: model.hasPermissions(), hasFileTransfers: model.hasFileTransfers(), quota,
       });
     },
   };

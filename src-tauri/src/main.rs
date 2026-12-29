@@ -14,6 +14,7 @@ mod reap;
 mod relay;
 mod remote;
 mod remote_compress;
+mod remote_files;
 mod remote_ipc;
 mod remote_pairing;
 mod remote_server;
@@ -201,6 +202,7 @@ fn main() {
             remote_ipc::remote_list_devices, remote_ipc::remote_disconnect_device, remote_ipc::remote_disconnect_all,
             remote_ipc::remote_revoke_device, remote_ipc::remote_remove_device, remote_ipc::remote_unlock_device, remote_ipc::remote_publish_workspace,
             remote_ipc::remote_publish_conversation, remote_ipc::remote_publish_event, remote_ipc::remote_ack_command,
+            remote_ipc::remote_put_file, remote_ipc::remote_take_upload,
         ])
         .setup(move |app| {
             {

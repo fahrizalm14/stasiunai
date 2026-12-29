@@ -255,6 +255,22 @@ export function createRemoteClient(options: RemoteClientOptions) {
   }
 
   return {
+    async uploadFile(file: Blob): Promise<RemoteClientResult<{ id: string }>> {
+      const res = await fetchFn(`${hostUrl}/remote/files`, {
+        method: 'POST', headers: { ...authHeaders(), 'content-type': 'application/octet-stream' },
+        body: file, cache: 'no-store', redirect: 'error',
+      });
+      return parseResponse<{ id: string }>(res);
+    },
+
+    async downloadFile(id: string): Promise<RemoteClientResult<Blob>> {
+      const res = await fetchFn(`${hostUrl}/remote/files`, {
+        headers: { ...authHeaders(), 'x-stasiun-file-id': id }, cache: 'no-store', redirect: 'error',
+      });
+      if (!res.ok) return parseResponse<Blob>(res);
+      return { ok: true, status: res.status, data: await res.blob() };
+    },
+
     getCredentials(): RemoteClientCredentials {
       return {
         hostUrl,

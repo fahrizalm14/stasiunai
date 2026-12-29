@@ -1,5 +1,6 @@
 // Remote client served by the Mac to a phone browser: pairing, PIN, live connection and host commands.
 import { consumePairingHashFromLocation, createRemoteClient, parsePairingInput, type ParsedPairingInput } from '../core/remote/client.js';
+import { randomToken } from '../core/remote/crypto.js';
 import { INITIAL_SNAPSHOT_MESSAGES, MAX_SNAPSHOT_MESSAGES, type RemoteConversationSnapshot } from '../core/remote/conversation-snapshot.js';
 import type { HostCommand, HostWorkspaceSnapshot } from '../core/remote/host-manager.js';
 import { defaultDeviceName, renderRemoteAuth, type RemoteAuthScreen } from './remote-browser-auth.js';
@@ -8,6 +9,7 @@ import { createHistoryLoader } from './remote-browser-history.js';
 import { createRemoteBrowserModel } from './remote-browser-model.js';
 import { createCommandId, createRemoteBrowserStorage } from './remote-browser-storage.js';
 import { createRemoteWorkspace } from './remote-browser-workspace.js';
+import { createRemoteBrowserUploads } from './remote-browser-uploads.js';
 import { createToaster } from './toast.js';
 
 export interface RemoteBrowserMountOptions {
@@ -47,6 +49,8 @@ export function mountRemoteBrowserApp(root: HTMLElement, options: RemoteBrowserM
   let disposed = false;
   let pairingTimer: number | undefined;
   const sentTexts = new Map<string, { conversationId: string; text: string }>();
+  const fileCommands = new Map<string, (ack: { ok: boolean; message?: string }) => void>();
+  const uploads = createRemoteBrowserUploads();
   const pendingRetries = new Map<string, { conversationId: string; messageId: string; timer: number }>();
 
   const limits = new Map<string, number>();
@@ -99,6 +103,13 @@ export function mountRemoteBrowserApp(root: HTMLElement, options: RemoteBrowserM
     },
     onRetryMessage: (conversationId, messageId) => void retryMessage(conversationId, messageId),
     isRetryPending,
+    async onOpenArtifact(conversationId, messageId, path) {
+      const transferId = randomToken(16);
+      if (!await sendFileCommand('open_artifact', { conversationId, messageId, path, transferId }, 'Gagal membuka artefak.')) return null;
+      const result = await client.downloadFile(transferId).catch(unreachable);
+      if (!result.ok && !handleFailure(result)) toaster.show(result.message ?? 'File tidak tersedia.', { tone: 'error' });
+      return result.data ?? null;
+    },
     onRenameChat: (conversationId, title) => sendCommand('rename_chat', { conversationId, title }, 'Gagal mengganti nama chat.'),
     onPinChat: (conversationId, pinned) => sendCommand('pin_chat', { conversationId, pinned }, 'Gagal mengubah sematan.'),
     onArchiveChat: conversationId => sendCommand('archive_chat', { conversationId }, 'Gagal mengarsipkan chat.'),
@@ -119,7 +130,8 @@ export function mountRemoteBrowserApp(root: HTMLElement, options: RemoteBrowserM
     onRefreshQuota: () => void sendCommand('refresh_quota', {}, 'Gagal memperbarui kuota.'),
     onReload: () => openConversation(model.state.activeConversationId),
     onDisconnect: () => void disconnect(),
-    async onSend(conversationId, text) {
+    async onSend(conversationId, text, files, progress) {
+      if (files.length) return sendWithAttachments(conversationId, text, files, progress);
       if (model.isDraft(conversationId)) return startChat(conversationId, text);
       const id = createCommandId();
       sentTexts.set(id, { conversationId, text });
@@ -204,6 +216,7 @@ export function mountRemoteBrowserApp(root: HTMLElement, options: RemoteBrowserM
 
   function stopLive(): void {
     workspace.closeDiff();
+    workspace.closeArtifact();
     live.stop();
     history.stop();
     for (const retry of pendingRetries.values()) window.clearTimeout(retry.timer);
@@ -214,6 +227,10 @@ export function mountRemoteBrowserApp(root: HTMLElement, options: RemoteBrowserM
     window.clearTimeout(startTimer);
     limits.clear();
     model.clear();
+    uploads.clear();
+    workspace.clearDrafts();
+    for (const resolve of fileCommands.values()) resolve({ ok: false });
+    fileCommands.clear();
     sentTexts.clear();
     ready = false;
   }
@@ -265,21 +282,47 @@ export function mountRemoteBrowserApp(root: HTMLElement, options: RemoteBrowserM
   }
 
   /** Create the chat on the Mac together with its first message. */
-  async function startChat(conversationId: string, text: string): Promise<boolean> {
-    const draft = model.active();
-    if (!draft || draft.id !== conversationId) return false;
-    const id = createCommandId();
+  async function sendWithAttachments(conversationId: string, text: string, files: File[], progress: (message: string) => void) {
+    const session = client.getCredentials().sessionToken;
+    if (!session || connection !== 'online') return false;
+    const attachmentPayload = await uploads.prepare(conversationId, text, files, async file => {
+      if (session !== client.getCredentials().sessionToken) return null;
+      const res = await client.uploadFile(file).catch(unreachable);
+      if (res.ok) return res.data?.id ?? null;
+      if (!handleFailure(res)) toaster.show(res.message ?? 'Lampiran gagal diunggah.', { tone: 'error' });
+      return null;
+    }, progress);
+    if (!attachmentPayload || session !== client.getCredentials().sessionToken) return false;
+    const ok = model.isDraft(conversationId)
+      ? await startChat(conversationId, text, attachmentPayload)
+      : await sendFileCommand('send_message', { conversationId, text, ...attachmentPayload }, 'Gagal mengirim lampiran.', START_WORKTREE_TIMEOUT_MS);
+    if (ok) uploads.complete(conversationId);
+    return ok;
+  }
+
+  async function startChat(conversationId: string, text: string, attachments?: Record<string, unknown>): Promise<boolean> {
+    const draft = model.state.conversations.find(item => item.id === conversationId);
+    if (!draft || !model.isDraft(conversationId)) return false;
     const useWorktree = draft.workdirMode === 'worktree';
-    sentTexts.set(id, { conversationId, text });
-    model.setDraftSent(true);
-    render();
-    const ok = await sendCommand('new_chat', {
-      conversationId, projectId: draft.projectId, text,
+    const payload = {
+      conversationId, projectId: draft.projectId, text, ...attachments,
       ...(useWorktree ? { worktree: true } : {}),
       ...(draft.permissionOverride ? { permission: draft.activePermission } : {}),
       // Without a known model the Mac uses its own defaults.
       ...(draft.activeModel ? { agent: draft.activeAgent, model: draft.activeModel, effort: draft.activeEffort } : {}),
-    }, 'Gagal memulai chat baru.', id);
+    };
+    const timeout = useWorktree ? START_WORKTREE_TIMEOUT_MS : START_TIMEOUT_MS;
+    model.setDraftSent(true);
+    render();
+    if (attachments) {
+      const ok = await sendFileCommand('new_chat', payload, 'Gagal memulai chat baru.', START_WORKTREE_TIMEOUT_MS);
+      if (ok) void refreshWorkspace();
+      else if (model.isDraft(conversationId)) reopenDraft(conversationId, text);
+      return ok;
+    }
+    const id = createCommandId();
+    sentTexts.set(id, { conversationId, text });
+    const ok = await sendCommand('new_chat', payload, 'Gagal memulai chat baru.', id);
     if (!ok) {
       sentTexts.delete(id);
       model.setDraftSent(false);
@@ -291,7 +334,7 @@ export function mountRemoteBrowserApp(root: HTMLElement, options: RemoteBrowserM
       if (!model.isDraft(conversationId) || !sentTexts.delete(id)) return;
       reopenDraft(conversationId, text);
       toaster.show('Mac belum memulai chat ini. Pastikan aplikasi StasiunAI terbuka, lalu kirim lagi.', { tone: 'error' });
-    }, useWorktree ? START_WORKTREE_TIMEOUT_MS : START_TIMEOUT_MS);
+    }, timeout);
     return true;
   }
 
@@ -306,6 +349,27 @@ export function mountRemoteBrowserApp(root: HTMLElement, options: RemoteBrowserM
     if (res.ok) return true;
     if (!handleFailure(res)) toaster.show(res.message ?? failure, { tone: 'error' });
     return false;
+  }
+
+  async function sendFileCommand(
+    type: HostCommand['type'], payload: Record<string, unknown>, failure: string, timeout = RETRY_TIMEOUT_MS,
+  ): Promise<boolean> {
+    const id = createCommandId();
+    let timer: number | undefined;
+    const acknowledged = new Promise<{ ok: boolean; message?: string }>(resolve => {
+      fileCommands.set(id, resolve);
+      timer = window.setTimeout(() => resolve({ ok: false, message: 'Mac belum mengonfirmasi perintah. Coba lagi.' }), timeout);
+    });
+    try {
+      // Register the waiter before the POST, since the host can acknowledge before the HTTP response.
+      if (!await sendCommand(type, payload, failure, id)) return false;
+      const result = await acknowledged;
+      if (!result.ok && screen === 'workspace') toaster.show(result.message ?? failure, { tone: 'error' });
+      return result.ok;
+    } finally {
+      window.clearTimeout(timer);
+      fileCommands.delete(id);
+    }
   }
 
   function isRetryPending(conversationId: string, messageId: string): boolean {
@@ -348,6 +412,12 @@ export function mountRemoteBrowserApp(root: HTMLElement, options: RemoteBrowserM
     } else if (event.type === 'workspace_updated') {
       void refreshWorkspace();
     } else if (event.type === 'command_ack') {
+      const fileCommand = typeof event.commandId === 'string' ? fileCommands.get(event.commandId) : undefined;
+      if (fileCommand) {
+        fileCommand({ ok: event.ok === true, ...(typeof event.message === 'string' ? { message: event.message } : {}) });
+        refreshHistory(activeId);
+        return;
+      }
       const sent = typeof event.commandId === 'string' ? sentTexts.get(event.commandId) : undefined;
       if (typeof event.commandId === 'string') {
         sentTexts.delete(event.commandId);

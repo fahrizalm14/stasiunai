@@ -75,6 +75,8 @@
     "allow-remote-publish-workspace",
     "allow-remote-publish-conversation",
     "allow-remote-publish-event",
-    "allow-remote-ack-command"
+    "allow-remote-ack-command",
+    "allow-remote-put-file",
+    "allow-remote-take-upload"
   ]
 }

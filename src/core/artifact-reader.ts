@@ -63,7 +63,18 @@ export async function readImageDataUrl(platform: Platform, filePath: unknown, sc
 export async function readRasterImageDataUrl(platform: Platform, path: string, mime: string | null = getImageMime(path)): Promise<string> {
   if (!mime) throw new Error('Format gambar tidak didukung.');
   const base64 = await readArtifactData(platform, path);
+  checkImageSignature(base64, mime);
+  return `data:${mime};base64,${base64}`;
+}
+
+function checkImageSignature(base64: string, mime: string): void {
   const matches = IMAGE_SIGNATURES[mime];
   if (!matches || !matches(atob(base64.slice(0, 16)))) throw new Error('Isi file tidak sesuai dengan format gambar.');
-  return `data:${mime};base64,${base64}`;
+}
+
+/** Read bytes from a canonical path already checked by the caller. */
+export async function readArtifactBytes(platform: Platform, path: string, imageMime?: string | null): Promise<Uint8Array<ArrayBuffer>> {
+  const base64 = await readArtifactData(platform, path);
+  if (imageMime) checkImageSignature(base64, imageMime);
+  return Uint8Array.from(atob(base64), char => char.charCodeAt(0));
 }

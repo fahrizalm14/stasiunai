@@ -77,6 +77,8 @@ fn main() {
         "remote_publish_conversation",
         "remote_publish_event",
         "remote_ack_command",
+        "remote_put_file",
+        "remote_take_upload",
     ];
     tauri_build::try_build(tauri_build::Attributes::new()
         .app_manifest(tauri_build::AppManifest::new().commands(commands)))

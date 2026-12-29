@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { HostCommand } from '../../src/core/remote/host-manager.js';
-import { createRemoteCommandHandler } from '../../src/ui/remote-command-handler.js';
+import { createRemoteCommandHandler, type RemoteCommandHandlerOptions } from '../../src/ui/remote-command-handler.js';
 import { createConversation, type ChatMessage, type Conversation } from '../../src/ui/state.js';
 
 const NEW_ID = '7d0f8a52-3c1e-4b7a-9d55-0a1b2c3d4e5f';
@@ -8,6 +8,8 @@ const NEW_ID = '7d0f8a52-3c1e-4b7a-9d55-0a1b2c3d4e5f';
 function setup(options: {
   ready?: boolean; loadError?: string; submit?: 'reject' | 'throw'; gate?: Promise<void>; keepsChat?: boolean;
   retry?: 'confirm' | 'reject';
+  takeUpload?: RemoteCommandHandlerOptions['takeUpload'];
+  openArtifact?: RemoteCommandHandlerOptions['openArtifact'];
 } = {}) {
   const open = createConversation({ id: 'open', loaded: true });
   const idle = createConversation({ id: 'idle', loaded: false });
@@ -19,6 +21,7 @@ function setup(options: {
   const queueActions: string[] = [];
   const quotaReads: string[] = [];
   const retried: string[] = [];
+  const attached: string[] = [];
   let pinChanges = 0;
   const many = Array.from({ length: 8 }, (_, i) => createConversation({ id: `c${i}`, loaded: true }));
   const handler = createRemoteCommandHandler({
@@ -30,11 +33,14 @@ function setup(options: {
       else conv.loaded = true;
     },
     publish: (conv, opts) => { published.push(`${conv.id}:${conv.loaded}:${opts?.force ?? false}`); },
-    submit: async (conv, text) => {
+    takeUpload: options.takeUpload,
+    openArtifact: options.openArtifact,
+    submit: async (conv, text, files, clientKey) => {
       await options.gate;
       if (options.submit === 'throw') throw new Error('gagal');
       if (options.submit === 'reject') return false;
       submitted.push(`${conv.id}:${text}`);
+      if (files) attached.push(`${conv.id}:${files.map(file => file.content).join(',')}:${clientKey}`);
       return true;
     },
     retry: async (conv, message, onNeedsConfirmation) => {
@@ -79,7 +85,7 @@ function setup(options: {
     refreshQuota: () => { quotaReads.push('read'); },
   });
   const run = (type: HostCommand['type'], payload: Record<string, unknown>) => handler.handle('hp', { type, payload });
-  return { handler, run, open, idle, published, submitted, approvals, created, discarded, queueActions, quotaReads, retried, pinChanges: () => pinChanges };
+  return { handler, run, open, idle, published, submitted, attached, approvals, created, discarded, queueActions, quotaReads, retried, pinChanges: () => pinChanges };
 }
 
 function failedMessage(status: ChatMessage['status'] = 'error'): ChatMessage {
@@ -87,6 +93,42 @@ function failedMessage(status: ChatMessage['status'] = 'error'): ChatMessage {
 }
 
 describe('Phone command handler', () => {
+  test('loads artifacts from the specified chat and message for the requesting phone', async () => {
+    const opens: string[] = [];
+    const { run, idle } = setup({ openArtifact: async (device, id, conv, message, path) => {
+      opens.push(`${device}:${id}:${conv.id}:${conv.loaded}:${message.id}:${path}`);
+      return true;
+    } });
+    const payload = { conversationId: 'idle', messageId: 'm1', path: '/project/report.md', transferId: 'f'.repeat(32) };
+    expect((await run('open_artifact', payload)).ok).toBe(false);
+    idle.messages.push(failedMessage('done'));
+    expect((await run('open_artifact', { ...payload, conversationId: undefined })).ok).toBe(false);
+    expect((await run('open_artifact', { ...payload, conversationId: 'open' })).ok).toBe(false);
+    expect((await run('open_artifact', payload)).ok).toBe(true);
+    expect(opens).toEqual([`hp:${payload.transferId}:idle:true:m1:/project/report.md`]);
+  });
+
+  test('sends validated attachments to an existing or new chat with a scoped retry key', async () => {
+    const downloads: string[] = [];
+    const { run, attached } = setup({ takeUpload: async (device, id) => {
+      downloads.push(`${device}:${id}`);
+      return new TextEncoder().encode('contoh').buffer;
+    } });
+    const id = 'f'.repeat(32);
+    const attachmentRequest = 'a'.repeat(32);
+    const attachmentIds = [{ id, name: 'contoh.txt' }];
+    const payload = { conversationId: 'idle', text: '', attachmentIds, attachmentRequest };
+    expect((await run('send_message', { ...payload, conversationId: undefined })).ok).toBe(false);
+    expect((await run('send_message', { ...payload, questionMessageId: 'q1' })).ok).toBe(false);
+    expect((await run('send_message', { ...payload, attachmentRequest: null })).ok).toBe(false);
+    expect(downloads).toEqual([]);
+    expect((await run('send_message', payload)).ok).toBe(true);
+    expect((await run('new_chat', { ...payload, conversationId: NEW_ID })).ok).toBe(true);
+    expect((await run('new_chat', { ...payload, conversationId: NEW_ID })).ok).toBe(false);
+    expect(downloads).toEqual([`hp:${id}`, `hp:${id}`]);
+    expect(attached).toEqual([`idle:contoh:remote:hp:idle:${attachmentRequest}`, `${NEW_ID}:contoh:remote:hp:${NEW_ID}:${attachmentRequest}`]);
+  });
+
   test('opening an idle chat loads its history and publishes it, even when no CLI is ready', async () => {
     const { run, published, handler } = setup({ ready: false });
     expect((await run('open_conversation', { conversationId: 'idle' })).ok).toBe(true);

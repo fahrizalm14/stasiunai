@@ -1,10 +1,14 @@
 // Runs commands sent by a paired phone on this Mac, without changing which chat is open here.
+import { ArtifactTooLargeError } from '../core/artifact-reader.js';
+import { REMOTE_FILE_ID } from '../core/remote/files.js';
 import type { HostCommand } from '../core/remote/host-manager.js';
 import { MISSING_SESSION_CODE } from '../core/agents/missing-session.js';
 import { INITIAL_SNAPSHOT_MESSAGES, MAX_SNAPSHOT_MESSAGES } from '../core/remote/conversation-snapshot.js';
 import type { RemoteModelChoice } from './remote-model-choice.js';
 import { toQueueAction, type RemoteQueueAction } from './remote-queue.js';
 import { toPermission } from './remote-browser-draft.js';
+import { readRemoteAttachments, REMOTE_ATTACHMENT_ERROR } from './remote-attachments.js';
+import type { PendingAttachment } from './attachments.js';
 import type { ChatMessage, Conversation, PermissionPreset } from './state.js';
 
 export interface RemoteCommandResult {
@@ -20,7 +24,9 @@ export interface RemoteCommandHandlerOptions {
   ensureLoaded: (conv: Conversation) => Promise<void>;
   /** Send the chat to connected phones. `force` resends it even when nothing changed. */
   publish: (conv: Conversation, options?: { force?: boolean }) => void;
-  submit: (conv: Conversation, text: string) => Promise<boolean>;
+  openArtifact?: (device: string, id: string, conv: Conversation, message: ChatMessage, path: string) => Promise<boolean>;
+  takeUpload?: (device: string, id: string) => Promise<ArrayBuffer | null>;
+  submit: (conv: Conversation, text: string, attachments?: PendingAttachment[], clientKey?: string) => Promise<boolean>;
   retry: (conv: Conversation, message: ChatMessage, onNeedsConfirmation: () => void) => Promise<boolean>;
   /** True for a project registered on this Mac that is not archived. */
   hasProject: (id: string) => boolean;
@@ -55,6 +61,7 @@ const MAX_WATCHED = 6;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const INVALID_MODEL: RemoteCommandResult = { ok: false, message: 'Model tidak tersedia di Mac.' };
 const INVALID_PERMISSION: RemoteCommandResult = { ok: false, message: 'Izin tidak dikenal.' };
+const INVALID_ATTACHMENTS: RemoteCommandResult = { ok: false, message: REMOTE_ATTACHMENT_ERROR };
 const NOT_FOUND: RemoteCommandResult = { ok: false, message: 'Percakapan tidak ditemukan di Mac.' };
 
 function text(value: unknown): string {
@@ -66,6 +73,8 @@ export function createRemoteCommandHandler(options: RemoteCommandHandlerOptions)
   // How many recent messages each opened chat sends to the phone.
   const limits = new Map<string, number>();
   const creating = new Set<string>();
+  const openingArtifact = new Set<string>();
+  const submittingFiles = new Set<string>();
 
   function watch(id: string): void {
     watched.delete(id);
@@ -101,6 +110,34 @@ export function createRemoteCommandHandler(options: RemoteCommandHandlerOptions)
       : { ok: false, message: conv.loadError || 'Gagal membuka riwayat di Mac.' };
   }
 
+  async function openArtifact(device: string, command: HostCommand): Promise<RemoteCommandResult> {
+    if (!options.openArtifact) return { ok: false, message: 'Buka file ini di Mac.' };
+    const path = command.payload.path;
+    const id = text(command.payload.transferId);
+    const messageId = text(command.payload.messageId);
+    if (!text(command.payload.conversationId) || !messageId || typeof path !== 'string' || !path || !REMOTE_FILE_ID.test(id)) {
+      return { ok: false, message: 'Permintaan artefak tidak valid.' };
+    }
+    const conv = resolve(command);
+    if (!conv) return NOT_FOUND;
+    if (openingArtifact.has(device) || openingArtifact.size >= 2) {
+      return { ok: false, message: 'Pratinjau lain sedang disiapkan. Coba lagi.' };
+    }
+    openingArtifact.add(device);
+    try {
+      await options.ensureLoaded(conv);
+      const message = conv.loaded && conv.messages.find(item => item.id === messageId);
+      if (!message || resolve(command) !== conv) return { ok: false, message: 'Pesan artefak tidak ditemukan.' };
+      return await options.openArtifact(device, id, conv, message, path)
+        ? { ok: true } : { ok: false, message: 'Buka file ini di Mac.' };
+    } catch (error) {
+      return { ok: false, message: error instanceof ArtifactTooLargeError
+        ? 'Ukuran artefak melebihi batas 10 MB.' : 'Artefak tidak dapat dibuka dari Remote.' };
+    } finally {
+      openingArtifact.delete(device);
+    }
+  }
+
   async function answerQuestion(conv: Conversation, command: HostCommand, messageId: string): Promise<RemoteCommandResult> {
     const message = conv.messages.find(item => item.id === messageId && item.question?.status === 'pending');
     if (!message) return { ok: false, message: 'Pertanyaan sudah dijawab atau tidak ditemukan.' };
@@ -111,11 +148,21 @@ export function createRemoteCommandHandler(options: RemoteCommandHandlerOptions)
     return accepted ? { ok: true } : { ok: false, message: 'Jawaban belum bisa dikirim.' };
   }
 
-  async function send(command: HostCommand): Promise<RemoteCommandResult> {
+  async function attachmentsFor(device: string, payload: HostCommand['payload']) {
+    const take = options.takeUpload;
+    const request = payload.attachmentRequest;
+    if (!take || typeof request !== 'string' || !REMOTE_FILE_ID.test(request)) return null;
+    const attachments = await readRemoteAttachments(payload.attachmentIds, id => take(device, id));
+    return attachments && { attachments, clientKey: `remote:${device}:${text(payload.conversationId)}:${request}` };
+  }
+
+  async function send(command: HostCommand, device: string): Promise<RemoteCommandResult> {
     const prompt = text(command.payload.text);
     const questionMessageId = text(command.payload.questionMessageId);
     const dismissing = Boolean(questionMessageId) && command.payload.dismiss === true;
-    if ((!prompt && !dismissing) || prompt.length > MAX_PROMPT_CHARS) return { ok: false, message: 'Pesan tidak valid.' };
+    const hasFiles = command.payload.attachmentIds !== undefined;
+    if (hasFiles && (questionMessageId || !text(command.payload.conversationId))) return INVALID_ATTACHMENTS;
+    if ((!prompt && !dismissing && !hasFiles) || prompt.length > MAX_PROMPT_CHARS) return { ok: false, message: 'Pesan tidak valid.' };
     const conv = resolve(command);
     if (!conv) return NOT_FOUND;
     if (creating.has(conv.id)) return { ok: false, message: 'Chat ini masih disiapkan di Mac. Tunggu sebentar.' };
@@ -123,7 +170,14 @@ export function createRemoteCommandHandler(options: RemoteCommandHandlerOptions)
     await options.ensureLoaded(conv);
     if (!conv.loaded) return { ok: false, message: conv.loadError || 'Riwayat percakapan belum bisa dibuka di Mac.' };
     if (questionMessageId) return answerQuestion(conv, command, questionMessageId);
-    const accepted = await options.submit(conv, prompt);
+    let accepted: boolean;
+    if (hasFiles) {
+      const files = await attachmentsFor(device, command.payload);
+      if (!files) return INVALID_ATTACHMENTS;
+      accepted = await options.submit(conv, prompt, files.attachments, files.clientKey).catch(() => false);
+    } else {
+      accepted = await options.submit(conv, prompt);
+    }
     options.publish(conv, { force: true });
     return accepted
       ? { ok: true, message: 'Pesan dikirim ke agen.' }
@@ -146,10 +200,11 @@ export function createRemoteCommandHandler(options: RemoteCommandHandlerOptions)
     return { ok: false, message: 'Chat baru belum bisa dimulai. Coba lagi.' };
   }
 
-  async function newChat(command: HostCommand): Promise<RemoteCommandResult> {
+  async function newChat(command: HostCommand, device: string): Promise<RemoteCommandResult> {
     const { payload } = command;
     const prompt = text(payload.text);
-    if (!prompt || prompt.length > MAX_PROMPT_CHARS) return { ok: false, message: 'Pesan tidak valid.' };
+    const hasFiles = payload.attachmentIds !== undefined;
+    if ((!prompt && !hasFiles) || prompt.length > MAX_PROMPT_CHARS) return { ok: false, message: 'Pesan tidak valid.' };
     const id = text(payload.conversationId);
     if (!UUID.test(id)) return { ok: false, message: 'ID percakapan tidak valid.' };
     if (creating.has(id) || options.getConversations().some(conv => conv.id === id)) {
@@ -169,12 +224,17 @@ export function createRemoteCommandHandler(options: RemoteCommandHandlerOptions)
       if (useWorktree && !(projectId && await options.canUseWorktree(projectId))) {
         return { ok: false, message: 'Worktree hanya tersedia untuk proyek Git.' };
       }
+      const files = hasFiles ? await attachmentsFor(device, payload) : null;
+      if (hasFiles && !files) return INVALID_ATTACHMENTS;
       conv = await options.createChat(projectId, id);
       if (choice) options.setModel(conv, choice);
       if (permission) await options.setPermission(conv, permission);
       if (useWorktree) conv.workdirMode = 'worktree';
       watch(id);
-      if (!await options.submit(conv, prompt)) return abandon(id, conv);
+      const accepted = files
+        ? await options.submit(conv, prompt, files.attachments, files.clientKey)
+        : await options.submit(conv, prompt);
+      if (!accepted) return abandon(id, conv);
       options.publish(conv, { force: true });
       return { ok: true, message: 'Chat baru dimulai.' };
     } catch {
@@ -301,16 +361,30 @@ export function createRemoteCommandHandler(options: RemoteCommandHandlerOptions)
     return { ok: true, message: allow ? 'Tindakan disetujui.' : 'Tindakan ditolak.' };
   }
 
-  async function handle(_deviceId: string, command: HostCommand): Promise<RemoteCommandResult> {
+  async function handle(deviceId: string, command: HostCommand): Promise<RemoteCommandResult> {
     // Reading history needs no CLI, so it works even when sending is blocked.
     if (command.type === 'open_conversation') return open(command);
+    if (command.type === 'open_artifact') return openArtifact(deviceId, command);
     if (!options.isReady()) return { ok: false, message: 'Host belum siap menjalankan perintah.' };
     if (command.type === 'rename_chat' || command.type === 'pin_chat' || command.type === 'archive_chat') {
       return manageChat(command);
     }
-    if (command.type === 'send_message') return send(command);
+    if (command.type === 'send_message' || command.type === 'new_chat') {
+      const run = command.type === 'send_message' ? send : newChat;
+      if (command.payload.attachmentIds === undefined) return run(command, deviceId);
+      if (submittingFiles.size >= 2 || submittingFiles.has(deviceId)) {
+        return { ok: false, message: 'Mac sedang memproses lampiran. Coba lagi sebentar.' };
+      }
+      submittingFiles.add(deviceId);
+      try {
+        return await run(command, deviceId);
+      } catch {
+        return INVALID_ATTACHMENTS;
+      } finally {
+        submittingFiles.delete(deviceId);
+      }
+    }
     if (command.type === 'retry_message') return retryMessage(command);
-    if (command.type === 'new_chat') return newChat(command);
     if (command.type === 'set_model') return setModel(command);
     if (command.type === 'set_permission') return setPermission(command);
     if (command.type === 'refresh_quota') {

@@ -39,7 +39,8 @@ export interface MessageNodeHandlers extends TurnCardHandlers, ChatAppHandlers {
   describeQuota?: (agent: AgentId | undefined, model: string | undefined) => string;
   suggestAgent?: (agent: AgentId | undefined) => string | null | undefined;
   artifactForStep?: (step: AgentStep) => string | undefined;
-  onOpenArtifact?: (path: string) => void;
+  onOpenArtifact?: (path: string, messageId: string) => void;
+  canOpenArtifact?: () => boolean;
   onOpenChanges?: (path?: string) => void;
   onOpenTurnChanges?: (path: string, messageId: string) => void;
   onOpenLocalLink?: (href: string) => void;
@@ -296,7 +297,8 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
   metadata.append(identity, activity);
   header.append(metadata, headerSide);
 
-  const timeline = createMessageTimeline({ ...handlers,
+  const onOpenArtifact = handlers.onOpenArtifact && ((path: string) => handlers.onOpenArtifact?.(path, msg.id));
+  const timeline = createMessageTimeline({ ...handlers, onOpenArtifact,
     artifactForStep: step => msg.managedArtifacts && !step.output ? '' : handlers.artifactForStep?.(step),
   }, { startedAt: msg.startedAt ?? msg.createdAt });
 
@@ -438,7 +440,7 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
   mcpOffer.textContent = t('composer.mcp.offer');
   mcpOffer.title = t('composer.mcp.detail_auto');
   mcpOffer.addEventListener('click', () => handlers.onRecoverMcp?.(msg.id));
-  const deliveries = createAnswerFiles({ onOpenArtifact: handlers.onOpenArtifact, displayPath: handlers.displayPath });
+  const deliveries = createAnswerFiles({ onOpenArtifact, canOpenArtifact: handlers.canOpenArtifact, displayPath: handlers.displayPath });
   deliveries.el.hidden = true;
   const proposal = skillCard();
   article.append(header, timeline.el, appViews.el, proposal.node, imageStrip.el, deliveries.el, turnChanges.el, questionCard.el, questionNote, blockedCard.el, memoryCard.el, mcpOffer,

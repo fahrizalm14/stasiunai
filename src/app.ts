@@ -13,7 +13,7 @@ import { mountExtensions } from './ui/extensions.js';
 import { createIcon } from './ui/icons.js';
 import { loadAgentModels } from './ui/agents.js';
 import { isCliMissingError } from './core/agents/cli-locate.js';
-import { buildPromptWithAttachments } from './ui/attachments.js';
+import { buildPromptWithAttachments, type PendingAttachment } from './ui/attachments.js';
 import { createPersistence } from './ui/persist.js';
 import { createChatTurns, ensureStoredConversation } from './ui/turns.js';
 import { createAgentPrewarmer } from './ui/prewarm.js';
@@ -34,7 +34,8 @@ import { createPopoverMenu } from './ui/conv-menu.js';
 import { createFolderPicker } from './ui/folder-picker.js';
 import { createFilePicker } from './ui/file-picker.js';
 import { openNotificationChat } from './ui/notification-click.js';
-import { listenForNotificationClicks, setTauriLinkHandler, setTauriQuitGuard } from './platform/tauri.js';
+import { readRemoteArtifact } from './core/remote/artifact-transfer.js';
+import { listenForNotificationClicks, putTauriRemoteFile, setTauriLinkHandler, setTauriQuitGuard, takeTauriRemoteUpload } from './platform/tauri.js';
 import { pickedFiles } from './ui/picked-files.js';
 import { createProjectDialog } from './ui/projects.js';
 import { createDeleteChatDialog } from './ui/delete-chat-dialog.js';
@@ -156,6 +157,7 @@ function buildLocalWorkspaceSnapshot() {
       hostName: remoteController.getState().hostName,
       defaultPermission: normalizePermission(store.state.globalDefaults?.permission),
       manageChats: true as const,
+      ...(remoteController.isTauriSingleHost() ? { fileTransfers: true as const } : {}),
       ...(store.state.globalDefaults?.model ? { defaultModel: store.state.globalDefaults.model } : {}),
       ...(store.state.globalDefaults?.effort ? { defaultEffort: store.state.globalDefaults.effort } : {}),
     },
@@ -953,8 +955,7 @@ function mountChatShell() {
   });
 
   /** Folder scope for artifact checks: the chat's folder plus its project folder, if any. */
-  function artifactScope(home: string) {
-    const conv = store.getActiveConversation();
+  function artifactScope(home: string, conv = store.getActiveConversation()) {
     const projectRoot = store.state.projects.find(project => project.id === conv?.projectId)?.path ?? '';
     return { cwd: conv?.cwd || '~', home, projectRoot: projectRoot ? normalizePath(projectRoot, home) : '' };
   }
@@ -1054,6 +1055,14 @@ function mountChatShell() {
     rightPanel?.renderSideChat(conv ? sideChats.get(conv.id) : null);
   });
 
+  async function submitWithAttachments(conv: Conversation, text: string, attachments?: PendingAttachment[], clientKey?: string) {
+    if (!attachments?.length) return tasks.submit(conv, { prompt: text, clientKey });
+    const isDemoOrFake = store.state.platformMode === 'demo' || store.state.platformMode === 'fake';
+    const files: string[] = [];
+    const prompt = await buildPromptWithAttachments(activePlatform, text, attachments, isDemoOrFake, path => files.push(path));
+    return tasks.submit(conv, { prompt, titleText: text || 'Lampiran', files, clientKey });
+  }
+
   const composer = createComposer(composerEl, {
     onExtensions: kind => syncExtensions.open(kind),
     popover: popoverMenu,
@@ -1070,13 +1079,7 @@ function mountChatShell() {
       }
       // Sending means looking at the reply; a message that only joins the queue leaves the view alone.
       if (!conv.running) messagesView.scrollToBottom(true);
-      return (async () => {
-        if (!attachments?.length) return tasks.submit(conv, { prompt: text });
-        const isDemoOrFake = store.state.platformMode === 'demo' || store.state.platformMode === 'fake';
-        const files: string[] = [];
-        const fullPrompt = await buildPromptWithAttachments(activePlatform, text, attachments, isDemoOrFake, path => files.push(path));
-        return tasks.submit(conv, { prompt: fullPrompt, titleText: text, files });
-      })();
+      return submitWithAttachments(conv, text, attachments);
     },
     onStop: turns.stop,
     onAgentChange(agent) {
@@ -1291,7 +1294,21 @@ function mountChatShell() {
     publish: (conv, options) => {
       void remoteController.publishConversation(conv.id, buildRemoteConversation(conv), options).catch(() => {});
     },
-    submit: (conv, prompt) => tasks.submit(conv, { prompt }),
+    async openArtifact(device, id, conv, message, path) {
+      if (!activePlatform || !remoteController.isTauriSingleHost()) return false;
+      const home = await activePlatform.fs.home();
+      const scope = artifactScope(home, conv);
+      // A chat with no selected folder uses the home directory as its working directory.
+      const bytes = await readRemoteArtifact(activePlatform, message, path, {
+        home, cwd: normalizePath(scope.cwd, home) === normalizePath(home) ? '' : scope.cwd,
+        projectRoot: scope.projectRoot === normalizePath(home) ? '' : scope.projectRoot,
+      });
+      if (!bytes) return false;
+      await putTauriRemoteFile(device, id, bytes);
+      return true;
+    },
+    takeUpload: (device, id) => remoteController.isTauriSingleHost() ? takeTauriRemoteUpload(device, id) : Promise.resolve(null),
+    submit: submitWithAttachments,
     retry: (conv, message, onNeedsConfirmation) => tasks.queue.retry(conv, message, {}, onNeedsConfirmation),
     hasProject: id => store.state.projects.some(project => project.id === id && !project.archived),
     async canUseWorktree(projectId) {

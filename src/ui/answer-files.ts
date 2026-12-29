@@ -36,6 +36,7 @@ function splitFiles(text: string): SplitFiles | null {
 export interface AnswerFilesHandlers {
   onOpenChanges?: (path: string) => void;
   onOpenArtifact?: (path: string) => void;
+  canOpenArtifact?: () => boolean;
   displayPath?: (path: string) => string;
 }
 
@@ -47,7 +48,7 @@ export interface AnswerFiles {
 /**
  * Display reported paths as text only. The artifact registry handles validation separately.
  */
-export function createAnswerFiles({ onOpenChanges, onOpenArtifact, displayPath }: AnswerFilesHandlers = {}): AnswerFiles {
+export function createAnswerFiles({ onOpenChanges, onOpenArtifact, canOpenArtifact, displayPath }: AnswerFilesHandlers = {}): AnswerFiles {
   const el = document.createElement('details');
   el.className = 'answer-files';
   let lastList: string | undefined;
@@ -56,7 +57,8 @@ export function createAnswerFiles({ onOpenChanges, onOpenArtifact, displayPath }
     const result = splitFiles(text);
     if (!result) return text;
     const { body, paths } = result;
-    const key = paths.join('\n');
+    const openArtifact = canOpenArtifact?.() === false ? undefined : onOpenArtifact;
+    const key = String(Boolean(openArtifact)) + paths.join('\n');
     if (key === lastList) return body;
     lastList = key;
     const summary = document.createElement('summary');
@@ -71,14 +73,14 @@ export function createAnswerFiles({ onOpenChanges, onOpenArtifact, displayPath }
     summary.append(createIcon('file', { size: 16 }), label, count, preview,
       createIcon('chevron-right', { size: 14 }));
     el.replaceChildren(summary);
-    const openFile: ((path: string) => void) | undefined = onOpenArtifact ?? onOpenChanges;
+    const openFile: ((path: string) => void) | undefined = openArtifact ?? onOpenChanges;
     for (const path of paths) {
       const row: HTMLElement = openFile ? createUiButton({ variant: 'custom' }) : document.createElement('div');
       row.className = 'answer-file';
       const shown = displayPath?.(path) || path;
       row.title = path;
       if (openFile) {
-        row.setAttribute('aria-label', onOpenArtifact ? `Buka artefak · ${shown}` : `${t('panel.static.16')} · ${shown}`);
+        row.setAttribute('aria-label', openArtifact ? `Buka artefak · ${shown}` : `${t('panel.static.16')} · ${shown}`);
         row.addEventListener('click', () => openFile(path));
       }
       const value = document.createElement('code');

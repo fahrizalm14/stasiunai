@@ -200,7 +200,8 @@
   display: inline;
 }
 
-.remote-diff:modal {
+.remote-diff:modal,
+.remote-artifact:modal {
   box-sizing: border-box;
   position: fixed;
   inset: 0;
@@ -244,4 +245,78 @@
   padding: 8px 0;
   font-family: var(--font-mono);
   font-size: var(--text-sm);
+}
+
+.remote-artifact .remote-diff-header h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.remote-artifact-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 16px;
+  overflow-wrap: anywhere;
+}
+.remote-artifact-body > img {
+  max-width: 100%;
+  height: auto;
+  align-self: center;
+}
+.remote-artifact-body > pre { white-space: pre-wrap; }
+.remote-artifact-body > iframe {
+  width: 100%;
+  flex: 1;
+  border: 0;
+  background: white;
+}
+.remote-attachments[hidden],
+.remote-attachment-button[hidden] {
+  display: none;
+}
+
+.remote-attachments {
+  padding-inline: 10px;
+  font-size: 0.81rem;
+}
+
+.remote-attachment-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.remote-attachment {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding-inline-start: 6px;
+}
+
+.remote-attachment-preview {
+  width: 32px;
+  height: 32px;
+  border-radius: 4px;
+  object-fit: cover;
+}
+
+.remote-attachment-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.remote-attachment-button {
+  min-width: 44px;
+  min-height: 44px;
 }

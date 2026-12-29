@@ -14,6 +14,7 @@ import { phoneQueueSource, type RemoteQueueAction } from './remote-queue.js';
 import { openQuotaPopover } from './quota-popover.js';
 import { createRemotePermissionPill } from './remote-permission-pill.js';
 import { createRemoteWorktreePill } from './remote-worktree-pill.js';
+import { createRemoteBrowserAttachments } from './remote-browser-attachments.js';
 import type { RemoteQueueSnapshot, RemoteWorktreeSnapshot } from '../core/remote/conversation-snapshot.js';
 import type { AgentId, AppState, Conversation, EffortLevel, PermissionPreset } from './state.js';
 
@@ -31,6 +32,7 @@ export interface RemoteComposerView {
   commit: string | null;
   /** The Mac accepts permission changes from a phone. */
   hasPermissions: boolean;
+  hasFileTransfers?: boolean;
   /** Null when the Mac does not share its quota. */
   quota: QuotaSnapshot | null;
 }
@@ -43,7 +45,7 @@ export interface RemoteComposerHandlers {
   onSelectWorktree: (useWorktree: boolean) => void;
   onQueueAction: (conversationId: string, action: RemoteQueueAction, itemId?: string) => void;
   /** Resolves to false when the Mac did not receive the message; the draft is then kept. */
-  onSend: (conversationId: string, text: string) => Promise<boolean>;
+  onSend: (conversationId: string, text: string, files: File[], onProgress: (message: string) => void) => Promise<boolean>;
   onStop: (conversationId: string) => Promise<boolean>;
   onAnswerApproval: (conversationId: string, approvalId: string, allow: boolean) => void;
   onAnswerQuestion: (conversationId: string, messageId: string, answer: string) => Promise<boolean>;
@@ -88,9 +90,10 @@ export function createRemoteComposer(mountPoint: HTMLElement, handlers: RemoteCo
   const permission = createRemotePermissionPill(popover, (id, value) => handlers.onSelectPermission(id, value));
   barLeft.append(model, permission.el);
   const sendBtn = createUiButton({ variant: 'custom', className: 'btn-send' });
-  barRight.append(sendBtn);
+  const attachments = createRemoteBrowserAttachments(popover, syncButton, () => void submit());
+  barRight.append(attachments.button, sendBtn);
   bar.append(barLeft, barRight);
-  draftArea.append(textarea, bar);
+  draftArea.append(textarea, attachments.el, bar, ...attachments.inputs);
   surface.append(dockSlot, queueSlot, draftArea);
   card.append(context, surface);
   frame.append(card);
@@ -104,6 +107,8 @@ export function createRemoteComposer(mountPoint: HTMLElement, handlers: RemoteCo
   let state: AppState | null = null;
   let isDraft = false;
   let isStarting = false;
+  let hasFileTransfers = false;
+  let workspaceVersion = 0;
   let shownAgent = '';
   let quota: QuotaSnapshot | null = null;
   let quotaPopover: ReturnType<typeof openQuotaPopover> = null;
@@ -172,8 +177,9 @@ export function createRemoteComposer(mountPoint: HTMLElement, handlers: RemoteCo
   }
 
   function syncButton(): void {
-    const hasText = textarea.value.trim() !== '';
-    const stop = Boolean(conv?.running) && !hasText;
+    const hasFiles = hasFileTransfers && Boolean(conv && attachments.files(conv.id).length);
+    const hasContent = hasFiles || textarea.value.trim() !== '';
+    const stop = Boolean(conv?.running) && !hasContent;
     const mode = stop ? 'stop' : 'send';
     if (sendBtn.dataset.mode !== mode) {
       sendBtn.dataset.mode = mode;
@@ -183,18 +189,29 @@ export function createRemoteComposer(mountPoint: HTMLElement, handlers: RemoteCo
     const label = stop ? t('composer.stop') : t(conv?.running ? 'composer.queue' : 'composer.send');
     sendBtn.setAttribute('aria-label', label);
     sendBtn.title = label;
-    sendBtn.disabled = !conv || !online || isStarting || sending.has(conv.id) || (!stop && !hasText);
+    const locked = !conv || !online || isStarting || sending.has(conv.id);
+    sendBtn.disabled = locked || (!stop && !hasContent);
+    attachments.render(conv?.id ?? '', hasFileTransfers, locked || Boolean(conv && !conv.loaded && !isDraft));
   }
 
   async function submit(): Promise<void> {
     const target = conv;
     if (!target || sendBtn.disabled) return;
     const text = textarea.value.trim();
+    const files = hasFileTransfers ? attachments.files(target.id) : [];
+    const version = workspaceVersion;
     sending.add(target.id);
     syncButton();
     try {
-      const ok = text ? await handlers.onSend(target.id, text) : await handlers.onStop(target.id);
-      if (!ok || !text) return;
+      const ok = text || files.length
+        ? await handlers.onSend(target.id, text, files, message => {
+          if (version === workspaceVersion) attachments.setStatus(target.id, message);
+        })
+        : await handlers.onStop(target.id);
+      if (version !== workspaceVersion) return;
+      if (!ok && files.length) attachments.setStatus(target.id, 'Lampiran belum terkirim.', true);
+      if (!ok || (!text && !files.length)) return;
+      if (files.length) attachments.clear(target.id);
       // The user may have switched chats or kept typing while the request was on its way.
       if (conv?.id !== target.id) {
         if (drafts.get(target.id)?.trim() === text) drafts.delete(target.id);
@@ -204,8 +221,10 @@ export function createRemoteComposer(mountPoint: HTMLElement, handlers: RemoteCo
         resize();
       }
     } finally {
-      sending.delete(target.id);
-      syncButton();
+      if (version === workspaceVersion) {
+        sending.delete(target.id);
+        syncButton();
+      }
     }
   }
 
@@ -226,6 +245,15 @@ export function createRemoteComposer(mountPoint: HTMLElement, handlers: RemoteCo
   return {
     el,
     openQuota,
+    clearDrafts() {
+      workspaceVersion++;
+      attachments.clearAll();
+      sending.clear();
+      drafts.clear();
+      textarea.value = '';
+      resize();
+      syncButton();
+    },
     /** Put a rejected message back, unless the user already wrote something else. */
     restoreDraft(conversationId: string, text: string): void {
       const current = conv?.id === conversationId ? textarea.value : drafts.get(conversationId) ?? '';
@@ -243,6 +271,7 @@ export function createRemoteComposer(mountPoint: HTMLElement, handlers: RemoteCo
       state = view.state;
       isDraft = view.isDraft && !view.isStarting;
       isStarting = view.isStarting;
+      hasFileTransfers = view.hasFileTransfers === true;
       conv = next;
       online = view.online;
       quota = view.quota;

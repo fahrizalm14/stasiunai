@@ -1,10 +1,12 @@
 //! Loopback-only (127.0.0.1) unified HTTP + WebSocket gateway for StasiunAI Remote.
 use crate::remote_compress::{compress, is_hashed_asset, GzipCache, IMMUTABLE_CACHE};
+use crate::remote_files::{Direction, RemoteFiles, MAX_FILE_BYTES};
 use crate::remote_pairing::{
     now_ms, random_hex, sha256_hex, AuthError, PairingChallengePublic, PendingPairing,
     PublicDevice, RemotePairingStore, RemoteSettingsState,
 };
 use axum::{
+    body::{to_bytes, Body, Bytes},
     extract::{
         ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
         Path as AxumPath, Query, State,
@@ -24,7 +26,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore};
 
 const FORBIDDEN_QUERY_KEYS: &[&str] = &[
     "token", "devicetoken", "sessiontoken", "pairingtoken", "pin", "ticket",
@@ -33,7 +35,7 @@ const FORBIDDEN_QUERY_KEYS: &[&str] = &[
 const ALLOWED_COMMANDS: &[&str] = &[
     "send_message", "stop_turn", "approve", "deny", "open_conversation", "new_chat",
     "set_model", "queue_action", "set_permission", "refresh_quota", "retry_message",
-    "rename_chat", "pin_chat", "archive_chat",
+    "rename_chat", "pin_chat", "archive_chat", "open_artifact",
 ];
 const WS_TICKET_TTL_MS: u64 = 30_000;
 /// Keeps idle tunnels open and lets the phone notice a dead connection.
@@ -87,6 +89,9 @@ pub struct RemoteRuntime {
     ws_clients: Arc<Mutex<HashMap<u64, (String, mpsc::UnboundedSender<WsControl>)>>>,
     next_client_id: Arc<Mutex<u64>>,
     rate_limits: Arc<Mutex<HashMap<String, VecDeque<u64>>>>,
+    files: Mutex<RemoteFiles>,
+    file_uploads: Semaphore,
+    file_downloads: Arc<Semaphore>,
     server: Mutex<Option<ServerHandle>>,
     asset_resolver: Mutex<AssetResolver>,
     on_command: Mutex<Option<Arc<dyn Fn(Value) + Send + Sync>>>,
@@ -265,6 +270,9 @@ impl RemoteRuntime {
             ws_clients: Arc::new(Mutex::new(HashMap::new())),
             next_client_id: Arc::new(Mutex::new(1)),
             rate_limits: Arc::new(Mutex::new(HashMap::new())),
+            files: Mutex::new(RemoteFiles::default()),
+            file_uploads: Semaphore::new(4),
+            file_downloads: Arc::new(Semaphore::new(4)),
             server: Mutex::new(None),
             asset_resolver: Mutex::new(asset_resolver),
             on_command: Mutex::new(None),
@@ -317,6 +325,7 @@ impl RemoteRuntime {
     }
 
     pub fn terminate_devices(&self, device_ids: &[String], reason: &'static str) {
+        self.files.lock().unwrap().remove_devices(device_ids);
         let mut clients = self.ws_clients.lock().unwrap();
         clients.retain(|_, (dev_id, tx)| {
             if device_ids.iter().any(|id| id == dev_id) {
@@ -327,7 +336,22 @@ impl RemoteRuntime {
         });
     }
 
+    pub fn put_file(&self, device: &str, id: &str, direction: Direction, bytes: Bytes) -> bool {
+        let settings = self.settings.lock().unwrap();
+        let pairing = self.pairing.lock().unwrap();
+        if !settings.enabled || !pairing.list_devices().iter().any(|item| item.id == device && item.connected && !item.locked && !item.revoked) {
+            return false;
+        }
+        self.files.lock().unwrap().put(device, id, direction, bytes, Instant::now())
+    }
+
+    pub fn take_file(&self, device: &str, id: &str, direction: Direction) -> Option<Bytes> {
+        if !crate::remote_files::valid_id(id) { return None; }
+        self.files.lock().unwrap().take(device, id, direction, Instant::now())
+    }
+
     pub fn terminate_all(&self, reason: &'static str) {
+        self.files.lock().unwrap().clear();
         let mut clients = self.ws_clients.lock().unwrap();
         for (_, (_, tx)) in clients.drain() {
             let _ = tx.send(WsControl::ForceClose(reason));
@@ -338,6 +362,14 @@ impl RemoteRuntime {
         let Ok(payload) = serde_json::to_string(event) else { return };
         let clients = self.ws_clients.lock().unwrap();
         for (_, (_, tx)) in clients.iter() {
+            let _ = tx.send(WsControl::Text(payload.clone()));
+        }
+    }
+
+    pub fn send_device_event(&self, device: &str, event: &Value) {
+        let Ok(payload) = serde_json::to_string(event) else { return };
+        let clients = self.ws_clients.lock().unwrap();
+        for (_, tx) in clients.values().filter(|(id, _)| id == device) {
             let _ = tx.send(WsControl::Text(payload.clone()));
         }
     }
@@ -532,10 +564,19 @@ impl RemoteRuntime {
         let id = NEXT_SERVER_ID.fetch_add(1, Ordering::Relaxed);
         tauri::async_runtime::spawn(async move {
             if let Ok(listener) = TcpListener::from_std(listener) {
+                let sweeper_rt = rt.clone();
+                let sweeper = tokio::spawn(async move {
+                    let mut ticks = tokio::time::interval(Duration::from_secs(30));
+                    loop {
+                        ticks.tick().await;
+                        sweeper_rt.files.lock().unwrap().sweep(Instant::now());
+                    }
+                });
                 let app = build_router(rt.clone());
                 let _ = axum::serve(listener, app)
                     .with_graceful_shutdown(async move { let _ = rx.await; })
                     .await;
+                sweeper.abort();
             }
             // A newer server may already own the slot when this one finishes draining.
             let mut slot = rt.server.lock().unwrap();
@@ -575,6 +616,7 @@ pub fn build_router(runtime: Arc<RemoteRuntime>) -> Router {
         .route("/remote/conversations/{id}", get(handle_conversation))
         .route("/remote/events", get(handle_events))
         .route("/remote/command", post(handle_command))
+        .route("/remote/files", post(handle_upload).get(handle_download).head(|| async { StatusCode::METHOD_NOT_ALLOWED }))
         .route("/remote/ws", get(handle_ws))
         .fallback(get(handle_static))
         .layer(middleware::from_fn_with_state(GzipCache::default(), compress))
@@ -789,6 +831,72 @@ async fn handle_events(
     json_ok(json!({ "ok": true, "events": filtered }))
 }
 
+async fn handle_upload(
+    State(state): State<AppState>, uri: Uri, headers: HeaderMap, body: Body,
+) -> Response {
+    if let Err(resp) = guard_remote(&state, &uri, &headers, false) { return resp; }
+    let device = match require_session(&state, &headers) {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    if header_str(&headers, "content-length").parse::<usize>().is_ok_and(|len| len > MAX_FILE_BYTES) {
+        return json_error(413, "FILE_TOO_LARGE", "Ukuran file melebihi 10 MB.", None);
+    }
+    let Ok(_permit) = state.runtime.file_uploads.try_acquire() else {
+        return json_error(429, "FILE_BUSY", "Jalur file sedang sibuk. Coba lagi.", None);
+    };
+    let bytes = match tokio::time::timeout(Duration::from_secs(120), to_bytes(body, MAX_FILE_BYTES)).await {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(_)) => return json_error(413, "FILE_TOO_LARGE", "Ukuran file melebihi 10 MB atau unggahan terputus.", None),
+        Err(_) => return json_error(408, "UPLOAD_TIMEOUT", "Unggahan memakan waktu terlalu lama. Coba lagi.", None),
+    };
+    match require_session(&state, &headers) {
+        Ok(current) if current == device => {}
+        Err(resp) => return resp,
+        _ => return json_error(401, "SESSION_REQUIRED", "Sesi tidak lagi aktif.", None),
+    }
+    let id = random_hex(16);
+    if !state.runtime.put_file(&device, &id, Direction::Upload, bytes) {
+        return json_error(429, "FILE_BUSY", "Penyimpanan file sementara penuh. Coba lagi.", None);
+    }
+    json_ok(json!({ "ok": true, "id": id }))
+}
+
+async fn handle_download(
+    State(state): State<AppState>, uri: Uri, headers: HeaderMap,
+) -> Response {
+    if let Err(resp) = guard_remote(&state, &uri, &headers, false) { return resp; }
+    let device = match require_session(&state, &headers) {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    let Ok(permit) = state.runtime.file_downloads.clone().try_acquire_owned() else {
+        return json_error(429, "FILE_BUSY", "Jalur file sedang sibuk. Coba lagi.", None);
+    };
+    let id = header_str(&headers, "x-stasiun-file-id");
+    let Some(bytes) = state.runtime.take_file(&device, id, Direction::Download) else {
+        return json_error(404, "FILE_NOT_FOUND", "File tidak tersedia atau sudah kedaluwarsa.", None);
+    };
+    (
+        [
+            (header::CONTENT_TYPE, "application/octet-stream"),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::CONTENT_DISPOSITION, "attachment"),
+        ],
+        Bytes::from_owner(FileResponse { bytes, _permit: permit }),
+    ).into_response()
+}
+
+struct FileResponse {
+    bytes: Bytes,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl AsRef<[u8]> for FileResponse {
+    fn as_ref(&self) -> &[u8] { &self.bytes }
+}
+
 async fn handle_command(
     State(state): State<AppState>,
     uri: Uri,
@@ -975,6 +1083,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn file_routes_enforce_session_owner_direction_expiry_size_and_revocation() {
+        let dir = std::env::temp_dir().join(format!("stasiunai-files-{}", random_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let rt = test_runtime(&dir);
+        let pair = |name: &str| {
+            let mut store = rt.pairing.lock().unwrap();
+            let challenge = store.create_challenge("host", "Mac", "http://127.0.0.1");
+            let token = challenge.pairing_url.split("#pair=").nth(1).unwrap().split('.').nth(1).unwrap();
+            store.request_pairing(token, name).unwrap();
+            store.approve_pairing(&challenge.id).unwrap();
+            let (id, token) = store.claim_pairing(&challenge.id, token).unwrap().unwrap();
+            let (_, session) = store.authenticate_pin(&token, "123456").unwrap();
+            (id, format!("x-stasiun-device-token: {token}\r\nx-stasiun-session-token: {session}\r\n"))
+        };
+        let (device, first) = pair("HP pertama");
+        let (other, second) = pair("HP kedua");
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = build_router(rt.clone());
+        let server = tokio::spawn(async move { let _ = axum::serve(listener, app).await; });
+        let fetch = |method, headers: &str, extra: &str, body: &str| {
+            let request = format!("{method} /remote/files HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n{headers}{extra}\r\n{body}");
+            async move { send_raw(addr, &request).await }
+        };
+        let id = random_hex(16);
+        let file_header = format!("x-stasiun-file-id: {id}\r\n");
+        assert!(fetch("GET", "", &file_header, "").await.starts_with("HTTP/1.1 401"));
+        assert!(fetch("POST", "", "content-length: 0\r\n", "").await.starts_with("HTTP/1.1 401"));
+        assert!(rt.put_file(&device, &id, Direction::Download, Bytes::from_static(b"artifact")));
+        assert!(fetch("GET", &second, &file_header, "").await.starts_with("HTTP/1.1 404"));
+        assert!(fetch("GET", &first, "x-stasiun-file-id: wrong\r\n", "").await.starts_with("HTTP/1.1 404"));
+        assert!(fetch("HEAD", &first, &file_header, "").await.starts_with("HTTP/1.1 405"));
+        let reply = fetch("GET", &first, &file_header, "").await;
+        assert!(reply.starts_with("HTTP/1.1 200") && reply.ends_with("artifact"));
+        assert!(reply.contains("cache-control: no-store") && reply.contains("x-content-type-options: nosniff"));
+        assert!(fetch("GET", &first, &file_header, "").await.starts_with("HTTP/1.1 404"));
+        assert!(rt.files.lock().unwrap().put(&device, &id, Direction::Download, Bytes::new(), Instant::now() - Duration::from_secs(301)));
+        assert!(fetch("GET", &first, &file_header, "").await.starts_with("HTTP/1.1 404"));
+        let too_large = format!("content-length: {}\r\n", MAX_FILE_BYTES + 1);
+        assert!(fetch("POST", &first, &too_large, "").await.starts_with("HTTP/1.1 413"));
+
+        let upload = fetch("POST", &first, "content-length: 4\r\n", "note").await;
+        assert!(upload.starts_with("HTTP/1.1 200"));
+        let response: Value = serde_json::from_str(upload.split_once("\r\n\r\n").unwrap().1).unwrap();
+        let uploaded = response["id"].as_str().unwrap();
+        assert!(rt.take_file(&other, uploaded, Direction::Upload).is_none());
+        assert!(rt.take_file(&device, uploaded, Direction::Download).is_none());
+        assert_eq!(rt.take_file(&device, uploaded, Direction::Upload).unwrap(), "note");
+        assert!(rt.put_file(&device, &id, Direction::Download, Bytes::new()));
+        assert!(rt.revoke_device(&device).unwrap());
+        assert!(rt.take_file(&device, &id, Direction::Download).is_none());
+        assert!(fetch("GET", &first, &file_header, "").await.starts_with("HTTP/1.1 401"));
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn blocks_token_in_url_origin_mismatch_and_traversal() {
         let dir = std::env::temp_dir().join(format!("stasiunai-srv-{}", random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1034,7 +1199,7 @@ mod tests {
     async fn phones_may_open_chats_and_hear_about_workspace_changes() {
         for command in [
             "open_conversation", "new_chat", "set_model", "queue_action", "set_permission",
-            "refresh_quota", "retry_message", "rename_chat", "pin_chat", "archive_chat",
+            "refresh_quota", "retry_message", "rename_chat", "pin_chat", "archive_chat", "open_artifact",
         ] {
             assert!(ALLOWED_COMMANDS.contains(&command));
         }
