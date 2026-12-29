@@ -19,6 +19,7 @@ export interface PanelNavigationOptions {
   onClosePanel: () => void;
   openFile: () => void;
   openArtifact: (path: string) => void;
+  pullRequests?: HTMLElement;
 }
 
 interface ToolRefs {
@@ -63,6 +64,7 @@ export function createPanelNavigation({
   onClosePanel,
   openFile,
   openArtifact,
+  pullRequests,
 }: PanelNavigationOptions) {
   const TOOLS = toolsForLocale();
   const head = document.createElement('div');
@@ -121,6 +123,7 @@ export function createPanelNavigation({
     openFile,
     openArtifact: path => { select('artifacts'); openArtifact(path); },
   });
+  if (pullRequests) launcher.el.append(pullRequests);
   body.appendChild(launcher.el);
 
   for (const tool of TOOLS) {

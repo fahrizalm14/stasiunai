@@ -1,6 +1,7 @@
 // "Kerjakan issue ini": opens a new chat in the issue's repo with a draft prompt. Nothing is sent.
 
-import { issuePrompt, type IssueDetail } from '../core/issues.js';
+import { issuePrompt, type IssueDetail, type IssueSummary } from '../core/issues.js';
+import { githubRepo, parseGitHubLink, type GitHubReference } from '../core/github-links.js';
 import { t } from '../core/i18n/index.js';
 import type { Conversation, Store } from './state.js';
 
@@ -13,6 +14,21 @@ export interface IssueChatDeps {
 
 /** The chat the issue was opened from; only the fields this flow reads. */
 export type IssueSource = Pick<Conversation, 'projectId' | 'cwd'> & Partial<Pick<Conversation, 'worktree'>> | null | undefined;
+
+export interface DraftIssue extends GitHubReference {
+  title: string;
+}
+
+export function draftIssue(issue: IssueSummary): DraftIssue | null {
+  const reference = parseGitHubLink(issue.url, 'issues');
+  return reference ? { ...reference, title: issue.title.replace(/\s+/g, ' ').trim() } : null;
+}
+
+export function issueReferenceText(text: string, issues: DraftIssue[]): string {
+  return [text, ...issues.map(issue =>
+    `[${githubRepo(issue)}#${issue.number}](${issue.url}) — ${issue.title}`
+  )].filter(Boolean).join('\n\n');
+}
 
 export function createIssueChat({ store, createNewChat, editText, toast }: IssueChatDeps) {
   return async (issue: IssueDetail, source: IssueSource): Promise<boolean> => {

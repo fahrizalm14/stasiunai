@@ -378,3 +378,26 @@
   display: grid;
   gap: 8px;
 }
+.composer-issue-refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 12px;
+}
+
+.composer-issue-ref {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding-inline-start: 8px;
+  border: 1px solid var(--border-divider);
+  border-radius: 8px;
+}
+
+.composer-issue-ref a {
+  color: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -149,9 +149,12 @@
 }
 
 .issue-foot {
+  display: flex;
+  gap: 8px;
   flex-shrink: 0;
   padding: 8px 12px;
   border-top: 1px solid var(--border-divider);
 }
 
-.issue-work { width: 100%; }
+.issue-work, .issue-add { flex: 1; }
+.panel-issues a.panel-icon-btn { width: auto; padding-inline: 6px; gap: 4px; }

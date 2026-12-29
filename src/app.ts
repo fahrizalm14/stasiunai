@@ -583,6 +583,12 @@ function mountChatShell() {
     },
     getPlatform: () => (canSend(store.state) ? activePlatform : null),
     getWorkspace: persistence.getWorkspace,
+    getPullRequestStore: persistence.getRepo,
+    async persistPullRequestChat(conv) {
+      const chats = persistence.getChatsService();
+      if (!chats) throw new Error('Penyimpanan chat belum siap.');
+      await ensureStoredConversation(store, chats, conv);
+    },
     getOriginFolder: conv => tasks.worktrees.originPath(conv),
     getBackgroundWork: () => store.backgroundWork,
     taskControls: { stopTurn: (conv, message) => {
@@ -599,6 +605,7 @@ function mountChatShell() {
       editText: (text, options) => composer.editText(text, options),
       toast: showToast,
     }),
+    onAddIssue: issue => composer.addIssue(issue),
     onOpenDocument: absPath => documentOpener.open(absPath),
     createMemoryTab: (view, deps) => createMemoryTab(view, {
       ...deps, memory, getHome: () => homeDir || '~', toast: showToast,
@@ -1066,6 +1073,11 @@ function mountChatShell() {
     onContinueWith: (agent, messageId) => { if (agent) void turns.continueWith(agent, messageId); },
   });
 
+  messagesEl.addEventListener('click', event => {
+    const link = event.composedPath().find((node): node is HTMLAnchorElement => node instanceof HTMLAnchorElement);
+    if (!event.defaultPrevented && link && rightPanel?.openIssue(link.href)) event.preventDefault();
+  }, { capture: true });
+
   setTauriLinkHandler((href, { external }) => openWebLink(href, {
     openInPanel: url => rightPanel?.openBrowser(url),
     openOutside: url => { window.open(url, '_blank', 'noopener'); },
@@ -1088,6 +1100,7 @@ function mountChatShell() {
   });
 
   const composer = createComposer(composerEl, {
+    onPickIssue: () => rightPanel?.pickIssue(),
     onExtensions: kind => syncExtensions.open(kind),
     popover: popoverMenu,
     onRequestModels: ensureModelsLoaded,

@@ -13,6 +13,8 @@ export interface StepInfo {
   /** Lines prefixed with '+', '-', ' ' or '@'. */
   diff?: string[];
   command?: string;
+  /** Canonical link emitted by a completed, successful PR creation command. */
+  createdPullRequest?: string;
   files?: { path: string, op: 'edit' | 'create' | 'delete', added?: number, removed?: number }[];
   todos?: { text: string, status: TodoStatus, taskId?: string }[];
   planSessionId?: string;

@@ -1,3 +1,4 @@
+import { prCreationInfo } from './pr-output.js';
 // Single-turn RPC clients. The process owner runs the handshake exactly once, including across UI reloads.
 import { normalizeTodos, planStep } from './plan-step.js';
 import { isInsidePath, normalizeAbsolutePath } from '../scoped-files.js';
@@ -369,10 +370,14 @@ export function interactiveProtocol(options: InteractiveOptions, send: RpcWrite,
         const state = item.status === 'completed' ? 'done' : item.status === 'failed' ? 'error' : 'running';
         const mcp = acpMcpCall(item);
         const kind = mcp ? 'tool' : acpToolKind(item.kind);
-        const info = mcp ? undefined : acpStepInfo(item);
         const commandDetail = text(raw.CommandLine) || text(raw.command);
+        const output = records(item.content).map(part => text(record(part.content).text)).join('\n');
+        const result = record(item.rawOutput);
+        const exit = result.exitCode ?? result.exit_code;
+        const info = mcp ? undefined : prCreationInfo(acpStepInfo(item), commandDetail, result.stdout ?? output,
+          kind === 'command' && state === 'done' && (exit === undefined || exit === 0));
         emit(background.track(item, { ...step(kind, mcp ? toolLabel(mcp.tool) : text(item.title) || 'Alat',
-          lines(commandDetail, records(item.content).map(part => text(record(part.content).text)).join('\n')), state, info),
+          lines(commandDetail, output), state, info),
         key: id, ...(mcp ? { mcp } : {}) }));
       }
       return;

@@ -4,6 +4,7 @@
 import type { Platform } from '../platform/contract.js';
 import { resolveCwd } from './git.js';
 import { field } from './untrusted.js';
+import { githubRepo, parseGitHubLink, type GitHubReference } from './github-links.js';
 
 export const GH_TIMEOUT_MS = 20_000;
 const PR_FIELDS = 'number,title,state,isDraft,url,reviewDecision,statusCheckRollup';
@@ -24,6 +25,29 @@ export interface PullRequestSummary {
   url: string;
   state: PullRequestState;
   checks: CheckCounts;
+}
+
+export interface ChatPullRequest extends GitHubReference {
+  title: string;
+  state: PullRequestState;
+  syncedAt: number | null;
+}
+
+/** Resolve a saved PR independently of Git remotes and the current branch. */
+export async function lookupPullRequest(platform: Platform, ref: GitHubReference): Promise<ChatPullRequest> {
+  const syncedAt = Date.now();
+  const cwd = await resolveCwd(platform, '~');
+  const result = await platform.proc.run('/usr/bin/env', ['gh', 'pr', 'view', String(ref.number),
+    '--repo', `${ref.host}/${githubRepo(ref)}`, '--json', 'number,title,state,isDraft,url'], { cwd, timeout: GH_TIMEOUT_MS });
+  if (result.code !== 0) throw new Error(PR_MESSAGES[classifyGhError(`${result.stderr}\n${result.stdout}`)]);
+  const data: unknown = JSON.parse(result.stdout);
+  const url = field(data, 'url');
+  const found = typeof url === 'string' ? parseGitHubLink(url, 'pull') : null;
+  if (!found || found.number !== ref.number || found.host !== ref.host || githubRepo(found).toLowerCase() !== githubRepo(ref).toLowerCase()) {
+    throw new Error(PR_MESSAGES.error);
+  }
+  return { ...found, title: String(field(data, 'title') || ''),
+    state: prStateOf({ state: field(data, 'state'), isDraft: field(data, 'isDraft') }), syncedAt };
 }
 
 /** Failure kinds that `gh` output maps to; each has a message in PR_MESSAGES. */

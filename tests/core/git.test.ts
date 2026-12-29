@@ -1,11 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { createNodePlatform } from '../../src/platform/node.js';
+import { commitMessagePrompt } from '../../src/core/commit-message.js';
 import { inTemp } from '../temp.js';
 import type { ExecResult, RunOptions } from '../../src/platform/contract.js';
 import { mockExecResult, mockPlatform } from '../platform/mock.js';
 import {
   commit,
+  commitIndex,
   diff,
   discard,
   GIT_TIMEOUT_MS,
@@ -13,8 +15,10 @@ import {
   NO_HEAD_DISCARD,
   parseDiffLines,
   parsePorcelainZ,
+  indexEntries,
   runGit,
   status,
+  updateIndex,
   validateRelPath,
 } from '../../src/core/git.js';
 
@@ -210,6 +214,74 @@ test('uses working tree content in an unborn Git repository, protects staged fil
   expect(large.lines[0].text.length).toBe(MAX_UNTRACKED_BYTES);
   await discard(platform, cwd, 'large.txt', { untracked: true });
   expect(trashed).toEqual([`${cwd}/large.txt`]);
+}));
+
+test('the index commits version A and leaves version B, and unstaging renames or additions preserves disk edits', () => inTemp(async root => {
+  const platform = createNodePlatform();
+  const git = async (...args: string[]) => {
+    const res = await runGit(platform, root, args);
+    if (res.code !== 0) throw new Error(res.stderr || res.stdout);
+    return res.stdout;
+  };
+  const file = async (group: 'staged' | 'unstaged', path: string) => indexEntries((await status(platform, root)).files, group)
+    .find(entry => entry.path === path)!;
+  await git('init', '-q');
+  await git('config', 'user.email', 'test@example.invalid');
+  await git('config', 'user.name', 'Test');
+  await writeFile(`${root}/new.txt`, 'A\n');
+  await updateIndex(platform, root, [await file('unstaged', 'new.txt')], 'stage');
+  await updateIndex(platform, root, [await file('staged', 'new.txt')], 'unstage');
+  expect(await readFile(`${root}/new.txt`, 'utf8')).toBe('A\n');
+  expect((await file('unstaged', 'new.txt')).kind).toBe('untracked');
+  await updateIndex(platform, root, [await file('unstaged', 'new.txt')], 'stage');
+  await writeFile(`${root}/new.txt`, 'B\n');
+  expect((await diff(platform, root, 'new.txt', { index: 'staged' })).raw).toContain('+A');
+  expect((await diff(platform, root, 'new.txt', { index: 'unstaged' })).raw).toContain('+B');
+  await commitIndex(platform, root, 'Add version A');
+  expect(await git('show', 'HEAD:new.txt')).toBe('A\n');
+  expect((await file('unstaged', 'new.txt')).kind).toBe('modified');
+
+  await git('mv', 'new.txt', 'renamed.txt');
+  const rename = await file('staged', 'renamed.txt');
+  expect(rename.origPath).toBe('new.txt');
+  await updateIndex(platform, root, [rename], 'unstage');
+  expect(await readFile(`${root}/renamed.txt`, 'utf8')).toBe('B\n');
+  expect((await file('unstaged', 'new.txt')).kind).toBe('deleted');
+  await updateIndex(platform, root, [await file('unstaged', 'new.txt')], 'stage');
+  await commitIndex(platform, root, 'Delete the old file');
+  expect(await git('ls-tree', '--name-only', 'HEAD')).toBe('');
+  expect((await file('unstaged', 'renamed.txt')).kind).toBe('untracked');
+}));
+
+test('generates a commit request from staged UI text and repository style without other files or credentials', () => inTemp(async root => {
+  const platform = createNodePlatform();
+  const git = async (...args: string[]) => {
+    const result = await runGit(platform, root, args);
+    expect(result.code).toBe(0);
+    return result.stdout;
+  };
+  await git('init', '-q');
+  await git('config', 'user.email', 'test@example.invalid');
+  await git('config', 'user.name', 'Test');
+  await writeFile(`${root}/database.sql`, 'SELECT 1;\n');
+  await git('add', 'database.sql');
+  await git('commit', '-qm', 'feat(db): Add baseline');
+  await writeFile(`${root}/database.sql`, 'UNSTAGED_DATABASE\n');
+  await writeFile(`${root}/button.ts`, 'export const label = "Stage changes";\nconst api_key = "super-secret-fixture-value";\n');
+  await writeFile(`${root}/fixture.txt`, '-----BEGIN PRIVATE KEY-----\nmultiline-key-fixture-value\n-----END PRIVATE KEY-----\n');
+  await writeFile(`${root}/package-lock.json`, 'LOCKFILE_DATA\n');
+  await writeFile(`${root}/bundle`, Buffer.from('\0BINARY_DATA'));
+  await git('add', 'button.ts', 'fixture.txt', 'package-lock.json', 'bundle');
+  const head = await git('rev-parse', 'HEAD');
+  const prompt = await commitMessagePrompt(platform, root);
+  expect(prompt).toContain('Stage changes');
+  expect(prompt).toContain('Conventional Commits dengan cakupan');
+  expect(prompt).toContain('[disembunyikan]');
+  for (const hidden of ['database.sql', 'UNSTAGED_DATABASE', 'package-lock.json', 'LOCKFILE_DATA', 'BINARY_DATA', 'super-secret-fixture-value', 'multiline-key-fixture-value', 'Add baseline']) {
+    expect(prompt).not.toContain(hidden);
+  }
+  expect(await git('rev-parse', 'HEAD')).toBe(head);
+  expect(await git('diff', '--cached', '--name-only')).toContain('button.ts');
 }));
 
 test('rejects external file symlinks and symlinked parents with a matching path prefix', () => inTemp(async root => {

@@ -1,3 +1,4 @@
+import { prCreationInfo } from './pr-output.js';
 import type { AgentEvent, StepEvent } from '../types.js';
 import type { AgentOptions, HostPlatform } from './common.js';
 import type { ModelOptions } from './models.js';
@@ -146,7 +147,9 @@ function itemEvents(record: CliRecord, state: StreamState): AgentEvent[] {
       const key = typeof item.id === 'string' ? item.id : undefined;
       const background = item.run_in_background === true || (key && commands.get(key)?.background);
       const command = { ...step('command', item.command ?? 'Perintah', item.aggregated_output ?? item.output,
-        item.exit_code != null && item.exit_code !== 0 ? 'error' : status, codexStepInfo(item)),
+        item.exit_code != null && item.exit_code !== 0 ? 'error' : status,
+        prCreationInfo(codexStepInfo(item), text(item.command), item.aggregated_output ?? item.output,
+          record.type === 'item.completed' && status === 'done' && item.exit_code === 0)),
       ...(key ? { key } : {}), ...(background ? { background: true } : {}) };
       if (key && command.state === 'running') commands.set(key, { ...command });
       else if (key) commands.delete(key);
