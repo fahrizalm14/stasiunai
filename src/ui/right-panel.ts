@@ -27,6 +27,7 @@ import { normalizeWorkFolder } from '../core/background-work.js';
 import type { createBackgroundWork } from '../core/background-work.js';
 import type { IssueDetail } from '../core/issues.js';
 import type { WorkspaceFiles } from '../core/workspace-files.js';
+import type { AgentBrowserApi, AgentBrowserPlatform } from '../platform/agent-browser.js';
 import type { Platform } from '../platform/contract.js';
 import type { HostPlatform } from '../platform/sessions.js';
 import type { loadXterm } from './terminal-assets.js';
@@ -123,7 +124,12 @@ export interface RightPanelOptions {
   devices?: { el: HTMLElement; onShow(): void; onHide(): void };
   browserRunBar?: HTMLElement;
   /** Agent access to the Browser tab. */
-  browserAgent?: { bar: HTMLElement; beforeOpen: (owner: object, url: string) => Promise<void> | null };
+  browserAgent?: {
+    bar: HTMLElement;
+    beforeOpen: (owner: object, url: string) => Promise<void> | null;
+    isUsingBrowser?: (conv: object) => boolean;
+  };
+  onPickBrowserElement?: (text: string) => void;
   onSideChatClose?: () => void;
   onSideChatSend?: (text: string) => void;
   onWorkOnIssue?: (issue: IssueDetail, conv: Conversation | null) => Promise<unknown>;
@@ -341,10 +347,13 @@ export function createRightPanel(opts: RightPanelOptions) {
   }
   const browserTab = createBrowserTab(navigation.getView('browser'), {
     getBrowser: () => getPlatform()?.browser ?? null,
+    getAgentBrowser: () => ((getPlatform() as AgentBrowserPlatform | null)?.agentBrowser ?? null) as AgentBrowserApi | null,
     onTogglePanel: () => setOpen(!open, true),
     runBar: opts.browserRunBar,
     agentBar: opts.browserAgent?.bar,
     beforeOpen: opts.browserAgent?.beforeOpen,
+    isAgentActive: opts.browserAgent?.isUsingBrowser,
+    onPickElement: opts.onPickBrowserElement,
   });
   const memoryTab = opts.createMemoryTab?.(navigation.getView('memory'), {
     onCountChange: count => navigation.setCount('memory', count),

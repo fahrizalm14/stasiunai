@@ -51,12 +51,13 @@ function mount(root: TestElement) {
   };
   const chatA = { title: 'Chat A' };
   const chatB = { title: 'Chat B' };
-  const state = { active: chatA, toasts: [] as string[], shown: 0 };
+  const state = { active: chatA, toasts: [] as string[], shown: 0, activityChanges: 0 };
   const getOwnHref = () => 'http://localhost:1420/';
   const controls = createAgentBrowserControls({
     getPlatform: () => platform, getActiveConversation: () => state.active, getOwnHref,
     getPanel: () => ({ agentPage: conv => tab.agentPage(conv), showBrowser: () => { state.shown += 1; } }),
     toast: message => { state.toasts.push(message); },
+    onActivityChange: () => { state.activityChanges += 1; },
   });
   const view = document.createElement('div');
   root.append(view);
@@ -178,4 +179,48 @@ test('errors for a prompt come only from a loaded local page', () => withControl
   tab.open('https://bank.test/');
   await until(() => native.calls.some(call => call.includes('bank.test')));
   expect(await controls.pageErrors(chatA)).toBeNull();
+}));
+
+test('panel opens on every browser_open including background chats when entered, and not on read', () => withControls(async ctx => {
+  const { controls, state, chatA, chatB, activate, turn } = ctx;
+  const a = await turn(chatA);
+  await a.call('browser_open', { url: LOCAL });
+  expect(state.shown).toBe(1);
+  await a.call('browser_read');
+  expect(state.shown).toBe(1);
+  // Opening again in the same turn re-opens the panel (e.g. after user closed it).
+  await a.call('browser_open', { url: 'http://localhost:4000/' });
+  expect(state.shown).toBe(2);
+
+  // Background chat marks itself active and opens the panel when selected.
+  const b = await turn(chatB);
+  expect(controls.isUsingBrowser(chatB)).toBe(false);
+  await b.call('browser_open', { url: LOCAL });
+  expect(state.shown).toBe(2);
+  expect(controls.isUsingBrowser(chatB)).toBe(true);
+  activate(chatB);
+  expect(state.shown).toBe(3);
+
+  await Promise.all([a.close(), b.close()]);
+  expect(controls.isUsingBrowser(chatB)).toBe(false);
+}));
+
+test('tabs are isolated across chats and Ambil alih revokes all agent tabs in that chat', () => withControls(async ctx => {
+  const { native, tab, chatA, chatB, press, turn } = ctx;
+  const a = await turn(chatA);
+  const b = await turn(chatB);
+  await a.call('browser_open', { url: LOCAL });
+  const tabA1 = tab.agentPage(chatA).id;
+  await a.call('browser_tab_new', { url: 'http://localhost:4000/' });
+  const tabA2 = tab.agentPage(chatA).id;
+  expect(tabA2).not.toBe(tabA1);
+
+  await b.call('browser_open', { url: LOCAL });
+  const tabB1 = tab.agentPage(chatB).id;
+  expect(await b.call('browser_tab_select', { id: tabA1 })).toContain('not found');
+
+  press('Ambil alih');
+  await until(() => !native.granted.has(tabA1) && !native.granted.has(tabA2));
+  expect(native.granted.has(tabB1)).toBe(true);
+  await Promise.all([a.close(), b.close()]);
 }));

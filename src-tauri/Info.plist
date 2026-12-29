@@ -8,5 +8,18 @@
   <string>Agen StasiunAI membaca dan menulis file di folder ini saat Anda memintanya.</string>
   <key>NSDownloadsFolderUsageDescription</key>
   <string>Agen StasiunAI membaca dan menulis file di folder ini saat Anda memintanya.</string>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSExceptionDomains</key>
+    <dict>
+      <key>localhost</key>
+      <dict>
+        <key>NSIncludesSubdomains</key>
+        <true/>
+        <key>NSExceptionAllowsInsecureHTTPLoads</key>
+        <true/>
+      </dict>
+    </dict>
+  </dict>
 </dict>
 </plist>

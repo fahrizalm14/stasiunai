@@ -34,13 +34,13 @@ impl<V> LruPool<V> {
         self.entries.values_mut().map(|(_, value)| value)
     }
 
-    pub fn insert(&mut self, id: String, value: V, protected: Option<&str>) -> Vec<(String, V)> {
+    pub fn insert(&mut self, id: String, value: V, is_protected: impl Fn(&str) -> bool) -> Vec<(String, V)> {
         self.tick += 1;
         self.entries.insert(id.clone(), (self.tick, value));
         let mut evicted = Vec::new();
         while self.entries.len() > self.cap {
             let victim = self.entries.iter()
-                .filter(|(key, _)| key.as_str() != id && Some(key.as_str()) != protected)
+                .filter(|(key, _)| key.as_str() != id && !is_protected(key.as_str()))
                 .min_by_key(|(_, (used, _))| *used)
                 .map(|(key, _)| key.clone());
             let Some(victim) = victim else { break };
@@ -72,11 +72,11 @@ mod tests {
     #[test]
     fn evicts_least_recently_used_entry_over_cap() {
         let mut pool = LruPool::new(3);
-        assert!(pool.insert("a".into(), 1, None).is_empty());
-        assert!(pool.insert("b".into(), 2, None).is_empty());
-        assert!(pool.insert("c".into(), 3, None).is_empty());
+        assert!(pool.insert("a".into(), 1, |_| false).is_empty());
+        assert!(pool.insert("b".into(), 2, |_| false).is_empty());
+        assert!(pool.insert("c".into(), 3, |_| false).is_empty());
         pool.touch("a");
-        let evicted = pool.insert("d".into(), 4, None);
+        let evicted = pool.insert("d".into(), 4, |_| false);
         assert_eq!(evicted, vec![("b".into(), 2)]);
         assert_eq!(pool.len(), 3);
         assert!(pool.get("a").is_some());
@@ -88,11 +88,26 @@ mod tests {
     #[test]
     fn never_evicts_protected_or_newly_inserted_entry() {
         let mut pool = LruPool::new(2);
-        pool.insert("active".into(), 1, Some("active"));
-        pool.insert("old".into(), 2, Some("active"));
-        let evicted = pool.insert("new".into(), 3, Some("active"));
+        pool.insert("active".into(), 1, |id| id == "active");
+        pool.insert("old".into(), 2, |id| id == "active");
+        let evicted = pool.insert("new".into(), 3, |id| id == "active");
         assert_eq!(evicted, vec![("old".into(), 2)]);
         assert!(pool.get("active").is_some());
         assert!(pool.get("new").is_some());
+    }
+
+    #[test]
+    fn protects_all_agent_tabs_and_stops_when_all_remaining_are_protected() {
+        let mut pool = LruPool::new(2);
+        pool.insert("agent-1".into(), 1, |id| id.starts_with("agent-"));
+        pool.insert("user".into(), 2, |id| id.starts_with("agent-"));
+        pool.insert("agent-2".into(), 3, |id| id.starts_with("agent-"));
+        assert!(pool.get("user").is_none());
+        assert!(pool.get("agent-1").is_some());
+        assert!(pool.get("agent-2").is_some());
+        // Adding another protected tab keeps all protected tabs instead of evicting them.
+        let evicted = pool.insert("agent-3".into(), 4, |id| id.starts_with("agent-"));
+        assert!(evicted.is_empty());
+        assert_eq!(pool.len(), 3);
     }
 }

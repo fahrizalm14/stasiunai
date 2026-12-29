@@ -38,15 +38,25 @@
     return path.length <= 500 && document.querySelector(path) === el ? path : '';
   };
   const fields = all('input, textarea, select');
+  const refs = new Map();
+  let nextRef = 0;
+  const assignRef = el => {
+    nextRef += 1;
+    refs.set(nextRef, el);
+    return nextRef;
+  };
   const controls = [...all('button, [role="button"]'), ...fields].filter(shown).slice(0, MAX_CONTROLS).map(el => {
     const tag = el.tagName.toLowerCase();
     const type = tag === 'input' ? el.type : tag;
-    const item = { type, selector: selector(el), label: label(el), disabled: Boolean(el.disabled) };
+    const item = { ref: assignRef(el), type, selector: selector(el), label: label(el), disabled: Boolean(el.disabled) };
     if (type === 'checkbox' || type === 'radio') item.checked = el.checked;
     else if (/^(input|textarea|select)$/.test(tag) && el.value) item.value = secret(el) ? '(disembunyikan)' : clean(el.value, 300);
     return item;
   });
-  const links = all('a[href]').filter(shown).slice(0, MAX_LINKS).map(el => ({ text: label(el), selector: selector(el), url: el.href.slice(0, 500) }));
+  const links = all('a[href]').filter(shown).slice(0, MAX_LINKS).map(el => ({
+    ref: assignRef(el), text: label(el), selector: selector(el), url: el.href.slice(0, 500),
+  }));
+  window.__stasiunRefs = refs;
   return JSON.stringify({
     text: text.slice(0, MAX_TEXT),
     cut: text.length > MAX_TEXT,
