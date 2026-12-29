@@ -125,6 +125,7 @@ const MAX_STEPS_PER_MESSAGE = 120;
 const MAX_TEXT_CHARS = 32_000;
 const MAX_DETAIL_CHARS = 1_200;
 const MAX_DIFF_LINES = 80;
+export const MAX_DIFF_LINE_CHARS = 300;
 const MAX_INFO_FILES = 40;
 
 export function truncate(text: string, max: number): string {
@@ -165,13 +166,17 @@ function extractTodosFromStep(step: AgentStep): RemoteChecklistItem[] {
 
 function snapshotInfo(info: StepInfo | undefined): StepInfo | undefined {
   if (!info) return undefined;
+  const diff = Array.isArray(info.diff) ? info.diff : [];
+  const shownDiff = diff.slice(0, MAX_DIFF_LINES);
+  const diffTruncated = diff.length > MAX_DIFF_LINES
+    || shownDiff.some(line => line.length > MAX_DIFF_LINE_CHARS || /^@… \d+ baris lagi$/.test(line));
   return {
     op: info.op,
     ...(info.path ? { path: truncate(info.path, 260) } : {}),
     ...(typeof info.added === 'number' ? { added: info.added } : {}),
     ...(typeof info.removed === 'number' ? { removed: info.removed } : {}),
-    ...(Array.isArray(info.diff) && info.diff.length
-      ? { diff: info.diff.slice(0, MAX_DIFF_LINES).map(line => truncate(line, 300)) } : {}),
+    ...(shownDiff.length ? { diff: shownDiff.map(line => truncate(line, MAX_DIFF_LINE_CHARS)) } : {}),
+    ...(diffTruncated ? { diffTruncated: true } : {}),
     ...(info.command ? { command: truncate(info.command, MAX_DETAIL_CHARS) } : {}),
     ...(Array.isArray(info.files) && info.files.length
       ? { files: info.files.slice(0, MAX_INFO_FILES).map(file => ({ ...file, path: truncate(file.path, 260) })) } : {}),

@@ -12,8 +12,17 @@ export interface StepInfo {
   removed?: number;
   /** Lines prefixed with '+', '-', ' ' or '@'. */
   diff?: string[];
+  /** The remote snapshot carries only part of the recorded diff. */
+  diffTruncated?: true;
   command?: string;
-  files?: { path: string, op: 'edit' | 'create' | 'delete', added?: number, removed?: number }[];
+  files?: {
+    path: string;
+    op: 'edit' | 'create' | 'delete';
+    added?: number;
+    removed?: number;
+    /** Half-open range in the step's combined diff, before clipping. */
+    diffRange?: [start: number, end: number];
+  }[];
   todos?: { text: string, status: TodoStatus, taskId?: string }[];
   planSessionId?: string;
   /** Queued message this input step delivered. */

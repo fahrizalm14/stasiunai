@@ -37,7 +37,8 @@ export interface SidebarListElements {
 export interface SidebarListHandlers {
   onSelectConversation: (id: string) => void;
   onRenameConversation: (id: string, title: string) => Promise<void> | void;
-  onTogglePin: (id: string) => Promise<void> | void;
+  onRequestRename?: (conversation: Conversation) => void;
+  onTogglePin: (id: string, pinned: boolean) => Promise<void> | void;
   onArchiveConversation: (id: string) => Promise<void> | void;
   onDeleteConversation?: (id: string, title: string) => void;
   onStopConversation?: (id: string) => void;
@@ -46,6 +47,7 @@ export interface SidebarListHandlers {
   onNewChatInProject?: (projectId: string) => void;
   onMoveConversation?: (conversationId: string, projectId: string) => void | Promise<void>;
   onOpenMenu: (opts: { anchor: HTMLElement; x?: number; y?: number; items: PopoverMenuItem[] }) => void;
+  canManageConversation?: (conv: Conversation) => boolean;
   getConversationStatus?: (conv: Conversation) => SidebarConversationStatus | null;
 }
 
@@ -142,7 +144,7 @@ function createConversationRow(handlers: SidebarListHandlers, drag: SidebarDrag)
   function setBusy(nextBusy: boolean) {
     busy = nextBusy;
     row.classList.toggle('is-busy', busy);
-    menu.disabled = busy;
+    menu.disabled = busy || (item !== null && handlers.canManageConversation?.(item) === false);
     if (busy) menu.replaceChildren(createSpinner({ size: 13 }));
     else menu.replaceChildren(createIcon('more-horizontal', { size: 15 }));
   }
@@ -171,6 +173,7 @@ function createConversationRow(handlers: SidebarListHandlers, drag: SidebarDrag)
       title.textContent = item.title;
       title.title = item.title;
     }
+    menu.disabled = busy || handlers.canManageConversation?.(item) === false;
     menu.setAttribute('aria-label', `Menu percakapan ${item.title}`);
     const status = handlers.getConversationStatus?.(item);
     const tone = status?.tone ?? '';
@@ -199,6 +202,10 @@ function createConversationRow(handlers: SidebarListHandlers, drag: SidebarDrag)
   function editTitle() {
     if (!item) return;
     const current = item;
+    if (handlers.onRequestRename) {
+      handlers.onRequestRename(current);
+      return;
+    }
     const input = createUiTextField('text', 'conv-rename-input');
     input.value = current.title;
     input.setAttribute('aria-label', 'Ganti nama percakapan');
@@ -230,8 +237,9 @@ function createConversationRow(handlers: SidebarListHandlers, drag: SidebarDrag)
   }
 
   function openMenu(event: MouseEvent) {
-    if (busy || !item) return;
+    if (menu.disabled || !item) return;
     const current = item;
+    const pinned = !current.pinned;
     const items: PopoverMenuItem[] = [
       ...(current.running && handlers.onStopConversation ? [{
         label: 'Hentikan agen', icon: 'square' as const,
@@ -241,7 +249,7 @@ function createConversationRow(handlers: SidebarListHandlers, drag: SidebarDrag)
       {
         label: current.pinned ? 'Lepas sematan' : 'Sematkan',
         icon: 'pin' as const,
-        onSelect: () => void runAsyncAction(() => handlers.onTogglePin(current.id)),
+        onSelect: () => void runAsyncAction(() => handlers.onTogglePin(current.id, pinned)),
       },
       {
         label: 'Arsipkan',
@@ -249,12 +257,12 @@ function createConversationRow(handlers: SidebarListHandlers, drag: SidebarDrag)
         danger: true,
         onSelect: () => void runAsyncAction(() => handlers.onArchiveConversation(current.id)),
       },
-      {
+      ...(handlers.onDeleteConversation ? [{
         label: 'Hapus',
         icon: 'trash' as const,
         danger: true,
         onSelect: () => handlers.onDeleteConversation?.(current.id, current.title),
-      },
+      }] : []),
     ];
     const position = event.type === 'contextmenu' && (event.clientX || event.clientY)
       ? { x: event.clientX, y: event.clientY } : {};
@@ -500,13 +508,16 @@ export function createSidebarLists(
   }
 
   let lastState: SidebarListState | null = null;
+  let lastQuery = '';
 
-  function render(state: SidebarListState) {
+  function render(state: SidebarListState, query = lastQuery) {
     lastState = state;
+    lastQuery = query;
+    const search = query.trim().toLocaleLowerCase('id');
     projectListEl.setAttribute('aria-busy', String(Boolean(state.storageOpening)));
     recentListEl.setAttribute('aria-busy', String(Boolean(state.storageOpening)));
     noProjects.textContent = t('sidebar.no_projects');
-    noConversations.textContent = t('sidebar.no_conversations');
+    noConversations.textContent = search ? 'Tidak ada chat yang cocok.' : t('sidebar.no_conversations');
     onlyPinned.textContent = t('sidebar.all_pinned');
     if (archiveListEl) {
       const archived = state.archivedConversationRows ?? [];
@@ -564,7 +575,7 @@ export function createSidebarLists(
     const activeProjectIds = new Set<string>();
 
     for (const conv of getVisibleConversations(state)) {
-      if (!conv) continue;
+      if (!conv || search && !conv.title.toLocaleLowerCase('id').includes(search)) continue;
       let row = conversationRows.get(conv);
       if (!row) {
         row = createConversationRow(handlers, drag);
@@ -576,7 +587,9 @@ export function createSidebarLists(
         activeProjectIds.add(conv.projectId);
       }
 
-      if (conv.pinned) {
+      if (search) {
+        recent.push(row.li);
+      } else if (conv.pinned) {
         pinned.push(row.li);
       } else if (conv.projectId && projectIds.has(conv.projectId)) {
         const list = byProject.get(conv.projectId) || [];
@@ -610,7 +623,7 @@ export function createSidebarLists(
 
     pinnedSection.hidden = !pinned.length;
     syncList(pinnedListEl, pinned, () => {});
-    const overflow = recent.length > RECENT_VISIBLE_LIMIT;
+    const overflow = !search && recent.length > RECENT_VISIBLE_LIMIT;
     syncList(recentListEl, overflow && !showAllRecent ? recent.slice(0, RECENT_VISIBLE_LIMIT) : recent, () => {});
     setMoreToggle(recentMoreBtn, overflow ? recent.length : 0, showAllRecent);
 

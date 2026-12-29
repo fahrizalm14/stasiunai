@@ -19,6 +19,7 @@ function setup(options: {
   const queueActions: string[] = [];
   const quotaReads: string[] = [];
   const retried: string[] = [];
+  let pinChanges = 0;
   const many = Array.from({ length: 8 }, (_, i) => createConversation({ id: `c${i}`, loaded: true }));
   const handler = createRemoteCommandHandler({
     getConversations: () => [open, idle, ...many, ...created],
@@ -61,10 +62,24 @@ function setup(options: {
       ? { agent: 'codex', model: 'gpt', effort: 'high' } : null,
     setModel: (conv, choice) => { conv.activeAgent = choice.agent; conv.activeModel = choice.model; conv.activeEffort = choice.effort; },
     setPermission: async (conv, permission) => { conv.activePermission = permission ?? 'edit'; conv.permissionOverride = permission !== null; },
+    manageChats: {
+      async rename(id, title) {
+        if (id === 'idle') idle.title = title;
+      },
+      async pin(id, pinned) {
+        if (id === 'idle' && Boolean(idle.pinned) !== pinned) {
+          pinChanges++;
+          idle.pinned = pinned;
+        }
+      },
+      async archive(id) {
+        if (id === 'idle') idle.archived = true;
+      },
+    },
     refreshQuota: () => { quotaReads.push('read'); },
   });
   const run = (type: HostCommand['type'], payload: Record<string, unknown>) => handler.handle('hp', { type, payload });
-  return { handler, run, open, idle, published, submitted, approvals, created, discarded, queueActions, quotaReads, retried };
+  return { handler, run, open, idle, published, submitted, approvals, created, discarded, queueActions, quotaReads, retried, pinChanges: () => pinChanges };
 }
 
 function failedMessage(status: ChatMessage['status'] = 'error'): ChatMessage {
@@ -78,6 +93,40 @@ describe('Phone command handler', () => {
     expect(published).toEqual(['idle:true:true']);
     expect(handler.watchedIds().has('idle')).toBe(true);
     expect((await run('send_message', { conversationId: 'idle', text: 'halo' })).ok).toBe(false);
+  });
+
+  test('renames only the named chat and enforces the trimmed title length', async () => {
+    const { run, idle, open } = setup();
+    expect((await run('rename_chat', { conversationId: 'idle', title: '  Rencana  ' })).ok).toBe(true);
+    for (const title of [' ', 'x'.repeat(121), 10]) {
+      expect((await run('rename_chat', { conversationId: 'idle', title })).ok).toBe(false);
+    }
+    expect((await run('rename_chat', { title: 'Rencana' })).ok).toBe(false);
+    expect(idle.title).toBe('Rencana');
+    expect(open.title).not.toBe('Rencana');
+  });
+
+  test('accepts repeated pin requests for the same final state and rejects malformed state', async () => {
+    const { run, idle, open, pinChanges } = setup();
+    const pin = { conversationId: 'idle', pinned: true };
+    const results = await Promise.all([run('pin_chat', pin), run('pin_chat', pin)]);
+    expect(results.every(result => result.ok)).toBe(true);
+    expect(idle.pinned).toBe(true);
+    expect(open.pinned).toBeFalsy();
+    expect(pinChanges()).toBe(1);
+    expect((await run('pin_chat', { ...pin, pinned: 'false' })).ok).toBe(false);
+    expect((await run('pin_chat', { ...pin, pinned: false })).ok).toBe(true);
+    expect(idle.pinned).toBe(false);
+  });
+
+  test('archives the requested chat and drops it from watched history', async () => {
+    const { run, handler, idle, open } = setup();
+    await run('open_conversation', { conversationId: 'idle' });
+    expect((await run('archive_chat', { conversationId: 'idle' })).ok).toBe(true);
+    expect(idle.archived).toBe(true);
+    expect(open.archived).toBeFalsy();
+    expect(handler.watchedIds().has('idle')).toBe(false);
+    expect((await run('archive_chat', { conversationId: 'missing' })).ok).toBe(false);
   });
 
   test('a failed load is reported and still published, so the phone can show the reason', async () => {

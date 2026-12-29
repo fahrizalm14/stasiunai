@@ -33,6 +33,11 @@ export interface RemoteCommandHandlerOptions {
   setModel: (conv: Conversation, choice: RemoteModelChoice) => void;
   /** `null` hands the chat back to the project or global default. */
   setPermission: (conv: Conversation, permission: PermissionPreset | null) => Promise<void>;
+  manageChats: {
+    rename: (id: string, title: string) => Promise<void> | undefined;
+    pin: (id: string, pinned: boolean) => Promise<void> | undefined;
+    archive: (id: string) => Promise<void> | undefined;
+  };
   /** Starts reading; the result reaches phones with the next workspace update. */
   refreshQuota: () => void;
   runQueueAction: (conv: Conversation, action: RemoteQueueAction, itemId: string) => Promise<RemoteCommandResult>;
@@ -232,6 +237,30 @@ export function createRemoteCommandHandler(options: RemoteCommandHandlerOptions)
       : 'Gagal mengantrekan percobaan ulang.' };
   }
 
+  async function manageChat(command: HostCommand): Promise<RemoteCommandResult> {
+    if (!text(command.payload.conversationId)) return NOT_FOUND;
+    const conv = resolve(command);
+    if (!conv) return NOT_FOUND;
+    try {
+      if (command.type === 'rename_chat') {
+        const title = text(command.payload.title);
+        if (!title || title.length > 120) return { ok: false, message: 'Nama chat harus 1 sampai 120 karakter.' };
+        await options.manageChats.rename(conv.id, title);
+      } else if (command.type === 'pin_chat') {
+        const { pinned } = command.payload;
+        if (typeof pinned !== 'boolean') return { ok: false, message: 'Status sematan tidak valid.' };
+        await options.manageChats.pin(conv.id, pinned);
+      } else {
+        await options.manageChats.archive(conv.id);
+        watched.delete(conv.id);
+        limits.delete(conv.id);
+      }
+      return { ok: true };
+    } catch {
+      return { ok: false, message: 'Gagal mengubah percakapan di Mac. Coba lagi.' };
+    }
+  }
+
   async function changeQueue(command: HostCommand): Promise<RemoteCommandResult> {
     const conv = resolve(command);
     if (!conv) return NOT_FOUND;
@@ -276,6 +305,9 @@ export function createRemoteCommandHandler(options: RemoteCommandHandlerOptions)
     // Reading history needs no CLI, so it works even when sending is blocked.
     if (command.type === 'open_conversation') return open(command);
     if (!options.isReady()) return { ok: false, message: 'Host belum siap menjalankan perintah.' };
+    if (command.type === 'rename_chat' || command.type === 'pin_chat' || command.type === 'archive_chat') {
+      return manageChat(command);
+    }
     if (command.type === 'send_message') return send(command);
     if (command.type === 'retry_message') return retryMessage(command);
     if (command.type === 'new_chat') return newChat(command);

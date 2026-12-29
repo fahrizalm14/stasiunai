@@ -155,6 +155,7 @@ function buildLocalWorkspaceSnapshot() {
       defaultCwd: homeDir || '~',
       hostName: remoteController.getState().hostName,
       defaultPermission: normalizePermission(store.state.globalDefaults?.permission),
+      manageChats: true as const,
       ...(store.state.globalDefaults?.model ? { defaultModel: store.state.globalDefaults.model } : {}),
       ...(store.state.globalDefaults?.effort ? { defaultEffort: store.state.globalDefaults.effort } : {}),
     },
@@ -1306,6 +1307,11 @@ function mountChatShell() {
       store.notify();
     },
     setPermission: (conv, permission) => persistence.setConversationPermission(conv, permission),
+    manageChats: {
+      rename: (id, title) => persistence.renameConversation(id, title, { propagate: true }),
+      pin: (id, pinned) => persistence.togglePinConversation(id, pinned, { propagate: true }),
+      archive: id => persistence.archiveConversation(id, { propagate: true }),
+    },
     refreshQuota: () => void quota.refreshAll({ force: true }),
     runQueueAction: (conv, action, itemId) => runQueueAction(conv, tasks.queue, action, itemId),
     stop: conv => turns.stop(conv),

@@ -108,6 +108,7 @@ export interface RemoteBrowserModel {
   setPermission: (id: string, permission: PermissionPreset | null) => void;
   /** False for a Mac with an older app, which cannot change permissions from here. */
   hasPermissions: () => boolean;
+  canManageChats: () => boolean;
   /** Null when the Mac does not share its quota. */
   quota: () => QuotaSnapshot | null;
   clear: () => void;
@@ -171,6 +172,7 @@ export function createRemoteBrowserModel(): RemoteBrowserModel {
     worktree: id => worktrees.get(id),
     projectCommit,
     hasPermissions: () => settings?.defaultPermission !== undefined,
+    canManageChats: () => settings?.manageChats === true,
     quota: () => quota,
 
     applyWorkspace(workspace) {
@@ -218,7 +220,7 @@ export function createRemoteBrowserModel(): RemoteBrowserModel {
     applySnapshot(snapshot) {
       const conv = find(snapshot.id);
       if (!conv) return false;
-      conv.title = snapshot.title;
+      if (!settings?.manageChats) conv.title = snapshot.title;
       conv.cwd = snapshot.cwd;
       conv.activeAgent = toAgent(snapshot.activeAgent) ?? conv.activeAgent;
       conv.activeModel = snapshot.activeModel;

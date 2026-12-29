@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { buildConversationSnapshot, type RemoteConversationSnapshot } from '../../src/core/remote/conversation-snapshot.js';
-import type { HostCommand } from '../../src/core/remote/host-manager.js';
+import type { HostCommand, HostWorkspaceSnapshot } from '../../src/core/remote/host-manager.js';
+import { agyStepInfo, claudeStepInfo, codexStepInfo, sanitizeStepInfo } from '../../src/core/step-info.js';
 import { mountRemoteBrowserApp } from '../../src/ui/remote-browser-app.js';
 import { deviceStorageKey, sessionStorageKey } from '../../src/ui/remote-browser-storage.js';
 import { createConversation } from '../../src/ui/state.js';
@@ -32,12 +33,17 @@ interface Phone {
   wake: () => Promise<void>;
 }
 
-async function withPhone(task: (phone: Phone) => Promise<void>, readSnapshot?: () => RemoteConversationSnapshot): Promise<void> {
+async function withPhone(
+  task: (phone: Phone) => Promise<void>,
+  readSnapshot?: (id: string) => RemoteConversationSnapshot | undefined,
+  readWorkspace?: () => HostWorkspaceSnapshot,
+): Promise<void> {
   const origin = 'https://mac.example';
   const sockets: FakeSocket[] = [];
   const commands: HostCommand[] = [];
   const timers = new Map<number, () => void>();
   let nextTimer = 1;
+  let historyDepth = 0;
   let refusal: { status: number; code: string } | null = null;
   const setTimer = (run: () => void) => { timers.set(nextTimer, run); return nextTimer++; };
   const clearTimer = (id: number) => { timers.delete(id); };
@@ -47,22 +53,32 @@ async function withPhone(task: (phone: Phone) => Promise<void>, readSnapshot?: (
     sessionStorage: fakeStorage({ [sessionStorageKey(origin)]: 's' }),
     setTimeout: setTimer, clearTimeout: clearTimer,
     matchMedia: () => Object.assign(new EventTarget(), { matches: false }),
+    history: {
+      pushState: () => { historyDepth++; },
+      back: () => {
+        if (historyDepth === 0) throw new Error('Cannot go back to the previous page');
+        historyDepth--;
+        fakeWindow.dispatchEvent(new Event('popstate'));
+      },
+    },
   });
   const fetchFake = async (input: string, init?: RequestInit) => {
     if (refusal) return Response.json({ code: refusal.code, message: 'Ditolak.' }, { status: refusal.status });
     if (String(input).endsWith('/remote/ws-ticket')) return Response.json({ ticket: 't' });
     if (String(input).endsWith('/remote/command') && typeof init?.body === 'string') {
       const command = JSON.parse(init.body) as HostCommand;
-      if (command.type === 'retry_message') commands.push(command);
+      if (command.type !== 'open_conversation') commands.push(command);
       return Response.json({ ok: true, accepted: true });
     }
-    const snapshot = readSnapshot?.();
-    if (snapshot && String(input).endsWith(`/remote/conversations/${snapshot.id}`)) {
-      return Response.json({ conversation: snapshot });
+    const id = String(input).split('/remote/conversations/')[1];
+    if (id) {
+      const snapshot = readSnapshot?.(id);
+      return snapshot?.id === id ? Response.json({ conversation: snapshot }) : new Response(null, { status: 404 });
     }
+    const snapshot = readSnapshot?.('');
     return Response.json({
       host: { name: 'Mac' },
-      workspace: {
+      workspace: readWorkspace?.() ?? {
         projects: [], conversations: snapshot ? [{ id: snapshot.id, title: snapshot.title }] : [], cliStatus: {},
         settings: { defaultAgent: 'claude', defaultCwd: '/tmp', hostName: 'Mac' },
       },
@@ -153,6 +169,104 @@ test('retry is hidden when an older Mac does not advertise it', async () => {
     expect(retry.hidden).toBe(true);
     retry.dispatchEvent(new Event('click'));
     expect(commands).toHaveLength(0);
+  }, () => snapshot);
+});
+
+test('chat search, rename, pin and confirmed archive stay scoped to the selected chat', async () => {
+  const alpha = createConversation({ id: 'alpha', title: 'Perbaiki login', loaded: true });
+  const beta = createConversation({ id: 'beta', title: 'Dokumentasi', loaded: true });
+  const workspace: HostWorkspaceSnapshot = {
+    projects: [], conversations: [alpha, beta], cliStatus: {},
+    settings: { hostName: 'Mac', defaultAgent: 'claude', defaultCwd: '/tmp', manageChats: true },
+  };
+  await withPhone(async ({ root, sockets, commands }) => {
+    const search = requireElement<HTMLInputElement>(root, '.remote-chat-search');
+    search.value = ' LOGIN ';
+    search.dispatchEvent(new Event('input'));
+    expect(root.querySelectorAll('.conv-item')).toHaveLength(1);
+    const menu = (label: string) => {
+      requireElement(root, '.item-menu-btn').dispatchEvent(new Event('click'));
+      expect(root.querySelectorAll('.popover-item').map(item => item.textContent)).toEqual(['Ganti nama', 'Sematkan', 'Arsipkan']);
+      requireMatch(root, '.popover-item', el => el.textContent === label).dispatchEvent(new Event('click'));
+    };
+
+    menu('Ganti nama');
+    const rename = requireElement(root, '.editor-modal-form');
+    requireElement<HTMLInputElement>(rename, '.editor-modal-input').value = ' Login baru ';
+    rename.dispatchEvent(new Event('submit'));
+    await settle();
+    expect(commands[0]).toMatchObject({ type: 'rename_chat', payload: { conversationId: 'alpha', title: 'Login baru' } });
+
+    menu('Sematkan');
+    await settle();
+    expect(commands[1]).toMatchObject({ type: 'pin_chat', payload: { conversationId: 'alpha', pinned: true } });
+
+    menu('Arsipkan');
+    expect(commands).toHaveLength(2);
+    requireMatch(root, 'button', el => el.textContent === 'Arsipkan').dispatchEvent(new Event('click'));
+    await settle();
+    expect(commands[2]).toMatchObject({ type: 'archive_chat', payload: { conversationId: 'alpha' } });
+
+    workspace.conversations = [beta];
+    sockets[0]!.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ type: 'workspace_updated' }) }));
+    await settle();
+    expect(root.querySelectorAll('.conv-item')).toHaveLength(0);
+    search.value = '';
+    search.dispatchEvent(new Event('input'));
+    expect(requireElement(root, '.conv-item').getAttribute('aria-current')).toBe('page');
+    expect(requireElement(root, '.conv-title').textContent).toBe('Dokumentasi');
+  }, id => id === alpha.id ? buildConversationSnapshot(alpha) : id === beta.id ? buildConversationSnapshot(beta) : undefined, () => workspace);
+});
+
+test('the phone renders the selected turn and file with adapter diffs, handles clipping, and goes back to chat', async () => {
+  const chat = createConversation({ id: 'diffs', loaded: true });
+  const longText = Array.from({ length: 100 }, (_, index) => `line-${index}`).join('\n');
+  const steps = [
+    claudeStepInfo('Edit', { file_path: 'shared.ts', old_string: 'before', new_string: '<script>after</script>' }),
+    sanitizeStepInfo(codexStepInfo({ type: 'file_change', changes: [
+      { path: 'shared.ts', kind: 'update', diff: '@@ -1 +1 @@\n-codex-before\n+codex-after' },
+      { path: 'removed.ts', kind: 'delete', diff: '@@ -1 +0,0 @@\n-removed' },
+    ] })),
+    agyStepInfo('write_file', { TargetFile: 'created.ts', CodeContent: longText }),
+    codexStepInfo({ type: 'file_change', changes: [{ path: 'no-lines.ts', kind: 'update' }] }),
+  ];
+  chat.messages = steps.map((info, index) => ({
+    id: `turn-${index}`, role: 'assistant', text: 'Selesai.', status: 'done', createdAt: index + 1,
+    steps: [{ id: `step-${index}`, kind: 'file', state: 'done', title: 'Perubahan file', detail: '', info }],
+  }));
+  const snapshot = buildConversationSnapshot(chat);
+  await withPhone(async ({ root }) => {
+    const dialog = requireElement<HTMLDialogElement>(root, '.remote-diff');
+    const close = requireMatch(root, 'button', el => el.textContent === 'Tutup');
+    const note = requireElement(dialog, '.remote-diff-note');
+    const body = requireElement(dialog, '.remote-diff-lines');
+    const code = (type: 'add' | 'del') => requireElement(requireElement(body, `.diff-line-${type}`), '.diff-code').textContent;
+    const open = (path: string) => requireMatch(root, '.turn-changes-name', el => el.textContent === path)
+      .dispatchEvent(new Event('click'));
+
+    open('shared.ts');
+    expect(dialog.open).toBe(true);
+    expect(code('add')).toBe('<script>after</script>');
+    expect(code('del')).toBe('before');
+    expect(note.hidden).toBe(true);
+    window.history.back();
+    expect(dialog.open).toBe(false);
+
+    open('removed.ts');
+    expect(code('del')).toBe('removed');
+    expect(body.textContent).not.toContain('codex-after');
+    close.dispatchEvent(new Event('click'));
+    expect(dialog.open).toBe(false);
+
+    open('created.ts');
+    expect(body.querySelectorAll('.diff-line-add')).toHaveLength(80);
+    expect(note.hidden).toBe(false);
+    close.dispatchEvent(new Event('click'));
+
+    open('no-lines.ts');
+    expect(body.textContent).toBe('Rincian perubahan tidak tersedia.');
+    expect(note.hidden).toBe(true);
+    close.dispatchEvent(new Event('click'));
   }, () => snapshot);
 });
 

@@ -58,8 +58,8 @@ export function changedFiles(steps: AgentStep[]): FileChange[] {
     const info = step.info;
     if (!info) continue;
     const entries: FileChange[] = info.files?.length === 1
-      ? [{ ...info.files[0], added: info.added ?? 0, removed: info.removed ?? 0 }]
-      : info.files?.length ? info.files.map(file => ({ ...file, added: file.added ?? 0, removed: file.removed ?? 0 }))
+      ? [{ path: info.files[0].path, op: info.files[0].op, added: info.added ?? 0, removed: info.removed ?? 0 }]
+      : info.files?.length ? info.files.map(({ path, op, added, removed }) => ({ path, op, added: added ?? 0, removed: removed ?? 0 }))
       : info.path && ['edit', 'create', 'delete'].includes(info.op)
         ? [{ path: info.path, op: info.op as FileChange['op'], added: info.added ?? 0, removed: info.removed ?? 0 }] : [];
     for (const entry of entries) {

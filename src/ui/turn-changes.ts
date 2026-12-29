@@ -9,7 +9,7 @@ import type { AgentStep } from './state.js';
 const VISIBLE_FILES = 3;
 
 export interface TurnChangesHandlers {
-  onOpenChanges?: (path?: string) => void;
+  onOpenChanges?: (path: string) => void;
   displayPath?: (path: string) => string;
 }
 

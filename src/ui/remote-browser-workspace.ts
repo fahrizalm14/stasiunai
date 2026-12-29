@@ -4,13 +4,17 @@ import { createBrandMarkSvg } from './icon.js';
 import { createIcon } from './icons.js';
 import { createMessagesView } from './messages.js';
 import { MAX_SNAPSHOT_MESSAGES } from '../core/remote/conversation-snapshot.js';
-import { createUiButton, createUiElement } from './primitives.js';
+import { createUiButton, createUiElement, createUiTextField } from './primitives.js';
 import { createRemoteComposer, type RemoteComposerHandlers } from './remote-browser-composer.js';
 import type { RemoteConnection } from './remote-browser-connection.js';
 import type { Conversation } from './state.js';
 import { quotaLevel } from '../core/quota.js';
 import { createQuotaButton } from './quota-button.js';
 import type { RemoteBrowserModel } from './remote-browser-model.js';
+import { createPopoverMenu } from './conv-menu.js';
+import { createRemoteDiffView } from './remote-browser-diff.js';
+import { createConfirmModal } from './editor-dialogs.js';
+import { createPromptModal } from './prompt-modal.js';
 import { createSidebarLists, EXPANDED_PROJECTS_KEY } from './sidebar-lists.js';
 
 export interface RemoteWorkspaceHandlers extends RemoteComposerHandlers {
@@ -20,6 +24,9 @@ export interface RemoteWorkspaceHandlers extends RemoteComposerHandlers {
   onLoadOlder: (conversationId: string) => void;
   onRetryMessage: (conversationId: string, messageId: string) => void;
   isRetryPending: (conversationId: string, messageId: string) => boolean;
+  onRenameChat: (id: string, title: string) => Promise<boolean>;
+  onPinChat: (id: string, pinned: boolean) => Promise<boolean>;
+  onArchiveChat: (id: string) => Promise<boolean>;
   onDisconnect: () => void;
 }
 
@@ -87,7 +94,10 @@ export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: Remot
   const newChatLead = createUiElement('span', 'sidebar-nav-lead');
   newChatLead.append(createIcon('plus', { size: 16 }), createUiElement('span', '', t('sidebar.new_chat')));
   newChatBtn.append(newChatLead);
-  actions.append(newChatBtn);
+  const search = createUiTextField('search', 'ui-input remote-chat-search');
+  search.placeholder = 'Cari chat';
+  search.setAttribute('aria-label', 'Cari chat');
+  actions.append(newChatBtn, search);
 
   const scrollBody = createUiElement('div', 'sidebar-scroll');
   const projectListEl = list('project-list');
@@ -116,6 +126,15 @@ export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: Remot
   footer.append(host, quotaButton.el, disconnectBtn);
   sidebar.append(brand, actions, scrollBody, footer);
 
+  const menu = createPopoverMenu(el);
+  const confirmArchive = createConfirmModal(el);
+  const promptTitle = createPromptModal(el, 'remote-rename');
+  function renderSidebarLists(): void {
+    projectSection.hidden = !model.state.projects.length || Boolean(search.value.trim());
+    renderLists?.(model.state, search.value);
+  }
+  search.addEventListener('input', renderSidebarLists);
+
   // Built with the first host data, because the lists read the expanded projects only once.
   let renderLists: ReturnType<typeof createSidebarLists> | null = null;
   const createLists = () => createSidebarLists({ projectListEl, pinnedSection, pinnedListEl, recentListEl, recentMoreBtn }, {
@@ -123,13 +142,42 @@ export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: Remot
       if (narrow.matches) setSidebar(false);
       handlers.onSelect(id);
     },
-    // The menus behind these actions are hidden on the phone (see remote-browser.css).
     onRenameConversation: noop,
-    onTogglePin: noop,
-    onArchiveConversation: noop,
+    onRequestRename(conversation) {
+      promptTitle({
+        title: 'Ganti nama chat',
+        label: 'Nama chat',
+        initialValue: conversation.title,
+        confirmLabel: 'Simpan',
+        onSubmit: async title => {
+          if (!title || title.length > 120) throw new Error('Nama chat harus berisi 1 sampai 120 karakter.');
+          if (title !== conversation.title && !await handlers.onRenameChat(conversation.id, title)) {
+            throw new Error('Gagal mengirim nama chat.');
+          }
+        },
+      });
+    },
+    async onTogglePin(id, pinned) {
+      await handlers.onPinChat(id, pinned);
+    },
+    onArchiveConversation(id) {
+      const conversation = model.summary(id);
+      if (!conversation) return;
+      return new Promise<void>(resolve => confirmArchive({
+        title: 'Arsipkan chat?',
+        body: `“${conversation.title}” akan dipindahkan ke arsip.`,
+        confirmLabel: 'Arsipkan',
+        danger: true,
+        onConfirm: async () => {
+          if (!await handlers.onArchiveChat(id)) throw new Error('Gagal mengirim permintaan arsip.');
+        },
+        onClose: resolve,
+      }));
+    },
     onEditProject: noop,
     onArchiveProject: noop,
-    onOpenMenu: noop,
+    onOpenMenu: menu.open,
+    canManageConversation: conv => online && model.canManageChats() && Boolean(model.summary(conv.id)),
     getConversationStatus: conv => model.summary(conv.id)?.status ?? null,
   });
 
@@ -152,8 +200,13 @@ export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: Remot
   topbar.append(topLeft, connection, topNewBtn);
 
   const messagesEl = createUiElement('div');
+  const diff = createRemoteDiffView();
   let online = false;
   const messages = createMessagesView(messagesEl, {
+    onOpenTurnChanges(path, messageId) {
+      const message = model.active()?.messages.find(item => item.id === messageId);
+      if (message) diff.open(path, message.steps ?? []);
+    },
     onRetry(messageId) {
       const conv = model.active();
       if (online && conv?.messages.some(message => message.id === messageId && message.canRetryRemotely)) {
@@ -189,7 +242,7 @@ export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: Remot
   const scroller = messagesEl.querySelector<HTMLElement>('.messages-scroll') ?? messagesEl;
   scroller.prepend(older, truncated);
   main.append(topbar, messagesEl, empty, reload, composer.el);
-  el.append(sidebar, main);
+  el.append(sidebar, main, diff.el);
 
   function startChat(): void {
     if (narrow.matches) setSidebar(false);
@@ -221,6 +274,7 @@ export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: Remot
   function setSidebar(open: boolean): void {
     el.classList.toggle('is-sidebar-collapsed', !open);
     openBtn.setAttribute('aria-expanded', String(open));
+    if (!open) menu.close();
     if (!narrow.matches) return;
     if (open) closeBtn.focus({ preventScroll: true });
     else if (sidebar.contains(document.activeElement)) openBtn.focus({ preventScroll: true });
@@ -238,6 +292,7 @@ export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: Remot
   return {
     el,
     restoreDraft: composer.restoreDraft,
+    closeDiff: diff.close,
     /** Allow another try after the Mac did not send the older messages. */
     olderFailed(): void {
       loadingOlder = null;
@@ -250,13 +305,14 @@ export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: Remot
       hostDot.className = `remote-status-dot ${CONNECTION_DOTS[view.connection]}`;
       host.title = `${view.hostName} · ${CONNECTION_LABELS[view.connection]}`;
       connection.textContent = view.connection === 'online' ? '' : CONNECTION_LABELS[view.connection];
-      projectSection.hidden = !model.state.projects.length;
+      el.classList.toggle('can-manage-chats', model.canManageChats());
+      search.hidden = !view.ready;
       if (view.ready) {
         if (!renderLists) {
           expandProjectsOnFirstVisit(model.state.projects.map(project => project.id));
           renderLists = createLists();
         }
-        renderLists(model.state);
+        renderSidebarLists();
       }
 
       title.textContent = conv?.title ?? view.hostName;

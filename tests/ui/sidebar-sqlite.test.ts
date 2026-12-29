@@ -59,7 +59,11 @@ test('project and history actions use SQLite, with the final reply available to 
   expect(opened.sessions).toEqual({ claude: 'saved-session' });
 
   await persistence.renameConversation(conv.id, 'New title');
-  await persistence.togglePinConversation(conv.id);
+  await Promise.all([
+    persistence.togglePinConversation(conv.id, false),
+    persistence.togglePinConversation(conv.id, false),
+  ]);
+  expect(conv.pinned).toBe(false);
   await persistence.createProject({ name: 'Destination', path: dir });
   const destinationId = requireItem(store.state.projects, project => project.name === 'Destination', 'Destination project').id;
   await persistence.moveConversation(conv.id, destinationId);

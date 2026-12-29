@@ -99,6 +99,9 @@ export function mountRemoteBrowserApp(root: HTMLElement, options: RemoteBrowserM
     },
     onRetryMessage: (conversationId, messageId) => void retryMessage(conversationId, messageId),
     isRetryPending,
+    onRenameChat: (conversationId, title) => sendCommand('rename_chat', { conversationId, title }, 'Gagal mengganti nama chat.'),
+    onPinChat: (conversationId, pinned) => sendCommand('pin_chat', { conversationId, pinned }, 'Gagal mengubah sematan.'),
+    onArchiveChat: conversationId => sendCommand('archive_chat', { conversationId }, 'Gagal mengarsipkan chat.'),
     onSelectModel(conversationId, agent, modelId, effort) {
       model.setModel(conversationId, agent, modelId, effort);
       render();
@@ -200,6 +203,7 @@ export function mountRemoteBrowserApp(root: HTMLElement, options: RemoteBrowserM
   }
 
   function stopLive(): void {
+    workspace.closeDiff();
     live.stop();
     history.stop();
     for (const retry of pendingRetries.values()) window.clearTimeout(retry.timer);

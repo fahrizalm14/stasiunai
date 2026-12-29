@@ -41,6 +41,7 @@ export interface MessageNodeHandlers extends TurnCardHandlers, ChatAppHandlers {
   artifactForStep?: (step: AgentStep) => string | undefined;
   onOpenArtifact?: (path: string) => void;
   onOpenChanges?: (path?: string) => void;
+  onOpenTurnChanges?: (path: string, messageId: string) => void;
   onOpenLocalLink?: (href: string) => void;
   onOpenImage?: (path: string) => void;
   loadImage?: (path: string) => Promise<string>;
@@ -412,7 +413,11 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
   limitBox.append(limitText, limitBtn);
 
   const imageStrip = createImageStrip(handlers);
-  const turnChanges = createTurnChanges(handlers);
+  const { onOpenTurnChanges } = handlers;
+  const turnChanges = createTurnChanges({
+    ...handlers,
+    onOpenChanges: onOpenTurnChanges ? path => onOpenTurnChanges(path, msg.id) : handlers.onOpenChanges,
+  });
   const appViews = createChatViews(handlers);
   const questionCard = createQuestionCard(handlers, () => msg.id);
   // Pending questions are answered in the dock above the composer; the transcript keeps a marker.

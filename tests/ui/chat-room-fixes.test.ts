@@ -32,7 +32,7 @@ test('Codex app-server fileChange items carry path, op and per-file counts', () 
   ] });
   expect(info).toMatchObject({ op: 'edit', path: '/r/a.js', added: 2, removed: 1 });
   expect(info?.files).toEqual([
-    { path: '/r/a.js', op: 'edit', added: 2, removed: 1 },
+    { path: '/r/a.js', op: 'edit', added: 2, removed: 1, diffRange: [0, 5] },
     { path: '/r/b.js', op: 'create' },
   ]);
   expect(codexAppItemInfo({ type: 'commandExecution', command: 'ls src' })).toEqual({ op: 'command', command: 'ls src' });
@@ -44,7 +44,8 @@ test('multi-file patches keep per-file +/- through sanitize and summaries', () =
     { path: '/r/a.js', kind: 'update', diff: DIFF_A }, { path: '/r/b.js', kind: 'update', diff: DIFF_B },
   ] }));
   expect(info?.files).toEqual([
-    { path: '/r/a.js', op: 'edit', added: 2, removed: 1 }, { path: '/r/b.js', op: 'edit', added: 1, removed: 0 },
+    { path: '/r/a.js', op: 'edit', added: 2, removed: 1, diffRange: [0, 5] },
+    { path: '/r/b.js', op: 'edit', added: 1, removed: 0, diffRange: [5, 8] },
   ]);
   const files = changedFiles([{ id: '1', kind: 'file', title: 'x', detail: '', state: 'done', info }]);
   expect(files.map(file => [file.added, file.removed])).toEqual([[2, 1], [1, 0]]);

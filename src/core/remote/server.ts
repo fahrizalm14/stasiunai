@@ -86,7 +86,8 @@ function isHostCommand(value: unknown): value is HostCommand {
     || obj.type === 'new_chat'
     || obj.type === 'set_model'
     || obj.type === 'queue_action'
-    || obj.type === 'set_permission' || obj.type === 'refresh_quota' || obj.type === 'retry_message';
+    || obj.type === 'set_permission' || obj.type === 'refresh_quota' || obj.type === 'retry_message'
+    || obj.type === 'rename_chat' || obj.type === 'pin_chat' || obj.type === 'archive_chat';
   const validPayload = typeof obj.payload === 'object' && obj.payload !== null && !Array.isArray(obj.payload);
   return validType && validPayload;
 }
