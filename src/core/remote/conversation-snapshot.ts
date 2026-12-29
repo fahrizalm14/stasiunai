@@ -1,6 +1,7 @@
 // Shared serializable snapshot of a StasiunAI conversation for the unified Remote host
 // and mobile browser client. Preserves step identity, order, checklist items, and approvals.
 import type { StepInfo } from '../types.js';
+import { MISSING_SESSION_CODE } from '../agents/missing-session.js';
 import type { AgentStep, ChatMessage, Conversation } from '../../ui/state.js';
 
 export interface RemoteStepSnapshot {
@@ -49,6 +50,8 @@ export interface RemoteMessageSnapshot {
   activity?: ChatMessage['activity'];
   notes?: string[];
   error?: { code?: string; message: string } | null;
+  /** Absent on older hosts. The retry context stays on the Mac. */
+  canRetry?: true;
   steps?: RemoteStepSnapshot[];
   checklist?: RemoteChecklistItem[];
   approvals?: RemoteApprovalSnapshot[];
@@ -233,6 +236,8 @@ function snapshotMessage(msg: ChatMessage): RemoteMessageSnapshot {
     ...(msg.activity ? { activity: msg.activity } : {}),
     ...(msg.notes?.length ? { notes: msg.notes.slice(-10).map(n => truncate(n, 300)) } : {}),
     ...(msg.error ? { error: { ...(msg.error.code ? { code: msg.error.code } : {}), message: truncate(msg.error.message, 500) } } : {}),
+    ...(msg.role === 'assistant' && msg.status === 'error' && msg.error && msg.error.code !== MISSING_SESSION_CODE
+      ? { canRetry: true } : {}),
     ...(steps.length > 0 ? { steps } : {}),
     ...(checklist.length > 0 ? { checklist } : {}),
     ...(approvals.length > 0 ? { approvals } : {}),

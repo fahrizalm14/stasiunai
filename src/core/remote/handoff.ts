@@ -146,7 +146,7 @@ export function isValidHostCommand(value: unknown): value is HostCommand {
     || type === 'new_chat'
     || type === 'set_model'
     || type === 'queue_action'
-    || type === 'set_permission' || type === 'refresh_quota';
+    || type === 'set_permission' || type === 'refresh_quota' || type === 'retry_message';
   return validType && isRecord(value.payload);
 }
 

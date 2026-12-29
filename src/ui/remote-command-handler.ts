@@ -1,5 +1,6 @@
 // Runs commands sent by a paired phone on this Mac, without changing which chat is open here.
 import type { HostCommand } from '../core/remote/host-manager.js';
+import { MISSING_SESSION_CODE } from '../core/agents/missing-session.js';
 import { INITIAL_SNAPSHOT_MESSAGES, MAX_SNAPSHOT_MESSAGES } from '../core/remote/conversation-snapshot.js';
 import type { RemoteModelChoice } from './remote-model-choice.js';
 import { toQueueAction, type RemoteQueueAction } from './remote-queue.js';
@@ -20,6 +21,7 @@ export interface RemoteCommandHandlerOptions {
   /** Send the chat to connected phones. `force` resends it even when nothing changed. */
   publish: (conv: Conversation, options?: { force?: boolean }) => void;
   submit: (conv: Conversation, text: string) => Promise<boolean>;
+  retry: (conv: Conversation, message: ChatMessage, onNeedsConfirmation: () => void) => Promise<boolean>;
   /** True for a project registered on this Mac that is not archived. */
   hasProject: (id: string) => boolean;
   /** True when a new chat of this project can get its own worktree. */
@@ -202,6 +204,34 @@ export function createRemoteCommandHandler(options: RemoteCommandHandlerOptions)
     return { ok: true, message: 'Izin diganti.' };
   }
 
+  async function retryMessage(command: HostCommand): Promise<RemoteCommandResult> {
+    if (!text(command.payload.conversationId)) return NOT_FOUND;
+    const conv = resolve(command);
+    if (!conv) return NOT_FOUND;
+    const messageId = text(command.payload.messageId);
+    if (!messageId) return { ok: false, message: 'ID pesan wajib diisi.' };
+    watch(conv.id);
+    await options.ensureLoaded(conv);
+    if (resolve(command) !== conv) return NOT_FOUND;
+    if (!conv.loaded) return { ok: false, message: conv.loadError || 'Riwayat percakapan belum bisa dibuka di Mac.' };
+    const message = conv.messages.find(item => item.id === messageId && item.role === 'assistant');
+    if (!message) return { ok: false, message: 'Pesan tidak ditemukan.' };
+    if (message.status !== 'error' || message.error?.code === MISSING_SESSION_CODE) {
+      return { ok: false, message: 'Pesan ini tidak bisa dicoba lagi dari HP.' };
+    }
+    let needsConfirmation = false;
+    try {
+      if (await options.retry(conv, message, () => { needsConfirmation = true; })) return { ok: true };
+    } catch {
+      // Report a refusal without sending internal errors from the task queue to the phone.
+    } finally {
+      options.publish(conv, { force: true });
+    }
+    return { ok: false, message: needsConfirmation
+      ? 'Percobaan ini perlu dikonfirmasi di Mac.'
+      : 'Gagal mengantrekan percobaan ulang.' };
+  }
+
   async function changeQueue(command: HostCommand): Promise<RemoteCommandResult> {
     const conv = resolve(command);
     if (!conv) return NOT_FOUND;
@@ -247,6 +277,7 @@ export function createRemoteCommandHandler(options: RemoteCommandHandlerOptions)
     if (command.type === 'open_conversation') return open(command);
     if (!options.isReady()) return { ok: false, message: 'Host belum siap menjalankan perintah.' };
     if (command.type === 'send_message') return send(command);
+    if (command.type === 'retry_message') return retryMessage(command);
     if (command.type === 'new_chat') return newChat(command);
     if (command.type === 'set_model') return setModel(command);
     if (command.type === 'set_permission') return setPermission(command);

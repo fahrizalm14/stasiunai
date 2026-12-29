@@ -1291,6 +1291,7 @@ function mountChatShell() {
       void remoteController.publishConversation(conv.id, buildRemoteConversation(conv), options).catch(() => {});
     },
     submit: (conv, prompt) => tasks.submit(conv, { prompt }),
+    retry: (conv, message, onNeedsConfirmation) => tasks.queue.retry(conv, message, {}, onNeedsConfirmation),
     hasProject: id => store.state.projects.some(project => project.id === id && !project.archived),
     async canUseWorktree(projectId) {
       const project = store.state.projects.find(item => item.id === projectId && !item.archived);

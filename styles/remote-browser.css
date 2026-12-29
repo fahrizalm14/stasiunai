@@ -35,6 +35,12 @@
 .is-remote-client :is(.item-menu-btn, .project-row-actions, .msg-error-actions, .msg-limit-continue, .msg-mcp-offer) {
   display: none;
 }
+.is-remote-client .msg-error-actions:has(> .msg-error-retry:not([hidden])) {
+  display: flex;
+}
+.is-remote-client .msg-error-actions > :not(.msg-error-retry) {
+  display: none;
+}
 
 /* A Mac with an older app does not share its quota. */
 .is-remote-client:not(.has-host-quota) .model-quota-text,

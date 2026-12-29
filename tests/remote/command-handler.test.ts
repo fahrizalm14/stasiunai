@@ -1,11 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import type { HostCommand } from '../../src/core/remote/host-manager.js';
 import { createRemoteCommandHandler } from '../../src/ui/remote-command-handler.js';
-import { createConversation, type Conversation } from '../../src/ui/state.js';
+import { createConversation, type ChatMessage, type Conversation } from '../../src/ui/state.js';
 
 const NEW_ID = '7d0f8a52-3c1e-4b7a-9d55-0a1b2c3d4e5f';
 
-function setup(options: { ready?: boolean; loadError?: string; submit?: 'reject' | 'throw'; gate?: Promise<void>; keepsChat?: boolean } = {}) {
+function setup(options: {
+  ready?: boolean; loadError?: string; submit?: 'reject' | 'throw'; gate?: Promise<void>; keepsChat?: boolean;
+  retry?: 'confirm' | 'reject';
+} = {}) {
   const open = createConversation({ id: 'open', loaded: true });
   const idle = createConversation({ id: 'idle', loaded: false });
   const published: string[] = [];
@@ -15,6 +18,7 @@ function setup(options: { ready?: boolean; loadError?: string; submit?: 'reject'
   const discarded: string[] = [];
   const queueActions: string[] = [];
   const quotaReads: string[] = [];
+  const retried: string[] = [];
   const many = Array.from({ length: 8 }, (_, i) => createConversation({ id: `c${i}`, loaded: true }));
   const handler = createRemoteCommandHandler({
     getConversations: () => [open, idle, ...many, ...created],
@@ -30,6 +34,13 @@ function setup(options: { ready?: boolean; loadError?: string; submit?: 'reject'
       if (options.submit === 'throw') throw new Error('gagal');
       if (options.submit === 'reject') return false;
       submitted.push(`${conv.id}:${text}`);
+      return true;
+    },
+    retry: async (conv, message, onNeedsConfirmation) => {
+      retried.push(`${conv.id}:${message.id}:${conv.loaded}`);
+      if (options.retry === 'confirm') onNeedsConfirmation();
+      if (options.retry) return false;
+      message.status = 'superseded';
       return true;
     },
     stop: () => {},
@@ -53,7 +64,11 @@ function setup(options: { ready?: boolean; loadError?: string; submit?: 'reject'
     refreshQuota: () => { quotaReads.push('read'); },
   });
   const run = (type: HostCommand['type'], payload: Record<string, unknown>) => handler.handle('hp', { type, payload });
-  return { handler, run, open, idle, published, submitted, approvals, created, discarded, queueActions, quotaReads };
+  return { handler, run, open, idle, published, submitted, approvals, created, discarded, queueActions, quotaReads, retried };
+}
+
+function failedMessage(status: ChatMessage['status'] = 'error'): ChatMessage {
+  return { id: 'm1', role: 'assistant', createdAt: 1, status, error: { message: 'Gagal.' } };
 }
 
 describe('Phone command handler', () => {
@@ -85,6 +100,50 @@ describe('Phone command handler', () => {
     expect((await run('send_message', { conversationId: 'idle', text: '  ' })).ok).toBe(false);
     expect((await run('send_message', { conversationId: 'idle', text: 'x'.repeat(20_001) })).ok).toBe(false);
     expect(submitted).toEqual(['idle:halo']);
+  });
+
+  test('loads and retries only the requested background chat even if the open chat has the same message ID', async () => {
+    const { run, idle, open, handler, retried, published } = setup();
+    idle.messages.push(failedMessage());
+    open.messages.push(failedMessage());
+    const payload = { conversationId: 'idle', messageId: 'm1' };
+    expect(await run('retry_message', payload)).toEqual({ ok: true });
+    expect(idle.messages[0]?.status).toBe('superseded');
+    expect(open.messages[0]?.status).toBe('error');
+    expect((await run('retry_message', payload)).ok).toBe(false);
+    expect(retried).toEqual(['idle:m1:true']);
+    expect(published).toEqual(['idle:true:true']);
+    expect(handler.watchedIds().has('idle')).toBe(true);
+  });
+
+  test('refuses missing chat/message IDs and messages that have not failed', async () => {
+    const { run, idle, open, retried } = setup();
+    idle.messages.push(failedMessage('done'));
+    open.messages.push(failedMessage());
+    for (const payload of [
+      { conversationId: 'idle', messageId: 'm1' },
+      { conversationId: 'idle', messageId: 'missing' },
+      { conversationId: 'idle' },
+      { conversationId: 'missing', messageId: 'm1' },
+      { conversationId: '   ', messageId: 'm1' },
+      { messageId: 'm1' },
+    ]) {
+      expect((await run('retry_message', payload)).ok).toBe(false);
+    }
+    expect(retried).toEqual([]);
+  });
+
+  test('reports Mac confirmation only if the queue requested it', async () => {
+    const confirmed = setup({ retry: 'confirm' });
+    const rejected = setup({ retry: 'reject' });
+    const payload = { conversationId: 'idle', messageId: 'm1' };
+    for (const fixture of [confirmed, rejected]) fixture.idle.messages.push(failedMessage());
+    expect(await confirmed.run('retry_message', payload)).toEqual({
+      ok: false, message: 'Percobaan ini perlu dikonfirmasi di Mac.',
+    });
+    expect(await rejected.run('retry_message', payload)).toEqual({
+      ok: false, message: 'Gagal mengantrekan percobaan ulang.',
+    });
   });
 
   test('archived chats stay closed and only the latest six opened chats are watched', async () => {

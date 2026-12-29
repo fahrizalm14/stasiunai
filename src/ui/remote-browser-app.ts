@@ -19,6 +19,7 @@ interface Failure { status: number; code?: string; message?: string }
 
 const PAIRING_POLL_MS = 1_500;
 const OLDER_STEP = 30;
+const RETRY_TIMEOUT_MS = 20_000;
 /** How long a new chat may stay unanswered before the phone offers to send it again. */
 const START_TIMEOUT_MS = 20_000;
 /** Before a worktree is made the Mac also checks the repository, which is slow for a large one. */
@@ -46,6 +47,7 @@ export function mountRemoteBrowserApp(root: HTMLElement, options: RemoteBrowserM
   let disposed = false;
   let pairingTimer: number | undefined;
   const sentTexts = new Map<string, { conversationId: string; text: string }>();
+  const pendingRetries = new Map<string, { conversationId: string; messageId: string; timer: number }>();
 
   const limits = new Map<string, number>();
   let startTimer: number | undefined;
@@ -95,6 +97,8 @@ export function mountRemoteBrowserApp(root: HTMLElement, options: RemoteBrowserM
       void sendCommand('queue_action', { conversationId, action, ...(itemId ? { itemId } : {}) }, 'Gagal mengubah antrean.')
         .then(ok => { if (!ok) refreshHistory(conversationId); });
     },
+    onRetryMessage: (conversationId, messageId) => void retryMessage(conversationId, messageId),
+    isRetryPending,
     onSelectModel(conversationId, agent, modelId, effort) {
       model.setModel(conversationId, agent, modelId, effort);
       render();
@@ -198,6 +202,8 @@ export function mountRemoteBrowserApp(root: HTMLElement, options: RemoteBrowserM
   function stopLive(): void {
     live.stop();
     history.stop();
+    for (const retry of pendingRetries.values()) window.clearTimeout(retry.timer);
+    pendingRetries.clear();
   }
 
   function clearWorkspace(): void {
@@ -298,6 +304,36 @@ export function mountRemoteBrowserApp(root: HTMLElement, options: RemoteBrowserM
     return false;
   }
 
+  function isRetryPending(conversationId: string, messageId: string): boolean {
+    for (const retry of pendingRetries.values()) {
+      if (retry.conversationId === conversationId && retry.messageId === messageId) return true;
+    }
+    return false;
+  }
+
+  function finishRetry(id: string): void {
+    const retry = pendingRetries.get(id);
+    if (!retry) return;
+    window.clearTimeout(retry.timer);
+    pendingRetries.delete(id);
+    render();
+  }
+
+  async function retryMessage(conversationId: string, messageId: string): Promise<void> {
+    if (isRetryPending(conversationId, messageId)) return;
+    const id = createCommandId();
+    const timer = window.setTimeout(() => {
+      finishRetry(id);
+      toaster.show('Belum ada jawaban dari Mac. Periksa chat sebelum mencoba lagi.', { tone: 'error' });
+      refreshHistory(conversationId);
+    }, RETRY_TIMEOUT_MS);
+    pendingRetries.set(id, { conversationId, messageId, timer });
+    render();
+    if (!await sendCommand('retry_message', { conversationId, messageId }, 'Gagal meminta percobaan ulang.', id)) {
+      finishRetry(id);
+    }
+  }
+
   function onEvent(raw: unknown): void {
     if (typeof raw !== 'object' || raw === null) return;
     const event = raw as Record<string, unknown>;
@@ -309,7 +345,10 @@ export function mountRemoteBrowserApp(root: HTMLElement, options: RemoteBrowserM
       void refreshWorkspace();
     } else if (event.type === 'command_ack') {
       const sent = typeof event.commandId === 'string' ? sentTexts.get(event.commandId) : undefined;
-      if (typeof event.commandId === 'string') sentTexts.delete(event.commandId);
+      if (typeof event.commandId === 'string') {
+        sentTexts.delete(event.commandId);
+        finishRetry(event.commandId);
+      }
       // Success is visible in the chat itself; only a refusal needs words.
       if (event.ok === false) {
         if (sent && model.isDraft(sent.conversationId)) reopenDraft(sent.conversationId, sent.text);

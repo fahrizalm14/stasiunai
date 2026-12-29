@@ -44,6 +44,7 @@ function toMessage(raw: RemoteMessageSnapshot): ChatMessage {
     ...(raw.activity ? { activity: raw.activity } : {}),
     ...(raw.notes ? { notes: raw.notes } : {}),
     ...(raw.error ? { error: raw.error } : {}),
+    ...(raw.canRetry === true ? { canRetryRemotely: true } : {}),
     ...(raw.usage ? { usage: raw.usage } : {}),
     ...(raw.question ? { question: raw.question } : {}),
     ...(raw.kind ? { kind: raw.kind } : {}),

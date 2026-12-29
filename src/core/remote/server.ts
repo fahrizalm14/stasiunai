@@ -86,7 +86,7 @@ function isHostCommand(value: unknown): value is HostCommand {
     || obj.type === 'new_chat'
     || obj.type === 'set_model'
     || obj.type === 'queue_action'
-    || obj.type === 'set_permission' || obj.type === 'refresh_quota';
+    || obj.type === 'set_permission' || obj.type === 'refresh_quota' || obj.type === 'retry_message';
   const validPayload = typeof obj.payload === 'object' && obj.payload !== null && !Array.isArray(obj.payload);
   return validType && validPayload;
 }

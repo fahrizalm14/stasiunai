@@ -598,7 +598,9 @@ export function createTaskQueue({
   }
 
   /** Run a turn again on explicit user action (error, interrupted, or blocked with new permission). */
-  async function retry(conv: Conversation, message: ChatMessage, override: RetryOverride = {}): Promise<boolean> {
+  async function retry(
+    conv: Conversation, message: ChatMessage, override: RetryOverride = {}, onNeedsConfirmation?: () => void,
+  ): Promise<boolean> {
     const pendingKey = `${conv.id}:${message.id}`;
     if (pendingRetries.has(pendingKey)) return false;
     if (override?.networkAccess && !message.networkIssue?.canRetry) return false;
@@ -611,6 +613,7 @@ export function createTaskQueue({
       if (!retryContext && message.retryNeedsConfirmation) retryContext = legacyRetryContext(conv, message);
       if (retryContext && message.retryNeedsConfirmation && !confirmContext) {
         onRetryNeedsConfirmation({ conv, message, context: retryContext, override: overrides });
+        onNeedsConfirmation?.();
         return false;
       }
       if (!retryContext) {
@@ -618,6 +621,7 @@ export function createTaskQueue({
         if (!legacy) return false;
         if (!confirmContext) {
           onRetryNeedsConfirmation({ conv, message, context: legacy, override: overrides });
+          onNeedsConfirmation?.();
           return false;
         }
         retryContext = legacy;

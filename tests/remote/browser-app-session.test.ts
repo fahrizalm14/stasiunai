@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test';
+import { buildConversationSnapshot, type RemoteConversationSnapshot } from '../../src/core/remote/conversation-snapshot.js';
+import type { HostCommand } from '../../src/core/remote/host-manager.js';
 import { mountRemoteBrowserApp } from '../../src/ui/remote-browser-app.js';
 import { deviceStorageKey, sessionStorageKey } from '../../src/ui/remote-browser-storage.js';
-import { requireMatch, withDOM, type TestElement } from '../ui/dom-fixture.js';
+import { createConversation } from '../../src/ui/state.js';
+import { requireElement, requireMatch, withDOM, type TestElement } from '../ui/dom-fixture.js';
 
 /** A few event loop turns, enough for the fake responses to be read. */
 const settle = async () => { for (let i = 0; i < 5; i++) await Bun.sleep(0); };
@@ -22,15 +25,17 @@ class FakeSocket extends EventTarget {
 interface Phone {
   root: TestElement;
   sockets: FakeSocket[];
+  commands: HostCommand[];
   /** Answer of the Mac to every request from now on. */
   refuse: (status: number, code: string) => void;
   /** Everything that could start a reconnect: network back, page visible, and any timer left behind. */
   wake: () => Promise<void>;
 }
 
-async function withPhone(task: (phone: Phone) => Promise<void>): Promise<void> {
+async function withPhone(task: (phone: Phone) => Promise<void>, readSnapshot?: () => RemoteConversationSnapshot): Promise<void> {
   const origin = 'https://mac.example';
   const sockets: FakeSocket[] = [];
+  const commands: HostCommand[] = [];
   const timers = new Map<number, () => void>();
   let nextTimer = 1;
   let refusal: { status: number; code: string } | null = null;
@@ -43,12 +48,24 @@ async function withPhone(task: (phone: Phone) => Promise<void>): Promise<void> {
     setTimeout: setTimer, clearTimeout: clearTimer,
     matchMedia: () => Object.assign(new EventTarget(), { matches: false }),
   });
-  const fetchFake = async (input: string) => {
+  const fetchFake = async (input: string, init?: RequestInit) => {
     if (refusal) return Response.json({ code: refusal.code, message: 'Ditolak.' }, { status: refusal.status });
     if (String(input).endsWith('/remote/ws-ticket')) return Response.json({ ticket: 't' });
+    if (String(input).endsWith('/remote/command') && typeof init?.body === 'string') {
+      const command = JSON.parse(init.body) as HostCommand;
+      if (command.type === 'retry_message') commands.push(command);
+      return Response.json({ ok: true, accepted: true });
+    }
+    const snapshot = readSnapshot?.();
+    if (snapshot && String(input).endsWith(`/remote/conversations/${snapshot.id}`)) {
+      return Response.json({ conversation: snapshot });
+    }
     return Response.json({
       host: { name: 'Mac' },
-      workspace: { projects: [], conversations: [], cliStatus: {}, settings: { defaultAgent: 'claude', defaultCwd: '/tmp', hostName: 'Mac' } },
+      workspace: {
+        projects: [], conversations: snapshot ? [{ id: snapshot.id, title: snapshot.title }] : [], cliStatus: {},
+        settings: { defaultAgent: 'claude', defaultCwd: '/tmp', hostName: 'Mac' },
+      },
     });
   };
   await withDOM(async root => {
@@ -58,7 +75,7 @@ async function withPhone(task: (phone: Phone) => Promise<void>): Promise<void> {
     expect(sockets).toHaveLength(1);
     sockets[0]!.dispatchEvent(new Event('open'));
     await task({
-      root, sockets,
+      root, sockets, commands,
       refuse: (status, code) => { refusal = { status, code }; },
       async wake() {
         refusal = null;
@@ -84,6 +101,60 @@ test('pressing disconnect ends the connection for good', () => withPhone(async p
   await phone.wake();
   expect(phone.sockets).toHaveLength(1);
 }));
+
+test('retry stays disabled after HTTP acceptance until the Mac acknowledges it', async () => {
+  const chat = createConversation({ id: 'background', loaded: true });
+  chat.messages = [{
+    id: 'failed', role: 'assistant', text: '', status: 'error', createdAt: 1,
+    error: { message: 'Gagal.' }, retryContext: { agent: 'claude', cwd: '/tmp', prompt: 'private retry context' },
+  }];
+  await withPhone(async ({ root, sockets, commands }) => {
+    const retry = requireElement<HTMLButtonElement>(root, '.msg-error-retry');
+    const acknowledge = (result: { ok: boolean; message?: string }) => {
+      sockets[0]!.dispatchEvent(new MessageEvent('message', {
+        data: JSON.stringify({ type: 'command_ack', commandId: commands.at(-1)?.id, ...result }),
+      }));
+    };
+    expect(retry.hidden).toBe(false);
+    expect(retry.disabled).toBe(false);
+    retry.dispatchEvent(new Event('click'));
+    retry.dispatchEvent(new Event('click'));
+    await settle();
+    expect(commands).toHaveLength(1);
+    expect(commands[0]).toMatchObject({ type: 'retry_message', payload: { conversationId: 'background', messageId: 'failed' } });
+    expect(retry.disabled).toBe(true);
+
+    acknowledge({ ok: false, message: 'Percobaan ini perlu dikonfirmasi di Mac.' });
+    await settle();
+    expect(retry.disabled).toBe(false);
+    requireMatch(document.body, '.toast-text', el => el.textContent === 'Percobaan ini perlu dikonfirmasi di Mac.');
+
+    retry.dispatchEvent(new Event('click'));
+    chat.messages[0]!.status = 'superseded';
+    chat.messages[0]!.error = null;
+    acknowledge({ ok: true });
+    await settle();
+    expect(commands).toHaveLength(2);
+    expect(retry.hidden).toBe(true);
+  }, () => {
+    const snapshot = buildConversationSnapshot(chat);
+    expect(JSON.stringify(snapshot)).not.toContain('private retry context');
+    return snapshot;
+  });
+});
+
+test('retry is hidden when an older Mac does not advertise it', async () => {
+  const chat = createConversation({ id: 'legacy', loaded: true });
+  chat.messages = [{ id: 'failed', role: 'assistant', status: 'error', createdAt: 1, error: { message: 'Gagal.' } }];
+  const snapshot = buildConversationSnapshot(chat);
+  delete snapshot.messages[0]!.canRetry;
+  await withPhone(async ({ root, commands }) => {
+    const retry = requireElement<HTMLButtonElement>(root, '.msg-error-retry');
+    expect(retry.hidden).toBe(true);
+    retry.dispatchEvent(new Event('click'));
+    expect(commands).toHaveLength(0);
+  }, () => snapshot);
+});
 
 for (const [name, status, code] of [['locked', 423, 'DEVICE_LOCKED'], ['revoked', 403, 'DEVICE_REVOKED']] as const) {
   test(`a ${name} device does not reconnect after the Mac closes its session`, () => withPhone(async phone => {

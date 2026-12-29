@@ -27,6 +27,7 @@ import type { AgentId, AgentStep, ChatMessage } from './state.js';
 /** Callbacks supplied by the chat view; each message node calls the ones it needs. */
 export interface MessageNodeHandlers extends TurnCardHandlers, ChatAppHandlers {
   onRetry: (messageId: string) => void;
+  retryState?: (message: ChatMessage) => 'hidden' | 'ready' | 'disabled';
   onRecoverSession?: (messageId: string) => void;
   onRecoverMcp?: (messageId: string) => Promise<boolean> | void;
   onChooseFolder?: (messageId: string) => void;
@@ -371,7 +372,7 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
   errorActions.className = 'msg-error-actions';
 
   // One action hierarchy per callout: one solid primary, the rest quiet ghosts.
-  const retryBtn = createUiButton({ variant: 'custom', className: 'btn-retry msg-action-primary' });
+  const retryBtn = createUiButton({ variant: 'custom', className: 'btn-retry msg-action-primary msg-error-retry' });
   retryBtn.textContent = t('chat.ui.14');
   retryBtn.addEventListener('click', () => handlers.onRetry(msg.id));
 
@@ -442,6 +443,11 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
 
   function update(nextMsg: ChatMessage): void {
     msg = nextMsg;
+    if (handlers.retryState) {
+      const state = handlers.retryState(nextMsg);
+      retryBtn.hidden = state === 'hidden';
+      retryBtn.disabled = state === 'disabled';
+    }
     memoryCard.update(nextMsg.memoryAction, nextMsg.appActionError);
     // Active pending questions live in the above-composer turn dock; the transcript keeps a marker
     // and only answered/dismissed summaries render as a card.
@@ -620,7 +626,7 @@ export function createMessageNode(msg: ChatMessage, handlers: MessageNodeHandler
     const networkFailure = Boolean(nextMsg.error && !sessionGone && !cliMissing && !cliAuth && !cliBroken && !cwdMissing && !emptyResult
       && (nextMsg.networkIssue || hasTurnConnectionFailure(nextMsg)));
     const superseded = nextMsg.status === 'superseded';
-    retryBtn.hidden = !nextMsg.retryContext || sessionGone || superseded;
+    if (!handlers.retryState) retryBtn.hidden = !nextMsg.retryContext || sessionGone || superseded;
     retryBtn.textContent = nextMsg.status === 'interrupted' ? t('chat.ui.20') : t('chat.ui.14');
     recoverBtn.hidden = !sessionGone || !nextMsg.retryContext;
     chooseFolderBtn.hidden = !cwdMissing || superseded || !handlers.onChooseFolder;

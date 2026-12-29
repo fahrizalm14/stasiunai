@@ -18,6 +18,8 @@ export interface RemoteWorkspaceHandlers extends RemoteComposerHandlers {
   onNewChat: () => void;
   onReload: () => void;
   onLoadOlder: (conversationId: string) => void;
+  onRetryMessage: (conversationId: string, messageId: string) => void;
+  isRetryPending: (conversationId: string, messageId: string) => boolean;
   onDisconnect: () => void;
 }
 
@@ -150,7 +152,20 @@ export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: Remot
   topbar.append(topLeft, connection, topNewBtn);
 
   const messagesEl = createUiElement('div');
-  const messages = createMessagesView(messagesEl, { onRetry: noop });
+  let online = false;
+  const messages = createMessagesView(messagesEl, {
+    onRetry(messageId) {
+      const conv = model.active();
+      if (online && conv?.messages.some(message => message.id === messageId && message.canRetryRemotely)) {
+        handlers.onRetryMessage(conv.id, messageId);
+      }
+    },
+    retryState(message) {
+      if (!message.canRetryRemotely || message.status !== 'error') return 'hidden';
+      const conversationId = model.state.activeConversationId;
+      return online && !handlers.isRetryPending(conversationId, message.id) ? 'ready' : 'disabled';
+    },
+  });
   const empty = createUiElement('div', 'remote-empty-chat');
   const reload = createUiElement('div', 'remote-history-reload');
   reload.append(createUiButton({ label: 'Muat ulang riwayat', icon: 'refresh', size: 'sm', onClick: () => handlers.onReload() }));
@@ -229,6 +244,7 @@ export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: Remot
       olderBtn.disabled = false;
     },
     render(view: RemoteWorkspaceView): void {
+      online = view.connection === 'online';
       const conv = model.active();
       hostLabel.textContent = view.hostName;
       hostDot.className = `remote-status-dot ${CONNECTION_DOTS[view.connection]}`;

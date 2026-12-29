@@ -110,6 +110,8 @@ export interface ChatMessage {
   /** Plan asked to load MCP; offers a retry like networkIssue. */
   mcpIssue?: {canRetry: boolean, auto?: boolean};
   retryContext?: AgentOptions & { agent: AgentId; files?: string[] };
+  /** A remote snapshot advertises that the host accepts retry for this message. */
+  canRetryRemotely?: true;
   /** Legacy retry context inferred without saved folder or queue row. */
   retryNeedsConfirmation?: boolean;
   fromAgent?: AgentId;

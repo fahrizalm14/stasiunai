@@ -30,7 +30,10 @@ const FORBIDDEN_QUERY_KEYS: &[&str] = &[
     "token", "devicetoken", "sessiontoken", "pairingtoken", "pin", "ticket",
     "device_token", "session_token", "pairing_token",
 ];
-const ALLOWED_COMMANDS: &[&str] = &["send_message", "stop_turn", "approve", "deny", "open_conversation", "new_chat", "set_model", "queue_action", "set_permission", "refresh_quota"];
+const ALLOWED_COMMANDS: &[&str] = &[
+    "send_message", "stop_turn", "approve", "deny", "open_conversation", "new_chat",
+    "set_model", "queue_action", "set_permission", "refresh_quota", "retry_message",
+];
 const WS_TICKET_TTL_MS: u64 = 30_000;
 /// Keeps idle tunnels open and lets the phone notice a dead connection.
 const WS_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(20);
@@ -1028,7 +1031,7 @@ mod tests {
 
     #[tokio::test]
     async fn phones_may_open_chats_and_hear_about_workspace_changes() {
-        for command in ["open_conversation", "new_chat", "set_model", "queue_action", "set_permission", "refresh_quota"] {
+        for command in ["open_conversation", "new_chat", "set_model", "queue_action", "set_permission", "refresh_quota", "retry_message"] {
             assert!(ALLOWED_COMMANDS.contains(&command));
         }
         assert!(!ALLOWED_COMMANDS.contains(&"update_settings"));
