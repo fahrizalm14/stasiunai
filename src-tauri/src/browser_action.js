@@ -63,8 +63,24 @@
     const downOk = target.dispatchEvent(new KeyboardEvent('keydown', init));
     if (downOk && key === 'Enter') {
       const form = target.closest('form');
-      if (target instanceof HTMLButtonElement || target instanceof HTMLAnchorElement) target.click();
-      else if (form && typeof form.requestSubmit === 'function') form.requestSubmit();
+      if (target instanceof HTMLTextAreaElement) {
+        if (!target.readOnly && !target.disabled && !target.matches(':disabled')) {
+          const value = String(target.value ?? '');
+          const start = typeof target.selectionStart === 'number' ? target.selectionStart : value.length;
+          const end = typeof target.selectionEnd === 'number' ? target.selectionEnd : start;
+          if (typeof target.setRangeText === 'function') {
+            target.setRangeText('\n', start, end, 'end');
+          } else {
+            target.value = value.slice(0, start) + '\n' + value.slice(end);
+            target.selectionStart = target.selectionEnd = start + 1;
+          }
+          target.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertLineBreak', data: null }));
+        }
+      } else if (target instanceof HTMLButtonElement || target instanceof HTMLAnchorElement) {
+        target.click();
+      } else if (form && typeof form.requestSubmit === 'function') {
+        form.requestSubmit();
+      }
     } else if (downOk && key === 'Escape') {
       target.blur();
     }

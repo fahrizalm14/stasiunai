@@ -495,3 +495,203 @@ test('read includes refs, network masks secrets, back/forward navigate, and resi
   expect((await call('browser_back')).text).toContain(`Address: ${LOCAL}`);
   expect((await call('browser_forward')).text).toContain('Address: http://localhost:3000/two');
 });
+
+test('unauthorized tabs hide title, path, query, and fragment until allowed', async () => {
+  const native = fakeAgentBrowser();
+  const tabs: { id: string; url: string | null; title: string }[] = [
+    { id: 'tab-local', url: 'http://localhost:3000/app?view=home', title: 'Local App' },
+    { id: 'tab-allowed', url: 'https://allowed.test/docs?page=2', title: 'Allowed Docs' },
+    { id: 'tab-private', url: 'https://private.test/oauth/callback?code=secret123#state=xyz', title: 'Secret SSO' },
+    { id: 'tab-insecure', url: 'http://plain.test/login?tok=plainsecret#top', title: 'Plain Login' },
+    { id: 'tab-data', url: 'data:text/html,secret-body', title: 'Data Secret' },
+  ];
+  let agentTab = 'tab-local';
+  const origins = new Set<string>(['https://allowed.test']);
+  const asked: string[] = [];
+  const { call } = setup({
+    api: native.agentBrowser,
+    state: native.browser.state,
+    origins,
+    ask: async origin => { asked.push(origin); return true; },
+    page: () => {
+      const current = () => tabs.find(item => item.id === agentTab)!;
+      return {
+        get id() { return agentTab; },
+        url: () => current().url,
+        navigate: async url => { current().url = url; await native.browser.navigate(agentTab, url); },
+        listTabs: () => tabs.map(item => ({
+          id: item.id, title: item.title, url: item.url ?? '',
+          activeForAgent: item.id === agentTab, activeForUser: item.id === 'tab-private',
+        })),
+        selectTab: id => {
+          if (!tabs.some(item => item.id === id)) return false;
+          agentTab = id;
+          return true;
+        },
+      };
+    },
+  });
+  native.views.set('tab-private', { url: 'https://private.test/oauth/callback?code=secret123#state=xyz', title: 'Secret SSO' });
+
+  const list = await call('browser_tab_list');
+  expect(list.text).toContain('tab-local [agent]: Local App — http://localhost:3000/app?view=home');
+  expect(list.text).toContain('tab-allowed: Allowed Docs — https://allowed.test/docs?page=2');
+  expect(list.text).toContain('tab-private [user]: (not allowed) — https://private.test');
+  expect(list.text).toContain('tab-insecure: (not allowed) — http://plain.test');
+  expect(list.text).toContain('tab-data: (not allowed) — an unknown address');
+  for (const leaked of ['Secret SSO', '/oauth/callback', 'secret123', 'state=xyz', 'Plain Login', 'plainsecret', '#top', 'Data Secret', 'secret-body']) {
+    expect(list.text).not.toContain(leaked);
+  }
+
+  const selected = await call('browser_tab_select', { id: 'tab-private' });
+  expect(selected.isError).toBe(false);
+  expect(selected.text).toContain('Agent switched to tab tab-private.');
+  expect(selected.text).toContain('(not allowed) — https://private.test');
+  for (const leaked of ['Secret SSO', '/oauth/callback', 'secret123', 'state=xyz']) {
+    expect(selected.text).not.toContain(leaked);
+  }
+
+  // After selecting the unauthorized tab, browser_read triggers the normal permission prompt.
+  const read = await call('browser_read');
+  expect(read.isError).toBe(false);
+  expect(asked).toEqual(['https://private.test']);
+
+  const afterAllow = await call('browser_tab_list');
+  expect(afterAllow.text).toContain('tab-private [agent, user]: Secret SSO — https://private.test/oauth/callback?code=');
+});
+
+test('press Enter inserts a newline in textarea without submitting and preserves input, button, and link behavior', () => {
+  const source = readFileSync(new URL('../../src-tauri/src/browser_action.js', import.meta.url), 'utf8');
+  class FakeForm {
+    submits = 0;
+    requestSubmit() { this.submits += 1; }
+  }
+  class FakeElement {
+    clicked = false;
+    focused = false;
+    readOnly = false;
+    disabled = false;
+    value = '';
+    selectionStart: number | undefined;
+    selectionEnd: number | undefined;
+    isConnected = true;
+    preventDown = false;
+    events: { type: string; inputType?: string }[] = [];
+    constructor(readonly form: FakeForm | null = null) {}
+    getClientRects() { return [{}]; }
+    getAttribute() { return null; }
+    get innerText() { return ''; }
+    get textContent() { return ''; }
+    matches(selector: string) { return selector === ':disabled' && this.disabled; }
+    closest(selector: string) { return selector === 'form' ? this.form : null; }
+    focus() { this.focused = true; }
+    blur() { this.focused = false; }
+    click() { this.clicked = true; }
+    dispatchEvent(event: { type?: string; init?: { inputType?: string } }) {
+      this.events.push({ type: String(event?.type ?? ''), inputType: event?.init?.inputType });
+      return !(this.preventDown && event?.type === 'keydown');
+    }
+  }
+  class FakeTextArea extends FakeElement {}
+  class FakeInput extends FakeElement {}
+  class FakeButton extends FakeElement {}
+  class FakeAnchor extends FakeElement {}
+  class FakeEvent {
+    constructor(readonly type: string, readonly init: { inputType?: string } = {}) {}
+  }
+  const runPress = (target: FakeElement) => {
+    const context = {
+      Element: FakeElement,
+      HTMLElement: FakeElement,
+      HTMLLabelElement: class {},
+      HTMLButtonElement: FakeButton,
+      HTMLAnchorElement: FakeAnchor,
+      HTMLInputElement: FakeInput,
+      HTMLTextAreaElement: FakeTextArea,
+      HTMLSelectElement: class {},
+      InputEvent: FakeEvent,
+      PointerEvent: FakeEvent,
+      MouseEvent: FakeEvent,
+      KeyboardEvent: FakeEvent,
+      Event: FakeEvent,
+      window: { scrollBy() {} },
+      getComputedStyle: () => ({ visibility: 'visible' }),
+      document: {
+        activeElement: target,
+        body: target,
+        querySelectorAll: () => [target],
+      },
+    };
+    return runInNewContext(`(${source})(${JSON.stringify({ kind: 'press', selector: 'target', key: 'Enter' })})`, context);
+  };
+
+  const form = new FakeForm();
+  const textarea = new FakeTextArea(form);
+  textarea.value = 'hello world';
+  textarea.selectionStart = 5;
+  textarea.selectionEnd = 6;
+  expect(runPress(textarea)).toBe('ok');
+  expect(form.submits).toBe(0);
+  expect(textarea.value).toBe('hello\nworld');
+  expect(textarea.selectionStart).toBe(6);
+  expect(textarea.selectionEnd).toBe(6);
+  expect(textarea.events).toEqual([
+    { type: 'keydown', inputType: undefined },
+    { type: 'input', inputType: 'insertLineBreak' },
+    { type: 'keyup', inputType: undefined },
+  ]);
+
+  // setRangeText path is used when available.
+  const rangeArea = new FakeTextArea(form);
+  rangeArea.value = 'ab';
+  rangeArea.selectionStart = 1;
+  rangeArea.selectionEnd = 1;
+  const rangeCalls: unknown[][] = [];
+  Object.assign(rangeArea, {
+    setRangeText(text: string, start: number, end: number, mode: string) {
+      rangeCalls.push([text, start, end, mode]);
+      rangeArea.value = rangeArea.value.slice(0, start) + text + rangeArea.value.slice(end);
+      rangeArea.selectionStart = rangeArea.selectionEnd = start + text.length;
+    },
+  });
+  expect(runPress(rangeArea)).toBe('ok');
+  expect(form.submits).toBe(0);
+  expect(rangeCalls).toEqual([['\n', 1, 1, 'end']]);
+  expect(rangeArea.value).toBe('a\nb');
+
+  // Cancelled keydown, readOnly, and disabled textareas do not insert newlines or submit.
+  const cancelled = new FakeTextArea(form);
+  cancelled.value = 'keep';
+  cancelled.preventDown = true;
+  expect(runPress(cancelled)).toBe('ok');
+  expect(cancelled.value).toBe('keep');
+  expect(form.submits).toBe(0);
+
+  const readOnlyArea = new FakeTextArea(form);
+  readOnlyArea.value = 'ro';
+  readOnlyArea.readOnly = true;
+  expect(runPress(readOnlyArea)).toBe('ok');
+  expect(readOnlyArea.value).toBe('ro');
+  expect(form.submits).toBe(0);
+
+  const disabledArea = new FakeTextArea(form);
+  disabledArea.value = 'dis';
+  disabledArea.disabled = true;
+  expect(runPress(disabledArea)).toBe('ok');
+  expect(disabledArea.value).toBe('dis');
+  expect(form.submits).toBe(0);
+
+  const input = new FakeInput(form);
+  expect(runPress(input)).toBe('ok');
+  expect(form.submits).toBe(1);
+
+  const button = new FakeButton(form);
+  expect(runPress(button)).toBe('ok');
+  expect(button.clicked).toBe(true);
+  expect(form.submits).toBe(1);
+
+  const link = new FakeAnchor(form);
+  expect(runPress(link)).toBe('ok');
+  expect(link.clicked).toBe(true);
+  expect(form.submits).toBe(1);
+});

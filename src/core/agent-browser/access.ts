@@ -17,6 +17,8 @@ export interface AgentTabInfo {
   url: string;
   activeForAgent: boolean;
   activeForUser: boolean;
+  /** True when the tab is on a site the agent may not inspect yet. */
+  restricted?: boolean;
 }
 
 /** The Browser page (and tabs) that belong to one chat. */
@@ -255,10 +257,27 @@ export function createBrowserAccess(deps: AccessDeps): BrowserAccess {
     return new AccessError('The Browser could not read the page.');
   }
 
+  function redactTab(tab: AgentTabInfo): AgentTabInfo {
+    if (!tab.url) return tab;
+    const target = resolveBrowserUrl(tab.url, deps.ownHref);
+    if (!('error' in target) && (target.local || origins.has(originOf(target.url)))) return tab;
+    const origin = URL.canParse(tab.url) ? new URL(tab.url).origin : '';
+    return {
+      id: tab.id,
+      title: '',
+      url: origin === 'null' ? '' : origin,
+      activeForAgent: tab.activeForAgent,
+      activeForUser: tab.activeForUser,
+      restricted: true,
+    };
+  }
+
   function listTabs(): AgentTabInfo[] {
     const page = deps.page();
-    if (page.listTabs) return page.listTabs();
-    return [{ id: page.id, title: '', url: page.url() ?? '', activeForAgent: true, activeForUser: true }];
+    const tabs = page.listTabs
+      ? page.listTabs()
+      : [{ id: page.id, title: '', url: page.url() ?? '', activeForAgent: true, activeForUser: true }];
+    return tabs.map(redactTab);
   }
 
   async function go(op: Operation, dir: 'back' | 'forward'): Promise<PageResult> {
