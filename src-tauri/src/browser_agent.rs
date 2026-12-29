@@ -1,7 +1,7 @@
 //! What an agent may do with a browser view. Without a grant from `browser_agent_allow` every read fails,
 //! and while a grant exists the view cannot leave the local servers and the sites the user approved.
 
-use crate::browser::{on_app_view, view_of};
+use crate::browser::{last_error_of, on_app_view, view_of, LoadError, Viewport};
 use crate::{browser_url, Fail};
 use block2::RcBlock;
 use objc2::runtime::AnyObject;
@@ -17,8 +17,13 @@ use std::time::Duration;
 use tauri::{Url, WebviewWindow};
 
 const CONSOLE_JS: &str = include_str!("browser_console.js");
+const NETWORK_JS: &str = include_str!("browser_network.js");
 const READ_JS: &str = include_str!("browser_read.js");
+const PICK_JS: &str = include_str!("browser_pick.js");
 const CONSOLE_READ_JS: &str = "typeof window.__stasiunConsole === 'function' ? String(window.__stasiunConsole()) : ''";
+const NETWORK_READ_JS: &str = "typeof window.__stasiunNetwork === 'function' ? String(window.__stasiunNetwork()) : ''";
+const PICK_POLL_JS: &str = "typeof window.__stasiunPickResult === 'string' ? window.__stasiunPickResult : ''";
+const PICK_CANCEL_JS: &str = "if (typeof window.__stasiunPickCancel === 'function') window.__stasiunPickCancel(); 'ok'";
 const ANSWER_LIMIT: usize = 1_500_000;
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(15);
 /// Wide enough to read text, small enough to send to a model.
@@ -53,6 +58,10 @@ pub fn may_open(id: &str, url: &Url, main_frame: bool) -> bool {
     false
 }
 
+pub fn is_granted(id: &str) -> bool {
+    GRANTS.lock().unwrap().contains_key(id)
+}
+
 pub fn has_blocked(id: &str) -> bool {
     GRANTS.lock().unwrap().get(id).is_some_and(|grant| grant.blocked.is_some())
 }
@@ -66,16 +75,31 @@ pub fn forget_all() {
 }
 
 /// The page address when the agent may still see it, checked before and after every read.
+/// An empty/unparseable URL after a failed provisional load reports `ELOAD`, not `EACCES`.
+fn classify_url(url: &str, origins: &[String], last_error: impl FnOnce() -> Option<LoadError>) -> Result<String, Fail> {
+    if let Ok(parsed) = Url::parse(url) {
+        return if browser_url::agent_allowed(&parsed, origins) {
+            Ok(url.to_string())
+        } else {
+            Err(Fail::new("EACCES", "Halaman ini belum diizinkan untuk agen."))
+        };
+    }
+    if let Some(error) = last_error() {
+        return Err(Fail::new("ELOAD", &format!("Halaman gagal dimuat ({}): {}", error.code, error.message)));
+    }
+    Err(Fail::new("EACCES", "Halaman ini belum diizinkan untuk agen."))
+}
+
 fn visible_url(id: &str, view: &WKWebView) -> Result<String, Fail> {
-    let grants = GRANTS.lock().unwrap();
-    let Some(grant) = grants.get(id) else {
-        return Err(Fail::new("EPERM", "Akses agen ke Browser sudah dihentikan."));
+    let origins = {
+        let grants = GRANTS.lock().unwrap();
+        let Some(grant) = grants.get(id) else {
+            return Err(Fail::new("EPERM", "Akses agen ke Browser sudah dihentikan."));
+        };
+        grant.origins.clone()
     };
     let url = current_url(view);
-    match Url::parse(&url) {
-        Ok(parsed) if browser_url::agent_allowed(&parsed, &grant.origins) => Ok(url),
-        _ => Err(Fail::new("EACCES", "Halaman ini belum diizinkan untuk agen.")),
-    }
+    classify_url(&url, &origins, || last_error_of(id))
 }
 
 fn current_url(view: &WKWebView) -> String {
@@ -83,15 +107,17 @@ fn current_url(view: &WKWebView) -> String {
 }
 
 pub fn install_console_log(mtm: MainThreadMarker, controller: &WKUserContentController) {
-    let script = unsafe {
-        WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
-            mtm.alloc(),
-            &NSString::from_str(CONSOLE_JS),
-            WKUserScriptInjectionTime::AtDocumentStart,
-            true,
-        )
-    };
-    unsafe { controller.addUserScript(&script) };
+    for source in [CONSOLE_JS, NETWORK_JS] {
+        let script = unsafe {
+            WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+                mtm.alloc(),
+                &NSString::from_str(source),
+                WKUserScriptInjectionTime::AtDocumentStart,
+                true,
+            )
+        };
+        unsafe { controller.addUserScript(&script) };
+    }
 }
 
 /// Start, change or (with `None`) end the agent's access to one view.
@@ -100,7 +126,7 @@ pub fn browser_agent_allow(window: WebviewWindow, id: String, origins: Option<Ve
     let reset = origins.is_none();
     update_grant(id.clone(), origins)?;
     if reset {
-        on_app_view(&window, move |_, _| crate::browser::set_phone(&id, false))?;
+        on_app_view(&window, move |_, _| crate::browser::set_viewport(&id, Viewport::Panel))?;
     }
     Ok(())
 }
@@ -171,25 +197,85 @@ pub async fn browser_agent_read(window: WebviewWindow, id: String) -> Reply {
     evaluate(&window, id, READ_JS.into(), true, true)
 }
 
-#[derive(serde::Deserialize, Serialize)]
+#[derive(serde::Deserialize, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Action {
-    Click { selector: String },
-    Type { selector: String, text: String },
-    Scroll { selector: Option<String>, y: i32 },
-    Wait { selector: String },
-    Resize { phone: bool },
+    Click {
+        #[serde(default)]
+        selector: Option<String>,
+        #[serde(default, rename = "ref")]
+        element_ref: Option<u32>,
+        #[serde(default)]
+        text: Option<String>,
+    },
+    Type {
+        #[serde(default)]
+        selector: Option<String>,
+        #[serde(default, rename = "ref")]
+        element_ref: Option<u32>,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(rename = "textValue")]
+        text_value: String,
+    },
+    Scroll {
+        #[serde(default)]
+        selector: Option<String>,
+        #[serde(default, rename = "ref")]
+        element_ref: Option<u32>,
+        #[serde(default)]
+        text: Option<String>,
+        y: i32,
+    },
+    Wait {
+        #[serde(default)]
+        selector: Option<String>,
+        #[serde(default, rename = "ref")]
+        element_ref: Option<u32>,
+        #[serde(default)]
+        text: Option<String>,
+    },
+    Press {
+        #[serde(default)]
+        selector: Option<String>,
+        #[serde(default, rename = "ref")]
+        element_ref: Option<u32>,
+        #[serde(default)]
+        text: Option<String>,
+        key: String,
+    },
+    Select {
+        #[serde(default)]
+        selector: Option<String>,
+        #[serde(default, rename = "ref")]
+        element_ref: Option<u32>,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        value: Option<String>,
+        #[serde(default)]
+        label: Option<String>,
+    },
+    Hover {
+        #[serde(default)]
+        selector: Option<String>,
+        #[serde(default, rename = "ref")]
+        element_ref: Option<u32>,
+        #[serde(default)]
+        text: Option<String>,
+    },
+    Resize { mode: Viewport },
 }
 
 #[tauri::command]
 pub async fn browser_agent_action(window: WebviewWindow, id: String, action: Action) -> Reply {
-    if let Action::Resize { phone } = action {
+    if let Action::Resize { mode } = action {
         let (send, receive) = channel();
         on_app_view(&window, move |_, _| {
             let result = view_of(&id).ok_or_else(|| Fail::new("ENOENT", "Halaman sudah dilepas."))
                 .and_then(|view| {
                     let url = visible_url(&id, &view)?;
-                    crate::browser::set_phone(&id, phone);
+                    crate::browser::set_viewport(&id, mode);
                     let size = view.frame().size;
                     Ok(Answer { url, value: format!("{}x{}", size.width.round(), size.height.round()) })
                 });
@@ -206,6 +292,30 @@ pub async fn browser_agent_action(window: WebviewWindow, id: String, action: Act
 #[tauri::command]
 pub async fn browser_agent_console(window: WebviewWindow, id: String, by_agent: bool) -> Reply {
     evaluate(&window, id, CONSOLE_READ_JS.into(), false, by_agent)
+}
+
+/// Failed network requests recorded for the current document.
+#[tauri::command]
+pub async fn browser_agent_network(window: WebviewWindow, id: String) -> Reply {
+    evaluate(&window, id, NETWORK_READ_JS.into(), false, true)
+}
+
+/// Starts user-driven element picking inside the isolated content world.
+#[tauri::command]
+pub async fn browser_agent_pick_start(window: WebviewWindow, id: String) -> Reply {
+    evaluate(&window, id, PICK_JS.into(), true, false)
+}
+
+/// Returns the JSON payload of the picked/cancelled element, or an empty string while waiting.
+#[tauri::command]
+pub async fn browser_agent_pick_poll(window: WebviewWindow, id: String) -> Reply {
+    evaluate(&window, id, PICK_POLL_JS.into(), true, false)
+}
+
+/// Cancels an active element picker session and removes its overlay.
+#[tauri::command]
+pub async fn browser_agent_pick_cancel(window: WebviewWindow, id: String) -> Reply {
+    evaluate(&window, id, PICK_CANCEL_JS.into(), true, false)
 }
 
 fn jpeg_base64(image: &NSImage) -> Option<String> {
@@ -263,6 +373,8 @@ mod tests {
     #[test]
     fn a_grant_limits_only_its_own_view() {
         update_grant("limited".into(), Some(vec!["https://docs.example".into()])).unwrap();
+        assert!(is_granted("limited"));
+        assert!(!is_granted("other"));
         assert!(open("limited", "http://localhost:5173/a", true));
         assert!(open("limited", "https://docs.example/page", true));
         assert!(open("limited", "about:blank", true));
@@ -274,5 +386,36 @@ mod tests {
         assert!(!has_blocked("limited"));
         update_grant("limited".into(), None).unwrap();
         assert!(open("limited", "https://evil.test/", true));
+    }
+
+    #[test]
+    fn action_schema_accepts_ref_text_press_select_hover_and_viewport_modes() {
+        let parsed: Action = serde_json::from_str(r#"{"kind":"click","ref":3}"#).unwrap();
+        assert!(matches!(parsed, Action::Click { element_ref: Some(3), .. }));
+        let typed: Action = serde_json::from_str(r#"{"kind":"type","text":"Email","textValue":"a@b.test"}"#).unwrap();
+        assert!(matches!(typed, Action::Type { text: Some(_), .. }));
+        let pressed: Action = serde_json::from_str(r#"{"kind":"press","key":"Enter"}"#).unwrap();
+        assert!(matches!(pressed, Action::Press { key, .. } if key == "Enter"));
+        let selected: Action = serde_json::from_str(r#"{"kind":"select","ref":2,"label":"Pro"}"#).unwrap();
+        assert!(matches!(selected, Action::Select { element_ref: Some(2), .. }));
+        let hovered: Action = serde_json::from_str(r#"{"kind":"hover","selector":".menu"}"#).unwrap();
+        assert!(matches!(hovered, Action::Hover { .. }));
+        for mode in ["panel", "phone", "tablet", "desktop"] {
+            let resized: Action = serde_json::from_str(&format!(r#"{{"kind":"resize","mode":"{mode}"}}"#)).unwrap();
+            assert!(matches!(resized, Action::Resize { .. }));
+        }
+    }
+
+    #[test]
+    fn empty_url_with_load_error_reports_eload_instead_of_eacces() {
+        let err = LoadError { url: "http://app.localhost:3000/".into(), code: -1022, message: "ATS blocked".into() };
+        let failed = classify_url("", &[], || Some(err.clone())).unwrap_err();
+        assert_eq!(failed.code, "ELOAD");
+        assert!(failed.message.contains("-1022"));
+        let denied = classify_url("https://blocked.test/", &[], || Some(err)).unwrap_err();
+        assert_eq!(denied.code, "EACCES");
+        let empty = classify_url("", &[], || None).unwrap_err();
+        assert_eq!(empty.code, "EACCES");
+        assert_eq!(classify_url("http://localhost:3000/", &[], || None).unwrap(), "http://localhost:3000/");
     }
 }

@@ -1,16 +1,20 @@
-// Browser tab: address bar, per-chat history, and a native WKWebView pool (Tauri) or sandboxed iframe.
+// Browser tab: per-chat tab strip, address bar, history, element picker, and native WKWebView pool or iframe.
 
-import type { AgentPage } from '../core/agent-browser/access.js';
+import type { AgentPage, AgentTabInfo } from '../core/agent-browser/access.js';
 import { resolveBrowserUrl } from '../core/browser-url.js';
 import { t } from '../core/i18n/index.js';
+import type { AgentBrowserApi } from '../platform/agent-browser.js';
 import type { BrowserApi, BrowserLoadError, BrowserPageState } from '../platform/contract.js';
-import { createNativeBrowserSurface } from './native-browser.js';
+import { createBrowserPicker } from './browser-picker.js';
 import { createExpandablePane } from './expandable-pane.js';
 import { createIcon } from './icons.js';
-import { createUiButton, createUiInput, createUiTextField, type IconName } from './primitives.js';
+import { createNativeBrowserSurface } from './native-browser.js';
 import { panelLabel } from './panel-language.js';
+import { createUiButton, createUiInput, createUiTextField, type IconName } from './primitives.js';
 
-interface BrowserHistory {
+export const MAX_BROWSER_TABS = 5;
+
+interface BrowserTabState {
   id: string;
   entries: { url: string; local: boolean }[];
   index: number;
@@ -23,6 +27,12 @@ interface BrowserHistory {
   canGoForward: boolean;
   loadError: BrowserLoadError | null;
   blockedDownload: string | null;
+}
+
+interface ChatBrowserState {
+  tabs: BrowserTabState[];
+  activeTabId: string;
+  agentTabId: string | null;
 }
 
 // Modern apps need their real origin for module scripts, storage and HMR. resolveBrowserUrl refuses the
@@ -51,9 +61,22 @@ function toolButton(icon: IconName, key: string) {
   return button;
 }
 
+function tabLabel(tab: BrowserTabState): string {
+  if (tab.title) return tab.title;
+  const url = tab.lastUrl || tab.entries[tab.index]?.url || '';
+  if (!url) return t('panel.browser.tab_untitled');
+  try {
+    const parsed = new URL(url);
+    return parsed.host || url;
+  } catch {
+    return url;
+  }
+}
+
 export interface BrowserTabOptions {
   getOwnHref?: () => string;
   getBrowser?: () => BrowserApi | null;
+  getAgentBrowser?: () => AgentBrowserApi | null;
   onTogglePanel?: () => void;
   /** Dev server controls shown under the address bar. */
   runBar?: HTMLElement;
@@ -61,6 +84,10 @@ export interface BrowserTabOptions {
   agentBar?: HTMLElement;
   /** Called before the user opens an address. A promise delays the page until the agent's access has ended. */
   beforeOpen?: (owner: object, url: string) => Promise<void> | null;
+  /** True while the agent is actively using Browser in `owner`. */
+  isAgentActive?: (owner: object) => boolean;
+  /** Called with an untrusted element snippet when the user picks an element on the page. */
+  onPickElement?: (snippet: string) => void;
 }
 
 export function createBrowserTab(
@@ -68,13 +95,26 @@ export function createBrowserTab(
   {
     getOwnHref = () => globalThis.location?.href ?? '',
     getBrowser = () => null,
+    getAgentBrowser = () => null,
     onTogglePanel,
     runBar,
     agentBar,
     beforeOpen,
+    isAgentActive,
+    onPickElement,
   }: BrowserTabOptions = {},
 ) {
   container.className = 'panel-tab-view panel-browser';
+
+  const tabsBar = document.createElement('div');
+  tabsBar.className = 'browser-tabs';
+  tabsBar.setAttribute('role', 'tablist');
+  const tabsList = document.createElement('div');
+  tabsList.className = 'browser-tabs-list';
+  tabsList.style.cssText = 'display:flex;align-items:center;gap:2px;flex:1;min-width:0;';
+  const addTabBtn = toolButton('plus', 'panel.browser.new_tab');
+  addTabBtn.classList.add('browser-tab-add');
+  tabsBar.append(tabsList, addTabBtn);
 
   const bar = document.createElement('form');
   bar.className = 'browser-bar';
@@ -88,6 +128,9 @@ export function createBrowserTab(
   address.setAttribute('autocapitalize', 'off');
   address.setAttribute('autocomplete', 'off');
   panelLabel(address, 'aria-label', 'panel.browser.address');
+  const pickBtn = toolButton('crosshair', 'panel.browser.pick_element');
+  pickBtn.classList.add('browser-pick-btn');
+  pickBtn.hidden = true;
   const external = document.createElement('a');
   external.className = 'panel-icon-btn';
   external.target = '_blank';
@@ -97,7 +140,23 @@ export function createBrowserTab(
   external.append(createIcon('external-link', { size: 14 }));
   const expandBtn = toolButton('maximize', 'panel.browser.expand');
   expandBtn.classList.add('browser-expand');
-  bar.append(backBtn, forwardBtn, reloadBtn, address, external, expandBtn);
+  bar.append(backBtn, forwardBtn, reloadBtn, address, pickBtn, external, expandBtn);
+
+  // Picker banner while the user selects an element in the page.
+  const pickBanner = document.createElement('div');
+  pickBanner.className = 'browser-banner';
+  pickBanner.setAttribute('role', 'status');
+  pickBanner.hidden = true;
+  const pickHint = document.createElement('p');
+  pickHint.className = 'browser-banner-text';
+  panelLabel(pickHint, 'textContent', 'panel.browser.pick_hint');
+  const pickCancelBtn = createUiButton({
+    label: t('panel.browser.dismiss'),
+    size: 'sm',
+    variant: 'ghost',
+    onClick: () => picker.cancel(),
+  });
+  pickBanner.append(pickHint, pickCancelBtn);
 
   // Inline find bar (opened via ⌘F in native WKWebView mode).
   const findBar = document.createElement('form');
@@ -137,9 +196,9 @@ export function createBrowserTab(
     size: 'sm',
     className: 'browser-retry',
     onClick: () => {
-      const state = history();
+      const state = activeTab();
       const api = getNative();
-      if (!api) return;
+      if (!state || !api) return;
       const targetUrl = state.loadError?.url || state.lastUrl || currentUrl(state);
       state.loadError = null;
       renderNative(state);
@@ -153,8 +212,8 @@ export function createBrowserTab(
     variant: 'ghost',
     className: 'browser-failed-external',
     onClick: () => {
-      const state = history();
-      const targetUrl = state.loadError?.url || state.lastUrl || currentUrl(state);
+      const state = activeTab();
+      const targetUrl = state?.loadError?.url || state?.lastUrl || (state ? currentUrl(state) : '');
       if (targetUrl) getNative()?.openExternal(targetUrl);
     },
   });
@@ -174,13 +233,14 @@ export function createBrowserTab(
     size: 'sm',
     className: 'browser-download-external',
     onClick: () => {
-      const url = history().blockedDownload;
+      const url = activeTab()?.blockedDownload;
       if (url) getNative()?.openExternal(url);
     },
   });
   const downloadDismissBtn = toolButton('x', 'panel.browser.dismiss');
   downloadDismissBtn.addEventListener('click', () => {
-    history().blockedDownload = null;
+    const state = activeTab();
+    if (state) state.blockedDownload = null;
     downloadBox.hidden = true;
   });
   downloadActions.append(downloadOpenBtn, downloadDismissBtn);
@@ -198,7 +258,20 @@ export function createBrowserTab(
   pane.className = 'artifact-preview-pane browser-pane';
   pane.setAttribute('aria-label', 'Browser');
   pane.open = true;
-  pane.append(bar, ...(runBar ? [runBar] : []), ...(agentBar ? [agentBar] : []), findBar, error, loadErrorBox, downloadBox, note, empty, stage);
+  pane.append(
+    tabsBar,
+    bar,
+    ...(runBar ? [runBar] : []),
+    ...(agentBar ? [agentBar] : []),
+    pickBanner,
+    findBar,
+    error,
+    loadErrorBox,
+    downloadBox,
+    note,
+    empty,
+    stage,
+  );
   container.replaceChildren(pane);
 
   const { restore } = createExpandablePane(pane, expandBtn, expanded => {
@@ -208,33 +281,86 @@ export function createBrowserTab(
     expandBtn.replaceChildren(createIcon(expanded ? 'minimize' : 'maximize', { size: 14 }));
   });
 
-  const histories = new WeakMap<object, BrowserHistory>();
-  const historiesById = new Map<string, BrowserHistory>();
+  const chats = new WeakMap<object, ChatBrowserState>();
+  const chatSeqs = new WeakMap<object, number>();
+  const tabsById = new Map<string, { conv: object; tab: BrowserTabState }>();
   const noChat = {};
   let nextChatSeq = 1;
+  let nextTabSeq = 1;
   let owner: object = noChat;
   let visible = false;
   let frame: HTMLElement | null = null;
   let native: ReturnType<typeof createNativeBrowserSurface> | null = null;
   let boundApi: BrowserApi | null = null;
 
-  function history(conv: object = owner): BrowserHistory {
-    let found = histories.get(conv);
+  const picker = createBrowserPicker({
+    getApi: getAgentBrowser,
+    onPicked: snippet => onPickElement?.(snippet),
+    onStateChange(active) {
+      pickBanner.hidden = !active;
+      pickBtn.classList.toggle('is-active', active);
+      pickBtn.setAttribute('aria-pressed', String(active));
+      const key = active ? 'panel.browser.pick_cancel' : 'panel.browser.pick_element';
+      panelLabel(pickBtn, 'title', key);
+      panelLabel(pickBtn, 'aria-label', key);
+    },
+  });
+
+  function createTab(conv: object): BrowserTabState {
+    let chatNum = chatSeqs.get(conv);
+    if (!chatNum) {
+      chatNum = nextChatSeq++;
+      chatSeqs.set(conv, chatNum);
+    }
+    const id = `chat-${chatNum}-tab-${nextTabSeq++}`;
+    const tab: BrowserTabState = {
+      id, entries: [], index: -1,
+      alive: false, lastUrl: '', title: '', loading: false,
+      canGoBack: false, canGoForward: false, loadError: null, blockedDownload: null,
+    };
+    tabsById.set(id, { conv, tab });
+    return tab;
+  }
+
+  function chatState(conv: object = owner): ChatBrowserState {
+    let found = chats.get(conv);
     if (!found) {
-      const id = `chat-${nextChatSeq++}`;
-      found = {
-        id, entries: [], index: -1,
-        alive: false, lastUrl: '', title: '', loading: false,
-        canGoBack: false, canGoForward: false, loadError: null, blockedDownload: null,
-      };
-      histories.set(conv, found);
-      historiesById.set(id, found);
+      const first = createTab(conv);
+      found = { tabs: [first], activeTabId: first.id, agentTabId: null };
+      chats.set(conv, found);
     }
     return found;
   }
 
-  function currentUrl(state: BrowserHistory): string {
-    return state.lastUrl || state.entries[state.index]?.url || '';
+  function activeTab(conv: object = owner): BrowserTabState | null {
+    const chat = chatState(conv);
+    return chat.tabs.find(tab => tab.id === chat.activeTabId) ?? null;
+  }
+
+  function ensureActiveTab(conv: object = owner): BrowserTabState {
+    const chat = chatState(conv);
+    const existing = chat.tabs.find(tab => tab.id === chat.activeTabId);
+    if (existing) return existing;
+    const fresh = createTab(conv);
+    chat.tabs.push(fresh);
+    chat.activeTabId = fresh.id;
+    return fresh;
+  }
+
+  function agentTab(conv: object): BrowserTabState {
+    const chat = chatState(conv);
+    const pinned = chat.agentTabId ? chat.tabs.find(tab => tab.id === chat.agentTabId) : null;
+    if (pinned) return pinned;
+    const active = chat.tabs.find(tab => tab.id === chat.activeTabId);
+    if (active) return active;
+    const fresh = createTab(conv);
+    chat.tabs.push(fresh);
+    chat.activeTabId = fresh.id;
+    return fresh;
+  }
+
+  function currentUrl(state: BrowserTabState | null): string {
+    return state ? (state.lastUrl || state.entries[state.index]?.url || '') : '';
   }
 
   function setReloadButton(loading: boolean, nativeMode: boolean) {
@@ -260,12 +386,13 @@ export function createBrowserTab(
 
   async function runFind(backwards = false) {
     const api = getNative();
+    const tab = activeTab();
     const query = findInput.value;
-    if (!api || !query) {
+    if (!api || !tab || !query) {
       findStatus.hidden = true;
       return;
     }
-    const matched = await api.find(history().id, query, { backwards }).catch(() => false);
+    const matched = await api.find(tab.id, query, { backwards }).catch(() => false);
     findStatus.textContent = matched ? '' : t('panel.browser.find_no_match');
     findStatus.hidden = matched;
   }
@@ -276,14 +403,72 @@ export function createBrowserTab(
     runBar.dataset.pageOrigin = origin;
     stage.classList.toggle('expo-preview', Boolean(origin && runBar.dataset.phoneOrigin === origin));
   }
-  runBar?.addEventListener('expo-preview', () => updatePhonePreview(currentUrl(history())));
+  runBar?.addEventListener('expo-preview', () => updatePhonePreview(currentUrl(activeTab())));
 
-  function renderNative(state: BrowserHistory) {
+  function renderTabs() {
+    const chat = chatState();
+    const agentLive = Boolean(isAgentActive?.(owner));
+    const nodes = chat.tabs.map(tab => {
+      const wrap = document.createElement('div');
+      const isSelected = tab.id === chat.activeTabId;
+      wrap.className = isSelected ? 'browser-tab is-active' : 'browser-tab';
+      wrap.dataset.tabId = tab.id;
+
+      const select = createUiButton({ variant: 'custom', className: 'browser-tab-select' });
+      select.setAttribute('role', 'tab');
+      select.setAttribute('aria-selected', String(isSelected));
+      const title = document.createElement('span');
+      title.className = 'browser-tab-title';
+      title.textContent = tabLabel(tab);
+      select.title = tab.title || currentUrl(tab) || t('panel.browser.tab_untitled');
+
+      if (chat.agentTabId === tab.id) {
+        const badge = document.createElement('span');
+        badge.className = agentLive ? 'browser-tab-agent is-live' : 'browser-tab-agent';
+        badge.title = t('panel.browser.tab_agent');
+        badge.setAttribute('aria-label', t('panel.browser.tab_agent'));
+        badge.append(createIcon('bot', { size: 12 }));
+        select.append(badge);
+      }
+      select.append(title);
+      select.addEventListener('click', () => selectUserTab(tab.id));
+
+      const closeBtn = createUiButton({
+        variant: 'custom',
+        className: 'browser-tab-close',
+        ariaLabel: t('panel.browser.close_tab'),
+        title: t('panel.browser.close_tab'),
+      });
+      closeBtn.append(createIcon('x', { size: 12 }));
+      closeBtn.addEventListener('click', event => {
+        event.stopPropagation();
+        closeUserTab(tab.id);
+      });
+
+      wrap.append(select, closeBtn);
+      return wrap;
+    });
+    tabsList.replaceChildren(...nodes);
+    const atLimit = chat.tabs.length >= MAX_BROWSER_TABS;
+    addTabBtn.disabled = atLimit;
+    addTabBtn.title = atLimit
+      ? t('panel.browser.tab_limit', { max: MAX_BROWSER_TABS })
+      : t('panel.browser.new_tab');
+  }
+
+  function updatePickButton(state: BrowserTabState | null, nativeMode: boolean) {
+    const canPick = nativeMode && Boolean(state && currentUrl(state) && getAgentBrowser()?.pickStart && getAgentBrowser()?.pickPoll);
+    pickBtn.hidden = !canPick;
+    pickBtn.disabled = !state?.alive;
+    if (!canPick && picker.isActive()) picker.cancel();
+  }
+
+  function renderNative(state: BrowserTabState | null) {
     const url = currentUrl(state);
     updatePhonePreview(url);
-    const hasPage = Boolean(url);
-    backBtn.disabled = !state.canGoBack;
-    forwardBtn.disabled = !state.canGoForward;
+    const hasPage = Boolean(state && url);
+    backBtn.disabled = !state?.canGoBack;
+    forwardBtn.disabled = !state?.canGoForward;
     reloadBtn.disabled = !hasPage;
     external.hidden = !hasPage;
     if (hasPage) external.href = url;
@@ -291,16 +476,17 @@ export function createBrowserTab(
     empty.hidden = hasPage;
     stage.hidden = !hasPage;
     if (document.activeElement !== address) address.value = url;
-    address.title = state.title || url;
-    pane.setAttribute('aria-label', state.title || 'Browser');
-    setReloadButton(state.loading, true);
-    if (state.loadError) {
+    address.title = state?.title || url;
+    pane.setAttribute('aria-label', state?.title || 'Browser');
+    setReloadButton(Boolean(state?.loading), true);
+    updatePickButton(state, true);
+    if (state?.loadError) {
       loadErrorText.textContent = t('panel.browser.load_failed', { message: state.loadError.message });
       loadErrorBox.hidden = false;
     } else {
       loadErrorBox.hidden = true;
     }
-    if (state.blockedDownload) {
+    if (state?.blockedDownload) {
       downloadText.textContent = t('panel.browser.download_blocked', { url: state.blockedDownload });
       downloadBox.hidden = false;
     } else {
@@ -309,11 +495,11 @@ export function createBrowserTab(
     showError('');
   }
 
-  function renderIframe(state: BrowserHistory) {
-    const page = state.entries[state.index];
+  function renderIframe(state: BrowserTabState | null) {
+    const page = state?.entries[state.index];
     updatePhonePreview(page?.url ?? '');
-    backBtn.disabled = state.index <= 0;
-    forwardBtn.disabled = state.index >= state.entries.length - 1;
+    backBtn.disabled = !state || state.index <= 0;
+    forwardBtn.disabled = !state || state.index >= state.entries.length - 1;
     reloadBtn.disabled = !page;
     external.hidden = !page;
     if (page) external.href = page.url;
@@ -323,6 +509,7 @@ export function createBrowserTab(
     if (document.activeElement !== address) address.value = page?.url ?? '';
     address.title = page?.url ?? '';
     pane.setAttribute('aria-label', 'Browser');
+    updatePickButton(state, false);
     loadErrorBox.hidden = true;
     downloadBox.hidden = true;
     closeFindBar();
@@ -330,22 +517,26 @@ export function createBrowserTab(
   }
 
   function render() {
-    const state = history();
+    renderTabs();
+    const state = activeTab();
     if (getNative()) renderNative(state);
     else renderIframe(state);
   }
 
   function applyNativeState(page: BrowserPageState) {
-    const state = historiesById.get(page.id);
-    if (!state) return;
-    state.alive = page.alive;
-    state.title = page.title;
-    if (page.url) state.lastUrl = page.url;
-    state.loading = page.loading;
-    state.canGoBack = page.canGoBack;
-    state.canGoForward = page.canGoForward;
-    state.loadError = page.error;
-    if (state.id === history().id) renderNative(state);
+    const found = tabsById.get(page.id);
+    if (!found) return;
+    const { conv, tab } = found;
+    tab.alive = page.alive;
+    tab.title = page.title;
+    if (page.url) tab.lastUrl = page.url;
+    tab.loading = page.loading;
+    tab.canGoBack = page.canGoBack;
+    tab.canGoForward = page.canGoForward;
+    tab.loadError = page.error;
+    if (conv !== owner) return;
+    renderTabs();
+    if (tab.id === activeTab()?.id) renderNative(tab);
   }
 
   function getNative() {
@@ -357,15 +548,17 @@ export function createBrowserTab(
     native = createNativeBrowserSurface(api, {
       onState: applyNativeState,
       onDownloadBlocked(id, url) {
-        const state = historiesById.get(id);
-        if (!state) return;
-        state.blockedDownload = url;
-        if (state.id === history().id) renderNative(state);
+        const found = tabsById.get(id);
+        if (!found) return;
+        found.tab.blockedDownload = url;
+        if (found.conv === owner && id === activeTab()?.id) renderNative(found.tab);
       },
       onShortcut(id, action) {
-        if (id !== history().id) return;
+        const current = activeTab();
+        if (!current || id !== current.id) return;
         if (action === 'escape') {
-          if (!findBar.hidden) closeFindBar();
+          if (picker.isActive()) picker.cancel();
+          else if (!findBar.hidden) closeFindBar();
           else restore(true);
         } else if (action === 'find') {
           findBar.hidden = false;
@@ -374,14 +567,13 @@ export function createBrowserTab(
         } else if (action === 'toggle-panel') {
           onTogglePanel?.();
         } else if (action === 'reload') {
-          const current = history();
           if (current.alive) native?.reload(current.id);
           else if (current.lastUrl) native?.load(current.id, current.lastUrl);
         }
       },
       onEvicted(id) {
-        const state = historiesById.get(id);
-        if (state) state.alive = false;
+        const found = tabsById.get(id);
+        if (found) found.tab.alive = false;
       },
     });
     return native;
@@ -396,12 +588,15 @@ export function createBrowserTab(
 
   /** A fresh iframe per load keeps visited pages out of the app window's own back/forward history. */
   function load(forceNavigate = false) {
-    const state = history();
+    renderTabs();
+    const state = activeTab();
     const api = getNative();
     if (api) {
-      const targetUrl = forceNavigate ? state.entries[state.index]?.url ?? state.lastUrl : currentUrl(state);
+      const targetUrl = state
+        ? (forceNavigate ? state.entries[state.index]?.url ?? state.lastUrl : currentUrl(state))
+        : '';
       renderNative(state);
-      if (!targetUrl) {
+      if (!state || !targetUrl) {
         clearStage();
         return;
       }
@@ -421,7 +616,7 @@ export function createBrowserTab(
     }
     renderIframe(state);
     clearStage();
-    const page = state.entries[state.index];
+    const page = state?.entries[state.index];
     if (!page) return;
     const next = createBrowserFrame(page.url);
     frame = next;
@@ -432,13 +627,56 @@ export function createBrowserTab(
     stage.append(next);
   }
 
+  function selectUserTab(tabId: string) {
+    const chat = chatState();
+    if (chat.activeTabId === tabId || !chat.tabs.some(tab => tab.id === tabId)) return;
+    if (picker.isActive()) picker.cancel();
+    closeFindBar();
+    chat.activeTabId = tabId;
+    if (visible) load(false);
+    else render();
+  }
+
+  function addUserTab() {
+    const chat = chatState();
+    if (chat.tabs.length >= MAX_BROWSER_TABS) return;
+    if (picker.isActive()) picker.cancel();
+    closeFindBar();
+    const next = createTab(owner);
+    chat.tabs.push(next);
+    chat.activeTabId = next.id;
+    clearStage();
+    render();
+    address.focus();
+  }
+
+  function closeUserTab(tabId: string) {
+    const chat = chatState();
+    const idx = chat.tabs.findIndex(tab => tab.id === tabId);
+    if (idx < 0) return;
+    if (picker.activeTabId() === tabId) picker.cancel();
+    const [removed] = chat.tabs.splice(idx, 1);
+    if (!removed) return;
+    tabsById.delete(removed.id);
+    if (chat.agentTabId === removed.id) chat.agentTabId = null;
+    native?.close(removed.id);
+    if (chat.activeTabId === removed.id) {
+      closeFindBar();
+      const next = chat.tabs[idx] ?? chat.tabs[idx - 1] ?? null;
+      chat.activeTabId = next?.id ?? '';
+      clearStage();
+    }
+    if (visible && activeTab() && currentUrl(activeTab())) load(false);
+    else render();
+  }
+
   function open(input: string): boolean {
     const target = resolveBrowserUrl(input, getOwnHref());
     if ('error' in target) {
       showError(target.error);
       return false;
     }
-    const state = history();
+    const state = ensureActiveTab();
     addEntry(state, target);
     const wait = beforeOpen?.(owner, target.url);
     if (!wait) {
@@ -446,14 +684,14 @@ export function createBrowserTab(
       return true;
     }
     void wait.catch(() => {}).then(() => {
-      if (state === history() && visible) load(true);
-      // Another chat is shown by now; the address loads when the user returns.
+      if (state === activeTab() && visible) load(true);
+      // Another chat or tab is shown by now; the address loads when the user returns.
       else state.alive = false;
     });
     return true;
   }
 
-  function addEntry(state: BrowserHistory, target: { url: string; local: boolean }) {
+  function addEntry(state: BrowserTabState, target: { url: string; local: boolean }) {
     if (state.entries[state.index]?.url !== target.url) {
       state.entries = [...state.entries.slice(0, state.index + 1), target];
       state.index = state.entries.length - 1;
@@ -463,29 +701,70 @@ export function createBrowserTab(
     state.blockedDownload = null;
   }
 
-  /** The page of one chat, for an agent. It also works while another chat or tab is shown. */
+  /** Tabs and active agent page of one chat. Switching the user's tab never moves the agent. */
   function agentPage(conv: object): AgentPage {
-    const state = history(conv);
+    const chat = chatState(conv);
+    const tab = agentTab(conv);
     return {
-      id: state.id,
-      url: () => currentUrl(state) || null,
+      id: tab.id,
+      url: () => currentUrl(tab) || null,
       async navigate(url) {
         // The surface also receives the state events, so it has to exist before the page loads.
         const target = resolveBrowserUrl(url, getOwnHref());
         if (!getNative() || !boundApi || 'error' in target) throw new Error(t('panel.browser.error_invalid'));
-        addEntry(state, target);
-        await boundApi.navigate(state.id, target.url);
-        state.alive = true;
-        state.loading = true;
-        if (state !== history()) return;
-        if (visible) load(false);
-        else render();
+        chat.agentTabId = tab.id;
+        addEntry(tab, target);
+        await boundApi.navigate(tab.id, target.url);
+        tab.alive = true;
+        tab.loading = true;
+        if (conv !== owner) return;
+        if (tab.id === chat.activeTabId && visible) load(false);
+        else renderTabs();
+      },
+      listTabs: (): AgentTabInfo[] => {
+        const effectiveAgentId = chat.agentTabId ?? chat.activeTabId;
+        return chat.tabs.map(item => ({
+          id: item.id,
+          title: item.title,
+          url: currentUrl(item),
+          activeForAgent: item.id === effectiveAgentId,
+          activeForUser: item.id === chat.activeTabId,
+        }));
+      },
+      openTab() {
+        if (chat.tabs.length >= MAX_BROWSER_TABS) {
+          return { error: `Maximum ${MAX_BROWSER_TABS} tabs per chat. Close a tab before opening another.` };
+        }
+        const next = createTab(conv);
+        chat.tabs.push(next);
+        chat.agentTabId = next.id;
+        if (!chat.activeTabId) chat.activeTabId = next.id;
+        if (conv === owner) renderTabs();
+        return { id: next.id };
+      },
+      selectTab(tabId) {
+        const found = chat.tabs.find(item => item.id === tabId);
+        if (!found) return false;
+        chat.agentTabId = found.id;
+        if (conv === owner) renderTabs();
+        return true;
+      },
+      async back() {
+        if (!getNative() || !boundApi) throw new Error(t('panel.browser.error_invalid'));
+        chat.agentTabId = tab.id;
+        await boundApi.back(tab.id);
+      },
+      async forward() {
+        if (!getNative() || !boundApi) throw new Error(t('panel.browser.error_invalid'));
+        chat.agentTabId = tab.id;
+        await boundApi.forward(tab.id);
       },
     };
   }
 
   function step(delta: number) {
-    const state = history();
+    const state = activeTab();
+    if (!state) return;
     const api = getNative();
     if (api) {
       if (delta < 0) api.back(state.id);
@@ -497,6 +776,7 @@ export function createBrowserTab(
     load();
   }
 
+  addTabBtn.addEventListener('click', addUserTab);
   bar.addEventListener('submit', event => {
     event.preventDefault();
     open(address.value);
@@ -504,7 +784,8 @@ export function createBrowserTab(
   backBtn.addEventListener('click', () => step(-1));
   forwardBtn.addEventListener('click', () => step(1));
   reloadBtn.addEventListener('click', () => {
-    const state = history();
+    const state = activeTab();
+    if (!state) return;
     const api = getNative();
     if (api) {
       if (state.loading) api.stop(state.id);
@@ -513,6 +794,10 @@ export function createBrowserTab(
       return;
     }
     load();
+  });
+  pickBtn.addEventListener('click', () => {
+    const state = activeTab();
+    if (state?.alive) void picker.toggle(state.id);
   });
   external.addEventListener('click', event => {
     const api = getNative();
@@ -541,29 +826,33 @@ export function createBrowserTab(
   return {
     open,
     agentPage,
-    /** Each chat keeps its own pages; native webviews stay alive in the host LRU pool until evicted. */
+    /** Each chat keeps its own tabs; native webviews stay alive in the host LRU pool until evicted or closed. */
     setConversation(conv: object | null | undefined) {
       const next = conv ?? noChat;
       if (next === owner) return;
+      if (picker.isActive()) picker.cancel();
       restore();
       closeFindBar();
       owner = next;
       clearStage();
       render();
-      if (visible && currentUrl(history())) load(false);
+      if (visible && currentUrl(activeTab())) load(false);
     },
     onShow() {
       visible = true;
-      const state = history();
+      const state = activeTab();
       if (getNative()) {
         if (currentUrl(state)) load(false);
-        else renderNative(state);
-      } else if (!frame && state.entries.length) {
+        else render();
+      } else if (!frame && state?.entries.length) {
         load();
+      } else {
+        renderTabs();
       }
     },
     onHide() {
       visible = false;
+      if (picker.isActive()) picker.cancel();
       restore();
       native?.setActive(null);
     },

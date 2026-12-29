@@ -37,20 +37,20 @@ export interface AgentBrowserOptions<Conv extends { title: string }> {
   getActiveConversation: () => Conv | null | undefined;
   toast: (message: string, options?: ToastOptions) => void;
   getOwnHref?: () => string;
+  onActivityChange?: () => void;
 }
 
 interface Request { origin: string; answer: (allowed: boolean) => void; shown: boolean }
 interface Session { access: BrowserAccess; origins: Set<string>; active: boolean; requests: Request[] }
 
-const isWide = () => window.innerWidth > 760;
-
 export function createAgentBrowserControls<Conv extends { title: string }>({
-  getPlatform, getPanel, getActiveConversation, toast, getOwnHref = () => window.location.href,
+  getPlatform, getPanel, getActiveConversation, toast, getOwnHref = () => window.location.href, onActivityChange,
 }: AgentBrowserOptions<Conv>) {
   const sessions = new Map<object, Session>();
   /** Sites allowed per chat. They are forgotten when the app closes. */
   const allowed = new WeakMap<object, Set<string>>();
-  const introduced = new WeakSet<object>();
+  /** Chats where an agent opened a page while another chat was active. */
+  const pendingOpen = new WeakSet<object>();
   const directories = new WeakMap<object, Promise<string>>();
 
   const bar = document.createElement('div');
@@ -95,6 +95,12 @@ export function createAgentBrowserControls<Conv extends { title: string }>({
   };
 
   function render() {
+    const conv = getActiveConversation();
+    if (conv && pendingOpen.has(conv)) {
+      pendingOpen.delete(conv);
+      getPanel()?.showBrowser();
+      onActivityChange?.();
+    }
     const session = activeSession();
     const request = session?.requests[0];
     using.hidden = !session?.active;
@@ -120,6 +126,7 @@ export function createAgentBrowserControls<Conv extends { title: string }>({
     const stopped = session.access.stop();
     for (const request of session.requests.splice(0)) request.answer(false);
     render();
+    onActivityChange?.();
     await stopped;
   }
 
@@ -142,9 +149,21 @@ export function createAgentBrowserControls<Conv extends { title: string }>({
   function start(conv: Conv, session: Session) {
     session.active = true;
     render();
-    if (introduced.has(conv) || conv !== getActiveConversation() || !isWide()) return;
-    introduced.add(conv);
-    getPanel()?.showBrowser();
+    onActivityChange?.();
+  }
+
+  function opened(conv: Conv) {
+    if (conv === getActiveConversation()) {
+      getPanel()?.showBrowser();
+      return;
+    }
+    pendingOpen.add(conv);
+    onActivityChange?.();
+  }
+
+  /** True while the agent is actively using Browser in `conv` or opened a page there unseen. */
+  function isUsingBrowser(conv: object) {
+    return Boolean(sessions.get(conv)?.active || pendingOpen.has(conv));
   }
 
   /** Prepare the Browser of a chat for one turn. The agent gets access with its first tool call. */
@@ -163,6 +182,7 @@ export function createAgentBrowserControls<Conv extends { title: string }>({
         page: () => panel.agentPage(conv),
         ask: origin => requestSite(conv, session, origin),
         onStart: () => start(conv, session),
+        onOpen: () => opened(conv),
       }),
     };
     let directory = directories.get(platform);
@@ -219,5 +239,5 @@ export function createAgentBrowserControls<Conv extends { title: string }>({
     }
   }
 
-  return { bar, attach, beforeOpen, pageErrors, render };
+  return { bar, attach, beforeOpen, pageErrors, render, isUsingBrowser };
 }

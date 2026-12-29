@@ -1,4 +1,6 @@
 import { expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import { createBrowserAccess, type AccessDeps } from '../../src/core/agent-browser/access.js';
 import { consoleErrors } from '../../src/core/agent-browser/console-log.js';
 import { createBrowserServer } from '../../src/core/agent-browser/server.js';
@@ -24,7 +26,7 @@ function setup(options: Partial<AccessDeps> = {}) {
     limits: { ask: 40, load: 200, call: 1000, poll: 1 },
     ...options,
   });
-  const server = createBrowserServer(access, native.agentBrowser);
+  const server = createBrowserServer(access, options.api ?? native.agentBrowser);
   const signal = new AbortController().signal;
   async function call(name: string, args: Record<string, unknown> = {}) {
     const result = await server.request('tools/call', { name, arguments: args }, signal);
@@ -182,8 +184,12 @@ test('forged console entries are ignored and the newest errors are kept', () => 
 test('the server lists its tools and rejects unknown ones', async () => {
   const { server, signal } = setup();
   const tools = asList(field(await server.request('tools/list', {}, signal), 'tools')).map(tool => field(tool, 'name'));
-  expect(tools).toEqual(['browser_open', 'browser_read', 'browser_screenshot', 'browser_console',
-    'browser_click', 'browser_type', 'browser_scroll', 'browser_wait', 'browser_resize']);
+  expect(tools).toEqual([
+    'browser_open', 'browser_tab_list', 'browser_tab_new', 'browser_tab_select', 'browser_back', 'browser_forward',
+    'browser_read', 'browser_screenshot', 'browser_console', 'browser_network',
+    'browser_click', 'browser_type', 'browser_scroll', 'browser_wait',
+    'browser_press', 'browser_select', 'browser_hover', 'browser_resize',
+  ]);
   await expect(server.request('tools/call', { name: 'nope' }, signal)).rejects.toMatchObject({ code: 'RPC' });
   await expect(server.request('resources/list', {}, signal)).rejects.toMatchObject({ code: 'RPC' });
 });
@@ -232,4 +238,260 @@ test('a nonresponsive action releases the queue', async () => {
   native.agentBrowser.action = () => new Promise(() => {});
   expect((await call('browser_click', { selector: 'button' })).text).toContain('did not respond');
   expect((await call('browser_read')).text).toContain('Hello');
+});
+
+test('a load failure is reported by subsequent tools instead of permission denied', async () => {
+  const failedUrl = 'http://app.localhost:3000/';
+  const { native, call } = setup({
+    state: async id => ({
+      ...(await native.browser.state(id)),
+      url: failedUrl,
+      error: { url: failedUrl, code: -1022, message: 'ATS blocked' },
+    }),
+  });
+  const opened = await call('browser_open', { url: failedUrl });
+  expect(opened.text).toContain('-1022');
+  expect(opened.text).toContain('App Transport Security');
+  native.calls.length = 0;
+  for (const [name, args] of [
+    ['browser_read', {}],
+    ['browser_type', { selector: 'input', text: 'hi' }],
+    ['browser_wait', { selector: 'button', timeoutMs: 10 }],
+  ] as const) {
+    const res = await call(name, args);
+    expect(res.isError).toBe(true);
+    expect(res.text).toContain('-1022');
+    expect(res.text).not.toContain('has not allowed');
+  }
+  expect(native.calls.some(item => /^(read|type|wait):/.test(item))).toBe(false);
+});
+
+test('a native ELOAD error maps to a load failure without leaking untrusted text', async () => {
+  const { native, call } = setup();
+  await call('browser_open', { url: LOCAL });
+  native.agentBrowser.read = async () => {
+    throw Object.assign(new Error('Halaman gagal dimuat (-1004): untrusted text'), { code: 'ELOAD' });
+  };
+  const res = await call('browser_read');
+  expect(res.isError).toBe(true);
+  expect(res.text).toContain('failed to load (-1004)');
+  expect(res.text).not.toContain('has not allowed');
+  expect(res.text).not.toContain('untrusted text');
+});
+
+test('browser_action picks the first visible matching element and supports ref, text, press, select, and hover', () => {
+  const source = readFileSync(new URL('../../src-tauri/src/browser_action.js', import.meta.url), 'utf8');
+  class FakeElement {
+    clicked = false;
+    focused = false;
+    value = '';
+    isConnected = true;
+    events: string[] = [];
+    options: { value: string; textContent: string; disabled: boolean }[] = [];
+    constructor(readonly shown: boolean, readonly label = '', readonly tag = 'BUTTON') {}
+    getClientRects() { return this.shown ? [{}] : []; }
+    getAttribute(name: string) { return name === 'aria-label' ? this.label : null; }
+    get innerText() { return this.label; }
+    get textContent() { return this.label; }
+    matches() { return false; }
+    closest() { return null; }
+    scrollIntoView() {}
+    focus() { this.focused = true; }
+    blur() { this.focused = false; }
+    click() { this.clicked = true; }
+    dispatchEvent(event: { type?: string }) { this.events.push(String(event?.type ?? 'event')); return true; }
+  }
+  class FakeSelect extends FakeElement {
+    constructor(shown: boolean, options: { value: string; textContent: string; disabled?: boolean }[]) {
+      super(shown, 'Role', 'SELECT');
+      this.options = options.map(opt => ({ ...opt, disabled: Boolean(opt.disabled) }));
+    }
+  }
+  class FakeEvent {
+    constructor(readonly type: string, readonly init: unknown = {}) {}
+  }
+  const run = (nodes: FakeElement[], action: Record<string, unknown>, refEntries?: [number, FakeElement][]) => {
+    const context = {
+      Element: FakeElement,
+      HTMLElement: FakeElement,
+      HTMLLabelElement: class {},
+      HTMLButtonElement: class {},
+      HTMLAnchorElement: class {},
+      HTMLInputElement: class {},
+      HTMLTextAreaElement: class {},
+      HTMLSelectElement: FakeSelect,
+      InputEvent: FakeEvent,
+      PointerEvent: FakeEvent,
+      MouseEvent: FakeEvent,
+      KeyboardEvent: FakeEvent,
+      Event: FakeEvent,
+      window: { scrollBy() {}, __stasiunRefs: undefined as unknown },
+      getComputedStyle: () => ({ visibility: 'visible' }),
+      document: {
+        activeElement: nodes[0] ?? null,
+        body: nodes[0] ?? null,
+        querySelectorAll(query: string) {
+          if (query === ':bad') throw new SyntaxError('invalid');
+          return nodes;
+        },
+      },
+    };
+    if (refEntries) {
+      const script = `(entries => { window.__stasiunRefs = new Map(entries); return (${source})(${JSON.stringify(action)}); })`;
+      return runInNewContext(script, context)(refEntries);
+    }
+    return runInNewContext(`(${source})(${JSON.stringify(action)})`, context);
+  };
+  const hidden = new FakeElement(false, 'Save');
+  const visible = new FakeElement(true, 'Save');
+  expect(run([hidden, visible], { kind: 'click', selector: 'button' })).toBe('ok');
+  expect(hidden.clicked).toBe(false);
+  expect(visible.clicked).toBe(true);
+  expect(run([hidden], { kind: 'wait', selector: 'button' })).toBe('hidden');
+  expect(run([], { kind: 'click', selector: 'button' })).toBe('missing');
+  expect(run([visible], { kind: 'click', selector: ':bad' })).toBe('invalid');
+
+  const refTarget = new FakeElement(true, 'Submit');
+  const refEntries: [number, FakeElement][] = [[7, refTarget]];
+  expect(run([refTarget], { kind: 'click', ref: 7 }, refEntries)).toBe('ok');
+  expect(refTarget.clicked).toBe(true);
+  refTarget.isConnected = false;
+  expect(run([refTarget], { kind: 'click', ref: 7 }, refEntries)).toBe('stale');
+
+  const byText = new FakeElement(true, 'Sign in');
+  expect(run([hidden, byText], { kind: 'click', text: 'sign in' })).toBe('ok');
+  expect(byText.clicked).toBe(true);
+
+  expect(run([byText], { kind: 'hover', selector: 'button' })).toBe('ok');
+  expect(byText.events).toEqual(['pointerover', 'pointerenter', 'mouseover', 'mouseenter']);
+
+  byText.events.length = 0;
+  expect(run([byText], { kind: 'press', selector: 'button', key: 'Escape' })).toBe('ok');
+  expect(byText.events).toEqual(['keydown', 'keyup']);
+
+  const select = new FakeSelect(true, [{ value: 'a', textContent: 'Alpha' }, { value: 'b', textContent: 'Beta' }]);
+  expect(run([select], { kind: 'select', selector: 'select', label: 'beta' })).toBe('ok');
+  expect(select.value).toBe('b');
+  expect(run([select], { kind: 'select', selector: 'select', value: 'missing' })).toBe('option_missing');
+});
+
+test('multi-tab tools enforce isolation, max 5 tabs, keep agent tab, and revoke all granted tabs on stop', async () => {
+  const native = fakeAgentBrowser();
+  const tabs: { id: string; url: string | null; title: string }[] = [{ id: 'tab-1', url: null, title: 'One' }];
+  let agentTab = 'tab-1';
+  let opens = 0;
+  let seq = 1;
+  const { call, access } = setup({
+    api: native.agentBrowser,
+    state: native.browser.state,
+    onOpen: () => { opens += 1; },
+    page: () => {
+      const current = () => tabs.find(item => item.id === agentTab)!;
+      return {
+        get id() { return agentTab; },
+        url: () => current().url,
+        navigate: async url => { current().url = url; await native.browser.navigate(agentTab, url); },
+        back: async () => { await native.browser.back(agentTab); current().url = native.views.get(agentTab)?.url ?? null; },
+        forward: async () => { await native.browser.forward(agentTab); current().url = native.views.get(agentTab)?.url ?? null; },
+        listTabs: () => tabs.map(item => ({
+          id: item.id, title: item.title, url: item.url ?? '',
+          activeForAgent: item.id === agentTab, activeForUser: item.id === 'tab-1',
+        })),
+        openTab: () => {
+          if (tabs.length >= 5) return { error: 'Maximum 5 tabs per chat.' };
+          const id = `tab-${++seq}`;
+          tabs.push({ id, url: null, title: '' });
+          agentTab = id;
+          return { id };
+        },
+        selectTab: id => {
+          const found = tabs.find(item => item.id === id);
+          if (!found) return false;
+          agentTab = id;
+          return true;
+        },
+      };
+    },
+  });
+
+  await call('browser_open', { url: LOCAL });
+  expect(opens).toBe(1);
+  // Non-open actions must not emit onOpen.
+  await call('browser_read');
+  await call('browser_scroll', { y: 10 });
+  expect(opens).toBe(1);
+
+  const invalidNew = await call('browser_tab_new', { url: 'http://localhost:1420/' });
+  expect(invalidNew.isError).toBe(true);
+  expect(tabs).toHaveLength(1);
+
+  const created = await call('browser_tab_new', { url: 'http://localhost:4000/' });
+  expect(created.isError).toBe(false);
+  expect(created.text).toContain('Tab tab-2 opened.');
+  expect(opens).toBe(2);
+
+  const list = await call('browser_tab_list');
+  expect(list.text).toContain('tab-1 [user]');
+  expect(list.text).toContain('tab-2 [agent]');
+
+  expect((await call('browser_tab_select', { id: 'other-chat-tab' })).isError).toBe(true);
+  expect((await call('browser_tab_select', { id: 'tab-1' })).isError).toBe(false);
+
+  await call('browser_tab_new');
+  await call('browser_tab_new');
+  await call('browser_tab_new');
+  expect(tabs).toHaveLength(5);
+  expect((await call('browser_tab_new')).isError).toBe(true);
+
+  await access.stop();
+  expect(native.granted.size).toBe(0);
+});
+
+test('read includes refs, network masks secrets, back/forward navigate, and resize supports tablet and desktop', async () => {
+  const native = fakeAgentBrowser();
+  const state = { url: null as string | null };
+  const { call } = setup({
+    api: native.agentBrowser,
+    state: native.browser.state,
+    page: () => ({
+      id: 'a',
+      url: () => state.url,
+      navigate: async url => { state.url = url; await native.browser.navigate('a', url); },
+      back: async () => { await native.browser.back('a'); state.url = native.views.get('a')?.url ?? null; },
+      forward: async () => { await native.browser.forward('a'); state.url = native.views.get('a')?.url ?? null; },
+    }),
+  });
+
+  await call('browser_open', { url: LOCAL });
+  native.page.read = {
+    text: 'Ready', cut: false, exposedSecret: false,
+    controls: [{ ref: 3, type: 'button', label: 'Save', selector: 'button.save' }],
+    links: [{ ref: 4, text: 'Docs', url: 'http://localhost:3000/docs', selector: 'a.docs' }],
+  };
+  const read = await call('browser_read');
+  expect(read.text).toContain('[3] button "Save" selector="button.save"');
+  expect(read.text).toContain('[4] Docs http://localhost:3000/docs selector="a.docs"');
+
+  expect((await call('browser_click', { ref: 3 })).isError).toBe(false);
+  expect((await call('browser_type', { text: 'Email', value: 'a@b.test' })).isError).toBe(false);
+  expect((await call('browser_press', { key: 'Enter' })).isError).toBe(false);
+  expect((await call('browser_select', { ref: 3, label: 'Option' })).isError).toBe(false);
+  expect((await call('browser_hover', { ref: 3 })).isError).toBe(false);
+  expect((await call('browser_resize', { mode: 'tablet' })).text).toContain('768x1024');
+  expect((await call('browser_resize', { mode: 'desktop' })).text).toContain('1280x800');
+
+  native.page.network = {
+    entries: [{ kind: 'fetch', method: 'GET', status: 500, url: 'http://localhost:3000/api?token=secret123', message: 'Boom', count: 2 }],
+    dropped: 1,
+  };
+  const net = await call('browser_network');
+  expect(net.text).toContain('<page-data>\n');
+  expect(net.text).toContain('</page-data>');
+  expect(net.text).toContain('[fetch] GET 500');
+  expect(net.text).not.toContain('secret123');
+  expect(net.text).toContain('1 older failed requests were left out');
+
+  await call('browser_open', { url: 'http://localhost:3000/two' });
+  expect((await call('browser_back')).text).toContain(`Address: ${LOCAL}`);
+  expect((await call('browser_forward')).text).toContain('Address: http://localhost:3000/two');
 });

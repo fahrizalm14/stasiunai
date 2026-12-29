@@ -11,12 +11,25 @@ const MAX_HOPS = 5;
 /** A problem that is explained to the model as the result of its tool call. */
 export class AccessError extends Error {}
 
-/** The Browser page that belongs to one chat. */
+export interface AgentTabInfo {
+  id: string;
+  title: string;
+  url: string;
+  activeForAgent: boolean;
+  activeForUser: boolean;
+}
+
+/** The Browser page (and tabs) that belong to one chat. */
 export interface AgentPage {
   id: string;
-  /** Last address of the chat, also when its view is gone. */
+  /** Last address of the chat's agent tab, also when its view is gone. */
   url: () => string | null;
   navigate: (url: string) => Promise<void>;
+  listTabs?: () => AgentTabInfo[];
+  openTab?: () => { id: string } | { error: string };
+  selectTab?: (tabId: string) => boolean;
+  back?: () => Promise<void>;
+  forward?: () => Promise<void>;
 }
 
 export interface AccessLimits {
@@ -37,6 +50,8 @@ export interface AccessDeps {
   ask: (origin: string) => Promise<boolean>;
   /** The agent gets access for the first time in this turn. */
   onStart: () => void;
+  /** Called every time the agent explicitly opens a page (never on click/scroll/read). */
+  onOpen?: () => void;
   ownHref: string;
   limits?: Partial<AccessLimits>;
 }
@@ -47,6 +62,10 @@ export interface PageAnswer extends PageResult { answer: AgentPageAnswer }
 export interface BrowserAccess {
   open: (input: string, signal: AbortSignal) => Promise<PageResult>;
   use: (read: (id: string, op: Operation) => Promise<AgentPageAnswer>, signal: AbortSignal) => Promise<PageAnswer>;
+  listTabs: () => AgentTabInfo[];
+  newTab: (input: string | null, signal: AbortSignal) => Promise<{ tabId: string; result?: PageResult }>;
+  selectTab: (tabId: string, signal: AbortSignal) => Promise<AgentTabInfo>;
+  go: (dir: 'back' | 'forward', signal: AbortSignal) => Promise<PageResult>;
   /** End the access for the rest of the turn. Resolves once the native side refuses the agent. */
   stop: () => Promise<void>;
 }
@@ -64,9 +83,10 @@ export function createBrowserAccess(deps: AccessDeps): BrowserAccess {
   const asks = new Map<string, Promise<boolean>>();
   const refused = new Set<string>();
   const halts = new Set<(error: Error) => void>();
+  const grantedIds = new Set<string>();
   let queue: Promise<unknown> = Promise.resolve();
-  let granted: string | null = null;
   let granting: Promise<void> | null = null;
+  let started = false;
   let ended = false;
   let revoked = false;
 
@@ -140,8 +160,9 @@ export function createBrowserAccess(deps: AccessDeps): BrowserAccess {
   }
 
   async function grant(op: Operation, id: string) {
-    const first = granted === null;
-    granted = id;
+    const first = !started;
+    started = true;
+    grantedIds.add(id);
     granting = api.allow(id, [...origins]);
     await op.until(granting);
     if (first) deps.onStart();
@@ -158,7 +179,7 @@ export function createBrowserAccess(deps: AccessDeps): BrowserAccess {
     }
   }
 
-  async function visit(op: Operation, input: string): Promise<PageResult> {
+  async function visit(op: Operation, input: string, announceOpen: boolean): Promise<PageResult> {
     const page = deps.page();
     let target = resolve(input);
     for (let hop = 0; hop < MAX_HOPS; hop += 1) {
@@ -166,6 +187,7 @@ export function createBrowserAccess(deps: AccessDeps): BrowserAccess {
       await grant(op, page.id);
       await op.until(api.blocked(page.id));
       await op.until(page.navigate(target.url));
+      if (announceOpen) deps.onOpen?.();
       const state = await settle(op, page.id);
       const next = await op.until(api.blocked(page.id));
       if (!next) return { state, notes: stateNotes(state) };
@@ -174,8 +196,15 @@ export function createBrowserAccess(deps: AccessDeps): BrowserAccess {
     throw new AccessError('The page keeps redirecting to other sites.');
   }
 
+  function loadFailedMessage(code: number) {
+    if (code === -1022) {
+      return 'The page failed to load (-1022): macOS App Transport Security blocked plain http for this address. Use https, localhost, 127.0.0.1, or [::1].';
+    }
+    return `The page failed to load (${code}). Check that the server is running and the address is right.`;
+  }
+
   function stateNotes(state: BrowserPageState) {
-    if (state.error) return [`The page failed to load (${state.error.code}). Check that the server is running and the address is right.`];
+    if (state.error) return [loadFailedMessage(state.error.code)];
     return state.loading ? ['The page is still loading, so its content may be incomplete.'] : [];
   }
 
@@ -184,7 +213,7 @@ export function createBrowserAccess(deps: AccessDeps): BrowserAccess {
     const last = page.url();
     const reload = async (): Promise<PageResult> => {
       if (!last) throw new AccessError('No page is open in the Browser of this chat. Call browser_open first.');
-      const result = await visit(op, last);
+      const result = await visit(op, last, false);
       return { ...result, notes: ['The page had been unloaded to save memory and was loaded again. Its state, such as form input or an open dialog, may have changed.', ...result.notes] };
     };
 
@@ -196,6 +225,8 @@ export function createBrowserAccess(deps: AccessDeps): BrowserAccess {
       await grant(op, page.id);
       if (current.loading) current = await settle(op, page.id);
     }
+    const activeState = result?.state ?? current;
+    if (activeState.error) throw new AccessError(loadFailedMessage(activeState.error.code));
     let answer: AgentPageAnswer;
     try {
       answer = await op.until(read(page.id, op));
@@ -215,23 +246,77 @@ export function createBrowserAccess(deps: AccessDeps): BrowserAccess {
     const code = errorCode(error);
     if (code === 'EPERM') return new AccessError(ENDED);
     if (code === 'EACCES') return new AccessError('The page is on a site the user has not allowed. Open it with browser_open to ask the user.');
+    if (code === 'ELOAD') {
+      const match = /\((-?\d+)\)/.exec(error instanceof Error ? error.message : '');
+      return new AccessError(match ? loadFailedMessage(Number(match[1])) : 'The page failed to load. Check that the server is running and the address is right.');
+    }
     if (code === 'ETIMEDOUT') return new AccessError('The page did not respond in time. It may be busy or stuck in a loop.');
     if (code === 'ENOENT') return new AccessError('The page was closed. Open it again with browser_open.');
     return new AccessError('The Browser could not read the page.');
   }
 
+  function listTabs(): AgentTabInfo[] {
+    const page = deps.page();
+    if (page.listTabs) return page.listTabs();
+    return [{ id: page.id, title: '', url: page.url() ?? '', activeForAgent: true, activeForUser: true }];
+  }
+
+  async function go(op: Operation, dir: 'back' | 'forward'): Promise<PageResult> {
+    const page = deps.page();
+    const move = dir === 'back' ? page.back : page.forward;
+    if (!move) throw new AccessError('History navigation is not available in this Browser.');
+    const last = page.url();
+    const current = await op.until(deps.state(page.id));
+    if (!current.alive) throw new AccessError(last ? 'The page was unloaded. Call browser_open first.' : 'No page is open in the Browser of this chat. Call browser_open first.');
+    await permit(op, resolve(current.url || last || ''));
+    await grant(op, page.id);
+    if (dir === 'back' && !current.canGoBack) throw new AccessError('There is no previous page in this tab.');
+    if (dir === 'forward' && !current.canGoForward) throw new AccessError('There is no next page in this tab.');
+    await op.until(api.blocked(page.id));
+    await op.until(move());
+    const state = await settle(op, page.id);
+    const notes = stateNotes(state);
+    const next = await op.until(api.blocked(page.id));
+    if (next) notes.push(`The page tried to go to ${originOf(next)}, which the user has not allowed. Open it with browser_open to ask the user.`);
+    return { state, notes };
+  }
+
   return {
-    open: (input, signal) => run(signal, op => visit(op, input)),
+    open: (input, signal) => run(signal, op => visit(op, input, true)),
     use: (read, signal) => run(signal, op => use(op, read)),
+    listTabs,
+    newTab: (input, signal) => run(signal, async op => {
+      if (input) resolve(input);
+      const page = deps.page();
+      if (!page.openTab) throw new AccessError('Multiple tabs are not available in this Browser.');
+      const created = page.openTab();
+      if ('error' in created) throw new AccessError(created.error);
+      if (input) {
+        const result = await visit(op, input, true);
+        return { tabId: created.id, result };
+      }
+      return { tabId: created.id };
+    }),
+    selectTab: (tabId, signal) => run(signal, async () => {
+      const page = deps.page();
+      if (!page.selectTab || !page.selectTab(tabId)) {
+        throw new AccessError('Tab not found in this chat. Use browser_tab_list to see the tabs of this chat.');
+      }
+      const tab = listTabs().find(item => item.id === tabId);
+      if (!tab) throw new AccessError('Tab not found in this chat.');
+      return tab;
+    }),
+    go: (dir, signal) => run(signal, op => go(op, dir)),
     async stop() {
       if (revoked) return;
       ended = true;
       for (const halt of halts) halt(new AccessError(ENDED));
-      if (granted === null) return;
-      await api.allow(granted, null);
+      if (!grantedIds.size) return;
+      const ids = [...grantedIds];
+      await Promise.all(ids.map(id => api.allow(id, null)));
       // A grant that was already on its way must not outlive the take-over.
       await granting?.catch(() => {});
-      await api.allow(granted, null);
+      await Promise.all(ids.map(id => api.allow(id, null)));
       revoked = true;
     },
   };

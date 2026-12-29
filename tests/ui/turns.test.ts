@@ -982,6 +982,42 @@ for (const agent of ['claude', 'codex', 'agy'] as const) {
   });
 }
 
+test('when attaching the Browser fails, the turn still runs and records a note', async () => {
+  const home = realpathSync(await mkdtemp(tmpdir() + '/turns-browser-fail-'));
+  const platform = createNodePlatform();
+  platform.fs.home = async () => home;
+  const inputs: AgentOptions[] = [];
+  let failure: unknown = new Error('Socket\n  unavailable');
+  const store = createStore();
+  store.state.platformMode = 'bridge';
+  store.state.modelsByAgent.claude = [{ id: 'model', label: 'Model', efforts: ['medium'] }];
+  const turns = createChatTurns({
+    store, getPlatform: () => platform, scheduleFrame: queueMicrotask,
+    getExtensionRepo: () => partial<SettingsRepo>({ getSetting: async (_: string, fallback?: unknown) => fallback, setSetting: async () => {} }),
+    attachBrowser: async () => { throw failure; },
+    startTurn: async function* (_platform, _agent, input) {
+      inputs.push(input);
+      yield { type: 'done', status: 'success' };
+    },
+  });
+  const conv = store.getActiveConversation();
+  Object.assign(conv, { activeAgent: 'claude', activeModel: 'model', activePermission: 'edit', cwd: home });
+  const send = async () => {
+    expect(turns.send('cek halaman')).toBe(true);
+    while (conv.running) await Bun.sleep(2);
+  };
+  try {
+    await send();
+    expect(inputs[0].mcpServers).toEqual([]);
+    expect(requireLast(conv.messages, 'assistant message').notes).toContain('Browser gagal disambungkan ke agen untuk giliran ini: Socket unavailable');
+    failure = 'boom';
+    await send();
+    expect(requireLast(conv.messages, 'assistant message').notes).toContain('Browser gagal disambungkan ke agen untuk giliran ini.');
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('turns keep APP_NOTE first, deduplicate unchanged catalogs, expand stasiunai-create-skills once, and resend on retry or toggle', async () => {
   const home = realpathSync(await mkdtemp(tmpdir() + '/turns-ext-'));
   const folder = home + '/project';
