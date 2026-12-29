@@ -1,4 +1,6 @@
 import type { Platform } from '../platform/contract.js';
+import type { DeviceRun } from './android-input.js';
+import { TINYDROID_ID, TINYDROID_SERIAL } from './tinydroid.js';
 import { markedLines, maskSecrets } from './untrusted-text.js';
 
 export interface AndroidDevice {
@@ -12,6 +14,8 @@ export interface AndroidDevice {
 
 const validName = /^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$/;
 const emulatorSerial = /^emulator-\d+$/;
+/** The only network device is the TinyDroid that StasiunAI runs on this computer. */
+const validSerial = (serial: string) => validName.test(serial) || serial === TINYDROID_SERIAL;
 
 // The platform transports UTF-8. Encode the binary stream before it crosses that boundary.
 // List-form open passes the arguments directly to adb without a shell or temporary files.
@@ -53,15 +57,16 @@ export function createAndroid(platform: Platform) {
   }
 
   function device(serial: string, ...args: string[]) {
-    if (!validName.test(serial)) throw new Error('Serial Android tidak valid.');
+    if (!validSerial(serial)) throw new Error('Serial Android tidak valid.');
     return run(adb, ['-s', serial, ...args], 'Perintah adb gagal. Periksa koneksi dan izin perangkat.');
   }
 
   async function connected(line: string): Promise<AndroidDevice | null> {
     const [serial, state] = line.trim().split(/\s+/);
-    if (!state || !validName.test(serial) || /\._adb-tls-connect\._tcp\.?$/.test(serial)) return null;
+    if (!state || !validSerial(serial) || /\._adb-tls-connect\._tcp\.?$/.test(serial)) return null;
     const virtual = emulatorSerial.test(serial);
-    const name = virtual ? (await device(serial, 'emu', 'avd', 'name').catch(() => '')).split(/\r?\n/)[0]
+    const tiny = serial === TINYDROID_SERIAL;
+    const name = tiny ? 'TinyDroid' : virtual ? (await device(serial, 'emu', 'avd', 'name').catch(() => '')).split(/\r?\n/)[0]
       : line.match(/\bmodel:(\S+)/)?.[1]?.replaceAll('_', ' ');
     const avd = virtual && validName.test(name || '') && name !== 'OK' ? name : '';
     const property = (key: string) => device(serial, 'shell', 'getprop', key).catch(() => '');
@@ -69,7 +74,7 @@ export function createAndroid(platform: Platform) {
       ? await Promise.all([property('sys.boot_completed'), property('ro.build.version.release')]) : ['', ''];
     if (avd) starting.delete(avd);
     return {
-      id: avd ? 'avd:' + avd : 'serial:' + serial, serial, emulator: virtual, version,
+      id: tiny ? TINYDROID_ID : avd ? 'avd:' + avd : 'serial:' + serial, serial, emulator: virtual, version,
       name: virtual ? avd || serial : name || serial,
       status: state === 'unauthorized' ? 'Izinkan USB debugging' : state !== 'device' ? 'Offline'
         : boot === '1' ? 'Tersambung' : 'Memulai',
@@ -113,17 +118,23 @@ export function createAndroid(platform: Platform) {
   async function openExpo(serial: string, port: number) {
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Port Expo tidak valid.');
     await device(serial, 'reverse', 'tcp:' + port, 'tcp:' + port);
-    const output = await device(serial, 'shell', 'am', 'start', '-a', 'android.intent.action.VIEW',
+    // A fresh start: an Expo Go that is still open keeps showing the app of a server that has stopped.
+    const output = await device(serial, 'shell', 'am', 'start', '-S', '-a', 'android.intent.action.VIEW',
       '-d', 'exp://127.0.0.1:' + port, 'host.exp.exponent');
     if (/error|exception/i.test(output)) throw new Error('Gagal membuka aplikasi. Periksa instalasi Expo Go.');
   }
 
-  async function screenshot(serial: string) {
-    if (!adb || !validName.test(serial)) throw new Error('Perangkat tidak valid.');
+  /** The screen as a PNG in base64. */
+  async function screen(serial: string) {
+    if (!adb || !validSerial(serial)) throw new Error('Perangkat tidak valid.');
     const data = await run('/usr/bin/perl', ['-e', capture, adb, '-s', serial, 'exec-out', 'screencap', '-p'],
       'Screenshot gagal. Periksa koneksi perangkat dan ketersediaan Perl.', 15000);
     if (!data.startsWith('iVBORw0KGgo')) throw new Error('Screenshot Android tidak valid.');
-    return new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], 'android.png', { type: 'image/png' });
+    return data;
+  }
+
+  async function screenshot(serial: string) {
+    return new File([Uint8Array.from(atob(await screen(serial)), c => c.charCodeAt(0))], 'android.png', { type: 'image/png' });
   }
 
   async function logs(serial: string) {
@@ -133,5 +144,27 @@ export function createAndroid(platform: Platform) {
       ...markedLines('android-log', maskSecrets(text, '[disembunyikan]').slice(-12000))].join('\n');
   }
 
-  return { scan, start, stop, openExpo, screenshot, logs };
+  /** adb for the start of a device. Finds the SDK first, because no scan may have run yet. */
+  async function command(args: string[], timeout?: number) {
+    if (!adb) await discover();
+    return run(adb, args, 'adb tidak tersedia atau perintahnya gagal. Periksa Android SDK Platform-Tools.', timeout);
+  }
+
+  /** Commands on one device. Unlike `device`, a refusal by TinyDroid is explained. */
+  function forDevice(serial: string): DeviceRun {
+    if (!validSerial(serial)) throw new Error('Serial Android tidak valid.');
+    return async (...args) => {
+      if (!adb) await discover();
+      const result = adb ? await proc.run(adb, ['-s', serial, ...args], { timeout: 15000 }).catch(() => null) : null;
+      // `exec-out` passes the refusal on as output, with exit code 0.
+      if (result && /is not debuggable\. Tinydroid/i.test(result.stderr + result.stdout.slice(0, 500))) {
+        throw new Error('TinyDroid hanya mengizinkan alat mengetuk, mengetik, dan membaca isi aplikasi versi pengembangan. '
+          + 'Expo Go tidak termasuk. Pakai screenshot, minta pengguna mengetuk layar di panel Perangkat, atau pilih emulator.');
+      }
+      if (!result || result.code !== 0 || result.truncated) throw new Error('Perintah adb gagal. Periksa koneksi dan izin perangkat.');
+      return result.stdout.trim();
+    };
+  }
+
+  return { scan, start, stop, openExpo, screen, screenshot, logs, command, forDevice };
 }

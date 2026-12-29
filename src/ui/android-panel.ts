@@ -1,6 +1,9 @@
-import { createAndroid, type AndroidDevice } from '../core/android.js';
+import type { AndroidDevice } from '../core/android.js';
+import { createAndroidTargets, isVirtual, type AndroidTargets } from '../core/android-targets.js';
 import { detectExpo } from '../core/dev-server/detect.js';
+import { TINYDROID_ID } from '../core/tinydroid.js';
 import type { Platform } from '../platform/contract.js';
+import { createAndroidScreen } from './android-screen.js';
 import { androidSetting, saveAndroidSetting } from './android-settings.js';
 import { createIcon } from './icons.js';
 import { createUiButton } from './primitives.js';
@@ -15,27 +18,38 @@ interface Options {
   attach(file: File): Promise<void>;
   draft(text: string): boolean;
   toast(text: string): void;
+  /** "Agent uses this device", shown above the screen. */
+  agentBar?: HTMLElement;
 }
+
+/** What StasiunAI is doing for a device, or why that failed. */
+interface Work { id: string; text: string; failed: boolean; retry: () => void }
 
 export function createAndroidPanel(opts: Options) {
   const el = document.createElement('div');
   el.className = 'android-panel';
+  const list = document.createElement('div');
+  list.className = 'android-list';
   const shortcut = createUiButton({ variant: 'custom', ariaLabel: 'Perangkat Android',
     title: 'Perangkat Android', className: 'topbar-panel-btn android-shortcut', onClick: opts.show });
   shortcut.appendChild(createIcon('smartphone', { size: 16 }));
   shortcut.hidden = true;
   let visible = false;
   let platform: Platform | null = null;
-  type Android = ReturnType<typeof createAndroid>;
-  let android: Android | undefined;
-  let scan: ReturnType<Android['scan']> | undefined;
+  let android: AndroidTargets | undefined;
+  let scan: ReturnType<AndroidTargets['scan']> | undefined;
   let snapshot: Awaited<typeof scan>;
   let timer: ReturnType<typeof setInterval> | undefined;
   let folder = '', project = '', confirm = '', previous = '';
   let busy = false;
   let detected = false;
+  let hideScreen = false;
+  let work: Work | null = null;
+  let starting: Promise<boolean> | undefined;
   const selected = () => androidSetting(opts.project(), 'device');
   const report = (e: unknown) => opts.toast(e instanceof Error ? e.message : 'Gagal mengakses Android.');
+  const screen = createAndroidScreen({ report });
+  el.append(list, ...(opts.agentBar ? [opts.agentBar] : []), screen.el);
 
   function refresh() {
     if (!android) throw new Error('Platform belum siap.');
@@ -88,13 +102,47 @@ export function createAndroidPanel(opts: Options) {
     });
   }
 
+  /** Runs a slow step with its progress in the card. Resolves to false when it failed; the card then offers a retry. */
+  async function follow(id: string, retry: () => void, action: (progress: (text: string) => void) => Promise<void>) {
+    const current: Work = { id, text: '', failed: false, retry };
+    work = current;
+    try {
+      await action(text => { current.text = text; draw(); });
+      if (work === current) work = null;
+      return true;
+    } catch (err) {
+      current.failed = true;
+      current.text = err instanceof Error ? err.message : 'Gagal mengakses Android.';
+      if (!visible) opts.toast(current.text);
+      return false;
+    } finally { draw(); poll(); }
+  }
+
+  /** One start at a time: the button and "Jalankan" may ask for it together. */
+  function startTiny(retry: () => void) {
+    const current = android!;
+    return starting ??= follow(TINYDROID_ID, retry, async progress => {
+      progress('Menyiapkan TinyDroid…');
+      await current.startTiny(progress);
+    }).finally(() => { starting = undefined; });
+  }
+
+  function tinyActions(row: HTMLElement, d: AndroidDevice) {
+    if (snapshot?.tiny === 'unavailable') return note(row, 'TinyDroid memerlukan Docker Desktop. Pasang Docker Desktop untuk memakainya.');
+    if (d.status === 'Mati') {
+      note(row, 'Android ringan untuk Expo Go. Pemakaian pertama mengunduh TinyDroid.');
+      const retry = () => void startTiny(retry);
+      row.append(button('Nyalakan', retry));
+    } else row.append(button('Hentikan', () => void act(() => android!.stopTiny())));
+  }
+
   function card(d: AndroidDevice, chosen: boolean) {
     const row = document.createElement('section');
     row.className = 'android-device';
     const title = document.createElement('strong');
     title.textContent = d.name;
     row.append(title);
-    note(row, [d.emulator ? 'Emulator' : 'USB', d.serial, d.version && 'Android ' + d.version, d.status].filter(Boolean).join(' · '));
+    note(row, [d.id === TINYDROID_ID ? 'Docker' : d.emulator ? 'Emulator' : 'USB', d.serial, d.version && 'Android ' + d.version, d.status].filter(Boolean).join(' · '));
     const pick = button(chosen ? 'Terpilih' : 'Pilih', () => {
       saveAndroidSetting(project, 'device', chosen ? '' : d.id);
       confirm = '';
@@ -102,15 +150,27 @@ export function createAndroidPanel(opts: Options) {
     });
     pick.setAttribute('aria-pressed', String(chosen));
     row.append(pick);
-    if (d.status === 'Mati' && snapshot?.canStart) {
+    const working = work?.id === d.id ? work : null;
+    if (working?.text) {
+      note(row, working.text);
+      row.lastElementChild?.setAttribute('role', working.failed ? 'alert' : 'status');
+      if (!working.failed) return row;
+      row.append(button('Coba lagi', working.retry));
+    }
+    if (d.id === TINYDROID_ID) tinyActions(row, d);
+    else if (d.status === 'Mati' && snapshot?.canStart) {
       if (confirm === d.id) {
         note(row, 'Menyalakan emulator kedua memakai banyak RAM dan bisa memperlambat komputer.');
         row.append(button('Tetap nyalakan', () => start(d)), button('Batal', () => { confirm = ''; draw(); }));
       } else row.append(button('Nyalakan', () => start(d)));
     }
     if (d.emulator && d.serial) row.append(button('Hentikan', () => void act(() => android!.stop(d.serial))));
-    if (chosen && d.status === 'Tersambung') {
-      row.append(button('Jalankan', opts.run),
+    const usable = d.status === 'Tersambung';
+    // "Jalankan" also starts TinyDroid, so nothing has to be prepared by hand.
+    if (chosen && (usable || (d.id === TINYDROID_ID && snapshot?.tiny !== 'unavailable'))) row.append(button('Jalankan', opts.run));
+    if (chosen && usable) {
+      if (isVirtual(d)) row.append(button(hideScreen ? 'Tampilkan layar' : 'Sembunyikan layar', () => { hideScreen = !hideScreen; draw(); }));
+      row.append(
         button('Screenshot ke chat', () => void act(async () => {
           const chat = opts.chat();
           const file = await android!.screenshot(d.serial);
@@ -128,19 +188,23 @@ export function createAndroidPanel(opts: Options) {
   function draw() {
     if (!visible) return;
     const id = selected();
-    const key = JSON.stringify([!!platform, project, id, snapshot, busy, confirm]);
+    const target = snapshot?.devices.find(d => d.id === id && d.status === 'Tersambung' && isVirtual(d));
+    const current = android;
+    screen.show(current && target && project && !hideScreen
+      ? { capture: serial => current.screen(serial), run: serial => current.forDevice(serial) } : null, target ?? null);
+    const key = JSON.stringify([!!platform, project, id, snapshot, busy, confirm, hideScreen, work]);
     if (previous === key) return;
     previous = key;
-    el.replaceChildren();
-    if (!project || !platform) return note(el, 'Buka folder proyek lokal untuk menggunakan perangkat Android.');
-    if (!snapshot) return note(el, 'Mencari perangkat Android…');
-    for (const warning of snapshot.warnings) note(el, warning);
-    if (!snapshot.devices.length && !snapshot.warnings.length) note(el, 'Belum ada emulator atau HP yang tersambung lewat USB.');
+    list.replaceChildren();
+    if (!project || !platform) return note(list, 'Buka folder proyek lokal untuk menggunakan perangkat Android.');
+    if (!snapshot) return note(list, 'Mencari perangkat Android…');
+    for (const warning of snapshot.warnings) note(list, warning);
+    if (snapshot.devices.length < 2 && !snapshot.warnings.length) note(list, 'Belum ada emulator atau HP yang tersambung lewat USB.');
     if (id && !snapshot.devices.some(d => d.id === id)) {
-      note(el, 'Perangkat pilihan tidak ditemukan.');
-      el.append(button('Lupakan pilihan', () => { saveAndroidSetting(project, 'device', ''); draw(); }));
+      note(list, 'Perangkat pilihan tidak ditemukan.');
+      list.append(button('Lupakan pilihan', () => { saveAndroidSetting(project, 'device', ''); draw(); }));
     }
-    for (const d of snapshot.devices) el.append(card(d, d.id === id));
+    for (const d of snapshot.devices) list.append(card(d, d.id === id));
   }
 
   function updateShortcut() {
@@ -154,8 +218,9 @@ export function createAndroidPanel(opts: Options) {
     if (folder === opts.folder() && project === opts.project() && platform === next) return;
     if (platform !== next) {
       platform = next;
-      android = next ? createAndroid(next) : undefined;
-      snapshot = scan = undefined;
+      android = next ? createAndroidTargets(next) : undefined;
+      snapshot = scan = starting = undefined;
+      work = null;
     }
     project = opts.project();
     folder = opts.folder();
@@ -177,13 +242,23 @@ export function createAndroidPanel(opts: Options) {
     try {
       const { devices, warnings } = await refresh();
       if (root !== opts.folder() || selected() !== id) return;
-      const d = devices.find(item => item.id === id);
+      let d = devices.find(item => item.id === id);
+      const retry = () => void openExpo(port);
+      if (d?.id === TINYDROID_ID && d.status !== 'Tersambung') {
+        opts.show();
+        if (!await startTiny(retry)) return;
+        // A scan that began earlier does not know the new device yet.
+        await scan;
+        d = (await refresh()).devices.find(item => item.id === id);
+        if (root !== opts.folder() || selected() !== id) return;
+      }
       if (!d || d.status !== 'Tersambung') {
         opts.show();
         opts.toast(warnings[0] || 'Nyalakan atau sambungkan perangkat pilihan lalu tekan Jalankan.');
         return;
       }
-      await android!.openExpo(d.serial, port);
+      const current = android!, device = d;
+      await follow(id, retry, progress => current.openExpo(device, port, root, progress));
     } catch (err) { report(err); }
   }
 
@@ -196,6 +271,11 @@ export function createAndroidPanel(opts: Options) {
       poll();
       timer = setInterval(poll, 4000);
     },
-    onHide() { visible = false; confirm = ''; clearInterval(timer); },
+    onHide() {
+      visible = false;
+      confirm = '';
+      clearInterval(timer);
+      screen.show(null, null);
+    },
   };
 }
