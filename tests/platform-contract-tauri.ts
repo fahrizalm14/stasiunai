@@ -192,7 +192,7 @@ const observedBrowser = {
     });
   },
 };
-const activeBrowserId = 'chat-1';
+const activeBrowserId = 'chat-1-tab-1';
 
 function mountBrowser() {
   const container = document.createElement('section');
@@ -466,7 +466,7 @@ await check('Browser LRU pool evicts oldest inactive chat beyond 6 views', async
   }
   await pageState(page => !page.alive, 'lru-1 evicted', 'lru-1');
   const active = await browser.state(activeBrowserId);
-  if (!active.alive) throw new Error('Active chat-1 was evicted instead of inactive lru-1');
+  if (!active.alive) throw new Error(`Active ${activeBrowserId} was evicted instead of inactive lru-1`);
   for (const id of ids) await browser.close(id);
 });
 

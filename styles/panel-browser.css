@@ -7,7 +7,7 @@
   gap: 2px;
   padding: 4px 6px 0;
   border-bottom: 1px solid var(--border-divider);
-  background: var(--bg-surface-secondary, var(--bg-surface));
+  background: var(--surface-subtle);
   overflow-x: auto;
   flex-shrink: 0;
 }
@@ -86,7 +86,7 @@
 
 .browser-tab-close:hover {
   opacity: 1;
-  background: var(--bg-hover);
+  background: var(--surface-hover);
 }
 
 .browser-tab-add {
@@ -98,7 +98,7 @@
 
 .browser-pick-btn.is-active {
   color: var(--accent);
-  background: var(--bg-hover);
+  background: var(--surface-hover);
 }
 
 .browser-bar {
