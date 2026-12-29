@@ -3,6 +3,7 @@
 import type { Platform } from '../platform/contract.js';
 import { gitError, runGit } from './git.js';
 import { isInsidePath, normalizeAbsolutePath } from './scoped-files.js';
+import { appLog, errorFields } from './log/logger.js';
 export {
   discardWorktreeSnapshot, readWorktreeSnapshot, restoreWorktree, snapshotWorktree, WORKTREE_SNAPSHOT_DIR,
 } from './worktree-snapshot.js';
@@ -85,7 +86,12 @@ export async function createWorktree(
   const path = `${dir}/${worktreeName(conversationId, repo)}`;
   if (await platform.fs.exists(path)) throw new Error('Folder worktree untuk chat ini sudah ada.');
   const result = await runGit(platform, repo, ['worktree', 'add', '--detach', '--', path, base]);
-  if (result.code !== 0) throw gitError(result, 'worktree add');
+  if (result.code !== 0) {
+    const error = gitError(result, 'worktree add');
+    appLog.error('worktree', 'worktree-create-failed', { chatId: conversationId, exitCode: result.code, ...errorFields(error) });
+    throw error;
+  }
+  appLog.info('worktree', 'worktree-create', { chatId: conversationId });
   return { path, base, repo };
 }
 
@@ -145,8 +151,13 @@ export async function removeWorktree(
       if (clean.code !== 0) throw gitError(clean, 'clean');
     }
     const result = await runGit(platform, worktree.repo, ['worktree', 'remove', '--', worktree.path]);
-    if (result.code !== 0) throw gitError(result, 'worktree remove');
+    if (result.code !== 0) {
+      const error = gitError(result, 'worktree remove');
+      appLog.error('worktree', 'worktree-remove-failed', { exitCode: result.code, ...errorFields(error) });
+      throw error;
+    }
   }
   await runGit(platform, worktree.repo, ['worktree', 'prune']);
+  appLog.info('worktree', 'worktree-remove');
   return true;
 }

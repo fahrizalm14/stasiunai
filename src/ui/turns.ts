@@ -1,4 +1,6 @@
 import { estimatePrompt, promptEstimates } from './prompt-estimate.js';
+import { logTurnEnd } from '../core/log/events.js';
+import { appLog, errorFields } from '../core/log/logger.js';
 import { continuationNote, continuationPrompt, type Continuation } from '../core/continuation.js';
 import { t } from '../core/i18n/index.js';
 import { createSaveRetries } from '../core/storage-retry.js';
@@ -537,6 +539,9 @@ export function createChatTurns({
 
     const saveIdentity = { userMessageId: crypto.randomUUID(), assistantMessageId: crypto.randomUUID(), createdAt: Date.now() };
     const saveNote = t('storage.save_note');
+    const logRef = { chatId: conv.id, turnId: adoption?.turn.assistantMessageId ?? saveIdentity.assistantMessageId, agent };
+    appLog.info('turn', adoption ? 'turn-resume' : 'turn-start', logRef);
+    let thrown: unknown;
     let persistedTurn: ChatTurn | null = null;
     let terminalStatus: 'done' | 'error' | 'stopped' | undefined;
     const buffered: { event: AgentEvent; onStepInfo?: (info: StepInfo) => void }[] = [];
@@ -557,6 +562,7 @@ export function createChatTurns({
       if (!notes.includes(saveNote)) {
         notes.push(saveNote);
         scheduleNotify();
+        appLog.warn('db', 'turn-save-failed', { ...logRef, ...errorFields(error, [prompt]) });
       }
       saveRetries.fail(retrySave, error);
     }
@@ -1049,6 +1055,7 @@ export function createChatTurns({
         }
       }
     } catch (error: unknown) {
+      thrown = error;
       message.status = controller.signal.aborted ? 'stopped' : 'error';
       message.error = message.status === 'error' ? {
         code: errorCode(error), message: errorMessage(error),
@@ -1062,6 +1069,7 @@ export function createChatTurns({
       approvals.delete(conv);
       message.approvals = [];
       if (skipped) {
+        appLog.info('queue', 'turn-skipped', logRef);
         workTracker.clearOwner(backgroundOwner);
         if (controllers.get(conv) === controller) {
           controllers.delete(conv);
@@ -1079,6 +1087,10 @@ export function createChatTurns({
         if (meta) await persistEvent({ type: 'meta', meta });
         await persistEvent({ type: 'done', status: message.status === 'stopped' ? 'stopped' : 'error' });
       }
+      logTurnEnd(logRef, {
+        status: message.status, error: message.error, thrown,
+        durationMs: Math.max(0, Date.now() - (message.startedAt ?? startedAt)),
+      }, [prompt]);
       // Background subtasks may outlive a successful main turn, but a stopped/failed turn means its process is gone.
       if (message.status !== 'done') workTracker.clearOwner(backgroundOwner);
       if (controllers.get(conv) === controller) {

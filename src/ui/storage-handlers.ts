@@ -1,5 +1,7 @@
 import { approveCleanup, previewCleanup } from '../core/artifact-retention.js';
 import { measureStorage } from '../core/storage-usage.js';
+import { backupStatus, createBackup } from '../core/store/backup.js';
+import { dataFolder } from '../core/store/open-app-store.js';
 import type { openStore } from '../core/store/repo.js';
 import type { WorkspaceFiles } from '../core/workspace-files.js';
 import type { Platform } from '../platform/contract.js';
@@ -28,6 +30,11 @@ export function createStorageHandlers(getPlatform: () => Platform | null, source
       const { repo, workspace } = ready();
       await approveCleanup(repo);
       await workspace.retryCleanup();
+    },
+    backups: {
+      status: async () => { const { platform } = ready(); return backupStatus(platform, await dataFolder(platform)); },
+      // The open store means this app holds the data folder.
+      create: async () => { const { platform } = ready(); await createBackup(platform, await dataFolder(platform)); },
     },
     async clearBrowserData() {
       const browser = getPlatform()?.browser;

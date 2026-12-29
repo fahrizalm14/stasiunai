@@ -316,6 +316,17 @@ export function setTauriQuitGuard(guard: QuitGuard | null) {
   return call<void>('app_set_quit_guard', { guard });
 }
 
+/** A run that did not end normally; `crashed` only when a panic was recorded during it. */
+export interface PreviousExit {
+  startedAt: string;
+  crashed: boolean;
+}
+
+/** Answered once per start of the native app, so a reload does not repeat it. */
+export function getTauriPreviousExit() {
+  return call<PreviousExit | null>('app_previous_exit');
+}
+
 /** Resolve the absolute path of the running StasiunAI native binary for LaunchAgent registration. */
 export function getTauriExecutablePath() {
   return call<string>('remote_get_executable_path');

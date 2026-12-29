@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { chmod, copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
-import { BACKUP_FILE, findRecoveryBackup, openAppStore, restoreAppStore } from '../../src/core/store/open-app-store.js';
+import { BACKUP_FILE, findRecoveryBackups, openAppStore, restoreAppStore } from '../../src/core/store/open-app-store.js';
 import { migrate, migrations } from '../../src/core/store/migrate.js';
 import { openStore } from '../../src/core/store/repo.js';
 import { createSqlite } from '../../src/core/store/sqlite.js';
@@ -186,7 +186,7 @@ for (const action of ['restore', 'cancel', 'fail before publish', 'fail after pu
       await backupDb.write("INSERT INTO conversations(id, title, created_at, updated_at) VALUES ('backup-chat', 'Cadangan', 1, 1);");
       for (const [suffix, contents] of originals) await writeFile(path + suffix, contents);
       // Verify that only an intact backup is offered, and that its original date is used.
-      const backup = await findRecoveryBackup(first.platform);
+      const [backup] = await findRecoveryBackups(first.platform);
       expect(backup?.timestamp).toBe(Math.floor((await stat(backupPath)).mtimeMs / 1000) * 1000);
       if (!backup) throw new Error('Backup missing');
       const backupBytes = await readFile(backupPath);
@@ -227,7 +227,7 @@ for (const action of ['restore', 'cancel', 'fail before publish', 'fail after pu
       if (action === 'restore') expect((await (await openAppStore(first.platform)).getConversation('backup-chat'))?.title).toBe('Cadangan');
       await rm(backupPath);
       await writeFile(backupPath, 'damaged backup');
-      expect(await findRecoveryBackup(first.platform)).toBeNull();
+      expect(await findRecoveryBackups(first.platform)).toEqual([]);
     } finally {
       await first.quit();
       await second.quit();

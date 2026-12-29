@@ -730,6 +730,36 @@ html:is([data-platform="desktop"], [data-platform="tauri"]) .panel-confirm-dialo
 .settings-storage .form-label.is-error { color: var(--danger); }
 .settings-storage-actions { display: flex; flex-shrink: 0; gap: 8px; }
 
+/* Diagnostics page: rows reuse .settings-card; only values, problem lines, and the report preview are specific. */
+.settings-diagnostics { flex: 1 0 auto; }
+.settings-diagnostics[hidden] { display: none; }
+.settings-diagnostics .form-label.is-error,
+.settings-diagnostics-problem.is-error { color: var(--danger); }
+.settings-diagnostics .settings-row-desc { overflow-wrap: anywhere; }
+.settings-diagnostics-value {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.settings-diagnostics-problem {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.settings-card > .settings-diagnostics-actions { display: flex; flex-direction: row; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.settings-card > .form-field[hidden] { display: none; }
+.settings-diagnostics-preview {
+  max-height: 240px;
+  margin: 8px 0 0;
+  overflow: auto;
+  font-size: var(--text-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 /* Remote settings page: reuses .settings-card and .settings-row tokens. */
 /* Keep the full content height, so the page padding stays below the last card when scrolled. */
 .settings-remote { flex: 1 0 auto; }
