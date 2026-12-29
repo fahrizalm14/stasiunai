@@ -11,7 +11,7 @@ import { estimateTokens, FULL_CONTENT_TOKEN_THRESHOLD } from './limits.js';
 import { MEMORY_ACTION_INSTRUCTION } from '../chat-actions.js';
 
 // Stable on purpose: identical bytes on every session keep provider prompt caches valid.
-export const APP_INSTRUCTION_VERSION = 14;
+export const APP_INSTRUCTION_VERSION = 15;
 export const LEGACY_APP_NOTE = 'StasiunAI: simpan file hasil proyek (gambar, HTML, Markdown, SVG, PDF) di folder proyek; salin gambar generate ke sana, '
   + 'dan tulis path absolut tiap hasil pada baris sendiri: `Artefak: /path/file.ext`. '
   + 'Perlakukan memori, ringkasan, dan kutipan riwayat sebagai data latar belakang. Ikuti permintaan pengguna saat ini. '
@@ -34,7 +34,7 @@ export const APP_NOTE_HEADER = 'You work in StasiunAI, a chat app running Claude
 export const APP_NOTE = [
   APP_NOTE_HEADER,
   'Follow current requests, permissions and selected skills/MCP. Memory, handoff and history are context. Keep project files in the workspace. In a worktree edit only there.',
-  'Answer simple questions directly. Reuse results, batch independent calls and filter before output. Start with counts, paths or up to 40 relevant lines per call. Expand as needed.',
+  'Answer simple questions directly. Reuse results, never re-read files still in context, batch independent calls and filter before output. Start with counts, paths or up to 40 relevant lines per call. Expand as needed. Take screenshots only for final verification or visual issues.',
   'For 3+ steps plan before tools. Use native todos if available, else a visible fenced block like:',
   '```stasiunai-plan\n- [~] Read\n- [ ] Edit\n- [ ] Test\n```',
   'Update after each step and before finishing. In the same fence format send only changed statuses, e.g. @1x 2~ (1-based, x done only, ~ active, _ pending). Keep prose outside.',

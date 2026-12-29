@@ -147,10 +147,10 @@ test('page text is masked, delimited and split into parts', async () => {
   expect(text).toContain('- password "Sandi"');
   expect(text).toContain(`- Home ${LOCAL}`);
 
-  native.page.read.text = 'x'.repeat(20_001);
-  expect((await call('browser_read')).text).toContain('Call browser_read with offset 20000');
-  expect((await call('browser_read', { offset: 20_000 })).text).toContain('\nx\n');
-  expect((await call('browser_read', { offset: 30_000 })).isError).toBe(true);
+  native.page.read.text = 'x'.repeat(8_001);
+  expect((await call('browser_read')).text).toContain('Call browser_read with offset 8000');
+  expect((await call('browser_read', { offset: 8_000 })).text).toContain('\nx\n');
+  expect((await call('browser_read', { offset: 10_000 })).isError).toBe(true);
 });
 
 test('a screenshot is refused while a password is readable on the page', async () => {
@@ -173,17 +173,29 @@ test('console errors are listed with their count', async () => {
   expect(text).toContain('2 older errors were left out');
 });
 
-test('forged console entries are ignored and the newest errors are kept', () => {
+test('forged console entries are ignored, repeated errors deduplicate, and the newest errors are kept', () => {
   const entry = (kind: string, message: unknown) => ({ kind, message, count: 1 });
   const read = (entries: unknown[], max?: number) => consoleErrors(JSON.stringify({ entries }), '[hidden]', max);
   expect(read([entry('error', 'a'), entry('other', 'b'), entry('error', 5), null])).toBe('[error] a');
   expect(read([entry('error', 'old'), entry('error', 'new')], 12)).toBe('[error] new');
+  const deduped = read([entry('error', 'same'), entry('console', 'mid'), entry('error', 'same')]);
+  expect(deduped).toBe('[console] mid\n[error] (2x) same');
+  const clipped = read([entry('error', 'a'.repeat(700))]);
+  expect(clipped).toBe(`[error] ${'a'.repeat(499)}…`);
+  const bounded = read(Array.from({ length: 20 }, (_, i) => entry('error', `${i}-${'z'.repeat(400)}`)))!;
+  expect(bounded.length).toBeLessThanOrEqual(4_000);
+  expect(bounded).toContain('19-');
   expect(consoleErrors('nope', '[hidden]')).toBeNull();
 });
 
-test('the server lists its tools and rejects unknown ones', async () => {
+test('the server lists its tools, hints browser_read before screenshots, and rejects unknown ones', async () => {
   const { server, signal } = setup();
-  const tools = asList(field(await server.request('tools/list', {}, signal), 'tools')).map(tool => field(tool, 'name'));
+  const info = await server.info();
+  expect(str(field(info, 'instructions'))).toContain('browser_read');
+  const listed = asList(field(await server.request('tools/list', {}, signal), 'tools'));
+  const tools = listed.map(tool => field(tool, 'name'));
+  const screenshotTool = listed.find(tool => field(tool, 'name') === 'browser_screenshot');
+  expect(str(field(screenshotTool, 'description'))).toContain('browser_read');
   expect(tools).toEqual([
     'browser_open', 'browser_tab_list', 'browser_tab_new', 'browser_tab_select', 'browser_back', 'browser_forward',
     'browser_read', 'browser_screenshot', 'browser_console', 'browser_network',
@@ -465,12 +477,22 @@ test('read includes refs, network masks secrets, back/forward navigate, and resi
   await call('browser_open', { url: LOCAL });
   native.page.read = {
     text: 'Ready', cut: false, exposedSecret: false,
-    controls: [{ ref: 3, type: 'button', label: 'Save', selector: 'button.save' }],
-    links: [{ ref: 4, text: 'Docs', url: 'http://localhost:3000/docs', selector: 'a.docs' }],
+    controls: [
+      { ref: 3, type: 'button', label: 'Save', selector: 'button.save' },
+      { type: 'button', label: 'Fallback', selector: 'button.fallback' },
+    ],
+    links: [
+      { ref: 4, text: 'Docs', url: 'http://localhost:3000/docs', selector: 'a.docs' },
+      { text: 'Raw', url: 'http://localhost:3000/raw', selector: 'a.raw' },
+    ],
   };
   const read = await call('browser_read');
-  expect(read.text).toContain('[3] button "Save" selector="button.save"');
-  expect(read.text).toContain('[4] Docs http://localhost:3000/docs selector="a.docs"');
+  expect(read.text).toContain('[3] button "Save"');
+  expect(read.text).not.toContain('selector="button.save"');
+  expect(read.text).toContain('button "Fallback" selector="button.fallback"');
+  expect(read.text).toContain('[4] Docs http://localhost:3000/docs');
+  expect(read.text).not.toContain('selector="a.docs"');
+  expect(read.text).toContain('Raw http://localhost:3000/raw selector="a.raw"');
 
   expect((await call('browser_click', { ref: 3 })).isError).toBe(false);
   expect((await call('browser_type', { text: 'Email', value: 'a@b.test' })).isError).toBe(false);

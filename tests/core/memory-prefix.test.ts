@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { estimateTokens } from '../../src/core/memory/limits.js';
 import {
-  buildStablePrefix, composeContext, diffStablePrefix, replaySession, serializeScope, serializeSession, sessionLines,
+  APP_INSTRUCTION_VERSION, APP_NOTE, buildStablePrefix, composeContext, diffStablePrefix, replaySession, serializeScope, serializeSession, sessionLines,
   type PrefixMemory,
 } from '../../src/core/memory/prefix.js';
 
@@ -186,4 +186,10 @@ test('truncated descriptions do not duplicate the opening of approved memories',
     expect(serializeScope([mem('ui', { description, body, origin: 'auto' })], 'Aturan')).toBe(
       'Aturan\n- ui: [Ekstraksi chat disetujui] Gunakan komponen bersama.\n  Pertahankan aksesibilitas.\n');
   }
+});
+
+test('APP_NOTE avoids redundant file reads and limits screenshots to final verification or visual issues', () => {
+  expect(APP_INSTRUCTION_VERSION).toBeGreaterThanOrEqual(15);
+  expect(APP_NOTE).toContain('never re-read files still in context');
+  expect(APP_NOTE).toContain('Take screenshots only for final verification or visual issues');
 });
