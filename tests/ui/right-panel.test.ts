@@ -2,10 +2,12 @@ import { describe, expect, test } from 'bun:test';
 import { requireAll, requireElement, requireMatch, waitFor, withDOM } from './dom-fixture.js';
 import type { TestElement } from './dom-fixture.js';
 import { makePartialPlatform } from './editor-platform-fixture.js';
+import { mockExecResult, mockPlatform } from '../platform/mock.js';
 import { agentStep, chatMessage, conversationFixture } from './partial-fixtures.js';
 import { createMessageTimeline } from '../../src/ui/message-timeline.js';
 import { createRightPanel, isInModalDialog } from '../../src/ui/right-panel.js';
-import { renderDiffLines } from '../../src/ui/panel-changes.js';
+import type { ChatPullRequest } from '../../src/core/pull-requests.js';
+import { createChangesTab, renderDiffLines } from '../../src/ui/panel-changes.js';
 import { createTerminalTab } from '../../src/ui/panel-terminal.js';
 import { createBackgroundWork } from '../../src/core/background-work.js';
 import type { BackgroundEvent } from '../../src/core/background-work.js';
@@ -662,18 +664,108 @@ test('opens and closes the right panel with Cmd+. and Ctrl+., and updates its to
   await panel.refreshChanges();
 }, { localStorage: makeLocalStorage() }));
 
+test('commit generation runs only on click for the selected agent and preserves edits and failed drafts', () => withDOM(async root => {
+  const calls: string[][] = [];
+  const platform = mockPlatform({ proc: { async run(_cmd, args) {
+    calls.push(args);
+    if (args.includes('status')) return mockExecResult({ stdout: 'M  ui.ts\0 M database.sql\0' });
+    if (args.includes('--show-toplevel')) return mockExecResult({ stdout: '/project\n' });
+    if (args.includes('--numstat')) return mockExecResult({ stdout: '1\t1\tui.ts\0' });
+    if (args.includes('diff') && args.includes('--cached')) return mockExecResult({ stdout: '+Update button\n' });
+    return mockExecResult();
+  } } });
+  const conv = conversationFixture({ id: 'a', activeAgent: 'agy', activeModel: 'fixture-model', activeEffort: 'low', messages: [] });
+  let started = 0;
+  let release: () => void = () => {};
+  const pause = new Promise<void>(resolve => { release = resolve; });
+  const pane = document.createElement('div');
+  root.append(pane);
+  const tab = createChangesTab(pane, { getPlatform: () => platform,
+    startCommitMessageTask: async function* (_platform, agent, params) {
+      started++;
+      expect(agent).toBe('agy');
+      expect(params).toMatchObject({ model: 'fixture-model', effort: 'low', cwd: '~', permission: 'read-only', minimal: true });
+      expect(params.prompt).toContain('Update button');
+      expect(params.prompt).not.toContain('database.sql');
+      if (started === 1) await pause;
+      if (started === 2) { yield { type: 'error', code: 'FIXTURE', message: 'Simulated failure' }; return; }
+      yield { type: 'text', delta: 'Improve the button' };
+      yield { type: 'done', status: 'success' };
+    },
+  });
+  tab.setActivity(conv);
+  tab.setCwd('/project');
+  await tab.refresh({ loadSelected: false });
+  const generate = requireElement(pane, '.panel-commit-generate');
+  const commit = requireElement(pane, '.panel-commit-btn');
+  const draft = requireElement<HTMLInputElement>(pane, '.panel-commit-input');
+  expect(started).toBe(0);
+  expect(commit.disabled).toBe(true);
+  expect(generate.disabled).toBe(false);
+  generate.dispatchEvent(new Event('click'));
+  await waitFor(() => started, 1);
+  draft.value = 'Draft typed during generation';
+  draft.dispatchEvent(new Event('input'));
+  release();
+  await waitFor(() => generate.disabled, false);
+  expect(draft.value).toBe('Draft typed during generation');
+  generate.dispatchEvent(new Event('click'));
+  await waitFor(() => started === 2 && !generate.disabled, true);
+  expect(draft.value).toBe('Draft typed during generation');
+  generate.dispatchEvent(new Event('click'));
+  await waitFor(() => draft.value, 'Improve the button');
+  expect(calls.some(args => args.includes('commit') || args.includes('push'))).toBe(false);
+}));
+
+test('Workspace shows saved PRs by chat and keeps statuses when GitHub is offline', () => withDOM(async root => {
+  const items: ChatPullRequest[] = [
+    { host: 'github.com', owner: 'example', repo: 'project', number: 4, title: 'Merged with branch deleted',
+      state: 'merged', syncedAt: 42, url: 'https://github.com/example/project/pull/4' },
+    { host: 'github.com', owner: 'example', repo: 'project', number: 5, title: 'Open pull request',
+      state: 'open', syncedAt: 43, url: 'https://github.com/example/project/pull/5' },
+  ];
+  const source = {
+    async listChatPullRequests(id: string) { return id === 'a' ? items : []; },
+    async saveChatPullRequest() { throw new Error('Offline fixture should not save'); },
+  };
+  const platform = mockPlatform({ proc: { async run() { return mockExecResult({ code: 1, stderr: 'offline' }); } } });
+  const shell = document.createElement('div');
+  root.append(shell);
+  const panel = createRightPanel({ shell, getPlatform: () => platform, getPullRequestStore: () => source });
+  shell.append(panel.el);
+  const chat = (id: string) => conversationFixture({ id, cwd: '/project', persisted: true, messages: [] });
+  panel.setConversation(chat('a'));
+  panel.setOpen(true, false);
+  panel.setTab('');
+  const section = requireElement(panel.el, '.panel-chat-pr-list');
+  const refresh = requireElement(section, '.panel-icon-btn');
+  await waitFor(() => !refresh.disabled && !section.hidden, true);
+  expect(requireAll(section, '.panel-launch-label').map(row => row.textContent)).toEqual([
+    '#4 Merged with branch deleted', '#5 Open pull request',
+  ]);
+  expect(requireAll(section, '.panel-chat-pr-state').map(row => row.dataset.state)).toEqual(['merged', 'open']);
+  refresh.dispatchEvent(new Event('click'));
+  const status = requireElement(requireElement(panel.el, '.panel-chat-pr'), '.panel-status-msg');
+  await waitFor(() => !status.hidden, true);
+  expect(requireAll(section, '.panel-chat-pr-row')).toHaveLength(2);
+  panel.setConversation(chat('b'));
+  await waitFor(() => section.hidden && !refresh.disabled, true);
+  expect(section.querySelectorAll('.panel-chat-pr-row')).toHaveLength(0);
+}));
+
 test('shows additions in an unborn repo and disables both destructive staged-file controls', () => withDOM(async root => {
   const platform = makeFakePanelPlatform({
     files: { '/Users/dev/proj/notes.md': 'versi kerja\n' },
     gitStatus: 'AM notes.md\0',
+    gitDiff: '@@ -0,0 +1 @@\n+versi kerja\n',
     hasHead: false,
   });
   const panel = setupPanel(root, platform);
   panel.setTab('changes');
   panel.setOpen(true);
-  await waitFor(() => root.querySelector('.diff-code')?.textContent, 'versi kerja');
+  await waitFor(() => root.querySelector('.diff-line-add')?.querySelector('.diff-code')?.textContent, 'versi kerja');
   requireElement(root, '.change-row-btn').dispatchEvent(new Event('click'));
-  await waitFor(() => root.querySelector('.diff-code')?.textContent, 'versi kerja');
+  await waitFor(() => root.querySelector('.diff-line-add')?.querySelector('.diff-code')?.textContent, 'versi kerja');
   expect(requireElement(requireElement(root, '.diff-line-add'), '.diff-sign').textContent).toBe('+');
   const discard = requireElement(root, '.change-discard-btn');
   expect(discard.disabled).toBe(true);

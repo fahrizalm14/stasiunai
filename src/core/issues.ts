@@ -5,6 +5,7 @@ import type { Platform } from '../platform/contract.js';
 import { resolveCwd } from './git.js';
 import { t } from './i18n/index.js';
 import { GH_TIMEOUT_MS, classifyGhError } from './pull-requests.js';
+import { githubRepo, type GitHubReference } from './github-links.js';
 
 export const ISSUE_LIMIT = 50;
 export const PROMPT_BODY_LIMIT = 12_000;
@@ -117,9 +118,12 @@ export async function viewIssue(
   platform: Platform,
   cwd: string,
   number: number,
+  reference?: GitHubReference,
 ): Promise<({ kind: 'ok'; issue: IssueDetail }) | IssueFailure> {
   if (!Number.isInteger(number) || number < 1) return { kind: 'not-found', detail: '' };
-  const result = await runIssueJson(platform, cwd, ['view', String(number), '--json', VIEW_FIELDS]);
+  const args = ['view', String(number), '--json', VIEW_FIELDS];
+  if (reference) args.push('--repo', githubRepo(reference));
+  const result = await runIssueJson(platform, reference ? '~' : cwd, args);
   if (result.kind !== 'ok') return result;
   const summary = toSummary(result.data);
   if (!summary) return { kind: 'error', detail: '' };

@@ -49,6 +49,7 @@ export interface SidebarListHandlers {
   onOpenMenu: (opts: { anchor: HTMLElement; x?: number; y?: number; items: PopoverMenuItem[] }) => void;
   canManageConversation?: (conv: Conversation) => boolean;
   getConversationStatus?: (conv: Conversation) => SidebarConversationStatus | null;
+  hasAgentBrowser?: (conv: Conversation) => boolean;
 }
 
 export type SidebarDrag = ReturnType<typeof createSidebarDrag>;
@@ -123,11 +124,17 @@ function createConversationRow(handlers: SidebarListHandlers, drag: SidebarDrag)
   const time = document.createElement('span');
   time.className = 'conv-time';
 
+  const browserMark = document.createElement('span');
+  browserMark.className = 'conv-browser-mark';
+  browserMark.hidden = true;
+  browserMark.setAttribute('aria-hidden', 'true');
+  browserMark.appendChild(createIcon('globe', { size: 13 }));
+
   const statusMark = document.createElement('span');
   statusMark.className = 'conv-status';
   statusMark.hidden = true;
   statusMark.setAttribute('aria-hidden', 'true');
-  select.append(title, time, statusMark);
+  select.append(title, time, browserMark, statusMark);
 
   const menu = button('item-menu-btn');
   menu.setAttribute('aria-haspopup', 'menu');
@@ -185,9 +192,14 @@ function createConversationRow(handlers: SidebarListHandlers, drag: SidebarDrag)
           : createIcon(STATUS_ICONS[tone] ?? 'clock', { size: 15 }));
       }
     }
+    const usingBrowser = Boolean(handlers.hasAgentBrowser?.(item));
+    browserMark.hidden = !usingBrowser;
+    const browserText = usingBrowser ? t('sidebar.browser_active') : '';
+    browserMark.title = browserText;
     const statusText = status ? [status.label, status.queued ? `${status.queued} pesan mengantre` : ''].filter(Boolean).join(' · ') : '';
     statusMark.title = statusText;
-    if (statusText) select.setAttribute('aria-label', `${item.title}. ${statusText}`);
+    const ariaNotes = [statusText, browserText].filter(Boolean).join('. ');
+    if (ariaNotes) select.setAttribute('aria-label', `${item.title}. ${ariaNotes}`);
     else select.removeAttribute('aria-label');
 
     const rel = formatRelativeTime(item.updatedAt);
@@ -195,7 +207,7 @@ function createConversationRow(handlers: SidebarListHandlers, drag: SidebarDrag)
     // The time column is hidden for width; keep it reachable as tooltip text.
     const words: Record<string, string> = { mnt: 'minute', j: 'hour', h: 'day', bln: 'month', thn: 'year' };
     const ago = rel === 'Just now' ? 'Just now' : rel.replace(/(\S+)$/, unit => words[unit] ?? unit) + ' ago';
-    const tip = [item.title, statusText, rel ? `Diperbarui ${ago}` : ''].filter(Boolean).join('\n');
+    const tip = [item.title, statusText, browserText, rel ? `Diperbarui ${ago}` : ''].filter(Boolean).join('\n');
     if (select.title !== tip) select.title = tip;
   }
 

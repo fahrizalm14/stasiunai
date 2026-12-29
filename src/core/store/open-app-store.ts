@@ -1,18 +1,23 @@
-// Open the store for an installed app: lock the data folder, then keep a copy of the database before the Tauri
-// app opens it for the first time.
+// Open the store for an installed app: lock the data folder, copy the database before it is migrated or before
+// the Tauri app opens it for the first time, and restore one of those copies when it is damaged.
 import type { Platform } from '../../platform/contract.js';
 import { lockData } from '../../platform/data-lock.js';
+import {
+  BACKUP_TIMEOUT_MS, backupIfDue, copyDatabase, createBackup, isAutoBackupFile, listAutoBackups,
+  type AutoBackup,
+} from './backup.js';
 import { openStore } from './repo.js';
-import { checkSchema } from './migrate.js';
+import { checkSchema, migrations } from './migrate.js';
 import { classifyStorageError, createSqlite, sqliteFileUri, storageError } from './sqlite.js';
 
 export const BACKUP_FILE = 'stasiunai.before-tauri.db';
-const BACKUP_TIMEOUT_MS = 120_000;
 
 const DB_FILE = 'stasiunai.db';
 const DB_FILES = [DB_FILE, DB_FILE + '-wal', DB_FILE + '-shm'];
 
 export interface RecoveryBackup {
+  /** Path inside the data folder. */
+  file: string;
   timestamp: number;
   identity: string;
 }
@@ -30,23 +35,14 @@ function isInstalled(platform: Platform): boolean {
 }
 
 async function backupOnce(platform: Platform, folder: string): Promise<void> {
-  if (!await platform.fs.exists(`${folder}/stasiunai.db`) || await platform.fs.exists(`${folder}/${BACKUP_FILE}`)) return;
-  const partial = `${BACKUP_FILE}.partial`;
-  // An interrupted earlier copy may be unreadable; SQLite treats empty files as a new database and no journal.
-  for (const file of [partial, `${partial}-journal`]) await platform.fs.writeText(`${folder}/${file}`, '');
-  // `.backup` also copies what is still in the WAL file. The final name appears only after a complete copy.
-  const copy = await platform.proc.run('/usr/bin/sqlite3',
-    ['-batch', '-init', '/dev/null', '--', 'stasiunai.db', `.backup ${partial}`], { cwd: folder, timeout: BACKUP_TIMEOUT_MS });
-  if (copy.code !== 0 || copy.truncated) {
-    const error = classifyStorageError(new Error(copy.stderr.trim()));
-    if ((error as { code?: string }).code === 'EDBCORRUPT') throw error;
-    throw storageError('EBACKUP', 'Database gagal dicadangkan.', error);
-  }
-  // Read as immutable, or SQLite leaves WAL files next to the copy.
-  const check = await platform.proc.run('/usr/bin/sqlite3',
-    ['-batch', '-init', '/dev/null', '--', `file:${partial}?immutable=1`, 'PRAGMA quick_check(1);'], { cwd: folder, timeout: BACKUP_TIMEOUT_MS });
-  if (check.code !== 0 || check.stdout.trim() !== 'ok') throw storageError('EBACKUP', 'Salinan database tidak utuh.');
-  await platform.fs.rename(`${folder}/${partial}`, `${folder}/${BACKUP_FILE}`);
+  if (!await platform.fs.exists(`${folder}/${DB_FILE}`) || await platform.fs.exists(`${folder}/${BACKUP_FILE}`)) return;
+  await copyDatabase(platform, folder, BACKUP_FILE);
+}
+
+/** The daily copy of an installed app. Callers do not wait for it before showing the app. */
+export async function runDailyBackup(platform: Platform): Promise<AutoBackup | null> {
+  if (!isInstalled(platform)) return null;
+  return backupIfDue(platform, await dataFolder(platform));
 }
 
 export async function openAppStore(platform: Platform): ReturnType<typeof openStore> {
@@ -56,22 +52,26 @@ export async function openAppStore(platform: Platform): ReturnType<typeof openSt
     await platform.fs.mkdirp(folder);
     if (isInstalled(platform)) await requireLock(platform, folder);
     const existing = await platform.fs.exists(`${folder}/${DB_FILE}`);
-    if (existing) await checkSchema(db);
+    const applied = existing ? await checkSchema(db) : [];
     for (const path of existing ? [folder, `${folder}/${DB_FILE}`] : [folder]) {
       const writable = await platform.proc.run('/bin/test', ['-w', path], { timeout: 5_000 });
       if (writable.code !== 0) throw storageError('EDBACCESS', 'Database or data folder is not writable.');
     }
     if (platform.kind === 'tauri' && existing) await backupOnce(platform, folder);
+    // Migrating changes the only copy of the history, so it does not start without a fresh one.
+    if (isInstalled(platform) && existing && migrations.some(migration => !applied.includes(migration.version))) {
+      await createBackup(platform, folder, { fromVersion: Math.max(0, ...applied) });
+    }
     return await openStore(platform, { dir: folder });
   } catch (error) {
     throw classifyStorageError(error);
   }
 }
 
-export async function findRecoveryBackup(platform: Platform): Promise<RecoveryBackup | null> {
-  if (!isInstalled(platform)) return null;
+/** The copy as it is now, or null when it is missing, damaged, or made by a newer version. */
+async function verifyBackup(platform: Platform, folder: string, file: string): Promise<RecoveryBackup | null> {
   try {
-    const path = `${await dataFolder(platform)}/${BACKUP_FILE}`;
+    const path = `${folder}/${file}`;
     const stat = await platform.proc.run('/usr/bin/stat', ['-f', '%m %z %i %c', path], { timeout: 5_000 });
     if (stat.code !== 0 || stat.truncated) return null;
     const identity = stat.stdout.trim();
@@ -82,10 +82,26 @@ export async function findRecoveryBackup(platform: Platform): Promise<RecoveryBa
         'PRAGMA trusted_schema=OFF; PRAGMA integrity_check(1);'], { timeout: BACKUP_TIMEOUT_MS });
     if (check.code !== 0 || check.truncated || check.stdout.trim() !== 'ok') return null;
     await checkSchema(createSqlite(platform, path));
-    return { timestamp: seconds * 1000, identity };
+    return { file, timestamp: seconds * 1000, identity };
   } catch {
     return null;
   }
+}
+
+/** Every usable copy, newest first. The copy from before Tauri comes last, as the last resort. */
+export async function findRecoveryBackups(platform: Platform): Promise<RecoveryBackup[]> {
+  if (!isInstalled(platform)) return [];
+  const folder = await dataFolder(platform);
+  const automatic = await listAutoBackups(platform, folder).catch(() => []);
+  const found = await Promise.all([
+    // The file name keeps the creation time even when the file is moved between disks.
+    ...automatic.map(async ({ file, createdAt }) => {
+      const backup = await verifyBackup(platform, folder, file);
+      return backup && { ...backup, timestamp: createdAt };
+    }),
+    verifyBackup(platform, folder, BACKUP_FILE),
+  ]);
+  return found.filter(backup => backup !== null);
 }
 
 const recovering = new Set<string>();
@@ -103,7 +119,8 @@ export async function restoreAppStore(platform: Platform, approved: RecoveryBack
   recovering.add(folder);
   try {
     await requireLock(platform, folder);
-    const backup = await findRecoveryBackup(platform);
+    const backup = approved.file === BACKUP_FILE || isAutoBackupFile(approved.file)
+      ? await verifyBackup(platform, folder, approved.file) : null;
     if (!backup || backup.identity !== approved.identity) throw storageError('EDBRESTORE', 'The selected backup changed.');
     const archive = `${folder}/recovery-${crypto.randomUUID()}`;
     const mkdir = await platform.proc.run('/bin/mkdir', ['-m', '700', archive], { timeout: 5_000 });
@@ -112,7 +129,7 @@ export async function restoreAppStore(platform: Platform, approved: RecoveryBack
     const staged = `${archive}/staged`;
     await platform.fs.mkdirp(staged);
     const replacement = `${staged}/${DB_FILE}`;
-    const copy = await platform.proc.run('/bin/cp', ['--', `${folder}/${BACKUP_FILE}`, replacement],
+    const copy = await platform.proc.run('/bin/cp', ['--', `${folder}/${backup.file}`, replacement],
       { timeout: BACKUP_TIMEOUT_MS });
     if (copy.code !== 0 || copy.truncated) throw storageError('EDBRESTORE', 'Cannot copy the backup.');
     await openStore(platform, { dir: staged });

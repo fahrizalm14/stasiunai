@@ -1,5 +1,6 @@
-import { createUiButton } from './primitives.js';
+import { createUiButton, createUiSelect } from './primitives.js';
 import { getLocale, t } from '../core/i18n/index.js';
+import { BACKUP_FILE, type RecoveryBackup } from '../core/store/open-app-store.js';
 import type { Platform } from '../platform/contract.js';
 import { manageDialog } from './dialog-lifecycle.js';
 import type { createPersistence } from './persist.js';
@@ -9,6 +10,12 @@ function button(label: string): HTMLButtonElement {
   const element = createUiButton({ variant: 'custom', className: 'btn btn-secondary' });
   element.textContent = t(label);
   return element;
+}
+
+function backupLabel(backup: RecoveryBackup): string {
+  const date = new Intl.DateTimeFormat(getLocale(), { dateStyle: 'long', timeStyle: 'short' }).format(backup.timestamp);
+  if (backup.file === BACKUP_FILE) return t('storage.backup_before_tauri', { date });
+  return backup.file.includes('/pre-migration-') ? t('storage.backup_before_update', { date }) : date;
 }
 
 export function createStorageBanner(
@@ -46,20 +53,34 @@ export function createStorageBanner(
   const confirm = button('storage.restore');
   confirm.className = 'btn btn-primary';
   actions.append(cancel, confirm);
-  dialog.append(title, description, error, actions);
+  const choice = createUiSelect({
+    options: [], ariaLabel: t('storage.restore_choose'), className: 'storage-backup-select',
+    onChange: value => choose(value),
+  });
+  dialog.append(title, description, choice.el, error, actions);
   host.append(dialog);
   const controller = manageDialog(dialog, title, confirm, 'storage-restore-title');
-  let approved: ReturnType<typeof persistence.storageIssue>['backup'] = null;
+  let approved: RecoveryBackup | null = null;
+  let offered: RecoveryBackup[] = [];
   let folderError = '';
+
+  function choose(file: string) {
+    approved = offered.find(backup => backup.file === file) ?? null;
+    if (!approved) return;
+    description.textContent = t('storage.restore_description', { date: backupLabel(approved) });
+  }
 
   cancel.onclick = controller.close;
   restore.onclick = () => {
-    approved = persistence.storageIssue().backup;
-    if (!approved) return;
+    offered = persistence.storageIssue().backups;
+    const [latest] = offered;
+    if (!latest) return;
+    choice.setOptions(offered.map(backup => ({ value: backup.file, label: backupLabel(backup) })));
+    choice.value = latest.file;
+    choice.trigger.setAttribute('aria-label', t('storage.restore_choose'));
+    choice.el.hidden = offered.length < 2;
     title.textContent = t('storage.restore_title');
-    description.textContent = t('storage.restore_description', {
-      date: new Intl.DateTimeFormat(getLocale(), { dateStyle: 'long', timeStyle: 'short' }).format(approved.timestamp),
-    });
+    choose(latest.file);
     cancel.textContent = t('storage.cancel');
     confirm.textContent = t('storage.restore');
     error.hidden = true;
@@ -68,7 +89,7 @@ export function createStorageBanner(
   confirm.onclick = async () => {
     const platform = getPlatform();
     if (!platform || !approved || confirm.disabled) return;
-    confirm.disabled = cancel.disabled = true;
+    confirm.disabled = cancel.disabled = choice.disabled = true;
     error.hidden = true;
     try {
       await persistence.recover(platform, approved);
@@ -79,7 +100,7 @@ export function createStorageBanner(
       error.textContent = persistence.storageIssue().message;
       error.hidden = false;
     } finally {
-      confirm.disabled = cancel.disabled = false;
+      confirm.disabled = cancel.disabled = choice.disabled = false;
     }
   };
   retryOpen.onclick = async () => {
@@ -115,7 +136,7 @@ export function createStorageBanner(
       retrySave.textContent = t('storage.retry_save');
       retryOpen.hidden = !issue.message || issue.code === 'EDBCORRUPT' || issue.code === 'EDBNEWER';
       openFolder.hidden = issue.code !== 'EDBCORRUPT' && issue.code !== 'EDBACCESS';
-      restore.hidden = !issue.backup;
+      restore.hidden = !issue.backups.length;
       retrySave.hidden = !save.pending;
       retrySave.disabled = save.retrying;
       el.classList.toggle('is-loading', restoringQueue && !issue.message && !historyError && !save.pending);

@@ -6,6 +6,9 @@ import { createIssueChat, type IssueSource } from '../../src/ui/issue-chat.js';
 import { createIssuesTab } from '../../src/ui/panel-issues.js';
 import type { IssueDetail } from '../../src/core/issues.js';
 import type { ExecResult, RunOptions } from '../../src/platform/contract.js';
+import { parseGitHubLink } from '../../src/core/github-links.js';
+import { createComposer } from '../../src/ui/composer.js';
+import { createStore } from '../../src/ui/state.js';
 
 interface TestIssueConv {
   id?: string;
@@ -20,6 +23,54 @@ const row = (number: number, extra: Record<string, unknown> = {}) => ({
 const ok = (data: unknown): ExecResult => ({ code: 0, stdout: JSON.stringify(data), stderr: '', signal: null, truncated: false });
 const click = (button: EventTarget) => button.dispatchEvent(new Event('click'));
 const settle = () => Bun.sleep(0);
+
+test('opens only the latest linked issue directly by repo and keeps the original link on failure', () => withDOM(async root => {
+  const pending: Array<(result: ExecResult) => void> = [];
+  const { tab, view, calls } = setup(root, () => new Promise(resolve => pending.push(resolve)));
+  tab.setConversation({ cwd: '/project' });
+  const first = parseGitHubLink('https://github.com/a/first/issues/7', 'issues')!;
+  const second = parseGitHubLink('https://github.com/b/second/issues/7#issuecomment-1', 'issues')!;
+  void tab.openReference(first);
+  const latest = tab.openReference(second);
+  tab.onShow();
+  await settle();
+  expect(calls.map(call => call.args.slice(-2))).toEqual([['--repo', 'a/first'], ['--repo', 'b/second']]);
+  pending[1]({ ...ok(null), code: 1, stderr: 'offline' });
+  await latest;
+  pending[0](ok(row(7, { body: 'Previous repo' })));
+  await settle();
+  expect(requireElement(view, '.panel-toolbar-title').textContent).toBe('b/second #7');
+  expect(requireElement(requireElement(requireAll(view, '.issue-view')[1], '.panel-toolbar'), 'a').href).toBe(second.url);
+  expect(requireElement(view, '.is-error').textContent).toContain('offline');
+  expect(view.textContent).not.toContain('Previous repo');
+}));
+
+test('a draft issue can be removed without altering text, then sends one neutral reference', () => withDOM(async root => {
+  const store = createStore();
+  store.state.platformMode = 'desktop';
+  store.state.accessState = 'granted';
+  store.state.modelsByAgent.claude = [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }];
+  store.getActiveConversation().activeModel = 'sonnet';
+  const sent: string[] = [];
+  const composer = createComposer(root, { onStop() {}, onSend(text) { sent.push(text); return true; } });
+  composer.render(store.state, store.getActiveConversation());
+  const textarea = requireElement(root, '.composer-textarea');
+  textarea.value = 'Bahas dulu';
+  const issue: IssueDetail = {
+    number: 7, title: 'Detail', url: 'https://github.com/o/r/issues/7',
+    open: true, labels: [], author: '', createdAt: 0, body: 'Hidden body', comments: [],
+  };
+  expect(composer.addIssue(issue)).toBe(true);
+  click(requireElement(root, '.composer-issue-remove'));
+  expect(textarea.value).toBe('Bahas dulu');
+  expect(sent).toEqual([]);
+  composer.addIssue(issue);
+  composer.addIssue(issue);
+  click(requireElement(root, '.btn-send'));
+  await settle();
+  expect(sent).toEqual(['Bahas dulu\n\n[o/r#7](https://github.com/o/r/issues/7) — Detail']);
+  expect(textarea.value).toBe('');
+}));
 
 function setup(
   root: TestElement,

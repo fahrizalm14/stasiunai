@@ -1,5 +1,5 @@
 import type { openStore } from '../core/store/repo.js';
-import { dataFolder, findRecoveryBackup, openAppStore, restoreAppStore, type RecoveryBackup } from '../core/store/open-app-store.js';
+import { dataFolder, findRecoveryBackups, openAppStore, restoreAppStore, type RecoveryBackup } from '../core/store/open-app-store.js';
 import { t } from '../core/i18n/index.js';
 import { createConversationService } from '../core/conversations.js';
 import { createProjectService, DEFAULTS_SETTING } from '../core/projects.js';
@@ -16,6 +16,7 @@ import { storageErrorCode, waitForStorageRetry } from '../core/storage-retry.js'
 import type { Platform } from '../platform/contract.js';
 import type { ConversationFields, ConversationRecord, CompactionRecord, ProjectRecord } from '../core/store/records.js';
 import type { Handoff } from '../core/store/handoffs.js';
+import { appLog, errorFields } from '../core/log/logger.js';
 
 type Repo = Awaited<ReturnType<typeof openStore>>;
 type ChatService = ReturnType<typeof createConversationService>;
@@ -153,7 +154,7 @@ export function createPersistence({
   let initialization: Promise<void> | null = null;
   let startupCode: string | undefined;
   let folder = '';
-  let recoveryBackup: RecoveryBackup | null = null;
+  let recoveryBackups: RecoveryBackup[] = [];
   let recoveryError = '';
   let listSeq = 0;
   let navigationSeq = 0;
@@ -216,7 +217,7 @@ export function createPersistence({
     state.storageOpening = true;
     state.storageError = '';
     startupCode = undefined;
-    recoveryBackup = null;
+    recoveryBackups = [];
     recoveryError = '';
     initialization = (async () => {
       for (const delay of [500, 1500, null]) {
@@ -225,12 +226,13 @@ export function createPersistence({
           return;
         } catch (error) {
           startupCode = storageErrorCode(error);
+          appLog.error('db', 'open-failed', errorFields(error));
           if (startupCode === 'EDBCORRUPT' || startupCode === 'EDBNEWER' || startupCode === 'EDBACCESS') break;
           if (delay !== null) await waitForStorageRetry(delay);
         }
       }
       folder = await dataFolder(platform).catch(() => '~/.stasiunai');
-      if (startupCode === 'EDBCORRUPT') recoveryBackup = await findRecoveryBackup(platform);
+      if (startupCode === 'EDBCORRUPT') recoveryBackups = await findRecoveryBackups(platform);
       state.storageError = startupMessage();
     })().finally(() => {
       initialization = null;
@@ -254,14 +256,14 @@ export function createPersistence({
   }
 
   async function recover(platform: Platform, approved: RecoveryBackup): Promise<void> {
-    if (initialization || startupCode !== 'EDBCORRUPT' || recoveryBackup !== approved) return;
+    if (initialization || startupCode !== 'EDBCORRUPT' || !recoveryBackups.includes(approved)) return;
     let restored: Repo | null;
     try {
       restored = await restoreAppStore(platform, approved);
     } catch (error) {
       const archive = (error as { archive?: string } | null)?.archive;
       if (storageErrorCode(error) === 'EDBROLLBACK' && archive) {
-        recoveryBackup = null;
+        recoveryBackups = [];
         recoveryError = t('storage.rollback_failed', { folder: archive });
       } else {
         recoveryError = t('storage.restore_failed');
@@ -825,7 +827,7 @@ export function createPersistence({
     importCliSession, setConversationFolder, setConversationPermission, setChatBaseHead,
     createProject, updateProject, archiveProject, saveGlobalDefaults,
     storageIssue: () => ({
-      code: startupCode, folder, backup: recoveryBackup, message: state.storageError ? recoveryError || startupMessage() : '',
+      code: startupCode, folder, backups: recoveryBackups, message: state.storageError ? recoveryError || startupMessage() : '',
     }),
     recover,
     getChatsService: (): ChatService | null => state.storageReady ? chats : null,

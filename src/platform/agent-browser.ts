@@ -8,11 +8,21 @@ export interface AgentPageAnswer {
   value: string;
 }
 
+export type ViewportMode = 'panel' | 'phone' | 'tablet' | 'desktop';
+
+export interface ElementTarget {
+  selector?: string;
+  ref?: number;
+  text?: string;
+}
+
 export type BrowserAction =
-  | { kind: 'click' | 'wait'; selector: string }
-  | { kind: 'type'; selector: string; text: string }
-  | { kind: 'scroll'; selector?: string; y: number }
-  | { kind: 'resize'; phone: boolean };
+  | ({ kind: 'click' | 'wait' | 'hover' } & ElementTarget)
+  | ({ kind: 'type'; textValue: string } & ElementTarget)
+  | ({ kind: 'scroll'; y: number } & ElementTarget)
+  | ({ kind: 'press'; key: string } & ElementTarget)
+  | ({ kind: 'select'; value?: string; label?: string } & ElementTarget)
+  | { kind: 'resize'; mode: ViewportMode };
 
 export interface AgentBrowserApi {
   action: (id: string, action: BrowserAction) => Promise<AgentPageAnswer>;
@@ -23,8 +33,14 @@ export interface AgentBrowserApi {
   read: (id: string) => Promise<AgentPageAnswer>;
   /** `byAgent` is false when the user collects the errors for a prompt; no agent access is needed then. */
   console: (id: string, byAgent: boolean) => Promise<AgentPageAnswer>;
+  /** Failed network requests (fetch/XHR/resources) recorded for the current document. */
+  network?: (id: string) => Promise<AgentPageAnswer>;
   /** Base64 JPEG of the visible part of the page. `byAgent` defaults to true. */
   screenshot: (id: string, byAgent?: boolean) => Promise<AgentPageAnswer>;
+  /** User-driven element picker in the isolated content world. */
+  pickStart?: (id: string) => Promise<AgentPageAnswer>;
+  pickPoll?: (id: string) => Promise<AgentPageAnswer>;
+  pickCancel?: (id: string) => Promise<AgentPageAnswer>;
 }
 
 export type AgentBrowserPlatform = Platform & { agentBrowser?: AgentBrowserApi };

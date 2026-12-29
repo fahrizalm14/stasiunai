@@ -15,6 +15,8 @@ export interface StepInfo {
   /** The remote snapshot carries only part of the recorded diff. */
   diffTruncated?: true;
   command?: string;
+  /** Canonical link emitted by a completed, successful PR creation command. */
+  createdPullRequest?: string;
   files?: {
     path: string;
     op: 'edit' | 'create' | 'delete';

@@ -1,11 +1,13 @@
 import { expect, test } from 'bun:test';
 import { migrations } from '../../src/core/store/migrate.js';
 import init001 from '../../src/core/store/migrations/001_init.js';
+import { lookupPullRequest } from '../../src/core/pull-requests.js';
+import { parseGitHubLink } from '../../src/core/github-links.js';
 import { openStore } from '../../src/core/store/repo.js';
 import { createSqlite } from '../../src/core/store/sqlite.js';
 import type { RecordedStep } from '../../src/core/types.js';
 import { createNodePlatform } from '../../src/platform/node.js';
-import { must } from '../platform/mock.js';
+import { mockExecResult, mockPlatform, must } from '../platform/mock.js';
 import { withStoreDir } from './fixture.js';
 
 const platform = createNodePlatform();
@@ -25,7 +27,7 @@ test('migrates a new directory once, enables WAL and foreign keys, and reopens h
   expect((await reopened.searchConversations('riwayat')).map(row => row.id)).toEqual([chat.id]);
 
   const db = createSqlite(platform, `${dir}/stasiunai.db`);
-  expect(await db.query('SELECT version FROM schema_version ORDER BY version;')).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }, { version: 9 }, { version: 10 }, { version: 11 }, { version: 12 }, { version: 13 }, { version: 14 }, { version: 15 }, { version: 16 }, { version: 17 }, { version: 18 }, { version: 19 }]);
+  expect(await db.query('SELECT version FROM schema_version ORDER BY version;')).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }, { version: 9 }, { version: 10 }, { version: 11 }, { version: 12 }, { version: 13 }, { version: 14 }, { version: 15 }, { version: 16 }, { version: 17 }, { version: 18 }, { version: 19 }, { version: 20 }]);
   expect(await db.query('PRAGMA journal_mode;')).toEqual([{ journal_mode: 'wal' }]);
   expect(await db.query('PRAGMA foreign_keys;')).toEqual([{ foreign_keys: 1 }]);
   expect(await db.query('PRAGMA trusted_schema;')).toEqual([{ trusted_schema: 0 }]);
@@ -34,6 +36,39 @@ test('migrates a new directory once, enables WAL and foreign keys, and reopens h
   expect(tables.map(row => row.name)).toEqual(expect.arrayContaining([
     'projects', 'conversations', 'agent_sessions', 'messages', 'settings', 'artifacts', 'messages_fts', 'conversations_fts',
   ]));
+}));
+
+test('reopens two PRs for their original chat, deduplicates links, and keeps metadata offline', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const chat = must(await store.createConversation({ title: 'A' }), 'chat A');
+  const other = must(await store.createConversation({ title: 'B' }), 'chat B');
+  const reply = must(await store.addMessage({ conversationId: chat.id, role: 'assistant' }), 'reply A');
+  const merged = 'https://github.com/Example/Project/pull/4';
+  const open = 'https://github.com/example/project/pull/5';
+  await store.saveChatPullRequest(chat.id, merged, { title: 'Remove merged branch', state: 'merged', syncedAt: 42 });
+  await store.saveChatPullRequest(chat.id, merged.toLowerCase());
+  const step: RecordedStep = { id: 'create-pr', kind: 'command', state: 'done', title: 'gh', detail: '',
+    info: { op: 'command', createdPullRequest: open } };
+  await store.saveTurnStepChanges(reply.id, { 0: step, 1: { ...step, id: 'failed', state: 'error',
+    info: { op: 'command', createdPullRequest: 'https://github.com/example/project/pull/6' } } });
+  await store.saveTurnStepChanges(reply.id, { 0: step });
+  let offline = false;
+  const gh = mockPlatform({ proc: { async run(_cmd, args) {
+    expect(args.slice(0, 4)).toEqual(['gh', 'pr', 'view', '5']);
+    expect(args[args.indexOf('--repo') + 1]).toBe('github.com/example/project');
+    return offline ? mockExecResult({ code: 1, stderr: 'offline' })
+      : mockExecResult({ stdout: JSON.stringify({ number: 5, title: 'Open PR', state: 'OPEN', isDraft: false, url: open }) });
+  } } });
+  const ref = must(parseGitHubLink(open, 'pull'), 'reference');
+  await store.saveChatPullRequest(chat.id, open, await lookupPullRequest(gh, ref));
+  const reopened = await openStore(platform, { dir });
+  offline = true;
+  await expect(lookupPullRequest(gh, ref)).rejects.toThrow('Gagal membaca status pull request.');
+  expect(await reopened.listChatPullRequests(chat.id)).toEqual([
+    expect.objectContaining({ number: 5, title: 'Open PR', state: 'open' }),
+    expect.objectContaining({ number: 4, title: 'Remove merged branch', state: 'merged', syncedAt: 42 }),
+  ]);
+  expect(await reopened.listChatPullRequests(other.id)).toEqual([]);
 }));
 
 test('rolls back schema changes and the version record when a migration fails', () => withStoreDir(async dir => {
@@ -46,7 +81,7 @@ test('rolls back schema changes and the version record when a migration fails', 
   expect(await db.query("SELECT name FROM sqlite_schema WHERE name = 'projects';")).toEqual([]);
   const store = await openStore(platform, { dir });
   expect(await store.listProjects()).toEqual([]);
-  expect(await db.query('SELECT version FROM schema_version ORDER BY version;')).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }, { version: 9 }, { version: 10 }, { version: 11 }, { version: 12 }, { version: 13 }, { version: 14 }, { version: 15 }, { version: 16 }, { version: 17 }, { version: 18 }, { version: 19 }]);
+  expect(await db.query('SELECT version FROM schema_version ORDER BY version;')).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }, { version: 9 }, { version: 10 }, { version: 11 }, { version: 12 }, { version: 13 }, { version: 14 }, { version: 15 }, { version: 16 }, { version: 17 }, { version: 18 }, { version: 19 }, { version: 20 }]);
 }));
 
 test('upgrades a version 1 database and rebuilds its search index', () => withStoreDir(async dir => {

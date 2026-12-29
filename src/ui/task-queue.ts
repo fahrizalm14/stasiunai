@@ -2,6 +2,7 @@
 // persisted in SQLite so queued messages survive a reload and run exactly once.
 
 import type { AgentOptions } from '../core/agents/common.js';
+import { appLog, errorFields } from '../core/log/logger.js';
 import type { createConversationService } from '../core/conversations.js';
 import { continuationNote, readContinuation, type Continuation } from '../core/continuation.js';
 import { grantContinuation } from './grant-continuation.js';
@@ -298,6 +299,7 @@ export function createTaskQueue({
       item = { ...parsed, context: { ...captured, cwd: row.cwd } };
     }
     items.push(item);
+    appLog.info('queue', 'queued', { chatId: conv.id, agent: captured.agent, count: items.length });
     // A new prompt means the user has moved on from an interrupted turn, so its alert must clear.
     if (kind === 'message') clearInterrupted(conv.id);
     if (kind !== 'message') paused.delete(conv.id);
@@ -456,7 +458,9 @@ export function createTaskQueue({
     }
     if (item?.persisted && !skipped) {
       const status = message?.status === 'done' ? 'done' : message?.status === 'stopped' ? 'stopped' : 'error';
-      void getRepo()?.finishQueued(item.id, status).catch(() => {});
+      void getRepo()?.finishQueued(item.id, status).catch(error => {
+        appLog.warn('queue', 'queue-finish-failed', { chatId: conv.id, ...errorFields(error) });
+      });
     }
     if (message?.question?.status === 'pending') {
       questionChats.add(conv.id);
@@ -780,7 +784,10 @@ export function createTaskQueue({
         if (!conv.loaded) await ensureLoaded(conv);
         started = Boolean(turns.adopt?.(conv, item));
       }
-    } catch { started = false; }
+    } catch (error) {
+      started = false;
+      appLog.warn('queue', 'queue-adopt-failed', { chatId: item.conversationId, ...errorFields(error, [item.prompt]) });
+    }
     if (started) return;
     items = items.filter(entry => entry !== item);
     const repo = getRepo();

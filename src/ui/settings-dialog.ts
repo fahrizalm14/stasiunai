@@ -5,6 +5,7 @@ import { AGENTS, EFFORTS, PERMISSIONS } from './agents.js';
 import { normalizePermission } from './state.js';
 import { createStorageSettings, type StorageSettingsHandlers } from './settings-storage.js';
 import { createRemoteSettings, type RemoteSettingsHandlers } from './settings-remote.js';
+import { createDiagnosticsSettings, type DiagnosticsSettingsHandlers } from './settings-diagnostics.js';
 import { manageDialog } from './dialog-lifecycle.js';
 import { setButtonBusy } from './spinner.js';
 import { createIcon } from './icons.js';
@@ -28,6 +29,7 @@ export interface SettingsDialogHandlers extends CodeAppearanceSettingsHandlers {
   onSetExtractMode?: (mode: string) => Promise<void>;
   storage?: StorageSettingsHandlers;
   remote?: RemoteSettingsHandlers;
+  diagnostics?: DiagnosticsSettingsHandlers;
 }
 
 function isAgentId(value: string): value is AgentId {
@@ -74,6 +76,7 @@ export function createSettingsDialog(mountPoint: HTMLElement, handlers: Settings
     { id: 'memory', label: 'Memori', icon: 'sparkle', el: null },
     { id: 'storage', label: 'Penyimpanan', icon: 'folder', el: null },
     { id: 'remote', label: 'Remote', icon: 'globe', el: null },
+    { id: 'diagnostics', label: 'Diagnostik', icon: 'alert-circle', el: null },
   ];
 
   const navButtons = new Map<string, HTMLButtonElement>();
@@ -81,6 +84,8 @@ export function createSettingsDialog(mountPoint: HTMLElement, handlers: Settings
   // Disk usage is measured only when its page is opened.
   const storage = handlers.storage ? createStorageSettings(handlers.storage) : null;
   const remote = handlers.remote ? createRemoteSettings(handlers.remote) : null;
+  // Usable even when the store failed to open, which is when it is needed most.
+  const diagnostics = handlers.diagnostics ? createDiagnosticsSettings(handlers.diagnostics) : null;
 
   let paneHeadingRef: HTMLElement | null = null;
   let paneBodyRef: HTMLElement | null = null;
@@ -101,6 +106,7 @@ export function createSettingsDialog(mountPoint: HTMLElement, handlers: Settings
     if (paneBodyRef) paneBodyRef.scrollTop = 0;
     if (activeNavId === 'storage') void storage?.show();
     if (activeNavId === 'remote') void remote?.show();
+    if (activeNavId === 'diagnostics') void diagnostics?.show();
   }
 
   for (const def of navDefs) {
@@ -369,6 +375,10 @@ export function createSettingsDialog(mountPoint: HTMLElement, handlers: Settings
     navDefs[4].el = remote.el;
     paneBody.append(remote.el);
   }
+  if (diagnostics) {
+    navDefs[5].el = diagnostics.el;
+    paneBody.append(diagnostics.el);
+  }
   pane.append(paneHeader, paneBody);
   layout.append(nav, pane);
   dialog.append(layout);
@@ -395,6 +405,8 @@ export function createSettingsDialog(mountPoint: HTMLElement, handlers: Settings
       if (storageBtn) storageBtn.hidden = !storageReady || !storage;
       const remoteBtn = navButtons.get('remote');
       if (remoteBtn) remoteBtn.hidden = !remote;
+      const diagnosticsBtn = navButtons.get('diagnostics');
+      if (diagnosticsBtn) diagnosticsBtn.hidden = !diagnostics;
       unavailableBox.hidden = storageReady;
       errorEl.hidden = true;
       errorEl.textContent = '';
@@ -410,7 +422,7 @@ export function createSettingsDialog(mountPoint: HTMLElement, handlers: Settings
         setActiveNav(tab || 'general');
       }
 
-      const initialFocus = tab === 'remote' ? closeBtn : storageReady ? agentSelect.trigger : okBtn;
+      const initialFocus = tab === 'remote' || tab === 'diagnostics' ? closeBtn : storageReady ? agentSelect.trigger : okBtn;
       lifecycle.open(initialFocus);
     },
     /** Redraw the Remote page if it is on screen; returns whether it is. */

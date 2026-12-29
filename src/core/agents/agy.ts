@@ -1,3 +1,4 @@
+import { prCreationInfo } from './pr-output.js';
 import type { AgentEvent, StepEvent } from '../types.js';
 import type { AgentOptions, HostPlatform } from './common.js';
 import type { ModelOptions } from './models.js';
@@ -167,7 +168,13 @@ function stepUpdate(update: CliRecord, state: StreamState): AgentEvent[] {
     if (typeof index === 'number' && Number.isInteger(index) && (numeric(params.WaitMsBeforeAsync) > 0 || params.IsDaemon === true)) backgroundCommands.add(index);
     const background = typeof index === 'number' && backgroundCommands.has(index);
     if (status !== 'running' && typeof index === 'number') backgroundCommands.delete(index);
-    return [{ ...step('command', toolLabel(name) || 'Perintah', detail, status, info), ...(background ? { background: true } : {}) }];
+    const output = update.output ?? tool.output;
+    const result = object(output);
+    const exit = update.exit_code ?? tool.exit_code ?? result.exit_code ?? result.exitCode;
+    const command = text(params.CommandLine ?? params.command ?? update.command);
+    return [{ ...step('command', toolLabel(name) || 'Perintah', detail, status,
+      prCreationInfo(info, command, output, status === 'done' && (exit === 0 || (exit === undefined && typeof update.state === 'string')))),
+    ...(background ? { background: true } : {}) }];
   }
   if (/file|patch|directory|grep/.test(category)) return [step('file', toolLabel(name) || 'File', detail, status, info)];
   if (/tool|search|browser/.test(category)) return [step('tool', toolLabel(name) || 'Alat', detail, status)];

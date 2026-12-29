@@ -221,7 +221,11 @@ function createAgentBrowserApi(): AgentBrowserApi {
     action: (id, action) => call<AgentPageAnswer>('browser_agent_action', { id, action }),
     read: id => call<AgentPageAnswer>('browser_agent_read', { id }),
     console: (id, byAgent) => call<AgentPageAnswer>('browser_agent_console', { id, byAgent }),
+    network: id => call<AgentPageAnswer>('browser_agent_network', { id }),
     screenshot: (id, byAgent = true) => call<AgentPageAnswer>('browser_agent_screenshot', { id, byAgent }),
+    pickStart: id => call<AgentPageAnswer>('browser_agent_pick_start', { id }),
+    pickPoll: id => call<AgentPageAnswer>('browser_agent_pick_poll', { id }),
+    pickCancel: id => call<AgentPageAnswer>('browser_agent_pick_cancel', { id }),
   };
 }
 
@@ -310,6 +314,17 @@ export interface QuitGuard {
 /** Text of the dialog shown before quitting; null quits without asking. */
 export function setTauriQuitGuard(guard: QuitGuard | null) {
   return call<void>('app_set_quit_guard', { guard });
+}
+
+/** A run that did not end normally; `crashed` only when a panic was recorded during it. */
+export interface PreviousExit {
+  startedAt: string;
+  crashed: boolean;
+}
+
+/** Answered once per start of the native app, so a reload does not repeat it. */
+export function getTauriPreviousExit() {
+  return call<PreviousExit | null>('app_previous_exit');
 }
 
 /** Resolve the absolute path of the running StasiunAI native binary for LaunchAgent registration. */

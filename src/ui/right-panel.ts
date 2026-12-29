@@ -7,6 +7,7 @@ import { onLocaleChange, t } from '../core/i18n/index.js';
 import { createIcon } from './icons.js';
 import { glideColumns } from './motion.js';
 import { createChangesTab } from './panel-changes.js';
+import { createChatPullRequestPanel, type ChatPullRequestStore } from './panel-chat-pull-requests.js';
 import { createPlanTab } from './panel-plan.js';
 import { createTerminalTab } from './panel-terminal.js';
 import { openMacTerminal } from './mac-terminal.js';
@@ -26,7 +27,9 @@ import type { Conversation } from './state.js';
 import { normalizeWorkFolder } from '../core/background-work.js';
 import type { createBackgroundWork } from '../core/background-work.js';
 import type { IssueDetail } from '../core/issues.js';
+import { parseGitHubLink } from '../core/github-links.js';
 import type { WorkspaceFiles } from '../core/workspace-files.js';
+import type { AgentBrowserApi, AgentBrowserPlatform } from '../platform/agent-browser.js';
 import type { Platform } from '../platform/contract.js';
 import type { HostPlatform } from '../platform/sessions.js';
 import type { loadXterm } from './terminal-assets.js';
@@ -110,6 +113,8 @@ export interface RightPanelMemoryTab {
 export interface RightPanelOptions {
   shell: HTMLElement;
   getPlatform: () => Platform | null;
+  getPullRequestStore?: () => ChatPullRequestStore | null;
+  persistPullRequestChat?: (conv: Conversation) => Promise<void>;
   getWorkspace?: () => Pick<WorkspaceFiles, 'list' | 'capture'> | null;
   onOpenDocument?: (path: string) => Promise<boolean | 'denied'> | boolean | 'denied';
   loadXtermImpl?: typeof loadXterm;
@@ -123,10 +128,16 @@ export interface RightPanelOptions {
   devices?: { el: HTMLElement; onShow(): void; onHide(): void };
   browserRunBar?: HTMLElement;
   /** Agent access to the Browser tab. */
-  browserAgent?: { bar: HTMLElement; beforeOpen: (owner: object, url: string) => Promise<void> | null };
+  browserAgent?: {
+    bar: HTMLElement;
+    beforeOpen: (owner: object, url: string) => Promise<void> | null;
+    isUsingBrowser?: (conv: object) => boolean;
+  };
+  onPickBrowserElement?: (text: string) => void;
   onSideChatClose?: () => void;
   onSideChatSend?: (text: string) => void;
   onWorkOnIssue?: (issue: IssueDetail, conv: Conversation | null) => Promise<unknown>;
+  onAddIssue?: (issue: IssueDetail) => boolean;
 }
 
 /**
@@ -196,8 +207,12 @@ export function createRightPanel(opts: RightPanelOptions) {
     const opened = Array.isArray(tabs?.opened) ? tabs.opened.filter(id => id !== 'side') : [];
     return { active: tabs?.active, opened };
   }
+  const chatPullRequests = opts.getPullRequestStore ? createChatPullRequestPanel({
+    shell, getStore: opts.getPullRequestStore, getPlatform, persistChat: opts.persistPullRequestChat,
+  }) : null;
   const navigation = createPanelNavigation({
     shell,
+    pullRequests: chatPullRequests?.el,
     active: readStorage(TAB_KEY) ?? '',
     opened: readOpenTabs(),
     onSelect(active, opened, persist) {
@@ -238,6 +253,15 @@ export function createRightPanel(opts: RightPanelOptions) {
     dialogHost: shell,
     onCountChange: count => navigation.setCount('changes', count),
     isVisible: () => open && navigation.getActive() === 'changes',
+    capturePullRequestOrigin: conv => {
+      const source = opts.getPullRequestStore?.();
+      const id = conv?.id;
+      if (!chatPullRequests || !source || !id || conv.remote) return undefined;
+      return async (url, title) => {
+        if (!conv.persisted) await opts.persistPullRequestChat?.(conv);
+        await chatPullRequests.recordCreated(source, conv.id, url, title);
+      };
+    },
   });
   const planTab = createPlanTab(navigation.getView('plan'));
   const tasksTab = createTasksTab(
@@ -341,10 +365,13 @@ export function createRightPanel(opts: RightPanelOptions) {
   }
   const browserTab = createBrowserTab(navigation.getView('browser'), {
     getBrowser: () => getPlatform()?.browser ?? null,
+    getAgentBrowser: () => ((getPlatform() as AgentBrowserPlatform | null)?.agentBrowser ?? null) as AgentBrowserApi | null,
     onTogglePanel: () => setOpen(!open, true),
     runBar: opts.browserRunBar,
     agentBar: opts.browserAgent?.bar,
     beforeOpen: opts.browserAgent?.beforeOpen,
+    isAgentActive: opts.browserAgent?.isUsingBrowser,
+    onPickElement: opts.onPickBrowserElement,
   });
   const memoryTab = opts.createMemoryTab?.(navigation.getView('memory'), {
     onCountChange: count => navigation.setCount('memory', count),
@@ -361,7 +388,9 @@ export function createRightPanel(opts: RightPanelOptions) {
     onSend: text => opts.onSideChatSend?.(text),
   });
   const gitGraphTab = createGitGraphTab(navigation.getView('graph'), { getPlatform });
-  const issuesTab = createIssuesTab(navigation.getView('issues'), { getPlatform, onWorkOnIssue: opts.onWorkOnIssue });
+  const issuesTab = createIssuesTab(navigation.getView('issues'), {
+    getPlatform, onWorkOnIssue: opts.onWorkOnIssue, onAddIssue: opts.onAddIssue,
+  });
 
   // Restore saved state
   const savedWidth = Number(readStorage(WIDTH_KEY));
@@ -412,6 +441,10 @@ export function createRightPanel(opts: RightPanelOptions) {
       artifactsTab.onShow();
     }
   }
+
+  window.addEventListener('focus', () => {
+    if (open && navigation.getActive() === 'changes') void changesTab.refresh();
+  });
 
   /** A choice the user made glides; switching chats restores the panel in place. */
   function setOpen(next: boolean, persist = true) {
@@ -577,6 +610,7 @@ export function createRightPanel(opts: RightPanelOptions) {
     }
     if (conv?.messages.length) draftView = false;
     tabConversationId = conv?.id ?? '';
+    chatPullRequests?.setConversation(conv?.remote ? null : conv);
     planTab.render(conv);
     gitGraphTab.render(conv);
     issuesTab.setConversation(conv);
@@ -628,6 +662,7 @@ export function createRightPanel(opts: RightPanelOptions) {
       if (open && navigation.getActive() === 'graph') gitGraphTab.refresh();
     }
     void artifactsTab.onTurnDone(completed).catch(() => {});
+    if (completed) chatPullRequests?.refreshNew(completed.id);
   }
 
   /** Documents go straight to their editor; the panel is only the fallback when that is not possible.
@@ -656,6 +691,19 @@ export function createRightPanel(opts: RightPanelOptions) {
   return {
     openArtifact: openArtifactPreview,
     openWorkspaceArtifact,
+    openIssue(url: string) {
+      const reference = parseGitHubLink(url, 'issues');
+      if (!reference) return false;
+      void issuesTab.openReference(reference);
+      navigation.select('issues');
+      if (!open) setOpen(true, true);
+      return true;
+    },
+    pickIssue() {
+      navigation.select('issues');
+      if (!open) setOpen(true, true);
+      issuesTab.pick();
+    },
     openBrowser(url: string) {
       if (!open) setOpen(true, true);
       navigation.select('browser');

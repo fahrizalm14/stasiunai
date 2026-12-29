@@ -1,3 +1,4 @@
+import { prCreationInfo } from './pr-output.js';
 import type { AgentEvent, StepEvent } from '../types.js';
 import type { AgentOptions, HostPlatform } from './common.js';
 import type { ModelOptions } from './models.js';
@@ -351,8 +352,10 @@ function messageBlocks(record: CliRecord, state: StreamState, role: 'assistant' 
         return applyPlanResult(tool, block, state, blocks.length === 1 ? record.tool_use_result : null);
       }
       if (tool?.silent && !block.is_error) return [];
+      const command = text(tool?.input?.command);
+      const info = command && tool ? prCreationInfo(claudeStepInfo(tool.name, tool.input), command, block.content, !block.is_error) : undefined;
       const event = step(tool?.kind ?? 'tool', toolLabel(tool?.name) || 'Hasil alat', block.content,
-        block.is_error ? 'error' : 'done');
+        block.is_error ? 'error' : 'done', info?.createdPullRequest ? info : undefined);
       const events = [tool && id ? { ...event, key: id, ...claudeMcp(id, tool.name, tool.input) } : event];
       if (state.readOnly && block.is_error && tool?.name === 'ExitPlanMode') {
         return [...events, ...claudeDenial({ tool_name: tool.name, tool_use_id: block.tool_use_id }, state)];

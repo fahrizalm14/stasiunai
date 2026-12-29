@@ -100,6 +100,16 @@ export function buildChangesView(container: HTMLElement) {
   const fileList = document.createElement('ul');
   fileList.className = 'panel-changes-list';
   fileList.setAttribute('role', 'list');
+  const stagedList = document.createElement('ul');
+  stagedList.className = 'panel-changes-list';
+  stagedList.setAttribute('role', 'list');
+  const stagedGroup = document.createElement('section');
+  stagedGroup.className = 'change-group change-group-staged';
+  stagedGroup.hidden = true;
+  stagedGroup.append(stagedList);
+  const changesGroup = document.createElement('section');
+  changesGroup.className = 'change-group change-group-working';
+  changesGroup.append(fileList);
 
   const diffWrap = document.createElement('div');
   diffWrap.className = 'panel-diff-wrap';
@@ -121,7 +131,7 @@ export function buildChangesView(container: HTMLElement) {
   diffContent.className = 'panel-diff-content';
 
   diffWrap.append(diffHeader, diffContent);
-  body.append(fileList, diffWrap);
+  body.append(stagedGroup, changesGroup, diffWrap);
 
   // Worktree actions (hidden outside worktree chats)
   const worktreeActionsEl = document.createElement('div');
@@ -143,7 +153,10 @@ export function buildChangesView(container: HTMLElement) {
   commitBtn.textContent = 'Commit';
   commitBtn.disabled = true;
 
-  commitRow.append(commitInput, commitBtn);
+  const generateCommitBtn = createUiButton({ variant: 'ghost', className: 'panel-btn-ghost panel-commit-generate' });
+  panelLabel(generateCommitBtn, 'textContent', 'changes.generate_commit');
+  generateCommitBtn.disabled = true;
+  commitRow.append(commitInput, generateCommitBtn, commitBtn);
 
   const commitNote = document.createElement('div');
   commitNote.className = 'panel-commit-note';
@@ -164,7 +177,7 @@ export function buildChangesView(container: HTMLElement) {
 
   container.replaceChildren(toolbar, scopeRow, statusEl, emptyEl, body, worktreeActionsEl, commitForm);
   return { summaryEl, discardAllBtn, refreshBtn, toolbarActions, statusEl, emptyEl, fileList,
-    diffWrap, diffTitle, diffBadge, diffContent, worktreeActionsEl, commitForm, commitInput, commitBtn,
+    stagedList, stagedGroup, changesGroup, diffWrap, diffTitle, diffBadge, diffContent, worktreeActionsEl, commitForm, commitInput, commitBtn, generateCommitBtn,
     scopePill: scope.pill, scopeLabel: scope.label, turnPill: turn.pill, turnLabel: turn.label, scopeNote };
 }
 

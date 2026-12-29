@@ -27,6 +27,35 @@ const parse = (adapter: Adapter, records: unknown[]): AgentEvent[] => {
 const isStep = (event: AgentEvent): event is StepEvent => event.type === 'step';
 const answer = (events: AgentEvent[]) => events.filter(event => event.type === 'text').map(event => event.delta).join('');
 
+const prCommands: Record<AgentId, (command: string, output: string, success: boolean) => unknown[]> = {
+  claude: (command, output, success) => [
+    { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'pr', name: 'Bash', input: { command } }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'pr', is_error: !success,
+      content: [{ type: 'text', text: output }] }] } },
+  ],
+  codex: (command, output, success) => [{ type: 'item.completed', item: { id: 'pr', type: 'command_execution',
+    command, status: 'completed', exit_code: success ? 0 : 1, aggregated_output: output } }],
+  agy: (command, output, success) => [{ event: 'step_update', step_update: { step_index: 1, step_type: 'command',
+    state: success ? 'DONE' : 'ERROR', tool_info: { name: 'run_command', parameters: { CommandLine: command } },
+    output, exit_code: success ? 0 : 1 } }],
+};
+
+for (const agent of agentIds) {
+  test(`${agent} records a PR only from a successful create command with its GitHub URL`, () => {
+    const url = 'https://github.com/example/project/pull/265';
+    const recorded = (command: string, output: string, success = true) =>
+      parse(adapters[agent], prCommands[agent](command, output, success)).filter(isStep)
+        .flatMap(event => event.info?.createdPullRequest ? [event.info.createdPullRequest] : []);
+    expect(recorded("/bin/zsh -lc 'cd /repo && gh pr create --fill'", `\n${url}\n`)).toEqual([url]);
+    expect(recorded('gh pr create --fill', url, false)).toEqual([]);
+    expect(recorded('gh pr create --dry-run', url)).toEqual([]);
+    expect(recorded('gh pr create\nprintf URL', url)).toEqual([]);
+    expect(recorded('echo gh pr create', url)).toEqual([]);
+    expect(recorded('gh pr create --fill', `Pull request already exists:\n${url}`)).toEqual([]);
+    expect(recorded('gh pr create --fill', `See ${url} for details`)).toEqual([]);
+  });
+}
+
 const questionChunks: Record<AgentId, (first: string, last: string) => unknown[]> = {
   claude: (first, last) => [first, last].map(text => ({
     type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },

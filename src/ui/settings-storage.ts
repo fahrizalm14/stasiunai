@@ -1,9 +1,10 @@
-// Settings "Penyimpanan" page: disk usage per type, the approval-first cleanup of old artifact versions,
-// and the approval-first reset of browser data. Built from the shared settings layout (section, card, settings-row).
+// Settings "Penyimpanan" page: disk usage per type, database backups, the approval-first cleanup of old
+// artifact versions, and the approval-first reset of browser data. Built from the shared settings layout (section, card, settings-row).
 
 import type { CleanupPreview } from '../core/artifact-retention.js';
+import type { BackupStatus } from '../core/store/backup.js';
 import { formatBytes } from '../core/format-bytes.js';
-import { t } from '../core/i18n/index.js';
+import { getLocale, t } from '../core/i18n/index.js';
 import type { StorageUsage } from '../core/storage-usage.js';
 import { createUiButton } from './primitives.js';
 import { setButtonBusy } from './spinner.js';
@@ -14,6 +15,7 @@ export interface StorageSettingsHandlers {
   previewCleanup: () => Promise<CleanupPreview>;
   runCleanup: () => Promise<void>;
   clearBrowserData?: () => Promise<void>;
+  backups?: { status: () => Promise<BackupStatus>; create: () => Promise<void> };
 }
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] {
@@ -55,7 +57,12 @@ export function createStorageSettings(handlers: StorageSettingsHandlers) {
       const usage = await handlers.measureStorage();
       const preview = await handlers.previewCleanup();
       if (current !== sequence) return;
-      const sections = [usageSection(usage), cleanupSection(preview)];
+      const backups = handlers.backups;
+      const status = await backups?.status();
+      if (current !== sequence) return;
+      const sections = [usageSection(usage)];
+      if (backups && status) sections.push(backupSection(backups, status));
+      sections.push(cleanupSection(preview));
       if (handlers.clearBrowserData) sections.push(browserSection(handlers.clearBrowserData));
       el.replaceChildren(...sections);
     } catch {
@@ -79,6 +86,32 @@ export function createStorageSettings(handlers: StorageSettingsHandlers) {
       element('span', 'settings-storage-size', sizeText(bytes)),
     ));
     return settingsSection(t('storage_page.usage_heading'), t('storage_page.usage_desc'), ...rows);
+  }
+
+  function backupSection(backups: NonNullable<StorageSettingsHandlers['backups']>, status: BackupStatus): HTMLElement {
+    const text = status.lastAt === null ? t('storage_page.backup_none') : t('storage_page.backup_last', {
+      date: new Intl.DateTimeFormat(getLocale(), { dateStyle: 'long', timeStyle: 'short' }).format(status.lastAt),
+      count: status.count,
+      size: formatBytes(status.bytes),
+    });
+    const message = messageLabel(text);
+    const create = createUiButton({
+      label: t('storage_page.backup_now'), size: 'sm', className: 'settings-backup-now',
+      onClick: async () => {
+        setButtonBusy(create, true, t('storage_page.backup_running'));
+        try {
+          await backups.create();
+          await show();
+        } catch {
+          setButtonBusy(create, false);
+          message.set(t('storage_page.backup_failed'), true);
+        }
+      },
+    });
+    const actions = element('div', 'settings-storage-actions');
+    actions.append(create);
+    return settingsSection(t('storage_page.backup_heading'), t('storage_page.backup_desc'),
+      settingsRow('settings-storage-action settings-storage-backup', message.label, actions));
   }
 
   function cleanupSection(preview: CleanupPreview): HTMLElement {

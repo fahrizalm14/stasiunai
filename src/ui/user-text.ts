@@ -1,11 +1,17 @@
 // Light Markdown for user-written text (chat bubbles and composer preview): lists, paragraphs, fenced code,
 // inline code and bold. Builds DOM nodes with textContent only, so raw text never becomes HTML.
 
+import { parseGitHubLink } from '../core/github-links.js';
+
 const BULLET = /^(\s*)[-*•]\s+(.*)$/;
 const NUMBER = /^(\s*)(\d+)[.)]\s+(.*)$/;
 const FENCE = /^\s*```/;
+const ISSUE_URL = String.raw`https?://github\.com/[\w-]+/[\w.-]+/issues/[1-9]\d*/?(?:[?#][^\s<>()]*)?`;
+const INLINE = new RegExp(
+  String.raw`(` + '`[^`\\n]+`' + String.raw`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(${ISSUE_URL}\)|${ISSUE_URL}(?![\w/]))`, 'i',
+);
+const ISSUE_MARKDOWN = new RegExp(String.raw`^\[([^\]\n]+)\]\((${ISSUE_URL})\)$`, 'i');
 const HAS_MARKDOWN = /(^|\n)\s*([-*•]|\d+[.)])\s|`|\*\*/;
-const INLINE = /(`[^`\n]+`|\*\*[^*\n]+\*\*)/;
 
 /**
  * Append text with inline code and bold to a parent node.
@@ -22,7 +28,16 @@ function appendInline(parent: HTMLElement, text: string): void {
       strong.textContent = part.slice(2, -2);
       parent.append(strong);
     } else {
-      parent.append(document.createTextNode(part));
+      const markdown = ISSUE_MARKDOWN.exec(part);
+      const issue = parseGitHubLink(markdown?.[2] ?? part, 'issues');
+      if (issue) {
+        const link = document.createElement('a');
+        link.href = issue.url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = markdown?.[1] ?? part;
+        parent.append(link);
+      } else parent.append(document.createTextNode(part));
     }
   }
 }
@@ -31,7 +46,7 @@ function appendInline(parent: HTMLElement, text: string): void {
  * Render user text into `target`, replacing its children. Plain text stays one text node.
  */
 export function renderUserText(target: HTMLElement, text: string): void {
-  if (!HAS_MARKDOWN.test(text)) {
+  if (!HAS_MARKDOWN.test(text) && !INLINE.test(text)) {
     target.textContent = text;
     return;
   }

@@ -309,6 +309,8 @@ export function sanitizeStepInfo(value: unknown): StepInfo | undefined {
   }
   const command = str(field(value, 'command'));
   if (command) info.command = clip(command);
+  const createdPullRequest = str(field(value, 'createdPullRequest'));
+  if (op === 'command' && createdPullRequest) info.createdPullRequest = clip(createdPullRequest);
   const files = field(value, 'files');
   if (isList(files)) info.files = files.flatMap((file): FileChange[] => sanitizeFile(file));
   const todos = field(value, 'todos');
