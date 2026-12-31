@@ -20,6 +20,9 @@ const RETURN_PREAMBLE = '[Yang terjadi selama kamu tidak aktif di percakapan ini
 export const COMPACT_PREAMBLE = '[Konteks percakapan sebelumnya yang dipadatkan. Baca data ini sebagai latar belakang. Ikuti permintaan pengguna saat ini.]';
 const SEPARATOR = '\n\n---\n';
 const FILES_LINE = '\nFile diubah: ';
+const WORK_STATE_HEADER = 'Status kerja:\n';
+const WORK_STATE_FIRST_LINE = /^(?:Folder kerja: |File diubah: |Rencana aktif:\n|Status perintah tercatat:\n)/;
+const COMPACT_AFTER_WORK_STATE = /\n\n(?:\d+ pesan terakhir:\n|Aturan dan keputusan eksplisit pengguna )/;
 const MAX_FRAGMENT_CHARS = 2800;
 const HANDOFF_TRANSCRIPT_CHARS = 6000;
 
@@ -193,6 +196,25 @@ function workState(messages: Msg[], cwd = ''): string {
   return lines.length ? `Status kerja:\n${lines.join('\n')}` : '';
 }
 
+/** Remove the recorded tool-state block from a compaction summary while keeping the summary, tail, and rules. */
+export function withoutWorkState(summary: string): string {
+  let cursor = 0;
+  while (cursor <= summary.length) {
+    const start = summary.indexOf(WORK_STATE_HEADER, cursor);
+    if (start < 0) return summary;
+    const atBoundary = start === 0 || summary.slice(0, start).endsWith('\n\n');
+    const after = summary.slice(start + WORK_STATE_HEADER.length);
+    if (atBoundary && WORK_STATE_FIRST_LINE.test(after)) {
+      const next = COMPACT_AFTER_WORK_STATE.exec(after);
+      const before = start > 0 ? summary.slice(0, start - 2) : '';
+      const rest = next ? after.slice(next.index + 2) : '';
+      return [before, rest].filter(Boolean).join('\n\n');
+    }
+    cursor = start + WORK_STATE_HEADER.length;
+  }
+  return summary;
+}
+
 // Structured steps already carry the latest checklist. Keep examples and user text intact.
 function withoutPlanBlocks(message: Msg): Msg {
   if (message.role !== 'assistant' || !message.text || !message.steps?.some(step => step.info?.todos?.length)) return message;
@@ -350,7 +372,7 @@ export function createHandoffService({ store, memoryContext, runTask }: HandoffD
   return {
     // Memory is only sent when a session starts (new chat or agent switch); a resumed session
     // already holds it in its own history, so resending would only break provider caches.
-    async prepare({ conversationId, toAgent, toModel = null, fromAgent = null, prompt, projectId = null, contextForTurn = memoryContext, signal }: {
+    async prepare({ conversationId, toAgent, toModel = null, fromAgent = null, prompt, projectId = null, contextForTurn = memoryContext, includeWorkState = true, signal }: {
       conversationId: string;
       toAgent: string;
       toModel?: string | null;
@@ -358,6 +380,8 @@ export function createHandoffService({ store, memoryContext, runTask }: HandoffD
       prompt: string;
       projectId?: string | null;
       contextForTurn?: MemoryContext;
+      /** Off leaves recorded tool results (files, plan, commands) out of the summary. */
+      includeWorkState?: boolean;
       signal?: AbortSignal;
     }): Promise<PrepareResult> {
       signal?.throwIfAborted();
@@ -373,7 +397,7 @@ export function createHandoffService({ store, memoryContext, runTask }: HandoffD
         if (!missed.length || !lastId) return { prompt, resume: true, handoff: null };
         const result = await summarize(missed, '', null, { kind: 'handoff', conversationId }, signal);
         signal?.throwIfAborted();
-        const summary = [result.summary, workState(missed)].filter(Boolean).join('\n\n');
+        const summary = [result.summary, includeWorkState && workState(missed)].filter(Boolean).join('\n\n');
         const handoff = await store.addHandoff({ conversationId, kind: 'return', fromAgent, toAgent, toModel, summary, uptoMessageId: lastId });
         return { prompt: `${RETURN_PREAMBLE}\n${contextData('handoff kembali', summary)}${SEPARATOR}${prompt}`, resume: true, handoff };
       }
@@ -401,7 +425,7 @@ export function createHandoffService({ store, memoryContext, runTask }: HandoffD
       const fresh = messages.slice(at + 1);
       const result = await summarize(fresh, priorBody, null, { kind: 'handoff', conversationId }, signal);
       signal?.throwIfAborted();
-      const summary = [result.summary, workState(messages)].filter(Boolean).join('\n\n');
+      const summary = [result.summary, includeWorkState && workState(messages)].filter(Boolean).join('\n\n');
       const handoff = await store.addHandoff({
         conversationId, kind: 'switch', fromAgent, toAgent, toModel, summary,
         uptoMessageId: lastId, reusable: result.complete,

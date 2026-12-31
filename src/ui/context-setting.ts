@@ -1,5 +1,5 @@
-// Settings switch for carrying earlier chat and tool output into the next message, with a log of recent turns.
-// App instructions, memory, skills, MCP and permission rules are not part of this switch.
+// Settings switch for tool results in agent-switch summaries, with a log of recent turns.
+// The CLI session, summaries, app instructions, memory, skills, MCP and permission rules are not part of this switch.
 
 import { getLocale, t } from '../core/i18n/index.js';
 import type { LogEntry } from '../core/log/logger.js';

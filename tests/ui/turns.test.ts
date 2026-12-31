@@ -1226,3 +1226,37 @@ test('the agent sees the current device on each turn without adding it to user m
   expect(prompts[1]).toContain('serial:ABC');
   expect(prompts[1]).not.toContain('avd:Pixel');
 });
+
+test('context off skips unfinished plan notes from interrupted turns while keeping the CLI session', async () => {
+  for (const historyOff of [true, false]) {
+    const prompts: string[] = [];
+    const seenSessionIds: Array<string | undefined> = [];
+    const store = createStore();
+    store.state.platformMode = 'bridge';
+    const conv = store.getActiveConversation();
+    conv.loaded = true;
+    conv.activeAgent = 'claude';
+    conv.activeModel = 'm';
+    conv.sessions.claude = 's-existing';
+    conv.messages.push({
+      id: 'ast-prev', role: 'assistant', createdAt: 1, agent: 'claude', model: 'm', text: 'terhenti', status: 'stopped',
+      steps: [{ id: 'p1', kind: 'plan', title: 'Rencana', detail: '', state: 'done', info: { op: 'todo', todos: [{ text: 'Rapikan tes', status: 'in_progress' }] } }],
+    });
+    store.state.modelsByAgent.claude = [{ id: 'm', label: 'M', efforts: [] }];
+    const turns = createChatTurns({
+      store, getPlatform: () => ({ id: 'test', kind: 'fake' }) as unknown as Platform, scheduleFrame: queueMicrotask,
+      getChats: () => ({ async create() { return { id: conv.id }; }, async beginTurn() { return { id: 't' }; }, recordEvent() {} } as unknown as ChatRepo),
+      prepareContext: async ({ prompt }) => ({ prompt, resume: true, historyOff }),
+      startTurn: async function* (_platform, _agent, input) {
+        prompts.push(input.prompt);
+        seenSessionIds.push(input.sessionId);
+        yield { type: 'done', status: 'success' };
+      },
+    });
+    expect(turns.send('lanjut')).toBe(true);
+    while (conv.running) await Bun.sleep(2);
+    expect(seenSessionIds).toEqual(['s-existing']);
+    expect(prompts[0].includes('Rencana dari giliran yang terhenti')).toBe(!historyOff);
+    expect(prompts[0].includes('Rapikan tes')).toBe(!historyOff);
+  }
+});

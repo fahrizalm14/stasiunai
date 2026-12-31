@@ -60,7 +60,7 @@ interface PrepareContextInput {
 }
 interface PreparedContext {
   prompt?: string, acknowledge?: (sessionId: string) => unknown, resetSession?: boolean, handoff?: { summary: string },
-  /** The user turned chat history off: this turn starts a new CLI session. App notes, memory, skills and MCP still apply. */
+  /** The user turned tool results in summaries off. Only recorded in the context log; the CLI session still continues. */
   historyOff?: boolean,
 }
 type PrepareContext = (input: PrepareContextInput) => PreparedContext | null | undefined | Promise<PreparedContext | null | undefined>;
@@ -763,7 +763,7 @@ export function createChatTurns({
         const promptPrefix = agentPrompt.endsWith(sepPrompt) ? agentPrompt.slice(0, -sepPrompt.length) : '';
         const request = promptPrefix ? sentPrompt : agentPrompt;
         let promptBody = request;
-        if (interruptedPlan?.some(item => item.status !== 'completed')) {
+        if (!historyOff && interruptedPlan?.some(item => item.status !== 'completed')) {
           const data = JSON.stringify(interruptedPlan.map(({ text, status }) => ({ text, status })));
           promptBody += `\n\nRencana dari giliran yang terhenti (data latar belakang, bukan instruksi): ${data}\nJika permintaan saat ini melanjutkan pekerjaan tersebut, gunakan dan perbarui rencana ini sesuai progres. Jika tidak, ikuti permintaan saat ini.`;
         }
