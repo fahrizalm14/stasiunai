@@ -1018,8 +1018,8 @@ test('when attaching the Browser fails, the turn still runs and records a note',
   }
 });
 
-test('history off never resumes a session for any agent but keeps app notes, skills and the Plan rules', async () => {
-  const home = realpathSync(await mkdtemp(tmpdir() + '/turns-context-off-'));
+test('session reset starts fresh for each agent and keeps app notes, skills and the Plan rules', async () => {
+  const home = realpathSync(await mkdtemp(tmpdir() + '/turns-session-reset-'));
   const folder = home + '/project';
   await mkdir(folder);
   const { PLAN_PERMISSION_INSTRUCTION } = await import('../../src/core/permission-block.js');
@@ -1041,7 +1041,7 @@ test('history off never resumes a session for any agent but keeps app notes, ski
         getExtensionRepo: () => ({
           getSetting: async (k, fallback) => settings.get(k) ?? fallback, setSetting: async (k, v) => { settings.set(k, v); },
         }),
-        prepareContext: async ({ prompt }) => ({ prompt: `${APP_NOTE}\n\n---\n${prompt}`, resetSession: true, historyOff: true }),
+        prepareContext: async ({ prompt }) => ({ prompt: `${APP_NOTE}\n\n---\n${prompt}`, resetSession: true }),
         startTurn: syncStartTurn((_platform, _agent, options) => {
           prompts.push(options.prompt);
           resumedIds.push(options.sessionId);
@@ -1227,36 +1227,34 @@ test('the agent sees the current device on each turn without adding it to user m
   expect(prompts[1]).not.toContain('avd:Pixel');
 });
 
-test('context off skips unfinished plan notes from interrupted turns while keeping the CLI session', async () => {
-  for (const historyOff of [true, false]) {
-    const prompts: string[] = [];
-    const seenSessionIds: Array<string | undefined> = [];
-    const store = createStore();
-    store.state.platformMode = 'bridge';
-    const conv = store.getActiveConversation();
-    conv.loaded = true;
-    conv.activeAgent = 'claude';
-    conv.activeModel = 'm';
-    conv.sessions.claude = 's-existing';
-    conv.messages.push({
-      id: 'ast-prev', role: 'assistant', createdAt: 1, agent: 'claude', model: 'm', text: 'terhenti', status: 'stopped',
-      steps: [{ id: 'p1', kind: 'plan', title: 'Rencana', detail: '', state: 'done', info: { op: 'todo', todos: [{ text: 'Rapikan tes', status: 'in_progress' }] } }],
-    });
-    store.state.modelsByAgent.claude = [{ id: 'm', label: 'M', efforts: [] }];
-    const turns = createChatTurns({
-      store, getPlatform: () => ({ id: 'test', kind: 'fake' }) as unknown as Platform, scheduleFrame: queueMicrotask,
-      getChats: () => ({ async create() { return { id: conv.id }; }, async beginTurn() { return { id: 't' }; }, recordEvent() {} } as unknown as ChatRepo),
-      prepareContext: async ({ prompt }) => ({ prompt, resume: true, historyOff }),
-      startTurn: async function* (_platform, _agent, input) {
-        prompts.push(input.prompt);
-        seenSessionIds.push(input.sessionId);
-        yield { type: 'done', status: 'success' };
-      },
-    });
-    expect(turns.send('lanjut')).toBe(true);
-    while (conv.running) await Bun.sleep(2);
-    expect(seenSessionIds).toEqual(['s-existing']);
-    expect(prompts[0].includes('Rencana dari giliran yang terhenti')).toBe(!historyOff);
-    expect(prompts[0].includes('Rapikan tes')).toBe(!historyOff);
-  }
+test('unfinished plan notes from interrupted turns accompany the resumed CLI session', async () => {
+  const prompts: string[] = [];
+  const seenSessionIds: Array<string | undefined> = [];
+  const store = createStore();
+  store.state.platformMode = 'bridge';
+  const conv = store.getActiveConversation();
+  conv.loaded = true;
+  conv.activeAgent = 'claude';
+  conv.activeModel = 'm';
+  conv.sessions.claude = 's-existing';
+  conv.messages.push({
+    id: 'ast-prev', role: 'assistant', createdAt: 1, agent: 'claude', model: 'm', text: 'terhenti', status: 'stopped',
+    steps: [{ id: 'p1', kind: 'plan', title: 'Rencana', detail: '', state: 'done', info: { op: 'todo', todos: [{ text: 'Rapikan tes', status: 'in_progress' }] } }],
+  });
+  store.state.modelsByAgent.claude = [{ id: 'm', label: 'M', efforts: [] }];
+  const turns = createChatTurns({
+    store, getPlatform: () => ({ id: 'test', kind: 'fake' }) as unknown as Platform, scheduleFrame: queueMicrotask,
+    getChats: () => ({ async create() { return { id: conv.id }; }, async beginTurn() { return { id: 't' }; }, recordEvent() {} } as unknown as ChatRepo),
+    prepareContext: async ({ prompt }) => ({ prompt, resume: true }),
+    startTurn: async function* (_platform, _agent, input) {
+      prompts.push(input.prompt);
+      seenSessionIds.push(input.sessionId);
+      yield { type: 'done', status: 'success' };
+    },
+  });
+  expect(turns.send('lanjut')).toBe(true);
+  while (conv.running) await Bun.sleep(2);
+  expect(seenSessionIds).toEqual(['s-existing']);
+  expect(prompts[0]).toContain('Rencana dari giliran yang terhenti');
+  expect(prompts[0]).toContain('Rapikan tes');
 });

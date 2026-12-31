@@ -61,7 +61,6 @@ interface PrepareContextInput {
 interface PreparedContext {
   prompt?: string, acknowledge?: (sessionId: string) => unknown, resetSession?: boolean, handoff?: { summary: string },
   /** The user turned tool results in summaries off. Only recorded in the context log; the CLI session still continues. */
-  historyOff?: boolean,
 }
 type PrepareContext = (input: PrepareContextInput) => PreparedContext | null | undefined | Promise<PreparedContext | null | undefined>;
 
@@ -611,7 +610,6 @@ export function createChatTurns({
     let sessionNote: string | undefined;
     let reportedSessionId: string | undefined;
     let acknowledgeContext: ((sessionId: string) => unknown) | undefined;
-    let historyOff = false;
     let estimate: ReturnType<typeof estimatePrompt> | null = null;
     const resumed = Boolean(options.sessionId);
     function useFallbackInstructions() {
@@ -719,7 +717,6 @@ export function createChatTurns({
               });
               agentPrompt = prepared?.prompt || sentPrompt;
               acknowledgeContext = prepared?.acknowledge;
-              historyOff = prepared?.historyOff === true;
               if (prepared?.resetSession) {
                 delete options.sessionId;
                 delete context.sessionId;
@@ -763,7 +760,7 @@ export function createChatTurns({
         const promptPrefix = agentPrompt.endsWith(sepPrompt) ? agentPrompt.slice(0, -sepPrompt.length) : '';
         const request = promptPrefix ? sentPrompt : agentPrompt;
         let promptBody = request;
-        if (!historyOff && interruptedPlan?.some(item => item.status !== 'completed')) {
+        if (interruptedPlan?.some(item => item.status !== 'completed')) {
           const data = JSON.stringify(interruptedPlan.map(({ text, status }) => ({ text, status })));
           promptBody += `\n\nRencana dari giliran yang terhenti (data latar belakang, bukan instruksi): ${data}\nJika permintaan saat ini melanjutkan pekerjaan tersebut, gunakan dan perbarui rencana ini sesuai progres. Jika tidak, ikuti permintaan saat ini.`;
         }
@@ -1095,7 +1092,7 @@ export function createChatTurns({
       }
       if (!adoption) {
         logTurnContext(logRef, {
-          enabled: !historyOff, resumed: resumed && Boolean(options.sessionId), model, sent: estimate, usage: message.usage,
+          resumed: resumed && Boolean(options.sessionId), model, sent: estimate, usage: message.usage,
         });
       }
       logTurnEnd(logRef, {

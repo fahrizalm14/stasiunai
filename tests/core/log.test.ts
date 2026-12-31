@@ -107,13 +107,13 @@ test('turn context lines carry sizes only and read back newest first', () => inT
   await log.attach(platform);
   const parts = { instructions: 60, context: 20, extensions: 10, device: 0, request: 5, session: 5 };
   const usage = { inputTokens: 100, cacheReadTokens: 40, outputTokens: 7, contextWindow: 200000, note: PROMPT };
-  logTurnContext({ chatId: 'c', turnId: 't1', agent: 'codex' }, { enabled: true, resumed: false, model: 'm', sent: { total: 100, parts }, usage }, log);
-  logTurnContext({ chatId: 'c', turnId: 't2', agent: 'agy' }, { enabled: false, resumed: true, sent: null, usage: null }, log);
+  logTurnContext({ chatId: 'c', turnId: 't1', agent: 'codex' }, { resumed: false, model: 'm', sent: { total: 100, parts }, usage }, log);
+  logTurnContext({ chatId: 'c', turnId: 't2', agent: 'agy' }, { resumed: true, sent: null, usage: null }, log);
   await log.flush();
   await writeFile(`${home}/.stasiunai/logs/app.jsonl`, `${await readFile(`${home}/.stasiunai/logs/app.jsonl`, 'utf8')}{"event":"turn-context"`);
   const entries = await readRecentTurnContext(platform);
   expect(entries.map(entry => entry.turnId)).toEqual(['t2', 't1']);
-  expect(entries[0]).toMatchObject({ contextMode: 'off', sessionMode: 'resumed' });
+  expect(entries[0]).toMatchObject({ contextMode: 'on', sessionMode: 'resumed' });
   expect(entries[0].inputTokens).toBeUndefined();
   expect(entries[1]).toMatchObject({ contextMode: 'on', sessionMode: 'new', sentTotal: 100, sentInstructions: 60, inputTokens: 100, cacheReadTokens: 40, outputTokens: 7 });
   expect(JSON.stringify(entries)).not.toContain('rahasiakan');

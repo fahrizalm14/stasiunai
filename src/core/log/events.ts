@@ -31,8 +31,6 @@ export function logTurnEnd(ref: TurnRef, outcome: TurnOutcome, omit: readonly st
 }
 
 export interface TurnContext {
-  /** False when the user turned off carrying earlier chat and tool output. */
-  enabled: boolean;
   resumed: boolean;
   model?: string | null | undefined;
   /** Estimated size of what the app sent, or null when nothing was sent. */
@@ -50,7 +48,7 @@ export function logTurnContext(ref: TurnRef, context: TurnContext, log: Logger =
   log.info('turn', 'turn-context', {
     ...ref,
     model: context.model ?? undefined,
-    contextMode: context.enabled ? 'on' : 'off',
+    contextMode: 'on',
     sessionMode: context.resumed ? 'resumed' : 'new',
     ...(sent ? {
       sentTotal: sent.total, sentInstructions: sent.parts.instructions, sentContext: sent.parts.context,

@@ -815,8 +815,6 @@ function mountChatShell() {
     remote: remoteController.settingsHandlers,
     diagnostics: createDiagnosticsHandlers(() => activePlatform),
     context: {
-      getEnabled: () => memory.getContextEnabled(),
-      setEnabled: enabled => memory.setContextEnabled(enabled),
       async readLog() {
         await appLog.flush();
         return activePlatform ? readRecentTurnContext(activePlatform) : [];
