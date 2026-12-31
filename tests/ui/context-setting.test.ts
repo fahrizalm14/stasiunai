@@ -18,7 +18,7 @@ test('context switch saves its value, restores it on failure and lists logged tu
   });
   root.append(settings.el);
   await settings.sync(true);
-  expect(settings.el.textContent).toContain('Riwayat mati');
+  expect(settings.el.textContent).toContain('Tanpa hasil alat');
   expect(settings.el.textContent).toContain('345');
 
   const control = () => requireElement(settings.el, '.ui-switch');

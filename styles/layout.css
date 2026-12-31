@@ -930,7 +930,7 @@ html:is([data-platform="desktop"], [data-platform="tauri"]) .app-shell.is-sideba
   padding: 6px 24px 14px;
 }
 
-.messages-pane:has(+ .composer-shell.is-chat-start) {
+.messages-pane:has(~ .composer-shell.is-chat-start) {
   display: none;
 }
 

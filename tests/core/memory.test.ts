@@ -323,56 +323,77 @@ test('extraction mode defaults to off, reads the old switch as suggest, and reje
   await expect(services.setExtractMode('x')).rejects.toThrow('Mode memori');
 }));
 
-test('history off starts a new session every turn for each agent but keeps instructions and memory', () => withStoreDir(async dir => {
+test('context off resumes the same agent session and keeps switch summaries without tool results', () => withStoreDir(async dir => {
   const { platform: rec } = recordingPlatform(dir);
   const repo = await openStore(platform, { dir });
-  const chat = must(await repo.createConversation({}), 'chat');
   const services = createMemoryServices({ getPlatform: () => rec, getRepo: () => repo, root: `${dir}/.stasiunai` });
-  await must(services.services(), 'services').scopes.global.put(fact('bahasa', { description: 'Jawab dalam Bahasa Indonesia' }));
-  expect(await services.getContextEnabled()).toBe(true);
-  await services.setContextEnabled(false);
-  expect(await services.getContextEnabled()).toBe(false);
+  const steps = [{ id: 'f', kind: 'file' as const, title: 'Edit', detail: '', state: 'done' as const, info: { op: 'edit' as const, path: 'src/lama.ts' } }];
 
-  for (const toAgent of ['claude', 'codex', 'agy']) {
-    let sessionId: string | undefined;
-    for (const turn of [1, 2]) {
-      await repo.addMessage({ conversationId: chat.id, role: 'user', text: `RAHASIA_LAMA ${toAgent}` });
-      const input = { conversationId: chat.id, toAgent, fromAgent: 'claude', cwd: dir, prompt: `Pesan ${turn}` };
-      const sent = await services.prepareContext(sessionId ? { ...input, sessionId } : input);
-      expect(sent).toMatchObject({ resume: false, resetSession: true, historyOff: true, handoff: null });
-      expect(sent.prompt.startsWith(APP_NOTE)).toBe(true);
-      expect(sent.prompt).toContain('Jawab dalam Bahasa Indonesia');
-      expect(sent.prompt.endsWith(`\n\n---\nPesan ${turn}`)).toBe(true);
-      expect(sent.prompt).not.toContain('RAHASIA_LAMA');
-      sessionId = `s-${toAgent}-${turn}`;
-      const session = must(await repo.saveAgentSession({ conversationId: chat.id, agent: toAgent, sessionId }), 'session');
-      await repo.addMessage({ conversationId: chat.id, role: 'assistant', agent: toAgent, agentSessionId: session.id, text: 'Oke.' });
-      await must(sent.acknowledge, 'acknowledge')(sessionId);
+  for (const enabled of [false, true]) {
+    await services.setContextEnabled(enabled);
+    expect(await services.getContextEnabled()).toBe(enabled);
+    for (const [agent, other] of [['claude', 'codex'], ['codex', 'agy'], ['agy', 'claude']] as const) {
+      const chat = must(await repo.createConversation({}), 'chat');
+      const answer = async (by: string, sessionId: string) => {
+        await repo.addMessage({ conversationId: chat.id, role: 'user', text: `Tugas ${by}` });
+        const session = must(await repo.saveAgentSession({ conversationId: chat.id, agent: by, sessionId }), 'session');
+        await repo.addMessage({ conversationId: chat.id, role: 'assistant', agent: by, agentSessionId: session.id, text: 'Oke.', steps });
+      };
+      const input = { conversationId: chat.id, cwd: dir, prompt: 'Lanjut' };
+      await answer(agent, 's-own');
+
+      const same = await services.prepareContext({ ...input, toAgent: agent, fromAgent: agent, sessionId: 's-own' });
+      expect(same).toMatchObject({ resume: true, handoff: null, historyOff: !enabled });
+      expect(same).not.toHaveProperty('resetSession');
+      expect(same.prompt.startsWith(APP_NOTE)).toBe(true);
+      await must(same.acknowledge, 'acknowledge')('s-own');
+      const next = await services.prepareContext({ ...input, toAgent: agent, fromAgent: agent, sessionId: 's-own' });
+      expect(next).toMatchObject({ resume: true, prompt: 'Lanjut', handoff: null, historyOff: !enabled });
+      expect(next).not.toHaveProperty('resetSession');
+
+      const switched = await services.prepareContext({ ...input, toAgent: other, fromAgent: agent });
+      expect(switched).toMatchObject({ resume: false, handoff: { kind: 'switch' } });
+      expect(switched.prompt).toContain('handoff pindah agen');
+      expect(switched.prompt.includes('src/lama.ts')).toBe(enabled);
+
+      await answer(other, 's-other');
+      const back = await services.prepareContext({ ...input, toAgent: agent, fromAgent: other, sessionId: 's-own' });
+      expect(back).toMatchObject({ resume: true, handoff: { kind: 'return' } });
+      expect(back.prompt).toContain('handoff kembali');
+      expect(back.prompt.includes('src/lama.ts')).toBe(enabled);
     }
   }
-
-  await services.setContextEnabled(true);
-  const back = await services.prepareContext({ conversationId: chat.id, toAgent: 'agy', cwd: dir, sessionId: 's-agy-2', prompt: 'lagi' });
-  expect(back).toMatchObject({ resume: true, prompt: 'lagi' });
 }));
 
-test('history off holds a compaction summary until history is on again', () => withStoreDir(async dir => {
+test('context off still sends a compaction summary once without tool results', () => withStoreDir(async dir => {
   const { platform: rec } = recordingPlatform(dir);
   const repo = await openStore(platform, { dir });
-  const chat = must(await repo.createConversation({}), 'chat');
   const services = createMemoryServices({ getPlatform: () => rec, getRepo: () => repo, root: `${dir}/.stasiunai` });
-  const session = must(await repo.saveAgentSession({ conversationId: chat.id, agent: 'claude', sessionId: 's-old' }), 'session');
-  await repo.addMessage({ conversationId: chat.id, role: 'user', text: 'Obrolan lama' });
-  await repo.addMessage({ conversationId: chat.id, role: 'assistant', agent: 'claude', agentSessionId: session.id, text: 'Oke.' });
-  expect(await services.compactConversation({ id: chat.id, persisted: true, activeAgent: 'claude', cwd: dir, sessions: { claude: 's-old' } })).not.toBeNull();
-  const input = { conversationId: chat.id, toAgent: 'claude', cwd: dir, prompt: 'Lanjut' };
-  await services.setContextEnabled(false);
-  const off = await services.prepareContext(input);
-  expect(off.prompt).not.toContain('Obrolan lama');
-  await repo.saveAgentSession({ conversationId: chat.id, agent: 'claude', sessionId: 's-new' });
-  await must(off.acknowledge, 'acknowledge')('s-new');
-  await services.setContextEnabled(true);
-  expect((await services.prepareContext({ ...input, sessionId: 's-new' })).prompt).toContain('Obrolan lama');
+  const steps = [
+    { id: 'f', kind: 'file' as const, title: 'Edit', detail: '', state: 'done' as const, info: { op: 'edit' as const, path: 'src/lama.ts' } },
+    { id: 'p', kind: 'plan' as const, title: 'Rencana', detail: '', state: 'done' as const, info: { op: 'todo' as const, todos: [{ text: 'Cek hasil', status: 'in_progress' as const }] } },
+    { id: 'c', kind: 'command' as const, title: 'bun test', detail: '', state: 'error' as const, info: { op: 'command' as const, command: 'bun test' } },
+  ];
+
+  for (const enabled of [false, true]) {
+    const chat = must(await repo.createConversation({}), 'chat');
+    const session = must(await repo.saveAgentSession({ conversationId: chat.id, agent: 'claude', sessionId: 's-old' }), 'session');
+    await repo.addMessage({ conversationId: chat.id, role: 'user', text: 'Gunakan TypeScript strict. Obrolan lama' });
+    await repo.addMessage({ conversationId: chat.id, role: 'assistant', agent: 'claude', agentSessionId: session.id, text: 'Oke.', steps });
+    expect(await services.compactConversation({ id: chat.id, persisted: true, activeAgent: 'claude', cwd: dir, sessions: { claude: 's-old' } })).not.toBeNull();
+    const input = { conversationId: chat.id, toAgent: 'claude', cwd: dir, prompt: 'Lanjut' };
+    await services.setContextEnabled(enabled);
+    const first = await services.prepareContext(input);
+    expect(first).toMatchObject({ resetSession: true, historyOff: !enabled });
+    expect(first.prompt).toContain('Obrolan lama');
+    expect(first.prompt).toContain('Gunakan TypeScript strict.');
+    expect(first.prompt.includes('Status kerja:')).toBe(enabled);
+    expect(first.prompt.includes('src/lama.ts')).toBe(enabled);
+    expect(first.prompt.includes('Cek hasil')).toBe(enabled);
+    await repo.saveAgentSession({ conversationId: chat.id, agent: 'claude', sessionId: 's-new' });
+    await must(first.acknowledge, 'acknowledge')('s-new');
+    expect(await services.prepareContext({ ...input, sessionId: 's-new' })).toMatchObject({ resume: true, prompt: 'Lanjut' });
+  }
 }));
 
 test('compactConversation resets the active session and injects compacted context with last 5 messages on next turn', () => withStoreDir(async dir => {

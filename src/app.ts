@@ -885,10 +885,9 @@ function mountChatShell() {
   openRemotePeerManageDialog = (host) => {
     remoteClientDialog.openManagePeer(host);
   };
-  // Mount isolated peer view alongside local chat views so switching hosts never mixes state.
-  if (messagesEl.parentElement) {
-    messagesEl.parentElement.insertBefore(remotePeerRuntime.el, messagesEl.nextSibling ?? null);
-  }
+  // Mount isolated peer view after local chat views so switching hosts never mixes state
+  // and messagesEl stays adjacent to composerEl.
+  mainEl.append(remotePeerRuntime.el);
 
   toaster = createToaster(shell);
   const contextMeter = createContextMeter(topbarContext, {
