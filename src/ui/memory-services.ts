@@ -3,7 +3,7 @@
 // instruction versions are delivered through later messages when needed.
 
 import { closeWarmProcesses } from '../core/agents/warm-pool.js';
-import { COMPACT_PREAMBLE, COMPACT_TAIL_MESSAGES, createHandoffService, withoutWorkState } from '../core/handoff.js';
+import { COMPACT_PREAMBLE, COMPACT_TAIL_MESSAGES, createHandoffService } from '../core/handoff.js';
 import { createExtractor } from '../core/memory/extract.js';
 import { applyMemoryAction, prepareMemoryAction } from '../core/memory/chat-actions.js';
 import { contextData } from '../core/memory/secrets.js';
@@ -32,7 +32,6 @@ const COMPACT_PREFIX = 'compactContext:';
 const USAGE_LEDGER_SETTING = 'internalUsageLedger:v1';
 const loadedLedgers = new WeakSet<object>();
 export const EXTRACT_MODE_SETTING = 'memory.extractMode';
-export const APP_CONTEXT_SETTING = 'context.enabled';
 const LEGACY_AUTO_EXTRACT_SETTING = 'memory.autoExtract';
 export const EXTRACT_MODES: readonly ExtractMode[] = ['off', 'suggest', 'auto'];
 
@@ -190,7 +189,6 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
       const { conversationId, toAgent, projectId } = input;
       const compactKey = `${COMPACT_PREFIX}${conversationId}:${toAgent}`;
       const pendingCompact = await repo.getSetting(compactKey, null);
-      const historyOff = (await repo.getSetting(APP_CONTEXT_SETTING, true)) === false;
       let worktreeNote = '';
       if (input.worktree?.path && input.worktree?.repo) {
         let setupCommand = null;
@@ -211,13 +209,11 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
         signal?.throwIfAborted();
         delivered = rows.at(-1)?.seq ?? 0;
         const memory = composeContext(snapshot, rows);
-        const compactSummary = historyOff ? withoutWorkState(pendingCompact.summary) : pendingCompact.summary;
         const partsList = [
           APP_NOTE,
           worktreeNote,
           memory && contextData('memori tersimpan', memory),
-          // Compaction replaced the CLI session, so its summary is sent even with tool results off.
-          compactSummary && `${COMPACT_PREAMBLE}\n${contextData('pemadatan', compactSummary)}`,
+          `${COMPACT_PREAMBLE}\n${contextData('pemadatan', pendingCompact.summary)}`,
           input.prompt,
         ].filter(Boolean);
         return {
@@ -225,7 +221,6 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
           resume: false,
           resetSession: true,
           handoff: null,
-          historyOff,
           async acknowledge(sessionId: string) {
             if (!sessionId) return;
             await repo.saveAgentContext({
@@ -238,7 +233,6 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
 
       const prepared = await parts.handoff.prepare({
         ...input,
-        includeWorkState: !historyOff,
         async contextForTurn() {
           snapshot = (await scopes.stablePrefix(projectId, { includeAppNote: false })).text;
           delivered = rows.at(-1)?.seq ?? 0;
@@ -277,7 +271,6 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
       if (update) prepared.prompt = `${update}\n\n---\n${prepared.prompt}`;
       return {
         ...prepared,
-        historyOff,
         async acknowledge(sessionId: string) {
           if (!sessionId) return;
           await repo.saveAgentContext({
@@ -341,17 +334,6 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
     async setExtractMode(mode: string): Promise<void> {
       if (!isExtractMode(mode)) throw new Error('Mode memori tidak dikenal.');
       await services()?.repo.setSetting(EXTRACT_MODE_SETTING, mode);
-    },
-
-    /** Whether agent-switch summaries include recorded tool results. The CLI session continues either way. */
-    async getContextEnabled(): Promise<boolean> {
-      return (await services()?.repo.getSetting(APP_CONTEXT_SETTING, true)) !== false;
-    },
-
-    async setContextEnabled(enabled: boolean): Promise<void> {
-      const parts = services();
-      if (!parts) throw new Error('Penyimpanan belum siap.');
-      await parts.repo.setSetting(APP_CONTEXT_SETTING, enabled);
     },
 
     /** User-confirmed removal of blocks older versions wrote into agent rules files. */

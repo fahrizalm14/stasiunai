@@ -323,49 +323,46 @@ test('extraction mode defaults to off, reads the old switch as suggest, and reje
   await expect(services.setExtractMode('x')).rejects.toThrow('Mode memori');
 }));
 
-test('context off resumes the same agent session and keeps switch summaries without tool results', () => withStoreDir(async dir => {
+test('legacy context setting preserves session resumption and includes work status in handoffs', () => withStoreDir(async dir => {
   const { platform: rec } = recordingPlatform(dir);
   const repo = await openStore(platform, { dir });
   const services = createMemoryServices({ getPlatform: () => rec, getRepo: () => repo, root: `${dir}/.stasiunai` });
   const steps = [{ id: 'f', kind: 'file' as const, title: 'Edit', detail: '', state: 'done' as const, info: { op: 'edit' as const, path: 'src/lama.ts' } }];
 
-  for (const enabled of [false, true]) {
-    await services.setContextEnabled(enabled);
-    expect(await services.getContextEnabled()).toBe(enabled);
-    for (const [agent, other] of [['claude', 'codex'], ['codex', 'agy'], ['agy', 'claude']] as const) {
-      const chat = must(await repo.createConversation({}), 'chat');
-      const answer = async (by: string, sessionId: string) => {
-        await repo.addMessage({ conversationId: chat.id, role: 'user', text: `Tugas ${by}` });
-        const session = must(await repo.saveAgentSession({ conversationId: chat.id, agent: by, sessionId }), 'session');
-        await repo.addMessage({ conversationId: chat.id, role: 'assistant', agent: by, agentSessionId: session.id, text: 'Oke.', steps });
-      };
-      const input = { conversationId: chat.id, cwd: dir, prompt: 'Lanjut' };
-      await answer(agent, 's-own');
+  await repo.setSetting('context.enabled', false);
+  for (const [agent, other] of [['claude', 'codex'], ['codex', 'agy'], ['agy', 'claude']] as const) {
+    const chat = must(await repo.createConversation({}), 'chat');
+    const answer = async (by: string, sessionId: string) => {
+      await repo.addMessage({ conversationId: chat.id, role: 'user', text: `Tugas ${by}` });
+      const session = must(await repo.saveAgentSession({ conversationId: chat.id, agent: by, sessionId }), 'session');
+      await repo.addMessage({ conversationId: chat.id, role: 'assistant', agent: by, agentSessionId: session.id, text: 'Oke.', steps });
+    };
+    const input = { conversationId: chat.id, cwd: dir, prompt: 'Lanjut' };
+    await answer(agent, 's-own');
 
-      const same = await services.prepareContext({ ...input, toAgent: agent, fromAgent: agent, sessionId: 's-own' });
-      expect(same).toMatchObject({ resume: true, handoff: null, historyOff: !enabled });
-      expect(same).not.toHaveProperty('resetSession');
-      expect(same.prompt.startsWith(APP_NOTE)).toBe(true);
-      await must(same.acknowledge, 'acknowledge')('s-own');
-      const next = await services.prepareContext({ ...input, toAgent: agent, fromAgent: agent, sessionId: 's-own' });
-      expect(next).toMatchObject({ resume: true, prompt: 'Lanjut', handoff: null, historyOff: !enabled });
-      expect(next).not.toHaveProperty('resetSession');
+    const same = await services.prepareContext({ ...input, toAgent: agent, fromAgent: agent, sessionId: 's-own' });
+    expect(same).toMatchObject({ resume: true, handoff: null });
+    expect(same).not.toHaveProperty('resetSession');
+    expect(same.prompt.startsWith(APP_NOTE)).toBe(true);
+    await must(same.acknowledge, 'acknowledge')('s-own');
+    const next = await services.prepareContext({ ...input, toAgent: agent, fromAgent: agent, sessionId: 's-own' });
+    expect(next).toMatchObject({ resume: true, prompt: 'Lanjut', handoff: null });
+    expect(next).not.toHaveProperty('resetSession');
 
-      const switched = await services.prepareContext({ ...input, toAgent: other, fromAgent: agent });
-      expect(switched).toMatchObject({ resume: false, handoff: { kind: 'switch' } });
-      expect(switched.prompt).toContain('handoff pindah agen');
-      expect(switched.prompt.includes('src/lama.ts')).toBe(enabled);
+    const switched = await services.prepareContext({ ...input, toAgent: other, fromAgent: agent });
+    expect(switched).toMatchObject({ resume: false, handoff: { kind: 'switch' } });
+    expect(switched.prompt).toContain('handoff pindah agen');
+    expect(switched.prompt).toContain('src/lama.ts');
 
-      await answer(other, 's-other');
-      const back = await services.prepareContext({ ...input, toAgent: agent, fromAgent: other, sessionId: 's-own' });
-      expect(back).toMatchObject({ resume: true, handoff: { kind: 'return' } });
-      expect(back.prompt).toContain('handoff kembali');
-      expect(back.prompt.includes('src/lama.ts')).toBe(enabled);
-    }
+    await answer(other, 's-other');
+    const back = await services.prepareContext({ ...input, toAgent: agent, fromAgent: other, sessionId: 's-own' });
+    expect(back).toMatchObject({ resume: true, handoff: { kind: 'return' } });
+    expect(back.prompt).toContain('handoff kembali');
+    expect(back.prompt).toContain('src/lama.ts');
   }
 }));
 
-test('context off still sends a compaction summary once without tool results', () => withStoreDir(async dir => {
+test('compaction sends work status once even with the legacy context setting off', () => withStoreDir(async dir => {
   const { platform: rec } = recordingPlatform(dir);
   const repo = await openStore(platform, { dir });
   const services = createMemoryServices({ getPlatform: () => rec, getRepo: () => repo, root: `${dir}/.stasiunai` });
@@ -375,22 +372,23 @@ test('context off still sends a compaction summary once without tool results', (
     { id: 'c', kind: 'command' as const, title: 'bun test', detail: '', state: 'error' as const, info: { op: 'command' as const, command: 'bun test' } },
   ];
 
-  for (const enabled of [false, true]) {
+  await repo.setSetting('context.enabled', false);
+  for (const agent of ['claude', 'codex', 'agy'] as const) {
     const chat = must(await repo.createConversation({}), 'chat');
-    const session = must(await repo.saveAgentSession({ conversationId: chat.id, agent: 'claude', sessionId: 's-old' }), 'session');
+    const session = must(await repo.saveAgentSession({ conversationId: chat.id, agent, sessionId: 's-old' }), 'session');
     await repo.addMessage({ conversationId: chat.id, role: 'user', text: 'Gunakan TypeScript strict. Obrolan lama' });
-    await repo.addMessage({ conversationId: chat.id, role: 'assistant', agent: 'claude', agentSessionId: session.id, text: 'Oke.', steps });
-    expect(await services.compactConversation({ id: chat.id, persisted: true, activeAgent: 'claude', cwd: dir, sessions: { claude: 's-old' } })).not.toBeNull();
-    const input = { conversationId: chat.id, toAgent: 'claude', cwd: dir, prompt: 'Lanjut' };
-    await services.setContextEnabled(enabled);
+    await repo.addMessage({ conversationId: chat.id, role: 'assistant', agent, agentSessionId: session.id, text: 'Oke.', steps });
+    expect(await services.compactConversation({ id: chat.id, persisted: true, activeAgent: agent, cwd: dir, sessions: { [agent]: 's-old' } })).not.toBeNull();
+    const input = { conversationId: chat.id, toAgent: agent, cwd: dir, prompt: 'Lanjut' };
     const first = await services.prepareContext(input);
-    expect(first).toMatchObject({ resetSession: true, historyOff: !enabled });
+    expect(first).toMatchObject({ resetSession: true });
     expect(first.prompt).toContain('Obrolan lama');
     expect(first.prompt).toContain('Gunakan TypeScript strict.');
-    expect(first.prompt.includes('Status kerja:')).toBe(enabled);
-    expect(first.prompt.includes('src/lama.ts')).toBe(enabled);
-    expect(first.prompt.includes('Cek hasil')).toBe(enabled);
-    await repo.saveAgentSession({ conversationId: chat.id, agent: 'claude', sessionId: 's-new' });
+    expect(first.prompt).toContain('Status kerja:');
+    expect(first.prompt).toContain('src/lama.ts');
+    expect(first.prompt).toContain('Cek hasil');
+    expect(first.prompt).toContain(String.raw`Status perintah tercatat:\n- [gagal] bun test`);
+    await repo.saveAgentSession({ conversationId: chat.id, agent, sessionId: 's-new' });
     await must(first.acknowledge, 'acknowledge')('s-new');
     expect(await services.prepareContext({ ...input, sessionId: 's-new' })).toMatchObject({ resume: true, prompt: 'Lanjut' });
   }
