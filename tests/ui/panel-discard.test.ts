@@ -21,7 +21,7 @@ function setup(root: HTMLElement, onTrash: (path: string) => void) {
     onFinished: async (_cwd, error) => { finished.push(error); },
   });
   flow.open(entries, true);
-  return { finished, confirm: () => requireElement(root, '.btn-primary').dispatchEvent(new Event('click')) };
+  return { finished, confirm: () => requireElement(root, '.ui-btn-danger').dispatchEvent(new Event('click')) };
 }
 
 test('closes the dialog after every file is discarded', () => withDOM(async root => {
@@ -98,7 +98,7 @@ test('counts staged new files in Trash confirmation and forwards rename origPath
 
   // Confirming rename + staged-new restores both rename paths and unstages staged-new before Trash.
   flow.open(mixed, true);
-  requireElement(root, '.btn-primary').dispatchEvent(new Event('click'));
+  requireElement(root, '.ui-btn-danger').dispatchEvent(new Event('click'));
   await waitFor(() => finished.length, 1);
   expect(finished).toEqual(['']);
   expect(calls.some(args => args.includes('restore') && args.includes('z.txt') && args.includes('a.txt'))).toBe(true);
