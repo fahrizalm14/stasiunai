@@ -22,7 +22,7 @@ const PERMISSION_META = {
 const ASK_PLATFORMS = ['desktop', 'tauri', 'bridge'];
 
 /** `platformMode` is the platform that runs the agent, which for the phone is the Mac. */
-function supportsAsk(conv: Conversation, platformMode: string | undefined): boolean {
+export function supportsAsk(conv: Pick<Conversation, 'activeAgent' | 'remote'>, platformMode: string | undefined): boolean {
   return conv.activeAgent === 'claude' ||
     (!(conv.activeAgent === 'agy' && conv.remote) && ASK_PLATFORMS.includes(platformMode ?? ''));
 }

@@ -6,6 +6,7 @@ import { canGrantTurnMcp } from '../core/turn-mcp.js';
 import { normalizeWorkFolder } from '../core/background-work.js';
 import { canGrantTurnNetwork } from '../core/turn-network.js';
 import { t } from '../core/i18n/index.js';
+import { canAutoAsk } from './auto-ask.js';
 import { getAgentLabel } from './agents.js';
 import { createQueueStrip } from './task-panel.js';
 import { createTaskQueue, type SubmitInput, type TaskTurns } from './task-queue.js';
@@ -189,6 +190,21 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     })();
   }
 
+  /** Continue a blocked Plan turn in Tanya, for this turn only; the chat keeps its own permission. */
+  async function continueInAsk(conv: Conversation, message: ChatMessage): Promise<void> {
+    const previousBlocked = message.blocked;
+    if (previousBlocked) message.blocked = { ...previousBlocked, state: 'resolved' };
+    const accepted = await queue.retry(conv, message, { permission: 'ask' }).catch(() => false);
+    if (accepted) {
+      if (isChatSeen(conv)) toast(t('mode_switch.auto_ask'));
+      return;
+    }
+    // The manual card and its usual notice take over.
+    message.blocked = previousBlocked;
+    store.notify();
+    notifyDone(conv, message);
+  }
+
   const queue = createTaskQueue({
     store, turns: turnsProxy,
     getRepo: () => persistence.getRepo(), getChats: () => persistence.getChatsService(),
@@ -201,6 +217,7 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     },
     releaseTurn: id => Promise.resolve(getPlatform()?.sessions?.kill?.(id, 'SIGKILL')),
     notifyDone,
+    autoRecover: (conv, message) => canAutoAsk(message, store.state.platformMode) ? continueInAsk(conv, message) : null,
     onRetryNeedsConfirmation({ conv, message, context, override }) {
       const folder = context?.cwd || conv.cwd || '~';
       const files = context?.files?.length ? ` ${context.files.length} lampiran asal akan disertakan.` : '';
@@ -215,7 +232,7 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
   });
   const worktrees = createWorktrees({
     store, getPlatform, getRepo: () => persistence.getRepo(), getChats: () => persistence.getChatsService(),
-    hasQueuedWork: conv => queue.queued(conv.id).length > 0,
+    hasQueuedWork: conv => queue.isRecovering(conv.id) || queue.queued(conv.id).length > 0,
     queue,
     onWorkdirChange: conv => {
       onWorkdirChange?.(conv);
