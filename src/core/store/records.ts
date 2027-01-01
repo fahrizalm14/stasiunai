@@ -8,6 +8,8 @@ export interface ProjectRecord {
   id: string;
   name: string;
   path: string;
+  internalPath?: string | null;
+  legacyExtensionRoot?: string | null;
   remote: boolean;
   archived: boolean;
   defaultAgent: string | null;
@@ -152,4 +154,29 @@ export interface MessageInput extends MessageFields {
   role: string;
   id?: string;
   createdAt?: Timestamp;
+}
+
+export interface ProjectFolderRecord {
+  id: string;
+  projectId: string;
+  name: string;
+  path: string;
+  canonicalPath: string;
+  position: number;
+  primary: boolean;
+}
+
+export interface ChatWorkingLocation {
+  folderId: string | null;
+  originPath: string;
+  workingPath: string;
+  mode: 'local' | 'worktree';
+  position: number;
+  sourceBranch: string | null;
+  gitBaseHead: string | null;
+  worktreePath: string | null;
+  /** Legacy snapshots are looked up using the original worktree path. */
+  snapshotRef: string | null;
+  pullRequestUrls: string[];
+  activeBranch?: string | null;
 }

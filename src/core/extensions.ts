@@ -1,3 +1,4 @@
+import { ensureProjectStorage, projectStoragePath } from './project-storage.js';
 import type { Platform } from '../platform/contract.js';
 import { builtinSkills, isBuiltinSkill, wantsBuiltinSkill } from './builtin-skills.js';
 import { skillStore, type SkillStore } from './cli-skills.js';
@@ -138,9 +139,12 @@ export async function catalog(
   folder: string | null | undefined,
   chatId: string | null | undefined,
   kind = '',
+  project?: Awaited<ReturnType<NonNullable<SettingsRepo['getChatProject']>>>,
 ): Promise<Catalog> {
   const home = await platform.fs.home();
+  const storage = project === undefined && chatId ? await repo.getChatProject?.(chatId) : project;
   const roots = ['', ...(folder?.startsWith('/') && folder !== home && folder !== '/' ? [folder] : [])];
+  if (storage?.internalPath && roots.length === 1) roots.push(storage.internalPath);
   const entries: CatalogEntry[] = [];
   const scopes: CatalogScope[] = [];
   const errors: string[] = [];
@@ -150,9 +154,17 @@ export async function catalog(
   for (const root of roots) {
     const scope = root ? 'Proyek' : 'Global';
     try {
-      const skills = await skillStore(platform, 'app', root);
+      const skills = await skillStore(platform, 'app', root, root ? storage ?? undefined : undefined);
       const base = skills.base.slice(0, -7);
-      if (root) await migrateLegacyExtensions(platform, skills.legacy, base);
+      if (root && storage?.internalPath) await ensureProjectStorage(platform, storage.internalPath);
+      if (root && skills.legacy) {
+        const migrationKey = storage?.id && storage.internalPath === projectStoragePath(home, storage.id)
+          ? 'ext.legacy-copy.' + storage.id : '';
+        if (!migrationKey || !await repo.getSetting(migrationKey)) {
+          const copied = await migrateLegacyExtensions(platform, skills.legacy, base, Boolean(migrationKey));
+          if (migrationKey && copied) await repo.setSetting(migrationKey, true);
+        }
+      }
       // Settings keys keep the pre-move location so trust, switches and MCP auth survive the move.
       const keyBase = skills.legacy || base;
       const group: CatalogScope = { scope, root, skills, base, keyBase };

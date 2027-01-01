@@ -1,3 +1,4 @@
+import { ensureProjectStorage, projectStoragePath } from './project-storage.js';
 import type { Platform } from '../platform/contract.js';
 import type { NewProject, openStore } from './store/repo.js';
 import type { ProjectFields, ProjectRecord } from './store/records.js';
@@ -112,13 +113,26 @@ export function createProjectService(platform: Platform, store: Store) {
       const rows = await store.listProjects({ archived });
       return rows.map(projectView);
     },
+    listFolders(projectId: string) { return store.listProjectFolders(projectId); },
+    async addFolder(projectId: string, path: string, name?: string) {
+      await validatePath(path);
+      return store.addProjectFolder(projectId, path, name);
+    },
     async create(input: NewProject) {
-      await validatePath(input.path);
+      if (input.path) await validatePath(input.path);
       checkWorktreePolicy(input);
-      return store.createProject(input);
+      const id = input.id ?? crypto.randomUUID();
+      const home = await platform.fs.home();
+      try { await ensureProjectStorage(platform, projectStoragePath(home, id), !input.path); }
+      catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        const label = input.path ? 'Penyimpanan proyek' : 'Workspace proyek';
+        throw new Error(`${label} tidak dapat disiapkan. ${detail} Setelah folder diperbaiki, coba lagi.`);
+      }
+      return store.createProject({ ...input, id });
     },
     async update(id: string, patch: Partial<ProjectFields>, beforeSave?: () => void) {
-      if (patch.path !== undefined) await validatePath(patch.path);
+      if (patch.path) await validatePath(patch.path);
       checkWorktreePolicy(patch);
       beforeSave?.();
       return store.updateProject(id, patch);
@@ -139,7 +153,7 @@ export function createProjectService(platform: Platform, store: Store) {
         model: view?.defaultModel ?? global.model,
         effort: view?.defaultEffort ?? global.effort ?? 'medium',
         permission: view?.permission ?? global.permission ?? 'edit',
-        cwd: view?.path ?? global.cwd ?? '~',
+        cwd: view ? view.path || (view.internalPath ? `${view.internalPath}/workspace` : undefined) : global.cwd ?? '~',
         remote: view?.remote ?? global.remote ?? false,
       };
     },

@@ -22,13 +22,13 @@ async function readSmall(platform: Platform, path: string): Promise<string | nul
 }
 
 /**
- * Copy legacy files when the new location does not exist yet. Returns true when something was copied.
+ * Copy missing legacy files. By default an existing destination is treated as already migrated.
  * @param legacy old `<project>/.stasiunai`
  * @param target new folder
  */
-export async function migrateLegacyExtensions(platform: Platform, legacy: string, target: string): Promise<boolean> {
+export async function migrateLegacyExtensions(platform: Platform, legacy: string, target: string, allowExisting = false): Promise<boolean> {
   const fs = platform.fs;
-  if (!legacy || await fs.exists(target)) return false;
+  if (!legacy || (!allowExisting && await fs.exists(target))) return false;
   const parent = legacy.slice(0, legacy.lastIndexOf('/'));
   const entry = (await entries(platform, parent)).find(f => f.name === '.stasiunai');
   if (!entry?.isDirectory || entry.isSymbolicLink || await realPath(platform, legacy) !== legacy) return false;
@@ -52,8 +52,19 @@ export async function migrateLegacyExtensions(platform: Platform, legacy: string
   if (!files.length) return false;
   for (const [path, text] of files) {
     const full = target + '/' + path;
-    await fs.mkdirp(full.slice(0, full.lastIndexOf('/')));
-    await fs.writeText(full, text);
+    const directory = full.slice(0, full.lastIndexOf('/'));
+    let parent = target;
+    for (const name of directory.slice(target.length).split('/').filter(Boolean)) {
+      const entry = (await entries(platform, parent)).find(item => item.name === name);
+      parent += '/' + name;
+      if (entry && (!entry.isDirectory || entry.isSymbolicLink)) throw new Error('Folder penyimpanan ekstensi tidak aman.');
+      if (!entry) await fs.mkdirp(parent);
+    }
+    const existing = (await entries(platform, directory)).some(item => item.name === full.slice(directory.length + 1));
+    if (!existing) {
+      await fs.mkdirp(directory);
+      await fs.writeText(full, text);
+    }
   }
   return true;
 }

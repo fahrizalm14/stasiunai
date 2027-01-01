@@ -785,6 +785,7 @@ function mountChatShell() {
     },
     onCreate: persistence.createProject,
     onUpdate: persistence.updateProject,
+    onDelete: persistence.deleteProject,
   });
   const settingsDialog = createSettingsDialog(shell, {
     getTheme: () => store.state.theme,
@@ -1003,9 +1004,9 @@ function mountChatShell() {
     onRequestAccess: handleRequestAccess,
   });
 
-  /** Folder scope for artifact checks: the chat's folder plus its project folder, if any. */
+  /** Artifact scope follows the stored chat folder and its worktree source. */
   function artifactScope(home: string, conv = store.getActiveConversation()) {
-    const projectRoot = store.state.projects.find(project => project.id === conv?.projectId)?.path ?? '';
+    const projectRoot = conv?.worktree?.repo ?? (conv?.projectId ? conv.cwd : '');
     return { cwd: conv?.cwd || '~', home, projectRoot: projectRoot ? normalizePath(projectRoot, home) : '' };
   }
 
@@ -1249,7 +1250,7 @@ function mountChatShell() {
         folder: scope.projectRoot || normalizePath(scope.cwd, homeDir) };
     },
     async start(root) {
-      const project = store.state.projects.find(p => normalizePath(p.path, homeDir) === root);
+      const project = store.state.projects.find(p => (p.internalPath || normalizePath(p.path, homeDir)) === root);
       const conv = await persistence.createNewChat(project?.id ?? null);
       if (conv) composer.editText('$stasiunai-create-skills ');
       return conv;

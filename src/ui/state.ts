@@ -21,6 +21,7 @@ export interface Project {
   id: string;
   name: string;
   path: string;
+  internalPath?: string | null;
   remote: boolean;
   archived: boolean;
   defaultAgent: AgentId | null;
@@ -155,7 +156,7 @@ export interface Conversation {
   /** True when a turn finished while this chat was not in view. */
   unreadDone?: boolean;
   /** Per-chat Git worktree. */
-  worktree?: {path: string, base: string, repo: string} | null;
+  worktree?: {path: string, base: string, repo: string, origin?: string} | null;
   /** The worktree folder is gone; the queue waits for recovery. */
   worktreeMissing?: boolean;
   /** A saved snapshot can restore the missing worktree's changes. */

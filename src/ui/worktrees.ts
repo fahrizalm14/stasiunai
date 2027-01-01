@@ -11,7 +11,7 @@ import { importantIgnoredFiles } from '../core/worktree-ignored.js';
 import { createWorktreeCleanup } from '../core/worktree-cleanup.js';
 import { carryUncommitted, copyWorktreeIncludes } from '../core/worktree-include.js';
 import { runSetupCommand } from '../core/worktree-setup.js';
-import { status } from '../core/git.js';
+import { runGit, status } from '../core/git.js';
 import { t } from '../core/i18n/index.js';
 import { backgroundWorkFor } from '../core/background-work.js';
 import type { createBackgroundWork } from '../core/background-work.js';
@@ -59,7 +59,7 @@ export function createWorktrees({
 
   /** Original chat folder, recorded before any worktree fields are cleared. */
   function originPath(conv: Conversation): string {
-    return projectPath(conv) ?? conv.worktree?.repo ?? conv.cwd ?? '~';
+    return conv.worktree?.origin || conv.worktree?.repo || conv.cwd || projectPath(conv) || '~';
   }
 
   function queuedInFolder(conversationId: string, cwd: string): unknown[] {
@@ -187,6 +187,9 @@ export function createWorktrees({
     // Not the cached `inspect`: the user may have committed since the folder was first inspected.
     const base = await startCommit(conv);
     if (!base) throw new Error(unavailable);
+    const folderPath = conv.cwd || base.root;
+    const branch = await runGit(platform, base.root, ['symbolic-ref', '--quiet', '--short', 'HEAD']).catch(() => null);
+    const sourceBranch = branch?.code === 0 ? branch.stdout.trim() || null : null;
     repoInfo.set(conv.cwd || '~', Promise.resolve(base));
     conv.gitBase = base;
     conv.gitBaseFor = conv.cwd || '~';
@@ -208,7 +211,9 @@ export function createWorktrees({
         moved = true;
         if (queuedInFolder(conv.id, retargetFrom).length) throw new Error('Sebagian tugas masih memakai folder lama.');
       }
-      await repo.updateConversation(conv.id, { worktreePath: worktree.path, worktreeBase: worktree.base, worktreeRepo: worktree.repo });
+      await repo.updateConversation(conv.id, {
+        folderPath, worktreePath: worktree.path, worktreeBase: worktree.base, worktreeRepo: worktree.repo,
+      }, { sourceBranch });
     } catch (error) {
       if (moved && retargetFrom !== undefined) await moveQueuedTasks?.(conv.id, worktree.path, retargetFrom).catch(() => {});
       // Discarding is safe only here: createWorktree made this folder in this same call (it refuses an
@@ -221,7 +226,7 @@ export function createWorktrees({
       throw new Error(t('worktree.rollbackLeftover', { error: message, path: worktree.path }), { cause: error });
     }
     await leaveFolderSessions(conv);
-    conv.worktree = worktree;
+    conv.worktree = folderPath === worktree.repo ? worktree : { ...worktree, origin: folderPath };
     conv.workdirMode = 'worktree';
     conv.cwd = worktree.path;
     if (step) conv.pendingSteps = [...(conv.pendingSteps ?? []), step];
@@ -334,7 +339,7 @@ export function createWorktrees({
 
   async function detach(conv: Conversation, origin: string = originPath(conv)) {
     const patch: Record<string, string | null> = { worktreePath: null, worktreeBase: null, worktreeRepo: null };
-    if (!projectPath(conv)) patch.folderPath = origin;
+    patch.folderPath = origin;
     await getRepo()?.updateConversation(conv.id, patch);
     await leaveFolderSessions(conv);
     conv.worktree = null;

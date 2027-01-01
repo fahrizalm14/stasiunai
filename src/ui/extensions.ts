@@ -57,6 +57,7 @@ interface ExtensionData {
   repo: ExtensionRepo;
   conv: Conversation;
   paths: Map<string, string>;
+  projectRoots?: ReadonlySet<string>;
   kind: ExtensionKind | '';
   pickFolder: (initial: string, onPick: (root: string) => Promise<void> | void) => void;
   folder: string;
@@ -224,14 +225,17 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
     if (!platform || !repo) throw Error('Penyimpanan belum siap.');
     owner = conv;
     const home = await platform.fs.home();
-    if (root === ALL) return loadAll(platform, repo, conv, destinations(projects, folder, '', home), kind, folder);
-    const paths = destinations(projects, folder, root, home);
-    const selected = root ?? (paths.has(folder) ? folder : '');
+    const scoped = new Map(projects.flatMap(project => project.internalPath ? [[project.internalPath, project] as const] : []));
+    const projectRoots = new Set(scoped.keys());
+    const activeRoot = projects.find(project => project.id === conv.projectId)?.internalPath;
+    const paths = destinations(projects, activeRoot || folder, root === ALL ? '' : root, home);
+    if (root === ALL) return loadAll(platform, repo, conv, paths, kind, folder, scoped);
+    const selected = root ?? activeRoot ?? (paths.has(folder) ? folder : '');
     if (!paths.has(selected)) throw Error('Pilih folder proyek selain folder utama pengguna.');
-    const result = await catalog(platform, repo, selected, chat ? conv.id : null, kind);
+    const result = await catalog(platform, repo, selected, chat ? conv.id : null, kind, scoped.get(selected) ?? null);
     const group = result.scopes.find(g => g.root === selected);
     if (!group) throw Error(result.errors[0] || 'Lokasi tidak tersedia.');
-    return { platform, repo, conv, paths, kind, pickFolder, folder, group, ...result, items: result.items as ExtensionItem[] };
+    return { platform, repo, conv, paths, kind, pickFolder, folder, group, projectRoots, ...result, items: result.items as ExtensionItem[] };
   };
 
   // Every location at once: Global plus each known project or folder, read-only merge of their catalogs.
@@ -242,9 +246,10 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
     paths: Map<string, string>,
     kind: ExtensionKind | '',
     folder: string,
+    scoped: ReadonlyMap<string, Project>,
   ): Promise<ExtensionData> {
     const roots = [...paths.keys()];
-    const results = await Promise.all(roots.map(r => catalog(platform, repo, r, null, kind)
+    const results = await Promise.all(roots.map(r => catalog(platform, repo, r, null, kind, scoped.get(r) ?? null)
       .catch(error => ({ items: [], scopes: [], errors: [asErrorMessage(error)] }))));
     const items: ExtensionItem[] = [];
     const scopes: ExtensionCatalogGroup[] = [];
@@ -260,7 +265,7 @@ export function mountExtensions({ main, sidebar, composer, context, start, close
     });
     const group = scopes.find(g => g.root === '');
     if (!group) throw Error(errors[0] || 'Lokasi tidak tersedia.');
-    return { platform, repo, conv, paths, kind, pickFolder, folder, group, items, scopes, errors: [...new Set(errors)], all: true };
+    return { platform, repo, conv, paths, kind, pickFolder, folder, group, items, scopes, projectRoots: new Set(scoped.keys()), errors: [...new Set(errors)], all: true };
   }
   /** Storage group that owns a catalog item; built-ins fall back to the current group. */
   const groupOf = (data: ExtensionData, item: ExtensionItem | null | undefined, fallback: ExtensionCatalogGroup): ExtensionCatalogGroup =>

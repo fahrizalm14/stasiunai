@@ -30,7 +30,7 @@ export function remoteProjects(state: AppState, commitOf: (path: string) => stri
     return {
       id: project.id,
       name: project.name,
-      path: project.path,
+      path: project.path || (project.internalPath ? `${project.internalPath}/workspace` : ''),
       defaultAgent: project.defaultAgent,
       defaultModel: project.defaultModel,
       defaultEffort: project.defaultEffort,

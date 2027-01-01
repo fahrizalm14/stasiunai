@@ -5,6 +5,7 @@ import { appLog, errorFields } from '../core/log/logger.js';
 import { continuationNote, continuationPrompt, type Continuation } from '../core/continuation.js';
 import { t } from '../core/i18n/index.js';
 import { createSaveRetries } from '../core/storage-retry.js';
+import { ensureProjectStorage } from '../core/project-storage.js';
 import { diagnosticFilter, extensionsForTurn, mayUseMcp } from '../core/extensions.js';
 import type { TurnExtensions } from '../core/extensions.js';
 import { chatExtensions, type SettingsRepo } from '../core/chat-extensions.js';
@@ -820,7 +821,7 @@ export function createChatTurns({
           try {
             const home = normalizePath(await platform.fs.home());
             const cwd = normalizePath(options.cwd || home, home);
-            const projectRoot = normalizePath(store.state.projects?.find(project => project.id === conv.projectId)?.path, home);
+            const projectRoot = normalizePath(conv.worktree?.repo ?? (conv.projectId ? cwd : ''), home);
             for (const item of await collectReportedArtifacts(platform, message.text, { home, cwd, projectRoot })) {
               if (message.steps.some(step => step.kind === 'file'
                 && [step.detail, step.info?.path, ...(step.info?.files ?? []).map(file => file.path)].includes(item.path))) continue;
@@ -836,8 +837,29 @@ export function createChatTurns({
         scheduleNotify();
         const resolvedFolder = resolveBackgroundFolder(platform, options.cwd);
         backgroundFolder = typeof resolvedFolder === 'string' ? resolvedFolder : await resolvedFolder;
-        const project = store.state.projects?.find(p => p.id === conv.projectId);
-        const folder = project?.path ? await resolveBackgroundFolder(platform, project.path) : backgroundFolder;
+        const project = conv.projectId
+          ? store.state.projects?.find(p => p.id === conv.projectId) ?? await repo?.getChatProject?.(conv.id)
+          : null;
+        if (!adoption && repo) {
+          const locations = await repo.getEffectiveChatLocations?.(conv.id) ?? [];
+          if (locations.length > 1) throw new Error('Chat dengan beberapa folder belum dapat dijalankan.');
+          const stored = locations[0];
+          if (stored && await resolveBackgroundFolder(platform, stored.workingPath) !== backgroundFolder) {
+            throw new Error('Lokasi tugas berbeda dari lokasi chat. Buat ulang tugas dari chat ini.');
+          }
+        }
+        if (!adoption && project?.internalPath && backgroundFolder === `${project.internalPath}/workspace`) {
+          try { await ensureProjectStorage(platform, project.internalPath, true); }
+          catch (error) {
+            const reason = error instanceof Error ? error.message : String(error);
+            throw new Error(`Workspace proyek tidak dapat disiapkan. ${reason} Setelah folder diperbaiki, coba lagi.`);
+          }
+        }
+        if (!adoption && project && typeof platform.fs?.exists === 'function' &&
+          !await platform.fs.exists(backgroundFolder)) {
+          throw new Error(`Folder tidak ditemukan: ${backgroundFolder}. Hubungkan ulang folder atau pulihkan lokasinya, lalu coba lagi.`);
+        }
+        const folder = backgroundFolder;
         const extSessionKey = options.sessionId ? `${agent}:${options.sessionId}` : '';
         const convExtStates = extensionStates.get(conv);
         const deliveredExtensions = extSessionKey ? convExtStates?.get(extSessionKey) ?? null : null;

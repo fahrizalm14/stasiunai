@@ -28,6 +28,7 @@ export interface ProjectDialogHandlers {
   onBrowseFolder?: (currentPath: string, onPicked: (path: string) => void) => void;
   onCreate: (input: ProjectPayload) => Promise<string | void>;
   onUpdate: (id: string, patch: ProjectPayload) => Promise<void>;
+  onDelete?: (id: string) => Promise<void>;
 }
 
 /**
@@ -156,7 +157,6 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
     icon: 'folder',
     spellcheck: false,
   });
-  pathInput.input.required = true;
 
   const browseBtn = createUiButton({
     label: 'Telusuri…',
@@ -305,9 +305,41 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
     className: 'btn-primary',
   });
 
-  footer.append(cancelBtn, submitBtn);
+  const deleteNote = document.createElement('p');
+  deleteNote.className = 'dialog-body';
+  deleteNote.hidden = true;
+  const deleteBtn = createUiButton({
+    label: 'Hapus proyek…',
+    variant: 'secondary',
+    type: 'button',
+    className: 'btn-secondary is-danger',
+    async onClick() {
+      if (!editingProject?.internalPath || !handlers.onDelete || submitBtn.disabled) return;
+      if (deleteNote.hidden) {
+        deleteNote.textContent = `Chat tetap tersimpan. Folder eksternal dan berkas internal tetap di lokasi asal. Penyimpanan internal: ${editingProject.internalPath}`;
+        deleteNote.hidden = false;
+        deleteNote.setAttribute('role', 'status');
+        deleteBtn.textContent = 'Konfirmasi hapus proyek';
+        return;
+      }
+      setButtonBusy(deleteBtn, true, 'Menghapus…');
+      submitBtn.disabled = true;
+      errorEl.hidden = true;
+      try {
+        await handlers.onDelete(editingProject.id);
+        close();
+      } catch (error) {
+        errorEl.textContent = error instanceof Error ? error.message : 'Gagal menghapus proyek.';
+        errorEl.hidden = false;
+      } finally {
+        setButtonBusy(deleteBtn, false);
+        submitBtn.disabled = false;
+      }
+    },
+  });
+  footer.append(deleteBtn, cancelBtn, submitBtn);
 
-  form.append(body, errorEl, footer);
+  form.append(body, deleteNote, errorEl, footer);
 
   const lifecycle = manageDialog(dialog, titleEl, submitBtn, 'stasiun-projects-title');
   const { close } = lifecycle;
@@ -341,7 +373,7 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (submitBtn.disabled) return;
+    if (submitBtn.disabled || deleteBtn.disabled) return;
     const name = nameInput.value.trim();
     const path = pathInput.value.trim();
 
@@ -351,13 +383,6 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
       nameInput.focus();
       return;
     }
-    if (!path) {
-      errorEl.textContent = 'Folder proyek wajib diisi.';
-      errorEl.hidden = false;
-      pathInput.focus();
-      return;
-    }
-
     errorEl.hidden = true;
     setButtonBusy(submitBtn, true, editingProject ? 'Menyimpan…' : 'Membuat…');
 
@@ -405,6 +430,9 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
     afterCreate = onCreated;
     inheritedAgent = globalAgent;
     editingProject = project;
+    deleteNote.hidden = true;
+    deleteBtn.hidden = !project?.internalPath || !handlers.onDelete;
+    deleteBtn.textContent = 'Hapus proyek…';
     titleEl.textContent = project ? 'Edit proyek' : 'Proyek baru';
     subtitleEl.textContent = project
       ? 'Perbarui folder kerja dan default agen proyek ini.'

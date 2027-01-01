@@ -259,7 +259,7 @@ export function createConversationService(platform: Platform, store: Store) {
     rename(id: string, title: string) { return store.updateConversation(id, { title }); },
     /** The chat's own permission; null follows the project or global default. */
     setPermission(id: string, permission: string | null) { return store.updateConversation(id, { permission }); },
-    move(id: string, projectId: string) { return store.updateConversation(id, { projectId }); },
+    move(id: string, projectId: string) { return store.updateConversation(id, { projectId, folderPath: null }); },
     pin(id: string, pinned = true) { return store.updateConversation(id, { pinned }); },
     archive(id: string, archived = true) { return store.updateConversation(id, { archived }); },
     remove(id: string) { return store.updateConversation(id, { archived: true }); },
@@ -268,14 +268,14 @@ export function createConversationService(platform: Platform, store: Store) {
     async open(id: string) {
       const conversation = await store.getConversation(id);
       if (!conversation) return null;
-      const [messages, latest, handoffs, compactions] = await Promise.all([
+      const [messages, latest, handoffs, compactions, workingLocations] = await Promise.all([
         store.listMessages(id, { includeCodexSessionId: true }), store.listLatestAgentSessions(id), store.listHandoffs(id),
-        store.listCompactions(id),
+        store.listCompactions(id), store.getEffectiveChatLocations(id),
       ]);
       // Stored usage is untrusted JSON, so check its shape before correcting legacy rows.
       const history = messages.map(row => ({ ...row, usage: pickUsage(row.usage) }));
       return {
-        conversation, messages: await restoreCodexHistoryUsage(platform, restoreAgyHistoryUsage(history)), handoffs, compactions,
+        conversation, workingLocations, messages: await restoreCodexHistoryUsage(platform, restoreAgyHistoryUsage(history)), handoffs, compactions,
         sessions: Object.fromEntries(latest.map(row => [row.agent, row.sessionId])),
       };
     },

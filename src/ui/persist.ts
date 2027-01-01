@@ -385,6 +385,7 @@ export function createPersistence({
         requireChats().open(conv.id), resolveDefaults(conv.projectId),
       ]);
       if (!opened) throw new Error('Missing conversation');
+      const locations = opened.workingLocations ?? [];
       const messages = withHistoryDividers(opened.messages.map(mapStoredMessage), opened.handoffs ?? [], opened.compactions ?? []);
       const last = messages.findLast(message => message.role === 'assistant');
       if (unloaded.delete(conv)) {
@@ -409,6 +410,12 @@ export function createPersistence({
           conv.activeEffort = last.effort || conv.activeEffort;
         }
       }
+      if (locations.length === 1) {
+        const location = locations[0];
+        conv.cwd = location.workingPath;
+        if (conv.worktree && location.originPath !== conv.worktree.repo) conv.worktree.origin = location.originPath;
+      }
+      else if (locations.length > 1) conv.cwd = '';
     } catch {
       conv.loadError = 'Gagal membuka riwayat. Pilih percakapan ini lagi untuk mencoba ulang.';
       return;
@@ -778,7 +785,7 @@ export function createPersistence({
       defaults = conversationDefaults(await resolveDefaults(projectId));
     } else {
       defaults = {
-        cwd: project.path || '~',
+        cwd: project.path || (project.internalPath ? `${project.internalPath}/workspace` : undefined),
         ...(project.defaultAgent ? { activeAgent: project.defaultAgent } : {}),
         ...(project.defaultModel ? { activeModel: project.defaultModel, configuredModel: true } : {}),
         ...(project.defaultEffort ? { activeEffort: project.defaultEffort } : {}),
@@ -818,22 +825,39 @@ export function createPersistence({
   async function updateProject(id: string, patch: Parameters<ProjectService['update']>[1]): Promise<void> {
     const affectedChats = () => state.conversations.filter(conv => conv.projectId === id && !conv.worktree);
     const currentPath = () => state.projects.find(project => project.id === id)?.path;
+    const previousPath = currentPath();
     const updated = await requireProjects().update(id, patch, () => {
       if (patch.path === undefined || patch.path === currentPath()) return;
       if (affectedChats().some(conv => conv.running || hasQueuedWork(conv.id) || store.backgroundWork.hasConversation(conv.id))) {
         throw new Error('Tunggu tugas chat proyek selesai sebelum mengubah folder proyek.');
       }
     });
-    if (updated && updated.path !== currentPath()) {
-      for (const conv of affectedChats()) {
-        conv.cwd = updated.path;
-        conv.sessions = {};
+    const cwd = updated?.path || (updated?.internalPath ? `${updated.internalPath}/workspace` : '');
+    if (cwd && updated?.path !== previousPath) {
+      for (const conv of affectedChats().filter(isEmptyDraft)) {
+        conv.cwd = cwd;
         conv.chatBaseHead = null;
         conv.gitBase = null;
         conv.gitBaseFor = undefined;
       }
     }
     updateProjectList(updated ? toProject(updated) : null);
+  }
+
+  async function deleteProject(id: string): Promise<void> {
+    const chats = state.conversations.filter(conv => conv.projectId === id);
+    if (chats.some(conv => conv.running || hasQueuedWork(conv.id) || store.backgroundWork.hasConversation(conv.id))) {
+      throw new Error('Tunggu tugas chat proyek selesai sebelum menghapus proyek.');
+    }
+    if (!await requireRepo().deleteProject(id)) throw new Error('Proyek tidak ditemukan.');
+    for (const conv of chats) {
+      conv.projectId = null;
+      conv.remote = false;
+      if (!conv.persisted) configureFreeChat(conv);
+    }
+    state.projects = state.projects.filter(project => project.id !== id);
+    refreshInheritedPermissions();
+    store.notify();
   }
 
   async function archiveProject(id: string): Promise<void> {
@@ -860,7 +884,7 @@ export function createPersistence({
     createBackgroundChat, discardBackgroundChat,
     applyProjectToActive, renameConversation, moveConversation, togglePinConversation, archiveConversation, deleteConversation,
     importCliSession, setConversationFolder, setConversationPermission, setChatBaseHead,
-    createProject, updateProject, archiveProject, saveGlobalDefaults,
+    createProject, updateProject, archiveProject, deleteProject, saveGlobalDefaults,
     storageIssue: () => ({
       code: startupCode, folder, backups: recoveryBackups, message: state.storageError ? recoveryError || startupMessage() : '',
     }),
