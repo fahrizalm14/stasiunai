@@ -90,6 +90,8 @@ export interface TaskQueueDeps {
   ensureLoaded?: (conv: Conversation) => Promise<void>;
   /** Called only for a settled result that the user did not skip, so the message is always present. */
   notifyDone?: (conv: Conversation, message: ChatMessage) => void;
+  /** Continue a settled turn without a click. Null when it needs the normal notice; the promise must not reject. */
+  autoRecover?: (conv: Conversation, message: ChatMessage) => Promise<void> | null;
   onRetryNeedsConfirmation?: (details: RetryConfirmDetails) => void;
   maxActive?: number;
   liveTurns?: () => Promise<string[]>;
@@ -192,7 +194,7 @@ function strip<T extends StrippableRetry>({
 
 export function createTaskQueue({
   store, turns, getRepo, getChats, quotaState = () => 'available', ensureLoaded = async () => {},
-  notifyDone = () => {}, onRetryNeedsConfirmation = () => {}, maxActive = MAX_ACTIVE,
+  notifyDone = () => {}, autoRecover = () => null, onRetryNeedsConfirmation = () => {}, maxActive = MAX_ACTIVE,
   liveTurns = async () => [], releaseTurn = async () => {},
 }: TaskQueueDeps) {
   const { state } = store;
@@ -204,6 +206,8 @@ export function createTaskQueue({
   const storedQuestionIds = new Set<string>();
   const questionSaves = new Map<string, Promise<boolean>>();
   const pendingRetries = new Set<string>();
+  /** Chats whose settled turn is being continued automatically right now. */
+  const recovering = new Set<string>();
   /** Chats whose next turn may try despite quota data (event-based providers, user's "Coba lagi"). */
   const quotaOverride = new Set<string>();
   let adopting = false;
@@ -225,6 +229,7 @@ export function createTaskQueue({
     if (!head) return '';
     if (conv.running) return 'running';
     const permissionRetry = head.kind === 'retry' && head.clientKey?.startsWith(PERMISSION_RETRY_KEY);
+    if (recovering.has(conv.id) && !permissionRetry) return 'running';
     if (questionChats.has(conv.id) && head.kind !== 'answer' && !permissionRetry) return 'question';
     if (paused.has(conv.id) && head.kind === 'message') return 'paused';
     if (conv.worktreeMissing) return 'worktree';
@@ -466,7 +471,15 @@ export function createTaskQueue({
       questionChats.add(conv.id);
       void persistQuestion(conv, message);
     }
-    if (message && !skipped) notifyDone(conv, message);
+    const recovery = message && !skipped ? autoRecover(conv, message) : null;
+    if (recovery) {
+      // Queued messages wait, so the recovered turn really runs next.
+      recovering.add(conv.id);
+      void recovery.finally(() => {
+        recovering.delete(conv.id);
+        void pump();
+      });
+    } else if (message && !skipped) notifyDone(conv, message);
     void pump();
   }
 
@@ -631,7 +644,7 @@ export function createTaskQueue({
         retryContext = legacy;
       }
       const context = { ...strip(retryContext), ...overrides };
-      const permissionRetry = overrides.permission === 'edit' && ['read-only', 'read'].includes(retryContext.permission)
+      const permissionRetry = (overrides.permission === 'edit' || overrides.permission === 'ask') && ['read-only', 'read'].includes(retryContext.permission)
         && message.blocked?.actions?.includes('change-permission');
       const approvedRetry = permissionRetry || overrides.networkAccess === true || overrides.mcpAccess === true;
       const keyPrefix = approvedRetry ? PERMISSION_RETRY_KEY : 'retry:';
@@ -873,6 +886,7 @@ export function createTaskQueue({
     all: (): TaskItem[] => ordered(items),
     interruptedFor: (conversationId: string): TaskItem[] => interrupted.filter(item => item.conversationId === conversationId),
     isPaused: (conversationId: string): boolean => paused.has(conversationId) && items.some(item => item.conversationId === conversationId && item.status === 'queued'),
+    isRecovering: (conversationId: string): boolean => recovering.has(conversationId),
     hasQuestion: (conversationId: string): boolean => questionChats.has(conversationId),
     holdReason, folderConflict,
   };

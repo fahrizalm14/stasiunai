@@ -4,7 +4,7 @@
 import { t } from './i18n/index.js';
 import { isRecord } from './untrusted.js';
 
-export type ContinuationGrant = 'auto' | 'network' | 'mcp';
+export type ContinuationGrant = 'auto' | 'ask' | 'network' | 'mcp';
 
 export interface Continuation {
   grant: ContinuationGrant;
@@ -16,6 +16,9 @@ const STEP_LIMIT = 200;
 
 const GRANTED: Record<ContinuationGrant, string> = {
   auto: 'Pengguna menyetujui pelaksanaan rencana. Izin sekarang Auto: jalankan rencana tersebut.',
+  // The app switched by itself, so the text must not claim that the user approved anything.
+  ask: 'Izin giliran ini sekarang Tanya, bukan lagi Plan. Pengguna belum menyetujui tindakan apa pun: '
+    + 'jalankan tindakan yang diperlukan dan tunggu jawaban pengguna saat izin diminta.',
   network: 'Pengguna memberi izin jaringan.',
   mcp: 'Server MCP yang aktif sekarang sudah dimuat. Lengkapi jawaban sebelumnya dengan alat MCP tersebut.',
 };
@@ -39,7 +42,7 @@ export function readContinuation(value: unknown): Continuation | undefined {
   }
   if (!isRecord(data)) return undefined;
   const { grant, step } = data;
-  if (grant !== 'auto' && grant !== 'network' && grant !== 'mcp') return undefined;
+  if (grant !== 'auto' && grant !== 'ask' && grant !== 'network' && grant !== 'mcp') return undefined;
   return { grant, ...(typeof step === 'string' && step ? { step } : {}) };
 }
 

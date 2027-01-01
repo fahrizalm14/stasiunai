@@ -1,16 +1,17 @@
 // What a granted permission should tell the session: the grant, the blocked step, and the request if it is old.
 
 import { continuationStep, type Continuation } from '../core/continuation.js';
+import type { AgentPermission } from './task-queue.js';
 import type { ChatMessage, Conversation } from './state.js';
 
 const PLAN_TOOLS = new Set(['Plan', 'ExitPlanMode']);
 
 export function grantContinuation(
-  conv: Conversation, message: ChatMessage, grant: { networkAccess?: boolean; mcpAccess?: boolean }, request: string,
+  conv: Conversation, message: ChatMessage, grant: { permission?: AgentPermission; networkAccess?: boolean; mcpAccess?: boolean }, request: string,
 ): Continuation {
-  const kind = grant.mcpAccess ? 'mcp' : grant.networkAccess ? 'network' : 'auto';
+  const kind = grant.mcpAccess ? 'mcp' : grant.networkAccess ? 'network' : grant.permission === 'ask' ? 'ask' : 'auto';
   let step: string | undefined;
-  if (kind === 'auto' && message.blocked && !PLAN_TOOLS.has(message.blocked.tool)) {
+  if ((kind === 'auto' || kind === 'ask') && message.blocked && !PLAN_TOOLS.has(message.blocked.tool)) {
     step = continuationStep(message.blocked.tool, message.blocked.path);
   } else if (kind === 'network') {
     const denial = message.denials?.find(item => item.web);

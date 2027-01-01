@@ -11,6 +11,7 @@ import { requireValue, setup, until } from './retry-fixture.js';
 const AGENTS: [AgentId, string][] = [['claude', 'sonnet'], ['codex', 'gpt'], ['agy', 'gemini']];
 const GRANTS = [
   { grant: 'auto', overrides: { permission: 'edit' } },
+  { grant: 'ask', overrides: { permission: 'ask' } },
   { grant: 'network', overrides: { networkAccess: true } },
   { grant: 'mcp', overrides: { mcpAccess: true } },
 ] as const;
