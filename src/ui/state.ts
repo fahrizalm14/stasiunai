@@ -4,9 +4,10 @@ import { createBackgroundWork } from '../core/background-work.js';
 import { runUiUpdate } from './ui-update.js';
 import type { AgentId, AppSnapshot, StepInfo } from '../core/types.js';
 import type { Effort } from '../core/agents/models.js';
-import type { ConversationRecord } from '../core/store/records.js';
+import type { ChatWorkingLocation, ConversationRecord, ProjectFolderRecord } from '../core/store/records.js';
 import type { AccessState } from '../platform/contract.js';
 import type { Denial, PermissionBlock } from '../core/permission-block.js';
+import type { WorktreeGroupFailureState, WorktreeGroupMemberHealth } from '../core/worktree-group.js';
 import type { MessageQuestion } from './turn-outcome.js';
 import type { AgentOptions } from '../core/agents/common.js';
 import type { ModelInfo } from './agents.js';
@@ -21,6 +22,7 @@ export interface Project {
   id: string;
   name: string;
   path: string;
+  internalPath?: string | null;
   remote: boolean;
   archived: boolean;
   defaultAgent: AgentId | null;
@@ -30,6 +32,7 @@ export interface Project {
   worktreePolicy?: 'ask'|'auto';
   worktreeCarryChanges?: boolean;
   setupCommand?: string | null;
+  folders?: ProjectFolderRecord[];
   createdAt: number;
   updatedAt: number;
 }
@@ -142,6 +145,12 @@ export interface Conversation {
   updatedAt: number;
   freeChatId?: string;
   cwd: string;
+  /** Additional working directories for multi-folder local chats. */
+  additionalDirs?: string[];
+  /** Selected project folder IDs for this chat's working scope. */
+  selectedFolderIds?: string[];
+  /** Persisted chat_folders locations loaded from SQLite. */
+  scopeLocations?: ChatWorkingLocation[];
   activeAgent: AgentId;
   activeModel: string;
   activeEffort: EffortLevel;
@@ -155,11 +164,15 @@ export interface Conversation {
   /** True when a turn finished while this chat was not in view. */
   unreadDone?: boolean;
   /** Per-chat Git worktree. */
-  worktree?: {path: string, base: string, repo: string} | null;
+  worktree?: {path: string, base: string, repo: string, origin?: string} | null;
   /** The worktree folder is gone; the queue waits for recovery. */
   worktreeMissing?: boolean;
   /** A saved snapshot can restore the missing worktree's changes. */
   worktreeSnapshot?: boolean;
+  /** Per-member health when a multi-repo worktree group has one or more missing members. */
+  worktreeMissingMembers?: WorktreeGroupMemberHealth[];
+  /** Persisted partial-failure state from a multi-repo worktree group creation for post-restart recovery. */
+  worktreeGroupFailure?: WorktreeGroupFailureState | null;
   /** Choice for a draft chat in a Git project. */
   workdirMode?: 'project'|'worktree';
   /** Base commit offered for a new worktree. */
@@ -256,6 +269,11 @@ export function createConversation(defaults: Partial<Conversation> = {}): Conver
     createdAt: defaults.createdAt ?? now,
     updatedAt: defaults.updatedAt ?? now,
     cwd: defaults.cwd || '~',
+    ...(defaults.additionalDirs !== undefined ? { additionalDirs: [...defaults.additionalDirs] } : {}),
+    ...(defaults.selectedFolderIds !== undefined ? { selectedFolderIds: [...defaults.selectedFolderIds] } : {}),
+    ...(defaults.scopeLocations !== undefined ? { scopeLocations: [...defaults.scopeLocations] } : {}),
+    ...(defaults.gitBase !== undefined ? { gitBase: defaults.gitBase } : {}),
+    ...(defaults.workdirMode !== undefined ? { workdirMode: defaults.workdirMode } : {}),
     activeAgent: defaults.activeAgent || 'claude',
     activeModel: defaults.activeModel || '',
     configuredModel: Boolean(defaults.configuredModel),

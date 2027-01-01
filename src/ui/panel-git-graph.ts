@@ -126,7 +126,7 @@ const STATUS: Record<string, { cls: string; label: string }> = {
  */
 export function createGitGraphTab(
   container: HTMLElement,
-  { getPlatform }: { getPlatform: () => Platform | null },
+  { getPlatform, picker }: { getPlatform: () => Platform | null; picker?: HTMLElement },
 ) {
   container.className = 'panel-tab-view panel-git-graph';
 
@@ -159,7 +159,7 @@ export function createGitGraphTab(
   panelLabel(detail, 'aria-label', 'panel.static.4');
   detail.hidden = true;
 
-  container.replaceChildren(toolbar, status, list, detail);
+  container.replaceChildren(...(picker ? [picker] : []), toolbar, status, list, detail);
 
   const state: {
     key: string;
@@ -357,6 +357,7 @@ export function createGitGraphTab(
       if (key === state.key) return;
       state.key = key;
       state.selected = null;
+      detailToken++;
       void load();
     },
     /** Force a reload, for example after a turn finishes or when the tab is shown again. */

@@ -5,12 +5,14 @@ import { appLog, errorFields } from '../core/log/logger.js';
 import { continuationNote, continuationPrompt, type Continuation } from '../core/continuation.js';
 import { t } from '../core/i18n/index.js';
 import { createSaveRetries } from '../core/storage-retry.js';
+import { ensureProjectStorage } from '../core/project-storage.js';
 import { diagnosticFilter, extensionsForTurn, mayUseMcp } from '../core/extensions.js';
 import type { TurnExtensions } from '../core/extensions.js';
 import { chatExtensions, type SettingsRepo } from '../core/chat-extensions.js';
 import { hasChatNetwork } from './chat-network.js';
 import { finalizeAgentSteps, recordAgentStep } from '../core/agent-steps.js';
 import { backgroundWorkFor, normalizeWorkFolder, type BackgroundWork } from '../core/background-work.js';
+import { evaluateScopeSupport, normalizeScopeLocations } from '../core/folder-scope.js';
 import { trackGeneratedImages } from '../core/generated-images.js';
 import { collectReportedArtifacts } from '../core/artifacts.js';
 import { normalizePath } from '../core/artifact-paths.js';
@@ -26,6 +28,8 @@ import { PLAN_PERMISSION_INSTRUCTION } from '../core/permission-block.js';
 import { attachAgentTurn, getAgentLabel, startAgentTurn } from './agents.js';
 import { canGrantTurnNetwork } from '../core/turn-network.js';
 import { canGrantTurnMcp } from '../core/turn-mcp.js';
+import type { WorktreeContextMember } from '../core/worktree-context.js';
+import { worktreeContextMembersFor } from './worktree-group-helpers.js';
 import { hasChatMcp } from './chat-mcp.js';
 import type { AgentBrowserTurn } from './agent-browser.js';
 import type { AgentDeviceTurn } from './agent-device.js';
@@ -57,7 +61,7 @@ interface TurnSettledInfo { queueId?: string | null, context?: RetryContext, ski
 interface PrepareContextInput {
   conversationId: string, toAgent: AgentId, toModel: string | undefined, fromAgent: AgentId | null,
   prompt: string, projectId: string | null, cwd: string, sessionId: string | undefined,
-  worktree: Conversation['worktree'], signal: AbortSignal,
+  worktree: Conversation['worktree'], worktreeMembers?: readonly WorktreeContextMember[], signal: AbortSignal,
 }
 interface PreparedContext {
   prompt?: string, acknowledge?: (sessionId: string) => unknown, resetSession?: boolean, handoff?: { summary: string },
@@ -281,8 +285,8 @@ export function createChatTurns({
   const inputs = new Map<Conversation, { agent: AgentId, permission: string | undefined, send: (text: string, id: string) => boolean }>();
   /** Running turns waiting on permission answers; each function answers one CLI request id. */
   const approvals = new Map<Conversation, (requestId: string, allow: boolean, message?: string) => boolean>();
-  /** Folder each running chat really works in, held until its own turn ends. */
-  const claims = new Map<Conversation, { controller: AbortController, folder: string, raw: string }>();
+  /** Sorted working folders each running chat claims atomically until its turn ends. */
+  const claims = new Map<Conversation, { controller: AbortController, folders: string[], raws: string[] }>();
   const fallbackContexts = new WeakMap<Conversation, Map<string, number>>();
   // Persist delivery markers across reloads; clear them on failed/stopped turns so retries send a complete description.
   const TURN_DELIVERY_PREFIX = 'turnDelivery:';
@@ -325,35 +329,62 @@ export function createChatTurns({
   const FOLDER_BUSY = 'Folder ini sedang dipakai chat lain. Tunggu sampai giliran itu selesai.';
 
   /**
-   * Another running chat whose turn works in the same folder as `cwd`, using the folder the turn
-   * actually started with (not the chat's current folder).
+   * Another running chat whose turn works in any of `[cwd, ...additionalDirs]`, using the folders
+   * the running turn actually started with (across all projects).
    */
-  function folderOwner(conv: Conversation, cwd: string | null | undefined = conv.cwd || '~'): Conversation | null {
-    const resolved = resolveBackgroundFolder(getPlatform(), cwd || '~');
-    const raw = normalizeWorkFolder(cwd || '~');
-    const folder = typeof resolved === 'string' ? normalizeWorkFolder(resolved) : raw;
+  function folderOwner(
+    conv: Conversation,
+    cwd: string | null | undefined = conv.cwd || '~',
+    additionalDirs: readonly string[] | undefined = conv.additionalDirs,
+  ): Conversation | null {
+    const platform = getPlatform();
+    const rawInputs = [cwd || '~', ...(additionalDirs ?? [])];
+    const raws = normalizeScopeLocations(rawInputs);
+    const resolvedList = rawInputs.map(path => {
+      const resolved = resolveBackgroundFolder(platform, path);
+      return typeof resolved === 'string' ? normalizeWorkFolder(resolved) : normalizeWorkFolder(path);
+    });
+    const candidates = new Set([...raws, ...resolvedList]);
     for (const [owner, claim] of claims) {
-      // The raw key also matches while an async home lookup has not resolved yet on either side.
-      if (owner !== conv && (claim.folder === folder || claim.raw === raw)) return owner;
+      if (owner === conv) continue;
+      if (claim.folders.some(path => candidates.has(path)) || claim.raws.some(path => candidates.has(path))) {
+        return owner;
+      }
     }
     return null;
   }
 
-  /** Record the folder this turn runs in; an async home lookup refines the key once it resolves. */
-  function claimFolder(conv: Conversation, controller: AbortController, cwd: string | null | undefined) {
+  /** Atomically claim all sorted working folders this turn runs in; async home lookups refine the keys. */
+  function claimFolders(
+    conv: Conversation,
+    controller: AbortController,
+    cwd: string | null | undefined,
+    additionalDirs?: readonly string[],
+  ) {
     const platform = getPlatform();
-    const raw = normalizeWorkFolder(cwd || '~');
-    const claim = { controller, folder: raw, raw };
+    const rawInputs = [cwd || '~', ...(additionalDirs ?? [])];
+    const raws = normalizeScopeLocations(rawInputs);
+    const claim = { controller, folders: [...raws], raws };
     claims.set(conv, claim);
-    const resolved = resolveBackgroundFolder(platform, cwd);
-    if (typeof resolved === 'string') {
-      claim.folder = normalizeWorkFolder(resolved);
+    const pending: Array<Promise<string>> = [];
+    const syncResolved: string[] = [];
+    for (const path of rawInputs) {
+      const resolved = resolveBackgroundFolder(platform, path);
+      if (typeof resolved === 'string') syncResolved.push(resolved);
+      else pending.push(Promise.resolve(resolved).then(val => typeof val === 'string' ? val : path));
+    }
+    if (syncResolved.length && !pending.length) {
+      claim.folders = normalizeScopeLocations(syncResolved);
       return;
     }
-    void Promise.resolve(resolved).then(value => {
-      const current = claims.get(conv);
-      if (current?.controller === controller && typeof value === 'string') current.folder = normalizeWorkFolder(value);
-    });
+    if (pending.length) {
+      void Promise.all(pending).then(values => {
+        const current = claims.get(conv);
+        if (current?.controller === controller) {
+          current.folders = normalizeScopeLocations([...syncResolved, ...values]);
+        }
+      });
+    }
   }
 
   /**
@@ -377,17 +408,29 @@ export function createChatTurns({
     const agent = conv.activeAgent;
     const selected = selectedModel(store.state, conv);
     const context: RetryContext = retryContext ?? {
-      agent, prompt, files, cwd: conv.cwd || '~', model: selected?.variants?.[conv.activeEffort] ?? selected?.id,
+      agent, prompt, files, cwd: conv.cwd || '~',
+      ...(conv.additionalDirs?.length ? { additionalDirs: [...conv.additionalDirs] } : {}),
+      model: selected?.variants?.[conv.activeEffort] ?? selected?.id,
       modelVariants: selected?.variants,
       effort: selected?.efforts.length ? conv.activeEffort : undefined,
       permission: conv.activePermission, sessionId: conv.sessions[agent],
       ...(agent === 'agy' && conv.remote ? { remote: true } : {}),
     };
-    // Checked again here: a direct send can race a queued one for the same folder.
-    if (folderOwner(conv, context.cwd)) return false;
+    const scopeSupport = evaluateScopeSupport({
+      agent: context.agent,
+      permission: context.permission,
+      additionalDirs: context.additionalDirs,
+      remote: context.remote,
+    });
+    if (!scopeSupport.supported) {
+      notify(scopeSupport.reason || 'Kombinasi agen, izin, dan multi-folder ini tidak didukung.', { tone: 'warning' });
+      return false;
+    }
+    // Checked again here: a direct send can race a queued one for any of the target folders.
+    if (folderOwner(conv, context.cwd, context.additionalDirs)) return false;
     const controller = new AbortController();
     controllers.set(conv, controller);
-    claimFolder(conv, controller, context.cwd);
+    claimFolders(conv, controller, context.cwd, context.additionalDirs);
     conv.running = true;
     void run(conv, platform, context, controller, Boolean(retryContext) && !queued.context, titleText, queued.queueId ?? null, null, continuation);
     return true;
@@ -399,13 +442,23 @@ export function createChatTurns({
     if (!prompt || conv.running) return false;
     const lastMessage = conv.messages.at(-1);
     const originalAgent = conv.activeAgent;
-    const { cwd, projectId } = conv;
+    const { cwd, projectId, additionalDirs } = conv;
     await ensureModelsLoaded(agent);
     if (conv !== store.getActiveConversation() || conv.running || conv.archived
       || conv.messages.at(-1) !== lastMessage || conv.activeAgent !== originalAgent
       || conv.cwd !== cwd || conv.projectId !== projectId) return false;
+    const scopeSupport = evaluateScopeSupport({
+      agent,
+      permission: conv.activePermission,
+      additionalDirs,
+      remote: agent === 'agy' && conv.remote,
+    });
+    if (!scopeSupport.supported) {
+      notify(scopeSupport.reason || 'Agen yang dipilih belum mendukung cakupan multi-folder ini.', { tone: 'warning' });
+      return false;
+    }
     // Checked before the chat is switched to the new agent, so a refusal leaves it untouched.
-    if (folderOwner(conv, cwd)) {
+    if (folderOwner(conv, cwd, additionalDirs)) {
       notify(FOLDER_BUSY, { tone: 'warning' });
       return false;
     }
@@ -434,7 +487,13 @@ export function createChatTurns({
     let sentPrompt = continuation && options.sessionId ? continuationPrompt(continuation) : prompt;
     const freeChat = isFreeChat(conv);
     const inWorktree = Boolean(conv.worktree && normalizeWorkFolder(options.cwd) === normalizeWorkFolder(conv.worktree.path));
-    const protectWrites = freeChat || inWorktree;
+    const scopeSupport = evaluateScopeSupport({
+      agent,
+      permission: options.permission,
+      additionalDirs: options.additionalDirs,
+      remote: options.remote,
+    });
+    const protectWrites = freeChat || inWorktree || scopeSupport.protectWrites;
     const networkAccess = (options.networkAccess === true || hasChatNetwork(conv, context))
       && canGrantTurnNetwork({ ...options, agent, protectWrites });
     if (networkAccess) options.networkAccess = true;
@@ -715,10 +774,16 @@ export function createChatTurns({
           await ensureStoredConversation(store, chats, conv);
           if (prepareContext) {
             try {
+              const project = conv.projectId
+                ? store.state.projects.find(item => item.id === conv.projectId) ?? null
+                : null;
+              const worktreeMembers = worktreeContextMembersFor(conv, project);
               const prepared = await prepareContext({
                 conversationId: conv.id, toAgent: agent, toModel: model, fromAgent,
                 prompt: sentPrompt, projectId: conv.projectId ?? null, cwd: options.cwd, sessionId: options.sessionId,
-                worktree: conv.worktree ?? null, signal: controller.signal,
+                worktree: conv.worktree ?? null,
+                ...(worktreeMembers.length > 1 ? { worktreeMembers } : {}),
+                signal: controller.signal,
               });
               agentPrompt = prepared?.prompt || sentPrompt;
               acknowledgeContext = prepared?.acknowledge;
@@ -820,7 +885,7 @@ export function createChatTurns({
           try {
             const home = normalizePath(await platform.fs.home());
             const cwd = normalizePath(options.cwd || home, home);
-            const projectRoot = normalizePath(store.state.projects?.find(project => project.id === conv.projectId)?.path, home);
+            const projectRoot = normalizePath(conv.worktree?.repo ?? (conv.projectId ? cwd : ''), home);
             for (const item of await collectReportedArtifacts(platform, message.text, { home, cwd, projectRoot })) {
               if (message.steps.some(step => step.kind === 'file'
                 && [step.detail, step.info?.path, ...(step.info?.files ?? []).map(file => file.path)].includes(item.path))) continue;
@@ -834,10 +899,59 @@ export function createChatTurns({
             item.info?.op === 'todo' && item.info.planSessionId === options.sessionId && !item.info.fallback) : null;
         message.activity = 'waiting';
         scheduleNotify();
+        if (!adoption && !scopeSupport.supported) {
+          throw new Error(scopeSupport.reason || 'Kombinasi agen, izin, dan multi-folder ini tidak didukung.');
+        }
         const resolvedFolder = resolveBackgroundFolder(platform, options.cwd);
         backgroundFolder = typeof resolvedFolder === 'string' ? resolvedFolder : await resolvedFolder;
-        const project = store.state.projects?.find(p => p.id === conv.projectId);
-        const folder = project?.path ? await resolveBackgroundFolder(platform, project.path) : backgroundFolder;
+        const resolvedAdditional: string[] = [];
+        for (const extraDir of options.additionalDirs ?? []) {
+          const resolvedExtra = resolveBackgroundFolder(platform, extraDir);
+          resolvedAdditional.push(typeof resolvedExtra === 'string' ? resolvedExtra : await resolvedExtra);
+        }
+        const project = conv.projectId
+          ? store.state.projects?.find(p => p.id === conv.projectId) ?? await repo?.getChatProject?.(conv.id)
+          : null;
+        if (!adoption && repo) {
+          const locations = await repo.getEffectiveChatLocations?.(conv.id) ?? [];
+          for (const stored of locations) {
+            if (stored.detached) {
+              throw new Error('Folder chat dilepas atau berubah. Pilih ulang folder kerja chat sebelum melanjutkan.');
+            }
+            if (stored.folderId && stored.originPath && project && repo.verifyChatFolder
+              && !await repo.verifyChatFolder(stored.folderId, stored.originPath)) {
+              throw new Error(`Folder tidak ditemukan atau lokasinya berubah: ${stored.originPath}. Hubungkan ulang folder lalu coba lagi.`);
+            }
+          }
+          if (locations.length > 0) {
+            const storedResolved: string[] = [];
+            for (const stored of locations) {
+              const res = resolveBackgroundFolder(platform, stored.workingPath);
+              storedResolved.push(normalizeWorkFolder(typeof res === 'string' ? res : await res));
+            }
+            const expected = [normalizeWorkFolder(backgroundFolder), ...resolvedAdditional.map(normalizeWorkFolder)];
+            const sameScope = storedResolved.length === expected.length
+              && storedResolved.every((path, idx) => path === expected[idx]);
+            if (!sameScope) {
+              throw new Error('Lokasi tugas berbeda dari lokasi chat. Buat ulang tugas dari chat ini.');
+            }
+          }
+        }
+        if (!adoption && project?.internalPath && backgroundFolder === `${project.internalPath}/workspace`) {
+          try { await ensureProjectStorage(platform, project.internalPath, true); }
+          catch (error) {
+            const reason = error instanceof Error ? error.message : String(error);
+            throw new Error(`Workspace proyek tidak dapat disiapkan. ${reason} Setelah folder diperbaiki, coba lagi.`);
+          }
+        }
+        if (!adoption && project && typeof platform.fs?.exists === 'function') {
+          for (const targetFolder of [backgroundFolder, ...resolvedAdditional]) {
+            if (!await platform.fs.exists(targetFolder)) {
+              throw new Error(`Folder tidak ditemukan: ${targetFolder}. Hubungkan ulang folder atau pulihkan lokasinya, lalu coba lagi.`);
+            }
+          }
+        }
+        const folder = backgroundFolder;
         const extSessionKey = options.sessionId ? `${agent}:${options.sessionId}` : '';
         const convExtStates = extensionStates.get(conv);
         const deliveredExtensions = extSessionKey ? convExtStates?.get(extSessionKey) ?? null : null;
@@ -1148,12 +1262,13 @@ export function createChatTurns({
     adopt(conv: Conversation, item: { id: string, assistantMessageId: string | null, prompt: string, titleText?: string, context: QueuedContext }) {
       const platform = getPlatform();
       const message = conv.messages.find(entry => entry.id === item.assistantMessageId);
-      if (!platform || !hasSessions(platform) || !message || !conv.loaded || controllers.has(conv) || folderOwner(conv, item.context.cwd)) {
+      if (!platform || !hasSessions(platform) || !message || !conv.loaded || controllers.has(conv)
+        || folderOwner(conv, item.context.cwd, item.context.additionalDirs)) {
         return false;
       }
       const controller = new AbortController();
       controllers.set(conv, controller);
-      claimFolder(conv, controller, item.context.cwd);
+      claimFolders(conv, controller, item.context.cwd, item.context.additionalDirs);
       conv.running = true;
       // The stored queue context drops the CLI session ID, so take it from the chat; Claude needs it to restore its plan.
       const sessionId = conv.sessions?.[item.context.agent];
@@ -1198,7 +1313,7 @@ export function createChatTurns({
     retry(messageId: string): boolean {
       const message = store.getActiveConversation().messages.find(message => message.id === messageId);
       if (message?.status === 'error' && message.retryContext) {
-        if (folderOwner(store.getActiveConversation(), message.retryContext.cwd)) {
+        if (folderOwner(store.getActiveConversation(), message.retryContext.cwd, message.retryContext.additionalDirs)) {
           notify(FOLDER_BUSY, { tone: 'warning' });
           return false;
         }

@@ -32,7 +32,7 @@ export async function currentBranch(platform: Platform, cwd: string): Promise<st
   return name || null;
 }
 
-function failureMessage(result: ExecResult, fallback: string): string {
+export function failureMessage(result: ExecResult, fallback: string): string {
   const text = [result.stderr, result.stdout].filter(Boolean).join('\n').trim()
     .replace(/\/\/[^/\s@]+@/g, '//***@');
   return text ? text.split('\n').slice(0, 3).join(' ').slice(0, 300) : fallback;
@@ -83,6 +83,64 @@ export interface HandoffInput {
   path: string;
   repo: string;
   base: string;
+}
+
+export interface HandoffInspection {
+  hasChanges: boolean;
+  conflict: string | null;
+}
+
+/**
+ * Inspect whether a worktree has changes to hand off and whether applying them would conflict
+ * with the origin folder. Never modifies the origin folder.
+ */
+export async function inspectHandoff(
+  platform: Platform,
+  input: HandoffInput,
+): Promise<HandoffInspection> {
+  const { path, repo, base } = input;
+  if (!path || !repo || !base) return { hasChanges: false, conflict: 'Informasi worktree belum lengkap.' };
+  if (path === repo) return { hasChanges: false, conflict: 'Folder worktree sama dengan folder proyek.' };
+  if (!await platform.fs.exists(path)) return { hasChanges: false, conflict: 'Folder worktree tidak ditemukan.' };
+  if (!await platform.fs.exists(repo)) return { hasChanges: false, conflict: 'Folder proyek tidak ditemukan.' };
+
+  return withWorktreePatch(platform, { cwd: path, commit: base }, async ({ diff, file }) => {
+    if (diff.code !== 0) return { hasChanges: false, conflict: failureMessage(diff, 'Gagal membaca perubahan worktree.') };
+    const listing = await runGit(platform, path, ['ls-files', '--others', '--exclude-standard', '-z']);
+    if (listing.code !== 0) return { hasChanges: false, conflict: failureMessage(listing, 'Gagal membaca file baru di worktree.') };
+    if (listing.truncated) return { hasChanges: true, conflict: 'Daftar file worktree terlalu panjang untuk dibawa pulang.' };
+    const untracked = listing.stdout.split('\0').filter(Boolean);
+    if (!file && !untracked.length) return { hasChanges: false, conflict: null };
+
+    const sourceEntries = createEntryCache(platform);
+    const destEntries = createEntryCache(platform);
+    for (const relPath of untracked) {
+      if (!isSafeRelativePath(relPath)) return { hasChanges: true, conflict: `Konflik handoff: path tidak aman (${relPath}).` };
+      if (!await pathComponentsSafe(platform, path, relPath, sourceEntries)) continue;
+      if (!await pathComponentsSafe(platform, repo, relPath, destEntries, true)) {
+        return { hasChanges: true, conflict: `Konflik handoff: folder tujuan tidak aman untuk ${relPath}.` };
+      }
+      const source = `${path}/${relPath}`;
+      const dest = `${repo}/${relPath}`;
+      if (await platform.fs.exists(dest)) {
+        const same = await platform.proc.run('/usr/bin/cmp', ['-s', source, dest], { cwd: repo });
+        if (same.code === 0) continue;
+        return { hasChanges: true, conflict: `Konflik handoff: file sudah ada di folder proyek: ${relPath}` };
+      }
+    }
+
+    if (file) {
+      const check = await runGit(platform, repo, ['apply', '--check', '--binary', '--whitespace=nowarn', file]);
+      if (check.code !== 0) {
+        const names = conflictNames(check.stderr);
+        return {
+          hasChanges: true,
+          conflict: `Konflik handoff: perubahan bertabrakan dengan isi folder proyek${names.length ? ` (${names.join(', ')})` : ''}.`,
+        };
+      }
+    }
+    return { hasChanges: true, conflict: null };
+  });
 }
 
 /**
@@ -169,7 +227,7 @@ async function applyToProject(
   return { applied, copied: copied.length };
 }
 
-async function defaultBaseBranch(platform: Platform, cwd: string, repo?: string): Promise<string> {
+export async function defaultBaseBranch(platform: Platform, cwd: string, repo?: string): Promise<string> {
   const remoteHead = await runGit(platform, cwd, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']);
   if (remoteHead.code === 0) {
     const name = remoteHead.stdout.trim().replace(/^origin\//, '');

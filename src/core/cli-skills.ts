@@ -1,4 +1,5 @@
 import type { Platform } from '../platform/contract.js';
+import { projectStoragePath, projectStorageRoot } from './project-storage.js';
 import { isBuiltinSkill } from './builtin-skills.js';
 import { decodeFileText, readBoundedFile, realPath } from './scoped-files.js';
 
@@ -28,16 +29,22 @@ export function appProjectFolder(projectRoot: string): string {
   return '.stasiunai/projects/' + name + '-' + hash.toString(16).padStart(8, '0');
 }
 
-export async function skillStore(platform: Platform, agent: string, projectRoot = ''): Promise<SkillStore> {
+export async function skillStore(platform: Platform, agent: string, projectRoot = '', storage?: {
+  internalPath?: string | null; legacyExtensionRoot?: string | null;
+}): Promise<SkillStore> {
   if (!['claude', 'codex', 'agy', 'app'].includes(agent)) throw new Error('Agen tidak valid.');
   const home = await platform.fs.home();
-  const project = await realPath(platform, projectRoot || home);
-  // App-scoped project skills live under ~/.stasiunai/projects/<id>; `legacy` is the old in-repo folder.
-  const inHome = agent === 'app' && Boolean(projectRoot);
+  const internal = agent === 'app' ? storage?.internalPath : null;
+  const inHome = agent === 'app' && Boolean(internal || projectRoot);
+  const project = internal ? storage?.legacyExtensionRoot ?? '' : await realPath(platform, projectRoot || home);
   const root = inHome ? await realPath(platform, home) : project;
-  const folder = inHome ? appProjectFolder(project) : agent === 'app' ? '.stasiunai' : agent === 'claude' ? '.claude' : agent === 'agy' && !projectRoot ? '.gemini/config' : '.agents';
+  if (internal && projectStoragePath(home, internal.slice(projectStorageRoot(home).length + 1)) !== internal) {
+    throw new Error('Lokasi penyimpanan proyek tidak valid.');
+  }
+  const folder = internal ? internal.slice(home.length + 1)
+    : inHome ? appProjectFolder(project) : agent === 'app' ? '.stasiunai' : agent === 'claude' ? '.claude' : agent === 'agy' && !projectRoot ? '.gemini/config' : '.agents';
   const base = root + '/' + folder + '/skills';
-  const legacy = inHome ? project + '/.stasiunai' : '';
+  const legacy = inHome && project ? project + '/.stasiunai' : '';
   async function resolve(name = '', create = false): Promise<string> {
     if (name && (!names.test(name) || name.length > 64)) throw new Error('Nama skill harus berupa huruf kecil, angka, dan tanda hubung.');
     let dir = root;

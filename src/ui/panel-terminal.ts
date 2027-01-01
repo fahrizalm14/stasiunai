@@ -17,6 +17,8 @@ const UNAVAILABLE = 'Terminal tidak tersedia di mode ini (butuh app desktop atau
 export interface TerminalTabDeps {
   getPlatform: () => Platform | null;
   loadXtermImpl?: typeof loadXterm;
+  /** Folder choice shown under the tabs when the chat has several folders. */
+  picker?: HTMLElement;
 }
 
 interface XtermFitLike {
@@ -81,7 +83,7 @@ export function createTerminalTab(container: HTMLElement, opts: TerminalTabDeps)
   statusWrap.className = 'panel-empty term-status';
   statusWrap.hidden = true;
 
-  container.replaceChildren(tabBar, statusWrap, stage);
+  container.replaceChildren(tabBar, ...(opts.picker ? [opts.picker] : []), statusWrap, stage);
 
   const sessions: TermSession[] = [];
   let nextTermId = 1;

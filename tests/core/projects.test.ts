@@ -1,13 +1,19 @@
 import { expect, test } from 'bun:test';
+import { rename, symlink } from 'node:fs/promises';
+import { ensureProjectStorage } from '../../src/core/project-storage.js';
 import { createProjectService, DEFAULTS_SETTING } from '../../src/core/projects.js';
 import { openStore } from '../../src/core/store/repo.js';
 import { createNodePlatform } from '../../src/platform/node.js';
 import { withStoreDir } from '../store/fixture.js';
 import { must } from '../platform/mock.js';
 
-const platform = createNodePlatform();
+function platformWithHome(dir: string) {
+  const platform = createNodePlatform();
+  return { ...platform, fs: { ...platform.fs, home: async () => dir } };
+}
 
 test('validates project folders, layers defaults, and archives projects with their links intact', () => withStoreDir(async dir => {
+  const platform = platformWithHome(dir);
   const store = await openStore(platform, { dir });
   const projects = createProjectService(platform, store);
   expect(await projects.resolveDefaults()).toEqual({
@@ -59,6 +65,7 @@ test('validates project folders, layers defaults, and archives projects with the
 }));
 
 test('ignores stored default choices that the app does not recognize', () => withStoreDir(async dir => {
+  const platform = platformWithHome(dir);
   const store = await openStore(platform, { dir });
   const projects = createProjectService(platform, store);
   await store.setSetting(DEFAULTS_SETTING, { agent: 'gemini', effort: 'xhigh', permission: 'root', model: 3, remote: 'ya' });
@@ -70,4 +77,51 @@ test('ignores stored default choices that the app does not recognize', () => wit
     defaultAgent: 'codex', defaultEffort: null, permission: null,
   })]);
   expect(await projects.resolveDefaults(project.id)).toMatchObject({ agent: 'codex', effort: 'medium', permission: 'edit' });
+}));
+
+test('name-only projects have isolated storage and keep their workspace after a folder is added or the project is deleted', () => withStoreDir(async dir => {
+  const platform = platformWithHome(dir);
+  const store = await openStore(platform, { dir });
+  const service = createProjectService(platform, store);
+  const project = must(await service.create({ name: 'Riset' }), 'project');
+  const internal = `${dir}/.stasiunai/projects/${project.id}`;
+  const workspace = `${internal}/workspace`;
+  expect(project).toMatchObject({ internalPath: internal, path: '' });
+  await platform.fs.writeText(`${workspace}/notes.md`, 'Dokumen');
+  const chat = must(await store.createConversation({ projectId: project.id }), 'chat');
+  expect((await service.resolveDefaults(project.id)).cwd).toBe(workspace);
+
+  const missing = `${dir}/external`;
+  await platform.fs.mkdirp(missing);
+  await service.addFolder(project.id, missing);
+  await service.update(project.id, { name: 'Riset Baru' });
+  const reopened = await openStore(platform, { dir });
+  expect((await reopened.getProject(project.id))?.internalPath).toBe(internal);
+  expect(await reopened.getEffectiveChatLocations(chat.id)).toMatchObject([{ workingPath: workspace }]);
+  await rename(missing, `${dir}/moved-external`);
+  expect((await service.resolveDefaults(project.id)).cwd).toBe(missing);
+  await reopened.deleteProject(project.id);
+  expect(await platform.fs.readText(`${workspace}/notes.md`)).toBe('Dokumen');
+  const replacement = must(await service.create({ name: 'Riset Baru' }), 'replacement');
+  expect(replacement.id).not.toBe(project.id);
+}));
+
+test('rejects symlinks in internal project storage and the default workspace', () => withStoreDir(async dir => {
+  const platform = platformWithHome(dir);
+  const store = await openStore(platform, { dir });
+  const service = createProjectService(platform, store);
+  const parent = `${dir}/.stasiunai/projects`;
+  const external = `${dir}/external`;
+  await platform.fs.mkdirp(external);
+  await platform.fs.mkdirp(parent);
+  await symlink(external, `${parent}/unsafe`);
+  await expect(service.create({ name: 'Unsafe', id: 'unsafe' })).rejects.toThrow('direktori biasa');
+  expect(await platform.fs.list(external)).toEqual([]);
+  expect(await store.getProject('unsafe')).toBeNull();
+
+  const project = must(await service.create({ name: 'Workspace', path: external }), 'project');
+  const internal = must(project.internalPath, 'internal path');
+  await symlink(external, `${internal}/workspace`);
+  await expect(ensureProjectStorage(platform, internal, true)).rejects.toThrow('direktori biasa');
+  expect(await platform.fs.list(external)).toEqual([]);
 }));

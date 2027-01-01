@@ -1,5 +1,6 @@
 import type { Platform } from '../../platform/contract.js';
 import { migrate, type Migration } from './migrate.js';
+import { createChatMoveStore } from './chat-move.js';
 import { createSqlite } from './sqlite.js';
 import { conversationOrder, filterConversations, matchConversations, searchTerms, type ConversationFilter } from './search.js';
 import { createHandoffStore } from './handoffs.js';
@@ -13,14 +14,46 @@ import { createQuestionStore } from './questions.js';
 import { createQuotaSnapshotStore } from './quota-snapshots.js';
 import { parseJsonColumn } from './json-columns.js';
 import { createMessageRepo } from './repo-messages.js';
+import { projectStoragePath } from '../project-storage.js';
+import { createFolderStore, prepareFolderMigration, projectFolderLocation } from './folders.js';
 import { createSessionRepo } from './repo-sessions.js';
 import { asConversation, asProject, conversationColumns, conversationFields, projectColumns, projectFields, updateFields } from './repo-columns.js';
 import type { ConversationFields, ConversationRecord, ConversationSelect, ProjectFields, ProjectRecord, ProjectSelect } from './records.js';
 
-/** Project input. Name and path are required when creating. */
+// projects.path is a compatibility projection of the primary folder for the single-folder UI.
+const writePrimaryFolder = `
+  DELETE FROM project_folders WHERE project_id = :id AND is_primary = 1 AND :folderPath IS NULL;
+  UPDATE project_folders SET is_primary = 1 WHERE id = (
+    SELECT id FROM project_folders WHERE project_id = :id ORDER BY position, id LIMIT 1
+  ) AND :folderPath IS NULL;
+  UPDATE project_folders SET is_primary = 0
+  WHERE project_id = :id AND is_primary = 1 AND canonical_path <> :canonicalPath
+    AND EXISTS (SELECT 1 FROM project_folders WHERE project_id = :id AND canonical_path = :canonicalPath);
+  UPDATE project_folders SET is_primary = 1
+  WHERE project_id = :id AND canonical_path = :canonicalPath;
+  INSERT INTO project_folders (id, project_id, name, path, canonical_path, position, is_primary)
+  SELECT :newFolderId, :id, :folderName, :folderPath, :canonicalPath,
+    COALESCE((SELECT MAX(position) + 1 FROM project_folders WHERE project_id = :id), 0), 1
+  WHERE :folderPath IS NOT NULL AND EXISTS (SELECT 1 FROM projects WHERE id = :id)
+    AND NOT EXISTS (SELECT 1 FROM project_folders WHERE project_id = :id AND canonical_path = :canonicalPath)
+  ON CONFLICT(project_id) WHERE is_primary = 1 DO UPDATE SET
+    name = excluded.name, path = excluded.path, canonical_path = excluded.canonical_path;
+`;
+
+function primaryFolderParams(location: Awaited<ReturnType<typeof projectFolderLocation>>) {
+  return {
+    newFolderId: crypto.randomUUID(),
+    folderPath: location?.path ?? null,
+    folderName: location?.name ?? null,
+    canonicalPath: location?.canonicalPath ?? null,
+  };
+}
+
+/** Project input. An external folder is optional. */
 export interface NewProject extends ProjectFields {
   name: string;
-  path: string;
+  path?: string;
+  additionalFolders?: readonly string[];
   id?: string;
   createdAt?: number;
   updatedAt?: number;
@@ -46,7 +79,8 @@ export async function openStore(
   if (!folder.startsWith('/')) folder = `./${folder || '.'}`;
   await platform.fs.mkdirp(folder);
   const db = createSqlite(platform, `${folder.replace(/\/+$/, '')}/stasiunai.db`);
-  await migrate(db, migrations);
+  await migrate(db, migrations, () => prepareFolderMigration(platform, db));
+  const folders = createFolderStore(platform, db);
 
   async function getProject(id: string): Promise<ProjectRecord | null> {
     const [row] = await db.query<ProjectSelect>(`SELECT ${projectColumns} FROM projects WHERE id = :id;`, { id });
@@ -57,18 +91,15 @@ export async function openStore(
     const { assignments, params } = updateFields(projectFields, patch);
     if (!assignments.length) return getProject(id);
     if (patch.path !== undefined) {
-      // Sessions and comparison bases belong to the old folder. Move the project and
-      // retire them together, leaving chats with their own worktree in place.
-      const movedChats = `
-        SELECT id FROM conversations WHERE project_id = :id AND worktree_path IS NULL
-          AND EXISTS (SELECT 1 FROM projects WHERE id = :id AND path <> :path)`;
+      const location = await projectFolderLocation(platform, patch.path, true);
       const [row] = await db.transaction<ProjectSelect>(`
-        UPDATE agent_sessions SET ended_at = :updatedAt
-          WHERE ended_at IS NULL AND conversation_id IN (${movedChats});
-        UPDATE conversations SET git_base_head = NULL WHERE id IN (${movedChats});
+        ${writePrimaryFolder}
         UPDATE projects SET ${assignments.join(', ')}, updated_at = MAX(updated_at, :updatedAt)
           WHERE id = :id;
-        SELECT ${projectColumns} FROM projects WHERE id = :id;`, { ...params, id, updatedAt: Date.now() });
+        UPDATE projects SET path = COALESCE(
+          (SELECT path FROM project_folders WHERE project_id = :id AND is_primary = 1), ''
+        ) WHERE id = :id;
+        SELECT ${projectColumns} FROM projects WHERE id = :id;`, { ...params, ...primaryFolderParams(location), id, updatedAt: Date.now() });
       return asProject(row);
     }
     const [row] = await db.write<ProjectSelect>(`
@@ -83,9 +114,11 @@ export async function openStore(
   }
 
   return {
+    ...folders,
     ...createTurnStore(db),
     ...createChatPullRequestStore(db),
     ...createHandoffStore(db),
+    ...createChatMoveStore(db),
     ...createSessionMemoryStore(db),
     ...createWorkspaceStore(db),
     ...createArtifactRetentionStore(db),
@@ -96,22 +129,42 @@ export async function openStore(
     ...createMessageRepo(db),
 
     async createProject({
-      name, path, remote = false, archived = false, defaultAgent = null, defaultModel = null,
+      name, path = '', additionalFolders = [], remote = false, archived = false, defaultAgent = null, defaultModel = null,
       defaultEffort = null, permission = null, worktreePolicy = 'ask', worktreeCarryChanges = false,
       setupCommand = null, id = crypto.randomUUID(), createdAt = Date.now(), updatedAt = createdAt,
     }: NewProject): Promise<ProjectRecord | null> {
-      const [row] = await db.write<ProjectSelect>(`
-        INSERT INTO projects (id, name, path, remote, archived, default_agent, default_model,
+      const internalPath = projectStoragePath(await platform.fs.home(), id);
+      const location = await projectFolderLocation(platform, path, true);
+      if (!location && additionalFolders.length) throw new Error('Pilih folder utama proyek.');
+      const extras = await Promise.all(additionalFolders.map(async (path, index) => {
+        const location = await projectFolderLocation(platform, path);
+        if (!location) throw new Error('Path folder proyek tidak valid.');
+        return { ...location, id: crypto.randomUUID(), position: index + 1 };
+      }));
+      const [row] = await db.transaction<ProjectSelect>(`
+        INSERT INTO projects (id, name, path, internal_path, remote, archived, default_agent, default_model,
           default_effort, permission, worktree_policy, worktree_carry, setup_command, created_at, updated_at)
-        VALUES (:id, :name, :path, :remote, :archived, :defaultAgent, :defaultModel,
+        VALUES (:id, :name, COALESCE(:folderPath, ''), :internalPath, :remote, :archived, :defaultAgent, :defaultModel,
           :defaultEffort, :permission, :worktreePolicy, :worktreeCarryChanges, :setupCommand, :createdAt, :updatedAt)
-        RETURNING ${projectColumns};`,
-      { id, name, path, remote, archived, defaultAgent, defaultModel, defaultEffort, permission,
+        ;
+        ${writePrimaryFolder}
+        INSERT INTO project_folders (id, project_id, name, path, canonical_path, position, is_primary)
+        SELECT json_extract(value, '$.id'), :id, json_extract(value, '$.name'),
+          json_extract(value, '$.path'), json_extract(value, '$.canonicalPath'),
+          json_extract(value, '$.position'), 0 FROM json_each(:extras);
+        SELECT ${projectColumns} FROM projects WHERE id = :id;`,
+      { ...primaryFolderParams(location), extras: JSON.stringify(extras), id, name, internalPath, remote, archived, defaultAgent, defaultModel, defaultEffort, permission,
         worktreePolicy, worktreeCarryChanges, setupCommand, createdAt, updatedAt });
       return asProject(row);
     },
 
     getProject,
+    async getChatProject(conversationId: string): Promise<ProjectRecord | null> {
+      const [row] = await db.query<ProjectSelect>(`
+        SELECT ${projectColumns} FROM projects
+        WHERE id = (SELECT project_id FROM conversations WHERE id = :conversationId);`, { conversationId });
+      return asProject(row);
+    },
     updateProject,
 
     async listProjects({ archived = null }: { archived?: boolean | null } = {}): Promise<ProjectRecord[]> {
@@ -144,7 +197,9 @@ export async function openStore(
 
     getConversation,
 
-    async updateConversation(id: string, patch: ConversationFields): Promise<ConversationRecord | null> {
+    async updateConversation(
+      id: string, patch: ConversationFields, { sourceBranch }: { sourceBranch?: string | null } = {},
+    ): Promise<ConversationRecord | null> {
       const { assignments, params } = updateFields(conversationFields, patch);
       if (!assignments.length) return getConversation(id);
       if (patch.projectId !== undefined || patch.title !== undefined) {
@@ -157,9 +212,23 @@ export async function openStore(
         WHERE id = :id RETURNING ${conversationColumns};
         ${patch.title === undefined ? '' : `
           UPDATE conversations_fts SET title = :title
-          WHERE rowid = (SELECT rowid FROM conversations WHERE id = :id);`}`,
-      { ...params, id });
+          WHERE rowid = (SELECT rowid FROM conversations WHERE id = :id);`}
+        ${sourceBranch === undefined ? '' : `
+          UPDATE chat_folders SET source_branch = :sourceBranch
+          WHERE conversation_id = :id AND legacy = 1 AND mode = 'worktree';`}`,
+      { ...params, id, ...(sourceBranch === undefined ? {} : { sourceBranch }) });
       return asConversation(row);
+    },
+
+    async chooseConversationFolder(id: string, folderPath: string): Promise<void> {
+      await db.transaction(`
+        UPDATE conversations SET folder_path = :folderPath WHERE id = :id;
+        UPDATE chat_folders SET folder_id = (
+          SELECT f.id FROM project_folders f JOIN conversations c ON c.project_id = f.project_id
+          WHERE c.id = :id AND f.path = :folderPath
+        ) WHERE conversation_id = :id AND origin_path = :folderPath AND legacy = 1;
+        DELETE FROM detached_chat_folders WHERE conversation_id = :id AND origin_path = :folderPath;
+      `, { id, folderPath });
     },
 
     async deleteConversation(id: string): Promise<boolean> {

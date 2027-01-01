@@ -205,6 +205,105 @@ test('project editor preserves inherited Antigravity remote and prevents duplica
   expect(document.activeElement).toBe(trigger);
 }));
 
+test('project creation asks before expanding to a Git root and saves the chosen folder order', () => withDOM(async root => {
+  const calls: ProjectPayload[] = [];
+  const picks = ['/web/src', '/api'];
+  const editor = createProjectDialog(root, partial<ProjectDialogHandlers>({
+    onBrowseFolder(_current, onPicked) { const path = picks.shift(); if (path) onPicked(path); },
+    async onCreate(payload) { calls.push(payload); },
+    folders: {
+      async list() { return []; },
+      async inspect(path) {
+        return { canonicalPath: path, root: path.startsWith('/web') ? '/web' : '', branch: 'main' };
+      },
+      async openWorkspace() {},
+      async add() { throw new Error('Draft folders must be saved with the project'); },
+      async change() { throw new Error('Draft folders must be saved with the project'); },
+    },
+  }));
+  editor.open();
+  const dialog = requireElement(root, 'dialog');
+  const name = requireItem(requireAll(dialog, 'input'), item => item.id === 'proj-name', 'project name');
+  name.value = 'Proyek';
+  const click = (label: string) => {
+    const button = requireItem(requireAll(dialog, 'button'), item => item.textContent?.trim() === label, label);
+    button.dispatchEvent(new Event('click'));
+  };
+  click('Tambah folder lokal');
+  await waitFor(() => dialog.textContent?.includes('Root repository: /web'), true);
+  click('Gunakan root repository');
+  await waitFor(() => dialog.textContent?.includes('web · Utama'), true);
+  click('Tambah folder lokal');
+  await waitFor(() => dialog.textContent?.includes('/api'), true);
+  click('Jadikan utama');
+  await waitFor(() => dialog.textContent?.includes('api · Utama'), true);
+  requireElement(dialog, 'form').dispatchEvent(new Event('submit', { cancelable: true }));
+  expect(calls).toMatchObject([{ name: 'Proyek', path: '/api', additionalFolders: ['/web'] }]);
+}));
+
+test('project dialog supports Clone URL with preview/retry and GitHub CLI recheck flow', () => withDOM(async root => {
+  const added: string[] = [];
+  let ghReady = false;
+  let cloneAttempts = 0;
+  const editor = createProjectDialog(root, partial<ProjectDialogHandlers>({
+    onBrowseFolder(_current, onPicked) { onPicked('/Users/dev/work'); },
+    async onCreate() {},
+    async onUpdate() {},
+    folders: {
+      async list() { return []; },
+      async inspect(path) { return { canonicalPath: path, root: path, branch: 'main' }; },
+      async openWorkspace() {},
+      async add(_id, path) { added.push(path); return path; },
+      async change() { return ''; },
+      async checkCloneTools() {
+        return ghReady
+          ? { gitAvailable: true, gh: { state: 'ready', protocol: 'ssh', owners: ['acme'] } }
+          : { gitAvailable: true, gh: { state: 'not-auth', message: 'GitHub CLI (gh) belum login. Jalankan `gh auth login` di terminal lalu klik Periksa lagi.' } };
+      },
+      async listGitHubRepos() {
+        return {
+          repos: [{ nameWithOwner: 'acme/web', url: 'https://github.com/acme/web', sshUrl: 'git@github.com:acme/web.git', isPrivate: true }],
+          truncated: false,
+          limit: 50,
+        };
+      },
+      async cloneRepo(req) {
+        cloneAttempts += 1;
+        if (cloneAttempts === 1) throw new Error('Koneksi terputus.');
+        return { path: `${req.parentDir}/${req.dirName}`, canonicalPath: `${req.parentDir}/${req.dirName}`, root: `${req.parentDir}/${req.dirName}`, branch: 'main' };
+      },
+    },
+  }));
+  editor.open({ project: partial<Project>({ id: 'p1', name: 'Proyek', path: '' }) });
+  const dialog = requireElement(root, 'dialog');
+  const click = (label: string) => {
+    const button = requireItem(requireAll(dialog, 'button'), item => item.textContent?.trim() === label, label);
+    button.dispatchEvent(new Event('click'));
+  };
+
+  click('Pilih dari GitHub');
+  await waitFor(() => dialog.textContent?.includes('gh auth login'), true);
+  ghReady = true;
+  click('Periksa lagi');
+  await waitFor(() => dialog.textContent?.includes('acme/web · Privat'), true);
+  click('Pilih');
+
+  const urlInput = requireItem(requireAll(dialog, 'input'), item => item.id === 'proj-clone-url', 'clone url');
+  const parentInput = requireItem(requireAll(dialog, 'input'), item => item.id === 'proj-clone-parent', 'clone parent');
+  expect(urlInput.value).toBe('git@github.com:acme/web.git');
+  parentInput.value = '/Users/dev/work';
+  parentInput.dispatchEvent(new Event('input'));
+  await waitFor(() => dialog.textContent?.includes('Lokasi akhir: /Users/dev/work/web'), true);
+
+  click('Mulai clone');
+  await waitFor(() => dialog.textContent?.includes('Koneksi terputus.'), true);
+  expect(added).toEqual([]);
+
+  click('Coba lagi');
+  await waitFor(() => added.length, 1);
+  expect(added).toEqual(['/Users/dev/work/web']);
+}));
+
 test('global defaults dialog focuses its form and saves the selected values', () => withDOM(async root => {
   const calls: unknown[] = [];
   const trigger = document.createElement('button');

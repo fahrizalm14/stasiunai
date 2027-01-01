@@ -108,6 +108,7 @@ export function mapStoredConversation(row: StoredConversationRow, existing?: Con
   return applyWorktree(createConversation({
     id: String(row.id),
     projectId: row.projectId ?? null,
+    ...(row.folderPath ? { cwd: row.folderPath } : {}),
     title: row.title || 'Percakapan baru',
     pinned: Boolean(row.pinned),
     archived: Boolean(row.archived),

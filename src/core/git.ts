@@ -4,8 +4,8 @@ import type { ExecResult, Platform } from '../platform/contract.js';
 import { batchPaths } from './path-batches.js';
 import { decodeFileText, isInsidePath, normalizeAbsolutePath, readBoundedFile, realPath } from './scoped-files.js';
 
-const GIT_BIN = '/usr/bin/git';
-const GIT_OPTIONS = ['--literal-pathspecs', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null'];
+export const GIT_BIN = '/usr/bin/git';
+export const GIT_OPTIONS = ['--literal-pathspecs', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null'];
 export const GIT_TIMEOUT_MS = 15_000;
 export const NO_HEAD_DISCARD = 'Belum ada commit; batalkan tidak tersedia';
 export const MAX_UNTRACKED_BYTES = 256 * 1024;

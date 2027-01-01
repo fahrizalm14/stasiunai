@@ -1,3 +1,4 @@
+import { createProjectFolders, type ProjectFolderHandlers } from './project-folders.js';
 import { createSettingsSection } from './settings-section.js';
 // Project creation and editing <dialog> component using custom UI primitives.
 
@@ -13,6 +14,7 @@ import type { Project } from './state.js';
 export interface ProjectPayload {
   name: string;
   path: string;
+  additionalFolders?: string[];
   defaultAgent: string | null;
   defaultModel: string | null;
   defaultEffort: string | null;
@@ -28,6 +30,8 @@ export interface ProjectDialogHandlers {
   onBrowseFolder?: (currentPath: string, onPicked: (path: string) => void) => void;
   onCreate: (input: ProjectPayload) => Promise<string | void>;
   onUpdate: (id: string, patch: ProjectPayload) => Promise<void>;
+  folders?: ProjectFolderHandlers;
+  onDelete?: (id: string) => Promise<void>;
 }
 
 /**
@@ -156,7 +160,6 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
     icon: 'folder',
     spellcheck: false,
   });
-  pathInput.input.required = true;
 
   const browseBtn = createUiButton({
     label: 'Telusuri…',
@@ -175,6 +178,10 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
   pathRow.className = 'form-path-row';
   pathRow.append(pathInput.el, browseBtn);
 
+  const pathField = makeField('proj-path', 'Folder proyek (opsional)', pathRow);
+  const folders = handlers.folders && handlers.onBrowseFolder
+    ? createProjectFolders(handlers.folders, handlers.onBrowseFolder, path => { pathInput.value = path; })
+    : null;
   const identitySection = createSettingsSection('Identitas');
   const shortcut = createUiSelect({
     id: 'proj-android', value: '',
@@ -186,7 +193,7 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
   });
   identitySection.card.append(
     makeField('proj-name', 'Nama proyek', nameInput.el),
-    makeField('proj-path', 'Folder proyek', pathRow),
+    pathField,
     makeField('proj-android', 'Tombol Perangkat Android', shortcut.el),
   );
 
@@ -279,7 +286,7 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
   const worktreeSection = createSettingsSection('Worktree');
   worktreeSection.card.append(worktreeSwitch.row, carrySwitch.row, setupField);
 
-  body.append(identitySection.section, defaultsSection.section, worktreeSection.section);
+  body.append(identitySection.section, ...(folders ? [folders.section] : []), defaultsSection.section, worktreeSection.section);
 
   const errorEl = document.createElement('p');
   errorEl.className = 'form-error';
@@ -305,12 +312,45 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
     className: 'btn-primary',
   });
 
-  footer.append(cancelBtn, submitBtn);
+  const deleteNote = document.createElement('p');
+  deleteNote.className = 'dialog-body';
+  deleteNote.hidden = true;
+  const deleteBtn = createUiButton({
+    label: 'Hapus proyek…',
+    variant: 'secondary',
+    type: 'button',
+    className: 'btn-secondary is-danger',
+    async onClick() {
+      if (!editingProject?.internalPath || !handlers.onDelete || submitBtn.disabled) return;
+      if (deleteNote.hidden) {
+        deleteNote.textContent = `Chat tetap tersimpan. Folder eksternal dan berkas internal tetap di lokasi asal. Penyimpanan internal: ${editingProject.internalPath}`;
+        deleteNote.hidden = false;
+        deleteNote.setAttribute('role', 'status');
+        deleteBtn.textContent = 'Konfirmasi hapus proyek';
+        return;
+      }
+      setButtonBusy(deleteBtn, true, 'Menghapus…');
+      submitBtn.disabled = true;
+      errorEl.hidden = true;
+      try {
+        await handlers.onDelete(editingProject.id);
+        close();
+      } catch (error) {
+        errorEl.textContent = error instanceof Error ? error.message : 'Gagal menghapus proyek.';
+        errorEl.hidden = false;
+      } finally {
+        setButtonBusy(deleteBtn, false);
+        submitBtn.disabled = false;
+      }
+    },
+  });
+  footer.append(deleteBtn, cancelBtn, submitBtn);
 
-  form.append(body, errorEl, footer);
+  form.append(body, deleteNote, errorEl, footer);
 
   const lifecycle = manageDialog(dialog, titleEl, submitBtn, 'stasiun-projects-title');
   const { close } = lifecycle;
+  dialog.addEventListener('close', () => { if (!dialog.open) folders?.show(null, false); });
   shell.append(header, unavailableNote, form);
   dialog.append(shell);
   mountPoint.appendChild(dialog);
@@ -341,7 +381,7 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (submitBtn.disabled) return;
+    if (submitBtn.disabled || deleteBtn.disabled || folders?.busy) return;
     const name = nameInput.value.trim();
     const path = pathInput.value.trim();
 
@@ -351,19 +391,13 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
       nameInput.focus();
       return;
     }
-    if (!path) {
-      errorEl.textContent = 'Folder proyek wajib diisi.';
-      errorEl.hidden = false;
-      pathInput.focus();
-      return;
-    }
-
     errorEl.hidden = true;
     setButtonBusy(submitBtn, true, editingProject ? 'Menyimpan…' : 'Membuat…');
 
     const payload: ProjectPayload = {
       name,
       path,
+      ...(!editingProject && folders ? { additionalFolders: folders.additionalPaths() } : {}),
       defaultAgent: agentSelect.value || null,
       defaultModel: modelInput.value.trim() || null,
       defaultEffort: effortSelect.value || null,
@@ -405,6 +439,11 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
     afterCreate = onCreated;
     inheritedAgent = globalAgent;
     editingProject = project;
+    pathField.hidden = Boolean(folders);
+    folders?.show(project, storageReady);
+    deleteNote.hidden = true;
+    deleteBtn.hidden = !project?.internalPath || !handlers.onDelete;
+    deleteBtn.textContent = 'Hapus proyek…';
     titleEl.textContent = project ? 'Edit proyek' : 'Proyek baru';
     subtitleEl.textContent = project
       ? 'Perbarui folder kerja dan default agen proyek ini.'

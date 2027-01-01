@@ -15,7 +15,10 @@ import type {
 } from './state.js';
 import { storageErrorCode, waitForStorageRetry } from '../core/storage-retry.js';
 import type { Platform } from '../platform/contract.js';
-import type { ConversationRecord, CompactionRecord, ProjectRecord } from '../core/store/records.js';
+import { isScopeLocked, resolveFolderScope } from '../core/folder-scope.js';
+import { ChatMoveError } from '../core/store/chat-move.js';
+import { applyMove, moveBlockReason, planMove, type MoveChatOptions, type MovePlan } from './move-chat.js';
+import type { ChatWorkingLocation, ConversationRecord, CompactionRecord, ProjectFolderRecord, ProjectRecord } from '../core/store/records.js';
 import type { Handoff } from '../core/store/handoffs.js';
 import { appLog, errorFields } from '../core/log/logger.js';
 
@@ -36,10 +39,10 @@ interface ConversationDefaults {
 
 /** Result of moving a chat: stored row, or the defaults of a chat that is not saved yet. */
 interface MoveResult {
-  defaults?: Partial<ConversationDefaults> | null;
-  row?: ConversationRecord | null;
-  cwd?: string;
-  clearSessions?: boolean;
+  plan: MovePlan;
+  defaults?: ConversationDefaults | null;
+  row?: ConversationRecord;
+  locations?: ChatWorkingLocation[];
 }
 
 class MoveBlockedError extends Error {}
@@ -54,6 +57,8 @@ export interface PersistenceDeps {
   ensureModelsLoaded?: (agent: AgentId) => unknown;
   onConversationLoaded?: (conv: Conversation) => Promise<void> | void;
   onStorageReady?: (repo: Repo) => Promise<void> | void;
+  /** Work kept for retries must follow the chat to its new folder. */
+  onConversationMoved?: (conv: Conversation) => void;
   onArchiveConversation?: (conv: Conversation) => Promise<unknown> | void;
 }
 
@@ -62,12 +67,13 @@ const EFFORTS: readonly EffortLevel[] = ['low', 'medium', 'high', 'max'];
 const PERMISSIONS: readonly PermissionPreset[] = ['read-only', 'edit', 'ask'];
 
 /** Same mapping as the core project view: unknown stored values become null. */
-function toProject(record: ProjectRecord): Project {
+function toProject(record: ProjectRecord, folders?: ProjectFolderRecord[]): Project {
   return {
     ...record,
     defaultAgent: oneOf(record.defaultAgent, AGENTS) ?? null,
     defaultEffort: oneOf(record.defaultEffort, EFFORTS) ?? null,
     permission: oneOf(record.permission, PERMISSIONS) ?? null,
+    ...(folders ? { folders } : {}),
   };
 }
 
@@ -145,6 +151,7 @@ export function createPersistence({
   ensureModelsLoaded = async () => {},
   onConversationLoaded = async () => {},
   onStorageReady = async () => {},
+  onConversationMoved = () => {},
   onArchiveConversation = async () => {},
 }: PersistenceDeps) {
   const { state } = store;
@@ -297,6 +304,10 @@ export function createPersistence({
         db.getSetting(DEFAULTS_SETTING, null),
         projectService.resolveDefaults(null),
       ]);
+      const hydratedProjects: Project[] = await Promise.all(projRows.map(async proj => ({
+        ...proj,
+        folders: await projectService.listFolders(proj.id).catch(() => []),
+      })));
 
       const active = store.getActiveConversation();
       if (!active.persisted && !active.messages.length && !active.projectId) {
@@ -304,7 +315,7 @@ export function createPersistence({
         configureFreeChat(active);
         onAlignModel(active);
       }
-      state.projects = projRows;
+      state.projects = hydratedProjects;
       state.globalDefaults = readGlobalDefaults(savedDefaults);
       repo = db;
       workspace = typeof db.listWorkspaceCleanup === 'function' ? createWorkspaceFiles(platform, db) : null;
@@ -385,6 +396,7 @@ export function createPersistence({
         requireChats().open(conv.id), resolveDefaults(conv.projectId),
       ]);
       if (!opened) throw new Error('Missing conversation');
+      const locations = opened.workingLocations ?? [];
       const messages = withHistoryDividers(opened.messages.map(mapStoredMessage), opened.handoffs ?? [], opened.compactions ?? []);
       const last = messages.findLast(message => message.role === 'assistant');
       if (unloaded.delete(conv)) {
@@ -408,6 +420,14 @@ export function createPersistence({
           conv.configuredModel = Boolean(conv.activeModel);
           conv.activeEffort = last.effort || conv.activeEffort;
         }
+      }
+      conv.scopeLocations = locations;
+      if (locations.length >= 1) {
+        const location = locations[0];
+        conv.cwd = location.workingPath;
+        conv.additionalDirs = locations.slice(1).map(loc => loc.workingPath);
+        conv.selectedFolderIds = locations.map(loc => loc.folderId).filter((id): id is string => Boolean(id));
+        if (conv.worktree && location.originPath !== conv.worktree.repo) conv.worktree.origin = location.originPath;
       }
     } catch {
       conv.loadError = 'Gagal membuka riwayat. Pilih percakapan ini lagi untuk mencoba ulang.';
@@ -471,6 +491,85 @@ export function createPersistence({
     if (seq !== navigationSeq) return;
     const conv = store.addConversation({ ...defaults, projectId });
     configureFreeChat(conv);
+    if (projectId) {
+      const project = state.projects.find(item => item.id === projectId);
+      if (project) applyScopeToDraft(conv, project);
+    }
+    onAlignModel(conv);
+    store.notify();
+    void ensureModelsLoaded(conv.activeAgent);
+    return conv;
+  }
+
+  function applyScopeToDraft(conv: Conversation, project: Project, selectedIds?: readonly string[] | null): void {
+    const folders = project.folders ?? [];
+    const scope = resolveFolderScope(
+      { id: project.id, name: project.name, path: project.path, internalPath: project.internalPath ?? undefined },
+      folders,
+      selectedIds,
+    );
+    conv.cwd = scope.cwd;
+    conv.additionalDirs = scope.additionalDirs;
+    conv.selectedFolderIds = selectedIds == null ? scope.selectedIds : [...selectedIds];
+    conv.scopeLocations = undefined;
+    conv.chatBaseHead = null;
+    conv.gitBase = null;
+    conv.gitBaseFor = undefined;
+  }
+
+  async function setConversationFolders(conv: Conversation, folderIds: string[]): Promise<void> {
+    const project = conv.projectId ? state.projects.find(item => item.id === conv.projectId) : null;
+    if (!project) return;
+    applyScopeToDraft(conv, project, folderIds);
+    if (conv.persisted && repo && !isScopeLocked(conv) && conv.selectedFolderIds?.length) {
+      await repo.selectChatFolders(conv.id, conv.selectedFolderIds);
+      const locations = await repo.getEffectiveChatLocations(conv.id);
+      conv.scopeLocations = locations;
+      if (locations.length >= 1) {
+        conv.cwd = locations[0].workingPath;
+        conv.additionalDirs = locations.slice(1).map(loc => loc.workingPath);
+        conv.selectedFolderIds = locations.map(loc => loc.folderId).filter((id): id is string => Boolean(id));
+      }
+    }
+    store.notify();
+  }
+
+  async function ensureConversationFoldersPersisted(conv: Conversation): Promise<void> {
+    if (!conv.projectId || !repo || !chats) return;
+    const project = state.projects.find(item => item.id === conv.projectId);
+    const folders = project?.folders ?? [];
+    if (!project || folders.length === 0) return;
+    if (isScopeLocked(conv)) return;
+    const scope = resolveFolderScope(
+      { id: project.id, name: project.name, path: project.path, internalPath: project.internalPath ?? undefined },
+      folders,
+      conv.selectedFolderIds,
+    );
+    if (!scope.valid || scope.selectedIds.length === 0) {
+      throw new Error(scope.error || 'Pilih minimal satu folder proyek sebelum mengirim pesan.');
+    }
+    await ensureStoredConversation(store, chats, conv);
+    await repo.selectChatFolders(conv.id, scope.selectedIds);
+    const locations = await repo.getEffectiveChatLocations(conv.id);
+    conv.scopeLocations = locations;
+    if (locations.length >= 1) {
+      conv.cwd = locations[0].workingPath;
+      conv.additionalDirs = locations.slice(1).map(loc => loc.workingPath);
+      conv.selectedFolderIds = locations.map(loc => loc.folderId).filter((id): id is string => Boolean(id));
+    }
+  }
+
+  async function startNewChatWithFolders(projectId: string, folderIds: string[]): Promise<Conversation | undefined> {
+    const project = state.projects.find(item => item.id === projectId);
+    if (!project) return;
+    let defaults: ConversationDefaults | undefined;
+    try {
+      if (projects) defaults = conversationDefaults(await resolveDefaults(projectId));
+    } catch {
+      defaults = undefined;
+    }
+    const conv = store.addConversation({ ...defaults, projectId });
+    applyScopeToDraft(conv, project, folderIds);
     onAlignModel(conv);
     store.notify();
     void ensureModelsLoaded(conv.activeAgent);
@@ -594,7 +693,7 @@ export function createPersistence({
   function setConversationFolder(id: string, folderPath: string): Promise<void> {
     const conv = state.conversations.find(item => item.id === id);
     if (!conv?.persisted || !repo) return Promise.resolve();
-    return repo.updateConversation(id, { folderPath }).then(() => {}, () => {});
+    return repo.chooseConversationFolder(id, folderPath);
   }
 
   function renameConversation(id: string, title: string, options?: { propagate: boolean }) {
@@ -617,67 +716,70 @@ export function createPersistence({
     }, options);
   }
 
-  function moveConversation(id: string, projectId: string) {
+  const moveBlock = (conv: Conversation): string => moveBlockReason(
+    conv, Boolean(conv.running) || hasQueuedWork(conv.id) || store.backgroundWork.hasConversation(conv.id),
+  );
+
+  /** The one save path for menu, drag and composer. Stored chats move in a single transaction. */
+  function moveConversation(
+    id: string, projectId: string | null, { propagate, ...options }: MoveChatOptions & { propagate?: boolean } = {},
+  ) {
     return mutateConversation<Promise<MoveResult | undefined>>(id, async conv => {
-      if (conv.projectId === projectId) return;
-      const project = state.projects.find(item => item.id === projectId);
-      if (!project) throw new Error('Missing project');
+      if ((conv.projectId ?? null) === projectId) return;
       if (!conv.persisted) {
         if (conv.running || conv.messages.length) throw new MoveBlockedError('Simpan chat sebelum memindahkannya ke proyek.');
-        const defaults = projects
-          ? conversationDefaults(await resolveDefaults(projectId))
-          : null;
-        return { defaults };
+        const plan = planTarget(conv, projectId, options);
+        const defaults = projects ? conversationDefaults(await resolveDefaults(projectId)) : null;
+        return { plan, defaults };
       }
       if (!conv.loaded) {
         await ensureLoaded(conv);
         if (!conv.loaded) throw new MoveBlockedError('Gagal memuat riwayat percakapan sebelum memindahkan folder.');
       }
-      const targetCwd = conv.worktree
-        ? conv.cwd
-        : project.path || (projects ? (await resolveDefaults(projectId)).cwd : undefined) || '~';
-      const folderChanged = !conv.worktree && targetCwd !== conv.cwd;
-      const blockReason = () => (
-        conv.running || hasQueuedWork(conv.id) || store.backgroundWork.hasConversation(conv.id)
-          ? 'Tunggu tugas chat ini selesai sebelum memindahkan ke proyek dengan folder lain.'
-          : ''
-      );
-      if (folderChanged) {
-        const blocked = blockReason();
-        if (blocked) throw new MoveBlockedError(blocked);
-        if (typeof repo?.endAgentSessions === 'function') {
-          await repo.endAgentSessions(conv.id, ['claude', 'codex', 'agy']);
-        }
-        // Work may have started while the sessions were ending; keep the chat where it is.
-        const late = blockReason();
-        if (late) throw new MoveBlockedError(late);
-      }
-      const row = await requireChats().move(conv.id, projectId);
+      const blocked = moveBlock(conv);
+      if (blocked) throw new MoveBlockedError(blocked);
+      const plan = planTarget(conv, projectId, options);
+      // The transaction checks the stored queue and worktree again.
+      const row = await requireChats().move(conv.id, plan).catch(error => {
+        throw error instanceof ChatMoveError ? new MoveBlockedError(error.message) : error;
+      });
       if (!row) throw new Error('Missing conversation');
-      return { row, ...(folderChanged ? { cwd: targetCwd, clearSessions: true } : {}) };
+      // The move is saved; a failed location read only leaves the details for the next load.
+      const locations = await repo?.getEffectiveChatLocations?.(conv.id).catch(() => undefined);
+      return { plan, row, locations };
     }, (conv, result) => {
       if (!result) return;
-      conv.projectId = projectId;
-      delete conv.freeChatId;
-      conv.remote = Boolean(state.projects.find(project => project.id === projectId)?.remote);
-      if (result.clearSessions) {
-        for (const agent of Object.keys(conv.sessions ?? {}) as AgentId[]) delete conv.sessions[agent];
-        if (result.cwd) conv.cwd = result.cwd;
-        for (const message of conv.messages) {
-          if (!message.retryContext) continue;
-          message.retryContext.cwd = conv.cwd;
-          delete message.retryContext.sessionId;
-        }
+      const { plan, row, defaults, locations } = result;
+      if (row) {
+        applyMove(conv, plan, locations);
+        onConversationMoved(conv);
+        conv.updatedAt = Math.max(conv.updatedAt, row.updatedAt);
+        return;
       }
-      if (result.defaults && !conv.messages.length && !conv.running) {
-        if (conv.permissionOverride) delete result.defaults.activePermission;
-        Object.assign(conv, result.defaults);
-        onAlignModel(conv);
-        void ensureModelsLoaded(conv.activeAgent);
-      }
-      if (result.row && !conv.permissionOverride) conv.activePermission = inheritedPermission(conv);
-      if (result.row) conv.updatedAt = Math.max(conv.updatedAt, result.row.updatedAt);
-    });
+      if (conv.messages.length || conv.running) return;
+      const permission = conv.activePermission;
+      applyMove(conv, plan);
+      if (plan.ownFolder) configureFreeChat(conv);
+      if (!defaults) return;
+      const { activeAgent, activeModel, configuredModel, activeEffort, activePermission } = defaults;
+      Object.assign(conv, { activeAgent, activeModel, configuredModel, activeEffort,
+        activePermission: conv.permissionOverride ? permission : activePermission });
+      onAlignModel(conv);
+      void ensureModelsLoaded(conv.activeAgent);
+    }, { propagate });
+  }
+
+  function planTarget(conv: Conversation, projectId: string | null, options: MoveChatOptions = {}): MovePlan {
+    try { return planMove(state, home, conv, projectId, options); }
+    catch (error) { throw new MoveBlockedError((error as Error).message); }
+  }
+
+  /** Folders, permission and blockers of a move, without changing anything. */
+  async function previewMove(id: string, projectId: string | null, options: MoveChatOptions = {}) {
+    const conv = state.conversations.find(item => item.id === id && !item.archived);
+    if (!conv) throw new MoveBlockedError('Chat tidak ditemukan atau sudah diarsipkan.');
+    if (conv.persisted && !conv.loaded) await ensureLoaded(conv);
+    return { plan: planTarget(conv, projectId, options), blocked: moveBlock(conv) };
   }
 
   /** Open the next visible chat (or a new one) when the active chat leaves the sidebar. */
@@ -769,7 +871,7 @@ export function createPersistence({
     if (!project) return;
     const conv = store.getActiveConversation();
     if (!conv || conv.running) return;
-    if (conv.persisted && isFreeChat(conv)) {
+    if (conv.persisted && (isFreeChat(conv) || (conv.messages.length && conv.projectId !== projectId))) {
       await moveConversation(conv.id, projectId);
       return;
     }
@@ -778,7 +880,7 @@ export function createPersistence({
       defaults = conversationDefaults(await resolveDefaults(projectId));
     } else {
       defaults = {
-        cwd: project.path || '~',
+        cwd: project.path || (project.internalPath ? `${project.internalPath}/workspace` : undefined),
         ...(project.defaultAgent ? { activeAgent: project.defaultAgent } : {}),
         ...(project.defaultModel ? { activeModel: project.defaultModel, configuredModel: true } : {}),
         ...(project.defaultEffort ? { activeEffort: project.defaultEffort } : {}),
@@ -793,6 +895,7 @@ export function createPersistence({
     // The chat's own permission stays when the project changes; only chats that follow defaults take the new one.
     if (conv.permissionOverride) delete defaults.activePermission;
     Object.assign(conv, defaults);
+    applyScopeToDraft(conv, project);
     onAlignModel(conv);
     store.notify();
     void ensureModelsLoaded(conv.activeAgent);
@@ -800,10 +903,12 @@ export function createPersistence({
 
   function updateProjectList(project: Project | null | undefined): void {
     if (!project) throw new Error('Proyek tidak ditemukan.');
+    const existing = state.projects.find(row => row.id === project.id);
+    const merged = project.folders ? project : (existing?.folders ? { ...project, folders: existing.folders } : project);
     const rows = state.projects.filter(row => row.id !== project.id);
-    if (!project.archived) rows.push(project);
+    if (!merged.archived) rows.push(merged);
     state.projects = rows.sort((a, b) => a.name.localeCompare(b.name, 'id') || a.id.localeCompare(b.id));
-    if (!project.archived) refreshInheritedPermissions(project.id);
+    if (!merged.archived) refreshInheritedPermissions(merged.id);
     store.notify();
   }
 
@@ -811,29 +916,81 @@ export function createPersistence({
     if (!state.storageReady) throw new Error('Penyimpanan proyek tidak tersedia.');
     const created = await requireProjects().create(input);
     if (!created) throw new Error('Gagal membuat proyek.');
-    updateProjectList(toProject(created));
+    const folders = await requireProjects().listFolders(created.id).catch(() => []);
+    updateProjectList(toProject(created, folders));
     return created.id;
   }
 
   async function updateProject(id: string, patch: Parameters<ProjectService['update']>[1]): Promise<void> {
     const affectedChats = () => state.conversations.filter(conv => conv.projectId === id && !conv.worktree);
     const currentPath = () => state.projects.find(project => project.id === id)?.path;
+    const previousPath = currentPath();
     const updated = await requireProjects().update(id, patch, () => {
       if (patch.path === undefined || patch.path === currentPath()) return;
       if (affectedChats().some(conv => conv.running || hasQueuedWork(conv.id) || store.backgroundWork.hasConversation(conv.id))) {
         throw new Error('Tunggu tugas chat proyek selesai sebelum mengubah folder proyek.');
       }
     });
-    if (updated && updated.path !== currentPath()) {
-      for (const conv of affectedChats()) {
-        conv.cwd = updated.path;
-        conv.sessions = {};
+    const cwd = updated?.path || (updated?.internalPath ? `${updated.internalPath}/workspace` : '');
+    if (cwd && updated?.path !== previousPath) {
+      for (const conv of affectedChats().filter(isEmptyDraft)) {
+        conv.cwd = cwd;
         conv.chatBaseHead = null;
         conv.gitBase = null;
         conv.gitBaseFor = undefined;
       }
     }
     updateProjectList(updated ? toProject(updated) : null);
+  }
+
+  async function mutateProjectFolders(id: string, operation: (service: ProjectService, assertIdle: () => void) => Promise<unknown>) {
+    const assertIdle = () => {
+      if (state.conversations.some(conv => conv.projectId === id
+        && (conv.running || hasQueuedWork(conv.id) || store.backgroundWork.hasConversation(conv.id)))) {
+        throw new Error('Tunggu tugas chat proyek selesai sebelum mengubah folder.');
+      }
+    };
+    const previous = state.projects.find(project => project.id === id)?.path;
+    await operation(requireProjects(), assertIdle);
+    const updated = await requireRepo().getProject(id);
+    if (!updated) throw new Error('Proyek tidak ditemukan.');
+    const folders = await requireProjects().listFolders(id).catch(() => []);
+    const nextProject = toProject(updated, folders);
+    const validIds = new Set(folders.map(folder => folder.id));
+    for (const conv of state.conversations.filter(conv => conv.projectId === id && !conv.persisted && !conv.worktree && isEmptyDraft(conv))) {
+      const kept = conv.selectedFolderIds?.filter(folderId => validIds.has(folderId));
+      applyScopeToDraft(conv, nextProject, kept?.length ? kept : null);
+    }
+    updateProjectList(nextProject);
+    return updated.path;
+  }
+
+  const projectFolders = {
+    list: (id: string) => requireProjects().listFolders(id),
+    inspect: (path: string) => requireProjects().inspectFolder(path),
+    openWorkspace: (id: string) => requireProjects().openWorkspace(id),
+    add: (id: string, path: string) => mutateProjectFolders(id, service => service.addFolder(id, path)),
+    change: (id: string, folderId: string, action: 'primary' | 'detach' | 'reconnect', path?: string) =>
+      mutateProjectFolders(id, (service, assertIdle) => service.changeFolder(id, folderId, action, path, assertIdle)),
+    checkCloneTools: () => requireProjects().checkCloneTools(),
+    listGitHubRepos: (opts?: { owner?: string; limit?: number }) => requireProjects().listGitHubRepos(opts),
+    cloneRepo: (request: Parameters<ProjectService['cloneRepo']>[0]) => requireProjects().cloneRepo(request),
+  };
+
+  async function deleteProject(id: string): Promise<void> {
+    const chats = state.conversations.filter(conv => conv.projectId === id);
+    if (chats.some(conv => conv.running || hasQueuedWork(conv.id) || store.backgroundWork.hasConversation(conv.id))) {
+      throw new Error('Tunggu tugas chat proyek selesai sebelum menghapus proyek.');
+    }
+    if (!await requireRepo().deleteProject(id)) throw new Error('Proyek tidak ditemukan.');
+    for (const conv of chats) {
+      conv.projectId = null;
+      conv.remote = false;
+      if (!conv.persisted) configureFreeChat(conv);
+    }
+    state.projects = state.projects.filter(project => project.id !== id);
+    refreshInheritedPermissions();
+    store.notify();
   }
 
   async function archiveProject(id: string): Promise<void> {
@@ -858,9 +1015,10 @@ export function createPersistence({
   return {
     init, refreshConversations, searchConversations, openConversation, createNewChat, ensureLoaded,
     createBackgroundChat, discardBackgroundChat,
-    applyProjectToActive, renameConversation, moveConversation, togglePinConversation, archiveConversation, deleteConversation,
-    importCliSession, setConversationFolder, setConversationPermission, setChatBaseHead,
-    createProject, updateProject, archiveProject, saveGlobalDefaults,
+    applyProjectToActive, renameConversation, moveConversation, previewMove, togglePinConversation, archiveConversation, deleteConversation,
+    importCliSession, setConversationFolder, setConversationFolders, ensureConversationFoldersPersisted, startNewChatWithFolders,
+    setConversationPermission, setChatBaseHead,
+    createProject, updateProject, archiveProject, deleteProject, saveGlobalDefaults, projectFolders,
     storageIssue: () => ({
       code: startupCode, folder, backups: recoveryBackups, message: state.storageError ? recoveryError || startupMessage() : '',
     }),

@@ -64,8 +64,14 @@ export function buildArgs(opts: AgentOptions) {
     ? ['exec', 'resume', opts.sessionId, '--json', '--skip-git-repo-check', '-c', `sandbox_mode="${sandbox}"`]
     : ['exec', '--json', '--skip-git-repo-check', '-C', opts.cwd, '-s', sandbox];
   args.push('--ignore-user-config', '-c', codexServers(opts), '-c', 'approval_policy="never"', ...contextArgs(opts));
-  if (opts.artifactOutput && sandbox === modes.edit) {
-    args.push('-c', `sandbox_workspace_write.writable_roots=${JSON.stringify([opts.artifactOutput])}`);
+  if (sandbox === modes.edit) {
+    const writableRoots = [...new Set([
+      ...(opts.additionalDirs ?? []),
+      ...(opts.artifactOutput ? [opts.artifactOutput] : []),
+    ].filter(dir => Boolean(dir) && dir !== opts.cwd))];
+    if (writableRoots.length) {
+      args.push('-c', `sandbox_workspace_write.writable_roots=${JSON.stringify(writableRoots)}`);
+    }
   }
   if (opts.networkAccess === true && sandbox === modes.edit && !opts.minimal && !opts.remote) {
     args.push('-c', 'sandbox_workspace_write.network_access=true');

@@ -6,7 +6,7 @@ import { createConversation, type ChatMessage, type Conversation } from '../../s
 const NEW_ID = '7d0f8a52-3c1e-4b7a-9d55-0a1b2c3d4e5f';
 
 function setup(options: {
-  ready?: boolean; loadError?: string; submit?: 'reject' | 'throw'; gate?: Promise<void>; keepsChat?: boolean;
+  ready?: boolean; loadError?: string; submit?: 'reject' | 'throw'; gate?: Promise<void>; keepsChat?: boolean; multiFolder?: boolean;
   retry?: 'confirm' | 'reject';
   takeUpload?: RemoteCommandHandlerOptions['takeUpload'];
   openArtifact?: RemoteCommandHandlerOptions['openArtifact'];
@@ -61,6 +61,7 @@ function setup(options: {
     updateHostName: async () => {},
     hasProject: id => id === 'p1',
     canUseWorktree: async id => id === 'p1',
+    hasMultipleFolders: () => options.multiFolder ?? false,
     runQueueAction: async (conv, action, itemId) => { queueActions.push(`${conv.id}:${action}:${itemId}`); return { ok: true }; },
     createChat: async (projectId, id) => {
       const conv = createConversation({ id, projectId });
@@ -382,6 +383,13 @@ describe('Queue and worktree commands', () => {
     expect(await noProject.run('new_chat', { conversationId: NEW_ID, text: 'halo', worktree: true }))
       .toEqual({ ok: false, message: 'Worktree hanya tersedia untuk proyek Git.' });
     expect(noProject.created).toEqual([]);
+  });
+
+  test('a worktree for a project with several folders is refused instead of using the first repo', async () => {
+    const { run, created } = setup({ multiFolder: true });
+    expect(await run('new_chat', { conversationId: NEW_ID, projectId: 'p1', text: 'halo', worktree: true }))
+      .toEqual({ ok: false, message: 'Worktree untuk proyek multi-folder belum didukung dari remote. Mulai chat ini di Mac.' });
+    expect(created).toEqual([]);
   });
 
   test('a stored chat whose worktree failed stays open for another try', async () => {

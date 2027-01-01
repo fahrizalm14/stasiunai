@@ -25,6 +25,7 @@ export type { AgentEvent, StepEvent, StepInfo } from '../types.js';
 export interface AgentOptions {
   prompt: string;
   cwd: string;
+  additionalDirs?: string[];
   artifactOutput?: string;
   model?: string;
   pinnedModel?: string;

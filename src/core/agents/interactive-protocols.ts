@@ -21,6 +21,7 @@ type Emit = (event: AgentEvent) => void;
 export interface InteractiveOptions {
   agent: 'codex' | 'agy';
   cwd: string;
+  additionalDirs?: string[];
   prompt: string;
   sessionId?: string;
   model?: string;
@@ -47,7 +48,7 @@ export function interactiveProtocol(options: InteractiveOptions, send: RpcWrite,
     : options.permission === 'workspace-write' || options.permission === 'edit' || options.permission === 'full' ? 'edit'
       : 'ask';
   const baseRoot = normalizeAbsolutePath(cwd);
-  const writableRoots = [cwd, options.artifactOutput].map(normalizeAbsolutePath).filter(Boolean);
+  const writableRoots = [...new Set([cwd, ...(options.additionalDirs ?? []), options.artifactOutput].map(normalizeAbsolutePath).filter(Boolean))];
   function outsideWritable(target: unknown) {
     const raw = text(target).trim();
     if (!raw || !writableRoots.length) return false;
@@ -147,9 +148,10 @@ export function interactiveProtocol(options: InteractiveOptions, send: RpcWrite,
     active = true;
     emit({ type: 'session', sessionId: session });
     if (codex) {
+      const roots = [...new Set([cwd, ...(options.additionalDirs ?? []), options.artifactOutput].filter(Boolean))];
       call('run', 'turn/start', {
         threadId: session, cwd, ...policy, model, effort, input: [{ type: 'text', text: prompt }],
-        sandboxPolicy: sandboxed ? { type: 'workspaceWrite', writableRoots: [cwd, options.artifactOutput].filter(Boolean),
+        sandboxPolicy: sandboxed ? { type: 'workspaceWrite', writableRoots: roots,
           networkAccess: options.networkAccess === true } : { type: 'dangerFullAccess' },
       });
     } else call('run', 'session/prompt', { sessionId: session, prompt: [{ type: 'text', text: prompt }] });

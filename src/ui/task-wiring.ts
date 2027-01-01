@@ -10,6 +10,7 @@ import { t } from '../core/i18n/index.js';
 import { canAutoAsk } from './auto-ask.js';
 import { getAgentLabel } from './agents.js';
 import { createQueueStrip } from './task-panel.js';
+import { evaluateScopeSupport, resolveFolderScope } from '../core/folder-scope.js';
 import { createTaskQueue, type SubmitInput, type TaskTurns } from './task-queue.js';
 import { activeTurnPrompt, createTurnDock, type TurnDockHandlers } from './turn-dock.js';
 import { createWorktreeDialog } from './worktree-dialog.js';
@@ -327,6 +328,30 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
    * A project with "auto" policy starts a draft chat in a new worktree when its folder is busy.
    */
   async function submit(conv: Conversation, input: SubmitInput): Promise<boolean> {
+    const project = conv.projectId
+      ? store.state.projects.find(item => item.id === conv.projectId) ?? null
+      : null;
+    if (project && (project.folders?.length ?? 0) > 0) {
+      const scope = resolveFolderScope(
+        { id: project.id, name: project.name, path: project.path, internalPath: project.internalPath ?? undefined },
+        project.folders!,
+        conv.selectedFolderIds,
+      );
+      if (!scope.valid) {
+        toast(scope.error || 'Pilih minimal satu folder proyek sebelum mengirim pesan.', { tone: 'warning' });
+        return false;
+      }
+    }
+    const support = evaluateScopeSupport({
+      agent: conv.activeAgent,
+      permission: conv.activePermission,
+      additionalDirs: conv.additionalDirs,
+      remote: conv.activeAgent === 'agy' && conv.remote,
+    });
+    if (!support.supported) {
+      toast(support.reason || 'Kombinasi agen, izin, dan multi-folder ini tidak didukung.', { tone: 'warning' });
+      return false;
+    }
     // The commit the chat starts from is taken before any worktree is made, and kept with the chat.
     if (!conv.messages.length && !conv.chatBaseHead) {
       const start = await worktrees.startCommit(conv);
@@ -335,11 +360,16 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
         await persistence.setChatBaseHead?.(conv);
       }
     }
-    const prepared = await worktrees.prepare(conv);
-    if (prepared) announceWorktree(prepared, 'Chat sekarang bekerja di worktree baru.');
+    try {
+      const prepared = await worktrees.prepare(conv);
+      if (prepared) announceWorktree(prepared, 'Chat sekarang bekerja di worktree baru.');
+    } catch (error) {
+      toast(errorMessage(error) || 'Gagal menyiapkan worktree sebelum menjalankan agen.', { tone: 'error' });
+      return false;
+    }
     await worktrees.check(conv);
-    const policy = store.state.projects.find(project => project.id === conv.projectId)?.worktreePolicy ?? 'ask';
-    if (policy === 'auto' && !conv.worktree && !conv.messages.length && queue.folderConflict(conv)) {
+    const policy = project?.worktreePolicy ?? 'ask';
+    if (policy === 'auto' && !conv.worktree && !conv.messages.length && !conv.additionalDirs?.length && queue.folderConflict(conv)) {
       const base = conv.gitBase ?? await worktrees.inspect(conv).catch(() => null);
       if (base) {
         try {
@@ -349,6 +379,12 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
           toast(`Worktree otomatis gagal dibuat. ${errorMessage(error)}`.trim(), { tone: 'error' });
         }
       }
+    }
+    try {
+      await persistence.ensureConversationFoldersPersisted?.(conv);
+    } catch (error) {
+      toast(errorMessage(error) || 'Gagal menyimpan cakupan folder chat.', { tone: 'error' });
+      return false;
     }
     return queue.submit(conv, input);
   }
@@ -571,7 +607,9 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     /** Put the worktree pill next to the composer's folder pill. */
     mountWorktreePill({ slot, popover, host }: { slot: HTMLElement, popover: WorktreePillPopover, host: HTMLElement }): WorktreePill {
       worktreePill = createWorktreePill({
-        worktrees, popover, dialog: createWorktreeDialog(host), toast: (message, options) => toast(message, options),
+        worktrees, popover, dialog: createWorktreeDialog(host),
+        getProject: conv => conv.projectId ? store.state.projects.find(p => p.id === conv.projectId) ?? null : null,
+        toast: (message, options) => toast(message, options),
       });
       slot.append(worktreePill.el);
       return worktreePill;

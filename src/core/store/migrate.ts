@@ -15,7 +15,9 @@ import init014 from './migrations/014_permission_ask.js';
 import init017 from './migrations/017_chat_git_base.js';
 import init020 from './migrations/020_chat_pull_requests.js';
 import init021 from './migrations/021_message_steps.js';
-import { storageError, type SqliteClient } from './sqlite.js';
+import init023 from './migrations/023_folder_membership.js';
+import init022 from './migrations/022_chat_folders.js';
+import { storageError, type SqliteClient, type SqlParameters } from './sqlite.js';
 import { appLog, errorFields } from '../log/logger.js';
 
 /**
@@ -56,6 +58,8 @@ export const migrations: Migration[] = [
   { version: 19, sql: 'ALTER TABLE turn_queue ADD COLUMN continuation TEXT;' },
   { version: 20, sql: init020 },
   { version: 21, sql: init021 },
+  { version: 22, sql: init022 },
+  { version: 23, sql: init023 },
 ];
 
 export async function checkSchema(db: SqliteClient, list: Migration[] = migrations): Promise<number[]> {
@@ -66,7 +70,9 @@ export async function checkSchema(db: SqliteClient, list: Migration[] = migratio
   return versions;
 }
 
-export async function migrate(db: SqliteClient, list: Migration[] = migrations): Promise<void> {
+export async function migrate(db: SqliteClient, list: Migration[] = migrations,
+  prepare22?: () => Promise<SqlParameters>,
+): Promise<void> {
   const applied = new Set(await checkSchema(db, list));
   const [journal] = await db.write<{ journal_mode?: string }>('PRAGMA journal_mode=WAL;');
   if (journal?.journal_mode !== 'wal') throw storageError('EDBACCESS', 'Mode WAL SQLite gagal diaktifkan.');
@@ -81,8 +87,9 @@ export async function migrate(db: SqliteClient, list: Migration[] = migrations):
         await db.write(`PRAGMA foreign_keys=OFF;\nBEGIN IMMEDIATE;\nINSERT INTO schema_version (version) VALUES (:version);\n${sql}\n;\nCOMMIT;`, { version });
         continue;
       }
+      const params = version === 22 ? await prepare22?.() ?? { locations: '[]', projects: '[]', projectsRoot: null } : {};
       // Claim the version inside the same transaction, before running the DDL.
-      await db.transaction(`INSERT INTO schema_version (version) VALUES (:version);\n${sql}`, { version },
+      await db.transaction(`INSERT INTO schema_version (version) VALUES (:version);\n${sql}`, { ...params, version },
         { timeout: MIGRATION_TIMEOUT_MS });
     } catch (error) {
       // A concurrent opener may have committed this version after our read.

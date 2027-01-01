@@ -30,21 +30,25 @@ export function createChatPullRequestStore(db: SqliteClient) {
         ORDER BY added_at DESC, number DESC;`, { conversationId });
     },
     async saveChatPullRequest(conversationId: string, url: string,
-      { title = '', state = 'unknown', syncedAt = null }: { title?: string; state?: PullRequestState; syncedAt?: number | null } = {},
+      { title = '', state = 'unknown', syncedAt = null, originPath = null }:
+      { title?: string; state?: PullRequestState; syncedAt?: number | null; originPath?: string | null } = {},
     ): Promise<void> {
       const ref = parseGitHubLink(url, 'pull');
       if (!ref) throw new Error('Tautan pull request GitHub tidak valid.');
       await db.write(`
-        INSERT INTO conversation_pull_requests (conversation_id, host, owner, repo, number, title, url, state, synced_at, added_at)
-        VALUES (:conversationId, :host, :owner, :repo, :number, :title, :url, :state, :syncedAt, :addedAt)
+        INSERT INTO conversation_pull_requests (conversation_id, host, owner, repo, number, title, url, state, synced_at, added_at, folder_origin_path)
+        VALUES (:conversationId, :host, :owner, :repo, :number, :title, :url, :state, :syncedAt, :addedAt, :originPath)
         ON CONFLICT (conversation_id, host, owner, repo, number) DO UPDATE SET
           title = CASE WHEN excluded.title <> '' THEN excluded.title ELSE title END,
           url = CASE WHEN excluded.synced_at IS NOT NULL THEN excluded.url ELSE url END,
           state = CASE WHEN excluded.state <> 'unknown' THEN excluded.state ELSE state END,
           synced_at = coalesce(excluded.synced_at, synced_at)
         WHERE (excluded.synced_at IS NOT NULL AND (synced_at IS NULL OR excluded.synced_at >= synced_at))
-          OR (synced_at IS NULL AND excluded.title <> '');`,
-      { conversationId, ...ref, title, state, syncedAt, addedAt: Date.now() });
+          OR (synced_at IS NULL AND excluded.title <> '');
+        UPDATE conversation_pull_requests SET folder_origin_path = :originPath
+        WHERE :originPath IS NOT NULL AND folder_origin_path IS NULL AND conversation_id = :conversationId
+          AND host = :host AND owner = :owner AND repo = :repo AND number = :number;`,
+      { conversationId, ...ref, title, state, syncedAt, originPath, addedAt: Date.now() });
     },
   };
 }

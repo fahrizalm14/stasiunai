@@ -385,3 +385,154 @@
   font-size: var(--text-sm, var(--text-base));
   color: var(--text-secondary);
 }
+
+/* Composer folder scope popover */
+.popover-folder-scope {
+  width: 320px;
+  min-width: 300px;
+  max-width: min(360px, calc(100vw - 16px));
+}
+
+.folder-scope-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+}
+
+.folder-scope-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.folder-scope-title {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+.folder-scope-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.folder-scope-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.folder-scope-item:hover {
+  background: var(--surface-hover);
+}
+
+.folder-scope-checkbox {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.folder-scope-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+.folder-scope-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.folder-scope-name {
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.folder-scope-badge,
+.folder-scope-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  background: var(--surface-pill);
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+}
+
+.folder-scope-path {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-scope-empty,
+.folder-scope-notice {
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  background: var(--surface-subtle, var(--surface-hover));
+}
+
+.folder-scope-notice.is-error {
+  color: var(--danger);
+}
+
+.folder-scope-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* Move chat dialog */
+.move-chat-target {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+}
+
+.move-chat-target[aria-pressed="true"] {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+
+.move-chat-target[aria-disabled="true"] {
+  cursor: default;
+}
+
+.move-chat-details {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.move-chat-details .folder-scope-list {
+  width: 100%;
+}
+
+.move-chat-line {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}

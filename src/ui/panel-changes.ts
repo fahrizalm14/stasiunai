@@ -17,6 +17,7 @@ import { createPullRequestIndicator } from './panel-pull-request.js';
 import { SCOPES, changesSince, inScope, scopePaths, turnsWithChanges, type ChangeScope } from './panel-changes-scope.js';
 import type { GitStatusEntry } from '../core/git.js';
 import type { Platform } from '../platform/contract.js';
+import type { WorktreeGroupMember } from '../core/worktree-group.js';
 import type { Conversation } from './state.js';
 
 import { renderDiffLines } from './diff-lines.js';
@@ -39,6 +40,8 @@ export interface ChangesTabOptions {
   isVisible?: () => boolean;
   capturePullRequestOrigin?: (conv: Conversation | null) => ((url: string, title: string) => Promise<void>) | undefined;
   startCommitMessageTask?: InternalTaskDeps['start'];
+  /** Repo list of a chat with several folders, shown above the toolbar. */
+  header?: HTMLElement;
 }
 
 /**
@@ -48,7 +51,7 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
   const { summaryEl, discardAllBtn, refreshBtn, toolbarActions, statusEl, emptyEl, fileList,
     stagedList, stagedGroup, changesGroup,
     diffWrap, diffTitle, diffBadge, diffContent, worktreeActionsEl, commitForm, commitInput, commitBtn, generateCommitBtn,
-    scopePill, scopeLabel, turnPill, turnLabel, scopeNote } = buildChangesView(container);
+    scopePill, scopeLabel, turnPill, turnLabel, scopeNote } = buildChangesView(container, opts.header);
   const popover = createPopover(opts.dialogHost || container);
 
   const discardFlow = createDiscardFlow(opts.dialogHost || container, {
@@ -82,7 +85,15 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
   let activeConv: Conversation | null = null;
   let generation: AbortController | undefined;
   let draftRevision = 0;
-  const drafts = new WeakMap<Conversation, string>();
+  /** Commit message drafts per chat, and per repo when the chat has several folders. */
+  const drafts = new WeakMap<Conversation, Map<string, string>>();
+  let repoKey = '';
+  const draftOf = (conv: Conversation, repo: string) => drafts.get(conv)?.get(repo) ?? '';
+  function setDraft(conv: Conversation, repo: string, text: string): void {
+    const byRepo = drafts.get(conv) ?? new Map<string, string>();
+    byRepo.set(repo, text);
+    drafts.set(conv, byRepo);
+  }
   /** Commit the chat started from; the chat scopes and "Sejak commit awal" compare against it. */
   let baseHead = '';
 
@@ -115,7 +126,7 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
 
   function saveDraft(): void {
     draftRevision++;
-    if (activeConv) drafts.set(activeConv, commitInput.value);
+    if (activeConv) setDraft(activeConv, repoKey, commitInput.value);
     updateCommitButton();
   }
 
@@ -472,6 +483,7 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
 
     const cwd = currentCwd;
     const conv = activeConv;
+    const draftRepo = repoKey;
     cancelGeneration();
     busy = true;
     renderFileList();
@@ -482,7 +494,7 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
       if (cwd === currentCwd && conv === activeConv && commitInput.value.trim() === msg) {
         commitInput.value = '';
         saveDraft();
-      } else if (conv && drafts.get(conv)?.trim() === msg) drafts.delete(conv);
+      } else if (conv && draftOf(conv, draftRepo).trim() === msg) setDraft(conv, draftRepo, '');
       await refresh();
       if (cwd === currentCwd && conv === activeConv && !statusEl.textContent) setStatus('Commit lokal berhasil dibuat.');
     } catch (err) {
@@ -495,22 +507,25 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
   });
 
   return {
-    setWorktree(worktree: Conversation['worktree'] | null | undefined, title = ''): void {
+    setWorktree(worktree: Conversation['worktree'] | null | undefined, title = '', groupMembers: WorktreeGroupMember[] = []): void {
       inWorktree = Boolean(worktree);
-      worktreeActions.setWorktree(worktree ?? null, title);
+      worktreeActions.setWorktree(worktree ?? null, title, groupMembers);
     },
     /**
      * The chat whose changes the scopes filter. Updates only the controls; the list refreshes when the
-     * turn ends, when the tab is shown, or when the chat changes.
+     * turn ends, when the tab is shown, or when the chat changes. `repo` names the folder shown when the
+     * chat has several.
      */
-    setActivity(conv: Conversation | null): void {
+    setActivity(conv: Conversation | null, repo?: { key: string; base: string }): void {
+      const nextKey = repo?.key ?? '';
       const resetScope = activeConv !== conv && scope !== 'folder';
-      if (activeConv !== conv) {
+      if (activeConv !== conv || repoKey !== nextKey) {
         cancelGeneration();
-        commitInput.value = conv ? drafts.get(conv) ?? '' : '';
+        commitInput.value = conv ? draftOf(conv, nextKey) : '';
       }
       activeConv = conv;
-      baseHead = conv?.chatBaseHead ?? '';
+      repoKey = nextKey;
+      baseHead = repo ? repo.base : conv?.chatBaseHead ?? '';
       if (scope === 'branch' && !baseHead) scope = 'folder';
       if (resetScope) {
         refreshSeq++;
@@ -556,6 +571,7 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
       }
     },
     refresh,
+    refreshBranch: () => worktreeActions.refreshBranch(),
     onShow(targetPath = ''): Promise<void> {
       if (targetPath) {
         // Include committed changes when this conversation has a Git baseline.

@@ -1,6 +1,7 @@
 // Background task queue: FIFO per chat, one active turn per chat and per working folder,
 // persisted in SQLite so queued messages survive a reload and run exactly once.
 
+import { movedContext } from './move-chat.js';
 import type { AgentOptions } from '../core/agents/common.js';
 import { appLog, errorFields } from '../core/log/logger.js';
 import type { createConversationService } from '../core/conversations.js';
@@ -146,6 +147,7 @@ export function captureContext(state: AppState, conv: Conversation): TaskContext
     ...(selected?.variants ? { modelVariants: selected.variants } : {}),
     ...(selected?.efforts.length ? { effort: conv.activeEffort } : {}),
     permission: conv.activePermission, cwd: conv.cwd || '~',
+    ...(conv.additionalDirs?.length ? { additionalDirs: [...conv.additionalDirs] } : {}),
     ...(conv.activeAgent === 'agy' && conv.remote ? { remote: true } : {}),
   };
 }
@@ -218,11 +220,15 @@ export function createTaskQueue({
   const ordered = (list: TaskItem[]) => [...list].sort((a, b) => b.priority - a.priority || a.createdAt - b.createdAt);
 
   /**
-   * Another running chat whose turn works in the same folder as `cwd`. Uses the folder the running
-   * turn started with, not the chat's current folder, which may have changed since.
+   * Another running chat whose turn works in any of `[cwd, ...additionalDirs]`. Uses the folders
+   * the running turn actually started with, not the chat's current folder, which may have changed since.
    */
-  function folderConflict(conv: Conversation, cwd = conv.cwd || '~'): Conversation | null {
-    return turns.folderOwner(conv, cwd) ?? null;
+  function folderConflict(
+    conv: Conversation,
+    cwd = conv.cwd || '~',
+    additionalDirs: readonly string[] | undefined = conv.additionalDirs,
+  ): Conversation | null {
+    return turns.folderOwner(conv, cwd, additionalDirs) ?? null;
   }
 
   function holdReason(conv: Conversation, head: TaskItem | undefined = ordered(items.filter(item => item.conversationId === conv.id && item.status === 'queued'))[0]): HoldReason {
@@ -237,7 +243,7 @@ export function createTaskQueue({
       const qState = quotaState(head.context.agent, head.context.model);
       if (qState === 'blocked' || (qState === 'awaiting' && head.kind === 'message')) return 'quota';
     }
-    if (folderConflict(conv, head.context.cwd)) return 'folder';
+    if (folderConflict(conv, head.context.cwd, head.context.additionalDirs ?? conv.additionalDirs)) return 'folder';
     if (state.conversations.filter(other => other.running).length >= maxActive) return 'slots';
     return '';
   }
@@ -258,7 +264,11 @@ export function createTaskQueue({
           const conv = byConversation(head.conversationId);
           if (!conv || conv.archived || conv.deleting || holdReason(conv, head)) continue;
           if (!conv.loaded) await ensureLoaded(conv);
-          // Loading history is an await: the chat, its folder, and the folder's owner are checked again.
+          // Restored queue rows from SQLite carry primary cwd; hydrate additionalDirs from loaded chat_folders.
+          if (!head.context.additionalDirs?.length && conv.additionalDirs?.length) {
+            head.context = { ...head.context, additionalDirs: [...conv.additionalDirs] };
+          }
+          // Loading history is an await: the chat, its folders, and any folder owner are checked again.
           // A head cancelled while the history loaded is no longer in the queue and must not start.
           if (!conv.loaded || conv.running || head.status !== 'queued' || !items.includes(head) || holdReason(conv, head)) continue;
           head.status = 'running';
@@ -813,6 +823,16 @@ export function createTaskQueue({
     store.notify();
   }
 
+  /** Retries of a moved chat run with its new folder and permission, never the old ones. */
+  function retargetInterrupted(conv: Conversation): void {
+    const target = {
+      cwd: conv.cwd, additionalDirs: conv.additionalDirs, permission: conv.activePermission, remote: Boolean(conv.remote),
+    };
+    for (const item of interrupted) {
+      if (item.conversationId === conv.id) item.context = movedContext(item.context, target);
+    }
+  }
+
   /**
    * Attach queue state to messages loaded from history: retry context for interrupted turns
    * and the answer state of questions.
@@ -877,7 +897,7 @@ export function createTaskQueue({
 
   return {
     submit, cancel, sendNow, onInputRead, canAdd, resume, retryQuota, retry, recoverSession, answer, dismissQuestion, restore, decorate, onSettled, pump,
-    queuedAt, moveQueued, cancelQueuedAt,
+    queuedAt, moveQueued, cancelQueuedAt, retargetInterrupted,
     hasConversation: (id: string): boolean => items.some(item => item.conversationId === id),
     /** Queued items of one chat, in the order they run. */
     queued: (conversationId: string): TaskItem[] => ordered(items.filter(item => item.conversationId === conversationId && item.status === 'queued')),

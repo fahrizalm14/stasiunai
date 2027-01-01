@@ -15,7 +15,7 @@ import { createMemoryScopes } from '../core/memory/scopes.js';
 import { cleanLegacyBlocks, ensureProjectLink } from '../core/memory/sync.js';
 import { createInternalTask, INTERNAL_TASK_SETTING } from './internal-task.js';
 import { createUsageLedger, summarizeUsage } from '../core/usage-ledger.js';
-import { buildWorktreeContext } from '../core/worktree-context.js';
+import { buildWorktreeContext, type WorktreeContextMember } from '../core/worktree-context.js';
 import type { Platform } from '../platform/contract.js';
 import type { MemoryConversation } from '../core/memory/chat-actions.js';
 import type { ProgressListener } from '../core/handoff.js';
@@ -60,6 +60,7 @@ export interface MemoryContextInput {
   prompt: string;
   sessionId?: string | null;
   worktree?: Worktree | null;
+  worktreeMembers?: readonly WorktreeContextMember[];
   signal?: AbortSignal;
 }
 
@@ -181,7 +182,7 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
       signal?.throwIfAborted();
       const parts = services();
       if (!parts) {
-        const note = buildWorktreeContext({ worktree: input.worktree });
+        const note = buildWorktreeContext({ worktree: input.worktree, members: input.worktreeMembers });
         const prefix = [APP_NOTE, note].filter(Boolean).join('\n\n');
         return { prompt: `${prefix}\n\n---\n${input.prompt}`, resume: false, handoff: null };
       }
@@ -197,7 +198,11 @@ export function createMemoryServices({ getPlatform, getRepo, isDemo = () => fals
             setupCommand = (await repo.getProject?.(projectId))?.setupCommand ?? null;
           } catch { /* Missing project metadata keeps the note without setup info. */ }
         }
-        worktreeNote = buildWorktreeContext({ worktree: input.worktree, setupCommand });
+        worktreeNote = buildWorktreeContext({
+          worktree: input.worktree,
+          setupCommand,
+          members: input.worktreeMembers,
+        });
       }
       const rows: SessionMemoryRow[] = await repo.listSessionMemories(conversationId);
       let snapshot = '';

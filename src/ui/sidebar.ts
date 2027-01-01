@@ -18,6 +18,7 @@ export interface SidebarHandlers {
   onSelectConversation: (id: string) => void;
   onRenameConversation: (id: string, title: string) => void | Promise<void>;
   onMoveConversation?: (id: string, projectId: string) => void | Promise<void>;
+  onOpenMoveDialog?: (id: string) => void;
   onTogglePin: (id: string) => void | Promise<void>;
   onArchiveConversation: (id: string) => void | Promise<void>;
   onDeleteConversation?: (id: string, title: string) => void;

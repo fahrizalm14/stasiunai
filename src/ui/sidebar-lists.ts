@@ -46,6 +46,7 @@ export interface SidebarListHandlers {
   onArchiveProject: (id: string) => Promise<void> | void;
   onNewChatInProject?: (projectId: string) => void;
   onMoveConversation?: (conversationId: string, projectId: string) => void | Promise<void>;
+  onOpenMoveDialog?: (id: string) => void;
   onOpenMenu: (opts: { anchor: HTMLElement; x?: number; y?: number; items: PopoverMenuItem[] }) => void;
   canManageConversation?: (conv: Conversation) => boolean;
   getConversationStatus?: (conv: Conversation) => SidebarConversationStatus | null;
@@ -263,6 +264,10 @@ function createConversationRow(handlers: SidebarListHandlers, drag: SidebarDrag)
         icon: 'pin' as const,
         onSelect: () => void runAsyncAction(() => handlers.onTogglePin(current.id, pinned)),
       },
+      ...(handlers.onOpenMoveDialog ? [{
+        label: 'Pindahkan chat', icon: 'folder' as const,
+        onSelect: () => handlers.onOpenMoveDialog?.(current.id),
+      }] : []),
       {
         label: 'Arsipkan',
         icon: 'archive' as const,

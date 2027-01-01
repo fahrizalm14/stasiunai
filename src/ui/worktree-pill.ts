@@ -5,7 +5,9 @@ import { createUiButton } from './primitives.js';
 import { createIcon } from './icons.js';
 import { t } from '../core/i18n/index.js';
 import { formatCwdLabel } from './time.js';
-import type { Conversation } from './state.js';
+import { explainWorktreeNonGitExclusions, resolveFolderScope } from '../core/folder-scope.js';
+import { worktreeGroupMembersFor } from './worktree-group-helpers.js';
+import type { Conversation, Project } from './state.js';
 import type { PopoverMenuItem } from './popover.js';
 import type { ToastOptions } from './toast.js';
 import type { createWorktreeDialog } from './worktree-dialog.js';
@@ -20,6 +22,9 @@ export interface WorktreePillController {
   queuedInWorktree?: (conv: Conversation) => unknown[];
   originPath?: (conv: Conversation) => string;
   recover: (conv: Conversation, target: 'recreate' | 'project', opts?: { queued?: 'move' | 'cancel' }) => Promise<void>;
+  recoverMember?: (conv: Conversation, worktreePath: string) => Promise<void>;
+  retryGroupSetup?: (conv: Conversation) => Promise<void>;
+  dismissGroupFailure?: (conv: Conversation) => Promise<void>;
   choose: (conv: Conversation, mode: 'project' | 'worktree') => void;
 }
 
@@ -35,13 +40,14 @@ export interface WorktreePillDeps {
     }) => unknown;
   };
   dialog: ReturnType<typeof createWorktreeDialog>;
+  getProject?: (conv: Conversation) => Project | null;
   toast?: (message: string, options?: ToastOptions) => void;
 }
 
 /** Longer lists are summarised so the dialog stays usable. */
 const MAX_LISTED_IGNORED = 100;
 
-export function createWorktreePill({ worktrees, popover, dialog, toast = () => {} }: WorktreePillDeps) {
+export function createWorktreePill({ worktrees, popover, dialog, getProject, toast = () => {} }: WorktreePillDeps) {
   const pill = createUiButton({ variant: 'custom', className: 'composer-pill pill-worktree' });
   pill.setAttribute('aria-haspopup', 'menu');
   pill.hidden = true;
@@ -62,6 +68,30 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
   }
 
   function describe(current: Conversation): { text: string; tone: string; title: string } {
+    if (current.worktreeGroupFailure) {
+      return {
+        text: 'Grup worktree gagal',
+        tone: 'warning',
+        title: `Pembuatan grup worktree gagal di ${current.worktreeGroupFailure.failedFolderName}: ${current.worktreeGroupFailure.error}`,
+      };
+    }
+    const groupMembers = worktreeGroupMembersFor(current, getProject?.(current) ?? null);
+    if (current.worktree && groupMembers.length > 1) {
+      const mapping = groupMembers.map(m => `${m.name} -> ${m.worktreePath}`).join('\n');
+      const missing = current.worktreeMissingMembers ?? [];
+      if (current.worktreeMissing) {
+        return {
+          text: missing.length > 0 ? `Worktree hilang (${missing.length}/${groupMembers.length})` : 'Worktree hilang',
+          tone: 'warning',
+          title: `Sebagian worktree tidak ditemukan.\n${mapping}`,
+        };
+      }
+      return {
+        text: `Worktree · ${groupMembers.length} repo`,
+        tone: 'worktree',
+        title: mapping,
+      };
+    }
     if (current.worktree) {
       const base = current.worktree.base.slice(0, 7);
       return current.worktreeMissing
@@ -205,7 +235,58 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
   function menuItems(current: Conversation): PopoverMenuItem[] {
     const draft = !current.messages.length;
     const origin = current.worktree?.repo ?? current.cwd ?? '~';
+    if (current.worktreeGroupFailure) {
+      const failure = current.worktreeGroupFailure;
+      return [
+        { sectionLabel: `Grup worktree gagal (${failure.failedFolderName})` },
+        {
+          label: 'Lanjutkan pembuatan grup worktree', icon: 'refresh',
+          description: 'Gunakan ulang folder yang tersisa dan lengkapi yang belum selesai',
+          onSelect: () => void act(async () => {
+            await worktrees.retryGroupSetup?.(current);
+            toast('Grup worktree berhasil dilengkapi.', { tone: 'success' });
+          }, 'Gagal melanjutkan pembuatan grup worktree.'),
+        },
+        {
+          label: `Abaikan & pakai ${originLabel(current).toLowerCase()}`, icon: 'folder',
+          description: formatCwdLabel(origin),
+          onSelect: () => void act(async () => {
+            await worktrees.dismissGroupFailure?.(current);
+            toast('Chat kembali ke folder proyek.', { tone: 'success' });
+          }, 'Gagal mengabaikan kegagalan grup worktree.'),
+        },
+      ];
+    }
+    const project = getProject?.(current) ?? null;
+    const groupMembers = worktreeGroupMembersFor(current, project);
     if (current.worktree?.path && current.worktreeMissing) {
+      const missingMembers = current.worktreeMissingMembers ?? [];
+      if (groupMembers.length > 1 && missingMembers.length > 0 && worktrees.recoverMember) {
+        return [
+          { sectionLabel: 'Sebagian worktree tidak ditemukan' },
+          ...missingMembers.map(member => ({
+            label: `Pulihkan ${member.name}`,
+            icon: 'refresh',
+            description: member.hasSnapshot
+              ? 'Pulihkan perubahan dari snapshot tanpa menimpa repo lain'
+              : `Dari commit ${member.baseHead.slice(0, 7)} tanpa menimpa repo lain`,
+            onSelect: () => void act(async () => {
+              await worktrees.recoverMember?.(current, member.worktreePath);
+              toast(`Worktree ${member.name} dipulihkan.`, { tone: 'success' });
+            }, `Gagal memulihkan worktree ${member.name}.`),
+          })),
+          ...(missingMembers.length > 1 ? [{
+            label: 'Pulihkan semua yang hilang', icon: 'refresh',
+            description: 'Hanya memulihkan anggota yang hilang',
+            onSelect: () => void act(() => worktrees.recover(current, 'recreate'), 'Gagal memulihkan grup worktree.'),
+          }] : []),
+          {
+            label: `Pakai ${originLabel(current).toLowerCase()}`, icon: 'folder',
+            description: formatCwdLabel(origin),
+            onSelect: () => void act(() => recoverOrigin(current), 'Gagal beralih ke folder asal.'),
+          },
+        ];
+      }
       return [
         { sectionLabel: 'Folder worktree tidak ditemukan' },
         {
@@ -222,6 +303,20 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
         },
       ];
     }
+    const projectFolders = project?.folders ?? [];
+    const selectedScope = project && projectFolders.length > 0
+      ? resolveFolderScope(
+        { id: project.id, name: project.name, path: project.path, internalPath: project.internalPath ?? undefined },
+        projectFolders,
+        current.selectedFolderIds,
+      )
+      : null;
+    const selectedFolders = selectedScope
+      ? projectFolders.filter(folder => selectedScope.selectedIds.includes(folder.id))
+      : [];
+    const exclusion = selectedFolders.length > 0
+      ? explainWorktreeNonGitExclusions(selectedFolders)
+      : null;
     const inWorktree = Boolean(current.worktree) || (draft && current.workdirMode === 'worktree');
     const items: PopoverMenuItem[] = [
       { sectionLabel: 'Folder kerja chat' },
@@ -235,7 +330,9 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
       },
       {
         label: 'Worktree terpisah', icon: 'git-branch', role: 'menuitemradio', checked: inWorktree,
+        disabled: Boolean(exclusion && !exclusion.hasGit),
         description: current.worktree ? formatCwdLabel(current.worktree.path)
+          : exclusion?.message ? exclusion.message
           : `Salinan baru dari commit ${current.gitBase?.label ?? ''}`.trim(),
         onSelect: () => {
           if (current.worktree) return;
@@ -244,6 +341,19 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
         },
       },
     ];
+    if (current.worktree && groupMembers.length > 1) {
+      items.push(
+        { separator: true },
+        { sectionLabel: 'Pemetaan grup worktree' },
+        ...groupMembers.map(member => ({
+          label: member.name,
+          icon: 'git-branch',
+          disabled: true,
+          description: member.worktreePath,
+          onSelect: () => {},
+        })),
+      );
+    }
     if (current.worktree) {
       items.push({ separator: true }, {
         label: 'Hapus worktree', icon: 'trash', danger: true,
@@ -264,7 +374,9 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
   function render(force = false): void {
     if (!conv) return;
     const current = conv;
-    const visible = Boolean(current.worktree || current.gitBase);
+    const project = getProject?.(current) ?? null;
+    const isEmptyProject = Boolean(project && !project.path && !(project.folders?.length));
+    const visible = !isEmptyProject && Boolean(current.worktree || current.gitBase || current.worktreeGroupFailure);
     const info = describe(current);
     const key = JSON.stringify([current.id, visible, info, current.running, working, current.loaded]);
     if (!force && key === lastKey) return;

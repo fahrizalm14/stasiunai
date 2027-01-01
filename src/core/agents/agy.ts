@@ -32,7 +32,12 @@ export function buildArgs(opts: AgentOptions) {
     ? [`-p=${opts.prompt}`, '--output-format', 'stream-json', '--disable-slash-commands', `--add-dir=${opts.cwd}`]
     : ['--input-format', 'stream-json', '--output-format', 'stream-json', '--disable-slash-commands', `--add-dir=${opts.cwd}`];
   const permission = permissionPreset(opts.permission);
-  if (opts.artifactOutput && permission !== 'read') args.push(`--add-dir=${opts.artifactOutput}`);
+  const extraDirs = new Set<string>();
+  for (const dir of opts.additionalDirs ?? []) {
+    if (dir && dir !== opts.cwd) extraDirs.add(dir);
+  }
+  if (opts.artifactOutput && permission !== 'read' && opts.artifactOutput !== opts.cwd) extraDirs.add(opts.artifactOutput);
+  for (const dir of extraDirs) args.push(`--add-dir=${dir}`);
   const network = opts.networkAccess === true && canGrantTurnNetwork({ ...opts, agent: 'agy' });
   if (opts.minimal) {
     args.push(`--settings=${JSON.stringify({ agentMode: '', permissions: { allow: [], deny: PLAN_DENY } })}`);
@@ -41,9 +46,9 @@ export function buildArgs(opts: AgentOptions) {
     args.push('--sandbox', `--settings=${JSON.stringify({ agentMode: '', permissions: { allow, deny: PLAN_DENY } })}`);
   } else {
     const allow = [...AUTO_COMMAND_RULES];
-    if (network) {
+    if (network || opts.protectWrites) {
       args.push('--sandbox');
-      allow.push('read_url(*)');
+      if (network) allow.push('read_url(*)');
     }
     args.push('--mode', 'accept-edits');
     args.push(`--settings=${JSON.stringify({ permissions: { allow, deny: ['mcp(*)'] } })}`);
@@ -319,7 +324,12 @@ export function buildAcpArgs(opts: AgentOptions) {
   if (permission === 'edit' && !opts.protectWrites) args.push('--dangerously-skip-permissions');
   else args.push('--sandbox');
   args.push('--add-dir=' + opts.cwd);
-  if (opts.artifactOutput && permission !== 'read') args.push('--add-dir=' + opts.artifactOutput);
+  const extraDirs = new Set<string>();
+  for (const dir of opts.additionalDirs ?? []) {
+    if (dir && dir !== opts.cwd) extraDirs.add(dir);
+  }
+  if (opts.artifactOutput && permission !== 'read' && opts.artifactOutput !== opts.cwd) extraDirs.add(opts.artifactOutput);
+  for (const dir of extraDirs) args.push('--add-dir=' + dir);
   return args;
 }
 

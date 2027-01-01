@@ -2,10 +2,11 @@
 // snapshot changed worktrees before archive/limit eviction, and keep pinned or busy worktrees untouched.
 
 import type { Platform } from '../platform/contract.js';
-import type { ConversationRecord } from './store/records.js';
+import type { ChatWorkingLocation, ConversationRecord } from './store/records.js';
 import { backgroundWorkFor, type BackgroundWorkStore } from './background-work.js';
 import { gitError, runGit } from './git.js';
 import { removeWorktree, worktreeExists } from './worktree.js';
+import { cleanupWorktreeGroup, type WorktreeGroupMember } from './worktree-group.js';
 import { importantIgnoredFiles } from './worktree-ignored.js';
 import { readWorktreeSnapshot, restoreWorktree, snapshotWorktree } from './worktree-snapshot.js';
 
@@ -30,6 +31,7 @@ export interface CleanupConversation {
   messages?: unknown[];
   sessions?: Record<string, unknown>;
   worktree?: CleanupWorktree | null;
+  scopeLocations?: ChatWorkingLocation[];
   worktreeMissing?: boolean;
   worktreeSnapshot?: boolean;
 }
@@ -41,6 +43,8 @@ type CleanupRow = Pick<ConversationRecord, 'id' | 'projectId' | 'title' | 'pinne
 export interface CleanupRepo {
   listConversations?: (filter: { archived: null }) => Promise<CleanupRow[]>;
   countUncopiedArtifacts?: (conversationId: string, folder: string) => Promise<number>;
+  getEffectiveChatLocations?: (conversationId: string) => Promise<ChatWorkingLocation[]>;
+  updateChatFolderSnapshot?: (conversationId: string, worktreePath: string, snapshotRef: string | null) => Promise<void>;
 }
 
 export interface CleanupStore extends BackgroundWorkStore {
@@ -120,11 +124,54 @@ export function createWorktreeCleanup({
     notify();
   }
 
+  async function groupMembersFor(conv: CleanupConversation): Promise<WorktreeGroupMember[]> {
+    const locations = conv.scopeLocations
+      ?? await getRepo()?.getEffectiveChatLocations?.(conv.id).catch(() => []) ?? [];
+    return locations
+      .filter(loc => loc.mode === 'worktree' && loc.worktreePath && loc.gitBaseHead)
+      .map((loc, idx) => ({
+        folderId: loc.folderId ?? `folder-${idx}`,
+        name: loc.originPath.split('/').filter(Boolean).pop() || `repo-${idx + 1}`,
+        originPath: loc.originPath,
+        repoRoot: loc.originPath,
+        worktreePath: loc.worktreePath!,
+        baseHead: loc.gitBaseHead!,
+        sourceBranch: loc.sourceBranch ?? null,
+        snapshotRef: loc.snapshotRef ?? null,
+      }));
+  }
+
   /**
-   * Remove a worktree, snapshotting changes first. The caller has already resolved pinned/active ownership.
-   * A worktree with important ignored files is kept, even above the limit: no snapshot could restore them.
+   * Remove a worktree (or worktree group), snapshotting changes first. The caller has already
+   * resolved pinned/active ownership. A worktree with important ignored files is kept, even above
+   * the limit: no snapshot could restore them.
    */
   async function removeStored(platform: Platform, conv: CleanupConversation): Promise<CleanupResult> {
+    const members = await groupMembersFor(conv);
+    if (members.length > 1) {
+      const results = await cleanupWorktreeGroup(platform, {
+        members,
+        isActive: path => activeProcess(conv, path),
+        countUncopiedArtifacts: path => getRepo()?.countUncopiedArtifacts?.(conv.id, path) ?? Promise.resolve(0),
+      });
+      for (const item of results) {
+        if (item.snapshot) {
+          await getRepo()?.updateChatFolderSnapshot?.(conv.id, item.worktreePath, item.worktreePath).catch(() => {});
+        }
+      }
+      const anyRemoved = results.some(item => item.removed);
+      const allRemoved = results.every(item => item.removed || item.retainedReason === 'missing');
+      const anySnapshot = results.some(item => item.snapshot);
+      if (allRemoved && anyRemoved) {
+        await settleMetadata(conv, anySnapshot);
+      } else if (anyRemoved) {
+        conv.worktreeMissing = true;
+        conv.worktreeSnapshot = anySnapshot;
+        notify();
+      }
+      return { removed: allRemoved && anyRemoved, snapshot: anySnapshot };
+    }
+
     const worktree = conv.worktree;
     if (!worktree?.path || conv.worktreeMissing) return { removed: false, snapshot: false };
     if (!await worktreeExists(platform, worktree)) return { removed: false, snapshot: false };

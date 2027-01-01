@@ -34,6 +34,8 @@ export interface RemoteCommandHandlerOptions {
   hasProject: (id: string) => boolean;
   /** True when a new chat of this project can get its own worktree. */
   canUseWorktree: (projectId: string) => Promise<boolean>;
+  /** True when the project has several folders, which phones cannot choose between yet. */
+  hasMultipleFolders?: (projectId: string) => boolean;
   createChat: (projectId: string | null, id: string) => Promise<Conversation>;
   discardChat: (conv: Conversation) => void;
   /** Null when this Mac does not offer the requested agent, model or effort. */
@@ -258,6 +260,9 @@ export function createRemoteCommandHandler(options: RemoteCommandHandlerOptions)
     creating.add(id);
     let conv: Conversation | null = null;
     try {
+      if (useWorktree && projectId && options.hasMultipleFolders?.(projectId)) {
+        return { ok: false, message: 'Worktree untuk proyek multi-folder belum didukung dari remote. Mulai chat ini di Mac.' };
+      }
       if (useWorktree && !(projectId && await options.canUseWorktree(projectId))) {
         return { ok: false, message: 'Worktree hanya tersedia untuk proyek Git.' };
       }

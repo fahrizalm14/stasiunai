@@ -9,6 +9,9 @@ const skillName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /** The subset of the store used for extension settings (`getSetting`/`setSetting`). */
 export interface SettingsRepo {
+  getEffectiveChatLocations?(conversationId: string): Promise<{ workingPath: string; folderId?: string | null; originPath?: string; detached?: boolean }[]>;
+  verifyChatFolder?(folderId: string, originPath: string): Promise<boolean>;
+  getChatProject?(conversationId: string): Promise<{ id?: string; internalPath?: string | null; legacyExtensionRoot?: string | null } | null>;
   getSetting(key: string, fallback?: unknown): Promise<unknown>;
   setSetting(key: string, value: unknown): Promise<void>;
 }

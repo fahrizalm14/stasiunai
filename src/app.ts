@@ -40,13 +40,16 @@ import { readRemoteArtifact } from './core/remote/artifact-transfer.js';
 import { getTauriPreviousExit, listenForNotificationClicks, putTauriRemoteFile, setTauriLinkHandler, setTauriPreventSleep, setTauriQuitGuard, takeTauriRemoteUpload } from './platform/tauri.js';
 import { pickedFiles } from './ui/picked-files.js';
 import { createProjectDialog } from './ui/projects.js';
+import { createMoveChatDialog } from './ui/move-chat-dialog.js';
 import { createDeleteChatDialog } from './ui/delete-chat-dialog.js';
 import { createImageLightbox } from './ui/image-lightbox.js';
 import { createSearchModal } from './ui/search-modal.js';
 import { createSidebar } from './ui/sidebar.js';
 import { createSidebarResize } from './ui/sidebar-resize.js';
 import { createMessagesView } from './ui/messages.js';
+import { evaluateScopeSupport } from './core/folder-scope.js';
 import { createComposer } from './ui/composer.js';
+import { openFolderScopeMenu } from './ui/folder-scope-menu.js';
 import { describeModelQuota, openQuotaPopover } from './ui/quota-popover.js';
 import { createContextMeter, formatCompactTokens } from './ui/context-meter.js';
 import { modeSwitchTokens } from './ui/mode-switch.js';
@@ -75,6 +78,7 @@ import { createDiagnosticsHandlers } from './ui/diagnostics-handlers.js';
 import { createRemoteController } from './ui/remote-controller.js';
 import { bindRemoteConversationPublishing } from './ui/remote-conversation-publish.js';
 import { createRemoteCommandHandler } from './ui/remote-command-handler.js';
+import { hasMultipleFolders, runningChatsIn } from './ui/repo-targets.js';
 import { applyModelChoice, parseModelChoice, remoteModelCatalogs, remoteProjects } from './ui/remote-model-choice.js';
 import { inspectRepo } from './core/worktree.js';
 import { createRemoteProjectGit } from './ui/remote-project-git.js';
@@ -290,6 +294,10 @@ const persistence = createPersistence({
   ensureModelsLoaded,
   onStorageReady: repo => tasks.onStorageReady(repo),
   onConversationLoaded: conv => tasks.onConversationLoaded(conv),
+  onConversationMoved: conv => {
+    tasks.queue.retargetInterrupted(conv);
+    refreshWorkdirPanels(conv);
+  },
   onArchiveConversation: conv => tasks.worktrees.cleanupArchived(conv) as Promise<unknown>,
 });
 const memory = createMemoryServices({
@@ -353,16 +361,17 @@ const turns = createChatTurns({
 /** Set once the shell is mounted, because the folder picker and chat selector live there. */
 let openChatFolderPicker: ((conv: Conversation, currentCwd: string) => void) | null = null;
 let openChatById: ((id: string) => void) | null = null;
+/** Terminal, Git, and editor follow the open chat's folder; other chats leave them alone. */
+function refreshWorkdirPanels(conv: Conversation): void {
+  if (conv !== store.getActiveConversation()) return;
+  rightPanel?.setConversation(conv);
+  codeEditor?.setConversation(conv);
+}
 const tasks = createTaskFeatures({
   store, getTurns: () => turns, persistence, quota,
   getPlatform: () => (canSend(store.state) ? activePlatform : null),
   compactChat: conv => compactChat(conv),
-  onWorkdirChange: conv => {
-    if (conv === store.getActiveConversation()) {
-      rightPanel?.setConversation(conv);
-      codeEditor?.setConversation(conv);
-    }
-  },
+  onWorkdirChange: refreshWorkdirPanels,
   onChooseFolder: (conv, currentCwd) => {
     if (!conv.worktreeMissing) openChatFolderPicker?.(conv, currentCwd);
   },
@@ -595,6 +604,8 @@ function mountChatShell() {
       await ensureStoredConversation(store, chats, conv);
     },
     getOriginFolder: conv => tasks.worktrees.originPath(conv),
+    getProject: conv => (conv.projectId ? store.state.projects.find(p => p.id === conv.projectId) ?? null : null),
+    checkoutUsers: path => runningChatsIn(path, store.state.conversations, store.state.projects),
     getBackgroundWork: () => store.backgroundWork,
     taskControls: { stopTurn: (conv, message) => {
       if (conv.running && message.status === 'streaming' && conv.messages.includes(message)) turns.stop(conv);
@@ -714,7 +725,11 @@ function mountChatShell() {
    * next turn starts fresh in the new one. The change is refused while the chat has work in the old folder.
    */
   async function changeChatFolder(conv: Conversation, chosen: string) {
-    if (!chosen || chosen === conv.cwd) return;
+    if (!chosen) return;
+    if (chosen === conv.cwd) {
+      const locations = await persistence.getRepo()?.getEffectiveChatLocations(conv.id);
+      if (!locations?.some(location => location.detached)) return;
+    }
     const blocked = folderChangeBlock(conv);
     if (blocked) {
       toaster?.show(blocked, { tone: 'warning' });
@@ -734,10 +749,15 @@ function mountChatShell() {
       toaster?.show(late, { tone: 'warning' });
       return;
     }
+    try {
+      await persistence.setConversationFolder(conv.id, chosen);
+    } catch {
+      toaster?.show('Gagal menyimpan folder chat. Coba lagi.', { tone: 'error' });
+      return;
+    }
     for (const agent of Object.keys(conv.sessions ?? {}) as AgentId[]) delete conv.sessions[agent];
     delete conv.freeChatId;
     conv.cwd = chosen;
-    void persistence.setConversationFolder(conv.id, chosen);
     store.notify();
   }
 
@@ -765,6 +785,19 @@ function mountChatShell() {
     searchStored: persistence.searchConversations,
     onSelectConversation: selectChat,
   });
+  let moveChatDialog: ReturnType<typeof createMoveChatDialog> | null = null;
+  /** Menu, drag and composer confirm the destination in the same dialog. */
+  function openMoveChat(id: string, projectId?: string | null) {
+    moveChatDialog ??= createMoveChatDialog(shell, {
+      getConversation: convId => store.state.conversations.find(conv => conv.id === convId && !conv.archived),
+      getProjects: () => store.state.projects,
+      preview: persistence.previewMove,
+      move: (convId, target, options) => persistence.moveConversation(convId, target, { ...options, propagate: true }),
+      pickFolder: (initialPath, onSelect) => void folderPicker.open({ initialPath, onSelect }),
+      onMoved: (_conv, destination) => showToast(`Chat dipindahkan ke ${destination}.`, { tone: 'success' }),
+    });
+    moveChatDialog.open(id, projectId);
+  }
   const deleteChatDialog = createDeleteChatDialog(shell, {
     async onConfirm(id) {
       const pending = await persistence.deleteConversation(id, conversationId => memory.cancelExtraction(conversationId));
@@ -784,7 +817,9 @@ function mountChatShell() {
       void folderPicker.open({ initialPath: currentPath || '~', onSelect: onPicked });
     },
     onCreate: persistence.createProject,
-    onUpdate: persistence.updateProject,
+    folders: persistence.projectFolders,
+    onUpdate: (id, { path: _path, additionalFolders: _folders, ...settings }) => persistence.updateProject(id, settings),
+    onDelete: persistence.deleteProject,
   });
   const settingsDialog = createSettingsDialog(shell, {
     getTheme: () => store.state.theme,
@@ -957,7 +992,8 @@ function mountChatShell() {
       selectChat(id);
     },
     onRenameConversation: (id, title) => persistence.renameConversation(id, title),
-    onMoveConversation: (id, projectId) => persistence.moveConversation(id, projectId),
+    onMoveConversation: (id, projectId) => openMoveChat(id, projectId),
+    onOpenMoveDialog: id => openMoveChat(id),
     onTogglePin: (id) => persistence.togglePinConversation(id),
     onArchiveConversation: (id) => persistence.archiveConversation(id),
     onDeleteConversation: (id, title) => deleteChatDialog.open(id, title),
@@ -1003,9 +1039,9 @@ function mountChatShell() {
     onRequestAccess: handleRequestAccess,
   });
 
-  /** Folder scope for artifact checks: the chat's folder plus its project folder, if any. */
+  /** Artifact scope follows the stored chat folder and its worktree source. */
   function artifactScope(home: string, conv = store.getActiveConversation()) {
-    const projectRoot = store.state.projects.find(project => project.id === conv?.projectId)?.path ?? '';
+    const projectRoot = conv?.worktree?.repo ?? (conv?.projectId ? conv.cwd : '');
     return { cwd: conv?.cwd || '~', home, projectRoot: projectRoot ? normalizePath(projectRoot, home) : '' };
   }
 
@@ -1146,6 +1182,15 @@ function mountChatShell() {
       alignModel(conv);
       store.notify();
       ensureModelsLoaded(agent);
+      const support = evaluateScopeSupport({
+        agent,
+        permission: conv.activePermission,
+        additionalDirs: conv.additionalDirs,
+        remote: agent === 'agy' && conv.remote,
+      });
+      if (!support.supported && support.reason) {
+        toaster?.show(support.reason, { tone: 'warning' });
+      }
     },
     onModelChange(modelId) {
       const conv = store.getActiveConversation();
@@ -1163,6 +1208,15 @@ function mountChatShell() {
       const conv = store.getActiveConversation();
       const previous = conv.activePermission;
       void persistence.setConversationPermission(conv, perm);
+      const support = evaluateScopeSupport({
+        agent: conv.activeAgent,
+        permission: conv.activePermission,
+        additionalDirs: conv.additionalDirs,
+        remote: conv.activeAgent === 'agy' && conv.remote,
+      });
+      if (!support.supported && support.reason) {
+        toaster?.show(support.reason, { tone: 'warning' });
+      }
       const tokens = modeSwitchTokens(conv, previous, conv.activePermission);
       if (!tokens) return;
       toaster?.show(t('mode_switch.cost', { count: formatCompactTokens(tokens) }), {
@@ -1190,6 +1244,42 @@ function mountChatShell() {
       });
       return true;
     },
+    onOpenFolderScope(anchor) {
+      const conv = store.getActiveConversation();
+      const project = conv.projectId
+        ? store.state.projects.find(item => item.id === conv.projectId) ?? null
+        : null;
+      if (!project) return;
+      void (async () => {
+        const folders = store.state.storageReady
+          ? await persistence.projectFolders.list(project.id).catch(() => project.folders ?? [])
+          : (project.folders ?? []);
+        project.folders = folders;
+        openFolderScopeMenu(popoverMenu, {
+          anchor,
+          project,
+          folders,
+          conv,
+          async onChangeSelection(folderIds) {
+            try {
+              await persistence.setConversationFolders(conv, folderIds);
+            } catch (error) {
+              toaster?.show(errorMessage(error) || 'Gagal mengubah cakupan folder.', { tone: 'warning' });
+            }
+          },
+          async onStartNewChat(folderIds) {
+            await persistence.startNewChatWithFolders(project.id, folderIds);
+          },
+          onManageFolders() {
+            projectDialog.open({
+              project,
+              storageReady: store.state.storageReady,
+              globalAgent: store.state.globalDefaults?.agent,
+            });
+          },
+        });
+      })();
+    },
     onOpenFolderPicker(currentCwd) {
       const conv = store.getActiveConversation();
       const blocked = folderChangeBlock(conv);
@@ -1204,6 +1294,10 @@ function mountChatShell() {
     },
     onSelectProject(projectId) {
       const conv = store.getActiveConversation();
+      if (conv.persisted && conv.messages.length) {
+        if (conv.projectId !== projectId) openMoveChat(conv.id, projectId);
+        return;
+      }
       conv.workdirMode = 'project';
       void persistence.applyProjectToActive(projectId);
     },
@@ -1249,7 +1343,7 @@ function mountChatShell() {
         folder: scope.projectRoot || normalizePath(scope.cwd, homeDir) };
     },
     async start(root) {
-      const project = store.state.projects.find(p => normalizePath(p.path, homeDir) === root);
+      const project = store.state.projects.find(p => (p.internalPath || normalizePath(p.path, homeDir)) === root);
       const conv = await persistence.createNewChat(project?.id ?? null);
       if (conv) composer.editText('$stasiunai-create-skills ');
       return conv;
@@ -1391,6 +1485,7 @@ function mountChatShell() {
       const project = store.state.projects.find(item => item.id === projectId && !item.archived);
       return Boolean(project && await remoteProjectGit.check(project.path));
     },
+    hasMultipleFolders: id => hasMultipleFolders(store.state.projects.find(project => project.id === id)),
     createChat: persistence.createBackgroundChat,
     discardChat: persistence.discardBackgroundChat,
     parseModel: payload => parseModelChoice(store.state, payload),

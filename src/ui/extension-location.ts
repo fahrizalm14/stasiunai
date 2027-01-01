@@ -14,6 +14,7 @@ export interface LocationScopeGroup {
 
 export interface LocationData {
   all?: boolean;
+  projectRoots?: ReadonlySet<string>;
   folder?: string;
   kind?: string;
   paths?: Map<string, string>;
@@ -29,7 +30,7 @@ export type LocationOpenMenu = (opts: {
 }) => unknown;
 
 export function destinations(
-  projects: Pick<Project, 'name' | 'path'>[] | null | undefined,
+  projects: Pick<Project, 'name' | 'path' | 'internalPath'>[] | null | undefined,
   folder: string | null | undefined,
   selected: string | null | undefined,
   home: string | null | undefined,
@@ -37,8 +38,9 @@ export function destinations(
   const paths = new Map<string, string>();
   paths.set('', 'Global · Semua proyek');
   for (const project of projects ?? []) {
-    if (project.path?.startsWith('/') && project.path !== home && project.path !== '/') {
-      paths.set(project.path, 'Proyek · ' + project.name);
+    const location = project.internalPath || project.path;
+    if (location?.startsWith('/') && location !== home && location !== '/') {
+      paths.set(location, 'Proyek · ' + project.name);
     }
   }
   for (const path of [folder, selected]) {
@@ -54,9 +56,10 @@ function caption(paths: Map<string, string>, root: string): string {
   return root ? (paths.get(root) ?? root.split('/').at(-1) ?? root).replace(/^(Proyek|Folder) · /, '') : 'Global';
 }
 
-export function storagePath(data: { kind?: string }, root: string): string {
+export function storagePath(data: { kind?: string; projectRoots?: ReadonlySet<string> }, root: string): string {
   // Project entries are stored under ~/.stasiunai/projects/<id>, never inside the repo.
-  return '~/' + (root ? appProjectFolder(root) : '.stasiunai') + '/'
+  const base = data.projectRoots?.has(root) ? root : '~/' + (root ? appProjectFolder(root) : '.stasiunai');
+  return base + '/'
     + (data.kind === 'MCP' ? 'mcp.json' : data.kind === 'Skills' ? 'skills/' : '');
 }
 

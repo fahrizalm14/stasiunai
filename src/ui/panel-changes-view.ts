@@ -55,7 +55,7 @@ export function fillChangeButton(selectBtn: HTMLElement, file: ChangeFileEntry):
   selectBtn.append(badge, createFileIcon(file.path), nameWrap);
 }
 
-export function buildChangesView(container: HTMLElement) {
+export function buildChangesView(container: HTMLElement, header?: HTMLElement) {
   container.className = 'panel-tab-view panel-changes';
 
   // Toolbar
@@ -175,14 +175,14 @@ export function buildChangesView(container: HTMLElement) {
   scopeNote.className = 'panel-scope-note';
   scopeRow.append(scope.pill, turn.pill, scopeNote);
 
-  container.replaceChildren(toolbar, scopeRow, statusEl, emptyEl, body, worktreeActionsEl, commitForm);
+  container.replaceChildren(...(header ? [header] : []), toolbar, scopeRow, statusEl, emptyEl, body, worktreeActionsEl, commitForm);
   return { summaryEl, discardAllBtn, refreshBtn, toolbarActions, statusEl, emptyEl, fileList,
     stagedList, stagedGroup, changesGroup, diffWrap, diffTitle, diffBadge, diffContent, worktreeActionsEl, commitForm, commitInput, commitBtn, generateCommitBtn,
     scopePill: scope.pill, scopeLabel: scope.label, turnPill: turn.pill, turnLabel: turn.label, scopeNote };
 }
 
 /** Pill trigger for a scope menu, styled like the composer pills. */
-function createScopePill(ariaLabel: string, icon: IconName) {
+export function createScopePill(ariaLabel: string, icon: IconName) {
   const pill = createUiButton({ variant: 'custom', className: 'composer-pill panel-scope-pill' });
   pill.setAttribute('aria-haspopup', 'menu');
   pill.setAttribute('aria-expanded', 'false');
