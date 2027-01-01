@@ -1,3 +1,4 @@
+import { realpath } from 'node:fs/promises';
 import { openNotificationChat } from '../../src/ui/notification-click.js';
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
@@ -121,3 +122,47 @@ test('project and history actions use SQLite, with the final reply available to 
   await restarted.openConversation(conv.id);
   expect(restartedStore.getActiveConversation().id).toBe(conv.id);
 }));
+
+test('free chats isolate agent writes, reopen the same folder and move history into a project', () => inTemp(async dir => {
+  const node = createNodePlatform();
+  const home = await realpath(dir);
+  const platform: Platform = { ...node, kind: 'bridge', fs: { ...node.fs, home: async () => home } };
+  const repo = await openStore(platform, { dir: join(dir, 'db') });
+  async function launch() {
+    const store = createStore();
+    store.state.platformMode = 'bridge';
+    const persistence = createPersistence({ store, openStoreImpl: async () => repo });
+    await persistence.init(platform);
+    return { store, persistence };
+  }
+  const { store, persistence } = await launch();
+  const chat = store.getActiveConversation();
+  chat.activeModel = 'sonnet';
+  chat.configuredModel = true;
+  const settled = Promise.withResolvers<void>();
+  const calls: unknown[] = [];
+  const turns = createChatTurns({
+    store, getPlatform: () => platform, getChats: persistence.getChatsService, scheduleFrame: queueMicrotask,
+    async *startTurn(_, agent, options): AsyncGenerator<AgentEvent> {
+      calls.push([agent, options.cwd, options.protectWrites, await platform.fs.exists(options.cwd!)]);
+      yield { type: 'session', sessionId: 'free-session' };
+      yield { type: 'text', delta: 'Jawaban bebas' };
+      yield { type: 'done', status: 'success' };
+    },
+    onTurnSettled() { settled.resolve(); },
+  });
+  expect(turns.send('Pertanyaan bebas')).toBe(true);
+  await settled.promise;
+  const folder = join(home, '.stasiunai', 'artifacts', chat.id, 'output');
+  expect(calls).toEqual([[chat.activeAgent, folder, true, true]]);
+  expect((await persistence.createNewChat())?.cwd).not.toBe(folder);
+  const reopened = await launch();
+  await reopened.persistence.openConversation(chat.id);
+  const loaded = reopened.store.getActiveConversation();
+  expect(loaded).toMatchObject({ cwd: folder, freeChatId: chat.id, projectId: null });
+  const projectId = await reopened.persistence.createProject({ name: 'Baru', path: home });
+  await reopened.persistence.applyProjectToActive(projectId);
+  expect(loaded).toMatchObject({ cwd: home, projectId, sessions: {} });
+  expect(loaded.messages.at(-1)?.text).toBe('Jawaban bebas');
+  expect((await repo.getConversation(chat.id))?.projectId).toBe(projectId);
+}), 20000);

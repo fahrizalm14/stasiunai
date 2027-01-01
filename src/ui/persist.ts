@@ -1,4 +1,5 @@
 import type { openStore } from '../core/store/repo.js';
+import { freeChatFolder, isFreeChat } from './free-chat.js';
 import { dataFolder, findRecoveryBackups, openAppStore, restoreAppStore, type RecoveryBackup } from '../core/store/open-app-store.js';
 import { t } from '../core/i18n/index.js';
 import { createConversationService } from '../core/conversations.js';
@@ -14,7 +15,7 @@ import type {
 } from './state.js';
 import { storageErrorCode, waitForStorageRetry } from '../core/storage-retry.js';
 import type { Platform } from '../platform/contract.js';
-import type { ConversationFields, ConversationRecord, CompactionRecord, ProjectRecord } from '../core/store/records.js';
+import type { ConversationRecord, CompactionRecord, ProjectRecord } from '../core/store/records.js';
 import type { Handoff } from '../core/store/handoffs.js';
 import { appLog, errorFields } from '../core/log/logger.js';
 
@@ -154,6 +155,15 @@ export function createPersistence({
   let initialization: Promise<void> | null = null;
   let startupCode: string | undefined;
   let folder = '';
+  let home = '~';
+
+  function configureFreeChat(conv: Conversation, id: string = crypto.randomUUID()): void {
+    if (conv.projectId || conv.worktree) return;
+    if (!conv.persisted) reserveConversationId(conv, id);
+    conv.freeChatId = id;
+    conv.cwd = freeChatFolder(home, id);
+    conv.remote = false;
+  }
   let recoveryBackups: RecoveryBackup[] = [];
   let recoveryError = '';
   let listSeq = 0;
@@ -220,6 +230,7 @@ export function createPersistence({
     recoveryBackups = [];
     recoveryError = '';
     initialization = (async () => {
+      home = await platform.fs?.home?.().catch(() => '~') ?? '~';
       for (const delay of [500, 1500, null]) {
         try {
           await initialize(platform, restored);
@@ -233,6 +244,8 @@ export function createPersistence({
       }
       folder = await dataFolder(platform).catch(() => '~/.stasiunai');
       if (startupCode === 'EDBCORRUPT') recoveryBackups = await findRecoveryBackups(platform);
+      const active = store.getActiveConversation();
+      if (isEmptyDraft(active) && !active.freeChatId && active.cwd === '~') configureFreeChat(active);
       state.storageError = startupMessage();
     })().finally(() => {
       initialization = null;
@@ -286,8 +299,9 @@ export function createPersistence({
       ]);
 
       const active = store.getActiveConversation();
-      if (!active.persisted && !active.messages.length) {
+      if (!active.persisted && !active.messages.length && !active.projectId) {
         Object.assign(active, conversationDefaults(resolvedGlobal));
+        configureFreeChat(active);
         onAlignModel(active);
       }
       state.projects = projRows;
@@ -383,6 +397,7 @@ export function createPersistence({
           messages, sessions: { ...opened.sessions }, lastMessageAgent: last?.agent ?? null, loaded: true,
         });
         applyWorktree(conv, opened.conversation);
+        if (opened.conversation?.folderPath === freeChatFolder(home, conv.id)) configureFreeChat(conv, conv.id);
         // A permission the chat chose outlives the reload; without one, the project or global default applies.
         conv.permissionOverride = Boolean(opened.conversation?.permission);
         if (conv.permissionOverride) conv.activePermission = normalizePermission(opened.conversation.permission);
@@ -435,7 +450,7 @@ export function createPersistence({
     if (initialization && state.storageOpening) await initialization;
     if (seq !== navigationSeq) return;
     const draft = state.conversations.find(conv =>
-      !conv.archived && conv.projectId === projectId && isEmptyDraft(conv));
+      !conv.archived && conv.projectId === projectId && isEmptyDraft(conv) && (projectId || isFreeChat(conv)));
     if (draft) {
       store.selectConversation(draft.id);
       onAlignModel(draft);
@@ -455,6 +470,7 @@ export function createPersistence({
     }
     if (seq !== navigationSeq) return;
     const conv = store.addConversation({ ...defaults, projectId });
+    configureFreeChat(conv);
     onAlignModel(conv);
     store.notify();
     void ensureModelsLoaded(conv.activeAgent);
@@ -465,6 +481,7 @@ export function createPersistence({
   async function createBackgroundChat(projectId: string | null, id: string): Promise<Conversation> {
     const conv = createConversation({ ...conversationDefaults(await resolveDefaults(projectId)), id, projectId });
     reserveConversationId(conv, id);
+    configureFreeChat(conv, id);
     state.conversations.unshift(conv);
     onAlignModel(conv);
     store.notify();
@@ -577,9 +594,7 @@ export function createPersistence({
   function setConversationFolder(id: string, folderPath: string): Promise<void> {
     const conv = state.conversations.find(item => item.id === id);
     if (!conv?.persisted || !repo) return Promise.resolve();
-    // The store writes folder_path, but ConversationFields in records.ts does not declare it yet.
-    const patch: ConversationFields & { folderPath: string } = { folderPath };
-    return repo.updateConversation(id, patch).then(() => {}, () => {});
+    return repo.updateConversation(id, { folderPath }).then(() => {}, () => {});
   }
 
   function renameConversation(id: string, title: string, options?: { propagate: boolean }) {
@@ -608,7 +623,8 @@ export function createPersistence({
       const project = state.projects.find(item => item.id === projectId);
       if (!project) throw new Error('Missing project');
       if (!conv.persisted) {
-        const defaults = !conv.messages.length && !conv.running && projects
+        if (conv.running || conv.messages.length) throw new MoveBlockedError('Simpan chat sebelum memindahkannya ke proyek.');
+        const defaults = projects
           ? conversationDefaults(await resolveDefaults(projectId))
           : null;
         return { defaults };
@@ -642,9 +658,16 @@ export function createPersistence({
     }, (conv, result) => {
       if (!result) return;
       conv.projectId = projectId;
+      delete conv.freeChatId;
+      conv.remote = Boolean(state.projects.find(project => project.id === projectId)?.remote);
       if (result.clearSessions) {
         for (const agent of Object.keys(conv.sessions ?? {}) as AgentId[]) delete conv.sessions[agent];
         if (result.cwd) conv.cwd = result.cwd;
+        for (const message of conv.messages) {
+          if (!message.retryContext) continue;
+          message.retryContext.cwd = conv.cwd;
+          delete message.retryContext.sessionId;
+        }
       }
       if (result.defaults && !conv.messages.length && !conv.running) {
         if (conv.permissionOverride) delete result.defaults.activePermission;
@@ -667,7 +690,10 @@ export function createPersistence({
     navigationSeq++;
     const draft = state.conversations.find(conv => !conv.archived && conv.projectId === null && isEmptyDraft(conv));
     const conv = draft ?? preparedDraft ?? createConversation(conversationDefaults(state.globalDefaults ?? {}));
-    if (!draft) state.conversations.unshift(conv);
+    if (!draft) {
+      configureFreeChat(conv);
+      state.conversations.unshift(conv);
+    }
     store.selectConversation(conv.id);
     onAlignModel(conv);
     void ensureModelsLoaded(conv.activeAgent);
@@ -743,6 +769,10 @@ export function createPersistence({
     if (!project) return;
     const conv = store.getActiveConversation();
     if (!conv || conv.running) return;
+    if (conv.persisted && isFreeChat(conv)) {
+      await moveConversation(conv.id, projectId);
+      return;
+    }
     let defaults: Partial<ConversationDefaults>;
     if (projects) {
       defaults = conversationDefaults(await resolveDefaults(projectId));
@@ -756,7 +786,10 @@ export function createPersistence({
         remote: Boolean(project.remote),
       };
     }
-    if (!conv.persisted) conv.projectId = project.id;
+    if (!conv.persisted) {
+      conv.projectId = project.id;
+      delete conv.freeChatId;
+    }
     // The chat's own permission stays when the project changes; only chats that follow defaults take the new one.
     if (conv.permissionOverride) delete defaults.activePermission;
     Object.assign(conv, defaults);
@@ -774,10 +807,12 @@ export function createPersistence({
     store.notify();
   }
 
-  async function createProject(input: Parameters<ProjectService['create']>[0]): Promise<void> {
+  async function createProject(input: Parameters<ProjectService['create']>[0]): Promise<string> {
     if (!state.storageReady) throw new Error('Penyimpanan proyek tidak tersedia.');
     const created = await requireProjects().create(input);
-    updateProjectList(created ? toProject(created) : null);
+    if (!created) throw new Error('Gagal membuat proyek.');
+    updateProjectList(toProject(created));
+    return created.id;
   }
 
   async function updateProject(id: string, patch: Parameters<ProjectService['update']>[1]): Promise<void> {

@@ -67,6 +67,9 @@ export function createPanelNavigation({
   pullRequests,
 }: PanelNavigationOptions) {
   const TOOLS = toolsForLocale();
+  const folderTools = new Set(['changes', 'graph', 'issues', 'terminal', 'files']);
+  let freeChat = false;
+  const visible = (id: string) => !freeChat || !folderTools.has(id);
   const head = document.createElement('div');
   head.className = 'right-panel-head';
   const tabBar = document.createElement('div');
@@ -86,14 +89,16 @@ export function createPanelNavigation({
     menu.openMenu({
       anchor: menuButton,
       items: [
-        ...toolsForLocale().map(({ id, label, icon }) => ({
+        ...toolsForLocale().filter(tool => visible(tool.id)).map(({ id, label, icon }) => ({
           label, icon, role: 'menuitemradio' as const, checked: active === id,
           onSelect: () => {
             if (active !== id) select(id, { focus: true });
           },
         })),
-        { separator: true },
-        { label: t('ui.extra.40'), icon: 'folder', onSelect: openFile },
+        ...(!freeChat ? [
+          { separator: true as const },
+          { label: t('ui.extra.40'), icon: 'folder' as const, onSelect: openFile },
+        ] : []),
       ],
     });
   });
@@ -116,7 +121,7 @@ export function createPanelNavigation({
     fileError.hidden = !message;
   }
   const refs = new Map<string, ToolRefs>();
-  const valid = (id: string): boolean => refs.has(id);
+  const valid = (id: string): boolean => visible(id) && refs.has(id);
   const launcher = createPanelLauncher({
     tools: TOOLS,
     openTool: id => select(id, { focus: true }),
@@ -272,7 +277,10 @@ export function createPanelNavigation({
     body,
     select,
     getTabs: () => ({ active, opened: [...opened], lastActive }),
-    restoreTabs(tabs: PanelTabState): void {
+    restoreTabs(tabs: PanelTabState, free = false): void {
+      freeChat = free;
+      launcher.setToolVisibility(visible);
+      if (pullRequests) pullRequests.hidden = free;
       menu.close();
       opened = [...new Set((tabs.opened ?? []).filter(valid))];
       active = [tabs.active, tabs.lastActive].find((id): id is string => Boolean(id) && opened.includes(id as string)) ?? opened.at(-1) ?? '';

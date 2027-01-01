@@ -1,3 +1,4 @@
+import { isFreeChat } from './free-chat.js';
 import { createUiButton, createUiTextarea } from './primitives.js';
 // Chat composer with working context above the draft and agent controls below it.
 
@@ -489,7 +490,7 @@ export function createComposer(container: HTMLElement, handlers: ComposerHandler
 
   folderPill.addEventListener('click', () => {
     if (!isReady || !lastConv) return;
-    handlers.onOpenFolderPicker?.(lastConv.cwd || '~');
+    handlers.onOpenFolderPicker?.(isFreeChat(lastConv) ? '~' : lastConv.cwd || '~');
   });
 
   let activeModelMenu: ModelMenuRecord | null = null;
@@ -602,8 +603,9 @@ export function createComposer(container: HTMLElement, handlers: ComposerHandler
     permPill.disabled = !isReady;
 
     const cwd = conv.cwd || '~';
-    folderLabel.textContent = formatCwdLabel(cwd);
-    folderPill.title = cwd;
+    const free = isFreeChat(conv);
+    folderLabel.textContent = free ? t('chat.free') : formatCwdLabel(cwd);
+    folderPill.title = free ? t('composer.menu.choose_folder') : cwd;
 
     const loading = Boolean(state.loadingModels[conv.activeAgent]);
     const unavailable = Boolean(state.modelErrors[conv.activeAgent]);

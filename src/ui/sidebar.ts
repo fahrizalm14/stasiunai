@@ -166,7 +166,7 @@ export function createSidebar(container: HTMLElement, handlers: SidebarHandlers)
   archiveListEl.setAttribute('role', 'list');
   archiveSection.append(archiveLabel, archiveListEl);
 
-  scrollBody.append(projectSection, pinnedSection, recentSection, archiveSection);
+  scrollBody.append(pinnedSection, recentSection, projectSection, archiveSection);
 
   // Footer: Settings + compact quota meter for the selected agent (theme lives in Settings).
   const footer = document.createElement('div');
@@ -197,7 +197,7 @@ export function createSidebar(container: HTMLElement, handlers: SidebarHandlers)
     newProjectBtn.setAttribute('aria-label', t('sidebar.new_project'));
     newProjectBtn.title = t('sidebar.new_project');
     pinnedLabel.textContent = t('sidebar.pinned');
-    recentLabel.textContent = t('sidebar.conversations');
+    recentLabel.textContent = t('chat.free');
     archiveLabelText.textContent = t('sidebar.archived_chats');
     settingsBtn.title = t('sidebar.settings');
     settingsLabel.textContent = t('sidebar.settings');

@@ -1,3 +1,4 @@
+import { isFreeChat } from './free-chat.js';
 import { createUiButton } from './primitives.js';
 import { documentKindForPath } from '../core/documents/document-kinds.js';
 import { refreshPanelLabels } from './panel-language.js';
@@ -603,14 +604,16 @@ export function createRightPanel(opts: RightPanelOptions) {
     if (contextChanged) {
       terminalTab.onHide();
       terminalMenu.close();
-      navigation.restoreTabs(conv ? readConversationTabs(conv, cwd) : {});
+      const free = Boolean(conv && isFreeChat(conv));
+      terminalBtn.hidden = free;
+      navigation.restoreTabs(conv ? readConversationTabs(conv, cwd) : {}, free);
       requestedChange = '';
     } else if (conv && idChanged) {
       saveConversationTabs(conv, cwd);
     }
     if (conv?.messages.length) draftView = false;
     tabConversationId = conv?.id ?? '';
-    chatPullRequests?.setConversation(conv?.remote ? null : conv);
+    chatPullRequests?.setConversation(conv && (conv.remote || isFreeChat(conv)) ? null : conv);
     planTab.render(conv);
     gitGraphTab.render(conv);
     issuesTab.setConversation(conv);

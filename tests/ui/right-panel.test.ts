@@ -1136,3 +1136,21 @@ test('terminal menu opens the chat folder in the Mac Terminal app', () => withDO
   const opened = () => JSON.stringify(calls.find(([cmd]) => cmd === '/usr/bin/open') ?? null);
   await waitFor(opened, JSON.stringify(['/usr/bin/open', ['-a', 'Terminal', '/Users/dev/project folder']]));
 }));
+
+test('free chat hides folder tools and restores them for projects', () => withDOM(root => {
+  const panel = createRightPanel({ shell: root, getPlatform: () => makeFakePanelPlatform() });
+  root.append(panel.el);
+  panel.setConversation(conversationFixture({ id: 'free', freeChatId: 'free', messages: [],
+    cwd: '/home/.stasiunai/artifacts/free/output' }));
+  const tool = (id: string) => requireMatch(panel.el, 'button', button => button.dataset.tool === id);
+  expect(panel.terminalBtn.hidden).toBe(true);
+  for (const id of ['graph', 'changes', 'terminal', 'issues', 'files']) {
+    expect(tool(id).hidden).toBe(true);
+    panel.setTab(id);
+    expect(panel.getTab()).not.toBe(id);
+  }
+  expect(tool('artifacts').hidden).toBe(false);
+  panel.setConversation(conversationFixture({ id: 'project', projectId: 'p', cwd: '/work', messages: [] }));
+  expect(panel.terminalBtn.hidden).toBe(false);
+  expect(tool('changes').hidden).toBe(false);
+}));

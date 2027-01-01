@@ -278,8 +278,9 @@ test('persistence resolves project defaults for new chat and restores sessions o
   await persistence.init(makePartialPlatform({ kind: 'bridge' }));
   expect(store.state.storageReady).toBe(true);
   expect(store.state.projects).toHaveLength(1);
-  // Untouched initial draft receives global defaults
-  expect(store.getActiveConversation().cwd).toBe('~/work');
+  // Free chat inherits the model settings without opening the global working folder.
+  const draft = store.getActiveConversation();
+  expect(draft.cwd).toBe(`~/.stasiunai/artifacts/${draft.freeChatId}/output`);
   expect(store.getActiveConversation().activePermission).toBe('read-only');
 
   // Opening a stored conversation maps messages and restores sessions

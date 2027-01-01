@@ -140,6 +140,7 @@ export interface Conversation {
   loaded: boolean;
   createdAt: number;
   updatedAt: number;
+  freeChatId?: string;
   cwd: string;
   activeAgent: AgentId;
   activeModel: string;

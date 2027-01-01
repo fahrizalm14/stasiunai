@@ -1,3 +1,4 @@
+import { isFreeChat } from './free-chat.js';
 import { t } from '../core/i18n/index.js';
 import { formatCwdLabel } from './time.js';
 import type { PopoverMenuItem } from './popover.js';
@@ -34,7 +35,7 @@ export function openComposerAddMenu(
     {
       label: t('composer.menu.choose_folder'),
       icon: 'folder',
-      onSelect: () => handlers.onOpenFolderPicker?.(conv.cwd || '~'),
+      onSelect: () => handlers.onOpenFolderPicker?.(isFreeChat(conv) ? '~' : conv.cwd || '~'),
     },
     ...(onExtensions ? [
       { label: 'Skills', icon: 'layers', onSelect: () => onExtensions('Skills') },
@@ -55,7 +56,7 @@ export function openComposerAddMenu(
   }
 
   items.push({
-    label: t('composer.menu.new_project'),
+    label: isFreeChat(conv) ? t('chat.convert') : t('composer.menu.new_project'),
     icon: 'plus',
     onSelect: () => handlers.onNewProject?.(),
   });

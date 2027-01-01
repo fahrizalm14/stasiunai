@@ -1,3 +1,4 @@
+import { isFreeChat } from './ui/free-chat.js';
 import { createUiButton } from './ui/primitives.js';
 // StasiunAI entry point: platform detection, persistent store, shell rendering, and chat orchestration.
 
@@ -734,6 +735,7 @@ function mountChatShell() {
       return;
     }
     for (const agent of Object.keys(conv.sessions ?? {}) as AgentId[]) delete conv.sessions[agent];
+    delete conv.freeChatId;
     conv.cwd = chosen;
     void persistence.setConversationFolder(conv.id, chosen);
     store.notify();
@@ -1206,7 +1208,16 @@ function mountChatShell() {
       void persistence.applyProjectToActive(projectId);
     },
     onNewProject() {
-      projectDialog.open({ project: null, storageReady: store.state.storageReady, globalAgent: store.state.globalDefaults?.agent });
+      const conv = store.getActiveConversation();
+      const blocked = isFreeChat(conv) && folderChangeBlock(conv);
+      if (blocked) {
+        toaster?.show(blocked, { tone: 'warning' });
+        return;
+      }
+      projectDialog.open({
+        storageReady: store.state.storageReady, globalAgent: store.state.globalDefaults?.agent,
+        onCreated: isFreeChat(conv) ? async id => { await persistence.moveConversation(conv.id, id); } : undefined,
+      });
     },
   });
   const syncExtensions = mountExtensions({

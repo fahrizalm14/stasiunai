@@ -2,6 +2,7 @@
 // working folder in sync, and remove or recover it safely. Claude Code stores sessions per folder,
 // so moving a chat ends its Claude session; the next Claude turn starts fresh with a chat summary.
 
+import { isFreeChat } from './free-chat.js';
 import {
   createWorktree, discardWorktreeSnapshot, inspectRepo, readWorktreeSnapshot, removalBlocks, REMOVAL_REASONS,
   removeWorktree, restoreWorktree, worktreeExists,
@@ -80,7 +81,7 @@ export function createWorktrees({
   async function inspect(conv: Conversation): Promise<RepoInfo | null> {
     const platform = getPlatform();
     const path = conv.cwd || '~';
-    if (!platform || conv.worktree) return null;
+    if (!platform || conv.worktree || isFreeChat(conv)) return null;
     if (conv.gitBaseFor === path) return conv.gitBase ?? null;
     conv.gitBaseFor = path;
     let pending = repoInfo.get(path);
@@ -107,7 +108,7 @@ export function createWorktrees({
    */
   async function startCommit(conv: Conversation): Promise<RepoInfo | null> {
     const platform = getPlatform();
-    if (!platform || conv.worktree) return null;
+    if (!platform || conv.worktree || isFreeChat(conv)) return null;
     return inspectRepo(platform, conv.cwd || '~').catch(() => null);
   }
 
