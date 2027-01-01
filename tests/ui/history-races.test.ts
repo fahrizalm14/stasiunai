@@ -71,7 +71,7 @@ function setup({ chats = {}, projects = {}, openStoreImpl, mode = 'bridge' }: Se
     proc: { run: async (_, args) => mockExecResult({ stdout: args.at(-2) }) },
   });
   const service = partial<ChatService>({ list: async () => [], ...chats });
-  const projectService = partial<ProjectService>({ list: async () => [], resolveDefaults: async () => globalDefaults, ...projects });
+  const projectService = partial<ProjectService>({ list: async () => [], listFolders: async () => [], resolveDefaults: async () => globalDefaults, ...projects });
   const persistence = createPersistence({
     store,
     openStoreImpl: openStoreImpl ?? (async () => partial<StoreRepo>({ getSetting: async () => globalDefaults })),
@@ -299,7 +299,7 @@ test('failed rename, pin and archive leave conversation state intact', async () 
 });
 
 test('project agent override drops the global model and per-message options take precedence', async () => {
-  const project = partial<ProjectView>({ id: 'p1', name: 'Project', defaultAgent: 'agy', defaultModel: null });
+  const project = partial<ProjectView>({ id: 'p1', name: 'Project', path: '/project', defaultAgent: 'agy', defaultModel: null });
   const { store, platform, persistence, chatTurns } = setup({
     projects: {
       list: async () => [project],
@@ -388,7 +388,7 @@ test('sending waits for queue recovery and can resume even if restoration report
     store,
     openStoreImpl: async () => partial<StoreRepo>({ getSetting: async () => globalDefaults }),
     createChats: () => partial<ChatService>({ list: async () => [] }),
-    createProjects: () => partial<ProjectService>({ list: async () => [], resolveDefaults: async () => globalDefaults }),
+    createProjects: () => partial<ProjectService>({ list: async () => [], listFolders: async () => [], resolveDefaults: async () => globalDefaults }),
     onStorageReady: async () => { entered.resolve(); await gate.promise; throw new Error('unavailable'); },
   });
   const init = persistence.init(makePartialPlatform({ kind: 'bridge' }));

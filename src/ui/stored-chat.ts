@@ -133,6 +133,8 @@ export function applyWorktree(
   } else if (row && 'worktreePath' in row) {
     conv.worktree = null;
   }
+  // A folder chosen for an imported or moved chat outlives the reload; projects still own their folder.
+  if (!conv.worktree && row?.folderPath && !row.projectId) conv.cwd = row.folderPath;
   return conv;
 }
 
