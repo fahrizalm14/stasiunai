@@ -75,8 +75,9 @@ export function selectedGitTargetsFor(
     conv.selectedFolderIds,
   );
   if (!scope.valid) return [];
-  const selected = project.folders.filter(folder => scope.selectedIds.includes(folder.id));
-  const gitFolders = selected.filter(folder => (folder as { isGit?: boolean }).isGit !== false);
+  const byId = new Map(project.folders.map(folder => [folder.id, folder]));
+  const gitFolders = scope.selectedIds.map(id => byId.get(id)!)
+    .filter(folder => conv.worktreeGitPaths?.includes(folder.path) ?? true);
   const primarySetup = project.setupCommand?.trim() || null;
   return gitFolders.map(folder => ({
     folderId: folder.id,

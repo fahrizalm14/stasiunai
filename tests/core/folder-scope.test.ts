@@ -37,12 +37,13 @@ describe('resolveFolderScope', () => {
     expect(resolved.locations).toEqual(['/home/user/.stasiunai/projects/proj-1/workspace']);
   });
 
-  test('new chat in foldered project defaults to primary folder only', () => {
+  test('new chat in foldered project includes all folders with primary first', () => {
     const resolved = resolveFolderScope(project, fourFolders, null);
     expect(resolved.valid).toBe(true);
     expect(resolved.cwd).toBe('/repo/web');
-    expect(resolved.additionalDirs).toEqual([]);
-    expect(resolved.selectedIds).toEqual(['f-web']);
+    expect(resolved.additionalDirs).toEqual(['/repo/api', '/repo/docs', '/repo/mobile']);
+    expect(resolved.selectedIds).toEqual(['f-web', 'f-api', 'f-docs', 'f-mobile']);
+    expect(resolveFolderScope(project, fourFolders)).toEqual(resolved);
   });
 
   test('deterministic cwd puts primary first when selected', () => {

@@ -176,6 +176,8 @@ export interface Conversation {
   workdirMode?: 'project'|'worktree';
   /** Base commit offered for a new worktree. */
   gitBase?: {root: string, head: string, label: string} | null;
+  /** Selected paths with a Git commit, in working directory order. */
+  worktreeGitPaths?: string[];
   /** Working folder that gitBase was looked up for. */
   gitBaseFor?: string;
   /** Commit the chat started from (set at its first message, saved with the chat). */
