@@ -60,7 +60,7 @@ export const EFFORTS = [
  * The retired "full" preset is not offered. */
 export const PERMISSIONS = [
   { id: 'read-only' as PermissionPreset, label: 'Plan' },
-  { id: 'ask' as PermissionPreset, label: 'Tanya', settingsLabel: 'Tanya (terbatas pada worktree Codex dan Antigravity serta agen remote)' },
+  { id: 'ask' as PermissionPreset, label: 'Tanya', settingsLabel: 'Tanya (terbatas pada worktree Codex dan Antigravity)' },
   { id: 'edit' as PermissionPreset, label: 'Auto' },
 ];
 
@@ -110,18 +110,6 @@ export function startAgentTurn(
   isDemo: boolean = false,
 ) {
   return isDemo ? runDemoAgent(agent, params) : adapters[agent].run(platform, params);
-}
-
-/** Pre-warm an idle CLI process ahead of the next turn when the adapter supports it. */
-export function prewarmAgentTurn(
-  platform: Platform,
-  agent: AgentId,
-  params: Partial<AgentOptions>,
-  isDemo: boolean = false,
-) {
-  const adapter = adapters[agent];
-  if (isDemo || !adapter || !('prewarm' in adapter)) return Promise.resolve(false);
-  return adapter.prewarm(platform, params as AgentOptions);
 }
 
 /** Follow a turn the host still owns (replaying its buffered output first). Never spawns a process. */

@@ -17,6 +17,7 @@ import init020 from './migrations/020_chat_pull_requests.js';
 import init021 from './migrations/021_message_steps.js';
 import init023 from './migrations/023_folder_membership.js';
 import init022 from './migrations/022_chat_folders.js';
+import init024 from './migrations/024_project_pin.js';
 import { storageError, type SqliteClient, type SqlParameters } from './sqlite.js';
 import { appLog, errorFields } from '../log/logger.js';
 
@@ -60,6 +61,7 @@ export const migrations: Migration[] = [
   { version: 21, sql: init021 },
   { version: 22, sql: init022 },
   { version: 23, sql: init023 },
+  { version: 24, sql: init024 },
 ];
 
 export async function checkSchema(db: SqliteClient, list: Migration[] = migrations): Promise<number[]> {

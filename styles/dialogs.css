@@ -82,7 +82,7 @@ html:is([data-platform="desktop"], [data-platform="tauri"]) .panel-confirm-dialo
 
 /* ---------- Header / body / footer ---------- */
 .stasiun-dialog > .dialog-header,
-.panel-confirm-dialog > .dialog-title {
+:is(.panel-confirm-dialog, .editor-modal-dialog) > .dialog-title {
   margin: calc(-1 * var(--dialog-inset)) calc(-1 * var(--dialog-inset)) 14px;
   padding: 0 var(--dialog-inset);
   min-height: 40px;
@@ -90,7 +90,7 @@ html:is([data-platform="desktop"], [data-platform="tauri"]) .panel-confirm-dialo
   border-bottom: 1px solid var(--border-divider);
 }
 
-.panel-confirm-dialog > .dialog-title {
+:is(.panel-confirm-dialog, .editor-modal-dialog) > .dialog-title {
   padding-block: 11px;
 }
 
@@ -403,6 +403,7 @@ html:is([data-platform="desktop"], [data-platform="tauri"]) .panel-confirm-dialo
 
 .settings-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 
@@ -431,6 +432,7 @@ html:is([data-platform="desktop"], [data-platform="tauri"]) .panel-confirm-dialo
 
 .settings-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .settings-card > .form-field {
@@ -552,177 +554,6 @@ html:is([data-platform="desktop"], [data-platform="tauri"]) .panel-confirm-dialo
 
   .settings-footer.dialog-footer {
     border-radius: 0 0 var(--radius-lg) var(--radius-lg);
-  }
-}
-
-/* Project dialog: modern modal using custom UI primitives and grouped cards. */
-.project-dialog.stasiun-dialog {
-  --dialog-inset: 0px;
-  --radius-control: 10px;
-  --control-md: 36px;
-  max-width: 560px;
-  width: min(560px, calc(100% - 32px));
-  padding: 0;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border-strong);
-  background: var(--bg-surface);
-  overflow: visible;
-  contain: none;
-}
-
-.project-dialog-shell {
-  display: flex;
-  flex-direction: column;
-  max-height: min(680px, 88vh);
-  min-height: 0;
-}
-
-.project-dialog-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 18px 20px 14px 22px;
-  border-bottom: 1px solid var(--border-divider);
-  background: transparent;
-  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-  flex-shrink: 0;
-}
-
-.project-dialog-heading {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-
-.project-dialog-header .dialog-title {
-  margin: 0;
-  font-size: var(--text-md);
-  font-weight: var(--weight-strong);
-  letter-spacing: -0.015em;
-  color: var(--text-primary);
-}
-
-.project-dialog-subtitle {
-  margin: 0;
-  font-size: var(--text-xs);
-  color: var(--text-muted);
-}
-
-.project-dialog-header .dialog-close {
-  margin-right: -4px;
-  margin-top: -2px;
-  border-radius: var(--radius-control);
-}
-
-.project-dialog-form {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  flex: 1;
-  min-height: 0;
-}
-
-.project-dialog-form[hidden] {
-  display: none;
-}
-
-.project-dialog-body {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  padding: 18px 22px 20px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  min-height: 0;
-}
-
-.project-dialog-unavailable {
-  margin: 0;
-  padding: 20px 22px;
-}
-
-.project-dialog .form-path-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.project-dialog .form-path-row > .ui-input-wrap {
-  flex: 1;
-  min-width: 0;
-}
-
-.project-folders { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 14px 16px; }
-.project-folders > * { max-width: 100%; }
-.project-folders > :empty { display: none; }
-.project-folders .form-path-row { flex-wrap: wrap; }
-.project-folders .form-hint { overflow-wrap: anywhere; }
-.project-folder-list { align-self: stretch; display: flex; flex-direction: column; }
-.project-folder-row { display: flex; flex-direction: column; gap: 4px; padding: 10px 0; border-bottom: 1px solid var(--border-divider); }
-.project-folder-row:first-child { padding-top: 0; }
-.project-folder-row > .form-path-row { margin-top: 4px; }
-.project-folder-decision { display: flex; flex-wrap: wrap; gap: 8px; }
-.project-folder-decision > .form-hint { flex-basis: 100%; }
-
-.project-dialog .settings-card > .project-switch-row {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 12px 16px;
-  border-top: 1px solid var(--border-divider);
-  cursor: pointer;
-}
-
-.project-dialog .settings-card > .project-switch-row:first-child {
-  border-top: 0;
-}
-
-.project-dialog .settings-card > .project-switch-row.is-disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.project-dialog .settings-card > .project-switch-row + .form-field {
-  border-top: 1px solid var(--border-divider);
-}
-
-.project-dialog .project-switch-row .form-label {
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  color: var(--text-primary);
-  cursor: inherit;
-}
-
-.project-dialog .settings-grid > .project-switch-row.is-wide {
-  padding: 4px 0 0;
-  border-top: 1px solid var(--border-divider);
-  padding-top: 12px;
-  margin-top: 2px;
-}
-
-.project-dialog .form-error {
-  margin: 0 22px 14px;
-}
-
-.project-dialog-footer.dialog-footer {
-  margin: 0;
-  padding: 12px 22px;
-  border-top: 1px solid var(--border-divider);
-  background: var(--bg-surface);
-  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
-}
-
-@media (max-width: 640px) {
-  .project-dialog.stasiun-dialog {
-    width: calc(100% - 20px);
-  }
-
-  .project-dialog .settings-grid {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 

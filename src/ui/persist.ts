@@ -34,7 +34,6 @@ interface ConversationDefaults {
   activeEffort: EffortLevel;
   activePermission: PermissionPreset;
   cwd: string;
-  remote: boolean;
 }
 
 /** Result of moving a chat: stored row, or the defaults of a chat that is not saved yet. */
@@ -91,7 +90,6 @@ function readGlobalDefaults(saved: unknown): GlobalDefaults | null {
     effort: oneOf(record.effort, EFFORTS),
     permission: oneOf(record.permission, PERMISSIONS),
     cwd: typeof record.cwd === 'string' ? record.cwd : undefined,
-    remote: typeof record.remote === 'boolean' ? record.remote : undefined,
   };
 }
 
@@ -137,7 +135,6 @@ function conversationDefaults(defaults: GlobalDefaults = {}): ConversationDefaul
     activeEffort: defaults.effort ?? 'medium',
     activePermission: normalizePermission(defaults.permission),
     cwd: defaults.cwd ?? '~',
-    remote: Boolean(defaults.remote),
   };
 }
 
@@ -169,7 +166,6 @@ export function createPersistence({
     if (!conv.persisted) reserveConversationId(conv, id);
     conv.freeChatId = id;
     conv.cwd = freeChatFolder(home, id);
-    conv.remote = false;
   }
   let recoveryBackups: RecoveryBackup[] = [];
   let recoveryError = '';
@@ -885,7 +881,6 @@ export function createPersistence({
         ...(project.defaultModel ? { activeModel: project.defaultModel, configuredModel: true } : {}),
         ...(project.defaultEffort ? { activeEffort: project.defaultEffort } : {}),
         ...(project.permission ? { activePermission: normalizePermission(project.permission) } : {}),
-        remote: Boolean(project.remote),
       };
     }
     if (!conv.persisted) {
@@ -907,7 +902,8 @@ export function createPersistence({
     const merged = project.folders ? project : (existing?.folders ? { ...project, folders: existing.folders } : project);
     const rows = state.projects.filter(row => row.id !== project.id);
     if (!merged.archived) rows.push(merged);
-    state.projects = rows.sort((a, b) => a.name.localeCompare(b.name, 'id') || a.id.localeCompare(b.id));
+    state.projects = rows.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))
+      || a.name.localeCompare(b.name, 'id') || a.id.localeCompare(b.id));
     if (!merged.archived) refreshInheritedPermissions(merged.id);
     store.notify();
   }
@@ -985,7 +981,6 @@ export function createPersistence({
     if (!await requireRepo().deleteProject(id)) throw new Error('Proyek tidak ditemukan.');
     for (const conv of chats) {
       conv.projectId = null;
-      conv.remote = false;
       if (!conv.persisted) configureFreeChat(conv);
     }
     state.projects = state.projects.filter(project => project.id !== id);
@@ -1004,6 +999,17 @@ export function createPersistence({
     }
   }
 
+  async function togglePinProject(id: string, pinned: boolean): Promise<void> {
+    try {
+      const updated = await requireProjects().setPinned(id, pinned);
+      if (!updated) throw new Error('Proyek tidak ditemukan.');
+      updateProjectList(toProject(updated));
+    } catch {
+      state.historyError = pinned ? 'Gagal menyematkan proyek. Coba lagi.' : 'Gagal melepas sematan proyek. Coba lagi.';
+      store.notify();
+    }
+  }
+
   async function saveGlobalDefaults(defaults: GlobalDefaults): Promise<void> {
     if (!state.storageReady) throw new Error('Penyimpanan pengaturan tidak tersedia.');
     await requireRepo().setSetting(DEFAULTS_SETTING, defaults);
@@ -1018,7 +1024,7 @@ export function createPersistence({
     applyProjectToActive, renameConversation, moveConversation, previewMove, togglePinConversation, archiveConversation, deleteConversation,
     importCliSession, setConversationFolder, setConversationFolders, ensureConversationFoldersPersisted, startNewChatWithFolders,
     setConversationPermission, setChatBaseHead,
-    createProject, updateProject, archiveProject, deleteProject, saveGlobalDefaults, projectFolders,
+    createProject, updateProject, togglePinProject, archiveProject, deleteProject, saveGlobalDefaults, projectFolders,
     storageIssue: () => ({
       code: startupCode, folder, backups: recoveryBackups, message: state.storageError ? recoveryError || startupMessage() : '',
     }),

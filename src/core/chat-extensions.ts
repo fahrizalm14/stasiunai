@@ -45,7 +45,6 @@ export interface McpTurnServer extends McpServer {
 export interface McpTurnOptions {
   minimal?: boolean;
   sideChat?: boolean;
-  remote?: boolean;
   permission?: string;
   onApproval?: unknown;
   mcpAccess?: boolean;
@@ -132,7 +131,7 @@ export async function chatExtensions(
   opts: McpTurnOptions & { permission?: string },
 ): Promise<ChatTurnExtensions> {
   const result: ChatTurnExtensions = { mcpServers: [], suffix: '' };
-  if (!repo || opts.remote || opts.minimal || opts.sideChat) return result;
+  if (!repo || opts.minimal || opts.sideChat) return result;
   const match = /^\/skill[ \t]+([a-z0-9-]+)(?:\s|$)/.exec(prompt.trimStart());
   if (match) {
     const text = await skillLibrary(repo).read(match[1]);
@@ -153,7 +152,7 @@ export function endpoint(server: { target: string, query?: string, headers?: Rec
 
 export function serverConfig(opts: McpTurnOptions, agent: string): Record<string, Record<string, unknown>> {
   const entries: [string, Record<string, unknown>][] = [];
-  if (!opts.minimal && !opts.sideChat && !opts.remote &&
+  if (!opts.minimal && !opts.sideChat &&
     (opts.permission === 'edit' || (opts.permission === 'ask' && opts.onApproval)
       || (opts.mcpAccess === true && canGrantTurnMcp({ ...opts, agent })))) {
     for (const item of opts.mcpServers ?? []) {

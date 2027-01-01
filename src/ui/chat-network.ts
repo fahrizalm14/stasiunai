@@ -6,22 +6,20 @@ export interface ChatGrantContext {
   agent?: string;
   permission?: string;
   cwd?: string;
-  remote?: boolean;
 }
 
 /** The parts of a chat that decide its grant context. */
-export type GrantChat = Pick<Conversation, 'activeAgent' | 'activePermission' | 'cwd'> & { remote?: boolean };
+export type GrantChat = Pick<Conversation, 'activeAgent' | 'activePermission' | 'cwd'>;
 
 const grants = new WeakMap<GrantChat, string>();
 
-export function grantScope({ agent, permission, cwd, remote }: ChatGrantContext): string {
-  return JSON.stringify([agent, permission, cwd, Boolean(remote)]);
+export function grantScope({ agent, permission, cwd }: ChatGrantContext): string {
+  return JSON.stringify([agent, permission, cwd]);
 }
 
 export function chatNetworkContext(conv: GrantChat) {
   return {
     agent: conv.activeAgent, permission: conv.activePermission, cwd: conv.cwd,
-    remote: conv.activeAgent === 'agy' && Boolean(conv.remote),
   };
 }
 

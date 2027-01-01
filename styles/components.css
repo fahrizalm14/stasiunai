@@ -281,6 +281,17 @@
   text-overflow: ellipsis;
 }
 
+.project-pin-mark {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-muted);
+}
+
+.project-pin-mark[hidden] {
+  display: none;
+}
+
 /* Pulsing dot at the row end while a chat in this project is running. */
 .project-active-mark {
   flex: 0 0 auto;

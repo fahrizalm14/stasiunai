@@ -27,7 +27,7 @@ test('migrates a new directory once, enables WAL and foreign keys, and reopens h
   expect((await reopened.searchConversations('riwayat')).map(row => row.id)).toEqual([chat.id]);
 
   const db = createSqlite(platform, `${dir}/stasiunai.db`);
-  expect(await db.query('SELECT version FROM schema_version ORDER BY version;')).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }, { version: 9 }, { version: 10 }, { version: 11 }, { version: 12 }, { version: 13 }, { version: 14 }, { version: 15 }, { version: 16 }, { version: 17 }, { version: 18 }, { version: 19 }, { version: 20 }, { version: 21 }, { version: 22 }, { version: 23 }]);
+  expect(await db.query('SELECT version FROM schema_version ORDER BY version;')).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }, { version: 9 }, { version: 10 }, { version: 11 }, { version: 12 }, { version: 13 }, { version: 14 }, { version: 15 }, { version: 16 }, { version: 17 }, { version: 18 }, { version: 19 }, { version: 20 }, { version: 21 }, { version: 22 }, { version: 23 }, { version: 24 }]);
   expect(await db.query('PRAGMA journal_mode;')).toEqual([{ journal_mode: 'wal' }]);
   expect(await db.query('PRAGMA foreign_keys;')).toEqual([{ foreign_keys: 1 }]);
   expect(await db.query('PRAGMA trusted_schema;')).toEqual([{ trusted_schema: 0 }]);
@@ -88,7 +88,7 @@ test('rolls back schema changes and the version record when a migration fails', 
   expect(await db.query("SELECT name FROM sqlite_schema WHERE name = 'projects';")).toEqual([]);
   const store = await openStore(platform, { dir });
   expect(await store.listProjects()).toEqual([]);
-  expect(await db.query('SELECT version FROM schema_version ORDER BY version;')).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }, { version: 9 }, { version: 10 }, { version: 11 }, { version: 12 }, { version: 13 }, { version: 14 }, { version: 15 }, { version: 16 }, { version: 17 }, { version: 18 }, { version: 19 }, { version: 20 }, { version: 21 }, { version: 22 }, { version: 23 }]);
+  expect(await db.query('SELECT version FROM schema_version ORDER BY version;')).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }, { version: 9 }, { version: 10 }, { version: 11 }, { version: 12 }, { version: 13 }, { version: 14 }, { version: 15 }, { version: 16 }, { version: 17 }, { version: 18 }, { version: 19 }, { version: 20 }, { version: 21 }, { version: 22 }, { version: 23 }, { version: 24 }]);
 }));
 
 test('upgrades a version 1 database and rebuilds its search index', () => withStoreDir(async dir => {
@@ -114,21 +114,21 @@ test('upgrades a version 1 database and rebuilds its search index', () => withSt
 test('creates, lists, edits and deletes projects while keeping linked chats', () => withStoreDir(async dir => {
   const store = await openStore(platform, { dir });
   const project = must(await store.createProject({
-    id: 'repo-1', name: 'Zebra', path: "/project/ada 'kutip'", remote: true,
+    id: 'repo-1', name: 'Zebra', path: "/project/ada 'kutip'",
     defaultAgent: 'codex', defaultModel: 'gpt-6', defaultEffort: 'high', permission: 'edit', createdAt: 10,
   }), 'project');
   const second = must(await store.createProject({ name: 'Alpha', path: '/project/alpha' }), 'second');
   expect(project).toEqual({
     internalPath: `${await platform.fs.home()}/.stasiunai/projects/repo-1`, legacyExtensionRoot: null,
-    id: 'repo-1', name: 'Zebra', path: "/project/ada 'kutip'", remote: true, archived: false,
+    id: 'repo-1', name: 'Zebra', path: "/project/ada 'kutip'", pinned: false, archived: false,
     defaultAgent: 'codex', defaultModel: 'gpt-6', defaultEffort: 'high', permission: 'edit',
     worktreePolicy: 'ask', worktreeCarryChanges: false, setupCommand: null,
     createdAt: 10, updatedAt: 10,
   });
   expect(await store.getProject(project.id)).toEqual(project);
   expect(await store.listProjects()).toEqual([second, project]);
-  const updated = must(await store.updateProject(project.id, { name: 'Beta', remote: false, defaultModel: null }), 'updated');
-  expect(updated).toEqual({ ...project, name: 'Beta', remote: false, defaultModel: null, updatedAt: updated.updatedAt });
+  const updated = must(await store.updateProject(project.id, { name: 'Beta', defaultModel: null }), 'updated');
+  expect(updated).toEqual({ ...project, name: 'Beta', defaultModel: null, updatedAt: updated.updatedAt });
   expect(updated.updatedAt).toBeGreaterThan(10);
   const chat = must(await store.createConversation({ projectId: project.id }), 'chat');
   expect(await store.deleteProject(project.id)).toBe(true);
@@ -240,7 +240,7 @@ test('resumes A after A→B→A and associates messages with the right conversat
     conversationId: chat.id, agent: 'claude', sessionId: 'session-a', model: 'sonnet', startedAt: 10,
   }), 'session a');
   const b = must(await store.saveAgentSession({
-    conversationId: chat.id, agent: 'codex', sessionId: 'session-b', model: 'gpt-6', startedAt: 20, remote: true,
+    conversationId: chat.id, agent: 'codex', sessionId: 'session-b', model: 'gpt-6', startedAt: 20,
   }), 'session b');
   const reopened = await openStore(platform, { dir });
   expect(await reopened.getLastAgentSession(chat.id, 'claude')).toEqual(a);

@@ -110,7 +110,7 @@ test('app-server serves Auto and Tanya chats only', () => {
   const base: AgentOptions = { cwd: '/w', prompt: 'x', permission: 'edit' };
   expect(useAppServer(base, node)).toBe(true);
   expect(useAppServer({ ...base, permission: 'ask', onApproval() {} }, node)).toBeTruthy();
-  const cases: Array<Partial<AgentOptions>> = [{ minimal: true }, { sideChat: true }, { remote: true }, { permission: 'read-only' }, { permission: 'ask' }];
+  const cases: Array<Partial<AgentOptions>> = [{ minimal: true }, { sideChat: true }, { permission: 'read-only' }, { permission: 'ask' }];
   for (const flags of cases) {
     expect(useAppServer({ ...base, ...flags }, node)).toBeFalsy();
   }

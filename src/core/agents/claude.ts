@@ -46,7 +46,7 @@ export function buildArgs(opts: AgentOptions, gitDirs: readonly string[] = []) {
   if (Object.keys(mcpServers).length) args.push('--mcp-config', JSON.stringify({ mcpServers }));
   if (opts.minimal) args.push('--tools', '', '--no-session-persistence');
   else if (preset === 'read') {
-    const tools = ['Read', 'Glob', 'Grep', ...(opts.networkAccess === true && !opts.remote ? ['WebFetch', 'WebSearch'] : [])];
+    const tools = ['Read', 'Glob', 'Grep', ...(opts.networkAccess === true ? ['WebFetch', 'WebSearch'] : [])];
     args.push('--restricted', '--tools', tools.join(','));
   }
   // The prompt channel also unlocks question and plan-mode tools, which Auto has no screen for.
@@ -64,7 +64,7 @@ export function buildArgs(opts: AgentOptions, gitDirs: readonly string[] = []) {
   // Worktree sessions must not write into the origin checkout outside their working directory.
   const permissions: { blockWritesOutsideWorkingDirectories?: boolean; allow?: string[] } = {};
   if (opts.protectWrites && !opts.minimal) permissions.blockWritesOutsideWorkingDirectories = true;
-  if (opts.networkAccess === true && !opts.minimal && !opts.remote) permissions.allow = ['WebFetch', 'WebSearch'];
+  if (opts.networkAccess === true && !opts.minimal) permissions.allow = ['WebFetch', 'WebSearch'];
   if (planMcp) permissions.allow = [...permissions.allow ?? [], ...Object.keys(mcpServers).map(name => 'mcp__' + name)];
   args.push(`--settings=${JSON.stringify({
     disableArtifact: true, ...(limitsContext(opts) ? { autoCompactWindow: AUTO_COMPACT_TOKENS.claude } : {}), permissions,

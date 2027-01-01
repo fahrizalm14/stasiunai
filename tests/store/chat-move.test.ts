@@ -5,7 +5,7 @@ import { createNodePlatform } from '../../src/platform/node.js';
 import { openStore } from '../../src/core/store/repo.js';
 import { withStoreDir } from './fixture.js';
 
-const local = { cwd: '/tmp/x', permission: 'ask', remote: false };
+const local = { cwd: '/tmp/x', permission: 'ask' };
 
 test('moveChat changes project, scope and sessions together while the chat itself stays', () => withStoreDir(async dir => {
   const repo = await openStore(createNodePlatform(), { dir });
@@ -62,7 +62,7 @@ test('moveChat waits for queued work and retargets finished turns', () => withSt
   const { item } = await repo.enqueueTurn({
     conversationId: chat.id, prompt: 'kerja', agent: 'claude', permission: 'edit', cwd: '/p/a',
   } as Parameters<typeof repo.enqueueTurn>[0]);
-  const target = { projectId: b.id, cwd: '/p/b', permission: 'read-only', remote: false };
+  const target = { projectId: b.id, cwd: '/p/b', permission: 'read-only' };
   await expect(repo.moveChat(chat.id, target)).rejects.toThrow('Tunggu tugas chat ini selesai');
   expect((await repo.getConversation(chat.id))?.projectId).toBe(a.id);
 

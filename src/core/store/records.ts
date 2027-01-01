@@ -10,7 +10,7 @@ export interface ProjectRecord {
   path: string;
   internalPath?: string | null;
   legacyExtensionRoot?: string | null;
-  remote: boolean;
+  pinned: boolean;
   archived: boolean;
   defaultAgent: string | null;
   defaultModel: string | null;
@@ -24,8 +24,8 @@ export interface ProjectRecord {
 }
 
 /** Project columns as SQLite returns them: flags are still 0 or 1. */
-export interface ProjectSelect extends Omit<ProjectRecord, 'remote' | 'archived' | 'worktreeCarryChanges'> {
-  remote: Flag;
+export interface ProjectSelect extends Omit<ProjectRecord, 'pinned' | 'archived' | 'worktreeCarryChanges'> {
+  pinned: Flag;
   archived: Flag;
   worktreeCarryChanges: Flag;
 }
@@ -58,14 +58,11 @@ export interface AgentSessionRecord {
   sessionId: string;
   model: string | null;
   effort: string | null;
-  remote: boolean;
   startedAt: Timestamp;
   endedAt: Timestamp | null;
 }
 
-export interface AgentSessionSelect extends Omit<AgentSessionRecord, 'remote'> {
-  remote: Flag;
-}
+export type AgentSessionSelect = AgentSessionRecord;
 
 export interface MessageRecord {
   id: string;
@@ -100,7 +97,7 @@ export interface CompactionRecord {
 export interface ProjectFields {
   name?: string;
   path?: string;
-  remote?: boolean;
+  pinned?: boolean;
   archived?: boolean;
   defaultAgent?: string | null;
   defaultModel?: string | null;
@@ -131,7 +128,6 @@ export interface SessionInput {
   sessionId: string;
   model?: string | null;
   effort?: string | null;
-  remote?: boolean;
   startedAt?: Timestamp;
   endedAt?: Timestamp | null;
   id?: string;

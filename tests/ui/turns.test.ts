@@ -1018,6 +1018,43 @@ test('when attaching the Browser fails, the turn still runs and records a note',
   }
 });
 
+test('the session note names every selected folder, and only when there are several', async () => {
+  const home = realpathSync(await mkdtemp(tmpdir() + '/turns-session-folders-'));
+  const [web, api] = [home + '/web', home + '/api'];
+  await Promise.all([mkdir(web), mkdir(api)]);
+  const platform = createNodePlatform();
+  platform.fs.home = async () => home;
+  try {
+    for (const agent of ['claude', 'codex', 'agy'] as const) {
+      const prompts: string[] = [];
+      const store = createStore();
+      store.state.platformMode = 'bridge';
+      store.state.modelsByAgent[agent] = [{ id: 'm', label: 'M', efforts: [] }];
+      const turns = createChatTurns({
+        store, getPlatform: () => platform, scheduleFrame: queueMicrotask,
+        prepareContext: async ({ prompt }) => ({ prompt }),
+        startTurn: syncStartTurn((_platform, _agent, options) => {
+          prompts.push(options.prompt);
+          return [{ type: 'session', sessionId: 's' }, { type: 'done', status: 'success' }];
+        }),
+      });
+      const conv = store.getActiveConversation();
+      for (const additionalDirs of [[], [api]]) {
+        Object.assign(conv, { activeAgent: agent, activeModel: 'm', activePermission: 'edit', cwd: web, additionalDirs });
+        expect(turns.send('halo')).toBe(true);
+        while (conv.running) await Bun.sleep(2);
+      }
+      const notes = prompts.map(prompt => JSON.parse(prompt.split('StasiunAI session: ')[1]?.split('\n')[0] ?? 'null'));
+      expect(notes[0]).toMatchObject({ workspace: web });
+      expect(notes[0]).not.toHaveProperty('folders');
+      // The second turn resumes the session, so the changed scope must be announced again.
+      expect(notes[1]).toMatchObject({ workspace: web, folders: [web, api] });
+    }
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('session reset starts fresh for each agent and keeps app notes, skills and the Plan rules', async () => {
   const home = realpathSync(await mkdtemp(tmpdir() + '/turns-session-reset-'));
   const folder = home + '/project';

@@ -41,7 +41,6 @@ export type TaskContext = Omit<AgentOptions, 'prompt' | 'files' | 'permission' |
   agent: AgentId;
   permission: AgentPermission;
   cwd: string;
-  remote?: boolean;
   networkAccess?: boolean;
   mcpAccess?: boolean;
   /** Set for a turn that only continues the session after a permission grant. */
@@ -148,7 +147,6 @@ export function captureContext(state: AppState, conv: Conversation): TaskContext
     ...(selected?.efforts.length ? { effort: conv.activeEffort } : {}),
     permission: conv.activePermission, cwd: conv.cwd || '~',
     ...(conv.additionalDirs?.length ? { additionalDirs: [...conv.additionalDirs] } : {}),
-    ...(conv.activeAgent === 'agy' && conv.remote ? { remote: true } : {}),
   };
 }
 
@@ -161,7 +159,7 @@ function parseRow(row: QueueItem): TaskItem | null {
     prompt: row.prompt, titleText: row.titleText ?? row.prompt, files: row.files,
     context: {
       agent: row.agent, ...(row.model ? { model: row.model } : {}), ...(row.effort ? { effort: row.effort } : {}),
-      permission: rowPermission(row.permission), cwd: row.cwd, ...(row.networkAccess ? { networkAccess: true } : {}), ...(row.mcpAccess ? { mcpAccess: true } : {}), ...(row.remote ? { remote: true } : {}), ...(continuation ? { continuation } : {}),
+      permission: rowPermission(row.permission), cwd: row.cwd, ...(row.networkAccess ? { networkAccess: true } : {}), ...(row.mcpAccess ? { mcpAccess: true } : {}), ...(continuation ? { continuation } : {}),
     },
     status: row.status, assistantMessageId: row.assistantMessageId, createdAt: row.createdAt, persisted: true,
   };
@@ -305,7 +303,7 @@ export function createTaskQueue({
         // The store keeps the kind as text; `background` is not in its input type yet, so it is narrowed here.
         kind: kind as QueueInput['kind'], priority, clientKey: clientKey ?? null,
         agent: captured.agent, model: captured.model ?? null, effort: captured.effort ?? null,
-        permission: captured.permission, cwd: captured.cwd, remote: Boolean(captured.remote), networkAccess: captured.networkAccess === true, mcpAccess: captured.mcpAccess === true,
+        permission: captured.permission, cwd: captured.cwd, networkAccess: captured.networkAccess === true, mcpAccess: captured.mcpAccess === true,
         continuation: captured.continuation ? JSON.stringify(captured.continuation) : null,
       });
       if (!created) return true;
@@ -599,7 +597,6 @@ export function createTaskQueue({
       ...(message.model ? { model: message.model } : {}),
       ...(message.effort ? { effort: message.effort } : {}),
       permission: conv.activePermission || 'edit', cwd: conv.cwd || '~',
-      ...(agent === 'agy' && conv.remote ? { remote: true } : {}),
     });
   }
 
@@ -715,7 +712,6 @@ export function createTaskQueue({
         const row = await repo.answerQuestion(question.id, text, {
           conversationId: conv.id, prompt, titleText: text, agent: context.agent, model: context.model ?? null,
           effort: context.effort ?? null, permission: context.permission, cwd: context.cwd || '~',
-          remote: Boolean(context.remote),
         });
         if (!row) {
           // Either another answer or a dismissal settled the question first, or the row is not there.
@@ -826,7 +822,7 @@ export function createTaskQueue({
   /** Retries of a moved chat run with its new folder and permission, never the old ones. */
   function retargetInterrupted(conv: Conversation): void {
     const target = {
-      cwd: conv.cwd, additionalDirs: conv.additionalDirs, permission: conv.activePermission, remote: Boolean(conv.remote),
+      cwd: conv.cwd, additionalDirs: conv.additionalDirs, permission: conv.activePermission,
     };
     for (const item of interrupted) {
       if (item.conversationId === conv.id) item.context = movedContext(item.context, target);

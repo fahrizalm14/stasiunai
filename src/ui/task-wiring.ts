@@ -346,7 +346,6 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
       agent: conv.activeAgent,
       permission: conv.activePermission,
       additionalDirs: conv.additionalDirs,
-      remote: conv.activeAgent === 'agy' && conv.remote,
     });
     if (!support.supported) {
       toast(support.reason || 'Kombinasi agen, izin, dan multi-folder ini tidak didukung.', { tone: 'warning' });

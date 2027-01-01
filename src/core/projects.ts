@@ -28,7 +28,6 @@ interface DefaultsSetting {
   effort?: EffortLevel;
   permission?: PermissionPreset;
   cwd?: string;
-  remote?: boolean;
 }
 
 /** A project row whose stored choices are narrowed to the values the app understands. */
@@ -82,10 +81,6 @@ function textSetting(value: unknown): string | undefined {
 }
 
 /** Read a stored boolean setting, or undefined for anything else. */
-function flagSetting(value: unknown): boolean | undefined {
-  return typeof value === 'boolean' ? value : undefined;
-}
-
 function readDefaults(saved: unknown): DefaultsSetting {
   if (!isRecord(saved)) return {};
   return {
@@ -94,7 +89,6 @@ function readDefaults(saved: unknown): DefaultsSetting {
     effort: oneOf<EffortLevel>(saved.effort, EFFORT_VALUES),
     permission: oneOf<PermissionPreset>(saved.permission, PERMISSION_VALUES),
     cwd: textSetting(saved.cwd),
-    remote: flagSetting(saved.remote),
   };
 }
 
@@ -202,6 +196,7 @@ export function createProjectService(platform: Platform, store: Store) {
       return store.updateProject(id, patch);
     },
     archive(id: string, archived = true) { return store.updateProject(id, { archived }); },
+    setPinned(id: string, pinned: boolean) { return store.updateProject(id, { pinned }); },
     /**
      * Global settings and project overrides use the same keys as agent options.
      * The composer can apply per-message choices over the returned object.
@@ -218,7 +213,6 @@ export function createProjectService(platform: Platform, store: Store) {
         effort: view?.defaultEffort ?? global.effort ?? 'medium',
         permission: view?.permission ?? global.permission ?? 'edit',
         cwd: view ? view.path || (view.internalPath ? `${view.internalPath}/workspace` : undefined) : global.cwd ?? '~',
-        remote: view?.remote ?? global.remote ?? false,
       };
     },
   };

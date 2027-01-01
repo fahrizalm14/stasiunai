@@ -292,7 +292,6 @@ export function buildConversationSnapshot(
     activeEffort: conv.activeEffort,
     permission: conv.activePermission,
     permissionOverride: Boolean(conv.permissionOverride),
-    ...(conv.remote ? { remote: true } : {}),
     running: Boolean(conv.running),
     updatedAt: conv.updatedAt,
     messages,

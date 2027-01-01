@@ -31,7 +31,6 @@ function makeConversation(partial: Partial<Conversation> & Pick<Conversation, 'i
     title: 'Uji Remote',
     pinned: false,
     archived: false,
-    remote: false,
     persisted: true,
     loaded: true,
     createdAt: 1000,

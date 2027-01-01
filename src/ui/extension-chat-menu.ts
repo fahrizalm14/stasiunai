@@ -13,7 +13,7 @@ export interface ChatMenuItem {
 }
 
 export interface ChatMenuData<T extends ChatMenuItem = ChatMenuItem> {
-  conv: { remote?: boolean; activePermission?: string };
+  conv: { activePermission?: string };
   items: T[];
   errors: string[];
 }
@@ -103,8 +103,7 @@ export function renderChatMenu<T extends ChatMenuItem>(
 function mcpNotice(conv: ChatMenuData['conv'], mcp: boolean) {
   if (!mcp) return null;
   let text = '';
-  if (conv.remote) text = 'MCP tidak dimuat dalam mode ini.';
-  else if (conv.activePermission === 'read' || conv.activePermission === 'read-only') {
+  if (conv.activePermission === 'read' || conv.activePermission === 'read-only') {
     text = 'Di mode Plan, MCP dimuat setelah Anda mengizinkannya.';
   }
   if (!text) return null;

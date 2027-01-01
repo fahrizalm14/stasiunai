@@ -35,11 +35,11 @@ const isAlive = ({ status }: ServerView) => status !== 'stopped' && status !== '
 const folderName = (folder: string) => folder.split('/').filter(Boolean).at(-1) ?? folder;
 const hostOf = (url: string) => (URL.canParse(url) ? new URL(url).host : url);
 
-/** Folder whose servers a chat may run, or '' for remote chats, missing worktrees, and the home folder. */
+/** Folder whose servers a chat may run, or '' for missing worktrees and the home folder. */
 export function serverFolder(
-  conv: { cwd: string; remote?: boolean; worktreeMissing?: boolean } | null | undefined, home: string,
+  conv: { cwd: string; worktreeMissing?: boolean } | null | undefined, home: string,
 ): string {
-  if (!conv || !home || conv.remote || conv.worktreeMissing) return '';
+  if (!conv || !home || conv.worktreeMissing) return '';
   const folder = normalizePath(conv.cwd, home);
   return folder.startsWith('/') && folder !== '/' && folder !== normalizePath(home) ? folder : '';
 }

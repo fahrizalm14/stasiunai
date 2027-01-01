@@ -60,7 +60,7 @@ export function initialTarget(targets: readonly RepoTarget[], cwd: string): Repo
 export function runningChatsIn(path: string, conversations: readonly Conversation[], projects: readonly Project[]): string[] {
   const wanted = normalizeWorkFolder(path);
   return conversations.filter(conv => {
-    if (!conv.running || conv.remote) return false;
+    if (!conv.running) return false;
     const project = projects.find(item => item.id === conv.projectId) ?? null;
     const folders = repoTargetsFor(conv, project).map(target => target.path);
     return [...folders, conv.cwd ?? ''].some(folder => folder && normalizeWorkFolder(folder) === wanted);

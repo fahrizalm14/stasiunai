@@ -70,7 +70,7 @@ export function createPanelRepos(options: PanelReposOptions) {
     setConversation(next: Conversation | null, project: Project | null, cwd: string): boolean {
       const switched = next !== conv;
       conv = next;
-      const found = next && !next.remote
+      const found = next
         ? repoTargetsFor(next, project).map(target => ({ ...target, path: normalizeWorkFolder(target.path) || target.path }))
         : [];
       const nextKey = JSON.stringify(found);

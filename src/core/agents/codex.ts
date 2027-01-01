@@ -73,10 +73,10 @@ export function buildArgs(opts: AgentOptions) {
       args.push('-c', `sandbox_workspace_write.writable_roots=${JSON.stringify(writableRoots)}`);
     }
   }
-  if (opts.networkAccess === true && sandbox === modes.edit && !opts.minimal && !opts.remote) {
+  if (opts.networkAccess === true && sandbox === modes.edit && !opts.minimal) {
     args.push('-c', 'sandbox_workspace_write.network_access=true');
   }
-  if (opts.networkAccess === true && sandbox === modes.read && !opts.minimal && !opts.remote) {
+  if (opts.networkAccess === true && sandbox === modes.read && !opts.minimal) {
     args.push('-c', 'web_search="live"');
   }
   if (opts.minimal) args.push('--ephemeral');

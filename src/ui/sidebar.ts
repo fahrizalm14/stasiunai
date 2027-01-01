@@ -24,7 +24,9 @@ export interface SidebarHandlers {
   onDeleteConversation?: (id: string, title: string) => void;
   onNewProject: () => void;
   onEditProject: (project: Project) => void;
+  onTogglePinProject?: (id: string, pinned: boolean) => void | Promise<void>;
   onArchiveProject: (id: string) => void | Promise<void>;
+  onDeleteProject?: (id: string, name: string) => void;
   onOpenMenu: (opts: { anchor?: HTMLElement; x?: number; y?: number; items: MenuItem[] }) => void;
   getQuotaLevel?: (state: AppState) => { remaining: number | null; tone?: string; title?: string } | null;
   onOpenSettings: () => void;

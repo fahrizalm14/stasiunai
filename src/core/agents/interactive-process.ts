@@ -138,12 +138,11 @@ export function interactiveOptions(agent: InteractiveOptions['agent'], opts: Age
 }
 
 export function canAsk(opts: AgentOptions) {
-  return opts.permission === 'ask' && opts.onApproval && !opts.minimal && !opts.sideChat
-    && !opts.remote;
+  return opts.permission === 'ask' && opts.onApproval && !opts.minimal && !opts.sideChat;
 }
 
 /** Codex turns that run on `app-server`; the rest stay on one-shot `exec`. */
 export function useAppServer(opts: AgentOptions, platform?: Platform) {
   if (canAsk(opts)) return true;
-  return permissionPreset(opts.permission) === 'edit' && !opts.minimal && !opts.sideChat && !opts.remote && platform?.kind !== 'fake';
+  return permissionPreset(opts.permission) === 'edit' && !opts.minimal && !opts.sideChat && platform?.kind !== 'fake';
 }

@@ -12,7 +12,6 @@ export interface QueueInput {
   effort?: string | null;
   permission?: string | null;
   cwd: string;
-  remote?: boolean;
   networkAccess?: boolean;
   mcpAccess?: boolean;
   /** JSON of the continuation message that replaces the prompt when the session still exists. */
@@ -38,7 +37,6 @@ export interface QueueItem {
   effort: string | null;
   permission: string | null;
   cwd: string;
-  remote: boolean;
   networkAccess: boolean;
   mcpAccess: boolean;
   continuation: string | null;
@@ -64,7 +62,6 @@ export interface QueueSelect {
   effort: string | null;
   permission: string | null;
   cwd: string;
-  remote: number;
   networkAccess: number;
   mcpAccess: number;
   continuation: string | null;
@@ -90,7 +87,6 @@ export type QueueParams = {
   effort: string | null;
   permission: string | null;
   cwd: string;
-  remote: boolean;
   networkAccess: boolean;
   mcpAccess: boolean;
   continuation: string | null;
@@ -99,36 +95,36 @@ export type QueueParams = {
 
 export const queueColumns = `id, conversation_id AS conversationId, client_key AS clientKey, kind, priority,
   json_quote(prompt) AS promptJson, title_text AS titleText, files_json AS filesJson, agent, model, effort,
-  permission, cwd, remote, network_access AS networkAccess, mcp_access AS mcpAccess, continuation, status, assistant_message_id AS assistantMessageId,
+  permission, cwd, network_access AS networkAccess, mcp_access AS mcpAccess, continuation, status, assistant_message_id AS assistantMessageId,
   created_at AS createdAt, started_at AS startedAt, ended_at AS endedAt`;
 
 export function asQueueItem(row: QueueSelect | undefined): QueueItem | null {
   if (!row) return null;
-  const { promptJson, filesJson, remote, networkAccess, mcpAccess, ...item } = row;
+  const { promptJson, filesJson, networkAccess, mcpAccess, ...item } = row;
   let files: unknown = [];
   try { files = JSON.parse(filesJson ?? '[]'); } catch { /* Keep an unreadable list empty. */ }
   return {
     ...item, prompt: JSON.parse(promptJson) as string,
     files: Array.isArray(files) ? files.map(String) : [],
-    remote: Boolean(remote), networkAccess: Boolean(networkAccess), mcpAccess: Boolean(mcpAccess),
+    networkAccess: Boolean(networkAccess), mcpAccess: Boolean(mcpAccess),
   };
 }
 
 /** SQL that inserts one queue row from the standard parameter names. */
 export const insertQueueSql = `
   INSERT INTO turn_queue (id, conversation_id, client_key, kind, priority, prompt, title_text, files_json,
-    agent, model, effort, permission, cwd, remote, network_access, mcp_access, continuation, status, created_at)
+    agent, model, effort, permission, cwd, network_access, mcp_access, continuation, status, created_at)
   SELECT :queueId, :conversationId, :clientKey, :kind, :priority, :prompt, :titleText, :files,
-    :agent, :model, :effort, :permission, :cwd, :remote, :networkAccess, :mcpAccess, :continuation, 'queued', :createdAt`;
+    :agent, :model, :effort, :permission, :cwd, :networkAccess, :mcpAccess, :continuation, 'queued', :createdAt`;
 
 export function queueParams({
   conversationId, prompt, titleText = null, files = [], agent, model = null, effort = null,
-  permission = null, cwd, remote = false, networkAccess = false, mcpAccess = false, continuation = null, kind = 'message', priority = 0, clientKey = null,
+  permission = null, cwd, networkAccess = false, mcpAccess = false, continuation = null, kind = 'message', priority = 0, clientKey = null,
   id = crypto.randomUUID(), createdAt = Date.now(),
 }: QueueInput): QueueParams {
   return {
     queueId: id, conversationId, clientKey, kind, priority, prompt, titleText,
-    files: JSON.stringify(files), agent, model, effort, permission, cwd, remote, networkAccess: networkAccess === true, mcpAccess: mcpAccess === true, continuation, createdAt,
+    files: JSON.stringify(files), agent, model, effort, permission, cwd, networkAccess: networkAccess === true, mcpAccess: mcpAccess === true, continuation, createdAt,
   };
 }
 

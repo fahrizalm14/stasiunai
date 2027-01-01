@@ -18,7 +18,6 @@ import { isCliMissingError } from './core/agents/cli-locate.js';
 import { buildPromptWithAttachments, type PendingAttachment } from './ui/attachments.js';
 import { createPersistence } from './ui/persist.js';
 import { createChatTurns, ensureStoredConversation } from './ui/turns.js';
-import { createAgentPrewarmer } from './ui/prewarm.js';
 import { createTaskFeatures } from './ui/task-wiring.js';
 import { sidebarConversationStatus } from './ui/task-panel.js';
 import { createMemoryServices } from './ui/memory-services.js';
@@ -42,6 +41,7 @@ import { pickedFiles } from './ui/picked-files.js';
 import { createProjectDialog } from './ui/projects.js';
 import { createMoveChatDialog } from './ui/move-chat-dialog.js';
 import { createDeleteChatDialog } from './ui/delete-chat-dialog.js';
+import { createDeleteProjectDialog } from './ui/delete-project-dialog.js';
 import { createImageLightbox } from './ui/image-lightbox.js';
 import { createSearchModal } from './ui/search-modal.js';
 import { createSidebar } from './ui/sidebar.js';
@@ -377,11 +377,6 @@ const tasks = createTaskFeatures({
   },
   onSelectConversation: id => openChatById?.(id),
 });
-const prewarmer = createAgentPrewarmer({
-  store,
-  getPlatform: () => (canSend(store.state) ? activePlatform : null),
-});
-store.subscribe(() => prewarmer.schedule());
 quota.onChange(() => void tasks.queue.pump());
 
 /** Compact the chat's active session. Resolves true when the next turn starts from the summary, null when skipped. */
@@ -537,7 +532,7 @@ function mountChatShell() {
     scope() {
       const repo = persistence.getRepo();
       const conv = store.getActiveConversation();
-      if (!activePlatform || !repo || !homeDir || conv?.remote) return null;
+      if (!activePlatform || !repo || !homeDir) return null;
       const { projectRoot, cwd } = artifactScope(homeDir);
       return { platform: activePlatform, repo, folder: projectRoot || normalizePath(cwd, homeDir), chatId: conv?.id ?? '' };
     },
@@ -811,6 +806,7 @@ function mountChatShell() {
   const imageLightbox = createImageLightbox(shell, {
     onOpenPanel: path => void rightPanel?.openArtifact(path).catch(() => {}),
   });
+  const deleteProjectDialog = createDeleteProjectDialog(shell, { onConfirm: persistence.deleteProject });
   const projectDialog = createProjectDialog(shell, {
     getModelsByAgent: () => store.state.modelsByAgent,
     onBrowseFolder(currentPath, onPicked) {
@@ -1003,7 +999,9 @@ function mountChatShell() {
     onEditProject(project) {
       projectDialog.open({ project, storageReady: store.state.storageReady, globalAgent: store.state.globalDefaults?.agent });
     },
+    onTogglePinProject: (id, pinned) => persistence.togglePinProject(id, pinned),
     onArchiveProject: (id) => persistence.archiveProject(id),
+    onDeleteProject: (id, name) => deleteProjectDialog.open(id, name),
     onOpenMenu: popoverMenu.open,
     getQuotaLevel(state) {
       const conv = state.conversations.find((c) => c.id === state.activeConversationId);
@@ -1186,7 +1184,6 @@ function mountChatShell() {
         agent,
         permission: conv.activePermission,
         additionalDirs: conv.additionalDirs,
-        remote: agent === 'agy' && conv.remote,
       });
       if (!support.supported && support.reason) {
         toaster?.show(support.reason, { tone: 'warning' });
@@ -1212,7 +1209,6 @@ function mountChatShell() {
         agent: conv.activeAgent,
         permission: conv.activePermission,
         additionalDirs: conv.additionalDirs,
-        remote: conv.activeAgent === 'agy' && conv.remote,
       });
       if (!support.supported && support.reason) {
         toaster?.show(support.reason, { tone: 'warning' });

@@ -597,7 +597,6 @@ export function createComposer(container: HTMLElement, handlers: ComposerHandler
       agent: conv.activeAgent,
       permission: conv.activePermission,
       additionalDirs: conv.additionalDirs,
-      remote: conv.activeAgent === 'agy' && conv.remote,
     });
     sendEnabled = canSendTurn(state, conv) && (scopeCheck ? scopeCheck.valid : true) && scopeSupport.supported;
 

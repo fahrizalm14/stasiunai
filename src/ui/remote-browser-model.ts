@@ -73,7 +73,7 @@ function replaceFields(target: ChatMessage, next: ChatMessage): void {
 function toProject(raw: HostProjectSummary, previous: Project | undefined): Project {
   const now = previous?.createdAt ?? 0;
   const fields = {
-    id: raw.id, name: raw.name, path: raw.path, remote: false, archived: false,
+    id: raw.id, name: raw.name, path: raw.path, archived: false,
     defaultAgent: toAgent(raw.defaultAgent) ?? null, defaultModel: raw.defaultModel ?? null,
     defaultEffort: toEffort(raw.defaultEffort) ?? null, permission: toPermission(raw.permission) ?? null, createdAt: now, updatedAt: now,
   };
@@ -230,7 +230,6 @@ export function createRemoteBrowserModel(): RemoteBrowserModel {
       conv.activeEffort = toEffort(snapshot.activeEffort) ?? conv.activeEffort;
       conv.activePermission = toPermission(snapshot.permission) ?? conv.activePermission;
       conv.permissionOverride = snapshot.permissionOverride ?? conv.permissionOverride;
-      conv.remote = snapshot.remote ?? false;
       conv.running = snapshot.running;
       conv.updatedAt = snapshot.updatedAt;
       // From here on the Mac tells which folder the chat uses.

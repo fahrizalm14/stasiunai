@@ -221,7 +221,7 @@ export async function mcpServerOf(platform: Platform, repo: SettingsRepo, item: 
 
 /** MCP servers may run in this turn. */
 export function mayUseMcp(agent: string, opts: TurnExtensionOptions): boolean {
-  if (opts.remote || opts.minimal || opts.sideChat) return false;
+  if (opts.minimal || opts.sideChat) return false;
   return opts.permission === 'ask' || opts.permission === 'edit'
     || (opts.mcpAccess === true && canGrantTurnMcp({ ...opts, agent }));
 }
@@ -244,7 +244,7 @@ export async function extensionsForTurn(
     withheldMcp: [],
     unavailableMcp: [],
   };
-  if (opts.remote || opts.minimal || opts.sideChat) return result;
+  if (opts.minimal || opts.sideChat) return result;
   const plan = canGrantTurnMcp({ ...opts, agent });
   const allow = mayUseMcp(agent, opts);
   const builtin = allow ? opts.builtinMcp ?? [] : [];

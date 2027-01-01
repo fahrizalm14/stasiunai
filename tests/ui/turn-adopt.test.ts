@@ -107,7 +107,7 @@ function queueFixture({ live, adoptResult }: { live: string[]; adoptResult: (id:
   const calls = { recover: [] as string[][], adopted: [] as string[], released: [] as string[] };
   const row = (id: string): QueueItem => partial<QueueItem>({
     id, conversationId: 'chat-1', kind: 'message', priority: 0, prompt: 'tanya', titleText: 'tanya', files: [],
-    agent: 'codex', model: null, effort: null, permission: 'edit', cwd: '/tmp', remote: false,
+    agent: 'codex', model: null, effort: null, permission: 'edit', cwd: '/tmp',
     status: 'running', assistantMessageId: `ast-${id}`, createdAt: 1,
   });
   let recovered = false;

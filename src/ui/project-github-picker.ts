@@ -8,7 +8,9 @@ import {
   type GitHubRepoListResult,
 } from '../core/github-repos.js';
 import { deriveRepoDirName } from '../core/repo-clone.js';
-import { createUiButton, createUiInput } from './primitives.js';
+import { createFormField, createFormHint } from './form-field.js';
+import { createIcon } from './icons.js';
+import { createUiButton, createUiElement, createUiInput } from './primitives.js';
 
 export interface GitHubPickerDeps {
   ensureTools: (force?: boolean) => Promise<{ gitAvailable: boolean; gh: GhAuthState } | null>;
@@ -18,31 +20,13 @@ export interface GitHubPickerDeps {
   onClose: () => void;
 }
 
-function hint(text = '') {
-  const el = document.createElement('p');
-  el.className = 'form-hint';
-  el.textContent = text;
-  return el;
-}
-
-function field(id: string, labelText: string, control: HTMLElement) {
-  const wrap = document.createElement('div');
-  wrap.className = 'form-field';
-  const label = document.createElement('label');
-  label.className = 'form-label';
-  label.htmlFor = id;
-  label.textContent = labelText;
-  wrap.append(label, control);
-  return wrap;
-}
-
 export function createProjectGitHubPicker(deps: GitHubPickerDeps) {
-  const view = document.createElement('div');
+  const view = createUiElement('div', 'project-clone-view');
   view.hidden = true;
 
-  const statusEl = hint('');
+  const statusEl = createFormHint('');
   statusEl.setAttribute('role', 'status');
-  const controls = document.createElement('div');
+  const controls = createUiElement('div', 'project-clone-fields');
   const actions = document.createElement('div');
   actions.className = 'form-path-row';
 
@@ -84,7 +68,7 @@ export function createProjectGitHubPicker(deps: GitHubPickerDeps) {
   const loadOwnerBtn = createUiButton({
     label: 'Muat daftar',
     variant: 'secondary',
-    size: 'sm',
+    size: 'md',
     type: 'button',
     onClick: () => void fetchRepos(),
   });
@@ -97,16 +81,18 @@ export function createProjectGitHubPicker(deps: GitHubPickerDeps) {
     placeholder: 'Cari nama repository…',
     clearable: true,
   });
-  const metaEl = hint('');
-  const listEl = document.createElement('div');
+  const metaEl = createFormHint('');
+  const listEl = createUiElement('div', 'project-repo-list');
+  listEl.setAttribute('role', 'list');
+  listEl.setAttribute('aria-label', 'Repository GitHub');
 
   controls.append(
-    field('proj-gh-owner', 'Pemilik / organisasi GitHub', ownerRow),
-    field('proj-gh-search', 'Cari repository', searchInput.el),
+    createFormField('proj-gh-owner', 'Pemilik / organisasi GitHub', ownerRow),
+    createFormField('proj-gh-search', 'Cari repository', searchInput.el),
     metaEl,
     listEl,
   );
-  view.append(statusEl, controls, actions);
+  view.append(createUiElement('strong', 'project-clone-title', 'Pilih dari GitHub'), statusEl, controls, actions);
 
   function renderRepos() {
     listEl.replaceChildren();
@@ -115,22 +101,30 @@ export function createProjectGitHubPicker(deps: GitHubPickerDeps) {
       ? loadedRepos.filter(repo => repo.nameWithOwner.toLowerCase().includes(query))
       : loadedRepos;
     if (!visible.length) {
-      listEl.append(hint(loadedRepos.length ? 'Tidak ada repository yang cocok dengan pencarian.' : 'Belum ada repository yang ditampilkan.'));
+      listEl.append(createFormHint(loadedRepos.length ? 'Tidak ada repository yang cocok dengan pencarian.' : 'Belum ada repository yang ditampilkan.'));
       return;
     }
     for (const repo of visible) {
-      const row = document.createElement('div');
-      const title = document.createElement('strong');
-      title.textContent = `${repo.nameWithOwner} · ${repo.isPrivate ? 'Privat' : 'Publik'}`;
+      const row = createUiElement('div', 'project-repo-row');
+      row.setAttribute('role', 'listitem');
       const chosenUrl = preferredRepoUrl(repo, protocol);
       const pickBtn = createUiButton({
         label: 'Pilih',
+        ariaLabel: `Pilih ${repo.nameWithOwner}`,
         variant: 'secondary',
         size: 'sm',
         type: 'button',
         onClick: () => deps.onSelectRepo({ url: chosenUrl, dirName: deriveRepoDirName(chosenUrl) }),
       });
-      row.append(title, hint(chosenUrl), pickBtn);
+      const title = createUiElement('div', 'project-item-title');
+      const name = createUiElement('span', 'project-item-name', repo.nameWithOwner);
+      name.title = repo.nameWithOwner;
+      title.append(name, createUiElement('span', 'ui-option-badge', repo.isPrivate ? 'Privat' : 'Publik'));
+      const url = createUiElement('span', 'project-item-path', chosenUrl);
+      url.title = chosenUrl;
+      const meta = createUiElement('div', 'project-item-meta');
+      meta.append(title, url);
+      row.append(createIcon(repo.isPrivate ? 'lock' : 'globe', { size: 15, className: 'project-item-icon' }), meta, pickBtn);
       listEl.append(row);
     }
   }

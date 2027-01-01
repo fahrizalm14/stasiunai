@@ -120,7 +120,7 @@ test('interactive requests stay local to eligible chat turns', () => {
   expect(canAsk(base)).toBe(true);
   expect(canAsk({ ...base, protectWrites: true })).toBe(true);
   const disallowed: Array<Partial<AgentOptions>> = [
-    { minimal: true }, { sideChat: true }, { remote: true },
+    { minimal: true }, { sideChat: true },
     { onApproval: undefined }, { permission: 'read-only' }, { permission: 'edit' },
   ];
   for (const flags of disallowed) expect(canAsk({ ...base, ...flags })).toBeFalsy();
@@ -355,7 +355,6 @@ test('agy uses ACP with --include-default-customizations=false for local Plan an
     .toEqual(['acp', '--include-default-customizations=false', '--sandbox', '--add-dir=/wt', '--add-dir=/out']);
   expect(agy.useAcp({ cwd: '/proj', prompt: '', permission: 'read-only' }, mockPlatform({ kind: 'desktop' }))).toBe(true);
   expect(agy.useAcp({ cwd: '/proj', prompt: '', permission: 'edit' }, mockPlatform({ kind: 'bridge' }))).toBe(true);
-  expect(agy.useAcp({ cwd: '/proj', prompt: '', permission: 'edit', remote: true }, mockPlatform({ kind: 'desktop' }))).toBe(false);
   expect(agy.useAcp({ cwd: '/proj', prompt: '', permission: 'edit', minimal: true }, mockPlatform({ kind: 'desktop' }))).toBe(true);
   expect(agy.buildAcpArgs({ cwd: '/proj', prompt: '', permission: 'edit', artifactOutput: '/out', minimal: true }))
     .toEqual(['acp', '--include-default-customizations=false', '--sandbox', '--add-dir=/proj']);

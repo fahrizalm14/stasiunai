@@ -17,9 +17,9 @@ test('validates project folders, layers defaults, and archives projects with the
   const store = await openStore(platform, { dir });
   const projects = createProjectService(platform, store);
   expect(await projects.resolveDefaults()).toEqual({
-    agent: 'claude', model: undefined, effort: 'medium', permission: 'edit', cwd: '~', remote: false,
+    agent: 'claude', model: undefined, effort: 'medium', permission: 'edit', cwd: '~',
   });
-  const global = { agent: 'codex', model: 'gpt-6', effort: 'high', permission: 'edit', cwd: '~', remote: true } as const;
+  const global = { agent: 'codex', model: 'gpt-6', effort: 'high', permission: 'edit', cwd: '~' } as const;
   await store.setSetting(DEFAULTS_SETTING, global);
   expect(await projects.resolveDefaults()).toEqual(global);
   expect(await projects.resolveDefaults('missing')).toEqual(global);
@@ -43,13 +43,13 @@ test('validates project folders, layers defaults, and archives projects with the
   expect(auto).toMatchObject({ worktreePolicy: 'auto', worktreeCarryChanges: true, setupCommand: 'bun install' });
   const chat = must(await store.createConversation({ projectId: project.id }), 'conversation');
   expect(await projects.resolveDefaults(project.id)).toEqual({
-    ...global, effort: 'low', permission: 'read-only', cwd: dir, remote: false,
+    ...global, effort: 'low', permission: 'read-only', cwd: dir,
   });
   await expect(projects.update(project.id, { path: `${dir}/missing`, name: 'Ganti' })).rejects.toThrow('Folder proyek');
   // update() returns ProjectRecord while list() returns narrowed ProjectView[].
   expect(await projects.list()).toEqual([must(auto, 'updated project') as unknown as Awaited<ReturnType<typeof projects.list>>[number]]);
   await projects.update(project.id, {
-    defaultAgent: 'agy', defaultModel: 'neon', defaultEffort: null, remote: true,
+    defaultAgent: 'agy', defaultModel: 'neon', defaultEffort: null,
   });
   const defaults = await projects.resolveDefaults(project.id);
   expect(defaults).toEqual({ ...global, agent: 'agy', model: 'neon', permission: 'read-only', cwd: dir });
@@ -68,9 +68,9 @@ test('ignores stored default choices that the app does not recognize', () => wit
   const platform = platformWithHome(dir);
   const store = await openStore(platform, { dir });
   const projects = createProjectService(platform, store);
-  await store.setSetting(DEFAULTS_SETTING, { agent: 'gemini', effort: 'xhigh', permission: 'root', model: 3, remote: 'ya' });
+  await store.setSetting(DEFAULTS_SETTING, { agent: 'gemini', effort: 'xhigh', permission: 'root', model: 3 });
   expect(await projects.resolveDefaults()).toEqual({
-    agent: 'claude', model: undefined, effort: 'medium', permission: 'edit', cwd: '~', remote: false,
+    agent: 'claude', model: undefined, effort: 'medium', permission: 'edit', cwd: '~',
   });
   const project = must(await projects.create({ name: 'Rusak', path: dir, defaultAgent: 'codex', defaultEffort: 'turbo', permission: 'root' }), 'project');
   expect(await projects.list()).toEqual([expect.objectContaining({

@@ -35,7 +35,7 @@ function requireValue<T>(value: T | null | undefined, label: string): T {
 }
 
 const globalDefaults: ResolvedDefaults = {
-  agent: 'claude', model: 'custom-model', cwd: '/global', permission: 'read-only', effort: 'low', remote: false,
+  agent: 'claude', model: 'custom-model', cwd: '/global', permission: 'read-only', effort: 'low',
 };
 const row = (id: string, fields: Partial<ConversationRecord> = {}): ConversationRecord =>
   partial<ConversationRecord>({ id, title: id, createdAt: 1, updatedAt: 1, ...fields });
@@ -303,13 +303,13 @@ test('project agent override drops the global model and per-message options take
   const { store, platform, persistence, chatTurns } = setup({
     projects: {
       list: async () => [project],
-      resolveDefaults: async id => id ? { ...globalDefaults, agent: 'agy', cwd: '/project', remote: true } : globalDefaults,
+      resolveDefaults: async id => id ? { ...globalDefaults, agent: 'agy', cwd: '/project' } : globalDefaults,
     },
     chats: { create: async input => ({ ...row('new'), ...input }), beginTurn: async input => partial<Awaited<ReturnType<ChatService['beginTurn']>>>(input), async recordEvent() {} },
   });
   await persistence.init(platform);
   const conv = requireValue(await persistence.createNewChat('p1'), 'project conversation');
-  expect(conv).toMatchObject({ activeAgent: 'agy', activeModel: '', cwd: '/project', remote: true });
+  expect(conv).toMatchObject({ activeAgent: 'agy', activeModel: '', cwd: '/project' });
   store.state.modelsByAgent.claude = [{ id: 'haiku', label: 'Haiku', efforts: ['medium'] }];
   Object.assign(conv, { activeAgent: 'claude', activeModel: 'haiku', activeEffort: 'medium', cwd: '/override', activePermission: 'edit' });
   const calls: Record<string, unknown>[] = [];
