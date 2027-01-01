@@ -11,6 +11,7 @@ import { canSendTurn, createStore, selectedModel, type AppState, type Conversati
 import { getVisibleConversations, mapStoredMessage } from '../../src/ui/stored-chat.js';
 import { createChatTurns, type TurnDeps } from '../../src/ui/turns.js';
 import { requireElement, withDOM } from './dom-fixture.js';
+import { mockExecResult, mockPlatform } from '../platform/mock.js';
 import { makePartialPlatform } from './editor-platform-fixture.js';
 import { partial, storedRow, type DeepPartial } from './partial-fixtures.js';
 
@@ -64,7 +65,11 @@ test('new chat restores unsent composers per project after opening history', () 
 function setup({ chats = {}, projects = {}, openStoreImpl, mode = 'bridge' }: SetupOptions = {}) {
   const store = createStore();
   store.state.platformMode = mode;
-  const platform = makePartialPlatform({ kind: mode });
+  const platform = mockPlatform({
+    kind: mode,
+    fs: { exists: async () => true },
+    proc: { run: async (_, args) => mockExecResult({ stdout: args.at(-2) }) },
+  });
   const service = partial<ChatService>({ list: async () => [], ...chats });
   const projectService = partial<ProjectService>({ list: async () => [], resolveDefaults: async () => globalDefaults, ...projects });
   const persistence = createPersistence({
@@ -113,7 +118,8 @@ test('desktop opens its store only once after grant; fake, demo and node skip st
   await opened;
   expect(opens).toBe(1);
   expect(store.state.storageReady).toBe(true);
-  expect(store.getActiveConversation().cwd).toBe('/global');
+  const draft = store.getActiveConversation();
+  expect(draft.cwd).toBe(`/home/stasiunai/.stasiunai/artifacts/${draft.freeChatId}/output`);
 });
 
 test('failed store startup unlocks memory chat and shows a single storage error', async () => {
@@ -417,4 +423,19 @@ test('open chats follow saved permissions while an explicit override survives a 
   await persistence.updateProject('p', { permission: 'edit' });
   expect(other.activePermission).toBe('edit');
   expect(first.activePermission).toBe('read-only');
+});
+
+test('free chat refuses to launch an agent when the managed directory is redirected', async () => {
+  const { store, platform, persistence, chatTurns } = setup();
+  await persistence.init(platform);
+  const chat = store.getActiveConversation();
+  platform.proc.run = async (_, args) => mockExecResult({
+    stdout: args.at(-2) === '/home/stasiunai' ? '/home/stasiunai' : '/elsewhere',
+  });
+  let launched = false;
+  const turns = chatTurns(() => { launched = true; return []; });
+  expect(turns.send('Pesan')).toBe(true);
+  await settled(store, chat);
+  expect(launched).toBe(false);
+  expect(chat.messages.at(-1)?.status).toBe('error');
 });

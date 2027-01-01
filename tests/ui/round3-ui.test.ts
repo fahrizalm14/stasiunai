@@ -212,7 +212,7 @@ test('folder picker creates a child folder and waits for explicit selection', ()
   create.dispatchEvent(new Event('click'));
   const prompt = requireElement(root, '.editor-modal-dialog');
   const form = requireElement(prompt, 'form');
-  const input = requireElement(prompt, 'input');
+  const input = requireElement(requireElement(prompt, '.ui-input-wrap'), 'input');
   const error = requireElement(prompt, '.panel-status-msg');
   const submit = (name: string) => {
     input.value = name;

@@ -238,6 +238,12 @@ export function createFakePlatform({
   const granted = async () => 'granted' as const;
 
   async function load(cmd: string, args: string[]): Promise<FakeSample> {
+    // The bridge uses a subprocess to resolve paths even on the symlink-free memory filesystem.
+    if (cmd === '/usr/bin/perl' && args[0] === '-MCwd=realpath' && args[3] === '--') {
+      const path = args[4];
+      if (!path || !await fs.exists(path)) throw fsError('ENOENT', path);
+      return { stdout: path };
+    }
     if (cmd === '/usr/bin/env' && args.length === 0) return { stdout: `PATH=${loginPath}\n` };
     // Agents may start through `env NAME=value command`, as on a real host.
     if (cmd === '/usr/bin/env') {

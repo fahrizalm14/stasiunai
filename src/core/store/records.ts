@@ -111,6 +111,7 @@ export interface ProjectFields {
 
 /** Fields that can be written to a conversation. Missing keys keep their stored value. */
 export interface ConversationFields {
+  folderPath?: string | null;
   projectId?: string | null;
   title?: string;
   pinned?: boolean;

@@ -16,6 +16,8 @@ export const messages: Record<string, string> = {
   'sidebar.no_projects': 'Belum ada proyek.',
   'sidebar.no_conversations': 'Belum ada percakapan.',
   'sidebar.all_pinned': 'Semua percakapan disematkan.',
+  'chat.free': 'Chat Bebas',
+  'chat.convert': 'Jadikan Proyek…',
   'sidebar.conversations': 'Percakapan',
   'sidebar.see_all': 'Lihat semua ({count})',
   'sidebar.show_less': 'Tampilkan lebih sedikit',

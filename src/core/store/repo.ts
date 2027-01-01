@@ -127,18 +127,18 @@ export async function openStore(
     },
 
     async createConversation({
-      projectId = null, title, pinned = false, archived = false, gitBaseHead = null,
+      projectId = null, folderPath = null, title, pinned = false, archived = false, gitBaseHead = null,
       id = crypto.randomUUID(), createdAt = Date.now(), updatedAt = createdAt,
     }: NewConversation = {}): Promise<ConversationRecord | null> {
       const [row] = await db.transaction<ConversationSelect>(`
-        INSERT INTO conversations (id, project_id, title, auto_title, pinned, archived, created_at, updated_at, git_base_head)
-        VALUES (:id, :projectId, :title, :autoTitle, :pinned, :archived, :createdAt, :updatedAt, :gitBaseHead)
+        INSERT INTO conversations (id, project_id, title, auto_title, pinned, archived, created_at, updated_at, git_base_head, folder_path)
+        VALUES (:id, :projectId, :title, :autoTitle, :pinned, :archived, :createdAt, :updatedAt, :gitBaseHead, :folderPath)
         ON CONFLICT(id) DO NOTHING;
         INSERT INTO conversations_fts (rowid, title)
         SELECT rowid, title FROM conversations WHERE id = :id AND changes() = 1;
         SELECT ${conversationColumns} FROM conversations WHERE id = :id;`,
       { id, projectId, title: title ?? 'Percakapan baru', autoTitle: title === undefined,
-        pinned, archived, createdAt, updatedAt, gitBaseHead });
+        pinned, archived, createdAt, updatedAt, gitBaseHead, folderPath });
       return asConversation(row);
     },
 

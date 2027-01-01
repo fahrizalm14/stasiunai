@@ -26,7 +26,7 @@ export interface ProjectPayload {
 export interface ProjectDialogHandlers {
   getModelsByAgent: () => Record<string, ModelInfo[]>;
   onBrowseFolder?: (currentPath: string, onPicked: (path: string) => void) => void;
-  onCreate: (input: ProjectPayload) => Promise<void>;
+  onCreate: (input: ProjectPayload) => Promise<string | void>;
   onUpdate: (id: string, patch: ProjectPayload) => Promise<void>;
 }
 
@@ -94,6 +94,7 @@ function makeSwitchRow({ id, title, desc, isCheckboxCompat = false }: {
  * Create an accessible in-page dialog for creating or editing a project.
  */
 export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDialogHandlers) {
+  let afterCreate: ((id: string) => Promise<void>) | undefined;
   const dialog = document.createElement('dialog');
   dialog.className = 'stasiun-dialog stasiun-form-dialog project-dialog';
 
@@ -377,7 +378,8 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
       if (editingProject) {
         await handlers.onUpdate(editingProject.id, payload);
       } else {
-        await handlers.onCreate(payload);
+        const id = await handlers.onCreate(payload);
+        if (id) await afterCreate?.(id);
       }
       if (shortcut.value !== androidSetting(path, 'shortcut')) {
         saveAndroidSetting(path, 'shortcut', shortcut.value);
@@ -393,12 +395,14 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
     }
   });
 
-  function open({ project = null, storageReady = true, globalAgent = 'claude' }: {
+  function open({ project = null, storageReady = true, globalAgent = 'claude', onCreated }: {
+    onCreated?: (id: string) => Promise<void>;
     project?: Project | null;
     storageReady?: boolean;
     globalAgent?: string;
   } = {}) {
     if (dialog.open) return;
+    afterCreate = onCreated;
     inheritedAgent = globalAgent;
     editingProject = project;
     titleEl.textContent = project ? 'Edit proyek' : 'Proyek baru';

@@ -123,6 +123,10 @@ export function createPanelLauncher({ tools, openTool, openFile, openArtifact }:
       if (!status || !format) return;
       status.textContent = format(count);
     },
+    setToolVisibility(visible: (id: string) => boolean) {
+      for (const [id, row] of rows) row.button.hidden = !visible(id);
+      file.button.hidden = !visible('files');
+    },
     setFolder(cwd: string) {
       currentFolder = cwd;
       file.status.textContent = cwd === '~' ? t('ui.extra.43') : cwd.replace(/\/+$/, '').split('/').pop() || cwd;

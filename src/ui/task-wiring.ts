@@ -1,5 +1,6 @@
 // Connect the task queue, worktrees, interactive questions, and permission recovery to the app shell.
 
+import { isFreeChat } from './free-chat.js';
 import { setChatNetwork } from './chat-network.js';
 import { setChatMcp } from './chat-mcp.js';
 import { canGrantTurnMcp } from '../core/turn-mcp.js';
@@ -445,7 +446,7 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
       const { conv, message } = findMessage(messageId);
       if (!message?.networkIssue?.canRetry || message.status === 'superseded' || conv.running) return false;
       const context = message.retryContext;
-      const protectWrites = Boolean(conv.worktree && normalizeWorkFolder(context?.cwd) === normalizeWorkFolder(conv.worktree.path));
+      const protectWrites = isFreeChat(conv) || Boolean(conv.worktree && normalizeWorkFolder(context?.cwd) === normalizeWorkFolder(conv.worktree.path));
       if (!context || !canGrantTurnNetwork({ ...context, protectWrites })) {
         toast('Izin jaringan tidak tersedia untuk folder atau mode giliran ini.', { tone: 'error' });
         return false;

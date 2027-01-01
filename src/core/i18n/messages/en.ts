@@ -15,6 +15,8 @@ export const messages: Record<string, string> = {
   'sidebar.no_projects': 'No projects yet.',
   'sidebar.no_conversations': 'No conversations yet.',
   'sidebar.all_pinned': 'All conversations pinned.',
+  'chat.free': 'Free chat',
+  'chat.convert': 'Turn into project…',
   'sidebar.conversations': 'Conversations',
   'sidebar.see_all': 'See all ({count})',
   'sidebar.show_less': 'Show less',

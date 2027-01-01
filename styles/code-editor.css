@@ -808,9 +808,15 @@
   gap: 10px;
 }
 
-.editor-modal-input {
-  width: 100%;
-  height: var(--control-md);
+.editor-modal-form .editor-modal-field {
+  flex: 0 0 auto;
+  min-width: 0;
+  min-height: var(--control-md);
+}
+
+.editor-modal-field .editor-modal-input {
+  min-width: 0;
+  padding-block: 8px;
   font-size: var(--text-sm);
 }
 

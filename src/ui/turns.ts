@@ -1,3 +1,4 @@
+import { isFreeChat } from './free-chat.js';
 import { estimatePrompt, promptEstimates } from './prompt-estimate.js';
 import { logTurnContext, logTurnEnd } from '../core/log/events.js';
 import { appLog, errorFields } from '../core/log/logger.js';
@@ -186,7 +187,9 @@ export async function ensureStoredConversation(store: Store, chats: ChatRepo, co
       const saveId = draftSaveIds.get(conv) ?? crypto.randomUUID();
       draftSaveIds.set(conv, saveId);
       const created = await chats.create({
-        projectId: conv.projectId, ...(keepTitle ? { title: conv.title } : {}),
+        projectId: conv.projectId,
+        ...(!conv.projectId && !conv.worktree && conv.cwd && conv.cwd !== '~' ? { folderPath: conv.cwd } : {}),
+        ...(keepTitle ? { title: conv.title } : {}),
         ...(conv.pinned ? { pinned: true } : {}),
         ...(conv.chatBaseHead ? { gitBaseHead: conv.chatBaseHead } : {}),
       }, saveId);
@@ -429,7 +432,9 @@ export function createChatTurns({
     const shownPrompt = continuation ? continuationNote(continuation) : prompt;
     const shownFiles = continuation ? undefined : files;
     let sentPrompt = continuation && options.sessionId ? continuationPrompt(continuation) : prompt;
-    const protectWrites = Boolean(conv.worktree && normalizeWorkFolder(options.cwd) === normalizeWorkFolder(conv.worktree.path));
+    const freeChat = isFreeChat(conv);
+    const inWorktree = Boolean(conv.worktree && normalizeWorkFolder(options.cwd) === normalizeWorkFolder(conv.worktree.path));
+    const protectWrites = freeChat || inWorktree;
     const networkAccess = (options.networkAccess === true || hasChatNetwork(conv, context))
       && canGrantTurnNetwork({ ...options, agent, protectWrites });
     if (networkAccess) options.networkAccess = true;
@@ -769,8 +774,10 @@ export function createChatTurns({
           : Boolean(persistedTurn || prepareContext) && store.state.platformMode !== 'demo';
         const local = managed && Boolean(persistedTurn || adoption) && !options.remote;
         message.managedArtifacts = managed;
-        let outputRoot = '';
-        if (local) {
+        // Never start the CLI in the home directory if the managed folder cannot be created.
+        let outputRoot = freeChat && !adoption ? await chatOutputFolder(platform, conv.freeChatId) : '';
+        if (outputRoot) options.cwd = outputRoot;
+        if (local && !outputRoot) {
           try { outputRoot = await chatOutputFolder(platform, conv.id); }
           catch { /* A turn can still answer when the output folder is unavailable. */ }
         }
@@ -781,7 +788,7 @@ export function createChatTurns({
         if (managed && !adoption && (prepareContext || outputRoot)) {
           const preset = plan ? 'Plan' : options.permission === 'ask' ? 'Tanya' : 'Auto';
           const session = { agent: getAgentLabel(agent), ...(model ? { model } : {}), preset,
-            workspace: options.cwd, project: Boolean(conv.projectId), worktree: protectWrites,
+            workspace: options.cwd, project: Boolean(conv.projectId), worktree: inWorktree,
             remote: Boolean(options.remote), memoryActions: canChangeMemory, ...(outputRoot ? { output: outputRoot } : {}) };
           sessionNote = JSON.stringify(session);
           const previous = sessionNotes.get(conv);
