@@ -10,7 +10,8 @@ import { ensureProjectStorage } from '../core/project-storage.js';
 import { diagnosticFilter, extensionsForTurn, mayUseMcp } from '../core/extensions.js';
 import type { TurnExtensions } from '../core/extensions.js';
 import { chatExtensions, type SettingsRepo } from '../core/chat-extensions.js';
-import { hasChatNetwork } from './chat-network.js';
+import { hasChatNetwork, type ChatGrantContext } from './chat-network.js';
+import { addCommandGrant, hasCommandGrant } from './chat-command-grants.js';
 import { finalizeAgentSteps, recordAgentStep } from '../core/agent-steps.js';
 import { backgroundWorkFor, normalizeWorkFolder, type BackgroundWork } from '../core/background-work.js';
 import { evaluateScopeSupport, normalizeScopeLocations } from '../core/folder-scope.js';
@@ -286,6 +287,8 @@ export function createChatTurns({
   const inputs = new Map<Conversation, { agent: AgentId, permission: string | undefined, send: (text: string, id: string) => boolean }>();
   /** Running turns waiting on permission answers; each function answers one CLI request id. */
   const approvals = new Map<Conversation, (requestId: string, allow: boolean, message?: string) => boolean>();
+  /** Context of the turn that asked; a command grant is stored for it. */
+  const approvalContexts = new WeakMap<Conversation, ChatGrantContext>();
   /** Sorted working folders each running chat claims atomically until its turn ends. */
   const claims = new Map<Conversation, { controller: AbortController, folders: string[], raws: string[] }>();
   const fallbackContexts = new WeakMap<Conversation, Map<string, number>>();
@@ -1026,6 +1029,8 @@ export function createChatTurns({
           // Attaching ignores the prompt and folder: the host replays the output of the turn it kept running.
           ? attachTurn(platform, agent, {
             sessionKey, fromSeq: 0, permission: options.permission, signal: controller.signal,
+            protectWrites, cwd: options.cwd, additionalDirs: options.additionalDirs,
+            ...(outputRoot && !plan ? { artifactOutput: outputRoot } : {}),
             sessionId: options.sessionId, planTasks: previousPlan?.info?.todos,
             onApproval: respond => {
               if (controllers.get(conv) !== controller) return;
@@ -1126,8 +1131,11 @@ export function createChatTurns({
             case 'approval':
               // Transient: the CLI waits for the answer, so this is not stored with the chat history.
               if (message.approvals?.some(request => request.id === event.id)) break;
+              approvalContexts.set(conv, context);
+              if (hasCommandGrant(conv, context, event.sandboxExit) && approvals.get(conv)?.(event.id, true)) break;
               message.approvals = [...(message.approvals ?? []), {
                 id: event.id, tool: event.tool, path: event.path, detail: event.detail, write: event.write,
+                ...(event.sandboxExit ? { sandboxExit: event.sandboxExit } : {}),
               }];
               onApprovalRequested(conv, event);
               break;
@@ -1311,9 +1319,10 @@ export function createChatTurns({
     },
     /**
      * Answer one pending permission request of the running turn. Returns false when the turn can no longer
-     * take the answer, for example after it ended or the request was already answered.
+     * take the answer, for example after it ended or the request was already answered. Scope `chat` also allows
+     * similar commands outside the sandbox for the rest of this chat.
      */
-    answerApproval(conv: Conversation, approvalId: string, allow: boolean): boolean {
+    answerApproval(conv: Conversation, approvalId: string, allow: boolean, scope?: 'chat'): boolean {
       const respond = approvals.get(conv);
       if (!respond || typeof approvalId !== 'string' || !approvalId) return false;
       const message = conv.messages.find(item => item.approvals?.some(request => request.id === approvalId));
@@ -1321,6 +1330,8 @@ export function createChatTurns({
       const accepted = respond(approvalId, allow === true, allow ? undefined : 'Ditolak dari StasiunAI.');
       if (accepted) {
         const request = message.approvals?.find(item => item.id === approvalId);
+        const context = approvalContexts.get(conv);
+        if (allow && scope === 'chat' && context) addCommandGrant(conv, context, request?.sandboxExit);
         if (!allow && request) (message.notes ??= []).push('Anda menolak tindakan ' + request.tool + '.');
         message.approvals = (message.approvals ?? []).filter(item => item.id !== approvalId);
         store.notify();

@@ -75,7 +75,7 @@ test('a subagent keeps one row, shows its answer, and gets a new row when it run
 });
 
 test('Auto matches the exec sandbox and asks only about guarded commands; Tanya keeps asking', () => {
-  // `never` rejects `rm -f` silently; sandbox escalation must stay refused.
+  // `never` rejects `rm -f` silently; only a sandboxed turn has a sandbox to leave.
   const guarded = { granular: { sandbox_approval: false, rules: true, mcp_elicitations: false } };
   const auto = openClient();
   expect(auto.find('initialize').capabilities).toEqual({ experimentalApi: true });
@@ -83,11 +83,19 @@ test('Auto matches the exec sandbox and asks only about guarded commands; Tanya 
   expect(auto.find('thread/start')).toMatchObject({ approvalPolicy: guarded, sandbox: 'danger-full-access' });
   expect(auto.find('turn/start').sandboxPolicy).toEqual({ type: 'dangerFullAccess' });
   const worktree = openClient({ protectWrites: true, artifactOutput: '/out', networkAccess: true });
-  expect(worktree.find('thread/start')).toMatchObject({ approvalPolicy: guarded, sandbox: 'workspace-write' });
+  const escalating = { granular: { ...guarded.granular, sandbox_approval: true } };
+  expect(worktree.find('turn/start').approvalPolicy).toEqual(escalating);
+  expect(worktree.find('thread/start')).toMatchObject({ approvalPolicy: escalating, sandbox: 'workspace-write' });
   expect(worktree.find('turn/start').sandboxPolicy).toEqual({ type: 'workspaceWrite', writableRoots: ['/w', '/out'], networkAccess: true });
   worktree.notify('item/completed', { item: { id: 'f', type: 'fileChange', status: 'failed', changes: [{ path: '/lain/a.js' }] } });
   expect(worktree.events.find(event => event.type === 'denied')).toMatchObject({ path: '/lain/a.js', write: true });
   expect(openClient({ permission: 'ask' }).find('thread/start')).toMatchObject({ approvalPolicy: 'on-request', sandbox: 'workspace-write' });
+});
+
+test('a command that wants to leave the Codex sandbox is marked with its folder', () => {
+  const { client, events } = openClient({ protectWrites: true });
+  client.receive({ id: 7, method: 'item/commandExecution/requestApproval', params: { threadId: 's', turnId: 't', itemId: 'c', command: 'git push', cwd: '/w' } });
+  expect(events.find(event => event.type === 'approval')).toMatchObject({ tool: 'Perintah Codex', sandboxExit: { command: 'git push', cwd: '/w' } });
 });
 
 test('only servers chosen in the app stay enabled, also on resume', () => {

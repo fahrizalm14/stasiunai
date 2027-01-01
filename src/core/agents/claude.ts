@@ -15,17 +15,18 @@ import { normalizeTodos, planStep } from './plan-step.js';
 import { claudeStepInfo } from '../step-info.js';
 import { listModels as catalog, mapEffort } from './models.js';
 import { locateCli } from './cli-locate.js';
-import { needsShellSandbox, sharedGitDirs, shellSandbox } from './claude-sandbox.js';
+import { asksToLeaveSandbox, needsShellSandbox, sharedGitDirs, shellSandbox } from './claude-sandbox.js';
 
 /**
  * Auto runs without permission prompts so reads, writes, and commands also work outside the folder.
  * Tanya (`ask`) uses the default mode, so each action outside Claude's auto-allowed set asks the app.
- * A worktree chat also runs with `bypassPermissions` (commands such as gh and npm work), and the write block
- * below keeps writes inside the worktree so it cannot touch the origin checkout (SPEC §3).
+ * A write-limited chat (worktree, several folders) runs Auto in the default mode instead, because
+ * `bypassPermissions` leaves the shell sandbox without asking. The app answers its other prompts itself, and the
+ * write block below keeps writes inside the worktree so it cannot touch the origin checkout (SPEC §3).
  */
 function permissionMode(opts: AgentOptions) {
   const preset = permissionPreset(opts.permission);
-  if (preset === 'read' || preset === 'ask') return 'default';
+  if (preset === 'read' || preset === 'ask' || asksToLeaveSandbox(opts)) return 'default';
   return 'bypassPermissions';
 }
 
@@ -68,7 +69,7 @@ export function buildArgs(opts: AgentOptions, gitDirs: readonly string[] = []) {
   if (planMcp) permissions.allow = [...permissions.allow ?? [], ...Object.keys(mcpServers).map(name => 'mcp__' + name)];
   args.push(`--settings=${JSON.stringify({
     disableArtifact: true, ...(limitsContext(opts) ? { autoCompactWindow: AUTO_COMPACT_TOKENS.claude } : {}), permissions,
-    ...(needsShellSandbox(opts) ? shellSandbox(gitDirs) : {}),
+    ...(needsShellSandbox(opts) ? shellSandbox(opts, gitDirs) : {}),
   })}`);
   if (opts.sessionId) args.push('--resume', opts.sessionId);
   // A side chat forks the parent session into a new, unsaved session, so the parent transcript is never appended to.
@@ -100,6 +101,11 @@ function controlEvents(record: CliRecord, state: StreamState): AgentEvent[] {
   const tool = typeof request.tool_name === 'string' && request.tool_name ? request.tool_name : 'Alat';
   const mcp = tool.startsWith('mcp__');
   const fields = object(input);
+  const leavesSandbox = fields.dangerouslyDisableSandbox === true;
+  if (!leavesSandbox && state.allowsControl?.(tool, request)) {
+    state.respondControl?.(id, true);
+    return [];
+  }
   const path = mcp ? undefined : fields.file_path ?? fields.path ?? fields.notebook_path;
   // MCP tools have arbitrary argument shapes. Keep their preview transient and mask credential fields.
   const detail = mcp ? JSON.stringify(input, (key, value) => {
@@ -115,6 +121,7 @@ function controlEvents(record: CliRecord, state: StreamState): AgentEvent[] {
   const event: Extract<AgentEvent, {type: 'approval'}> = { type: 'approval', id, tool, write: isWriteTool(tool) };
   if (typeof path === 'string' && path) event.path = path;
   if (typeof detail === 'string' && detail) event.detail = detail;
+  if (leavesSandbox) event.sandboxExit = { command: text(fields.command) };
   return [event];
 }
 

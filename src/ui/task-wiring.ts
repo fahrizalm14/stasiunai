@@ -431,6 +431,13 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
       store.notify();
       return accepted;
     },
+    onAllowSimilar(messageId: string, approvalId: string): boolean {
+      const { conv, message } = findMessage(messageId);
+      if (!message || !conv) return false;
+      const accepted = getTurns().answerApproval(conv, approvalId, true, 'chat');
+      store.notify();
+      return accepted;
+    },
     onDismissQuestion(messageId: string): void {
       const { conv, message } = findMessage(messageId);
       if (message) {

@@ -1,6 +1,6 @@
 // Shared serializable snapshot of a StasiunAI conversation for the unified Remote host
 // and mobile browser client. Preserves step identity, order, checklist items, and approvals.
-import type { StepInfo } from '../types.js';
+import type { SandboxExit, StepInfo } from '../types.js';
 import { MISSING_SESSION_CODE } from '../agents/missing-session.js';
 import type { AgentStep, ChatMessage, Conversation } from '../../ui/state.js';
 
@@ -34,6 +34,7 @@ export interface RemoteApprovalSnapshot {
   path?: string;
   detail?: string;
   write: boolean;
+  sandboxExit?: SandboxExit;
 }
 
 export interface RemoteMessageSnapshot {
@@ -226,6 +227,8 @@ function snapshotMessage(msg: ChatMessage): RemoteMessageSnapshot {
       ...(a.path ? { path: truncate(a.path, 260) } : {}),
       ...(a.detail ? { detail: truncate(a.detail, 600) } : {}),
       write: Boolean(a.write),
+      // The remote card only needs the marker; the shown text stays the filtered detail.
+      ...(a.sandboxExit ? { sandboxExit: { command: truncate(a.detail ?? '', 600) } } : {}),
     }))
     : [];
   return {

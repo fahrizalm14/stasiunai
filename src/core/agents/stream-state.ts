@@ -29,6 +29,8 @@ export interface StreamState {
   // Claude stream-json
   controlInputs?: Map<string, unknown>;
   respondControl?: ControlReply | null;
+  /** Prompts that sandboxed Auto answers itself. */
+  allowsControl?: (tool: string, request: CliRecord) => boolean;
   deniedTools?: Set<string>;
   planTasks?: Map<string, NonNullable<StepInfo['todos']>[number]>;
   thinkingCount?: number;

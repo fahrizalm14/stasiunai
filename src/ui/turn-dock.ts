@@ -3,6 +3,7 @@ import { panelLabel, refreshPanelLabels } from './panel-language.js';
 // Inline composer prompts for pending questions and blocked permissions.
 
 import { canRevokeChatNetwork, setChatNetwork } from './chat-network.js';
+import { commandGrantKey } from '../core/command-grant.js';
 import { getLocale, t } from '../core/i18n/index.js';
 import { createNetworkPermissionForm } from './network-permission-form.js';
 import { createIcon } from './icons.js';
@@ -30,6 +31,8 @@ export interface TurnDockHandlers {
   onRecoverMcp?: (messageId: string, scope?: 'chat') => Promise<boolean>;
   onRetry?: (messageId: string) => void;
   onAnswerApproval?: (messageId: string, approvalId: string, allow: boolean) => boolean;
+  /** Allow a command outside the sandbox and similar ones for the rest of this chat. */
+  onAllowSimilar?: (messageId: string, approvalId: string) => boolean;
 }
 
 // Answer sent to the agent for a skipped step, so the turn continues instead of stalling.
@@ -109,23 +112,32 @@ export function createTurnDock(handlers: TurnDockHandlers) {
         ? t('followup.dynamic.3', { detail: request.detail })
         : [text, request.detail].join('\n');
       children.push(el('p', 'turn-dock-prompt', text));
+      if (request.sandboxExit) children.push(el('p', 'turn-dock-status', t('dock.sandbox_exit.warning')));
       const actions = el('div', 'turn-dock-actions');
-      const allowBtn = createUiButton({ variant: 'primary', size: 'sm', className: 'turn-dock-btn-primary', label: t('ui.extra.1') });
+      const allowBtn = createUiButton({ variant: 'primary', size: 'sm', className: 'turn-dock-btn-primary',
+        label: t(request.sandboxExit ? 'dock.sandbox_exit.allow_once' : 'ui.extra.1') });
       allowBtn.type = 'button';
       const denyBtn = createUiButton({ variant: 'secondary', size: 'sm', className: 'turn-dock-btn-ghost', label: t('ui.extra.2') });
       denyBtn.type = 'button';
-      const answer = (allow: boolean) => {
+      const similarBtn = handlers.onAllowSimilar && commandGrantKey(request.sandboxExit)
+        ? createUiButton({ variant: 'secondary', size: 'sm', className: 'turn-dock-btn-ghost', label: t('dock.sandbox_exit.allow_similar') })
+        : null;
+      if (similarBtn) similarBtn.type = 'button';
+      const answer = (allow: boolean, similar = false) => {
         if (allowBtn.disabled) return;
         allowBtn.disabled = true;
+        if (similarBtn) similarBtn.disabled = true;
         denyBtn.disabled = true;
         // An accepted answer drops the request from the message; a refused one means the turn already ended.
-        handlers.onAnswerApproval?.(message.id, request.id, allow);
+        if (similar) handlers.onAllowSimilar?.(message.id, request.id);
+        else handlers.onAnswerApproval?.(message.id, request.id, allow);
         lastKey = null;
         render(currentConv);
       };
       allowBtn.addEventListener('click', () => answer(true));
       denyBtn.addEventListener('click', () => answer(false));
-      actions.append(allowBtn, denyBtn);
+      similarBtn?.addEventListener('click', () => answer(true, true));
+      actions.append(allowBtn, ...(similarBtn ? [similarBtn] : []), denyBtn);
       children.push(actions);
     }
     dock.replaceChildren(...children);
@@ -499,7 +511,7 @@ export function createTurnDock(handlers: TurnDockHandlers) {
     }
     const promptKey = !active ? 'none'
       : active.kind === 'approval'
-        ? JSON.stringify(['a', active.message.id, (active.message.approvals ?? []).map(request => [request.id, request.tool, request.path ?? '', request.detail ?? ''])])
+        ? JSON.stringify(['a', active.message.id, (active.message.approvals ?? []).map(request => [request.id, request.tool, request.path ?? '', request.detail ?? '', Boolean(request.sandboxExit)])])
       : active.kind === 'question'
         ? JSON.stringify(['q', active.message.id, active.message.question?.status, active.message.question?.prompt, active.message.question?.options])
         : active.kind === 'network' ? JSON.stringify(['n', active.message.id, active.message.networkIssue])

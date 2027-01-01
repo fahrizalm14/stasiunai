@@ -2,7 +2,7 @@
 
 import { createBackgroundWork } from '../core/background-work.js';
 import { runUiUpdate } from './ui-update.js';
-import type { AgentId, AppSnapshot, StepInfo } from '../core/types.js';
+import type { AgentId, AppSnapshot, SandboxExit, StepInfo } from '../core/types.js';
 import type { Effort } from '../core/agents/models.js';
 import type { ChatWorkingLocation, ConversationRecord, ProjectFolderRecord } from '../core/store/records.js';
 import type { AccessState } from '../platform/contract.js';
@@ -92,7 +92,7 @@ export interface ChatMessage {
   /** Permission refusals reported by the CLI. */
   denials?: MessageDenial[];
   /** Pending permission requests. */
-  approvals?: Array<{id: string, tool: string, path?: string, detail?: string, write: boolean}>;
+  approvals?: Array<{id: string, tool: string, path?: string, detail?: string, write: boolean, sandboxExit?: SandboxExit}>;
   blocked?: PermissionBlock;
   question?: MessageQuestion;
   /** Use the chat output folder for this turn's deliverables. */

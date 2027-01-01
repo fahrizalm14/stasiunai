@@ -8,12 +8,26 @@ const NC = '/usr/bin/nc';
 const MAX_CONNECTIONS = 8;
 // sockaddr_un allows 104 bytes including the terminator on macOS.
 const MAX_PATH = 103;
+// Background replacements of a failed listener: the first at once, the others after a growing pause.
+// Every ready() call, so every turn, starts with a full budget.
+const MAX_RETRIES = 3;
+const RETRY_MS = 250;
+const POLL_MS = 20;
 
 export interface RelayHandler {
   info: () => Promise<Loose>;
   request: (method: string, params: Loose, signal: AbortSignal) => Promise<Loose>;
   /** Called when the number of connected agents changes. */
   connections: (count: number) => void;
+}
+
+interface ListenerState {
+  /** The socket accepted clients, so losing this listener calls for a replacement. */
+  ready: boolean;
+  /** An agent sent data through this listener. */
+  served: boolean;
+  ended: boolean;
+  stderr: string;
 }
 
 export interface Relay {
@@ -46,34 +60,62 @@ export function createRelay(platform: Platform, dir: string, id: string, handler
   let waiting: Promise<void> | null = null;
   let listener: ProcessHandle | null = null;
   let closed = false;
+  let retries = 0;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
   const remove = () => platform.proc.run('/bin/rm', ['-f', path], { cwd: dir, timeout: 5000 });
+  const pause = () => new Promise(resolve => setTimeout(resolve, POLL_MS));
 
   async function listen() {
     await remove();
     if (closed) return;
     const handle = platform.proc.spawn(NC, ['-l', '-U', path], { cwd: dir });
     listener = handle;
-    serve(handle);
-    for (let attempt = 0; attempt < 100 && !closed; attempt++) {
-      if ((await platform.proc.run('/bin/test', ['-S', path], { cwd: dir, timeout: 5000 })).code === 0) return;
-      await new Promise(resolve => setTimeout(resolve, 20));
+    const state = serve(handle);
+    for (let attempt = 0; attempt < 100 && !closed && !state.served && !state.ended; attempt++) {
+      const { code } = await platform.proc.run('/bin/test', ['-S', path], { cwd: dir, timeout: 5000 });
+      if (code === 0 && !state.ended) {
+        state.ready = true;
+        return;
+      }
+      await pause();
     }
-    if (!closed) throw new Error('Penghubung MCP tidak bisa disiapkan.');
+    if (closed || state.served) return;
+    if (listener === handle) listener = null;
+    if (!state.ended) void handle.kill('SIGTERM').catch(() => {});
+    // The exit can arrive before the last error output.
+    else if (!state.stderr) await pause();
+    const reason = state.stderr.replace(/\s+/g, ' ').trim().slice(0, 160);
+    throw new Error(`Penghubung MCP tidak bisa disiapkan${reason ? `: ${reason}` : '.'}`);
   }
   function ready(): Promise<void> {
     if (closed) return Promise.reject(new McpError('CLOSED', 'Sesi MCP ditutup.'));
-    waiting ??= listen().catch(error => { waiting = null; throw error; });
-    return waiting;
+    if (waiting) return waiting;
+    const current = listen().catch(error => {
+      if (waiting === current) waiting = null;
+      throw error;
+    });
+    waiting = current;
+    return current;
   }
-  function next(handle: ProcessHandle) {
-    if (listener !== handle) return;
+  function replace() {
+    if (!closed && live.size < MAX_CONNECTIONS) void ready().catch(retry);
+  }
+  /** Replace a failed listener later, and give up when it keeps failing. */
+  function retry() {
+    if (closed || retryTimer || retries >= MAX_RETRIES) return;
+    retryTimer = setTimeout(() => { retryTimer = null; replace(); }, RETRY_MS * retries++);
+    (retryTimer as { unref?: () => void }).unref?.();
+  }
+  function release(handle: ProcessHandle): boolean {
+    if (listener !== handle) return false;
     listener = null;
     waiting = null;
-    if (!closed && live.size < MAX_CONNECTIONS) void ready().catch(() => {});
+    return true;
   }
 
-  function serve(handle: ProcessHandle) {
+  function serve(handle: ProcessHandle): ListenerState {
+    const state: ListenerState = { ready: false, served: false, ended: false, stderr: '' };
     const requests = new Map<unknown, AbortController>();
     let buffer = '';
     const write = (message: Loose) => { void handle.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n').catch(() => {}); };
@@ -96,16 +138,23 @@ export function createRelay(platform: Platform, dir: string, id: string, handler
       return { ...info, protocolVersion: SUPPORTED_PROTOCOLS.includes(wanted) ? wanted : LATEST_PROTOCOL };
     }
     function end() {
+      if (state.ended) return;
+      state.ended = true;
+      peers.delete(handle);
       for (const stop of requests.values()) stop.abort();
       if (live.delete(handle)) handler.connections(live.size);
-      next(handle);
+      // listen() itself reports a listener that ends before its socket is ready.
+      if (state.ready && release(handle)) retry();
     }
-    handle.onOutput('stderr', () => {});
+    handle.onOutput('stderr', chunk => { if (state.stderr.length < 1000) state.stderr += chunk; });
     handle.onOutput('stdout', chunk => {
-      if (!live.has(handle)) {
+      if (state.ended) return;
+      if (!state.served) {
+        state.served = true;
+        retries = 0;
         live.add(handle);
         handler.connections(live.size);
-        next(handle);
+        if (release(handle)) replace();
       }
       buffer += chunk;
       const lines = buffer.split('\n');
@@ -121,16 +170,19 @@ export function createRelay(platform: Platform, dir: string, id: string, handler
     });
     handle.onExit(end);
     handle.onError(end);
-    peers.set(handle, write);
+    if (!state.ended) peers.set(handle, write);
+    return state;
   }
   const peers = new Map<ProcessHandle, (message: Loose) => void>();
 
   return {
-    command: NC, args: ['-U', path], ready,
+    command: NC, args: ['-U', path],
+    ready() { retries = 0; return ready(); },
     notify(message) { for (const handle of live) peers.get(handle)?.({ method: message.method, params: message.params }); },
     close() {
       if (closed) return;
       closed = true;
+      if (retryTimer) clearTimeout(retryTimer);
       for (const handle of [listener, ...live]) void handle?.kill('SIGTERM').catch(() => {});
       void remove().catch(() => {});
     },

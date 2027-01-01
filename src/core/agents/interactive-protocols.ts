@@ -12,6 +12,7 @@ import { codexAppEvents } from './codex-app-events.js';
 import { array, finite, isRecord, numeric, record, records, text, type CliRecord } from './cli-data.js';
 import type { AgentEvent, AgentOptions } from './common.js';
 import type { DoneEvent } from './stream-state.js';
+import type { SandboxExit } from '../types.js';
 
 export type RpcId = string | number;
 export type RpcFinish = (event: DoneEvent | null, hold?: boolean) => void;
@@ -38,6 +39,8 @@ export interface InteractiveOptions {
 const lines = (...items: unknown[]) => items.map(text).filter(Boolean).join('\n');
 
 const done = (status: DoneEvent['status']): DoneEvent => ({ type: 'done', status });
+// Any value other than a plain "no" counts, so an unknown shape is asked about instead of allowed.
+const leavesAcpSandbox = (value: unknown) => ![undefined, null, false, '', 'false'].includes(value as null);
 const keyOf = (id: RpcId) => typeof id + ':' + id;
 
 export function interactiveProtocol(options: InteractiveOptions, send: RpcWrite, emit: Emit, finish: RpcFinish) {
@@ -112,12 +115,12 @@ export function interactiveProtocol(options: InteractiveOptions, send: RpcWrite,
     finish(done('error'));
   };
   // Like `codex exec`, an Auto worktree chat stays in the workspace sandbox and others run without one. Auto still asks
-  // about commands that Codex's own rules guard (`rm -f`), which `never` rejects without any event; leaving the
-  // sandbox stays refused.
+  // about commands that Codex's own rules guard (`rm -f`), which `never` rejects without any event, and
+  // before a command leaves the sandbox.
   const auto = codex && preset === 'edit';
   const sandboxed = !auto || Boolean(options.protectWrites);
   const policy = { approvalPolicy: auto
-    ? { granular: { sandbox_approval: false, rules: true, mcp_elicitations: false } } : 'on-request', approvalsReviewer: 'user' };
+    ? { granular: { sandbox_approval: sandboxed, rules: true, mcp_elicitations: false } } : 'on-request', approvalsReviewer: 'user' };
   const codexEvents = codex ? codexAppEvents({
     emit, tools, publishPlan, finish,
     fail: error => {
@@ -223,8 +226,9 @@ export function interactiveProtocol(options: InteractiveOptions, send: RpcWrite,
           }
         }
         const modeCfg = findOpt('mode');
-        const desiredMode = preset === 'read' ? 'plan' : preset === 'edit' ? 'auto' : '';
-        if (modeCfg && desiredMode && hasVal(modeCfg, desiredMode) && modeCfg.currentValue !== desiredMode) {
+        // `auto` leaves the CLI sandbox without asking, so Tanya and write-limited Auto use the mode that asks.
+        const desiredMode = preset === 'read' ? 'plan' : preset === 'edit' && !options.protectWrites ? 'auto' : 'default';
+        if (modeCfg && hasVal(modeCfg, desiredMode) && modeCfg.currentValue !== desiredMode) {
           configQueue.push({ configId: text(modeCfg.id), value: desiredMode });
         }
         if (configQueue.length) {
@@ -257,7 +261,7 @@ export function interactiveProtocol(options: InteractiveOptions, send: RpcWrite,
     const key = keyOf(id);
     if (seenRequests.has(key)) return;
     seenRequests.add(key);
-    let card: { tool: string; write: boolean; detail: string };
+    let card: { tool: string; write: boolean; detail: string; sandboxExit?: SandboxExit };
     let decide: (allow: boolean) => CliRecord;
     const relevant = active && (codexEvents ? codexEvents.owns(p) : p.sessionId === session);
     if (codex && ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'].includes(method)) {
@@ -278,8 +282,11 @@ export function interactiveProtocol(options: InteractiveOptions, send: RpcWrite,
           return reply(id, { decision: 'decline' });
         }
       }
+      const exits = sandboxed && !file && Boolean(command) && !host;
       card = { tool: file ? 'Perubahan file' : 'Perintah Codex', write: file,
-        detail: lines(file ? paths : command, host, p.cwd, p.grantRoot, p.reason, 'Izin ini dapat melampaui sandbox folder kerja.') };
+        detail: lines(file ? paths : command, host, p.cwd, p.grantRoot, p.reason,
+          exits ? '' : 'Izin ini dapat melampaui sandbox folder kerja.'),
+        ...(exits ? { sandboxExit: { command, cwd: text(p.cwd) || cwd } } : {}) };
       decide = allow => ({ decision: allow ? 'accept' : 'decline' });
     } else if (codex && method === 'item/permissions/requestApproval') {
       // A turn-wide grant outlives a single action. Never translate it into a one-click action.
@@ -323,8 +330,10 @@ export function interactiveProtocol(options: InteractiveOptions, send: RpcWrite,
         emit({ type: 'denied', tool: title, path: allPaths[0], write });
         return reply(id, decide(false));
       }
-      if (preset === 'edit') return reply(id, decide(true));
-      card = { tool: title, write, detail: lines(command, allPaths.join('\n')) };
+      const exits = leavesAcpSandbox(raw.BypassSandbox);
+      if (preset === 'edit' && !(exits && options.protectWrites)) return reply(id, decide(true));
+      card = { tool: title, write, detail: lines(command, allPaths.join('\n')),
+        ...(exits ? { sandboxExit: { command, ...(execCwd ? { cwd: execCwd } : {}) } } : {}) };
     } else {
       return send({ id, error: { code: -32601, message: 'Permintaan tidak didukung.' } });
     }

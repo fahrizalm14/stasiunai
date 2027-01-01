@@ -1,6 +1,6 @@
 import { runGit } from '../git.js';
 import type { HostPlatform } from '../../platform/sessions.js';
-import { permissionPreset, type AgentOptions } from './common.js';
+import { claudeAsks, permissionPreset, type AgentOptions } from './common.js';
 
 /**
  * `blockWritesOutsideWorkingDirectories` covers only the file tools, so a write-limited chat (worktree,
@@ -8,6 +8,14 @@ import { permissionPreset, type AgentOptions } from './common.js';
  */
 export function needsShellSandbox(opts: AgentOptions) {
   return Boolean(opts.protectWrites && !opts.minimal && permissionPreset(opts.permission) !== 'read');
+}
+
+/**
+ * Auto inside the sandbox with a user to ask. `bypassPermissions` would leave the sandbox without a prompt, so
+ * this turn runs in the default mode and the app allows everything the sandbox does not decide.
+ */
+export function asksToLeaveSandbox(opts: AgentOptions) {
+  return needsShellSandbox(opts) && claudeAsks(opts) && permissionPreset(opts.permission) === 'edit';
 }
 
 /**
@@ -26,15 +34,17 @@ export async function sharedGitDirs(platform: HostPlatform, dirs: readonly strin
 }
 
 /**
- * Fails closed: no unsandboxed retry and no start without a sandbox. Approval prompts stay as the preset
- * decides. `gh` needs the system TLS service and dev servers need local ports. Package caches move to the
- * sandbox temp folder because the ones in home are outside the chosen folders.
+ * Never starts without a sandbox. A blocked command may run again outside it only through a prompt, so a turn
+ * without a user to ask has no such retry. Auto runs sandboxed commands without prompts. `gh` needs the system
+ * TLS service and dev servers need local ports. Package caches move to the sandbox temp folder because the ones
+ * in home are outside the chosen folders.
  */
-export function shellSandbox(gitDirs: readonly string[]) {
+export function shellSandbox(opts: AgentOptions, gitDirs: readonly string[]) {
   return {
     env: { npm_config_cache: '/tmp/claude/npm-cache', BUN_INSTALL_CACHE_DIR: '/tmp/claude/bun-cache' },
     sandbox: {
-      enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, autoAllowBashIfSandboxed: false,
+      enabled: true, failIfUnavailable: true,
+      allowUnsandboxedCommands: claudeAsks(opts), autoAllowBashIfSandboxed: asksToLeaveSandbox(opts),
       enableWeakerNetworkIsolation: true, network: { allowLocalBinding: true },
       ...(gitDirs.length ? { filesystem: {
         allowWrite: [...gitDirs],
