@@ -78,9 +78,10 @@
 .composer-textarea {
   width: 100%;
   display: block;
-  min-height: 44px;
-  max-height: min(240px, 36vh);
+  min-height: 2lh;
+  max-height: 5lh;
   resize: none;
+  overflow-y: auto;
   overscroll-behavior-y: contain;
   border: 0;
   background: transparent;
@@ -93,11 +94,6 @@
 
 .composer-textarea:focus {
   outline: none;
-}
-
-/* Inside an ongoing chat the draft starts at one line so the conversation keeps the space. */
-.composer-shell:not(.is-chat-start) .composer-textarea {
-  min-height: 20px;
 }
 
 .composer-shell:not(.is-chat-start) {
