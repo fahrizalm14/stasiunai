@@ -93,7 +93,7 @@ test('stores ordered folder selections, rejects aliases and rolls back invalid c
   expect(await store.listProjectFolders('project')).toMatchObject([{ primary: false }, { id: extra, primary: true }]);
   await store.updateProject('project', { path: replacement });
   expect(await store.getEffectiveChatLocations('chat')).toMatchObject([
-    { workingPath: first, position: 0 }, { workingPath: second, position: 1 },
+    { workingPath: second, position: 0 }, { workingPath: first, position: 1 },
   ]);
   await store.saveAgentSession({ conversationId: 'chat', agent: 'codex', sessionId: 'bound' });
   await expect(store.selectChatFolders('chat', [extra])).rejects.toThrow();

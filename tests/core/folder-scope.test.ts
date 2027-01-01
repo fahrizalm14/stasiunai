@@ -37,36 +37,34 @@ describe('resolveFolderScope', () => {
     expect(resolved.locations).toEqual(['/home/user/.stasiunai/projects/proj-1/workspace']);
   });
 
-  test('new chat in foldered project includes all folders with primary first', () => {
+  test('new chat in foldered project uses the workspace and includes all folders in project order', () => {
     const resolved = resolveFolderScope(project, fourFolders, null);
     expect(resolved.valid).toBe(true);
-    expect(resolved.cwd).toBe('/repo/web');
-    expect(resolved.additionalDirs).toEqual(['/repo/api', '/repo/docs', '/repo/mobile']);
-    expect(resolved.selectedIds).toEqual(['f-web', 'f-api', 'f-docs', 'f-mobile']);
+    expect(resolved.cwd).toBe(`${project.internalPath}/workspace`);
+    expect(resolved.additionalDirs).toEqual(['/repo/api', '/repo/web', '/repo/docs', '/repo/mobile']);
+    expect(resolved.selectedIds).toEqual(['f-api', 'f-web', 'f-docs', 'f-mobile']);
     expect(resolveFolderScope(project, fourFolders)).toEqual(resolved);
   });
 
-  test('deterministic cwd puts primary first when selected', () => {
+  test('a primary flag cannot reorder the selection', () => {
     const resolved = resolveFolderScope(project, fourFolders, ['f-mobile', 'f-api', 'f-web']);
     expect(resolved.valid).toBe(true);
-    expect(resolved.cwd).toBe('/repo/web');
-    expect(resolved.additionalDirs).toEqual(['/repo/api', '/repo/mobile']);
-    expect(resolved.selectedIds).toEqual(['f-web', 'f-api', 'f-mobile']);
+    expect(resolved.cwd).toBe(`${project.internalPath}/workspace`);
+    expect(resolved.additionalDirs).toEqual(['/repo/api', '/repo/web', '/repo/mobile']);
+    expect(resolved.selectedIds).toEqual(['f-api', 'f-web', 'f-mobile']);
   });
 
-  test('deterministic cwd uses first selected in project order and excludes unselected primary', () => {
+  test('narrowing the scope keeps the workspace and excludes other repositories', () => {
     const resolved = resolveFolderScope(project, fourFolders, ['f-mobile', 'f-docs']);
     expect(resolved.valid).toBe(true);
-    expect(resolved.cwd).toBe('/repo/docs');
-    expect(resolved.additionalDirs).toEqual(['/repo/mobile']);
+    expect(resolved.cwd).toBe(`${project.internalPath}/workspace`);
+    expect(resolved.additionalDirs).toEqual(['/repo/docs', '/repo/mobile']);
     expect(resolved.locations).not.toContain('/repo/web');
   });
 
-  test('rejects empty selection for foldered project', () => {
-    const resolved = resolveFolderScope(project, fourFolders, []);
-    expect(resolved.valid).toBe(false);
-    expect(resolved.cwd).toBe('');
-    expect(resolved.error).toContain('minimal satu folder');
+  test('empty selection uses the whole project but stale IDs never expand access', () => {
+    expect(resolveFolderScope(project, fourFolders, [])).toEqual(resolveFolderScope(project, fourFolders));
+    expect(resolveFolderScope(project, fourFolders, ['missing']).valid).toBe(false);
   });
 });
 
@@ -104,13 +102,12 @@ describe('evaluateScopeSupport capability matrix', () => {
 });
 
 describe('scope labels, locking, non-Git worktree exclusions, and normalization', () => {
-  test('formatScopePillLabel distinguishes empty, single-folder, multi-folder, and invalid empty selection', () => {
+  test('formatScopePillLabel distinguishes empty, single-folder, multi-folder, and implicit whole project', () => {
     expect(formatScopePillLabel(project, [], null).text).toBe('Workspace proyek');
     expect(formatScopePillLabel(project, [fourFolders[1]], ['f-web']).text).toBe('web');
     expect(formatScopePillLabel(project, fourFolders, ['f-web', 'f-api']).text).toBe('2 dari 4 folder');
     const emptySel = formatScopePillLabel(project, fourFolders, []);
-    expect(emptySel.emptySelection).toBe(true);
-    expect(emptySel.text).toBe('Pilih folder');
+    expect(emptySel.text).toBe('4 dari 4 folder');
   });
 
   test('isScopeLocked locks when session, message, or worktree exists', () => {

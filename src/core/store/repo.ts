@@ -134,9 +134,10 @@ export async function openStore(
       setupCommand = null, id = crypto.randomUUID(), createdAt = Date.now(), updatedAt = createdAt,
     }: NewProject): Promise<ProjectRecord | null> {
       const internalPath = projectStoragePath(await platform.fs.home(), id);
-      const location = await projectFolderLocation(platform, path, true);
-      if (!location && additionalFolders.length) throw new Error('Pilih folder utama proyek.');
-      const extras = await Promise.all(additionalFolders.map(async (path, index) => {
+      // Keep the legacy path column in sync even when callers only supply a folder list.
+      const [first = '', ...remaining] = path.trim() ? [path, ...additionalFolders] : additionalFolders;
+      const location = await projectFolderLocation(platform, first, true);
+      const extras = await Promise.all(remaining.map(async (path, index) => {
         const location = await projectFolderLocation(platform, path);
         if (!location) throw new Error('Path folder proyek tidak valid.');
         return { ...location, id: crypto.randomUUID(), position: index + 1 };

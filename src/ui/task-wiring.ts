@@ -338,7 +338,7 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
         conv.selectedFolderIds,
       );
       if (!scope.valid) {
-        toast(scope.error || 'Pilih minimal satu folder proyek sebelum mengirim pesan.', { tone: 'warning' });
+        toast(scope.error || 'Cakupan folder sudah berubah. Pilih ulang folder proyek.', { tone: 'warning' });
         return false;
       }
     }
@@ -368,7 +368,7 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
     }
     await worktrees.check(conv);
     const policy = project?.worktreePolicy ?? 'ask';
-    if (policy === 'auto' && !conv.worktree && !conv.messages.length && !conv.additionalDirs?.length && queue.folderConflict(conv)) {
+    if (policy === 'auto' && !conv.worktree && !conv.messages.length && (conv.additionalDirs?.length ?? 0) <= (project?.internalPath ? 1 : 0) && queue.folderConflict(conv)) {
       const base = conv.gitBase ?? await worktrees.inspect(conv).catch(() => null);
       if (base) {
         try {

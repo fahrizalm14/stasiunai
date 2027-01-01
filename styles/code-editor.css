@@ -232,6 +232,20 @@
   -webkit-user-select: none;
 }
 
+.editor-explorer.has-linked-roots {
+  overflow-y: auto;
+}
+
+.editor-explorer.has-linked-roots > .editor-tree-list,
+.editor-linked-root {
+  flex: 0 0 auto;
+  max-height: 42vh;
+}
+
+.editor-linked-root {
+  border-top: 1px solid var(--border-divider);
+}
+
 .editor-explorer-head {
   display: flex;
   align-items: center;

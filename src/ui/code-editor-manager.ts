@@ -23,6 +23,8 @@ export function createCodeEditorManager(opts: Parameters<typeof createCodeEditor
 
   const windows: Map<string, { editor: ReturnType<typeof createCodeEditorWindow>, slot: number }> = new Map();
   let currentCwd = '~';
+  let linked: string[] = [];
+  type EditorScope = { cwd?: string | null, additionalDirs?: readonly string[] };
 
   /** Put one window above the others, so a file never opens behind another editor. */
   function bringToFront(editor: ReturnType<typeof createCodeEditorWindow>) {
@@ -59,6 +61,10 @@ export function createCodeEditorManager(opts: Parameters<typeof createCodeEditor
     const editor = createCodeEditorWindow({
       ...opts,
       cwd: key,
+      openLinkedFile: (root, relPath) => {
+        setOpen(true, root);
+        return ensure(root).openFile(relPath);
+      },
       windowSlot: slot,
       titleId: `code-editor-title-${slot}`,
       registerShortcut: false,
@@ -68,6 +74,7 @@ export function createCodeEditorManager(opts: Parameters<typeof createCodeEditor
       },
     });
     windows.set(key, { editor, slot });
+    if (key === folderKey(currentCwd)) editor.setLinkedRoots(linked);
     editor.el.addEventListener('pointerdown', () => bringToFront(editor), { capture: true });
     return editor;
   }
@@ -108,17 +115,19 @@ export function createCodeEditorManager(opts: Parameters<typeof createCodeEditor
       return editor.openFile(relPath);
     },
     /** The showing chat only decides which window the button and shortcut act on. */
-    setConversation(conv: { cwd?: string | null } | null) {
+    setConversation(conv: EditorScope | null) {
       currentCwd = conv?.cwd || '~';
+      linked = [...new Set((conv?.additionalDirs ?? []).map(folderKey))].filter(path => path !== folderKey(currentCwd));
+      current()?.setLinkedRoots(linked);
       syncToggle();
     },
     hasDirtyFiles: () => [...windows.values()].some(entry => entry.editor.hasDirtyFiles()),
     refreshTheme: () => { for (const entry of windows.values()) entry.editor.refreshTheme(); },
-    async onTurnDone(conv: { id?: string, cwd?: string | null } | null) {
+    async onTurnDone(conv: EditorScope & { id?: string } | null) {
       // A turn can change the chat's working folder, the folder it delivers files to, and folders the user allowed.
       const output = conv?.id ? `/${chatOutputSuffix(conv.id)}` : '';
       const changed = [...windows].filter(([key]) => key === folderKey(conv?.cwd) || (output && key.endsWith(output))
-        || opts.isGrantedFolder?.(key));
+        || conv?.additionalDirs?.some(path => folderKey(path) === key) || opts.isGrantedFolder?.(key));
       await Promise.all(changed.map(([key, entry]) => entry.editor.onTurnDone({ ...conv, cwd: key })));
     },
     getWindow: (cwd?: string) => windows.get(folderKey(cwd))?.editor ?? null,

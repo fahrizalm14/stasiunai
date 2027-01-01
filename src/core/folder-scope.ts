@@ -78,13 +78,12 @@ function emptyWorkspacePath(project: ScopeProjectRef | null | undefined): string
   return project?.path || '~';
 }
 
-/**
- * Resolve the effective working directories for a project chat.
- * - Empty projects (0 registered folders) use the built-in project workspace.
- * - Foldered projects default to all folders when `selectedIds` is omitted.
- * - Deterministic `cwd`: primary folder if selected; otherwise first selected folder in project order.
- * - Never includes an unselected primary folder.
- */
+/** The workspace is the process root. Only linked folders belong in chat_folders. */
+export function workingDirectories(internalPath: string | null | undefined, paths: string[]) {
+  const workspace = internalPath ? internalPath.replace(/\/+$/, '') + '/workspace' : paths[0];
+  return { cwd: workspace, additionalDirs: paths.filter(path => path !== workspace) };
+}
+
 export function resolveFolderScope(
   project: ScopeProjectRef | null | undefined,
   folders: readonly ScopeFolder[],
@@ -103,7 +102,7 @@ export function resolveFolderScope(
   }
 
   const orderedFolders = sortProjectFolders(folders);
-  const selected = selectedIds == null ? null : new Set(selectedIds);
+  const selected = !selectedIds?.length ? null : new Set(selectedIds);
   const chosen = selected ? orderedFolders.filter(folder => selected.has(folder.id)) : orderedFolders;
 
   if (chosen.length === 0) {
@@ -114,22 +113,15 @@ export function resolveFolderScope(
       selectedIds: [],
       locations: [],
       valid: false,
-      error: 'Pilih minimal satu folder proyek sebelum mengirim pesan.',
+      error: 'Folder pilihan sudah tidak terhubung. Pilih ulang cakupan proyek.',
     };
   }
 
-  // Deterministic cwd: primary folder first only if it is selected; otherwise project position order.
-  const selectedPrimary = chosen.find(folder => folder.primary);
-  const deterministic = selectedPrimary
-    ? [selectedPrimary, ...chosen.filter(folder => folder.id !== selectedPrimary.id)]
-    : chosen;
-
-  const locations = deterministic.map(folder => folder.path);
+  const locations = chosen.map(folder => folder.path);
   return {
     isEmptyProject: false,
-    cwd: locations[0],
-    additionalDirs: locations.slice(1),
-    selectedIds: deterministic.map(folder => folder.id),
+    ...workingDirectories(project.internalPath, locations),
+    selectedIds: chosen.map(folder => folder.id),
     locations,
     valid: true,
   };

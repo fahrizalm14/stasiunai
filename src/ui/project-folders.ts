@@ -100,7 +100,6 @@ export function createProjectFolders(
       rowActions.className = 'form-path-row';
       const title = createUiElement('div', 'project-item-title');
       title.append(createUiElement('span', 'project-item-name', folder.name));
-      if (folder.primary) title.append(createUiElement('span', 'ui-option-badge', 'Utama'));
       if (folder.info) {
         title.append(createUiElement('span', 'ui-option-badge', folder.info.root
           ? `Git · ${folder.info.branch || 'HEAD terlepas'}` : 'Folder biasa'));
@@ -111,7 +110,6 @@ export function createProjectFolders(
       meta.append(title, path);
       if (!folder.info) meta.append(createUiElement('p', 'project-item-warning is-danger', 'Folder tidak ditemukan atau lokasi berubah'));
       if (folder.overlaps) meta.append(createUiElement('p', 'project-item-warning', 'Cakupan bertumpuk dengan folder lain di proyek ini.'));
-      if (!folder.primary && folder.info) rowActions.append(button('Jadikan utama', () => void mutate(pid => change(pid, folder.id, 'primary'))));
       rowActions.append(
         button('Hubungkan ulang', () => pick(folder.path, (pid, path) => change(pid, folder.id, 'reconnect', path))),
         button('Lepaskan', () => {
@@ -122,7 +120,7 @@ export function createProjectFolders(
           }
           decision.replaceChildren(
             createFormHint(folders.length === 1
-              ? 'Chat baru akan memakai folder kerja bawaan. Chat terkait harus memilih ulang folder kerja. Berkas di disk tetap tersimpan.'
+              ? 'Chat baru akan memakai workspace proyek. Chat terkait harus memilih ulang folder kerja. Berkas di disk tetap tersimpan.'
               : 'Chat terkait harus memilih ulang folder kerja. Berkas di disk tetap tersimpan.'),
             button('Konfirmasi lepaskan', () => void mutate(pid => change(pid, folder.id, 'detach'))),
             button('Batal', () => decision.replaceChildren()),
@@ -198,7 +196,7 @@ export function createProjectFolders(
     ] : []),
   );
 
-  const openWorkspace = button('Buka folder kerja bawaan', () => void run(handlers.openWorkspace));
+  const openWorkspace = button('Buka workspace proyek', () => void run(handlers.openWorkspace));
   const body = document.createElement('div');
   body.className = 'project-folders';
   body.append(list, decision, note, actions, ...(clonePanel ? [clonePanel.el] : []), workspace, openWorkspace);
@@ -222,8 +220,8 @@ export function createProjectFolders(
       decision.replaceChildren();
       note.textContent = '';
       workspace.textContent = project?.internalPath
-        ? `Folder kerja bawaan · ${project.internalPath}/workspace`
-        : 'Folder kerja bawaan akan disiapkan jika proyek dibuat tanpa folder lokal.';
+        ? `Workspace proyek · ${project.internalPath}/workspace`
+        : 'Setiap proyek memiliki workspace sendiri. Tanpa pilihan khusus, chat mencakup semua folder terhubung.';
       if (id && available) {
         const current = generation;
         void refresh(id).catch(error => {

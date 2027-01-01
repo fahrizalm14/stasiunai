@@ -34,7 +34,7 @@ export function openFolderScopeMenu(
     conv.selectedFolderIds,
   );
   let selected = new Set<string>(
-    conv.selectedFolderIds != null ? conv.selectedFolderIds : initialScope.selectedIds,
+    initialScope.selectedIds,
   );
 
   const root = document.createElement('div');
@@ -50,8 +50,8 @@ export function openFolderScopeMenu(
     );
     const allSelected = folders.length > 0 && selectedList.length === folders.length;
     const initialSet = new Set(initialScope.selectedIds);
-    const selectionChanged = selectedList.length !== initialSet.size
-      || selectedList.some(id => !initialSet.has(id));
+    const selectionChanged = preview.selectedIds.length !== initialSet.size
+      || preview.selectedIds.some(id => !initialSet.has(id));
 
     const header = document.createElement('div');
     header.className = 'folder-scope-header';
@@ -65,13 +65,12 @@ export function openFolderScopeMenu(
         variant: 'ghost',
         size: 'sm',
         className: 'folder-scope-select-all',
-        label: allSelected ? 'Folder utama saja' : 'Pilih semua',
+        label: allSelected ? 'Hapus pilihan' : 'Pilih semua',
       });
       selectAllBtn.addEventListener('click', (event) => {
         event.stopPropagation();
         if (allSelected) {
-          const primary = folders.find(folder => folder.primary) ?? folders[0];
-          selected = primary ? new Set([primary.id]) : new Set();
+          selected.clear();
         } else {
           selected = new Set(folders.map(folder => folder.id));
         }
@@ -95,6 +94,10 @@ export function openFolderScopeMenu(
       empty.textContent = 'Proyek ini belum memiliki folder terdaftar dan bekerja di workspace bawaan proyek.';
       root.appendChild(empty);
     } else {
+      const hint = document.createElement('div');
+      hint.className = 'folder-scope-empty';
+      hint.textContent = 'Tanpa pilihan, chat memakai semua folder. Centang folder untuk membatasi cakupan.';
+      root.appendChild(hint);
       const list = document.createElement('div');
       list.className = 'folder-scope-list';
       list.setAttribute('role', 'group');
@@ -126,12 +129,7 @@ export function openFolderScopeMenu(
         nameEl.textContent = folder.name || folder.path;
         top.appendChild(nameEl);
 
-        if (folder.primary) {
-          const primaryBadge = document.createElement('span');
-          primaryBadge.className = 'folder-scope-badge';
-          primaryBadge.textContent = 'Utama';
-          top.appendChild(primaryBadge);
-        }
+
 
         if (folder.isGit) {
           const branchBadge = document.createElement('span');
@@ -157,7 +155,7 @@ export function openFolderScopeMenu(
     if (folders.length > 0 && !preview.valid) {
       const err = document.createElement('div');
       err.className = 'folder-scope-notice is-error';
-      err.textContent = preview.error || 'Pilih minimal satu folder proyek sebelum mengirim pesan.';
+      err.textContent = preview.error || 'Cakupan folder sudah berubah. Pilih ulang folder proyek.';
       root.appendChild(err);
     } else if (preview.valid) {
       const support = evaluateScopeSupport({

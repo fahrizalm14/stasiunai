@@ -58,7 +58,7 @@ export function createChatMoveStore(db: SqliteClient) {
         DELETE FROM chat_folders WHERE conversation_id = :conversationId AND ${allowed};
         DELETE FROM detached_chat_folders WHERE conversation_id = :conversationId AND ${allowed};
         INSERT INTO chat_folders (conversation_id, folder_id, origin_path, working_path, mode, position)
-        SELECT :conversationId, f.id, f.path, f.path, 'local', row_number() OVER (ORDER BY f.is_primary DESC, input.key) - 1
+        SELECT :conversationId, f.id, f.path, f.path, 'local', row_number() OVER (ORDER BY input.key) - 1
         FROM json_each(:folderIds) input JOIN project_folders f ON f.id = input.value WHERE ${allowed};
         INSERT INTO chat_folders (conversation_id, folder_id, origin_path, working_path, mode, position, legacy)
         SELECT conversation_id, folder_id, origin_path, working_path, mode, 0, 1 FROM legacy_chat_locations

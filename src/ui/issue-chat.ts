@@ -39,7 +39,7 @@ export function createIssueChat({ store, createNewChat, editText, toast }: Issue
       toast(t('panel.issues.chat_failed'), { tone: 'error' });
       return false;
     }
-    if (conv.cwd !== folder) {
+    if (!conv.additionalDirs?.length && conv.cwd !== folder) {
       conv.cwd = folder;
       store.notify();
     }

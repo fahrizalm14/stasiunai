@@ -124,14 +124,14 @@ export function createFolderStore(platform: Platform, db: SqliteClient) {
       if (!result?.allowed) throw new Error('Folder tidak tersedia atau masih dipakai oleh tugas chat.');
     },
 
-    /** Store the initial selection atomically, using the primary folder as cwd only if selected. */
+    /** Store the initial selection atomically, preserving the project folder order. */
     async selectChatFolders(conversationId: string, folderIds: readonly string[]): Promise<void> {
       if (!folderIds.length) throw new Error('Pilih minimal satu folder.');
       await db.transaction(`
         DELETE FROM chat_folders WHERE conversation_id = :conversationId;
         INSERT INTO chat_folders (conversation_id, folder_id, origin_path, working_path, mode, position)
         SELECT :conversationId, f.id, f.path, f.path, 'local',
-          row_number() OVER (ORDER BY f.is_primary DESC, input.key) - 1
+          row_number() OVER (ORDER BY input.key) - 1
         FROM json_each(:folderIds) input
         LEFT JOIN conversations c ON c.id = :conversationId AND c.worktree_path IS NULL
           AND NOT EXISTS (SELECT 1 FROM agent_sessions WHERE conversation_id = c.id)

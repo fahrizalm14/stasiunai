@@ -181,7 +181,7 @@ export function createProjectService(platform: Platform, store: Store) {
       checkWorktreePolicy(input);
       const id = input.id ?? crypto.randomUUID();
       const home = await platform.fs.home();
-      try { await ensureProjectStorage(platform, projectStoragePath(home, id), !input.path); }
+      try { await ensureProjectStorage(platform, projectStoragePath(home, id), true); }
       catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
         const label = input.path ? 'Penyimpanan proyek' : 'Workspace proyek';
@@ -212,7 +212,7 @@ export function createProjectService(platform: Platform, store: Store) {
         model: view?.defaultModel ?? global.model,
         effort: view?.defaultEffort ?? global.effort ?? 'medium',
         permission: view?.permission ?? global.permission ?? 'edit',
-        cwd: view ? view.path || (view.internalPath ? `${view.internalPath}/workspace` : undefined) : global.cwd ?? '~',
+        cwd: view ? view.internalPath ? await workspace(view.id) : view.path || undefined : global.cwd ?? '~',
       };
     },
   };
