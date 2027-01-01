@@ -403,6 +403,10 @@ test('sidebar groups project conversations under projects without filter mode an
   const recentList = requireElement(root, '.recent-conv-list');
   expect(recentList.textContent).toContain('Chat umum');
   expect(recentList.textContent).not.toContain('Chat proyek');
+  const scrollBody = requireElement(root, '.sidebar-scroll');
+  const sections = Array.from(scrollBody.children);
+  const projects = requireElement(root, '.project-list');
+  expect(sections.indexOf(projects.parentElement!)).toBeLessThan(sections.indexOf(recentList.parentElement!));
 
   // Clicking project row expands it and saves state to localStorage; clicking again collapses it
   const projBtn = requireElement(root, '.project-item');
