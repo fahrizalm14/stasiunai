@@ -10,7 +10,18 @@ import { inTemp } from '../temp.js';
 import { requireAll, requireElement, requireMatch, waitFor, withDOM, type TestElement } from './dom-fixture.js';
 import { conversationFixture, partial } from './partial-fixtures.js';
 
-const base = createNodePlatform();
+const host = createNodePlatform();
+let pending = 0;
+const base: Platform = { ...host, proc: { ...host.proc, run: async (...args) => {
+  pending += 1;
+  try { return await host.proc.run(...args); } finally { pending -= 1; }
+} } };
+/** The panel keeps loading diffs after its list renders. Let it finish while the test DOM and repos still exist. */
+async function settle() {
+  const deadline = Date.now() + 4_000;
+  for (let quiet = 0; quiet < 5 && Date.now() < deadline; quiet = pending ? 0 : quiet + 1) await Bun.sleep(5);
+  expect(pending).toBe(0);
+}
 const git = async (cwd: string, ...args: string[]) => {
   const res = await base.proc.run('/usr/bin/git', args, { cwd });
   if (res.code !== 0) throw new Error(res.stderr);
@@ -87,6 +98,7 @@ test('Changes and Git Graph follow the selected repo, and plain folders offer no
 
   panel.setTab('graph');
   await waitFor(() => shell.querySelector('.git-graph-subject')?.textContent, 'awal api');
+  await settle();
 })), 20_000);
 
 test('commit all waits for review, shows a partial failure, and retries only the failed repo', () => withDOM(root => inTemp(async raw => {
@@ -129,6 +141,7 @@ test('commit all waits for review, shows a partial failure, and retries only the
   click(button(dialog, 'Coba lagi'));
   await waitFor(() => status('f1'), 'done');
   expect([await commits(web), await commits(api)]).toEqual([2, 2]);
+  await settle();
 })), 20_000);
 
 test('a chat with one folder keeps the panel without a repo list', () => withDOM(root => inTemp(async raw => {
@@ -141,6 +154,7 @@ test('a chat with one folder keeps the panel without a repo list', () => withDOM
   await waitFor(() => (shell.textContent ?? '').includes('web.txt'), true);
   expect(requireElement(shell, '.panel-repos').hidden).toBe(true);
   expect(requireAll(shell, '.panel-repo-picker').every(item => item.hidden)).toBe(true);
+  await settle();
 })), 20_000);
 
 test('running chats are found by every folder they work in', () => {

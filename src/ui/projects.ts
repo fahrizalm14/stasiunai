@@ -391,6 +391,11 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
       nameInput.focus();
       return;
     }
+    if (folders?.awaitingLocation) {
+      errorEl.textContent = 'Pilih dulu root repository atau folder pilihan, atau batalkan penambahan folder.';
+      errorEl.hidden = false;
+      return;
+    }
     errorEl.hidden = true;
     setButtonBusy(submitBtn, true, editingProject ? 'Menyimpan…' : 'Membuat…');
 

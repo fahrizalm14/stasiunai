@@ -11,6 +11,7 @@ Adapter mengubah keluaran menjadi event StasiunAI. Status terminal `done.status`
 ## Jalur runtime saat ini
 
 - Claude Code menerima prompt melalui stdin dalam mode `--input-format stream-json` dan mengembalikan JSONL. Pada Tanya, `--permission-prompt-tool stdio` mengaktifkan `control_request` dengan subtipe `can_use_tool`.
+- Pada giliran Claude Code yang dibatasi tulisnya (worktree, beberapa folder, atau tanpa proyek), Auto dan Tanya menjalankan shell dalam sandbox OS. Tulisan di luar folder terpilih ditolak. Commit, `bun install`, `gh`, dan git lewat HTTPS berjalan; git lewat SSH ditolak karena kunci SSH tidak tersedia di sandbox. Push repo SSH lewat panel Git, yang berjalan di luar sandbox.
 - Codex memakai `exec --json` pada Plan, side chat, tugas internal, dan remote. Tanya dan Auto memakai JSON-RPC lewat `app-server --stdio`, membuka thread dengan `thread/start` atau `thread/resume`, lalu memulai giliran dengan `turn/start`. Adapter menanggapi permintaan izin perintah dan perubahan file dengan keputusan untuk satu tindakan.
 - Antigravity lokal memakai `agy acp`. Adapter memuat sesi dengan `session/new` atau `session/load`, mengirim prompt lewat `session/prompt`, dan menerima teks serta pembaruan alat lewat `session/update`. Jalur Tanya menanggapi `session/request_permission` dengan pilihan sekali pakai. Remote memakai keluaran JSONL di bagian rekaman Antigravity.
 

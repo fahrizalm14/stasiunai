@@ -28,7 +28,9 @@ export function createProjectFolders(
 ) {
   const { section, card } = createSettingsSection('Folder & Repository');
   const list = document.createElement('div');
+  list.className = 'project-folder-list';
   const decision = document.createElement('div');
+  decision.className = 'project-folder-decision';
   const note = line('');
   note.setAttribute('role', 'status');
   const workspace = line('');
@@ -37,6 +39,7 @@ export function createProjectFolders(
   let generation = 0;
   let busy = false;
   let creating = false;
+  let locationPrompt: HTMLElement | null = null;
   let drafts: Awaited<ReturnType<ProjectFolderHandlers['list']>> = [];
 
   function draftPrimary() { return drafts.find(folder => folder.primary)?.path ?? ''; }
@@ -97,14 +100,17 @@ export function createProjectFolders(
     list.replaceChildren();
     for (const folder of folders) {
       const row = document.createElement('div');
+      row.className = 'project-folder-row';
+      const rowActions = document.createElement('div');
+      rowActions.className = 'form-path-row';
       const title = document.createElement('strong');
       title.textContent = folder.name + (folder.primary ? ' · Utama' : '');
       const status = !folder.info ? 'Folder tidak ditemukan atau lokasi berubah'
         : folder.info.root ? `Git · ${folder.info.branch || 'HEAD terlepas'}` : 'Folder biasa';
       row.append(title, line(folder.path), line(status));
       if (folder.overlaps) row.append(line('Cakupan bertumpuk dengan folder lain di proyek ini.'));
-      if (!folder.primary && folder.info) row.append(button('Jadikan utama', () => void mutate(pid => change(pid, folder.id, 'primary'))));
-      row.append(
+      if (!folder.primary && folder.info) rowActions.append(button('Jadikan utama', () => void mutate(pid => change(pid, folder.id, 'primary'))));
+      rowActions.append(
         button('Hubungkan ulang', () => pick(folder.path, (pid, path) => change(pid, folder.id, 'reconnect', path))),
         button('Lepaskan', () => {
           if (busy) return;
@@ -121,6 +127,7 @@ export function createProjectFolders(
           );
         }),
       );
+      row.append(rowActions);
       list.append(row);
     }
   }
@@ -145,8 +152,9 @@ export function createProjectFolders(
         if (current !== generation) return;
         if (info.root && info.root !== info.canonicalPath) {
           const root = info.root;
+          locationPrompt = line(`Root repository: ${root}. Pilih lokasi yang ingin didaftarkan.`);
           decision.append(
-            line(`Root repository: ${root}. Pilih lokasi yang ingin didaftarkan.`),
+            locationPrompt,
             button('Gunakan root repository', () => void mutate(pid => action(pid, root))),
             button('Gunakan folder pilihan', () => void mutate(pid => action(pid, picked))),
             button('Batal', () => decision.replaceChildren()),
@@ -188,11 +196,16 @@ export function createProjectFolders(
   );
 
   const openWorkspace = button('Buka folder kerja bawaan', () => void run(handlers.openWorkspace));
-  card.append(list, decision, note, actions, ...(clonePanel ? [clonePanel.el] : []), workspace, openWorkspace);
+  const body = document.createElement('div');
+  body.className = 'project-folders';
+  body.append(list, decision, note, actions, ...(clonePanel ? [clonePanel.el] : []), workspace, openWorkspace);
+  card.append(body);
 
   return {
     section,
     get busy() { return busy || Boolean(clonePanel?.busy); },
+    /** A picked folder is not registered until the user chooses between it and its repository root. */
+    get awaitingLocation() { return locationPrompt?.parentElement === decision; },
     additionalPaths: () => drafts.filter(folder => !folder.primary).map(folder => folder.path),
     show(project: { id: string; internalPath?: string | null } | null, available: boolean) {
       generation++;

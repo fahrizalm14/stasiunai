@@ -188,7 +188,7 @@ export function evaluateScopeSupport({
     };
   }
 
-  // Claude (`--add-dir` + `blockWritesOutsideWorkingDirectories`),
+  // Claude (`--add-dir` + `blockWritesOutsideWorkingDirectories` for file tools + OS sandbox for shell commands),
   // Codex (`workspace-write` + `writableRoots`), and
   // Antigravity (`--sandbox` + `--add-dir`) all restrict writes to selected dirs when `protectWrites: true`.
   if (agent === 'claude' || agent === 'codex' || agent === 'agy') {
