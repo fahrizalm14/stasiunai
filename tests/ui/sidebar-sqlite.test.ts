@@ -15,6 +15,7 @@ import { requireItem, requireLast } from './dom-fixture.js';
 
 test('project and history actions use SQLite, with the final reply available to FTS at settlement', () => inTemp(async dir => {
   const platform: Platform = { ...createNodePlatform(), kind: 'bridge' };
+  platform.fs.home = async () => dir;
   const store = createStore();
   store.state.platformMode = 'bridge';
   const persistence = createPersistence({
@@ -77,7 +78,9 @@ test('project and history actions use SQLite, with the final reply available to 
   const draft = await persistence.createNewChat();
   if (!draft) throw new Error('Expected draft conversation');
   await persistence.moveConversation(draft.id, destinationId);
-  expect(draft).toMatchObject({ projectId: destinationId, persisted: false, cwd: dir });
+  expect(draft).toMatchObject({ projectId: destinationId, persisted: false,
+    cwd: join(dir, '.stasiunai', 'projects', destinationId, 'workspace'), additionalDirs: [dir],
+  });
   const fullTitle = 'Ini adalah judul percakapan panjang yang tetap tersimpan utuh setelah dikirim.';
   const draftSettled = Promise.withResolvers<unknown>();
   const draftTurns = createChatTurns({
@@ -162,7 +165,9 @@ test('free chats isolate agent writes, reopen the same folder and move history i
   expect(loaded).toMatchObject({ cwd: folder, freeChatId: chat.id, projectId: null });
   const projectId = await reopened.persistence.createProject({ name: 'Baru', path: home });
   await reopened.persistence.applyProjectToActive(projectId);
-  expect(loaded).toMatchObject({ cwd: home, projectId, sessions: {} });
+  expect(loaded).toMatchObject({ projectId, sessions: {},
+    cwd: join(home, '.stasiunai', 'projects', projectId, 'workspace'), additionalDirs: [home],
+  });
   expect(loaded.messages.at(-1)?.text).toBe('Jawaban bebas');
   expect((await repo.getConversation(chat.id))?.projectId).toBe(projectId);
 }), 20000);
