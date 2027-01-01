@@ -77,6 +77,7 @@ import { createDiagnosticsHandlers } from './ui/diagnostics-handlers.js';
 import { createRemoteController } from './ui/remote-controller.js';
 import { bindRemoteConversationPublishing } from './ui/remote-conversation-publish.js';
 import { createRemoteCommandHandler } from './ui/remote-command-handler.js';
+import { hasMultipleFolders, runningChatsIn } from './ui/repo-targets.js';
 import { applyModelChoice, parseModelChoice, remoteModelCatalogs, remoteProjects } from './ui/remote-model-choice.js';
 import { inspectRepo } from './core/worktree.js';
 import { createRemoteProjectGit } from './ui/remote-project-git.js';
@@ -598,6 +599,7 @@ function mountChatShell() {
     },
     getOriginFolder: conv => tasks.worktrees.originPath(conv),
     getProject: conv => (conv.projectId ? store.state.projects.find(p => p.id === conv.projectId) ?? null : null),
+    checkoutUsers: path => runningChatsIn(path, store.state.conversations, store.state.projects),
     getBackgroundWork: () => store.backgroundWork,
     taskControls: { stopTurn: (conv, message) => {
       if (conv.running && message.status === 'streaming' && conv.messages.includes(message)) turns.stop(conv);
@@ -1459,6 +1461,7 @@ function mountChatShell() {
       const project = store.state.projects.find(item => item.id === projectId && !item.archived);
       return Boolean(project && await remoteProjectGit.check(project.path));
     },
+    hasMultipleFolders: id => hasMultipleFolders(store.state.projects.find(project => project.id === id)),
     createChat: persistence.createBackgroundChat,
     discardChat: persistence.discardBackgroundChat,
     parseModel: payload => parseModelChoice(store.state, payload),

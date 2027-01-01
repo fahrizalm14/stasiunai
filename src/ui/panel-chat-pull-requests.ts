@@ -199,8 +199,8 @@ export function createChatPullRequestPanel({ shell, getStore, getPlatform, persi
     refreshNew(id: string) {
       if (id === chatId && id) void refresh({ onlyNew: true });
     },
-    async recordCreated(source: ChatPullRequestStore, id: string, url: string, prTitle: string) {
-      await source.saveChatPullRequest(id, url, { title: prTitle, state: 'open' });
+    async recordCreated(source: ChatPullRequestStore, id: string, url: string, prTitle: string, originPath: string | null = null) {
+      await source.saveChatPullRequest(id, url, { title: prTitle, state: 'open', originPath });
       if (id === chatId && source === store) void refresh({ onlyNew: true });
     },
   };

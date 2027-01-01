@@ -25,6 +25,7 @@ import { createGitGraphTab } from './panel-git-graph.js';
 import { createIssuesTab } from './panel-issues.js';
 import { isEmptyDraft } from './state.js';
 import type { Conversation, Project } from './state.js';
+import { createPanelRepos, type RecordPullRequest } from './panel-repos.js';
 import { worktreeGroupMembersFor } from './worktree-group-helpers.js';
 import { normalizeWorkFolder } from '../core/background-work.js';
 import type { createBackgroundWork } from '../core/background-work.js';
@@ -122,6 +123,8 @@ export interface RightPanelOptions {
   loadXtermImpl?: typeof loadXterm;
   getOriginFolder?: (conv: Conversation) => string;
   getProject?: (conv: Conversation) => Project | null;
+  /** Titles of chats with a running turn in the checkout at a path. */
+  checkoutUsers?: (path: string) => readonly string[];
   revealTaskMessage?: (messageId: string, stepId?: string) => void;
   taskControls?: TaskControls;
   getBackgroundWork?: () => ReturnType<typeof createBackgroundWork> | null;
@@ -251,19 +254,62 @@ export function createRightPanel(opts: RightPanelOptions) {
   });
   panelEl.append(navigation.head, navigation.body);
 
+  const recorderFor = (conv: Conversation | null): RecordPullRequest | undefined => {
+    const source = opts.getPullRequestStore?.();
+    const id = conv?.id;
+    if (!chatPullRequests || !source || !id || conv.remote) return undefined;
+    return async (url, title, originPath) => {
+      if (!conv.persisted) await opts.persistPullRequestChat?.(conv);
+      await chatPullRequests.recordCreated(source, conv.id, url, title, originPath ?? null);
+    };
+  };
+  const repos = createPanelRepos({
+    host: shell,
+    getPlatform,
+    isVisible: () => open,
+    checkoutUsers: opts.checkoutUsers,
+    recorderFor,
+    onTotal: count => navigation.setCount('changes', count),
+    onSelect: () => {
+      showRepo(currentConv);
+      if (open && navigation.getActive() === 'changes') void changesTab.refresh();
+    },
+    onRepoChanged: () => {
+      void changesTab.refreshBranch();
+      void changesTab.refresh({ loadSelected: open && navigation.getActive() === 'changes' });
+      if (open && navigation.getActive() === 'graph') gitGraphTab.refresh();
+    },
+    onTerminal: path => terminalTab.setCwd(path),
+  });
+
+  /** Point Changes and Git Graph at the selected repo, or at the chat folder when there is only one. */
+  function showRepo(conv: Conversation | null) {
+    const target = repos.active();
+    gitGraphTab.render(conv && target ? { id: conv.id, cwd: target.path } : conv);
+    const groupMembers = conv ? worktreeGroupMembersFor(conv, opts.getProject?.(conv) ?? null) : [];
+    const worktree = target
+      ? (target.mode === 'worktree' ? { path: target.path, base: target.baseHead, repo: target.originPath } : null)
+      : conv?.worktree ?? null;
+    changesTab.setWorktree(worktree, conv?.title ?? '', groupMembers);
+    const base = target && (target.baseHead || (target.path === currentCwd ? conv?.chatBaseHead : '') || '');
+    changesTab.setActivity(conv, target ? { key: target.id, base: base || '' } : undefined);
+    if (target) changesTab.setCwd(target.path);
+  }
+
   const changesTab = createChangesTab(navigation.getView('changes'), {
     getPlatform,
     dialogHost: shell,
-    onCountChange: count => navigation.setCount('changes', count),
+    header: repos.header,
+    onCountChange: count => {
+      // With several repos the badge is their total, which the repo list reports.
+      if (!repos.multiple() || !open) navigation.setCount('changes', count);
+      repos.refreshSoon();
+    },
     isVisible: () => open && navigation.getActive() === 'changes',
     capturePullRequestOrigin: conv => {
-      const source = opts.getPullRequestStore?.();
-      const id = conv?.id;
-      if (!chatPullRequests || !source || !id || conv.remote) return undefined;
-      return async (url, title) => {
-        if (!conv.persisted) await opts.persistPullRequestChat?.(conv);
-        await chatPullRequests.recordCreated(source, conv.id, url, title);
-      };
+      const record = recorderFor(conv);
+      const originPath = repos.active()?.originPath;
+      return record && ((url, title) => record(url, title, originPath));
     },
   });
   const planTab = createPlanTab(navigation.getView('plan'));
@@ -275,6 +321,7 @@ export function createRightPanel(opts: RightPanelOptions) {
   const terminalTab = createTerminalTab(navigation.getView('terminal'), {
     getPlatform,
     loadXtermImpl: opts.loadXtermImpl,
+    picker: repos.terminalPicker,
   });
   const terminalBtn = createUiButton({ variant: 'custom', className: 'topbar-panel-btn terminal-folder-btn' });
   terminalBtn.id = 'terminal-folder-button';
@@ -293,7 +340,9 @@ export function createRightPanel(opts: RightPanelOptions) {
   translateTerminalButton();
 
   function openTerminal(cwd: string) {
-    terminalTab.setCwd(normalizeWorkFolder(cwd) || '~');
+    const path = normalizeWorkFolder(cwd) || '~';
+    terminalTab.setCwd(path);
+    repos.showTerminal(path);
     navigation.select('terminal');
     if (!open) setOpen(true);
   }
@@ -327,7 +376,13 @@ export function createRightPanel(opts: RightPanelOptions) {
     terminalMenu.openMenu({
       anchor: terminalBtn,
       items: [
-        {
+        ...(repos.multiple() ? repos.targets().map(target => ({
+          label: target.name,
+          icon: target.mode === 'worktree' ? 'git-branch' as const : 'folder' as const,
+          description: target.path,
+          disabled: target.mode === 'worktree' && Boolean(currentConv?.worktreeMissing),
+          onSelect: () => openTerminal(target.path),
+        })) : [{
           label: t('terminal.main_folder'), icon: 'folder', description: mainFolder,
           onSelect: () => openTerminal(mainFolder),
         },
@@ -340,7 +395,7 @@ export function createRightPanel(opts: RightPanelOptions) {
               openTerminal(worktree.path);
             }
           },
-        },
+        }]),
         { separator: true },
         {
           label: t('terminal.mac'), icon: 'terminal', description: currentCwd,
@@ -390,7 +445,7 @@ export function createRightPanel(opts: RightPanelOptions) {
     onClose: () => opts.onSideChatClose?.(),
     onSend: text => opts.onSideChatSend?.(text),
   });
-  const gitGraphTab = createGitGraphTab(navigation.getView('graph'), { getPlatform });
+  const gitGraphTab = createGitGraphTab(navigation.getView('graph'), { getPlatform, picker: repos.graphPicker });
   const issuesTab = createIssuesTab(navigation.getView('issues'), {
     getPlatform, onWorkOnIssue: opts.onWorkOnIssue, onAddIssue: opts.onAddIssue,
   });
@@ -617,18 +672,16 @@ export function createRightPanel(opts: RightPanelOptions) {
     tabConversationId = conv?.id ?? '';
     chatPullRequests?.setConversation(conv && (conv.remote || isFreeChat(conv)) ? null : conv);
     planTab.render(conv);
-    gitGraphTab.render(conv);
+    const foldersChanged = repos.setConversation(conv, conv ? opts.getProject?.(conv) ?? null : null, cwd);
     issuesTab.setConversation(conv);
     renderTasks(conv);
     memoryTab?.setConversation(conv);
     appsTab?.onConversationChange();
     browserTab.setConversation(conv);
-    const groupMembers = conv ? worktreeGroupMembersFor(conv, opts.getProject?.(conv) ?? null) : [];
-    changesTab.setWorktree(conv?.worktree ?? null, conv?.title ?? '', groupMembers);
-    changesTab.setActivity(conv);
+    showRepo(conv);
 
-    if (contextChanged || idChanged) {
-      changesTab.setCwd(cwd);
+    if (contextChanged || idChanged || foldersChanged) {
+      if (!repos.active()) changesTab.setCwd(cwd);
       if (contextChanged) terminalTab.setCwd(cwd);
       artifactsTab.setConversation(conv, {
         refreshNow: !contextChanged && open && ['', 'artifacts'].includes(navigation.getActive()),
@@ -729,6 +782,7 @@ export function createRightPanel(opts: RightPanelOptions) {
     browserPage: (conv: object) => browserTab.browserPage(conv),
     openChanges(path = '') {
       requestedChange = path;
+      if (path) repos.selectForPath(path);
       navigation.select('changes');
       if (!open) setOpen(true, true);
     },

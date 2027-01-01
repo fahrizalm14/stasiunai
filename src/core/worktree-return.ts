@@ -32,7 +32,7 @@ export async function currentBranch(platform: Platform, cwd: string): Promise<st
   return name || null;
 }
 
-function failureMessage(result: ExecResult, fallback: string): string {
+export function failureMessage(result: ExecResult, fallback: string): string {
   const text = [result.stderr, result.stdout].filter(Boolean).join('\n').trim()
     .replace(/\/\/[^/\s@]+@/g, '//***@');
   return text ? text.split('\n').slice(0, 3).join(' ').slice(0, 300) : fallback;
@@ -227,7 +227,7 @@ async function applyToProject(
   return { applied, copied: copied.length };
 }
 
-async function defaultBaseBranch(platform: Platform, cwd: string, repo?: string): Promise<string> {
+export async function defaultBaseBranch(platform: Platform, cwd: string, repo?: string): Promise<string> {
   const remoteHead = await runGit(platform, cwd, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']);
   if (remoteHead.code === 0) {
     const name = remoteHead.stdout.trim().replace(/^origin\//, '');

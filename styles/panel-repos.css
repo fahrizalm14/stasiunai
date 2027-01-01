@@ -1,0 +1,170 @@
+/* Multi-folder chats: repo list in Changes, folder picker in Git Graph and Terminal, commit/PR review. */
+.panel-repos {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 40%;
+  padding: 6px;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--border-divider);
+  flex-shrink: 0;
+}
+
+.panel-repo-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  border-radius: 6px;
+}
+
+.panel-repo-row.is-active {
+  background: var(--bg-surface);
+}
+
+.panel-repo-select {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: var(--control-sm);
+  padding: 4px 8px;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  text-align: start;
+  cursor: pointer;
+}
+
+.panel-repo-select svg {
+  flex-shrink: 0;
+}
+
+.panel-repo-name {
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.panel-repo-branch {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panel-repo-count {
+  flex-shrink: 0;
+  font-size: var(--text-xs);
+}
+
+.panel-repo-message {
+  flex: 1 0 100%;
+  margin: 0;
+  padding: 0 8px 6px;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.panel-repo-message.is-error,
+.repo-review-message.is-error {
+  color: var(--danger);
+}
+
+.panel-repo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-inline: 2px;
+}
+
+.panel-repo-picker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border-divider);
+  flex-shrink: 0;
+}
+
+.panel-repo-path {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repo-review-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 55vh;
+  overflow-y: auto;
+}
+
+.repo-review-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-divider);
+}
+
+.repo-review-row:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.repo-review-head,
+.repo-review-branch-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-sm);
+}
+
+.repo-review-branch,
+.repo-review-path,
+.repo-review-files-label,
+.repo-review-message {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.repo-review-status {
+  margin-inline-start: auto;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
+.repo-review-details {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.repo-review-files {
+  max-height: 140px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.repo-review-link {
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}

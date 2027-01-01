@@ -27,7 +27,7 @@ interface ActionDialogOptions {
   onSubmit: (values: Record<string, string>) => Promise<void>;
 }
 
-function createActionDialog(host: HTMLElement) {
+export function createActionDialog(host: HTMLElement, titleId = 'worktree-action-title') {
   const dialog = document.createElement('dialog');
   dialog.className = 'stasiun-dialog panel-confirm-dialog worktree-action-dialog';
 
@@ -60,7 +60,7 @@ function createActionDialog(host: HTMLElement) {
   dialog.append(titleEl, bodyEl, errorEl, actionsEl);
   host.appendChild(dialog);
 
-  const ctrl = manageDialog(dialog, titleEl, confirmBtn, 'worktree-action-title');
+  const ctrl = manageDialog(dialog, titleEl, confirmBtn, titleId);
   cancelBtn.addEventListener('click', () => ctrl.close());
 
   let current: {

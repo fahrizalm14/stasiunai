@@ -1,4 +1,5 @@
 // Model choices shared with a paired phone: what this Mac offers, and how a choice from the phone is applied.
+import { hasMultipleFolders } from './repo-targets.js';
 import type { HostModelCatalog, HostProjectSummary } from '../core/remote/host-manager.js';
 import type { AgentId, AppState, Conversation, EffortLevel } from './state.js';
 
@@ -26,7 +27,8 @@ export function remoteModelCatalogs(state: AppState): Record<string, HostModelCa
 
 export function remoteProjects(state: AppState, commitOf: (path: string) => string | null = () => null): HostProjectSummary[] {
   return state.projects.filter(project => !project.archived).map(project => {
-    const label = commitOf(project.path);
+    // Phones cannot choose folders yet, so a project with several folders offers no Git worktree there.
+    const label = hasMultipleFolders(project) ? null : commitOf(project.path);
     return {
       id: project.id,
       name: project.name,

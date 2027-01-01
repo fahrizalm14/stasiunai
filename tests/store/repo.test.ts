@@ -69,6 +69,13 @@ test('reopens two PRs for their original chat, deduplicates links, and keeps met
     expect.objectContaining({ number: 4, title: 'Remove merged branch', state: 'merged', syncedAt: 42 }),
   ]);
   expect(await reopened.listChatPullRequests(other.id)).toEqual([]);
+  // A PR first found in chat output learns its repo later, without losing synced details.
+  await store.saveChatPullRequest(chat.id, merged, { originPath: '/w/web' });
+  await store.saveChatPullRequest(chat.id, merged, { originPath: '/w/lain' });
+  const db = createSqlite(platform, `${dir}/stasiunai.db`);
+  const rows = await db.query(
+    'SELECT title, state, folder_origin_path AS origin FROM conversation_pull_requests WHERE number = 4');
+  expect(rows).toEqual([{ title: 'Remove merged branch', state: 'merged', origin: '/w/web' }]);
 }));
 
 test('rolls back schema changes and the version record when a migration fails', () => withStoreDir(async dir => {

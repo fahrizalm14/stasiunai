@@ -8,7 +8,7 @@ import type { Conversation, Project } from './state.js';
 
 export const WORKTREE_GROUP_FAILURE_PREFIX = 'worktreeGroupFailure:';
 
-function basenameOf(path: string): string {
+export function basenameOf(path: string): string {
   const clean = path.replace(/\/+$/, '');
   const idx = clean.lastIndexOf('/');
   return idx >= 0 ? clean.slice(idx + 1) || clean : clean;
