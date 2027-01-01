@@ -794,7 +794,7 @@ test('bulk discard confirmation names the file count and the Trash count', () =>
   const dialog = requireElement(root, '.panel-confirm-dialog');
   expect(dialog.open).toBe(true);
   expect(requireElement(dialog, '.dialog-body').textContent).toBe('Perubahan pada 3 file akan dibatalkan. 2 file akan dipindah ke Sampah.');
-  expect(requireElement(dialog, '.btn-primary').textContent).toBe('Batalkan 3 perubahan');
+  expect(requireElement(dialog, '.ui-btn-danger').textContent).toBe('Batalkan 3 perubahan');
   expect(document.activeElement?.textContent).toBe('Batal');
 }, { localStorage: makeLocalStorage() }));
 

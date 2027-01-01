@@ -14,6 +14,14 @@
 
 .browser-tabs[hidden] { display: none; }
 
+.browser-tabs-list {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
 .browser-tab {
   display: inline-flex;
   align-items: center;
@@ -111,7 +119,6 @@
   flex-shrink: 0;
 }
 
-.browser-bar .panel-icon-btn { flex: none; }
 .browser-address { flex: 1; min-width: 0; margin-inline: 4px; }
 .browser-note { margin: 0; white-space: normal; padding: 6px 10px; border-bottom: 1px solid var(--border-divider); }
 
@@ -158,7 +165,7 @@
 /* The Claude Desktop window buttons float over the expanded browser bar. */
 html[data-platform="desktop"] .browser-pane:modal .browser-bar { padding-left: 84px; }
 
-.browser-pane:modal .browser-bar .panel-icon-btn { width: 44px; height: 44px; }
+.browser-pane:modal .browser-bar .browser-tool-btn { --ui-btn-size: 44px; }
 
 .browser-stage {
   display: flex;

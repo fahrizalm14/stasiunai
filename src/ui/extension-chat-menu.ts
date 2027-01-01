@@ -1,5 +1,6 @@
 // Composer popover that switches skills or MCP servers on and off for the current chat.
 import { createIcon } from './icons.js';
+import { createUiInput } from './primitives.js';
 import { el, button } from './extension-library.js';
 
 export interface ChatMenuItem {
@@ -45,12 +46,10 @@ export function renderChatMenu<T extends ChatMenuItem>(
   head.append(titles, close);
 
   const notice = mcpNotice(data.conv, mcp);
-  const field = el('label', '', 'ext-search ext-menu-search');
-  const search = el('input');
-  search.type = 'search';
-  search.placeholder = mcp ? 'Cari konektor' : 'Cari skill';
-  search.setAttribute('aria-label', 'Cari ' + kind);
-  field.append(createIcon('search', { size: 14 }), search);
+  const { el: field, input: search } = createUiInput({
+    type: 'search', icon: 'search', placeholder: mcp ? 'Cari konektor' : 'Cari skill',
+    ariaLabel: 'Cari ' + kind, className: 'ext-search ext-menu-search',
+  });
 
   const list = el('div', '', 'ext-menu-list');
   list.setAttribute('role', 'list');

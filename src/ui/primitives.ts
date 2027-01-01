@@ -38,7 +38,7 @@ function positionPopup(
 
 /** Modern button primitive. */
 export function createUiButton(
-  opts: { label?: string, ownerDocument?: Document, variant?: 'custom' | 'primary' | 'secondary' | 'ghost' | 'danger' | 'icon', size?: 'sm' | 'md' | 'lg', type?: 'button' | 'submit' | 'reset', icon?: IconName, iconSize?: number, ariaLabel?: string, title?: string, className?: string, onClick?: (event: MouseEvent) => void } = {},
+  opts: { label?: string, ownerDocument?: Document, variant?: 'custom' | 'primary' | 'secondary' | 'ghost' | 'danger' | 'icon', size?: 'sm' | 'md' | 'lg', type?: 'button' | 'submit' | 'reset', icon?: IconName, iconSize?: number, ariaLabel?: string, title?: string, className?: string, square?: boolean, onClick?: (event: MouseEvent) => void } = {},
 ): HTMLButtonElement {
   const {
     label = '',
@@ -50,6 +50,7 @@ export function createUiButton(
     ariaLabel,
     title,
     className = '',
+    square = false,
     onClick,
   } = opts;
 
@@ -57,13 +58,14 @@ export function createUiButton(
   btn.type = type;
   // Tabs, menu items and other compound controls provide their own layout.
   const classes = variant === 'custom' ? [] : ['ui-btn', `ui-btn-${variant}`, `ui-btn-${size}`];
+  if (square) classes.push('ui-btn-square');
   if (className) classes.push(className);
   btn.className = classes.join(' ');
   if (ariaLabel) btn.setAttribute('aria-label', ariaLabel);
   if (title) btn.title = title;
   if (icon) btn.appendChild(createIcon(icon, { size: iconSize, className: 'ui-btn-icon' }));
   if (label) {
-    const text = document.createElement('span');
+    const text = (opts.ownerDocument ?? document).createElement('span');
     text.className = 'ui-btn-label';
     text.textContent = label;
     btn.appendChild(text);
@@ -72,17 +74,17 @@ export function createUiButton(
   return btn;
 }
 
-export function createUiTextField(type: HTMLInputElement['type'] = 'text', className = 'ui-input') {
+export function createUiTextField(type: HTMLInputElement['type'] = 'text', className = '') {
   const input = document.createElement('input');
   input.type = type;
-  input.className = className;
+  input.className = className ? 'ui-input ' + className : 'ui-input';
   input.setAttribute('autocomplete', 'off');
   return input;
 }
 
-export function createUiTextarea(className: string, ownerDocument = document) {
+export function createUiTextarea(className = '', ownerDocument = document) {
   const area = ownerDocument.createElement('textarea');
-  area.className = className;
+  area.className = className ? 'ui-textarea ' + className : 'ui-textarea';
   return area;
 }
 
@@ -94,7 +96,7 @@ export function createUiElement<K extends keyof HTMLElementTagNameMap>(
     : tag === 'input' ? createUiTextField('text', className)
     : tag === 'textarea' ? createUiTextarea(className)
     : document.createElement(tag);
-  if (className && tag !== 'button') element.className = className;
+  if (className && tag !== 'button' && tag !== 'input' && tag !== 'textarea') element.className = className;
   if (text !== undefined) element.textContent = text;
   return element as HTMLElementTagNameMap[K];
 }

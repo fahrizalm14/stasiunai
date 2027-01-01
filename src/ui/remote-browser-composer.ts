@@ -71,7 +71,7 @@ export function createRemoteComposer(mountPoint: HTMLElement, handlers: RemoteCo
   const dockSlot = createUiElement('div', 'composer-dock-slot');
   const queueSlot = createUiElement('div', 'composer-queue-slot');
   const draftArea = createUiElement('div', 'composer-draft-controls');
-  const textarea = createUiTextarea('composer-textarea');
+  const textarea = createUiTextarea('composer-textarea ui-field-embedded');
   textarea.rows = 1;
   textarea.placeholder = t('composer.placeholder');
   textarea.setAttribute('aria-label', t('composer.aria.message'));

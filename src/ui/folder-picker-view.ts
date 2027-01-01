@@ -133,7 +133,7 @@ export function buildFolderPicker(mountPoint: HTMLElement) {
   // Secondary manual path input
   const manualForm = document.createElement('form');
   manualForm.className = 'folder-manual-form';
-  const manualInput = createUiTextField('text', 'folder-manual-input');
+  const manualInput = createUiTextField('text', 'folder-manual-input is-mono');
   manualInput.placeholder = 'Atau ketik path manual…';
   manualInput.spellcheck = false;
   manualInput.setAttribute('aria-label', 'Path folder manual');

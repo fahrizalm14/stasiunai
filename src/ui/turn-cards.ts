@@ -1,4 +1,4 @@
-import { createUiElement as el } from './primitives.js';
+import { createUiButton, createUiElement as el, createUiTextarea } from './primitives.js';
 import { t } from '../core/i18n/index.js';
 import type { BlockSource, PermissionBlock } from '../core/permission-block.js';
 import type { MessageQuestion } from './turn-outcome.js';
@@ -27,11 +27,8 @@ export interface BlockedCardMessage {
 }
 
 
-function button(text: string, onClick: () => void, className = 'panel-btn-primary'): HTMLButtonElement {
-  const node = el('button', className, text);
-  node.type = 'button';
-  node.addEventListener('click', onClick);
-  return node;
+function button(label: string, onClick: () => void, variant: 'primary' | 'secondary' | 'ghost' | 'danger' = 'primary') {
+  return createUiButton({ label, onClick, variant, size: 'sm' });
 }
 
 /** Read a label table by key; unknown or missing keys give undefined. */
@@ -51,7 +48,7 @@ const MEMORY_STATE_LABELS: Record<string, string> = {
 };
 
 export function createMemoryActionCard(handlers: TurnCardHandlers, getMessageId: () => string) {
-  const card = el('section', 'turn-card memory-action-card');
+  const card = el('section', 'ui-card turn-card memory-action-card');
   card.hidden = true;
   card.setAttribute('aria-label', 'Permintaan memori');
   let lastKey = '';
@@ -91,8 +88,8 @@ export function createMemoryActionCard(handlers: TurnCardHandlers, getMessageId:
           }
         }
       }
-      controls.append(button(action.action === 'remove' ? 'Hapus' : 'Simpan', () => void submit(true)),
-        button('Batal', () => void submit(false), 'panel-btn-ghost'));
+      controls.append(button(action.action === 'remove' ? 'Hapus' : 'Simpan', () => void submit(true), action.action === 'remove' ? 'danger' : 'primary'),
+        button('Batal', () => void submit(false), 'secondary'));
       children.push(controls);
     }
     card.replaceChildren(...children, status);
@@ -101,7 +98,7 @@ export function createMemoryActionCard(handlers: TurnCardHandlers, getMessageId:
 }
 
 export function createQuestionCard(handlers: TurnCardHandlers, getMessageId: () => string) {
-  const card = el('section', 'turn-card question-card');
+  const card = el('section', 'ui-card turn-card question-card');
   card.hidden = true;
   card.setAttribute('aria-label', t('chat.ui.19'));
   let lastKey = '';
@@ -132,7 +129,7 @@ export function createQuestionCard(handlers: TurnCardHandlers, getMessageId: () 
       return card.replaceChildren(...children);
     }
     card.dataset.state = 'pending';
-    header.append(button(t('chat.ui.42'), () => handlers.onDismissQuestion?.(getMessageId()), 'turn-card-dismiss'));
+    header.append(button(t('chat.ui.42'), () => handlers.onDismissQuestion?.(getMessageId()), 'ghost'));
     const status = el('p', 'turn-card-status');
     status.setAttribute('role', 'status');
     status.hidden = true;
@@ -156,17 +153,22 @@ export function createQuestionCard(handlers: TurnCardHandlers, getMessageId: () 
     }
     if (question.options.length) {
       const options = el('div', 'question-options');
-      for (const option of question.options) options.append(button(option, () => void submit(option), 'question-option'));
+      for (const option of question.options) {
+        options.append(createUiButton({
+          label: option, variant: 'secondary', size: 'sm', className: 'question-option', onClick: () => void submit(option),
+        }));
+      }
       children.push(options);
     }
     const form = el('form', 'question-form');
-    const wrap = el('div', 'question-input-wrap');
-    const input = el('textarea', 'question-input');
+    const wrap = el('div', 'ui-input-wrap question-input-wrap');
+    const input = createUiTextarea('question-input');
     input.rows = 1;
     input.placeholder = question.options.length ? t('chat.ui.46') : t('chat.ui.47');
     input.setAttribute('aria-label', t('chat.ui.48'));
-    const send = el('button', 'question-submit-btn', t('chat.ui.49'));
-    send.type = 'submit';
+    const send = createUiButton({
+      variant: 'primary', size: 'sm', type: 'submit', className: 'question-submit-btn', label: t('chat.ui.49'),
+    });
     send.disabled = true;
     const syncInput = () => {
       send.disabled = busy || !input.value.trim();
@@ -203,7 +205,7 @@ const SOURCE_TITLES: Record<BlockSource, string> = {
 };
 
 export function createBlockedCard(handlers: TurnCardHandlers, getMessageId: () => string) {
-  const card = el('section', 'turn-card blocked-card');
+  const card = el('section', 'ui-card turn-card blocked-card');
   card.hidden = true;
   let lastKey = '';
   let confirming = false;
@@ -239,8 +241,8 @@ export function createBlockedCard(handlers: TurnCardHandlers, getMessageId: () =
             button(t('chat.ui.54'), () => {
               confirming = false;
               void handlers.onRecoverPermission?.(getMessageId(), targetPerm, 'chat');
-            }, 'panel-btn-ghost'),
-            button(t('chat.ui.55'), () => { confirming = false; render(); }, 'panel-btn-ghost'),
+            }, 'secondary'),
+            button(t('chat.ui.55'), () => { confirming = false; render(); }, 'secondary'),
           );
         } else {
           actions.append(button(t('chat.ui.56'), () => { confirming = true; render(); }));
@@ -255,7 +257,7 @@ export function createBlockedCard(handlers: TurnCardHandlers, getMessageId: () =
         if (desktopReady) actions.append(button(t('chat.ui.14'), () => handlers.onRetry?.(getMessageId())));
       }
       if (blocked.actions.includes('open-settings')) {
-        actions.append(button(t('chat.ui.58'), () => void handlers.onRecoverPermission?.(getMessageId(), 'open-settings'), 'panel-btn-ghost'));
+        actions.append(button(t('chat.ui.58'), () => void handlers.onRecoverPermission?.(getMessageId(), 'open-settings'), 'secondary'));
       }
       if (actions.children.length) children.push(actions);
     }

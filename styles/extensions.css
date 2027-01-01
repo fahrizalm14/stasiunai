@@ -16,15 +16,7 @@
 
 /* Toolbar: search · type tabs · location dropdown · add */
 .ext-toolbar { display: flex; align-items: center; gap: 8px; }
-.ext-search {
-  display: flex; align-items: center; gap: 8px;
-  flex: 1 1 180px; min-width: 0; height: 32px; padding: 0 10px;
-  border-radius: var(--radius-control);
-  background: var(--surface-subtle);
-  color: var(--text-muted);
-}
-.ext-search:focus-within { outline: 2px solid var(--accent); outline-offset: -1px; }
-.ext-search input { min-width: 0; flex: 1; font: inherit; font-size: var(--text-sm); color: var(--text-primary); background: none; border: 0; outline: none; }
+.ext-search { flex: 1 1 180px; min-width: 0; }
 .ext-tabs { display: flex; gap: 2px; padding: 2px; border-radius: var(--radius-control); background: var(--surface-subtle); flex: none; }
 .ext-tabs .theme-segment-btn { height: 28px; padding: 0 10px; border-radius: calc(var(--radius-control) - 2px); font-size: var(--text-sm); }
 .ext-tabs .theme-segment-btn[aria-pressed=true] { background: var(--surface-active); color: var(--text-primary); }
@@ -162,34 +154,7 @@
 .ext-form > .dialog-form { gap: 14px; }
 .ext-form .form-field { gap: 6px; }
 .ext-form .form-label { font-size: var(--text-xs); font-weight: var(--weight-medium); color: var(--text-secondary); }
-.ext-form .form-input {
-  height: 36px;
-  min-height: 36px;
-  padding: 0 12px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-  background: var(--surface-subtle);
-  color: var(--text-primary);
-  transition:
-    border-color var(--dur-fast) var(--ease-standard),
-    background var(--dur-fast) var(--ease-standard),
-    box-shadow var(--dur-fast) var(--ease-standard);
-}
-.ext-form .form-input:hover:not(:disabled):not(:focus) {
-  border-color: var(--border-strong);
-  background: var(--surface-hover);
-}
-.ext-form .form-input:focus {
-  outline: none;
-  border-color: var(--accent);
-  background: var(--bg-surface);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
-.ext-form .form-input:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-.ext-form textarea.form-input {
+.ext-form .ext-config-input {
   height: auto;
   min-height: 160px;
   max-height: 46vh;
@@ -197,7 +162,7 @@
   resize: vertical;
   line-height: 1.55;
 }
-.ext-form textarea.form-input:read-only {
+.ext-form .ext-config-input:read-only {
   background: var(--surface-subtle);
   color: var(--text-secondary);
 }

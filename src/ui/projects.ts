@@ -1,3 +1,4 @@
+import { createSettingsSection } from './settings-section.js';
 // Project creation and editing <dialog> component using custom UI primitives.
 
 import { androidSetting, saveAndroidSetting } from './android-settings.js';
@@ -48,30 +49,6 @@ function makeField(id: string, labelText: string, controlEl: HTMLElement, hintTe
     field.append(hint);
   }
   return field;
-}
-
-/**
- * Create a settings-style section with title and rounded card container.
- */
-function makeSection(title: string, desc?: string) {
-  const section = document.createElement('section');
-  section.className = 'settings-section';
-  const head = document.createElement('div');
-  head.className = 'settings-section-head';
-  const h3 = document.createElement('h3');
-  h3.className = 'settings-section-title';
-  h3.textContent = title;
-  head.append(h3);
-  if (desc) {
-    const p = document.createElement('p');
-    p.className = 'settings-section-desc';
-    p.textContent = desc;
-    head.append(p);
-  }
-  const card = document.createElement('div');
-  card.className = 'settings-card';
-  section.append(head, card);
-  return { section, card };
 }
 
 /**
@@ -169,7 +146,6 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
     placeholder: 'Mis. StasiunAI',
     clearable: true,
   });
-  nameInput.input.classList.add('form-input');
   nameInput.input.required = true;
 
   const pathInput = createUiInput({
@@ -179,7 +155,6 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
     icon: 'folder',
     spellcheck: false,
   });
-  pathInput.input.classList.add('form-input', 'form-input-mono');
   pathInput.input.required = true;
 
   const browseBtn = createUiButton({
@@ -199,7 +174,7 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
   pathRow.className = 'form-path-row';
   pathRow.append(pathInput.el, browseBtn);
 
-  const identitySection = makeSection('Identitas');
+  const identitySection = createSettingsSection('Identitas');
   const shortcut = createUiSelect({
     id: 'proj-android', value: '',
     options: [
@@ -234,7 +209,6 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
     clearable: true,
     getSuggestions: () => cachedModelSuggestions,
   });
-  modelInput.input.classList.add('form-input');
 
   const effortSelect = createUiSelect({
     id: 'proj-effort',
@@ -262,7 +236,7 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
   });
   remoteSwitch.row.classList.add('is-wide');
 
-  const defaultsSection = makeSection('Default agen', 'Kosongkan untuk mengikuti pengaturan global.');
+  const defaultsSection = createSettingsSection('Default agen', 'Kosongkan untuk mengikuti pengaturan global.');
   const defaultsGrid = document.createElement('div');
   defaultsGrid.className = 'settings-grid';
   defaultsGrid.append(
@@ -294,7 +268,6 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
     spellcheck: false,
     describedBy: 'proj-setup-hint',
   });
-  setupInput.input.classList.add('form-input', 'form-input-mono');
   const setupField = makeField(
     'proj-setup',
     'Perintah setup (opsional)',
@@ -302,7 +275,7 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
     'Dijalankan sekali di worktree baru sebelum pesan pertama. Hanya satu perintah, tanpa && atau |.',
   );
 
-  const worktreeSection = makeSection('Worktree');
+  const worktreeSection = createSettingsSection('Worktree');
   worktreeSection.card.append(worktreeSwitch.row, carrySwitch.row, setupField);
 
   body.append(identitySection.section, defaultsSection.section, worktreeSection.section);

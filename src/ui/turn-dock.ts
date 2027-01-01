@@ -1,4 +1,4 @@
-import { createUiElement as el } from './primitives.js';
+import { createUiButton, createUiElement as el, createUiTextarea } from './primitives.js';
 import { panelLabel, refreshPanelLabels } from './panel-language.js';
 // Inline composer prompts for pending questions and blocked permissions.
 
@@ -110,9 +110,9 @@ export function createTurnDock(handlers: TurnDockHandlers) {
         : [text, request.detail].join('\n');
       children.push(el('p', 'turn-dock-prompt', text));
       const actions = el('div', 'turn-dock-actions');
-      const allowBtn = el('button', 'turn-dock-btn-primary', t('ui.extra.1'));
+      const allowBtn = createUiButton({ variant: 'primary', size: 'sm', className: 'turn-dock-btn-primary', label: t('ui.extra.1') });
       allowBtn.type = 'button';
-      const denyBtn = el('button', 'turn-dock-btn-ghost', t('ui.extra.2'));
+      const denyBtn = createUiButton({ variant: 'secondary', size: 'sm', className: 'turn-dock-btn-ghost', label: t('ui.extra.2') });
       denyBtn.type = 'button';
       const answer = (allow: boolean) => {
         if (allowBtn.disabled) return;
@@ -222,7 +222,7 @@ export function createTurnDock(handlers: TurnDockHandlers) {
           else void submitAll();
         } else goToStep(1);
       };
-      const dismiss = el('button', 'turn-dock-dismiss');
+      const dismiss = createUiButton({ variant: 'ghost', size: 'sm', className: 'turn-dock-dismiss' });
       panelLabel(dismiss, 'textContent', 'ui.extra.8');
       dismiss.type = 'button';
       dismiss.disabled = busy;
@@ -230,7 +230,7 @@ export function createTurnDock(handlers: TurnDockHandlers) {
       header.append(titleWrap, dismiss);
 
       const prompt = el('p', 'turn-dock-prompt', step.prompt);
-      const input = el('textarea', 'turn-dock-input');
+      const input = createUiTextarea('turn-dock-input');
       input.rows = 1;
       input.value = st.typed;
       input.disabled = busy;
@@ -238,7 +238,7 @@ export function createTurnDock(handlers: TurnDockHandlers) {
         ? (isMulti ? 'ui.extra.9' : 'ui.extra.10') : 'ui.extra.11');
       panelLabel(input, 'aria-label', 'ui.extra.12');
 
-      const primaryBtn = el('button', 'turn-dock-btn-primary turn-dock-submit', isLast ? t('ui.extra.13') : t('ui.extra.14'));
+      const primaryBtn = createUiButton({ variant: 'primary', size: 'sm', className: 'turn-dock-btn-primary turn-dock-submit', label: isLast ? t('ui.extra.13') : t('ui.extra.14') });
       primaryBtn.type = 'submit';
 
       const syncPrimary = () => {
@@ -257,8 +257,7 @@ export function createTurnDock(handlers: TurnDockHandlers) {
         const list = el('div', 'turn-dock-options');
         list.dataset.selection = isMulti ? 'multiple' : 'single';
         step.options.forEach(option => {
-          const row = el('button', 'turn-dock-option');
-          row.type = 'button';
+          const row = createUiButton({ variant: 'ghost', size: 'sm', className: 'turn-dock-option' });
           row.disabled = busy;
           const active = st.selected.has(option);
           row.classList.toggle('is-selected', active);
@@ -304,7 +303,7 @@ export function createTurnDock(handlers: TurnDockHandlers) {
       };
 
       const form = el('form', 'turn-dock-form');
-      const inputWrap = el('div', 'turn-dock-input-wrap');
+      const inputWrap = el('div', 'ui-input-wrap turn-dock-input-wrap');
       input.addEventListener('input', () => {
         st.typed = input.value;
         if (input.value.trim()) st.skipped = false;
@@ -335,7 +334,7 @@ export function createTurnDock(handlers: TurnDockHandlers) {
 
       const footer = el('div', 'turn-dock-footer');
       if (totalSteps > 1 && stepIndex > 0) {
-        const prevBtn = el('button', 'turn-dock-btn-ghost turn-dock-prev');
+        const prevBtn = createUiButton({ variant: 'secondary', size: 'sm', className: 'turn-dock-btn-ghost turn-dock-prev' });
         panelLabel(prevBtn, 'textContent', 'ui.extra.15');
         prevBtn.type = 'button';
         prevBtn.disabled = busy;
@@ -423,9 +422,9 @@ export function createTurnDock(handlers: TurnDockHandlers) {
         children.push(el('p', 'turn-dock-subtext',
           t('followup.dynamic.4', { permission: permLabel, folder: blocked.folder || t('dock.dynamic.folder') })));
         // "Untuk giliran ini" leaves the chat's permission alone; "Untuk chat ini" keeps it for later messages too.
-        const confirmBtn = el('button', 'turn-dock-btn-primary', t('ui.extra.19'));
+        const confirmBtn = createUiButton({ variant: 'primary', size: 'sm', className: 'turn-dock-btn-primary', label: t('ui.extra.19') });
         confirmBtn.type = 'button';
-        const chatBtn = el('button', 'turn-dock-btn-ghost', t('ui.extra.20'));
+        const chatBtn = createUiButton({ variant: 'secondary', size: 'sm', className: 'turn-dock-btn-ghost', label: t('ui.extra.20') });
         chatBtn.type = 'button';
         const submitScope = (scope: 'turn' | 'chat', ...options: [{ compact?: boolean }?]) => {
           for (const node of Array.from(actions.children) as HTMLButtonElement[]) node.disabled = true;
@@ -434,7 +433,7 @@ export function createTurnDock(handlers: TurnDockHandlers) {
         };
         confirmBtn.addEventListener('click', () => submitScope('turn'));
         chatBtn.addEventListener('click', () => submitScope('chat'));
-        const cancelBtn = el('button', 'turn-dock-btn-ghost', t('ui.extra.21'));
+        const cancelBtn = createUiButton({ variant: 'secondary', size: 'sm', className: 'turn-dock-btn-ghost', label: t('ui.extra.21') });
         cancelBtn.type = 'button';
         cancelBtn.addEventListener('click', () => {
           confirmingId = '';
@@ -445,14 +444,14 @@ export function createTurnDock(handlers: TurnDockHandlers) {
         const tokens = modeSwitchTokens(currentConv, blocked.permission, targetPerm);
         if (tokens) {
           children.push(el('p', 'turn-dock-subtext', t('mode_switch.cost', { count: formatCompactTokens(tokens) })));
-          const compactBtn = el('button', 'turn-dock-btn-ghost', t('mode_switch.compact_run'));
+          const compactBtn = createUiButton({ variant: 'secondary', size: 'sm', className: 'turn-dock-btn-ghost', label: t('mode_switch.compact_run') });
           compactBtn.type = 'button';
           compactBtn.addEventListener('click', () => submitScope('turn', { compact: true }));
           actions.append(compactBtn);
         }
         actions.append(cancelBtn);
       } else {
-        const allowBtn = el('button', 'turn-dock-btn-primary', t('followup.dynamic.5', { permission: permLabel }));
+        const allowBtn = createUiButton({ variant: 'primary', size: 'sm', className: 'turn-dock-btn-primary', label: t('followup.dynamic.5', { permission: permLabel }) });
         allowBtn.type = 'button';
         allowBtn.addEventListener('click', () => {
           confirmingId = message.id;
@@ -464,7 +463,7 @@ export function createTurnDock(handlers: TurnDockHandlers) {
     }
 
     if (blocked.actions?.includes('manage-desktop')) {
-      const manageBtn = el('button', 'turn-dock-btn-primary', t('ui.extra.22'));
+      const manageBtn = createUiButton({ variant: 'primary', size: 'sm', className: 'turn-dock-btn-primary', label: t('ui.extra.22') });
       manageBtn.type = 'button';
       manageBtn.addEventListener('click', async () => {
         if (manageBtn.disabled) return;
@@ -477,7 +476,7 @@ export function createTurnDock(handlers: TurnDockHandlers) {
       });
       actions.append(manageBtn);
       if (desktopGrants.has(message)) {
-        const retryBtn = el('button', 'turn-dock-btn-ghost', t('ui.extra.23'));
+        const retryBtn = createUiButton({ variant: 'secondary', size: 'sm', className: 'turn-dock-btn-ghost', label: t('ui.extra.23') });
         retryBtn.type = 'button';
         retryBtn.addEventListener('click', () => handlers.onRetry?.(message.id));
         actions.append(retryBtn);

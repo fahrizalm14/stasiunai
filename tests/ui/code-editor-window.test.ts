@@ -264,7 +264,7 @@ describe('ui/code-editor-window', () => {
     expect(files.get('/proj/note.md')).toBe('agent edit');
 
     // Overwrite forces save
-    requireElement(banner, '.panel-btn-primary').dispatchEvent(new Event('click'));
+    requireElement(banner, '.ui-btn-primary').dispatchEvent(new Event('click'));
     await waitFor(() => !editor.hasDirtyFiles(), true);
     expect(files.get('/proj/note.md')).toBe('local edit');
     expect(banner.hidden).toBe(true);
@@ -644,7 +644,7 @@ describe('ui/code-editor-window', () => {
       expect(unreadable.hidden).toBe(false);
       expect(requireElement(editor.el, '.editor-workspace').hidden).toBe(true);
       expect(requireElement(unreadable, 'p').textContent).toContain('UTF-8');
-      expect(requireElement(requireElement(unreadable, '.editor-unreadable-actions'), '.panel-btn-primary').hidden).toBe(false);
+      expect(requireElement(requireElement(unreadable, '.editor-unreadable-actions'), '.ui-btn-primary').hidden).toBe(false);
       expect(await readFile(join(dir, 'latin1.txt'))).toEqual(latin1Bytes);
 
       // Clean UTF-8 tab becomes non-UTF-8 externally after an agent turn finishes.
@@ -656,7 +656,7 @@ describe('ui/code-editor-window', () => {
       expect(unreadable.hidden).toBe(false);
       expect(requireElement(editor.el, '.editor-workspace').hidden).toBe(true);
       expect(requireElement(unreadable, 'p').textContent).toContain('UTF-8');
-      expect(requireElement(requireElement(unreadable, '.editor-unreadable-actions'), '.panel-btn-primary').hidden).toBe(false);
+      expect(requireElement(requireElement(unreadable, '.editor-unreadable-actions'), '.ui-btn-primary').hidden).toBe(false);
       expect(await readFile(join(dir, 'notes.txt'))).toEqual(latin1Bytes);
     } finally {
       editor.destroy();

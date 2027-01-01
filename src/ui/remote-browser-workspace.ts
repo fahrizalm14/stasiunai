@@ -100,7 +100,7 @@ export function createRemoteWorkspace(model: RemoteBrowserModel, handlers: Remot
   const newChatLead = createUiElement('span', 'sidebar-nav-lead');
   newChatLead.append(createIcon('plus', { size: 16 }), createUiElement('span', '', t('sidebar.new_chat')));
   newChatBtn.append(newChatLead);
-  const search = createUiTextField('search', 'ui-input remote-chat-search');
+  const search = createUiTextField('search', 'remote-chat-search');
   search.placeholder = 'Cari chat';
   search.setAttribute('aria-label', 'Cari chat');
   actions.append(newChatBtn, search);

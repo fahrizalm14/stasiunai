@@ -54,7 +54,7 @@ function createBrowserFrame(url: string) {
 }
 
 function toolButton(icon: IconName, key: string) {
-  const button = createUiButton({ variant: 'custom', className: 'panel-icon-btn' });
+  const button = createUiButton({ variant: 'icon', size: 'sm', className: 'browser-tool-btn' });
   panelLabel(button, 'title', key);
   panelLabel(button, 'aria-label', key);
   button.append(createIcon(icon, { size: 14 }));
@@ -111,7 +111,6 @@ export function createBrowserTab(
   tabsBar.setAttribute('role', 'tablist');
   const tabsList = document.createElement('div');
   tabsList.className = 'browser-tabs-list';
-  tabsList.style.cssText = 'display:flex;align-items:center;gap:2px;flex:1;min-width:0;';
   const addTabBtn = toolButton('plus', 'panel.browser.new_tab');
   addTabBtn.classList.add('browser-tab-add');
   tabsBar.append(tabsList, addTabBtn);
@@ -132,7 +131,7 @@ export function createBrowserTab(
   pickBtn.classList.add('browser-pick-btn');
   pickBtn.hidden = true;
   const external = document.createElement('a');
-  external.className = 'panel-icon-btn';
+  external.className = 'ui-btn ui-btn-icon ui-btn-sm browser-tool-btn';
   external.target = '_blank';
   external.rel = 'noopener noreferrer';
   panelLabel(external, 'title', 'panel.browser.external');

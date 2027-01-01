@@ -153,21 +153,6 @@
 .remote-gate-form .ui-input-wrap { min-height: 44px; }
 .remote-gate-pin { letter-spacing: 0.3em; }
 .remote-gate-pin::placeholder { letter-spacing: normal; }
-.is-remote-client .ui-textarea {
-  width: 100%;
-  padding: 10px 12px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-  background: var(--surface-subtle);
-  color: var(--text-primary);
-  font-family: inherit;
-  resize: vertical;
-}
-.is-remote-client .ui-textarea:focus {
-  outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
 
 /* ---------- Touch ---------- */
 @media (pointer: coarse), (max-width: 760px) {

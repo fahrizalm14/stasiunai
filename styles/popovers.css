@@ -332,17 +332,6 @@
   color: var(--text-primary);
 }
 
-.resume-panel-search {
-  width: 100%;
-  height: 30px;
-  padding: 0 8px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  font: inherit;
-}
-
 .resume-panel-list {
   display: flex;
   flex-direction: column;

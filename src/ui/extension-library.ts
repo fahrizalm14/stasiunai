@@ -85,8 +85,8 @@ export function input(
   const label = el('label', '', 'form-field');
   label.append(el('span', title, 'form-label'));
   if (type === 'area') {
-    const field = el('textarea', '', 'form-input');
-    field.classList.add('form-input-mono');
+    const field = el('textarea', '', 'ext-config-input');
+    field.classList.add('is-mono');
     field.rows = 14;
     field.value = value;
     label.append(field);
@@ -229,12 +229,9 @@ export function libraryPage(
   title.tabIndex = -1;
   heading.append(title, iconButton('x', 'Kembali ke chat', handlers.close));
   const bar = el('div', '', 'ext-toolbar');
-  const field = el('label', '', 'ext-search');
-  const search = el('input');
-  search.type = 'search';
-  search.placeholder = 'Cari';
-  search.setAttribute('aria-label', 'Cari plugin');
-  field.append(createIcon('search', { size: 15 }), search);
+  const { el: field, input: search } = createUiInput({
+    type: 'search', icon: 'search', placeholder: 'Cari', ariaLabel: 'Cari plugin', className: 'ext-search',
+  });
   const tabs = el('div', '', 'ext-tabs');
   tabs.setAttribute('role', 'group');
   tabs.setAttribute('aria-label', 'Jenis plugin');

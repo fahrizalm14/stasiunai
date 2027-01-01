@@ -49,7 +49,7 @@ export function createEditorSurface(container: HTMLElement, opts: {
   cmHost.className = 'editor-cm-host';
   cmHost.hidden = true;
 
-  const fallback = createUiTextarea('code-editor-fallback', doc);
+  const fallback = createUiTextarea('code-editor-fallback ui-field-embedded', doc);
   fallback.setAttribute('spellcheck', 'false');
   fallback.setAttribute('autocomplete', 'off');
   fallback.setAttribute('autocorrect', 'off');

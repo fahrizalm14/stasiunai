@@ -27,12 +27,12 @@ export function createNetworkPermissionForm({
 
   const actions = document.createElement('div');
   actions.className = 'turn-dock-actions';
-  const deny = createUiButton({ variant: 'custom', className: 'turn-dock-btn-ghost' });
+  const deny = createUiButton({ variant: 'secondary', size: 'sm', className: 'turn-dock-btn-ghost' });
   deny.textContent = t('composer.network.deny');
-  const confirm = createUiButton({ variant: 'custom', type: 'submit', className: 'turn-dock-btn-primary' });
+  const confirm = createUiButton({ variant: 'primary', size: 'sm', type: 'submit', className: 'turn-dock-btn-primary' });
   confirm.textContent = t('composer.network.allow_turn');
 
-  const chat = createUiButton({ variant: 'custom', type: 'submit', className: 'turn-dock-btn-ghost' });
+  const chat = createUiButton({ variant: 'secondary', size: 'sm', type: 'submit', className: 'turn-dock-btn-ghost' });
   chat.textContent = t('composer.network.allow_chat');
 
   const status = document.createElement('p');

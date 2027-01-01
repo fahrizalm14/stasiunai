@@ -230,7 +230,7 @@ export function createGridEditor({ bytes, kind, onChange, toast }: { bytes: Uint
     if (!td || editing) return;
     active = { row, col };
     syncTabStops();
-    const area = (el('textarea', 'doc-cell-input') as HTMLTextAreaElement);
+    const area = (el('textarea', 'doc-cell-input ui-field-embedded') as HTMLTextAreaElement);
     const original = model.cell(row, col);
     area.value = initial ?? original;
     area.rows = Math.min(6, Math.max(1, area.value.split('\n').length));

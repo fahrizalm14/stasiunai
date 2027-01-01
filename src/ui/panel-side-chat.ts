@@ -1,4 +1,4 @@
-import { createUiElement as el } from './primitives.js';
+import { createUiButton, createUiElement as el, createUiTextarea } from './primitives.js';
 import { panelLabel } from './panel-language.js';
 import { t } from '../core/i18n/index.js';
 /**
@@ -55,12 +55,10 @@ export function createSideChatTab(view: HTMLElement, { onClose, onSend = () => {
   const busy = createSpinner({ size: 12, className: 'side-chat-busy' });
   busy.hidden = true;
   heading.append(createIcon('message', { size: 15, className: 'side-chat-title-icon' }), titleText, busy);
-  const close = el('button', 'side-chat-close');
-  close.type = 'button';
+  const close = createUiButton({ variant: 'icon', size: 'sm', icon: 'x', className: 'side-chat-close' });
   close.hidden = true;
   panelLabel(close, 'title', 'panel.static.28');
   panelLabel(close, 'aria-label', 'panel.static.28');
-  close.append(createIcon('x', { size: 14 }));
   close.addEventListener('click', onClose);
   header.append(heading, close);
 
@@ -68,16 +66,16 @@ export function createSideChatTab(view: HTMLElement, { onClose, onSend = () => {
 
   // Composer-style input: one rounded field with an icon send button.
   const form = el('form', 'side-chat-form');
-  const inputWrap = el('div', 'side-chat-input-wrap');
-  const input = el('textarea', 'side-chat-input');
+  const inputWrap = el('div', 'ui-input-wrap side-chat-input-wrap');
+  const input = createUiTextarea('side-chat-input');
   input.rows = 1;
   input.placeholder = t('side.prompt');
   panelLabel(input, 'aria-label', 'panel.static.29');
-  const send = el('button', 'side-chat-send');
-  send.type = 'submit';
+  const send = createUiButton({
+    variant: 'primary', size: 'sm', square: true, type: 'submit', icon: 'arrow-up', className: 'side-chat-send',
+  });
   panelLabel(send, 'title', 'panel.static.30');
   panelLabel(send, 'aria-label', 'panel.static.31');
-  send.append(createIcon('arrow-up', { size: 15 }));
   inputWrap.append(input, send);
   const hint = el('p', 'side-chat-hint', 'Enter kirim · Shift+Enter baris baru');
   form.append(inputWrap, hint);

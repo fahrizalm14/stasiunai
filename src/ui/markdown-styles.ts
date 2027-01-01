@@ -174,6 +174,10 @@ details {
 details[open] {
   padding-bottom: 0.65rem;
 }
+:where(button, summary) {
+  -webkit-user-select: none;
+  user-select: none;
+}
 summary {
   display: flex;
   align-items: center;
@@ -184,7 +188,6 @@ summary {
   font-weight: var(--weight-medium, 500);
   cursor: pointer;
   list-style: none;
-  user-select: none;
 }
 summary::-webkit-details-marker { display: none; }
 summary::before {
