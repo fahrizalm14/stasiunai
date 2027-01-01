@@ -67,12 +67,17 @@ export interface MessageRow {
   model: string | null;
   effort: string | null;
   text: string;
-  steps_json: JsonText | null;
   usage_json: JsonText | null;
   status: string;
   created_at: Timestamp;
   answer_offset: number | null;
   meta_json: JsonText | null;
+}
+
+export interface MessageStepRow {
+  message_id: string;
+  position: number;
+  step_json: JsonText;
 }
 
 export interface SettingRow {

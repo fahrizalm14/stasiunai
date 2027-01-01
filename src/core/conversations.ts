@@ -29,6 +29,8 @@ interface PendingTurn {
   output: Output;
   savedSteps?: RecordedStep[];
   savedStatus?: Output['status'];
+  /** Wait before the next checkpoint, from the size of the last one. */
+  nextDelay?: number;
   textQueued?: boolean;
   sessionId: string | null;
   dirty: boolean;
@@ -43,6 +45,14 @@ interface PendingTurn {
 }
 
 const batchDelay = 500;
+const maxBatchDelay = 5_000;
+/** Cap on checkpoint volume: about 64 KB/s, so up to 32 KB keeps the shortest delay. */
+const checkpointCharsPerMs = 64;
+
+/** Large checkpoints wait longer, because each one writes the whole text and changed steps to disk again. */
+export function checkpointDelay(chars: number): number {
+  return Math.min(maxBatchDelay, Math.max(batchDelay, Math.round(chars / checkpointCharsPerMs)));
+}
 
 /** Steps whose position differs from the saved list, keyed by position. */
 function changedSteps(steps: RecordedStep[], savedSteps: RecordedStep[]): Record<number, RecordedStep> {
@@ -71,6 +81,7 @@ export function createConversationService(platform: Platform, store: Store) {
       meta: output.status !== 'streaming' && output.status === state.savedStatus ? undefined : output.meta,
     };
     const stepChanges = state.savedSteps && changedSteps(snapshot.steps, state.savedSteps);
+    state.nextDelay = checkpointDelay(snapshot.text.length + JSON.stringify(stepChanges ?? snapshot.steps).length);
     const write = Promise.resolve().then(() => store.saveTurn(turn, snapshot, sessionId, stepChanges));
     state.write = write;
     void write.then(() => {
@@ -89,13 +100,13 @@ export function createConversationService(platform: Platform, store: Store) {
       if (state.output.status === 'streaming') {
         state.checkpointFailed = true;
         state.onCheckpoint?.(error);
-        schedule(turn, state, batchDelay * 4);
+        schedule(turn, state, Math.max(batchDelay * 4, state.nextDelay ?? 0));
       }
     });
     return write;
   }
 
-  function schedule(turn: Turn, state: PendingTurn, delay = batchDelay): void {
+  function schedule(turn: Turn, state: PendingTurn, delay = state.nextDelay ?? batchDelay): void {
     if (state.timer !== null || state.write || state.retryWrite) return;
     state.timer = setTimeout(() => {
       state.timer = null;

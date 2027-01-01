@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { createConversationService } from '../../src/core/conversations.js';
+import { checkpointDelay, createConversationService } from '../../src/core/conversations.js';
 import * as claude from '../../src/core/agents/claude.js';
 import * as codex from '../../src/core/agents/codex.js';
 import * as agy from '../../src/core/agents/agy.js';
@@ -207,6 +207,36 @@ test('persists fake agent turns, then resumes A after switching A → B → A', 
   expect(messages[5].agentSessionId).toBe(messages[1].agentSessionId);
   expect(messages[5].agentSessionId).not.toBe(messages[3].agentSessionId);
   expect(messages[5].text).toContain('pong');
+}));
+
+test('large checkpoints wait longer, within fixed limits', () => {
+  expect(checkpointDelay(0)).toBe(500);
+  expect(checkpointDelay(32_000)).toBe(500);
+  expect(checkpointDelay(128_000)).toBe(2_000);
+  expect(checkpointDelay(3_000_000)).toBe(5_000);
+});
+
+test('a large checkpoint delays the next one, and the final save does not wait', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  let writes = 0;
+  const first = Promise.withResolvers<void>();
+  const chats = createConversationService(platform, {
+    ...store,
+    async saveTurn(...args: Parameters<Store['saveTurn']>) {
+      await store.saveTurn(...args);
+      if (++writes === 1) first.resolve();
+    },
+  });
+  const chat = must(await chats.create({}), 'chat');
+  const turn = await chats.beginTurn({ conversationId: chat.id, agent: 'claude', prompt: 'Halo', cwd: dir });
+  chats.recordEvent(turn, { type: 'text', delta: 'a'.repeat(400_000) });
+  await first.promise;
+  chats.recordEvent(turn, { type: 'text', delta: 'b' });
+  await new Promise(resolve => setTimeout(resolve, 900));
+  expect(writes).toBe(1);
+  await chats.recordEvent(turn, { type: 'done', status: 'success' });
+  expect(writes).toBe(2);
+  expect(must(await store.getMessage(turn.assistantMessageId), 'reply').text.at(-1)).toBe('b');
 }));
 
 test('writes batches during streaming and flushes the final snapshot after a pending write', () => withStoreDir(async dir => {

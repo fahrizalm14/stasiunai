@@ -14,6 +14,7 @@ import init013 from './migrations/013_conversation_permission.js';
 import init014 from './migrations/014_permission_ask.js';
 import init017 from './migrations/017_chat_git_base.js';
 import init020 from './migrations/020_chat_pull_requests.js';
+import init021 from './migrations/021_message_steps.js';
 import { storageError, type SqliteClient } from './sqlite.js';
 import { appLog, errorFields } from '../log/logger.js';
 
@@ -25,6 +26,9 @@ export interface Migration {
   sql: string;
   foreignKeysOff?: boolean;
 }
+
+// A migration can rewrite the whole history, which takes longer than a normal query on a large database.
+const MIGRATION_TIMEOUT_MS = 120_000;
 
 // Migrations are bundled as modules: the published desktop app cannot fetch .sql files at runtime.
 export const migrations: Migration[] = [
@@ -51,6 +55,7 @@ export const migrations: Migration[] = [
   { version: 18, sql: 'ALTER TABLE turn_queue ADD COLUMN mcp_access INTEGER NOT NULL DEFAULT 0 CHECK(mcp_access IN (0, 1));' },
   { version: 19, sql: 'ALTER TABLE turn_queue ADD COLUMN continuation TEXT;' },
   { version: 20, sql: init020 },
+  { version: 21, sql: init021 },
 ];
 
 export async function checkSchema(db: SqliteClient, list: Migration[] = migrations): Promise<number[]> {
@@ -77,7 +82,8 @@ export async function migrate(db: SqliteClient, list: Migration[] = migrations):
         continue;
       }
       // Claim the version inside the same transaction, before running the DDL.
-      await db.transaction(`INSERT INTO schema_version (version) VALUES (:version);\n${sql}`, { version });
+      await db.transaction(`INSERT INTO schema_version (version) VALUES (:version);\n${sql}`, { version },
+        { timeout: MIGRATION_TIMEOUT_MS });
     } catch (error) {
       // A concurrent opener may have committed this version after our read.
       const current = await db.query('SELECT version FROM schema_version WHERE version = :version;', { version });

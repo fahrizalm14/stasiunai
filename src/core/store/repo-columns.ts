@@ -1,6 +1,7 @@
 // Column lists, field maps, and row mappers for the repository. Kept apart from repo.ts to stay under the file-size guideline.
 
 import { parseJsonColumn, parseMetaColumn, parseStepsColumn } from './json-columns.js';
+import { stepsJsonColumn } from './message-steps.js';
 import type { SqlParameters, SqlValue } from './sqlite.js';
 import type {
   AgentSessionRecord,
@@ -23,7 +24,7 @@ export const conversationColumns = `id, project_id AS projectId, title, pinned, 
 export const sessionColumns = `id, conversation_id AS conversationId, agent, session_id AS sessionId,
   model, effort, remote, started_at AS startedAt, ended_at AS endedAt`;
 export const messageColumns = `id, conversation_id AS conversationId, agent_session_id AS agentSessionId,
-  role, agent, model, effort, json_quote(text) AS textJson, steps_json AS stepsJson,
+  role, agent, model, effort, json_quote(text) AS textJson, ${stepsJsonColumn} AS stepsJson,
   usage_json AS usageJson, status, created_at AS createdAt, answer_offset AS answerOffset, meta_json AS metaJson`;
 
 /** Patch key to column name. Only keys listed here can be updated. */
@@ -42,7 +43,7 @@ export const sessionFields: Record<string, string> = {
 };
 export const messageFields: Record<string, string> = {
   agentSessionId: 'agent_session_id', agent: 'agent', model: 'model', effort: 'effort',
-  text: 'text', stepsJson: 'steps_json', usageJson: 'usage_json', status: 'status', metaJson: 'meta_json',
+  text: 'text', usageJson: 'usage_json', status: 'status', metaJson: 'meta_json',
 };
 
 /**

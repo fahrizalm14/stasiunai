@@ -11,7 +11,7 @@ export interface SqliteClient {
   inspectSchema: () => Promise<number[]>;
   query: <T = SqlRow>(sql: string, params?: SqlParameters) => Promise<T[]>;
   write: <T = SqlRow>(sql: string, params?: SqlParameters) => Promise<T[]>;
-  transaction: <T = SqlRow>(sql: string, params?: SqlParameters) => Promise<T[]>;
+  transaction: <T = SqlRow>(sql: string, params?: SqlParameters, options?: { timeout?: number }) => Promise<T[]>;
 }
 
 export function storageError(code: string, message: string, cause?: unknown) {
@@ -170,7 +170,7 @@ export function createSqlite(platform: Platform, dbPath: string): SqliteClient {
     return queued.then(({ result }) => result);
   }
 
-  async function run<T>(path: string, sql: string, params: SqlParameters): Promise<T[]> {
+  async function run<T>(path: string, sql: string, params: SqlParameters, timeout = SQLITE_TIMEOUT_MS): Promise<T[]> {
     const input = [
       '.bail on',
       `.timeout ${SQLITE_BUSY_TIMEOUT_MS}`,
@@ -181,7 +181,7 @@ export function createSqlite(platform: Platform, dbPath: string): SqliteClient {
       sql,
       '',
     ].join('\n');
-    const result = await platform.proc.run('/usr/bin/sqlite3', ['-json', '--', path], { input, timeout: SQLITE_TIMEOUT_MS });
+    const result = await platform.proc.run('/usr/bin/sqlite3', ['-json', '--', path], { input, timeout });
     if (result.code !== 0) {
       const failure = new Error(result.stderr.trim() || `SQLite berhenti (${result.signal ?? result.code}).`);
       const classified = classifyStorageError(failure);
@@ -193,9 +193,9 @@ export function createSqlite(platform: Platform, dbPath: string): SqliteClient {
     return parseRows<T>(result.stdout.trim());
   }
 
-  function write<T>(sql: string, params: SqlParameters): Promise<T[]> {
+  function write<T>(sql: string, params: SqlParameters, timeout?: number): Promise<T[]> {
     return schedule(path => {
-      const result = (writes.get(path) ?? Promise.resolve()).then(() => run<T>(path, sql, params));
+      const result = (writes.get(path) ?? Promise.resolve()).then(() => run<T>(path, sql, params, timeout));
       // Keep the queue usable after a failed write.
       const tail = result.then(() => {}, () => {});
       writes.set(path, tail);
@@ -220,9 +220,9 @@ export function createSqlite(platform: Platform, dbPath: string): SqliteClient {
     write<T>(sql: string, params: SqlParameters = {}): Promise<T[]> {
       return write<T>(sql, params);
     },
-    transaction<T>(sql: string, params: SqlParameters = {}): Promise<T[]> {
+    transaction<T>(sql: string, params: SqlParameters = {}, { timeout }: { timeout?: number } = {}): Promise<T[]> {
       // With .bail on, a failed statement exits before COMMIT and SQLite rolls back.
-      return write<T>(`BEGIN IMMEDIATE;\n${sql}\n;\nCOMMIT;`, params);
+      return write<T>(`BEGIN IMMEDIATE;\n${sql}\n;\nCOMMIT;`, params, timeout);
     },
   };
 }
