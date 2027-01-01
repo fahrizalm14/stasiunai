@@ -859,6 +859,36 @@ test('replayed approval events are answered only once for a pending request', as
   await idle();
 });
 
+test('a command allowed for the chat is answered without a card, other commands still ask', async () => {
+  const replies: string[] = [];
+  const asked = Promise.withResolvers<void>();
+  const again = Promise.withResolvers<void>();
+  const ready = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const request = (id: string, command: string): AgentEvent =>
+    ({ type: 'approval', id, tool: 'Bash', detail: command, write: false, sandboxExit: { command, cwd: '/w' } });
+  const { turns, conv, idle } = setup(async function* (_platform, _agent, options) {
+    options.onApproval?.(id => { replies.push(id); return true; });
+    yield request('a', 'git push origin main');
+    asked.resolve();
+    await again.promise;
+    yield request('b', 'git push -u origin fitur');
+    yield request('c', 'git push --force origin main');
+    ready.resolve();
+    await finish.promise;
+    yield { type: 'done', status: 'success' };
+  });
+  turns.send('Push');
+  await asked.promise;
+  expect(turns.answerApproval(conv, 'a', true, 'chat')).toBe(true);
+  again.resolve();
+  await ready.promise;
+  expect(replies).toEqual(['a', 'b']);
+  expect(requireLast(conv.messages, 'assistant message').approvals?.map(item => item.id)).toEqual(['c']);
+  finish.resolve();
+  await idle();
+});
+
 test('a permission request mid-stream notifies the chat so its card can render before the turn ends', async () => {
   const frames: (() => void)[] = [];
   const ready = Promise.withResolvers<void>();

@@ -60,6 +60,22 @@ test('the approval card shows the action and answers allow or deny once for that
   expect(calls.at(-1)).toEqual(['m1', 'r2', true]);
 }));
 
+test('a command that leaves the sandbox warns and offers a chat-wide answer only when it can be remembered', () => withDOM(async () => {
+  const similar: string[][] = [];
+  const dock = createTurnDock({ onAnswerApproval: () => true, onAllowSimilar: (...args) => { similar.push(args); return true; } });
+  const show = (command: string) => dock.render(runningChat([
+    { id: command, tool: 'Bash', detail: command, write: false, sandboxExit: { command, cwd: '/w' } },
+  ]));
+  const labels = () => requireAll(dock.el, 'button').map(node => node.textContent);
+  show('git push && rm x');
+  expect(dock.el.textContent).toContain('di luar sandbox');
+  expect(labels()).toEqual(['Izinkan sekali', 'Tolak']);
+  show('git push');
+  expect(labels()).toEqual(['Izinkan sekali', 'Izinkan yang serupa di chat ini', 'Tolak']);
+  click(requireMatch(dock.el, 'button', node => node.textContent === 'Izinkan yang serupa di chat ini'));
+  expect(similar).toEqual([['m1', 'git push']]);
+}));
+
 test('Claude turns with a host ask the user; turns without one are denied right away', () => {
   const sent: [string, boolean, string?][] = [];
   const request = {

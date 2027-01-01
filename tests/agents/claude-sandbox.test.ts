@@ -2,7 +2,9 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildArgs } from '../../src/core/agents/claude.js';
+import { bindClaudeControl } from '../../src/core/agents/claude-control.js';
+import { buildArgs, parseLine } from '../../src/core/agents/claude.js';
+import type { StreamState } from '../../src/core/agents/stream-state.js';
 import { sharedGitDirs } from '../../src/core/agents/claude-sandbox.js';
 import type { AgentOptions } from '../../src/core/agents/common.js';
 import { createNodePlatform } from '../../src/platform/node.js';
@@ -22,6 +24,40 @@ test('write-limited Auto and Tanya run shell commands in a sandbox that fails cl
     });
     expect(sandbox.filesystem).toBeUndefined();
   }
+});
+
+test('with a user to ask, a blocked command may leave the sandbox only through a prompt', () => {
+  const onApproval = () => {};
+  const mode = (opts: AgentOptions) => { const args = buildArgs(opts); return args[args.indexOf('--permission-mode') + 1]; };
+  expect(settings({ ...base, onApproval }).sandbox).toMatchObject({ allowUnsandboxedCommands: true, autoAllowBashIfSandboxed: true });
+  expect(settings({ ...base, onApproval, permission: 'ask' }).sandbox)
+    .toMatchObject({ allowUnsandboxedCommands: true, autoAllowBashIfSandboxed: false });
+  // bypassPermissions would leave the sandbox without asking.
+  expect(mode({ ...base, onApproval })).toBe('default');
+  expect(mode({ ...base, onApproval, protectWrites: false })).toBe('bypassPermissions');
+});
+
+test('sandboxed Auto answers ordinary prompts itself and shows the ones the user must decide', async () => {
+  const sent: string[] = [];
+  const state: StreamState = {};
+  bindClaudeControl(state, { ...base, onApproval: () => {} }, async data => { sent.push(data); }, () => false);
+  const ask = (id: string, tool_name: string, input: object, extra = {}) => parseLine(JSON.stringify({
+    type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name, input, ...extra },
+  }), state);
+  expect(ask('1', 'Edit', { file_path: '/w/web/a.ts' })).toEqual([]);
+  expect(ask('2', 'mcp__x__y', {})).toEqual([]);
+  expect(ask('3', 'Read', { file_path: '/etc/hosts' }, { blocked_path: '/etc/hosts' })).toEqual([]);
+  await Promise.resolve();
+  expect(sent.map(line => JSON.parse(line).response.response.behavior)).toEqual(['allow', 'allow', 'allow']);
+  expect(ask('4', 'Bash', { command: 'git push', dangerouslyDisableSandbox: true }))
+    .toMatchObject([{ type: 'approval', detail: 'git push', sandboxExit: { command: 'git push' } }]);
+  const guarded = ask('5', 'Bash', { command: 'rm -rf x' });
+  expect(guarded).toMatchObject([{ type: 'approval' }]);
+  expect(guarded[0]).not.toHaveProperty('sandboxExit');
+  expect(ask('6', 'Edit', { file_path: '/w/web/.git/config' }, { decision_reason_type: 'safetyCheck' })).toHaveLength(1);
+  expect(ask('7', 'Write', { file_path: '/lain/a' }, { blocked_path: '/lain/a' })).toHaveLength(1);
+  await Promise.resolve();
+  expect(sent).toHaveLength(3);
 });
 
 test('unrestricted, Plan, and internal turns keep their settings', () => {

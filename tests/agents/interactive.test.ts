@@ -738,3 +738,26 @@ test('unexpected RPC fields leave the active turn and its step identity intact',
     expect(events.filter(event => event?.type === 'done' || event?.type === 'error')).toEqual([{ type: 'done', status: 'success' }]);
   }
 });
+
+test('write-limited Antigravity Auto asks only before a command leaves the sandbox', () => {
+  const sent: CliRecord[] = [];
+  const events: AgentEvent[] = [];
+  const client = interactiveProtocol({ agent: 'agy', cwd: '/proj', prompt: 'halo', permission: 'edit', protectWrites: true },
+    data => sent.push(data), event => events.push(event), () => {});
+  client.start();
+  client.receive({ id: 'init', result: { protocolVersion: 1 } });
+  client.receive({ id: 'open', result: { sessionId: 's', configOptions: [
+    { id: 'mode', category: 'mode', currentValue: 'auto', options: [{ value: 'default' }, { value: 'auto' }, { value: 'plan' }] },
+  ] } });
+  expect(sent.at(-1)).toMatchObject({ method: 'session/set_config_option', params: { configId: 'mode', value: 'default' } });
+  client.receive({ id: 'config', result: {} });
+  const ask = (id: number, rawInput: object) => client.receive({ id, method: 'session/request_permission', params: {
+    sessionId: 's', toolCall: { title: 'Jalankan', kind: 'execute', rawInput },
+    options: [{ kind: 'reject_once', optionId: 'no' }, { kind: 'allow_once', optionId: 'yes' }],
+  } });
+  ask(1, { CommandLine: 'ls', Cwd: '/proj', BypassSandbox: false });
+  expect(sent.at(-1)).toMatchObject({ id: 1, result: { outcome: { optionId: 'yes' } } });
+  ask(2, { CommandLine: 'git push', Cwd: '/proj', BypassSandbox: true });
+  expect(events.filter(event => event.type === 'approval')).toMatchObject([{ sandboxExit: { command: 'git push', cwd: '/proj' } }]);
+  expect(sent.at(-1)).toMatchObject({ id: 1 });
+});

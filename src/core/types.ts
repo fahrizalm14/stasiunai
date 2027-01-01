@@ -103,11 +103,17 @@ export type AgentEvent =
   }
   | { type: 'info', message: string }
   | { type: 'denied', tool: string, path?: string, write: boolean, key?: string }
-  | { type: 'approval', id: string, tool: string, path?: string, detail?: string, write: boolean }
+  | { type: 'approval', id: string, tool: string, path?: string, detail?: string, write: boolean, sandboxExit?: SandboxExit }
   | { type: 'approval-resolved', id: string }
   | { type: 'error', code: string, message: string }
   | { type: 'done', status: 'success' | 'error' | 'stopped' }
   | { type: 'meta', meta?: object };
+
+/** Marks a permission request whose command runs outside the OS sandbox once it is allowed. */
+export interface SandboxExit {
+  command: string;
+  cwd?: string;
+}
 
 export type StepEvent = Extract<AgentEvent, { type: 'step' }>;
 
