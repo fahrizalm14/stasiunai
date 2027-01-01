@@ -26,7 +26,7 @@ async function createEnv(dir: string) {
       ...nodePlatform.proc,
       run: (cmd, args, opts) => faults.remove && args.includes('worktree') && args.includes('remove')
         ? Promise.resolve({ code: 128, stdout: '', stderr: 'fatal: locked', signal: null, truncated: false })
-        : nodePlatform.proc.run(cmd, args, opts),
+        : nodePlatform.proc.run(cmd, args, { ...opts, env: { ...opts?.env, GIT_CEILING_DIRECTORIES: home } }),
     },
   };
   const repoDir = `${home}/repo`;
@@ -73,7 +73,7 @@ async function createEnv(dir: string) {
     await writeFile(`${repoDir}/note.md`, 'ubah-lokal\n');
     await writeFile(`${repoDir}/baru.txt`, 'baru\n');
   };
-  return { platform, repoDir, faults, worktrees, chat, folderFor, commit, originState, dirtyRepo };
+  return { platform, repoDir, repo, project: project as Project, faults, worktrees, chat, folderFor, commit, originState, dirtyRepo };
 }
 
 for (const method of ['prepare', 'startInNewWorktree', 'moveToWorktree'] as const) {
@@ -132,3 +132,34 @@ test('a folder that already existed is never removed', () => withStoreDir(async 
   expect(await env.platform.fs.readText(`${folder}/milik-lama.txt`)).toBe('simpan\n');
   expect(await env.originState()).toBe(before);
 }));
+
+for (const secondRepo of [false, true]) {
+  test(`worktree detects Git folders with a plain primary folder (second repo: ${secondRepo})`, () => withStoreDir(async dir => {
+    const { platform, repoDir, repo, project, chat, worktrees } = await createEnv(dir);
+    const docs = `${await realpath(dir)}/docs`;
+    await mkdir(docs);
+    const docsId = await repo.addProjectFolder(project.id, docs);
+    const paths = [repoDir];
+    if (secondRepo) {
+      const api = `${await realpath(dir)}/api`;
+      await mkdir(api);
+      await git(platform, api, 'init', '-q');
+      await git(platform, api, 'commit', '--allow-empty', '-qm', 'api');
+      await repo.addProjectFolder(project.id, api);
+      paths.push(api);
+    }
+    project.folders = (await repo.listProjectFolders(project.id)).map(folder => ({ ...folder, primary: folder.id === docsId }));
+    const conv = await chat();
+    conv.cwd = docs;
+    conv.selectedFolderIds = project.folders.map(folder => folder.id);
+    conv.additionalDirs = paths;
+    expect((await worktrees.inspect(conv))?.root).toBe(repoDir);
+    expect(conv.worktreeGitPaths).toEqual(paths);
+    worktrees.choose(conv, 'worktree');
+    await worktrees.prepare(conv);
+    const stored = await repo.getEffectiveChatLocations(conv.id);
+    expect(stored.map(loc => loc.originPath)).toEqual(paths);
+    expect(stored.map(loc => loc.workingPath)).toEqual([conv.cwd, ...conv.additionalDirs]);
+    expect(stored.every(loc => loc.mode === 'worktree' && loc.workingPath !== loc.originPath)).toBe(true);
+  }));
+}

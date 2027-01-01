@@ -161,8 +161,9 @@ describe('worktree-pill empty project & non-Git exclusion handling', () => {
 
   test('opens worktree menu for foldered project with gitBase', () => withDOM(() => {
     let openedItems: PopoverMenuItem[] = [];
+    let mode = 'project';
     const pill = createWorktreePill({
-      worktrees: partial<WorktreePillController>({ busy: () => false, choose: () => {} }),
+      worktrees: partial<WorktreePillController>({ busy: () => false, choose: (_, next) => { mode = next; } }),
       popover: {
         openMenu: ({ items }) => { openedItems = items; },
       },
@@ -179,6 +180,9 @@ describe('worktree-pill empty project & non-Git exclusion handling', () => {
     pill.render(conv);
     expect(pill.el.hidden).toBe(false);
     pill.el.dispatchEvent(new Event('click', { bubbles: true }));
-    expect(openedItems.length).toBeGreaterThan(0);
+    const worktree = openedItems.find(item => item.label === 'Worktree terpisah');
+    expect(worktree?.disabled).toBe(false);
+    worktree?.onSelect?.();
+    expect(mode).toBe('worktree');
   }));
 });

@@ -509,6 +509,7 @@ export function createPersistence({
     conv.selectedFolderIds = selectedIds == null ? scope.selectedIds : [...selectedIds];
     conv.scopeLocations = undefined;
     conv.chatBaseHead = null;
+    conv.worktreeGitPaths = undefined;
     conv.gitBase = null;
     conv.gitBaseFor = undefined;
   }
@@ -577,6 +578,8 @@ export function createPersistence({
     const conv = createConversation({ ...conversationDefaults(await resolveDefaults(projectId)), id, projectId });
     reserveConversationId(conv, id);
     configureFreeChat(conv, id);
+    const project = state.projects.find(item => item.id === projectId);
+    if (project) applyScopeToDraft(conv, project);
     state.conversations.unshift(conv);
     onAlignModel(conv);
     store.notify();
@@ -871,6 +874,7 @@ export function createPersistence({
       await moveConversation(conv.id, projectId);
       return;
     }
+    if (conv.projectId === projectId && isScopeLocked(conv)) return;
     let defaults: Partial<ConversationDefaults>;
     if (projects) {
       defaults = conversationDefaults(await resolveDefaults(projectId));
@@ -946,7 +950,7 @@ export function createPersistence({
         throw new Error('Tunggu tugas chat proyek selesai sebelum mengubah folder.');
       }
     };
-    const previous = state.projects.find(project => project.id === id)?.path;
+    const original = state.projects.find(project => project.id === id);
     await operation(requireProjects(), assertIdle);
     const updated = await requireRepo().getProject(id);
     if (!updated) throw new Error('Proyek tidak ditemukan.');
@@ -954,7 +958,8 @@ export function createPersistence({
     const nextProject = toProject(updated, folders);
     const validIds = new Set(folders.map(folder => folder.id));
     for (const conv of state.conversations.filter(conv => conv.projectId === id && !conv.persisted && !conv.worktree && isEmptyDraft(conv))) {
-      const kept = conv.selectedFolderIds?.filter(folderId => validIds.has(folderId));
+      const allSelected = original?.folders?.every(folder => conv.selectedFolderIds?.includes(folder.id));
+      const kept = allSelected ? null : conv.selectedFolderIds?.filter(folderId => validIds.has(folderId));
       applyScopeToDraft(conv, nextProject, kept?.length ? kept : null);
     }
     updateProjectList(nextProject);

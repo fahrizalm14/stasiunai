@@ -98,15 +98,24 @@ export function createWorktrees({
     if (!platform || conv.worktree || isFreeChat(conv) || isEmptyProject(conv)) return null;
     if (conv.gitBaseFor === path) return conv.gitBase ?? null;
     conv.gitBaseFor = path;
-    let pending = repoInfo.get(path);
-    if (!pending) {
-      pending = inspectRepo(platform, path).catch(() => null);
-      repoInfo.set(path, pending);
-      void pending.then(info => { if (!info) repoInfo.delete(path); });
+    const dirs = conv.additionalDirs;
+    const paths = [path, ...(dirs ?? [])];
+    const results = await Promise.all(paths.map(dir => {
+      let pending = repoInfo.get(dir);
+      if (!pending) {
+        pending = inspectRepo(platform, dir).catch(() => null);
+        repoInfo.set(dir, pending);
+        void pending.then(info => { if (!info) repoInfo.delete(dir); });
+      }
+      return pending;
+    }));
+    if (conv.gitBaseFor !== path || conv.worktree) return null;
+    if (conv.additionalDirs !== dirs) {
+      conv.gitBaseFor = undefined;
+      return inspect(conv);
     }
-    const info = await pending;
-    // The user may have picked another folder while git was running.
-    if (conv.gitBaseFor !== path) return null;
+    conv.worktreeGitPaths = paths.filter((_, index) => results[index]);
+    const info = results.find(result => result !== null) ?? null;
     if (!info) conv.gitBaseFor = undefined;
     if (conv.gitBase?.head !== info?.head || (conv.gitBase && !info)) {
       conv.gitBase = info;
@@ -239,6 +248,7 @@ export function createWorktrees({
       ? { path: primary.worktreePath, base: primary.baseHead, repo: primary.repoRoot }
       : { path: primary.worktreePath, base: primary.baseHead, repo: primary.repoRoot, origin: primary.originPath };
     conv.workdirMode = 'worktree';
+    conv.selectedFolderIds = result.members.map(member => member.folderId);
     conv.cwd = primary.worktreePath;
     conv.additionalDirs = result.members.slice(1).map(member => member.worktreePath);
     if (result.setupResults.length) {
@@ -271,7 +281,9 @@ export function createWorktrees({
     if (!platform || !repo || !chats) throw new Error(unavailable);
     await ensureStoredConversation(store, chats, conv);
     const groupTargets = selectedGitTargetsFor(conv, projectFor(conv));
-    if (groupTargets.length > 1) {
+    // Explicit chat_folders rows need their working paths updated even if only one repo qualifies.
+    if (conv.additionalDirs?.length && !groupTargets.length) throw new Error(unavailable);
+    if (groupTargets.length && (conv.additionalDirs?.length || conv.scopeLocations?.length)) {
       return createGroup(conv, groupTargets, ensureIdle, { retargetFrom, carryChanges });
     }
     const carry = carryChanges ?? Boolean(projectFor(conv)?.worktreeCarryChanges);
@@ -462,7 +474,7 @@ export function createWorktrees({
     const patch: Record<string, string | null> = { worktreePath: null, worktreeBase: null, worktreeRepo: null };
     patch.folderPath = origin;
     await repo?.updateConversation(conv.id, patch);
-    if (groupMembers.length > 1) {
+    if (groupMembers.length) {
       await repo?.clearChatWorktreeGroup?.(conv.id);
       if (typeof repo?.getEffectiveChatLocations === 'function') {
         conv.scopeLocations = await repo.getEffectiveChatLocations(conv.id);
@@ -536,7 +548,7 @@ export function createWorktrees({
   /** Retry creating a worktree group after a partial failure (including after app restart). */
   async function retryGroupSetup(conv: Conversation): Promise<void> {
     const targets = selectedGitTargetsFor(conv, projectFor(conv));
-    if (targets.length < 2) {
+    if (!targets.length) {
       await dismissGroupFailure(conv);
       return;
     }

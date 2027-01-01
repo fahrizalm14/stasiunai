@@ -81,7 +81,7 @@ function emptyWorkspacePath(project: ScopeProjectRef | null | undefined): string
 /**
  * Resolve the effective working directories for a project chat.
  * - Empty projects (0 registered folders) use the built-in project workspace.
- * - Foldered projects default to the primary folder when `selectedIds` is omitted.
+ * - Foldered projects default to all folders when `selectedIds` is omitted.
  * - Deterministic `cwd`: primary folder if selected; otherwise first selected folder in project order.
  * - Never includes an unselected primary folder.
  */
@@ -103,16 +103,8 @@ export function resolveFolderScope(
   }
 
   const orderedFolders = sortProjectFolders(folders);
-  const byId = new Map(orderedFolders.map(folder => [folder.id, folder]));
-
-  let chosen: ScopeFolder[];
-  if (selectedIds == null) {
-    const primary = orderedFolders.find(folder => folder.primary) ?? orderedFolders[0];
-    chosen = primary ? [primary] : [];
-  } else {
-    const uniqueIds = new Set(selectedIds);
-    chosen = orderedFolders.filter(folder => uniqueIds.has(folder.id));
-  }
+  const selected = selectedIds == null ? null : new Set(selectedIds);
+  const chosen = selected ? orderedFolders.filter(folder => selected.has(folder.id)) : orderedFolders;
 
   if (chosen.length === 0) {
     return {

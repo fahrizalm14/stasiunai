@@ -312,7 +312,11 @@ export function createWorktreePill({ worktrees, popover, dialog, getProject, toa
       )
       : null;
     const selectedFolders = selectedScope
-      ? projectFolders.filter(folder => selectedScope.selectedIds.includes(folder.id))
+      ? projectFolders.filter(folder => selectedScope.selectedIds.includes(folder.id)).map(folder => ({
+        ...folder,
+        isGit: current.worktreeGitPaths?.includes(folder.path)
+          ?? (current.gitBase && folder.path === current.cwd ? true : undefined),
+      }))
       : [];
     const exclusion = selectedFolders.length > 0
       ? explainWorktreeNonGitExclusions(selectedFolders)

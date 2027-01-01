@@ -694,3 +694,32 @@ test('moveConversation keeps worktree chats in place, loads unloaded chats first
   liveBusy.running = false;
   queuedIds.clear();
 }), 20_000);
+
+test('project drafts include all folders, retain explicit selection and preserve earlier chat scopes', () => withStoreDir(async dir => {
+  const platform = createNodePlatform();
+  const web = `${dir}/web`;
+  const api = `${dir}/api`;
+  await Promise.all([platform.fs.mkdirp(web), platform.fs.mkdirp(api)]);
+  const repo = await openStore(platform, { dir });
+  const project = await repo.createProject({ name: 'Portal', path: web });
+  if (!project) throw new Error('Expected project');
+  const old = await repo.createConversation({ projectId: project.id });
+  const apiId = await repo.addProjectFolder(project.id, api);
+  const store = createStore();
+  const persistence = createPersistence({ store, openStoreImpl: async () => repo });
+  await persistence.init(makePartialPlatform({ ...platform, kind: 'bridge' }));
+  const draft = await persistence.createNewChat(project.id);
+  if (!draft) throw new Error('Expected draft');
+  expect(draft.cwd).toBe(web);
+  expect(draft.additionalDirs).toEqual([api]);
+  const docs = `${dir}/docs`;
+  await platform.fs.mkdirp(docs);
+  await persistence.projectFolders.add(project.id, docs);
+  expect(draft.additionalDirs).toEqual([api, docs]);
+  await persistence.ensureConversationFoldersPersisted(draft);
+  expect((await repo.getEffectiveChatLocations(draft.id)).map(loc => loc.workingPath)).toEqual([web, api, docs]);
+  await persistence.setConversationFolders(draft, [apiId]);
+  expect(draft.cwd).toBe(api);
+  expect(draft.additionalDirs).toEqual([]);
+  expect((await repo.getEffectiveChatLocations(old!.id)).map(loc => loc.workingPath)).toEqual([web]);
+}));

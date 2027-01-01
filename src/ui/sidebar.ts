@@ -95,7 +95,7 @@ export function createSidebar(container: HTMLElement, handlers: SidebarHandlers)
 
   actions.append(newChatBtn, searchToggleBtn);
 
-  // Scrollable middle body: Projects + Pinned + Conversations (always visible together)
+  // Keep pinned chats first and free chats below the project list.
   const scrollBody = document.createElement('div');
   scrollBody.className = 'sidebar-scroll';
 
@@ -169,7 +169,7 @@ export function createSidebar(container: HTMLElement, handlers: SidebarHandlers)
   archiveListEl.setAttribute('role', 'list');
   archiveSection.append(archiveLabel, archiveListEl);
 
-  scrollBody.append(pinnedSection, recentSection, projectSection, archiveSection);
+  scrollBody.append(pinnedSection, projectSection, recentSection, archiveSection);
 
   // Footer: Settings + compact quota meter for the selected agent (theme lives in Settings).
   const footer = document.createElement('div');
