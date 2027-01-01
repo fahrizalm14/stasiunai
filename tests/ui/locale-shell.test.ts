@@ -53,7 +53,7 @@ test('sidebar labels follow the active language on the next render', () => withD
   sidebar.render(store.state);
   expect(requireElement(root, '.sidebar-nav-lead').textContent).toBe('Chat baru');
   const empties = () => requireAll(root, '.conv-empty').map(el => el.textContent);
-  expect(empties().slice(0, 2)).toEqual(['Belum ada percakapan.', 'Belum ada proyek.']);
+  expect(empties().slice(0, 2)).toEqual(['Belum ada proyek.', 'Belum ada percakapan.']);
 
   setLocale('en');
   sidebar.render(store.state);
@@ -61,7 +61,7 @@ test('sidebar labels follow the active language on the next render', () => withD
   expect(requireElement(root, '.btn-new-chat').title).toBe('New chat (⌘N)');
   expect(requireElement(root, '.btn-search-toggle').title).toBe('Search (⌘K)');
   expect(requireElement(root, '.btn-settings').title).toBe('Settings');
-  expect(empties().slice(0, 2)).toEqual(['No conversations yet.', 'No projects yet.']);
+  expect(empties().slice(0, 2)).toEqual(['No projects yet.', 'No conversations yet.']);
   expect(getLocale()).toBe('en');
 }));
 
