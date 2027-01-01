@@ -7,6 +7,13 @@ import {
   createWorktree, discardWorktreeSnapshot, inspectRepo, readWorktreeSnapshot, removalBlocks, REMOVAL_REASONS,
   removeWorktree, restoreWorktree, worktreeExists,
 } from '../core/worktree.js';
+import {
+  checkWorktreeGroup, createWorktreeGroup, recoverWorktreeGroupMember, validateWorktreeGroupPreflight,
+  type WorktreeGroupProgress, type WorktreeGroupTarget,
+} from '../core/worktree-group.js';
+import {
+  WORKTREE_GROUP_FAILURE_PREFIX, selectedGitTargetsFor, worktreeGroupMembersFor,
+} from './worktree-group-helpers.js';
 import { importantIgnoredFiles } from '../core/worktree-ignored.js';
 import { createWorktreeCleanup } from '../core/worktree-cleanup.js';
 import { carryUncommitted, copyWorktreeIncludes } from '../core/worktree-include.js';
@@ -39,13 +46,14 @@ export interface WorktreesDeps {
   listQueued?: ((conversationId: string, cwd: string) => unknown[]) | null;
   moveQueued?: ((conversationId: string, fromCwd: string, toCwd: string) => Promise<number>) | null;
   cancelQueuedAt?: ((conversationId: string, cwd: string) => Promise<number>) | null;
+  onGroupProgress?: (event: WorktreeGroupProgress) => void;
   maxWorktrees?: number;
 }
 
 export function createWorktrees({
   store, getPlatform, getRepo, getChats, hasQueuedWork = () => false, onWorkdirChange = () => {},
   backgroundWork = backgroundWorkFor(store), queue = null, listQueued = null,
-  moveQueued = null, cancelQueuedAt = null, maxWorktrees,
+  moveQueued = null, cancelQueuedAt = null, onGroupProgress, maxWorktrees,
 }: WorktreesDeps) {
   const repoInfo = new Map<string, Promise<RepoInfo | null>>();
 
@@ -177,6 +185,80 @@ export function createWorktrees({
     };
   }
 
+  async function createGroup(
+    conv: Conversation,
+    targets: readonly WorktreeGroupTarget[],
+    ensureIdle: (() => void) | null,
+    { retargetFrom, carryChanges }: { retargetFrom?: string; carryChanges?: boolean },
+  ) {
+    const platform = getPlatform()!;
+    const repo = getRepo();
+    const preflight = await validateWorktreeGroupPreflight(platform, targets);
+    if (!preflight.ok) {
+      throw new Error(preflight.errors.map(err => err.reason).join(' '));
+    }
+    ensureIdle?.();
+    const carry = carryChanges ?? Boolean(projectFor(conv)?.worktreeCarryChanges);
+    const result = await createWorktreeGroup(platform, {
+      projectId: conv.projectId || 'default',
+      conversationId: conv.id,
+      repos: preflight.repos,
+      carryChanges: carry,
+      onProgress: onGroupProgress,
+      beforeEach: ensureIdle ?? undefined,
+    });
+    if (!result.ok) {
+      conv.worktreeGroupFailure = result.failure;
+      await repo.setSetting?.(`${WORKTREE_GROUP_FAILURE_PREFIX}${conv.id}`, result.failure).catch(() => {});
+      store.notify();
+      throw new Error(`Pembuatan grup worktree gagal di ${result.failure.failedFolderName}: ${result.failure.error}`);
+    }
+    const primary = result.members[0]!;
+    if (retargetFrom !== undefined && retargetFrom !== primary.worktreePath) {
+      if (!moveQueuedTasks) throw new Error('Antrean chat belum siap dipindahkan.');
+      await moveQueuedTasks(conv.id, retargetFrom, primary.worktreePath);
+      if (queuedInFolder(conv.id, retargetFrom).length) throw new Error('Sebagian tugas masih memakai folder lama.');
+    }
+    await repo.saveChatWorktreeGroup?.(conv.id, result.members);
+    await repo.updateConversation(conv.id, {
+      folderPath: primary.originPath,
+      worktreePath: primary.worktreePath,
+      worktreeBase: primary.baseHead,
+      worktreeRepo: primary.repoRoot,
+    }, { sourceBranch: primary.sourceBranch });
+    await repo.setSetting?.(`${WORKTREE_GROUP_FAILURE_PREFIX}${conv.id}`, null).catch(() => {});
+    conv.worktreeGroupFailure = null;
+    conv.worktreeMissingMembers = [];
+    conv.worktreeMissing = false;
+    conv.worktreeSnapshot = false;
+    if (typeof repo.getEffectiveChatLocations === 'function') {
+      conv.scopeLocations = await repo.getEffectiveChatLocations(conv.id);
+    }
+    await leaveFolderSessions(conv);
+    conv.worktree = primary.originPath === primary.repoRoot
+      ? { path: primary.worktreePath, base: primary.baseHead, repo: primary.repoRoot }
+      : { path: primary.worktreePath, base: primary.baseHead, repo: primary.repoRoot, origin: primary.originPath };
+    conv.workdirMode = 'worktree';
+    conv.cwd = primary.worktreePath;
+    conv.additionalDirs = result.members.slice(1).map(member => member.worktreePath);
+    if (result.setupResults.length) {
+      const steps: AgentStep[] = result.setupResults.map(({ name, result: setupRes }) => ({
+        id: `setup-${crypto.randomUUID()}`,
+        kind: 'command',
+        title: `Setup proyek (${name})`,
+        detail: setupRes.output ?? '',
+        state: setupRes.ok ? 'done' : 'error',
+        textOffset: 0,
+        info: { op: 'command', command: setupRes.command },
+      }));
+      conv.pendingSteps = [...(conv.pendingSteps ?? []), ...steps];
+    }
+    onWorkdirChange(conv);
+    store.notify();
+    await cleanup.enforceLimit({ protectId: conv.id }).catch(() => {});
+    return { path: primary.worktreePath, base: primary.baseHead, repo: primary.repoRoot };
+  }
+
   async function create(
     conv: Conversation,
     ensureIdle: (() => void) | null = null,
@@ -187,9 +269,13 @@ export function createWorktrees({
     const chats = getChats();
     const unavailable = 'Worktree hanya tersedia untuk folder Git saat riwayat tersimpan aktif.';
     if (!platform || !repo || !chats) throw new Error(unavailable);
+    await ensureStoredConversation(store, chats, conv);
+    const groupTargets = selectedGitTargetsFor(conv, projectFor(conv));
+    if (groupTargets.length > 1) {
+      return createGroup(conv, groupTargets, ensureIdle, { retargetFrom, carryChanges });
+    }
     const carry = carryChanges ?? Boolean(projectFor(conv)?.worktreeCarryChanges);
     const setupCommand = projectFor(conv)?.setupCommand?.trim();
-    await ensureStoredConversation(store, chats, conv);
     // Not the cached `inspect`: the user may have committed since the folder was first inspected.
     const base = await startCommit(conv);
     if (!base) throw new Error(unavailable);
@@ -316,10 +402,37 @@ export function createWorktrees({
   /** Flag a missing worktree folder and any snapshot so the queue waits for the user's recovery choice. */
   async function check(conv: Conversation): Promise<boolean> {
     const platform = getPlatform();
+    const repo = getRepo();
+    if (repo?.getSetting && conv.worktreeGroupFailure === undefined) {
+      const savedFailure = await repo.getSetting(`${WORKTREE_GROUP_FAILURE_PREFIX}${conv.id}`, null).catch(() => null);
+      if (savedFailure && typeof savedFailure === 'object') {
+        conv.worktreeGroupFailure = savedFailure;
+        store.notify();
+      } else {
+        conv.worktreeGroupFailure = null;
+      }
+    }
     if (!platform || !conv.worktree) {
       conv.worktreeMissing = false;
       conv.worktreeSnapshot = false;
+      conv.worktreeMissingMembers = [];
       return true;
+    }
+    const groupMembers = worktreeGroupMembersFor(conv, projectFor(conv));
+    if (groupMembers.length > 1) {
+      const health = await checkWorktreeGroup(platform, groupMembers);
+      const missing = health.filter(item => !item.exists);
+      const hasMissing = missing.length > 0;
+      const hasSnapshot = missing.some(item => item.hasSnapshot);
+      const prevPaths = (conv.worktreeMissingMembers ?? []).map(m => m.worktreePath).join('|');
+      const nextPaths = missing.map(m => m.worktreePath).join('|');
+      if (conv.worktreeMissing !== hasMissing || Boolean(conv.worktreeSnapshot) !== hasSnapshot || prevPaths !== nextPaths) {
+        conv.worktreeMissingMembers = missing;
+        conv.worktreeMissing = hasMissing;
+        conv.worktreeSnapshot = hasSnapshot;
+        store.notify();
+      }
+      return !hasMissing;
     }
     const exists = await worktreeExists(platform, conv.worktree);
     let snapshot = false;
@@ -344,13 +457,25 @@ export function createWorktrees({
   }
 
   async function detach(conv: Conversation, origin: string = originPath(conv)) {
+    const repo = getRepo();
+    const groupMembers = worktreeGroupMembersFor(conv, projectFor(conv));
     const patch: Record<string, string | null> = { worktreePath: null, worktreeBase: null, worktreeRepo: null };
     patch.folderPath = origin;
-    await getRepo()?.updateConversation(conv.id, patch);
+    await repo?.updateConversation(conv.id, patch);
+    if (groupMembers.length > 1) {
+      await repo?.clearChatWorktreeGroup?.(conv.id);
+      if (typeof repo?.getEffectiveChatLocations === 'function') {
+        conv.scopeLocations = await repo.getEffectiveChatLocations(conv.id);
+      }
+      conv.additionalDirs = groupMembers.slice(1).map(member => member.originPath);
+    }
+    await repo?.setSetting?.(`${WORKTREE_GROUP_FAILURE_PREFIX}${conv.id}`, null).catch(() => {});
     await leaveFolderSessions(conv);
     conv.worktree = null;
     conv.worktreeMissing = false;
     conv.worktreeSnapshot = false;
+    conv.worktreeMissingMembers = [];
+    conv.worktreeGroupFailure = null;
     conv.workdirMode = 'project';
     conv.cwd = origin;
     onWorkdirChange(conv);
@@ -396,6 +521,36 @@ export function createWorktrees({
     return path ? queuedInFolder(conv.id, path) : [];
   }
 
+  /** Recover a single missing worktree group member without touching any other member. */
+  async function recoverMember(conv: Conversation, worktreePath: string): Promise<void> {
+    const platform = getPlatform();
+    if (!platform) return;
+    const member = worktreeGroupMembersFor(conv, projectFor(conv)).find(item => item.worktreePath === worktreePath);
+    if (!member) return;
+    await recoverWorktreeGroupMember(platform, member);
+    await check(conv);
+    onWorkdirChange(conv);
+    store.notify();
+  }
+
+  /** Retry creating a worktree group after a partial failure (including after app restart). */
+  async function retryGroupSetup(conv: Conversation): Promise<void> {
+    const targets = selectedGitTargetsFor(conv, projectFor(conv));
+    if (targets.length < 2) {
+      await dismissGroupFailure(conv);
+      return;
+    }
+    await create(conv, null, {});
+  }
+
+  /** Clear a persisted group setup failure and return the chat to project folders. */
+  async function dismissGroupFailure(conv: Conversation): Promise<void> {
+    await getRepo()?.setSetting?.(`${WORKTREE_GROUP_FAILURE_PREFIX}${conv.id}`, null).catch(() => {});
+    conv.worktreeGroupFailure = null;
+    conv.workdirMode = 'project';
+    store.notify();
+  }
+
   /**
    * Recover a missing worktree: recreate it, or return to the origin after an explicit decision
    * for queued tasks still bound to the old worktree folder.
@@ -404,6 +559,21 @@ export function createWorktrees({
     const platform = getPlatform();
     if (!platform || !conv.worktree) return;
     if (choice === 'recreate') {
+      const groupMembers = worktreeGroupMembersFor(conv, projectFor(conv));
+      if (groupMembers.length > 1) {
+        const missingPaths = new Set((conv.worktreeMissingMembers ?? []).map(item => item.worktreePath));
+        for (const member of groupMembers) {
+          if (missingPaths.size > 0 && !missingPaths.has(member.worktreePath)) continue;
+          await recoverWorktreeGroupMember(platform, member);
+        }
+        conv.worktreeMissingMembers = [];
+        conv.worktreeMissing = false;
+        conv.worktreeSnapshot = false;
+        onWorkdirChange(conv);
+        store.notify();
+        await cleanup.enforceLimit({ protectId: conv.id }).catch(() => {});
+        return;
+      }
       await restoreWorktree(platform, conv.worktree);
       conv.worktreeMissing = false;
       conv.worktreeSnapshot = false;
@@ -440,7 +610,8 @@ export function createWorktrees({
 
   return {
     inspect, startCommit, choose, prepare, moveToWorktree, startInNewWorktree, canStartInWorktree,
-    carriesByDefault, dirtyOrigin, busy, check, blocks, ignoredFiles, remove, recover, queuedInWorktree, originPath,
+    carriesByDefault, dirtyOrigin, busy, check, blocks, ignoredFiles, remove, recover, recoverMember,
+    retryGroupSetup, dismissGroupFailure, queuedInWorktree, originPath,
     cleanupAfterTurn: cleanup.cleanupAfterTurn, cleanupArchived: cleanup.cleanupArchived,
     enforceLimit: cleanup.enforceLimit,
   };

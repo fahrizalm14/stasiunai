@@ -597,6 +597,7 @@ function mountChatShell() {
       await ensureStoredConversation(store, chats, conv);
     },
     getOriginFolder: conv => tasks.worktrees.originPath(conv),
+    getProject: conv => (conv.projectId ? store.state.projects.find(p => p.id === conv.projectId) ?? null : null),
     getBackgroundWork: () => store.backgroundWork,
     taskControls: { stopTurn: (conv, message) => {
       if (conv.running && message.status === 'streaming' && conv.messages.includes(message)) turns.stop(conv);

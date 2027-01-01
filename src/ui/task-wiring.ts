@@ -360,8 +360,13 @@ export function createTaskFeatures({ store, getTurns, persistence, quota, getPla
         await persistence.setChatBaseHead?.(conv);
       }
     }
-    const prepared = await worktrees.prepare(conv);
-    if (prepared) announceWorktree(prepared, 'Chat sekarang bekerja di worktree baru.');
+    try {
+      const prepared = await worktrees.prepare(conv);
+      if (prepared) announceWorktree(prepared, 'Chat sekarang bekerja di worktree baru.');
+    } catch (error) {
+      toast(errorMessage(error) || 'Gagal menyiapkan worktree sebelum menjalankan agen.', { tone: 'error' });
+      return false;
+    }
     await worktrees.check(conv);
     const policy = project?.worktreePolicy ?? 'ask';
     if (policy === 'auto' && !conv.worktree && !conv.messages.length && !conv.additionalDirs?.length && queue.folderConflict(conv)) {

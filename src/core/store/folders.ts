@@ -141,6 +141,86 @@ export function createFolderStore(platform: Platform, db: SqliteClient) {
       { conversationId, folderIds: JSON.stringify(folderIds) });
     },
 
+    /** Persist a multi-repo (or single-repo) worktree group into chat_folders atomically. */
+    async saveChatWorktreeGroup(
+      conversationId: string,
+      members: readonly {
+        folderId: string | null;
+        originPath: string;
+        worktreePath: string;
+        baseHead: string;
+        sourceBranch?: string | null;
+        snapshotRef?: string | null;
+      }[],
+    ): Promise<void> {
+      if (!members.length) throw new Error('Daftar worktree tidak boleh kosong.');
+      const first = members[0]!;
+      await db.transaction(`
+        DELETE FROM chat_folders WHERE conversation_id = :conversationId;
+        INSERT INTO chat_folders (
+          conversation_id, folder_id, origin_path, working_path, mode, position,
+          source_branch, git_base_head, worktree_path, snapshot_ref, legacy
+        )
+        SELECT
+          :conversationId,
+          json_extract(item.value, '$.folderId'),
+          json_extract(item.value, '$.originPath'),
+          json_extract(item.value, '$.worktreePath'),
+          'worktree',
+          CAST(item.key AS INTEGER),
+          json_extract(item.value, '$.sourceBranch'),
+          json_extract(item.value, '$.baseHead'),
+          json_extract(item.value, '$.worktreePath'),
+          json_extract(item.value, '$.snapshotRef'),
+          0
+        FROM json_each(:members) item;
+        UPDATE conversations SET
+          folder_path = :primaryOrigin,
+          worktree_path = :primaryWorktree,
+          worktree_base = :primaryBase,
+          worktree_repo = :primaryOrigin
+        WHERE id = :conversationId;`,
+      {
+        conversationId,
+        members: JSON.stringify(members.map(m => ({
+          folderId: m.folderId ?? null,
+          originPath: m.originPath,
+          worktreePath: m.worktreePath,
+          baseHead: m.baseHead,
+          sourceBranch: m.sourceBranch ?? null,
+          snapshotRef: m.snapshotRef ?? null,
+        }))),
+        primaryOrigin: first.originPath,
+        primaryWorktree: first.worktreePath,
+        primaryBase: first.baseHead,
+      });
+    },
+
+    /** Record or clear snapshot_ref for one worktree member in chat_folders. */
+    async updateChatFolderSnapshot(conversationId: string, worktreePath: string, snapshotRef: string | null): Promise<void> {
+      await db.transaction(`
+        UPDATE chat_folders SET snapshot_ref = :snapshotRef
+        WHERE conversation_id = :conversationId AND worktree_path = :worktreePath;`,
+      { conversationId, worktreePath, snapshotRef });
+    },
+
+    /** Return all chat_folders rows for a conversation back to local mode when detaching a worktree group. */
+    async clearChatWorktreeGroup(conversationId: string): Promise<void> {
+      await db.transaction(`
+        UPDATE chat_folders SET
+          working_path = origin_path,
+          mode = 'local',
+          worktree_path = NULL,
+          snapshot_ref = NULL
+        WHERE conversation_id = :conversationId;
+        UPDATE conversations SET
+          worktree_path = NULL,
+          worktree_base = NULL,
+          worktree_repo = NULL
+        WHERE id = :conversationId;`,
+      { conversationId });
+    },
+
     async getEffectiveChatLocations(conversationId: string, { refreshGit = false } = {}): Promise<ChatWorkingLocation[]> {
       const rows = await db.query<Omit<ChatWorkingLocation, 'pullRequestUrls' | 'detached'> & { pullRequestsJson: string; detached: number }>(`
         SELECT folder_id AS folderId, origin_path AS originPath, working_path AS workingPath,

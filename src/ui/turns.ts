@@ -28,6 +28,8 @@ import { PLAN_PERMISSION_INSTRUCTION } from '../core/permission-block.js';
 import { attachAgentTurn, getAgentLabel, startAgentTurn } from './agents.js';
 import { canGrantTurnNetwork } from '../core/turn-network.js';
 import { canGrantTurnMcp } from '../core/turn-mcp.js';
+import type { WorktreeContextMember } from '../core/worktree-context.js';
+import { worktreeContextMembersFor } from './worktree-group-helpers.js';
 import { hasChatMcp } from './chat-mcp.js';
 import type { AgentBrowserTurn } from './agent-browser.js';
 import type { AgentDeviceTurn } from './agent-device.js';
@@ -59,7 +61,7 @@ interface TurnSettledInfo { queueId?: string | null, context?: RetryContext, ski
 interface PrepareContextInput {
   conversationId: string, toAgent: AgentId, toModel: string | undefined, fromAgent: AgentId | null,
   prompt: string, projectId: string | null, cwd: string, sessionId: string | undefined,
-  worktree: Conversation['worktree'], signal: AbortSignal,
+  worktree: Conversation['worktree'], worktreeMembers?: readonly WorktreeContextMember[], signal: AbortSignal,
 }
 interface PreparedContext {
   prompt?: string, acknowledge?: (sessionId: string) => unknown, resetSession?: boolean, handoff?: { summary: string },
@@ -772,10 +774,16 @@ export function createChatTurns({
           await ensureStoredConversation(store, chats, conv);
           if (prepareContext) {
             try {
+              const project = conv.projectId
+                ? store.state.projects.find(item => item.id === conv.projectId) ?? null
+                : null;
+              const worktreeMembers = worktreeContextMembersFor(conv, project);
               const prepared = await prepareContext({
                 conversationId: conv.id, toAgent: agent, toModel: model, fromAgent,
                 prompt: sentPrompt, projectId: conv.projectId ?? null, cwd: options.cwd, sessionId: options.sessionId,
-                worktree: conv.worktree ?? null, signal: controller.signal,
+                worktree: conv.worktree ?? null,
+                ...(worktreeMembers.length > 1 ? { worktreeMembers } : {}),
+                signal: controller.signal,
               });
               agentPrompt = prepared?.prompt || sentPrompt;
               acknowledgeContext = prepared?.acknowledge;

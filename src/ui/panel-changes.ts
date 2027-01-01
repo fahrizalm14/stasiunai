@@ -17,6 +17,7 @@ import { createPullRequestIndicator } from './panel-pull-request.js';
 import { SCOPES, changesSince, inScope, scopePaths, turnsWithChanges, type ChangeScope } from './panel-changes-scope.js';
 import type { GitStatusEntry } from '../core/git.js';
 import type { Platform } from '../platform/contract.js';
+import type { WorktreeGroupMember } from '../core/worktree-group.js';
 import type { Conversation } from './state.js';
 
 import { renderDiffLines } from './diff-lines.js';
@@ -495,9 +496,9 @@ export function createChangesTab(container: HTMLElement, opts: ChangesTabOptions
   });
 
   return {
-    setWorktree(worktree: Conversation['worktree'] | null | undefined, title = ''): void {
+    setWorktree(worktree: Conversation['worktree'] | null | undefined, title = '', groupMembers: WorktreeGroupMember[] = []): void {
       inWorktree = Boolean(worktree);
-      worktreeActions.setWorktree(worktree ?? null, title);
+      worktreeActions.setWorktree(worktree ?? null, title, groupMembers);
     },
     /**
      * The chat whose changes the scopes filter. Updates only the controls; the list refreshes when the

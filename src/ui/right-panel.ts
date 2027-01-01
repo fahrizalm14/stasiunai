@@ -24,7 +24,8 @@ import type { SideChatView } from './panel-side-chat.js';
 import { createGitGraphTab } from './panel-git-graph.js';
 import { createIssuesTab } from './panel-issues.js';
 import { isEmptyDraft } from './state.js';
-import type { Conversation } from './state.js';
+import type { Conversation, Project } from './state.js';
+import { worktreeGroupMembersFor } from './worktree-group-helpers.js';
 import { normalizeWorkFolder } from '../core/background-work.js';
 import type { createBackgroundWork } from '../core/background-work.js';
 import type { IssueDetail } from '../core/issues.js';
@@ -120,6 +121,7 @@ export interface RightPanelOptions {
   onOpenDocument?: (path: string) => Promise<boolean | 'denied'> | boolean | 'denied';
   loadXtermImpl?: typeof loadXterm;
   getOriginFolder?: (conv: Conversation) => string;
+  getProject?: (conv: Conversation) => Project | null;
   revealTaskMessage?: (messageId: string, stepId?: string) => void;
   taskControls?: TaskControls;
   getBackgroundWork?: () => ReturnType<typeof createBackgroundWork> | null;
@@ -621,7 +623,8 @@ export function createRightPanel(opts: RightPanelOptions) {
     memoryTab?.setConversation(conv);
     appsTab?.onConversationChange();
     browserTab.setConversation(conv);
-    changesTab.setWorktree(conv?.worktree ?? null, conv?.title ?? '');
+    const groupMembers = conv ? worktreeGroupMembersFor(conv, opts.getProject?.(conv) ?? null) : [];
+    changesTab.setWorktree(conv?.worktree ?? null, conv?.title ?? '', groupMembers);
     changesTab.setActivity(conv);
 
     if (contextChanged || idChanged) {
