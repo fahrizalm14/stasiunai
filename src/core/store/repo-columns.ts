@@ -13,7 +13,7 @@ import type {
   ProjectSelect,
 } from './records.js';
 
-export const projectColumns = `id, name, path, internal_path AS internalPath, legacy_extension_root AS legacyExtensionRoot, remote, archived, default_agent AS defaultAgent,
+export const projectColumns = `id, name, path, internal_path AS internalPath, legacy_extension_root AS legacyExtensionRoot, remote, pinned, archived, default_agent AS defaultAgent,
   default_model AS defaultModel, default_effort AS defaultEffort, permission,
   worktree_policy AS worktreePolicy, worktree_carry AS worktreeCarryChanges,
   setup_command AS setupCommand, created_at AS createdAt, updated_at AS updatedAt`;
@@ -29,7 +29,7 @@ export const messageColumns = `id, conversation_id AS conversationId, agent_sess
 
 /** Patch key to column name. Only keys listed here can be updated. */
 export const projectFields: Record<string, string> = {
-  name: 'name', path: 'path', remote: 'remote', archived: 'archived', defaultAgent: 'default_agent',
+  name: 'name', path: 'path', remote: 'remote', pinned: 'pinned', archived: 'archived', defaultAgent: 'default_agent',
   defaultModel: 'default_model', defaultEffort: 'default_effort', permission: 'permission',
   worktreePolicy: 'worktree_policy', worktreeCarryChanges: 'worktree_carry', setupCommand: 'setup_command',
 };
@@ -73,6 +73,7 @@ export function asProject(row: ProjectSelect | undefined): ProjectRecord | null 
   return {
     ...row,
     remote: Boolean(row.remote),
+    pinned: Boolean(row.pinned),
     archived: Boolean(row.archived),
     worktreeCarryChanges: Boolean(row.worktreeCarryChanges),
   };

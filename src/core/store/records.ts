@@ -11,6 +11,7 @@ export interface ProjectRecord {
   internalPath?: string | null;
   legacyExtensionRoot?: string | null;
   remote: boolean;
+  pinned: boolean;
   archived: boolean;
   defaultAgent: string | null;
   defaultModel: string | null;
@@ -24,8 +25,9 @@ export interface ProjectRecord {
 }
 
 /** Project columns as SQLite returns them: flags are still 0 or 1. */
-export interface ProjectSelect extends Omit<ProjectRecord, 'remote' | 'archived' | 'worktreeCarryChanges'> {
+export interface ProjectSelect extends Omit<ProjectRecord, 'remote' | 'pinned' | 'archived' | 'worktreeCarryChanges'> {
   remote: Flag;
+  pinned: Flag;
   archived: Flag;
   worktreeCarryChanges: Flag;
 }
@@ -101,6 +103,7 @@ export interface ProjectFields {
   name?: string;
   path?: string;
   remote?: boolean;
+  pinned?: boolean;
   archived?: boolean;
   defaultAgent?: string | null;
   defaultModel?: string | null;

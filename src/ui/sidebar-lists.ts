@@ -43,7 +43,9 @@ export interface SidebarListHandlers {
   onDeleteConversation?: (id: string, title: string) => void;
   onStopConversation?: (id: string) => void;
   onEditProject: (project: Project) => void;
+  onTogglePinProject?: (id: string, pinned: boolean) => void | Promise<void>;
   onArchiveProject: (id: string) => Promise<void> | void;
+  onDeleteProject?: (id: string, name: string) => void;
   onNewChatInProject?: (projectId: string) => void;
   onMoveConversation?: (conversationId: string, projectId: string) => void | Promise<void>;
   onOpenMoveDialog?: (id: string) => void;
@@ -334,7 +336,13 @@ function createProjectGroup(
   activeMark.hidden = true;
   activeMark.setAttribute('aria-hidden', 'true');
   activeMark.appendChild(createPulseDot());
-  select.append(chevronSlot, folderIcon, title, activeMark);
+  const pinMark = document.createElement('span');
+  pinMark.className = 'project-pin-mark';
+  pinMark.hidden = true;
+  pinMark.setAttribute('role', 'img');
+  pinMark.setAttribute('aria-label', 'Disematkan');
+  pinMark.appendChild(createIcon('pin', { size: 11 }));
+  select.append(chevronSlot, folderIcon, title, pinMark, activeMark);
 
   const actionsWrap = document.createElement('div');
   actionsWrap.className = 'project-row-actions';
@@ -382,6 +390,15 @@ function createProjectGroup(
     else menu.replaceChildren(createIcon('more-horizontal', { size: 15 }));
   }
 
+  async function runBusy(action: () => Promise<void> | void) {
+    setBusy(true);
+    try {
+      await action();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function update(next: Project, childNodes: HTMLElement[], hasActiveChat: boolean) {
     item = next;
     const isCollapsed = !expandedSet.has(item.id);
@@ -390,6 +407,7 @@ function createProjectGroup(
     addChatBtn.setAttribute('aria-label', `Chat baru di proyek ${item.name}`);
     menu.setAttribute('aria-label', `Menu proyek ${item.name}`);
     select.setAttribute('aria-expanded', String(!isCollapsed));
+    pinMark.hidden = !item.pinned;
     activeMark.hidden = !hasActiveChat;
     if (hasActiveChat) {
       select.title = `${item.name} · Ada chat yang sedang berjalan`;
@@ -422,22 +440,26 @@ function createProjectGroup(
   function openMenu(event: MouseEvent) {
     if (busy || !item) return;
     const current = item;
+    const { onDeleteProject, onTogglePinProject } = handlers;
     const items: PopoverMenuItem[] = [
       { label: 'Edit proyek', icon: 'pencil' as const, onSelect: () => handlers.onEditProject(current) },
+      ...(onTogglePinProject ? [{
+        label: current.pinned ? 'Lepas sematan' : 'Sematkan proyek', icon: 'pin' as const,
+        onSelect: () => runBusy(() => onTogglePinProject(current.id, !current.pinned)),
+      }] : []),
       {
         label: 'Arsipkan proyek',
         icon: 'archive' as const,
         danger: true,
-        onSelect: async () => {
-          setBusy(true);
-          try {
-            await handlers.onArchiveProject(current.id);
-          } finally {
-            setBusy(false);
-          }
-        },
+        onSelect: () => runBusy(() => handlers.onArchiveProject(current.id)),
       },
     ];
+    if (onDeleteProject) {
+      items.push({
+        label: 'Hapus proyek…', icon: 'trash', danger: true,
+        onSelect: () => onDeleteProject(current.id, current.name),
+      });
+    }
     const position = event.type === 'contextmenu' && (event.clientX || event.clientY)
       ? { x: event.clientX, y: event.clientY } : {};
     handlers.onOpenMenu({ anchor: menu, ...position, items });

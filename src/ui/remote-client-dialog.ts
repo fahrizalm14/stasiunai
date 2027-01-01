@@ -11,7 +11,6 @@ import {
 import { isValidPin } from '../core/remote/crypto.js';
 import { PIN_LENGTH, type RemoteHostProfile } from '../core/remote/types.js';
 import { manageDialog } from './dialog-lifecycle.js';
-import { createIcon } from './icons.js';
 import { createUiButton, createUiInput } from './primitives.js';
 import { setButtonBusy } from './spinner.js';
 
@@ -52,12 +51,14 @@ export function createRemoteClientDialog(mountPoint: HTMLElement, handlers: Remo
   const header = el('div', 'dialog-header');
   const title = el('h2', 'dialog-title', 'Hubungkan ke Mac lain');
   const closeBtn = createUiButton({
-    variant: 'custom',
-    className: 'dialog-close-btn',
+    variant: 'ghost',
+    size: 'sm',
+    icon: 'x',
+    iconSize: 16,
+    className: 'dialog-close',
     ariaLabel: 'Tutup dialog pairing',
     onClick: () => close(),
   });
-  closeBtn.appendChild(createIcon('x', { size: 16 }));
   header.append(title, closeBtn);
 
   const body = el('div', 'dialog-body');

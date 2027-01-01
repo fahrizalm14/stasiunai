@@ -42,6 +42,7 @@ import { pickedFiles } from './ui/picked-files.js';
 import { createProjectDialog } from './ui/projects.js';
 import { createMoveChatDialog } from './ui/move-chat-dialog.js';
 import { createDeleteChatDialog } from './ui/delete-chat-dialog.js';
+import { createDeleteProjectDialog } from './ui/delete-project-dialog.js';
 import { createImageLightbox } from './ui/image-lightbox.js';
 import { createSearchModal } from './ui/search-modal.js';
 import { createSidebar } from './ui/sidebar.js';
@@ -811,6 +812,7 @@ function mountChatShell() {
   const imageLightbox = createImageLightbox(shell, {
     onOpenPanel: path => void rightPanel?.openArtifact(path).catch(() => {}),
   });
+  const deleteProjectDialog = createDeleteProjectDialog(shell, { onConfirm: persistence.deleteProject });
   const projectDialog = createProjectDialog(shell, {
     getModelsByAgent: () => store.state.modelsByAgent,
     onBrowseFolder(currentPath, onPicked) {
@@ -1003,7 +1005,9 @@ function mountChatShell() {
     onEditProject(project) {
       projectDialog.open({ project, storageReady: store.state.storageReady, globalAgent: store.state.globalDefaults?.agent });
     },
+    onTogglePinProject: (id, pinned) => persistence.togglePinProject(id, pinned),
     onArchiveProject: (id) => persistence.archiveProject(id),
+    onDeleteProject: (id, name) => deleteProjectDialog.open(id, name),
     onOpenMenu: popoverMenu.open,
     getQuotaLevel(state) {
       const conv = state.conversations.find((c) => c.id === state.activeConversationId);

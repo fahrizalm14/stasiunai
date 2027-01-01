@@ -191,14 +191,13 @@ test('project editor preserves inherited Antigravity remote and prevents duplica
   editor.open({ project: partial<Project>({ id: 'p1', name: 'Project', path: '/project', remote: true }), globalAgent: 'agy' });
   const dialog = requireElement(root, 'dialog');
   const form = requireElement(dialog, 'form');
-  const remote = requireElement(dialog, '.form-checkbox');
   expect(dialog.attrs.get('aria-labelledby')).toBe(requireElement(dialog, 'h2').id);
   expect(document.activeElement?.id).toBe('proj-name');
-  expect(remote.disabled).toBe(false);
   form.dispatchEvent(new Event('submit', { cancelable: true }));
   form.dispatchEvent(new Event('submit', { cancelable: true }));
   expect(calls).toHaveLength(1);
-  expect(calls[0]?.[1].remote).toBe(true);
+  expect(calls[0]?.[1]).not.toHaveProperty('remote');
+  expect(dialog.textContent).not.toContain('Remote agent');
   expect(dialog.dispatchEvent(new Event('cancel', { cancelable: true }))).toBe(false);
   response.resolve();
   await waitFor(() => dialog.open, false);
@@ -235,11 +234,11 @@ test('project creation asks before expanding to a Git root and saves the chosen 
   expect(calls).toEqual([]);
   expect(dialog.textContent).toContain('Pilih dulu root repository');
   click('Gunakan root repository');
-  await waitFor(() => dialog.textContent?.includes('web · Utama'), true);
+  await waitFor(() => dialog.textContent?.includes('webUtama'), true);
   click('Tambah folder lokal');
   await waitFor(() => dialog.textContent?.includes('/api'), true);
   click('Jadikan utama');
-  await waitFor(() => dialog.textContent?.includes('api · Utama'), true);
+  await waitFor(() => dialog.textContent?.includes('apiUtama'), true);
   requireElement(dialog, 'form').dispatchEvent(new Event('submit', { cancelable: true }));
   expect(calls).toMatchObject([{ name: 'Proyek', path: '/api', additionalFolders: ['/web'] }]);
 }));
@@ -288,7 +287,7 @@ test('project dialog supports Clone URL with preview/retry and GitHub CLI rechec
   await waitFor(() => dialog.textContent?.includes('gh auth login'), true);
   ghReady = true;
   click('Periksa lagi');
-  await waitFor(() => dialog.textContent?.includes('acme/web · Privat'), true);
+  await waitFor(() => dialog.textContent?.includes('acme/webPrivat'), true);
   click('Pilih');
 
   const urlInput = requireItem(requireAll(dialog, 'input'), item => item.id === 'proj-clone-url', 'clone url');

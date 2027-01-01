@@ -27,6 +27,7 @@ export interface ProjectRow {
   worktree_policy: 'ask' | 'auto';
   setup_command: string | null;
   worktree_carry: Flag;
+  pinned: Flag;
 }
 
 export interface ConversationRow {

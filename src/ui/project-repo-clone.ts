@@ -7,31 +7,14 @@ import {
   type CloneRequest,
   type ClonedRepository,
 } from '../core/repo-clone.js';
-import { createUiButton, createUiInput } from './primitives.js';
+import { createFormField, createFormHint } from './form-field.js';
+import { createUiButton, createUiElement, createUiInput } from './primitives.js';
 import { createProjectGitHubPicker } from './project-github-picker.js';
 
 export interface ProjectRepoCloneHandlers {
   checkCloneTools: () => Promise<{ gitAvailable: boolean; gh: GhAuthState }>;
   listGitHubRepos: (opts?: { owner?: string; limit?: number }) => Promise<GitHubRepoListResult>;
   cloneRepo: (request: CloneRequest) => Promise<ClonedRepository>;
-}
-
-function hint(text = '') {
-  const el = document.createElement('p');
-  el.className = 'form-hint';
-  el.textContent = text;
-  return el;
-}
-
-function field(id: string, labelText: string, control: HTMLElement) {
-  const wrap = document.createElement('div');
-  wrap.className = 'form-field';
-  const label = document.createElement('label');
-  label.className = 'form-label';
-  label.htmlFor = id;
-  label.textContent = labelText;
-  wrap.append(label, control);
-  return wrap;
 }
 
 export function createProjectRepoClone(
@@ -51,8 +34,8 @@ export function createProjectRepoClone(
   let controller: AbortController | null = null;
   let tools: { gitAvailable: boolean; gh: GhAuthState } | null = null;
 
-  const urlView = document.createElement('div');
-  const gitWarning = hint('');
+  const urlView = createUiElement('div', 'project-clone-view');
+  const gitWarning = createFormHint('');
   gitWarning.hidden = true;
 
   const urlInput = createUiInput({
@@ -74,7 +57,7 @@ export function createProjectRepoClone(
   const browseParentBtn = createUiButton({
     label: 'Telusuri…',
     variant: 'secondary',
-    size: 'sm',
+    size: 'md',
     type: 'button',
     onClick: () => {
       if (cloning) return;
@@ -96,8 +79,8 @@ export function createProjectRepoClone(
     spellcheck: false,
   });
 
-  const previewEl = hint('');
-  const cloneStatus = hint('');
+  const previewEl = createFormHint('');
+  const cloneStatus = createFormHint('');
   cloneStatus.setAttribute('role', 'status');
   const cloneError = document.createElement('p');
   cloneError.className = 'form-error';
@@ -140,10 +123,11 @@ export function createProjectRepoClone(
   urlActions.append(startCloneBtn, retryCloneBtn, cancelCloneBtn);
 
   urlView.append(
+    createUiElement('strong', 'project-clone-title', 'Clone URL'),
     gitWarning,
-    field('proj-clone-url', 'URL repository (HTTPS atau SSH)', urlInput.el),
-    field('proj-clone-parent', 'Folder tujuan', parentRow),
-    field('proj-clone-dir', 'Nama direktori', dirInput.el),
+    createFormField('proj-clone-url', 'URL repository (HTTPS atau SSH)', urlInput.el),
+    createFormField('proj-clone-parent', 'Folder tujuan', parentRow),
+    createFormField('proj-clone-dir', 'Nama direktori', dirInput.el),
     previewEl,
     cloneStatus,
     cloneError,

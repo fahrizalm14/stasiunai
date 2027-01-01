@@ -124,9 +124,9 @@
   display: flex;
   align-items: center;
   width: 100%;
-  min-height: 36px;
+  min-height: var(--control-md);
   border: 1px solid var(--border-subtle);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--surface-subtle);
   transition:
     border-color var(--dur-fast) var(--ease-standard),
@@ -144,6 +144,11 @@
   border-color: var(--accent);
   background: var(--bg-surface);
   box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* The wrapper already draws the focus ring. */
+.ui-input-wrap > :is(.ui-input, .ui-textarea):focus-visible {
+  outline: none;
 }
 
 .ui-input-wrap.is-disabled {
@@ -266,10 +271,10 @@
   justify-content: space-between;
   gap: 8px;
   width: 100%;
-  min-height: 36px;
+  min-height: var(--control-md);
   padding: 0 10px 0 12px;
   border: 1px solid var(--border-subtle);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--surface-subtle);
   color: var(--text-primary);
   font: inherit;

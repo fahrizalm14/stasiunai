@@ -220,7 +220,7 @@ test('persistence resolves project defaults for new chat and restores sessions o
   const store = createStore();
   const settings = new Map<string, unknown>([['defaults', { agent: 'claude', effort: 'low', permission: 'read-only', cwd: '~/work' }]]);
   const projectRow: ProjectView = {
-    id: 'p1', name: 'Stasiun', path: '/Users/dev/stasiun', remote: true, archived: false,
+    id: 'p1', name: 'Stasiun', path: '/Users/dev/stasiun', remote: true, pinned: false, archived: false,
     defaultAgent: 'agy', defaultModel: 'gemini-4-neon-high', defaultEffort: 'high',
     // Legacy stored value "full" is preserved here to verify normalization to Auto.
     permission: 'full' as ProjectView['permission'],

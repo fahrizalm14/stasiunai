@@ -1,6 +1,8 @@
 import { isInsidePath } from '../core/scoped-files.js';
 import type { createProjectService } from '../core/projects.js';
-import { createUiButton } from './primitives.js';
+import { createFormHint } from './form-field.js';
+import { createIcon } from './icons.js';
+import { createUiButton, createUiElement } from './primitives.js';
 import { createProjectRepoClone, type ProjectRepoCloneHandlers } from './project-repo-clone.js';
 import { createSettingsSection } from './settings-section.js';
 
@@ -14,13 +16,6 @@ export interface ProjectFolderHandlers extends Partial<ProjectRepoCloneHandlers>
   change: (id: string, folderId: string, action: FolderAction, path?: string) => Promise<string>;
 }
 
-function line(text: string) {
-  const el = document.createElement('p');
-  el.className = 'form-hint';
-  el.textContent = text;
-  return el;
-}
-
 export function createProjectFolders(
   handlers: ProjectFolderHandlers,
   browse: (initial: string, onPick: (path: string) => void) => void,
@@ -31,9 +26,9 @@ export function createProjectFolders(
   list.className = 'project-folder-list';
   const decision = document.createElement('div');
   decision.className = 'project-folder-decision';
-  const note = line('');
+  const note = createUiElement('p', 'form-error');
   note.setAttribute('role', 'status');
-  const workspace = line('');
+  const workspace = createFormHint('');
   section.hidden = true;
   let id = '';
   let generation = 0;
@@ -103,12 +98,19 @@ export function createProjectFolders(
       row.className = 'project-folder-row';
       const rowActions = document.createElement('div');
       rowActions.className = 'form-path-row';
-      const title = document.createElement('strong');
-      title.textContent = folder.name + (folder.primary ? ' · Utama' : '');
-      const status = !folder.info ? 'Folder tidak ditemukan atau lokasi berubah'
-        : folder.info.root ? `Git · ${folder.info.branch || 'HEAD terlepas'}` : 'Folder biasa';
-      row.append(title, line(folder.path), line(status));
-      if (folder.overlaps) row.append(line('Cakupan bertumpuk dengan folder lain di proyek ini.'));
+      const title = createUiElement('div', 'project-item-title');
+      title.append(createUiElement('span', 'project-item-name', folder.name));
+      if (folder.primary) title.append(createUiElement('span', 'ui-option-badge', 'Utama'));
+      if (folder.info) {
+        title.append(createUiElement('span', 'ui-option-badge', folder.info.root
+          ? `Git · ${folder.info.branch || 'HEAD terlepas'}` : 'Folder biasa'));
+      }
+      const path = createUiElement('span', 'project-item-path', folder.path);
+      path.title = folder.path;
+      const meta = createUiElement('div', 'project-item-meta');
+      meta.append(title, path);
+      if (!folder.info) meta.append(createUiElement('p', 'project-item-warning is-danger', 'Folder tidak ditemukan atau lokasi berubah'));
+      if (folder.overlaps) meta.append(createUiElement('p', 'project-item-warning', 'Cakupan bertumpuk dengan folder lain di proyek ini.'));
       if (!folder.primary && folder.info) rowActions.append(button('Jadikan utama', () => void mutate(pid => change(pid, folder.id, 'primary'))));
       rowActions.append(
         button('Hubungkan ulang', () => pick(folder.path, (pid, path) => change(pid, folder.id, 'reconnect', path))),
@@ -119,7 +121,7 @@ export function createProjectFolders(
             return;
           }
           decision.replaceChildren(
-            line(folders.length === 1
+            createFormHint(folders.length === 1
               ? 'Chat baru akan memakai folder kerja bawaan. Chat terkait harus memilih ulang folder kerja. Berkas di disk tetap tersimpan.'
               : 'Chat terkait harus memilih ulang folder kerja. Berkas di disk tetap tersimpan.'),
             button('Konfirmasi lepaskan', () => void mutate(pid => change(pid, folder.id, 'detach'))),
@@ -127,7 +129,8 @@ export function createProjectFolders(
           );
         }),
       );
-      row.append(rowActions);
+      meta.append(rowActions);
+      row.append(createIcon('folder', { size: 15, className: 'project-item-icon' }), meta);
       list.append(row);
     }
   }
@@ -152,7 +155,7 @@ export function createProjectFolders(
         if (current !== generation) return;
         if (info.root && info.root !== info.canonicalPath) {
           const root = info.root;
-          locationPrompt = line(`Root repository: ${root}. Pilih lokasi yang ingin didaftarkan.`);
+          locationPrompt = createFormHint(`Root repository: ${root}. Pilih lokasi yang ingin didaftarkan.`);
           decision.append(
             locationPrompt,
             button('Gunakan root repository', () => void mutate(pid => action(pid, root))),

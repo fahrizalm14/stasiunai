@@ -7,6 +7,7 @@ import { AGENTS, EFFORTS, PERMISSIONS } from './agents.js';
 import { normalizePermission } from './state.js';
 import { manageDialog } from './dialog-lifecycle.js';
 import { setButtonBusy } from './spinner.js';
+import { createFormField } from './form-field.js';
 import { createUiButton, createUiInput, createUiSelect, createUiSwitch } from './primitives.js';
 import type { ModelInfo } from './agents.js';
 import type { Project } from './state.js';
@@ -19,7 +20,6 @@ export interface ProjectPayload {
   defaultModel: string | null;
   defaultEffort: string | null;
   permission: string | null;
-  remote: boolean;
   worktreePolicy: 'auto' | 'ask';
   worktreeCarryChanges: boolean;
   setupCommand: string | null;
@@ -35,34 +35,12 @@ export interface ProjectDialogHandlers {
 }
 
 /**
- * Create a labeled form field container.
- */
-function makeField(id: string, labelText: string, controlEl: HTMLElement, hintText?: string) {
-  const field = document.createElement('div');
-  field.className = 'form-field';
-  const label = document.createElement('label');
-  label.className = 'form-label';
-  label.htmlFor = id;
-  label.textContent = labelText;
-  field.append(label, controlEl);
-  if (hintText) {
-    const hint = document.createElement('p');
-    hint.className = 'form-hint';
-    hint.id = `${id}-hint`;
-    hint.textContent = hintText;
-    field.append(hint);
-  }
-  return field;
-}
-
-/**
  * Create a switch row with title, optional description, and custom toggle switch.
  */
-function makeSwitchRow({ id, title, desc, isCheckboxCompat = false }: {
+function makeSwitchRow({ id, title, desc }: {
   id: string;
   title: string;
   desc?: string;
-  isCheckboxCompat?: boolean;
 }) {
   const row = document.createElement('div');
   row.className = 'project-switch-row';
@@ -82,7 +60,6 @@ function makeSwitchRow({ id, title, desc, isCheckboxCompat = false }: {
   }
 
   const toggle = createUiSwitch({ id, ariaLabel: title });
-  if (isCheckboxCompat) toggle.el.classList.add('form-checkbox');
   row.append(meta, toggle.el);
 
   row.addEventListener('click', (event) => {
@@ -178,7 +155,7 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
   pathRow.className = 'form-path-row';
   pathRow.append(pathInput.el, browseBtn);
 
-  const pathField = makeField('proj-path', 'Folder proyek (opsional)', pathRow);
+  const pathField = createFormField('proj-path', 'Folder proyek (opsional)', pathRow);
   const folders = handlers.folders && handlers.onBrowseFolder
     ? createProjectFolders(handlers.folders, handlers.onBrowseFolder, path => { pathInput.value = path; })
     : null;
@@ -192,9 +169,9 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
     ],
   });
   identitySection.card.append(
-    makeField('proj-name', 'Nama proyek', nameInput.el),
+    createFormField('proj-name', 'Nama proyek', nameInput.el),
     pathField,
-    makeField('proj-android', 'Tombol Perangkat Android', shortcut.el),
+    createFormField('proj-android', 'Tombol Perangkat Android', shortcut.el),
   );
 
   // Section 2: Agent defaults
@@ -208,7 +185,7 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
       { value: '', label: 'Ikuti default global' },
       ...AGENTS.map((a) => ({ value: a.id, label: a.label })),
     ],
-    onChange: () => syncAgentDependentControls(),
+    onChange: () => syncModelOptions(),
   });
 
   const modelInput = createUiInput({
@@ -236,23 +213,14 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
     ],
   });
 
-  const remoteSwitch = makeSwitchRow({
-    id: 'proj-remote',
-    title: 'Remote agent',
-    desc: 'Khusus Antigravity',
-    isCheckboxCompat: true,
-  });
-  remoteSwitch.row.classList.add('is-wide');
-
   const defaultsSection = createSettingsSection('Default agen', 'Kosongkan untuk mengikuti pengaturan global.');
   const defaultsGrid = document.createElement('div');
   defaultsGrid.className = 'settings-grid';
   defaultsGrid.append(
-    makeField('proj-agent', 'Agen default', agentSelect.el),
-    makeField('proj-model', 'Model default (opsional)', modelInput.el),
-    makeField('proj-effort', 'Reasoning default', effortSelect.el),
-    makeField('proj-perm', 'Preset izin', permSelect.el),
-    remoteSwitch.row,
+    createFormField('proj-agent', 'Agen default', agentSelect.el),
+    createFormField('proj-model', 'Model default (opsional)', modelInput.el),
+    createFormField('proj-effort', 'Reasoning default', effortSelect.el),
+    createFormField('proj-perm', 'Preset izin', permSelect.el),
   );
   defaultsSection.card.append(defaultsGrid);
 
@@ -276,7 +244,7 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
     spellcheck: false,
     describedBy: 'proj-setup-hint',
   });
-  const setupField = makeField(
+  const setupField = createFormField(
     'proj-setup',
     'Perintah setup (opsional)',
     setupInput.el,
@@ -313,13 +281,14 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
   });
 
   const deleteNote = document.createElement('p');
-  deleteNote.className = 'dialog-body';
+  deleteNote.className = 'form-hint project-delete-note';
   deleteNote.hidden = true;
   const deleteBtn = createUiButton({
     label: 'Hapus proyek…',
     variant: 'secondary',
+    size: 'md',
     type: 'button',
-    className: 'btn-secondary is-danger',
+    className: 'btn-secondary is-danger project-delete-btn',
     async onClick() {
       if (!editingProject?.internalPath || !handlers.onDelete || submitBtn.disabled) return;
       if (deleteNote.hidden) {
@@ -359,11 +328,8 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
   const noModels: ModelInfo[] = [];
   let renderedModels: ModelInfo[] | undefined;
 
-  function syncAgentDependentControls() {
+  function syncModelOptions() {
     const agent = agentSelect.value || inheritedAgent;
-    const isAgy = agent === 'agy';
-    remoteSwitch.toggle.disabled = !isAgy;
-    remoteSwitch.row.classList.toggle('is-disabled', !isAgy);
 
     const byAgent = handlers.getModelsByAgent?.() || {};
     const list = agent ? (byAgent[agent] || noModels) : Object.values(byAgent).flat();
@@ -407,7 +373,6 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
       defaultModel: modelInput.value.trim() || null,
       defaultEffort: effortSelect.value || null,
       permission: permSelect.value || null,
-      remote: !remoteSwitch.toggle.disabled && remoteSwitch.toggle.checked,
       worktreePolicy: worktreeSwitch.toggle.checked ? 'auto' : 'ask',
       worktreeCarryChanges: carrySwitch.toggle.checked,
       setupCommand: setupInput.value.trim() || null,
@@ -468,11 +433,10 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
       modelInput.value = project?.defaultModel || '';
       effortSelect.value = project?.defaultEffort || '';
       permSelect.value = project?.permission ? normalizePermission(project.permission) : '';
-      remoteSwitch.toggle.checked = Boolean(project?.remote);
       worktreeSwitch.toggle.checked = project?.worktreePolicy === 'auto';
       carrySwitch.toggle.checked = Boolean(project?.worktreeCarryChanges);
       setupInput.value = project?.setupCommand || '';
-      syncAgentDependentControls();
+      syncModelOptions();
     }
 
     lifecycle.open(storageReady ? nameInput.input : closeBtn);

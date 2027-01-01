@@ -202,6 +202,7 @@ export function createProjectService(platform: Platform, store: Store) {
       return store.updateProject(id, patch);
     },
     archive(id: string, archived = true) { return store.updateProject(id, { archived }); },
+    setPinned(id: string, pinned: boolean) { return store.updateProject(id, { pinned }); },
     /**
      * Global settings and project overrides use the same keys as agent options.
      * The composer can apply per-message choices over the returned object.

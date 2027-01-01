@@ -24,6 +24,8 @@ export interface Project {
   path: string;
   internalPath?: string | null;
   remote: boolean;
+  /** Pinned projects are listed first in the sidebar. */
+  pinned?: boolean;
   archived: boolean;
   defaultAgent: AgentId | null;
   defaultModel: string | null;

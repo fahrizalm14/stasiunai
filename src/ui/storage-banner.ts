@@ -45,6 +45,7 @@ export function createStorageBanner(
   const description = document.createElement('p');
   description.className = 'dialog-body';
   const error = document.createElement('p');
+  error.className = 'form-error';
   error.setAttribute('role', 'alert');
   error.hidden = true;
   const actions = document.createElement('div');
