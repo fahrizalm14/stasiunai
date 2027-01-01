@@ -254,6 +254,7 @@ test('persistence resolves project defaults for new chat and restores sessions o
   });
   const fakeProjects = partial<ProjectService>({
     async list() { return [projectRow]; },
+    async listFolders() { return []; },
     async resolveDefaults(projectId) {
       const global = settings.get('defaults') as Partial<ResolvedDefaults> | undefined;
       const project = projectId === 'p1' ? projectRow : null;
@@ -576,13 +577,13 @@ test('moveConversation syncs folder, ends sessions when folder changes, and matc
   await persistence.init(makePartialPlatform({ kind: 'bridge' }));
   await persistence.openConversation(conv.id);
 
-  // Same folder keeps all sessions.
+  // Sessions belong to the old project's settings, so even the same folder starts fresh.
   await persistence.moveConversation(conv.id, projASame.id);
   const movedSame = store.state.conversations.find(c => c.id === conv.id)!;
   expect(movedSame.projectId).toBe(projASame.id);
   expect(movedSame.cwd).toBe('/proj/alpha');
-  expect(movedSame.sessions).toEqual({ claude: 'sess-claude', codex: 'sess-codex', agy: 'sess-agy' });
-  expect(await sessionMap(conv.id)).toEqual({ claude: 'sess-claude', codex: 'sess-codex', agy: 'sess-agy' });
+  expect(movedSame.sessions).toEqual({});
+  expect(await sessionMap(conv.id)).toEqual({});
 
   // Different folder updates cwd immediately, clears CLI sessions, keeps messages, and matches reload.
   await persistence.moveConversation(conv.id, projB.id);
@@ -605,7 +606,7 @@ test('moveConversation syncs folder, ends sessions when folder changes, and matc
   expect(reloaded.messages.map(m => m.text)).toEqual(['Pertanyaan', 'Jawaban']);
 }), 20_000);
 
-test('moveConversation preserves worktree, loads unloaded chats first, and blocks active work with reason', () => withStoreDir(async dir => {
+test('moveConversation keeps worktree chats in place, loads unloaded chats first, and blocks active work with reason', () => withStoreDir(async dir => {
   const platform = createNodePlatform();
   const repo = await openStore(platform, { dir });
   const projA = await repo.createProject({ name: 'Alpha', path: '/proj/alpha' });
@@ -631,16 +632,16 @@ test('moveConversation preserves worktree, loads unloaded chats first, and block
   const queuedIds = new Set<string>();
   const events: string[] = [];
   const origGet = repo.getConversation.bind(repo);
-  const origUpdate = repo.updateConversation.bind(repo);
+  const origMove = repo.moveChat.bind(repo);
   const wrappedRepo = {
     ...repo,
     async getConversation(id: string) {
       events.push(`load:${id}`);
       return origGet(id);
     },
-    async updateConversation(id: string, patch: Parameters<typeof repo.updateConversation>[1]) {
-      if (patch.projectId !== undefined) events.push(`move:${id}`);
-      return origUpdate(id, patch);
+    async moveChat(id: string, target: Parameters<typeof repo.moveChat>[1]) {
+      events.push(`move:${id}`);
+      return origMove(id, target);
     },
   };
   const store = createStore();
@@ -651,14 +652,15 @@ test('moveConversation preserves worktree, loads unloaded chats first, and block
   });
   await persistence.init(makePartialPlatform({ kind: 'bridge' }));
 
-  // Unloaded worktree chat loads before comparing and keeps its worktree folder & session.
+  // Unloaded worktree chat loads first, then stays put until it is handed back.
   const liveWt = store.state.conversations.find(c => c.id === wtConv.id)!;
   expect(liveWt.loaded).toBe(false);
   events.length = 0;
   await persistence.moveConversation(wtConv.id, projB.id);
   expect(events.indexOf(`load:${wtConv.id}`)).toBeGreaterThanOrEqual(0);
-  expect(events.indexOf(`load:${wtConv.id}`)).toBeLessThan(events.indexOf(`move:${wtConv.id}`));
-  expect(liveWt.projectId).toBe(projB.id);
+  expect(events).not.toContain(`move:${wtConv.id}`);
+  expect(store.state.historyError).toContain('/proj/alpha');
+  expect(liveWt.projectId).toBe(projA.id);
   expect(liveWt.cwd).toBe('/wt/chat');
   expect(liveWt.worktree).toEqual({ path: '/wt/chat', base: 'main', repo: '/proj/alpha' });
   expect(liveWt.sessions).toEqual({ claude: 'wt-sess' });

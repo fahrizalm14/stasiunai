@@ -490,7 +490,7 @@
 }
 
 .folder-scope-notice.is-error {
-  color: var(--danger-text, var(--danger, #c62828));
+  color: var(--danger);
 }
 
 .folder-scope-footer {
@@ -499,4 +499,40 @@
   gap: 6px;
   padding-top: 6px;
   border-top: 1px solid var(--border-subtle);
+}
+
+/* Move chat dialog */
+.move-chat-target {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+}
+
+.move-chat-target[aria-pressed="true"] {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+
+.move-chat-target[aria-disabled="true"] {
+  cursor: default;
+}
+
+.move-chat-details {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.move-chat-details .folder-scope-list {
+  width: 100%;
+}
+
+.move-chat-line {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
 }

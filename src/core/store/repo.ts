@@ -1,5 +1,6 @@
 import type { Platform } from '../../platform/contract.js';
 import { migrate, type Migration } from './migrate.js';
+import { createChatMoveStore } from './chat-move.js';
 import { createSqlite } from './sqlite.js';
 import { conversationOrder, filterConversations, matchConversations, searchTerms, type ConversationFilter } from './search.js';
 import { createHandoffStore } from './handoffs.js';
@@ -117,6 +118,7 @@ export async function openStore(
     ...createTurnStore(db),
     ...createChatPullRequestStore(db),
     ...createHandoffStore(db),
+    ...createChatMoveStore(db),
     ...createSessionMemoryStore(db),
     ...createWorkspaceStore(db),
     ...createArtifactRetentionStore(db),

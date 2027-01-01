@@ -72,7 +72,7 @@ test('project and history actions use SQLite, with the final reply available to 
   opened = await chats.open(conv.id);
   if (!opened) throw new Error('Expected reopened conversation');
   expect(opened.conversation.projectId).toBe(destinationId);
-  expect(opened.sessions).toEqual({ claude: 'saved-session' });
+  expect(opened.sessions).toEqual({});
 
   const draft = await persistence.createNewChat();
   if (!draft) throw new Error('Expected draft conversation');

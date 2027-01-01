@@ -16,7 +16,9 @@ import type {
 import { storageErrorCode, waitForStorageRetry } from '../core/storage-retry.js';
 import type { Platform } from '../platform/contract.js';
 import { isScopeLocked, resolveFolderScope } from '../core/folder-scope.js';
-import type { ConversationRecord, CompactionRecord, ProjectFolderRecord, ProjectRecord } from '../core/store/records.js';
+import { ChatMoveError } from '../core/store/chat-move.js';
+import { applyMove, moveBlockReason, planMove, type MoveChatOptions, type MovePlan } from './move-chat.js';
+import type { ChatWorkingLocation, ConversationRecord, CompactionRecord, ProjectFolderRecord, ProjectRecord } from '../core/store/records.js';
 import type { Handoff } from '../core/store/handoffs.js';
 import { appLog, errorFields } from '../core/log/logger.js';
 
@@ -37,10 +39,10 @@ interface ConversationDefaults {
 
 /** Result of moving a chat: stored row, or the defaults of a chat that is not saved yet. */
 interface MoveResult {
-  defaults?: Partial<ConversationDefaults> | null;
-  row?: ConversationRecord | null;
-  cwd?: string;
-  clearSessions?: boolean;
+  plan: MovePlan;
+  defaults?: ConversationDefaults | null;
+  row?: ConversationRecord;
+  locations?: ChatWorkingLocation[];
 }
 
 class MoveBlockedError extends Error {}
@@ -55,6 +57,8 @@ export interface PersistenceDeps {
   ensureModelsLoaded?: (agent: AgentId) => unknown;
   onConversationLoaded?: (conv: Conversation) => Promise<void> | void;
   onStorageReady?: (repo: Repo) => Promise<void> | void;
+  /** Work kept for retries must follow the chat to its new folder. */
+  onConversationMoved?: (conv: Conversation) => void;
   onArchiveConversation?: (conv: Conversation) => Promise<unknown> | void;
 }
 
@@ -147,6 +151,7 @@ export function createPersistence({
   ensureModelsLoaded = async () => {},
   onConversationLoaded = async () => {},
   onStorageReady = async () => {},
+  onConversationMoved = () => {},
   onArchiveConversation = async () => {},
 }: PersistenceDeps) {
   const { state } = store;
@@ -711,67 +716,70 @@ export function createPersistence({
     }, options);
   }
 
-  function moveConversation(id: string, projectId: string) {
+  const moveBlock = (conv: Conversation): string => moveBlockReason(
+    conv, Boolean(conv.running) || hasQueuedWork(conv.id) || store.backgroundWork.hasConversation(conv.id),
+  );
+
+  /** The one save path for menu, drag and composer. Stored chats move in a single transaction. */
+  function moveConversation(
+    id: string, projectId: string | null, { propagate, ...options }: MoveChatOptions & { propagate?: boolean } = {},
+  ) {
     return mutateConversation<Promise<MoveResult | undefined>>(id, async conv => {
-      if (conv.projectId === projectId) return;
-      const project = state.projects.find(item => item.id === projectId);
-      if (!project) throw new Error('Missing project');
+      if ((conv.projectId ?? null) === projectId) return;
       if (!conv.persisted) {
         if (conv.running || conv.messages.length) throw new MoveBlockedError('Simpan chat sebelum memindahkannya ke proyek.');
-        const defaults = projects
-          ? conversationDefaults(await resolveDefaults(projectId))
-          : null;
-        return { defaults };
+        const plan = planTarget(conv, projectId, options);
+        const defaults = projects ? conversationDefaults(await resolveDefaults(projectId)) : null;
+        return { plan, defaults };
       }
       if (!conv.loaded) {
         await ensureLoaded(conv);
         if (!conv.loaded) throw new MoveBlockedError('Gagal memuat riwayat percakapan sebelum memindahkan folder.');
       }
-      const targetCwd = conv.worktree
-        ? conv.cwd
-        : project.path || (projects ? (await resolveDefaults(projectId)).cwd : undefined) || '~';
-      const folderChanged = !conv.worktree && targetCwd !== conv.cwd;
-      const blockReason = () => (
-        conv.running || hasQueuedWork(conv.id) || store.backgroundWork.hasConversation(conv.id)
-          ? 'Tunggu tugas chat ini selesai sebelum memindahkan ke proyek dengan folder lain.'
-          : ''
-      );
-      if (folderChanged) {
-        const blocked = blockReason();
-        if (blocked) throw new MoveBlockedError(blocked);
-        if (typeof repo?.endAgentSessions === 'function') {
-          await repo.endAgentSessions(conv.id, ['claude', 'codex', 'agy']);
-        }
-        // Work may have started while the sessions were ending; keep the chat where it is.
-        const late = blockReason();
-        if (late) throw new MoveBlockedError(late);
-      }
-      const row = await requireChats().move(conv.id, projectId);
+      const blocked = moveBlock(conv);
+      if (blocked) throw new MoveBlockedError(blocked);
+      const plan = planTarget(conv, projectId, options);
+      // The transaction checks the stored queue and worktree again.
+      const row = await requireChats().move(conv.id, plan).catch(error => {
+        throw error instanceof ChatMoveError ? new MoveBlockedError(error.message) : error;
+      });
       if (!row) throw new Error('Missing conversation');
-      return { row, ...(folderChanged ? { cwd: targetCwd, clearSessions: true } : {}) };
+      // The move is saved; a failed location read only leaves the details for the next load.
+      const locations = await repo?.getEffectiveChatLocations?.(conv.id).catch(() => undefined);
+      return { plan, row, locations };
     }, (conv, result) => {
       if (!result) return;
-      conv.projectId = projectId;
-      delete conv.freeChatId;
-      conv.remote = Boolean(state.projects.find(project => project.id === projectId)?.remote);
-      if (result.clearSessions) {
-        for (const agent of Object.keys(conv.sessions ?? {}) as AgentId[]) delete conv.sessions[agent];
-        if (result.cwd) conv.cwd = result.cwd;
-        for (const message of conv.messages) {
-          if (!message.retryContext) continue;
-          message.retryContext.cwd = conv.cwd;
-          delete message.retryContext.sessionId;
-        }
+      const { plan, row, defaults, locations } = result;
+      if (row) {
+        applyMove(conv, plan, locations);
+        onConversationMoved(conv);
+        conv.updatedAt = Math.max(conv.updatedAt, row.updatedAt);
+        return;
       }
-      if (result.defaults && !conv.messages.length && !conv.running) {
-        if (conv.permissionOverride) delete result.defaults.activePermission;
-        Object.assign(conv, result.defaults);
-        onAlignModel(conv);
-        void ensureModelsLoaded(conv.activeAgent);
-      }
-      if (result.row && !conv.permissionOverride) conv.activePermission = inheritedPermission(conv);
-      if (result.row) conv.updatedAt = Math.max(conv.updatedAt, result.row.updatedAt);
-    });
+      if (conv.messages.length || conv.running) return;
+      const permission = conv.activePermission;
+      applyMove(conv, plan);
+      if (plan.ownFolder) configureFreeChat(conv);
+      if (!defaults) return;
+      const { activeAgent, activeModel, configuredModel, activeEffort, activePermission } = defaults;
+      Object.assign(conv, { activeAgent, activeModel, configuredModel, activeEffort,
+        activePermission: conv.permissionOverride ? permission : activePermission });
+      onAlignModel(conv);
+      void ensureModelsLoaded(conv.activeAgent);
+    }, { propagate });
+  }
+
+  function planTarget(conv: Conversation, projectId: string | null, options: MoveChatOptions = {}): MovePlan {
+    try { return planMove(state, home, conv, projectId, options); }
+    catch (error) { throw new MoveBlockedError((error as Error).message); }
+  }
+
+  /** Folders, permission and blockers of a move, without changing anything. */
+  async function previewMove(id: string, projectId: string | null, options: MoveChatOptions = {}) {
+    const conv = state.conversations.find(item => item.id === id && !item.archived);
+    if (!conv) throw new MoveBlockedError('Chat tidak ditemukan atau sudah diarsipkan.');
+    if (conv.persisted && !conv.loaded) await ensureLoaded(conv);
+    return { plan: planTarget(conv, projectId, options), blocked: moveBlock(conv) };
   }
 
   /** Open the next visible chat (or a new one) when the active chat leaves the sidebar. */
@@ -863,7 +871,7 @@ export function createPersistence({
     if (!project) return;
     const conv = store.getActiveConversation();
     if (!conv || conv.running) return;
-    if (conv.persisted && isFreeChat(conv)) {
+    if (conv.persisted && (isFreeChat(conv) || (conv.messages.length && conv.projectId !== projectId))) {
       await moveConversation(conv.id, projectId);
       return;
     }
@@ -1007,7 +1015,7 @@ export function createPersistence({
   return {
     init, refreshConversations, searchConversations, openConversation, createNewChat, ensureLoaded,
     createBackgroundChat, discardBackgroundChat,
-    applyProjectToActive, renameConversation, moveConversation, togglePinConversation, archiveConversation, deleteConversation,
+    applyProjectToActive, renameConversation, moveConversation, previewMove, togglePinConversation, archiveConversation, deleteConversation,
     importCliSession, setConversationFolder, setConversationFolders, ensureConversationFoldersPersisted, startNewChatWithFolders,
     setConversationPermission, setChatBaseHead,
     createProject, updateProject, archiveProject, deleteProject, saveGlobalDefaults, projectFolders,

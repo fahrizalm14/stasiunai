@@ -1,3 +1,4 @@
+import type { ChatMoveTarget } from './store/chat-move.js';
 import type { openStore } from './store/repo.js';
 import { searchTerms, type ConversationFilter } from './store/search.js';
 import type { TurnInput } from './store/turns.js';
@@ -259,7 +260,11 @@ export function createConversationService(platform: Platform, store: Store) {
     rename(id: string, title: string) { return store.updateConversation(id, { title }); },
     /** The chat's own permission; null follows the project or global default. */
     setPermission(id: string, permission: string | null) { return store.updateConversation(id, { permission }); },
-    move(id: string, projectId: string) { return store.updateConversation(id, { projectId, folderPath: null }); },
+    /** Move to a project, or to no project with a null `projectId`. Folder scope and sessions change with it. */
+    async move(id: string, target: ChatMoveTarget) {
+      await store.moveChat(id, target);
+      return store.getConversation(id);
+    },
     pin(id: string, pinned = true) { return store.updateConversation(id, { pinned }); },
     archive(id: string, archived = true) { return store.updateConversation(id, { archived }); },
     remove(id: string) { return store.updateConversation(id, { archived: true }); },

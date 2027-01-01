@@ -1,6 +1,7 @@
 // Background task queue: FIFO per chat, one active turn per chat and per working folder,
 // persisted in SQLite so queued messages survive a reload and run exactly once.
 
+import { movedContext } from './move-chat.js';
 import type { AgentOptions } from '../core/agents/common.js';
 import { appLog, errorFields } from '../core/log/logger.js';
 import type { createConversationService } from '../core/conversations.js';
@@ -822,6 +823,16 @@ export function createTaskQueue({
     store.notify();
   }
 
+  /** Retries of a moved chat run with its new folder and permission, never the old ones. */
+  function retargetInterrupted(conv: Conversation): void {
+    const target = {
+      cwd: conv.cwd, additionalDirs: conv.additionalDirs, permission: conv.activePermission, remote: Boolean(conv.remote),
+    };
+    for (const item of interrupted) {
+      if (item.conversationId === conv.id) item.context = movedContext(item.context, target);
+    }
+  }
+
   /**
    * Attach queue state to messages loaded from history: retry context for interrupted turns
    * and the answer state of questions.
@@ -886,7 +897,7 @@ export function createTaskQueue({
 
   return {
     submit, cancel, sendNow, onInputRead, canAdd, resume, retryQuota, retry, recoverSession, answer, dismissQuestion, restore, decorate, onSettled, pump,
-    queuedAt, moveQueued, cancelQueuedAt,
+    queuedAt, moveQueued, cancelQueuedAt, retargetInterrupted,
     hasConversation: (id: string): boolean => items.some(item => item.conversationId === id),
     /** Queued items of one chat, in the order they run. */
     queued: (conversationId: string): TaskItem[] => ordered(items.filter(item => item.conversationId === conversationId && item.status === 'queued')),

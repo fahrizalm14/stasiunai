@@ -40,6 +40,7 @@ import { readRemoteArtifact } from './core/remote/artifact-transfer.js';
 import { getTauriPreviousExit, listenForNotificationClicks, putTauriRemoteFile, setTauriLinkHandler, setTauriPreventSleep, setTauriQuitGuard, takeTauriRemoteUpload } from './platform/tauri.js';
 import { pickedFiles } from './ui/picked-files.js';
 import { createProjectDialog } from './ui/projects.js';
+import { createMoveChatDialog } from './ui/move-chat-dialog.js';
 import { createDeleteChatDialog } from './ui/delete-chat-dialog.js';
 import { createImageLightbox } from './ui/image-lightbox.js';
 import { createSearchModal } from './ui/search-modal.js';
@@ -293,6 +294,10 @@ const persistence = createPersistence({
   ensureModelsLoaded,
   onStorageReady: repo => tasks.onStorageReady(repo),
   onConversationLoaded: conv => tasks.onConversationLoaded(conv),
+  onConversationMoved: conv => {
+    tasks.queue.retargetInterrupted(conv);
+    refreshWorkdirPanels(conv);
+  },
   onArchiveConversation: conv => tasks.worktrees.cleanupArchived(conv) as Promise<unknown>,
 });
 const memory = createMemoryServices({
@@ -356,16 +361,17 @@ const turns = createChatTurns({
 /** Set once the shell is mounted, because the folder picker and chat selector live there. */
 let openChatFolderPicker: ((conv: Conversation, currentCwd: string) => void) | null = null;
 let openChatById: ((id: string) => void) | null = null;
+/** Terminal, Git, and editor follow the open chat's folder; other chats leave them alone. */
+function refreshWorkdirPanels(conv: Conversation): void {
+  if (conv !== store.getActiveConversation()) return;
+  rightPanel?.setConversation(conv);
+  codeEditor?.setConversation(conv);
+}
 const tasks = createTaskFeatures({
   store, getTurns: () => turns, persistence, quota,
   getPlatform: () => (canSend(store.state) ? activePlatform : null),
   compactChat: conv => compactChat(conv),
-  onWorkdirChange: conv => {
-    if (conv === store.getActiveConversation()) {
-      rightPanel?.setConversation(conv);
-      codeEditor?.setConversation(conv);
-    }
-  },
+  onWorkdirChange: refreshWorkdirPanels,
   onChooseFolder: (conv, currentCwd) => {
     if (!conv.worktreeMissing) openChatFolderPicker?.(conv, currentCwd);
   },
@@ -779,6 +785,19 @@ function mountChatShell() {
     searchStored: persistence.searchConversations,
     onSelectConversation: selectChat,
   });
+  let moveChatDialog: ReturnType<typeof createMoveChatDialog> | null = null;
+  /** Menu, drag and composer confirm the destination in the same dialog. */
+  function openMoveChat(id: string, projectId?: string | null) {
+    moveChatDialog ??= createMoveChatDialog(shell, {
+      getConversation: convId => store.state.conversations.find(conv => conv.id === convId && !conv.archived),
+      getProjects: () => store.state.projects,
+      preview: persistence.previewMove,
+      move: (convId, target, options) => persistence.moveConversation(convId, target, { ...options, propagate: true }),
+      pickFolder: (initialPath, onSelect) => void folderPicker.open({ initialPath, onSelect }),
+      onMoved: (_conv, destination) => showToast(`Chat dipindahkan ke ${destination}.`, { tone: 'success' }),
+    });
+    moveChatDialog.open(id, projectId);
+  }
   const deleteChatDialog = createDeleteChatDialog(shell, {
     async onConfirm(id) {
       const pending = await persistence.deleteConversation(id, conversationId => memory.cancelExtraction(conversationId));
@@ -973,7 +992,8 @@ function mountChatShell() {
       selectChat(id);
     },
     onRenameConversation: (id, title) => persistence.renameConversation(id, title),
-    onMoveConversation: (id, projectId) => persistence.moveConversation(id, projectId),
+    onMoveConversation: (id, projectId) => openMoveChat(id, projectId),
+    onOpenMoveDialog: id => openMoveChat(id),
     onTogglePin: (id) => persistence.togglePinConversation(id),
     onArchiveConversation: (id) => persistence.archiveConversation(id),
     onDeleteConversation: (id, title) => deleteChatDialog.open(id, title),
@@ -1274,6 +1294,10 @@ function mountChatShell() {
     },
     onSelectProject(projectId) {
       const conv = store.getActiveConversation();
+      if (conv.persisted && conv.messages.length) {
+        if (conv.projectId !== projectId) openMoveChat(conv.id, projectId);
+        return;
+      }
       conv.workdirMode = 'project';
       void persistence.applyProjectToActive(projectId);
     },
