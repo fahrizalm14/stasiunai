@@ -62,7 +62,7 @@ export function createComposer(container: HTMLElement, handlers: ComposerHandler
   card.className = 'composer-card';
 
   const textarea = createUiTextarea('composer-textarea ui-field-embedded');
-  textarea.rows = 2;
+  textarea.rows = 1;
   textarea.placeholder = t('composer.placeholder');
   textarea.setAttribute('aria-label', t('composer.aria.message'));
 

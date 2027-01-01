@@ -76,6 +76,8 @@
 
 /* ---------- Textarea ---------- */
 .composer-textarea {
+  /* The shared `flex: 1` has a zero basis, which would ignore the height set while typing. */
+  flex: none;
   width: 100%;
   display: block;
   min-height: 2lh;
@@ -94,6 +96,11 @@
 
 .composer-textarea:focus {
   outline: none;
+}
+
+/* Inside an ongoing chat the draft starts at one line so the conversation keeps the space. */
+.composer-shell:not(.is-chat-start) .composer-textarea {
+  min-height: 1lh;
 }
 
 .composer-shell:not(.is-chat-start) {
