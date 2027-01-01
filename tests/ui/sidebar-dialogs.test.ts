@@ -205,6 +205,42 @@ test('project editor preserves inherited Antigravity remote and prevents duplica
   expect(document.activeElement).toBe(trigger);
 }));
 
+test('project creation asks before expanding to a Git root and saves the chosen folder order', () => withDOM(async root => {
+  const calls: ProjectPayload[] = [];
+  const picks = ['/web/src', '/api'];
+  const editor = createProjectDialog(root, partial<ProjectDialogHandlers>({
+    onBrowseFolder(_current, onPicked) { const path = picks.shift(); if (path) onPicked(path); },
+    async onCreate(payload) { calls.push(payload); },
+    folders: {
+      async list() { return []; },
+      async inspect(path) {
+        return { canonicalPath: path, root: path.startsWith('/web') ? '/web' : '', branch: 'main' };
+      },
+      async openWorkspace() {},
+      async add() { throw new Error('Draft folders must be saved with the project'); },
+      async change() { throw new Error('Draft folders must be saved with the project'); },
+    },
+  }));
+  editor.open();
+  const dialog = requireElement(root, 'dialog');
+  const name = requireItem(requireAll(dialog, 'input'), item => item.id === 'proj-name', 'project name');
+  name.value = 'Proyek';
+  const click = (label: string) => {
+    const button = requireItem(requireAll(dialog, 'button'), item => item.textContent?.trim() === label, label);
+    button.dispatchEvent(new Event('click'));
+  };
+  click('Tambah folder lokal');
+  await waitFor(() => dialog.textContent?.includes('Root repository: /web'), true);
+  click('Gunakan root repository');
+  await waitFor(() => dialog.textContent?.includes('web · Utama'), true);
+  click('Tambah folder lokal');
+  await waitFor(() => dialog.textContent?.includes('/api'), true);
+  click('Jadikan utama');
+  await waitFor(() => dialog.textContent?.includes('api · Utama'), true);
+  requireElement(dialog, 'form').dispatchEvent(new Event('submit', { cancelable: true }));
+  expect(calls).toMatchObject([{ name: 'Proyek', path: '/api', additionalFolders: ['/web'] }]);
+}));
+
 test('global defaults dialog focuses its form and saves the selected values', () => withDOM(async root => {
   const calls: unknown[] = [];
   const trigger = document.createElement('button');

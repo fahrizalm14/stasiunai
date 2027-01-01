@@ -844,6 +844,10 @@ export function createChatTurns({
           const locations = await repo.getEffectiveChatLocations?.(conv.id) ?? [];
           if (locations.length > 1) throw new Error('Chat dengan beberapa folder belum dapat dijalankan.');
           const stored = locations[0];
+          if (stored?.detached) throw new Error('Folder chat dilepas atau berubah. Pilih ulang folder kerja chat sebelum melanjutkan.');
+          if (stored?.folderId && stored.originPath && project && repo.verifyChatFolder && !await repo.verifyChatFolder(stored.folderId, stored.originPath)) {
+            throw new Error(`Folder tidak ditemukan atau lokasinya berubah: ${stored.originPath}. Hubungkan ulang folder lalu coba lagi.`);
+          }
           if (stored && await resolveBackgroundFolder(platform, stored.workingPath) !== backgroundFolder) {
             throw new Error('Lokasi tugas berbeda dari lokasi chat. Buat ulang tugas dari chat ini.');
           }

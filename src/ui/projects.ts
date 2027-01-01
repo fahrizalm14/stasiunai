@@ -1,3 +1,4 @@
+import { createProjectFolders, type ProjectFolderHandlers } from './project-folders.js';
 import { createSettingsSection } from './settings-section.js';
 // Project creation and editing <dialog> component using custom UI primitives.
 
@@ -13,6 +14,7 @@ import type { Project } from './state.js';
 export interface ProjectPayload {
   name: string;
   path: string;
+  additionalFolders?: string[];
   defaultAgent: string | null;
   defaultModel: string | null;
   defaultEffort: string | null;
@@ -28,6 +30,7 @@ export interface ProjectDialogHandlers {
   onBrowseFolder?: (currentPath: string, onPicked: (path: string) => void) => void;
   onCreate: (input: ProjectPayload) => Promise<string | void>;
   onUpdate: (id: string, patch: ProjectPayload) => Promise<void>;
+  folders?: ProjectFolderHandlers;
   onDelete?: (id: string) => Promise<void>;
 }
 
@@ -175,6 +178,10 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
   pathRow.className = 'form-path-row';
   pathRow.append(pathInput.el, browseBtn);
 
+  const pathField = makeField('proj-path', 'Folder proyek (opsional)', pathRow);
+  const folders = handlers.folders && handlers.onBrowseFolder
+    ? createProjectFolders(handlers.folders, handlers.onBrowseFolder, path => { pathInput.value = path; })
+    : null;
   const identitySection = createSettingsSection('Identitas');
   const shortcut = createUiSelect({
     id: 'proj-android', value: '',
@@ -186,7 +193,7 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
   });
   identitySection.card.append(
     makeField('proj-name', 'Nama proyek', nameInput.el),
-    makeField('proj-path', 'Folder proyek', pathRow),
+    pathField,
     makeField('proj-android', 'Tombol Perangkat Android', shortcut.el),
   );
 
@@ -279,7 +286,7 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
   const worktreeSection = createSettingsSection('Worktree');
   worktreeSection.card.append(worktreeSwitch.row, carrySwitch.row, setupField);
 
-  body.append(identitySection.section, defaultsSection.section, worktreeSection.section);
+  body.append(identitySection.section, ...(folders ? [folders.section] : []), defaultsSection.section, worktreeSection.section);
 
   const errorEl = document.createElement('p');
   errorEl.className = 'form-error';
@@ -343,6 +350,7 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
 
   const lifecycle = manageDialog(dialog, titleEl, submitBtn, 'stasiun-projects-title');
   const { close } = lifecycle;
+  dialog.addEventListener('close', () => { if (!dialog.open) folders?.show(null, false); });
   shell.append(header, unavailableNote, form);
   dialog.append(shell);
   mountPoint.appendChild(dialog);
@@ -373,7 +381,7 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (submitBtn.disabled || deleteBtn.disabled) return;
+    if (submitBtn.disabled || deleteBtn.disabled || folders?.busy) return;
     const name = nameInput.value.trim();
     const path = pathInput.value.trim();
 
@@ -389,6 +397,7 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
     const payload: ProjectPayload = {
       name,
       path,
+      ...(!editingProject && folders ? { additionalFolders: folders.additionalPaths() } : {}),
       defaultAgent: agentSelect.value || null,
       defaultModel: modelInput.value.trim() || null,
       defaultEffort: effortSelect.value || null,
@@ -430,6 +439,8 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
     afterCreate = onCreated;
     inheritedAgent = globalAgent;
     editingProject = project;
+    pathField.hidden = Boolean(folders);
+    folders?.show(project, storageReady);
     deleteNote.hidden = true;
     deleteBtn.hidden = !project?.internalPath || !handlers.onDelete;
     deleteBtn.textContent = 'Hapus proyek…';

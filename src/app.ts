@@ -714,7 +714,11 @@ function mountChatShell() {
    * next turn starts fresh in the new one. The change is refused while the chat has work in the old folder.
    */
   async function changeChatFolder(conv: Conversation, chosen: string) {
-    if (!chosen || chosen === conv.cwd) return;
+    if (!chosen) return;
+    if (chosen === conv.cwd) {
+      const locations = await persistence.getRepo()?.getEffectiveChatLocations(conv.id);
+      if (!locations?.some(location => location.detached)) return;
+    }
     const blocked = folderChangeBlock(conv);
     if (blocked) {
       toaster?.show(blocked, { tone: 'warning' });
@@ -734,10 +738,15 @@ function mountChatShell() {
       toaster?.show(late, { tone: 'warning' });
       return;
     }
+    try {
+      await persistence.setConversationFolder(conv.id, chosen);
+    } catch {
+      toaster?.show('Gagal menyimpan folder chat. Coba lagi.', { tone: 'error' });
+      return;
+    }
     for (const agent of Object.keys(conv.sessions ?? {}) as AgentId[]) delete conv.sessions[agent];
     delete conv.freeChatId;
     conv.cwd = chosen;
-    void persistence.setConversationFolder(conv.id, chosen);
     store.notify();
   }
 
@@ -784,7 +793,8 @@ function mountChatShell() {
       void folderPicker.open({ initialPath: currentPath || '~', onSelect: onPicked });
     },
     onCreate: persistence.createProject,
-    onUpdate: persistence.updateProject,
+    folders: persistence.projectFolders,
+    onUpdate: (id, { path: _path, additionalFolders: _folders, ...settings }) => persistence.updateProject(id, settings),
     onDelete: persistence.deleteProject,
   });
   const settingsDialog = createSettingsDialog(shell, {

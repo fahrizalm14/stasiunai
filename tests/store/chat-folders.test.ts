@@ -13,7 +13,7 @@ const platform = createNodePlatform();
 test('migrates legacy folder choices and Git metadata once, preserving sessions and PRs', () => withStoreDir(async dir => {
   const host = createNodePlatform();
   const platform = { ...host, fs: { ...host.fs, home: async () => dir } };
-  await openStore(platform, { dir, migrations: migrations.slice(0, -1) });
+  await openStore(platform, { dir, migrations: migrations.filter(migration => migration.version < 22) });
   const db = createSqlite(platform, `${dir}/stasiunai.db`);
   const path = `${dir}/Web 日本語`;
   const alias = `${dir}/alias`;
@@ -98,4 +98,61 @@ test('stores ordered folder selections, rejects aliases and rolls back invalid c
   await store.saveAgentSession({ conversationId: 'chat', agent: 'codex', sessionId: 'bound' });
   await expect(store.selectChatFolders('chat', [extra])).rejects.toThrow();
   expect(await store.getEffectiveChatLocations('chat')).toHaveLength(2);
+}));
+
+test('keeps workspace and chat locations when changing and detaching project folders', () => withStoreDir(async dir => {
+  const host = createNodePlatform();
+  const platform = { ...host, fs: { ...host.fs, home: async () => dir } };
+  const store = await openStore(platform, { dir });
+  const first = `${dir}/web`;
+  const second = `${dir}/api`;
+  await Promise.all([platform.fs.mkdirp(first), platform.fs.mkdirp(second)]);
+  const project = await store.createProject({ name: 'Proyek' });
+  const projectId = project!.id;
+  const workspace = `${project!.internalPath}/workspace`;
+  await store.createConversation({ id: 'workspace-chat', projectId });
+  const web = await store.addProjectFolder(projectId, first);
+  const api = await store.addProjectFolder(projectId, second);
+  await store.createConversation({ id: 'web-chat', projectId });
+  await store.changeProjectFolder(projectId, api, 'primary');
+  await store.createConversation({ id: 'api-chat', projectId });
+  expect(await store.getEffectiveChatLocations('workspace-chat')).toMatchObject([{ workingPath: workspace, detached: false }]);
+  expect(await store.getEffectiveChatLocations('web-chat')).toMatchObject([{ workingPath: first, folderId: web }]);
+  expect(await store.getEffectiveChatLocations('api-chat')).toMatchObject([{ workingPath: second, folderId: api }]);
+  const db = createSqlite(platform, `${dir}/stasiunai.db`);
+  await db.write(`INSERT INTO turn_queue (id, conversation_id, prompt, agent, cwd, created_at)
+    VALUES ('queued', 'api-chat', 'fixture', 'codex', :cwd, 1);`, { cwd: second });
+  await expect(store.changeProjectFolder(projectId, api, 'detach')).rejects.toThrow('masih dipakai');
+  await db.write("UPDATE turn_queue SET status = 'done' WHERE id = 'queued';");
+  await store.changeProjectFolder(projectId, api, 'detach');
+  expect((await store.getProject(projectId))?.path).toBe(first);
+  expect(await store.getEffectiveChatLocations('api-chat')).toMatchObject([{ workingPath: second, detached: true }]);
+  await store.chooseConversationFolder('api-chat', first);
+  expect(await store.getEffectiveChatLocations('api-chat')).toMatchObject([{ workingPath: first, folderId: web, detached: false }]);
+  const replacement = `${dir}/new-web`;
+  await platform.fs.mkdirp(replacement);
+  await store.changeProjectFolder(projectId, web, 'reconnect', { path: replacement, canonicalPath: replacement, name: 'web' });
+  expect((await store.getProject(projectId))?.path).toBe(replacement);
+  expect(await store.getEffectiveChatLocations('web-chat')).toMatchObject([{ workingPath: first, detached: true }]);
+  await store.changeProjectFolder(projectId, web, 'detach');
+  await store.createConversation({ id: 'new-workspace-chat', projectId });
+  expect(await store.getEffectiveChatLocations('new-workspace-chat')).toMatchObject([{ workingPath: workspace }]);
+  expect(await platform.fs.exists(second)).toBe(true);
+}));
+
+test('creates a project and all selected folders in a single transaction', () => withStoreDir(async dir => {
+  const store = await openStore(platform, { dir });
+  const first = `${dir}/Web 日本語`;
+  const second = `${dir}/API`;
+  const alias = `${dir}/Alias`;
+  await Promise.all([platform.fs.mkdirp(first), platform.fs.mkdirp(second)]);
+  await symlink(first, alias);
+  await expect(store.createProject({ id: 'duplicate', name: 'Duplicate', path: first, additionalFolders: [second, alias] }))
+    .rejects.toThrow('UNIQUE');
+  expect(await store.getProject('duplicate')).toBeNull();
+  const project = await store.createProject({ name: 'Proyek', path: second, additionalFolders: [first] });
+  expect(await store.listProjectFolders(project!.id)).toMatchObject([
+    { path: second, primary: true, position: 0 },
+    { path: first, primary: false, position: 1 },
+  ]);
 }));

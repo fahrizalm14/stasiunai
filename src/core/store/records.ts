@@ -169,6 +169,7 @@ export interface ProjectFolderRecord {
 export interface ChatWorkingLocation {
   folderId: string | null;
   originPath: string;
+  detached?: boolean;
   workingPath: string;
   mode: 'local' | 'worktree';
   position: number;

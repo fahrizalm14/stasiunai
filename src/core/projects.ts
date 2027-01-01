@@ -1,3 +1,5 @@
+import { runGit } from './git.js';
+import { isInsidePath, realPath, normalizeAbsolutePath } from './scoped-files.js';
 import { ensureProjectStorage, projectStoragePath } from './project-storage.js';
 import type { Platform } from '../platform/contract.js';
 import type { NewProject, openStore } from './store/repo.js';
@@ -108,18 +110,68 @@ export function createProjectService(platform: Platform, store: Store) {
     }
   }
 
+  async function inspectFolder(path: string) {
+    await validatePath(path);
+    const canonicalPath = await realPath(platform, normalizeAbsolutePath(path));
+    const git = await runGit(platform, canonicalPath, ['rev-parse', '--show-toplevel']).catch(() => null);
+    const root = git?.code === 0 && !git.truncated ? normalizeAbsolutePath(git.stdout.trim()) : '';
+    const branch = root ? await runGit(platform, canonicalPath, ['symbolic-ref', '--quiet', '--short', 'HEAD']).catch(() => null) : null;
+    return { canonicalPath, root, branch: branch?.code === 0 ? branch.stdout.trim() : '' };
+  }
+
+  async function workspace(projectId: string) {
+    const project = await store.getProject(projectId);
+    if (!project?.internalPath) throw new Error('Penyimpanan proyek tidak ditemukan.');
+    await ensureProjectStorage(platform, project.internalPath, true);
+    return `${project.internalPath}/workspace`;
+  }
+
   return {
+    inspectFolder,
+    async openWorkspace(projectId: string) { await platform.app.openPath(await workspace(projectId)); },
     async list({ archived = false }: { archived?: boolean | null } = {}): Promise<ProjectView[]> {
       const rows = await store.listProjects({ archived });
       return rows.map(projectView);
     },
-    listFolders(projectId: string) { return store.listProjectFolders(projectId); },
+    async listFolders(projectId: string) {
+      const folders = await store.listProjectFolders(projectId);
+      return Promise.all(folders.map(async folder => {
+        const info = await inspectFolder(folder.path).catch(() => null);
+        const overlaps = folders.some(other => other.id !== folder.id
+          && (isInsidePath(folder.canonicalPath, other.canonicalPath) || isInsidePath(other.canonicalPath, folder.canonicalPath)));
+        return { ...folder, info: info?.canonicalPath === folder.canonicalPath ? info : null, overlaps };
+      }));
+    },
     async addFolder(projectId: string, path: string, name?: string) {
-      await validatePath(path);
+      const info = await inspectFolder(path);
+      const folders = await store.listProjectFolders(projectId);
+      if (folders.some(folder => folder.canonicalPath === info.canonicalPath)) throw new Error('Folder ini sudah terdaftar, termasuk melalui tautan simbolik.');
       return store.addProjectFolder(projectId, path, name);
     },
+    async changeFolder(projectId: string, folderId: string, action: 'primary' | 'detach' | 'reconnect',
+      path?: string, assertIdle?: () => void) {
+      const folders = await store.listProjectFolders(projectId);
+      const current = folders.find(folder => folder.id === folderId);
+      if (!current) throw new Error('Folder proyek tidak ditemukan.');
+      let location;
+      if (action === 'primary') {
+        const info = await inspectFolder(current.path);
+        if (info.canonicalPath !== current.canonicalPath) throw new Error('Lokasi folder berubah. Hubungkan ulang folder terlebih dahulu.');
+      }
+      if (action === 'reconnect' && path) {
+        const info = await inspectFolder(path);
+        if (folders.some(folder => folder.id !== folderId && folder.canonicalPath === info.canonicalPath)) {
+          throw new Error('Folder ini sudah terdaftar, termasuk melalui tautan simbolik.');
+        }
+        location = { path, canonicalPath: info.canonicalPath, name: current.name };
+      }
+      if (action === 'detach' && folders.length === 1) await workspace(projectId);
+      assertIdle?.();
+      await store.changeProjectFolder(projectId, folderId, action, location);
+      return store.getProject(projectId);
+    },
     async create(input: NewProject) {
-      if (input.path) await validatePath(input.path);
+      await Promise.all([input.path, ...(input.additionalFolders ?? [])].filter(Boolean).map(validatePath));
       checkWorktreePolicy(input);
       const id = input.id ?? crypto.randomUUID();
       const home = await platform.fs.home();

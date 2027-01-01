@@ -52,6 +52,7 @@ function primaryFolderParams(location: Awaited<ReturnType<typeof projectFolderLo
 export interface NewProject extends ProjectFields {
   name: string;
   path?: string;
+  additionalFolders?: readonly string[];
   id?: string;
   createdAt?: number;
   updatedAt?: number;
@@ -126,12 +127,18 @@ export async function openStore(
     ...createMessageRepo(db),
 
     async createProject({
-      name, path = '', remote = false, archived = false, defaultAgent = null, defaultModel = null,
+      name, path = '', additionalFolders = [], remote = false, archived = false, defaultAgent = null, defaultModel = null,
       defaultEffort = null, permission = null, worktreePolicy = 'ask', worktreeCarryChanges = false,
       setupCommand = null, id = crypto.randomUUID(), createdAt = Date.now(), updatedAt = createdAt,
     }: NewProject): Promise<ProjectRecord | null> {
       const internalPath = projectStoragePath(await platform.fs.home(), id);
       const location = await projectFolderLocation(platform, path, true);
+      if (!location && additionalFolders.length) throw new Error('Pilih folder utama proyek.');
+      const extras = await Promise.all(additionalFolders.map(async (path, index) => {
+        const location = await projectFolderLocation(platform, path);
+        if (!location) throw new Error('Path folder proyek tidak valid.');
+        return { ...location, id: crypto.randomUUID(), position: index + 1 };
+      }));
       const [row] = await db.transaction<ProjectSelect>(`
         INSERT INTO projects (id, name, path, internal_path, remote, archived, default_agent, default_model,
           default_effort, permission, worktree_policy, worktree_carry, setup_command, created_at, updated_at)
@@ -139,8 +146,12 @@ export async function openStore(
           :defaultEffort, :permission, :worktreePolicy, :worktreeCarryChanges, :setupCommand, :createdAt, :updatedAt)
         ;
         ${writePrimaryFolder}
+        INSERT INTO project_folders (id, project_id, name, path, canonical_path, position, is_primary)
+        SELECT json_extract(value, '$.id'), :id, json_extract(value, '$.name'),
+          json_extract(value, '$.path'), json_extract(value, '$.canonicalPath'),
+          json_extract(value, '$.position'), 0 FROM json_each(:extras);
         SELECT ${projectColumns} FROM projects WHERE id = :id;`,
-      { ...primaryFolderParams(location), id, name, internalPath, remote, archived, defaultAgent, defaultModel, defaultEffort, permission,
+      { ...primaryFolderParams(location), extras: JSON.stringify(extras), id, name, internalPath, remote, archived, defaultAgent, defaultModel, defaultEffort, permission,
         worktreePolicy, worktreeCarryChanges, setupCommand, createdAt, updatedAt });
       return asProject(row);
     },
@@ -205,6 +216,17 @@ export async function openStore(
           WHERE conversation_id = :id AND legacy = 1 AND mode = 'worktree';`}`,
       { ...params, id, ...(sourceBranch === undefined ? {} : { sourceBranch }) });
       return asConversation(row);
+    },
+
+    async chooseConversationFolder(id: string, folderPath: string): Promise<void> {
+      await db.transaction(`
+        UPDATE conversations SET folder_path = :folderPath WHERE id = :id;
+        UPDATE chat_folders SET folder_id = (
+          SELECT f.id FROM project_folders f JOIN conversations c ON c.project_id = f.project_id
+          WHERE c.id = :id AND f.path = :folderPath
+        ) WHERE conversation_id = :id AND origin_path = :folderPath AND legacy = 1;
+        DELETE FROM detached_chat_folders WHERE conversation_id = :id AND origin_path = :folderPath;
+      `, { id, folderPath });
     },
 
     async deleteConversation(id: string): Promise<boolean> {

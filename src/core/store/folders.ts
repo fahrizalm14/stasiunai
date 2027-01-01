@@ -46,8 +46,26 @@ export async function prepareFolderMigration(platform: Platform, db: SqliteClien
   };
 }
 
+// Pin implicit locations before changing the project default. The legacy trigger otherwise
+// resolves an implicit chat against whichever folder happens to be primary next.
+const pinLocations = (condition: string) => `
+  UPDATE conversations SET folder_path = (
+    SELECT origin_path FROM chat_folders WHERE conversation_id = conversations.id AND position = 0
+  ) WHERE project_id = :projectId AND ${condition}
+    AND NULLIF(folder_path, '') IS NULL
+    AND EXISTS (SELECT 1 FROM chat_folders WHERE conversation_id = conversations.id AND position = 0);
+`;
+
 export function createFolderStore(platform: Platform, db: SqliteClient) {
   return {
+    async verifyChatFolder(folderId: string, originPath: string): Promise<boolean> {
+      const [folder] = await db.query<{ path: string; canonicalPath: string }>(
+        'SELECT path, canonical_path AS canonicalPath FROM project_folders WHERE id = :folderId;', { folderId });
+      if (!folder || folder.path !== originPath || !await platform.fs.exists(originPath)) return false;
+      const location = await projectFolderLocation(platform, originPath).catch(() => null);
+      return location?.canonicalPath === folder.canonicalPath;
+    },
+
     async listProjectFolders(projectId: string): Promise<ProjectFolderRecord[]> {
       const rows = await db.query<Omit<ProjectFolderRecord, 'primary'> & { primary: number }>(`
         SELECT id, project_id AS projectId, name, path, canonical_path AS canonicalPath,
@@ -61,6 +79,7 @@ export function createFolderStore(platform: Platform, db: SqliteClient) {
       if (!location) throw new Error('Path folder proyek tidak valid.');
       const id = crypto.randomUUID();
       await db.transaction(`
+        ${pinLocations('NOT EXISTS (SELECT 1 FROM project_folders WHERE project_id = :projectId)')}
         INSERT INTO project_folders (id, project_id, name, path, canonical_path, position, is_primary)
         SELECT :id, :projectId, :name, :path, :canonicalPath, COALESCE(MAX(position) + 1, 0), count(*) = 0
         FROM project_folders WHERE project_id = :projectId;
@@ -68,6 +87,41 @@ export function createFolderStore(platform: Platform, db: SqliteClient) {
           AND EXISTS (SELECT 1 FROM project_folders WHERE id = :id AND is_primary = 1);`,
       { ...location, id, projectId, name: name?.trim() || location.name });
       return id;
+    },
+
+    async changeProjectFolder(projectId: string, folderId: string, action: 'primary' | 'detach' | 'reconnect',
+      location?: NonNullable<Awaited<ReturnType<typeof projectFolderLocation>>>): Promise<void> {
+      const [result] = await db.transaction<{ allowed: number }>(`
+        CREATE TEMP TABLE target_folder AS
+          SELECT id, path, canonical_path, is_primary FROM project_folders WHERE project_id = :projectId AND id = :folderId
+          AND (:action = 'primary' OR NOT EXISTS (
+            SELECT 1 FROM turn_queue q JOIN chat_folders f ON f.conversation_id = q.conversation_id
+            WHERE f.folder_id = :folderId AND q.status IN ('queued', 'running')
+          ));
+        SELECT count(*) AS allowed FROM target_folder;
+        ${pinLocations('EXISTS (SELECT 1 FROM target_folder)')}
+        INSERT OR IGNORE INTO detached_chat_folders (conversation_id, origin_path)
+        SELECT conversation_id, origin_path FROM chat_folders
+        WHERE folder_id IN (SELECT id FROM target_folder)
+          AND (:action = 'detach' OR (:action = 'reconnect' AND (origin_path <> :path OR :canonicalPath <> (
+            SELECT canonical_path FROM target_folder
+          ))));
+        DELETE FROM project_folders WHERE id IN (SELECT id FROM target_folder) AND :action = 'detach';
+        UPDATE project_folders SET path = :path, canonical_path = :canonicalPath
+          WHERE id IN (SELECT id FROM target_folder) AND :action = 'reconnect';
+        UPDATE project_folders SET is_primary = 0 WHERE project_id = :projectId AND :action = 'primary'
+          AND EXISTS (SELECT 1 FROM target_folder);
+        UPDATE project_folders SET is_primary = 1 WHERE id = (
+          SELECT id FROM project_folders WHERE project_id = :projectId
+          ORDER BY (id = :folderId AND :action = 'primary') DESC, position, id LIMIT 1
+        ) AND EXISTS (SELECT 1 FROM target_folder)
+          AND NOT EXISTS (SELECT 1 FROM project_folders WHERE project_id = :projectId AND is_primary = 1);
+        UPDATE projects SET path = COALESCE(
+          (SELECT path FROM project_folders WHERE project_id = :projectId AND is_primary = 1), ''
+        ) WHERE id = :projectId AND EXISTS (SELECT 1 FROM target_folder);
+        DROP TABLE target_folder;`, { projectId, folderId, action, path: location?.path ?? null,
+        canonicalPath: location?.canonicalPath ?? null });
+      if (!result?.allowed) throw new Error('Folder tidak tersedia atau masih dipakai oleh tugas chat.');
     },
 
     /** Store the initial selection atomically, using the primary folder as cwd only if selected. */
@@ -88,18 +142,20 @@ export function createFolderStore(platform: Platform, db: SqliteClient) {
     },
 
     async getEffectiveChatLocations(conversationId: string, { refreshGit = false } = {}): Promise<ChatWorkingLocation[]> {
-      const rows = await db.query<Omit<ChatWorkingLocation, 'pullRequestUrls'> & { pullRequestsJson: string }>(`
+      const rows = await db.query<Omit<ChatWorkingLocation, 'pullRequestUrls' | 'detached'> & { pullRequestsJson: string; detached: number }>(`
         SELECT folder_id AS folderId, origin_path AS originPath, working_path AS workingPath,
-          mode, position, source_branch AS sourceBranch, git_base_head AS gitBaseHead,
+          mode, position, EXISTS (SELECT 1 FROM detached_chat_folders d
+            WHERE d.conversation_id = f.conversation_id AND d.origin_path = f.origin_path) AS detached,
+          source_branch AS sourceBranch, git_base_head AS gitBaseHead,
           worktree_path AS worktreePath, snapshot_ref AS snapshotRef,
           (SELECT json_group_array(url) FROM conversation_pull_requests pr
             WHERE pr.conversation_id = f.conversation_id AND pr.folder_origin_path = f.origin_path) AS pullRequestsJson
         FROM chat_folders f WHERE conversation_id = :conversationId ORDER BY position;`, { conversationId });
-      return Promise.all(rows.map(async ({ pullRequestsJson, ...row }) => {
+      return Promise.all(rows.map(async ({ pullRequestsJson, detached, ...row }) => {
         const pullRequestUrls = JSON.parse(pullRequestsJson) as string[];
-        if (!refreshGit || !normalizeAbsolutePath(row.workingPath)) return { ...row, pullRequestUrls };
+        if (!refreshGit || !normalizeAbsolutePath(row.workingPath)) return { ...row, detached: Boolean(detached), pullRequestUrls };
         const branch = await runGit(platform, row.workingPath, ['symbolic-ref', '--quiet', '--short', 'HEAD']).catch(() => null);
-        return { ...row, pullRequestUrls, activeBranch: branch?.code === 0 ? branch.stdout.trim() || null : null };
+        return { ...row, detached: Boolean(detached), pullRequestUrls, activeBranch: branch?.code === 0 ? branch.stdout.trim() || null : null };
       }));
     },
   };

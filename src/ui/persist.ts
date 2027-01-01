@@ -601,7 +601,7 @@ export function createPersistence({
   function setConversationFolder(id: string, folderPath: string): Promise<void> {
     const conv = state.conversations.find(item => item.id === id);
     if (!conv?.persisted || !repo) return Promise.resolve();
-    return repo.updateConversation(id, { folderPath }).then(() => {}, () => {});
+    return repo.chooseConversationFolder(id, folderPath);
   }
 
   function renameConversation(id: string, title: string, options?: { propagate: boolean }) {
@@ -844,6 +844,38 @@ export function createPersistence({
     updateProjectList(updated ? toProject(updated) : null);
   }
 
+  async function mutateProjectFolders(id: string, operation: (service: ProjectService, assertIdle: () => void) => Promise<unknown>) {
+    const assertIdle = () => {
+      if (state.conversations.some(conv => conv.projectId === id
+        && (conv.running || hasQueuedWork(conv.id) || store.backgroundWork.hasConversation(conv.id)))) {
+        throw new Error('Tunggu tugas chat proyek selesai sebelum mengubah folder.');
+      }
+    };
+    const previous = state.projects.find(project => project.id === id)?.path;
+    await operation(requireProjects(), assertIdle);
+    const updated = await requireRepo().getProject(id);
+    if (!updated) throw new Error('Proyek tidak ditemukan.');
+    if (updated.path !== previous) {
+      for (const conv of state.conversations.filter(conv => conv.projectId === id && !conv.persisted && !conv.worktree && isEmptyDraft(conv))) {
+        conv.cwd = updated.path || `${updated.internalPath}/workspace`;
+        conv.chatBaseHead = null;
+        conv.gitBase = null;
+        conv.gitBaseFor = undefined;
+      }
+    }
+    updateProjectList(toProject(updated));
+    return updated.path;
+  }
+
+  const projectFolders = {
+    list: (id: string) => requireProjects().listFolders(id),
+    inspect: (path: string) => requireProjects().inspectFolder(path),
+    openWorkspace: (id: string) => requireProjects().openWorkspace(id),
+    add: (id: string, path: string) => mutateProjectFolders(id, service => service.addFolder(id, path)),
+    change: (id: string, folderId: string, action: 'primary' | 'detach' | 'reconnect', path?: string) =>
+      mutateProjectFolders(id, (service, assertIdle) => service.changeFolder(id, folderId, action, path, assertIdle)),
+  };
+
   async function deleteProject(id: string): Promise<void> {
     const chats = state.conversations.filter(conv => conv.projectId === id);
     if (chats.some(conv => conv.running || hasQueuedWork(conv.id) || store.backgroundWork.hasConversation(conv.id))) {
@@ -884,7 +916,7 @@ export function createPersistence({
     createBackgroundChat, discardBackgroundChat,
     applyProjectToActive, renameConversation, moveConversation, togglePinConversation, archiveConversation, deleteConversation,
     importCliSession, setConversationFolder, setConversationPermission, setChatBaseHead,
-    createProject, updateProject, archiveProject, deleteProject, saveGlobalDefaults,
+    createProject, updateProject, archiveProject, deleteProject, saveGlobalDefaults, projectFolders,
     storageIssue: () => ({
       code: startupCode, folder, backups: recoveryBackups, message: state.storageError ? recoveryError || startupMessage() : '',
     }),
