@@ -4,7 +4,6 @@ export interface TurnNetworkContext {
   agent?: string;
   permission?: string;
   protectWrites?: boolean;
-  remote?: boolean;
   minimal?: boolean;
 }
 
@@ -23,8 +22,8 @@ export interface NetworkFailureStep {
 
 const EDITABLE_PERMISSIONS: readonly string[] = ['ask', 'edit', 'workspace-write', 'full'];
 
-export function canGrantTurnNetwork({ agent, permission, protectWrites, remote, minimal }: TurnNetworkContext): boolean {
-  if (minimal || remote) return false;
+export function canGrantTurnNetwork({ agent, permission, protectWrites, minimal }: TurnNetworkContext): boolean {
+  if (minimal) return false;
   const plan = permission === 'read-only' || permission === 'read';
   const editable = EDITABLE_PERMISSIONS.includes(permission ?? '');
   if (agent === 'agy' || agent === 'claude') return plan || editable;

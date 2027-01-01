@@ -13,7 +13,6 @@ export interface ChatMoveTarget {
   /** Execution context that replaces the one stored for retries. */
   cwd: string;
   permission: string;
-  remote: boolean;
 }
 
 const REASONS: Record<string, string> = {
@@ -69,12 +68,12 @@ export function createChatMoveStore(db: SqliteClient) {
         UPDATE agent_sessions SET ended_at = :now
         WHERE conversation_id = :conversationId AND ended_at IS NULL AND ${allowed};
         -- Finished rows are the source of "Coba lagi"; they must not bring back the old folder or grants.
-        UPDATE turn_queue SET cwd = :cwd, permission = :permission, remote = :remote,
+        UPDATE turn_queue SET cwd = :cwd, permission = :permission,
           network_access = 0, mcp_access = 0, continuation = NULL
         WHERE conversation_id = :conversationId AND ${allowed};
         UPDATE questions SET context_json = json_remove(
-          json_set(context_json, '$.cwd', :cwd, '$.permission', :permission, '$.remote', json(:remoteJson)),
-          '$.sessionId', '$.additionalDirs', '$.networkAccess', '$.mcpAccess', '$.continuation')
+          json_set(context_json, '$.cwd', :cwd, '$.permission', :permission),
+          '$.sessionId', '$.additionalDirs', '$.remote', '$.networkAccess', '$.mcpAccess', '$.continuation')
         WHERE conversation_id = :conversationId AND status = 'pending' AND json_valid(context_json) AND ${allowed};
         -- Older messages belong to the previous project, so they are not suggested as memory of the new one.
         INSERT INTO settings (key, value_json)
@@ -85,7 +84,7 @@ export function createChatMoveStore(db: SqliteClient) {
         DROP TABLE move_check;`, {
         conversationId, projectId: target.projectId, folderPath: target.projectId ? null : target.folderPath ?? null,
         folderIds: JSON.stringify(folderIds), cwd: target.cwd, permission: target.permission,
-        remote: target.remote ? 1 : 0, remoteJson: target.remote ? 'true' : 'false', now: Date.now(),
+        now: Date.now(),
       });
       const reason = result?.reason;
       if (reason !== '') throw new ChatMoveError(REASONS[reason ?? ''] ?? 'Chat belum berhasil dipindahkan. Coba lagi.');

@@ -49,10 +49,10 @@ export function planMove(
   if (!project) {
     const own = freeChatFolder(home, conv.id);
     const cwd = folderPath || own;
-    return { projectId: null, folderIds: null, folderPath: cwd, cwd, additionalDirs: [], permission, remote: false, ownFolder: cwd === own };
+    return { projectId: null, folderIds: null, folderPath: cwd, cwd, additionalDirs: [], permission, ownFolder: cwd === own };
   }
   const folders = project.folders ?? [];
-  const base = { projectId: project.id, folderPath: null, permission, remote: Boolean(project.remote), ownFolder: false };
+  const base = { projectId: project.id, folderPath: null, permission, ownFolder: false };
   if (!folders.length) {
     const cwd = project.path || (project.internalPath ? `${project.internalPath.replace(/\/+$/, '')}/workspace` : '~');
     return { ...base, folderIds: null, cwd, additionalDirs: [] };
@@ -73,7 +73,6 @@ export function applyMove(conv: Conversation, plan: MovePlan, locations?: ChatWo
   conv.additionalDirs = [...plan.additionalDirs];
   conv.selectedFolderIds = plan.folderIds ? [...plan.folderIds] : undefined;
   conv.scopeLocations = locations;
-  conv.remote = plan.remote;
   conv.workdirMode = 'project';
   conv.activePermission = plan.permission;
   conv.chatBaseHead = null;
@@ -90,9 +89,9 @@ export function applyMove(conv: Conversation, plan: MovePlan, locations?: ChatWo
 
 /** Keep the request of an old attempt, but run it with the target's folders and permission. */
 export function movedContext<T extends object>(
-  context: T, { cwd, additionalDirs = [], permission, remote }: Pick<MovePlan, 'cwd' | 'permission' | 'remote'> & { additionalDirs?: readonly string[] },
+  context: T, { cwd, additionalDirs = [], permission }: Pick<MovePlan, 'cwd' | 'permission'> & { additionalDirs?: readonly string[] },
 ): T {
-  const next: Record<string, unknown> = { ...context, cwd, additionalDirs: [...additionalDirs], permission, remote };
-  for (const key of ['sessionId', 'networkAccess', 'mcpAccess', 'continuation']) delete next[key];
+  const next: Record<string, unknown> = { ...context, cwd, additionalDirs: [...additionalDirs], permission };
+  for (const key of ['sessionId', 'networkAccess', 'mcpAccess', 'continuation', 'remote']) delete next[key];
   return next as T;
 }

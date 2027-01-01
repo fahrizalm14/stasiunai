@@ -158,7 +158,7 @@ describe('multi-folder queue reservation and cross-project locking', () => {
     expect(turns.folderOwner(probe, api, [])).toBeNull();
   }));
 
-  test('re-validates multi-folder scope on remote block and on agent switch (continueWith)', () => withStoreDir(async (dir) => {
+  test('keeps multi-folder scope on agent switch (continueWith)', () => withStoreDir(async (dir) => {
     const root = await realpath(dir);
     const web = join(root, 'web');
     const api = join(root, 'api');
@@ -166,19 +166,10 @@ describe('multi-folder queue reservation and cross-project locking', () => {
 
     const { store, turns, agent, toasts, makeChat } = await createEnv(dir);
     const conv = makeChat({ cwd: web, additionalDirs: [api], permission: 'edit' });
-    conv.activeAgent = 'agy';
-    conv.activeModel = 'gemini-pro';
     const probe = makeChat({ cwd: '/probe-unused' });
     store.state.activeConversationId = conv.id;
-    conv.remote = true;
-
-    expect(turns.send('Remote multi-folder', 'Remote multi-folder', [], conv)).toBe(false);
-    expect(agent.runs.length).toBe(0);
-    expect(toasts.some(msg => msg.includes('remote'))).toBe(true);
 
     // Seed a completed assistant message with retryContext so continueWith can attempt an agent handoff.
-    conv.activeAgent = 'claude';
-    conv.activeModel = 'sonnet';
     conv.messages.push(
       { id: 'm-user', role: 'user', text: 'Halo', createdAt: Date.now() },
       {
@@ -192,15 +183,6 @@ describe('multi-folder queue reservation and cross-project locking', () => {
       },
     );
 
-    // Switching to Antigravity while remote + multi-folder is blocked and leaves agent untouched.
-    toasts.length = 0;
-    expect(await turns.continueWith('agy', 'm-asst')).toBe(false);
-    expect(agent.runs.length).toBe(0);
-    expect(conv.activeAgent).toBe('claude');
-    expect(toasts.some(msg => msg.includes('remote'))).toBe(true);
-
-    // Turning off remote lets continueWith proceed with bounded multi-folder options.
-    conv.remote = false;
     expect(await turns.continueWith('codex', 'm-asst')).toBe(true);
     await until(() => agent.runs.length === 1, 'continueWith started');
     expect(agent.runs[0].agent).toBe('codex');

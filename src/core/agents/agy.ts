@@ -8,7 +8,7 @@ import { canAsk } from './interactive-process.js';
 import { locateCli } from './cli-locate.js';
 import { normalizeTodos, planStep } from './plan-step.js';
 import {
-  absoluteCommand, deniedEvent, failureEvents, limitEvent, parseRecord, permissionPreset, prewarmAgent, runAgent,
+  absoluteCommand, deniedEvent, failureEvents, limitEvent, parseRecord, permissionPreset, runAgent,
   attachAgent, sessionEvent, snapshotDelta, step, stepState, terminalStatus, toolLabel, unknownStep, usageEvent,
 } from './common.js';
 import { AUTO_COMPACT_TOKENS, limitsContext } from './context-limit.js';
@@ -59,10 +59,6 @@ export function buildArgs(opts: AgentOptions) {
   const effort = mapEffort('agy', opts.effort);
   if (model && effort && !opts.modelVariants && !/-(?:low|medium|high|xhigh|max)$/i.test(model)) {
     args.push(`--effort=${effort}`);
-  }
-  if (opts.remote) {
-    args.push('--remote-agent');
-    if (opts.project) args.push(`--project=${opts.project}`);
   }
   return args;
 }
@@ -342,7 +338,7 @@ export function launchCommand(cmd: string, args: string[], opts: AgentOptions): 
 
 export function useAcp(opts: AgentOptions, platform: HostPlatform) {
   if (canAsk(opts)) return true;
-  return !opts.remote && platform?.kind !== 'fake';
+  return platform?.kind !== 'fake';
 }
 
 export function run(platform: HostPlatform, opts: AgentOptions) {
@@ -353,13 +349,6 @@ export function run(platform: HostPlatform, opts: AgentOptions) {
   }
   return runAgent(platform, { ...opts, interactiveRpc: false }, 'agy', async (host, options) =>
     launchCommand(await command(host, options), buildArgs(options), options), parseLine, opts.minimal ? undefined : { initial: userLine(opts.prompt), encode: userLine });
-}
-
-/** Pre-warm an idle agy stream-json process before the user sends a prompt. */
-export function prewarm(platform: HostPlatform, opts: AgentOptions) {
-  if (useAcp(opts, platform)) return Promise.resolve(false);
-  return prewarmAgent(platform, opts, 'agy', async (host, options) =>
-    launchCommand(await command(host, options), buildArgs(options), options), parseLine);
 }
 
 /** Re-attach to a persistent turn started with `opts.sessionKey`. */

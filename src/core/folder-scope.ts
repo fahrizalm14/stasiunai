@@ -37,7 +37,6 @@ export interface ScopeSupportInput {
   agent: AgentId;
   permission?: AgentOptions['permission'];
   additionalDirs?: readonly string[];
-  remote?: boolean;
 }
 
 export interface ScopeSupportResult {
@@ -146,14 +145,13 @@ export function resolveFolderScope(
 
 /**
  * Capability matrix for Claude Code, Codex, and Antigravity across Plan (`read`), Tanya (`ask`),
- * Auto (`edit`), and remote mode. Multi-folder write presets always enforce `protectWrites: true`
+ * and Auto (`edit`). Multi-folder write presets always enforce `protectWrites: true`
  * so writes stay bounded to `cwd` + `additionalDirs` without escalating permissions or using parent/home.
  */
 export function evaluateScopeSupport({
   agent,
   permission,
   additionalDirs,
-  remote = false,
 }: ScopeSupportInput): ScopeSupportResult {
   const preset = permissionPreset(permission);
   const multiFolder = Boolean(additionalDirs && additionalDirs.length > 0);
@@ -163,19 +161,6 @@ export function evaluateScopeSupport({
       supported: true,
       protectWrites: false,
       readOnly: preset === 'read',
-    };
-  }
-
-  if (remote) {
-    return {
-      supported: false,
-      protectWrites: false,
-      readOnly: false,
-      reason: 'Mode remote tidak mendukung beberapa folder lokal sekaligus.',
-      alternatives: [
-        'Matikan mode remote untuk menjalankan secara lokal',
-        'Pilih 1 folder saja pada cakupan composer',
-      ],
     };
   }
 

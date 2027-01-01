@@ -31,7 +31,7 @@ test('MCP settings are isolated by folder and agent and edits require a fresh sn
   // Worktree chats keep MCP; only file writes are confined to the worktree.
   // McpTurnOptions omits protectWrites; widen here to match AgentOptions runtime callers.
   expect((await load('claude', '/work/project', { protectWrites: true } as McpTurnOptions & { protectWrites: boolean })).mcpServers).toEqual([server]);
-  for (const opts of [{ remote: true }, { permission: 'read-only' }]) {
+  for (const opts of [{ sideChat: true }, { permission: 'read-only' }]) {
     expect((await load('claude', '/work/project', opts)).mcpServers).toEqual([]);
   }
   await store.save('demo', { ...url, enabled: false }, server);
@@ -56,7 +56,6 @@ test('only explicitly enabled servers reach isolated Claude and Codex commands',
     { minimal: true },
     { sideChat: true },
     { permission: 'read-only' as const },
-    { remote: true },
     { permission: 'ask' as const },
   ]) {
     expect(claude({ ...opts, ...flags })).not.toContain('--mcp-config');
@@ -78,7 +77,7 @@ test('a global library skill is expanded only by explicit local invocation', asy
   for (const agent of ['claude', 'codex', 'agy']) {
     expect((await chatExtensions(repo, agent, '/w', '/skill demo test', {})).suffix).toContain(text);
     expect((await chatExtensions(repo, agent, '/w', 'quote /skill demo', {})).suffix).toBe('');
-    expect((await chatExtensions(repo, agent, '/w', '/skill demo', { remote: true })).suffix).toBe('');
+    expect((await chatExtensions(repo, agent, '/w', '/skill demo', { sideChat: true })).suffix).toBe('');
   }
   await library.save('demo', null, text);
   await expect(chatExtensions(repo, 'agy', '/w', '/skill demo', {})).rejects.toThrow();

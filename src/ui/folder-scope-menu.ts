@@ -164,7 +164,6 @@ export function openFolderScopeMenu(
         agent: conv.activeAgent,
         permission: conv.activePermission,
         additionalDirs: preview.additionalDirs,
-        remote: conv.activeAgent === 'agy' && conv.remote,
       });
       if (!support.supported) {
         const warn = document.createElement('div');

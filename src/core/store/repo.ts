@@ -129,7 +129,7 @@ export async function openStore(
     ...createMessageRepo(db),
 
     async createProject({
-      name, path = '', additionalFolders = [], remote = false, pinned = false, archived = false, defaultAgent = null, defaultModel = null,
+      name, path = '', additionalFolders = [], pinned = false, archived = false, defaultAgent = null, defaultModel = null,
       defaultEffort = null, permission = null, worktreePolicy = 'ask', worktreeCarryChanges = false,
       setupCommand = null, id = crypto.randomUUID(), createdAt = Date.now(), updatedAt = createdAt,
     }: NewProject): Promise<ProjectRecord | null> {
@@ -142,9 +142,9 @@ export async function openStore(
         return { ...location, id: crypto.randomUUID(), position: index + 1 };
       }));
       const [row] = await db.transaction<ProjectSelect>(`
-        INSERT INTO projects (id, name, path, internal_path, remote, pinned, archived, default_agent, default_model,
+        INSERT INTO projects (id, name, path, internal_path, pinned, archived, default_agent, default_model,
           default_effort, permission, worktree_policy, worktree_carry, setup_command, created_at, updated_at)
-        VALUES (:id, :name, COALESCE(:folderPath, ''), :internalPath, :remote, :pinned, :archived, :defaultAgent, :defaultModel,
+        VALUES (:id, :name, COALESCE(:folderPath, ''), :internalPath, :pinned, :archived, :defaultAgent, :defaultModel,
           :defaultEffort, :permission, :worktreePolicy, :worktreeCarryChanges, :setupCommand, :createdAt, :updatedAt)
         ;
         ${writePrimaryFolder}
@@ -153,7 +153,7 @@ export async function openStore(
           json_extract(value, '$.path'), json_extract(value, '$.canonicalPath'),
           json_extract(value, '$.position'), 0 FROM json_each(:extras);
         SELECT ${projectColumns} FROM projects WHERE id = :id;`,
-      { ...primaryFolderParams(location), extras: JSON.stringify(extras), id, name, internalPath, remote, pinned, archived, defaultAgent, defaultModel, defaultEffort, permission,
+      { ...primaryFolderParams(location), extras: JSON.stringify(extras), id, name, internalPath, pinned, archived, defaultAgent, defaultModel, defaultEffort, permission,
         worktreePolicy, worktreeCarryChanges, setupCommand, createdAt, updatedAt });
       return asProject(row);
     },

@@ -12,7 +12,7 @@ StasiunAI adalah aplikasi chat macOS yang menjalankan tiga CLI lokal memakai aku
 | Codex (`codex`) | `~/.bun/bin/bun` menjalankan `~/.bun/install/global/node_modules/@openai/codex/bin/codex.js` |
 | Antigravity (`agy`) | `~/.local/bin/agy` |
 
-Jaringan dan autentikasi model dikelola oleh CLI. Proyek dengan agen Antigravity dapat mengaktifkan mode remote. Pengaturan menyediakan pengelolaan izin, MCP, skill, dan plugin dengan dukungan operasi yang berbeda per agen.
+Jaringan dan autentikasi model dikelola oleh CLI. Pengaturan menyediakan pengelolaan izin, MCP, skill, dan plugin dengan dukungan operasi yang berbeda per agen.
 
 ## 2. Bentuk aplikasi
 
@@ -38,7 +38,7 @@ Tiap adapter menyediakan `run(platform, options)` yang mengalirkan `AgentEvent` 
 
 | | Claude Code | Codex | Antigravity |
 |---|---|---|---|
-| Mode keluaran | JSONL dua arah (`stream-json`) | `exec --json` atau JSON-RPC `app-server --stdio` untuk Tanya dan Auto | JSON-RPC `agy acp` untuk chat lokal, `stream-json` untuk remote |
+| Mode keluaran | JSONL dua arah (`stream-json`) | `exec --json` atau JSON-RPC `app-server --stdio` untuk Tanya dan Auto | JSON-RPC `agy acp` |
 | ID sesi | `system/init.session_id` | `thread.started.thread_id` atau ID thread App Server | `sessionId` dari ACP atau `init.conversation_id` dari stream JSONL |
 | Melanjutkan | `--resume` | `exec resume` atau `thread/resume` | `session/load` atau `--conversation` |
 | Kuota | Event kuota | Data kuota dari sesi lokal | `agy usage` |

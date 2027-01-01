@@ -23,7 +23,6 @@ export interface Project {
   name: string;
   path: string;
   internalPath?: string | null;
-  remote: boolean;
   /** Pinned projects are listed first in the sidebar. */
   pinned?: boolean;
   archived: boolean;
@@ -45,7 +44,6 @@ export interface GlobalDefaults {
   effort?: EffortLevel;
   permission?: PermissionPreset;
   cwd?: string;
-  remote?: boolean;
 }
 
 export interface AgentStep {
@@ -135,7 +133,6 @@ export interface Conversation {
   title: string;
   pinned: boolean;
   archived: boolean;
-  remote: boolean;
   persisted: boolean;
   configuredModel?: boolean;
   customTitle?: boolean;
@@ -265,7 +262,6 @@ export function createConversation(defaults: Partial<Conversation> = {}): Conver
     title: defaults.title || 'Percakapan baru',
     pinned: Boolean(defaults.pinned),
     archived: Boolean(defaults.archived),
-    remote: Boolean(defaults.remote),
     persisted: Boolean(defaults.persisted),
     loaded: defaults.loaded ?? true,
     createdAt: defaults.createdAt ?? now,
@@ -376,7 +372,6 @@ export function createStore() {
       configuredModel: defaults.configuredModel ?? (defaults.activeModel === undefined && current?.configuredModel),
       activeEffort: defaults.activeEffort ?? current?.activeEffort ?? 'medium',
       activePermission: normalizePermission(defaults.activePermission ?? current?.activePermission),
-      remote: defaults.remote ?? false,
       persisted: false,
       loaded: true,
     });

@@ -16,7 +16,7 @@ export function canAutoAsk(message: ChatMessage, platformMode: string | undefine
   const agent = retryContext.agent ?? message.agent;
   // Codex edits files inside the work folder without asking in Tanya, so leaving Plan needs the user's click.
   if (!agent || agent === 'codex') return false;
-  if (!supportsAsk({ activeAgent: agent, remote: retryContext.remote === true }, platformMode)) return false;
+  if (!supportsAsk({ activeAgent: agent }, platformMode)) return false;
   // These wait for the user's own answer first.
   if (message.question?.status === 'pending' || message.networkIssue?.canRetry) return false;
   if (message.mcpIssue?.canRetry && !message.mcpIssue.auto) return false;

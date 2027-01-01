@@ -100,28 +100,6 @@ describe('evaluateScopeSupport capability matrix', () => {
       }
     }
   });
-
-  test('blocks remote mode with multi-folder scope and provides Indonesian reason + alternatives', () => {
-    const support = evaluateScopeSupport({
-      agent: 'claude',
-      permission: 'edit',
-      additionalDirs: ['/repo/api'],
-      remote: true,
-    });
-    expect(support.supported).toBe(false);
-    expect(support.reason).toContain('remote');
-    expect(support.alternatives?.length).toBeGreaterThanOrEqual(2);
-  });
-
-  test('allows remote mode for single folder', () => {
-    const support = evaluateScopeSupport({
-      agent: 'claude',
-      permission: 'edit',
-      additionalDirs: [],
-      remote: true,
-    });
-    expect(support.supported).toBe(true);
-  });
 });
 
 describe('scope labels, locking, non-Git worktree exclusions, and normalization', () => {

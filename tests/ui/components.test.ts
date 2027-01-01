@@ -1235,7 +1235,7 @@ test('text-only sends do not block the next message and rejections raise onSendE
 }));
 
 
-test('Tanya is available for local and worktree Codex and ACP chats, but stays limited for remote ACP', () => withDOM(root => {
+test('Tanya is available for local and worktree Codex and ACP chats', () => withDOM(root => {
   const store = createStore();
   store.state.platformMode = 'bridge';
   const conv = store.getActiveConversation();
@@ -1244,7 +1244,6 @@ test('Tanya is available for local and worktree Codex and ACP chats, but stays l
   const pill = requireElement(root, '.pill-permission');
   for (const agent of ['codex', 'agy'] as const) {
     conv.activeAgent = agent;
-    conv.remote = false;
     conv.worktree = null;
     composer.render(store.state, conv);
     expect(pill.textContent).toBe('Tanya');
@@ -1260,12 +1259,6 @@ test('Tanya is available for local and worktree Codex and ACP chats, but stays l
     expect(wtItem).toBeTruthy();
     wtItem.dispatchEvent(new Event('click'));
   }
-  conv.activeAgent = 'agy';
-  conv.remote = true;
-  composer.render(store.state, conv);
-  expect(pill.textContent).toBe('Terbatas');
-  pill.dispatchEvent(new Event('click'));
-  expect(requireAll(root, '.popover-item').find(node => (node.textContent ?? '').startsWith('Tanya'))).toBeUndefined();
 }));
 
 test('notification clicks preserve the composer draft across chats', () => withDOM(root => {

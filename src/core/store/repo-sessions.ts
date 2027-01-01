@@ -25,15 +25,15 @@ export function createSessionRepo(db: SqliteClient) {
   return {
     async saveAgentSession(input: SessionInput) {
       const {
-        conversationId, agent, sessionId, model = null, effort = null, remote = false,
+        conversationId, agent, sessionId, model = null, effort = null,
         id = crypto.randomUUID(), startedAt = Date.now(), endedAt = null,
       } = input;
       const { assignments } = updateFields(sessionFields, input);
       const [row] = await db.write<AgentSessionSelect>(`
-        INSERT INTO agent_sessions (id, conversation_id, agent, session_id, model, effort, remote, started_at, ended_at)
-        VALUES (:id, :conversationId, :agent, :sessionId, :model, :effort, :remote, :startedAt, :endedAt)
+        INSERT INTO agent_sessions (id, conversation_id, agent, session_id, model, effort, started_at, ended_at)
+        VALUES (:id, :conversationId, :agent, :sessionId, :model, :effort, :startedAt, :endedAt)
         ON CONFLICT (conversation_id, agent, session_id) DO UPDATE SET ${assignments.join(', ') || 'id = agent_sessions.id'}
-        RETURNING ${sessionColumns};`, { id, conversationId, agent, sessionId, model, effort, remote, startedAt, endedAt });
+        RETURNING ${sessionColumns};`, { id, conversationId, agent, sessionId, model, effort, startedAt, endedAt });
       return asAgentSession(row);
     },
 
@@ -51,8 +51,8 @@ export function createSessionRepo(db: SqliteClient) {
         createdAt: now - (messages.length - index) * 1000,
       }));
       const [row] = await db.transaction<AgentSessionSelect>(`
-        INSERT INTO agent_sessions (id, conversation_id, agent, session_id, model, effort, remote, started_at, ended_at)
-        VALUES (:sessionRowId, :conversationId, :agent, :sessionId, NULL, NULL, 0, :now, NULL)
+        INSERT INTO agent_sessions (id, conversation_id, agent, session_id, model, effort, started_at, ended_at)
+        VALUES (:sessionRowId, :conversationId, :agent, :sessionId, NULL, NULL, :now, NULL)
         ON CONFLICT (conversation_id, agent, session_id) DO UPDATE SET ended_at = NULL;
         UPDATE conversations SET folder_path = :folderPath, updated_at = MAX(updated_at, :now),
           title = CASE WHEN :title <> '' AND auto_title = 1 THEN :title ELSE title END,

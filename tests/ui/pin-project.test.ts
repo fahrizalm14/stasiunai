@@ -13,13 +13,13 @@ import { makePartialPlatform } from './editor-platform-fixture.js';
 
 const platform = createNodePlatform();
 
-test('the pin migration keeps projects, starts them unpinned, and turns remote mode off', () => withStoreDir(async dir => {
+test('the pin migration keeps projects, starts them unpinned', () => withStoreDir(async dir => {
   await openStore(platform, { dir, migrations: migrations.filter(migration => migration.version < 24) });
   await createSqlite(platform, `${dir}/stasiunai.db`).write(`
     INSERT INTO projects (id, name, path, remote, default_agent, created_at, updated_at)
     VALUES ('old', 'Lama', '', 1, 'agy', 1, 1);`);
   const store = await openStore(platform, { dir });
-  expect(await store.getProject('old')).toMatchObject({ name: 'Lama', defaultAgent: 'agy', remote: false, pinned: false });
+  expect(await store.getProject('old')).toMatchObject({ name: 'Lama', defaultAgent: 'agy', pinned: false });
 }));
 
 test('pinned projects move to the top and stay there after reopening', () => withStoreDir(async dir => {

@@ -414,13 +414,11 @@ export function createChatTurns({
       modelVariants: selected?.variants,
       effort: selected?.efforts.length ? conv.activeEffort : undefined,
       permission: conv.activePermission, sessionId: conv.sessions[agent],
-      ...(agent === 'agy' && conv.remote ? { remote: true } : {}),
     };
     const scopeSupport = evaluateScopeSupport({
       agent: context.agent,
       permission: context.permission,
       additionalDirs: context.additionalDirs,
-      remote: context.remote,
     });
     if (!scopeSupport.supported) {
       notify(scopeSupport.reason || 'Kombinasi agen, izin, dan multi-folder ini tidak didukung.', { tone: 'warning' });
@@ -451,7 +449,6 @@ export function createChatTurns({
       agent,
       permission: conv.activePermission,
       additionalDirs,
-      remote: agent === 'agy' && conv.remote,
     });
     if (!scopeSupport.supported) {
       notify(scopeSupport.reason || 'Agen yang dipilih belum mendukung cakupan multi-folder ini.', { tone: 'warning' });
@@ -491,7 +488,6 @@ export function createChatTurns({
       agent,
       permission: options.permission,
       additionalDirs: options.additionalDirs,
-      remote: options.remote,
     });
     const protectWrites = freeChat || inWorktree || scopeSupport.protectWrites;
     const networkAccess = (options.networkAccess === true || hasChatNetwork(conv, context))
@@ -645,7 +641,7 @@ export function createChatTurns({
       if (retry) await ensureStoredConversation(store, chats, conv);
       const input = {
         conversationId: conv.id, agent, model, effort, permission: options.permission,
-        cwd: options.cwd, remote: Boolean(options.remote), managedArtifacts: store.state.platformMode !== 'demo',
+        cwd: options.cwd, managedArtifacts: store.state.platformMode !== 'demo',
         prompt: shownPrompt, ...(shownFiles?.length ? { files: shownFiles } : {}),
         ...(queueId ? { queueId } : {}),
         ...(seededSteps.length ? { initialSteps: seededSteps } : {}),
@@ -765,7 +761,7 @@ export function createChatTurns({
         if (!hostOwnsWrite) {
           persistedTurn = chats?.resumeTurn({
             conversationId: conv.id, assistantMessageId: adoption.turn.assistantMessageId, agent, model, effort,
-            permission: options.permission, cwd: options.cwd, remote: Boolean(options.remote), prompt: shownPrompt, queueId,
+            permission: options.permission, cwd: options.cwd, prompt: shownPrompt, queueId,
           }) ?? null;
           watchSave();
         }
@@ -837,7 +833,7 @@ export function createChatTurns({
         const plan = options.permission === 'read-only' || options.permission === 'read';
         const managed = adoption ? message.managedArtifacts === true
           : Boolean(persistedTurn || prepareContext) && store.state.platformMode !== 'demo';
-        const local = managed && Boolean(persistedTurn || adoption) && !options.remote;
+        const local = managed && Boolean(persistedTurn || adoption);
         message.managedArtifacts = managed;
         // Never start the CLI in the home directory if the managed folder cannot be created.
         let outputRoot = freeChat && !adoption ? await chatOutputFolder(platform, conv.freeChatId) : '';
@@ -853,8 +849,11 @@ export function createChatTurns({
         if (managed && !adoption && (prepareContext || outputRoot)) {
           const preset = plan ? 'Plan' : options.permission === 'ask' ? 'Tanya' : 'Auto';
           const session = { agent: getAgentLabel(agent), ...(model ? { model } : {}), preset,
-            workspace: options.cwd, project: Boolean(conv.projectId), worktree: inWorktree,
-            remote: Boolean(options.remote), memoryActions: canChangeMemory, ...(outputRoot ? { output: outputRoot } : {}) };
+            workspace: options.cwd,
+            // The agent sees only its working folder otherwise, so name every folder this chat may use.
+            ...(options.additionalDirs?.length ? { folders: [options.cwd, ...options.additionalDirs] } : {}),
+            project: Boolean(conv.projectId), worktree: inWorktree,
+            memoryActions: canChangeMemory, ...(outputRoot ? { output: outputRoot } : {}) };
           sessionNote = JSON.stringify(session);
           const previous = sessionNotes.get(conv);
           if (!options.sessionId || previous?.sessionId !== options.sessionId || previous.note !== sessionNote) {
@@ -959,8 +958,8 @@ export function createChatTurns({
         const delivered = deliveredExtensions
           ? { catalogKey: deliveredExtensions.catalogKey, builtins: [...deliveredExtensions.builtins] }
           : undefined;
-        // App views need the app-owned MCP session. Side chats and remote agents never load MCP.
-        const mediated = platform.kind !== 'fake' && store.state.platformMode !== 'demo' && !options.sideChat && !options.remote;
+        // App views need the app-owned MCP session. Side chats never load MCP.
+        const mediated = platform.kind !== 'fake' && store.state.platformMode !== 'demo' && !options.sideChat;
         if (mediated && !adoption && repo && mayUseMcp(agent, turnOptions)) {
           try {
             const browser = await attachBrowser?.(conv);

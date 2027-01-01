@@ -5,13 +5,12 @@
 export interface TurnMcpContext {
   agent?: string;
   permission?: string;
-  remote?: boolean;
   minimal?: boolean;
   sideChat?: boolean;
 }
 
-export function canGrantTurnMcp({ agent, permission, remote, minimal, sideChat }: TurnMcpContext = {}): boolean {
-  if (minimal || remote || sideChat) return false;
+export function canGrantTurnMcp({ agent, permission, minimal, sideChat }: TurnMcpContext = {}): boolean {
+  if (minimal || sideChat) return false;
   return (permission === 'read' || permission === 'read-only') && (agent === 'claude' || agent === 'codex' || agent === 'agy');
 }
 

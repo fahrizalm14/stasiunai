@@ -228,10 +228,9 @@ test('the draft includes the console errors of the page, unless another chat was
   expect(state.drafts).toHaveLength(2);
 }));
 
-test('remote chats, missing worktrees, and the home folder have no servers', () => {
+test('missing worktrees and the home folder have no servers', () => {
   expect(serverFolder({ cwd: '~/code/app' }, '/home')).toBe('/home/code/app');
   expect(serverFolder({ cwd: '/home' }, '/home')).toBe('');
-  expect(serverFolder({ cwd: '/p', remote: true }, '/home')).toBe('');
   expect(serverFolder({ cwd: '/p', worktreeMissing: true }, '/home')).toBe('');
   expect(serverFolder({ cwd: '/p' }, '')).toBe('');
   expect(serverFolder(null, '/home')).toBe('');

@@ -7,10 +7,7 @@ import { finite, numeric, isRecord, record, type CliRecord } from './cli-data.js
 import type { ParseLine, StreamState } from './stream-state.js';
 
 import { interactiveProcess, interactiveOptions } from './interactive-process.js';
-import {
-  closeWarmProcesses, createWarmEntry, DEFAULT_PREWARM_IDLE_MS, hasWarmEntry, parkPrewarmEntry, runWarmTurn,
-  takeWarmEntry, warmPoolKey,
-} from './warm-pool.js';
+import { closeWarmProcesses, createWarmEntry, runWarmTurn, takeWarmEntry, warmPoolKey } from './warm-pool.js';
 import { processEvents, streamingTurn } from './process-stream.js';
 import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.js';
 import {
@@ -44,10 +41,8 @@ export interface AgentOptions {
   onBackgroundStep?: (event: AgentEvent) => void;
   planTasks?: StepInfo['todos'];
   networkAccess?: boolean;
-  remote?: boolean;
   sideChat?: boolean;
   protectWrites?: boolean;
-  project?: string;
   signal?: AbortSignal;
   command?: string;
   codexPath?: string;
@@ -353,39 +348,6 @@ const MAX_ACTIVE_AGENTS = 8;
 const activeAgents = new WeakMap<HostPlatform, number>();
 type BuildCommand = (platform: HostPlatform, opts: AgentOptions) => Promise<[string, string[]]>;
 type StreamHandle = ProcessHandle | SessionHandle;
-const prewarmingKeys = new WeakMap<HostPlatform, Set<string>>();
-
-/**
- * Spawn an idle stream-json process ahead of the next turn so CLI boot finishes before the user sends.
- * Never writes a prompt to stdin, so it consumes no model quota.
- */
-export async function prewarmAgent(platform: HostPlatform, opts: AgentOptions, agent: AgentId, buildCommand: BuildCommand, parseLine: ParseLine) {
-  if (!platform?.proc?.spawn || platform.sessions) return false;
-  if (opts.minimal || opts.networkAccess || opts.sideChat || opts.mcpServers?.length) return false;
-  if (permissionPreset(opts.permission) === 'ask') return false;
-  // The chat turn that takes this process over can answer prompts, so it must start with the channel.
-  if (agent === 'claude') opts = { ...opts, onApproval: () => {} };
-  if ((activeAgents.get(platform) ?? 0) >= MAX_ACTIVE_AGENTS - 1) return false;
-  const cwd = await workingDirectory(platform, opts.cwd);
-  const poolKey = warmPoolKey(agent, cwd, opts);
-  const inFlight = prewarmingKeys.get(platform) ?? new Set();
-  prewarmingKeys.set(platform, inFlight);
-  if (inFlight.has(poolKey) || hasWarmEntry(platform, poolKey, opts.sessionId)) return false;
-  inFlight.add(poolKey);
-  try {
-    closeWarmProcesses(platform, entry => Boolean(entry.prewarmed) && entry.key !== poolKey);
-    const [cmd, args] = await buildCommand(platform, { ...opts, cwd, prompt: '' });
-    if (hasWarmEntry(platform, poolKey, opts.sessionId)) return false;
-    const handle = platform.proc.spawn(absoluteCommand(cmd), args, { cwd });
-    const entry = createWarmEntry(platform, handle, agent, poolKey, opts.sessionId ?? null);
-    parkPrewarmEntry(platform, entry, parseLine, opts.warmIdleMs ?? DEFAULT_PREWARM_IDLE_MS);
-    return true;
-  } catch {
-    return false;
-  } finally {
-    inFlight.delete(poolKey);
-  }
-}
 
 /**
  * Restore what a resumed Claude session needs to keep its checklist correct: the session ID and the
@@ -508,9 +470,6 @@ export async function* runAgent(platform: HostPlatform, opts: AgentOptions, agen
   const sessions = opts.sessionKey ? platform.sessions : undefined;
   const useWarm = Boolean(opts.keepAlive && isStreamInput && !opts.minimal && !opts.networkAccess && !opts.sideChat && !sessions);
   try {
-    if (opts.remote && agent !== 'agy') {
-      throw Object.assign(new Error('Mode remote hanya tersedia untuk Antigravity.'), { code: 'ENOSYS' });
-    }
     const cwd = await workingDirectory(platform, opts.cwd);
     // The demo platform uses made-up folders, so only a real host can tell that one is missing.
     if (platform.kind !== 'fake' && typeof platform.fs?.exists === 'function') {

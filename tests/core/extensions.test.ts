@@ -69,7 +69,7 @@ test('scope resolution, manual selection, per-chat switches and protected creato
   expect((await turn('/review')).suffix).not.toContain('Periksa regresi proyek');
   expect(findSkill((await load('other')).items, 'review', 'Proyek').enabled).toBe(true);
   await expect(scopes[1].skills.save('review', skill)).rejects.toThrow();
-  expect((await turn('x', 'agy', { remote: true })).suffix).toBe('');
+  expect((await turn('x', 'agy', { sideChat: true })).suffix).toBe('');
 }));
 
 test('server activation, local secrets, adapters and existing permission boundaries', () => fixture(async ({ load, folder, turn, repo, home }) => {
@@ -107,9 +107,6 @@ test('server activation, local secrets, adapters and existing permission boundar
   expect(agyAllowed.suffix).not.toContain('not loaded in StasiunAI Plan');
   const agyAuto = await turn('', 'agy', { permission: 'edit' });
   expect(agyAuto.mcpServers.map(s => s.name)).toEqual(['demo']);
-  const agyRemote = await turn('', 'agy', { permission: 'read', remote: true });
-  expect(agyRemote.mcpServers).toEqual([]);
-  expect(agyRemote.suffix).toBe('');
   const allowed = await turn('', 'claude', { permission: 'read', mcpAccess: true });
   expect(allowed.mcpServers.map(s => s.name)).toEqual(['demo']);
   expect(allowed.suffix).not.toContain('not loaded in StasiunAI Plan');
@@ -132,7 +129,7 @@ test('a built-in server is announced when MCP may run, and its name cannot be ta
   expect(taken.unavailableMcp.join()).toContain('stasiunai-browser memakai nama bawaan');
 
   expect(mayUseMcp('claude', { permission: 'edit' })).toBe(true);
-  for (const blocked of [{ permission: 'read' }, { permission: 'edit', sideChat: true }, { permission: 'edit', remote: true }]) {
+  for (const blocked of [{ permission: 'read' }, { permission: 'edit', sideChat: true }]) {
     expect(mayUseMcp('claude', blocked)).toBe(false);
   }
 }));
@@ -227,6 +224,13 @@ test('StasiunAI skills are bundled, replace on-disk copies and expand only for m
   expect((await turn('ringkas file ini')).expandedBuiltins).toEqual([]);
   expect((await turn('cek bug mcp')).expandedBuiltins).toEqual([]);
   expect((await turn('bagaimana cara memakai worktree?')).expandedBuiltins).toEqual(['stasiunai-guide']);
+  for (const prompt of [
+    'cara tambah repo kedua ke proyek', 'bagaimana clone repo dari github ke proyek', 'cara sematkan proyek',
+    'kenapa agen gak bisa buka situs ini', 'gimana cara pakai browser di stasiunai?', 'cara setup remote akses',
+  ]) expect([prompt, (await turn(prompt)).expandedBuiltins]).toEqual([prompt, ['stasiunai-guide']]);
+  for (const prompt of ['bagaimana struktur project ini', 'how does this repo handle auth', 'cara hapus folder node_modules', 'perbaiki situs ini di browser']) {
+    expect([prompt, (await turn(prompt)).expandedBuiltins]).toEqual([prompt, []]);
+  }
   expect((await turn('pasang konektor')).expandedBuiltins).toEqual(['stasiunai-plugins']);
   expect((await turn('ringkas progres')).expandedBuiltins).toEqual(['stasiunai-conversations']);
   expect((await turn('ganti preset')).expandedBuiltins).toEqual(['stasiunai-customizations']);

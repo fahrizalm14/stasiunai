@@ -31,9 +31,7 @@ test('MCP grants exist for local Claude, Codex, and Antigravity Plan turns', () 
   for (const context of [
     { agent: 'agy', permission: 'edit' },
     { agent: 'agy', permission: 'ask' },
-    { agent: 'agy', permission: 'read', remote: true },
     { agent: 'claude', permission: 'edit' },
-    { agent: 'claude', permission: 'read', remote: true },
     { agent: 'claude', permission: 'read', minimal: true },
     { agent: 'codex', permission: 'read', sideChat: true },
   ]) {

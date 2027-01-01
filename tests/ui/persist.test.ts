@@ -92,7 +92,6 @@ test('turns with persistent chats service calls create, beginTurn, and recordEve
     activeEffort: 'medium',
     activePermission: 'read-only',
     cwd: '/tmp/proj',
-    remote: true,
   });
 
   const calls: {
@@ -150,7 +149,6 @@ test('turns with persistent chats service calls create, beginTurn, and recordEve
     effort: 'medium',
     permission: 'read-only',
     cwd: '/tmp/proj',
-    remote: true,
     managedArtifacts: true,
     prompt: 'Tolong cek proyek ini',
   }]);
@@ -220,7 +218,7 @@ test('persistence resolves project defaults for new chat and restores sessions o
   const store = createStore();
   const settings = new Map<string, unknown>([['defaults', { agent: 'claude', effort: 'low', permission: 'read-only', cwd: '~/work' }]]);
   const projectRow: ProjectView = {
-    id: 'p1', name: 'Stasiun', path: '/Users/dev/stasiun', remote: true, pinned: false, archived: false,
+    id: 'p1', name: 'Stasiun', path: '/Users/dev/stasiun', pinned: false, archived: false,
     defaultAgent: 'agy', defaultModel: 'gemini-4-neon-high', defaultEffort: 'high',
     // Legacy stored value "full" is preserved here to verify normalization to Auto.
     permission: 'full' as ProjectView['permission'],
@@ -264,7 +262,6 @@ test('persistence resolves project defaults for new chat and restores sessions o
         effort: project?.defaultEffort ?? global?.effort ?? 'medium',
         permission: project?.permission ?? global?.permission ?? 'edit',
         cwd: project?.path ?? global?.cwd ?? '~',
-        remote: project?.remote ?? global?.remote ?? false,
       };
     },
   });
@@ -303,7 +300,6 @@ test('persistence resolves project defaults for new chat and restores sessions o
   // The project still stores the retired "full" value; the chat resolves it to Auto.
   expect(projChat.activePermission).toBe('edit');
   expect(projChat.cwd).toBe('/Users/dev/stasiun');
-  expect(projChat.remote).toBe(true);
 
   // Saving global defaults updates setting and state
   await persistence.saveGlobalDefaults({ agent: 'codex', effort: 'high', permission: 'edit', cwd: '~/dev' });
@@ -329,7 +325,6 @@ test('persistence failure sets storageError banner and keeps in-memory mode', as
         effort: 'medium',
         permission: 'edit',
         cwd: '~',
-        remote: false,
       }),
     }),
   });

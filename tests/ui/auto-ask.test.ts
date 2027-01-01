@@ -126,5 +126,4 @@ test('only a Plan block that Tanya can ask about switches by itself', () => {
   expect(canAutoAsk(message({ networkIssue: { canRetry: true } }), 'bridge')).toBe(false);
   expect(canAutoAsk(message({ status: 'error' }), 'bridge')).toBe(false);
   expect(canAutoAsk(message({ retryContext: { ...context, permission: 'ask' } }), 'bridge')).toBe(false);
-  expect(canAutoAsk(message({ retryContext: { ...context, agent: 'agy', remote: true } }), 'bridge')).toBe(false);
 });

@@ -8,7 +8,6 @@ export interface TurnInput {
   agent: string;
   model?: string | null;
   effort?: string | null;
-  remote?: boolean;
   prompt: string;
   files?: string[];
   queueId?: string | null;
@@ -87,7 +86,7 @@ export function createTurnStore(db: SqliteClient) {
      * Persist a finished or checkpointed turn. The first checkpoint has no `stepChanges` and replaces the steps of
      * any previous replay; later ones write only the changed positions.
      */
-    async saveTurn({ conversationId, assistantMessageId, agent, model = null, effort = null, remote }:
+    async saveTurn({ conversationId, assistantMessageId, agent, model = null, effort = null }:
       TurnInput & { assistantMessageId: string },
     { text, answerOffset = null, steps, usage, status, meta = null }: TurnOutput,
     newSessionId: string | null,
@@ -97,13 +96,12 @@ export function createTurnStore(db: SqliteClient) {
       const hasStepChanges = stepChanges !== undefined && Object.keys(stepChanges).length > 0;
       await db.transaction(`
         ${newSessionId === null ? '' : `
-          INSERT INTO agent_sessions (id, conversation_id, agent, session_id, model, effort, remote, started_at)
-          SELECT :id, :conversationId, :agent, :sessionId, :model, :effort, coalesce(:remote, 0), :now
+          INSERT INTO agent_sessions (id, conversation_id, agent, session_id, model, effort, started_at)
+          SELECT :id, :conversationId, :agent, :sessionId, :model, :effort, :now
           WHERE EXISTS (SELECT 1 FROM messages WHERE id = :assistantMessageId)
           ON CONFLICT (conversation_id, agent, session_id) DO UPDATE SET
             model = coalesce(:model, agent_sessions.model),
-            effort = coalesce(:effort, agent_sessions.effort),
-            remote = coalesce(:remote, agent_sessions.remote);
+            effort = coalesce(:effort, agent_sessions.effort);
           UPDATE messages SET agent_session_id = (
             SELECT id FROM agent_sessions WHERE conversation_id = :conversationId
               AND agent = :agent AND session_id = :sessionId
@@ -125,7 +123,7 @@ export function createTurnStore(db: SqliteClient) {
           : hasStepChanges ? { stepChanges: JSON.stringify(stepChanges) } : {}),
         usage: usage === null ? null : JSON.stringify(usage), status, now, meta: meta === null ? null : JSON.stringify(meta),
         ...(newSessionId === null ? {} : {
-          id: crypto.randomUUID(), agent, sessionId: newSessionId, model, effort, remote: remote ?? null,
+          id: crypto.randomUUID(), agent, sessionId: newSessionId, model, effort,
         }) });
     },
 

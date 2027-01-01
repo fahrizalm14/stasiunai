@@ -51,7 +51,6 @@ test('turn network grants preserve existing sandbox and command permissions', ()
     expect(plan).toContain('web_search="live"');
     expect(plan).not.toContain(flag);
     expect(codex.buildArgs({ ...opts, networkAccess: false })).not.toContain(flag);
-    expect(codex.buildArgs({ ...opts, remote: true })).not.toContain(flag);
   }
   const opts: AgentOptions = { ...base, permission: 'edit' };
   const grant = agy.buildArgs({ ...opts, networkAccess: true });
@@ -59,7 +58,6 @@ test('turn network grants preserve existing sandbox and command permissions', ()
   expect(readSettingsArg(grant).permissions.allow).toEqual([
     ...readSettingsArg(agy.buildArgs(opts)).permissions.allow, 'read_url(*)',
   ]);
-  expect(readSettingsArg(agy.buildArgs({ ...opts, networkAccess: true, remote: true })).permissions.allow).not.toContain('read_url(*)');
   const agyPlan: AgentOptions = { ...opts, permission: 'read-only' };
   expect(readSettingsArg(agy.buildArgs({ ...agyPlan, networkAccess: true })).permissions).toEqual({
     ...readSettingsArg(agy.buildArgs(agyPlan)).permissions,
@@ -85,21 +83,19 @@ test('every prompt is separated from flags and subcommands', () => {
   }
 });
 
-test('Antigravity arguments map model variant and include remote project only in remote mode', () => {
-  const opts = { ...base, model: 'gemini-4-neon-low', effort: 'max', project: 'my-project' };
-  expect(agy.buildArgs({ ...opts, remote: true })).toEqual([
+test('Antigravity arguments map the model variant and never ask for a remote agent', () => {
+  const opts = { ...base, model: 'gemini-4-neon-low', effort: 'max' };
+  expect(agy.buildArgs(opts)).toEqual([
     '--input-format', 'stream-json', '--output-format', 'stream-json', '--disable-slash-commands', `--add-dir=${base.cwd}`, '--mode', 'accept-edits',
     `--settings=${JSON.stringify({ permissions: { allow: ['command(*)', 'command(**)'], deny: ['mcp(*)'] } })}`,
-    `--conversation=${base.sessionId}`, '--model=gemini-4-neon-xhigh', '--remote-agent', '--project=my-project',
+    `--conversation=${base.sessionId}`, '--model=gemini-4-neon-xhigh',
   ]);
   const line = agy.userLine(prompt);
   expect(line.endsWith('\n')).toBe(true);
   expect(JSON.parse(line)).toEqual({ event: 'user', message: { role: 'user', content: prompt } });
-  expect(agy.buildArgs(opts)).not.toContain('--project=my-project');
   const direct = agy.buildArgs({ ...opts, model: 'unsuffixed-model' });
   expect(direct).toContain('--model=unsuffixed-model');
   expect(direct).toContain('--effort=xhigh');
-  expect(agy.buildArgs({ ...opts, project: '--help', remote: true })).toContain('--project=--help');
 });
 
 test('permission presets for all adapters', () => {

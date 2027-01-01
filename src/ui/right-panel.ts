@@ -257,7 +257,7 @@ export function createRightPanel(opts: RightPanelOptions) {
   const recorderFor = (conv: Conversation | null): RecordPullRequest | undefined => {
     const source = opts.getPullRequestStore?.();
     const id = conv?.id;
-    if (!chatPullRequests || !source || !id || conv.remote) return undefined;
+    if (!chatPullRequests || !source || !id) return undefined;
     return async (url, title, originPath) => {
       if (!conv.persisted) await opts.persistPullRequestChat?.(conv);
       await chatPullRequests.recordCreated(source, conv.id, url, title, originPath ?? null);
@@ -670,7 +670,7 @@ export function createRightPanel(opts: RightPanelOptions) {
     }
     if (conv?.messages.length) draftView = false;
     tabConversationId = conv?.id ?? '';
-    chatPullRequests?.setConversation(conv && (conv.remote || isFreeChat(conv)) ? null : conv);
+    chatPullRequests?.setConversation(conv && isFreeChat(conv) ? null : conv);
     planTab.render(conv);
     const foldersChanged = repos.setConversation(conv, conv ? opts.getProject?.(conv) ?? null : null, cwd);
     issuesTab.setConversation(conv);

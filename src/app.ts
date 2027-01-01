@@ -18,7 +18,6 @@ import { isCliMissingError } from './core/agents/cli-locate.js';
 import { buildPromptWithAttachments, type PendingAttachment } from './ui/attachments.js';
 import { createPersistence } from './ui/persist.js';
 import { createChatTurns, ensureStoredConversation } from './ui/turns.js';
-import { createAgentPrewarmer } from './ui/prewarm.js';
 import { createTaskFeatures } from './ui/task-wiring.js';
 import { sidebarConversationStatus } from './ui/task-panel.js';
 import { createMemoryServices } from './ui/memory-services.js';
@@ -378,11 +377,6 @@ const tasks = createTaskFeatures({
   },
   onSelectConversation: id => openChatById?.(id),
 });
-const prewarmer = createAgentPrewarmer({
-  store,
-  getPlatform: () => (canSend(store.state) ? activePlatform : null),
-});
-store.subscribe(() => prewarmer.schedule());
 quota.onChange(() => void tasks.queue.pump());
 
 /** Compact the chat's active session. Resolves true when the next turn starts from the summary, null when skipped. */
@@ -538,7 +532,7 @@ function mountChatShell() {
     scope() {
       const repo = persistence.getRepo();
       const conv = store.getActiveConversation();
-      if (!activePlatform || !repo || !homeDir || conv?.remote) return null;
+      if (!activePlatform || !repo || !homeDir) return null;
       const { projectRoot, cwd } = artifactScope(homeDir);
       return { platform: activePlatform, repo, folder: projectRoot || normalizePath(cwd, homeDir), chatId: conv?.id ?? '' };
     },
@@ -1190,7 +1184,6 @@ function mountChatShell() {
         agent,
         permission: conv.activePermission,
         additionalDirs: conv.additionalDirs,
-        remote: agent === 'agy' && conv.remote,
       });
       if (!support.supported && support.reason) {
         toaster?.show(support.reason, { tone: 'warning' });
@@ -1216,7 +1209,6 @@ function mountChatShell() {
         agent: conv.activeAgent,
         permission: conv.activePermission,
         additionalDirs: conv.additionalDirs,
-        remote: conv.activeAgent === 'agy' && conv.remote,
       });
       if (!support.supported && support.reason) {
         toaster?.show(support.reason, { tone: 'warning' });

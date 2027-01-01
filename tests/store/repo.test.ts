@@ -114,21 +114,21 @@ test('upgrades a version 1 database and rebuilds its search index', () => withSt
 test('creates, lists, edits and deletes projects while keeping linked chats', () => withStoreDir(async dir => {
   const store = await openStore(platform, { dir });
   const project = must(await store.createProject({
-    id: 'repo-1', name: 'Zebra', path: "/project/ada 'kutip'", remote: true,
+    id: 'repo-1', name: 'Zebra', path: "/project/ada 'kutip'",
     defaultAgent: 'codex', defaultModel: 'gpt-6', defaultEffort: 'high', permission: 'edit', createdAt: 10,
   }), 'project');
   const second = must(await store.createProject({ name: 'Alpha', path: '/project/alpha' }), 'second');
   expect(project).toEqual({
     internalPath: `${await platform.fs.home()}/.stasiunai/projects/repo-1`, legacyExtensionRoot: null,
-    id: 'repo-1', name: 'Zebra', path: "/project/ada 'kutip'", remote: true, pinned: false, archived: false,
+    id: 'repo-1', name: 'Zebra', path: "/project/ada 'kutip'", pinned: false, archived: false,
     defaultAgent: 'codex', defaultModel: 'gpt-6', defaultEffort: 'high', permission: 'edit',
     worktreePolicy: 'ask', worktreeCarryChanges: false, setupCommand: null,
     createdAt: 10, updatedAt: 10,
   });
   expect(await store.getProject(project.id)).toEqual(project);
   expect(await store.listProjects()).toEqual([second, project]);
-  const updated = must(await store.updateProject(project.id, { name: 'Beta', remote: false, defaultModel: null }), 'updated');
-  expect(updated).toEqual({ ...project, name: 'Beta', remote: false, defaultModel: null, updatedAt: updated.updatedAt });
+  const updated = must(await store.updateProject(project.id, { name: 'Beta', defaultModel: null }), 'updated');
+  expect(updated).toEqual({ ...project, name: 'Beta', defaultModel: null, updatedAt: updated.updatedAt });
   expect(updated.updatedAt).toBeGreaterThan(10);
   const chat = must(await store.createConversation({ projectId: project.id }), 'chat');
   expect(await store.deleteProject(project.id)).toBe(true);
@@ -240,7 +240,7 @@ test('resumes A after A→B→A and associates messages with the right conversat
     conversationId: chat.id, agent: 'claude', sessionId: 'session-a', model: 'sonnet', startedAt: 10,
   }), 'session a');
   const b = must(await store.saveAgentSession({
-    conversationId: chat.id, agent: 'codex', sessionId: 'session-b', model: 'gpt-6', startedAt: 20, remote: true,
+    conversationId: chat.id, agent: 'codex', sessionId: 'session-b', model: 'gpt-6', startedAt: 20,
   }), 'session b');
   const reopened = await openStore(platform, { dir });
   expect(await reopened.getLastAgentSession(chat.id, 'claude')).toEqual(a);

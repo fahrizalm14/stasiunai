@@ -16,7 +16,6 @@ export interface ProjectRow {
   id: string;
   name: string;
   path: string;
-  remote: Flag;
   default_agent: string | null;
   default_model: string | null;
   default_effort: string | null;
@@ -54,7 +53,6 @@ export interface AgentSessionRow {
   session_id: string;
   model: string | null;
   effort: string | null;
-  remote: Flag;
   started_at: Timestamp;
   ended_at: Timestamp | null;
 }
@@ -157,7 +155,6 @@ export interface TurnQueueRow {
   effort: string | null;
   permission: string | null;
   cwd: string;
-  remote: Flag;
   status: 'queued' | 'running' | 'done' | 'error' | 'stopped' | 'interrupted' | 'cancelled';
   assistant_message_id: string | null;
   created_at: Timestamp;

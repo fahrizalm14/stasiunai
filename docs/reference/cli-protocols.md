@@ -12,8 +12,8 @@ Adapter mengubah keluaran menjadi event StasiunAI. Status terminal `done.status`
 
 - Claude Code menerima prompt melalui stdin dalam mode `--input-format stream-json` dan mengembalikan JSONL. Pada Tanya, `--permission-prompt-tool stdio` mengaktifkan `control_request` dengan subtipe `can_use_tool`.
 - Pada giliran Claude Code yang dibatasi tulisnya (worktree, beberapa folder, atau tanpa proyek), Auto dan Tanya menjalankan shell dalam sandbox OS. Tulisan di luar folder terpilih ditolak. Commit, `bun install`, `gh`, dan git lewat HTTPS berjalan; git lewat SSH ditolak karena kunci SSH tidak tersedia di sandbox. Push repo SSH lewat panel Git, yang berjalan di luar sandbox.
-- Codex memakai `exec --json` pada Plan, side chat, tugas internal, dan remote. Tanya dan Auto memakai JSON-RPC lewat `app-server --stdio`, membuka thread dengan `thread/start` atau `thread/resume`, lalu memulai giliran dengan `turn/start`. Adapter menanggapi permintaan izin perintah dan perubahan file dengan keputusan untuk satu tindakan.
-- Antigravity lokal memakai `agy acp`. Adapter memuat sesi dengan `session/new` atau `session/load`, mengirim prompt lewat `session/prompt`, dan menerima teks serta pembaruan alat lewat `session/update`. Jalur Tanya menanggapi `session/request_permission` dengan pilihan sekali pakai. Remote memakai keluaran JSONL di bagian rekaman Antigravity.
+- Codex memakai `exec --json` pada Plan, side chat, dan tugas internal. Tanya dan Auto memakai JSON-RPC lewat `app-server --stdio`, membuka thread dengan `thread/start` atau `thread/resume`, lalu memulai giliran dengan `turn/start`. Adapter menanggapi permintaan izin perintah dan perubahan file dengan keputusan untuk satu tindakan.
+- Antigravity memakai `agy acp`. Adapter memuat sesi dengan `session/new` atau `session/load`, mengirim prompt lewat `session/prompt`, dan menerima teks serta pembaruan alat lewat `session/update`. Jalur Tanya menanggapi `session/request_permission` dengan pilihan sekali pakai.
 
 ## Claude Code 2.1.358
 
@@ -31,7 +31,7 @@ claude -p --output-format stream-json --verbose --include-partial-messages [--mo
 
 ## Codex 0.179.0
 
-Mode Plan, side chat, tugas internal, dan giliran remote memakai `exec`. Mode Tanya dan Auto memakai `app-server` (lihat [bagian berikutnya](#codex-app-server-tanya-dan-auto)).
+Mode Plan, side chat, dan tugas internal memakai `exec`. Mode Tanya dan Auto memakai `app-server` (lihat [bagian berikutnya](#codex-app-server-tanya-dan-auto)).
 
 ```sh
 bun ~/.bun/install/global/node_modules/@openai/codex/bin/codex.js exec --json --skip-git-repo-check -C <cwd> -s workspace-write -c 'approval_policy="never"' -- "<prompt>"
@@ -63,7 +63,7 @@ codex app-server --stdio --disable plugins --disable hooks --disable apps -c 'no
 ## Antigravity CLI (agy) 1.6.4, app 2.43.1
 
 ```sh
-agy "-p=<prompt>" --output-format stream-json [--model=<id>] [--add-dir=<cwd>] [--mode accept-edits] [--conversation=<id>] [--remote-agent] [--print-timeout 0s]
+agy "-p=<prompt>" --output-format stream-json [--model=<id>] [--add-dir=<cwd>] [--mode accept-edits] [--conversation=<id>] [--print-timeout 0s]
 ```
 
 - `init` membawa `conversation_id`, `init.model`, `init.cwd`, dan `init.tools`. Gunakan `--conversation=<id>` untuk meneruskan sesi.

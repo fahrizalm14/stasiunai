@@ -34,7 +34,6 @@ interface ConversationDefaults {
   activeEffort: EffortLevel;
   activePermission: PermissionPreset;
   cwd: string;
-  remote: boolean;
 }
 
 /** Result of moving a chat: stored row, or the defaults of a chat that is not saved yet. */
@@ -91,7 +90,6 @@ function readGlobalDefaults(saved: unknown): GlobalDefaults | null {
     effort: oneOf(record.effort, EFFORTS),
     permission: oneOf(record.permission, PERMISSIONS),
     cwd: typeof record.cwd === 'string' ? record.cwd : undefined,
-    remote: typeof record.remote === 'boolean' ? record.remote : undefined,
   };
 }
 
@@ -137,7 +135,6 @@ function conversationDefaults(defaults: GlobalDefaults = {}): ConversationDefaul
     activeEffort: defaults.effort ?? 'medium',
     activePermission: normalizePermission(defaults.permission),
     cwd: defaults.cwd ?? '~',
-    remote: Boolean(defaults.remote),
   };
 }
 
@@ -169,7 +166,6 @@ export function createPersistence({
     if (!conv.persisted) reserveConversationId(conv, id);
     conv.freeChatId = id;
     conv.cwd = freeChatFolder(home, id);
-    conv.remote = false;
   }
   let recoveryBackups: RecoveryBackup[] = [];
   let recoveryError = '';
@@ -885,7 +881,6 @@ export function createPersistence({
         ...(project.defaultModel ? { activeModel: project.defaultModel, configuredModel: true } : {}),
         ...(project.defaultEffort ? { activeEffort: project.defaultEffort } : {}),
         ...(project.permission ? { activePermission: normalizePermission(project.permission) } : {}),
-        remote: Boolean(project.remote),
       };
     }
     if (!conv.persisted) {
@@ -986,7 +981,6 @@ export function createPersistence({
     if (!await requireRepo().deleteProject(id)) throw new Error('Proyek tidak ditemukan.');
     for (const conv of chats) {
       conv.projectId = null;
-      conv.remote = false;
       if (!conv.persisted) configureFreeChat(conv);
     }
     state.projects = state.projects.filter(project => project.id !== id);

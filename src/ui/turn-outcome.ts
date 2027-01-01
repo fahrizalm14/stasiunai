@@ -33,7 +33,6 @@ interface TurnContext {
   effort?: string;
   permission?: string;
   cwd?: string;
-  remote?: boolean;
 }
 
 interface TurnEnvironment {
@@ -125,7 +124,7 @@ export function applyTurnOutcome(message: ChatMessage, context: TurnContext, env
 /** Keep only serializable retry fields: no AbortSignal, session link, or attachment contents. */
 export function retryFields(context: unknown = {}): RetryFields | null {
   if (!isRecord(context)) return null;
-  const { prompt, files, agent, model, modelVariants, effort, permission, cwd, remote } = context;
+  const { prompt, files, agent, model, modelVariants, effort, permission, cwd } = context;
   if (typeof prompt !== 'string' || typeof agent !== 'string' || !agent) return null;
   const paths = asList(files).filter(path => typeof path === 'string').map(path => path.trim()).filter(Boolean);
   const variants = isRecord(modelVariants)
@@ -136,7 +135,6 @@ export function retryFields(context: unknown = {}): RetryFields | null {
     ...(Object.keys(variants).length ? { modelVariants: variants } : {}),
     ...(str(effort) ? { effort: str(effort) } : {}),
     permission: (typeof permission === 'string' ? permission : 'edit') as RetryFields['permission'], cwd: str(cwd) || '~',
-    ...(remote ? { remote: true } : {}),
   };
 }
 

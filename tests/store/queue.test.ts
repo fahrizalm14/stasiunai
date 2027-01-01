@@ -16,7 +16,7 @@ test('queue rows are idempotent per client key and start exactly once', () => wi
   expect(first.created).toBe(true);
   expect(duplicate.created).toBe(false);
   expect(duplicate.item.id).toBe(first.item.id);
-  expect(first.item).toMatchObject({ prompt: 'satu', files: ['/tmp/a/x.png'], status: 'queued', remote: false });
+  expect(first.item).toMatchObject({ prompt: 'satu', files: ['/tmp/a/x.png'], status: 'queued' });
 
   const second = await store.enqueueTurn({ ...base, conversationId: chat.id, prompt: 'dua', clientKey: 'k2' });
   expect((await store.listQueue({ conversationId: chat.id })).map(item => item.prompt)).toEqual(['satu', 'dua']);
