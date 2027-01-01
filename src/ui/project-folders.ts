@@ -1,11 +1,12 @@
 import { isInsidePath } from '../core/scoped-files.js';
 import type { createProjectService } from '../core/projects.js';
 import { createUiButton } from './primitives.js';
+import { createProjectRepoClone, type ProjectRepoCloneHandlers } from './project-repo-clone.js';
 import { createSettingsSection } from './settings-section.js';
 
 type ProjectService = ReturnType<typeof createProjectService>;
 type FolderAction = 'primary' | 'detach' | 'reconnect';
-export interface ProjectFolderHandlers {
+export interface ProjectFolderHandlers extends Partial<ProjectRepoCloneHandlers> {
   list: ProjectService['listFolders'];
   inspect: ProjectService['inspectFolder'];
   openWorkspace: ProjectService['openWorkspace'];
@@ -160,21 +161,45 @@ export function createProjectFolders(
     });
   }
 
-  const openWorkspace = button('Buka folder kerja bawaan', () => void run(handlers.openWorkspace));
-  card.append(list, decision, note,
+  const clonePanel = handlers.checkCloneTools && handlers.listGitHubRepos && handlers.cloneRepo
+    ? createProjectRepoClone(
+      {
+        checkCloneTools: handlers.checkCloneTools,
+        listGitHubRepos: handlers.listGitHubRepos,
+        cloneRepo: handlers.cloneRepo,
+      },
+      browse,
+      async clonedPath => {
+        const primary = creating ? await addDraft(clonedPath) : await handlers.add(id, clonedPath);
+        onPrimary(primary);
+        await refresh(id);
+      },
+    )
+    : null;
+
+  const actions = document.createElement('div');
+  actions.className = 'form-path-row';
+  actions.append(
     button('Tambah folder lokal', () => pick('', (pid, path) => creating ? addDraft(path) : handlers.add(pid, path))),
-    workspace, openWorkspace,
+    ...(clonePanel ? [
+      button('Clone URL', () => void clonePanel.openUrl()),
+      button('Pilih dari GitHub', () => void clonePanel.openGitHub()),
+    ] : []),
   );
+
+  const openWorkspace = button('Buka folder kerja bawaan', () => void run(handlers.openWorkspace));
+  card.append(list, decision, note, actions, ...(clonePanel ? [clonePanel.el] : []), workspace, openWorkspace);
 
   return {
     section,
-    get busy() { return busy; },
+    get busy() { return busy || Boolean(clonePanel?.busy); },
     additionalPaths: () => drafts.filter(folder => !folder.primary).map(folder => folder.path),
     show(project: { id: string; internalPath?: string | null } | null, available: boolean) {
       generation++;
       id = project?.id || '';
       creating = !project;
       drafts = [];
+      clonePanel?.reset();
       section.hidden = !available;
       openWorkspace.hidden = creating;
       list.replaceChildren();

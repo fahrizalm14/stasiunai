@@ -1,4 +1,6 @@
 import { runGit } from './git.js';
+import { checkGhStatus, listGitHubRepos, type GhAuthState, type GitHubRepoListResult } from './github-repos.js';
+import { checkGitAvailable, cloneRepository, type CloneRequest, type ClonedRepository } from './repo-clone.js';
 import { isInsidePath, realPath, normalizeAbsolutePath } from './scoped-files.js';
 import { ensureProjectStorage, projectStoragePath } from './project-storage.js';
 import type { Platform } from '../platform/contract.js';
@@ -128,6 +130,16 @@ export function createProjectService(platform: Platform, store: Store) {
 
   return {
     inspectFolder,
+    async checkCloneTools(): Promise<{ gitAvailable: boolean; gh: GhAuthState }> {
+      const [gitAvailable, gh] = await Promise.all([checkGitAvailable(platform), checkGhStatus(platform)]);
+      return { gitAvailable, gh };
+    },
+    listGitHubRepos(opts?: { owner?: string; limit?: number }): Promise<GitHubRepoListResult> {
+      return listGitHubRepos(platform, opts);
+    },
+    cloneRepo(request: CloneRequest): Promise<ClonedRepository> {
+      return cloneRepository(platform, request);
+    },
     async openWorkspace(projectId: string) { await platform.app.openPath(await workspace(projectId)); },
     async list({ archived = false }: { archived?: boolean | null } = {}): Promise<ProjectView[]> {
       const rows = await store.listProjects({ archived });

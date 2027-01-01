@@ -874,6 +874,9 @@ export function createPersistence({
     add: (id: string, path: string) => mutateProjectFolders(id, service => service.addFolder(id, path)),
     change: (id: string, folderId: string, action: 'primary' | 'detach' | 'reconnect', path?: string) =>
       mutateProjectFolders(id, (service, assertIdle) => service.changeFolder(id, folderId, action, path, assertIdle)),
+    checkCloneTools: () => requireProjects().checkCloneTools(),
+    listGitHubRepos: (opts?: { owner?: string; limit?: number }) => requireProjects().listGitHubRepos(opts),
+    cloneRepo: (request: Parameters<ProjectService['cloneRepo']>[0]) => requireProjects().cloneRepo(request),
   };
 
   async function deleteProject(id: string): Promise<void> {
