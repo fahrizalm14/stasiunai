@@ -106,6 +106,32 @@ test('name-only projects have isolated storage and keep their workspace after a 
   expect(replacement.id).not.toBe(project.id);
 }));
 
+test('a folder moved on disk is reported, reconnected, and detached without touching other projects or its files', () => withStoreDir(async dir => {
+  const platform = platformWithHome(dir);
+  const store = await openStore(platform, { dir });
+  const service = createProjectService(platform, store);
+  const original = `${dir}/api`;
+  const moved = `${dir}/moved/api`;
+  await Promise.all([platform.fs.mkdirp(original), platform.fs.mkdirp(`${dir}/moved`)]);
+  await platform.fs.writeText(`${original}/notes.md`, 'API');
+  const first = must(await service.create({ name: 'Satu', path: original }), 'first project');
+  const second = must(await service.create({ name: 'Dua', path: original }), 'second project');
+  const chat = must(await store.createConversation({ projectId: first.id }), 'chat');
+  const folder = must((await service.listFolders(first.id))[0], 'folder');
+  expect(folder.info).not.toBeNull();
+
+  await rename(original, moved);
+  expect((await service.listFolders(first.id))[0]?.info).toBeNull();
+  await service.changeFolder(first.id, folder.id, 'reconnect', moved);
+  expect(await service.listFolders(first.id)).toMatchObject([{ id: folder.id, path: moved, primary: true }]);
+  expect(await store.getEffectiveChatLocations(chat.id)).toMatchObject([{ workingPath: original, detached: true }]);
+
+  await service.changeFolder(first.id, folder.id, 'detach');
+  expect(await service.listFolders(first.id)).toEqual([]);
+  expect(await service.listFolders(second.id)).toMatchObject([{ path: original, primary: true }]);
+  expect(await platform.fs.readText(`${moved}/notes.md`)).toBe('API');
+}));
+
 test('rejects symlinks in internal project storage and the default workspace', () => withStoreDir(async dir => {
   const platform = platformWithHome(dir);
   const store = await openStore(platform, { dir });

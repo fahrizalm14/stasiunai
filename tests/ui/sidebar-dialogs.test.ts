@@ -231,6 +231,9 @@ test('project creation asks before expanding to a Git root and saves the chosen 
   };
   click('Tambah folder lokal');
   await waitFor(() => dialog.textContent?.includes('Root repository: /web'), true);
+  requireElement(dialog, 'form').dispatchEvent(new Event('submit', { cancelable: true }));
+  expect(calls).toEqual([]);
+  expect(dialog.textContent).toContain('Pilih dulu root repository');
   click('Gunakan root repository');
   await waitFor(() => dialog.textContent?.includes('web · Utama'), true);
   click('Tambah folder lokal');

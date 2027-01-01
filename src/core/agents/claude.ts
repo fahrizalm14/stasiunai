@@ -15,6 +15,7 @@ import { normalizeTodos, planStep } from './plan-step.js';
 import { claudeStepInfo } from '../step-info.js';
 import { listModels as catalog, mapEffort } from './models.js';
 import { locateCli } from './cli-locate.js';
+import { needsShellSandbox, sharedGitDirs, shellSandbox } from './claude-sandbox.js';
 
 /**
  * Auto runs without permission prompts so reads, writes, and commands also work outside the folder.
@@ -32,7 +33,7 @@ function permissionMode(opts: AgentOptions) {
  * The prompt goes through stdin as stream-json so the user can add messages while the turn runs.
  * Replayed user messages tell when Claude has read them.
  */
-export function buildArgs(opts: AgentOptions) {
+export function buildArgs(opts: AgentOptions, gitDirs: readonly string[] = []) {
   const preset = permissionPreset(opts.permission);
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--include-partial-messages', '--replay-user-messages',
@@ -67,6 +68,7 @@ export function buildArgs(opts: AgentOptions) {
   if (planMcp) permissions.allow = [...permissions.allow ?? [], ...Object.keys(mcpServers).map(name => 'mcp__' + name)];
   args.push(`--settings=${JSON.stringify({
     disableArtifact: true, ...(limitsContext(opts) ? { autoCompactWindow: AUTO_COMPACT_TOKENS.claude } : {}), permissions,
+    ...(needsShellSandbox(opts) ? shellSandbox(gitDirs) : {}),
   })}`);
   if (opts.sessionId) args.push('--resume', opts.sessionId);
   // A side chat forks the parent session into a new, unsaved session, so the parent transcript is never appended to.
@@ -549,7 +551,8 @@ function parseClaudeLine(line: string, state: StreamState): AgentEvent[] {
 export function run(platform: HostPlatform, opts: AgentOptions) {
   return runAgent(platform, opts, 'claude', async (host, options) => {
     const located = await locateCli(host, 'claude', { command: options.command });
-    return [located.command, [...located.prefix, ...buildArgs(options)]];
+    const gitDirs = needsShellSandbox(options) ? await sharedGitDirs(host, options.additionalDirs ?? []) : [];
+    return [located.command, [...located.prefix, ...buildArgs(options, gitDirs)]];
   }, parseLine, { initial: userLine(opts.prompt), encode: userLine });
 }
 
