@@ -1,10 +1,11 @@
+import { replaceSteps, stepsOutputBytes } from './message-steps.js';
 import type { SqliteClient } from './sqlite.js';
 import { asMessage, messageColumns, messageFields, updateFields, type MessageSelect } from './repo-columns.js';
 import type { MessageFields, MessageInput, MessageRecord } from './records.js';
 
 const HISTORY_BATCH_BYTES = 4 * 1024 * 1024;
 
-/** Message reads and writes for a chat. Steps and usage are stored as JSON and read back tolerantly. */
+/** Message reads and writes for a chat. Steps have their own rows; steps and usage are JSON and read back tolerantly. */
 export function createMessageRepo(db: SqliteClient) {
   async function getMessage(id: string): Promise<MessageRecord | null> {
     const [row] = await db.query<MessageSelect>(`SELECT ${messageColumns} FROM messages WHERE id = :id;`, { id });
@@ -19,11 +20,12 @@ export function createMessageRepo(db: SqliteClient) {
       const [row] = await db.transaction<MessageSelect>(`
         UPDATE conversations SET updated_at = MAX(updated_at, :createdAt) WHERE id = :conversationId;
         INSERT INTO messages (id, conversation_id, agent_session_id, role, agent, model, effort,
-          text, steps_json, usage_json, status, created_at)
+          text, usage_json, status, created_at)
         VALUES (:id, :conversationId, :agentSessionId, :role, :agent, :model, :effort,
-          :text, :stepsJson, :usageJson, :status, :createdAt)
-        RETURNING ${messageColumns};
-        INSERT INTO messages_fts (rowid, text) SELECT rowid, text FROM messages WHERE id = :id;`, {
+          :text, :usageJson, :status, :createdAt);
+        ${replaceSteps('id', 'stepsJson')}
+        INSERT INTO messages_fts (rowid, text) SELECT rowid, text FROM messages WHERE id = :id;
+        SELECT ${messageColumns} FROM messages WHERE id = :id;`, {
         id, conversationId, agentSessionId, role, agent, model, effort, text,
         stepsJson: steps === null ? null : JSON.stringify(steps),
         usageJson: usage === null ? null : JSON.stringify(usage),
@@ -43,7 +45,7 @@ export function createMessageRepo(db: SqliteClient) {
       // Budget for JSON escaping and leave room for the shell's outer JSON and the remaining columns.
       const entries = await db.query<{ id: string; bytes: number }>(`
         SELECT id, 512 + length(CAST(json_quote(text) AS BLOB))
-          + length(CAST(json_quote(steps_json) AS BLOB))
+          + ${stepsOutputBytes}
           + length(CAST(json_quote(usage_json) AS BLOB))
           + length(CAST(json_quote(meta_json) AS BLOB)) AS bytes
         FROM messages WHERE conversation_id = :conversationId
@@ -99,17 +101,19 @@ export function createMessageRepo(db: SqliteClient) {
     async updateMessage(id: string, { steps, usage, meta, ...patch }: MessageFields): Promise<MessageRecord | null> {
       const { assignments, params } = updateFields(messageFields, {
         ...patch,
-        stepsJson: steps === null ? null : JSON.stringify(steps),
         usageJson: usage === null ? null : JSON.stringify(usage),
         metaJson: meta === undefined ? undefined : meta === null ? null : JSON.stringify(meta),
       });
-      if (!assignments.length) return getMessage(id);
+      if (steps !== undefined) params.stepsJson = steps === null ? null : JSON.stringify(steps);
+      if (!assignments.length && steps === undefined) return getMessage(id);
       const [row] = await db.transaction<MessageSelect>(`
         UPDATE conversations SET updated_at = MAX(updated_at, :updatedAt)
         WHERE id = (SELECT conversation_id FROM messages WHERE id = :id);
-        UPDATE messages SET ${assignments.join(', ')} WHERE id = :id RETURNING ${messageColumns};
+        ${assignments.length ? `UPDATE messages SET ${assignments.join(', ')} WHERE id = :id;` : ''}
+        ${steps === undefined ? '' : replaceSteps('id', 'stepsJson')}
         ${patch.text === undefined ? '' : `
-          UPDATE messages_fts SET text = :text WHERE rowid = (SELECT rowid FROM messages WHERE id = :id);`}`,
+          UPDATE messages_fts SET text = :text WHERE rowid = (SELECT rowid FROM messages WHERE id = :id);`}
+        SELECT ${messageColumns} FROM messages WHERE id = :id;`,
       { ...params, id, updatedAt: Date.now() });
       return asMessage(row);
     },

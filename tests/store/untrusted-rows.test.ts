@@ -19,7 +19,7 @@ test('old or partly written message columns open with safe defaults', () => with
   const chat = must(await store.createConversation({ title: 'Data lama' }), 'chat');
   const message = must(await store.addMessage({ conversationId: chat.id, role: 'assistant', text: 'Jawaban lama' }), 'message');
 
-  await db.write('UPDATE messages SET steps_json = NULL, usage_json = NULL, meta_json = NULL WHERE id = :id;', { id: message.id });
+  await db.write('UPDATE messages SET usage_json = NULL, meta_json = NULL WHERE id = :id;', { id: message.id });
   const [nulled] = await store.listMessages(chat.id);
   expect(nulled.text).toBe('Jawaban lama');
   expect(nulled.steps).toEqual([]);
@@ -33,8 +33,9 @@ test('unreadable JSON in message columns reads as missing instead of throwing', 
   const message = must(await store.addMessage({ conversationId: chat.id, role: 'assistant', text: 'Tetap terbuka' }), 'message');
 
   await db.write(
-    'UPDATE messages SET steps_json = :steps, usage_json = :usage, meta_json = :meta WHERE id = :id;',
-    { id: message.id, steps: '{rusak', usage: 'bukan json', meta: '[1,2]' },
+    `UPDATE messages SET usage_json = :usage, meta_json = :meta WHERE id = :id;
+     INSERT INTO message_steps VALUES (:id, 0, :step);`,
+    { id: message.id, step: '{rusak', usage: 'bukan json', meta: '[1,2]' },
   );
   const [loaded] = await store.listMessages(chat.id);
   expect(loaded.text).toBe('Tetap terbuka');
@@ -43,24 +44,17 @@ test('unreadable JSON in message columns reads as missing instead of throwing', 
   expect(loaded.meta).toBeUndefined();
 }));
 
-test('step lists keep object entries only and ignore non-array shapes', () => withStoreDir(async dir => {
+test('step lists keep object entries only', () => withStoreDir(async dir => {
   const { store, db } = await openWithRawDb(dir);
   const chat = must(await store.createConversation({ title: 'Langkah campur' }), 'chat');
   const message = must(await store.addMessage({ conversationId: chat.id, role: 'assistant', text: 'Langkah' }), 'message');
 
-  await db.write('UPDATE messages SET steps_json = :steps WHERE id = :id;', {
+  await db.write(`INSERT INTO message_steps SELECT :id, key, value FROM json_each(:steps);`, {
     id: message.id,
-    steps: JSON.stringify([1, null, 'teks', { kind: 'command', state: 'done', detail: 'ok' }, ['bersarang']]),
+    steps: JSON.stringify(['1', 'null', '"teks"', '{"kind":"command","state":"done","detail":"ok"}', '["bersarang"]']),
   });
   const [mixed] = await store.listMessages(chat.id);
   expect(mixed.steps as unknown[]).toEqual([{ kind: 'command', state: 'done', detail: 'ok' }]);
-
-  await db.write('UPDATE messages SET steps_json = :steps WHERE id = :id;', {
-    id: message.id,
-    steps: JSON.stringify({ kind: 'command' }),
-  });
-  const [notList] = await store.listMessages(chat.id);
-  expect(notList.steps).toEqual([]);
 }));
 
 test('a damaged settings value reads as the caller fallback and valid values are untouched', () => withStoreDir(async dir => {

@@ -1,5 +1,6 @@
 import type { RecordedStep } from '../types.js';
 import { createdPullRequests, insertCreatedPullRequests } from './chat-pull-requests.js';
+import { replaceSteps, upsertSteps } from './message-steps.js';
 import type { SqliteClient } from './sqlite.js';
 
 export interface TurnInput {
@@ -26,19 +27,6 @@ export interface TurnOutput {
 
 const needsTitle = `id = :conversationId AND auto_title = 1 AND NOT EXISTS (
   SELECT 1 FROM messages WHERE conversation_id = :conversationId AND role = 'user'
-)`;
-
-// The first checkpoint replaces any previous replay. Later checkpoints merge
-// changed array entries by position so step IDs and ordering survive reopening.
-const mergeSteps = `(
-  SELECT json_group_array(json(step)) FROM (
-    SELECT CAST(old.key AS INTEGER) AS position, old.value AS step
-    FROM json_each(messages.steps_json) old
-    WHERE json_type(:stepChanges, '$."' || old.key || '"') IS NULL
-    UNION ALL
-    SELECT CAST(key AS INTEGER), value FROM json_each(:stepChanges)
-    ORDER BY position
-  )
 )`;
 
 export function createTurnStore(db: SqliteClient) {
@@ -95,7 +83,10 @@ export function createTurnStore(db: SqliteClient) {
       return { ...row, sessionId: row.sessionId ?? undefined, userMessageId, assistantMessageId, createdAt };
     },
 
-    /** Persist a finished or checkpointed turn. `stepChanges` is merged by position when given. */
+    /**
+     * Persist a finished or checkpointed turn. The first checkpoint has no `stepChanges` and replaces the steps of
+     * any previous replay; later ones write only the changed positions.
+     */
     async saveTurn({ conversationId, assistantMessageId, agent, model = null, effort = null, remote }:
       TurnInput & { assistantMessageId: string },
     { text, answerOffset = null, steps, usage, status, meta = null }: TurnOutput,
@@ -103,8 +94,7 @@ export function createTurnStore(db: SqliteClient) {
     stepChanges?: Record<number, RecordedStep>): Promise<void> {
       const now = Date.now();
       const prs = createdPullRequests(stepChanges === undefined ? steps : Object.values(stepChanges));
-      const stepAssignment = stepChanges === undefined ? 'steps_json = :steps,'
-        : Object.keys(stepChanges).length ? `steps_json = ${mergeSteps},` : '';
+      const hasStepChanges = stepChanges !== undefined && Object.keys(stepChanges).length > 0;
       await db.transaction(`
         ${newSessionId === null ? '' : `
           INSERT INTO agent_sessions (id, conversation_id, agent, session_id, model, effort, remote, started_at)
@@ -121,15 +111,18 @@ export function createTurnStore(db: SqliteClient) {
         UPDATE messages_fts SET text = :text WHERE rowid = (
           SELECT rowid FROM messages WHERE id = :assistantMessageId AND text IS NOT :text
         );
-        UPDATE messages SET text = :text, answer_offset = :answerOffset, ${stepAssignment} usage_json = :usage, status = :status,
+        UPDATE messages SET text = :text, answer_offset = :answerOffset, usage_json = :usage, status = :status,
           meta_json = coalesce(:meta, meta_json)
-        WHERE id = :assistantMessageId;
+        WHERE id = :assistantMessageId AND (text IS NOT :text OR answer_offset IS NOT :answerOffset
+          OR usage_json IS NOT :usage OR status IS NOT :status OR meta_json IS NOT coalesce(:meta, meta_json));
+        ${stepChanges === undefined ? replaceSteps('assistantMessageId', 'steps')
+          : hasStepChanges ? upsertSteps('assistantMessageId', 'stepChanges') : ''}
         ${prs.length ? insertCreatedPullRequests : ''}
         UPDATE conversations SET updated_at = MAX(updated_at, :now) WHERE id = :conversationId;`,
       { assistantMessageId, conversationId, text, answerOffset,
         ...(prs.length ? { createdPullRequests: JSON.stringify(prs) } : {}),
         ...(stepChanges === undefined ? { steps: JSON.stringify(steps) }
-          : stepAssignment ? { stepChanges: JSON.stringify(stepChanges) } : {}),
+          : hasStepChanges ? { stepChanges: JSON.stringify(stepChanges) } : {}),
         usage: usage === null ? null : JSON.stringify(usage), status, now, meta: meta === null ? null : JSON.stringify(meta),
         ...(newSessionId === null ? {} : {
           id: crypto.randomUUID(), agent, sessionId: newSessionId, model, effort, remote: remote ?? null,
@@ -140,7 +133,7 @@ export function createTurnStore(db: SqliteClient) {
       if (!Object.keys(stepChanges).length) return;
       const prs = createdPullRequests(Object.values(stepChanges));
       await db.transaction(`
-        UPDATE messages SET steps_json = ${mergeSteps} WHERE id = :assistantMessageId;
+        ${upsertSteps('assistantMessageId', 'stepChanges')}
         ${prs.length ? insertCreatedPullRequests : ''}
         UPDATE conversations SET updated_at = MAX(updated_at, :now)
         WHERE id = (SELECT conversation_id FROM messages WHERE id = :assistantMessageId);`,
