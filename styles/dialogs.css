@@ -431,9 +431,6 @@ html:is([data-platform="desktop"], [data-platform="tauri"]) .panel-confirm-dialo
 
 .settings-card {
   display: grid;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--surface-subtle);
 }
 
 .settings-card > .form-field {

@@ -441,10 +441,10 @@ test('spinner renders on async button actions and messages view shows 3-line ske
   });
   dialogCtrl.open({ project: null, storageReady: true });
   const dialog = requireElement(root, 'dialog');
-  dialog.querySelector('#proj-name')?.setAttribute?.('value', 'Demo');
-  const inputs = requireAll(dialog, '.form-input');
-  inputs[0].value = 'Demo';
-  inputs[1].value = '/tmp/demo';
+  for (const input of requireAll<HTMLInputElement>(dialog, 'input')) {
+    if (input.id === 'proj-name') input.value = 'Demo';
+    if (input.id === 'proj-path') input.value = '/tmp/demo';
+  }
   requireElement(dialog, 'form').dispatchEvent(new Event('submit', { cancelable: true }));
   const submitBtn = requireElement(dialog, '.btn-primary');
   expect(submitBtn.disabled).toBe(true);

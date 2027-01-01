@@ -1,82 +1,21 @@
 /* Shared controls: buttons, form fields, focus ring, tactile feedback and callouts.
    Class names stay as the UI code uses them; this file only gives them one visual system. */
 
-/* ---------- Buttons: shared base ---------- */
-.btn-primary,
-.btn-secondary,
-.btn-permission,
-.btn-retry,
-.btn-cwd-save,
-.btn-browse-folder,
-.folder-tool-btn,
-.panel-btn-primary,
-.panel-btn-ghost {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: var(--control-md);
-  padding: 0 14px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--text-primary);
-  font: inherit;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition:
-    background var(--dur-fast) var(--ease-standard),
-    border-color var(--dur-fast) var(--ease-standard),
-    color var(--dur-fast) var(--ease-standard),
-    box-shadow var(--dur-fast) var(--ease-standard),
-    transform var(--dur-instant) var(--ease-standard);
+/* Keep drag gestures on controls from selecting UI labels. */
+:where(
+  button, select, summary,
+  [role="button"], [role="tab"], [role="option"], [role="switch"], [role="radio"], [role="checkbox"],
+  [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"],
+  .chat-topbar-title, .dialog-title, .settings-nav-title, .settings-pane-heading, .form-label
+) {
+  -webkit-user-select: none;
+  user-select: none;
 }
 
-/* Primary: solid accent */
-.btn-primary,
-.btn-permission,
-.btn-cwd-save,
-.panel-btn-primary {
-  background: var(--send-bg);
-  color: var(--send-fg);
-  box-shadow: var(--shadow-xs);
-}
-
-.btn-primary:hover:not(:disabled),
-.btn-permission:hover:not(:disabled),
-.btn-cwd-save:hover:not(:disabled),
-.panel-btn-primary:hover:not(:disabled) {
-  background: var(--send-hover);
-}
-
-/* Secondary / ghost: quiet outline */
-.btn-secondary,
-.btn-browse-folder,
-.folder-tool-btn,
-.panel-btn-ghost {
-  border-color: var(--border-strong);
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  font-weight: var(--weight-regular);
-}
-
-.folder-tool-btn,
-.panel-btn-ghost {
-  border-color: var(--border-subtle);
-  background: transparent;
-  color: var(--text-secondary);
-}
-
-.btn-secondary:hover:not(:disabled),
-.btn-browse-folder:hover:not(:disabled),
-.folder-tool-btn:hover:not(:disabled),
-.panel-btn-ghost:hover:not(:disabled) {
-  background: var(--surface-hover);
-  color: var(--text-primary);
+/* A form label can wrap the field it names. */
+:where(.form-label) :where(input, textarea, [contenteditable]:not([contenteditable="false"])) {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 /* Danger: solid for confirm buttons, outline for ghost and retry */
@@ -151,14 +90,6 @@
   font-size: var(--text-base);
 }
 
-/* States */
-:is(.btn-primary, .btn-secondary, .btn-permission, .btn-retry, .btn-background, .btn-cwd-save,
-  .btn-browse-folder, .folder-tool-btn, .panel-btn-primary, .panel-btn-ghost):disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-  box-shadow: none;
-}
-
 button.is-busy {
   display: inline-flex;
   align-items: center;
@@ -185,72 +116,12 @@ button.is-busy {
   outline-offset: 2px;
 }
 
-/* ---------- Form fields ---------- */
-.form-input,
-.form-select,
-.cwd-input,
-.folder-manual-input {
-  width: 100%;
-  min-height: var(--control-md);
-  padding: 0 10px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-control);
-  background: var(--surface-subtle);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: var(--text-sm);
-  transition:
-    border-color var(--dur-fast) var(--ease-standard),
-    background var(--dur-fast) var(--ease-standard),
-    box-shadow var(--dur-fast) var(--ease-standard);
-}
-
-.form-select {
-  padding-right: 6px;
-}
-
-.form-input::placeholder,
-.cwd-input::placeholder,
-.folder-manual-input::placeholder {
-  color: var(--text-muted);
-}
-
-.form-input:hover:not(:disabled):not(:focus),
-.form-select:hover:not(:disabled):not(:focus),
-.cwd-input:hover:not(:focus),
-.folder-manual-input:hover:not(:focus) {
-  border-color: color-mix(in srgb, var(--text-muted) 55%, transparent);
-}
-
-.form-input:focus,
-.form-select:focus,
-.cwd-input:focus,
-.folder-manual-input:focus {
-  outline: none;
-  border-color: var(--accent);
-  background: var(--bg-surface);
-  box-shadow: var(--focus-ring);
-}
-
-.form-input:disabled,
-.form-select:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.form-input-mono,
-.cwd-input,
-.folder-manual-input {
+.form-input-mono {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
 }
 
-.cwd-input,
-.folder-manual-input {
-  flex: 1;
-  min-width: 0;
-  width: auto;
-}
+.folder-manual-input { width: auto; }
 
 /* Banners overlay the chat: the layer has no height, so they never push messages down. */
 .banner-layer {

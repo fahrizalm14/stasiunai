@@ -105,7 +105,6 @@
 }
 
 .editor-win-btn,
-.editor-bar-icon-btn,
 .editor-tree-tool {
   display: inline-flex;
   align-items: center;
@@ -123,8 +122,6 @@
 }
 
 .editor-win-btn:hover,
-.editor-bar-icon-btn:hover,
-.editor-bar-icon-btn.is-active,
 .editor-tree-tool:hover {
   background: var(--surface-hover);
   color: var(--text-primary);
@@ -567,15 +564,6 @@
 .editor-fallback-badge {
   background: var(--warning-soft);
   color: var(--warning);
-}
-
-.editor-save-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 24px;
-  padding: 0 9px;
-  font-size: var(--text-2xs);
 }
 
 .editor-stage {
@@ -1124,23 +1112,3 @@
   font-variant-ligatures: var(--code-ligatures);
   line-height: var(--code-line-height);
 }
-
-.editor-bar-text-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 24px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: var(--text-xs);
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.editor-bar-text-btn[hidden] { display: none; }
-.editor-bar-text-btn:hover { background: var(--surface-hover); color: var(--text-primary); }
-.editor-bar-text-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

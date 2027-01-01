@@ -4,6 +4,10 @@
  * Titled group of settings rendered as one calm card.
  */
 export function settingsSection(heading: string, description: string, ...children: HTMLElement[]): HTMLElement {
+  return createSettingsSection(heading, description, ...children).section;
+}
+
+export function createSettingsSection(heading: string, description = '', ...children: HTMLElement[]) {
   const section = document.createElement('section');
   section.className = 'settings-section';
   const head = document.createElement('div');
@@ -19,8 +23,8 @@ export function settingsSection(heading: string, description: string, ...childre
     head.appendChild(desc);
   }
   const card = document.createElement('div');
-  card.className = 'settings-card';
+  card.className = 'ui-card settings-card';
   card.append(...children);
   section.append(head, card);
-  return section;
+  return { section, card };
 }

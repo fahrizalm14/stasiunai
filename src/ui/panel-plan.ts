@@ -206,7 +206,7 @@ export function createPlanTab(container: HTMLElement) {
       list.className = 'plan-history-list';
       for (const { step: oldPlan } of previous) {
         const card = document.createElement('div');
-        card.className = 'plan-history-card';
+        card.className = 'ui-card plan-history-card';
         if (oldPlan.title && oldPlan.title !== 'Rencana') {
           const oldTitle = document.createElement('div');
           oldTitle.className = 'plan-history-title';

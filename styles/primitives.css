@@ -2,7 +2,9 @@
    Uses only tokens from tokens.css so dark and light themes stay consistent. */
 
 /* ---------- Buttons ---------- */
-.ui-btn {
+.ui-btn,
+:is(.btn-primary, .btn-secondary, .btn-permission, .btn-retry, .btn-cwd-save,
+  .btn-browse-folder, .folder-tool-btn, .panel-btn-primary, .panel-btn-ghost, .panel-icon-btn) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -27,29 +29,64 @@
 }
 
 .ui-btn-sm { min-height: var(--control-sm); padding: 0 11px; font-size: var(--text-xs); }
-.ui-btn-md { min-height: var(--control-md); padding: 0 14px; font-size: var(--text-sm); }
+.ui-btn-md,
+:is(.btn-primary, .btn-secondary, .btn-permission, .btn-retry, .btn-cwd-save,
+  .btn-browse-folder, .folder-tool-btn, .panel-btn-primary, .panel-btn-ghost) { min-height: var(--control-md); padding: 0 14px; font-size: var(--text-sm); }
 .ui-btn-lg { min-height: var(--control-lg); padding: 0 18px; font-size: var(--text-base); }
 
-.ui-btn-icon { width: var(--control-sm); height: var(--control-sm); padding: 0; }
+.ui-btn-sm { --ui-btn-size: var(--control-sm); }
+.ui-btn-md { --ui-btn-size: var(--control-md); }
+.ui-btn-lg { --ui-btn-size: var(--control-lg); }
 
-.ui-btn-primary {
+.ui-btn:is(.ui-btn-icon, .ui-btn-square) {
+  width: var(--ui-btn-size);
+  height: var(--ui-btn-size);
+  padding: 0;
+}
+
+.panel-icon-btn {
+  width: var(--control-xs);
+  height: var(--control-xs);
+  padding: 0;
+}
+
+.ui-btn.ui-btn-icon, .panel-icon-btn { color: var(--text-secondary); }
+.ui-btn.ui-btn-icon:is(:hover:not(:disabled), .is-active, [aria-pressed="true"]),
+.panel-icon-btn:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: var(--surface-hover);
+}
+
+.ui-btn-square { border-radius: var(--radius-pill); }
+
+.ui-btn-primary,
+:is(.btn-primary, .btn-permission, .btn-cwd-save, .panel-btn-primary) {
   background: var(--send-bg);
   color: var(--send-fg);
   box-shadow: var(--shadow-xs);
 }
-.ui-btn-primary:hover:not(:disabled) { background: var(--send-hover); }
+.ui-btn-primary:hover:not(:disabled),
+:is(.btn-primary, .btn-permission, .btn-cwd-save, .panel-btn-primary):hover:not(:disabled) {
+  background: var(--send-hover);
+}
 
-.ui-btn-secondary {
+.ui-btn-secondary,
+:is(.btn-secondary, .btn-browse-folder, .folder-tool-btn, .panel-btn-ghost) {
   border-color: var(--border-subtle);
   background: var(--surface-subtle);
   color: var(--text-primary);
 }
-.ui-btn-secondary:hover:not(:disabled) {
+.ui-btn-secondary:hover:not(:disabled),
+:is(.btn-secondary, .btn-browse-folder, .folder-tool-btn, .panel-btn-ghost):hover:not(:disabled) {
   border-color: var(--border-strong);
   background: var(--surface-hover);
 }
 
-.ui-btn-ghost {
+:is(.folder-tool-btn, .panel-btn-ghost) { background: transparent; }
+:is(.folder-tool-btn, .panel-btn-ghost):hover:not(:disabled) { color: var(--text-primary); }
+
+.ui-btn-ghost,
+:is(.folder-tool-btn, .panel-btn-ghost) {
   color: var(--text-secondary);
 }
 .ui-btn-ghost:hover:not(:disabled) {
@@ -63,7 +100,8 @@
 }
 .ui-btn-danger:hover:not(:disabled) { background: var(--danger-hover); }
 
-.ui-btn:disabled {
+:is(.ui-btn, .btn-primary, .btn-secondary, .btn-permission, .btn-retry, .btn-background,
+  .btn-cwd-save, .btn-browse-folder, .folder-tool-btn, .panel-btn-primary, .panel-btn-ghost, .panel-icon-btn):disabled {
   opacity: 0.45;
   cursor: not-allowed;
   box-shadow: none;
@@ -71,6 +109,13 @@
 
 .ui-btn:active:not(:disabled) {
   transform: scale(0.98);
+}
+
+/* ---------- Cards ---------- */
+:where(.ui-card) {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
 }
 
 /* ---------- Modern Input ---------- */
@@ -116,46 +161,68 @@
   pointer-events: none;
 }
 
-.ui-input,
-.ui-input-wrap .ui-input.form-input {
+:where(.ui-input, .ui-textarea) {
   flex: 1;
   min-width: 0;
   width: 100%;
   min-height: 0;
-  height: 34px;
   padding: 0 12px;
-  border: 0;
-  border-radius: 10px;
-  background: transparent;
-  box-shadow: none;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  caret-color: var(--accent);
   color: var(--text-primary);
   font: inherit;
   font-size: var(--text-sm);
   outline: none;
 }
 
-.ui-input-wrap .ui-input.form-input:hover,
-.ui-input-wrap .ui-input.form-input:focus {
+:where(.ui-input) { height: var(--control-md); }
+:where(.ui-textarea) { padding: 8px 12px; line-height: var(--leading-normal); resize: vertical; }
+
+:where(.ui-input, .ui-textarea):where(:hover:not(:disabled):not(:focus)) {
+  border-color: var(--border-strong);
+}
+
+:where(.ui-input, .ui-textarea):where(:focus) {
+  border-color: var(--accent);
+  background: var(--bg-surface);
+  box-shadow: var(--focus-ring);
+}
+
+:where(.ui-input, .ui-textarea):where(:disabled) {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+:where(.ui-input-wrap > .ui-input, .ui-input-wrap > .ui-textarea, .ui-field-embedded) {
+  height: auto;
   border: 0;
   background: transparent;
   box-shadow: none;
+}
+
+:where(.ui-input-wrap > .ui-input) { height: 34px; }
+
+:where(.ui-input-wrap > .ui-textarea) {
+  min-height: 22px;
+  max-height: 140px;
+  padding: 3px 0;
+  resize: none;
 }
 
 .ui-input-wrap.has-icon .ui-input {
   padding-left: 8px;
 }
 
-.ui-input.is-mono {
+.ui-input.is-mono,
+.ui-textarea.is-mono {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
 }
 
-.ui-input::placeholder {
+:where(.ui-input, .ui-textarea)::placeholder {
   color: var(--text-muted);
-}
-
-.ui-input:focus-visible {
-  outline: none;
 }
 
 .ui-input-clear,

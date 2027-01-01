@@ -26,7 +26,7 @@
   font-size: var(--text-xs); line-height: var(--leading-normal);
 }
 .ext-menu-notice svg { flex: none; margin-top: 1px; color: var(--warning); }
-.ext-menu .ext-menu-search { flex: none; height: 30px; margin: 0 10px 6px; }
+.ext-menu .ext-menu-search { flex: none; width: auto; margin: 0 10px 6px; }
 .ext-menu-search input::-webkit-search-cancel-button { display: none; }
 .ext-menu-list {
   display: flex; flex-direction: column; gap: 1px;

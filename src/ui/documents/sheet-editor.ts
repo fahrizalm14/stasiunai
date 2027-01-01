@@ -343,7 +343,7 @@ export async function createSheetEditor({ bytes, kind, libs, onChange, toast }: 
     const info = model.cell(sheet, cellRef(active.col, active.row));
     if (!td || editing) return;
     if (info.locked) { toast?.(info.locked, { tone: 'info' }); return; }
-    const input = (el('input', 'doc-cell-input') as HTMLInputElement);
+    const input = (el('input', 'doc-cell-input ui-field-embedded') as HTMLInputElement);
     const original = info.input;
     input.value = initial ?? original;
     input.setAttribute('aria-label', `Sunting sel ${cellRef(active.col, active.row)}`);

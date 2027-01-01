@@ -35,7 +35,7 @@ export function createSearchModal(mountPoint: HTMLElement, handlers: SearchModal
   inputRow.className = 'search-modal-header';
 
   const inputIcon = createIcon('search', { size: 18, className: 'search-modal-icon' });
-  const input = createUiTextField('search', 'search-modal-input');
+  const input = createUiTextField('search', 'search-modal-input ui-field-embedded');
   input.setAttribute('autocomplete', 'off');
   input.setAttribute('role', 'combobox');
   input.setAttribute('aria-autocomplete', 'list');

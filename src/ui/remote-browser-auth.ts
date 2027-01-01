@@ -92,7 +92,7 @@ export function renderRemoteAuth(root: HTMLElement, view: RemoteAuthView, handle
       card.append(form(() => handlers.onRequestPairing(deviceName()), nameField,
         primary(view.waiting ? 'Menunggu persetujuan di Mac…' : 'Minta pairing ke Mac', view.busy || view.waiting)));
     } else {
-      const link = createUiTextarea('ui-textarea');
+      const link = createUiTextarea();
       link.rows = 3;
       link.placeholder = 'Tempel link pairing atau JSON QR dari Pengaturan → Remote di Mac';
       card.append(form(() => handlers.onPairFromText(link.value, deviceName()), nameField,

@@ -95,29 +95,29 @@ export function createRemotePeerView(handlers: RemotePeerViewHandlers) {
 
   const grid = el('div', 'remote-peer-grid');
 
-  const projectsCard = el('div', 'remote-peer-card');
+  const projectsCard = el('div', 'ui-card remote-peer-card');
   projectsCard.append(el('h3', 'remote-peer-card-title', 'Proyek'));
   const projectsList = el('ul', 'remote-peer-list');
   projectsCard.append(projectsList);
 
-  const convsCard = el('div', 'remote-peer-card');
+  const convsCard = el('div', 'ui-card remote-peer-card');
   convsCard.append(el('h3', 'remote-peer-card-title', 'Percakapan'));
   const convsList = el('div', 'remote-peer-conv-list');
   convsCard.append(convsList);
 
-  const cliCard = el('div', 'remote-peer-card');
+  const cliCard = el('div', 'ui-card remote-peer-card');
   cliCard.append(el('h3', 'remote-peer-card-title', 'Status CLI'));
   const cliList = el('ul', 'remote-peer-list');
   cliCard.append(cliList);
 
-  const settingsCard = el('div', 'remote-peer-card');
+  const settingsCard = el('div', 'ui-card remote-peer-card');
   settingsCard.append(el('h3', 'remote-peer-card-title', 'Pengaturan host'));
   const settingsList = el('dl', 'remote-peer-meta');
   settingsCard.append(settingsList);
 
   grid.append(projectsCard, convsCard, cliCard, settingsCard);
 
-  const eventsCard = el('div', 'remote-peer-card remote-peer-events-card');
+  const eventsCard = el('div', 'ui-card remote-peer-card remote-peer-events-card');
   eventsCard.append(el('h3', 'remote-peer-card-title', 'Aktivitas terbaru'));
   const eventsList = el('ul', 'remote-peer-events');
   eventsCard.append(eventsList);

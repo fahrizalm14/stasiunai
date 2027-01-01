@@ -254,46 +254,12 @@ html:is([data-platform="desktop"], [data-platform="tauri"]) .app-shell.is-sideba
 .panel-pr-url { font-size: 11px; overflow-wrap: anywhere; opacity: 0.75; }
 .panel-pr-popover .panel-btn-ghost { justify-self: start; }
 
-.panel-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-.panel-icon-btn:hover:not(:disabled) {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
-
-.panel-icon-btn:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
 .panel-input {
   flex: 1;
   min-width: 0;
   height: 28px;
-  padding: 0 8px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--surface-subtle);
-  color: var(--text-primary);
+  padding-inline: 8px;
   font-size: var(--text-xs);
-}
-
-.panel-input:focus {
-  outline: none;
-  border-color: var(--accent);
-  background: var(--bg-surface);
 }
 
 /* Changes scope filter: composer-style pills (look from .composer-pill in styles/composer.css) that open

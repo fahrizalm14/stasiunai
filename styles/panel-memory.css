@@ -260,47 +260,6 @@
   background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
-.memory-edit-input,
-.memory-add-input {
-  width: 100%;
-  box-sizing: border-box;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-control);
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: var(--text-sm);
-  outline: none;
-  transition:
-    border-color var(--dur-fast) var(--ease-standard),
-    background var(--dur-fast) var(--ease-standard),
-    box-shadow var(--dur-fast) var(--ease-standard);
-}
-
-.memory-edit-input {
-  padding: 7px 9px;
-  line-height: 1.45;
-  resize: vertical;
-}
-
-.memory-add-input {
-  min-height: 32px;
-  padding: 0 10px;
-  background: var(--surface-subtle);
-}
-
-.memory-edit-input:hover:not(:focus),
-.memory-add-input:hover:not(:focus) {
-  border-color: var(--border-strong);
-}
-
-.memory-edit-input:focus,
-.memory-add-input:focus {
-  border-color: var(--accent);
-  background: var(--bg-surface);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
-
 .memory-add {
   display: flex;
   align-items: center;

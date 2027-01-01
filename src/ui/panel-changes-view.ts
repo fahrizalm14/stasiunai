@@ -74,7 +74,7 @@ export function buildChangesView(container: HTMLElement) {
   panelLabel(discardAllBtn, 'textContent', 'panel.static.17');
   discardAllBtn.hidden = true;
 
-  const refreshBtn = createUiButton({ variant: 'custom', className: 'panel-icon-btn' });
+  const refreshBtn = createUiButton({ variant: 'icon', size: 'sm' });
   panelLabel(refreshBtn, 'aria-label', 'panel.static.18');
   panelLabel(refreshBtn, 'title', 'panel.static.19');
   refreshBtn.appendChild(createIcon('refresh', { size: 14 }));
@@ -149,11 +149,11 @@ export function buildChangesView(container: HTMLElement) {
   commitInput.placeholder = 'Pesan commit…';
   panelLabel(commitInput, 'aria-label', 'panel.static.20');
 
-  const commitBtn = createUiButton({ variant: 'primary', type: 'submit', className: 'panel-btn-primary panel-commit-btn' });
+  const commitBtn = createUiButton({ variant: 'primary', size: 'sm', type: 'submit', className: 'panel-commit-btn' });
   commitBtn.textContent = 'Commit';
   commitBtn.disabled = true;
 
-  const generateCommitBtn = createUiButton({ variant: 'ghost', className: 'panel-btn-ghost panel-commit-generate' });
+  const generateCommitBtn = createUiButton({ variant: 'secondary', size: 'sm', className: 'panel-commit-generate' });
   panelLabel(generateCommitBtn, 'textContent', 'changes.generate_commit');
   generateCommitBtn.disabled = true;
   commitRow.append(commitInput, generateCommitBtn, commitBtn);
@@ -216,10 +216,10 @@ export function createDiscardDialog(host: HTMLElement) {
   const dlgActions = document.createElement('div');
   dlgActions.className = 'dialog-footer';
 
-  const dlgCancel = createUiButton({ variant: 'secondary', className: 'btn-secondary' });
+  const dlgCancel = createUiButton({ variant: 'secondary' });
   panelLabel(dlgCancel, 'textContent', 'panel.static.23');
 
-  const dlgConfirm = createUiButton({ variant: 'primary', className: 'btn-primary is-danger' });
+  const dlgConfirm = createUiButton({ variant: 'danger' });
   dlgConfirm.textContent = t('panel.static.24');
 
   dlgActions.append(dlgCancel, dlgConfirm);
