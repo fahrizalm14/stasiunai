@@ -301,9 +301,10 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
       setButtonBusy(deleteBtn, true, 'Menghapus…');
       submitBtn.disabled = true;
       errorEl.hidden = true;
+      let deleted = false;
       try {
         await handlers.onDelete(editingProject.id);
-        close();
+        deleted = true;
       } catch (error) {
         errorEl.textContent = error instanceof Error ? error.message : 'Gagal menghapus proyek.';
         errorEl.hidden = false;
@@ -311,6 +312,8 @@ export function createProjectDialog(mountPoint: HTMLElement, handlers: ProjectDi
         setButtonBusy(deleteBtn, false);
         submitBtn.disabled = false;
       }
+      // The dialog refuses to close while its submit button is disabled.
+      if (deleted) close();
     },
   });
   footer.append(deleteBtn, cancelBtn, submitBtn);

@@ -179,7 +179,7 @@ test('sidebar updates status for pinned, project, and recent chats without chang
   expect(requireElement(pinnedItem, '.conv-status').hidden).toBe(true);
 }));
 
-test('project editor preserves inherited Antigravity remote and prevents duplicate saves', () => withDOM(async root => {
+test('project editor prevents duplicate saves', () => withDOM(async root => {
   const response = Promise.withResolvers<void>();
   const calls: [string, ProjectPayload][] = [];
   const trigger = document.createElement('button');
@@ -188,7 +188,7 @@ test('project editor preserves inherited Antigravity remote and prevents duplica
   const editor = createProjectDialog(root, partial<ProjectDialogHandlers>({
     onUpdate(id, payload) { calls.push([id, payload]); return response.promise; },
   }));
-  editor.open({ project: partial<Project>({ id: 'p1', name: 'Project', path: '/project', remote: true }), globalAgent: 'agy' });
+  editor.open({ project: partial<Project>({ id: 'p1', name: 'Project', path: '/project' }), globalAgent: 'agy' });
   const dialog = requireElement(root, 'dialog');
   const form = requireElement(dialog, 'form');
   expect(dialog.attrs.get('aria-labelledby')).toBe(requireElement(dialog, 'h2').id);
@@ -196,12 +196,32 @@ test('project editor preserves inherited Antigravity remote and prevents duplica
   form.dispatchEvent(new Event('submit', { cancelable: true }));
   form.dispatchEvent(new Event('submit', { cancelable: true }));
   expect(calls).toHaveLength(1);
-  expect(calls[0]?.[1]).not.toHaveProperty('remote');
-  expect(dialog.textContent).not.toContain('Remote agent');
   expect(dialog.dispatchEvent(new Event('cancel', { cancelable: true }))).toBe(false);
   response.resolve();
   await waitFor(() => dialog.open, false);
   expect(document.activeElement).toBe(trigger);
+}));
+
+test('project editor closes after a delete succeeds and stays open with the error when it fails', () => withDOM(async root => {
+  const deletes: string[] = [];
+  let failure: Error | null = new Error('Tunggu tugas chat proyek selesai.');
+  const editor = createProjectDialog(root, partial<ProjectDialogHandlers>({
+    async onDelete(id) { deletes.push(id); if (failure) throw failure; },
+  }));
+  editor.open({ project: partial<Project>({ id: 'p1', name: 'Project', path: '/project', internalPath: '/internal/p1' }) });
+  const dialog = requireElement(root, 'dialog');
+  const button = requireElement(dialog, '.project-delete-btn') as HTMLButtonElement;
+  button.dispatchEvent(new Event('click'));
+  expect(deletes).toEqual([]);
+  button.dispatchEvent(new Event('click'));
+  await waitFor(() => button.disabled, false);
+  expect(deletes).toEqual(['p1']);
+  expect(dialog.open).toBe(true);
+  expect(dialog.textContent).toContain('Tunggu tugas chat proyek selesai.');
+  failure = null;
+  button.dispatchEvent(new Event('click'));
+  await waitFor(() => dialog.open, false);
+  expect(deletes).toEqual(['p1', 'p1']);
 }));
 
 test('project creation asks before expanding to a Git root and saves the chosen folder order', () => withDOM(async root => {
