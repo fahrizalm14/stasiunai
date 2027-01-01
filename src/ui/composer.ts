@@ -20,6 +20,7 @@ import { createSpinner } from './spinner.js';
 import { canSendTurn, normalizePermission, selectedModel } from './state.js';
 import type { AgentId, AppState, Conversation, EffortLevel, PermissionPreset } from './state.js';
 import type { ModelMenuRecord } from './model-menu.js';
+import { evaluateScopeSupport, formatScopePillLabel, resolveFolderScope } from '../core/folder-scope.js';
 import { formatCwdLabel } from './time.js';
 import type { IssueSummary } from '../core/issues.js';
 import { githubRepo } from '../core/github-links.js';
@@ -37,6 +38,7 @@ export interface ComposerHandlers {
   onEffortChange?: (effort: EffortLevel) => void;
   onPermissionChange?: (perm: PermissionPreset | null) => void;
   onOpenFolderPicker?: (currentCwd: string) => void;
+  onOpenFolderScope?: (anchor: HTMLElement) => void;
   onPickFiles?: () => boolean;
   onPickIssue?: () => void;
   onSelectProject?: (projectId: string) => void;
@@ -490,6 +492,13 @@ export function createComposer(container: HTMLElement, handlers: ComposerHandler
 
   folderPill.addEventListener('click', () => {
     if (!isReady || !lastConv) return;
+    const project = lastConv.projectId
+      ? lastState?.projects.find(item => item.id === lastConv!.projectId) ?? null
+      : null;
+    if (project && handlers.onOpenFolderScope) {
+      handlers.onOpenFolderScope(folderPill);
+      return;
+    }
     handlers.onOpenFolderPicker?.(isFreeChat(lastConv) ? '~' : lastConv.cwd || '~');
   });
 
@@ -573,7 +582,24 @@ export function createComposer(container: HTMLElement, handlers: ComposerHandler
 
     isReady = conv.loaded && !conv.archived && !state.storageOpening &&
       !['loading', 'unavailable'].includes(state.platformMode);
-    sendEnabled = canSendTurn(state, conv);
+    const activeProject = conv.projectId
+      ? state.projects.find(item => item.id === conv.projectId) ?? null
+      : null;
+    const projectFolders = activeProject?.folders ?? [];
+    const scopeCheck = activeProject && projectFolders.length > 0
+      ? resolveFolderScope(
+        { id: activeProject.id, name: activeProject.name, path: activeProject.path, internalPath: activeProject.internalPath ?? undefined },
+        projectFolders,
+        conv.selectedFolderIds,
+      )
+      : null;
+    const scopeSupport = evaluateScopeSupport({
+      agent: conv.activeAgent,
+      permission: conv.activePermission,
+      additionalDirs: conv.additionalDirs,
+      remote: conv.activeAgent === 'agy' && conv.remote,
+    });
+    sendEnabled = canSendTurn(state, conv) && (scopeCheck ? scopeCheck.valid : true) && scopeSupport.supported;
 
     // Any loaded, unarchived conversation without messages uses the centered start composer,
     // including empty chats that were already persisted (e.g. reopened or created before the first send).
@@ -604,8 +630,25 @@ export function createComposer(container: HTMLElement, handlers: ComposerHandler
 
     const cwd = conv.cwd || '~';
     const free = isFreeChat(conv);
-    folderLabel.textContent = free ? t('chat.free') : formatCwdLabel(cwd);
-    folderPill.title = free ? t('composer.menu.choose_folder') : cwd;
+    if (free) {
+      folderLabel.textContent = t('chat.free');
+      folderPill.title = t('composer.menu.choose_folder');
+      folderPill.classList.remove('is-warning');
+    } else if (activeProject) {
+      const pillInfo = formatScopePillLabel(
+        { id: activeProject.id, name: activeProject.name, path: activeProject.path, internalPath: activeProject.internalPath ?? undefined },
+        projectFolders,
+        conv.selectedFolderIds,
+        cwd,
+      );
+      folderLabel.textContent = pillInfo.text;
+      folderPill.title = pillInfo.title;
+      folderPill.classList.toggle('is-warning', Boolean(pillInfo.emptySelection));
+    } else {
+      folderLabel.textContent = formatCwdLabel(cwd);
+      folderPill.title = cwd;
+      folderPill.classList.remove('is-warning');
+    }
 
     const loading = Boolean(state.loadingModels[conv.activeAgent]);
     const unavailable = Boolean(state.modelErrors[conv.activeAgent]);

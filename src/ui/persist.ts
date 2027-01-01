@@ -15,7 +15,8 @@ import type {
 } from './state.js';
 import { storageErrorCode, waitForStorageRetry } from '../core/storage-retry.js';
 import type { Platform } from '../platform/contract.js';
-import type { ConversationRecord, CompactionRecord, ProjectRecord } from '../core/store/records.js';
+import { isScopeLocked, resolveFolderScope } from '../core/folder-scope.js';
+import type { ConversationRecord, CompactionRecord, ProjectFolderRecord, ProjectRecord } from '../core/store/records.js';
 import type { Handoff } from '../core/store/handoffs.js';
 import { appLog, errorFields } from '../core/log/logger.js';
 
@@ -62,12 +63,13 @@ const EFFORTS: readonly EffortLevel[] = ['low', 'medium', 'high', 'max'];
 const PERMISSIONS: readonly PermissionPreset[] = ['read-only', 'edit', 'ask'];
 
 /** Same mapping as the core project view: unknown stored values become null. */
-function toProject(record: ProjectRecord): Project {
+function toProject(record: ProjectRecord, folders?: ProjectFolderRecord[]): Project {
   return {
     ...record,
     defaultAgent: oneOf(record.defaultAgent, AGENTS) ?? null,
     defaultEffort: oneOf(record.defaultEffort, EFFORTS) ?? null,
     permission: oneOf(record.permission, PERMISSIONS) ?? null,
+    ...(folders ? { folders } : {}),
   };
 }
 
@@ -297,6 +299,10 @@ export function createPersistence({
         db.getSetting(DEFAULTS_SETTING, null),
         projectService.resolveDefaults(null),
       ]);
+      const hydratedProjects: Project[] = await Promise.all(projRows.map(async proj => ({
+        ...proj,
+        folders: await projectService.listFolders(proj.id).catch(() => []),
+      })));
 
       const active = store.getActiveConversation();
       if (!active.persisted && !active.messages.length && !active.projectId) {
@@ -304,7 +310,7 @@ export function createPersistence({
         configureFreeChat(active);
         onAlignModel(active);
       }
-      state.projects = projRows;
+      state.projects = hydratedProjects;
       state.globalDefaults = readGlobalDefaults(savedDefaults);
       repo = db;
       workspace = typeof db.listWorkspaceCleanup === 'function' ? createWorkspaceFiles(platform, db) : null;
@@ -410,12 +416,14 @@ export function createPersistence({
           conv.activeEffort = last.effort || conv.activeEffort;
         }
       }
-      if (locations.length === 1) {
+      conv.scopeLocations = locations;
+      if (locations.length >= 1) {
         const location = locations[0];
         conv.cwd = location.workingPath;
+        conv.additionalDirs = locations.slice(1).map(loc => loc.workingPath);
+        conv.selectedFolderIds = locations.map(loc => loc.folderId).filter((id): id is string => Boolean(id));
         if (conv.worktree && location.originPath !== conv.worktree.repo) conv.worktree.origin = location.originPath;
       }
-      else if (locations.length > 1) conv.cwd = '';
     } catch {
       conv.loadError = 'Gagal membuka riwayat. Pilih percakapan ini lagi untuk mencoba ulang.';
       return;
@@ -478,6 +486,85 @@ export function createPersistence({
     if (seq !== navigationSeq) return;
     const conv = store.addConversation({ ...defaults, projectId });
     configureFreeChat(conv);
+    if (projectId) {
+      const project = state.projects.find(item => item.id === projectId);
+      if (project) applyScopeToDraft(conv, project);
+    }
+    onAlignModel(conv);
+    store.notify();
+    void ensureModelsLoaded(conv.activeAgent);
+    return conv;
+  }
+
+  function applyScopeToDraft(conv: Conversation, project: Project, selectedIds?: readonly string[] | null): void {
+    const folders = project.folders ?? [];
+    const scope = resolveFolderScope(
+      { id: project.id, name: project.name, path: project.path, internalPath: project.internalPath ?? undefined },
+      folders,
+      selectedIds,
+    );
+    conv.cwd = scope.cwd;
+    conv.additionalDirs = scope.additionalDirs;
+    conv.selectedFolderIds = selectedIds == null ? scope.selectedIds : [...selectedIds];
+    conv.scopeLocations = undefined;
+    conv.chatBaseHead = null;
+    conv.gitBase = null;
+    conv.gitBaseFor = undefined;
+  }
+
+  async function setConversationFolders(conv: Conversation, folderIds: string[]): Promise<void> {
+    const project = conv.projectId ? state.projects.find(item => item.id === conv.projectId) : null;
+    if (!project) return;
+    applyScopeToDraft(conv, project, folderIds);
+    if (conv.persisted && repo && !isScopeLocked(conv) && conv.selectedFolderIds?.length) {
+      await repo.selectChatFolders(conv.id, conv.selectedFolderIds);
+      const locations = await repo.getEffectiveChatLocations(conv.id);
+      conv.scopeLocations = locations;
+      if (locations.length >= 1) {
+        conv.cwd = locations[0].workingPath;
+        conv.additionalDirs = locations.slice(1).map(loc => loc.workingPath);
+        conv.selectedFolderIds = locations.map(loc => loc.folderId).filter((id): id is string => Boolean(id));
+      }
+    }
+    store.notify();
+  }
+
+  async function ensureConversationFoldersPersisted(conv: Conversation): Promise<void> {
+    if (!conv.projectId || !repo || !chats) return;
+    const project = state.projects.find(item => item.id === conv.projectId);
+    const folders = project?.folders ?? [];
+    if (!project || folders.length === 0) return;
+    if (isScopeLocked(conv)) return;
+    const scope = resolveFolderScope(
+      { id: project.id, name: project.name, path: project.path, internalPath: project.internalPath ?? undefined },
+      folders,
+      conv.selectedFolderIds,
+    );
+    if (!scope.valid || scope.selectedIds.length === 0) {
+      throw new Error(scope.error || 'Pilih minimal satu folder proyek sebelum mengirim pesan.');
+    }
+    await ensureStoredConversation(store, chats, conv);
+    await repo.selectChatFolders(conv.id, scope.selectedIds);
+    const locations = await repo.getEffectiveChatLocations(conv.id);
+    conv.scopeLocations = locations;
+    if (locations.length >= 1) {
+      conv.cwd = locations[0].workingPath;
+      conv.additionalDirs = locations.slice(1).map(loc => loc.workingPath);
+      conv.selectedFolderIds = locations.map(loc => loc.folderId).filter((id): id is string => Boolean(id));
+    }
+  }
+
+  async function startNewChatWithFolders(projectId: string, folderIds: string[]): Promise<Conversation | undefined> {
+    const project = state.projects.find(item => item.id === projectId);
+    if (!project) return;
+    let defaults: ConversationDefaults | undefined;
+    try {
+      if (projects) defaults = conversationDefaults(await resolveDefaults(projectId));
+    } catch {
+      defaults = undefined;
+    }
+    const conv = store.addConversation({ ...defaults, projectId });
+    applyScopeToDraft(conv, project, folderIds);
     onAlignModel(conv);
     store.notify();
     void ensureModelsLoaded(conv.activeAgent);
@@ -800,6 +887,7 @@ export function createPersistence({
     // The chat's own permission stays when the project changes; only chats that follow defaults take the new one.
     if (conv.permissionOverride) delete defaults.activePermission;
     Object.assign(conv, defaults);
+    applyScopeToDraft(conv, project);
     onAlignModel(conv);
     store.notify();
     void ensureModelsLoaded(conv.activeAgent);
@@ -807,10 +895,12 @@ export function createPersistence({
 
   function updateProjectList(project: Project | null | undefined): void {
     if (!project) throw new Error('Proyek tidak ditemukan.');
+    const existing = state.projects.find(row => row.id === project.id);
+    const merged = project.folders ? project : (existing?.folders ? { ...project, folders: existing.folders } : project);
     const rows = state.projects.filter(row => row.id !== project.id);
-    if (!project.archived) rows.push(project);
+    if (!merged.archived) rows.push(merged);
     state.projects = rows.sort((a, b) => a.name.localeCompare(b.name, 'id') || a.id.localeCompare(b.id));
-    if (!project.archived) refreshInheritedPermissions(project.id);
+    if (!merged.archived) refreshInheritedPermissions(merged.id);
     store.notify();
   }
 
@@ -818,7 +908,8 @@ export function createPersistence({
     if (!state.storageReady) throw new Error('Penyimpanan proyek tidak tersedia.');
     const created = await requireProjects().create(input);
     if (!created) throw new Error('Gagal membuat proyek.');
-    updateProjectList(toProject(created));
+    const folders = await requireProjects().listFolders(created.id).catch(() => []);
+    updateProjectList(toProject(created, folders));
     return created.id;
   }
 
@@ -855,15 +946,14 @@ export function createPersistence({
     await operation(requireProjects(), assertIdle);
     const updated = await requireRepo().getProject(id);
     if (!updated) throw new Error('Proyek tidak ditemukan.');
-    if (updated.path !== previous) {
-      for (const conv of state.conversations.filter(conv => conv.projectId === id && !conv.persisted && !conv.worktree && isEmptyDraft(conv))) {
-        conv.cwd = updated.path || `${updated.internalPath}/workspace`;
-        conv.chatBaseHead = null;
-        conv.gitBase = null;
-        conv.gitBaseFor = undefined;
-      }
+    const folders = await requireProjects().listFolders(id).catch(() => []);
+    const nextProject = toProject(updated, folders);
+    const validIds = new Set(folders.map(folder => folder.id));
+    for (const conv of state.conversations.filter(conv => conv.projectId === id && !conv.persisted && !conv.worktree && isEmptyDraft(conv))) {
+      const kept = conv.selectedFolderIds?.filter(folderId => validIds.has(folderId));
+      applyScopeToDraft(conv, nextProject, kept?.length ? kept : null);
     }
-    updateProjectList(toProject(updated));
+    updateProjectList(nextProject);
     return updated.path;
   }
 
@@ -918,7 +1008,8 @@ export function createPersistence({
     init, refreshConversations, searchConversations, openConversation, createNewChat, ensureLoaded,
     createBackgroundChat, discardBackgroundChat,
     applyProjectToActive, renameConversation, moveConversation, togglePinConversation, archiveConversation, deleteConversation,
-    importCliSession, setConversationFolder, setConversationPermission, setChatBaseHead,
+    importCliSession, setConversationFolder, setConversationFolders, ensureConversationFoldersPersisted, startNewChatWithFolders,
+    setConversationPermission, setChatBaseHead,
     createProject, updateProject, archiveProject, deleteProject, saveGlobalDefaults, projectFolders,
     storageIssue: () => ({
       code: startupCode, folder, backups: recoveryBackups, message: state.storageError ? recoveryError || startupMessage() : '',

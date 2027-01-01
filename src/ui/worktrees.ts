@@ -73,6 +73,12 @@ export function createWorktrees({
   const cancelQueuedTasks = cancelQueuedAt ?? (queue?.cancelQueuedAt
     ? (conversationId: string, cwd: string) => queue.cancelQueuedAt!(conversationId, cwd) : null);
 
+  function isEmptyProject(conv: Conversation): boolean {
+    if (!conv.projectId) return false;
+    const project = store.state.projects.find(item => item.id === conv.projectId);
+    return Boolean(project && !project.path && !(project.folders?.length));
+  }
+
   /**
    * A draft chat whose working folder is a Git repository can choose a worktree.
    * Inspects the chat's current folder (project or picked folder) and retries once the platform is ready
@@ -81,7 +87,7 @@ export function createWorktrees({
   async function inspect(conv: Conversation): Promise<RepoInfo | null> {
     const platform = getPlatform();
     const path = conv.cwd || '~';
-    if (!platform || conv.worktree || isFreeChat(conv)) return null;
+    if (!platform || conv.worktree || isFreeChat(conv) || isEmptyProject(conv)) return null;
     if (conv.gitBaseFor === path) return conv.gitBase ?? null;
     conv.gitBaseFor = path;
     let pending = repoInfo.get(path);
@@ -108,7 +114,7 @@ export function createWorktrees({
    */
   async function startCommit(conv: Conversation): Promise<RepoInfo | null> {
     const platform = getPlatform();
-    if (!platform || conv.worktree || isFreeChat(conv)) return null;
+    if (!platform || conv.worktree || isFreeChat(conv) || isEmptyProject(conv)) return null;
     return inspectRepo(platform, conv.cwd || '~').catch(() => null);
   }
 

@@ -4,7 +4,7 @@ import { createBackgroundWork } from '../core/background-work.js';
 import { runUiUpdate } from './ui-update.js';
 import type { AgentId, AppSnapshot, StepInfo } from '../core/types.js';
 import type { Effort } from '../core/agents/models.js';
-import type { ConversationRecord } from '../core/store/records.js';
+import type { ChatWorkingLocation, ConversationRecord, ProjectFolderRecord } from '../core/store/records.js';
 import type { AccessState } from '../platform/contract.js';
 import type { Denial, PermissionBlock } from '../core/permission-block.js';
 import type { MessageQuestion } from './turn-outcome.js';
@@ -31,6 +31,7 @@ export interface Project {
   worktreePolicy?: 'ask'|'auto';
   worktreeCarryChanges?: boolean;
   setupCommand?: string | null;
+  folders?: ProjectFolderRecord[];
   createdAt: number;
   updatedAt: number;
 }
@@ -143,6 +144,12 @@ export interface Conversation {
   updatedAt: number;
   freeChatId?: string;
   cwd: string;
+  /** Additional working directories for multi-folder local chats. */
+  additionalDirs?: string[];
+  /** Selected project folder IDs for this chat's working scope. */
+  selectedFolderIds?: string[];
+  /** Persisted chat_folders locations loaded from SQLite. */
+  scopeLocations?: ChatWorkingLocation[];
   activeAgent: AgentId;
   activeModel: string;
   activeEffort: EffortLevel;
@@ -257,6 +264,11 @@ export function createConversation(defaults: Partial<Conversation> = {}): Conver
     createdAt: defaults.createdAt ?? now,
     updatedAt: defaults.updatedAt ?? now,
     cwd: defaults.cwd || '~',
+    ...(defaults.additionalDirs !== undefined ? { additionalDirs: [...defaults.additionalDirs] } : {}),
+    ...(defaults.selectedFolderIds !== undefined ? { selectedFolderIds: [...defaults.selectedFolderIds] } : {}),
+    ...(defaults.scopeLocations !== undefined ? { scopeLocations: [...defaults.scopeLocations] } : {}),
+    ...(defaults.gitBase !== undefined ? { gitBase: defaults.gitBase } : {}),
+    ...(defaults.workdirMode !== undefined ? { workdirMode: defaults.workdirMode } : {}),
     activeAgent: defaults.activeAgent || 'claude',
     activeModel: defaults.activeModel || '',
     configuredModel: Boolean(defaults.configuredModel),

@@ -52,7 +52,12 @@ export function buildArgs(opts: AgentOptions) {
   const channelTools = preset === 'edit' && claudeAsks(opts)
     ? ',AskUserQuestion,EnterPlanMode,ExitPlanMode,SendToProject,SendToProjectContext' : '';
   args.push('--disallowedTools', (preset === 'read' && !planMcp) || opts.minimal ? 'Artifact,Skill,mcp__*' : `Artifact,Skill${channelTools}`);
-  if (opts.artifactOutput && preset !== 'read') args.push('--add-dir', opts.artifactOutput);
+  const extraDirs = new Set<string>();
+  for (const dir of opts.additionalDirs ?? []) {
+    if (dir && dir !== opts.cwd) extraDirs.add(dir);
+  }
+  if (opts.artifactOutput && preset !== 'read' && opts.artifactOutput !== opts.cwd) extraDirs.add(opts.artifactOutput);
+  for (const dir of extraDirs) args.push('--add-dir', dir);
   // Without this flag the CLI denies prompts itself and never sends can_use_tool.
   if (claudeAsks(opts)) args.push('--permission-prompt-tool', 'stdio');
   // Worktree sessions must not write into the origin checkout outside their working directory.

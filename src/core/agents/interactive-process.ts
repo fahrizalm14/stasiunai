@@ -130,7 +130,7 @@ export function interactiveOptions(agent: InteractiveOptions['agent'], opts: Age
         : { ...entry, name, env: [] };
     })
     : [];
-  return { agent, cwd, servers, ...(agent === 'codex' ? { serverNames: Object.keys(serverConfig(opts, agent)) } : {}), prompt: opts.prompt, sessionId: opts.minimal ? undefined : opts.sessionId, model: opts.model,
+  return { agent, cwd, ...(opts.additionalDirs?.length ? { additionalDirs: [...opts.additionalDirs] } : {}), servers, ...(agent === 'codex' ? { serverNames: Object.keys(serverConfig(opts, agent)) } : {}), prompt: opts.prompt, sessionId: opts.minimal ? undefined : opts.sessionId, model: opts.model,
     effort: opts.effort, permission: opts.minimal ? 'read-only' : opts.permission, sideChat: Boolean(opts.sideChat),
     networkAccess: opts.networkAccess === true, mcpAccess: opts.mcpAccess === true,
     artifactOutput: opts.minimal ? undefined : opts.artifactOutput,

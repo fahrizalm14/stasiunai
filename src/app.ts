@@ -46,7 +46,9 @@ import { createSearchModal } from './ui/search-modal.js';
 import { createSidebar } from './ui/sidebar.js';
 import { createSidebarResize } from './ui/sidebar-resize.js';
 import { createMessagesView } from './ui/messages.js';
+import { evaluateScopeSupport } from './core/folder-scope.js';
 import { createComposer } from './ui/composer.js';
+import { openFolderScopeMenu } from './ui/folder-scope-menu.js';
 import { describeModelQuota, openQuotaPopover } from './ui/quota-popover.js';
 import { createContextMeter, formatCompactTokens } from './ui/context-meter.js';
 import { modeSwitchTokens } from './ui/mode-switch.js';
@@ -1157,6 +1159,15 @@ function mountChatShell() {
       alignModel(conv);
       store.notify();
       ensureModelsLoaded(agent);
+      const support = evaluateScopeSupport({
+        agent,
+        permission: conv.activePermission,
+        additionalDirs: conv.additionalDirs,
+        remote: agent === 'agy' && conv.remote,
+      });
+      if (!support.supported && support.reason) {
+        toaster?.show(support.reason, { tone: 'warning' });
+      }
     },
     onModelChange(modelId) {
       const conv = store.getActiveConversation();
@@ -1174,6 +1185,15 @@ function mountChatShell() {
       const conv = store.getActiveConversation();
       const previous = conv.activePermission;
       void persistence.setConversationPermission(conv, perm);
+      const support = evaluateScopeSupport({
+        agent: conv.activeAgent,
+        permission: conv.activePermission,
+        additionalDirs: conv.additionalDirs,
+        remote: conv.activeAgent === 'agy' && conv.remote,
+      });
+      if (!support.supported && support.reason) {
+        toaster?.show(support.reason, { tone: 'warning' });
+      }
       const tokens = modeSwitchTokens(conv, previous, conv.activePermission);
       if (!tokens) return;
       toaster?.show(t('mode_switch.cost', { count: formatCompactTokens(tokens) }), {
@@ -1200,6 +1220,42 @@ function mountChatShell() {
         },
       });
       return true;
+    },
+    onOpenFolderScope(anchor) {
+      const conv = store.getActiveConversation();
+      const project = conv.projectId
+        ? store.state.projects.find(item => item.id === conv.projectId) ?? null
+        : null;
+      if (!project) return;
+      void (async () => {
+        const folders = store.state.storageReady
+          ? await persistence.projectFolders.list(project.id).catch(() => project.folders ?? [])
+          : (project.folders ?? []);
+        project.folders = folders;
+        openFolderScopeMenu(popoverMenu, {
+          anchor,
+          project,
+          folders,
+          conv,
+          async onChangeSelection(folderIds) {
+            try {
+              await persistence.setConversationFolders(conv, folderIds);
+            } catch (error) {
+              toaster?.show(errorMessage(error) || 'Gagal mengubah cakupan folder.', { tone: 'warning' });
+            }
+          },
+          async onStartNewChat(folderIds) {
+            await persistence.startNewChatWithFolders(project.id, folderIds);
+          },
+          onManageFolders() {
+            projectDialog.open({
+              project,
+              storageReady: store.state.storageReady,
+              globalAgent: store.state.globalDefaults?.agent,
+            });
+          },
+        });
+      })();
     },
     onOpenFolderPicker(currentCwd) {
       const conv = store.getActiveConversation();

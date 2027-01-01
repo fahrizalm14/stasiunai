@@ -5,7 +5,8 @@ import { createUiButton } from './primitives.js';
 import { createIcon } from './icons.js';
 import { t } from '../core/i18n/index.js';
 import { formatCwdLabel } from './time.js';
-import type { Conversation } from './state.js';
+import { explainWorktreeNonGitExclusions, resolveFolderScope } from '../core/folder-scope.js';
+import type { Conversation, Project } from './state.js';
 import type { PopoverMenuItem } from './popover.js';
 import type { ToastOptions } from './toast.js';
 import type { createWorktreeDialog } from './worktree-dialog.js';
@@ -35,13 +36,14 @@ export interface WorktreePillDeps {
     }) => unknown;
   };
   dialog: ReturnType<typeof createWorktreeDialog>;
+  getProject?: (conv: Conversation) => Project | null;
   toast?: (message: string, options?: ToastOptions) => void;
 }
 
 /** Longer lists are summarised so the dialog stays usable. */
 const MAX_LISTED_IGNORED = 100;
 
-export function createWorktreePill({ worktrees, popover, dialog, toast = () => {} }: WorktreePillDeps) {
+export function createWorktreePill({ worktrees, popover, dialog, getProject, toast = () => {} }: WorktreePillDeps) {
   const pill = createUiButton({ variant: 'custom', className: 'composer-pill pill-worktree' });
   pill.setAttribute('aria-haspopup', 'menu');
   pill.hidden = true;
@@ -222,6 +224,21 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
         },
       ];
     }
+    const project = getProject?.(current) ?? null;
+    const projectFolders = project?.folders ?? [];
+    const selectedScope = project && projectFolders.length > 0
+      ? resolveFolderScope(
+        { id: project.id, name: project.name, path: project.path, internalPath: project.internalPath ?? undefined },
+        projectFolders,
+        current.selectedFolderIds,
+      )
+      : null;
+    const selectedFolders = selectedScope
+      ? projectFolders.filter(folder => selectedScope.selectedIds.includes(folder.id))
+      : [];
+    const exclusion = selectedFolders.length > 0
+      ? explainWorktreeNonGitExclusions(selectedFolders)
+      : null;
     const inWorktree = Boolean(current.worktree) || (draft && current.workdirMode === 'worktree');
     const items: PopoverMenuItem[] = [
       { sectionLabel: 'Folder kerja chat' },
@@ -235,7 +252,9 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
       },
       {
         label: 'Worktree terpisah', icon: 'git-branch', role: 'menuitemradio', checked: inWorktree,
+        disabled: Boolean(exclusion && !exclusion.hasGit),
         description: current.worktree ? formatCwdLabel(current.worktree.path)
+          : exclusion?.message ? exclusion.message
           : `Salinan baru dari commit ${current.gitBase?.label ?? ''}`.trim(),
         onSelect: () => {
           if (current.worktree) return;
@@ -264,7 +283,9 @@ export function createWorktreePill({ worktrees, popover, dialog, toast = () => {
   function render(force = false): void {
     if (!conv) return;
     const current = conv;
-    const visible = Boolean(current.worktree || current.gitBase);
+    const project = getProject?.(current) ?? null;
+    const isEmptyProject = Boolean(project && !project.path && !(project.folders?.length));
+    const visible = !isEmptyProject && Boolean(current.worktree || current.gitBase);
     const info = describe(current);
     const key = JSON.stringify([current.id, visible, info, current.running, working, current.loaded]);
     if (!force && key === lastKey) return;
