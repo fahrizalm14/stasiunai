@@ -494,6 +494,7 @@ for (const reason of ['running', 'queue', 'background', 'approval', 'blocked', '
 
 test('editing a project folder changes the default and preserves existing chats and worktree sessions', () => withStoreDir(async dir => {
   const platform = createNodePlatform();
+  platform.fs.home = async () => dir;
   const before = `${dir}/before`;
   const after = `${dir}/after`;
   await Promise.all([platform.fs.mkdirp(before), platform.fs.mkdirp(after)]);
@@ -528,9 +529,9 @@ test('editing a project folder changes the default and preserves existing chats 
 
   await persistence.updateProject(project.id, { path: after });
   expect(store.getActiveConversation()).toBe(liveChat);
-  expect(draft).toMatchObject({ cwd: after, chatBaseHead: null });
-  expect(visibleFolders.at(-1)).toBe(before);
-  expect(liveChat).toMatchObject({ cwd: before, chatBaseHead: 'old-base' });
+  expect(draft).toMatchObject({ cwd: `${project.internalPath}/workspace`, additionalDirs: [after], chatBaseHead: null });
+  expect(visibleFolders.at(-1)).toBe(`${project.internalPath}/workspace`);
+  expect(liveChat).toMatchObject({ cwd: `${project.internalPath}/workspace`, additionalDirs: [before], chatBaseHead: 'old-base' });
   expect(liveChat.sessions).toEqual({ codex: 'project-session' });
   expect(liveWorktree).toMatchObject({ cwd: `${dir}/worktree`, sessions: { codex: 'worktree-session' } });
   expect((await repo.listLatestAgentSessions(chat.id)).map(row => row.sessionId)).toEqual(['project-session']);
@@ -543,12 +544,13 @@ test('editing a project folder changes the default and preserves existing chats 
   const freshPersistence = createPersistence({ store: freshStore, openStoreImpl: async () => repo });
   await freshPersistence.init(bridge);
   await freshPersistence.openConversation(chat.id);
-  expect(freshStore.getActiveConversation()).toMatchObject({ cwd: before, chatBaseHead: 'old-base' });
+  expect(freshStore.getActiveConversation()).toMatchObject({ cwd: `${project.internalPath}/workspace`, additionalDirs: [before], chatBaseHead: 'old-base' });
   expect(freshStore.getActiveConversation().sessions).toEqual({ codex: 'project-session' });
 }), 20_000);
 
 test('moveConversation syncs folder, ends sessions when folder changes, and matches reload', () => withStoreDir(async dir => {
   const platform = createNodePlatform();
+  platform.fs.home = async () => dir;
   const repo = await openStore(platform, { dir });
   const projA = await repo.createProject({ name: 'Alpha', path: '/proj/alpha' });
   const projASame = await repo.createProject({ name: 'Alpha Copy', path: '/proj/alpha' });
@@ -569,14 +571,15 @@ test('moveConversation syncs folder, ends sessions when folder changes, and matc
 
   const store = createStore();
   const persistence = createPersistence({ store, openStoreImpl: async () => repo });
-  await persistence.init(makePartialPlatform({ kind: 'bridge' }));
+  await persistence.init(makePartialPlatform({ ...platform, kind: 'bridge' }));
   await persistence.openConversation(conv.id);
 
   // Sessions belong to the old project's settings, so even the same folder starts fresh.
   await persistence.moveConversation(conv.id, projASame.id);
   const movedSame = store.state.conversations.find(c => c.id === conv.id)!;
   expect(movedSame.projectId).toBe(projASame.id);
-  expect(movedSame.cwd).toBe('/proj/alpha');
+  expect(movedSame.cwd).toBe(`${projASame.internalPath}/workspace`);
+  expect(movedSame.additionalDirs).toEqual(['/proj/alpha']);
   expect(movedSame.sessions).toEqual({});
   expect(await sessionMap(conv.id)).toEqual({});
 
@@ -584,7 +587,8 @@ test('moveConversation syncs folder, ends sessions when folder changes, and matc
   await persistence.moveConversation(conv.id, projB.id);
   const movedDiff = store.state.conversations.find(c => c.id === conv.id)!;
   expect(movedDiff.projectId).toBe(projB.id);
-  expect(movedDiff.cwd).toBe('/proj/beta');
+  expect(movedDiff.cwd).toBe(`${projB.internalPath}/workspace`);
+  expect(movedDiff.additionalDirs).toEqual(['/proj/beta']);
   expect(movedDiff.sessions).toEqual({});
   expect(movedDiff.messages.map(m => m.text)).toEqual(['Pertanyaan', 'Jawaban']);
   expect(await sessionMap(conv.id)).toEqual({});
@@ -592,17 +596,19 @@ test('moveConversation syncs folder, ends sessions when folder changes, and matc
   // Fresh store reload sees the exact same folder and sessions.
   const reloadedStore = createStore();
   const reloadedPersistence = createPersistence({ store: reloadedStore, openStoreImpl: async () => repo });
-  await reloadedPersistence.init(makePartialPlatform({ kind: 'bridge' }));
+  await reloadedPersistence.init(makePartialPlatform({ ...platform, kind: 'bridge' }));
   await reloadedPersistence.openConversation(conv.id);
   const reloaded = reloadedStore.getActiveConversation();
   expect(reloaded.projectId).toBe(projB.id);
-  expect(reloaded.cwd).toBe('/proj/beta');
+  expect(reloaded.cwd).toBe(`${projB.internalPath}/workspace`);
+  expect(reloaded.additionalDirs).toEqual(['/proj/beta']);
   expect(reloaded.sessions).toEqual({});
   expect(reloaded.messages.map(m => m.text)).toEqual(['Pertanyaan', 'Jawaban']);
 }), 20_000);
 
 test('moveConversation keeps worktree chats in place, loads unloaded chats first, and blocks active work with reason', () => withStoreDir(async dir => {
   const platform = createNodePlatform();
+  platform.fs.home = async () => dir;
   const repo = await openStore(platform, { dir });
   const projA = await repo.createProject({ name: 'Alpha', path: '/proj/alpha' });
   const projB = await repo.createProject({ name: 'Beta', path: '/proj/beta' });
@@ -645,7 +651,7 @@ test('moveConversation keeps worktree chats in place, loads unloaded chats first
     openStoreImpl: async () => wrappedRepo,
     hasQueuedWork: id => queuedIds.has(id),
   });
-  await persistence.init(makePartialPlatform({ kind: 'bridge' }));
+  await persistence.init(makePartialPlatform({ ...platform, kind: 'bridge' }));
 
   // Unloaded worktree chat loads first, then stays put until it is handed back.
   const liveWt = store.state.conversations.find(c => c.id === wtConv.id)!;
@@ -669,7 +675,8 @@ test('moveConversation keeps worktree chats in place, loads unloaded chats first
   expect(events.indexOf(`load:${unloadedConv.id}`)).toBeGreaterThanOrEqual(0);
   expect(events.indexOf(`load:${unloadedConv.id}`)).toBeLessThan(events.indexOf(`move:${unloadedConv.id}`));
   expect(liveUnloaded.projectId).toBe(projB.id);
-  expect(liveUnloaded.cwd).toBe('/proj/beta');
+  expect(liveUnloaded.cwd).toBe(`${projB.internalPath}/workspace`);
+  expect(liveUnloaded.additionalDirs).toEqual(['/proj/beta']);
   expect(liveUnloaded.sessions).toEqual({});
   expect(await sessionMap(unloadedConv.id)).toEqual({});
 
@@ -685,7 +692,8 @@ test('moveConversation keeps worktree chats in place, loads unloaded chats first
     }
     await persistence.moveConversation(busyConv.id, projB.id);
     expect(liveBusy.projectId).toBe(projA.id);
-    expect(liveBusy.cwd).toBe('/proj/alpha');
+    expect(liveBusy.cwd).toBe(`${projA.internalPath}/workspace`);
+    expect(liveBusy.additionalDirs).toEqual(['/proj/alpha']);
     expect(liveBusy.sessions).toEqual({ claude: 'busy-sess' });
     expect(store.state.historyError).toContain('Tunggu tugas chat ini selesai');
     expect(store.state.historyError).not.toBe('Gagal mengubah percakapan. Coba lagi.');
@@ -697,6 +705,7 @@ test('moveConversation keeps worktree chats in place, loads unloaded chats first
 
 test('project drafts include all folders, retain explicit selection and preserve earlier chat scopes', () => withStoreDir(async dir => {
   const platform = createNodePlatform();
+  platform.fs.home = async () => dir;
   const web = `${dir}/web`;
   const api = `${dir}/api`;
   await Promise.all([platform.fs.mkdirp(web), platform.fs.mkdirp(api)]);
@@ -710,16 +719,19 @@ test('project drafts include all folders, retain explicit selection and preserve
   await persistence.init(makePartialPlatform({ ...platform, kind: 'bridge' }));
   const draft = await persistence.createNewChat(project.id);
   if (!draft) throw new Error('Expected draft');
-  expect(draft.cwd).toBe(web);
-  expect(draft.additionalDirs).toEqual([api]);
+  expect(draft.cwd).toBe(`${project.internalPath}/workspace`);
+  expect(draft.additionalDirs).toEqual([web, api]);
   const docs = `${dir}/docs`;
   await platform.fs.mkdirp(docs);
   await persistence.projectFolders.add(project.id, docs);
-  expect(draft.additionalDirs).toEqual([api, docs]);
+  expect(draft.additionalDirs).toEqual([web, api, docs]);
   await persistence.ensureConversationFoldersPersisted(draft);
   expect((await repo.getEffectiveChatLocations(draft.id)).map(loc => loc.workingPath)).toEqual([web, api, docs]);
   await persistence.setConversationFolders(draft, [apiId]);
-  expect(draft.cwd).toBe(api);
-  expect(draft.additionalDirs).toEqual([]);
+  expect(draft.cwd).toBe(`${project.internalPath}/workspace`);
+  expect(draft.additionalDirs).toEqual([api]);
+  await persistence.setConversationFolders(draft, []);
+  expect(draft.additionalDirs).toEqual([web, api, docs]);
+  expect((await repo.getEffectiveChatLocations(draft.id)).map(loc => loc.workingPath)).toEqual([web, api, docs]);
   expect((await repo.getEffectiveChatLocations(old!.id)).map(loc => loc.workingPath)).toEqual([web]);
 }));

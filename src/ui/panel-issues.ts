@@ -327,10 +327,10 @@ export function createIssuesTab<C extends IssueConversation = IssueConversation>
 
   return {
     /** Another folder means another repo: forget the old list. It loads again once the tab is shown. */
-    setConversation(next: C | null) {
+    setConversation(next: C | null, repository?: string) {
       if (next !== conv && linkedDetail) closeDetail();
       conv = next;
-      const nextFolder = next?.worktree?.repo || next?.cwd || '~';
+      const nextFolder = repository || next?.worktree?.repo || next?.cwd || '~';
       if (nextFolder === folder) return;
       folder = nextFolder;
       listToken += 1;

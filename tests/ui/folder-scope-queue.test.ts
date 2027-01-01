@@ -45,9 +45,11 @@ const until = async (check: () => unknown, label = 'condition') => {
   }
 };
 
-async function createEnv(dir: string) {
-  const repo = await openStore(nodePlatform, { dir });
-  const chats = createConversationService(nodePlatform, repo);
+async function createEnv(dir: string, workspaceMode = false) {
+  const platform = createNodePlatform();
+  platform.fs.home = async () => dir;
+  const repo = await openStore(platform, { dir });
+  const chats = createConversationService(platform, repo);
   const store = createStore();
   store.state.platformMode = 'bridge';
   store.state.modelsByAgent.claude = [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }];
@@ -58,7 +60,8 @@ async function createEnv(dir: string) {
   let queue: ReturnType<typeof createTaskQueue>;
   const turns = createChatTurns({
     store,
-    getPlatform: () => makePartialPlatform({
+    getExtensionRepo: () => workspaceMode ? repo : null,
+    getPlatform: () => workspaceMode ? platform : makePartialPlatform({
       kind: 'bridge',
       fs: {
         ...nodePlatform.fs,
@@ -237,3 +240,23 @@ describe('multi-folder queue reservation and cross-project locking', () => {
     expect(store.state.conversations.length).toBeGreaterThan(0);
   }));
 });
+
+test('runs a queued project turn from the workspace with all linked folders', () => withStoreDir(async dir => {
+  const root = await realpath(dir);
+  const web = join(root, 'web');
+  const api = join(root, 'api');
+  await Promise.all([mkdir(web), mkdir(api)]);
+  const { repo, queue, agent, makeChat } = await createEnv(root, true);
+  const project = (await repo.createProject({ name: 'Project', additionalFolders: [web, api] }))!;
+  const cwd = `${project.internalPath}/workspace`;
+  const conv = makeChat({ projectId: project.id, cwd, additionalDirs: [web, api] });
+  await repo.createConversation({ id: conv.id, projectId: project.id });
+  conv.persisted = true;
+  await repo.selectChatFolders(conv.id, (await repo.listProjectFolders(project.id)).map(folder => folder.id));
+  await queue.submit(conv, { prompt: 'inspect both folders' });
+  await until(() => agent.runs.length === 1, 'workspace turn started');
+  expect(agent.runs[0].options.cwd).toBe(cwd);
+  expect(agent.runs[0].options.additionalDirs).toEqual([web, api]);
+  agent.runs[0].release([{ type: 'text', delta: 'Done' }]);
+  await until(() => !conv.running);
+}), 20000);

@@ -54,7 +54,7 @@ export function planMove(
   const folders = project.folders ?? [];
   const base = { projectId: project.id, folderPath: null, permission, ownFolder: false };
   if (!folders.length) {
-    const cwd = project.path || (project.internalPath ? `${project.internalPath.replace(/\/+$/, '')}/workspace` : '~');
+    const cwd = (project.internalPath ? `${project.internalPath.replace(/\/+$/, '')}/workspace` : project.path || '~');
     return { ...base, folderIds: null, cwd, additionalDirs: [] };
   }
   const scope = resolveFolderScope(

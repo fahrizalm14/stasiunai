@@ -15,7 +15,7 @@ import type {
 } from './state.js';
 import { storageErrorCode, waitForStorageRetry } from '../core/storage-retry.js';
 import type { Platform } from '../platform/contract.js';
-import { isScopeLocked, resolveFolderScope } from '../core/folder-scope.js';
+import { isScopeLocked, resolveFolderScope, workingDirectories } from '../core/folder-scope.js';
 import { ChatMoveError } from '../core/store/chat-move.js';
 import { applyMove, moveBlockReason, planMove, type MoveChatOptions, type MovePlan } from './move-chat.js';
 import type { ChatWorkingLocation, ConversationRecord, CompactionRecord, ProjectFolderRecord, ProjectRecord } from '../core/store/records.js';
@@ -384,6 +384,19 @@ export function createPersistence({
     return defaults;
   }
 
+  function restoreLocations(conv: Conversation, locations: NonNullable<Conversation['scopeLocations']>) {
+    conv.scopeLocations = locations;
+    const project = state.projects.find(item => item.id === conv.projectId);
+    if (!locations.length) {
+      if (project && !conv.worktree && !isScopeLocked(conv)) applyScopeToDraft(conv, project);
+      return;
+    }
+    const paths = locations.map(loc => loc.workingPath);
+    Object.assign(conv, workingDirectories(conv.worktree ? null : project?.internalPath, paths));
+    conv.selectedFolderIds = locations.map(loc => loc.folderId).filter((id): id is string => Boolean(id));
+    if (conv.worktree && locations[0].originPath !== conv.worktree.repo) conv.worktree.origin = locations[0].originPath;
+  }
+
   async function loadConversation(conv: Conversation): Promise<void> {
     conv.loadError = '';
     store.notify();
@@ -417,14 +430,7 @@ export function createPersistence({
           conv.activeEffort = last.effort || conv.activeEffort;
         }
       }
-      conv.scopeLocations = locations;
-      if (locations.length >= 1) {
-        const location = locations[0];
-        conv.cwd = location.workingPath;
-        conv.additionalDirs = locations.slice(1).map(loc => loc.workingPath);
-        conv.selectedFolderIds = locations.map(loc => loc.folderId).filter((id): id is string => Boolean(id));
-        if (conv.worktree && location.originPath !== conv.worktree.repo) conv.worktree.origin = location.originPath;
-      }
+      restoreLocations(conv, locations);
     } catch {
       conv.loadError = 'Gagal membuka riwayat. Pilih percakapan ini lagi untuk mencoba ulang.';
       return;
@@ -506,7 +512,7 @@ export function createPersistence({
     );
     conv.cwd = scope.cwd;
     conv.additionalDirs = scope.additionalDirs;
-    conv.selectedFolderIds = selectedIds == null ? scope.selectedIds : [...selectedIds];
+    conv.selectedFolderIds = scope.valid ? scope.selectedIds : [...(selectedIds ?? [])];
     conv.scopeLocations = undefined;
     conv.chatBaseHead = null;
     conv.worktreeGitPaths = undefined;
@@ -518,15 +524,10 @@ export function createPersistence({
     const project = conv.projectId ? state.projects.find(item => item.id === conv.projectId) : null;
     if (!project) return;
     applyScopeToDraft(conv, project, folderIds);
-    if (conv.persisted && repo && !isScopeLocked(conv) && conv.selectedFolderIds?.length) {
+    if (conv.cwd && conv.persisted && repo && !isScopeLocked(conv) && conv.selectedFolderIds?.length) {
       await repo.selectChatFolders(conv.id, conv.selectedFolderIds);
       const locations = await repo.getEffectiveChatLocations(conv.id);
-      conv.scopeLocations = locations;
-      if (locations.length >= 1) {
-        conv.cwd = locations[0].workingPath;
-        conv.additionalDirs = locations.slice(1).map(loc => loc.workingPath);
-        conv.selectedFolderIds = locations.map(loc => loc.folderId).filter((id): id is string => Boolean(id));
-      }
+      restoreLocations(conv, locations);
     }
     store.notify();
   }
@@ -543,17 +544,12 @@ export function createPersistence({
       conv.selectedFolderIds,
     );
     if (!scope.valid || scope.selectedIds.length === 0) {
-      throw new Error(scope.error || 'Pilih minimal satu folder proyek sebelum mengirim pesan.');
+      throw new Error(scope.error || 'Cakupan folder sudah berubah. Pilih ulang folder proyek.');
     }
     await ensureStoredConversation(store, chats, conv);
     await repo.selectChatFolders(conv.id, scope.selectedIds);
     const locations = await repo.getEffectiveChatLocations(conv.id);
-    conv.scopeLocations = locations;
-    if (locations.length >= 1) {
-      conv.cwd = locations[0].workingPath;
-      conv.additionalDirs = locations.slice(1).map(loc => loc.workingPath);
-      conv.selectedFolderIds = locations.map(loc => loc.folderId).filter((id): id is string => Boolean(id));
-    }
+    restoreLocations(conv, locations);
   }
 
   async function startNewChatWithFolders(projectId: string, folderIds: string[]): Promise<Conversation | undefined> {
@@ -880,7 +876,7 @@ export function createPersistence({
       defaults = conversationDefaults(await resolveDefaults(projectId));
     } else {
       defaults = {
-        cwd: project.path || (project.internalPath ? `${project.internalPath}/workspace` : undefined),
+        cwd: project.internalPath ? `${project.internalPath}/workspace` : project.path || undefined,
         ...(project.defaultAgent ? { activeAgent: project.defaultAgent } : {}),
         ...(project.defaultModel ? { activeModel: project.defaultModel, configuredModel: true } : {}),
         ...(project.defaultEffort ? { activeEffort: project.defaultEffort } : {}),
@@ -931,16 +927,14 @@ export function createPersistence({
         throw new Error('Tunggu tugas chat proyek selesai sebelum mengubah folder proyek.');
       }
     });
-    const cwd = updated?.path || (updated?.internalPath ? `${updated.internalPath}/workspace` : '');
-    if (cwd && updated?.path !== previousPath) {
-      for (const conv of affectedChats().filter(isEmptyDraft)) {
-        conv.cwd = cwd;
-        conv.chatBaseHead = null;
-        conv.gitBase = null;
-        conv.gitBaseFor = undefined;
-      }
+    if (!updated) return;
+    const changed = updated.path !== previousPath;
+    const next = toProject(updated, changed ? await requireProjects().listFolders(id) : undefined);
+    if (changed) {
+      for (const conv of affectedChats().filter(isEmptyDraft)) applyScopeToDraft(conv, next);
     }
-    updateProjectList(updated ? toProject(updated) : null);
+    updateProjectList(next);
+
   }
 
   async function mutateProjectFolders(id: string, operation: (service: ProjectService, assertIdle: () => void) => Promise<unknown>) {

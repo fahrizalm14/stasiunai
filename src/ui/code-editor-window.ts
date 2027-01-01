@@ -61,6 +61,7 @@ export function createCodeEditorWindow(opts: {
   onFilesChanged?: () => void,
   onOpenInArtifacts?: (absPath: string) => Promise<boolean> | void,
   cwd?: string,
+  openLinkedFile?: (root: string, relPath: string) => Promise<boolean>,
   windowSlot?: number,
   titleId?: string,
   registerShortcut?: boolean,
@@ -955,6 +956,33 @@ export function createCodeEditorWindow(opts: {
     confirmDialog,
   });
 
+  // Keep editor tabs, unsaved buffers and Git state bound to their own root.
+  const linkedTrees = new Map<string, { el: HTMLElement, tree: ReturnType<typeof createEditorTree> }>();
+  function setLinkedRoots(paths: string[]) {
+    if (JSON.stringify([...linkedTrees.keys()]) === JSON.stringify(paths)) return;
+    for (const entry of linkedTrees.values()) {
+      entry.tree.destroy();
+      entry.el.remove();
+    }
+    linkedTrees.clear();
+    explorerEl.classList.toggle('has-linked-roots', paths.length > 0);
+    for (const path of paths) {
+      const el = document.createElement('section');
+      const linked = createEditorTree(el, {
+        getPlatform, getCwd: () => path,
+        onOpenFile: rel => opts.openLinkedFile?.(path, rel),
+        onOpenInArtifacts: opts.onOpenInArtifacts,
+        onFilesMutated: opts.onFilesChanged,
+        toast: opts.toast, copyText, openMenu: opts.openMenu, promptDialog, confirmDialog,
+      });
+      el.classList.add('editor-linked-root');
+      el.setAttribute('aria-label', path);
+      explorerEl.append(el);
+      linkedTrees.set(path, { el, tree: linked });
+      linked.setRoot(path, { loadNow: win.isOpen() });
+    }
+  }
+
   const gitState = createEditorGit({
     getPlatform,
     getCwd: () => activeCwd,
@@ -1068,6 +1096,7 @@ export function createCodeEditorWindow(opts: {
     if (next) {
       win.open();
       tree.setRoot(activeCwd, { loadNow: true });
+      for (const [path, entry] of linkedTrees) entry.tree.setRoot(path);
       surface?.refresh();
       void gitState.refresh();
       opts.onOpenChange?.(true);
@@ -1092,6 +1121,7 @@ export function createCodeEditorWindow(opts: {
     updateTitle();
     syncToggle();
     tree.translate();
+    for (const entry of linkedTrees.values()) entry.tree.translate();
     wrapBtn.title = t('editor.word_wrap');
     wrapBtn.setAttribute('aria-label', t('editor.word_wrap'));
     viewSwitch.setAttribute('aria-label', t('editor.view_mode_aria'));
@@ -1132,6 +1162,7 @@ export function createCodeEditorWindow(opts: {
   return {
     el: win.el,
     toggleBtn,
+    setLinkedRoots,
     isOpen: win.isOpen,
     setOpen,
     toggle: () => setOpen(!win.isOpen()),
@@ -1151,7 +1182,7 @@ export function createCodeEditorWindow(opts: {
     async onTurnDone(conv: { cwd?: string | null } | null) {
       if (!win.isOpen()) return;
       if ((conv?.cwd || '~') !== activeCwd) return;
-      await tree.refreshExpanded();
+      await Promise.all([tree.refreshExpanded(), ...[...linkedTrees.values()].map(entry => entry.tree.refreshExpanded())]);
       void gitState.refresh();
       const platform = getPlatform();
       if (!platform) return;
@@ -1195,6 +1226,7 @@ export function createCodeEditorWindow(opts: {
       gitState.destroy();
       window.removeEventListener('pointerup', endSplit);
       tree.destroy();
+      for (const entry of linkedTrees.values()) entry.tree.destroy();
       preview.destroy();
       surface.destroy();
       promptDialog.destroy?.();

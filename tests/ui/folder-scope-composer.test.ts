@@ -41,7 +41,7 @@ const emptyProject: Project = partial<Project>({
 });
 
 describe('folder-scope-menu UI', () => {
-  test('renders checkboxes, Git branch, Select All toggle, Manage Folders, and min-1 warning', () => withDOM((root) => {
+  test('renders checkboxes, Git branch, Select All toggle, Manage Folders, and implicit full scope', () => withDOM((root) => {
     const popover = createPopover(root);
     const anchor = document.createElement('button');
     root.appendChild(anchor);
@@ -70,25 +70,29 @@ describe('folder-scope-menu UI', () => {
     expect(menu!.textContent).toContain('Cakupan folder proyek');
     expect(menu!.textContent).toContain('main');
     expect(menu!.textContent).toContain('feat/v2');
-    expect(menu!.textContent).toContain('Utama');
+    expect(menu!.textContent).toContain('Tanpa pilihan');
 
     // Click "Pilih semua" -> selects all 3 folders
     const selectAllBtn = menu!.querySelector('.folder-scope-select-all');
     expect(selectAllBtn?.textContent).toBe('Pilih semua');
     selectAllBtn!.dispatchEvent(new Event('click', { bubbles: true }));
     expect(selections.at(-1)).toEqual(['f-web', 'f-api', 'f-docs']);
-    expect(menu!.querySelector('.folder-scope-select-all')?.textContent).toBe('Folder utama saja');
+    expect(menu!.querySelector('.folder-scope-select-all')?.textContent).toBe('Hapus pilihan');
 
-    // Click "Folder utama saja" -> returns to primary only
+    // Click "Hapus pilihan" -> restores implicit full scope
     menu!.querySelector('.folder-scope-select-all')!.dispatchEvent(new Event('click', { bubbles: true }));
-    expect(selections.at(-1)).toEqual(['f-web']);
+    expect(selections.at(-1)).toEqual([]);
 
-    // Uncheck the only selected folder -> shows min-1 validation warning
+    // A single selection narrows scope, clearing it restores the full project.
+    const first = menu!.querySelectorAll('.folder-scope-checkbox')[0];
+    first.checked = true;
+    first.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(selections.at(-1)).toEqual(['f-web']);
     const checkboxes = menu!.querySelectorAll('.folder-scope-checkbox');
     checkboxes[0].checked = false;
     checkboxes[0].dispatchEvent(new Event('change', { bubbles: true }));
     expect(selections.at(-1)).toEqual([]);
-    expect(menu!.querySelector('.is-error')?.textContent).toContain('minimal satu folder');
+    expect(menu!.querySelector('.is-error')).toBeNull();
 
     // Click "Kelola folder"
     const manageBtn = menu!.querySelector('.folder-scope-manage');

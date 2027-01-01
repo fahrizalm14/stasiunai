@@ -114,12 +114,7 @@ export function createMoveChatDialog(host: HTMLElement, handlers: MoveChatDialog
       box.checked = selected.has(folder.id);
       box.addEventListener('change', () => {
         if (box.checked) selected.add(folder.id);
-        else if (selected.size > 1) selected.delete(folder.id);
-        else {
-          box.checked = true;
-          showError('Pilih minimal satu folder tujuan.');
-          return;
-        }
+        else selected.delete(folder.id);
         folderIds = folders.filter(item => selected.has(item.id)).map(item => item.id);
         void renderDetails();
       });

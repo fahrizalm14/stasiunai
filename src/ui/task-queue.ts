@@ -264,7 +264,10 @@ export function createTaskQueue({
           if (!conv.loaded) await ensureLoaded(conv);
           // Restored queue rows from SQLite carry primary cwd; hydrate additionalDirs from loaded chat_folders.
           if (!head.context.additionalDirs?.length && conv.additionalDirs?.length) {
-            head.context = { ...head.context, additionalDirs: [...conv.additionalDirs] };
+            const project = store.state.projects.find(entry => entry.id === conv.projectId);
+            const legacy = !conv.worktree && project?.internalPath && conv.cwd === `${project.internalPath}/workspace`
+              && head.context.cwd === conv.additionalDirs[0];
+            head.context = { ...head.context, cwd: legacy ? conv.cwd : head.context.cwd, additionalDirs: [...conv.additionalDirs] };
           }
           // Loading history is an await: the chat, its folders, and any folder owner are checked again.
           // A head cancelled while the history loaded is no longer in the queue and must not start.
@@ -384,14 +387,14 @@ export function createTaskQueue({
       }
       for (const item of matching) {
         const cwd = written.get(item.id);
-        if (item.persisted && cwd !== undefined) item.context = { ...item.context, cwd };
-        else if (!item.persisted) item.context = { ...item.context, cwd: toCwd };
+        if (item.persisted && cwd !== undefined) item.context = { ...item.context, cwd, additionalDirs: undefined };
+        else if (!item.persisted) item.context = { ...item.context, cwd: toCwd, additionalDirs: undefined };
       }
       if (queuedAt(conversationId, fromCwd).length) throw new Error('Sebagian tugas masih memakai folder worktree lama.');
       store.notify();
       return rows.length;
     }
-    for (const item of matching) item.context = { ...item.context, cwd: toCwd };
+    for (const item of matching) item.context = { ...item.context, cwd: toCwd, additionalDirs: undefined };
     store.notify();
     return matching.length;
   }

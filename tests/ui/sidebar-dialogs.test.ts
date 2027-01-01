@@ -254,13 +254,12 @@ test('project creation asks before expanding to a Git root and saves the chosen 
   expect(calls).toEqual([]);
   expect(dialog.textContent).toContain('Pilih dulu root repository');
   click('Gunakan root repository');
-  await waitFor(() => dialog.textContent?.includes('webUtama'), true);
+  await waitFor(() => dialog.textContent?.includes('/web'), true);
   click('Tambah folder lokal');
   await waitFor(() => dialog.textContent?.includes('/api'), true);
-  click('Jadikan utama');
-  await waitFor(() => dialog.textContent?.includes('apiUtama'), true);
+  expect(dialog.textContent).not.toContain('Jadikan utama');
   requireElement(dialog, 'form').dispatchEvent(new Event('submit', { cancelable: true }));
-  expect(calls).toMatchObject([{ name: 'Proyek', path: '/api', additionalFolders: ['/web'] }]);
+  expect(calls).toMatchObject([{ name: 'Proyek', path: '/web', additionalFolders: ['/api'] }]);
 }));
 
 test('project dialog supports Clone URL with preview/retry and GitHub CLI recheck flow', () => withDOM(async root => {

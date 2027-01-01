@@ -68,6 +68,21 @@ describe('folderKey', () => {
 });
 
 describe('ui/code-editor-manager', () => {
+  test('linked roots follow the active scope without discarding open files', () => withDOM(async root => {
+    const { manager } = setup(root);
+    manager.setConversation({ cwd: '/projA', additionalDirs: ['/projB'] });
+    manager.setOpen(true);
+    const win = must(manager.getWindow('/projA'), 'workspace');
+    expect(win.el.querySelector('.editor-linked-root')?.getAttribute('aria-label')).toBe('/projB');
+    await manager.openFile('app.js', '/projB');
+    const linked = must(manager.getWindow('/projB'), 'linked folder');
+    edit(linked, 'edited');
+    manager.setConversation({ cwd: '/projA', additionalDirs: [] });
+    expect(win.el.querySelector('.editor-linked-root')).toBeNull();
+    expect(textareaOf(linked).value).toBe('edited');
+    manager.destroy();
+  }));
+
   test('two projects open side by side and chat switches never touch their folder, tabs, or unsaved edits', () => withDOM(async root => {
     const { manager } = setup(root);
     manager.setConversation({ cwd: '/projA' });

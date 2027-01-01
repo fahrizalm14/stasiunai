@@ -2,6 +2,7 @@
 // working folder in sync, and remove or recover it safely. Claude Code stores sessions per folder,
 // so moving a chat ends its Claude session; the next Claude turn starts fresh with a chat summary.
 
+import { workingDirectories } from '../core/folder-scope.js';
 import { isFreeChat } from './free-chat.js';
 import {
   createWorktree, discardWorktreeSnapshot, inspectRepo, readWorktreeSnapshot, removalBlocks, REMOVAL_REASONS,
@@ -99,7 +100,9 @@ export function createWorktrees({
     if (conv.gitBaseFor === path) return conv.gitBase ?? null;
     conv.gitBaseFor = path;
     const dirs = conv.additionalDirs;
-    const paths = [path, ...(dirs ?? [])];
+    const project = projectFor(conv);
+    const paths = project?.internalPath && path === `${project.internalPath}/workspace`
+      ? dirs ?? [] : [path, ...(dirs ?? [])];
     const results = await Promise.all(paths.map(dir => {
       let pending = repoInfo.get(dir);
       if (!pending) {
@@ -132,7 +135,8 @@ export function createWorktrees({
   async function startCommit(conv: Conversation): Promise<RepoInfo | null> {
     const platform = getPlatform();
     if (!platform || conv.worktree || isFreeChat(conv) || isEmptyProject(conv)) return null;
-    return inspectRepo(platform, conv.cwd || '~').catch(() => null);
+    const root = (await inspect(conv))?.root;
+    return root ? inspectRepo(platform, root).catch(() => null) : null;
   }
 
   /** Running, queued, or background subtask work still uses the current folder. */
@@ -173,8 +177,9 @@ export function createWorktrees({
     const platform = getPlatform();
     const base = conv.gitBase ?? await inspect(conv);
     if (!platform || !base) return false;
-    const current = await status(platform, base.root).catch(() => null);
-    return (current?.files?.length ?? 0) > 0;
+    const roots = conv.worktreeGitPaths?.length ? conv.worktreeGitPaths : [base.root];
+    const states = await Promise.all(roots.map(root => status(platform, root).catch(() => null)));
+    return states.some(current => Boolean(current?.files?.length));
   }
 
   /**
@@ -489,7 +494,10 @@ export function createWorktrees({
     conv.worktreeMissingMembers = [];
     conv.worktreeGroupFailure = null;
     conv.workdirMode = 'project';
-    conv.cwd = origin;
+    const paths = groupMembers.length ? groupMembers.map(member => member.originPath) : [origin];
+    Object.assign(conv, workingDirectories(projectFor(conv)?.internalPath, paths));
+    conv.gitBaseFor = undefined;
+    conv.worktreeGitPaths = undefined;
     onWorkdirChange(conv);
     store.notify();
   }
@@ -600,7 +608,7 @@ export function createWorktrees({
     if (queued.length) {
       if (options.queued === 'move') {
         if (!moveQueuedTasks) throw new Error('Antrean chat belum siap dipindahkan.');
-        await moveQueuedTasks(conv.id, oldPath, origin);
+        await moveQueuedTasks(conv.id, oldPath, workingDirectories(projectFor(conv)?.internalPath, [origin]).cwd);
         if (queuedInFolder(conv.id, oldPath).length) throw new Error('Sebagian tugas masih memakai folder worktree lama.');
       } else if (options.queued === 'cancel') {
         if (!cancelQueuedTasks) throw new Error('Antrean chat belum siap dibatalkan.');

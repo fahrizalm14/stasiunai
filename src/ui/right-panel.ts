@@ -284,7 +284,8 @@ export function createRightPanel(opts: RightPanelOptions) {
 
   /** Point Changes and Git Graph at the selected repo, or at the chat folder when there is only one. */
   function showRepo(conv: Conversation | null) {
-    const target = repos.active();
+    const target = repos.active() ?? repos.targets()[0];
+    issuesTab.setConversation(conv, target?.originPath);
     gitGraphTab.render(conv && target ? { id: conv.id, cwd: target.path } : conv);
     const groupMembers = conv ? worktreeGroupMembersFor(conv, opts.getProject?.(conv) ?? null) : [];
     const worktree = target
@@ -673,7 +674,7 @@ export function createRightPanel(opts: RightPanelOptions) {
     chatPullRequests?.setConversation(conv && isFreeChat(conv) ? null : conv);
     planTab.render(conv);
     const foldersChanged = repos.setConversation(conv, conv ? opts.getProject?.(conv) ?? null : null, cwd);
-    issuesTab.setConversation(conv);
+
     renderTasks(conv);
     memoryTab?.setConversation(conv);
     appsTab?.onConversationChange();
@@ -681,7 +682,7 @@ export function createRightPanel(opts: RightPanelOptions) {
     showRepo(conv);
 
     if (contextChanged || idChanged || foldersChanged) {
-      if (!repos.active()) changesTab.setCwd(cwd);
+      if (!repos.active()) changesTab.setCwd(repos.targets()[0]?.path ?? cwd);
       if (contextChanged) terminalTab.setCwd(cwd);
       artifactsTab.setConversation(conv, {
         refreshNow: !contextChanged && open && ['', 'artifacts'].includes(navigation.getActive()),

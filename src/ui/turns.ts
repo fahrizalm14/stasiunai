@@ -5,6 +5,7 @@ import { appLog, errorFields } from '../core/log/logger.js';
 import { continuationNote, continuationPrompt, type Continuation } from '../core/continuation.js';
 import { t } from '../core/i18n/index.js';
 import { createSaveRetries } from '../core/storage-retry.js';
+import { decodeFileText, readBoundedFile } from '../core/scoped-files.js';
 import { ensureProjectStorage } from '../core/project-storage.js';
 import { diagnosticFilter, extensionsForTurn, mayUseMcp } from '../core/extensions.js';
 import type { TurnExtensions } from '../core/extensions.js';
@@ -851,7 +852,7 @@ export function createChatTurns({
           const session = { agent: getAgentLabel(agent), ...(model ? { model } : {}), preset,
             workspace: options.cwd,
             // The agent sees only its working folder otherwise, so name every folder this chat may use.
-            ...(options.additionalDirs?.length ? { folders: [options.cwd, ...options.additionalDirs] } : {}),
+            ...(options.additionalDirs?.length ? { folders: inWorktree || !conv.projectId ? [options.cwd, ...options.additionalDirs] : options.additionalDirs } : {}),
             project: Boolean(conv.projectId), worktree: inWorktree,
             memoryActions: canChangeMemory, ...(outputRoot ? { output: outputRoot } : {}) };
           sessionNote = JSON.stringify(session);
@@ -928,7 +929,10 @@ export function createChatTurns({
               const res = resolveBackgroundFolder(platform, stored.workingPath);
               storedResolved.push(normalizeWorkFolder(typeof res === 'string' ? res : await res));
             }
-            const expected = [normalizeWorkFolder(backgroundFolder), ...resolvedAdditional.map(normalizeWorkFolder)];
+            const workspace = project?.internalPath && backgroundFolder === `${project.internalPath}/workspace`;
+            const expected = workspace && resolvedAdditional.length
+              ? resolvedAdditional.map(normalizeWorkFolder)
+              : [normalizeWorkFolder(backgroundFolder), ...resolvedAdditional.map(normalizeWorkFolder)];
             const sameScope = storedResolved.length === expected.length
               && storedResolved.every((path, idx) => path === expected[idx]);
             if (!sameScope) {
@@ -936,9 +940,20 @@ export function createChatTurns({
             }
           }
         }
-        if (!adoption && project?.internalPath && backgroundFolder === `${project.internalPath}/workspace`) {
-          try { await ensureProjectStorage(platform, project.internalPath, true); }
-          catch (error) {
+        if (!adoption && project?.internalPath && (inWorktree || backgroundFolder === `${project.internalPath}/workspace`)) {
+          try {
+            await ensureProjectStorage(platform, project.internalPath, true);
+            // Codex and Claude load workspace instructions natively in the local session.
+            if (inWorktree || agent === 'agy') {
+              const names = agent === 'claude' ? ['AGENTS.md', 'CLAUDE.md'] : ['AGENTS.md'];
+              for (const name of names) {
+                const file = await readBoundedFile(platform, `${project.internalPath}/workspace/${name}`, 64 * 1024);
+                if (file.truncated) throw new Error(`${name} melebihi 64 KiB.`);
+                const rules = decodeFileText(file.base64).trim();
+                if (rules && rules !== '@AGENTS.md') promptBody += `\n\nProject instructions (${name})\n${rules}`;
+              }
+            }
+          } catch (error) {
             const reason = error instanceof Error ? error.message : String(error);
             throw new Error(`Workspace proyek tidak dapat disiapkan. ${reason} Setelah folder diperbaiki, coba lagi.`);
           }
@@ -949,6 +964,9 @@ export function createChatTurns({
               throw new Error(`Folder tidak ditemukan: ${targetFolder}. Hubungkan ulang folder atau pulihkan lokasinya, lalu coba lagi.`);
             }
           }
+        }
+        if (!adoption && project?.internalPath && !inWorktree && resolvedAdditional.length) {
+          promptBody += '\nThe current directory is the shared project workspace. Use the listed folders for repository work. Check each relevant folder for its own instructions before editing and run Git in that repository.';
         }
         const folder = backgroundFolder;
         const extSessionKey = options.sessionId ? `${agent}:${options.sessionId}` : '';

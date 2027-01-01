@@ -1,3 +1,4 @@
+import { ensureProjectLink } from './memory/sync.js';
 import type { Platform } from '../platform/contract.js';
 import { normalizeAbsolutePath, realPath } from './scoped-files.js';
 
@@ -29,4 +30,20 @@ export async function ensureProjectStorage(platform: Platform, path: string, wor
     if (await realPath(platform, directory) !== directory) throw new Error('Lokasi penyimpanan proyek tidak aman.');
     parent = directory;
   }
+  if (!workspace) return;
+  const entries = await platform.fs.list(parent);
+  for (const name of ['AGENTS.md', 'CLAUDE.md']) {
+    const entry = entries.find(item => item.name === name);
+    if (entry && (entry.isSymbolicLink || entry.isDirectory)) throw new Error(`File instruksi tidak aman: ${name}`);
+  }
+  if (!entries.some(entry => entry.name === 'AGENTS.md')) {
+    // Exclusive creation preserves user edits even if two sessions start together.
+    const result = await platform.proc.run('/usr/bin/perl', [
+      '-MFcntl=:DEFAULT', '-MErrno=EEXIST', '-e',
+      'sysopen(my $file, $ARGV[0], O_WRONLY | O_CREAT | O_EXCL, 0600) or exit($! == EEXIST ? 0 : 1); close($file) or exit 1;',
+      '--', `${parent}/AGENTS.md`,
+    ]);
+    if (result.code !== 0) throw new Error('Gagal membuat AGENTS.md proyek.');
+  }
+  if (!entries.some(entry => entry.name === 'CLAUDE.md')) await ensureProjectLink(platform, parent);
 }

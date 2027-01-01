@@ -43,7 +43,7 @@ test('validates project folders, layers defaults, and archives projects with the
   expect(auto).toMatchObject({ worktreePolicy: 'auto', worktreeCarryChanges: true, setupCommand: 'bun install' });
   const chat = must(await store.createConversation({ projectId: project.id }), 'conversation');
   expect(await projects.resolveDefaults(project.id)).toEqual({
-    ...global, effort: 'low', permission: 'read-only', cwd: dir,
+    ...global, effort: 'low', permission: 'read-only', cwd: `${project.internalPath}/workspace`,
   });
   await expect(projects.update(project.id, { path: `${dir}/missing`, name: 'Ganti' })).rejects.toThrow('Folder proyek');
   // update() returns ProjectRecord while list() returns narrowed ProjectView[].
@@ -52,7 +52,7 @@ test('validates project folders, layers defaults, and archives projects with the
     defaultAgent: 'agy', defaultModel: 'neon', defaultEffort: null,
   });
   const defaults = await projects.resolveDefaults(project.id);
-  expect(defaults).toEqual({ ...global, agent: 'agy', model: 'neon', permission: 'read-only', cwd: dir });
+  expect(defaults).toEqual({ ...global, agent: 'agy', model: 'neon', permission: 'read-only', cwd: `${project.internalPath}/workspace` });
   expect({ ...defaults, effort: 'max' }).toMatchObject({ agent: 'agy', effort: 'max' });
 
   expect(await projects.archive(project.id)).toMatchObject({ archived: true });
@@ -87,6 +87,8 @@ test('name-only projects have isolated storage and keep their workspace after a 
   const internal = `${dir}/.stasiunai/projects/${project.id}`;
   const workspace = `${internal}/workspace`;
   expect(project).toMatchObject({ internalPath: internal, path: '' });
+  expect(await platform.fs.readText(`${workspace}/CLAUDE.md`)).toBe('@AGENTS.md\n');
+  await platform.fs.writeText(`${workspace}/AGENTS.md`, 'Aturan bersama');
   await platform.fs.writeText(`${workspace}/notes.md`, 'Dokumen');
   const chat = must(await store.createConversation({ projectId: project.id }), 'chat');
   expect((await service.resolveDefaults(project.id)).cwd).toBe(workspace);
@@ -99,8 +101,9 @@ test('name-only projects have isolated storage and keep their workspace after a 
   expect((await reopened.getProject(project.id))?.internalPath).toBe(internal);
   expect(await reopened.getEffectiveChatLocations(chat.id)).toMatchObject([{ workingPath: workspace }]);
   await rename(missing, `${dir}/moved-external`);
-  expect((await service.resolveDefaults(project.id)).cwd).toBe(missing);
+  expect((await service.resolveDefaults(project.id)).cwd).toBe(workspace);
   await reopened.deleteProject(project.id);
+  expect(await platform.fs.readText(`${workspace}/AGENTS.md`)).toBe('Aturan bersama');
   expect(await platform.fs.readText(`${workspace}/notes.md`)).toBe('Dokumen');
   const replacement = must(await service.create({ name: 'Riset Baru' }), 'replacement');
   expect(replacement.id).not.toBe(project.id);
@@ -147,6 +150,7 @@ test('rejects symlinks in internal project storage and the default workspace', (
 
   const project = must(await service.create({ name: 'Workspace', path: external }), 'project');
   const internal = must(project.internalPath, 'internal path');
+  await rename(`${internal}/workspace`, `${internal}/original`);
   await symlink(external, `${internal}/workspace`);
   await expect(ensureProjectStorage(platform, internal, true)).rejects.toThrow('direktori biasa');
   expect(await platform.fs.list(external)).toEqual([]);
