@@ -48,7 +48,7 @@ export function buildArgs(opts: AgentOptions) {
     const allow = [...AUTO_COMMAND_RULES];
     if (network || opts.protectWrites) {
       args.push('--sandbox');
-      if (network) allow.push('read_url(*)');
+      if (network || permission === 'edit') allow.push('read_url(*)');
     }
     args.push('--mode', 'accept-edits');
     args.push(`--settings=${JSON.stringify({ permissions: { allow, deny: ['mcp(*)'] } })}`);

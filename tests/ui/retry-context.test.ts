@@ -129,8 +129,9 @@ test('revoking chat network access removes the grant from a queued turn', () => 
   await until(() => !conv.running, 'finished');
 }));
 
-test('Codex Auto in a worktree offers network recovery for npm and gh connection failures', () => {
-  const context = { agent: 'codex', permission: 'edit', prompt: 'Ambil dependensi', cwd: '/work/a' };
+test('Codex Tanya offers network recovery for npm and gh connection failures, while Auto does not nag', () => {
+  const askContext = { agent: 'codex', permission: 'ask', prompt: 'Ambil dependensi', cwd: '/work/a' };
+  const autoContext = { ...askContext, permission: 'edit' };
   for (const detail of [
     'npm error connect EPERM 192.0.2.1:443',
     'npm error connect EACCES 192.0.2.1:443',
@@ -138,12 +139,14 @@ test('Codex Auto in a worktree offers network recovery for npm and gh connection
   ]) {
     for (const networkAccess of [false, true]) {
       const message = chatMessage({ status: 'error', steps: [{ kind: 'command', state: 'error', detail }] });
-      expect(applyTurnOutcome(message, context, { protectWrites: true, networkAccess })?.networkIssue)
+      expect(applyTurnOutcome(message, askContext, { protectWrites: true, networkAccess })?.networkIssue)
         .toEqual({ canRetry: !networkAccess });
+      const autoMessage = chatMessage({ status: 'error', steps: [{ kind: 'command', state: 'error', detail }] });
+      expect(applyTurnOutcome(autoMessage, autoContext, { protectWrites: true, networkAccess })?.networkIssue).toBeUndefined();
     }
   }
   const message = chatMessage({ status: 'error', steps: [{ kind: 'command', state: 'error', detail: 'npm error EACCES: permission denied, mkdir /work/a/node_modules' }] });
-  expect(applyTurnOutcome(message, context, { protectWrites: true })?.networkIssue).toBeUndefined();
+  expect(applyTurnOutcome(message, askContext, { protectWrites: true })?.networkIssue).toBeUndefined();
 });
 
 test('a DNS failure keeps network recovery after reload and consumes the grant once', () => withStoreDir(async dir => {

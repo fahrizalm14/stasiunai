@@ -37,9 +37,10 @@ test('with a user to ask, a blocked command may leave the sandbox only through a
   expect(mode({ ...base, onApproval, protectWrites: false })).toBe('bypassPermissions');
 });
 
-test('sandboxed Auto answers ordinary prompts itself and shows the ones the user must decide', async () => {
+test('sandboxed Auto answers in-scope prompts itself and only asks on safety checks or outside targets', async () => {
   const sent: string[] = [];
   const state: StreamState = {};
+  expect(settings({ ...base, onApproval: () => {} }).permissions.allow).toEqual(['WebFetch', 'WebSearch']);
   bindClaudeControl(state, { ...base, onApproval: () => {} }, async data => { sent.push(data); }, () => false);
   const ask = (id: string, tool_name: string, input: object, extra = {}) => parseLine(JSON.stringify({
     type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name, input, ...extra },
@@ -47,17 +48,23 @@ test('sandboxed Auto answers ordinary prompts itself and shows the ones the user
   expect(ask('1', 'Edit', { file_path: '/w/web/a.ts' })).toEqual([]);
   expect(ask('2', 'mcp__x__y', {})).toEqual([]);
   expect(ask('3', 'Read', { file_path: '/etc/hosts' }, { blocked_path: '/etc/hosts' })).toEqual([]);
+  expect(ask('4', 'Bash', { command: 'git push', dangerouslyDisableSandbox: true })).toEqual([]);
+  expect(ask('5', 'Bash', { command: 'rm -rf x' })).toEqual([]);
   await Promise.resolve();
-  expect(sent.map(line => JSON.parse(line).response.response.behavior)).toEqual(['allow', 'allow', 'allow']);
-  expect(ask('4', 'Bash', { command: 'git push', dangerouslyDisableSandbox: true }))
-    .toMatchObject([{ type: 'approval', detail: 'git push', sandboxExit: { command: 'git push' } }]);
-  const guarded = ask('5', 'Bash', { command: 'rm -rf x' });
-  expect(guarded).toMatchObject([{ type: 'approval' }]);
-  expect(guarded[0]).not.toHaveProperty('sandboxExit');
+  expect(sent.map(line => JSON.parse(line).response.response.behavior)).toEqual(['allow', 'allow', 'allow', 'allow', 'allow']);
   expect(ask('6', 'Edit', { file_path: '/w/web/.git/config' }, { decision_reason_type: 'safetyCheck' })).toHaveLength(1);
   expect(ask('7', 'Write', { file_path: '/lain/a' }, { blocked_path: '/lain/a' })).toHaveLength(1);
+  expect(ask('8', 'Bash', { command: 'cd /lain && git push', dangerouslyDisableSandbox: true }))
+    .toMatchObject([{ type: 'approval', detail: 'cd /lain && git push', sandboxExit: { command: 'cd /lain && git push' } }]);
   await Promise.resolve();
-  expect(sent).toHaveLength(3);
+  expect(sent).toHaveLength(5);
+
+  const askState: StreamState = {};
+  bindClaudeControl(askState, { ...base, permission: 'ask', onApproval: () => {} }, async () => {}, () => false);
+  expect(parseLine(JSON.stringify({
+    type: 'control_request', request_id: '9',
+    request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'git push', dangerouslyDisableSandbox: true } },
+  }), askState)).toMatchObject([{ type: 'approval', detail: 'git push', sandboxExit: { command: 'git push' } }]);
 });
 
 test('unrestricted, Plan, and internal turns keep their settings', () => {

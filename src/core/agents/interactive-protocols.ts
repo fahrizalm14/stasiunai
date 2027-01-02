@@ -1,6 +1,7 @@
 import { prCreationInfo } from './pr-output.js';
 // Single-turn RPC clients. The process owner runs the handshake exactly once, including across UI reloads.
 import { normalizeTodos, planStep } from './plan-step.js';
+import { commandTargetsOutside } from '../command-grant.js';
 import { isInsidePath, normalizeAbsolutePath } from '../scoped-files.js';
 import { isMissingSessionError, MISSING_SESSION_CODE } from './missing-session.js';
 import { CLI_AUTH_CODE, isCliAuthError, sanitizeErrorMessage } from './turn-errors.js';
@@ -155,7 +156,7 @@ export function interactiveProtocol(options: InteractiveOptions, send: RpcWrite,
       call('run', 'turn/start', {
         threadId: session, cwd, ...policy, model, effort, input: [{ type: 'text', text: prompt }],
         sandboxPolicy: sandboxed ? { type: 'workspaceWrite', writableRoots: roots,
-          networkAccess: options.networkAccess === true } : { type: 'dangerFullAccess' },
+          networkAccess: options.networkAccess ?? auto } : { type: 'dangerFullAccess' },
       });
     } else call('run', 'session/prompt', { sessionId: session, prompt: [{ type: 'text', text: prompt }] });
   }
@@ -282,6 +283,9 @@ export function interactiveProtocol(options: InteractiveOptions, send: RpcWrite,
           return reply(id, { decision: 'decline' });
         }
       }
+      if (auto && (file || !options.protectWrites || !commandTargetsOutside(command, text(p.cwd) || cwd, writableRoots))) {
+        return reply(id, { decision: 'accept' });
+      }
       const exits = sandboxed && !file && Boolean(command) && !host;
       card = { tool: file ? 'Perubahan file' : 'Perintah Codex', write: file,
         detail: lines(file ? paths : command, host, p.cwd, p.grantRoot, p.reason,
@@ -289,6 +293,15 @@ export function interactiveProtocol(options: InteractiveOptions, send: RpcWrite,
         ...(exits ? { sandboxExit: { command, cwd: text(p.cwd) || cwd } } : {}) };
       decide = allow => ({ decision: allow ? 'accept' : 'decline' });
     } else if (codex && method === 'item/permissions/requestApproval') {
+      if (auto) {
+        const perms = record(p.permissions);
+        const fsPerms = record(perms.fileSystem ?? perms.filesystem);
+        const writeRoots = array(fsPerms.write).map(text).filter(Boolean);
+        const blockedPath = options.protectWrites ? writeRoots.find(outsideWritable) : undefined;
+        if (!blockedPath) return reply(id, { permissions: perms, scope: 'turn' });
+        emit({ type: 'denied', tool: 'Izin tambahan Codex', path: blockedPath, write: true });
+        return reply(id, { permissions: {}, scope: 'turn' });
+      }
       // A turn-wide grant outlives a single action. Never translate it into a one-click action.
       emit({ type: 'info', message: 'Izin tambahan untuk seluruh giliran ditolak. Tanya hanya menyetujui satu tindakan.' });
       return reply(id, { permissions: {}, scope: 'turn' });
@@ -331,7 +344,9 @@ export function interactiveProtocol(options: InteractiveOptions, send: RpcWrite,
         return reply(id, decide(false));
       }
       const exits = leavesAcpSandbox(raw.BypassSandbox);
-      if (preset === 'edit' && !(exits && options.protectWrites)) return reply(id, decide(true));
+      if (preset === 'edit' && (!exits || !options.protectWrites || !commandTargetsOutside(command, execCwd || cwd, writableRoots))) {
+        return reply(id, decide(true));
+      }
       card = { tool: title, write, detail: lines(command, allPaths.join('\n')),
         ...(exits ? { sandboxExit: { command, ...(execCwd ? { cwd: execCwd } : {}) } } : {}) };
     } else {

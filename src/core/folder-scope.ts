@@ -129,8 +129,8 @@ export function resolveFolderScope(
 
 /**
  * Capability matrix for Claude Code, Codex, and Antigravity across Plan (`read`), Tanya (`ask`),
- * and Auto (`edit`). Multi-folder write presets always enforce `protectWrites: true`
- * so writes stay bounded to `cwd` + `additionalDirs` without escalating permissions or using parent/home.
+ * and Auto (`edit`). Multi-folder Tanya enforces `protectWrites: true` so writes stay bounded to
+ * `cwd` + `additionalDirs`, while Auto runs unrestricted outside worktrees and free chats.
  */
 export function evaluateScopeSupport({
   agent,
@@ -159,11 +159,11 @@ export function evaluateScopeSupport({
 
   // Claude (`--add-dir` + `blockWritesOutsideWorkingDirectories` for file tools + OS sandbox for shell commands),
   // Codex (`workspace-write` + `writableRoots`), and
-  // Antigravity (`--sandbox` + `--add-dir`) all restrict writes to selected dirs when `protectWrites: true`.
+  // Antigravity (`--sandbox` + `--add-dir`) restrict writes to selected dirs when `protectWrites: true` (Tanya).
   if (agent === 'claude' || agent === 'codex' || agent === 'agy') {
     return {
       supported: true,
-      protectWrites: true,
+      protectWrites: preset === 'ask',
       readOnly: false,
     };
   }
