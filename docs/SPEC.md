@@ -49,11 +49,11 @@ Rincian dan sampel ada di [protokol CLI](reference/cli-protocols.md). Proses dij
 |---|---|---|---|
 | Plan | Mode `default` dengan `--restricted` dan daftar alat baca | `exec` dengan sandbox `read-only` | ACP dengan `--sandbox`. Kebijakan izin Plan diterapkan saat permintaan ACP masuk. |
 | Tanya | Mode `default` dengan `--permission-prompt-tool stdio` | `app-server --stdio` dengan kebijakan `on-request` dan sandbox folder kerja | ACP dengan `--sandbox` dan persetujuan satu aksi |
-| Auto | Mode `bypassPermissions` dengan pembatasan tambahan untuk worktree | `app-server --stdio` dengan kebijakan `never` dan `danger-full-access`, atau `workspace-write` pada worktree | ACP dengan `--dangerously-skip-permissions` di luar worktree, atau `--sandbox` pada worktree |
+| Auto | Mode `bypassPermissions`, atau sandbox OS dengan persetujuan otomatis dalam folder kerja pada worktree dan chat tanpa proyek | `app-server --stdio` dengan kebijakan `granular` dan `danger-full-access`, atau `workspace-write` berjaringan pada worktree dan chat tanpa proyek | ACP dengan `--dangerously-skip-permissions` pada proyek biasa, atau `--sandbox` dengan persetujuan otomatis dalam folder kerja pada worktree dan chat tanpa proyek |
 
 Pada giliran chat lokal yang mendukung Tanya, kartu **Izinkan** dan **Tolak** merespons permintaan CLI untuk satu tindakan. Claude memakai `can_use_tool`, Codex memakai permintaan persetujuan App Server untuk perintah atau perubahan file, dan Antigravity memakai `session/request_permission`. Jalur `codex exec` tetap memakai `approval_policy="never"`. Daftar perintah pada jalur JSONL Antigravity ada di [adapter](../src/core/agents/agy.ts).
 
-Pilihan **Dari pengaturan** menghapus override izin chat. Override tersimpan di `conversations.permission` dan nilai lama `full` dipetakan ke Auto. Saat izin memblokir giliran, kartu pemulihan yang tersedia dapat mengirim ulang prompt dan lampiran dengan izin baru **Untuk giliran ini** atau menyimpan pilihan **Untuk chat ini**. Plan juga dapat meminta akses jaringan atau MCP lewat kartu sesuai kemampuan adapter dan konteks chat.
+Pilihan **Dari pengaturan** menghapus override izin chat. Override tersimpan di `conversations.permission` dan nilai lama `full` dipetakan ke Auto. Saat izin memblokir giliran, kartu pemulihan yang tersedia dapat mengirim ulang prompt dan lampiran dengan izin baru **Untuk giliran ini** atau menyimpan pilihan **Untuk chat ini**. Plan dan Tanya dapat meminta akses jaringan, serta Plan dapat meminta akses MCP lewat kartu sesuai kemampuan adapter dan konteks chat; Auto mengaktifkan akses jaringan secara bawaan.
 
 ## 5. Model dan tugas internal
 

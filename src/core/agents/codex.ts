@@ -73,7 +73,8 @@ export function buildArgs(opts: AgentOptions) {
       args.push('-c', `sandbox_workspace_write.writable_roots=${JSON.stringify(writableRoots)}`);
     }
   }
-  if (opts.networkAccess === true && sandbox === modes.edit && !opts.minimal) {
+  const auto = permissionPreset(opts.permission) === 'edit';
+  if ((opts.networkAccess ?? auto) && sandbox === modes.edit && !opts.minimal) {
     args.push('-c', 'sandbox_workspace_write.network_access=true');
   }
   if (opts.networkAccess === true && sandbox === modes.read && !opts.minimal) {

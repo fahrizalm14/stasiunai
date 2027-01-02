@@ -85,18 +85,25 @@ describe('evaluateScopeSupport capability matrix', () => {
     }
   });
 
-  test('enforces protectWrites for multi-folder Tanya (ask) and Auto (edit) across all 3 CLIs', () => {
+  test('enforces protectWrites for multi-folder Tanya (ask) while keeping project Auto (edit) unrestricted', () => {
     for (const agent of agents) {
-      for (const permission of ['ask', 'edit'] as const) {
-        const support = evaluateScopeSupport({
-          agent,
-          permission,
-          additionalDirs: ['/repo/api', '/repo/docs'],
-        });
-        expect(support.supported).toBe(true);
-        expect(support.readOnly).toBe(false);
-        expect(support.protectWrites).toBe(true);
-      }
+      const askSupport = evaluateScopeSupport({
+        agent,
+        permission: 'ask',
+        additionalDirs: ['/repo/api', '/repo/docs'],
+      });
+      expect(askSupport.supported).toBe(true);
+      expect(askSupport.readOnly).toBe(false);
+      expect(askSupport.protectWrites).toBe(true);
+
+      const autoSupport = evaluateScopeSupport({
+        agent,
+        permission: 'edit',
+        additionalDirs: ['/repo/api', '/repo/docs'],
+      });
+      expect(autoSupport.supported).toBe(true);
+      expect(autoSupport.readOnly).toBe(false);
+      expect(autoSupport.protectWrites).toBe(false);
     }
   });
 });

@@ -9,8 +9,10 @@ import { createNodePlatform } from '../../src/platform/node.js';
 import { must } from '../platform/mock.js';
 
 interface SentMessage {
+  id?: number | string;
   method?: string;
   params?: Record<string, unknown>;
+  result?: Record<string, unknown>;
 }
 
 const isStep = (event: AgentEvent): event is StepEvent => event.type === 'step';
@@ -82,7 +84,7 @@ test('Auto matches the exec sandbox and asks only about guarded commands; Tanya 
   expect(auto.find('turn/start').approvalPolicy).toEqual(guarded);
   expect(auto.find('thread/start')).toMatchObject({ approvalPolicy: guarded, sandbox: 'danger-full-access' });
   expect(auto.find('turn/start').sandboxPolicy).toEqual({ type: 'dangerFullAccess' });
-  const worktree = openClient({ protectWrites: true, artifactOutput: '/out', networkAccess: true });
+  const worktree = openClient({ protectWrites: true, artifactOutput: '/out' });
   const escalating = { granular: { ...guarded.granular, sandbox_approval: true } };
   expect(worktree.find('turn/start').approvalPolicy).toEqual(escalating);
   expect(worktree.find('thread/start')).toMatchObject({ approvalPolicy: escalating, sandbox: 'workspace-write' });
@@ -90,12 +92,22 @@ test('Auto matches the exec sandbox and asks only about guarded commands; Tanya 
   worktree.notify('item/completed', { item: { id: 'f', type: 'fileChange', status: 'failed', changes: [{ path: '/lain/a.js' }] } });
   expect(worktree.events.find(event => event.type === 'denied')).toMatchObject({ path: '/lain/a.js', write: true });
   expect(openClient({ permission: 'ask' }).find('thread/start')).toMatchObject({ approvalPolicy: 'on-request', sandbox: 'workspace-write' });
+  expect(openClient({ permission: 'ask' }).find('turn/start').sandboxPolicy)
+    .toEqual({ type: 'workspaceWrite', writableRoots: ['/w'], networkAccess: false });
 });
 
-test('a command that wants to leave the Codex sandbox is marked with its folder', () => {
-  const { client, events } = openClient({ protectWrites: true });
-  client.receive({ id: 7, method: 'item/commandExecution/requestApproval', params: { threadId: 's', turnId: 't', itemId: 'c', command: 'git push', cwd: '/w' } });
-  expect(events.find(event => event.type === 'approval')).toMatchObject({ tool: 'Perintah Codex', sandboxExit: { command: 'git push', cwd: '/w' } });
+test('Auto approves in-scope Codex requests automatically, while Tanya and outside targets ask with sandboxExit', () => {
+  const autoWt = openClient({ protectWrites: true });
+  autoWt.client.receive({ id: 7, method: 'item/commandExecution/requestApproval', params: { threadId: 's', turnId: 't', itemId: 'c', command: 'git push', cwd: '/w' } });
+  expect(autoWt.events.find(event => event.type === 'approval')).toBeUndefined();
+  expect(autoWt.sent.at(-1)).toEqual({ id: 7, result: { decision: 'accept' } });
+
+  autoWt.client.receive({ id: 8, method: 'item/commandExecution/requestApproval', params: { threadId: 's', turnId: 't', itemId: 'c2', command: 'git -C /lain push', cwd: '/w' } });
+  expect(autoWt.events.find(event => event.type === 'approval')).toMatchObject({ tool: 'Perintah Codex', sandboxExit: { command: 'git -C /lain push', cwd: '/w' } });
+
+  const askWt = openClient({ permission: 'ask', protectWrites: true });
+  askWt.client.receive({ id: 9, method: 'item/commandExecution/requestApproval', params: { threadId: 's', turnId: 't', itemId: 'c', command: 'git push', cwd: '/w' } });
+  expect(askWt.events.find(event => event.type === 'approval')).toMatchObject({ tool: 'Perintah Codex', sandboxExit: { command: 'git push', cwd: '/w' } });
 });
 
 test('only servers chosen in the app stay enabled, also on resume', () => {

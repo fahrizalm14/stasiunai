@@ -118,7 +118,7 @@ describe('multi-folder queue reservation and cross-project locking', () => {
     await until(() => agent.runs.length === 1, 'chatA started');
     expect(agent.runs[0].options.cwd).toBe(web);
     expect(agent.runs[0].options.additionalDirs).toEqual([shared]);
-    expect(agent.runs[0].options.protectWrites).toBe(true);
+    expect(agent.runs[0].options.protectWrites).toBe(false);
     expect(turns.folderOwner(probe, shared, [])).toBe(chatA);
     expect(turns.folderOwner(probe, web, [])).toBe(chatA);
 
@@ -190,7 +190,7 @@ describe('multi-folder queue reservation and cross-project locking', () => {
     await until(() => agent.runs.length === 1, 'continueWith started');
     expect(agent.runs[0].agent).toBe('codex');
     expect(agent.runs[0].options.additionalDirs).toEqual([api]);
-    expect(agent.runs[0].options.protectWrites).toBe(true);
+    expect(agent.runs[0].options.protectWrites).toBe(false);
     agent.runs[0].release([{ type: 'text', delta: 'Continued' }]);
     await until(() => !turns.folderOwner(probe, web, []), 'released');
   }));
@@ -234,7 +234,7 @@ describe('multi-folder queue reservation and cross-project locking', () => {
     await until(() => agent.runs.length === 1, 'restored task ran');
     expect(agent.runs[0].options.cwd).toBe(web);
     expect(agent.runs[0].options.additionalDirs).toEqual([api]);
-    expect(agent.runs[0].options.protectWrites).toBe(true);
+    expect(agent.runs[0].options.protectWrites).toBe(false);
     agent.runs[0].release([{ type: 'text', delta: 'Done' }]);
     await until(() => !turns.folderOwner(probe, api, []), 'released after restart');
     expect(store.state.conversations.length).toBeGreaterThan(0);

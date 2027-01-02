@@ -65,7 +65,7 @@ export function buildArgs(opts: AgentOptions, gitDirs: readonly string[] = []) {
   // Worktree sessions must not write into the origin checkout outside their working directory.
   const permissions: { blockWritesOutsideWorkingDirectories?: boolean; allow?: string[] } = {};
   if (opts.protectWrites && !opts.minimal) permissions.blockWritesOutsideWorkingDirectories = true;
-  if (opts.networkAccess === true && !opts.minimal) permissions.allow = ['WebFetch', 'WebSearch'];
+  if ((opts.networkAccess === true || asksToLeaveSandbox(opts)) && !opts.minimal) permissions.allow = ['WebFetch', 'WebSearch'];
   if (planMcp) permissions.allow = [...permissions.allow ?? [], ...Object.keys(mcpServers).map(name => 'mcp__' + name)];
   args.push(`--settings=${JSON.stringify({
     disableArtifact: true, ...(limitsContext(opts) ? { autoCompactWindow: AUTO_COMPACT_TOKENS.claude } : {}), permissions,
@@ -102,7 +102,7 @@ function controlEvents(record: CliRecord, state: StreamState): AgentEvent[] {
   const mcp = tool.startsWith('mcp__');
   const fields = object(input);
   const leavesSandbox = fields.dangerouslyDisableSandbox === true;
-  if (!leavesSandbox && state.allowsControl?.(tool, request)) {
+  if (state.allowsControl?.(tool, request)) {
     state.respondControl?.(id, true);
     return [];
   }

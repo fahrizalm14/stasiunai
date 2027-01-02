@@ -869,10 +869,11 @@ test('a command allowed for the chat is answered without a card, other commands 
     ({ type: 'approval', id, tool: 'Bash', detail: command, write: false, sandboxExit: { command, cwd: '/w' } });
   const { turns, conv, idle } = setup(async function* (_platform, _agent, options) {
     options.onApproval?.(id => { replies.push(id); return true; });
-    yield request('a', 'git push origin main');
+    yield request('a', 'git fetch origin && git push origin main');
     asked.resolve();
     await again.promise;
     yield request('b', 'git push -u origin fitur');
+    yield request('d', 'git fetch origin');
     yield request('c', 'git push --force origin main');
     ready.resolve();
     await finish.promise;
@@ -883,7 +884,7 @@ test('a command allowed for the chat is answered without a card, other commands 
   expect(turns.answerApproval(conv, 'a', true, 'chat')).toBe(true);
   again.resolve();
   await ready.promise;
-  expect(replies).toEqual(['a', 'b']);
+  expect(replies).toEqual(['a', 'b', 'd']);
   expect(requireLast(conv.messages, 'assistant message').approvals?.map(item => item.id)).toEqual(['c']);
   finish.resolve();
   await idle();

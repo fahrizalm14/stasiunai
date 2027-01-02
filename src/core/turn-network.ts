@@ -20,15 +20,11 @@ export interface NetworkFailureStep {
   detail?: string | null;
 }
 
-const EDITABLE_PERMISSIONS: readonly string[] = ['ask', 'edit', 'workspace-write', 'full'];
-
-export function canGrantTurnNetwork({ agent, permission, protectWrites, minimal }: TurnNetworkContext): boolean {
+export function canGrantTurnNetwork({ agent, permission, minimal }: TurnNetworkContext): boolean {
   if (minimal) return false;
   const plan = permission === 'read-only' || permission === 'read';
-  const editable = EDITABLE_PERMISSIONS.includes(permission ?? '');
-  if (agent === 'agy' || agent === 'claude') return plan || editable;
-  if (agent !== 'codex') return false;
-  return plan || permission === 'ask' || Boolean(protectWrites && editable);
+  if (agent === 'agy' || agent === 'claude' || agent === 'codex') return plan || permission === 'ask';
+  return false;
 }
 
 const CONNECTION_ERROR = /\b(?:could not resolve (?:host|proxy)|temporary failure in name resolution|name or service not known|nodename nor servname provided|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|ECONNRESET|ETIMEDOUT|ECONNREFUSED|ECONNABORTED|EPIPE|ERR_NAME_NOT_RESOLVED|ERR_INTERNET_DISCONNECTED|ERR_CONNECTION_RESET|ERR_CONNECTION_REFUSED|ERR_CONNECTION_TIMED_OUT|ERR_SOCKET_NOT_CONNECTED|no route to host|network is unreachable|ERR_NETWORK_ACCESS_DENIED|network access (?:is )?(?:disabled|denied|blocked)|socket hang up|fetch failed|connection reset(?: by peer)?|connection refused|connection timed out|request timed out|network error)\b/i;

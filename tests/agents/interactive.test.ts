@@ -739,7 +739,7 @@ test('unexpected RPC fields leave the active turn and its step identity intact',
   }
 });
 
-test('write-limited Antigravity Auto asks only before a command leaves the sandbox', () => {
+test('write-limited Antigravity Auto approves in-scope commands and asks only when targeting outside folders', () => {
   const sent: CliRecord[] = [];
   const events: AgentEvent[] = [];
   const client = interactiveProtocol({ agent: 'agy', cwd: '/proj', prompt: 'halo', permission: 'edit', protectWrites: true },
@@ -758,6 +758,9 @@ test('write-limited Antigravity Auto asks only before a command leaves the sandb
   ask(1, { CommandLine: 'ls', Cwd: '/proj', BypassSandbox: false });
   expect(sent.at(-1)).toMatchObject({ id: 1, result: { outcome: { optionId: 'yes' } } });
   ask(2, { CommandLine: 'git push', Cwd: '/proj', BypassSandbox: true });
-  expect(events.filter(event => event.type === 'approval')).toMatchObject([{ sandboxExit: { command: 'git push', cwd: '/proj' } }]);
-  expect(sent.at(-1)).toMatchObject({ id: 1 });
+  expect(sent.at(-1)).toMatchObject({ id: 2, result: { outcome: { optionId: 'yes' } } });
+  expect(events.filter(event => event.type === 'approval')).toHaveLength(0);
+  ask(3, { CommandLine: 'cd /lain && git push', Cwd: '/proj', BypassSandbox: true });
+  expect(events.filter(event => event.type === 'approval')).toMatchObject([{ sandboxExit: { command: 'cd /lain && git push', cwd: '/proj' } }]);
+  expect(sent.at(-1)).toMatchObject({ id: 2 });
 });

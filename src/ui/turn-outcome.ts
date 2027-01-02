@@ -67,7 +67,8 @@ export function applyTurnOutcome(message: ChatMessage, context: TurnContext, env
     requested: requestKind === 'auto',
   });
   if (blocked) message.blocked = blocked;
-  const networkIssue = ['done', 'error'].includes(message.status ?? '')
+  const auto = ['edit', 'workspace-write', 'full'].includes(context.permission ?? 'edit');
+  const networkIssue = !auto && ['done', 'error'].includes(message.status ?? '')
     && (webDenied || requestKind === 'network' || hasTurnConnectionFailure(message))
     ? { canRetry: !env.networkAccess && canGrantTurnNetwork({ ...context, protectWrites: env.protectWrites }) }
     : null;

@@ -823,7 +823,8 @@ export function createChatTurns({
         message.status = 'stopped';
         message.error = null;
       } else {
-        if (!adoption && context.networkAccess === true && !networkAccess) {
+        const autoPerm = ['edit', 'workspace-write', 'full'].includes(options.permission ?? 'edit');
+        if (!adoption && !autoPerm && context.networkAccess === true && !networkAccess) {
           throw new Error('Izin jaringan tidak lagi tersedia untuk agen, folder, atau mode ini.');
         }
         const sepPrompt = `\n\n---\n${sentPrompt}`;
